@@ -11,7 +11,7 @@
 | 관련 Milestone | MS-005 (Fleet) · MS-007 (화면) |
 | 관련 Intent | INT-003 · INT-005 |
 | 담당 | Forge + Lux |
-| 상태 | **Blocked — 재논의 대기 (Master #176)** — ADR-035 자체가 의심스럽다. 착수는 ADR-035 재검토가 선행. |
+| 상태 | **Planned — PROP-007 범위로 재정의 (#216)** — 재논의 1차 = [PROP-007](../../members/lim8603/proposals/PROP-007_payload_exception_resolution.md)(예외 대기 · 짐 위치 보고 · 사람 종결 · 로봇 잠금 · 옵션 셋). 아래 §3 의 판정 · 할당 게이트 · 푸는 자리는 PROP-007 이 구체화한다. 증거 사다리 · 정책 축 · 신원 축은 ADR-035 재논의로 남는다. |
 | 의존 | TASK-166 ①②③ (축 분리 · 허용 한 줄) |
 | 승격 | 이월 **B26** → 이 Task |
 | 근거 문서 | **ADR-035**(Accepted) · ADR-034(`CancelKind`) · TASK-166 §15-7·15-8 |
