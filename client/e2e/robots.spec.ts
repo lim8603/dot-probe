@@ -146,6 +146,7 @@ test('robot model to instance master-detail, cell array and batch add', async ({
       battery: string | null;
       comm: string | null;
       width_mm: number | null;
+      serial_prefix: string | null;
       payload_slots: { rows: number; cols: number; levels: number; cells: Array<{ id: string; label?: string; enabled: boolean }> };
     }>;
   };
@@ -157,7 +158,7 @@ test('robot model to instance master-detail, cell array and batch add', async ({
   expect(created.multi_load).toBe(true);
   expect(created.battery).toBe('LiFePO₄ 48V');
   expect(created.comm).toBe('Wi-Fi 6E');
-  expect((created as { serial_prefix: string | null }).serial_prefix).toBe('e2e-M-');
+  expect(created.serial_prefix).toBe('e2e-M-');
   expect(created.width_mm).toBe(900);
   expect(created.payload_slots).toMatchObject({ rows: 1, cols: 2, levels: 1 });
   expect(created.payload_slots.cells.map((c) => [c.id, c.enabled, c.label ?? null])).toEqual([

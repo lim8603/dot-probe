@@ -246,12 +246,12 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   const unitList = (await (
     await request.get(`/api/v1/equipments?filter[type_id]=${typeId}`, auth)
   ).json()) as {
-    items: Array<{ name: string; type_id: string; type_name: string; equipment_type: string; placed: boolean }>;
-  };
-  expect(unitList.items.map((u) => u.name).sort()).toEqual(unitNames);
-  const edited = (
-    unitList.items as Array<{
+    items: Array<{
       name: string;
+      type_id: string;
+      type_name: string;
+      equipment_type: string;
+      placed: boolean;
       ports: Array<{
         id: string;
         label?: string;
@@ -261,8 +261,10 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
         offset?: { x: number; y: number; z: number };
         direct_comm?: { protocol_id: string };
       }>;
-    }>
-  ).find((u) => u.name === unitNames[0]);
+    }>;
+  };
+  expect(unitList.items.map((u) => u.name).sort()).toEqual(unitNames);
+  const edited = unitList.items.find((u) => u.name === unitNames[0]);
   expect(edited?.ports.map((p) => p.id)).toEqual(['A1', 'A2']);
   expect(edited?.ports[1].enabled).toBe(false);
   // The direction and offset declared on the type's cell were copied to the instance port at registration.

@@ -16,7 +16,7 @@ import { expect, test } from './fixtures';
 
 const ko = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/fleet.json', import.meta.url)), 'utf8'),
-) as { order: { release: string } };
+) as typeof import('../src/locales/ko/fleet.json');
 
 const WS_URL = 'ws://127.0.0.1:8081/ws';
 const ORDERS_URL = 'http://127.0.0.1:8081/orders';

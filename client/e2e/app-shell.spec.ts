@@ -6,10 +6,7 @@ import { expect, test } from '@playwright/test';
 // which is not a regression. What this pins is structure (role, aria, path).
 const ko = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/common.json', import.meta.url)), 'utf8'),
-) as {
-  app: { brand: string; brandSub: string };
-  nav: Record<string, string> & { section: Record<string, string> };
-};
+) as typeof import('../src/locales/ko/common.json');
 
 /**
  * App shell e2e: the frame around every screen (app bar, breadcrumb, SideNav, history

@@ -13,36 +13,11 @@ import { readFileSync } from 'node:fs';
 
 const ko = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/fleet.json', import.meta.url)), 'utf8'),
-) as {
-  title: string;
-  robotCount: string;
-  battery: string;
-  seed: { title: string };
-  popup: Record<string, string>;
-  live: { none: string };
-  ops: { title: string; collapse: string; expand: string };
-  strip: Record<string, string>;
-  severity: Record<string, string>;
-  filter: Record<string, string>;
-  status: Record<string, string>;
-  stats: Record<string, string>;
-  control: Record<string, string>;
-  empty: Record<string, string>;
-  event: Record<string, string>;
-  map: { layers: string; disabledTag: string; legend: Record<string, string> };
-  override: Record<string, string> & { kind: Record<string, string> };
-  rewind: Record<string, string> & { badge: Record<string, string> };
-  retention: Record<string, string> & {
-    history: Record<string, string>;
-    recording: Record<string, string>;
-    boundary: Record<string, string>;
-    unit: Record<string, string>;
-  };
-};
+) as typeof import('../src/locales/ko/fleet.json');
 
 const common = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/common.json', import.meta.url)), 'utf8'),
-) as { status: { robots: string } };
+) as typeof import('../src/locales/ko/common.json');
 
 /**
  * Monitor view E2E against the real server.

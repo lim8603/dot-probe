@@ -7,21 +7,11 @@ import { expect, forceDeletePath, test } from './fixtures';
 // Copy is read from the bundle so that editing a translation is not a test regression.
 const sim = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/simulation.json', import.meta.url)), 'utf8'),
-) as {
-  conn: Record<string, string>;
-  reconcile: Record<string, string>;
-  schedules: { title: string; summary: string; col: Record<string, string> };
-  recent: { title: string };
-  result: Record<string, string>;
-  reasons: Record<string, string>;
-  cancelKind: Record<string, string>;
-  runBar: Record<string, string>;
-  dialog: Record<string, string>;
-};
+) as typeof import('../src/locales/ko/simulation.json');
 
 const common = JSON.parse(
   readFileSync(fileURLToPath(new URL('../src/locales/ko/common.json', import.meta.url)), 'utf8'),
-) as { nav: Record<string, string> & { section: Record<string, string> } };
+) as typeof import('../src/locales/ko/common.json');
 
 /**
  * Order simulation view E2E.
@@ -361,7 +351,7 @@ test('order sim - never reaching the simulator shows an empty state with the rea
       fileURLToPath(new URL('../src/locales/ko/simulation.json', import.meta.url)),
       'utf8',
     ),
-  ) as { empty: { noSimulator: { title: string } } };
+  ) as typeof import('../src/locales/ko/simulation.json');
   await expect(page.getByText(empty.empty.noSimulator.title)).toBeVisible();
 });
 
