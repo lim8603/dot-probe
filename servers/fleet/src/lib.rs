@@ -52,6 +52,8 @@ pub mod template;
 #[cfg(feature = "serve")]
 pub mod timeline_index;
 pub mod wire;
+#[cfg(any(test, feature = "serve"))]
+pub mod world_install;
 #[cfg(feature = "serve")]
 pub mod ws_auth;
 

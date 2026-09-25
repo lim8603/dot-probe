@@ -270,21 +270,34 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     // repair must still come up as under repair.
     let overrides = own_overrides(pool, solution_id).await?;
     let switched = overrides.len();
+    // The world the solution was promoted with (ADR-039 Amendment 4). A draft has
+    // none, and the fleet keeps the world it runs on.
+    let (world_pack, world_pack_hash) = match promoted_world(pool, solution_id).await? {
+        Some(hash) => {
+            let pack = crate::entities::world_packs::pack_for(pool, &hash).await?;
+            let bytes = serde_json::to_vec(&pack)
+                .map_err(|e| format!("could not encode world pack {hash}: {e}"))?;
+            (bytes, hash)
+        }
+        None => (Vec::new(), String::new()),
+    };
 
+    let request = InitFleetRequest {
+        envelope: None,
+        solution_id: solution_id.to_string(),
+        world_pack,
+        world_pack_hash,
+        policy_json: String::new(),
+        profile: 0,
+        robot_configs,
+        job_templates,
+        payloads,
+        overrides,
+    };
+    fits_the_fleet(&request, probe_proto::fleet::MAX_MESSAGE_BYTES)?;
     connect(&endpoint)
         .await?
-        .init_fleet(InitFleetRequest {
-            envelope: None,
-            solution_id: solution_id.to_string(),
-            world_pack: Vec::new(),
-            world_pack_hash: String::new(),
-            policy_json: String::new(),
-            profile: 0,
-            robot_configs,
-            job_templates,
-            payloads,
-            overrides,
-        })
+        .init_fleet(request)
         .await
         .map_err(|e| format!("fleet refused InitFleet: {}", e.message()))?;
 
@@ -296,6 +309,42 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         );
     }
     Ok(Some(declared))
+}
+
+/// The hash of the world pack this solution was promoted with, if any.
+async fn promoted_world(pool: &PgPool, solution_id: Uuid) -> Result<Option<String>, String> {
+    sqlx::query_scalar::<_, Option<String>>("SELECT world_pack_hash FROM solutions WHERE id = $1")
+        .bind(solution_id)
+        .fetch_optional(pool)
+        .await
+        .map(Option::flatten)
+        .map_err(|e| format!("could not read the solution's world pack: {e}"))
+}
+
+/// Refuse an `InitFleet` the fleet would refuse for its size, naming the parts
+/// that grow with the site, so the operator learns what made it big instead of
+/// reading a bare `RESOURCE_EXHAUSTED` (ADR-039 Amendment 4).
+fn fits_the_fleet(request: &InitFleetRequest, limit: usize) -> Result<(), String> {
+    use prost::Message as _;
+    let total = request.encoded_len();
+    if total <= limit {
+        return Ok(());
+    }
+    let sum = |lens: &mut dyn Iterator<Item = usize>| lens.sum::<usize>();
+    Err(format!(
+        "InitFleet is {total} bytes, over the fleet's {limit}-byte limit: world {}, live \
+         layer {}, job templates {}, roster {}",
+        request.world_pack.len(),
+        sum(&mut request.overrides.iter().map(prost::Message::encoded_len)),
+        sum(&mut request
+            .job_templates
+            .iter()
+            .map(prost::Message::encoded_len)),
+        sum(&mut request
+            .robot_configs
+            .iter()
+            .map(prost::Message::encoded_len)),
+    ))
 }
 
 /// Tell the fleet a robot's software update is installed, so it releases the
@@ -666,6 +715,37 @@ pub async fn resync_running_solutions(pool: &PgPool, scope: Scope) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn init(world: usize, robots: usize) -> InitFleetRequest {
+        InitFleetRequest {
+            envelope: None,
+            solution_id: "sol".to_owned(),
+            world_pack: vec![b'x'; world],
+            world_pack_hash: "h".to_owned(),
+            policy_json: String::new(),
+            profile: 0,
+            robot_configs: (0..robots)
+                .map(|i| RobotConfig {
+                    robot_id: format!("R-{i}"),
+                    ..Default::default()
+                })
+                .collect(),
+            job_templates: Vec::new(),
+            payloads: Vec::new(),
+            overrides: Vec::new(),
+        }
+    }
+
+    /// Over the limit is refused here, naming what made it big, rather than
+    /// surfacing as the fleet's bare `RESOURCE_EXHAUSTED`.
+    #[test]
+    fn an_init_fleet_over_the_limit_names_its_parts() {
+        assert!(fits_the_fleet(&init(900, 3), 1_000).is_ok());
+        let err = fits_the_fleet(&init(1_200, 3), 1_000).expect_err("over");
+        assert!(err.contains("over the fleet's 1000-byte limit"), "{err}");
+        assert!(err.contains("world 1200"), "{err}");
+        assert!(err.contains("roster"), "{err}");
+    }
 
     fn row(model: Value, over: Option<Value>) -> RobotRow {
         RobotRow {

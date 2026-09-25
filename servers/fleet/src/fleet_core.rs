@@ -924,6 +924,19 @@ impl FleetCore {
         self.chargers.push(charger);
     }
 
+    /// Replace every charge station with `chargers`: a new world brings its own.
+    pub fn replace_chargers(&mut self, chargers: Vec<Box<dyn ChargerPort>>) {
+        self.chargers = chargers;
+    }
+
+    /// Replace the planner plugin. It keeps its own graph, so a new world needs a
+    /// planner built on that world's graph.
+    pub fn set_planner(&mut self, planner: Box<dyn PlannerPort>) {
+        self.planner = planner;
+        // Routes name nodes of the old graph.
+        self.routes.clear();
+    }
+
     /// Number of registered charge stations.
     #[must_use]
     pub fn charger_count(&self) -> usize {

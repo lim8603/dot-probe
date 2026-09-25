@@ -324,3 +324,47 @@ mod producer {
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 }
+
+/// What promotion stored must come back as the exact pack it hashed: the fleet
+/// recomputes the hash from what `InitFleet` carries (ADR-039 Amendment 4), and
+/// the IR sits in JSONB, which is free to reformat what it keeps. Awkward
+/// numbers are the point.
+#[tokio::test]
+async fn a_stored_pack_comes_back_as_the_pack_it_hashed() {
+    use probe_solution_server::entities::{world_ir, world_packs};
+
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx.pool).await;
+    let background = world_ir::Background {
+        map_id,
+        version_id: Uuid::new_v4(),
+        version_no: 3,
+        content_hash: "c0ffee".to_owned(),
+        crs: json!({ "kind": "local", "unit": "m" }),
+        extent: json!({ "min_x": -0.1, "min_y": 1e-7, "max_x": 123_456.789, "max_y": 50.0 }),
+        layer_mapping: json!({}),
+    };
+    let overlay = json!({
+        "nodes": [
+            { "id": "N1", "position": { "x": 0.1, "y": 0.2, "theta": 1.234_567_890_123_4 } },
+            { "id": "N2", "position": { "x": 12.345_678_901, "y": -3.0, "theta": 0.0 } }
+        ],
+        "links": [ { "id": "L1", "from": "N1", "to": "N2" } ]
+    });
+    let assembled = world_ir::assemble(&background, &overlay, &[]).expect("assembles");
+    let hash = world_packs::store(&fx.pool, map_id, &assembled)
+        .await
+        .expect("stored");
+
+    let pack = world_packs::pack_for(&fx.pool, &hash)
+        .await
+        .expect("the stored pack reproduces its hash");
+    assert_eq!(pack.compute_hash().0, hash);
+
+    let err = world_packs::pack_for(&fx.pool, &"0".repeat(64))
+        .await
+        .expect_err("no such pack");
+    assert!(err.contains("no world pack"), "{err}");
+
+    teardown(&fx.pool, map_id).await;
+}

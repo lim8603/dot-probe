@@ -290,7 +290,45 @@ pub struct FleetRuntime {
     /// gate). The concrete gRPC sender lives in `serve`; the runtime only knows
     /// this channel, so the core and runtime stay free of tonic.
     signal_tx: Option<mpsc::UnboundedSender<UpdateReadySignal>>,
+    /// Content hash of the world this fleet runs on (ADR-039 Amendment 4). `None`
+    /// for no world, or a boot world read from a file that carries no hash.
+    world_hash: Option<String>,
     _fast_path: JoinHandle<()>,
+}
+
+/// Everything a world brings with it, built before it reaches the tick: the
+/// topology, a planner on that topology, and the world's charge stations.
+pub struct WorldInstall {
+    /// The world pack's content hash; `None` for a boot world read from a file.
+    pub hash: Option<String>,
+    /// Route graph.
+    pub graph: probe_world::RouteGraph,
+    /// Zones.
+    pub zones: Vec<probe_world::Zone>,
+    /// Ports.
+    pub ports: Vec<probe_world::Port>,
+    /// Equipment placements.
+    pub equipments: Vec<probe_world::Equipment>,
+    /// Planner built on `graph`.
+    pub planner: Box<dyn PlannerPort>,
+    /// Charge stations the world's charger equipment stands for.
+    pub chargers: Vec<Box<dyn probe_charger::ChargerPort>>,
+}
+
+/// What [`FleetRuntime::install_world`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldOutcome {
+    /// The fleet already runs on this world.
+    Unchanged,
+    /// The world is in place.
+    Installed,
+    /// Work is running on the current world, so it was not swapped.
+    Busy {
+        /// Missions not yet terminal.
+        missions: usize,
+        /// Robots in a fleet-managed charge cycle.
+        charging: usize,
+    },
 }
 
 /// One owner's declared roster and the hash it arrived under.
@@ -392,8 +430,41 @@ impl FleetRuntime {
             declared_capabilities: HashMap::new(),
             rosters: HashMap::new(),
             signal_tx: None,
+            world_hash: None,
             _fast_path: fast_path,
         }
+    }
+
+    /// Content hash of the world this fleet runs on, when it came with one.
+    #[must_use]
+    pub fn world_hash(&self) -> Option<&str> {
+        self.world_hash.as_deref()
+    }
+
+    /// Put `world` in place of the current one (ADR-039 Amendment 4).
+    ///
+    /// Only while nothing runs: a mission routed on the old graph, or a robot
+    /// docked at an old charger, would be left pointing at nodes and stations the
+    /// new world may not have.
+    pub fn install_world(&mut self, world: WorldInstall) -> WorldOutcome {
+        if world.hash.is_some() && world.hash == self.world_hash {
+            return WorldOutcome::Unchanged;
+        }
+        let missions = self.active_mission_count();
+        let charging = self.core.charging_robots().len();
+        if missions > 0 || charging > 0 {
+            return WorldOutcome::Busy { missions, charging };
+        }
+        self.core.set_world_with_ports_and_equipment(
+            world.graph,
+            world.zones,
+            &world.ports,
+            &world.equipments,
+        );
+        self.core.set_planner(world.planner);
+        self.core.replace_chargers(world.chargers);
+        self.world_hash = world.hash;
+        WorldOutcome::Installed
     }
 
     /// Route update-ready signals to `tx`. The serve layer owns the other end: a
@@ -1195,6 +1266,52 @@ mod tests {
             Box::new(AstarRouter::new(RouteGraph::default())),
             Box::new(BasicTrafficManager::new()),
         )
+    }
+
+    /// The demo site: nodes, zones, ports and three chargers.
+    fn demo_world(hash: &str) -> WorldInstall {
+        let model = probe_world::WorldModel::from_json(include_str!(
+            "../../../deploy/examples/demo-world.ir.json"
+        ))
+        .expect("demo world");
+        crate::world_install::world_install(&model, Some(hash.to_owned()))
+    }
+
+    /// An idle fleet takes the world at once; the same world again costs nothing.
+    #[tokio::test]
+    async fn an_idle_fleet_installs_a_world_and_a_repeat_is_free() {
+        let mut rt = runtime();
+        assert_eq!(rt.world_hash(), None);
+        assert_eq!(rt.install_world(demo_world("h1")), WorldOutcome::Installed);
+        assert_eq!(rt.world_hash(), Some("h1"));
+        assert!(
+            rt.core.charger_count() > 0,
+            "the world's chargers came with it"
+        );
+        let chargers = rt.core.charger_count();
+
+        assert_eq!(rt.install_world(demo_world("h1")), WorldOutcome::Unchanged);
+        assert_eq!(rt.core.charger_count(), chargers, "not registered twice");
+
+        assert_eq!(rt.install_world(demo_world("h2")), WorldOutcome::Installed);
+        assert_eq!(rt.core.charger_count(), chargers, "replaced, not appended");
+    }
+
+    /// Work in flight keeps the world it started on.
+    #[tokio::test]
+    async fn a_world_is_not_swapped_under_running_work() {
+        let mut rt = runtime();
+        rt.install_world(demo_world("h1"));
+        rt.submit_mission(nav_mission()).expect("submit");
+
+        assert_eq!(
+            rt.install_world(demo_world("h2")),
+            WorldOutcome::Busy {
+                missions: 1,
+                charging: 0
+            }
+        );
+        assert_eq!(rt.world_hash(), Some("h1"));
     }
 
     fn nav_mission() -> Mission {

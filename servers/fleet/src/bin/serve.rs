@@ -15,7 +15,7 @@
 //! When set, the runner:
 //!
 //! - routes with the IR's graph and gates traffic with its zones and ports,
-//! - registers a [`StubCharger`] per `charger` equipment (same ids, so the fanout's charger
+//! - registers a stub charger per `charger` equipment (same ids, so the fanout's charger
 //!   states join the overlay's equipment markers),
 //! - parks the stub robots on the first route nodes instead of piling them at the origin,
 //!   which is not on any corridor.
@@ -41,7 +41,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use probe_charger::StubCharger;
 use probe_event_stream::EventStream;
 use probe_event_stream_redis::RedisEventStream;
 use probe_fleet_interface::{Capabilities, capability};
@@ -54,6 +53,7 @@ use probe_fleet_server::runtime::FleetRuntime;
 use probe_fleet_server::serve::{ConduitConnector, ServerCommand, serve, spawn_fleet_loop};
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
+use probe_fleet_server::world_install::world_install;
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_host_interface::HostSystem;
 use probe_router_astar::AstarRouter;
@@ -250,8 +250,6 @@ fn ops_history_index(
 /// Same floor the Solution Server enforces on the signing key, so a secret that
 /// is accepted there cannot be silently weakened here.
 const MIN_JWT_SECRET_BYTES: usize = 32;
-/// Simulated charger feed-in power (W) — display-only in the stub.
-const STUB_CHARGER_POWER_W: f64 = 7_400.0;
 /// How often the patrol driver checks whether the fleet went idle.
 const PATROL_POLL: Duration = Duration::from_secs(3);
 
@@ -684,38 +682,13 @@ fn init_tracing() {
         .init();
 }
 
-/// Wire the loaded world into the runtime — graph, zones, ports, stub
-/// chargers — and say what was wired.
-fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> FleetRuntime {
-    // Equipment is passed too: an out-of-service placement takes all its ports with
-    // it (ADR-068).
-    let mut runtime = runtime.with_world_ports_and_equipment(
-        graph,
-        model.semantic.zones.clone(),
-        &model.semantic.ports,
-        &model.semantic.equipments,
-    );
-    // Charge stations mirror the IR's charger equipments **by id**, so the
-    // fanout's `ChargerLive.charger_id` joins the console's equipment
-    // markers without a mapping table. (Master data writes `Charger`, the
-    // world constant is `charger`, so compare case-insensitively.)
-    for eq in &model.semantic.equipments {
-        if eq
-            .equipment_type
-            .eq_ignore_ascii_case(equipment_type::CHARGER)
-        {
-            runtime.register_charger(Box::new(StubCharger::new(
-                eq.id.as_str(),
-                (eq.pose.x, eq.pose.y),
-                STUB_CHARGER_POWER_W,
-            )));
-        }
-    }
+/// Install the boot world — the same path a world delivered by `InitFleet`
+/// takes (ADR-039 Amendment 4) — and say what was wired.
+fn wire_world(runtime: &mut FleetRuntime, model: &WorldModel) {
+    runtime.install_world(world_install(model, None));
     // Ports are in the banner because nothing else would show them missing:
-    // wiring them is one call, a public method with no caller still compiles,
-    // and every unit test builds `WorldContext` directly. Only a real run shows
-    // an unwired world, as orders naming a port coming back
-    // `DestinationUnavailable`.
+    // only a real run shows an unwired world, as orders naming a port coming
+    // back `DestinationUnavailable`.
     println!(
         "world: {} nodes, {} zones, {} ports, {} chargers (WORLD_IR_PATH)",
         model.navigation.route_nodes.len(),
@@ -730,7 +703,6 @@ fn wire_world(runtime: FleetRuntime, model: &WorldModel, graph: RouteGraph) -> F
                 .eq_ignore_ascii_case(equipment_type::CHARGER))
             .count(),
     );
-    runtime
 }
 
 /// Env naming Solution's fleet-signal endpoint. Absent = no Solution wired, so
@@ -801,19 +773,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let auth = Arc::new(ws_auth()?);
 
     let world = load_world()?;
-    let graph = world
-        .as_ref()
-        .and_then(WorldModel::route_graph)
-        .cloned()
-        .unwrap_or_else(RouteGraph::default);
 
+    // The planner is replaced with one on the world's graph when a world is
+    // installed, at boot or by `InitFleet`.
     let mut runtime = FleetRuntime::new(
         Box::new(GreedyScheduler::new()),
-        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(AstarRouter::new(RouteGraph::default())),
         Box::new(BasicTrafficManager::new()),
     );
     if let Some(model) = &world {
-        runtime = wire_world(runtime, model, graph);
+        wire_world(&mut runtime, model);
     }
 
     // In-process stub robots, none unless `FLEET_STUB_ROBOTS` asks for them.

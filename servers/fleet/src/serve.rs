@@ -126,6 +126,18 @@ pub enum ServerCommand {
         /// Replies whether a held update was found and released, or an error.
         reply: oneshot::Sender<Result<bool, String>>,
     },
+    /// Install a world delivered by `InitFleet` (ADR-039 Amendment 4).
+    InstallWorld {
+        /// The verified world, built off the tick.
+        world: Box<crate::runtime::WorldInstall>,
+        /// What the runtime did with it.
+        reply: oneshot::Sender<crate::runtime::WorldOutcome>,
+    },
+    /// Content hash of the world the fleet runs on.
+    WorldHash {
+        /// Reply channel.
+        reply: oneshot::Sender<Option<String>>,
+    },
     /// Declared channels no registered robot answers for yet (PROP-003 D3).
     UnconnectedChannels {
         /// Reply channel.
@@ -642,6 +654,12 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         } => {
             let _ = reply.send(runtime.complete_software_update(&robot_serial, &release_id));
         }
+        ServerCommand::InstallWorld { world, reply } => {
+            let _ = reply.send(runtime.install_world(*world));
+        }
+        ServerCommand::WorldHash { reply } => {
+            let _ = reply.send(runtime.world_hash().map(str::to_owned));
+        }
         ServerCommand::UnconnectedChannels { reply } => {
             let _ = reply.send(runtime.unconnected_channels());
         }
@@ -1132,6 +1150,7 @@ impl FleetGrpc {
         conduit: Option<ConduitConnector>,
     ) -> FleetServiceServer<Self> {
         FleetServiceServer::new(Self { commands, conduit })
+            .max_decoding_message_size(probe_proto::fleet::MAX_MESSAGE_BYTES)
     }
 
     /// The one path a roster takes into the fleet, whichever RPC carried it
@@ -1155,6 +1174,48 @@ impl FleetGrpc {
             .map_err(|_| Status::unavailable("fleet loop is not running"))?;
         rx.await
             .map_err(|_| Status::unavailable("fleet loop is not running"))
+    }
+
+    /// Hand a verified world to the tick. The planner and chargers are built here,
+    /// off the tick; the runtime only swaps them in.
+    async fn install_world(
+        &self,
+        model: &probe_world::WorldModel,
+        hash: String,
+    ) -> Result<(), Status> {
+        let install = crate::world_install::world_install(model, Some(hash.clone()));
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::InstallWorld {
+                world: Box::new(install),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        match rx
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?
+        {
+            crate::runtime::WorldOutcome::Unchanged => {
+                tracing::info!(world = %hash, "InitFleet world is the one already running");
+            }
+            crate::runtime::WorldOutcome::Installed => {
+                tracing::info!(
+                    world = %hash,
+                    nodes = model.navigation.route_nodes.len(),
+                    zones = model.semantic.zones.len(),
+                    ports = model.semantic.ports.len(),
+                    "InitFleet installed its world"
+                );
+            }
+            crate::runtime::WorldOutcome::Busy { missions, charging } => {
+                return Err(Status::failed_precondition(format!(
+                    "world {hash} not installed: {missions} missions and {charging} charge \
+                     cycles are running on the current world"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Connect the robots a roster declares a channel for but the fleet has no
@@ -1273,6 +1334,32 @@ impl FleetGrpc {
         rx.await
             .map_err(|_| Status::unavailable("fleet loop is not running"))
     }
+}
+
+/// The world an `InitFleet` carries, verified (ADR-039 Amendment 4). `None` when
+/// it carries none, which keeps the world the fleet runs on.
+///
+/// The receiver judges: the hash is recomputed from the content, not taken from
+/// the sender (the same discipline as ADR-047).
+fn world_from_wire(
+    bytes: &[u8],
+    claimed: &str,
+) -> Result<Option<(probe_world::WorldModel, String)>, Status> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let pack: probe_world::WorldPack = serde_json::from_slice(bytes)
+        .map_err(|e| Status::invalid_argument(format!("world_pack is not a world pack: {e}")))?;
+    let hash = pack.compute_hash().0;
+    if !hash.eq_ignore_ascii_case(claimed.trim()) {
+        return Err(Status::invalid_argument(format!(
+            "world_pack hashes to {hash}, not the world_pack_hash `{claimed}` it came with"
+        )));
+    }
+    let model = pack
+        .load_world_model()
+        .map_err(|e| Status::invalid_argument(format!("world_pack {hash}: {e}")))?;
+    Ok(Some((model, hash)))
 }
 
 /// Read a wire roster into declarations, refusing anything the catalogue does
@@ -1426,12 +1513,16 @@ impl FleetService for FleetGrpc {
     /// afterwards is `SyncFleet`'s job. Job templates, payload deadlines and the
     /// live `enabled` layer arrive in the same call.
     ///
-    /// Partial: the world pack, policy and profile fields are not applied yet.
+    /// The world pack is verified here and installed while the fleet is idle
+    /// (ADR-039 Amendment 4). Partial: policy and profile are not applied yet.
     async fn init_fleet(
         &self,
         request: Request<InitFleetRequest>,
     ) -> Result<Response<InitFleetResponse>, Status> {
         let req = request.into_inner();
+        // Everything is checked before anything is applied: a hand-over refused
+        // for its world must not leave its roster behind.
+        let world = world_from_wire(&req.world_pack, &req.world_pack_hash)?;
         let roster = roster_from_configs(req.robot_configs)?;
         // Job templates come through the same handover as the roster.
         let templates = templates_from_configs(req.job_templates)?;
@@ -1444,6 +1535,10 @@ impl FleetService for FleetGrpc {
         // and equipment under repair at that moment must come back still under repair.
         let overrides = overrides_from_wire(&req.overrides);
         let override_count = overrides.len();
+
+        if let Some((model, hash)) = world {
+            self.install_world(&model, hash).await?;
+        }
 
         // No hash: a lifecycle event always applies. The fleet may be a fresh
         // process that remembers nothing, and Init is exactly when it must.
@@ -3273,6 +3368,92 @@ mod tests {
             !echoed.applied,
             "InitFleet had already installed the layer, so re-sending it is free"
         );
+    }
+
+    // ── The world InitFleet carries (ADR-039 Amendment 4) ────────────────────
+
+    /// The demo site as a world pack, and the hash it rides under.
+    fn demo_pack() -> (Vec<u8>, String) {
+        let pack = probe_world::WorldPack {
+            manifest: probe_world::WorldPackManifest {
+                version: "1.0".to_owned(),
+                layout_id: "demo".to_owned(),
+                created_at: String::new(),
+                description: None,
+            },
+            world_ir_json: include_str!("../../../deploy/examples/demo-world.ir.json").to_owned(),
+            meta_mapping_json: None,
+        };
+        let hash = pack.compute_hash().0;
+        (serde_json::to_vec(&pack).expect("pack"), hash)
+    }
+
+    fn init_with_world(world_pack: Vec<u8>, world_pack_hash: String) -> InitFleetRequest {
+        InitFleetRequest {
+            world_pack,
+            world_pack_hash,
+            ..init_with_overrides(vec![("equipment", "EQ1", false)])
+        }
+    }
+
+    async fn world_hash(handle: &FleetServerHandle) -> Option<String> {
+        let (tx, rx) = oneshot::channel();
+        handle
+            .commands
+            .send(ServerCommand::WorldHash { reply: tx })
+            .await
+            .expect("send");
+        rx.await.expect("reply")
+    }
+
+    #[tokio::test]
+    async fn init_fleet_installs_the_world_it_carries() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+            conduit: None,
+        };
+        let (pack, hash) = demo_pack();
+        grpc.init_fleet(Request::new(init_with_world(pack, hash.clone())))
+            .await
+            .expect("init ok");
+        assert_eq!(world_hash(&handle).await, Some(hash.clone()));
+
+        // A start without a world keeps the one the fleet runs on.
+        grpc.init_fleet(Request::new(init_with_world(Vec::new(), String::new())))
+            .await
+            .expect("init ok");
+        assert_eq!(world_hash(&handle).await, Some(hash));
+    }
+
+    /// The receiver judges: a world that does not hash to what it claims is
+    /// refused, and nothing else in the hand-over is applied either.
+    #[tokio::test]
+    async fn a_world_that_does_not_match_its_hash_is_refused_and_nothing_applies() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let grpc = FleetGrpc {
+            commands: handle.commands.clone(),
+            conduit: None,
+        };
+        let (pack, _) = demo_pack();
+        let err = grpc
+            .init_fleet(Request::new(init_with_world(pack, "0".repeat(64))))
+            .await
+            .expect_err("tampered");
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+        assert_eq!(world_hash(&handle).await, None);
+
+        // The overrides in the refused hand-over were not installed.
+        let echoed = grpc
+            .sync_fleet(Request::new(override_sync(vec![(
+                "equipment",
+                "EQ1",
+                false,
+            )])))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(echoed.applied, "the refused InitFleet applied nothing");
     }
 
     // ── Job templates and payload deadlines while running ────────────────────

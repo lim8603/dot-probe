@@ -126,3 +126,41 @@ where
     .await?;
     Ok(pack.hash.clone())
 }
+
+/// The stored pack with `hash`, rebuilt as the pack that was hashed, for
+/// `InitFleet` to carry (ADR-039 Amendment 4).
+///
+/// The fleet recomputes the hash from what it receives, so the rebuilt pack must
+/// hash the same. It does because the World IR and `meta_mapping` were hashed as
+/// `serde_json::Value::to_string` (sorted keys), which reading them back
+/// reproduces; the check here makes a drift an error on this side rather than a
+/// refusal on the fleet's.
+///
+/// # Errors
+/// No such pack, a database error, or a stored pack that no longer reproduces
+/// its hash.
+pub async fn pack_for(pool: &sqlx::PgPool, hash: &str) -> Result<probe_world::WorldPack, String> {
+    let row: Option<(Value, Value, Option<Value>)> = sqlx::query_as(
+        "SELECT manifest, world_ir, meta_mapping FROM world_packs WHERE world_pack_hash = $1",
+    )
+    .bind(hash)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("could not read world pack {hash}: {e}"))?;
+    let Some((manifest, world_ir, meta_mapping)) = row else {
+        return Err(format!("no world pack {hash}"));
+    };
+    let pack = probe_world::WorldPack {
+        manifest: serde_json::from_value(manifest)
+            .map_err(|e| format!("world pack {hash} has an unreadable manifest: {e}"))?,
+        world_ir_json: world_ir.to_string(),
+        meta_mapping_json: meta_mapping.map(|m| m.to_string()),
+    };
+    let rebuilt = pack.compute_hash().0;
+    if rebuilt != hash {
+        return Err(format!(
+            "world pack {hash} no longer reproduces its hash (rebuilt {rebuilt})"
+        ));
+    }
+    Ok(pack)
+}

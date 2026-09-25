@@ -11,6 +11,12 @@ pub mod common {
 /// `FleetService` — fleet start/stop, master-data sync, run bundle, update loopback.
 pub mod fleet {
     tonic::include_proto!("probe.fleet");
+
+    /// Largest message `FleetService` accepts. An `InitFleet` carries the world,
+    /// the roster, job templates and the live layer, and the world and the live
+    /// layer grow with the site's area, past gRPC's 4 MiB default. Solution
+    /// measures a request against this before sending it (ADR-039 Amendment 4).
+    pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 }
 
 /// Agent upper axis: the discovery payloads, `AgentControlService` (status, host
