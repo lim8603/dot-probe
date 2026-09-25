@@ -1,0 +1,440 @@
+//! The tick's order changes go to the ledger first and reach the upstream only
+//! once committed there (ADR-077 ③ ④).
+//!
+//! [`LedgerHost`] stands where the [`QueuedHost`] stood in front of the core:
+//! orders and cancellations still drain from the queue, but a status report is
+//! handed to the writer task instead of being published. After each tick the
+//! loop offers every order's snapshot through [`OutboxHandle`], which forwards
+//! only the ones that changed. The writer commits a batch (row updates plus one
+//! `OrderStatus` event per report, one transaction) and only then publishes the
+//! reports to the queue, in the order they were made.
+
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use probe_host_interface::{
+    HostInterfaceError, HostInterfacePort, HostOrder, HostOrderState, HostSystem, OrderStatusReport,
+};
+use sqlx::PgPool;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::fleet_core::OrderLedgerRow;
+use crate::host_queue::QueuedHost;
+use crate::ledger::{EVENT_ORDER_STATUS, Ledger, snake_name};
+use crate::order::OrderSource;
+
+/// Uncommitted messages past which the writer warns (once per crossing).
+/// Nothing is dropped past it; the warning is the operator's cue that the
+/// ledger is not keeping up.
+pub const BACKLOG_WARN: usize = 10_000;
+
+/// First retry delay after a failed commit.
+const MIN_BACKOFF: Duration = Duration::from_millis(200);
+/// Retry delay ceiling.
+const MAX_BACKOFF: Duration = Duration::from_secs(5);
+
+/// One thing for the writer to make durable.
+enum Message {
+    /// A report the core made; published upstream after commit.
+    Report(OrderStatusReport),
+    /// An order's latest snapshot.
+    Row(Box<OrderLedgerRow>),
+}
+
+/// The host port the core reports through when the ledger is on.
+///
+/// Draining delegates to the queue. Reporting never publishes: the writer does,
+/// after the report is committed.
+pub struct LedgerHost {
+    inner: QueuedHost,
+    tx: mpsc::UnboundedSender<Message>,
+    backlog: Arc<AtomicUsize>,
+}
+
+impl HostInterfacePort for LedgerHost {
+    fn host_id(&self) -> &str {
+        self.inner.host_id()
+    }
+
+    fn system(&self) -> HostSystem {
+        self.inner.system()
+    }
+
+    fn poll_orders(&mut self) -> Result<Vec<HostOrder>, HostInterfaceError> {
+        self.inner.poll_orders()
+    }
+
+    fn poll_cancellations(&mut self) -> Result<Vec<String>, HostInterfaceError> {
+        self.inner.poll_cancellations()
+    }
+
+    fn report_status(&mut self, report: &OrderStatusReport) -> Result<(), HostInterfaceError> {
+        self.backlog.fetch_add(1, Ordering::Relaxed);
+        self.tx
+            .send(Message::Report(report.clone()))
+            .map_err(|_| HostInterfaceError::ReportFailed("order ledger writer stopped".into()))
+    }
+
+    fn advance(&mut self, dt_ms: u64) {
+        self.inner.advance(dt_ms);
+    }
+}
+
+/// The tick loop's side of the writer: offers order snapshots and forwards the
+/// ones that changed since they were last sent.
+pub struct OutboxHandle {
+    tx: mpsc::UnboundedSender<Message>,
+    backlog: Arc<AtomicUsize>,
+    /// Content hash of the snapshot last sent, per order.
+    sent: HashMap<Uuid, u64>,
+}
+
+impl OutboxHandle {
+    /// Forward the rows whose content changed since the last offer. Orders no
+    /// longer offered are forgotten.
+    pub fn offer(&mut self, rows: Vec<OrderLedgerRow>) {
+        let mut seen = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let digest = digest(&row);
+            seen.insert(row.order_id, digest);
+            if self.sent.get(&row.order_id) == Some(&digest) {
+                continue;
+            }
+            self.backlog.fetch_add(1, Ordering::Relaxed);
+            if self.tx.send(Message::Row(Box::new(row))).is_err() {
+                tracing::warn!("order ledger writer stopped; order snapshots are not recorded");
+                return;
+            }
+        }
+        self.sent = seen;
+    }
+}
+
+fn digest(row: &OrderLedgerRow) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    serde_json::to_string(&(&row.record, &row.missions, &row.bindings))
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Wrap `host` so reports go through the ledger, and start the writer.
+///
+/// Must be called inside a Tokio runtime.
+#[must_use]
+pub fn spawn(ledger: &Ledger, host: QueuedHost) -> (LedgerHost, OutboxHandle) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let backlog = Arc::new(AtomicUsize::new(0));
+    tokio::spawn(run_writer(
+        ledger.pool().clone(),
+        host.clone(),
+        rx,
+        Arc::clone(&backlog),
+    ));
+    (
+        LedgerHost {
+            inner: host,
+            tx: tx.clone(),
+            backlog: Arc::clone(&backlog),
+        },
+        OutboxHandle {
+            tx,
+            backlog,
+            sent: HashMap::new(),
+        },
+    )
+}
+
+/// The coalesced state of one order within a batch.
+struct RowPatch {
+    external_id: String,
+    source: Option<OrderSource>,
+    state: String,
+    cancel_kind: Option<String>,
+    terminal: bool,
+    /// `record`, `missions`, `bindings` from the latest snapshot, if any came.
+    snapshot: Option<(serde_json::Value, serde_json::Value, serde_json::Value)>,
+}
+
+/// What the writer holds until it commits.
+#[derive(Default)]
+struct Batch {
+    /// Keyed and iterated by order id, so concurrent writers lock rows in one order.
+    rows: BTreeMap<Uuid, RowPatch>,
+    /// Reports in the order the core made them.
+    events: Vec<OrderStatusReport>,
+}
+
+impl Batch {
+    fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.events.is_empty()
+    }
+
+    fn push(&mut self, message: Message) {
+        match message {
+            Message::Report(report) => {
+                let patch = self
+                    .rows
+                    .entry(report.order_id)
+                    .or_insert_with(|| RowPatch {
+                        external_id: report.external_id.clone(),
+                        source: None,
+                        state: String::new(),
+                        cancel_kind: None,
+                        terminal: false,
+                        snapshot: None,
+                    });
+                patch.state = snake_name(&report.state);
+                if let Some(kind) = report.cancel_kind {
+                    patch.cancel_kind = Some(snake_name(&kind));
+                }
+                patch.terminal = !matches!(
+                    report.state,
+                    HostOrderState::Received | HostOrderState::Processing
+                );
+                self.events.push(report);
+            }
+            Message::Row(row) => {
+                let OrderLedgerRow {
+                    order_id,
+                    external_id,
+                    source,
+                    state,
+                    cancel_kind,
+                    record,
+                    missions,
+                    bindings,
+                } = *row;
+                let patch = self.rows.entry(order_id).or_insert_with(|| RowPatch {
+                    external_id: external_id.clone(),
+                    source: None,
+                    state: String::new(),
+                    cancel_kind: None,
+                    terminal: false,
+                    snapshot: None,
+                });
+                patch.source = Some(source);
+                patch.state = snake_name(&state);
+                if let Some(kind) = cancel_kind {
+                    patch.cancel_kind = Some(snake_name(&kind));
+                }
+                patch.terminal = state.is_terminal();
+                patch.snapshot = Some((record, missions, bindings));
+            }
+        }
+    }
+
+    /// Split off the part that concerns `order_id`.
+    fn take_order(&mut self, order_id: Uuid) -> Self {
+        let mut part = Self::default();
+        if let Some(patch) = self.rows.remove(&order_id) {
+            part.rows.insert(order_id, patch);
+        }
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.events)
+            .into_iter()
+            .partition(|r| r.order_id == order_id);
+        part.events = mine;
+        self.events = rest;
+        part
+    }
+
+    fn absorb(&mut self, other: Self) {
+        self.rows.extend(other.rows);
+        self.events.extend(other.events);
+    }
+
+    fn message_count(&self) -> usize {
+        self.rows.len() + self.events.len()
+    }
+}
+
+/// Commit `batch` in one transaction. Returns the event sequence numbers in
+/// report order.
+async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<i64>, sqlx::Error> {
+    let upstream_host = snake_name(&system);
+    let upstream_source = snake_name(&OrderSource::from(system));
+    let mut tx = pool.begin().await?;
+    for (order_id, patch) in &batch.rows {
+        // A row missing here entered without the intake handler; it is written
+        // whole rather than lost.
+        let (host_system, source) = match patch.source {
+            Some(OrderSource::Console) => ("console".to_owned(), snake_name(&OrderSource::Console)),
+            Some(source) => (upstream_host.clone(), snake_name(&source)),
+            None => (upstream_host.clone(), upstream_source.clone()),
+        };
+        let (record, missions, bindings) = match &patch.snapshot {
+            Some((r, m, b)) => (Some(r), Some(m), Some(b)),
+            None => (None, None, None),
+        };
+        sqlx::query(
+            "INSERT INTO ledger.orders \
+                 (order_id, host_system, external_id, source, state, cancel_kind, \
+                  record, missions, bindings, finished_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, \
+                     COALESCE($7, '{}'::jsonb), COALESCE($8, '[]'::jsonb), \
+                     COALESCE($9, '{}'::jsonb), CASE WHEN $10 THEN now() END) \
+             ON CONFLICT (order_id) DO UPDATE SET \
+                 state = EXCLUDED.state, \
+                 cancel_kind = COALESCE(EXCLUDED.cancel_kind, ledger.orders.cancel_kind), \
+                 record = COALESCE($7, ledger.orders.record), \
+                 missions = COALESCE($8, ledger.orders.missions), \
+                 bindings = COALESCE($9, ledger.orders.bindings), \
+                 updated_at = now(), \
+                 finished_at = CASE WHEN $10 \
+                     THEN COALESCE(ledger.orders.finished_at, now()) END",
+        )
+        .bind(order_id)
+        .bind(&host_system)
+        .bind(&patch.external_id)
+        .bind(&source)
+        .bind(&patch.state)
+        .bind(patch.cancel_kind.as_deref())
+        .bind(record)
+        .bind(missions)
+        .bind(bindings)
+        .bind(patch.terminal)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let mut seqs = Vec::with_capacity(batch.events.len());
+    for report in &batch.events {
+        let (seq,): (i64,) = sqlx::query_as(
+            "INSERT INTO ledger.order_events (order_id, sim_time_ms, kind, body) \
+             VALUES ($1, $2, $3, $4) RETURNING seq",
+        )
+        .bind(report.order_id)
+        .bind(i64::try_from(report.sim_time_ms).unwrap_or(i64::MAX))
+        .bind(EVENT_ORDER_STATUS)
+        .bind(serde_json::to_value(report).unwrap_or_default())
+        .fetch_one(&mut *tx)
+        .await?;
+        seqs.push(seq);
+    }
+    tx.commit().await?;
+    Ok(seqs)
+}
+
+/// Publish committed reports in order, then mark them sent.
+async fn publish(pool: &PgPool, host: &mut QueuedHost, batch: &Batch, seqs: &[i64]) {
+    for report in &batch.events {
+        // `QueuedHost` never fails a report.
+        let _ = host.report_status(report);
+    }
+    if seqs.is_empty() {
+        return;
+    }
+    if let Err(e) =
+        sqlx::query("UPDATE ledger.order_events SET upstream_sent_at = now() WHERE seq = ANY($1)")
+            .bind(seqs)
+            .execute(pool)
+            .await
+    {
+        tracing::warn!(
+            "order ledger: could not mark {} events sent: {e}",
+            seqs.len()
+        );
+    }
+}
+
+/// Commit what `batch` holds. On a statement error with the database up, each
+/// order is retried alone so one bad row does not hold back the others; what
+/// still fails stays in `batch`.
+async fn flush(
+    pool: &PgPool,
+    host: &mut QueuedHost,
+    batch: &mut Batch,
+    system: HostSystem,
+) -> Result<(), sqlx::Error> {
+    match commit(pool, batch, system).await {
+        Ok(seqs) => {
+            publish(pool, host, batch, &seqs).await;
+            *batch = Batch::default();
+            Ok(())
+        }
+        Err(sqlx::Error::Database(first)) => {
+            let ids: Vec<Uuid> = batch.rows.keys().copied().collect();
+            let mut failed = Batch::default();
+            let mut last = None;
+            for id in ids {
+                let part = batch.take_order(id);
+                match commit(pool, &part, system).await {
+                    Ok(seqs) => publish(pool, host, &part, &seqs).await,
+                    Err(e) => {
+                        tracing::error!(
+                            "order ledger: order {id} cannot be written and is held: {e}"
+                        );
+                        last = Some(e);
+                        failed.absorb(part);
+                    }
+                }
+            }
+            *batch = failed;
+            match last {
+                Some(e) => Err(e),
+                None if batch.is_empty() => Ok(()),
+                None => Err(sqlx::Error::Database(first)),
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn run_writer(
+    pool: PgPool,
+    mut host: QueuedHost,
+    mut rx: mpsc::UnboundedReceiver<Message>,
+    backlog: Arc<AtomicUsize>,
+) {
+    let system = host.system();
+    let mut batch = Batch::default();
+    let mut backoff = MIN_BACKOFF;
+    let mut stalled = false;
+    let mut backlogged = false;
+    loop {
+        if batch.is_empty() {
+            match rx.recv().await {
+                Some(message) => {
+                    backlog.fetch_sub(1, Ordering::Relaxed);
+                    batch.push(message);
+                }
+                None => return,
+            }
+        }
+        while let Ok(message) = rx.try_recv() {
+            backlog.fetch_sub(1, Ordering::Relaxed);
+            batch.push(message);
+        }
+
+        let held = backlog.load(Ordering::Relaxed) + batch.message_count();
+        if held >= BACKLOG_WARN && !backlogged {
+            tracing::warn!("order ledger: {held} order changes waiting to be written");
+        }
+        backlogged = held >= BACKLOG_WARN;
+
+        match flush(&pool, &mut host, &mut batch, system).await {
+            Ok(()) => {
+                if stalled {
+                    tracing::info!("order ledger: writing again; held reports published");
+                }
+                stalled = false;
+                backoff = MIN_BACKOFF;
+            }
+            Err(e) => {
+                if !stalled {
+                    tracing::warn!(
+                        "order ledger: write failed, holding {} reports and retrying — \
+                         the upstream hears nothing until they are written: {e}",
+                        batch.events.len()
+                    );
+                }
+                stalled = true;
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+            }
+        }
+    }
+}

@@ -1216,6 +1216,12 @@ impl FleetRuntime {
         self.core.submit_order(order, external_id)
     }
 
+    /// Every order the core holds, shaped for the ledger (ADR-077).
+    #[must_use]
+    pub fn order_ledger_rows(&self) -> Vec<crate::fleet_core::OrderLedgerRow> {
+        self.core.order_ledger_rows(&self.robot_states())
+    }
+
     /// Snapshot each robot Actor's latest report as a [`RobotInput`] with **no**
     /// task events — the shape [`FleetCore::begin_tick`] needs minus the per-tick
     /// event drain. The tick fills `task_events` in afterward; the console order

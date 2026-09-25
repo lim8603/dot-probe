@@ -29,6 +29,8 @@ pub mod host_queue;
 pub mod ids;
 #[cfg(feature = "serve")]
 pub mod ledger;
+#[cfg(feature = "serve")]
+pub mod ledger_outbox;
 pub mod mission;
 pub mod openapi;
 pub mod order;

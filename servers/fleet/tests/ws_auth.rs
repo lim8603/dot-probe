@@ -31,7 +31,7 @@ use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::http::{self, StatusCode};
 use uuid::Uuid;
 
-use probe_fleet_server::serve::{FleetUpdate, ws_router};
+use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ws_router};
 use probe_fleet_server::ws_auth::{CLOSE_TOKEN_EXPIRED, WS_SUBPROTOCOL, WsAuth};
 
 const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
@@ -80,11 +80,9 @@ async fn serve_ws() -> (u16, broadcast::Sender<FleetUpdate>) {
     let app = ws_router(
         updates.clone(),
         Arc::new(WsAuth::from_secret(SECRET)),
-        None,
-        None,
-        None,
-        None,
+        ReplaySources::default(),
         commands,
+        probe_fleet_server::ledger::Intake::Volatile,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

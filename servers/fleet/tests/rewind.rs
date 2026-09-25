@@ -21,7 +21,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use probe_event_stream::{EventStream, MemoryStream, StreamEvent};
-use probe_fleet_server::serve::{FleetUpdate, ws_router};
+use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ws_router};
 use probe_fleet_server::wire::REWIND_FRAME_KIND;
 use probe_fleet_server::ws_auth::WsAuth;
 
@@ -81,11 +81,14 @@ async fn serve_full(
     let app = ws_router(
         updates,
         Arc::new(WsAuth::from_secret(SECRET)),
-        stream,
-        rewind_dir,
-        timeline_db,
-        retention,
+        ReplaySources {
+            stream,
+            segments: rewind_dir,
+            timeline_db,
+            retention,
+        },
         commands,
+        probe_fleet_server::ledger::Intake::Volatile,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

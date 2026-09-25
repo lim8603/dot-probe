@@ -14,7 +14,7 @@
 //! - [`FleetRuntime`](crate::runtime::FleetRuntime) — asynchronous, one tokio
 //!   actor per robot feeding the core over channels.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use probe_alarm::{
     Alarm, AlarmCode, AlarmGrade, AlarmManager, AlarmOrigin, AlarmRecovery, AlarmTransition,
@@ -604,6 +604,30 @@ pub enum ProcessOutcome {
     /// The order could not even be recorded (an internal error the caller only
     /// logs). Rare; the console surfaces it as a generic failure.
     Dropped,
+}
+
+/// One order as the fleet's ledger stores it (ADR-077): the record, the
+/// missions it became, and the bindings a restart could not rebuild from robot
+/// reports.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrderLedgerRow {
+    /// Probe-issued order id.
+    pub order_id: Uuid,
+    /// The upstream's identifier.
+    pub external_id: String,
+    /// Where the order came from.
+    pub source: OrderSource,
+    /// Lifecycle state.
+    pub state: OrderState,
+    /// How far it had got when withdrawn, once it was.
+    pub cancel_kind: Option<CancelKind>,
+    /// The [`OrderRecord`] as JSON.
+    pub record: serde_json::Value,
+    /// The order's missions as JSON, in link order.
+    pub missions: serde_json::Value,
+    /// `{"missions": {mission: robot}, "tasks": {task: robot}}` for the robots
+    /// that cannot recover a binding on their own (ADR-052).
+    pub bindings: serde_json::Value,
 }
 
 /// Stage of one robot's fleet-managed charge cycle. The fleet pins charging to
@@ -1199,11 +1223,7 @@ impl FleetCore {
         if self.recovery_policy != RecoveryPolicy::FleetPersist {
             return;
         }
-        let self_recovering: HashSet<Uuid> = inputs
-            .iter()
-            .filter(|i| recovery_policy_for(&i.capabilities) == RecoveryPolicy::UpstreamResubmit)
-            .map(|i| i.robot_id)
-            .collect();
+        let self_recovering = Self::self_recovering(inputs);
         let mut snapshot = self.persist_snapshot();
         snapshot
             .task_robot
@@ -1214,6 +1234,68 @@ impl FleetCore {
         if let Some(port) = self.persist.as_mut() {
             port.save(&snapshot);
         }
+    }
+
+    /// The robots that rebuild their own bindings from their reports after a
+    /// restart, so the durable store leaves their bindings out (see `save_now`).
+    fn self_recovering(inputs: &[RobotInput]) -> HashSet<Uuid> {
+        inputs
+            .iter()
+            .filter(|i| recovery_policy_for(&i.capabilities) == RecoveryPolicy::UpstreamResubmit)
+            .map(|i| i.robot_id)
+            .collect()
+    }
+
+    /// Every order the core holds, shaped for the ledger (ADR-077). Bindings
+    /// follow the same filter as the restart-recovery store.
+    #[must_use]
+    pub fn order_ledger_rows(&self, inputs: &[RobotInput]) -> Vec<OrderLedgerRow> {
+        let self_recovering = Self::self_recovering(inputs);
+        self.orders
+            .records()
+            .iter()
+            .map(|record| {
+                let order = record.order();
+                let mission_ids = record.missions();
+                let missions: Vec<&Mission> = mission_ids
+                    .iter()
+                    .filter_map(|id| self.missions.iter().find(|m| m.id() == *id))
+                    .collect();
+                let mission_bindings: BTreeMap<String, String> = mission_ids
+                    .iter()
+                    .filter_map(|id| {
+                        self.mission_robot
+                            .get(id)
+                            .filter(|robot| !self_recovering.contains(robot))
+                            .map(|robot| (id.to_string(), robot.to_string()))
+                    })
+                    .collect();
+                let task_bindings: BTreeMap<String, String> = missions
+                    .iter()
+                    .flat_map(|m| m.dag().tasks())
+                    .filter_map(|task| {
+                        let task_id = task.id().as_uuid();
+                        self.task_robot
+                            .get(&task_id)
+                            .filter(|robot| !self_recovering.contains(robot))
+                            .map(|robot| (task_id.to_string(), robot.to_string()))
+                    })
+                    .collect();
+                OrderLedgerRow {
+                    order_id: order.id().as_uuid(),
+                    external_id: record.external_id().to_owned(),
+                    source: order.source(),
+                    state: order.state(),
+                    cancel_kind: order.cancellation(),
+                    record: serde_json::to_value(record).unwrap_or_default(),
+                    missions: serde_json::to_value(&missions).unwrap_or_default(),
+                    bindings: serde_json::json!({
+                        "missions": mission_bindings,
+                        "tasks": task_bindings,
+                    }),
+                }
+            })
+            .collect()
     }
 
     /// Configure the topology (route graph + zones) that enables in-tick
@@ -1767,6 +1849,16 @@ impl FleetCore {
         OrderStep::new(Self::host_step_kind(step.kind), step.target)
     }
 
+    /// The order aggregate under the id the intake already wrote to the ledger
+    /// (ADR-077), or a fresh one when the order came in without it.
+    fn new_order(source: OrderSource, spec: OrderSpec, minted: Option<Uuid>) -> Order {
+        let order = Order::new(source, spec);
+        match minted {
+            Some(id) => order.with_id(OrderId::from_uuid(id)),
+            None => order,
+        }
+    }
+
     /// Capabilities **one** robot must have for this sequence to be runnable.
     ///
     /// Read from the same place the planner reads it
@@ -1891,6 +1983,7 @@ impl FleetCore {
             priority,
             extra_json,
             steps,
+            order_id: minted,
             ..
         } = host_order;
         // The intent crosses over whole, so a new order kind needs no change here.
@@ -1898,7 +1991,7 @@ impl FleetCore {
             .with_priority(priority)
             .with_extra_json(extra_json)
             .with_steps(steps.into_iter().map(Self::host_step).collect());
-        let order = Order::new(source, spec);
+        let order = Self::new_order(source, spec, minted);
         let order_id = order.id();
         match self.submit_order(order, external_id.clone()) {
             Ok(mission_ids) => {
@@ -2059,7 +2152,7 @@ impl FleetCore {
         let spec = OrderSpec::from_intent(order.intent.clone())
             .with_priority(order.priority)
             .with_extra_json(order.extra_json.clone());
-        let aggregate = Order::new(source, spec);
+        let aggregate = Self::new_order(source, spec, order.order_id);
         let order_id = aggregate.id();
         let received = ProbeEvent::OrderReceived {
             envelope: self.envelope(),
@@ -2215,7 +2308,7 @@ impl FleetCore {
         let spec = OrderSpec::from_intent(host_order.intent.clone())
             .with_priority(host_order.priority)
             .with_extra_json(host_order.extra_json.clone());
-        let order = Order::new(source, spec);
+        let order = Self::new_order(source, spec, host_order.order_id);
         let order_id = order.id();
         // No deadline: a rejected order is terminal at once (never started), so
         // the exposure clock never runs.

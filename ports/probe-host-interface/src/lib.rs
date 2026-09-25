@@ -192,6 +192,11 @@ pub struct HostOrder {
     ///
     /// Typed where `extra_json` is opaque: we execute this, we never read that.
     pub steps: Vec<HostOrderStep>,
+    /// The Probe order id the intake minted when it wrote the order to the
+    /// fleet's ledger (ADR-077). `None` = the fleet mints one when it takes the
+    /// order in. Never the upstream's to set: the gRPC surface has no field for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<Uuid>,
 }
 
 impl HostOrder {
@@ -204,6 +209,7 @@ impl HostOrder {
             priority: 0,
             extra_json: None,
             steps: Vec::new(),
+            order_id: None,
         }
     }
 
@@ -255,6 +261,13 @@ impl HostOrder {
     #[must_use]
     pub fn with_steps(mut self, steps: Vec<HostOrderStep>) -> Self {
         self.steps = steps;
+        self
+    }
+
+    /// Carry the Probe order id the intake already minted (ADR-077).
+    #[must_use]
+    pub fn with_order_id(mut self, order_id: Uuid) -> Self {
+        self.order_id = Some(order_id);
         self
     }
 }

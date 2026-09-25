@@ -7,9 +7,11 @@
 use std::str::FromStr as _;
 use std::time::Duration;
 
+use probe_host_interface::HostOrder;
 use sqlx::PgPool;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use uuid::Uuid;
 
 /// Embedded ledger migrations (`migrations/`).
 ///
@@ -59,10 +61,170 @@ impl Ledger {
         Ok(Self { pool })
     }
 
+    /// A ledger over a pool whose database is already migrated.
+    #[must_use]
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
     /// The connection pool.
     #[must_use]
     pub fn pool(&self) -> &PgPool {
         &self.pool
+    }
+}
+
+/// How order intake stands with the ledger.
+///
+/// Every intake path is handed one of these, so an intake without a ledger is
+/// a choice someone spelled out, never a default someone forgot.
+#[derive(Debug, Clone)]
+pub enum Intake {
+    /// Write the order, then accept it (ADR-077).
+    Ledger(Ledger),
+    /// Accept without writing: the order lives in memory only. Development and
+    /// tests (`FLEET_LEDGER=off`), never a production default.
+    Volatile,
+    /// No ledger: refuse every order so the upstream keeps it and resends.
+    Unavailable,
+}
+
+/// What recording an order came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    /// Written now under this id; the caller hands the order to the tick.
+    Recorded(Uuid),
+    /// The same order is already held under this id: answer as the first time
+    /// and hand nothing on.
+    Resubmitted(Uuid),
+    /// The external id already names a different live order. Only this
+    /// submission is refused; the held order is untouched.
+    Conflict,
+}
+
+/// Who placed an order through an authenticated surface (the console's JWT).
+#[derive(Debug, Clone)]
+pub struct Actor {
+    /// Token subject.
+    pub sub: String,
+    /// Token role.
+    pub role: String,
+}
+
+/// `OrderStatus` event kind: one report to the upstream, the outbox row.
+pub const EVENT_ORDER_STATUS: &str = "OrderStatus";
+/// `OrderReceived` event kind: the order as submitted.
+pub const EVENT_ORDER_RECEIVED: &str = "OrderReceived";
+
+/// `PascalCase` enum names as the ledger's `snake_case` column values, so a state
+/// the fleet adds later is stored under its own name rather than a fallback.
+#[must_use]
+pub fn snake_name(value: &impl std::fmt::Debug) -> String {
+    let pascal = format!("{value:?}");
+    let mut out = String::with_capacity(pascal.len() + 4);
+    for (i, c) in pascal.chars().enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The order as submitted, minus the id the intake minted: what a resubmission
+/// is compared on.
+fn submitted_json(order: &HostOrder) -> serde_json::Value {
+    let mut submitted = order.clone();
+    submitted.order_id = None;
+    serde_json::to_value(submitted).unwrap_or_default()
+}
+
+impl Ledger {
+    /// Writes a newly submitted order (`orders` row in `received` plus its
+    /// `OrderReceived` event, one transaction) under the id `order` carries, or
+    /// a fresh one when it carries none.
+    ///
+    /// A live order under the same `(host_system, external_id)` makes this a
+    /// resubmission: identical content answers with the held id, different
+    /// content is a [`Admission::Conflict`]. Nothing is written in either case.
+    ///
+    /// # Errors
+    ///
+    /// Any database error; the caller answers "unavailable" and hands nothing on.
+    pub async fn record_order(
+        &self,
+        order: &HostOrder,
+        host_system: &str,
+        source: &str,
+        actor: Option<&Actor>,
+    ) -> Result<Admission, sqlx::Error> {
+        let order_id = order.order_id.unwrap_or_else(Uuid::new_v4);
+        let body = submitted_json(order);
+        // A held row can turn `rejected` between the failed insert and the
+        // read, which frees the id: one more round settles it.
+        for _ in 0..2 {
+            let mut tx = self.pool.begin().await?;
+            let inserted: Option<(Uuid,)> = sqlx::query_as(
+                "INSERT INTO ledger.orders \
+                     (order_id, host_system, external_id, source, state, record) \
+                 VALUES ($1, $2, $3, $4, 'received', $5) \
+                 ON CONFLICT (host_system, external_id) WHERE state <> 'rejected' DO NOTHING \
+                 RETURNING order_id",
+            )
+            .bind(order_id)
+            .bind(host_system)
+            .bind(&order.external_id)
+            .bind(source)
+            .bind(&body)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if inserted.is_some() {
+                // The receipt goes out right after this commit and a lost one is
+                // answered again by the idempotent resubmission, so the event is
+                // delivered as it is written.
+                sqlx::query(
+                    "INSERT INTO ledger.order_events \
+                         (order_id, kind, body, actor_sub, actor_role, upstream_sent_at) \
+                     VALUES ($1, $2, $3, $4, $5, now())",
+                )
+                .bind(order_id)
+                .bind(EVENT_ORDER_RECEIVED)
+                .bind(&body)
+                .bind(actor.map(|a| a.sub.as_str()))
+                .bind(actor.map(|a| a.role.as_str()))
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                return Ok(Admission::Recorded(order_id));
+            }
+            tx.rollback().await?;
+
+            let held: Option<(Uuid, Option<serde_json::Value>)> = sqlx::query_as(
+                "SELECT o.order_id, \
+                        (SELECT e.body FROM ledger.order_events e \
+                          WHERE e.order_id = o.order_id AND e.kind = $3 \
+                          ORDER BY e.seq LIMIT 1) \
+                   FROM ledger.orders o \
+                  WHERE o.host_system = $1 AND o.external_id = $2 AND o.state <> 'rejected'",
+            )
+            .bind(host_system)
+            .bind(&order.external_id)
+            .bind(EVENT_ORDER_RECEIVED)
+            .fetch_optional(&self.pool)
+            .await?;
+            match held {
+                Some((held_id, Some(held_body))) if held_body == body => {
+                    return Ok(Admission::Resubmitted(held_id));
+                }
+                Some(_) => return Ok(Admission::Conflict),
+                None => {}
+            }
+        }
+        Ok(Admission::Conflict)
     }
 }
 
@@ -83,7 +245,27 @@ pub fn describe_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::describe_url;
+    use super::{describe_url, snake_name};
+
+    #[test]
+    fn enum_names_are_stored_in_snake_case() {
+        use probe_host_interface::HostOrderState;
+        assert_eq!(snake_name(&HostOrderState::Completed), "completed");
+        assert_eq!(
+            snake_name(&HostOrderState::PartiallyCompleted),
+            "partially_completed"
+        );
+        // The unique index frees an id on exactly this value.
+        assert_eq!(snake_name(&HostOrderState::Rejected), "rejected");
+        assert_eq!(
+            snake_name(&crate::order::OrderState::DeadlineExceeded),
+            "deadline_exceeded"
+        );
+        assert_eq!(
+            snake_name(&crate::order::OrderSource::OrderSimulator),
+            "order_simulator"
+        );
+    }
 
     #[test]
     fn describe_url_omits_the_password() {

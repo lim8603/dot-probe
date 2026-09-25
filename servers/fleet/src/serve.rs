@@ -7,8 +7,10 @@
 //!   [`ServerCommand`] over an mpsc channel; the tick task applies it
 //!   (submit → next tick allocation, cancel → immediately) and replies via a
 //!   oneshot. No shared lock, matching the Actor/channel architecture.
-//! - **Order intake** (`OrderService`) pushes into a queue the tick drains on its
-//!   own clock, so the arrival instant is the fleet's.
+//! - **Order intake** (`OrderService`, `POST /orders`) writes the order to the
+//!   ledger, then pushes it into a queue the tick drains on its own clock, so
+//!   the arrival instant is the fleet's. The tick's status reports reach that
+//!   queue only after the ledger committed them (ADR-077).
 //! - **Fanout** is a [`FleetUpdate`] the tick task `broadcast`s each tick; every
 //!   WebSocket client owns a receiver (lagging clients skip, ADR-015 §10).
 //! - **Replay and history** (`/rewind/*`, `/timeline/*`, `/config/retention`) read
@@ -250,7 +252,9 @@ impl FleetServerHandle {
 /// When `recorder` is `Some`, the same batch also goes to the MCAP segment
 /// recorder (ADR-042) — one batch built once, two non-blocking sinks: Redis is
 /// the live tail, the segment files are the seekable history. When `index` is
-/// `Some`, the tick's events also go to the ops-history index (ADR-056).
+/// `Some`, the tick's events also go to the ops-history index (ADR-056). When
+/// `outbox` is `Some`, every order that changed is offered to the ledger writer
+/// after the commands and after the ticks (ADR-077).
 #[must_use]
 #[allow(clippy::too_many_lines)] // RATIONALE: the tick loop is one linear body
 // with a fork per fanout sink (broadcast, recorder, event stream, ops index);
@@ -261,6 +265,7 @@ pub fn spawn_fleet_loop(
     event_stream: Option<Arc<dyn EventStream>>,
     recorder: Option<crate::recorder::RecorderHandle>,
     index: Option<crate::timeline_index::IndexHandle>,
+    mut outbox: Option<crate::ledger_outbox::OutboxHandle>,
 ) -> FleetServerHandle {
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ServerCommand>(COMMAND_BUFFER);
     let (upd_tx, _) = broadcast::channel::<FleetUpdate>(UPDATE_BUFFER);
@@ -318,12 +323,18 @@ pub fn spawn_fleet_loop(
 
             // Paused: keep serving commands/fanout but freeze sim ticking.
             if runtime.is_paused() {
+                if let Some(outbox) = &mut outbox {
+                    outbox.offer(runtime.order_ledger_rows());
+                }
                 continue;
             }
 
             let mut report = runtime.tick().await;
             for _ in 1..ticks {
                 report = runtime.tick().await;
+            }
+            if let Some(outbox) = &mut outbox {
+                outbox.offer(runtime.order_ledger_rows());
             }
 
             let events = runtime.event_log().events();
@@ -810,11 +821,12 @@ use crate::order::OrderIntent;
 /// gRPC `OrderService` (`proto/order.proto`) — the door the Order Simulation
 /// server and any real MES/WMS knock on.
 ///
-/// It only pushes into the `QueuedHost`; the Fleet takes the orders in on its
-/// own tick. That keeps the arrival instant on the Fleet's clock and keeps the
-/// decision core free of the transport.
+/// It writes the order to the ledger, then pushes it into the `QueuedHost`; the
+/// Fleet takes the orders in on its own tick. That keeps the arrival instant on
+/// the Fleet's clock and keeps the decision core free of the transport.
 pub struct OrderGrpc {
     host: crate::host_queue::QueuedHost,
+    intake: crate::ledger::Intake,
     /// This fleet process's identity, minted once at startup. Sent as a
     /// `fleet-epoch` response header on [`stream_order_status`]; a value that
     /// changes across an upstream's reconnect is the proof the fleet restarted —
@@ -826,18 +838,36 @@ pub struct OrderGrpc {
 }
 
 impl OrderGrpc {
+    /// The service over an intake buffer, writing through `intake`.
+    #[must_use]
+    pub fn new(host: crate::host_queue::QueuedHost, intake: crate::ledger::Intake) -> Self {
+        Self {
+            host,
+            intake,
+            fleet_epoch: Uuid::new_v4().to_string(),
+        }
+    }
+
     /// Wrap an intake buffer as a tonic service.
     #[allow(
         clippy::must_use_candidate,
         reason = "OrderServiceServer is already #[must_use]; adding it here triggers double_must_use"
     )]
-    pub fn server(host: crate::host_queue::QueuedHost) -> OrderServiceServer<Self> {
-        OrderServiceServer::new(Self {
-            host,
-            fleet_epoch: Uuid::new_v4().to_string(),
-        })
+    pub fn server(
+        host: crate::host_queue::QueuedHost,
+        intake: crate::ledger::Intake,
+    ) -> OrderServiceServer<Self> {
+        OrderServiceServer::new(Self::new(host, intake))
     }
 }
+
+/// `SubmitOrderResponse.error_message` when the external id already names a
+/// different live order. Stable: upstreams match on the prefix.
+pub const DUPLICATE_ORDER_MESSAGE: &str =
+    "DUPLICATE_ORDER: external id already names a different live order";
+
+/// The `UNAVAILABLE` message when an order cannot be written to the ledger.
+pub const LEDGER_UNAVAILABLE_MESSAGE: &str = "order ledger unavailable";
 
 /// Map the proto priority enum onto the domain's plain ordinal.
 fn order_priority(raw: i32) -> u32 {
@@ -990,14 +1020,49 @@ impl OrderService for OrderGrpc {
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
 
-        self.host.submit(order);
+        // Written before accepted (ADR-077): an order the fleet said yes to is in
+        // the ledger, and one it could not write is the upstream's to resend.
+        match &self.intake {
+            crate::ledger::Intake::Unavailable => {
+                return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
+            }
+            crate::ledger::Intake::Volatile => self.host.submit(order),
+            crate::ledger::Intake::Ledger(ledger) => {
+                let system = probe_host_interface::HostInterfacePort::system(&self.host);
+                let order = order.with_order_id(Uuid::new_v4());
+                let admission = ledger
+                    .record_order(
+                        &order,
+                        &crate::ledger::snake_name(&system),
+                        &crate::ledger::snake_name(&crate::order::OrderSource::from(system)),
+                        None,
+                    )
+                    .await
+                    .map_err(|e| {
+                        tracing::warn!("order {external_id} not written to the ledger: {e}");
+                        Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
+                    })?;
+                match admission {
+                    crate::ledger::Admission::Recorded(_) => self.host.submit(order),
+                    // Already held and handed on: the same receipt, nothing more.
+                    crate::ledger::Admission::Resubmitted(_) => {}
+                    crate::ledger::Admission::Conflict => {
+                        return Ok(Response::new(SubmitOrderResponse {
+                            envelope: None,
+                            success: false,
+                            order_id: String::new(),
+                            error_message: DUPLICATE_ORDER_MESSAGE.to_owned(),
+                        }));
+                    }
+                }
+            }
+        }
 
         Ok(Response::new(SubmitOrderResponse {
             envelope: None,
             success: true,
-            // The Probe-issued id is minted when the tick takes the order in, so
-            // the receipt names what the caller can look up *now*: its own id.
-            // `GetOrderStatus` answers with the Probe id once it exists.
+            // The upstream's own id: status reports and `GetOrderStatus` are keyed
+            // on it, and the upstream journals its orders under it.
             order_id: external_id,
             error_message: String::new(),
         }))
@@ -1875,29 +1940,30 @@ struct WsState {
     /// Into the tick task: `POST /orders` submits a console order over this,
     /// reaching the same decision core the gRPC surface does.
     commands: mpsc::Sender<ServerCommand>,
+    /// Where `POST /orders` writes an order before handing it on (ADR-077).
+    intake: crate::ledger::Intake,
 }
 
 /// Build the axum router: `GET /ws` (the fanout endpoint), the replay reads
 /// `GET /rewind/manifest` and `GET /rewind/window` (ADR-042), the ops-history
-/// reads under `/timeline`, `GET`/`PUT /config/retention`, and `POST /orders`.
+/// reads under `/timeline`, `GET`/`PUT /config/retention`, and `POST /orders`,
+/// which writes each order through `intake` before the tick takes it.
 /// There is no whole-history read: a request that could haul the entire
 /// recording is not expressible in the contract.
 ///
 /// `auth` verifies every handshake and every REST request (ADR-029). It is a
 /// required argument rather than an `Option`, so there is no code path —
-/// production or test — that serves any surface unauthenticated. `stream`
-/// is the same event stream the tick loop publishes to; without one, windows
+/// production or test — that serves any surface unauthenticated.
+/// `replay.stream` is the same event stream the tick loop publishes to; without one, windows
 /// have no live tail. Responses are compression-negotiated (gzip/zstd):
 /// repeated full-frame JSON shrinks ~20:1, the transport-side twin of the
 /// recorder's chunk compression.
 pub fn ws_router(
     updates: broadcast::Sender<FleetUpdate>,
     auth: Arc<WsAuth>,
-    stream: Option<Arc<dyn EventStream>>,
-    rewind_dir: Option<std::path::PathBuf>,
-    timeline_db: Option<std::path::PathBuf>,
-    retention: Option<Arc<crate::retention_config::RetentionConfig>>,
+    replay: ReplaySources,
     commands: mpsc::Sender<ServerCommand>,
+    intake: crate::ledger::Intake,
 ) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
@@ -1940,11 +2006,12 @@ pub fn ws_router(
         .with_state(WsState {
             updates,
             auth,
-            stream,
-            rewind_dir,
-            timeline_db,
-            retention,
+            stream: replay.stream,
+            rewind_dir: replay.segments,
+            timeline_db: replay.timeline_db,
+            retention: replay.retention,
             commands,
+            intake,
         })
 }
 
@@ -2261,6 +2328,62 @@ fn build_console_order(
     ))
 }
 
+/// Write a console order to the ledger before it is handed on (ADR-077): the
+/// order to hand on, or the finished answer when it must not be.
+async fn record_console_order(
+    intake: &crate::ledger::Intake,
+    order: probe_host_interface::HostOrder,
+    claims: &crate::ws_auth::WsClaims,
+) -> Result<probe_host_interface::HostOrder, AxumResponse> {
+    let ledger = match intake {
+        crate::ledger::Intake::Unavailable => {
+            return Err(
+                (StatusCode::SERVICE_UNAVAILABLE, LEDGER_UNAVAILABLE_MESSAGE).into_response(),
+            );
+        }
+        crate::ledger::Intake::Volatile => return Ok(order),
+        crate::ledger::Intake::Ledger(ledger) => ledger,
+    };
+    let order = order.with_order_id(Uuid::new_v4());
+    let actor = crate::ledger::Actor {
+        sub: claims.sub.to_string(),
+        role: claims.role.clone(),
+    };
+    let console = crate::ledger::snake_name(&crate::order::OrderSource::Console);
+    match ledger
+        .record_order(&order, &console, &console, Some(&actor))
+        .await
+    {
+        Ok(crate::ledger::Admission::Recorded(_)) => Ok(order),
+        // The console mints a fresh external id per submission, so neither can
+        // happen; each is answered as the gRPC path would.
+        Ok(crate::ledger::Admission::Resubmitted(order_id)) => {
+            Err(axum::Json(SubmitOrderReceipt {
+                accepted: true,
+                order_id: Some(order_id.to_string()),
+                mission_count: None,
+                rejection: None,
+            })
+            .into_response())
+        }
+        Ok(crate::ledger::Admission::Conflict) => Err(axum::Json(SubmitOrderReceipt {
+            accepted: false,
+            order_id: None,
+            mission_count: None,
+            rejection: Some(
+                crate::order::RejectionReason::DuplicateOrder
+                    .name()
+                    .to_owned(),
+            ),
+        })
+        .into_response()),
+        Err(e) => {
+            tracing::warn!("console order not written to the ledger: {e}");
+            Err((StatusCode::SERVICE_UNAVAILABLE, LEDGER_UNAVAILABLE_MESSAGE).into_response())
+        }
+    }
+}
+
 /// Serve `POST /orders`: bearer-check, role-check a software update
 /// (Administrator and above), build the order, run it through the tick task,
 /// and answer with the verdict. Rejections come back as `200` with
@@ -2300,7 +2423,10 @@ async fn submit_order_handler(
         Ok(order) => order,
         Err(msg) => return with_cors((StatusCode::BAD_REQUEST, msg).into_response()),
     };
-
+    let order = match record_console_order(&state.intake, order, &claims).await {
+        Ok(order) => order,
+        Err(response) => return with_cors(response),
+    };
     let (reply_tx, reply_rx) = oneshot::channel();
     if state
         .commands
@@ -2906,7 +3032,8 @@ async fn ws_handler(
 /// Read sources for the replay and history routes: the two halves of one
 /// recording a rewind window stitches (ADR-042) — the live tail in the event
 /// stream and the sealed segments on disk — plus the ops-history index and the
-/// retention settings.
+/// retention settings. The default has none of them.
+#[derive(Default)]
 pub struct ReplaySources {
     /// Live tail (`None` = rewind windows have no live tail).
     pub stream: Option<Arc<dyn EventStream>>,
@@ -2919,6 +3046,15 @@ pub struct ReplaySources {
     pub retention: Option<Arc<crate::retention_config::RetentionConfig>>,
 }
 
+/// Where orders come in: the queue the tick drains, and how intake stands with
+/// the ledger (ADR-077).
+pub struct OrderIntake {
+    /// The queue both order surfaces hand accepted orders to.
+    pub queue: crate::host_queue::QueuedHost,
+    /// Written before accepted, volatile, or refused.
+    pub intake: crate::ledger::Intake,
+}
+
 /// Run the gRPC server and the WebSocket server until one of them stops.
 ///
 /// # Errors
@@ -2929,7 +3065,7 @@ pub async fn serve(
     ws_addr: SocketAddr,
     auth: Arc<WsAuth>,
     replay: ReplaySources,
-    order_host: crate::host_queue::QueuedHost,
+    orders: OrderIntake,
     transport: probe_tls::ServerTransport,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // One decision serves both surfaces — a fleet whose gRPC is encrypted and
@@ -2965,17 +3101,15 @@ pub async fn serve(
             handle.commands.clone(),
             handle.conduit.clone(),
         ))
-        .add_service(OrderGrpc::server(order_host))
+        .add_service(OrderGrpc::server(orders.queue, orders.intake.clone()))
         .serve(grpc_addr);
 
     let app = ws_router(
         handle.updates.clone(),
         auth,
-        replay.stream,
-        replay.segments,
-        replay.timeline_db,
-        replay.retention,
+        replay,
         handle.commands.clone(),
+        orders.intake,
     );
 
     tokio::select! {
@@ -3015,6 +3149,7 @@ mod order_stream_tests {
         let host = crate::host_queue::QueuedHost::new("test-host", HostSystem::Simulator);
         let service = OrderGrpc {
             host: host.clone(),
+            intake: crate::ledger::Intake::Volatile,
             fleet_epoch: Uuid::new_v4().to_string(),
         };
         (host, service)
@@ -3373,7 +3508,7 @@ mod tests {
 
     #[tokio::test]
     async fn submit_then_cancel_over_the_command_channel() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
 
         // Submit.
         let (tx, rx) = oneshot::channel();
@@ -3440,7 +3575,7 @@ mod tests {
     /// had not.
     #[tokio::test]
     async fn quiesce_is_refused_rather_than_treated_as_drain() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let err = grpc
             .sync_fleet(Request::new(sync_request(
@@ -3456,7 +3591,7 @@ mod tests {
     /// everything with nothing — the ambiguity is the danger, so it is refused.
     #[tokio::test]
     async fn a_sync_without_a_scope_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let err = grpc
             .sync_fleet(Request::new(sync_request(ProtoApplyMode::ApplyDrain, None)))
@@ -3469,7 +3604,7 @@ mod tests {
     /// would be indistinguishable from "every solution owns nothing".
     #[tokio::test]
     async fn a_sync_without_an_owner_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let mut req = sync_request(
             ProtoApplyMode::ApplyDrain,
@@ -3488,7 +3623,7 @@ mod tests {
     /// every path that carries a declaration.
     #[tokio::test]
     async fn a_sync_declaring_an_unknown_capability_is_refused() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let err = grpc
             .sync_fleet(Request::new(sync_request(
@@ -3566,7 +3701,7 @@ mod tests {
     /// so equipment under repair must come back still under repair.
     #[tokio::test]
     async fn init_fleet_restores_the_live_layer() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         grpc.init_fleet(Request::new(init_with_overrides(vec![
             ("equipment", "EQ1", false),
@@ -3628,7 +3763,7 @@ mod tests {
 
     #[tokio::test]
     async fn init_fleet_installs_the_world_it_carries() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let (pack, hash) = demo_pack();
         grpc.init_fleet(Request::new(init_with_world(pack, hash.clone())))
@@ -3647,7 +3782,7 @@ mod tests {
     /// refused, and nothing else in the hand-over is applied either.
     #[tokio::test]
     async fn a_world_that_does_not_match_its_hash_is_refused_and_nothing_applies() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let (pack, _) = demo_pack();
         let err = grpc
@@ -3707,7 +3842,7 @@ mod tests {
     /// An edit reaches a running fleet without a restart.
     #[tokio::test]
     async fn job_templates_sync_while_running() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         assert!(applied(&grpc, template_set("N-1")).await, "first delivery");
         assert!(
@@ -3719,7 +3854,7 @@ mod tests {
 
     #[tokio::test]
     async fn payload_deadlines_sync_while_running() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         assert!(applied(&grpc, deadline_set(60)).await, "first delivery");
         assert!(!applied(&grpc, deadline_set(60)).await, "same set again");
@@ -3730,7 +3865,7 @@ mod tests {
     /// already in place when the same set is synced.
     #[tokio::test]
     async fn a_sync_repeating_what_init_delivered_is_free() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let mut init = init_with_overrides(Vec::new());
         let (ProtoSnapshot::JobTemplates(templates), ProtoSnapshot::Payloads(payloads)) =
@@ -3784,7 +3919,7 @@ mod tests {
     #[tokio::test]
     async fn a_declared_conduit_robot_is_connected_from_the_roster() {
         use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let connector: ConduitConnector = Arc::new(|robot_id| {
             Ok(Box::new(StubAdapter::new(StubAdapterConfig::new(
                 robot_id,
@@ -3814,7 +3949,7 @@ mod tests {
     async fn overlapping_rosters_open_a_conduit_channel_once() {
         use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let calls = Arc::new(AtomicUsize::new(0));
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let gate = std::sync::Mutex::new(gate);
@@ -3861,7 +3996,7 @@ mod tests {
     /// Without a conduit broker the declaration stands but nothing connects.
     #[tokio::test]
     async fn a_conduit_robot_waits_when_the_fleet_has_no_broker() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         grpc.sync_fleet(Request::new(conduit_roster(uuid::Uuid::new_v4())))
             .await
@@ -3874,7 +4009,7 @@ mod tests {
     /// is why there is no separate "revert" verb).
     #[tokio::test]
     async fn the_overrides_scope_reports_what_it_changed() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
 
         let first = grpc
@@ -3916,7 +4051,7 @@ mod tests {
     /// beside it must still take effect.
     #[tokio::test]
     async fn an_unknown_override_kind_does_not_take_the_push_down() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let applied = grpc
             .sync_fleet(Request::new(override_sync(vec![
@@ -3942,7 +4077,7 @@ mod tests {
     /// effect at once, so it is no place for deferral machinery.
     #[tokio::test]
     async fn quiesce_is_refused_for_the_overrides_scope_too() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let mut req = override_sync(vec![("link", "L1", false)]);
         req.apply_mode = ProtoApplyMode::ApplyQuiesce as i32;
@@ -3958,7 +4093,7 @@ mod tests {
     /// fleets it touched.
     #[tokio::test]
     async fn the_same_hash_twice_reports_no_op() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let grpc = FleetGrpc::new(handle.commands.clone(), None);
         let request = || {
             Request::new(sync_request(
@@ -3995,7 +4130,7 @@ mod tests {
 
     #[tokio::test]
     async fn fanout_broadcasts_updates() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
         let mut rx = handle.updates.subscribe();
         // A tick should broadcast within a few periods.
         let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
@@ -4023,7 +4158,7 @@ mod tests {
                 .with_serial_number("AMR-042"),
         );
 
-        let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime, Duration::from_millis(20), None, None, None, None);
         let mut rx = handle.updates.subscribe();
         let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
             .await
@@ -4046,7 +4181,7 @@ mod tests {
     /// mission lane has no other channel to read.
     #[tokio::test]
     async fn fanout_carries_active_missions() {
-        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
 
         let (tx, rx) = oneshot::channel();
         handle
@@ -4086,6 +4221,7 @@ mod tests {
             runtime(),
             Duration::from_millis(20),
             Some(stream.clone() as Arc<dyn EventStream>),
+            None,
             None,
             None,
         );
@@ -4139,6 +4275,7 @@ mod tests {
             Some(stream.clone() as Arc<dyn EventStream>),
             None,
             None,
+            None,
         );
 
         let frames = tokio::time::timeout(Duration::from_secs(2), async {
@@ -4187,7 +4324,7 @@ mod tests {
             .with_max_velocity(10.0);
         rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(config))));
 
-        let handle = spawn_fleet_loop(rt, Duration::from_millis(20), None, None, None);
+        let handle = spawn_fleet_loop(rt, Duration::from_millis(20), None, None, None, None);
         let mut updates = handle.updates.subscribe();
 
         let task = crate::task::Task::new("navigate")

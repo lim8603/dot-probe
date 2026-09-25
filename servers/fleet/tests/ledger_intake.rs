@@ -1,0 +1,729 @@
+//! Order intake and the tick's reports against a real ledger (ADR-077): an
+//! order is written before it is accepted, and a report reaches the upstream
+//! only once it is committed.
+//!
+//! Gated like `ledger_schema.rs`: `TEST_FLEET_DATABASE_URL` (a `_test`
+//! database) or skip, and `PROBE_REQUIRE_DB` turns a skip into a failure. Rows
+//! use external ids under `t-intake-` (console orders under host `console`) and
+//! the previous run's are reclaimed on the way in.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![cfg(feature = "serve")]
+
+use std::net::SocketAddr;
+use std::str::FromStr as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use probe_fleet_interface::{Capabilities, capability};
+use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+use probe_fleet_server::host_queue::QueuedHost;
+use probe_fleet_server::ledger::{Intake, Ledger};
+use probe_fleet_server::ledger_outbox;
+use probe_fleet_server::serve::{
+    DUPLICATE_ORDER_MESSAGE, FleetServerHandle, OrderGrpc, ReplaySources, spawn_fleet_loop,
+    ws_router,
+};
+use probe_fleet_server::ws_auth::WsAuth;
+use probe_fleet_server::{FleetRuntime, RobotSession};
+use probe_host_interface::{HostInterfacePort, HostOrderState, HostSystem, OrderStatusReport};
+use probe_proto::common::MessageEnvelope;
+use probe_proto::order::order_service_server::OrderService;
+use probe_proto::order::{OrderKind, SubmitOrderRequest, SubmitOrderResponse};
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::{Polygon, Pose, RouteGraph, RouteLink, RouteNode, Zone};
+use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::OnceCell;
+use tonic::Request;
+use uuid::Uuid;
+
+const PREFIX: &str = "t-intake-";
+const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
+const WAIT: Duration = Duration::from_secs(20);
+
+static RECLAIMED: OnceCell<()> = OnceCell::const_new();
+
+fn database_url() -> Option<String> {
+    let Ok(url) = std::env::var("TEST_FLEET_DATABASE_URL") else {
+        assert!(
+            std::env::var("PROBE_REQUIRE_DB").is_err(),
+            "PROBE_REQUIRE_DB is set but TEST_FLEET_DATABASE_URL is not — this test would \
+             have skipped and reported green"
+        );
+        eprintln!("skipping: TEST_FLEET_DATABASE_URL is not set");
+        return None;
+    };
+    let database = url
+        .rsplit('/')
+        .next()
+        .and_then(|tail| tail.split('?').next())
+        .unwrap_or_default();
+    assert!(
+        database.ends_with("_test"),
+        "TEST_FLEET_DATABASE_URL names `{database}`; the suite writes for real, so it must \
+         end in `_test`"
+    );
+    Some(url)
+}
+
+async fn ledger() -> Option<(String, PgPool)> {
+    let url = database_url()?;
+    let pool = Ledger::connect(&url)
+        .await
+        .expect("connect + migrate test database")
+        .pool()
+        .clone();
+    RECLAIMED
+        .get_or_init(|| async {
+            sqlx::query(
+                "DELETE FROM ledger.orders WHERE external_id LIKE $1 OR host_system = 'console'",
+            )
+            .bind(format!("{PREFIX}%"))
+            .execute(&pool)
+            .await
+            .expect("reclaim the previous run's rows");
+        })
+        .await;
+    Some((url, pool))
+}
+
+fn external_id() -> String {
+    format!("{PREFIX}{}", Uuid::new_v4().simple())
+}
+
+// ───────────────────────── world and fleet ─────────────────────────
+
+fn node(id: &str, x: f64) -> RouteNode {
+    RouteNode {
+        enabled: true,
+        id: id.to_string(),
+        label: None,
+        position: Pose::new(x, 0.0, 0.0),
+        constraints: vec![],
+        service_point: false,
+    }
+}
+
+fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
+    let one_way = |id: String, from: &str, to: &str| RouteLink {
+        enabled: true,
+        id,
+        from: from.to_string(),
+        to: to.to_string(),
+        speed_limit: None,
+        cost: None,
+    };
+    [
+        one_way(id.to_string(), from, to),
+        one_way(format!("{id}~r"), to, from),
+    ]
+}
+
+fn zone(id: &str, x0: f64, x1: f64) -> Zone {
+    Zone {
+        enabled: true,
+        id: id.to_string(),
+        label: None,
+        polygon: Polygon::new(vec![[x0, -5.0], [x1, -5.0], [x1, 5.0], [x0, 5.0]]),
+        tags: vec![],
+        rules_ref: None,
+        work_instruction_ref: None,
+    }
+}
+
+/// `A(0) — M(10) — B(20)`, one zone per node.
+fn runtime(with_robot: bool) -> FleetRuntime {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![node("A", 0.0), node("M", 10.0), node("B", 20.0)],
+        &[link("AM", "A", "M"), link("MB", "M", "B")].concat(),
+    );
+    let zones = vec![
+        zone("ZA", -5.0, 5.0),
+        zone("ZM", 5.0, 15.0),
+        zone("ZB", 15.0, 25.0),
+    ];
+    let mut rt = FleetRuntime::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, zones);
+    if with_robot {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let cfg = StubAdapterConfig::new(Uuid::new_v4(), caps, 7)
+            .with_position(0.0, 0.0, 0.0)
+            .with_max_velocity(8.0);
+        rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(cfg))));
+    }
+    rt
+}
+
+struct Fleet {
+    host: QueuedHost,
+    grpc: OrderGrpc,
+    handle: FleetServerHandle,
+    intake: Intake,
+}
+
+/// A running fleet whose intake and reports go through the ledger at `pool`.
+fn fleet(pool: &PgPool, with_robot: bool) -> Fleet {
+    let mut rt = runtime(with_robot);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let ledger = Ledger::from_pool(pool.clone());
+    let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    rt.set_host(Box::new(port));
+    let handle = spawn_fleet_loop(
+        rt,
+        Duration::from_millis(50),
+        None,
+        None,
+        None,
+        Some(outbox),
+    );
+    let intake = Intake::Ledger(ledger);
+    Fleet {
+        grpc: OrderGrpc::new(host.clone(), intake.clone()),
+        host,
+        handle,
+        intake,
+    }
+}
+
+fn transport(external_id: &str, destination: &str) -> SubmitOrderRequest {
+    SubmitOrderRequest {
+        envelope: Some(MessageEnvelope {
+            correlation_id: external_id.to_owned(),
+            ..Default::default()
+        }),
+        kind: OrderKind::Transport as i32,
+        source_zone_id: "A".to_owned(),
+        dest_zone_id: destination.to_owned(),
+        payload_type: "tote".to_owned(),
+        ..Default::default()
+    }
+}
+
+async fn submit(grpc: &OrderGrpc, request: SubmitOrderRequest) -> SubmitOrderResponse {
+    grpc.submit_order(Request::new(request))
+        .await
+        .expect("submit answers")
+        .into_inner()
+}
+
+async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(WAIT, async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+async fn orders_for(pool: &PgPool, external_id: &str) -> Vec<(Uuid, String)> {
+    sqlx::query_as(
+        "SELECT order_id, state FROM ledger.orders WHERE external_id = $1 ORDER BY received_at",
+    )
+    .bind(external_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// `(kind, body, upstream sent)` of an order's events, in sequence order.
+async fn events_of(pool: &PgPool, order_id: Uuid) -> Vec<(String, serde_json::Value, bool)> {
+    sqlx::query_as(
+        "SELECT kind, body, upstream_sent_at IS NOT NULL FROM ledger.order_events \
+         WHERE order_id = $1 ORDER BY seq",
+    )
+    .bind(order_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+// ───────────────────────── intake ─────────────────────────
+
+#[tokio::test]
+async fn an_accepted_order_is_in_the_ledger_before_the_receipt() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    // Nothing drains this queue: what the ledger holds is the handler's doing.
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc = OrderGrpc::new(
+        host.clone(),
+        Intake::Ledger(Ledger::from_pool(pool.clone())),
+    );
+    let ext = external_id();
+
+    let receipt = submit(&grpc, transport(&ext, "B")).await;
+    assert!(receipt.success, "{}", receipt.error_message);
+    assert_eq!(receipt.order_id, ext, "the receipt names the upstream's id");
+
+    let rows = orders_for(&pool, &ext).await;
+    assert_eq!(rows.len(), 1);
+    let (order_id, state) = &rows[0];
+    assert_eq!(state, "received");
+    let (host_system, source): (String, String) =
+        sqlx::query_as("SELECT host_system, source FROM ledger.orders WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (host_system.as_str(), source.as_str()),
+        ("simulator", "order_simulator")
+    );
+
+    let events = events_of(&pool, *order_id).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, "OrderReceived");
+    assert_eq!(events[0].1["external_id"], ext.as_str());
+    assert_eq!(events[0].1["destination"], "B");
+
+    // The queued order carries the ledger's id, so the tick takes it in under it.
+    let queued = host.clone().poll_orders().unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].order_id, Some(*order_id));
+}
+
+#[tokio::test]
+async fn the_same_resubmission_gets_the_same_receipt_and_writes_nothing() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc = OrderGrpc::new(
+        host.clone(),
+        Intake::Ledger(Ledger::from_pool(pool.clone())),
+    );
+    let ext = external_id();
+
+    let first = submit(&grpc, transport(&ext, "B")).await;
+    let again = submit(&grpc, transport(&ext, "B")).await;
+    assert!(first.success && again.success, "{}", again.error_message);
+    assert_eq!(first.order_id, again.order_id);
+
+    let rows = orders_for(&pool, &ext).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(events_of(&pool, rows[0].0).await.len(), 1);
+    assert_eq!(host.counts(), (1, 1), "the resubmission is not handed on");
+}
+
+/// A different order under a live external id is refused on its own; the held
+/// order keeps its status. Before the ledger the duplicate reached the tick,
+/// whose `Rejected(DuplicateOrder)` report overwrote the held order's status.
+#[tokio::test]
+async fn a_different_order_under_a_live_id_is_refused_and_the_held_one_keeps_its_status() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let fleet = fleet(&pool, true);
+    let ext = external_id();
+
+    assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
+    wait_until("the order to be under way", || {
+        fleet.host.status_of(&ext).is_some()
+    })
+    .await;
+    let held = fleet.host.status_of(&ext).unwrap();
+    assert_eq!(held.state, HostOrderState::Processing);
+
+    let refused = submit(&fleet.grpc, transport(&ext, "M")).await;
+    assert!(!refused.success);
+    assert_eq!(refused.error_message, DUPLICATE_ORDER_MESSAGE);
+
+    // Give the tick every chance to report on the duplicate, had it got there.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let now = fleet.host.status_of(&ext).unwrap();
+    assert_eq!(
+        now.order_id, held.order_id,
+        "the held order's status is untouched"
+    );
+    assert_ne!(now.state, HostOrderState::Rejected);
+    let rows = orders_for(&pool, &ext).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, held.order_id);
+    drop(fleet.handle);
+}
+
+#[tokio::test]
+async fn an_order_the_tick_refused_frees_its_external_id() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    // No robots: every order is refused `FleetNotReady`.
+    let fleet = fleet(&pool, false);
+    let ext = external_id();
+
+    assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
+    wait_until("the refusal", || fleet.host.status_of(&ext).is_some()).await;
+    assert_eq!(
+        fleet.host.status_of(&ext).unwrap().state,
+        HostOrderState::Rejected
+    );
+
+    // Published only after commit, so the ledger already says so.
+    let first: (String, bool) = sqlx::query_as(
+        "SELECT state, finished_at IS NOT NULL FROM ledger.orders WHERE external_id = $1",
+    )
+    .bind(&ext)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(first, ("rejected".to_owned(), true));
+
+    let resent = submit(&fleet.grpc, transport(&ext, "B")).await;
+    assert!(resent.success, "{}", resent.error_message);
+    let rows = orders_for(&pool, &ext).await;
+    assert_eq!(rows.len(), 2, "the resend is a new order");
+    assert_ne!(rows[0].0, rows[1].0);
+    drop(fleet.handle);
+}
+
+#[tokio::test]
+async fn without_a_ledger_an_order_is_refused_and_nothing_is_queued() {
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc = OrderGrpc::new(host.clone(), Intake::Unavailable);
+    let status = grpc
+        .submit_order(Request::new(transport(&external_id(), "B")))
+        .await
+        .expect_err("refused");
+    assert_eq!(status.code(), tonic::Code::Unavailable);
+    assert_eq!(status.message(), "order ledger unavailable");
+    assert_eq!(host.counts(), (0, 0));
+}
+
+#[tokio::test]
+async fn an_unreachable_ledger_refuses_intake() {
+    // Nothing listens on port 1; the pool fails on first use.
+    let pool = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy("postgresql://probe:probe@127.0.0.1:1/probe_fleet_test")
+        .unwrap();
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(Ledger::from_pool(pool)));
+    let status = grpc
+        .submit_order(Request::new(transport(&external_id(), "B")))
+        .await
+        .expect_err("refused");
+    assert_eq!(status.code(), tonic::Code::Unavailable);
+    assert_eq!(host.counts(), (0, 0));
+}
+
+// ───────────────────────── the tick's reports ─────────────────────────
+
+#[tokio::test]
+async fn a_full_lifecycle_is_written_in_order_and_published_after_commit() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let fleet = fleet(&pool, true);
+    let ext = external_id();
+
+    assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
+    wait_until("completion", || {
+        fleet
+            .host
+            .status_of(&ext)
+            .is_some_and(|r| r.state == HostOrderState::Completed)
+    })
+    .await;
+    let order_id = fleet.host.status_of(&ext).unwrap().order_id;
+
+    // The upstream has seen `Completed`, so its event is already committed.
+    let events = events_of(&pool, order_id).await;
+    let kinds: Vec<&str> = events.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(kinds, ["OrderReceived", "OrderStatus", "OrderStatus"]);
+    assert_eq!(events[1].1["state"], "Processing");
+    assert_eq!(events[2].1["state"], "Completed");
+    let (state, finished): (String, bool) = sqlx::query_as(
+        "SELECT state, finished_at IS NOT NULL FROM ledger.orders WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((state.as_str(), finished), ("completed", true));
+
+    // The snapshot and the sent marks follow in the writer's next rounds.
+    let settled = tokio::time::timeout(WAIT, async {
+        loop {
+            let (record_state, missions): (Option<String>, i32) = sqlx::query_as(
+                "SELECT record->'order'->>'state', jsonb_array_length(missions) \
+                 FROM ledger.orders WHERE order_id = $1",
+            )
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let sent = events_of(&pool, order_id).await.iter().all(|e| e.2);
+            if record_state.as_deref() == Some("Completed") && missions == 1 && sent {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(
+        settled.is_ok(),
+        "record, missions and sent marks never caught up"
+    );
+    drop(fleet.handle);
+}
+
+/// A TCP forwarder to the database that can be cut and restored.
+struct Proxy {
+    addr: SocketAddr,
+    down: Arc<AtomicBool>,
+    links: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+}
+
+impl Proxy {
+    async fn start(upstream: (String, u16)) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let down = Arc::new(AtomicBool::new(false));
+        let links = Arc::new(Mutex::new(Vec::new()));
+        let (accept_down, accept_links) = (Arc::clone(&down), Arc::clone(&links));
+        tokio::spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                if accept_down.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let upstream = upstream.clone();
+                let link = tokio::spawn(async move {
+                    if let Ok(mut server) =
+                        tokio::net::TcpStream::connect((upstream.0.as_str(), upstream.1)).await
+                    {
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                    }
+                });
+                accept_links.lock().unwrap().push(link);
+            }
+        });
+        Self { addr, down, links }
+    }
+
+    fn cut(&self) {
+        self.down.store(true, Ordering::SeqCst);
+        for link in self.links.lock().unwrap().drain(..) {
+            link.abort();
+        }
+    }
+
+    fn restore(&self) {
+        self.down.store(false, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn a_report_reaches_the_upstream_only_once_it_is_committed() {
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let proxied = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+    proxy.cut();
+
+    let ext = external_id();
+    let order_id = Uuid::new_v4();
+    let submitted =
+        probe_host_interface::HostOrder::new(&ext, "A", "B", "tote").with_order_id(order_id);
+    Ledger::from_pool(pool.clone())
+        .record_order(&submitted, "simulator", "order_simulator", None)
+        .await
+        .unwrap();
+
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (mut port, _outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
+    port.report_status(&OrderStatusReport::new(
+        &ext,
+        order_id,
+        HostOrderState::Processing,
+        1_234,
+    ))
+    .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(
+        host.status_of(&ext).is_none(),
+        "an unwritten report must not reach the upstream"
+    );
+    assert_eq!(
+        events_of(&pool, order_id).await.len(),
+        1,
+        "OrderReceived only"
+    );
+
+    proxy.restore();
+    wait_until("the held report to be published", || {
+        host.status_of(&ext).is_some()
+    })
+    .await;
+    let events = events_of(&pool, order_id).await;
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].0, "OrderStatus");
+    let sim_time: Option<i64> = sqlx::query_scalar(
+        "SELECT sim_time_ms FROM ledger.order_events WHERE order_id = $1 AND kind = 'OrderStatus'",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sim_time, Some(1_234));
+    let marked = tokio::time::timeout(WAIT, async {
+        while !events_of(&pool, order_id).await.iter().all(|e| e.2) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(marked.is_ok(), "upstream_sent_at never set");
+    assert_eq!(orders_for(&pool, &ext).await[0].1, "processing");
+}
+
+// ───────────────────────── console ─────────────────────────
+
+#[derive(serde::Serialize)]
+struct Claims {
+    sub: Uuid,
+    role: String,
+    token_type: &'static str,
+    exp: i64,
+    iat: i64,
+}
+
+fn token(sub: Uuid, role: &str) -> String {
+    let iat = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    encode(
+        &Header::new(Algorithm::HS256),
+        &Claims {
+            sub,
+            role: role.to_owned(),
+            token_type: "access",
+            exp: iat + 900,
+            iat,
+        },
+        &EncodingKey::from_secret(SECRET),
+    )
+    .unwrap()
+}
+
+async fn post_order(port: u16, json: &str, bearer: &str) -> (u16, String) {
+    let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let request = format!(
+        "POST /orders HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\
+         Authorization: Bearer {bearer}\r\n\r\n{json}",
+        json.len(),
+    );
+    socket.write_all(request.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    socket.read_to_end(&mut raw).await.unwrap();
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let status = text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap();
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+#[tokio::test]
+async fn a_console_order_is_written_with_who_placed_it() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let fleet = fleet(&pool, true);
+    let app = ws_router(
+        fleet.handle.updates.clone(),
+        Arc::new(WsAuth::from_secret(SECRET)),
+        ReplaySources::default(),
+        fleet.handle.commands.clone(),
+        fleet.intake.clone(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let sub = Uuid::new_v4();
+    let (status, body) = post_order(
+        port,
+        r#"{"kind":"transport","origin":"A","destination":"B","payload_type":"box"}"#,
+        &token(sub, "Operator"),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let receipt: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(receipt["accepted"], true, "{body}");
+    let order_id = Uuid::parse_str(receipt["order_id"].as_str().unwrap()).unwrap();
+
+    let (host_system, source): (String, String) =
+        sqlx::query_as("SELECT host_system, source FROM ledger.orders WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .expect("the receipt's id is the ledger's");
+    assert_eq!(
+        (host_system.as_str(), source.as_str()),
+        ("console", "console")
+    );
+    let (actor_sub, actor_role): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT actor_sub, actor_role FROM ledger.order_events \
+         WHERE order_id = $1 AND kind = 'OrderReceived'",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(actor_sub, Some(sub.to_string()));
+    assert_eq!(actor_role.as_deref(), Some("Operator"));
+
+    // A console order has no upstream report; its state follows the snapshots.
+    let followed = tokio::time::timeout(WAIT, async {
+        loop {
+            let state: String =
+                sqlx::query_scalar("SELECT state FROM ledger.orders WHERE order_id = $1")
+                    .bind(order_id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            if state == "completed" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(
+        followed.is_ok(),
+        "the console order's row never reached completed"
+    );
+    drop(fleet.handle);
+}

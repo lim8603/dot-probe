@@ -25,7 +25,10 @@
 //! cycle, so the console always has a robot moving through the graph without an operator
 //! submitting missions by hand.
 //!
-//! Work enters as an order. Submit one with grpcurl on a plaintext build, e.g.:
+//! Work enters as an order, and an order is accepted only once the ledger at
+//! `FLEET_LEDGER_DATABASE_URL` holds it (ADR-077). Without a reachable ledger the
+//! fleet refuses orders (`UNAVAILABLE`); `FLEET_LEDGER=off` accepts them in memory
+//! only, for development. Submit one with grpcurl on a plaintext build, e.g.:
 //!
 //! ```text
 //! grpcurl -plaintext -d '{"source_zone_id":"N-WH-N","dest_zone_id":"N-SHIP"}' \
@@ -48,7 +51,8 @@ use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
-use probe_fleet_server::ledger::{self, Ledger};
+use probe_fleet_server::ledger::{self, Intake, Ledger};
+use probe_fleet_server::ledger_outbox;
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::persist::{RecoveryPolicy, SqlitePersist};
 use probe_fleet_server::runtime::FleetRuntime;
@@ -657,6 +661,54 @@ fn wire_persistence(
     Ok(())
 }
 
+/// What an intake without a ledger does, for the banner.
+const REFUSING: &str = "new orders are refused (UNAVAILABLE) so the upstream keeps and resends \
+     them; robot control continues. FLEET_LEDGER=off accepts orders without a ledger \
+     (development only)";
+
+/// How order intake stands with the ledger (ADR-077), announced in the banner.
+///
+/// `FLEET_LEDGER=off` is the only way to accept orders without one; otherwise
+/// a missing or unreachable ledger refuses intake rather than accepting orders
+/// it cannot keep.
+async fn order_intake() -> Result<Intake, Box<dyn std::error::Error + Send + Sync>> {
+    match std::env::var("FLEET_LEDGER").ok().as_deref() {
+        None => {}
+        Some(v) if v.eq_ignore_ascii_case("off") => {
+            eprintln!(
+                "order ledger: OFF (FLEET_LEDGER=off) — !!! VOLATILE INTAKE: accepted orders \
+                 live in memory only and are lost on restart; development and tests only !!!"
+            );
+            return Ok(Intake::Volatile);
+        }
+        Some(v) => return Err(format!("FLEET_LEDGER=`{v}`: only `off` is recognised").into()),
+    }
+    Ok(match open_ledger().await {
+        Some(ledger) => Intake::Ledger(ledger),
+        None => Intake::Unavailable,
+    })
+}
+
+/// Order intake: the gRPC `OrderService` writes to the ledger and pushes into
+/// the returned queue, and the tick takes the orders in. Always wired: an
+/// upstream that cannot reach us is different from a fleet that cannot receive.
+/// With a ledger, the tick's reports reach the queue only once the ledger holds
+/// them, through the returned outbox.
+fn wire_order_host(
+    runtime: &mut FleetRuntime,
+    intake: &Intake,
+) -> (QueuedHost, Option<ledger_outbox::OutboxHandle>) {
+    let order_host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    if let Intake::Ledger(ledger) = intake {
+        let (host, outbox) = ledger_outbox::spawn(ledger, order_host.clone());
+        runtime.set_host(Box::new(host));
+        (order_host, Some(outbox))
+    } else {
+        runtime.set_host(Box::new(order_host.clone()));
+        (order_host, None)
+    }
+}
+
 /// Open the order ledger named by `FLEET_LEDGER_DATABASE_URL` (ADR-077).
 ///
 /// Unset, unreachable or unmigratable is a loud banner, not a startup error:
@@ -665,9 +717,7 @@ fn wire_persistence(
 /// announced here.
 async fn open_ledger() -> Option<Ledger> {
     let Ok(url) = std::env::var("FLEET_LEDGER_DATABASE_URL") else {
-        eprintln!(
-            "order ledger: UNAVAILABLE (FLEET_LEDGER_DATABASE_URL unset) — accepted orders are not durable"
-        );
+        eprintln!("order ledger: UNAVAILABLE (FLEET_LEDGER_DATABASE_URL unset) — {REFUSING}");
         return None;
     };
     let target = ledger::describe_url(&url);
@@ -677,9 +727,7 @@ async fn open_ledger() -> Option<Ledger> {
             Some(ledger)
         }
         Err(e) => {
-            eprintln!(
-                "order ledger: UNAVAILABLE at {target} ({e}) — accepted orders are not durable"
-            );
+            eprintln!("order ledger: UNAVAILABLE at {target} ({e}) — {REFUSING}");
             None
         }
     };
@@ -958,14 +1006,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // order intake so a reloaded order is present on re-sync.
     wire_persistence(&mut runtime)?;
 
-    // Bound for the process lifetime so the pool stays open.
-    let _ledger = open_ledger().await;
+    let intake = order_intake().await?;
 
-    // Order intake: the gRPC `OrderService` pushes here and the tick takes the
-    // orders in. Always wired: an upstream that cannot reach us is different from a
-    // fleet that cannot receive.
-    let order_host = QueuedHost::new("order-sim", HostSystem::Simulator);
-    runtime.set_host(Box::new(order_host.clone()));
+    let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
 
     // Fleet → Solution: forward update-ready signals. Wired only when
     // `FLEET_SOLUTION_SIGNAL_ADDR` names a Solution; otherwise signals drop.
@@ -1005,6 +1048,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         event_stream.clone(),
         recorder,
         ops_index,
+        outbox,
     );
     if let Some(connector) = conduit {
         handle = handle.with_conduit(connector);
@@ -1061,7 +1105,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             timeline_db,
             retention,
         },
-        order_host,
+        probe_fleet_server::serve::OrderIntake {
+            queue: order_host,
+            intake,
+        },
         transport,
     )
     .await

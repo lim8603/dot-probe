@@ -149,8 +149,16 @@ Fleet applies them itself on boot — there is no separate migrate step.
 
 | Variable | Meaning |
 |---|---|
-| `FLEET_LEDGER_DATABASE_URL` | The order ledger, e.g. `postgresql://probe:probe@localhost:5433/probe_fleet`. Unset or unreachable prints `order ledger: UNAVAILABLE` and the Fleet still boots |
+| `FLEET_LEDGER_DATABASE_URL` | The order ledger, e.g. `postgresql://probe:probe@localhost:5433/probe_fleet`. Unset or unreachable at boot prints `order ledger: UNAVAILABLE`: the Fleet boots and drives robots, but refuses every new order (gRPC `UNAVAILABLE`, `POST /orders` 503) so the upstream keeps it and resends |
+| `FLEET_LEDGER` | `off` accepts orders without a ledger, in memory only — lost on restart. Development and tests only; the banner says `order ledger: OFF … VOLATILE INTAKE`. Any other value is a startup error |
 | `FLEET_HISTORY_DATABASE_URL` | The ops-history database. Defaults to the ledger URL; set it to split a heavy site onto a second instance |
+
+An order is accepted only once its `ledger.orders` row and `OrderReceived`
+event are committed; resending the same order under the same external id gets
+the same receipt, a different order under a live external id is refused
+(`DUPLICATE_ORDER: …`). The tick's status reports are written as
+`OrderStatus` events first and reach `GetOrderStatus` / `StreamOrderStatus`
+only after the commit; while the ledger is down they are held and retried.
 
 The first start on an empty volume also creates `probe_fleet_test` for the
 ledger integration suite (`deploy/timescale/010_create_test_database.sql`). A
@@ -217,7 +225,7 @@ The Fleet ledger suite follows the same rules against its own database:
 
 ```bash
 export TEST_FLEET_DATABASE_URL=postgresql://probe:probe@localhost:5433/probe_fleet_test
-cargo test -p probe-fleet-server --features serve --test ledger_schema
+cargo test -p probe-fleet-server --features serve --test ledger_schema --test ledger_intake
 ```
 
 `PROBE_REQUIRE_DB=1` makes a run that forgot `TEST_DATABASE_URL` fail instead of
