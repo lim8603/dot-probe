@@ -1206,8 +1206,9 @@ async fn stop(
     }
     // Asked again while stopping: ask the fleet again (an immediate request
     // escalates a graceful stop) and report where it stands.
+    let simulation = crate::solution_stop::runs_as_simulation(&current.lifecycle);
     if current.state == "Stopping" {
-        settle_with_fleet(&state, &user, &ip, id, immediate).await?;
+        settle_with_fleet(&state, &user, &ip, id, simulation, immediate).await?;
         let row = fetch(&state, id).await?;
         return Ok(json_with_version_etag(row.version, row));
     }
@@ -1238,39 +1239,30 @@ async fn stop(
         return Ok(json_with_version_etag(row.version, row));
     }
 
-    // ① Stopping the solution is what stops the simulator (ADR-070): take the
-    // scenario back first, so no new order is published while the fleet drains.
-    // Only a simulation run has a scenario out there.
-    if current.state == "Running(Simulation)" {
-        match crate::ordersim_client::release_simulation(id).await {
-            Ok(Some(o)) => tracing::info!(
-                solution = %id,
-                applied = o.applied,
-                "took the simulation scenario back"
-            ),
-            Ok(None) => {}
-            Err(e) => return Err(ApiError::Conflict(format!("solution stopping, but {e}"))),
-        }
-    }
-    // ② The fleet drains and lets the solution go. ③ (the robot simulator) waits
-    // for `SimulatorSwitchService` (MS-006 stage C).
-    settle_with_fleet(&state, &user, &ip, id, immediate).await?;
+    // ① Stopping the solution is what stops the simulator (ADR-070): the
+    // scenario goes back first, so no new order is published while ② the fleet
+    // drains. ③ (the robot simulator) waits for `SimulatorSwitchService`
+    // (MS-006 stage C).
+    settle_with_fleet(&state, &user, &ip, id, simulation, immediate).await?;
     let row = fetch(&state, id).await?;
     Ok(json_with_version_etag(row.version, row))
 }
 
-/// Ask the fleet to stop for `id` and settle `Stopped` once it has let the
-/// solution go. A fleet out of reach does not block the stop (PROP-003 D5 S4):
-/// the solution stays `Stopping`, the failure is audited, and the stop worker
-/// asks again.
+/// Ask for the stop of `id` ([`crate::solution_stop::ask`]) and settle
+/// `Stopped` once the fleet has let the solution go. A fleet out of reach does
+/// not block the stop (PROP-003 D5 S4): the solution stays `Stopping`, the
+/// failure is audited, and the stop worker asks again. A scenario not taken
+/// back is reported as a conflict; the worker asks for it again too.
 async fn settle_with_fleet(
     state: &AppState,
     user: &AuthUser,
     ip: &ClientIp,
     id: Uuid,
+    simulation: bool,
     immediate: bool,
 ) -> ApiResult<()> {
-    match crate::fleet_client::shutdown_fleet(id, immediate).await {
+    use crate::solution_stop::StopAskError;
+    match crate::solution_stop::ask(id, simulation, immediate).await {
         Ok(None) => {
             crate::solution_stop::mark_stopped(&state.pool, id).await?;
         }
@@ -1282,7 +1274,10 @@ async fn settle_with_fleet(
             blocking_missions = progress.blocking_missions,
             "the fleet is draining"
         ),
-        Err(e) => {
+        Err(StopAskError::Scenario(e)) => {
+            return Err(ApiError::Conflict(format!("solution stopping, but {e}")));
+        }
+        Err(StopAskError::Fleet(e)) => {
             tracing::warn!(solution = %id, error = %e, "the fleet does not answer the stop");
             audit::record(
                 &state.pool,
