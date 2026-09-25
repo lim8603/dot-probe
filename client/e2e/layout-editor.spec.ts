@@ -328,7 +328,6 @@ test('layout editor - draw zone -> edit properties -> save -> stored on the serv
   expect(doc.data.zones[0].name).toBe('픽존 A');
   expect(doc.data.zones[0].taxonomy).toBe('charge');
   expect(doc.data.zones[0].polygon.length).toBeGreaterThanOrEqual(3);
-
 });
 
 test('layout editor - undo/redo reverts a drawing', async ({ page, request }) => {
@@ -369,7 +368,6 @@ test('layout editor - undo/redo reverts a drawing', async ({ page, request }) =>
 
   await page.getByRole('button', { name: '다시 실행' }).click();
   await expect(zoneCount).toHaveText('2');
-
 });
 
 test('layout editor - unsaved changes are confirmed before leaving and "Close" returns to the solution', async ({
@@ -471,7 +469,6 @@ test('layout editor - place nodes -> connect a link -> save -> stored on the ser
   await page.getByRole('button', { name: '되돌리기' }).click();
   await expect(nodeCount).toHaveText('2');
   await expect(linkCount).toHaveText('1');
-
 });
 
 test('layout editor - place ports and equipment -> save -> stored on the server', async ({ page, request }) => {

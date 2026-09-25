@@ -467,7 +467,7 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
     const state = (await (
       await request.get(`/api/v1/maps/${map.id}/version-jobs/${job.id}`, auth)
     ).json()) as { status: string; map_version_id?: string };
-    if (state.status === 'failed') throw new Error('배경 발행 실패');
+    if (state.status === 'failed') throw new Error('background publish failed');
     if (state.map_version_id) break;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }

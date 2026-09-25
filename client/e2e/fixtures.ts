@@ -149,34 +149,34 @@ function createCleanup(request: APIRequestContext): Cleanup {
 
   /** Force-deletes the tracked names in ownership order; does nothing when nothing is tracked. */
   async function purge() {
-      if (tracked.length === 0) return;
+    if (tracked.length === 0) return;
 
-      const token = await apiToken(request);
-      const byEntity = new Map<TrackableEntity, Set<string>>();
-      for (const { entity, name } of tracked) {
-        const names = byEntity.get(entity) ?? new Set<string>();
-        names.add(name);
-        byEntity.set(entity, names);
-      }
+    const token = await apiToken(request);
+    const byEntity = new Map<TrackableEntity, Set<string>>();
+    for (const { entity, name } of tracked) {
+      const names = byEntity.get(entity) ?? new Set<string>();
+      names.add(name);
+      byEntity.set(entity, names);
+    }
 
-      const ordered = [...byEntity.keys()].sort(
-        (a, b) => ENTITIES[a].order - ENTITIES[b].order,
-      );
-      const failures: string[] = [];
-      for (const entity of ordered) {
-        const names = [...(byEntity.get(entity) ?? [])];
-        const ids = await resolveIds(request, token, entity, names);
-        for (const id of ids) {
-          const res = await request.delete(forceDeletePath(entity, id), {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          // 404 means the server lacks the feature. auth.setup catches that first, but a server
-          // swapped mid-run must not pass silently either.
-          if (!res.ok()) failures.push(`${entity}/${id} → ${res.status()}`);
-        }
+    const ordered = [...byEntity.keys()].sort(
+      (a, b) => ENTITIES[a].order - ENTITIES[b].order,
+    );
+    const failures: string[] = [];
+    for (const entity of ordered) {
+      const names = [...(byEntity.get(entity) ?? [])];
+      const ids = await resolveIds(request, token, entity, names);
+      for (const id of ids) {
+        const res = await request.delete(forceDeletePath(entity, id), {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        // 404 means the server lacks the feature. auth.setup catches that first, but a server
+        // swapped mid-run must not pass silently either.
+        if (!res.ok()) failures.push(`${entity}/${id} → ${res.status()}`);
       }
-      // Swallowing cleanup failures brings back what this fixture exists to prevent: leftovers piling up unnoticed.
-      expect(failures, `force delete failed; leftovers remain in the dev DB`).toEqual([]);
+    }
+    // Swallowing cleanup failures brings back what this fixture exists to prevent: leftovers piling up unnoticed.
+    expect(failures, `force delete failed; leftovers remain in the dev DB`).toEqual([]);
   }
 
   return {

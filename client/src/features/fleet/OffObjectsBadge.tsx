@@ -59,53 +59,53 @@ export default function OffObjectsBadge({
   const off = rows.filter((r) => !r.enabled);
 
   const pill = (
-      <Paper
-        elevation={3}
-        data-off-badge={off.length}
-        onClick={(e) => setAnchor(e.currentTarget)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            setAnchor(e.currentTarget);
-          }
-        }}
-        sx={{
-          ...(slot
-            ? { boxShadow: 'none' }
-            : {
-                // Fallback position without the bar: above the minimap in the lower left.
-                position: 'absolute',
-                left: 12,
-                bottom: 250,
-                zIndex: 3,
-              }),
-          height: 25,
-          px: '10px',
-          flex: 'none',
-          whiteSpace: 'nowrap',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          borderRadius: '13px',
-          fontSize: '11.5px',
-          fontWeight: 700,
-          fontVariantNumeric: 'tabular-nums',
-          bgcolor: 'transparent',
-          // Solid warning outline when something is disabled (the label carries the meaning, color
-          // assists); a quiet grey dashed outline at 0, the usual state.
-          ...(off.length > 0
-            ? { color: 'warning.main', border: '1px solid', borderColor: 'warning.main' }
-            : { color: 'text.secondary', border: '1px dashed', borderColor: 'text.disabled' }),
-        }}
-      >
-        <span>
-          {off.length > 0
-            ? t('override.offPillCount', { count: off.length })
-            : t('override.offListEmpty')}
-        </span>
-      </Paper>
+    <Paper
+      elevation={3}
+      data-off-badge={off.length}
+      onClick={(e) => setAnchor(e.currentTarget)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setAnchor(e.currentTarget);
+        }
+      }}
+      sx={{
+        ...(slot
+          ? { boxShadow: 'none' }
+          : {
+              // Fallback position without the bar: above the minimap in the lower left.
+              position: 'absolute',
+              left: 12,
+              bottom: 250,
+              zIndex: 3,
+            }),
+        height: 25,
+        px: '10px',
+        flex: 'none',
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        borderRadius: '13px',
+        fontSize: '11.5px',
+        fontWeight: 700,
+        fontVariantNumeric: 'tabular-nums',
+        bgcolor: 'transparent',
+        // Solid warning outline when something is disabled (the label carries the meaning, color
+        // assists); a quiet grey dashed outline at 0, the usual state.
+        ...(off.length > 0
+          ? { color: 'warning.main', border: '1px solid', borderColor: 'warning.main' }
+          : { color: 'text.secondary', border: '1px dashed', borderColor: 'text.disabled' }),
+      }}
+    >
+      <span>
+        {off.length > 0
+          ? t('override.offPillCount', { count: off.length })
+          : t('override.offListEmpty')}
+      </span>
+    </Paper>
   );
 
   return (
