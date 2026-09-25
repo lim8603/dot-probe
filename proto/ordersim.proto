@@ -9,10 +9,9 @@ import "order.proto";
 // Consumer: Solution Management Server
 //
 // Second consumer of the SyncFleet idiom (ADR-039 → ADR-043): whole snapshot,
-// hash no-op, push on save. Deliberately NOT in `probe.simulation` — that
-// package is the robot-simulation axis (virtual robots, fidelity);
-// folding the order simulator in would put two different simulators behind
-// one name (ADR-017).
+// hash no-op, push on save. Its own package: the robot simulator is a different
+// simulator (virtual robots, fidelity) and gets its own contract when it leaves
+// the fleet process (MS-006, ADR-070).
 
 service OrderSimSyncService {
   // Replace the simulator's scenario — the active simulation job's execution

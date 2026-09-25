@@ -8,19 +8,9 @@ pub mod common {
     tonic::include_proto!("probe.common");
 }
 
-/// `SolutionService` — solution lifecycle, `WorldPack` distribution, OTA.
-pub mod solution {
-    tonic::include_proto!("probe.solution");
-}
-
-/// `FleetService` — fleet start/stop, mission, status, run bundle.
+/// `FleetService` — fleet start/stop, master-data sync, run bundle, update loopback.
 pub mod fleet {
     tonic::include_proto!("probe.fleet");
-}
-
-/// `SimulationService` — simulation session management.
-pub mod simulation {
-    tonic::include_proto!("probe.simulation");
 }
 
 /// Agent upper axis: the discovery payloads, `AgentControlService` (status, host

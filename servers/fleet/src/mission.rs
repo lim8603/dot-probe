@@ -24,7 +24,7 @@ pub enum MissionState {
     Completed,
     /// An unrecoverable task failure ended the mission.
     Failed,
-    /// Cancelled by an operator (gRPC `CancelMission`). See ADR-015 §10.
+    /// Cancelled, by its order's cancellation or by the fleet itself. See ADR-015 §10.
     Cancelled,
 }
 

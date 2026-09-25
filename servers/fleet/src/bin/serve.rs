@@ -25,11 +25,11 @@
 //! cycle, so the console always has a robot moving through the graph without an operator
 //! submitting missions by hand.
 //!
-//! Submit a mission with grpcurl on a plaintext build, e.g.:
+//! Work enters as an order. Submit one with grpcurl on a plaintext build, e.g.:
 //!
 //! ```text
-//! grpcurl -plaintext -d '{"mission_spec_json":"{...}"}' \
-//!   127.0.0.1:21061 probe.fleet.FleetService/SubmitMission
+//! grpcurl -plaintext -d '{"source_zone_id":"N-WH-N","dest_zone_id":"N-SHIP"}' \
+//!   127.0.0.1:21061 probe.order.OrderService/SubmitOrder
 //! ```
 //!
 //! Build/run needs protoc and the `serve` feature:

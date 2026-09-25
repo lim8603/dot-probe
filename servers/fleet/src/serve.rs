@@ -131,13 +131,6 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<FleetStatusSnapshot>,
     },
-    /// Query one mission's status; `None` if unknown.
-    MissionStatus {
-        /// The mission to query.
-        mission_id: Uuid,
-        /// Reply channel.
-        reply: oneshot::Sender<Option<MissionStatusData>>,
-    },
     /// Stop the fleet tick loop and its Actors (graceful).
     Shutdown {
         /// Acknowledged once the loop is stopping.
@@ -150,7 +143,7 @@ pub enum ServerCommand {
 // `serve::FleetUpdate` paths.
 pub use crate::wire::{FleetEvent, FleetUpdate, MissionLive, RobotLive};
 
-/// A status snapshot answered for `GetFleetStatus`.
+/// A status snapshot of the fleet: robots and active missions.
 #[derive(Clone, Debug)]
 pub struct FleetStatusSnapshot {
     /// Latest robot snapshots.
@@ -159,7 +152,7 @@ pub struct FleetStatusSnapshot {
     pub missions: Vec<MissionSummaryData>,
 }
 
-/// One active mission's summary (for `GetFleetStatus`).
+/// One active mission's summary.
 #[derive(Clone, Copy, Debug)]
 pub struct MissionSummaryData {
     /// Mission id.
@@ -170,17 +163,6 @@ pub struct MissionSummaryData {
     pub total_tasks: usize,
     /// Completed tasks.
     pub completed_tasks: usize,
-}
-
-/// One mission's detailed status (for `GetMissionStatus`).
-#[derive(Clone, Debug)]
-pub struct MissionStatusData {
-    /// Mission id.
-    pub id: Uuid,
-    /// Lifecycle state.
-    pub state: crate::mission::MissionState,
-    /// Per-task state (`task_id`, state name).
-    pub tasks: Vec<(Uuid, String)>,
 }
 
 /// Handle to a running fleet loop: send commands, subscribe to updates.
@@ -641,42 +623,10 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
                 missions,
             });
         }
-        ServerCommand::MissionStatus { mission_id, reply } => {
-            let mid = crate::ids::MissionId::from_uuid(mission_id);
-            let data =
-                runtime
-                    .missions()
-                    .iter()
-                    .find(|m| m.id() == mid)
-                    .map(|m| MissionStatusData {
-                        id: mission_id,
-                        state: m.state(),
-                        tasks: m
-                            .dag()
-                            .tasks()
-                            .iter()
-                            .map(|t| (t.id().as_uuid(), task_label(t.state()).to_string()))
-                            .collect(),
-                    });
-            let _ = reply.send(data);
-        }
         // Intercepted by the loop before reaching here; ack defensively.
         ServerCommand::Shutdown { reply } => {
             let _ = reply.send(());
         }
-    }
-}
-
-/// Map a task state to the proto `TaskSummary.state` vocabulary
-/// (`queued / running / completed / failed`, plus `cancelled`).
-fn task_label(state: crate::task::TaskState) -> &'static str {
-    use crate::task::TaskState;
-    match state {
-        TaskState::Pending | TaskState::Assigned => "queued",
-        TaskState::Dispatched | TaskState::InProgress => "running",
-        TaskState::Completed => "completed",
-        TaskState::Failed => "failed",
-        TaskState::Cancelled => "cancelled",
     }
 }
 
@@ -737,37 +687,24 @@ use probe_proto::fleet::fleet_service_server::{FleetService, FleetServiceServer}
 use probe_proto::fleet::sync_fleet_request::Snapshot as ProtoSnapshot;
 use probe_proto::fleet::{
     ApplyMode as ProtoApplyMode,
-    CancelMissionRequest,
-    CancelMissionResponse,
     FetchPackRequest,
     FetchPackResponse,
-    FleetState,
-    FleetStatus,
-    GetFleetStatusRequest,
-    GetMissionStatusRequest,
     GetRunBundleRequest,
     InitFleetRequest,
     InitFleetResponse,
     JobTemplateConfig,
     ListRunBundlesRequest,
     ListRunBundlesResponse,
-    MissionState as ProtoMissionState,
-    MissionStatus,
-    MissionSummary,
     PayloadDeadline,
     RobotConfig,
-    RobotSummary,
     RunBundleResponse,
     ShutdownFleetRequest,
     // `RobotRoster` is only used by the tests; importing it here warns as unused.
     ShutdownFleetResponse,
     SoftwareUpdateInstalledRequest,
     SoftwareUpdateInstalledResponse,
-    SubmitMissionRequest,
-    SubmitMissionResponse,
     SyncFleetRequest,
     SyncFleetResponse,
-    TaskSummary,
 };
 use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
 use probe_proto::order::{
@@ -778,41 +715,7 @@ use probe_proto::order::{
 };
 use tonic::{Request, Response, Status};
 
-use crate::mission::MissionState;
 use crate::order::OrderIntent;
-use probe_fleet_interface::RobotRunState;
-
-/// Map a domain mission state to the proto enum.
-fn proto_mission_state(state: MissionState) -> i32 {
-    let s = match state {
-        MissionState::Created => ProtoMissionState::MissionQueued,
-        MissionState::Running => ProtoMissionState::MissionActive,
-        MissionState::Completed => ProtoMissionState::MissionCompleted,
-        MissionState::Cancelled => ProtoMissionState::MissionCancelled,
-        MissionState::Failed => ProtoMissionState::MissionFailed,
-    };
-    s as i32
-}
-
-fn robot_summary(s: &RobotSnapshot) -> RobotSummary {
-    RobotSummary {
-        robot_id: s.robot_id.to_string(),
-        serial_number: String::new(),
-        position: Some(probe_proto::common::Pose {
-            x: s.x,
-            y: s.y,
-            theta: s.theta,
-            z: None,
-            map_id: None,
-        }),
-        battery_soc: s.health.battery * 100.0,
-        // The proto field is named for the operating mode and carries it.
-        operating_mode: format!("{:?}", s.mode),
-        current_task_id: s.current_task.map(|t| t.to_string()).unwrap_or_default(),
-        // Only `Navigating` counts as driving.
-        driving: matches!(s.run_state, RobotRunState::Navigating),
-    }
-}
 
 /// gRPC `OrderService` (`proto/order.proto`) — the door the Order Simulation
 /// server and any real MES/WMS knock on.
@@ -1360,68 +1263,6 @@ fn payloads_from_configs(
 
 #[tonic::async_trait]
 impl FleetService for FleetGrpc {
-    async fn submit_mission(
-        &self,
-        request: Request<SubmitMissionRequest>,
-    ) -> Result<Response<SubmitMissionResponse>, Status> {
-        let req = request.into_inner();
-        let mission: Mission = serde_json::from_str(&req.mission_spec_json)
-            .map_err(|e| Status::invalid_argument(format!("invalid mission_spec_json: {e}")))?;
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::SubmitMission {
-                mission: Box::new(mission),
-                reply: tx,
-            })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        let result = rx.await.map_err(|_| Status::internal("no reply"))?;
-        Ok(Response::new(match result {
-            Ok(id) => SubmitMissionResponse {
-                envelope: None,
-                success: true,
-                mission_id: id.to_string(),
-                error_message: String::new(),
-            },
-            Err(e) => SubmitMissionResponse {
-                envelope: None,
-                success: false,
-                mission_id: String::new(),
-                error_message: e,
-            },
-        }))
-    }
-
-    async fn cancel_mission(
-        &self,
-        request: Request<CancelMissionRequest>,
-    ) -> Result<Response<CancelMissionResponse>, Status> {
-        let req = request.into_inner();
-        let mission_id = Uuid::parse_str(&req.mission_id)
-            .map_err(|e| Status::invalid_argument(format!("invalid mission_id: {e}")))?;
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::CancelMission {
-                mission_id,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        let result = rx.await.map_err(|_| Status::internal("no reply"))?;
-        Ok(Response::new(match result {
-            Ok(()) => CancelMissionResponse {
-                envelope: None,
-                success: true,
-                error_message: String::new(),
-            },
-            Err(e) => CancelMissionResponse {
-                envelope: None,
-                success: false,
-                error_message: e,
-            },
-        }))
-    }
-
     async fn software_update_installed(
         &self,
         request: Request<SoftwareUpdateInstalledRequest>,
@@ -1457,36 +1298,6 @@ impl FleetService for FleetGrpc {
             } else {
                 "no_held_update".to_owned()
             },
-        }))
-    }
-
-    async fn get_fleet_status(
-        &self,
-        _request: Request<GetFleetStatusRequest>,
-    ) -> Result<Response<FleetStatus>, Status> {
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::Status { reply: tx })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        let snapshot = rx.await.map_err(|_| Status::internal("no reply"))?;
-        Ok(Response::new(FleetStatus {
-            envelope: None,
-            solution_id: String::new(),
-            state: FleetState::FleetRunning as i32,
-            robots: snapshot.robots.iter().map(robot_summary).collect(),
-            active_missions: snapshot
-                .missions
-                .iter()
-                .map(|m| MissionSummary {
-                    mission_id: m.id.to_string(),
-                    state: proto_mission_state(m.state),
-                    total_tasks: i32::try_from(m.total_tasks).unwrap_or(i32::MAX),
-                    completed_tasks: i32::try_from(m.completed_tasks).unwrap_or(i32::MAX),
-                })
-                .collect(),
-            // TODO: aggregate the KPIs (makespan, utilization, autonomy).
-            kpi: None,
         }))
     }
 
@@ -1658,45 +1469,6 @@ impl FleetService for FleetGrpc {
         Ok(Response::new(ShutdownFleetResponse {
             envelope: None,
             success: true,
-            error_message: String::new(),
-        }))
-    }
-
-    async fn get_mission_status(
-        &self,
-        request: Request<GetMissionStatusRequest>,
-    ) -> Result<Response<MissionStatus>, Status> {
-        let req = request.into_inner();
-        let mission_id = Uuid::parse_str(&req.mission_id)
-            .map_err(|e| Status::invalid_argument(format!("invalid mission_id: {e}")))?;
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::MissionStatus {
-                mission_id,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        let data = rx
-            .await
-            .map_err(|_| Status::internal("no reply"))?
-            .ok_or_else(|| Status::not_found("unknown mission"))?;
-        let completed = data.tasks.iter().filter(|(_, s)| s == "completed").count();
-        Ok(Response::new(MissionStatus {
-            envelope: None,
-            mission_id: data.id.to_string(),
-            state: proto_mission_state(data.state),
-            total_tasks: i32::try_from(data.tasks.len()).unwrap_or(i32::MAX),
-            completed_tasks: i32::try_from(completed).unwrap_or(i32::MAX),
-            tasks: data
-                .tasks
-                .iter()
-                .map(|(id, state)| TaskSummary {
-                    task_id: id.to_string(),
-                    assigned_robot_id: String::new(),
-                    state: state.clone(),
-                })
-                .collect(),
             error_message: String::new(),
         }))
     }
