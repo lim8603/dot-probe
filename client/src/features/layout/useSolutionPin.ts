@@ -24,8 +24,6 @@ export interface SolutionPin {
    */
   mapVersionId: string | null;
   mapName: string;
-  /** First 8 characters of the solution's world pack hash (not a background hash). */
-  shortHash: string;
   /**
    * Owning organization; filters the protocol catalog (standard + this organization) that port
    * cards read (ADR-063).
@@ -40,7 +38,6 @@ const EMPTY: SolutionPin = {
   mapId: null,
   mapVersionId: null,
   mapName: '',
-  shortHash: '',
   organizationId: null,
   loading: true,
 };
@@ -72,7 +69,6 @@ export function useSolutionPin(solutionId: string | undefined): SolutionPin {
           mapId: solution.map_id,
           mapVersionId: solution.map_version_id ?? null,
           mapName,
-          shortHash: (solution.world_pack_hash ?? '').slice(0, 8),
           organizationId: solution.organization_id ?? null,
           loading: false,
         });

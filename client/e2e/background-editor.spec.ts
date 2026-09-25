@@ -387,8 +387,9 @@ test('background editor -> repin - drag an endpoint + save v2, the solution keep
 
   const listed = (await (
     await request.get(`/api/v1/maps/${mapId}/versions?sort=version_no:desc`, auth)
-  ).json()) as { items: Array<{ id: string; version_no: number }> };
+  ).json()) as { items: Array<{ id: string; version_no: number; content_hash: string }> };
   const v2 = listed.items[0].id;
+  const v2Hash = listed.items[0].content_hash.slice(0, 8);
   expect(listed.items.map((v) => v.version_no)).toEqual([2, 1]);
 
   // ── No silent propagation: a new version leaves the solution pinned to v1 ──
@@ -417,4 +418,10 @@ test('background editor -> repin - drag an endpoint + save v2, the solution keep
   await page.goto(`/solutions/${solution.id}/layout`);
   await expect.poll(() => tiles.some((url) => url.includes(`/versions/${v2}/tiles/`)), { timeout: 20_000 }).toBe(true);
   expect(tiles.filter((url) => url.includes(`/versions/${v1}/tiles/`))).toEqual([]);
+
+  // The header names the pinned version; its tooltip is that version's content hash.
+  const pinLabel = page.getByTestId('background-pin');
+  await expect(pinLabel).toContainText('v2');
+  await pinLabel.hover();
+  await expect(page.getByRole('tooltip')).toHaveText(`@${v2Hash}`);
 });

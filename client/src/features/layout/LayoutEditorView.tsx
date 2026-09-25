@@ -155,6 +155,7 @@ export default function LayoutEditorView() {
     [background.background, pin.mapId],
   );
   const backgroundVersion = background.background?.version.version_no ?? null;
+  const backgroundHash = background.background?.version.content_hash.slice(0, 8) ?? '';
   const history = useEditorHistory();
   const { reset } = history;
   const equipmentTypes = useEquipmentTypeNames();
@@ -723,8 +724,8 @@ export default function LayoutEditorView() {
         <PageGuide page="layoutEditor" />
         <Divider orientation="vertical" flexItem sx={{ my: 1.5 }} />
         <PushPinIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
-        {/* The background reads as name + version number; the short world pack hash goes in the tooltip. */}
-        <Tooltip title={pin.shortHash ? `@${pin.shortHash}` : ''}>
+        {/* The background reads as name + version number; that version's short content hash goes in the tooltip. */}
+        <Tooltip title={backgroundHash ? `@${backgroundHash}` : ''}>
           <Typography variant="body2" color="text.secondary" noWrap data-testid="background-pin">
             {backgroundVersion === null
               ? t('layoutEditor.backgroundPinName', { name: pin.mapName })
