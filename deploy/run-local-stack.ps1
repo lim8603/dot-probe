@@ -313,10 +313,10 @@ if (-not $Plaintext) {
 Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (Join-Path $runtime "solution.log") | Out-Null
 
 # --- 2) Fleet ---------------------------------------------------------------
-# A full start is a new run: order-sim numbers its orders from 1 again and the
-# stub robots get new ids, so a ledger stored by an earlier run only collides
-# (DuplicateOrder) and strands work on robots that will not return. Only
-# -RestartFleet keeps the store.
+# A full start is a new run: the stub robots get new ids, so work a recovery
+# store kept from an earlier run is stranded on robots that will not return.
+# Only -RestartFleet keeps the store. (order-sim stamps each run into its
+# external ids, so those no longer collide.)
 Remove-Item (Join-Path $runtime "fleet-recovery.sqlite*") -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (Join-Path $runtime "fleet.log") | Out-Null

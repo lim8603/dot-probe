@@ -174,7 +174,11 @@ struct Fleet {
 
 /// A running fleet whose intake and reports go through the ledger at `pool`.
 fn fleet(pool: &PgPool, with_robot: bool) -> Fleet {
-    let mut rt = runtime(with_robot);
+    fleet_with(pool, runtime(with_robot))
+}
+
+/// [`fleet`] around a runtime the caller prepared.
+fn fleet_with(pool: &PgPool, mut rt: FleetRuntime) -> Fleet {
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
     let ledger = Ledger::from_pool(pool.clone());
     let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
@@ -726,4 +730,112 @@ async fn a_console_order_is_written_with_who_placed_it() {
         "the console order's row never reached completed"
     );
     drop(fleet.handle);
+}
+
+/// An order the ledger accepted but the tick could not stand up (a delivered
+/// template with no steps plans no mission) ends as a committed, reported
+/// failure, not a `received` row the upstream never hears about.
+#[tokio::test]
+async fn an_order_the_tick_cannot_stand_up_is_closed_and_reported() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let rt =
+        runtime(true).with_templates(probe_fleet_server::TemplateRegistry::from_templates([(
+            "JT-EMPTY".to_owned(),
+            probe_fleet_server::JobTemplate::new(Vec::new()),
+        )]));
+    let fleet = fleet_with(&pool, rt);
+    let ext = external_id();
+    let request = SubmitOrderRequest {
+        envelope: Some(MessageEnvelope {
+            correlation_id: ext.clone(),
+            ..Default::default()
+        }),
+        kind: OrderKind::JobTemplate as i32,
+        template_id: "JT-EMPTY".to_owned(),
+        ..Default::default()
+    };
+    assert!(submit(&fleet.grpc, request).await.success);
+
+    wait_until("a verdict", || fleet.host.status_of(&ext).is_some()).await;
+    let report = fleet.host.status_of(&ext).unwrap();
+    assert_eq!(report.state, HostOrderState::Failed);
+
+    let (state, finished): (String, bool) = sqlx::query_as(
+        "SELECT state, finished_at IS NOT NULL FROM ledger.orders WHERE external_id = $1",
+    )
+    .bind(&ext)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((state.as_str(), finished), ("failed", true));
+    let events = events_of(&pool, report.order_id).await;
+    let kinds: Vec<&str> = events.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(kinds, ["OrderReceived", "OrderStatus"]);
+    assert_eq!(events[1].1["state"], "Failed");
+    drop(fleet.handle);
+}
+
+/// A ledger unreachable at boot is retried: intake refuses while it is away
+/// and opens without a restart once it answers (ADR-077 ⑦); the writer starts
+/// with it.
+#[tokio::test]
+async fn intake_opens_once_a_ledger_unreachable_at_boot_answers() {
+    let Some((url, _pool)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    proxy.cut();
+    let authority = format!("{}:{}", options.get_host(), options.get_port());
+    let proxied_url = url.replacen(&authority, &format!("127.0.0.1:{}", proxy.addr.port()), 1);
+    assert_ne!(proxied_url, url, "the test URL names its host as host:port");
+
+    let connecting = probe_fleet_server::ledger::connect_in_background(proxied_url);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (mut port, _outbox) = ledger_outbox::spawn_when_connected(connecting.clone(), host.clone());
+    let grpc = OrderGrpc::new(host.clone(), Intake::Connecting(connecting));
+
+    let ext = external_id();
+    let status = grpc
+        .submit_order(Request::new(transport(&ext, "B")))
+        .await
+        .expect_err("refused while the ledger is away");
+    assert_eq!(status.code(), tonic::Code::Unavailable);
+    assert_eq!(host.counts(), (0, 0));
+
+    // Past the first background attempt (at 1 s), so a retry has failed.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(
+        grpc.submit_order(Request::new(transport(&ext, "B")))
+            .await
+            .is_err()
+    );
+    proxy.restore();
+    let accepted = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Ok(receipt) = grpc.submit_order(Request::new(transport(&ext, "B"))).await {
+                return receipt.into_inner();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("intake opens once the ledger answers");
+    assert!(accepted.success, "{}", accepted.error_message);
+    let order_id = host.clone().poll_orders().unwrap()[0].order_id.unwrap();
+
+    // The writer came up with the ledger: a report is committed, then published.
+    port.report_status(&OrderStatusReport::new(
+        &ext,
+        order_id,
+        HostOrderState::Processing,
+        1,
+    ))
+    .unwrap();
+    wait_until("the report to be published", || {
+        host.status_of(&ext).is_some()
+    })
+    .await;
 }

@@ -601,9 +601,14 @@ pub enum ProcessOutcome {
         /// Why the world refused it — the console reads this to the operator.
         reason: RejectionReason,
     },
-    /// The order could not even be recorded (an internal error the caller only
-    /// logs). Rare; the console surfaces it as a generic failure.
-    Dropped,
+    /// Taken in but could not be stood up (an internal error, e.g. a plan with
+    /// no tasks). Closed as `Failed` and reported, never left silent (ADR-077).
+    Failed {
+        /// Probe-issued order id.
+        order_id: OrderId,
+        /// What went wrong, for the upstream and the console.
+        detail: String,
+    },
 }
 
 /// One order as the fleet's ledger stores it (ADR-077): the record, the
@@ -1859,6 +1864,39 @@ impl FleetCore {
         }
     }
 
+    /// The order aggregate for `host_order`'s intent alone (no steps, no pin).
+    fn order_from_host(source: OrderSource, host_order: &HostOrder) -> Order {
+        let spec = OrderSpec::from_intent(host_order.intent.clone())
+            .with_priority(host_order.priority)
+            .with_extra_json(host_order.extra_json.clone());
+        Self::new_order(source, spec, host_order.order_id)
+    }
+
+    /// Close an order the fleet took in but could not stand up as `Failed`, so
+    /// it is recorded and reported rather than left silent (ADR-077).
+    fn fail_intake(&mut self, order: Order, external_id: &str, detail: String) -> ProcessOutcome {
+        tracing::warn!("order {external_id} failed at intake: {detail}");
+        let order_id = order.id();
+        if !self
+            .orders
+            .records()
+            .iter()
+            .any(|r| r.order().id() == order_id)
+        {
+            self.orders.accept(order, external_id, None);
+        }
+        if let Err(e) = self.orders.fail_unstarted(order_id) {
+            tracing::warn!("order {external_id} could not be closed as failed: {e}");
+        }
+        let event = ProbeEvent::OrderFailed {
+            envelope: self.envelope(),
+            order_id: order_id.to_string(),
+            error: detail.clone(),
+        };
+        self.append(event);
+        ProcessOutcome::Failed { order_id, detail }
+    }
+
     /// Capabilities **one** robot must have for this sequence to be runnable.
     ///
     /// Read from the same place the planner reads it
@@ -1993,7 +2031,7 @@ impl FleetCore {
             .with_steps(steps.into_iter().map(Self::host_step).collect());
         let order = Self::new_order(source, spec, minted);
         let order_id = order.id();
-        match self.submit_order(order, external_id.clone()) {
+        match self.submit_order(order.clone(), external_id.clone()) {
             Ok(mission_ids) => {
                 // Pre-bind the named robot to the missions. With the entry already filled,
                 // the later `or_insert` in `confirm_dispatch` is a no-op — dispatch does not
@@ -2008,10 +2046,11 @@ impl FleetCore {
                     mission_ids,
                 }
             }
-            Err(e) => {
-                tracing::warn!("order {external_id} could not be taken in: {e}");
-                ProcessOutcome::Dropped
-            }
+            Err(e) => self.fail_intake(
+                order,
+                &external_id,
+                format!("order could not be taken in: {e}"),
+            ),
         }
     }
 
@@ -2047,7 +2086,14 @@ impl FleetCore {
                     sim_time_ms,
                 ));
             }
-            ProcessOutcome::Dropped => {}
+            ProcessOutcome::Failed { order_id, detail } => {
+                self.report_upstream(
+                    external_id,
+                    *order_id,
+                    HostOrderState::Failed,
+                    Some(detail.clone()),
+                );
+            }
         }
     }
 
@@ -2134,15 +2180,24 @@ impl FleetCore {
         inputs: &[RobotInput],
     ) -> ProcessOutcome {
         let OrderIntent::SoftwareUpdate { release_id, robots } = &order.intent else {
-            return ProcessOutcome::Dropped; // The caller routes only SoftwareUpdate here.
+            return self.fail_intake(
+                Self::order_from_host(source, order),
+                &order.external_id,
+                "not a software-update order".to_owned(),
+            );
         };
-        // Resolve inside a scope so the world borrow is released before the
+        // Resolved to an owned result so the world borrow ends before the
         // refuse / submit mutations below.
-        let resolved = {
-            let Some(world) = self.world.as_ref() else {
-                return ProcessOutcome::Dropped; // admit would have refused FleetNotReady.
-            };
-            Self::resolve_sw_update_targets(world, robots, inputs)
+        let resolved = self
+            .world
+            .as_ref()
+            .map(|world| Self::resolve_sw_update_targets(world, robots, inputs));
+        let Some(resolved) = resolved else {
+            return self.fail_intake(
+                Self::order_from_host(source, order),
+                &order.external_id,
+                "no world to park the robots in".to_owned(),
+            );
         };
         let targets = match resolved {
             Ok(targets) => targets,
@@ -2305,18 +2360,18 @@ impl FleetCore {
     ) -> ProcessOutcome {
         // Reject before building anything: the ledger records only the intent
         // (no steps, no pin).
-        let spec = OrderSpec::from_intent(host_order.intent.clone())
-            .with_priority(host_order.priority)
-            .with_extra_json(host_order.extra_json.clone());
-        let order = Self::new_order(source, spec, host_order.order_id);
+        let order = Self::order_from_host(source, host_order);
         let order_id = order.id();
         // No deadline: a rejected order is terminal at once (never started), so
         // the exposure clock never runs.
         self.orders
-            .accept(order, host_order.external_id.as_str(), None);
+            .accept(order.clone(), host_order.external_id.as_str(), None);
         if let Err(e) = self.orders.reject(order_id, reason) {
-            tracing::warn!("order {} could not be refused: {e}", host_order.external_id);
-            return ProcessOutcome::Dropped;
+            return self.fail_intake(
+                order,
+                &host_order.external_id,
+                format!("order could not be refused: {e}"),
+            );
         }
         let event = ProbeEvent::OrderRejected {
             envelope: self.envelope(),
@@ -5670,6 +5725,48 @@ mod tests {
             vec![("navigate", Some("A")), ("navigate", Some("B"))],
             "the {{waypoint}} leg resolved to A, then the literal B"
         );
+    }
+
+    /// An order the fleet took in but could not stand up (here a delivered
+    /// template with no steps, which plans no mission) still ends in a report
+    /// under the id the intake minted — never silence (ADR-077).
+    #[test]
+    fn an_order_that_cannot_be_stood_up_is_reported_failed() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        core.set_templates(crate::template::TemplateRegistry::from_templates([(
+            "JT-EMPTY".to_owned(),
+            crate::template::JobTemplate::new(Vec::new()),
+        )]));
+        let minted = Uuid::new_v4();
+        host.submit(
+            HostOrder::from_intent(
+                "MES-JT-E",
+                OrderIntent::JobTemplate {
+                    template_id: "JT-EMPTY".to_owned(),
+                    bindings: std::collections::BTreeMap::new(),
+                },
+            )
+            .with_order_id(minted),
+        );
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        let report = host
+            .status_of("MES-JT-E")
+            .expect("the upstream hears what became of it");
+        assert_eq!(report.state, HostOrderState::Failed);
+        assert_eq!(report.order_id, minted);
+        assert!(report.detail.is_some(), "a failure names its cause");
+        assert!(core.missions().is_empty());
+        assert_eq!(core.orders().len(), 1);
+        assert_eq!(core.orders()[0].order().id().as_uuid(), minted);
+        assert_eq!(core.orders()[0].order().state(), OrderState::Failed);
+        let names = event_names(&core);
+        assert!(names.contains(&"OrderFailed"), "got {names:?}");
     }
 
     /// A `JobTemplate` order for a template the fleet was never handed is

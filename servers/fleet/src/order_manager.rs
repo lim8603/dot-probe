@@ -305,6 +305,20 @@ impl OrderManager {
         self.record_mut(order_id)?.order.reject(reason)
     }
 
+    /// Close an order that was taken in but could not be stood up as `Failed`.
+    /// It passes through `Processing`, the only state `Failed` is reached from.
+    ///
+    /// # Errors
+    /// [`FleetDomainError::OrderNotFound`] if no such order is held, or
+    /// [`FleetDomainError::InvalidOrderTransition`] if it is already terminal.
+    pub fn fail_unstarted(&mut self, order_id: OrderId) -> Result<(), FleetDomainError> {
+        let order = &mut self.record_mut(order_id)?.order;
+        if order.state() == OrderState::Received {
+            order.process()?;
+        }
+        order.fail()
+    }
+
     /// Withdraw an order at the upstream's request.
     ///
     /// # Errors

@@ -535,6 +535,35 @@ pub enum RejectionReason {
     PositionUnknown,
 }
 
+/// This run's token for [`external_id`]: the start instant (Unix epoch ms) in
+/// base 36.
+///
+/// The fleet keeps a finished order's external id for its retention period, so
+/// a late retry cannot run a transport twice (ADR-077). A simulator that
+/// numbered from 1 again on every start would collide with its own earlier
+/// runs; stamping the run keeps every id unique, as a real MES's are.
+#[must_use]
+pub fn run_token(start_wall_ms: u64) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut n = start_wall_ms;
+    let mut out = Vec::new();
+    loop {
+        out.push(DIGITS[usize::try_from(n % 36).unwrap_or(0)]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// The `seq`-th publication of the run `run` names: `OSIM-<run>-<seq:06>`.
+#[must_use]
+pub fn external_id(run: &str, seq: u64) -> String {
+    format!("OSIM-{run}-{seq:06}")
+}
+
 /// One row of the recent-publications list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Publication {
@@ -1718,5 +1747,25 @@ mod tests {
             sync_decision(Some("sol-a"), Some("h1"), "sol-b", "h1"),
             Refuse
         );
+    }
+}
+
+#[cfg(test)]
+mod external_id_tests {
+    use super::{external_id, run_token};
+
+    #[test]
+    fn two_runs_never_share_an_external_id() {
+        let first = run_token(1_790_351_548_722);
+        let second = run_token(1_790_351_548_723);
+        assert_ne!(first, second);
+        assert_ne!(external_id(&first, 1), external_id(&second, 1));
+    }
+
+    #[test]
+    fn an_external_id_names_its_run_and_sequence() {
+        assert_eq!(run_token(0), "0");
+        assert_eq!(run_token(36), "10");
+        assert_eq!(external_id("mg4k2x7u", 7), "OSIM-mg4k2x7u-000007");
     }
 }

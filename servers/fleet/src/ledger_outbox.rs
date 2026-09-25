@@ -19,7 +19,7 @@ use probe_host_interface::{
     HostInterfaceError, HostInterfacePort, HostOrder, HostOrderState, HostSystem, OrderStatusReport,
 };
 use sqlx::PgPool;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
 use crate::fleet_core::OrderLedgerRow;
@@ -114,6 +114,18 @@ impl OutboxHandle {
     }
 }
 
+/// The pool once `ledger` holds one; `None` if it never will.
+async fn connected(mut ledger: watch::Receiver<Option<Ledger>>) -> Option<PgPool> {
+    if let Some(ready) = ledger.borrow().as_ref() {
+        return Some(ready.pool().clone());
+    }
+    ledger
+        .wait_for(Option::is_some)
+        .await
+        .ok()
+        .and_then(|ready| ready.as_ref().map(|l| l.pool().clone()))
+}
+
 fn digest(row: &OrderLedgerRow) -> u64 {
     let mut hasher = DefaultHasher::new();
     serde_json::to_string(&(&row.record, &row.missions, &row.bindings))
@@ -127,14 +139,28 @@ fn digest(row: &OrderLedgerRow) -> u64 {
 /// Must be called inside a Tokio runtime.
 #[must_use]
 pub fn spawn(ledger: &Ledger, host: QueuedHost) -> (LedgerHost, OutboxHandle) {
+    spawn_when_connected(watch::channel(Some(ledger.clone())).1, host)
+}
+
+/// [`spawn`] for a ledger that is still being reached: the writer holds what
+/// it is given until `ledger` holds one. Intake refuses orders until then, so
+/// there is nothing of substance to hold.
+///
+/// Must be called inside a Tokio runtime.
+#[must_use]
+pub fn spawn_when_connected(
+    ledger: watch::Receiver<Option<Ledger>>,
+    host: QueuedHost,
+) -> (LedgerHost, OutboxHandle) {
     let (tx, rx) = mpsc::unbounded_channel();
     let backlog = Arc::new(AtomicUsize::new(0));
-    tokio::spawn(run_writer(
-        ledger.pool().clone(),
-        host.clone(),
-        rx,
-        Arc::clone(&backlog),
-    ));
+    let writer_host = host.clone();
+    let writer_backlog = Arc::clone(&backlog);
+    tokio::spawn(async move {
+        if let Some(pool) = connected(ledger).await {
+            run_writer(pool, writer_host, rx, writer_backlog).await;
+        }
+    });
     (
         LedgerHost {
             inner: host,

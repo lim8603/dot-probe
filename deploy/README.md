@@ -149,7 +149,7 @@ Fleet applies them itself on boot — there is no separate migrate step.
 
 | Variable | Meaning |
 |---|---|
-| `FLEET_LEDGER_DATABASE_URL` | The order ledger, e.g. `postgresql://probe:probe@localhost:5433/probe_fleet`. Unset or unreachable at boot prints `order ledger: UNAVAILABLE`: the Fleet boots and drives robots, but refuses every new order (gRPC `UNAVAILABLE`, `POST /orders` 503) so the upstream keeps it and resends |
+| `FLEET_LEDGER_DATABASE_URL` | The order ledger, e.g. `postgresql://probe:probe@localhost:5433/probe_fleet`. Unset or unreachable at boot prints `order ledger: UNAVAILABLE`: the Fleet boots and drives robots, but refuses every new order (gRPC `UNAVAILABLE`, `POST /orders` 503) so the upstream keeps it and resends. An unreachable ledger is retried in the background (1 s doubling to 30 s) and intake opens without a restart once it answers (`… — order intake OPEN`); unset stays refused |
 | `FLEET_LEDGER` | `off` accepts orders without a ledger, in memory only — lost on restart. Development and tests only; the banner says `order ledger: OFF … VOLATILE INTAKE`. Any other value is a startup error |
 | `FLEET_HISTORY_DATABASE_URL` | The ops-history database. Defaults to the ledger URL; set it to split a heavy site onto a second instance |
 

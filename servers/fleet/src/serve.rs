@@ -1022,8 +1022,8 @@ impl OrderService for OrderGrpc {
 
         // Written before accepted (ADR-077): an order the fleet said yes to is in
         // the ledger, and one it could not write is the upstream's to resend.
-        match &self.intake {
-            crate::ledger::Intake::Unavailable => {
+        match self.intake.current() {
+            crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
                 return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
             }
             crate::ledger::Intake::Volatile => self.host.submit(order),
@@ -2335,8 +2335,8 @@ async fn record_console_order(
     order: probe_host_interface::HostOrder,
     claims: &crate::ws_auth::WsClaims,
 ) -> Result<probe_host_interface::HostOrder, AxumResponse> {
-    let ledger = match intake {
-        crate::ledger::Intake::Unavailable => {
+    let ledger = match intake.current() {
+        crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
             return Err(
                 (StatusCode::SERVICE_UNAVAILABLE, LEDGER_UNAVAILABLE_MESSAGE).into_response(),
             );
@@ -2463,14 +2463,8 @@ async fn submit_order_handler(
             mission_count: None,
             rejection: Some(reason.name().to_owned()),
         },
-        crate::fleet_core::ProcessOutcome::Dropped => {
-            return with_cors(
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "order could not be recorded",
-                )
-                    .into_response(),
-            );
+        crate::fleet_core::ProcessOutcome::Failed { detail, .. } => {
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, detail).into_response());
         }
     };
     with_cors(axum::Json(receipt).into_response())

@@ -914,6 +914,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tokio::spawn(follow_status(Arc::clone(&runtime), url.clone()));
 
     let mut last = std::time::Instant::now();
+    let run = probe_order_sim_server::run_token(wall_time_ms());
     let mut published: u64 = 0;
     loop {
         tokio::time::sleep(POLL).await;
@@ -955,7 +956,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
         for (name, due) in due {
             published += 1;
-            let external_id = format!("OSIM-{published:06}");
+            let external_id = probe_order_sim_server::external_id(&run, published);
             let outcome = submit_one(
                 &mut client,
                 &external_id,

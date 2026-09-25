@@ -683,10 +683,7 @@ async fn order_intake() -> Result<Intake, Box<dyn std::error::Error + Send + Syn
         }
         Some(v) => return Err(format!("FLEET_LEDGER=`{v}`: only `off` is recognised").into()),
     }
-    Ok(match open_ledger().await {
-        Some(ledger) => Intake::Ledger(ledger),
-        None => Intake::Unavailable,
-    })
+    Ok(open_ledger().await)
 }
 
 /// Order intake: the gRPC `OrderService` writes to the ledger and pushes into
@@ -699,8 +696,15 @@ fn wire_order_host(
     intake: &Intake,
 ) -> (QueuedHost, Option<ledger_outbox::OutboxHandle>) {
     let order_host = QueuedHost::new("order-sim", HostSystem::Simulator);
-    if let Intake::Ledger(ledger) = intake {
-        let (host, outbox) = ledger_outbox::spawn(ledger, order_host.clone());
+    let wired = match intake {
+        Intake::Ledger(ledger) => Some(ledger_outbox::spawn(ledger, order_host.clone())),
+        Intake::Connecting(ledger) => Some(ledger_outbox::spawn_when_connected(
+            ledger.clone(),
+            order_host.clone(),
+        )),
+        Intake::Volatile | Intake::Unavailable => None,
+    };
+    if let Some((host, outbox)) = wired {
         runtime.set_host(Box::new(host));
         (order_host, Some(outbox))
     } else {
@@ -712,23 +716,35 @@ fn wire_order_host(
 /// Open the order ledger named by `FLEET_LEDGER_DATABASE_URL` (ADR-077).
 ///
 /// Unset, unreachable or unmigratable is a loud banner, not a startup error:
-/// robot control does not depend on the ledger. The ops-history database
-/// (`FLEET_HISTORY_DATABASE_URL`) defaults to the same instance and is only
-/// announced here.
-async fn open_ledger() -> Option<Ledger> {
+/// robot control does not depend on the ledger. Unset stays unavailable; an
+/// unreachable ledger is retried in the background and intake opens once it
+/// answers. The ops-history database (`FLEET_HISTORY_DATABASE_URL`) defaults to
+/// the same instance and is only announced here.
+async fn open_ledger() -> Intake {
     let Ok(url) = std::env::var("FLEET_LEDGER_DATABASE_URL") else {
         eprintln!("order ledger: UNAVAILABLE (FLEET_LEDGER_DATABASE_URL unset) — {REFUSING}");
-        return None;
+        return Intake::Unavailable;
     };
     let target = ledger::describe_url(&url);
     let opened = match Ledger::connect(&url).await {
         Ok(ledger) => {
             println!("order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied)");
-            Some(ledger)
+            Intake::Ledger(ledger)
         }
         Err(e) => {
-            eprintln!("order ledger: UNAVAILABLE at {target} ({e}) — {REFUSING}");
-            None
+            eprintln!(
+                "order ledger: UNAVAILABLE at {target} ({e}) — {REFUSING}; retrying in the background"
+            );
+            let connecting = ledger::connect_in_background(url.clone());
+            let mut announce = connecting.clone();
+            tokio::spawn(async move {
+                if announce.wait_for(Option::is_some).await.is_ok() {
+                    println!(
+                        "order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied) — order intake OPEN"
+                    );
+                }
+            });
+            Intake::Connecting(connecting)
         }
     };
     let history = std::env::var("FLEET_HISTORY_DATABASE_URL").ok();

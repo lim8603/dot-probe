@@ -27,6 +27,43 @@ const MAX_CONNECTIONS: u32 = 5;
 /// Kept short: a fleet whose ledger is down must say so promptly, not hang.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// First retry delay when the ledger could not be reached.
+const RECONNECT_MIN: Duration = Duration::from_secs(1);
+/// Retry delay ceiling.
+const RECONNECT_MAX: Duration = Duration::from_secs(30);
+
+/// Keep connecting to `url` in the background until it succeeds. The returned
+/// receiver holds the ledger from then on; feed it to [`Intake::Connecting`].
+///
+/// Failed attempts log at debug level only: the caller has already announced
+/// the ledger as unavailable, and a connection is the next thing worth saying.
+/// Must be called inside a Tokio runtime.
+#[must_use]
+pub fn connect_in_background(url: String) -> tokio::sync::watch::Receiver<Option<Ledger>> {
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    tokio::spawn(async move {
+        let mut delay = RECONNECT_MIN;
+        loop {
+            tokio::time::sleep(delay).await;
+            if tx.is_closed() {
+                return;
+            }
+            match Ledger::connect(&url).await {
+                Ok(ledger) => {
+                    tracing::info!("order ledger: connected at {}", describe_url(&url));
+                    let _ = tx.send(Some(ledger));
+                    return;
+                }
+                Err(e) => {
+                    tracing::debug!("order ledger: still unreachable: {e}");
+                    delay = (delay * 2).min(RECONNECT_MAX);
+                }
+            }
+        }
+    });
+    rx
+}
+
 /// Why the ledger could not be opened.
 #[derive(Debug, thiserror::Error)]
 pub enum LedgerError {
@@ -87,6 +124,25 @@ pub enum Intake {
     Volatile,
     /// No ledger: refuse every order so the upstream keeps it and resends.
     Unavailable,
+    /// A ledger is configured but not reached yet: refuse like
+    /// [`Intake::Unavailable`] until the receiver holds one, then write like
+    /// [`Intake::Ledger`] (ADR-077 ⑦).
+    Connecting(tokio::sync::watch::Receiver<Option<Ledger>>),
+}
+
+impl Intake {
+    /// Where intake stands right now: `Connecting` resolves to `Ledger` once
+    /// connected and to `Unavailable` until then.
+    #[must_use]
+    pub fn current(&self) -> Self {
+        match self {
+            Self::Connecting(ledger) => ledger
+                .borrow()
+                .clone()
+                .map_or(Self::Unavailable, Self::Ledger),
+            other => other.clone(),
+        }
+    }
 }
 
 /// What recording an order came to.
