@@ -780,6 +780,25 @@ pub struct TimelineList {
     pub next_cursor: Option<i64>,
 }
 
+/// `GET /world` response (also the body a successful withdrawal echoes): the
+/// world the fleet runs on and the one reserved to replace it (ADR-039
+/// Amendment 4). While a swap is reserved no new work starts, so this is what
+/// tells the operator what the swap waits for.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct WorldSwapStatus {
+    /// Content hash of the world the fleet runs on; absent for a boot world read
+    /// from a file.
+    pub current_hash: Option<String>,
+    /// Whether a swap is reserved.
+    pub reserved: bool,
+    /// Content hash of the reserved world.
+    pub reserved_hash: Option<String>,
+    /// Missions under way on the current world: the swap waits for them.
+    pub blocking_missions: Vec<String>,
+    /// Robots in a charge cycle on the current world: the swap waits for them too.
+    pub charging_robots: Vec<String>,
+}
+
 /// `GET /config/retention` response (also the body a successful `PUT` echoes) —
 /// the two retention axes plus the read-only calendar-day boundary the settings
 /// page shows (ADR-056). The two axes are **separate on purpose**: rewind

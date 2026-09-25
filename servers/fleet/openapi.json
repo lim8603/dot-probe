@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4). Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -296,6 +296,62 @@
           },
           "503": {
             "description": "Ops-history indexing not configured"
+          }
+        }
+      }
+    },
+    "/world": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /world` — the world the fleet runs on, the one reserved to replace it,\nand what the swap waits for (ADR-039 Amendment 4). Any access token reads.",
+        "operationId": "world_get_doc",
+        "responses": {
+          "200": {
+            "description": "Current and reserved world, and the missions and charge cycles the swap waits for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldSwapStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
+    "/world/withdraw": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /world/withdraw` — call a reserved world swap off and keep the current\nworld (ADR-039 Amendment 4). Administrator and above.",
+        "operationId": "world_withdraw_doc",
+        "responses": {
+          "200": {
+            "description": "Withdrawn; the status after (same shape as the GET).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldSwapStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "403": {
+            "description": "Authenticated but below Administrator"
+          },
+          "409": {
+            "description": "No world swap is reserved"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
           }
         }
       }
@@ -1155,6 +1211,49 @@
             "format": "int64",
             "description": "Window end (Unix epoch ms) — the next day's midnight (exclusive).",
             "minimum": 0
+          }
+        }
+      },
+      "WorldSwapStatus": {
+        "type": "object",
+        "description": "`GET /world` response (also the body a successful withdrawal echoes): the\nworld the fleet runs on and the one reserved to replace it (ADR-039\nAmendment 4). While a swap is reserved no new work starts, so this is what\ntells the operator what the swap waits for.",
+        "required": [
+          "reserved",
+          "blocking_missions",
+          "charging_robots"
+        ],
+        "properties": {
+          "blocking_missions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Missions under way on the current world: the swap waits for them."
+          },
+          "charging_robots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Robots in a charge cycle on the current world: the swap waits for them too."
+          },
+          "current_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Content hash of the world the fleet runs on; absent for a boot world read\nfrom a file."
+          },
+          "reserved": {
+            "type": "boolean",
+            "description": "Whether a swap is reserved."
+          },
+          "reserved_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Content hash of the reserved world."
           }
         }
       },

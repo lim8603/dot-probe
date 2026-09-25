@@ -1848,6 +1848,11 @@ pub fn ws_router(
             "/orders",
             post(submit_order_handler).options(orders_preflight),
         )
+        .route("/world", get(world_get_handler).options(world_preflight))
+        .route(
+            "/world/withdraw",
+            post(world_withdraw_handler).options(world_preflight),
+        )
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(WsState {
             updates,
@@ -1886,6 +1891,115 @@ async fn rewind_preflight() -> AxumResponse {
         )
             .into_response(),
     )
+}
+
+/// `/world` preflight — the console reads it and withdraws with a cross-origin
+/// `POST`, both carrying the bearer header.
+async fn world_preflight() -> AxumResponse {
+    with_cors(
+        (
+            StatusCode::NO_CONTENT,
+            [
+                ("access-control-allow-methods", "GET, POST, OPTIONS"),
+                ("access-control-allow-headers", "authorization"),
+            ],
+        )
+            .into_response(),
+    )
+}
+
+/// Ask the tick for the world status.
+async fn world_status(
+    commands: &mpsc::Sender<ServerCommand>,
+) -> Option<crate::runtime::WorldStatus> {
+    let (tx, rx) = oneshot::channel();
+    commands
+        .send(ServerCommand::WorldStatus { reply: tx })
+        .await
+        .ok()?;
+    rx.await.ok()
+}
+
+fn world_status_body(status: crate::runtime::WorldStatus) -> crate::wire::WorldSwapStatus {
+    crate::wire::WorldSwapStatus {
+        current_hash: status.current,
+        reserved: status.reserved,
+        reserved_hash: status.reserved_hash,
+        blocking_missions: status
+            .blockers
+            .missions
+            .iter()
+            .map(Uuid::to_string)
+            .collect(),
+        charging_robots: status
+            .blockers
+            .charging
+            .iter()
+            .map(Uuid::to_string)
+            .collect(),
+    }
+}
+
+/// Serve `GET /world` (ADR-039 Amendment 4): the world the fleet runs on, the
+/// one reserved to replace it, and what the swap waits for. Any access token.
+async fn world_get_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    match world_status(&state.commands).await {
+        Some(status) => with_cors(axum::Json(world_status_body(status)).into_response()),
+        None => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// Serve `POST /world/withdraw` (ADR-039 Amendment 4): call a reserved swap off
+/// and keep the current world, which lets new work start again. Administrator
+/// and above: it decides what the whole site runs on. `409` when nothing is
+/// reserved.
+async fn world_withdraw_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "withdrawing a world swap requires Administrator",
+            )
+                .into_response(),
+        );
+    }
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::WithdrawWorld { reply: tx })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Some(hash)) => {
+            tracing::info!(world = ?hash, "a reserved world swap was withdrawn");
+            match world_status(&state.commands).await {
+                Some(status) => with_cors(axum::Json(world_status_body(status)).into_response()),
+                None => with_cors(
+                    (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+                ),
+            }
+        }
+        Ok(None) => with_cors((StatusCode::CONFLICT, "no world swap is reserved").into_response()),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
 }
 
 /// `/config/retention` preflight — the console writes it with a cross-origin

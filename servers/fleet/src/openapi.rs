@@ -166,13 +166,43 @@ fn config_retention_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_retention_put_doc() {}
 
+/// `GET /world` — the world the fleet runs on, the one reserved to replace it,
+/// and what the swap waits for (ADR-039 Amendment 4). Any access token reads.
+#[utoipa::path(
+    get,
+    path = "/world",
+    responses(
+        (status = 200, description = "Current and reserved world, and the missions and charge cycles the swap waits for.", body = wire::WorldSwapStatus),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn world_get_doc() {}
+
+/// `POST /world/withdraw` — call a reserved world swap off and keep the current
+/// world (ADR-039 Amendment 4). Administrator and above.
+#[utoipa::path(
+    post,
+    path = "/world/withdraw",
+    responses(
+        (status = 200, description = "Withdrawn; the status after (same shape as the GET).", body = wire::WorldSwapStatus),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "Authenticated but below Administrator"),
+        (status = 409, description = "No world swap is reserved"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn world_withdraw_doc() {}
+
 /// Aggregated contract for the realtime channel: the WebSocket fanout payloads
 /// plus the Live-Rewind replay reads.
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -182,7 +212,9 @@ fn config_retention_put_doc() {}
         timeline_list_doc,
         timeline_throughput_doc,
         config_retention_get_doc,
-        config_retention_put_doc
+        config_retention_put_doc,
+        world_get_doc,
+        world_withdraw_doc
     ),
     components(schemas(
         wire::FleetUpdate,
@@ -204,7 +236,8 @@ fn config_retention_put_doc() {}
         wire::TimelineRow,
         wire::TimelineList,
         wire::RetentionSettings,
-        wire::RetentionUpdate
+        wire::RetentionUpdate,
+        wire::WorldSwapStatus
     ))
 )]
 pub struct ApiDoc;
@@ -239,6 +272,7 @@ mod tests {
             "TimelineList",
             "RetentionSettings",
             "RetentionUpdate",
+            "WorldSwapStatus",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
@@ -257,6 +291,8 @@ mod tests {
             "/timeline/list",
             "/timeline/throughput",
             "/config/retention",
+            "/world",
+            "/world/withdraw",
         ] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");
         }

@@ -140,6 +140,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/world": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /world` — the world the fleet runs on, the one reserved to replace it,
+         *     and what the swap waits for (ADR-039 Amendment 4). Any access token reads.
+         */
+        get: operations["world_get_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/world/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /world/withdraw` — call a reserved world swap off and keep the current
+         *     world (ADR-039 Amendment 4). Administrator and above.
+         */
+        post: operations["world_withdraw_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -752,6 +792,27 @@ export interface components {
             window_to_ms: number;
         };
         /**
+         * @description `GET /world` response (also the body a successful withdrawal echoes): the
+         *     world the fleet runs on and the one reserved to replace it (ADR-039
+         *     Amendment 4). While a swap is reserved no new work starts, so this is what
+         *     tells the operator what the swap waits for.
+         */
+        WorldSwapStatus: {
+            /** @description Missions under way on the current world: the swap waits for them. */
+            blocking_missions: string[];
+            /** @description Robots in a charge cycle on the current world: the swap waits for them too. */
+            charging_robots: string[];
+            /**
+             * @description Content hash of the world the fleet runs on; absent for a boot world read
+             *     from a file.
+             */
+            current_hash?: string | null;
+            /** @description Whether a swap is reserved. */
+            reserved: boolean;
+            /** @description Content hash of the reserved world. */
+            reserved_hash?: string | null;
+        };
+        /**
          * @description One zone's live occupancy for the console's occupancy colouring. Only zones
          *     with an occupant or a reservation ride the frame — an absent zone id means
          *     "empty", so the per-tick payload stays proportional to activity, not to
@@ -1085,6 +1146,88 @@ export interface operations {
                 content?: never;
             };
             /** @description Ops-history indexing not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    world_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current and reserved world, and the missions and charge cycles the swap waits for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldSwapStatus"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    world_withdraw_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn; the status after (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldSwapStatus"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No world swap is reserved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
             503: {
                 headers: {
                     [name: string]: unknown;
