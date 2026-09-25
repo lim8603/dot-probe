@@ -135,6 +135,24 @@ Phase 0 은 계약조각(미호출). 매처가 로봇마다 자동으로 가르�
 버리지 않고 MVP/개발/고정 이더넷 로봇용으로 남는다 — conduit 의 어댑터-축 철학대로 **전송도 스왑 포인트**. **실 MQTT 배선은
 B2 후속**(이 ADR 은 결정 기록).
 
+
+---
+
+## Amendment — 채널을 capability 로 선언한다 (2026-09-25 #215, PROP-003 D3, Master 「제안대로」)
+
+conduit 도 VDA5050 과 같은 층에서 본다. 로봇이 **어느 채널로 말하는지를 capability 로 선언**하고, 채널이 쓸 수 있는 기능의 상한을 정한다.
+
+| 항목 | 결정 |
+|---|---|
+| 카탈로그 | `vda5050` · `conduit` 를 `Grain::Fidelity` 채널 capability 로 추가(로봇 전용). 선언 자리는 다른 capability 와 같다 — 모델에 선언, 개체가 덮어쓴다 |
+| 채널 선택 | Fleet 은 로봇이 선언한 채널 중 **가장 풍부한 것**(conduit > vda5050)으로 연결한다(`capability::declared_channel`) |
+| 게이트 | `capability::CONDUIT_TIER`(`full_fidelity_state` · `dag_execution` · `multi_robot_coupling`)는 **`conduit` 를 선언한 로봇만** 쓴다. 그 밖의 로봇은 선언에 있어도 떨어진다(`capability::within_channel`). Phase 0 의 `VDA5050_CEILING` 은 이제 이 상수를 가리키고, 처음으로 읽힌다 |
+| 어댑터 원천 | **roster**(`InitFleet` · `SyncFleet`). `conduit` 를 선언한 개체는 Fleet 이 그 개체의 master-data id(= conduit 토픽 키)로 채널을 열어 serial 로 등록한다. 새 기준정보 칸 · proto 변경이 필요 없다 — `RobotConfig.capabilities` · `robot_id` 가 이미 인계된다 |
+| 연결 위치 | runtime 은 「선언됐지만 연결 안 된 채널」 목록만 내고(`unconnected_channels`), 블로킹 연결은 gRPC 계층이 `spawn_blocking` 으로 한다. serial 이나 id 로 이미 등록된 로봇은 다시 열지 않는다(같은 id 로 둘을 열면 브로커 세션을 서로 빼앗는다) |
+| 연결 못 할 때 | 브로커가 없는 Fleet(`CONDUIT_MQTT_LISTEN` 없음)이나 `vda5050` 채널(MQTT 배선 없음 — 첫 VDA5050 로봇이 트리거, 결정 D1 그대로)은 **선언은 서고 연결만 기다린다** — 경고 로그, 다음 roster 에서 다시 시도 |
+| env | `CONDUIT_MQTT_ROBOTS` 는 **개발용 오버라이드**로만 남는다(serial `CONDUIT-NN`) |
+
+실측 = mTLS 로컬 스택에서 개체 하나에 `conduit` 를 선언하자 Fleet 이 그 id 로 채널을 열었고, 같은 id 로 띄운 conduit 로봇이 브로커로 붙어 작업 할당까지 받았다.
 ---
 
 ## Consequences (귀결)
