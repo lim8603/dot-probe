@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-190 전체 주석 정리 = Done(#214 — 주석 한글 · 추적 흔적 0 · client 화면 문구 하드코딩 0 · 규칙 = 스킬 `code-comments`). 다음 = Master 검토 대기 제안 넷(PROP-002~005) → TASK-192 서버 발 문구 다국어화(Planned · ADR-076 · #213 신설) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-190 전체 주석 정리 = Done(#214 — 주석 한글 · 추적 흔적 0 · client 화면 문구 하드코딩 0 · 규칙 = 스킬 `code-comments`). 다음 = Master 검토 대기 제안 다섯(PROP-002~006) → TASK-192 서버 발 문구 다국어화(Planned · ADR-076 · #213 신설) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
 | 상태 | **Green — #214(2026-09-25)**: client 게이트 그린(tsc 0 — **e2e 포함** · eslint 0 · vitest 38 파일 359 · **e2e 전체 130 통과 / 1 skip**) · Rust 는 고친 크레이트만(fleet 기본/serve/serve+insecure-plaintext · agent 네 조합 · probe-tls — fmt · clippy · test 0) · **전 스위트 `PROBE_REQUIRE_DB=1` 은 이번 세션에 돌리지 않았다** · 미푸시 커밋은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -78,7 +78,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#214 · TASK-190 Done · PROP-003 보안 셋 수정) = ① **Master 검토 대기 제안 넷**(Master #214 「주석 정리가 끝나고 검토」 · 데스크톱 논의 세션 작성 · 커밋만 해 둠) — `members/lim8603/proposals/PROP-002`(sqlx 컴파일 타임 검증 · 러스트 도구 공백) · `PROP-003`(프로토콜 배선 — 보안 A1~A3 은 #214 에 고쳤고 **B1 Fleet 바인드 주소 env · B2 로컬 스택 Solution↔Fleet 배선**(결정 불필요 · 즉시 수정 권고) · D1~D5 결정이 남았다) · `PROP-004`(운영 준비 세 축의 자리와 트리거) · `PROP-005`(Fleet SQLite → TimescaleDB). ② TASK-192 서버 발 문구 다국어화(ADR-076). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터). ④ 전 스위트 `PROBE_REQUIRE_DB=1` 을 한 번(#214 는 고친 크레이트만 돌렸다). TASK-165 S5 는 MS-006 · TASK-134 대기.
+**▶ 다음 (#214 · TASK-190 Done · PROP-003 보안 셋 수정) = ① **Master 검토 대기 제안 다섯**(Master #214 「주석 정리가 끝나고 검토」 · 데스크톱 논의 세션 작성 · 커밋만 해 둠) — `members/lim8603/proposals/PROP-002`(sqlx 컴파일 타임 검증 · 러스트 도구 공백) · `PROP-003`(프로토콜 배선 — 보안 A1~A3 은 #214 에 고쳤고 **B1 Fleet 바인드 주소 env · B2 로컬 스택 Solution↔Fleet 배선**(결정 불필요 · 즉시 수정 권고) · D1~D5 결정이 남았다) · `PROP-004`(운영 준비 세 축의 자리와 트리거) · `PROP-005`(Fleet SQLite → TimescaleDB) · `PROP-006`(다른 회사 모델이 별도 클론에서 리뷰만 하는 좌석). ② TASK-192 서버 발 문구 다국어화(ADR-076). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터). ④ 전 스위트 `PROBE_REQUIRE_DB=1` 을 한 번(#214 는 고친 크레이트만 돌렸다). TASK-165 S5 는 MS-006 · TASK-134 대기.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
