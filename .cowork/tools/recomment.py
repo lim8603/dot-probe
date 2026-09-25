@@ -2,7 +2,8 @@
 
 spec.py defines COMMENTS = {path: {line: new_text | None}}.
 - line = the line where the comment token starts (as printed by dump_comments.py).
-- A run of own-line `//` / `///` / `//!` comments on consecutive lines counts as one block.
+- A run of own-line `//` / `///` / `//!` comments on consecutive lines counts as one block;
+  a tool directive (`// eslint-…`, `// @ts-…`, `/// <reference …>`) ends the run.
 - None deletes the comment; a line left blank by the deletion is removed.
 - new_text is plain text; the script adds the comment markers and indentation of the original.
 """
@@ -14,6 +15,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from source_lexer import kind_of, lex  # noqa: E402
 
 spec = runpy.run_path(sys.argv[1])['COMMENTS']
+
+DIRECTIVES = ('eslint-', '@ts-', 'prettier-ignore', '<reference', 'istanbul ', 'c8 ')
+
+
+def is_directive(tok):
+    """Tool directives end a `//` run so rewriting the prose above never swallows them."""
+    body = tok.lstrip('/!').strip()
+    return body.startswith(DIRECTIVES)
+
 
 
 def render(orig, new, indent):
@@ -61,6 +71,8 @@ for path, edits in spec.items():
                 v2, ln2 = toks[j]
                 if ln2 != toks[j - 1][1] + 1 or not v2.startswith(marker) or (marker == '//' and v2[:3] in ('///', '//!')):
                     break
+                if is_directive(v2):
+                    break
                 s2 = locate(v2, ln2)
                 if text[starts[ln2 - 1]:s2].strip():
                     break
@@ -90,7 +102,8 @@ for path, edits in spec.items():
             else:
                 plan.append((start - (len(prefix) - len(prefix.rstrip())), end, ''))
         else:
-            indent = prefix if own_line else ''
+            # A comment that starts mid-line (JSX `{/*`) takes the line's indentation.
+            indent = prefix if own_line else prefix[:len(prefix) - len(prefix.lstrip())]
             plan.append((start, end, render(v, new, indent)))
     # Two keys inside one comment run would produce overlapping ranges and corrupt code.
     ordered = sorted(plan)

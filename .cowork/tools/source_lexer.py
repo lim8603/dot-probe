@@ -129,14 +129,14 @@ def lex(text, kind):
                             elif text[k] == "}":
                                 d -= 1
                             k += 1
-                        parts.append(text[j + 2:k - 1])
+                        parts.append((text[j + 2:k - 1], start_line + text.count("\n", i, j + 2)))
                         j = k
                         continue
                     j += 1
                 push("str", re.sub(r"\$\{.*?\}", "${}", text[i:j], flags=re.S), start_line)
-                for p in parts:
-                    for k, v, _ in lex(p, kind):
-                        push(k, v, start_line)
+                for p, p_line in parts:
+                    for k, v, ln in lex(p, kind):
+                        push(k, v, p_line + ln - 1)
                 line += text.count("\n", i, j)
                 i = j
                 continue
