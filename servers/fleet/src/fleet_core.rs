@@ -6434,6 +6434,26 @@ mod tests {
             HostRejectionReason::DuplicateOrder,
             "the first one is still live, so this is still a duplicate"
         );
+
+        // An id whose only row is a refusal is taken when it comes again.
+        let mut other = core_with_world();
+        let host = with_upstream(&mut other, "MES-R");
+        let mut unlocated = input(robot, 0.0, 0.0, true);
+        unlocated.localized = false;
+        other.begin_tick(&[unlocated]);
+        assert_eq!(
+            refusal(&host, "MES-R"),
+            HostRejectionReason::PositionUnknown
+        );
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-R", "M", "B", "pallet",
+        ));
+        other.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(
+            host.status_of("MES-R").expect("a verdict").state,
+            HostOrderState::Processing,
+            "a refused id is free to reuse"
+        );
     }
 
     /// The intake guard is the runner's to size (ADR-043): a core told to hold

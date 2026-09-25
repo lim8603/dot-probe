@@ -903,12 +903,13 @@ async fn async_a_failed_task_fails_its_mission_and_its_order() {
 
     // Let the first leg get under way, then E-stop the robot: the stub reports
     // its in-flight task as failed.
-    drive_until(&mut rt, 60, |rt| {
+    let under_way = drive_until(&mut rt, 60, |rt| {
         rt.robot_snapshots()
             .iter()
             .any(|s| s.robot_id == robot && s.current_task.is_some())
     })
     .await;
+    assert!(under_way, "the order should have reached a robot");
     rt.interrupt_robot(robot, Interrupt::EmergencyStop).await;
 
     let resolved = drive_until(&mut rt, 200, |rt| {
