@@ -2042,8 +2042,9 @@ fn build_console_order(
     ))
 }
 
-/// Serve `POST /orders`: bearer-check, build the order, run it through the
-/// tick task, and answer with the verdict. Rejections come back as `200` with
+/// Serve `POST /orders`: bearer-check, role-check a software update
+/// (Administrator and above), build the order, run it through the tick task,
+/// and answer with the verdict. Rejections come back as `200` with
 /// `accepted: false` — the request was well-formed, the world just refused it
 /// (ADR-034), and the dialog needs the reason, not an HTTP error.
 async fn submit_order_handler(
@@ -2052,14 +2053,30 @@ async fn submit_order_handler(
     body: Result<axum::Json<SubmitOrderBody>, axum::extract::rejection::JsonRejection>,
 ) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
-    if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        tracing::warn!("/orders refused: {e}");
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
-    }
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => {
+            tracing::warn!("/orders refused: {e}");
+            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        }
+    };
     let axum::Json(body) = match body {
         Ok(body) => body,
         Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
     };
+    // A software update installs on a robot's host: the Solution Server's host
+    // install rung. The field orders stay open to every role.
+    if matches!(body.kind, ConsoleOrderKind::SoftwareUpdate)
+        && !crate::ws_auth::role_at_least_administrator(&claims.role)
+    {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "a software update order requires Administrator",
+            )
+                .into_response(),
+        );
+    }
     let order = match build_console_order(body) {
         Ok(order) => order,
         Err(msg) => return with_cors((StatusCode::BAD_REQUEST, msg).into_response()),

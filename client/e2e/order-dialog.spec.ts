@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { type Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { apiToken } from './helpers';
+import { expect, forceDeletePath, test } from './fixtures';
 
 /**
  * Software update order dialog E2E.
@@ -343,4 +344,52 @@ test('order dialog - carry tab: origin equal to destination is flagged inline, d
   await page.locator('[data-order-submit]').click();
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+/**
+ * Operator seat: the software update tab is not drawn (Administrator and above, the same rung as
+ * Fleet's gate on `POST /orders`), so the dialog opens on the carry tab.
+ *
+ * User delete is a soft delete, so the seat is force-deleted after the test.
+ */
+test.describe('order dialog - RBAC', () => {
+  // Inheriting the admin storageState would skip the login form.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  const pendingUsers: string[] = [];
+
+  test.afterEach(async ({ request }) => {
+    if (pendingUsers.length === 0) return;
+    const auth = { headers: { authorization: `Bearer ${await apiToken(request)}` } };
+    while (pendingUsers.length > 0) {
+      const id = pendingUsers.pop()!;
+      const res = await request.delete(forceDeletePath('users', id), auth);
+      expect(res.ok(), `teardown user (${res.status()})`).toBeTruthy();
+    }
+  });
+
+  test('an operator does not get the software update tab', async ({ page, request }) => {
+    const auth = { headers: { authorization: `Bearer ${await apiToken(request)}` } };
+    // An `e2e-` prefix per suite avoids clashing with reserved usernames.
+    const seat = { username: 'e2e-order-op', password: 'e2e-order-op-pw-1' };
+    const userRes = await request.post('/api/v1/users', {
+      ...auth,
+      data: { username: seat.username, password: seat.password, role: 'Operator' },
+    });
+    expect(userRes.ok(), `operator seed (${userRes.status()})`).toBeTruthy();
+    pendingUsers.push(((await userRes.json()) as { id: string }).id);
+
+    await page.goto('/login');
+    await page.getByLabel('아이디').fill(seat.username);
+    await page.getByLabel('비밀번호', { exact: true }).fill(seat.password);
+    await page.getByRole('button', { name: '로그인', exact: true }).click();
+    await page.waitForURL('**/fleet');
+
+    await openDialog(page);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('[data-order-kind]')).toHaveCount(3);
+    await expect(dialog.locator('[data-order-kind="sw"]')).toHaveCount(0);
+    await expect(dialog.locator('[data-order-kind="carry"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.getByText(ko.order.release)).toHaveCount(0);
+  });
 });

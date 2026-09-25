@@ -20,6 +20,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { currentAuthToken } from '../../api/client';
+import { usePermission } from '../auth/usePermission';
 import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/types';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
@@ -152,7 +153,13 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
   const { t } = useTranslation('fleet');
   const theme = useTheme();
 
-  const [kind, setKind] = useState<OrderKind>('sw');
+  // A software update installs on robot hosts: Administrator and above, the same rung as the
+  // server's gate on `POST /orders` and Solution's host install. Without it the tab is hidden (a
+  // missing permission hides rather than disables) and the dialog opens on the first tab.
+  const canSw = usePermission('solution:write');
+  const kinds = useMemo(() => ORDER_KINDS.filter((k) => k !== 'sw' || canSw), [canSw]);
+  const defaultKind: OrderKind = canSw ? 'sw' : 'carry';
+  const [kind, setKind] = useState<OrderKind>(defaultKind);
   // Software update tab
   const [lineId, setLineId] = useState('');
   const [releaseId, setReleaseId] = useState('');
@@ -206,7 +213,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
   const fleetSerials = useMemo(() => new Set(roster.map((r) => r.serialNumber)), [roster]);
 
   const reset = useCallback(() => {
-    setKind('sw');
+    setKind(defaultKind);
     setLineId('');
     setReleaseId('');
     setTargets([]);
@@ -219,7 +226,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     setJobTemplateId('');
     setJobBindings({});
     setRejects([]);
-  }, []);
+  }, [defaultKind]);
 
   // On open, read the release catalogue and the payload list once. Each `/sw-releases` row carries
   // line (package), version and release_id, so the line list comes from here too. Payloads come from
@@ -476,7 +483,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
         spacing={0.75}
         sx={{ px: 2.25, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}
       >
-        {ORDER_KINDS.map((k) => {
+        {kinds.map((k) => {
           const on = k === kind;
           return (
             <Box

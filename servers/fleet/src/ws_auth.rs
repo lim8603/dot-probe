@@ -53,8 +53,7 @@ pub enum TokenType {
 pub struct WsClaims {
     /// User id.
     pub sub: Uuid,
-    /// The caller's role (a `ROLE_LADDER` rung), checked by the settings write
-    /// gate.
+    /// The caller's role (a `ROLE_LADDER` rung), checked by the write gates.
     pub role: String,
     /// Access vs refresh.
     pub token_type: TokenType,
@@ -101,7 +100,7 @@ impl std::error::Error for WsAuthError {}
 /// Roles are inclusive: a request is authorized at a rung if its role is that
 /// rung or higher (Developer includes Administrator includes Manager includes
 /// Operator). Fleet only needs this for the few write surfaces it owns (the
-/// retention settings); reads take any access token.
+/// retention settings, software update orders); reads take any access token.
 const ROLE_LADDER: [&str; 4] = ["Developer", "Administrator", "Manager", "Operator"];
 
 /// Rank of a role string — lower is more privileged (0 = Developer). An unknown
