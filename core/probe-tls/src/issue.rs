@@ -122,6 +122,16 @@ pub fn new_leaf(
     }
 
     let ca_key = KeyPair::from_pem(ca_key_pem).context("CA key is not a valid PEM key pair")?;
+    // rcgen signs with whatever key it is given; a mismatched key yields a leaf
+    // no verifier accepts.
+    let (_, ca_block) = x509_parser::pem::parse_x509_pem(ca_cert_pem.as_bytes())
+        .context("CA certificate is not a valid PEM certificate")?;
+    let ca_cert = ca_block
+        .parse_x509()
+        .context("CA certificate is not a valid X.509 certificate")?;
+    if ca_cert.public_key().subject_public_key.data.as_ref() != ca_key.public_key_raw() {
+        bail!("the CA key does not match the CA certificate");
+    }
     let issuer = Issuer::from_ca_cert_pem(ca_cert_pem, ca_key)
         .context("CA certificate is not a valid PEM certificate")?;
 
@@ -199,6 +209,61 @@ mod tests {
         assert!(err.contains("at least one host"), "{err}");
     }
 
+    fn der(pem: &str) -> rustls::pki_types::CertificateDer<'static> {
+        rustls_pemfile::certs(&mut pem.as_bytes())
+            .next()
+            .expect("one certificate")
+            .expect("valid PEM certificate")
+    }
+
+    /// Full path validation (signature, validity, key usage) of `leaf` under `ca`.
+    fn verify_chain(ca: &Issued, leaf: &Issued, kind: LeafKind) -> Result<(), rustls::Error> {
+        use rustls::client::danger::ServerCertVerifier;
+
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(der(&ca.cert_pem))?;
+        let roots = std::sync::Arc::new(roots);
+        let now = rustls::pki_types::UnixTime::now();
+        let end_entity = der(&leaf.cert_pem);
+        match kind {
+            LeafKind::Server => {
+                let verifier =
+                    rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider)
+                        .build()
+                        .expect("server verifier");
+                let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+                verifier
+                    .verify_server_cert(&end_entity, &[], &name, &[], now)
+                    .map(|_| ())
+            }
+            LeafKind::Client => {
+                let verifier =
+                    rustls::server::WebPkiClientVerifier::builder_with_provider(roots, provider)
+                        .build()
+                        .expect("client verifier");
+                verifier
+                    .verify_client_cert(&end_entity, &[], now)
+                    .map(|_| ())
+            }
+        }
+    }
+
+    #[test]
+    fn issued_leaves_chain_to_their_ca_and_not_to_another() {
+        let ca = new_ca("test", 365).unwrap();
+        let other = new_ca("other", 365).unwrap();
+        let hosts = ["localhost".to_owned()];
+        for kind in [LeafKind::Server, LeafKind::Client] {
+            let leaf = new_leaf(&ca.cert_pem, &ca.key_pem, kind, &hosts, 30).unwrap();
+            verify_chain(&ca, &leaf, kind).expect("leaf must chain to its CA");
+            assert!(
+                verify_chain(&other, &leaf, kind).is_err(),
+                "{kind:?} leaf must not chain to an unrelated CA"
+            );
+        }
+    }
+
     #[test]
     fn leaves_issued_from_the_same_ca_verify_against_it() {
         let ca = new_ca("test", 365).unwrap();
@@ -228,25 +293,15 @@ mod tests {
         let ca = new_ca("test", 365).unwrap();
         let other = new_ca("other", 365).unwrap();
         // Certificate from one CA, key from another.
-        let issued = new_leaf(
+        let err = new_leaf(
             &ca.cert_pem,
             &other.key_pem,
             LeafKind::Server,
             &["localhost".to_owned()],
             30,
-        );
-        // rcgen still produces a signature; a verifier would reject it. This only pins
-        // that the mismatched pair does not silently yield the same certificate.
-        if let Ok(leaf) = issued {
-            let good = new_leaf(
-                &ca.cert_pem,
-                &ca.key_pem,
-                LeafKind::Server,
-                &["localhost".to_owned()],
-                30,
-            )
-            .unwrap();
-            assert_ne!(leaf.cert_pem, good.cert_pem);
-        }
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("does not match"), "{err}");
     }
 }
