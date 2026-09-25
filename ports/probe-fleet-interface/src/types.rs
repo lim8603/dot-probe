@@ -318,7 +318,7 @@ impl Capabilities {
 pub const HOST_EXTRA_KEY: &str = "host_extra";
 
 /// Task execution specification dispatched to a robot adapter.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskSpec {
     pub task_id: Uuid,
     /// Task type identifier (e.g. "navigate", "dock", "`execute_wi`").
@@ -609,11 +609,19 @@ mod tests {
 
     #[test]
     fn task_spec_serde_roundtrip() {
-        let spec = TaskSpec::new(Uuid::new_v4(), "dock").with_target("DOCK-01");
+        // Every optional field is populated, so a field that is dropped or
+        // renamed on the wire cannot round-trip by accident.
+        let mut spec = TaskSpec::new(Uuid::new_v4(), "dock")
+            .with_target("DOCK-01")
+            .with_mission(Uuid::new_v4())
+            .with_mission_source(serde_json::json!({"steps": ["dock"]}))
+            .with_external_id("ORD-7")
+            .with_param("speed", serde_json::json!(1.5));
+        spec.required_capabilities = vec![CapabilityId::new(capability::DOCKING)];
+        spec.depends_on = vec![Uuid::new_v4()];
         let json = serde_json::to_string(&spec).unwrap();
         let parsed: TaskSpec = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.task_type, "dock");
-        assert_eq!(parsed.target.as_deref(), Some("DOCK-01"));
+        assert_eq!(parsed, spec);
     }
 
     // ── AdapterAck ──────────────────────────────────────────────────

@@ -205,7 +205,7 @@ pub struct ReportedAlarm {
 /// State snapshot pushed from Adapter → Core.
 ///
 /// Contains the current pose, velocity, battery, and operating mode.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RobotStateUpdated {
     pub robot_id: Uuid,
     /// 2D position x (meters).
@@ -384,7 +384,7 @@ impl RobotStateUpdated {
 ///
 /// Delivered via the event channel; this is how the Core learns about
 /// actual execution results (BR-002: `AdapterAck` is receipt only).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RobotTaskEvent {
     TaskStarted {
@@ -435,9 +435,12 @@ impl RobotTaskEvent {
     }
 
     /// Clamped progress ratio in `[0.0, 1.0]`, or `None` if not a progress event.
+    ///
+    /// A NaN progress carries no information and maps to `0.0`.
     #[must_use]
     pub fn progress_clamped(&self) -> Option<f64> {
-        self.progress().map(|p| p.clamp(0.0, 1.0))
+        self.progress()
+            .map(|p| if p.is_nan() { 0.0 } else { p.clamp(0.0, 1.0) })
     }
 
     #[must_use]
@@ -598,16 +601,32 @@ mod tests {
 
     #[test]
     fn robot_state_updated_serde_roundtrip() {
+        // Every field differs from its constructor / serde default, so a field
+        // that is dropped or renamed on the wire cannot round-trip by accident.
         let mut state =
-            RobotStateUpdated::new(Uuid::new_v4(), 10.0, 20.0, 1.57, RobotRunState::Navigating);
+            RobotStateUpdated::new(Uuid::new_v4(), 10.5, 20.25, 1.5, RobotRunState::Navigating);
+        state.velocity = 0.75;
+        state.battery = 0.625;
+        state.localized = false;
         state.mode = RobotModeState::Manual;
+        state.paused = true;
         state.fault = RobotFaultState::EmergencyStop;
+        state.estop_release = Some(EmergencyStopRelease::Remote);
+        state.field_violation = true;
+        state.active_capabilities = vec![CapabilityId::new("navigation")];
+        state.executing_task = Some(Uuid::new_v4());
+        state.executing_mission = Some(Uuid::new_v4());
+        state.completed_tasks = vec![Uuid::new_v4()];
+        state.alarms = vec![ReportedAlarm {
+            code: "E-STOP".into(),
+            grade: AlarmGrade::Emergency,
+            message: "emergency stop pressed".into(),
+            recovery: AlarmRecovery::Manual,
+        }];
+        state.extra = Some(serde_json::json!({"vendor": "x"}));
         let json = serde_json::to_string(&state).unwrap();
         let parsed: RobotStateUpdated = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.robot_id, state.robot_id);
-        assert_eq!(parsed.run_state, RobotRunState::Navigating);
-        assert_eq!(parsed.mode, RobotModeState::Manual);
-        assert_eq!(parsed.fault, RobotFaultState::EmergencyStop);
+        assert_eq!(parsed, state);
     }
 
     #[test]
@@ -642,6 +661,35 @@ mod tests {
     }
 
     #[test]
+    fn progress_clamped_stays_in_unit_range_for_any_input() {
+        let event = |progress: f64| RobotTaskEvent::TaskProgress {
+            robot_id: Uuid::nil(),
+            task_id: Uuid::nil(),
+            progress,
+            message: None,
+        };
+        for (raw, expected) in [
+            (0.5, 0.5),
+            (-0.25, 0.0),
+            (1.5, 1.0),
+            (f64::NEG_INFINITY, 0.0),
+            (f64::INFINITY, 1.0),
+            (f64::NAN, 0.0),
+        ] {
+            let clamped = event(raw).progress_clamped().unwrap();
+            assert!(
+                (clamped - expected).abs() < f64::EPSILON,
+                "progress {raw} clamped to {clamped}, expected {expected}"
+            );
+        }
+        let started = RobotTaskEvent::TaskStarted {
+            robot_id: Uuid::nil(),
+            task_id: Uuid::nil(),
+        };
+        assert_eq!(started.progress_clamped(), None);
+    }
+
+    #[test]
     fn robot_task_event_serde_roundtrip() {
         let rid = Uuid::new_v4();
         let tid = Uuid::new_v4();
@@ -653,7 +701,6 @@ mod tests {
         };
         let json = serde_json::to_string(&event).unwrap();
         let parsed: RobotTaskEvent = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.robot_id(), rid);
-        assert_eq!(parsed.task_id(), tid);
+        assert_eq!(parsed, event);
     }
 }
