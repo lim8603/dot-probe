@@ -162,104 +162,21 @@ message ErrorDetail {
 
 서버 프로세스 간 통신. HTTP/2 + Protobuf (tonic). 브라우저와 무관한 구간이다.
 
+> 정본은 `proto/*.proto` 다. 아래 코드 블록은 초안 시점의 요약이라 실물과 다를 수 있다 — 필드 · RPC 는 proto 파일로 확인한다.
+
 ### 3.1 proto/ 파일 구조
 
 ```
 proto/
 ├── common.proto          공통 타입 (MessageEnvelope, Pagination, ErrorDetail 등)
-├── solution.proto        솔루션 관리 서비스
 ├── fleet.proto           관제 서비스
-├── simulation.proto      시뮬레이션 서비스
 ├── agent.proto           SW 에이전트 서비스
 └── order.proto           Order 서비스 (MES/WMS + HostSim 공용)
 ```
 
-### 3.2 SolutionService — `proto/solution.proto`
+### 3.2 ~~SolutionService~~ (퇴역 · #215 PROP-003 D5)
 
-**Provider:** 솔루션 관리 서버
-**Consumer:** 관제 서버, SW 에이전트
-
-```protobuf
-syntax = "proto3";
-package probe.solution;
-
-import "common.proto";
-
-service SolutionService {
-  // 솔루션 라이프사이클
-  rpc StartSolution(StartSolutionRequest) returns (StartSolutionResponse);
-  rpc StopSolution(StopSolutionRequest) returns (StopSolutionResponse);
-  rpc GetSolutionStatus(GetSolutionStatusRequest) returns (SolutionStatus);
-
-  // WorldPack 배포
-  rpc GetWorldPack(GetWorldPackRequest) returns (WorldPackResponse);
-
-  // OTA 배포
-  rpc RequestSwUpdate(SwUpdateRequest) returns (SwUpdateResponse);
-  rpc GetSwPackageDownloadUrl(PackageDownloadRequest) returns (PackageDownloadResponse);
-}
-```
-
-**주요 메시지:**
-
-```protobuf
-message StartSolutionRequest {
-  probe.common.MessageEnvelope envelope = 1;
-  string solution_id = 2;
-  SolutionConfig config = 3;    // 레이아웃 + 로봇 구성 + 관제 정책 + SW 선택
-  EnvironmentProfile profile = 4; // SIMULATION / SHADOW / CANARY / LIVE
-}
-
-message SolutionConfig {
-  string layout_id = 1;
-  string world_pack_hash = 2;
-  repeated RobotAssignment robot_assignments = 3;
-  string policy_json = 4;       // 관제 정책 (Plugin 선택, 파라미터)
-  repeated string sw_package_ids = 5;
-}
-
-message RobotAssignment {
-  string robot_model_id = 1;
-  int32 count = 2;              // 시뮬레이션 시 가상 로봇 수
-  repeated string robot_instance_ids = 3; // Live 시 실제 로봇 ID
-}
-
-enum EnvironmentProfile {
-  SIMULATION = 0;
-  SHADOW = 1;
-  CANARY = 2;
-  LIVE = 3;
-}
-
-message StartSolutionResponse {
-  probe.common.MessageEnvelope envelope = 1;
-  bool success = 2;
-  string error_message = 3;
-}
-
-message StopSolutionRequest {
-  probe.common.MessageEnvelope envelope = 1;
-  string solution_id = 2;
-  StopMode mode = 3;
-}
-
-enum StopMode {
-  GRACEFUL = 0;  // 진행 중 Task 완료 후 정지
-  IMMEDIATE = 1; // 즉시 정지
-}
-
-message SwUpdateRequest {
-  probe.common.MessageEnvelope envelope = 1;
-  string package_id = 2;
-  repeated string target_agent_ids = 3;
-  DeployMode deploy_mode = 4;
-}
-
-enum DeployMode {
-  IMMEDIATE_DEPLOY = 0;
-  SCHEDULED = 1;
-}
-```
+Fleet · agent 가 Solution 을 부르던 초안 계약이다. 실물은 방향이 바뀌어 각 RPC 가 다른 곳으로 갔다 — Solution → Fleet `InitFleet` · `SyncFleet`, agent → Solution `AgentReportingService` · `ReleaseDeliveryService`, Fleet → Solution `FleetSignalService`. 월드 전달(`GetWorldPack`)은 PROP-003 D2(번들 하나 · 운반 수단 둘)에서 다시 설계한다. 필요해지면 뜻이 분명한 이름으로 새로 만든다. `EnvironmentProfile` · `StopMode` 는 `fleet.proto` 로 옮겼다.
 
 ### 3.3 FleetService — `proto/fleet.proto`
 
@@ -277,13 +194,8 @@ service FleetService {
   rpc InitFleet(InitFleetRequest) returns (InitFleetResponse);
   rpc ShutdownFleet(ShutdownFleetRequest) returns (ShutdownFleetResponse);
 
-  // Mission 제출
-  rpc SubmitMission(SubmitMissionRequest) returns (SubmitMissionResponse);
-  rpc CancelMission(CancelMissionRequest) returns (CancelMissionResponse);
-
-  // 상태 조회
-  rpc GetFleetStatus(GetFleetStatusRequest) returns (FleetStatus);
-  rpc GetMissionStatus(GetMissionStatusRequest) returns (MissionStatus);
+  // 기준정보 정합 (ADR-039)
+  rpc SyncFleet(SyncFleetRequest) returns (SyncFleetResponse);
 
   // Run Bundle
   rpc GetRunBundle(GetRunBundleRequest) returns (RunBundleResponse);
@@ -293,6 +205,8 @@ service FleetService {
   rpc FetchWorkInstructionPack(FetchPackRequest) returns (FetchPackResponse);
 }
 ```
+
+외부에서 일을 넣는 입구는 `OrderService`(§3.6) 하나다. 미션 제출 · 취소 · 상태 조회 RPC(`SubmitMission` · `CancelMission` · `GetFleetStatus` · `GetMissionStatus`)는 오더 원장을 건너뛰는 입구라서 걷었다(#215 PROP-003 D5). 미션은 Fleet 이 오더를 풀어낸 내부 단위이고, 관제의 미션 조작(재스케줄링)은 Fleet 내부 함수 위에 얹는다(이월 B89). 상태는 WS 팬아웃과 `GetOrderStatus` 가 보인다.
 
 **주요 메시지:**
 
@@ -313,44 +227,6 @@ message RobotConfig {
   string manufacturer = 3;
   repeated string capabilities = 4;
   map<string, string> capability_params = 5;
-}
-
-message SubmitMissionRequest {
-  probe.common.MessageEnvelope envelope = 1;
-  string mission_spec_json = 2;  // Mission JSON (로봇 ID/경로/알고리즘 미포함)
-}
-
-message FleetStatus {
-  probe.common.MessageEnvelope envelope = 1;
-  string solution_id = 2;
-  FleetState state = 3;
-  repeated RobotSummary robots = 4;
-  repeated MissionSummary active_missions = 5;
-  KpiSnapshot kpi = 6;
-}
-
-enum FleetState {
-  FLEET_INITIALIZING = 0;
-  FLEET_RUNNING = 1;
-  FLEET_STOPPING = 2;
-  FLEET_STOPPED = 3;
-  FLEET_ERROR = 4;
-}
-
-message RobotSummary {
-  string robot_id = 1;
-  string serial_number = 2;
-  probe.common.Pose position = 3;
-  double battery_soc = 4;        // 0.0 ~ 100.0
-  string operating_mode = 5;     // VDA5050 operatingMode
-  string current_task_id = 6;
-  bool driving = 7;
-}
-
-message KpiSnapshot {
-  double makespan_seconds = 1;
-  double utilization_percent = 2;
-  double autonomy_percent = 3;
 }
 
 // Work Instruction Pack 캐시 (Fleet ↔ Solution)
@@ -395,87 +271,9 @@ Fleet 서버가 로봇에 Work Instruction Pack을 제공하기 위한 HTTP 엔�
 | 퇴출 | LRU + 용량 제한 (설정 가능) 또는 TTL (예: 30일 미사용 시 삭제) |
 | 사전 캐시 | Fleet 기동(InitFleet) 시 Solution에서 활성 Pack 목록을 미리 fetch (선택) |
 
-### 3.4 SimulationService — `proto/simulation.proto`
+### 3.4 ~~SimulationService~~ (퇴역 · #215 PROP-003 D5)
 
-**Provider:** 시뮬레이션 서버
-**Consumer:** 솔루션 관리 서버
-
-```protobuf
-syntax = "proto3";
-package probe.simulation;
-
-import "common.proto";
-
-service SimulationService {
-  // 시뮬레이션 세션 기동
-  rpc StartSimulation(StartSimulationRequest) returns (StartSimulationResponse);
-
-  // 시뮬레이션 세션 정지
-  rpc StopSimulation(StopSimulationRequest) returns (StopSimulationResponse);
-
-  // 시뮬레이션 상태 조회
-  rpc GetSimulationStatus(GetSimulationStatusRequest) returns (SimulationStatus);
-}
-```
-
-**주요 메시지:**
-
-```protobuf
-message StartSimulationRequest {
-  probe.common.MessageEnvelope envelope = 1;
-  string solution_id = 2;
-  repeated VirtualRobotConfig robots = 3;
-  DeterminismLevel determinism_level = 4;
-  SimulationFidelity fidelity = 5;
-  uint64 seed = 6;                     // 결정론적 RNG 시드
-  string world_pack_hash = 7;
-  string fleet_broker_url = 8;         // 관제 서버 MQTT 브로커 주소
-  string fleet_id = 9;                 // MQTT 토픽용 Fleet ID
-}
-
-message VirtualRobotConfig {
-  string robot_id = 1;
-  string serial_number = 2;            // MQTT 토픽용
-  string manufacturer = 3;
-  string robot_model_id = 4;
-  repeated string capabilities = 5;
-  map<string, string> capability_params = 6;
-  probe.common.Pose initial_pose = 7;  // 초기 위치
-}
-
-enum DeterminismLevel {
-  FULLY_DETERMINISTIC = 0;  // Level 0: wall-time 참조 금지
-  SEMI_DETERMINISTIC = 1;   // Level 1: External Events 허용
-  NON_DETERMINISTIC = 2;    // Level 2: Live
-}
-
-enum SimulationFidelity {
-  LOW = 0;     // 순수 논리 시뮬레이션
-  MEDIUM = 1;  // 키네마틱스
-  HIGH = 2;    // 동역학
-}
-
-message StopSimulationRequest {
-  probe.common.MessageEnvelope envelope = 1;
-  string solution_id = 2;
-}
-
-message SimulationStatus {
-  probe.common.MessageEnvelope envelope = 1;
-  string solution_id = 2;
-  SimSessionState state = 3;
-  int32 virtual_robot_count = 4;
-  uint64 current_sim_time_ms = 5;
-}
-
-enum SimSessionState {
-  SIM_IDLE = 0;
-  SIM_CONFIGURING = 1;
-  SIM_RUNNING = 2;
-  SIM_PAUSED = 3;
-  SIM_STOPPED = 4;
-}
-```
+Solution 이 시뮬레이터를 켜고 끄던 초안 계약이다. 오더 시뮬레이터는 `OrderSimSyncService.SyncSimulation`(ADR-043 · ADR-070)이 맡는다. 주행(로봇) 시뮬레이터 기동 요청은 ADR-070 단계 C(MS-006)에서 **`SimulatorSwitchService`**(`SwitchOn` · `SwitchOff` · `GetSwitch`)로 새로 만든다.
 
 ### 3.5 AgentService — `proto/agent.proto`
 

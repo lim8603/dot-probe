@@ -11,6 +11,8 @@ Simulation Architecture — 2평면 분리 (로봇 제어 통일 vs 시뮬레이
 ## 상태
 Accepted (2026-06-15) — 메서드 레벨 설계는 TASK-129 에 위임
 
+> **#215 포인터 (PROP-003 D5)** — 평면 ② 의 wire 초안 `proto/simulation.proto`(`SimulationService`)는 쓰이지 않아 걷었다. 오더 시뮬레이터는 `OrderSimSyncService.SyncSimulation`(ADR-043 · ADR-070)이 맡고, 주행 시뮬레이터 기동 요청은 ADR-070 단계 C(MS-006)에서 **`SimulatorSwitchService`**(`SwitchOn` · `SwitchOff` · `GetSwitch`)로 새로 만든다. 평면 분리 결정 자체는 그대로다.
+
 ---
 
 ## ADR 필요성 판단

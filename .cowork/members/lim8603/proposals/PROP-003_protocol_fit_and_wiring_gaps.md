@@ -117,3 +117,4 @@ Master 가 「아키텍처상 통신 프로토콜들이 기능에 맞게 매칭�
     - 새 시뮬레이터 켜고 끄기 계약의 이름 = **`SimulatorSwitchService`**(`SwitchOn` · `SwitchOff` · `GetSwitch`) — MS-006 단계 C 에서 만든다.
     - `SubmitMission` · `CancelMission` · `GetMissionStatus` · `GetFleetStatus` — **gRPC 에서 걷고 Fleet 내부 함수는 그대로 쓴다.** 외부 입구는 오더 하나다. 관제의 미션 스위칭(재스케줄링)은 내부 함수 위에 얹는다 → 이월 B89.
 - **상태** — D1 ~ D5 결정 완료 · 구현 대기(권고 순서 = D5 정리 → D1 → D3 → D4 → D2 네트워크 전달 · 정지 순서).
+- **D5 정리 (#215)** — `solution.proto` · `simulation.proto` 삭제(`EnvironmentProfile` · `StopMode` 는 `fleet.proto` 로 · 값 · 필드 번호 그대로라 wire 호환), Fleet gRPC 의 `SubmitMission` · `CancelMission` · `GetFleetStatus` · `GetMissionStatus` 와 그 메시지 · 핸들러 제거(내부 `submit_mission` · `cancel_mission` · `Status` 명령은 유지). `interface_contract.md` §3.2 · §3.4 퇴역 안내 · ADR-017 포인터. `GetRunBundle` · `ListRunBundles`(TASK-054) · `FetchWorkInstructionPack` 은 이번 범위 밖이라 그대로 둔다.
