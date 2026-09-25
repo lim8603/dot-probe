@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/generated';
@@ -6,9 +7,6 @@ import type { components } from '../../api/generated';
 export type SimulationJob = components['schemas']['SimulationJob'];
 export type SimulationReservation = components['schemas']['SimulationReservation'];
 export type UpsertReservation = components['schemas']['UpsertSimulationReservation'];
-
-/** Name of the job the first "add row" creates when there is no scenario yet. */
-const DEFAULT_JOB_NAME = '기본 시나리오';
 
 export interface ScenarioState {
   /** Active job of the bound solution; the first row added creates one when absent. */
@@ -32,6 +30,7 @@ export interface ScenarioState {
  * each mutation; the `/state` poll shows the push landing on its own.
  */
 export function useScenario(solutionId: string | undefined): ScenarioState {
+  const { t } = useTranslation('simulation');
   const [job, setJob] = useState<SimulationJob | null>(null);
   const [rows, setRows] = useState<SimulationReservation[]>([]);
   const [loading, setLoading] = useState(false);
@@ -99,16 +98,17 @@ export function useScenario(solutionId: string | undefined): ScenarioState {
         if (!target && solutionId) {
           // First row of a solution without a scenario: create the job and activate it. Only the
           // active job is pushed (ADR-043), so creating it alone would leave the edit going nowhere.
+          // The name is stored, so it stays in the creator's language.
           target = await apiClient.post<SimulationJob>('/simulation-jobs', {
             solution_id: solutionId,
-            name: DEFAULT_JOB_NAME,
+            name: t('schedules.defaultJobName'),
           });
           await apiClient.post(`/simulation-jobs/${target.id}/activate`);
         }
         if (!target) throw new Error('no bound solution');
         await apiClient.post(`/simulation-jobs/${target.id}/reservations`, body);
       }),
-    [mutate, job, solutionId],
+    [mutate, job, solutionId, t],
   );
 
   const updateRow = useCallback(

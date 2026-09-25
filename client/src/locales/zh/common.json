@@ -152,5 +152,10 @@
     "none": "无",
     "custom": "直接输入…",
     "customLabel": "{{label}} 直接输入"
+  },
+  "minimap": {
+    "tip": "小地图",
+    "collapse": "收起小地图",
+    "expand": "展开小地图"
   }
 }

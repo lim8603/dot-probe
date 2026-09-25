@@ -1654,6 +1654,7 @@
       },
       "position": "Position",
       "level": "Level",
+      "levelLabel": "Level {{level}}",
       "levelHint": "Order within the ports stacked on this node — leave blank for a single port",
       "portOwner": "Owning equipment",
       "portOwnerHint": "The equipment this port belongs to — a job template names \"port N of equipment X\"",

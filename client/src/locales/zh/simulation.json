@@ -34,6 +34,7 @@
     "orphaned": "因管控重启丢失的订单 {{count}} 条"
   },
   "schedules": {
+    "defaultJobName": "默认场景",
     "title": "预约列表",
     "paused": "已暂停",
     "summary": "预约 {{total}} 条 · 活动 {{active}} · 每小时约 {{perHour}} 条",

@@ -369,7 +369,10 @@ export default function LayoutEditorView() {
         return (selected as OverlayNode).label || shortId(selection.id);
       case 'port': {
         const port = selected as OverlayPort;
-        const stack = port.level === undefined ? '' : ` · ${port.level}단`;
+        const stack =
+          port.level === undefined
+            ? ''
+            : ` · ${t('layoutEditor.properties.levelLabel', { level: port.level })}`;
         return `${port.label || shortId(selection.id)}${stack}`;
       }
       case 'equipment': {
@@ -381,7 +384,7 @@ export default function LayoutEditorView() {
         return `${nodeName(link.from)} → ${nodeName(link.to)}`;
       }
     }
-  }, [selection, selected, nodeName]);
+  }, [selection, selected, nodeName, t]);
 
   const handleDrawZone = useCallback(
     (polygon: Vertex[]) => {
@@ -910,6 +913,11 @@ export default function LayoutEditorView() {
               // so the design value is the answer; only the fleet view adds the live layer, with the same
               // shapes.
               offLabel={t('layoutEditor.properties.disabledTag')}
+              minimapLabels={{
+                tip: tc('minimap.tip'),
+                collapse: tc('minimap.collapse'),
+                expand: tc('minimap.expand'),
+              }}
               onSelect={select}
               onDrawZone={handleDrawZone}
               onReshapeZone={handleReshapeZone}

@@ -34,6 +34,7 @@
     "orphaned": "{{count}} orders lost to a fleet restart"
   },
   "schedules": {
+    "defaultJobName": "Default scenario",
     "title": "Reservations",
     "paused": "Paused",
     "summary": "{{total}} reservations · {{active}} active · ~{{perHour}}/h",

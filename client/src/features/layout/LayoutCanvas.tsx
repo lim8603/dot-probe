@@ -80,10 +80,6 @@ const FIT_MARGIN_PX = 28;
 const MINIMAP_SIZE = { width: 168, height: 126 };
 const MINIMAP_INSET = 8;
 
-const MINIMAP_TIP_LABEL = '미니맵';
-const MINIMAP_COLLAPSE_LABEL = '미니맵 접기';
-const MINIMAP_EXPAND_LABEL = '미니맵 펼치기';
-
 /**
  * Glyph for the minimap toggle button. The arrow (`«` / `»`) cannot serve as an accessible name: a
  * screen reader announcing "left double angle" says nothing about what collapses. So the arrow is an
@@ -171,6 +167,13 @@ export interface RobotMarker {
  */
 export type EnabledResolver = (kind: SelectionKind, id: string, design: boolean) => boolean;
 
+/** Minimap toggle texts: the tooltip, and the button's accessible name in each state. */
+export interface MinimapLabels {
+  tip: string;
+  collapse: string;
+  expand: string;
+}
+
 /**
  * Canvas props.
  *
@@ -210,6 +213,8 @@ export interface LayoutCanvasProps {
    * minimap, but an always-present bar is the exception: that space is simply not available.
    */
   bottomClearance?: number;
+  /** Minimap toggle texts, translated by the caller like `offLabel`. */
+  minimapLabels: MinimapLabels;
   /**
    * Effective enabled verdict (ADR-068). Without it the design value is the answer, as in the
    * editor.
@@ -466,6 +471,7 @@ export default function LayoutCanvas({
   selectedRobotId = null,
   subdued = false,
   bottomClearance = 0,
+  minimapLabels,
   enabledOf,
   offLabel,
   zoneStates,
@@ -544,12 +550,16 @@ export default function LayoutCanvas({
   const selectedRef = useRef(selection);
   const toolRef = useRef(tool);
   const pickPointRef = useRef(pickPoint);
+  const minimapLabelsRef = useRef(minimapLabels);
+  // Set while the map is built; relabels the minimap button when the locale changes.
+  const syncMinimapButtonRef = useRef<(() => void) | null>(null);
   const handlersRef = useRef({ onSelect, onSelectRobot, onPickPoint, onDrawZone, onReshapeZone, onPlace, onMove, onLink, onAddPort, onMeasure, onPointerMove, onResolutionChange, onViewReady });
   useEffect(() => {
     docRef.current = doc;
     selectedRef.current = selection;
     toolRef.current = tool;
     pickPointRef.current = pickPoint;
+    minimapLabelsRef.current = minimapLabels;
     handlersRef.current = {
       onSelect,
       onSelectRobot,
@@ -570,6 +580,7 @@ export default function LayoutCanvas({
     selection,
     tool,
     pickPoint,
+    minimapLabels,
 
     onSelect,
     onSelectRobot,
@@ -650,7 +661,7 @@ export default function LayoutCanvas({
       // The arrows are decoration; the button's accessible name is set below via `aria-label`.
       label: minimapChevron('»'),
       collapseLabel: minimapChevron('«'),
-      tipLabel: MINIMAP_TIP_LABEL,
+      tipLabel: minimapLabelsRef.current.tip,
       // The minimap draws the background too, so it shows where on the site the view is; with zones
       // only, a site without a drawing would be a blank box.
       layers: [
@@ -738,12 +749,12 @@ export default function LayoutCanvas({
     const syncMinimapButton = () => {
       if (!minimapButton) return;
       const collapsed = minimap.getCollapsed();
+      const labels = minimapLabelsRef.current;
+      minimapButton.title = labels.tip;
       minimapButton.setAttribute('aria-expanded', String(!collapsed));
-      minimapButton.setAttribute(
-        'aria-label',
-        collapsed ? MINIMAP_EXPAND_LABEL : MINIMAP_COLLAPSE_LABEL,
-      );
+      minimapButton.setAttribute('aria-label', collapsed ? labels.expand : labels.collapse);
     };
+    syncMinimapButtonRef.current = syncMinimapButton;
     const onMinimapToggle = () => {
       writeMinimapCollapsed(minimap.getCollapsed());
       syncMinimapButton();
@@ -932,6 +943,7 @@ export default function LayoutCanvas({
       }
       resizeObserver.disconnect();
       minimapButton?.removeEventListener('click', onMinimapToggle);
+      syncMinimapButtonRef.current = null;
       minimapCanvasArea?.removeEventListener('pointerdown', onMinimapJump);
       container.removeEventListener('mouseleave', leave);
       map.setTarget(undefined);
@@ -947,6 +959,11 @@ export default function LayoutCanvas({
     // needs a map rebuild; as a dependency, one value change would reset the whole map.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extent, setPendingLink]);
+
+  // The ref sync effect above runs first, so the button reads the new labels.
+  useEffect(() => {
+    syncMinimapButtonRef.current?.();
+  }, [minimapLabels.tip, minimapLabels.collapse, minimapLabels.expand]);
 
   // Tiles of the published background version (ADR-028).
   useEffect(() => {

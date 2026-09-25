@@ -1654,6 +1654,7 @@
       },
       "position": "位置",
       "level": "层",
+      "levelLabel": "第 {{level}} 层",
       "levelHint": "同一节点上货口的顺序 — 留空表示单个货口",
       "portOwner": "所属设备",
       "portOwnerHint": "此端口所属的设备 — 作业模板以“设备 X 的第 N 端口”指向它",

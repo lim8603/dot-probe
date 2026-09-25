@@ -152,5 +152,10 @@
     "none": "없음",
     "custom": "직접 입력…",
     "customLabel": "{{label}} 직접 입력"
+  },
+  "minimap": {
+    "tip": "미니맵",
+    "collapse": "미니맵 접기",
+    "expand": "미니맵 펼치기"
   }
 }

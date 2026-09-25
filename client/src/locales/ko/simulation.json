@@ -34,6 +34,7 @@
     "orphaned": "관제 재시작으로 잃은 주문 {{count}}건"
   },
   "schedules": {
+    "defaultJobName": "기본 시나리오",
     "title": "예약 목록",
     "paused": "일시정지",
     "summary": "예약 {{total}}건 · 활성 {{active}} · 시간당 예상 {{perHour}}건",

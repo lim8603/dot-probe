@@ -219,6 +219,7 @@ export default function FleetMap({
   onToggleEventMarks,
 }: FleetMapProps) {
   const { t } = useTranslation('fleet');
+  const { t: tc } = useTranslation('common');
   const theme = useTheme();
   const { background } = useMapBackground(mapId, mapVersionId);
   const { doc } = useOverlayDocument(solutionId ?? undefined);
@@ -660,6 +661,11 @@ export default function FleetMap({
         selectedRobotId={selectedRobotId}
         subdued
         bottomClearance={88}
+        minimapLabels={{
+          tip: tc('minimap.tip'),
+          collapse: tc('minimap.collapse'),
+          expand: tc('minimap.expand'),
+        }}
         zoneStates={zoneStates}
         equipmentStates={equipmentStates}
         routeLine={routeLine}

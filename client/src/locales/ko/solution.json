@@ -1654,6 +1654,7 @@
       },
       "position": "위치",
       "level": "단",
+      "levelLabel": "{{level}}단",
       "levelHint": "같은 노드에 쌓인 포트의 순서 — 비우면 단일 포트",
       "portOwner": "소유 설비",
       "portOwnerHint": "이 포트가 붙은 설비 — 작업양식이 「어느 설비의 몇 번 포트」로 가리킵니다",

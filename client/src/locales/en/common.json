@@ -152,5 +152,10 @@
     "none": "None",
     "custom": "Type it in…",
     "customLabel": "{{label}} (custom)"
+  },
+  "minimap": {
+    "tip": "Minimap",
+    "collapse": "Collapse minimap",
+    "expand": "Expand minimap"
   }
 }

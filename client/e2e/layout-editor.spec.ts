@@ -282,6 +282,11 @@ test('layout editor - OL canvas render + background pin + status bar', async ({ 
   // Collapse persists in localStorage, but every test gets a fresh context from
   // `storageState`, so it does not leak into later tests; no need to restore it.
   await expect(page.getByRole('button', { name: '미니맵 펼치기' })).toBeVisible();
+
+  // The map is built once, so a language switch must still relabel the minimap button.
+  await page.getByRole('button', { name: '언어 — 한국어' }).click();
+  await page.getByRole('menuitem', { name: 'English' }).click();
+  await expect(page.getByRole('button', { name: 'Expand minimap' })).toHaveAttribute('title', 'Minimap');
 });
 
 test('layout editor - draw zone -> edit properties -> save -> stored on the server', async ({ page, request }) => {
@@ -548,6 +553,8 @@ test('layout editor - place ports and equipment -> save -> stored on the server'
   await page.waitForTimeout(700);
   await page.mouse.click(...nodeAt);
   await expect(portCount).toHaveText('2');
+  // The status bar names the selected port with its level.
+  await expect(page.getByText(/^선택: .* · 2단"$/)).toBeVisible();
 
   // "Enabled" is a placement override (ADR-066); switching off the level-2 port just created
   // must be carried in the overlay.
