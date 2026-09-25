@@ -1,0 +1,184 @@
+"""Round trip between the main clone and the review clone (PROP-006).
+
+Each side writes only its own files, so nothing is ever merged:
+  - requests  .cowork/members/sage/requests/REQ-NNN_*.md   written by the main clone
+  - reports   .cowork/members/sage/reviews/review_*.md      created by the review clone
+  - handling  the "처리" section of a report                written by the main clone
+
+Review clone (remote `main` = the main clone folder):
+  python .cowork/tools/review.py sync
+  python .cowork/tools/review.py finish --model "<model name>" [--advance]
+Main clone (SessionStart hook or by hand):
+  python .cowork/tools/review.py pull
+
+A request is open until some report names its id; a report is handled once it carries a
+line starting with `> 처리 =`.
+"""
+
+import argparse
+import datetime
+import os
+import re
+import subprocess
+import sys
+
+REVIEWS = ".cowork/members/sage/reviews"
+REQUESTS = ".cowork/members/sage/requests"
+BRANCH = "sage/reviews"
+MAIN_REMOTE = "main"
+MAIN_REF = "main/develop"
+LAST_REF = "refs/review/last"
+HANDLED_MARK = "> 처리 ="
+
+
+def git(*args, check=True):
+    done = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8")
+    if check and done.returncode != 0:
+        sys.exit(f"git {' '.join(args)} failed:\n{done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def ref_exists(ref):
+    return subprocess.run(["git", "rev-parse", "-q", "--verify", ref], capture_output=True).returncode == 0
+
+
+def names_at(ref, folder):
+    """File names under `folder` in the tree of `ref`."""
+    if not ref_exists(ref):
+        return set()
+    out = git("ls-tree", "--name-only", f"{ref}:{folder}", check=False)
+    return {line for line in out.splitlines() if line}
+
+
+def read_at(ref, path):
+    return git("show", f"{ref}:{path}", check=False)
+
+
+def open_requests(ref):
+    reports = " ".join(read_at(ref, f"{REVIEWS}/{name}") for name in names_at(ref, REVIEWS))
+    found = []
+    for name in sorted(names_at(ref, REQUESTS)):
+        match = re.match(r"(REQ-\d+)", name)
+        if match and match.group(1) not in reports:
+            title = read_at(ref, f"{REQUESTS}/{name}").splitlines()[:1]
+            found.append(f"{name}  {title[0] if title else ''}")
+    return found
+
+
+def unhandled_reports(ref):
+    return sorted(
+        name
+        for name in names_at(ref, REVIEWS)
+        if name.startswith("review_") and HANDLED_MARK not in read_at(ref, f"{REVIEWS}/{name}")
+    )
+
+
+def next_report_name(ref):
+    today = datetime.date.today().isoformat()
+    taken = [int(m.group(1)) for n in names_at(ref, REVIEWS) if (m := re.match(rf"review_{today}_(\d+)\.md$", n))]
+    return f"review_{today}_{max(taken, default=0) + 1:03d}.md"
+
+
+def cmd_sync(args):
+    if MAIN_REMOTE not in git("remote").split():
+        sys.exit(f"no `{MAIN_REMOTE}` remote: run sync in the review clone")
+    git("fetch", MAIN_REMOTE)
+    # A report the main clone has not pulled yet would be lost by the reset below.
+    pending = names_at(BRANCH, REVIEWS) - names_at(MAIN_REF, REVIEWS)
+    if pending and not args.force:
+        sys.exit(
+            "not pulled by the main clone yet: " + ", ".join(sorted(pending))
+            + "\nask the main session to run `review.py pull` (or pass --force to drop them)"
+        )
+    git("checkout", "-f", "-B", BRANCH, MAIN_REF)
+    git("clean", "-fdq", "--", REVIEWS)
+    head = git("rev-parse", "--short", "HEAD")
+    print(f"synced: {BRANCH} = {MAIN_REF} ({head})")
+    if ref_exists(LAST_REF):
+        last = git("rev-parse", "--short", LAST_REF)
+        count = git("rev-list", "--count", f"{LAST_REF}..{MAIN_REF}")
+        print(f"default scope: {last}..{head} ({count} commits)")
+    else:
+        print(f"default scope: {LAST_REF} is not set")
+    requests = open_requests("HEAD")
+    print("open requests: " + ("none" if not requests else ""))
+    for line in requests:
+        print(f"  {line}")
+    print(f"write your report as: {REVIEWS}/{next_report_name('HEAD')}")
+    print("then: python .cowork/tools/review.py finish --model \"<model name>\" [--advance]")
+
+
+def cmd_finish(args):
+    changed = git("status", "--porcelain", "--untracked-files=all").splitlines()
+    new, other = [], []
+    for line in changed:
+        state, path = line[:2], line[3:].strip('"')
+        if state in ("??", "A ") and path.startswith(REVIEWS + "/") and path.endswith(".md"):
+            new.append(path)
+        else:
+            other.append(line)
+    if other:
+        sys.exit("only new report files may change; revert these first:\n  " + "\n  ".join(other))
+    if not new:
+        sys.exit(f"no new report under {REVIEWS}/")
+    git("add", "--", *new)
+    names = ", ".join(os.path.basename(p) for p in new)
+    git(
+        "commit", "-q",
+        f"--author=Sage ({args.model}) <sage@probe.invalid>",
+        "-m", f"docs(sage): {names} by {args.model} [skip ci]",
+    )
+    print(f"committed {git('rev-parse', '--short', 'HEAD')}: {names}")
+    if args.advance:
+        git("update-ref", LAST_REF, MAIN_REF)
+        print(f"{LAST_REF} -> {git('rev-parse', '--short', MAIN_REF)}")
+
+
+def cmd_pull(args):
+    here = git("rev-parse", "--show-toplevel")
+    clone = os.environ.get("PROBE_REVIEW_CLONE") or os.path.join(os.path.dirname(here), "dot-probe-review")
+    if not os.path.isdir(clone) or os.path.samefile(clone, here):
+        return
+    if subprocess.run(["git", "fetch", "-q", clone, BRANCH], capture_output=True).returncode != 0:
+        return
+    wanted = names_at("FETCH_HEAD", REVIEWS) - names_at("HEAD", REVIEWS)
+    imported = []
+    if wanted:
+        if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode != 0:
+            print(f"review pull: {len(wanted)} new report(s) waiting, but the index has staged changes")
+            return
+        for commit in git("rev-list", "--reverse", "FETCH_HEAD", "--not", "HEAD", "--", REVIEWS).split():
+            files = git("diff-tree", "--no-commit-id", "--name-only", "-r", commit).splitlines()
+            if not files or any(not f.startswith(REVIEWS + "/") for f in files):
+                continue
+            if not {os.path.basename(f) for f in files} & wanted:
+                continue
+            if subprocess.run(["git", "cherry-pick", commit], capture_output=True).returncode != 0:
+                git("cherry-pick", "--abort", check=False)
+                print(f"review pull: cherry-pick of {commit[:8]} failed; left for a manual import")
+                break
+            author = git("log", "-1", "--format=%an", "HEAD")
+            imported += [f"{os.path.basename(f)} ({author})" for f in files]
+    for line in imported:
+        print(f"review pull: imported {line}")
+    for name in unhandled_reports("HEAD"):
+        print(f"review pull: not handled yet - {REVIEWS}/{name} (verify each finding, then add the 처리 section)")
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sync = sub.add_parser("sync", help="review clone: start a round from the main clone's develop")
+    sync.add_argument("--force", action="store_true", help="drop reports the main clone has not pulled")
+    finish = sub.add_parser("finish", help="review clone: commit the new report")
+    finish.add_argument("--model", required=True, help="model that wrote the report, recorded as the author")
+    finish.add_argument("--advance", action="store_true", help=f"move {LAST_REF} (only after reviewing the whole default scope)")
+    sub.add_parser("pull", help="main clone: import new reports from the review clone")
+    args = parser.parse_args()
+    {"sync": cmd_sync, "finish": cmd_finish, "pull": cmd_pull}[args.command](args)
+
+
+if __name__ == "__main__":
+    main()
