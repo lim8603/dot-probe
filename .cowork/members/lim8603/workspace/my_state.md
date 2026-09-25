@@ -37,7 +37,7 @@
 
 ## 다음 시작점
 
-- **TASK-169 = PROP-007 구현** — Fleet 예외 대기(원인이 붙은 보류 · 짐 유무 판단) + 로봇 잠금 → 상위 보고 짐 위치 칸(포트 > 설비 > 기타 · 늘) · 옵션 셋 → 이번 세션 두 경로(복원 실패 · IMMEDIATE)를 짐 유무로 가르기 → 콘솔 화면 디자인 요청(Master 확인 후). 근거 = [PROP-007](../proposals/PROP-007_payload_exception_resolution.md).
+- **TASK-169 = PROP-007 구현 + ADR-035 나머지 재논의**(증거 사다리 · 최저 등급 정책 · 신원 축도 함께 — Master Q4) — Fleet 예외 대기(원인이 붙은 보류 · 짐 유무 판단) + 로봇 잠금 → 상위 보고 짐 위치 칸(포트 > 설비 > 기타 · 늘) · 옵션 셋 → 이번 세션 두 경로(복원 실패 · IMMEDIATE)를 짐 유무로 가르기 → 콘솔 화면 디자인 요청(Master 확인 후). 근거 = [PROP-007](../proposals/PROP-007_payload_exception_resolution.md).
 - **리뷰 005 처리**(Sage GPT-6 · Master 직접 지시 · Rust 테스트 R1~R21) — 지적마다 읽기 전용 검증 → 실결함만 테스트 먼저.
 - PROP-003 정지 순서 둘째 조각(에이전트 우회) · REQ-003 · 004 · 005 보고서 반입.
 - 그 뒤 **TASK-192** · **TASK-191**(Plan → Approve 부터).
