@@ -103,4 +103,13 @@ Master 가 「아키텍처상 통신 프로토콜들이 기능에 맞게 매칭�
 - **B1 (#215)** — `c0484191`. `FLEET_GRPC_ADDR` · `FLEET_HTTP_ADDR` 를 추가했다(기본값은 루프백 그대로). 잘못된 값을 주면 변수 이름을 담은 오류로 기동을 거절한다. 단위 테스트 3.
 - **B2 (#215)** — `2686e4f2`. 로컬 스택에서 Solution 에는 `FLEET_GRPC_URL`, Fleet 에는 `FLEET_SOLUTION_SIGNAL_ADDR` 를 넣었고, mTLS 일 때는 양쪽에 클라이언트 인증서를 준다. mTLS 스택을 실제로 띄워 `POST /solutions/{id}/sync-fleet` 이 Fleet 까지 가는 것을 확인했다(`applied=true added=2`). Fleet→Solution 신호는 설정과 인증서까지만 확인했다. 제안의 「e2e 한 경로」는 Playwright e2e 가 Fleet 을 띄우지 않고 WS 를 가로채는 구조라서 넣지 않고, 로컬 스택 실행 확인으로 대신했다.
 - 독립 리뷰 요청 = `members/sage/requests/REQ-001`.
-- D1 ~ D5 = Master 논의 대기.
+- **Master 결정 (#215)**
+  - **D1 채택** — 운영 중 작업양식 · 적재물 설정 변경도 Fleet 에 동기화한다. 옛 결정(「런타임 갱신은 후속」 · `design_decisions_sw_update_order.md` D1)의 후속이 이것이다.
+  - **D2 = 번들 하나, 운반 수단 둘** — 단위는 ADR-020 Run Bundle(World Pack), 검증은 `world_pack_hash`. 파일은 **Solution 끼리**(익스포트 → 물리적으로 떨어진 시스템의 Solution 에 임포트), Solution → 자기 Fleet 은 **네트워크**. Fleet 이 파일만으로 도는 경로는 목표가 아니다.
+  - **D3 채택(수정안)** — 채널을 capability 로 선언한다. `vda5050` · `conduit` 를 Fidelity 등급 채널 capability 로 카탈로그에 넣고, Fleet 은 선언된 채널 중 가장 풍부한 것으로 어댑터를 만든다. conduit 등급 능력은 `conduit` 를 선언한 로봇만 쓴다. `RobotConfig.capabilities` 가 이미 인계되므로 새 기준정보 칸 · proto 변경이 필요 없다. `CONDUIT_MQTT_ROBOTS` 는 개발용 오버라이드로만 남긴다.
+  - **D4 채택** — OTA 이어받기는 기본 편의 기능이다.
+  - **D5**
+    - `SolutionService` — 지금 걷는다. 필요해지면 뜻이 분명한 이름으로 다시 만든다.
+    - `SimulationService` — 걷고, MS-006 단계 C(ADR-070 「주행 시뮬레이터 기동 요청」 격차)에서 뜻이 분명한 이름으로 다시 만든다.
+    - `ShutdownFleet` — **솔루션 정지 = 그 솔루션에 묶인 Fleet 을 내린다.** 시뮬레이션 솔루션이면 연결된 시뮬레이터(order-sim · 로봇 시뮬레이터)까지 순서대로 안전하게 내린다. Fleet SW 자체의 업데이트는 이 RPC 가 아니라 agent 의 `ManagedSoftwareService.QuerySafety`(ADR-048) 몫이다.
+    - `SubmitMission` 계열 — 논의 중(외부 입구는 오더 하나 · 관제의 미션 조작 동사).
