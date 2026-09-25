@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-190 전체 주석 정리(**In Progress #214 — S0~S5 Done · 저장소 전체 주석 한글 · 추적 흔적 0** · 다음 S6 i18n 5곳 → S7 · 규칙 = 스킬 `code-comments`) → TASK-192 서버 발 문구 다국어화(Planned · ADR-076 · #213 신설) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-190 전체 주석 정리 = Done(#214 — 주석 한글 · 추적 흔적 0 · client 화면 문구 하드코딩 0 · 규칙 = 스킬 `code-comments`). 다음 = Master 검토 대기 제안 넷(PROP-002~005) → TASK-192 서버 발 문구 다국어화(Planned · ADR-076 · #213 신설) · TASK-191 자가 등록 + 관리자 활성화(Planned · #212 신설). TASK-189 는 #213 에 Done(Master 디자인 검수 = B76 이월). TASK-165 는 S5(MS-006) 만 남았다.** 상세 = §활성 Task 요약 |
 | 상태 | **Green — #214(2026-09-25)**: client 게이트 그린(tsc 0 — **e2e 포함** · eslint 0 · vitest 38 파일 359 · **e2e 전체 130 통과 / 1 skip**) · Rust 는 고친 크레이트만(fleet 기본/serve/serve+insecure-plaintext · agent 네 조합 · probe-tls — fmt · clippy · test 0) · **전 스위트 `PROBE_REQUIRE_DB=1` 은 이번 세션에 돌리지 않았다** · 미푸시 커밋은 `[skip ci]` 로 쌓아 둔다(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -48,7 +48,7 @@
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
-- **#214** — 디자인 회신 26~28 반입 · archive(열린 것 0) · `MONO_FONT` = 토큰 · **TASK-190 S5 Done**(client 전체 · 레인 여덟 · e2e 130/1) · 주석 정리가 드러낸 결함 수정(알람 해제가 건수에 섞임 · e2e 가 tsc 밖 · 목록 100건 절단 약 30곳 · 편집기 배경 툴팁 해시) · **PROP-003 보안 셋**(A1 SW 업데이트 주문 = Administrator · A2 MQTT 브로커 TLS 누락 시 기동 거부 · A3 agent 다운로드 TLS 경로) · B87 · B88
+- **#214** — 디자인 회신 26~28 반입 · archive(열린 것 0) · `MONO_FONT` = 토큰 · **TASK-190 S5~S7 Done → Task Done**(client 전체 · 레인 여덟 · S6 i18n 5곳 · S7 측정 + Sonnet 독립 표본 검토 · CI 워크플로 주석 · ADR-040 #180 개정 기록) · 주석 정리가 드러낸 결함 수정(알람 해제가 건수에 섞임 · e2e 가 tsc 밖 · 목록 100건 절단 약 30곳 · 편집기 배경 툴팁 해시) · **PROP-003 보안 셋**(A1 SW 업데이트 주문 = Administrator · A2 MQTT 브로커 TLS 누락 시 기동 거부 · A3 agent 다운로드 TLS 경로) · B87 · B88
 - **#213** — TASK-189 종료(B76) · TASK-190 계획 · 스킬 `code-comments` · 도구(판정기 · lint · recomment) · **S0~S4 Done**(core · ports · plugins · proto · agent · robot · order-sim · deploy · fleet · solution · 루트 TOML — 사실 교정 약 600건) · 주석 정리가 드러낸 **실결함 약 35건 수정**(conduit 로봇 영구 busy · 틱 멈춤 · 재업로드 파일 삭제 · 설치본 칸 소실 · 같은 버전 재설치 등) · Master 결정 둘(마지막 Administrator 가드 · 활동 이력 범위) · B77~B86
 - **#212** — TASK-189 S2(A1~A12) · S3(화면 열넷) · 디자인 리뷰 R1~R26 반영(공통 층 = 본 세션 · 화면 = 오퍼스 넷 파일 소유 분리) · 보안 `d61dbe12`(사용자 비밀번호 · 잠금 · 삭제에 대상 권한 범위) · TASK-191 등재. 〔함정〕 정의 파일(`.claude/agents/`)은 세션 시작 때만 로드된다 · 리뷰의 「은퇴」 권고는 결정 이력부터(Signup = #140 확정이었다) · e2e 전체를 다른 무거운 일과 겹치면 워커가 `0xC0000142` 로 죽는다(실패 스펙만 워커 2 로 재실행해 가른다) · MUI Tooltip 은 기본으로 감싼 버튼의 접근성 이름을 덮는다(`describeChild`).
 - **#211** — TASK-165 S4(0079 `runtime_min` · `charge_time_min` · `SwapStation` 스펙 `spare_batteries` · `battery_swap_enough` 경고 · 재료 없으면 무엇을 입력할지 이름으로 skipped) + TASK-189 · 190 등재. 〔함정〕 `cargo test` 는 첫 실패 바이너리에서 멈춘다 — 전 스위트 판정은 `--no-fail-fast` · auth 스위트의 사용자 수 단언은 병렬 경합으로 한 번 빨갛다(단독 통과). `design/design-context.md` 는 Master 가 Claude Design 에서 고치는 중이라 커밋에서 뺀다.
@@ -61,7 +61,7 @@
 
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
-| **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **In Progress (#214) — S0~S5 Done** | 2026-09-25 (#214) | **S6 i18n 5곳**(미니맵 라벨 셋 `LayoutCanvas.tsx` · 포트 「단」 `LayoutEditorView.tsx` · 기본 시나리오 이름 `useScenario.ts`) → S7 측정 · 독립 리뷰. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
+| **TASK-190** | **전체 소스코드 주석 정리 (추석 특별 ②)** | Forge + Lux + Sage | **Done (#214)** | 2026-09-25 (#214) | S6 i18n 5곳 · S7 전후 측정(한글 10,733 → 0 · 추적 2,020 → 0 · 분량 +1.3%) · 독립 표본 검토 29/32 깨끗. 근거 = [tasks/TASK-190.md](../04_implementation/tasks/TASK-190.md) |
 | **TASK-191** | **자가 등록 + 관리자 활성화** | Forge + Lux + Sage | **Planned (#212)** | 2026-09-24 (#212) | #140 확정 정책(Inactive 로 등록 · developer/administrator 가 사용자 화면에서 역할 · 조직과 함께 활성화)이 Task 없이 비어 있었다. 등록 API · Inactive 로그인 차단 · 활성화 API · `/signup` · 목록 「대기」. 근거 = [tasks/TASK-191.md](../04_implementation/tasks/TASK-191.md) |
 | **TASK-165** | **승격 게이트 정직화 (검사 목록 · 현장 규칙 · 시뮬 결선)** | Forge + Lux | **In Progress (#211) — S0~S4 Done** | 2026-09-22 (#211) | S5 = 시뮬 결선(MS-006 · TASK-134 대기)만 남았다. 카탈로그 23. 근거 = [ADR-075](../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) · [tasks/TASK-165.md](../04_implementation/tasks/TASK-165.md) |
 | **TASK-060** | **관제 뷰 (실시간 맵 · KPI 스트립 · 되감기)** | Lux | **In Progress (트리거 대기)** | 2026-08-04 (#134) | 슬라이스 1~2 + 되감기 재생기(ADR-042) + 툴바 검색(B74 · #210) Done. 잔여 = 복수 라이브 + 검색(IA-Q6) · 실시간 KPI · WebRTC(TASK-106) |
@@ -78,7 +78,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#214 · TASK-190 S5 Done · PROP-003 보안 셋 수정) = ① **Master 검토 대기 제안 둘** — `members/lim8603/proposals/PROP-002`(sqlx 컴파일 타임 검증 · 러스트 도구 공백) · `PROP-003`(프로토콜 배선 — 보안 A1~A3 은 #214 에 고쳤고 **B1 Fleet 바인드 주소 env · B2 로컬 스택 Solution↔Fleet 배선**(결정 불필요 · 즉시 수정 권고) · D1~D5 결정이 남았다). 데스크톱 논의 세션이 만든 미추적 파일이다. ② TASK-190 S6 i18n 5곳 → S7 측정 · 독립 리뷰. ③ TASK-192 서버 발 문구 다국어화(ADR-076). ④ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터). ⑤ 전 스위트 `PROBE_REQUIRE_DB=1` 을 한 번(#214 는 고친 크레이트만 돌렸다). TASK-165 S5 는 MS-006 · TASK-134 대기.
+**▶ 다음 (#214 · TASK-190 Done · PROP-003 보안 셋 수정) = ① **Master 검토 대기 제안 넷**(Master #214 「주석 정리가 끝나고 검토」 · 데스크톱 논의 세션 작성 · 커밋만 해 둠) — `members/lim8603/proposals/PROP-002`(sqlx 컴파일 타임 검증 · 러스트 도구 공백) · `PROP-003`(프로토콜 배선 — 보안 A1~A3 은 #214 에 고쳤고 **B1 Fleet 바인드 주소 env · B2 로컬 스택 Solution↔Fleet 배선**(결정 불필요 · 즉시 수정 권고) · D1~D5 결정이 남았다) · `PROP-004`(운영 준비 세 축의 자리와 트리거) · `PROP-005`(Fleet SQLite → TimescaleDB). ② TASK-192 서버 발 문구 다국어화(ADR-076). ③ TASK-191 자가 등록 + 관리자 활성화(Plan → Approve 부터). ④ 전 스위트 `PROBE_REQUIRE_DB=1` 을 한 번(#214 는 고친 크레이트만 돌렸다). TASK-165 S5 는 MS-006 · TASK-134 대기.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
