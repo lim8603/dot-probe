@@ -943,6 +943,7 @@
       "runningSimulation": "실행 중 (시뮬레이션)",
       "runningLive": "실행 중 (라이브)",
       "stopped": "정지됨",
+      "stopping": "정지 중",
       "error": "오류"
     },
     "lifecycle": {
@@ -973,7 +974,7 @@
     "start": "시작",
     "stop": "정지",
     "started": "솔루션을 시작했습니다",
-    "stopped": "솔루션을 정지했습니다",
+    "stopped": "솔루션 정지를 요청했습니다",
     "cloned": "복사본을 생성했습니다",
     "cloneName": "{{name}} (복사)",
     "saved": "솔루션을 저장했습니다",
@@ -990,7 +991,8 @@
       "liveEdit": "라이브는 로봇 배정 탭에서만 고칩니다 — 나머지는 복사해서 고칩니다",
       "editing": "편집 중입니다 — 저장하거나 취소한 뒤 씁니다",
       "running": "실행 중에는 승격할 수 없습니다 — 먼저 정지",
-      "retired": "보관된 솔루션은 실행할 수 없습니다"
+      "retired": "보관된 솔루션은 실행할 수 없습니다",
+      "stopping": "정지하는 중입니다 — 관제가 진행 중인 일을 마치면 정지됩니다"
     },
     "referenceSheet": "참조표 내보내기",
     "referenceSheetHint": "초안이면 승격 전 값이 실립니다 — 시트 머리에 라이프사이클이 찍힙니다",

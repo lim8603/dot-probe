@@ -5,7 +5,7 @@ import type { ChipProps } from '@mui/material';
  *
  * The two state axes never share a badge:
  * - promotion axis `lifecycle`: draft -> live <-> retired
- * - run axis `state`: Created / Running(...) / Stopped / Error
+ * - run axis `state`: Created / Running(...) / Stopping / Stopped / Error
  */
 
 /** Promotion axis badge: draft outlined neutral, live filled success, retired filled grey. */
@@ -28,13 +28,14 @@ export function isRunning(state: string): boolean {
   return state.startsWith('Running');
 }
 
-type StateWord = 'created' | 'runningSimulation' | 'runningLive' | 'stopped' | 'error';
+type StateWord = 'created' | 'runningSimulation' | 'runningLive' | 'stopping' | 'stopped' | 'error';
 type StateLabelKey = `solutions.state.${StateWord}` | `solutions.lifecycle.${'draft' | 'live' | 'retired'}`;
 
 const STATE_KEYS: Record<string, StateWord> = {
   Created: 'created',
   'Running(Simulation)': 'runningSimulation',
   'Running(Live)': 'runningLive',
+  Stopping: 'stopping',
   Stopped: 'stopped',
   Error: 'error',
 };

@@ -492,6 +492,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const isLive = lifecycle === 'live';
   const isRetired = lifecycle === 'retired';
   const running = isRunning(solution.state);
+  // Its fleet is still ending the work the solution started (PROP-003 D5).
+  const stopping = solution.state === 'Stopping';
   const chip = lifecycleChip(lifecycle);
 
   // Transition responses carry an ETag too, so they apply directly without a refetch. If-Match
@@ -641,13 +643,17 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
          */}
         <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'nowrap', overflowX: 'auto' }}>
           {canOperate && (
-            <HeaderAction reason={isRetired ? t('detail.reasons.retired') : editingReason}>
+            <HeaderAction
+              reason={
+                isRetired ? t('detail.reasons.retired') : stopping ? t('detail.reasons.stopping') : editingReason
+              }
+            >
               {/* Start is filled, stop is a grey outline, as in the order simulation. */}
               <Button
                 variant={running ? 'outlined' : 'contained'}
                 color={running ? 'inherit' : 'primary'}
                 startIcon={running ? <StopIcon /> : <PlayArrowIcon />}
-                disabled={busy || isRetired || editing}
+                disabled={busy || isRetired || editing || stopping}
                 onClick={startStop}
                 sx={{ flex: 'none' }}
               >

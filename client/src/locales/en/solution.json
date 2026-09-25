@@ -943,6 +943,7 @@
       "runningSimulation": "Running (simulation)",
       "runningLive": "Running (live)",
       "stopped": "Stopped",
+      "stopping": "Stopping",
       "error": "Error"
     },
     "lifecycle": {
@@ -973,7 +974,7 @@
     "start": "Start",
     "stop": "Stop",
     "started": "Solution started",
-    "stopped": "Solution stopped",
+    "stopped": "Stop requested",
     "cloned": "Copy created",
     "cloneName": "{{name}} (copy)",
     "saved": "Solution saved",
@@ -990,7 +991,8 @@
       "liveEdit": "A live solution changes robot assignments only — copy it to change the rest",
       "editing": "Editing — save or cancel first",
       "running": "Stop the solution before promoting",
-      "retired": "An archived solution cannot run"
+      "retired": "An archived solution cannot run",
+      "stopping": "Stopping — it stops once the fleet finishes the work under way"
     },
     "referenceSheet": "Reference sheet",
     "referenceSheetHint": "A draft exports pre-promotion values — the sheet header carries the lifecycle",
