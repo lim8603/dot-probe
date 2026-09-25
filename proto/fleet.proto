@@ -161,6 +161,12 @@ message ShutdownFleetResponse {
   probe.common.MessageEnvelope envelope = 1;
   bool success = 2;
   string error_message = 3;
+  // True once the fleet has let the solution go: nothing it started still runs
+  // and its roster is withdrawn. Until then the stop is draining, and asking
+  // again is safe (the answer is where it stands now).
+  bool released = 4;
+  // Missions still under way that the stop waits for.
+  repeated string blocking_missions = 5;
 }
 
 // ── Data reconciliation (ADR-039) ───────────────────────────────────

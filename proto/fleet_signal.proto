@@ -23,6 +23,22 @@ service FleetSignalService {
   // records the readiness; an unknown robot is refused (accepted = false).
   rpc RobotReadyForUpdate(RobotReadyForUpdateRequest)
       returns (RobotReadyForUpdateResponse);
+
+  // The fleet has let solution `solution_id` go after its `ShutdownFleet`: the
+  // work it started has ended and its roster is withdrawn. Solution moves the
+  // solution from `Stopping` to `Stopped`.
+  rpc FleetReleased(FleetReleasedRequest) returns (FleetReleasedResponse);
+}
+
+message FleetReleasedRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string solution_id = 2;
+}
+
+message FleetReleasedResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Whether Solution took it in; false for a solution that is not stopping.
+  bool accepted = 2;
 }
 
 message RobotReadyForUpdateRequest {

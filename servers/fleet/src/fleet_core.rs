@@ -423,6 +423,18 @@ impl SwapBlockers {
     }
 }
 
+/// What a graceful stop does with work that has not started (PROP-003 D5 S1).
+/// Upstream systems differ on what they want, so the site chooses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnstartedOnStop {
+    /// Cancel it and tell the upstream (the order ends cancelled).
+    #[default]
+    Cancel,
+    /// Keep it without running it: the fleet holds the order and runs it once
+    /// the next solution starts.
+    Hold,
+}
+
 /// An idle robot sent, before a reserved swap, to a node of the current world
 /// that stands on the new route network, so the swap does not leave it off the
 /// graph (ADR-039 Amendment 4).
@@ -661,6 +673,11 @@ pub struct FleetCore {
     park_moves: HashMap<Uuid, ParkMove>,
     /// See [`set_park_limit_m`](Self::set_park_limit_m).
     park_limit_m: f64,
+    /// Stopping for the solution it serves (PROP-003 D5): no order is taken and
+    /// no new work starts until [`resume_service`](Self::resume_service).
+    stopping: bool,
+    /// See [`set_unstarted_on_stop`](Self::set_unstarted_on_stop).
+    unstarted_on_stop: UnstartedOnStop,
     /// Active fleet-managed charge cycles, keyed by robot id.
     charge_assignments: HashMap<Uuid, ChargeAssignment>,
     /// `SoC` at or below which an idle robot is sent to charge.
@@ -816,6 +833,8 @@ impl FleetCore {
             off_graph_factor: DEFAULT_OFF_GRAPH_SIZE_FACTOR,
             park_moves: HashMap::new(),
             park_limit_m: DEFAULT_PARK_LIMIT_M,
+            stopping: false,
+            unstarted_on_stop: UnstartedOnStop::Cancel,
             charge_assignments: HashMap::new(),
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
@@ -1053,6 +1072,100 @@ impl FleetCore {
     pub fn set_off_graph_tolerance(&mut self, default_m: f64, factor: f64) {
         self.off_graph_default_m = default_m;
         self.off_graph_factor = factor;
+    }
+
+    /// What a graceful stop does with work that has not started.
+    pub fn set_unstarted_on_stop(&mut self, policy: UnstartedOnStop) {
+        self.unstarted_on_stop = policy;
+    }
+
+    /// Stop for the solution this fleet serves (PROP-003 D5). From here no order
+    /// is taken (`FleetNotReady`), no new work or charge cycle starts, and a
+    /// reserved world swap is withdrawn. Graceful: missions under way and charge
+    /// cycles finish; work that has not started is cancelled and reported, or held
+    /// ([`UnstartedOnStop`]). Immediate: every mission is cancelled — the caller
+    /// also stops every robot. Returns the `(robot, task)` pairs to interrupt.
+    pub fn begin_stop(&mut self, immediate: bool) -> Vec<(Uuid, Uuid)> {
+        self.stopping = true;
+        self.reserved_world = None;
+        if !immediate && self.unstarted_on_stop == UnstartedOnStop::Hold {
+            return Vec::new();
+        }
+        let doomed: HashSet<MissionId> = self
+            .missions
+            .iter()
+            .filter(|m| !m.state().is_terminal() && (immediate || !Self::under_way(m)))
+            .map(Mission::id)
+            .collect();
+        // An order whose every live mission goes is withdrawn as a whole, the way
+        // an upstream cancellation is; the rest lose only their doomed missions.
+        let withdrawn: Vec<(OrderId, String, Vec<MissionId>)> = self
+            .orders
+            .records()
+            .iter()
+            .filter(|r| !r.order().state().is_terminal())
+            .filter(|r| {
+                r.missions().iter().all(|m| {
+                    doomed.contains(m)
+                        || self
+                            .missions
+                            .iter()
+                            .any(|live| live.id() == *m && live.state().is_terminal())
+                })
+            })
+            .map(|r| {
+                (
+                    r.order().id(),
+                    r.external_id().to_owned(),
+                    r.missions().to_vec(),
+                )
+            })
+            .collect();
+        let mut pairs = Vec::new();
+        let mut handled: HashSet<MissionId> = HashSet::new();
+        for (order_id, external_id, missions) in withdrawn {
+            handled.extend(missions.iter().copied());
+            pairs.extend(
+                self.withdraw_order(order_id, &external_id, missions)
+                    .into_iter()
+                    .filter_map(|i| match i.interrupt {
+                        Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
+                        _ => None,
+                    }),
+            );
+        }
+        let mut rest: Vec<MissionId> = doomed.difference(&handled).copied().collect();
+        rest.sort_unstable_by_key(MissionId::as_uuid);
+        for mission in rest {
+            if let Ok(cancelled) = self.cancel_mission(mission.as_uuid()) {
+                pairs.extend(cancelled);
+            }
+        }
+        tracing::info!(
+            immediate,
+            cancelled_missions = doomed.len(),
+            "the fleet is stopping"
+        );
+        pairs
+    }
+
+    /// Whether a stop has drained: nothing runs, charges or is being moved.
+    /// Work held under [`UnstartedOnStop::Hold`] does not count.
+    #[must_use]
+    pub fn stop_drained(&self) -> bool {
+        let blockers = self.swap_blockers();
+        self.stopping && blockers.is_empty()
+    }
+
+    /// Whether the fleet is stopping or stopped for its solution.
+    #[must_use]
+    pub fn is_stopping(&self) -> bool {
+        self.stopping
+    }
+
+    /// Serve again: the next solution has started. Held work runs.
+    pub fn resume_service(&mut self) {
+        self.stopping = false;
     }
 
     /// How far (route length on the current world) an idle robot may be moved
@@ -1300,7 +1413,7 @@ impl FleetCore {
     /// started wait: they start on the new world. Missions under way keep going
     /// so the swap can come.
     fn hold_back_unstarted(&self, free_tasks: Vec<TaskView>) -> Vec<TaskView> {
-        if self.reserved_world.is_none() {
+        if self.reserved_world.is_none() && !self.stopping {
             return free_tasks;
         }
         free_tasks
@@ -1999,6 +2112,11 @@ impl FleetCore {
         let Some(world) = self.world.as_ref() else {
             return Err(RejectionReason::FleetNotReady);
         };
+        // Stopping or stopped for its solution: nothing is taken until the next
+        // solution starts.
+        if self.stopping {
+            return Err(RejectionReason::FleetNotReady);
+        }
         if inputs.is_empty() {
             return Err(RejectionReason::FleetNotReady);
         }
@@ -2146,64 +2264,77 @@ impl FleetCore {
             else {
                 continue;
             };
-            // Only the fleet knows whether a robot took the work: `mission_robot`
-            // holds the binding from the first dispatch onward. The order's own
-            // state cannot tell — intake plans and links in one call, so
-            // `Received` never lasts a tick.
-            let carrier = missions
-                .iter()
-                .find_map(|m| self.mission_robot.get(m))
-                .copied();
-            let kind = if carrier.is_some() {
-                CancelKind::InFlight
-            } else {
-                CancelKind::BeforeStart
-            };
-            if self.orders.cancel(order_id, kind).is_err() {
-                continue;
-            }
-            let event = ProbeEvent::OrderCancelled {
-                envelope: self.envelope(),
-                order_id: order_id.to_string(),
-                kind: kind.name().to_string(),
-                robot_id: carrier.map(|id| id.to_string()),
-            };
-            self.append(event);
-
-            // Taken before the loop consumes `missions`: the report names the
-            // legs that existed when the withdrawal landed, which is what the
-            // upstream needs to reconcile what it had already been told.
-            let mission_uuids = missions.iter().map(MissionId::as_uuid).collect();
-
-            // Planned-but-undispatched missions must go too, or the order is
-            // withdrawn while its work is still queued. The order is already
-            // terminal, so those missions resolving cannot re-resolve it into
-            // `Failed`.
-            for mission_id in missions {
-                match self.cancel_mission(mission_id.as_uuid()) {
-                    Ok(pairs) => {
-                        interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
-                            InterruptIntent {
-                                robot_id,
-                                interrupt: Interrupt::CancelTask { task_id },
-                            }
-                        }));
-                    }
-                    Err(e) => tracing::warn!("mission cancel for {external_id}: {e}"),
-                }
-            }
-
-            let sim_time_ms = self.clock.sim_time_ms();
-            self.send_report(
-                &OrderStatusReport::cancelled(
-                    &external_id,
-                    order_id.as_uuid(),
-                    kind.into(),
-                    sim_time_ms,
-                )
-                .with_missions(mission_uuids),
-            );
+            interrupts.extend(self.withdraw_order(order_id, &external_id, missions));
         }
+        interrupts
+    }
+
+    /// Withdraw a live order: cancel it (in flight or before start), cancel its
+    /// missions and tell the upstream. Returns the interrupts to deliver.
+    fn withdraw_order(
+        &mut self,
+        order_id: OrderId,
+        external_id: &str,
+        missions: Vec<MissionId>,
+    ) -> Vec<InterruptIntent> {
+        let mut interrupts = Vec::new();
+        // Only the fleet knows whether a robot took the work: `mission_robot`
+        // holds the binding from the first dispatch onward. The order's own
+        // state cannot tell — intake plans and links in one call, so
+        // `Received` never lasts a tick.
+        let carrier = missions
+            .iter()
+            .find_map(|m| self.mission_robot.get(m))
+            .copied();
+        let kind = if carrier.is_some() {
+            CancelKind::InFlight
+        } else {
+            CancelKind::BeforeStart
+        };
+        if self.orders.cancel(order_id, kind).is_err() {
+            return Vec::new();
+        }
+        let event = ProbeEvent::OrderCancelled {
+            envelope: self.envelope(),
+            order_id: order_id.to_string(),
+            kind: kind.name().to_string(),
+            robot_id: carrier.map(|id| id.to_string()),
+        };
+        self.append(event);
+
+        // Taken before the loop consumes `missions`: the report names the
+        // legs that existed when the withdrawal landed, which is what the
+        // upstream needs to reconcile what it had already been told.
+        let mission_uuids = missions.iter().map(MissionId::as_uuid).collect();
+
+        // Planned-but-undispatched missions must go too, or the order is
+        // withdrawn while its work is still queued. The order is already
+        // terminal, so those missions resolving cannot re-resolve it into
+        // `Failed`.
+        for mission_id in missions {
+            match self.cancel_mission(mission_id.as_uuid()) {
+                Ok(pairs) => {
+                    interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
+                        InterruptIntent {
+                            robot_id,
+                            interrupt: Interrupt::CancelTask { task_id },
+                        }
+                    }));
+                }
+                Err(e) => tracing::warn!("mission cancel for {external_id}: {e}"),
+            }
+        }
+
+        let sim_time_ms = self.clock.sim_time_ms();
+        self.send_report(
+            &OrderStatusReport::cancelled(
+                external_id,
+                order_id.as_uuid(),
+                kind.into(),
+                sim_time_ms,
+            )
+            .with_missions(mission_uuids),
+        );
         interrupts
     }
 
@@ -3017,8 +3148,9 @@ impl FleetCore {
         }
 
         // A reserved world swap starts no cycle: it would dock at a charger the new
-        // world may not have, and hold the swap back until it ends.
-        if self.reserved_world.is_some() {
+        // world may not have, and hold the swap back until it ends. A stop starts
+        // none either: it would hold the stop back.
+        if self.reserved_world.is_some() || self.stopping {
             return (dispatches, interrupts);
         }
 
@@ -5248,6 +5380,127 @@ mod tests {
         let report = host.status_of(external_id).expect("a verdict was reported");
         assert_eq!(report.state, HostOrderState::Rejected);
         report.reason.expect("a refusal names its reason")
+    }
+
+    /// Two orders from the upstream and one robot: `MES-A` goes to the robot
+    /// (under way), `MES-B` waits. Returns the host, the robot and the task under
+    /// way.
+    fn one_order_under_way_one_waiting(
+        core: &mut FleetCore,
+    ) -> (crate::host_queue::QueuedHost, Uuid, Uuid) {
+        let host = with_upstream(core, "MES-A");
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-B", "M", "B", "pallet",
+        ));
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(
+            decision.dispatches.len(),
+            1,
+            "one robot, one order under way"
+        );
+        let task = decision.dispatches[0].task_uuid;
+        core.confirm_dispatch(task, robot);
+        (host, robot, task)
+    }
+
+    /// A robot at `x` on the line reporting that it started and finished `task`.
+    fn finished(robot: Uuid, x: f64, task: Uuid) -> RobotInput {
+        let mut report = input(robot, x, 0.0, true);
+        report.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: task,
+        });
+        report.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: task,
+        });
+        report
+    }
+
+    fn order_state(core: &FleetCore, external_id: &str) -> OrderState {
+        core.orders()
+            .iter()
+            .find(|r| r.external_id() == external_id)
+            .map(|r| r.order().state())
+            .expect("the order is held")
+    }
+
+    /// A graceful stop takes no more orders, cancels the work that has not
+    /// started and tells the upstream, and lets the work under way finish; it has
+    /// drained once that work is done.
+    #[test]
+    fn a_graceful_stop_cancels_waiting_work_and_finishes_what_runs() {
+        let mut core = core_with_world();
+        let (host, robot, task) = one_order_under_way_one_waiting(&mut core);
+
+        let interrupts = core.begin_stop(false);
+        assert!(interrupts.is_empty(), "nothing under way is interrupted");
+        assert_eq!(order_state(&core, "MES-B"), OrderState::Cancelled);
+        assert_eq!(
+            host.status_of("MES-B").map(|r| r.state),
+            Some(HostOrderState::Cancelled)
+        );
+        assert_ne!(order_state(&core, "MES-A"), OrderState::Cancelled);
+        assert!(!core.stop_drained(), "the work under way holds the stop");
+
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-C", "M", "B", "pallet",
+        ));
+        let done = finished(robot, 10.0, task);
+        let decision = core.begin_tick(&[done]);
+        assert_eq!(refusal(&host, "MES-C"), HostRejectionReason::FleetNotReady);
+        assert_eq!(
+            decision.dispatches.len(),
+            1,
+            "the second leg of the order under way"
+        );
+        let leg = decision.dispatches[0].task_uuid;
+        core.confirm_dispatch(leg, robot);
+        let done = finished(robot, 20.0, leg);
+        core.begin_tick(&[done]);
+        core.finish_tick();
+        assert_eq!(order_state(&core, "MES-A"), OrderState::Completed);
+        assert!(core.stop_drained());
+    }
+
+    /// Under the hold option the waiting work is neither cancelled nor run; it
+    /// runs once the next solution starts.
+    #[test]
+    fn a_graceful_stop_can_hold_waiting_work_for_the_next_solution() {
+        let mut core = core_with_world();
+        core.set_unstarted_on_stop(UnstartedOnStop::Hold);
+        let (_host, robot, task) = one_order_under_way_one_waiting(&mut core);
+
+        core.begin_stop(false);
+        let done = finished(robot, 10.0, task);
+        let leg = core.begin_tick(&[done]).dispatches[0].task_uuid;
+        core.confirm_dispatch(leg, robot);
+        let done = finished(robot, 20.0, leg);
+        core.begin_tick(&[done]);
+        core.finish_tick();
+
+        let decision = core.begin_tick(&[input(robot, 20.0, 0.0, true)]);
+        assert!(decision.dispatches.is_empty(), "held, not run");
+        assert_ne!(order_state(&core, "MES-B"), OrderState::Cancelled);
+        assert!(core.stop_drained(), "held work does not hold the stop");
+
+        core.resume_service();
+        let decision = core.begin_tick(&[input(robot, 20.0, 0.0, true)]);
+        assert_eq!(decision.dispatches.len(), 1, "the held order runs now");
+    }
+
+    /// An immediate stop cancels everything, the work under way included.
+    #[test]
+    fn an_immediate_stop_cancels_everything() {
+        let mut core = core_with_world();
+        let (_host, robot, task) = one_order_under_way_one_waiting(&mut core);
+
+        let interrupts = core.begin_stop(true);
+        assert_eq!(interrupts, vec![(robot, task)]);
+        assert_eq!(order_state(&core, "MES-A"), OrderState::Cancelled);
+        assert_eq!(order_state(&core, "MES-B"), OrderState::Cancelled);
+        assert!(core.stop_drained());
     }
 
     /// The point of admission: an order the fleet cannot carry is

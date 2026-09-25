@@ -193,6 +193,33 @@ fn wire_off_graph(
     Ok(())
 }
 
+/// What a graceful stop does with work that has not started (PROP-003 D5 S1):
+/// `cancel` (the default) cancels it and tells the upstream, `hold` keeps it
+/// unrun for the next solution. Upstream systems differ on which they want.
+fn wire_stop_policy(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use probe_fleet_server::fleet_core::UnstartedOnStop;
+
+    let raw = std::env::var("FLEET_STOP_UNSTARTED").unwrap_or_else(|_| "cancel".to_owned());
+    let policy = match raw.as_str() {
+        "cancel" => UnstartedOnStop::Cancel,
+        "hold" => UnstartedOnStop::Hold,
+        other => {
+            return Err(
+                format!("FLEET_STOP_UNSTARTED must be `cancel` or `hold`, got `{other}`").into(),
+            );
+        }
+    };
+    runtime.set_unstarted_on_stop(policy);
+    let verb = match policy {
+        UnstartedOnStop::Cancel => "cancelled and reported",
+        UnstartedOnStop::Hold => "held for the next solution",
+    };
+    println!("stop: work not yet started is {verb} on a graceful stop (FLEET_STOP_UNSTARTED)");
+    Ok(())
+}
+
 /// Segment length when `REWIND_SEGMENT_SECS` is unset (5 minutes, ADR-042).
 const DEFAULT_REWIND_SEGMENT_SECS: u64 = 300;
 /// Recording retention when `REWIND_RETENTION_HOURS` is unset: a full shift plus
@@ -763,28 +790,68 @@ fn wire_world(runtime: &mut FleetRuntime, model: &WorldModel) {
 /// update-ready signals are dropped (a fleet can run alone).
 const ENV_SOLUTION_SIGNAL_ADDR: &str = "FLEET_SOLUTION_SIGNAL_ADDR";
 
-/// Spawn the task that drains update-ready signals and reports each to Solution.
+/// Spawn the task that drains the fleet's signals and reports each to Solution.
 /// Returns the sender to hand the runtime, or `None` when no Solution address is
 /// set. Best-effort: a failed report is logged, never fatal, because the direction
 /// is a report, not a gate.
 fn spawn_signal_forwarder()
--> Option<tokio::sync::mpsc::UnboundedSender<probe_fleet_server::fleet_core::UpdateReadySignal>> {
+-> Option<tokio::sync::mpsc::UnboundedSender<probe_fleet_server::runtime::FleetSignal>> {
+    use probe_fleet_server::runtime::FleetSignal;
+
     let addr = std::env::var(ENV_SOLUTION_SIGNAL_ADDR).ok()?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let report_addr = addr.clone();
     tokio::spawn(async move {
         while let Some(signal) = rx.recv().await {
-            if let Err(e) = report_ready(&report_addr, &signal).await {
-                tracing::warn!(
-                    robot = %signal.robot_serial,
-                    error = %e,
-                    "could not report an update-ready signal to Solution"
-                );
+            match signal {
+                FleetSignal::UpdateReady(signal) => {
+                    if let Err(e) = report_ready(&report_addr, &signal).await {
+                        tracing::warn!(
+                            robot = %signal.robot_serial,
+                            error = %e,
+                            "could not report an update-ready signal to Solution"
+                        );
+                    }
+                }
+                FleetSignal::Released { solution_id } => {
+                    if let Err(e) = report_released(&report_addr, &solution_id).await {
+                        // Solution asks again while the solution is `Stopping`,
+                        // so a lost report only delays the `Stopped`.
+                        tracing::warn!(
+                            solution = %solution_id,
+                            error = %e,
+                            "could not report a released solution to Solution"
+                        );
+                    }
+                }
             }
         }
     });
     println!("fleet→solution signal: reporting to {addr} (FLEET_SOLUTION_SIGNAL_ADDR)");
     Some(tx)
+}
+
+/// Tell Solution the fleet has let a stopping solution go (PROP-003 D5).
+async fn report_released(
+    addr: &str,
+    solution_id: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use probe_proto::fleetsignal::FleetReleasedRequest;
+    use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
+
+    let channel = probe_tls::grpc::endpoint_for(addr)?.connect().await?;
+    let mut client = FleetSignalServiceClient::new(channel);
+    let resp = client
+        .fleet_released(FleetReleasedRequest {
+            envelope: None,
+            solution_id: solution_id.to_owned(),
+        })
+        .await?
+        .into_inner();
+    if !resp.accepted {
+        tracing::warn!(solution = %solution_id, "Solution did not take the release");
+    }
+    Ok(())
 }
 
 /// Report one update-ready signal to Solution's `FleetSignalService`. Connects
@@ -877,6 +944,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("order intake: up to {max_live_orders} live orders (FLEET_MAX_LIVE_ORDERS)");
 
     wire_off_graph(&mut runtime)?;
+    wire_stop_policy(&mut runtime)?;
 
     reject_retired_rewind_window()?;
     let segment_secs = env_positive_u64(

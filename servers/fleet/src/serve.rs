@@ -160,10 +160,25 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<FleetStatusSnapshot>,
     },
-    /// Stop the fleet tick loop and its Actors (graceful).
+    /// Stop for a solution (PROP-003 D5): the loop keeps running and the fleet
+    /// waits for the next solution.
     Shutdown {
-        /// Acknowledged once the loop is stopping.
-        reply: oneshot::Sender<()>,
+        /// The solution stopping.
+        owner: String,
+        /// Stop at once in the fastest safe state instead of draining.
+        immediate: bool,
+        /// Where the stop stands.
+        reply: oneshot::Sender<crate::runtime::StopOutcome>,
+    },
+    /// A solution is starting: may it, or is the previous one still stopping?
+    ReadyForService {
+        /// `Err` names the solution still stopping.
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+    /// The starting solution is in place: serve again.
+    BeginService {
+        /// `Err` names the solution still stopping.
+        reply: oneshot::Sender<Result<(), String>>,
     },
 }
 
@@ -292,12 +307,13 @@ pub fn spawn_fleet_loop(
             };
             tokio::time::sleep(Duration::from_millis(per_tick_ms * ticks)).await;
 
-            while let Ok(command) = cmd_rx.try_recv() {
-                if let ServerCommand::Shutdown { reply } = command {
-                    let _ = reply.send(());
-                    break 'run;
+            loop {
+                match cmd_rx.try_recv() {
+                    Ok(command) => apply_command(&mut runtime, command).await,
+                    Err(mpsc::error::TryRecvError::Empty) => break,
+                    // Every sender is gone: nothing can reach this fleet any more.
+                    Err(mpsc::error::TryRecvError::Disconnected) => break 'run,
                 }
-                apply_command(&mut runtime, command).await;
             }
 
             // Paused: keep serving commands/fanout but freeze sim ticking.
@@ -688,8 +704,18 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             });
         }
         // Intercepted by the loop before reaching here; ack defensively.
-        ServerCommand::Shutdown { reply } => {
-            let _ = reply.send(());
+        ServerCommand::Shutdown {
+            owner,
+            immediate,
+            reply,
+        } => {
+            let _ = reply.send(runtime.stop_for_solution(&owner, immediate).await);
+        }
+        ServerCommand::ReadyForService { reply } => {
+            let _ = reply.send(runtime.ready_for_service());
+        }
+        ServerCommand::BeginService { reply } => {
+            let _ = reply.send(runtime.begin_service());
         }
     }
 }
@@ -1551,6 +1577,16 @@ impl FleetService for FleetGrpc {
         let overrides = overrides_from_wire(&req.overrides);
         let override_count = overrides.len();
 
+        // A fleet still letting the previous solution go takes no new one.
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::ReadyForService { reply: tx })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        rx.await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?
+            .map_err(Status::failed_precondition)?;
+
         if let Some((model, hash)) = world {
             self.install_world(&model, hash).await?;
         }
@@ -1573,6 +1609,15 @@ impl FleetService for FleetGrpc {
             overrides = override_count,
             "InitFleet declared robots, job templates, payload deadlines and the live enabled layer"
         );
+        // Orders are taken again only now, so none is judged on what came before.
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::BeginService { reply: tx })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        rx.await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?
+            .map_err(Status::failed_precondition)?;
         Ok(Response::new(InitFleetResponse {
             envelope: None,
             success: true,
@@ -1703,20 +1748,43 @@ impl FleetService for FleetGrpc {
         }
     }
 
+    /// Stop for the solution named in `fleet_id` (PROP-003 D5). Answers at once
+    /// with where the stop stands; `released` turns true once nothing the
+    /// solution started still runs, and Solution also hears it as a signal.
     async fn shutdown_fleet(
         &self,
-        _request: Request<ShutdownFleetRequest>,
+        request: Request<ShutdownFleetRequest>,
     ) -> Result<Response<ShutdownFleetResponse>, Status> {
+        let req = request.into_inner();
+        if req.fleet_id.is_empty() {
+            return Err(Status::invalid_argument(
+                "fleet_id names the solution that is stopping",
+            ));
+        }
+        let immediate = probe_proto::fleet::StopMode::try_from(req.mode)
+            == Ok(probe_proto::fleet::StopMode::Immediate);
         let (tx, rx) = oneshot::channel();
         self.commands
-            .send(ServerCommand::Shutdown { reply: tx })
+            .send(ServerCommand::Shutdown {
+                owner: req.fleet_id,
+                immediate,
+                reply: tx,
+            })
             .await
             .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        let _ = rx.await;
+        let outcome = rx
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
         Ok(Response::new(ShutdownFleetResponse {
             envelope: None,
             success: true,
             error_message: String::new(),
+            released: outcome.released,
+            blocking_missions: outcome
+                .blocking_missions
+                .iter()
+                .map(Uuid::to_string)
+                .collect(),
         }))
     }
 

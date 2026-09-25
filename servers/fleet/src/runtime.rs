@@ -39,7 +39,9 @@ use probe_fleet_interface::capability::{self, Channel};
 use probe_fleet_interface::{Capabilities, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec};
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
-use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, UpdateReadySignal};
+use crate::fleet_core::{
+    FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
+};
 use crate::mission::Mission;
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
@@ -292,7 +294,9 @@ pub struct FleetRuntime {
     /// them, and a send never blocks the tick (the direction is a report, not a
     /// gate). The concrete gRPC sender lives in `serve`; the runtime only knows
     /// this channel, so the core and runtime stay free of tonic.
-    signal_tx: Option<mpsc::UnboundedSender<UpdateReadySignal>>,
+    signal_tx: Option<mpsc::UnboundedSender<FleetSignal>>,
+    /// Where the fleet stands with the solution it serves (PROP-003 D5).
+    stop: Option<ServiceStop>,
     /// Content hash of the world this fleet runs on (ADR-039 Amendment 4). `None`
     /// for no world, or a boot world read from a file that carries no hash.
     world_hash: Option<String>,
@@ -338,6 +342,37 @@ pub struct WorldStatus {
     pub reserved_hash: Option<String>,
     /// What holds the swap back.
     pub blockers: crate::fleet_core::SwapBlockers,
+}
+
+/// A report the fleet hands to Solution. Fire-and-forget: the direction is a
+/// report, not a gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FleetSignal {
+    /// A robot is parked and held for a software update.
+    UpdateReady(UpdateReadySignal),
+    /// The fleet has let a stopping solution go (PROP-003 D5).
+    Released {
+        /// The solution that stopped.
+        solution_id: String,
+    },
+}
+
+/// Where the fleet stands with the solution it serves after `ShutdownFleet`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ServiceStop {
+    /// Taking nothing new; the work it started is ending.
+    Draining { owner: String },
+    /// Let go; waiting for the next solution's `InitFleet`.
+    Released,
+}
+
+/// Where a stop stands, as `ShutdownFleet` answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopOutcome {
+    /// Whether the fleet has let the solution go.
+    pub released: bool,
+    /// Missions under way that the stop waits for.
+    pub blocking_missions: Vec<Uuid>,
 }
 
 /// One owner's declared roster and the hash it arrived under.
@@ -444,6 +479,7 @@ impl FleetRuntime {
             declared_sizes: HashMap::new(),
             rosters: HashMap::new(),
             signal_tx: None,
+            stop: None,
             world_hash: None,
             reserved_hash: None,
             _fast_path: fast_path,
@@ -516,7 +552,7 @@ impl FleetRuntime {
     /// signals are dropped — a runner with no Solution neither knows nor needs the
     /// address.
     #[must_use]
-    pub fn with_signal_sink(mut self, tx: mpsc::UnboundedSender<UpdateReadySignal>) -> Self {
+    pub fn with_signal_sink(mut self, tx: mpsc::UnboundedSender<FleetSignal>) -> Self {
         self.signal_tx = Some(tx);
         self
     }
@@ -813,6 +849,106 @@ impl FleetRuntime {
     /// snapshot was stored.
     pub fn restore(&mut self) {
         self.core.restore();
+    }
+
+    /// What a graceful stop does with work that has not started. See
+    /// [`FleetCore::set_unstarted_on_stop`](crate::fleet_core::FleetCore::set_unstarted_on_stop).
+    pub fn set_unstarted_on_stop(&mut self, policy: UnstartedOnStop) {
+        self.core.set_unstarted_on_stop(policy);
+    }
+
+    /// Stop for solution `owner` (PROP-003 D5): take nothing new, end or hold
+    /// what has not started, let what runs finish — or, `immediate`, cancel
+    /// everything and stop every robot at once. Asking again reports where the
+    /// stop stands; an immediate request escalates a graceful one.
+    pub async fn stop_for_solution(&mut self, owner: &str, immediate: bool) -> StopOutcome {
+        let fresh = !matches!(self.stop, Some(ServiceStop::Draining { .. }));
+        if fresh && self.stop == Some(ServiceStop::Released) {
+            return self.stop_outcome();
+        }
+        if fresh || immediate {
+            let pairs = self.core.begin_stop(immediate);
+            self.deliver_cancels(pairs).await;
+            if immediate {
+                // The fastest safe state: the same broadcast as a fleet E-stop.
+                let _ = self.estop_tx.send(Interrupt::EmergencyStop);
+            }
+        }
+        if fresh {
+            self.stop = Some(ServiceStop::Draining {
+                owner: owner.to_owned(),
+            });
+        }
+        self.settle_stop();
+        self.stop_outcome()
+    }
+
+    /// Whether a new solution may start: not while the previous one is still
+    /// stopping.
+    ///
+    /// # Errors
+    /// While a stop is draining.
+    pub fn ready_for_service(&self) -> Result<(), String> {
+        if let Some(ServiceStop::Draining { owner }) = &self.stop {
+            return Err(format!("solution {owner} is still stopping"));
+        }
+        Ok(())
+    }
+
+    /// Serve again: the starting solution's world and master data are in place,
+    /// so orders are taken and held work runs.
+    ///
+    /// # Errors
+    /// While a stop is draining.
+    pub fn begin_service(&mut self) -> Result<(), String> {
+        self.ready_for_service()?;
+        self.stop = None;
+        self.core.resume_service();
+        Ok(())
+    }
+
+    fn stop_outcome(&self) -> StopOutcome {
+        StopOutcome {
+            released: self.stop == Some(ServiceStop::Released),
+            blocking_missions: self.core.swap_blockers().missions,
+        }
+    }
+
+    /// Once a draining stop has nothing left running, withdraw the solution's
+    /// roster (the robots stay registered) and tell Solution.
+    fn settle_stop(&mut self) {
+        let Some(ServiceStop::Draining { owner }) = self.stop.clone() else {
+            return;
+        };
+        if !self.core.stop_drained() {
+            return;
+        }
+        self.apply_robot_roster(&owner, Vec::new(), None);
+        self.stop = Some(ServiceStop::Released);
+        tracing::info!(solution = %owner, "the fleet let the solution go");
+        if let Some(tx) = &self.signal_tx {
+            let _ = tx.send(FleetSignal::Released { solution_id: owner });
+        }
+    }
+
+    async fn deliver_cancels(&mut self, pairs: Vec<(Uuid, Uuid)>) {
+        let sends: Vec<_> = pairs
+            .into_iter()
+            .filter_map(|(robot, task)| {
+                self.handles
+                    .iter()
+                    .find(|h| h.robot_id == robot)
+                    .map(|h| (h.command_tx.clone(), task))
+            })
+            .collect();
+        for (command_tx, task) in sends {
+            let _ = command_tx
+                .send_timeout(
+                    Command::Interrupt(Interrupt::CancelTask { task_id: task }),
+                    INTERRUPT_SEND_TIMEOUT,
+                )
+                .await;
+        }
     }
 
     /// How far an idle robot may be moved before a reserved swap. See
@@ -1177,9 +1313,10 @@ impl FleetRuntime {
         // the direction is a report, not a gate.
         if let Some(tx) = &self.signal_tx {
             for signal in &decision.signals {
-                let _ = tx.send(signal.clone());
+                let _ = tx.send(FleetSignal::UpdateReady(signal.clone()));
             }
         }
+        self.settle_stop();
 
         // Robots whose command channel stayed full this tick. Their Actor is wedged,
         // so nothing more is sent to them until the next tick: one wedged Actor must
@@ -1440,6 +1577,81 @@ mod tests {
 
         assert_eq!(rt.install_world(demo_world("h1")), WorldOutcome::Unchanged);
         assert!(!rt.world_status().reserved, "withdrawn");
+    }
+
+    /// A stop with nothing running lets the solution go at once: its roster is
+    /// withdrawn, Solution hears of it, and the next solution may start.
+    #[tokio::test]
+    async fn a_stop_with_nothing_running_releases_the_solution_at_once() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut rt = runtime().with_signal_sink(tx);
+        let adapter = StubAdapter::new(StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 1));
+        rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("SIM-01"));
+        let mut caps = nav_caps();
+        caps.add(capability::LOAD_HANDLING);
+        rt.apply_robot_roster(
+            "sol-1",
+            vec![RobotDeclaration {
+                serial_number: "SIM-01".to_string(),
+                robot_id: None,
+                capabilities: caps,
+                longer_side_m: None,
+            }],
+            None,
+        );
+
+        let outcome = rt.stop_for_solution("sol-1", false).await;
+        assert!(outcome.released);
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(FleetSignal::Released {
+                solution_id: "sol-1".to_owned()
+            })
+        );
+        assert!(
+            !rt.handles[0].capabilities.has(capability::LOAD_HANDLING),
+            "the solution's declarations are withdrawn"
+        );
+        assert!(rt.begin_service().is_ok());
+    }
+
+    /// While the work a stopping solution started still runs, the next solution
+    /// may not start.
+    #[tokio::test]
+    async fn a_new_solution_waits_while_the_last_one_drains() {
+        let mut rt = runtime();
+        rt.install_world(demo_world("h1"));
+        rt.core.submit_mission(nav_mission()).expect("submit");
+        let robot = Uuid::new_v4();
+        let mut on_node = RobotInput {
+            robot_id: robot,
+            serial_number: None,
+            capabilities: nav_caps(),
+            available: true,
+            tripped: false,
+            battery: 1.0,
+            position: (14.0, 30.0),
+            localized: true,
+            task_events: Vec::new(),
+            reported_task: None,
+            reported_mission: None,
+            reported_completed: Vec::new(),
+            reported_alarms: Vec::new(),
+            reported_fault: RobotFaultState::None,
+            longer_side_m: None,
+        };
+        let task = rt
+            .core
+            .begin_tick(std::slice::from_ref(&on_node))
+            .dispatches[0]
+            .task_uuid;
+        rt.core.confirm_dispatch(task, robot);
+        on_node.available = false;
+
+        let outcome = rt.stop_for_solution("sol-1", false).await;
+        assert!(!outcome.released);
+        assert_eq!(outcome.blocking_missions.len(), 1);
+        assert!(rt.begin_service().is_err(), "sol-1 is still stopping");
     }
 
     fn nav_mission() -> Mission {
