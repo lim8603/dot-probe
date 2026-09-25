@@ -26,9 +26,9 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';
-import { apiClient, buildPageQuery, type ApiResponse } from '../../api/client';
+import { apiClient, type ApiResponse } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
-import { ApiError, type Paged } from '../../api/types';
+import { ApiError } from '../../api/types';
 import { type components } from '../../api/types';
 import { asStringArray } from '../master/capabilityList';
 import { narrowByOrganization } from '../master/organizationScope';
@@ -279,10 +279,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     // Used by the composition tab and by the gate tab (software names in the target summary).
     if ((tab !== 'composition' && tab !== 'gate') || swPackages !== null) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<SwPackage>>(`/sw-packages${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
-      .then((paged) => {
-        if (!cancelled) setSwPackages(paged.items);
+    void fetchAllPages<SwPackage>('/sw-packages')
+      .then((rows) => {
+        if (!cancelled) setSwPackages(rows);
       })
       .catch(() => {
         /* On failure show ids only; re-entering the tab retries. */
@@ -294,10 +293,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   useEffect(() => {
     if (tab !== 'composition' || protocols !== null) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<Protocol>>(`/protocols${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
-      .then((paged) => {
-        if (!cancelled) setProtocols(paged.items);
+    void fetchAllPages<Protocol>('/protocols')
+      .then((rows) => {
+        if (!cancelled) setProtocols(rows);
       })
       .catch(() => {
         /* On failure show ids only; re-entering the tab retries. */
@@ -309,12 +307,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   useEffect(() => {
     if (tab !== 'composition' || workInstructions !== null) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<WorkInstructionPack>>(
-        `/work-instructions${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setWorkInstructions(paged.items);
+    void fetchAllPages<WorkInstructionPack>('/work-instructions')
+      .then((rows) => {
+        if (!cancelled) setWorkInstructions(rows);
       })
       .catch(() => {
         /* On failure show ids only; re-entering the tab retries. */
@@ -326,12 +321,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   useEffect(() => {
     if (tab !== 'composition' || jobTemplates !== null) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<JobTemplate>>(
-        `/job-templates${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setJobTemplates(paged.items);
+    void fetchAllPages<JobTemplate>('/job-templates')
+      .then((rows) => {
+        if (!cancelled) setJobTemplates(rows);
       })
       .catch(() => {
         /* On failure show ids only; re-entering the tab retries. */
@@ -343,10 +335,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   useEffect(() => {
     if (tab !== 'composition' || payloads !== null) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<Payload>>(`/payloads${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
-      .then((paged) => {
-        if (!cancelled) setPayloads(paged.items);
+    void fetchAllPages<Payload>('/payloads')
+      .then((rows) => {
+        if (!cancelled) setPayloads(rows);
       })
       .catch(() => {
         /* On failure show ids only; re-entering the tab retries. */
@@ -358,10 +349,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   useEffect(() => {
     if (tab !== 'robots' || models !== null) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<RobotModel>>(`/robot-models${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
-      .then((paged) => {
-        if (!cancelled) setModels(paged.items);
+    void fetchAllPages<RobotModel>('/robot-models')
+      .then((rows) => {
+        if (!cancelled) setModels(rows);
       })
       .catch(() => {
         /* On failure show ids only; re-entering the tab retries. */

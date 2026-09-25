@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 
 type WorldPackRow = components['schemas']['WorldPackRow'];
@@ -9,18 +8,12 @@ export interface WorldPacksState {
   packs: WorldPackRow[];
   loading: boolean;
   error: string | null;
-  /**
-   * Whether the list was cut because the server total exceeds the page cap (100); the caller
-   * decides whether to say so.
-   */
-  truncated: boolean;
 }
 
 /** Keeps the key of the background the result belongs to; used only while it matches the current `mapId`. */
 interface Fetched {
   mapId: string;
   packs: WorldPackRow[];
-  total: number;
   error: string | null;
 }
 
@@ -33,7 +26,7 @@ interface Fetched {
  *   state on prop change"), so even reselecting the same background shows loading until the
  *   refetch ends and a stale list never poses as current. The only cache is the completed
  *   fetch for the current key.
- * - Fetches at most the newest 100; more is signalled through `truncated`.
+ * - Reads every page: the timeline and the "pinned here" mark need the full history.
  * - Errors are exposed as a string only; whether to show them is up to the caller.
  */
 export function useWorldPacks(mapId: string | null | undefined): WorldPacksState {
@@ -48,26 +41,15 @@ export function useWorldPacks(mapId: string | null | undefined): WorldPacksState
   useEffect(() => {
     if (!mapId) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<WorldPackRow>>(
-        `/maps/${mapId}/world-packs${buildPageQuery({
-          page: 0,
-          pageSize: 100,
-          sort: 'created_at:desc',
-          filters: {},
-        })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) {
-          setFetched({ mapId, packs: paged.items, total: paged.total, error: null });
-        }
+    void fetchAllPages<WorldPackRow>(`/maps/${mapId}/world-packs`, { sort: 'created_at:desc' })
+      .then((packs) => {
+        if (!cancelled) setFetched({ mapId, packs, error: null });
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setFetched({
             mapId,
             packs: [],
-            total: 0,
             error: err instanceof Error ? err.message : String(err),
           });
         }
@@ -82,6 +64,5 @@ export function useWorldPacks(mapId: string | null | undefined): WorldPacksState
     packs: current?.packs ?? [],
     loading: !!mapId && !current,
     error: current?.error ?? null,
-    truncated: current ? current.packs.length < current.total : false,
   };
 }

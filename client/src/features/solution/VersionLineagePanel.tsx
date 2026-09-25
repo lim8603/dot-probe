@@ -16,8 +16,7 @@ import {
 } from '@mui/material';
 import { ContentCopy as ContentCopyIcon, Lock as LockOutlinedIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 import { shortHash } from './solutionMeta';
 import { formatDateTime } from '../../lib/dateFormat';
@@ -56,16 +55,9 @@ export default function VersionLineagePanel({ map, pinnedHash, open, onClose }: 
   useEffect(() => {
     if (!open || !map) return;
     let cancelled = false;
-    void apiClient
-      .get<Paged<Solution>>(
-        `/solutions${buildPageQuery({
-          page: 0,
-          pageSize: 100,
-          filters: { map_id: map.id },
-        })}`,
-      )
-      .then((pinPage) => {
-        if (!cancelled) setPins(pinPage.items);
+    void fetchAllPages<Solution>('/solutions', { filters: { map_id: map.id } })
+      .then((rows) => {
+        if (!cancelled) setPins(rows);
       })
       .catch((error: unknown) => {
         if (!cancelled) setPinsError(error instanceof Error ? error.message : String(error));

@@ -4,8 +4,9 @@
  */
 import { useEffect, useState } from 'react';
 
-import { apiClient, buildPageQuery } from '../../api/client';
-import { type Paged, type components } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
+import { type components } from '../../api/types';
 
 export type MapVersion = components['schemas']['MapVersion'];
 
@@ -22,12 +23,9 @@ export function useMapVersions(mapId: string | null | undefined): MapVersionsSta
   useEffect(() => {
     if (!key) return undefined;
     let cancelled = false;
-    void apiClient
-      .get<Paged<MapVersion>>(
-        `/maps/${key}/versions${buildPageQuery({ page: 0, pageSize: 100, sort: 'version_no:desc', filters: {} })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setState({ versions: paged.items, loadedFor: key });
+    void fetchAllPages<MapVersion>(`/maps/${key}/versions`, { sort: 'version_no:desc' })
+      .then((versions) => {
+        if (!cancelled) setState({ versions, loadedFor: key });
       })
       .catch(() => {
         if (!cancelled) setState({ versions: [], loadedFor: key });

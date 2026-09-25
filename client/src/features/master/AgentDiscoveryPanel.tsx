@@ -13,9 +13,8 @@ import {
 } from '@mui/material';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import { useTranslation } from 'react-i18next';
-import { apiClient, buildPageQuery } from '../../api/client';
+import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
-import type { Paged } from '../../api/types';
 import { type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
@@ -133,13 +132,9 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   useEffect(() => {
     loadCandidates();
-    // Choices for the approve form. Releases stay short, so one page is enough; hosts, robots and
-    // equipment grow with the site, so those are read to the end.
-    void apiClient
-      .get<Paged<SwRelease>>(
-        `/sw-releases${buildPageQuery({ page: 0, pageSize: 100, sort: 'created_at:desc', filters: {} })}`,
-      )
-      .then((paged) => setAgentReleases(paged.items))
+    // Choices for the approve form, each read to the end.
+    void fetchAllPages<SwRelease>('/sw-releases', { sort: 'created_at:desc' })
+      .then(setAgentReleases)
       .catch(() => setAgentReleases([]));
     void fetchAllPages<RobotInstance>('/robot-instances', { sort: 'serial_number:asc' })
       .then(setRobots)

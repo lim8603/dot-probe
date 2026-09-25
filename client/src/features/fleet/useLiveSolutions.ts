@@ -10,8 +10,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/generated';
 import { isRunning } from '../solution/solutionMeta';
 
@@ -33,9 +32,6 @@ export interface LiveSolutionsState {
   reload: () => void;
 }
 
-/** Comfortably above the number of floors one screen can list, so there is no paging UI. */
-const PAGE_SIZE = 100;
-
 /** Loads the running live solutions; `reload` refetches. */
 export function useLiveSolutions(): LiveSolutionsState {
   const [lives, setLives] = useState<LiveSolution[]>([]);
@@ -50,18 +46,14 @@ export function useLiveSolutions(): LiveSolutionsState {
   const fetchLives = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     try {
-      const paged = await apiClient.get<Paged<Solution>>(
-        `/solutions${buildPageQuery({
-          page: 0,
-          pageSize: PAGE_SIZE,
-          sort: 'name:asc',
-          filters: { lifecycle: 'live' },
-        })}`,
-        { signal },
+      const rows = await fetchAllPages<Solution>(
+        '/solutions',
+        { sort: 'name:asc', filters: { lifecycle: 'live' } },
+        signal,
       );
       if (signal.aborted) return;
       setLives(
-        paged.items
+        rows
           .filter((s) => isRunning(String(s.state ?? '')))
           .map((s) => ({ id: s.id, name: s.name, mapId: s.map_id, mapVersionId: s.map_version_id ?? null })),
       );

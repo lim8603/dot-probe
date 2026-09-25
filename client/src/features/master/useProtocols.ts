@@ -7,8 +7,9 @@
  */
 import { useEffect, useState } from 'react';
 
-import { apiClient, buildPageQuery } from '../../api/client';
-import { type components, type Paged } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
+import { type components } from '../../api/types';
 
 export type Protocol = components['schemas']['Protocol'];
 export type ProtocolReference = components['schemas']['ProtocolReference'];
@@ -54,11 +55,9 @@ export interface ProtocolCatalog {
   loading: boolean;
 }
 
-async function fetchPage(filters: Record<string, string>): Promise<Protocol[]> {
-  const paged = await apiClient.get<Paged<Protocol>>(
-    `/protocols${buildPageQuery({ page: 0, pageSize: 100, filters })}`,
-  );
-  return paged.items;
+/** Every protocol matching `filters`; a catalog missing a row is a choice the user never sees. */
+export function fetchProtocols(filters: Record<string, string>): Promise<Protocol[]> {
+  return fetchAllPages<Protocol>('/protocols', { filters });
 }
 
 /**
@@ -74,8 +73,8 @@ export function useProtocolCatalog(organizationId: string | null | undefined): P
 
   useEffect(() => {
     let cancelled = false;
-    const requests = [fetchPage({ is_system: 'true' })];
-    if (key) requests.push(fetchPage({ organization_id: key }));
+    const requests = [fetchProtocols({ is_system: 'true' })];
+    if (key) requests.push(fetchProtocols({ organization_id: key }));
     void Promise.all(requests)
       .then((pages) => {
         if (cancelled) return;

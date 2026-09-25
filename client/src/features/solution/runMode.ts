@@ -6,8 +6,8 @@
  */
 import { useEffect, useState } from 'react';
 
-import { apiClient, buildPageQuery } from '../../api/client';
-import { type Paged, type components } from '../../api/types';
+import { fetchAllPages } from '../../api/pages';
+import { type components } from '../../api/types';
 
 /**
  * List row. Derived columns such as the package name and release version come from the
@@ -49,12 +49,9 @@ export function useSimulatorCandidates(): { items: SwInstanceRow[]; loading: boo
 
   useEffect(() => {
     let cancelled = false;
-    void apiClient
-      .get<Paged<SwInstanceRow>>(
-        `/sw-instances${buildPageQuery({ page: 0, pageSize: 100, filters: {}, sort: 'package_name:asc' })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setState({ items: paged.items, loading: false });
+    void fetchAllPages<SwInstanceRow>('/sw-instances', { sort: 'package_name:asc' })
+      .then((items) => {
+        if (!cancelled) setState({ items, loading: false });
       })
       .catch(() => {
         if (!cancelled) setState({ items: [], loading: false });

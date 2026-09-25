@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/generated';
 
 export type SimulationJob = components['schemas']['SimulationJob'];
@@ -47,10 +48,10 @@ export function useScenario(solutionId: string | undefined): ScenarioState {
     const at = ++epoch.current;
     setLoading(true);
     try {
-      const page = await apiClient.get<{ items: SimulationJob[] }>(
-        `/simulation-jobs?filter[solution_id]=${solutionId}&page_size=100`,
-      );
-      const active = page.items.find((j) => j.active) ?? null;
+      const jobs = await fetchAllPages<SimulationJob>('/simulation-jobs', {
+        filters: { solution_id: solutionId },
+      });
+      const active = jobs.find((j) => j.active) ?? null;
       const list = active
         ? await apiClient.get<SimulationReservation[]>(
             `/simulation-jobs/${active.id}/reservations`,

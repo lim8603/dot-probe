@@ -28,8 +28,8 @@ import type { BackgroundEditorReturn } from '../background/BackgroundEditorView'
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import { ApiError, type components } from '../../api/types';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
@@ -75,12 +75,9 @@ function useMapSolutions(mapId: string | null): { rows: Solution[] | null; error
   useEffect(() => {
     if (!mapId) return undefined;
     let cancelled = false;
-    void apiClient
-      .get<Paged<Solution>>(
-        `/solutions${buildPageQuery({ page: 0, pageSize: 50, sort: 'updated_at:desc', filters: { map_id: mapId } })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setFetched({ mapId, rows: paged.items, error: null });
+    void fetchAllPages<Solution>('/solutions', { sort: 'updated_at:desc', filters: { map_id: mapId } })
+      .then((rows) => {
+        if (!cancelled) setFetched({ mapId, rows, error: null });
       })
       .catch((err: unknown) => {
         if (!cancelled) setFetched({ mapId, rows: [], error: err instanceof Error ? err.message : String(err) });

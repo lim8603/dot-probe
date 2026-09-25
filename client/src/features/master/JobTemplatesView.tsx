@@ -32,8 +32,8 @@ import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import { ApiError, type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
@@ -54,18 +54,10 @@ function usePacks(): PackOption[] {
   const [packs, setPacks] = useState<PackOption[]>([]);
   useEffect(() => {
     let cancelled = false;
-    void apiClient
-      .get<Paged<WorkInstructionPack>>(
-        `/work-instructions${buildPageQuery({
-          page: 0,
-          pageSize: 100,
-          sort: 'created_at:desc',
-          filters: {},
-        })}`,
-      )
-      .then((paged) => {
+    void fetchAllPages<WorkInstructionPack>('/work-instructions', { sort: 'created_at:desc' })
+      .then((rows) => {
         if (cancelled) return;
-        setPacks(paged.items.map((p) => ({ id: p.id, name: p.name })));
+        setPacks(rows.map((p) => ({ id: p.id, name: p.name })));
       })
       .catch(() => {
         if (!cancelled) setPacks([]);

@@ -29,8 +29,8 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { orgChangeBody } from './swInstanceBody';
@@ -133,11 +133,8 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   }, [releaseId, patchFilter]);
 
   useEffect(() => {
-    void apiClient
-      .get<Paged<SwPackage>>(
-        `/sw-packages${buildPageQuery({ page: 0, pageSize: 100, sort: 'name:asc', filters: {} })}`,
-      )
-      .then((paged) => setPackages(paged.items))
+    void fetchAllPages<SwPackage>('/sw-packages', { sort: 'name:asc' })
+      .then(setPackages)
       .catch(() => setPackages([]));
   }, []);
 
@@ -153,17 +150,12 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   useEffect(() => {
     if (!draftPackageId) return undefined;
     let cancelled = false;
-    void apiClient
-      .get<Paged<SwRelease>>(
-        `/sw-releases${buildPageQuery({
-          page: 0,
-          pageSize: 100,
-          sort: 'created_at:desc',
-          filters: { package_id: draftPackageId },
-        })}`,
-      )
-      .then((paged) => {
-        if (!cancelled) setReleases(paged.items);
+    void fetchAllPages<SwRelease>('/sw-releases', {
+      sort: 'created_at:desc',
+      filters: { package_id: draftPackageId },
+    })
+      .then((rows) => {
+        if (!cancelled) setReleases(rows);
       })
       .catch(() => {
         if (!cancelled) setReleases([]);

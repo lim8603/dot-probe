@@ -19,8 +19,8 @@ import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { usePermission } from '../auth/usePermission';
-import { apiClient, buildPageQuery } from '../../api/client';
-import type { Paged } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from '../master/OrganizationField';
 import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
@@ -100,10 +100,9 @@ export default function SolutionsView() {
   const [maps, setMaps] = useState<BackgroundMap[]>([]);
   useEffect(() => {
     let cancelled = false;
-    void apiClient
-      .get<Paged<BackgroundMap>>(`/maps${buildPageQuery({ page: 0, pageSize: 100, filters: {} })}`)
-      .then((paged) => {
-        if (!cancelled) setMaps(paged.items);
+    void fetchAllPages<BackgroundMap>('/maps')
+      .then((rows) => {
+        if (!cancelled) setMaps(rows);
       })
       .catch(() => {
         /* The form says there is no registered background; the list itself is unaffected. */

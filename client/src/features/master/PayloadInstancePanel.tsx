@@ -16,7 +16,8 @@ import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { apiClient } from '../../api/client';
-import { type Paged, type components } from '../../api/types';
+import { fetchAllPages } from '../../api/pages';
+import { type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
@@ -89,11 +90,12 @@ export default function PayloadInstancePanel({
       setSwapFor(row);
       setSwapOptions([]);
       try {
-        const page = await apiClient.get<Paged<Payload>>(
-          '/payloads?filter[instance_tracking]=true&page_size=100&sort=name:asc',
-        );
+        const candidates = await fetchAllPages<Payload>('/payloads', {
+          sort: 'name:asc',
+          filters: { instance_tracking: true },
+        });
         setSwapOptions(
-          page.items
+          candidates
             .filter((p) => p.id !== payload.id && (!p.is_system || payload.is_system))
             .map((p) => ({
               id: p.id,

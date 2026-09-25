@@ -21,7 +21,8 @@ import { useCrudGridModels } from '../../hooks/useCrudGridModels';
 import { asStringArray, mergeCapabilities } from './capabilityList';
 import { normalizeChips } from '../../components/chips';
 import { apiClient } from '../../api/client';
-import { type Paged, type components } from '../../api/types';
+import { fetchAllPages } from '../../api/pages';
+import { type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
@@ -235,11 +236,12 @@ export default function RobotInstancePanel({
       setSwapFor(row);
       setSwapOptions([]);
       try {
-        const page = await apiClient.get<Paged<RobotModel>>(
-          `/robot-models?filter[robot_kind]=${encodeURIComponent(model.robot_kind)}&page_size=100&sort=name:asc`,
-        );
+        const candidates = await fetchAllPages<RobotModel>('/robot-models', {
+          sort: 'name:asc',
+          filters: { robot_kind: model.robot_kind },
+        });
         setSwapOptions(
-          page.items
+          candidates
             .filter((m) => m.id !== model.id && (!m.is_system || model.is_system))
             .map((m) => {
               const slots = summarizeCellArray(parseCellArray(m.payload_slots));

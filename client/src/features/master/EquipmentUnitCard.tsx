@@ -4,7 +4,8 @@ import { Autocomplete, Box, Button, Chip, Divider, IconButton, Stack, TextField,
 import { useTranslation } from 'react-i18next';
 
 import { apiClient } from '../../api/client';
-import { ApiError, type Paged, type components } from '../../api/types';
+import { fetchAllPages } from '../../api/pages';
+import { ApiError, type components } from '../../api/types';
 import { useAppDispatch } from '../../app/hooks';
 import { normalizeChips } from '../../components/chips';
 import SchemaFields from '../../components/CrudForm/SchemaFields';
@@ -204,11 +205,12 @@ export default function EquipmentUnitCard({
     setSwapOpen(true);
     setSwapOptions([]);
     try {
-      const page = await apiClient.get<Paged<EquipmentType>>(
-        `/equipment-types?page=0&page_size=100&sort=name:asc&filter[kind]=${encodeURIComponent(type.kind)}&filter[is_system]=false`,
-      );
+      const candidates = await fetchAllPages<EquipmentType>('/equipment-types', {
+        sort: 'name:asc',
+        filters: { kind: type.kind, is_system: false },
+      });
       setSwapOptions(
-        page.items
+        candidates
           .filter((candidate) => candidate.id !== type.id)
           .map((candidate) => ({
             id: candidate.id,
