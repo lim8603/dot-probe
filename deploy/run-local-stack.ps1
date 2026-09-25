@@ -201,7 +201,7 @@ $scheme = if ($Plaintext) { "http" } else { "https" }
 # FleetPersist): the Fleet writes its order ledger, missions, and
 # bindings to this SQLite file every tick and reloads them on startup, so a Fleet
 # restart mid-order does not orphan in-flight work. The file lives in the
-# gitignored runtime dir; delete it (or -Stop then remove) for a clean slate.
+# gitignored runtime dir; a full start clears it, -RestartFleet keeps it.
 #
 # Get-FleetEnv is the single source for the Fleet's env so the -RestartFleet
 # recovery drill relaunches with the exact same environment — no drift.
@@ -299,6 +299,11 @@ if (-not $Plaintext) {
 Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (Join-Path $runtime "solution.log") | Out-Null
 
 # --- 2) Fleet ---------------------------------------------------------------
+# A full start is a new run: order-sim numbers its orders from 1 again and the
+# stub robots get new ids, so a ledger stored by an earlier run only collides
+# (DuplicateOrder) and strands work on robots that will not return. Only
+# -RestartFleet keeps the store.
+Remove-Item (Join-Path $runtime "fleet-recovery.sqlite*") -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (Join-Path $runtime "fleet.log") | Out-Null
 
