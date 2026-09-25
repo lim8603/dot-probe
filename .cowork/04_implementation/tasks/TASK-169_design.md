@@ -230,6 +230,24 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 | **S5** | 콘솔 — 예외 대기 목록 · 정리 다이얼로그 · 잠금 표시 · 재개 버튼 · 사유 통계. **디자인 요청 먼저** | tsc · eslint · vitest · e2e |
 | **S6** | 문서 — ADR-035 Am.1 · ADR-051 D1 기본값 확정 기록 · ADR-034 정정 · order-sim `InFlight` 주석 둘(`lib.rs:425` · `:835`) · 콘솔 주석 「bulk mission cancel exists only over gRPC」 정정 | — |
 
+### S0 조각 (ADR-077 구현 · #217)
+
+| 조각 | 무엇 | 동작 변화 |
+|---|---|---|
+| **S0-a 기반** | `probe-timescale` 서비스(compose · 로컬 스택 · doctor) · Fleet `sqlx`(`serve` 피처) · `servers/fleet/migrations` 의 `ledger` 스키마(`orders` · `order_events`) · `FLEET_LEDGER_DATABASE_URL` · `FLEET_HISTORY_DATABASE_URL`(기본 = 원장과 같음) · 테스트 픽스처(`TEST_FLEET_DATABASE_URL` + `PROBE_REQUIRE_DB`) | 없음 — 접속 · 마이그레이션 · 배너까지 |
+| **S0-b 접수** | gRPC `SubmitOrder` · REST `POST /orders` 가 `orders` 행 + `OrderReceived` 이벤트를 적은 뒤 수락 · 중복 = 부분 unique 인덱스(거절된 주문 제외) · `GetOrderStatus` = 원장 조회 · 원장이 없으면 접수 거절(`FleetNotReady`) | 수락 시점이 「원장에 적음」으로 |
+| **S0-c 상태 변화 · outbox** | FleetCore 가 「바뀐 주문 집합」을 내고 원장 작업자가 한 트랜잭션(행 갱신 + 이벤트) · 커밋 뒤 상위 보고 · Redis 발행 · 「내보냄」 표시 · 틱의 직접 보고 제거 | 보고가 커밋 뒤로 |
+| **S0-d 재시작** | 원장에서 끝나지 않은 주문 · 미션 · 결속 재적재 · 현재 상태 재보고 · 미발행 재발행 · `SqlitePersist` · `persist-sqlite` 은퇴 · 재시작 드릴 | 기본이 영속 |
+| **S0-e 정리** | 끝난 주문 메모리 퇴장(B82) · 호스트 큐 상태 맵 퇴장 · 보존 90일 정리 작업 | 장시간 메모리 상한 |
+| **S0-f Redis** | 시간 기준 trim(`MINID`) · 벽시계 스트림 id · 재시작에도 키 유지 · 주문 이벤트는 outbox 에서만 | Live Rewind 꼬리가 재시작을 넘는다 |
+
+운영 이력 SQLite → `history` hypertable(ADR-056 매체 변경)은 주문 유실과 무관하므로 TASK-169 뒤 별도 조각으로 둔다.
+
+**`ledger` 스키마 초안**
+
+- `orders` — `order_id uuid PK` · `host_system` · `external_id` · `source` · `state` · `end_reason` · `cancel_kind` · `payload_location jsonb` · `record jsonb`(Fleet 이 쥔 `OrderRecord` 그대로) · `missions jsonb`(그 주문의 미션 DAG) · `bindings jsonb`(자기 복구 못 하는 로봇의 결속만 — ADR-052) · `received_at` · `updated_at` · `finished_at`. 부분 unique `(host_system, external_id) WHERE state <> 'rejected'` · 미종결 · 종결 시각 인덱스.
+- `order_events` — `seq bigserial PK` · `order_id` FK(주문과 함께 정리) · `at` · `sim_time_ms` · `kind` · `body jsonb` · `actor_sub` · `actor_role` · `upstream_sent_at` · `stream_sent_at`(둘 다 NULL = 미발행 · 부분 인덱스).
+
 S0 → S1 → S2 → S3 → S4 차례로, S5 디자인 요청은 S1 과 함께 보낸다.
 
 ---
