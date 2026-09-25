@@ -691,14 +691,14 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     // version strings would put `1.10.0` before `1.9.0`.
     let old_release: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_releases (package_id, version, created_at)
-         VALUES ($1, '1.0.0', now() - interval '1 day') RETURNING id",
+         VALUES ($1, '1.9.0', now() - interval '1 day') RETURNING id",
     )
     .bind(package_id)
     .fetch_one(&fx.pool)
     .await
     .unwrap();
     let newest: Uuid = sqlx::query_scalar(
-        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.1.0') RETURNING id",
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.10.0') RETURNING id",
     )
     .bind(package_id)
     .fetch_one(&fx.pool)
@@ -733,7 +733,7 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     assert_eq!(outcome["promoted"], true, "gate = {}", outcome["gate"]);
     assert_eq!(
         outcome["solution"]["sw_release_pins"],
-        json!([{ "package_id": package_id, "release_id": newest, "version": "1.1.0" }]),
+        json!([{ "package_id": package_id, "release_id": newest, "version": "1.10.0" }]),
         "the newest release by registration time, not the older row"
     );
 
@@ -752,7 +752,7 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(live["sw_release_pins"][0]["version"], "1.1.0");
+    assert_eq!(live["sw_release_pins"][0]["version"], "1.10.0");
 
     // A pinned release cannot be withdrawn: removing it would lose what the
     // solution ran with. Withdrawal is a Developer action (ADR-046).

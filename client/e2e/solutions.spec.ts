@@ -80,10 +80,10 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   const swReady = await serverUsesFixtureKey(request);
   if (swReady) {
     const seriesId = await createSeries(request, swName, org.id);
-    // Two releases: promotion picks the **latest by registration time** (string order would
-    // claim `1.10.0 < 1.9.0`).
-    await createRelease(request, seriesId, '1.0.0');
-    await createRelease(request, seriesId, '1.1.0');
+    // Two releases: promotion picks the **latest by registration time**. Registered `1.9.0`
+    // then `1.10.0`, so string order (which ranks `1.9.0` above `1.10.0`) would pick the other.
+    await createRelease(request, seriesId, '1.9.0');
+    await createRelease(request, seriesId, '1.10.0');
   }
 
   const wiRes = await request.post('/api/v1/work-instructions', {
@@ -225,7 +225,7 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await expect(page.getByTestId('solution-payloads-pinned')).toContainText(SEED.payload);
   // Software too: the package name gets the **latest release by registration time**.
   if (swReady) {
-    await expect(page.getByTestId('solution-sw-pinned')).toContainText(`${swName}@1.1.0`);
+    await expect(page.getByTestId('solution-sw-pinned')).toContainText(`${swName}@1.10.0`);
   }
 
   // ── Clone: moves to the new Draft detail, keeping the background pin ──────

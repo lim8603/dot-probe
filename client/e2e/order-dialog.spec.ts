@@ -85,18 +85,25 @@ const CORS = {
   'access-control-allow-headers': 'authorization, content-type',
 };
 
-async function stubOrders(page: Page, receipt: Record<string, unknown>) {
+/**
+ * Answers `POST /orders` with a fixed receipt and returns the bodies the dialog sent, so a test
+ * checks what the screen assembled, not only what it showed.
+ */
+async function stubOrders(page: Page, receipt: Record<string, unknown>): Promise<unknown[]> {
+  const posts: unknown[] = [];
   await page.route(ORDERS_URL, async (route) => {
     if (route.request().method() === 'OPTIONS') {
       await route.fulfill({ status: 204, headers: CORS });
       return;
     }
+    posts.push(route.request().postDataJSON());
     await route.fulfill({
       status: 200,
       headers: { ...CORS, 'content-type': 'application/json' },
       body: JSON.stringify(receipt),
     });
   });
+  return posts;
 }
 
 async function openDialog(page: Page) {
@@ -189,7 +196,7 @@ async function openDialogLive(page: Page) {
 }
 
 test('order dialog - picking a release and target then submitting shows the accepted notice', async ({ page }) => {
-  await stubOrders(page, { accepted: true, order_id: 'o-1', mission_count: 1 });
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-1', mission_count: 1 });
   await openDialog(page);
 
   const dialog = page.getByRole('dialog');
@@ -214,6 +221,10 @@ test('order dialog - picking a release and target then submitting shows the acce
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.locator('[data-order-notice]')).toContainText('robot-drive');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The chosen version's release and the checked robot's serial.
+  expect(posts).toEqual([
+    { kind: 'software_update', release_id: 'r-drive-420', robots: ['E2E-AMR-001'] },
+  ]);
 });
 
 test('order dialog - a server rejection (no service point) comes back to the form', async ({ page }) => {
@@ -235,15 +246,18 @@ test('order dialog - a server rejection (no service point) comes back to the for
 });
 
 test('order dialog - a missing release or target is caught on screen without a round trip', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true });
   await openDialog(page);
 
   const dialog = page.getByRole('dialog');
-  // Submitting with nothing chosen: the screen catches both omissions at once (no POST).
+  // Submitting with nothing chosen: the screen catches both omissions at once.
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
+  expect(posts).toHaveLength(0);
 });
 
 test('order dialog - missing fields on the move and carry tabs are caught on screen too', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true });
   await openDialog(page);
   const dialog = page.getByRole('dialog');
 
@@ -258,10 +272,11 @@ test('order dialog - missing fields on the move and carry tabs are caught on scr
   await expect(dialog).not.toContainText('계약 준비 중');
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
+  expect(posts).toHaveLength(0);
 });
 
 test('order dialog - move tab: picking a destination (zone or equipment) and submitting shows the accepted notice', async ({ page }) => {
-  await stubOrders(page, { accepted: true, order_id: 'o-2', mission_count: 1 });
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-2', mission_count: 1 });
   await openDialogLive(page);
   const dialog = page.getByRole('dialog');
 
@@ -274,10 +289,12 @@ test('order dialog - move tab: picking a destination (zone or equipment) and sub
   await page.locator('[data-order-submit]').click();
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  // No `robot` key at all: an absent robot is what lets Fleet choose.
+  expect(posts).toEqual([{ kind: 'move', destination: 'ZB' }]);
 });
 
 test('order dialog - job tab: picking a template, filling its placeholders and submitting shows the accepted notice', async ({ page }) => {
-  await stubOrders(page, { accepted: true, order_id: 'o-4', mission_count: 1 });
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-4', mission_count: 1 });
   await openDialogJobs(page);
   const dialog = page.getByRole('dialog');
 
@@ -290,10 +307,13 @@ test('order dialog - job tab: picking a template, filling its placeholders and s
   await page.locator('[data-order-submit]').click();
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([
+    { kind: 'job_template', template_id: 'jt-1', bindings: { station: 'STK-01' } },
+  ]);
 });
 
 test('order dialog - job tab: a template without placeholders submits as is', async ({ page }) => {
-  await stubOrders(page, { accepted: true, order_id: 'o-5', mission_count: 1 });
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-5', mission_count: 1 });
   await openDialogJobs(page);
   const dialog = page.getByRole('dialog');
 
@@ -306,14 +326,16 @@ test('order dialog - job tab: a template without placeholders submits as is', as
   await page.locator('[data-order-submit]').click();
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([{ kind: 'job_template', template_id: 'jt-2', bindings: {} }]);
 });
 
 test('order dialog - job tab: a missing template or placeholder is caught on screen first', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true });
   await openDialogJobs(page);
   const dialog = page.getByRole('dialog');
 
   await dialog.locator('[data-order-kind="job"]').click();
-  // Submitting without a template is caught on screen (no POST).
+  // Submitting without a template is caught on screen.
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
 
@@ -322,10 +344,11 @@ test('order dialog - job tab: a missing template or placeholder is caught on scr
   await page.getByRole('option', { name: '집하 코스' }).click();
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
+  expect(posts).toHaveLength(0);
 });
 
 test('order dialog - carry tab: origin equal to destination is flagged inline, distinct points submit', async ({ page }) => {
-  await stubOrders(page, { accepted: true, order_id: 'o-3', mission_count: 1 });
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-3', mission_count: 1 });
   await openDialogLive(page);
   const dialog = page.getByRole('dialog');
 
@@ -346,6 +369,10 @@ test('order dialog - carry tab: origin equal to destination is flagged inline, d
   await page.locator('[data-order-submit]').click();
   await expect(page.locator('[data-order-notice]')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  // Only the distinct pair is sent; the payload travels by name.
+  expect(posts).toEqual([
+    { kind: 'transport', origin: 'ZB', destination: 'C2', payload_type: '톤백' },
+  ]);
 });
 
 /**
