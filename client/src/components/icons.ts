@@ -54,6 +54,7 @@ export {
   BuildOutlined as Build,
   FactCheckOutlined as Protocol,
   CancelOutlined as Cancel,
+  CheckOutlined as Check,
   CheckCircleOutlined as CheckCircle,
   ChevronLeftOutlined as ChevronLeft,
   ChevronRightOutlined as ChevronRight,

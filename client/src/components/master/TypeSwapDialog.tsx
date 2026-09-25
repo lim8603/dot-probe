@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Check } from '@mui/icons-material';
 import { Alert, Box, Chip, List, ListItemButton, ListItemText, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../CrudForm/FormDialogFrame';
+import { Check } from '../icons';
 import { fs } from '../../theme/tokens';
 
 export interface SwapOption {
