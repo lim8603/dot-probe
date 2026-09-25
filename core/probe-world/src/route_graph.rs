@@ -279,6 +279,30 @@ impl RouteGraph {
             .map(|(_, id)| id)
     }
 
+    /// Distance from `(x, y)` to the route network: the nearest node or point on
+    /// a link (links are straight between their nodes). `None` only when the
+    /// graph has no nodes.
+    #[must_use]
+    pub fn distance_to_network(&self, x: f64, y: f64) -> Option<f64> {
+        let to_nodes = self
+            .nodes
+            .values()
+            .map(|n| (n.position.x - x).hypot(n.position.y - y))
+            .min_by(f64::total_cmp)?;
+        let to_links = self.links.iter().filter_map(|link| {
+            let start = &self.nodes.get(&link.from)?.position;
+            let end = &self.nodes.get(&link.to)?.position;
+            let (dx, dy) = (end.x - start.x, end.y - start.y);
+            let len2 = dx.mul_add(dx, dy * dy);
+            if len2 == 0.0 {
+                return None;
+            }
+            let along = ((x - start.x).mul_add(dx, (y - start.y) * dy) / len2).clamp(0.0, 1.0);
+            Some((along.mul_add(dx, start.x) - x).hypot(along.mul_add(dy, start.y) - y))
+        });
+        Some(to_links.fold(to_nodes, f64::min))
+    }
+
     /// Euclidean heuristic (admissible for A*).
     fn heuristic(&self, node_id: &str, goal_pos: &Pose) -> f64 {
         self.nodes
@@ -362,6 +386,28 @@ mod tests {
     /// Two-way travel is two links (ADR-072).
     fn two_way(id: &str, a: &str, b: &str) -> [RouteLink; 2] {
         [make_link(id, a, b), make_link(&format!("{id}~r"), b, a)]
+    }
+
+    #[test]
+    fn distance_to_network_measures_to_the_nearest_node_or_link() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                make_node("A", 0.0, 0.0),
+                make_node("B", 10.0, 0.0),
+                make_node("C", 30.0, 0.0),
+            ],
+            &[make_link("AB", "A", "B")],
+        );
+        let d = |x, y| graph.distance_to_network(x, y).unwrap();
+        assert!(d(0.0, 0.0).abs() < 1e-9, "on a node");
+        assert!(d(4.0, 0.0).abs() < 1e-9, "on a link");
+        assert!((d(4.0, 3.0) - 3.0).abs() < 1e-9, "beside a link");
+        assert!((d(-3.0, 4.0) - 5.0).abs() < 1e-9, "past a link's end");
+        assert!(
+            (d(20.0, 0.0) - 10.0).abs() < 1e-9,
+            "a node with no link counts as a point"
+        );
+        assert_eq!(RouteGraph::default().distance_to_network(0.0, 0.0), None);
     }
 
     #[test]
