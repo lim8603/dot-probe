@@ -46,6 +46,30 @@ impl RestartPolicy {
     }
 }
 
+/// How a program ended, as far as restarting goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// Code 0: it ended itself, and a person's stop is not overridden.
+    Clean,
+    /// A code its manifest lists in `respawn_exit_codes`: it asked to be started
+    /// again, which is not a failure.
+    Respawn,
+    /// Any other code, a signal, or a start that failed.
+    Failed,
+}
+
+impl Ended {
+    /// The ending an exit code stands for, given the codes that ask for a restart.
+    #[must_use]
+    pub fn of(code: Option<i32>, respawn_exit_codes: &[i32]) -> Self {
+        match code {
+            Some(0) => Self::Clean,
+            Some(c) if respawn_exit_codes.contains(&c) => Self::Respawn,
+            _ => Self::Failed,
+        }
+    }
+}
+
 /// What a death calls for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -53,6 +77,8 @@ pub enum Verdict {
     Leave,
     /// Start it again after this long.
     RestartAfter(Duration),
+    /// It asked to be started again: after this long, outside the count.
+    Respawn(Duration),
     /// It keeps dying: stop restarting.
     CrashLoop,
 }
@@ -68,12 +94,15 @@ impl RestartBook {
     pub fn on_exit(
         &mut self,
         package: &str,
-        clean: bool,
+        ended: Ended,
         policy: RestartPolicy,
         now: Instant,
     ) -> Verdict {
-        if clean || policy == RestartPolicy::Off {
+        if ended == Ended::Clean || policy == RestartPolicy::Off {
             return Verdict::Leave;
+        }
+        if ended == Ended::Respawn {
+            return Verdict::Respawn(FIRST_BACKOFF);
         }
         let recent = self.recent.entry(package.to_owned()).or_default();
         while recent
@@ -109,11 +138,11 @@ mod tests {
         let mut book = RestartBook::default();
         let now = Instant::now();
         assert_eq!(
-            book.on_exit("fleet", true, RestartPolicy::OnFailure, now),
+            book.on_exit("fleet", Ended::Clean, RestartPolicy::OnFailure, now),
             Verdict::Leave
         );
         assert_eq!(
-            book.on_exit("fleet", false, RestartPolicy::Off, now),
+            book.on_exit("fleet", Ended::Failed, RestartPolicy::Off, now),
             Verdict::Leave
         );
     }
@@ -126,7 +155,7 @@ mod tests {
             .map(|i| {
                 book.on_exit(
                     "fleet",
-                    false,
+                    Ended::Failed,
                     RestartPolicy::OnFailure,
                     now + Duration::from_secs(i),
                 )
@@ -144,20 +173,66 @@ mod tests {
     }
 
     #[test]
+    fn an_exit_code_that_asks_for_a_restart_is_restarted_outside_the_count() {
+        let mut book = RestartBook::default();
+        let now = Instant::now();
+        let respawn = [3];
+        for i in 0..10 {
+            assert_eq!(
+                book.on_exit(
+                    "fleet",
+                    Ended::of(Some(3), &respawn),
+                    RestartPolicy::OnFailure,
+                    now + Duration::from_secs(i),
+                ),
+                Verdict::Respawn(FIRST_BACKOFF)
+            );
+        }
+        // The failures after them still start from the first backoff.
+        assert_eq!(
+            book.on_exit(
+                "fleet",
+                Ended::of(Some(1), &respawn),
+                RestartPolicy::OnFailure,
+                now + Duration::from_secs(11),
+            ),
+            Verdict::RestartAfter(FIRST_BACKOFF)
+        );
+        // Restarting off still leaves it stopped.
+        assert_eq!(
+            book.on_exit(
+                "fleet",
+                Ended::of(Some(3), &respawn),
+                RestartPolicy::Off,
+                now
+            ),
+            Verdict::Leave
+        );
+    }
+
+    #[test]
+    fn endings_are_read_from_the_code() {
+        assert_eq!(Ended::of(Some(0), &[0, 3]), Ended::Clean);
+        assert_eq!(Ended::of(Some(3), &[3]), Ended::Respawn);
+        assert_eq!(Ended::of(Some(3), &[]), Ended::Failed);
+        assert_eq!(Ended::of(None, &[3]), Ended::Failed);
+    }
+
+    #[test]
     fn restarts_older_than_the_window_do_not_count() {
         let mut book = RestartBook::default();
         let now = Instant::now();
         for i in 0..3 {
             book.on_exit(
                 "fleet",
-                false,
+                Ended::Failed,
                 RestartPolicy::OnFailure,
                 now + Duration::from_secs(i),
             );
         }
         let later = now + WINDOW + Duration::from_secs(10);
         assert_eq!(
-            book.on_exit("fleet", false, RestartPolicy::OnFailure, later),
+            book.on_exit("fleet", Ended::Failed, RestartPolicy::OnFailure, later),
             Verdict::RestartAfter(Duration::from_secs(1))
         );
     }
@@ -169,7 +244,7 @@ mod tests {
         for i in 0..3 {
             book.on_exit(
                 "fleet",
-                false,
+                Ended::Failed,
                 RestartPolicy::OnFailure,
                 now + Duration::from_secs(i),
             );
@@ -178,7 +253,7 @@ mod tests {
         assert_eq!(
             book.on_exit(
                 "fleet",
-                false,
+                Ended::Failed,
                 RestartPolicy::OnFailure,
                 now + Duration::from_secs(5)
             ),

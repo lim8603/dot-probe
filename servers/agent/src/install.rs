@@ -895,6 +895,7 @@ mod tests {
             args: Vec::new(),
             peer_port: 51091,
             stop_grace_secs: None,
+            respawn_exit_codes: Vec::new(),
         }
     }
 
@@ -973,6 +974,7 @@ mod tests {
             peer_url: None,
             stop_grace_secs: None,
             restart: crate::supervise::RestartPolicy::OnFailureRollback,
+            respawn_exit_codes: Vec::new(),
         };
         (root, entry)
     }

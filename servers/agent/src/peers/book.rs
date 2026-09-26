@@ -120,6 +120,7 @@ mod tests {
             peer_url: None,
             stop_grace_secs: None,
             restart: crate::supervise::RestartPolicy::default(),
+            respawn_exit_codes: Vec::new(),
         }
     }
 

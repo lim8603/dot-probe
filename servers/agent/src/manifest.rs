@@ -113,6 +113,11 @@ pub struct Manifest {
     /// the agent's default applies.
     #[serde(default)]
     pub stop_grace_secs: Option<u32>,
+    /// Exit codes that mean "start me again" rather than a failure: restarted when the
+    /// operator's restart option is on, never counted toward a crash loop. Not 0 — code 0
+    /// is an end the agent does not override.
+    #[serde(default)]
+    pub respawn_exit_codes: Vec<i32>,
 }
 
 impl Manifest {
@@ -155,6 +160,13 @@ impl Manifest {
         }
         if !self.install_dir.as_os_str().is_empty() {
             safe_entry_path(&self.install_dir.to_string_lossy())?;
+        }
+        if self.respawn_exit_codes.contains(&0) {
+            return Err(ManifestError::Invalid(
+                "respawn_exit_codes must not list 0 — a program that ends with 0 ended itself, \
+                 and the agent does not start it again"
+                    .to_owned(),
+            ));
         }
         Ok(())
     }
@@ -425,6 +437,7 @@ pub fn to_entry(
         peer_url: None,
         stop_grace_secs: manifest.stop_grace_secs,
         restart: crate::supervise::RestartPolicy::default(),
+        respawn_exit_codes: manifest.respawn_exit_codes.clone(),
     })
 }
 
@@ -449,7 +462,21 @@ mod tests {
             args: vec!["--serve".to_owned()],
             peer_port: 51091,
             stop_grace_secs: None,
+            respawn_exit_codes: Vec::new(),
         }
+    }
+
+    /// A program lists the codes that ask for a restart; 0 is never one of them.
+    #[test]
+    fn respawn_exit_codes_are_read_and_zero_is_refused() {
+        let raw = br#"{ "schema_version": 1, "executable": "bin/app", "respawn_exit_codes": [3] }"#;
+        assert_eq!(Manifest::parse(raw).unwrap().respawn_exit_codes, [3]);
+        let zero =
+            br#"{ "schema_version": 1, "executable": "bin/app", "respawn_exit_codes": [0] }"#;
+        assert!(matches!(
+            Manifest::parse(zero),
+            Err(ManifestError::Invalid(_))
+        ));
     }
 
     /// The smallest manifest a vendor can write must parse.

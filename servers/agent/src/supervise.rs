@@ -26,7 +26,7 @@ use crate::peers::client::PeerClient;
 #[cfg(feature = "serve")]
 use crate::peers::safety::SafetyIntent;
 #[cfg(feature = "serve")]
-use crate::restart::{RestartBook, Verdict};
+use crate::restart::{Ended, RestartBook, Verdict};
 #[cfg(feature = "serve")]
 use std::time::Duration;
 
@@ -77,6 +77,11 @@ pub struct ManagedEntry {
     /// What to do when it dies on its own: the operator's option, sent by Solution.
     #[serde(default)]
     pub restart: RestartPolicy,
+    /// Exit codes that ask to be started again rather than report a failure: restarted
+    /// at once when restarting is on, and not counted toward a crash loop. Manifest data
+    /// (ADR-048 Am.4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub respawn_exit_codes: Vec<i32>,
 }
 
 /// Grace for a graceful stop when the manifest names none.
@@ -393,14 +398,17 @@ impl Supervisor {
             let Ok(Some(status)) = child.try_wait() else {
                 continue;
             };
-            let policy = registry
-                .get(package_name)
-                .map_or(RestartPolicy::Off, |e| e.restart);
-            let verdict = self
-                .book()
-                .on_exit(package_name, status.success(), policy, now);
+            let entry = registry.get(package_name);
+            let policy = entry.map_or(RestartPolicy::Off, |e| e.restart);
+            let ended = Ended::of(
+                status.code(),
+                entry.map_or(&[][..], |e| &e.respawn_exit_codes),
+            );
+            let verdict = self.book().on_exit(package_name, ended, policy, now);
             *slot = match verdict {
-                Verdict::RestartAfter(delay) => Slot::Restarting { at: now + delay },
+                Verdict::RestartAfter(delay) | Verdict::Respawn(delay) => {
+                    Slot::Restarting { at: now + delay }
+                }
                 Verdict::CrashLoop => Slot::CrashLoop,
                 Verdict::Leave => Slot::Stopped,
             };
@@ -443,13 +451,15 @@ impl Supervisor {
                         .registry()
                         .get(&package_name)
                         .map_or(RestartPolicy::Off, |e| e.restart);
-                    let verdict = self.book().on_exit(&package_name, false, policy, now);
+                    let verdict = self
+                        .book()
+                        .on_exit(&package_name, Ended::Failed, policy, now);
                     let mut children = self.children.lock().await;
                     if matches!(children.get(&package_name), Some(Slot::Restarting { .. })) {
                         children.insert(
                             package_name.clone(),
                             match verdict {
-                                Verdict::RestartAfter(delay) => {
+                                Verdict::RestartAfter(delay) | Verdict::Respawn(delay) => {
                                     Slot::Restarting { at: now + delay }
                                 }
                                 Verdict::CrashLoop => Slot::CrashLoop,
@@ -880,6 +890,7 @@ mod tests {
             stop_grace_secs: None,
             restart: RestartPolicy::default(),
             env: BTreeMap::new(),
+            respawn_exit_codes: Vec::new(),
         }
     }
 

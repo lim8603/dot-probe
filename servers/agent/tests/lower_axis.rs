@@ -211,6 +211,7 @@ fn linger_entry(
         peer_url: None,
         stop_grace_secs: None,
         restart: probe_agent_server::supervise::RestartPolicy::default(),
+        respawn_exit_codes: Vec::new(),
     }
 }
 

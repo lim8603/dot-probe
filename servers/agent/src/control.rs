@@ -419,6 +419,10 @@ impl AgentControl {
                 %package, code = ?death.code, delay_ms = delay.as_millis(),
                 "agent: died on its own — restarting"
             ),
+            Verdict::Respawn(delay) => tracing::info!(
+                %package, code = ?death.code, delay_ms = delay.as_millis(),
+                "agent: ended asking to be started again — restarting, not counted"
+            ),
             Verdict::CrashLoop => {
                 tracing::error!(%package, code = ?death.code, "agent: crash loop — no more restarts");
                 self.roll_back_on_its_own(package).await;

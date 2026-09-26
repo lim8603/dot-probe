@@ -60,6 +60,7 @@ fn entry(package: &str, live_ms: u64, code: i32, restart: RestartPolicy) -> Mana
         peer_url: None,
         stop_grace_secs: None,
         restart,
+        respawn_exit_codes: Vec::new(),
     }
 }
 
@@ -186,6 +187,32 @@ async fn past_three_restarts_it_is_a_crash_loop_until_an_operator_starts_it() {
         SoftwareState::CrashLoop,
         "an operator start clears it"
     );
+    let _ = agent.supervisor().stop("p").await;
+}
+
+/// A program that ends with a code its manifest lists as "start me again" (a redundant
+/// fleet that lost its lease) comes back each time and never reaches a crash loop.
+#[tokio::test]
+async fn an_exit_code_that_asks_for_a_restart_never_ends_in_a_crash_loop() {
+    let mut respawning = entry("p", 50, 3, RestartPolicy::OnFailure);
+    respawning.respawn_exit_codes = vec![3];
+    let agent = agent(respawning);
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    // Counted, the fourth death would be a crash loop; each restart here waits 1 s.
+    for death in 1..=5 {
+        assert!(
+            watch_until_restarted(&agent, Duration::from_secs(5)).await,
+            "restart after death {death}"
+        );
+        assert_ne!(
+            agent.supervisor().tracked_state("p").await,
+            SoftwareState::CrashLoop
+        );
+    }
     let _ = agent.supervisor().stop("p").await;
 }
 
