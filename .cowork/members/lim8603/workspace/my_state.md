@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-26 (#218 마감) |
-| 참조 세션 로그 | session_2026-09-26_001.md (#218) · session_2026-09-25_004.md (#217) · session_2026-09-25_003.md (#216) |
+| 마지막 갱신일 | 2026-09-26 (#219 마감) |
+| 참조 세션 로그 | session_2026-09-26_002.md (#219) · session_2026-09-26_001.md (#218) · session_2026-09-25_004.md (#217) |
 
 ---
 
@@ -22,10 +22,11 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 | In Progress (#218) — R0~R3 Done | 없음 — R4(D6 확정) |
+| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 | In Progress (#219) — R0~R4 · R12 Done | 스케줄 ⑦ 이중화 · R5 · R6 |
+| PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D2 · D3 Done (#219) | 없음 — D1 A안(공용 임시 DB 도우미) |
 | TASK-194 | 시간 동기화 | In Progress (#218) — T0 Done | 스케줄 ⑥ |
 | TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) | Planned (#218) | P5~P7 = Master 실물 PC |
-| TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | In Progress (#218) — S0~S4 Done | S5 = 디자인 요청 29 회신 |
+| TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | In Progress (#219) — S0~S4 Done · 회신 29 · 30 반입 | S4b → S5 (스케줄 ⑤) |
 | PROP-003 | 프로토콜 적합 · 배선 공백 (D1~D5 구현) | In Progress (#216) — 남은 것 = 정지 순서 둘째 조각(에이전트 우회) · 콘솔 표시 | 에이전트 하트비트 · 관제 SW 목록(Master 계획) |
 | TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | 없음 — PROP-003 뒤 |
 | TASK-191 | 자가 등록 + 관리자 활성화 | Planned (#212 신설) | 없음 — Plan → Approve 부터 |
@@ -40,9 +41,9 @@
 
 ## 다음 시작점
 
-- **TASK-193 R4 종료 시퀀스** — D6 확정(Fleet OS 신호 + 에이전트 선택 정상 정지 RPC → 기한 뒤 강제 종료 · Fleet 이 `managed_sw` 하위 축 구현). 외부 업체 계약이라 설계를 먼저 보인다. 근거 = [TASK-193.md](../../../04_implementation/tasks/TASK-193.md) §7 · §13.
-- 그 뒤 R12 → 스케줄 ③~⑧ = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점.
-- 로컬: 스택 스크립트는 Bash 에서 끝나지 않는다 — `storages/local-stack/*.log` 로 확인 · 빌드 전 `-Stop`. 디자인 요청 29 는 Master 「동기화」 대기.
+- **PROP-002 D1 A안** — Solution 테스트에 공용 임시 DB 도우미(`TEST_DATABASE_URL` · 스킵 관례) → auth 두 테스트(경합 · 손으로 만든 임시 DB). 근거 = [PROP-002](../proposals/PROP-002_sqlx_full_use_and_rust_tooling_gaps.md) §처리 결과.
+- 그 뒤 스케줄 ④ TASK-195 P1~P4 → ⑤ TASK-169 S4b · S5 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점.
+- 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다(이 PC 네트워크 = Public · Master 가 알림 끄기를 적용했는지 확인) · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도.
 
 ## 이월 항목 (개인)
 
@@ -51,7 +52,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-26_002.md](session_logs/session_2026-09-26_002.md) (#219) — 디자인 회신 29 · 30 · TASK-193 R4 · R12 · 리뷰 003 · B84 · TASK-196 L1~L4 · PROP-002 D2 · D3 · D1 A안
 - [session_2026-09-26_001.md](session_logs/session_2026-09-26_001.md) (#218) — 리뷰 001 · 002 · 006 · TASK-169 S0-g~S4 · TASK-193 신설 · R0~R3 · 이중화 · TASK-194 T0 · ADR-078 · 스케줄 재편 · D6
 - [session_2026-09-25_004.md](session_logs/session_2026-09-25_004.md) (#217) — 리뷰 005 처리 · TASK-169 설계 확정 · 「오더를 잃지 않는다」 · PROP-005 승인 · ADR-077 · S0 여섯 조각 Done
-- [session_2026-09-25_003.md](session_logs/session_2026-09-25_003.md) (#216) — PROP-003 막힘 판별 · ADR-051 Am.1 · D2 C3a · C3b · D5 정지 순서 본체 · REQ-005 · PROP-007 승인 · TASK-169 재정의
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

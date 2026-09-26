@@ -19,8 +19,8 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋) · 다음 = **③ PROP-002** D2 · D3 Done · D1 방식 판단 대기 · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
-| 상태 | **Green — #219(2026-09-26)**: fmt · clippy `-D warnings` workspace · fleet 486(`PROBE_REQUIRE_DB=1`) · agent 106 · order-sim 66 · tsc 0 · 로컬 스택 드릴(`QuerySafety` 거부 · `RequestStop` → 깨끗한 종료 기록 · 재기동 알람 없음 / kill → 비정상 종료 알람) · Solution 스위트는 이번 세션 코드 변경 없음(proto 추가만 · 워크스페이스 clippy 로 컴파일 확인) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
+| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋) · 다음 = **③ PROP-002 D1(A안)** · D2 · D3 Done · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
+| 상태 | **Green — #219(2026-09-26)**: fmt · clippy `-D warnings` · fleet 494 · Solution 385(`PROBE_REQUIRE_DB=1`) · agent 123 · order-sim 66 · tsc · eslint · vitest 376 · e2e 134(L2 때) · `cargo deny` licenses · bans · sources ok · 로컬 스택 드릴(R4 · R12) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
@@ -43,14 +43,14 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #218(2026-09-26): 재시작을 별도 기능으로 세웠다 — Fleet 은 시작 · 재시작 구분 없이 같은 부팅 시퀀스를 타고(실행 기록 → Solution 인계 요청 → 되찾기 → 서비스), 비정상 종료는 알람으로만 가른다(TASK-193 R0~R3 · 로컬 스택 드릴 확인). 현장 이중화(메인 · 백업) · 시간 동기화(TASK-194) · 주행 서버 PREEMPT_RT(ADR-078)를 설계하고 스케줄을 다시 짰다. 다음 = R4 종료 시퀀스.**
+**Build Phase — #219(2026-09-26): Fleet 종료 시퀀스(R4)와 에이전트 재기동 · 반복 죽음 격리(R12)를 세우고 드릴로 확인했다. 알람 · 거부 사유 · 임무 이름이 사용자 언어로 보이고 언어는 사람마다 저장된다(TASK-196 Done). PROP-002 는 D2 풀 설정 · D3 cargo-deny 까지 — 다음 = D1 테스트 격리(A안: 공용 임시 DB 도우미).**
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#219** — 디자인 회신 29 · 30 반입 · 예외 대기 = 주문 + 미션 두 층(S4b) · **TASK-193 R4** 종료 시퀀스(`RequestStop` · ADR-048 Am.2 · Fleet 하위 축) · **R12** 에이전트 재기동 · 반복 죽음 · 자동 롤백 옵션 · 부팅 격리(`restart_suspect`) · 드릴 · 리뷰 003(실결함 4) · **B84 종결**(보고에서 설치본 행 삽입 · ADR-047 Am.1) · **TASK-196 Done**(알람 코드 + 값 · `users.language` · `reason_code` ADR-048 Am.3 · 설치 경로 · 임무 이름) · **PROP-002 D2 · D3** · D1 = A안. 〔함정〕 방화벽 알림 끄기는 프로필별(이 PC = Public) · 테스트 exe 이름 = cargo 해시(기능 조합마다 새 이름) · `review.py pull` 은 HEAD 의 `> 처리 =` 줄을 본다.
 - **#218** — 리뷰 006 · 001 · 002 처리 · **TASK-169** S0-g 재개 커서 · S1 예외 대기 · S3 재개 · S4 사람 종결 · S2 상위 보고 두 칸(종결 사유 · 짐 위치) · **재시작 = 부팅 · 종료 시퀀스**(TASK-193 신설 · Master 「시작/재시작 구분 없이」) · **이중화**(메인 · 백업 · 승격 = 부팅 시퀀스 · 다수결 리스 = 활성 · 대기 · 감시자 Solution · 에이전트 = 자원 에이전트 · `FLEET_HA` · DB 배치 a/b) · **시간 동기화**(TASK-194 · T0 = 녹화 구간 번호 · 단조 회전 · 보존 가드 · JWT leeway · 에이전트 수신 순번) · **ADR-078** PREEMPT_RT → TASK-195 · MS-014 · PROP-002 · 004 재스케줄 · **R1** 실행 기록(`ledger.fleet_runs` · `fleet_unclean_stop`) · **R2** 부팅 단계(인계 전 접수 `UNAVAILABLE` · 되찾기 창 = 인계부터 · `GET /status`) · **R3** `RequestHandover`(Solution 이 직전 솔루션 / 최근 Running 을 인계) · 로컬 스택 드릴 · Master 질문 「fleet 은 agent 가 띄우나」 → 에이전트 실사 네 구멍 · **D6** 정지 경로. 〔함정〕 로컬 스택 스크립트가 Bash 파이프를 잡아 끝나지 않는다(로그로 확인) · heredoc 치환 스크립트가 백슬래시 줄끝 앵커를 못 맞춤(→ Edit).
 - **#217** — 푸시(255) · **리뷰 005 처리**(analyst 여섯 병렬 · 실결함 10: OTA 크기 초과 · 같은 릴리즈 동시 Stage · conduit 로봇 중복 등록 · 첫 부팅 테스트 조용한 skip · SPDX 괄호 · CA 키 불일치 발급 · Stub 계약 넷) · **TASK-169 설계 확정**(`TASK-169_design.md` — 미션이 끝나는 한 곳에서 짐 판단 · 원인이 붙은 예외 대기 · 최저 등급 = 재개 확인 한 축 · 사유 · 단계 · 짐 위치 세 칸 · 정지 때 승계 옵션) · **최상위 원칙 「오더를 잃지 않는다」 → PROP-005 개정 승인 → ADR-077**(한 인스턴스 `ledger` + `history` · 적고 나서 수락 · outbox · Redis 는 커밋된 원장 행만 · DB 없으면 접수 거절) · **S0 여섯 조각 Done**(`probe-timescale` 5433 · 멱등 재전송 · 재시작 복원 33건 드릴 · 보존 90일 · 노출 기한 벽시계 고정 · Redis 시간 trim · 키 유지) · 곁가지(중복이 원래 주문을 거절로 덮음 · Dropped 침묵 · 빈 작업양식 / 빈 target 이 InitFleet 전체 거절 · order-sim id 재사용 · 승격 게이트 `job_templates_have_steps` = ADR-076 첫 코드 경로). 〔함정〕 `-Plaintext -NoBuild` 가 테스트 빌드로 TLS 전용이 된 `solution-serve.exe` 를 씀(로컬 스택이 이제 생존 확인) · 실행 중 서버 exe 가 기본 target 을 잠가 에이전트가 `target/s0e`(14 GB)를 만듦 — 삭제는 Master 가 거부.
-- **#216** — PROP-003 막힘 판별(복원 미션 23건이 사라진 로봇에 묶임 → ADR-051 Am.1 되찾지 않으면 실패) · 로컬 스택 전체 기동이 복원 저장소를 비움 · D2 C3a(`distance_to_network` · `off_graph` · `RobotConfig` 크기) · C3b(교체 전 공통 노드 이동 · `parking_robots`) · D5 정지 순서 본체(Fleet Draining → Released · `FleetReleased` · Solution `Stopping` · `confirm-stop` · `FLEET_STOP_UNSTARTED`) · S4 에이전트 우회는 다음 조각(Master 계획: 하트비트 · 관제 SW 목록) · REQ-005 · **PROP-007 Approved**(짐을 든 채 멈춘 주문 = 예외 대기 · 원인별 자동 복귀 · 짐 위치 포트 > 설비 > 기타 · 옵션 셋) · TASK-169 재정의. 〔함정〕 Git Bash 가 `/…` 인자를 경로로 바꾼다(API 호출은 Python) · `async fn(&self)` 가 await 너머로 `&self` 를 쥐면 Send 가 아니다 · 로컬 데모 모델 `capabilities: []` 가 `InitFleet` 뒤 할당을 멈췄다(데이터).
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -80,7 +80,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#219 · 스케줄 확정)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → **③ PROP-002**(~~D2 · D3~~ ✅ #219 · D1 = `#[sqlx::test]` 가 DB 없는 CI 매트릭스에서 패닉 → 방식 Master 판단) ④ TASK-195 P1~P4 ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
+**▶ 다음 (#219 · 스케줄 확정)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → **③ PROP-002 D1 = A안**(~~D2 · D3~~ ✅ #219 · 공용 임시 DB 도우미 · 두 테스트) ④ TASK-195 P1~P4 ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -185,7 +185,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#219 (2026-09-26)** — 디자인 요청 29 회신 반입(`777ef5d2`) · SW 업데이트 거짓 예외 대기 수정(`e3108808`) · 예외 대기 = 주문 + 미션 두 층(TASK-169 §2-b · S4b) · **TASK-193 R4 Done** — Fleet 은 OS 신호 또는 에이전트 `RequestStop` 으로 종료 시퀀스를 돌고(`stopping` → outbox · 녹화기 · `end_run`), 하위 축은 `127.0.0.1:21062`(`FLEET_PEER_ADDR` · 루프백만). 하위 축 수동 호출은 `~/go/bin/grpcurl.exe -plaintext -import-path proto -proto managed_sw.proto`(리플렉션 없음). 스택 스크립트 `-RestartFleet` 는 이번엔 파이프를 놓았다(전체 기동은 여전히 로그로 확인).
+- **#219 (2026-09-26)** — 모두 커밋 · 푸시(`[skip ci]`). **다음 세션은 PROP-002 D1 A안부터**: `servers/solution/tests/common/mod.rs` 에 임시 DB 도우미(`TEST_DATABASE_URL` 서버에 새 DB · 마이그레이션 · 끝나면 DROP · DB 없으면 스킵 · `PROBE_REQUIRE_DB` 면 단언) → `auth.rs` 의 `bootstrap_seeder_noops_while_an_active_admin_exists`(경합) · `first_boot_seeds_both_bootstrap_seats`(손으로 만든 임시 DB)를 옮긴다. 측정 = 새 DB + 마이그레이션 81 ≈ 1.4 s. 그 뒤 ④ TASK-195. 미확인 둘: 임무 이름 화면(다음 로컬 스택) · Solution 의 ack → `Refused` 옮김(R5 드릴). 하위 축 수동 호출 = `~/go/bin/grpcurl.exe -plaintext -import-path proto -proto managed_sw.proto`. 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 필요.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
@@ -220,13 +220,11 @@
 
 ## 최근 승인된 결정
 
-**#219 (2026-09-26)**: **예외 대기 = 주문(집계) + 미션(개별) 두 층 · 조작 입구 = 미션 · 결합 그룹으로 번지는 범위는 `CouplingConstraint`**(군집 = 단체줄넘기 — 그룹 전체 · 릴레이 · 독립 = 그 미션만) — Master 모델 · TASK-169 설계 §2-b · S4b.
+**#219 (2026-09-26)**: **예외 대기 = 주문(집계) + 미션(개별) 두 층 · 조작 입구 = 미션 · 결합 그룹으로 번지는 범위는 `CouplingConstraint`**(군집 = 단체줄넘기 — 그룹 전체 · 릴레이 · 독립 = 그 미션만) — Master 모델 · TASK-169 설계 §2-b · S4b. · **R4 Q1~Q3 · R12 Q1~Q4 = 권고대로**(Fleet `QuerySafety` = 도는 미션 · 충전 없을 때만 · 새 설치본 = 재기동 · 10분 3번 초과 = 반복 죽음 · 격리 = 예외 대기) · **재기동 옵션 = 끔 / 재기동 / 재기동 + 자동 롤백 한 번**(Solution 이 설정 주인) · **B84 = 보고에서 삽입**(승인된 에이전트 · 카탈로그 빌드만) · **TASK-196** 알람 = 코드 + 값 · 언어 = 로그인 사용자 설정 · 번역 못 하는 글은 원문 · 설치 경로 거부 · 임무 이름도 코드 + 값 · **PROP-002 D1 = A안**(`#[sqlx::test]` 대신 `TEST_DATABASE_URL` · 스킵 관례를 따르는 공용 임시 DB 도우미 · 자기 DB 가 필요한 테스트에만).
 
 **#218 (2026-09-26)**: **`StreamOrderStatus` 에 원장 `seq` 싣기 = Master 승인**(→ S0-g · `after_seq` 재개) · **순서 = TASK-169 먼저, PROP-003 둘째 조각은 그 뒤**(Master 위임 → AI 판단: 주문 유실과 무관 · 탈출구 있음 · 전제가 B44 · B46 · B87 과 한 뿌리). · **재시작 = 부팅 시퀀스 하나 · 종료 시퀀스 하나**(TASK-193 D1~D5 · 인계는 Fleet 이 Solution 에 청함 · 종료 때 로봇에 명령 안 함 · 인계 기한 30 s · 현장 구성은 기한 뒤에도 진행 안 함) · **이중화**(H1 active-standby · H2 자동 전환 옵션 기본 off · H3 비동기 복제 금지 · H4 다수결 리스 · 잃으면 멈춤(이중화 구성만) · DB 배치 a/b · W1 감시자 = Solution + 에이전트 · W2 뒤처진 동안만 보류 · W3 옛 활성은 대기로만) · **시간 동기화 = 에이전트 담당 · 허용 오차는 Solution 설정 · 에이전트는 기본 구성** · **ADR-078 주행 서버 Linux + PREEMPT_RT**(할당 · 잠금 제한 · EtherCAT > CANopen > CAN · RT 기본값은 RT 타겟에서만 자동) · **D6 정지 경로 = OS 신호 + 에이전트의 선택 정상 정지 RPC**.
 
 **#217 (2026-09-26)**: **최상위 원칙 「오더를 잃지 않는다」**(삭제돼 무응답 · 왔는지도 모름 = 상위 계약 위반) · **PROP-005 승인 → ADR-077**(관제 인스턴스당 TimescaleDB 하나 · `ledger` 권위 원장 + `history` 재구축 가능 인덱스 · 적고 나서 수락 · 커밋된 이벤트만 상위 · Redis(outbox) · DB 없으면 제어 계속 · 접수 거절 · 원장 보존 90일 현장 설정 · RDB = 주문 행 + 상태 컬럼 + `order_events` 같은 트랜잭션) · **ADR-051 D1 기본값 = 영속** · ADR-003 Am.2 · **TASK-169 설계**: 사람이 목적지로 가져감 = `COMPLETED` + 위치 · 최저 등급 축 = 재개 확인 옵션과 한 축(기본 L2) · 사유(`EndReason` 신설) · 단계(`CancelKind` 유지 · `Unknown` 추가 안 함) · 짐 위치 세 칸 · 정지 때 예외 대기 = 옵션(승계 기본 / 대기) · 월드 교체는 예외 대기를 기다리지 않음 · 옵션 자리 = `policy_json` · **S0-b 중복 = 같은 내용이면 같은 영수증 · 다른 내용이면 그 제출만 거절**.
-
-**#216 (2026-09-25)**: **되찾지 않은 복원 작업 = 실패 처리**(ADR-051 Am.1 · 60초 · 재할당 안 함) · **정지 S1 = 관제 옵션**(취소하고 알림 / 오더를 쥐고 다음 솔루션) · S2 · S3 · S5 권고대로 · **S4 = `Stopping` 유지 + 관제 연결은 관측 축 + Administrator 확정** · **에이전트 우회는 다음 조각**(Master: Fleet 이 에이전트에 호스트 자원을 주기적으로 물음 · Solution 이 관제 SW 목록을 넘김) · **PROP-007 Approved** — 짐을 든 채 멈춘 주문은 예외 대기(자동으로 끝내지 않음) · 자동 복귀가 기본이고 사람 종결은 충돌 · 고장 때만 · 정리 = 대부분 사람이 원래 목적지로(때로 출발지 · 다른 곳) · 예외 상태 보고 기본 = 알리지 않음 · 센서 없을 때 재개 확인 대기(옵션 · 기본) · 짐 위치 = 포트 > 설비 > 기타.
 
 > ADR 전체 목록 · 상태 · 번복 이력 = **[adr_registry.md](../03_design_artifacts/adr_registry.md)** (ADR-001~075). 그 이전 결정 요약 = 세션 색인 → 원문.
 

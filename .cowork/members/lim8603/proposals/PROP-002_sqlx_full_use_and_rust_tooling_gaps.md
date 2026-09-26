@@ -9,7 +9,7 @@
 | ID | `PROP-002` |
 | 제안자 | AI (Opus 5.5, 데스크톱 논의 세션 · 세션 로그 없음) — Master 검토용 |
 | 대상 파일 | `servers/solution/` (테스트 · 풀 설정 · 쿼리), `03_design_artifacts/adrs/ADR-003_EventLog_Storage_Pipeline.md`(근거 문구), `.github/workflows/`(도구 게이트), 신규 `deny.toml` |
-| 상태 | **Partially Approved (#218)** — D1 · D2 · D3 승인 · D4 tracer 뒤 결정 · D5 는 D4 와 함께 · D6 은 D3 와 함께 검토 · **#219: D2 · D3 Done · D1 방식 Master 판단 대기 · D6 = 이중화 때 Fleet 만 권고** |
+| 상태 | **Partially Approved (#218)** — D1 · D2 · D3 승인 · D4 tracer 뒤 결정 · D5 는 D4 와 함께 · D6 은 D3 와 함께 검토 · **#219: D2 · D3 Done · D1 = A안(Master #219) · D6 = 이중화 때 Fleet 만 권고** |
 | 제안일 | 2026-09-25 |
 | 처리일 | 2026-09-26 |
 | 처리자 | Master |
@@ -105,3 +105,4 @@ Rust 생태계에서는 SQL 을 바인딩 코드 옆에 두는 것이 정석이�
 - **#219 D3 Done** `daee5f45` — `deny.toml`: 라이선스 허용 목록(허용형만 · 카피레프트는 이중 라이선스의 상용 쪽을 묶는다 · ADR-045) · 금지(`aws-lc-rs` · `aws-lc-sys` · `openssl` · `openssl-sys` — 암호 백엔드 ring 하나 · ADR-041) · 중복 버전 경고(현재 44) · 출처(모르는 레지스트리 · git 거부). 우리 AGPL 크레이트는 private 로 건너뛰기 위해 **모든 크레이트가 `publish = false` 를 상속**한다(실수 발행도 막힌다). 취약점은 cargo-audit(`.cargo/audit.toml` 판정문)에 그대로 두어 목록이 둘로 갈리지 않게 했다. `security.yml` audit 잡에 단계 추가(푸시 · PR 은 보고 · 수동 dispatch 가 게이트 — ADR-040 과 같은 틀) · `dev_environment_guide` §3-2 로컬 게이트. 변이 둘(ring 금지 → bans 실패 · private 무시 끔 → licenses 실패) 확인. **`.github/` 변경 = 10/1 뒤 첫 풀런에서 확인.**
 - **#219 D1 멈춤 — Master 판단 대기.** `#[sqlx::test]` 는 `DATABASE_URL` 만 읽고 DB 가 없으면 스킵하지 않고 패닉한다. CI 3 OS 매트릭스는 DB 없이 `cargo test --workspace`(`ci.yml`)를 돌리며 「DB 없으면 스킵」 관례에 기대고 있어 옮긴 테스트가 거기서 빨개진다. 실측: 새 DB + 마이그레이션 81 = 테스트당 ≈ 1.4 초. 경합 난 테스트 = `bootstrap_seeder_noops_while_an_active_admin_exists`(전체 사용자 수 전후 비교), 옆의 `first_boot_seeds_both_bootstrap_seats` 는 이미 임시 DB 를 손으로 만든다.
 - **D6 검토(#219)** — 두 서버 모두 마이그레이션을 **서비스 전에** 돌린다(Solution = 바인드 전 · Fleet = 접수 열기 전) → 잠금 경합 상대가 없어 지금은 이득이 작다. 단 **이중화(TASK-193 R7~)** 에서 백업 · 새 버전이 기동하며 **메인이 쓰는 원장에** 마이그레이션을 걸면 그때부터 잠금이 실제 문제다 → Fleet 마이그레이션에 한해 이중화 착수 때 도입 권고.
+- **#219 Master 「A안으로 선정」** — D1 은 `#[sqlx::test]` 대신 **공용 임시 DB 도우미**(`TEST_DATABASE_URL` 서버에 테스트 전용 DB · 마이그레이션 · 끝나면 DROP · DB 없으면 스킵 · `PROBE_REQUIRE_DB` 면 단언)를 두고, 자기 DB 가 필요한 테스트(전역 상태를 단언하는 것)에만 쓴다. 다음 세션에 진행.

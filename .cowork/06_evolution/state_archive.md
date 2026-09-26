@@ -61,6 +61,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #219 | 2026-09-26 | 디자인 회신 29 · 30 · 예외 대기 두 층(S4b) · TASK-193 R4 종료 시퀀스 · R12 재기동 · 반복 죽음 · 부팅 격리 · 드릴 · 리뷰 003 · B84 종결 · TASK-196 Done(알람 · 언어 저장 · 거부 사유 · 임무 이름) · PROP-002 D2 · D3 · D1 A안 결정 | #219 하베스트 이관분 | session_2026-09-26_002.md |
 | #218 | 2026-09-26 | 리뷰 006 · 001 · 002 처리 · TASK-169 S0-g 재개 커서 · S1~S4 · S2 종결 사유 · 짐 위치 · 재시작을 부팅 · 종료 시퀀스로 분리(TASK-193) · 이중화 설계(메인 · 백업 · 다수결 리스 · 에이전트 = 자원 에이전트) · 시간 동기화(TASK-194 · T0 시계 점프 수정) · ADR-078 PREEMPT_RT(TASK-195) · MS-014 · 스케줄 재편 · TASK-193 R0~R3 Done(실행 기록 · 부팅 단계 · 인계 요청 · 로컬 스택 드릴) · D6 정지 경로 | `## #218 하베스트 이관분` | session_2026-09-26_001.md |
 | #217 | 2026-09-26 | 푸시 · 리뷰 005 처리(실결함 10 · 공백 11) · TASK-169 설계 확정 · 최상위 원칙 「오더를 잃지 않는다」 → PROP-005 승인 · ADR-077(관제 TimescaleDB 원장 · 적고 나서 수락 · outbox · Redis 는 커밋된 행만) · S0 여섯 조각 Done(재시작 복원 · 보존 90일 · 노출 기한 벽시계) · 곁가지(중복 덮어쓰기 · Dropped 침묵 · 빈 양식 / 빈 target InitFleet 거절 · order-sim id 재사용) · 승격 게이트 `job_templates_have_steps` | `## #217 하베스트 이관분` | session_2026-09-25_004.md |
 | #216 | 2026-09-25 | PROP-003 막힘 판별(사라진 로봇에 묶인 복원 미션 → ADR-051 Am.1) · 로컬 스택 저장소 비움 · D2 C3a(`off_graph` · 로봇 크기) · C3b(교체 전 이동) · D5 정지 순서 본체(ADR-070 Am.3 · `Stopping` · `FleetReleased` · `confirm-stop`) · REQ-005 · PROP-007 Approved(짐을 든 채 멈춘 주문 = 예외 대기 · ADR-035 재논의 1차) · TASK-169 재정의 | `## #216 하베스트 이관분` | session_2026-09-25_003.md |
@@ -4998,3 +4999,13 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### AI 핸드오프 메모 — #217 (원문 보존)
 
 - **#217 (2026-09-26)** — TASK-169 S0(ADR-077) 전부 커밋(`7e9978b9`~`6862bfcc` · `af0b5288`) · 리뷰 005 처리 커밋 · 푸시 완료. **다음 세션은 Master 에게 재개 커서를 먼저 묻고**(권고안 있음), S0 뒤 정리 → S1. 로컬 개발: `probe-timescale`(5433) 컨테이너가 떠 있어야 원장 경로를 탄다(`FLEET_LEDGER=off` 는 개발 탈출구) · 서버 exe 는 `serve,insecure-plaintext` 로 다시 빌드한 뒤 `-Plaintext -NoBuild` · `target/s0e` 14 GB 는 Master 판단 대기.
+
+## #219 하베스트 이관분 (2026-09-26 · R1 — `project_state.md` 스트림 최근 3세션 = #219 · #218 · #217 유지 · 결정 최근 3 = #219 · #218 · #217 유지 · append-only)
+
+### 현재 작업 스트림 — #216 한 줄 (원문 보존)
+
+- **#216** — PROP-003 막힘 판별(복원 미션 23건이 사라진 로봇에 묶임 → ADR-051 Am.1 되찾지 않으면 실패) · 로컬 스택 전체 기동이 복원 저장소를 비움 · D2 C3a(`distance_to_network` · `off_graph` · `RobotConfig` 크기) · C3b(교체 전 공통 노드 이동 · `parking_robots`) · D5 정지 순서 본체(Fleet Draining → Released · `FleetReleased` · Solution `Stopping` · `confirm-stop` · `FLEET_STOP_UNSTARTED`) · S4 에이전트 우회는 다음 조각(Master 계획: 하트비트 · 관제 SW 목록) · REQ-005 · **PROP-007 Approved**(짐을 든 채 멈춘 주문 = 예외 대기 · 원인별 자동 복귀 · 짐 위치 포트 > 설비 > 기타 · 옵션 셋) · TASK-169 재정의. 〔함정〕 Git Bash 가 `/…` 인자를 경로로 바꾼다(API 호출은 Python) · `async fn(&self)` 가 await 너머로 `&self` 를 쥐면 Send 가 아니다 · 로컬 데모 모델 `capabilities: []` 가 `InitFleet` 뒤 할당을 멈췄다(데이터).
+
+### 최근 승인된 결정 — #216 (원문 보존)
+
+**#216 (2026-09-25)**: **되찾지 않은 복원 작업 = 실패 처리**(ADR-051 Am.1 · 60초 · 재할당 안 함) · **정지 S1 = 관제 옵션**(취소하고 알림 / 오더를 쥐고 다음 솔루션) · S2 · S3 · S5 권고대로 · **S4 = `Stopping` 유지 + 관제 연결은 관측 축 + Administrator 확정** · **에이전트 우회는 다음 조각**(Master: Fleet 이 에이전트에 호스트 자원을 주기적으로 물음 · Solution 이 관제 SW 목록을 넘김) · **PROP-007 Approved** — 짐을 든 채 멈춘 주문은 예외 대기(자동으로 끝내지 않음) · 자동 복귀가 기본이고 사람 종결은 충돌 · 고장 때만 · 정리 = 대부분 사람이 원래 목적지로(때로 출발지 · 다른 곳) · 예외 상태 보고 기본 = 알리지 않음 · 센서 없을 때 재개 확인 대기(옵션 · 기본) · 짐 위치 = 포트 > 설비 > 기타.
