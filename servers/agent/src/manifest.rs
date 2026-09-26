@@ -109,6 +109,10 @@ pub struct Manifest {
     /// implemented, which is an answer rather than silence.
     #[serde(default)]
     pub peer_port: u16,
+    /// Seconds a graceful stop (`RequestStop`) may take before the agent kills. When absent,
+    /// the agent's default applies.
+    #[serde(default)]
+    pub stop_grace_secs: Option<u32>,
 }
 
 impl Manifest {
@@ -419,6 +423,7 @@ pub fn to_entry(
         peer_port: manifest.peer_port,
         peer_host: "127.0.0.1".to_owned(),
         peer_url: None,
+        stop_grace_secs: manifest.stop_grace_secs,
     })
 }
 
@@ -442,6 +447,7 @@ mod tests {
             executable: PathBuf::from("bin/app.exe"),
             args: vec!["--serve".to_owned()],
             peer_port: 51091,
+            stop_grace_secs: None,
         }
     }
 

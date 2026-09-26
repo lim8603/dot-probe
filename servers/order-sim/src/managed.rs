@@ -180,6 +180,18 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
             detail: String::new(),
         }))
     }
+
+    /// Left unimplemented on purpose: the agent then kills at once, which is safe here because
+    /// `QuerySafety` already held the stop while orders were in flight. It also keeps order-sim
+    /// the proof that a vendor may skip this optional call.
+    async fn request_stop(
+        &self,
+        _request: Request<pb::StopRequest>,
+    ) -> Result<Response<pb::StopAck>, Status> {
+        Err(Status::unimplemented(
+            "order-sim stops by being killed once it has nothing in flight",
+        ))
+    }
 }
 
 #[cfg(test)]

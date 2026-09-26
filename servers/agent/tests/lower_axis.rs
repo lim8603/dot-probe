@@ -19,7 +19,10 @@ use std::time::Duration;
 
 use probe_proto::agent as pb;
 use probe_proto::agent::agent_control_service_server::AgentControlService;
-use probe_proto::managedsw::managed_software_service_server::ManagedSoftwareServiceServer;
+use probe_proto::managedsw as mpb;
+use probe_proto::managedsw::managed_software_service_server::{
+    ManagedSoftwareService, ManagedSoftwareServiceServer,
+};
 use tonic::Request;
 use uuid::Uuid;
 
@@ -33,6 +36,12 @@ use probe_order_sim_server::managed::{ManagedSurface, PACKAGE_NAME, SafetySource
 const PORT_ENV: &str = "PROBE_AGENT_TEST_PEER_PORT";
 /// Number of orders the child reports as in flight.
 const OUTSTANDING_ENV: &str = "PROBE_AGENT_TEST_OUTSTANDING";
+/// What the child does when asked to stop cleanly: `exit` leaves at once, `ignore` accepts
+/// and stays. Unset, it serves order-sim's surface as is, which leaves `RequestStop`
+/// unimplemented.
+const ON_STOP_ENV: &str = "PROBE_AGENT_TEST_ON_STOP";
+/// File the child writes when it is asked to stop cleanly.
+const STOP_MARK_ENV: &str = "PROBE_AGENT_TEST_STOP_MARK";
 /// How long the child lingers. It leaves on its own even if a failed test never reaches the
 /// stop.
 const LINGER_SECS: u64 = 60;
@@ -61,15 +70,74 @@ fn linger() {
             let surface = ManagedSurface::new(Arc::new(Outstanding(
                 (0..outstanding).map(|i| format!("o-{i}")).collect(),
             )));
+            let router = match std::env::var(ON_STOP_ENV) {
+                Ok(on_stop) => tonic::transport::Server::builder().add_service(
+                    ManagedSoftwareServiceServer::new(StopsCleanly {
+                        inner: surface,
+                        exit: on_stop == "exit",
+                        mark: std::env::var(STOP_MARK_ENV).expect("stop mark path").into(),
+                    }),
+                ),
+                Err(_) => tonic::transport::Server::builder()
+                    .add_service(ManagedSoftwareServiceServer::new(surface)),
+            };
             tokio::spawn(async move {
-                let _ = tonic::transport::Server::builder()
-                    .add_service(ManagedSoftwareServiceServer::new(surface))
-                    .serve(([127, 0, 0, 1], port).into())
-                    .await;
+                let _ = router.serve(([127, 0, 0, 1], port).into()).await;
             });
         }
         tokio::time::sleep(Duration::from_secs(LINGER_SECS)).await;
     });
+}
+
+/// Order-sim's surface plus the optional `RequestStop`: it marks that it was asked, then
+/// exits or stays as the test set.
+struct StopsCleanly {
+    inner: ManagedSurface<Outstanding>,
+    exit: bool,
+    mark: std::path::PathBuf,
+}
+
+#[tonic::async_trait]
+impl ManagedSoftwareService for StopsCleanly {
+    async fn query_safety(
+        &self,
+        request: Request<mpb::SafetyQuery>,
+    ) -> Result<tonic::Response<mpb::SafetyVerdict>, tonic::Status> {
+        self.inner.query_safety(request).await
+    }
+
+    async fn push_host_health(
+        &self,
+        request: Request<mpb::HostHealth>,
+    ) -> Result<tonic::Response<mpb::HostHealthAck>, tonic::Status> {
+        self.inner.push_host_health(request).await
+    }
+
+    async fn alive(
+        &self,
+        request: Request<mpb::AliveQuery>,
+    ) -> Result<tonic::Response<mpb::AliveReply>, tonic::Status> {
+        self.inner.alive(request).await
+    }
+
+    async fn request_stop(
+        &self,
+        request: Request<mpb::StopRequest>,
+    ) -> Result<tonic::Response<mpb::StopAck>, tonic::Status> {
+        let request = request.into_inner();
+        std::fs::write(&self.mark, request.grace_secs.to_string()).expect("stop mark");
+        if self.exit {
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                std::process::exit(0);
+            });
+        }
+        Ok(tonic::Response::new(mpb::StopAck {
+            request_id: request.request_id,
+            accepted: true,
+            detail: String::new(),
+        }))
+    }
 }
 
 /// Simulator with as many orders in flight as the test sets.
@@ -141,7 +209,20 @@ fn linger_entry(
         peer_port,
         peer_host: "127.0.0.1".to_owned(),
         peer_url: None,
+        stop_grace_secs: None,
     }
+}
+
+/// [`linger_entry`] for a child that implements `RequestStop`; `on_stop` is `exit` or
+/// `ignore`.
+fn stopping_entry(port: u16, on_stop: &str, mark: &Path, grace_secs: Option<u32>) -> ManagedEntry {
+    let mut entry = linger_entry(PACKAGE_NAME, port, port, 0);
+    entry.env.insert(ON_STOP_ENV.to_owned(), on_stop.to_owned());
+    entry
+        .env
+        .insert(STOP_MARK_ENV.to_owned(), mark.display().to_string());
+    entry.stop_grace_secs = grace_secs;
+    entry
 }
 
 fn agent_with(entries: Vec<ManagedEntry>) -> AgentControl {
@@ -368,4 +449,62 @@ async fn a_package_this_host_does_not_manage_is_an_error_not_a_refusal() {
         .await
         .expect_err("must be a status, not an ack");
     assert_eq!(status.code(), tonic::Code::NotFound);
+}
+
+#[tokio::test]
+async fn a_peer_offering_a_clean_stop_is_asked_and_exits_on_its_own() {
+    let port = free_port().await;
+    let mark = std::env::temp_dir().join(format!("probe-agent-stop-{}", Uuid::new_v4()));
+    let agent = agent_with(vec![stopping_entry(port, "exit", &mark, None)]);
+    assert!(
+        control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    wait_ready(port).await;
+
+    let started = std::time::Instant::now();
+    let ack = control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStop).await;
+    assert!(ack.accepted, "{}", ack.error_message);
+    assert_eq!(
+        std::fs::read_to_string(&mark).expect("asked to stop cleanly"),
+        "30",
+        "the default grace travels with the request"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "it exited on its own, well inside the grace"
+    );
+    assert_eq!(
+        state_of(&agent, PACKAGE_NAME).await,
+        pb::SoftwareState::SoftwareStopped
+    );
+    let _ = std::fs::remove_file(&mark);
+}
+
+#[tokio::test]
+async fn a_peer_that_outstays_its_grace_is_killed() {
+    let port = free_port().await;
+    let mark = std::env::temp_dir().join(format!("probe-agent-stop-{}", Uuid::new_v4()));
+    let agent = agent_with(vec![stopping_entry(port, "ignore", &mark, Some(1))]);
+    assert!(
+        control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    wait_ready(port).await;
+
+    let started = std::time::Instant::now();
+    let ack = control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStop).await;
+    assert!(ack.accepted, "{}", ack.error_message);
+    assert!(mark.exists(), "asked first");
+    assert!(
+        started.elapsed() >= Duration::from_secs(1),
+        "the grace was waited out before the kill"
+    );
+    assert_eq!(
+        state_of(&agent, PACKAGE_NAME).await,
+        pb::SoftwareState::SoftwareStopped
+    );
+    let _ = std::fs::remove_file(&mark);
 }

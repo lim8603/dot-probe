@@ -9,7 +9,7 @@
 //! | Module | What | Feature |
 //! |---|---|---|
 //! | [`safety`] | Decision: folds answers into proceed or hold, failing closed | none (pure) |
-//! | `client` | Calls: the three RPCs over tonic | `serve` |
+//! | `client` | Calls: the lower-axis RPCs over tonic | `serve` |
 //!
 //! The hard part is not the call but *what to do when no answer came*, so that part lives
 //! on the side without sockets.

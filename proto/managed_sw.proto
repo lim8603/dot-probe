@@ -14,8 +14,9 @@ package probe.managedsw;
 // vendor needs to correlate a call is one opaque id, so that is what it gets.
 //
 // Everything else an integration needs — install folder, unpack, post-install
-// script, which executable to start — is manifest DATA, not code.
-// A vendor implements these three calls and writes a manifest.
+// script, which executable to start, how long a stop may take — is manifest
+// DATA, not code. A vendor implements the three required calls, optionally
+// RequestStop, and writes a manifest.
 //
 // The agent is a delegate, not an errand runner (ADR-048). It calls QuerySafety
 // because it will honour a refusal: BR-AGT-01 says it never proceeds when the
@@ -35,6 +36,13 @@ service ManagedSoftwareService {
   // that answering at all proves the process exists; what this call is really
   // asking is whether you are READY, which only you can know.
   rpc Alive(AliveQuery) returns (AliveReply);
+
+  // Optional. "Stop the way you stop cleanly, then exit." Asked after
+  // QuerySafety said yes. Answer at once and exit on your own; the agent waits
+  // up to grace_secs for your process to end and kills it after that. Not
+  // implementing it is an answer: UNIMPLEMENTED means an immediate kill, as it
+  // always was.
+  rpc RequestStop(StopRequest) returns (StopAck);
 }
 
 // ── QuerySafety ─────────────────────────────────────────────────────
@@ -110,4 +118,23 @@ message AliveReply {
   string version = 3;
   // Free text for an operator. Empty is fine when ready is true.
   string detail = 4;
+}
+
+// ── RequestStop (optional) ──────────────────────────────────────────
+
+message StopRequest {
+  string request_id = 1;
+  // As in SafetyQuery: if this is not you, answer accepted = false.
+  string package_name = 2;
+  Intent intent = 3;
+  // How long the agent waits for your process to exit before it kills it.
+  uint32 grace_secs = 4;
+}
+
+message StopAck {
+  string request_id = 1;
+  // False means "kill me now" — the agent does not wait.
+  bool accepted = 2;
+  // Free text for an operator.
+  string detail = 3;
 }

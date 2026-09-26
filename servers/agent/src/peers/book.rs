@@ -118,6 +118,7 @@ mod tests {
             peer_port: port,
             peer_host: "127.0.0.1".to_owned(),
             peer_url: None,
+            stop_grace_secs: None,
         }
     }
 

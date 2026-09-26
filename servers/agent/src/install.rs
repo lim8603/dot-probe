@@ -627,7 +627,7 @@ async fn take_over(
         // a failure here: a person may have started an old version by hand, and the agent was not
         // delegated to kill that process. Leaving it running means a fight over the port, so a
         // warning is logged.
-        match supervisor.stop(&package).await {
+        match supervisor.stop_for(&package, SafetyIntent::Update).await {
             Ok(()) => {}
             Err(SuperviseError::NotOurs(_)) => tracing::warn!(
                 %package,
@@ -783,6 +783,7 @@ mod tests {
             executable: PathBuf::from("bin/app"),
             args: Vec::new(),
             peer_port: 51091,
+            stop_grace_secs: None,
         }
     }
 

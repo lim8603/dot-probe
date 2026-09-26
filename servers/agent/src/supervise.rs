@@ -19,6 +19,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "serve")]
+use crate::peers::client::PeerClient;
+#[cfg(feature = "serve")]
+use crate::peers::safety::SafetyIntent;
+#[cfg(feature = "serve")]
+use std::time::Duration;
+
 /// File name of the managed ledger, under the data directory.
 pub const REGISTRY_FILE: &str = "managed.json";
 
@@ -59,13 +66,26 @@ pub struct ManagedEntry {
     /// `https://...` here turns it on without a code change.
     #[serde(default)]
     pub peer_url: Option<String>,
+    /// How long a graceful stop (`RequestStop`) may take before the agent kills. Manifest data
+    /// (ADR-048 Am.1); when absent, [`DEFAULT_STOP_GRACE_SECS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_grace_secs: Option<u32>,
 }
+
+/// Grace for a graceful stop when the manifest names none.
+pub const DEFAULT_STOP_GRACE_SECS: u32 = 30;
 
 fn loopback() -> String {
     "127.0.0.1".to_owned()
 }
 
 impl ManagedEntry {
+    /// Seconds a graceful stop may take before the kill.
+    #[must_use]
+    pub fn stop_grace_secs(&self) -> u32 {
+        self.stop_grace_secs.unwrap_or(DEFAULT_STOP_GRACE_SECS)
+    }
+
     /// Lower-axis address. None when the port is 0 and there is no `peer_url`.
     ///
     /// The default scheme is `http` because this axis runs only inside one host: the trust
@@ -250,6 +270,9 @@ pub enum SuperviseError {
     /// Already running. Starting it twice means a fight over the port.
     #[error("`{0}` is already running")]
     AlreadyRunning(String),
+    /// A stop is already under way; it ends in stopped or in a kill failure.
+    #[error("`{0}` is already stopping")]
+    Stopping(String),
     /// This agent did not start it; with no handle, it cannot be stopped.
     #[error(
         "this agent did not start `{0}` — it holds no handle to that process. Start it through \
@@ -301,6 +324,8 @@ pub struct Supervisor {
 enum Slot {
     /// Started by this agent, handle held.
     Running(Box<tokio::process::Child>),
+    /// Being stopped: the handle is out with the stop, and the process still runs.
+    Stopping,
     /// Stopped by this agent (or what it started exited on its own).
     Stopped,
 }
@@ -393,6 +418,9 @@ impl Supervisor {
                 return Err(SuperviseError::AlreadyRunning(package_name.to_owned()));
             }
         }
+        if matches!(children.get(package_name), Some(Slot::Stopping)) {
+            return Err(SuperviseError::Stopping(package_name.to_owned()));
+        }
 
         let mut command = tokio::process::Command::new(&entry.executable);
         command.args(&entry.args);
@@ -419,53 +447,87 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Stops a program. Already not running counts as success; without idempotence a restart
-    /// would trip on its first call.
-    ///
-    /// This is a hard kill. Safety is kept by the lower-axis veto, not by the termination
-    /// signal: `QuerySafety` is asked first, and a refusal never gets this far. There is no
-    /// graceful stop signal yet; its cross-OS shape is still open.
+    /// Stops a program; see [`Self::stop_for`].
     ///
     /// # Errors
     ///
-    /// When it is not in the ledger ([`SuperviseError::Unknown`]) or the kill fails
-    /// ([`SuperviseError::Kill`]).
+    /// As [`Self::stop_for`].
     pub async fn stop(&self, package_name: &str) -> Result<(), SuperviseError> {
-        if self.registry().get(package_name).is_none() {
-            return Err(SuperviseError::Unknown(package_name.to_owned()));
-        }
-        let mut children = self.children.lock().await;
-        match children.remove(package_name) {
-            Some(Slot::Running(mut child)) => match child.kill().await {
-                Ok(()) => {
-                    // Do not empty the slot: the next query must not answer *I cannot see it* for
-                    // something this agent just stopped.
+        self.stop_for(package_name, SafetyIntent::Stop).await
+    }
+
+    /// Stops a program. When its lower axis offers `RequestStop` it is asked to stop cleanly and
+    /// given its grace to exit; when it declines, does not answer or outstays the grace, it is
+    /// killed (ADR-048 Am.1). Already stopped by us counts as success; without idempotence a
+    /// restart would trip on its first call.
+    ///
+    /// Safety is kept by the lower-axis veto, not here: `QuerySafety` is asked first, and a
+    /// refusal never gets this far.
+    ///
+    /// # Errors
+    ///
+    /// When it is not in the ledger ([`SuperviseError::Unknown`]), this agent never started it
+    /// ([`SuperviseError::NotOurs`]), a stop is already under way ([`SuperviseError::Stopping`])
+    /// or the kill fails ([`SuperviseError::Kill`]).
+    pub async fn stop_for(
+        &self,
+        package_name: &str,
+        intent: SafetyIntent,
+    ) -> Result<(), SuperviseError> {
+        let entry = self
+            .registry()
+            .get(package_name)
+            .cloned()
+            .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
+        // The lock is let go while the process winds down, so status queries are not held for
+        // the grace; the slot reads `Stopping` meanwhile.
+        let mut child = {
+            let mut children = self.children.lock().await;
+            match children.remove(package_name) {
+                Some(Slot::Running(child)) => {
+                    children.insert(package_name.to_owned(), Slot::Stopping);
+                    child
+                }
+                Some(Slot::Stopped) => {
                     children.insert(package_name.to_owned(), Slot::Stopped);
-                    // What we stopped is not something to recover, so the pid record goes.
-                    self.clear_pid(package_name);
-                    Ok(())
+                    return Ok(());
                 }
-                Err(source) => {
-                    // Not killed means still running. Unless the handle is put back, a failed stop
-                    // would lose hold of that process for good.
-                    children.insert(package_name.to_owned(), Slot::Running(child));
-                    Err(SuperviseError::Kill {
-                        package_name: package_name.to_owned(),
-                        source,
-                    })
+                Some(Slot::Stopping) => {
+                    children.insert(package_name.to_owned(), Slot::Stopping);
+                    return Err(SuperviseError::Stopping(package_name.to_owned()));
                 }
-            },
-            // Already stopped by us. Without idempotence a restart would trip on its first call.
-            Some(Slot::Stopped) => {
+                // Never started by us. Not answered as success: a person may have started it by
+                // hand, the lower axis reports it `Running` through `Alive`, and a stop that did
+                // nothing but answered *done* would leave the operator believing it stopped.
+                None => return Err(SuperviseError::NotOurs(package_name.to_owned())),
+            }
+        };
+
+        let outcome = if stop_gracefully(&entry, &mut child, intent).await {
+            Ok(())
+        } else {
+            child.kill().await
+        };
+
+        let mut children = self.children.lock().await;
+        match outcome {
+            Ok(()) => {
+                // Not emptied: the next query must not answer *I cannot see it* for something
+                // this agent just stopped. What we stopped is not something to recover, so the
+                // pid record goes.
                 children.insert(package_name.to_owned(), Slot::Stopped);
+                self.clear_pid(package_name);
                 Ok(())
             }
-            // Never started by us. Not answered as success: a person may have started it by hand,
-            // the lower axis reports it `Running` through `Alive`, and a stop that did nothing but
-            // answered *done* would leave the operator believing it stopped.
-            //
-            // Not recorded as `Stopped` either: this call did not end that process.
-            None => Err(SuperviseError::NotOurs(package_name.to_owned())),
+            Err(source) => {
+                // Not killed means still running. Unless the handle is put back, a failed stop
+                // would lose hold of that process for good.
+                children.insert(package_name.to_owned(), Slot::Running(child));
+                Err(SuperviseError::Kill {
+                    package_name: package_name.to_owned(),
+                    source,
+                })
+            }
         }
     }
 
@@ -475,7 +537,7 @@ impl Supervisor {
     ///
     /// As [`Self::stop`] and [`Self::start`].
     pub async fn restart(&self, package_name: &str) -> Result<(), SuperviseError> {
-        self.stop(package_name).await?;
+        self.stop_for(package_name, SafetyIntent::Restart).await?;
         self.start(package_name).await
     }
 
@@ -553,6 +615,8 @@ impl Supervisor {
                 // Exited (Some) or cannot be asked (Err); both mean *not running*.
                 _ => SoftwareState::Stopped,
             },
+            // Winding down: it still runs until the stop ends.
+            Some(Slot::Stopping) => SoftwareState::Running,
             // We stopped it.
             Some(Slot::Stopped) => SoftwareState::Stopped,
             // Never started by us. That does not mean it is not running.
@@ -606,6 +670,33 @@ impl Supervisor {
     }
 }
 
+/// Asks for a clean stop and waits out the grace. True when the process exited by itself;
+/// false when there is no lower axis, it declined or did not answer, or it outstayed the grace.
+#[cfg(feature = "serve")]
+async fn stop_gracefully(
+    entry: &ManagedEntry,
+    child: &mut tokio::process::Child,
+    intent: SafetyIntent,
+) -> bool {
+    let Some(endpoint) = entry.peer_endpoint() else {
+        return false;
+    };
+    let Ok(peer) = PeerClient::connect_lazy(&entry.package_name, &endpoint) else {
+        return false;
+    };
+    let grace = entry.stop_grace_secs();
+    if !peer.request_stop(intent, grace).await {
+        return false;
+    }
+    let package = &entry.package_name;
+    if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_secs(grace.into()), child.wait()).await {
+        tracing::info!(%package, "agent: stopped cleanly");
+        return true;
+    }
+    tracing::warn!(%package, grace, "agent: did not exit within its grace — killing");
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -620,6 +711,7 @@ mod tests {
             peer_port: port,
             peer_host: loopback(),
             peer_url: None,
+            stop_grace_secs: None,
             env: BTreeMap::new(),
         }
     }

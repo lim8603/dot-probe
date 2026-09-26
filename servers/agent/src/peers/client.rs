@@ -121,6 +121,28 @@ impl PeerClient {
         }
     }
 
+    /// *Stop cleanly and exit.* True when the peer accepted and will exit on its own; any
+    /// other answer (refusal, `UNIMPLEMENTED`, no answer) is false, and the caller kills.
+    pub async fn request_stop(&self, intent: SafetyIntent, grace_secs: u32) -> bool {
+        let request = pb::StopRequest {
+            request_id: new_request_id(),
+            package_name: self.package_name.clone(),
+            intent: intent_to_proto(intent) as i32,
+            grace_secs,
+        };
+        match self.client().request_stop(request).await {
+            Ok(response) => response.into_inner().accepted,
+            Err(status) => {
+                tracing::debug!(
+                    package = %self.package_name,
+                    detail = %describe(&status),
+                    "agent: no graceful stop from the managed software"
+                );
+                false
+            }
+        }
+    }
+
     /// *Is it up?* Answering at all proves the process exists, but what this call actually
     /// asks is whether it can serve.
     ///
