@@ -493,6 +493,64 @@ impl Ledger {
         Ok(noted > 0)
     }
 
+    /// When the two runs before `epoch` both ended unclean within
+    /// [`SHORT_RUN_SECS`] of their start, the unfinished orders that moved in the
+    /// last [`LAST_MOMENTS_SECS`] of both — an empty list when they share none.
+    /// `None` when the runs before did not die young twice.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn crash_loop_suspects(&self, epoch: Uuid) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
+        let runs: Vec<(Uuid, bool, Option<bool>)> = sqlx::query_as(
+            "SELECT epoch, clean,
+                    lead(started_at) OVER w - started_at <= make_interval(secs => $1) AS young
+               FROM ledger.fleet_runs
+             WINDOW w AS (ORDER BY started_at)
+              ORDER BY started_at DESC
+              LIMIT 3",
+        )
+        .bind(SHORT_RUN_SECS)
+        .fetch_all(&self.pool)
+        .await?;
+        let [(current, ..), first, second] = runs.as_slice() else {
+            return Ok(None);
+        };
+        let died_young =
+            |(_, clean, young): &(Uuid, bool, Option<bool>)| !clean && *young == Some(true);
+        if *current != epoch || !died_young(first) || !died_young(second) {
+            return Ok(None);
+        }
+        let mut suspects = self.last_moments(first.0).await?;
+        let also = self.last_moments(second.0).await?;
+        suspects.retain(|order| also.contains(order));
+        Ok(Some(suspects))
+    }
+
+    /// Unfinished orders with an event in the last moments of run `epoch`.
+    async fn last_moments(&self, epoch: Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
+        sqlx::query_scalar(
+            "WITH runs AS (
+                 SELECT epoch, started_at, lead(started_at) OVER (ORDER BY started_at) AS next_start
+                   FROM ledger.fleet_runs),
+             r AS (SELECT started_at, next_start FROM runs WHERE epoch = $1),
+             last AS (
+                 SELECT max(e.at) AS at FROM ledger.order_events e, r
+                  WHERE e.at >= r.started_at AND e.at < r.next_start)
+             SELECT DISTINCT e.order_id
+               FROM ledger.order_events e
+               JOIN ledger.orders o ON o.order_id = e.order_id, r, last
+              WHERE e.at >= r.started_at
+                AND e.at <= last.at
+                AND e.at >= last.at - make_interval(secs => $2)
+                AND o.finished_at IS NULL",
+        )
+        .bind(epoch)
+        .bind(LAST_MOMENTS_SECS)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// Record that run `epoch` finished its shutdown sequence.
     ///
     /// # Errors
@@ -525,6 +583,38 @@ pub fn unclean_stop_alarm(previous: Option<&PreviousRun>) -> Option<(&'static st
 
 /// Alarm code of a run that ended without its shutdown sequence.
 pub const UNCLEAN_STOP_CODE: &str = "fleet_unclean_stop";
+
+/// Alarm code of a boot that found the two runs before it dying young.
+pub const CRASH_LOOP_CODE: &str = "fleet_crash_loop";
+
+/// A run that ended unclean within this many seconds of its start died young.
+pub const SHORT_RUN_SECS: f64 = 120.0;
+
+/// How far back from a run's last order event its death is looked for, in seconds.
+pub const LAST_MOMENTS_SECS: f64 = 10.0;
+
+/// Whether a boot quarantines what the runs before it kept dying with;
+/// `FLEET_RESTART_QUARANTINE=off` turns it off.
+#[must_use]
+pub fn restart_quarantine_on() -> bool {
+    std::env::var("FLEET_RESTART_QUARANTINE")
+        .map_or(true, |v| !v.trim().eq_ignore_ascii_case("off"))
+}
+
+/// The alarm a boot raises when the runs before it kept dying.
+#[must_use]
+pub fn crash_loop_alarm(quarantined: usize) -> (&'static str, String) {
+    (
+        CRASH_LOOP_CODE,
+        if quarantined == 0 {
+            "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문은 없습니다".to_owned()
+        } else {
+            format!(
+                "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문 {quarantined}건을 예외 대기로 두었습니다"
+            )
+        },
+    )
+}
 
 /// This host's name for the run record: `COMPUTERNAME` on Windows, `HOSTNAME`
 /// elsewhere, or `unknown`.

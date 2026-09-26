@@ -445,6 +445,8 @@ pub enum EndReason {
     WorldSwap,
     /// A person at the site carried the payload to its destination.
     SettledByPerson,
+    /// Held after the fleet runs before kept dying while it was under way.
+    RestartSuspect,
 }
 
 /// Where a finished order's payload is, as the fleet reports it.

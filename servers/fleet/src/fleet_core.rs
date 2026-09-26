@@ -1029,7 +1029,10 @@ impl FleetCore {
         // A held mission stays held and its robot locked; it is not restored work
         // for a robot to reclaim.
         for (mission, hold) in holds {
-            self.mission_robot.insert(mission, hold.robot);
+            // A quarantined mission may hold no robot.
+            if !hold.robot.is_nil() {
+                self.mission_robot.insert(mission, hold.robot);
+            }
             self.held.insert(mission, hold);
         }
         let restored: HashSet<MissionId> = restored
@@ -4603,6 +4606,87 @@ impl FleetCore {
         self.payload_min_grade = grade;
     }
 
+    /// Hold every live mission of `order` apart for a person, whatever its
+    /// payload: the fleet runs before this boot kept dying while it was under
+    /// way, and running it again may take this run down too. Nothing of it is
+    /// assigned until a person resumes or settles it; a mission bound to no robot
+    /// holds the nil robot. Returns how many missions it held.
+    pub fn quarantine_order(&mut self, order: Uuid) -> usize {
+        let order_id = OrderId::from_uuid(order);
+        let missions = self.orders.missions_of(order_id).to_vec();
+        let since_ms = self.clock.sim_time_ms();
+        let mut held = 0;
+        for mission_id in missions {
+            if self.held.contains_key(&mission_id) {
+                continue;
+            }
+            let Some(idx) = self.missions.iter().position(|m| m.id() == mission_id) else {
+                continue;
+            };
+            if self.missions[idx].state().is_terminal() {
+                continue;
+            }
+            let robot = self.mission_robot.get(&mission_id).copied();
+            let (judgement, place) = robot.map_or(
+                (PayloadJudgement::Unknown, PayloadPlace::Unknown),
+                |robot| {
+                    crate::payload_hold::judge(&self.missions[idx], robot, &self.failed_unstarted)
+                },
+            );
+            let in_flight: Vec<TaskId> = self.missions[idx]
+                .dag()
+                .tasks()
+                .iter()
+                .filter(|t| {
+                    matches!(
+                        t.state(),
+                        TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
+                    )
+                })
+                .map(Task::id)
+                .collect();
+            for task_id in in_flight {
+                if let Some(task) = self.missions[idx].dag_mut().task_mut(task_id) {
+                    let _ = task.cancel();
+                }
+                self.task_robot.remove(&task_id.as_uuid());
+            }
+            if let Some(robot) = robot {
+                self.clear_route(robot);
+            }
+            self.held.insert(
+                mission_id,
+                Hold {
+                    robot: robot.unwrap_or_else(Uuid::nil),
+                    cause: EndReason::RestartSuspect,
+                    judgement,
+                    place,
+                    outcome: HeldOutcome::MissionFailed,
+                    since_ms,
+                    resumable: false,
+                },
+            );
+            held += 1;
+        }
+        if held > 0 {
+            let external_id = self
+                .orders
+                .records()
+                .iter()
+                .find(|r| r.order().id() == order_id)
+                .map(|r| r.external_id().to_owned())
+                .unwrap_or_default();
+            self.raise_order_alarm(
+                order_id,
+                order_alarm::HELD_CODE,
+                order_alarm::FAILED_GRADE,
+                format!("주문 {external_id} 은 직전 관제 실행들이 죽을 때 움직이던 주문입니다 — 확인한 뒤 재개하거나 정리해 주세요"),
+            );
+            tracing::warn!(%order_id, held, "order quarantined: the runs before kept dying with it under way");
+        }
+        held
+    }
+
     /// The held orders as the console lists them.
     #[must_use]
     pub fn held_orders(&self) -> Vec<crate::wire::HeldOrder> {
@@ -6498,6 +6582,40 @@ mod tests {
         let hold = core.held().values().next().expect("held");
         assert_eq!(hold.judgement, PayloadJudgement::Unknown);
         assert!(!takes_new_work(&mut core, carrier));
+    }
+
+    /// A quarantined order is held apart for a person even with no robot bound
+    /// and nothing aboard: nothing of it is assigned until it is resumed.
+    #[test]
+    fn a_quarantined_order_waits_for_a_person_then_runs() {
+        let mut core = core_with_world();
+        let order = transport_order();
+        let order_id = order.id().as_uuid();
+        core.submit_order(order, "MES-Q").unwrap();
+
+        assert_eq!(core.quarantine_order(order_id), 1);
+        let hold = core.held().values().next().expect("held");
+        assert_eq!(hold.cause, EndReason::RestartSuspect);
+        assert!(hold.robot.is_nil(), "no robot was bound");
+        let robot = Uuid::new_v4();
+        assert!(
+            core.begin_tick(&[input(robot, 0.0, 0.0, true)])
+                .dispatches
+                .is_empty(),
+            "nothing is assigned while it is held"
+        );
+        core.finish_tick();
+        assert_eq!(core.quarantine_order(order_id), 0, "held once");
+
+        core.resume_held(order_id).expect("resume");
+        assert!(core.held().is_empty());
+        assert!(
+            !core
+                .begin_tick(&[input(robot, 0.0, 0.0, true)])
+                .dispatches
+                .is_empty(),
+            "a person resumed it"
+        );
     }
 
     /// Before the pickup nothing was handed over: the order fails as before and

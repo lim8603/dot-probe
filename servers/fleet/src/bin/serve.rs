@@ -722,6 +722,7 @@ async fn restore_from_ledger(
             println!(
                 "restart recovery: {restored} (robots reclaim within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
             );
+            quarantine_at_boot(ledger, runtime, epoch).await;
         }
         Intake::Connecting(_) => println!(
             "restart recovery: waits for the order ledger; intake opens after it (robots reclaim \
@@ -732,6 +733,24 @@ async fn restore_from_ledger(
         }
     }
     Ok(last_solution)
+}
+
+/// When the two runs before this boot died young, hold apart the orders both
+/// were moving as they died, and raise the alarm (`FLEET_RESTART_QUARANTINE`).
+async fn quarantine_at_boot(ledger: &Ledger, runtime: &mut FleetRuntime, epoch: Uuid) {
+    if !ledger::restart_quarantine_on() {
+        return;
+    }
+    match ledger.crash_loop_suspects(epoch).await {
+        Ok(Some(orders)) => {
+            let held = runtime.quarantine_orders(&orders);
+            let (code, message) = ledger::crash_loop_alarm(orders.len());
+            eprintln!("{message} ({held} mission(s) held)");
+            runtime.raise_fleet_alarm(code, message);
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("order ledger: the crash-loop check failed: {e}"),
+    }
 }
 
 /// Ask Solution for the handover when one is wired, and note this run's

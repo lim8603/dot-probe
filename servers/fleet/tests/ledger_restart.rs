@@ -78,6 +78,12 @@ async fn clean_ledger() -> Option<(String, PgPool)> {
         .execute(&pool)
         .await
         .expect("close out unfinished rows");
+    // Runs dated ahead are a crash-loop fixture a failed test left behind; left in place they
+    // would read as the run before every boot.
+    sqlx::query("DELETE FROM ledger.fleet_runs WHERE started_at > now()")
+        .execute(&pool)
+        .await
+        .expect("drop runs dated ahead");
     Some((url, pool))
 }
 
@@ -870,5 +876,77 @@ async fn closing_the_outbox_waits_for_its_writer() {
     tokio::time::timeout(WAIT, closing)
         .await
         .expect("closed once the writer is done")
+        .unwrap();
+}
+
+/// Two runs that died young in a row name the unfinished order both were
+/// moving as they died; an order only one of them moved, either one, is not
+/// named, and one young death alone is no verdict.
+#[tokio::test]
+async fn two_young_deaths_name_the_order_both_were_moving() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let (first, second, current) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    for epoch in [first, second, current] {
+        ledger.begin_run(epoch, "host-q", "test").await.unwrap();
+    }
+    // An hour ahead keeps these three the latest runs; they are removed at the end.
+    let at = |secs: i32| format!("now() + make_interval(hours => 1, secs => {secs})");
+    for (epoch, secs) in [(first, 0), (second, 30), (current, 60)] {
+        sqlx::query(&format!(
+            "UPDATE ledger.fleet_runs SET started_at = {} WHERE epoch = $1",
+            at(secs)
+        ))
+        .bind(epoch)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let id = Uuid::new_v4();
+        ledger
+            .record_order(
+                &HostOrder::new(external_id(), "A", "M", "tote").with_order_id(id),
+                "simulator",
+                "order_simulator",
+                None,
+            )
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let (both, first_only, second_only) = (ids[0], ids[1], ids[2]);
+    // Each run's last moments hold `both` and one order of its own.
+    for (order, secs) in [(both, 25), (first_only, 26), (both, 55), (second_only, 56)] {
+        sqlx::query(&format!(
+            "INSERT INTO ledger.order_events (order_id, at, kind) VALUES ($1, {}, 'OrderStatus')",
+            at(secs)
+        ))
+        .bind(order)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    assert_eq!(
+        ledger.crash_loop_suspects(current).await.unwrap(),
+        Some(vec![both])
+    );
+
+    sqlx::query("UPDATE ledger.fleet_runs SET clean = true WHERE epoch = $1")
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ledger.crash_loop_suspects(current).await.unwrap(), None);
+
+    sqlx::query("DELETE FROM ledger.fleet_runs WHERE epoch = ANY($1)")
+        .bind(vec![first, second, current])
+        .execute(&pool)
+        .await
         .unwrap();
 }

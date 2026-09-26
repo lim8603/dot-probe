@@ -386,6 +386,8 @@ pub enum HostEndReason {
     SolutionStop,
     /// The new world has no place the work needed.
     WorldSwap,
+    /// Held after the fleet runs before kept dying while it was under way.
+    RestartSuspect,
     /// A person settled it after it was held: the payload was taken to its
     /// destination by hand.
     SettledByPerson,

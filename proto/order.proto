@@ -121,6 +121,8 @@ enum EndReason {
   // Held with the payload possibly aboard, then settled by a person who took
   // it to its destination: the order reads COMPLETED.
   END_REASON_SETTLED_BY_PERSON = 10;
+  // Held after the fleet runs before kept dying while it was under way.
+  END_REASON_RESTART_SUSPECT = 11;
 }
 
 enum PayloadPlace {

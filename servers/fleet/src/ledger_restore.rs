@@ -411,6 +411,7 @@ pub async fn restore_then_open(
     loop {
         match restore_through(&ledger, &commands, &mut host).await {
             Ok(restored) => {
+                quarantine_late(&ledger, &commands, epoch).await;
                 open.send_replace(Some(ledger));
                 return Some(restored);
             }
@@ -421,6 +422,26 @@ pub async fn restore_then_open(
                 delay = (delay * 2).min(RETRY_MAX);
             }
         }
+    }
+}
+
+/// The late path's crash-loop check: the orders go to the loop to be held
+/// apart before intake opens.
+async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>, epoch: Uuid) {
+    if !crate::ledger::restart_quarantine_on() {
+        return;
+    }
+    match ledger.crash_loop_suspects(epoch).await {
+        Ok(Some(orders)) => {
+            let (code, message) = crate::ledger::crash_loop_alarm(orders.len());
+            tracing::warn!("{message}");
+            let _ = commands.send(ServerCommand::Quarantine { orders }).await;
+            let _ = commands
+                .send(ServerCommand::FleetAlarm { code, message })
+                .await;
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!("order ledger: the crash-loop check failed: {e}"),
     }
 }
 

@@ -426,7 +426,7 @@ export interface components {
             /**
              * @description What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
              *     `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
-             *     `solution_stop` · `operator_cancel`.
+             *     `solution_stop` · `operator_cancel` · `restart_suspect`.
              */
             cause: string;
             /** @description The upstream's id. */

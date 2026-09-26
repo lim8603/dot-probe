@@ -1131,6 +1131,7 @@ fn end_reason(raw: i32) -> Option<EndReason> {
         ProtoEndReason::SolutionStop => EndReason::SolutionStop,
         ProtoEndReason::WorldSwap => EndReason::WorldSwap,
         ProtoEndReason::SettledByPerson => EndReason::SettledByPerson,
+        ProtoEndReason::RestartSuspect => EndReason::RestartSuspect,
         ProtoEndReason::Unspecified => return None,
     })
 }

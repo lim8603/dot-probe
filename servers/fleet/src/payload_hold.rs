@@ -41,6 +41,8 @@ pub enum EndReason {
     WorldSwap,
     /// A person settled a held order by taking the payload to its destination.
     SettledByPerson,
+    /// The fleet runs before this one kept dying while the order was under way.
+    RestartSuspect,
 }
 
 impl From<EndReason> for probe_host_interface::HostEndReason {
@@ -56,6 +58,7 @@ impl From<EndReason> for probe_host_interface::HostEndReason {
             EndReason::SolutionStop => Self::SolutionStop,
             EndReason::WorldSwap => Self::WorldSwap,
             EndReason::SettledByPerson => Self::SettledByPerson,
+            EndReason::RestartSuspect => Self::RestartSuspect,
         }
     }
 }

@@ -64,6 +64,12 @@ pub enum ServerCommand {
     },
     /// Raise an alarm about the fleet itself (a run that ended unclean, found
     /// when the ledger answered after boot).
+    /// Hold apart the orders the runs before kept dying with, found once the
+    /// ledger answered after boot.
+    Quarantine {
+        /// The orders.
+        orders: Vec<Uuid>,
+    },
     FleetAlarm {
         /// Alarm code.
         code: &'static str,
@@ -839,6 +845,9 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             let _ = reply.send(());
         }
         ServerCommand::FleetAlarm { code, message } => runtime.raise_fleet_alarm(code, message),
+        ServerCommand::Quarantine { orders } => {
+            runtime.quarantine_orders(&orders);
+        }
         ServerCommand::SoftwareUpdateInstalled {
             robot_serial,
             release_id,
@@ -1635,6 +1644,7 @@ fn proto_end_reason(reason: Option<probe_host_interface::HostEndReason>) -> i32 
         Some(R::SolutionStop) => ProtoEndReason::SolutionStop,
         Some(R::WorldSwap) => ProtoEndReason::WorldSwap,
         Some(R::SettledByPerson) => ProtoEndReason::SettledByPerson,
+        Some(R::RestartSuspect) => ProtoEndReason::RestartSuspect,
         _ => ProtoEndReason::Unspecified,
     };
     r as i32

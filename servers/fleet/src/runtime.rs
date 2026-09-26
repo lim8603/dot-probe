@@ -1100,6 +1100,12 @@ impl FleetRuntime {
         }
     }
 
+    /// Quarantine the orders the runs before kept dying with; returns how many
+    /// missions it held.
+    pub fn quarantine_orders(&mut self, orders: &[Uuid]) -> usize {
+        orders.iter().map(|o| self.core.quarantine_order(*o)).sum()
+    }
+
     /// Enter the shutdown sequence: orders are refused and nothing
     /// new is assigned from here on.
     pub fn begin_closing(&mut self) {
