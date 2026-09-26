@@ -30,6 +30,9 @@ pub enum ConfigError {
     /// An `[alarms.<code>]` section debounces a code that stops the robot.
     #[error("[alarms.{0}] debounce_ms: a code that stops the robot cannot be debounced")]
     StopDebounced(String),
+    /// An `[alarms.<code>]` section lowers the grade of a code the catalog stops the robot for.
+    #[error("[alarms.{0}] grade: a code that stops the robot can be raised, not lowered")]
+    StopLowered(String),
 }
 
 /// A complete per-model assembly configuration.
@@ -85,7 +88,8 @@ impl ModelConfig {
     ///
     /// # Errors
     /// [`ConfigError::UnknownAlarm`] for a code the catalog does not have;
-    /// [`ConfigError::StopDebounced`] for a debounce on a code that stops the robot.
+    /// [`ConfigError::StopDebounced`] for a debounce on a code that stops the robot;
+    /// [`ConfigError::StopLowered`] for a lower grade on a code the catalog stops for.
     pub fn alarm_table(&self) -> Result<AlarmTable, ConfigError> {
         self.alarms
             .iter()
@@ -93,6 +97,9 @@ impl ModelConfig {
                 let code = AlarmCode::from_name(name)
                     .ok_or_else(|| ConfigError::UnknownAlarm(name.clone()))?;
                 let table = match over.grade {
+                    Some(grade) if AlarmTable::lowers_a_stop(code, grade) => {
+                        return Err(ConfigError::StopLowered(name.clone()));
+                    }
                     Some(grade) => table.with_grade(code, grade),
                     None => table,
                 };
@@ -305,7 +312,7 @@ debounce_ms = 1000",
         .unwrap_err();
         assert!(matches!(err, ConfigError::StopDebounced(ref c) if c == "INTERLOCK_ESTOP_INPUT"));
 
-        // Lowering the grade first does not open the door: the catalog says it stops.
+        // Lowering the grade first does not open the door: that is refused on its own.
         let err = ModelConfig::from_toml_str(
             "[robot]
 name = \"late\"
@@ -314,7 +321,16 @@ grade = \"Warning\"
 debounce_ms = 1000",
         )
         .unwrap_err();
-        assert!(matches!(err, ConfigError::StopDebounced(_)));
+        assert!(matches!(err, ConfigError::StopLowered(_)));
+
+        // Raising is the model's call.
+        ModelConfig::from_toml_str(
+            "[robot]
+name = \"strict\"
+[alarms.ESTOP_REQUESTED]
+grade = \"Critical\"",
+        )
+        .expect("a stop may be raised");
 
         ModelConfig::from_toml_str(
             "[robot]

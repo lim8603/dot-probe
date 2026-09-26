@@ -302,7 +302,9 @@ impl AlarmTable {
         }
     }
 
-    /// Overrides one code's grade for this model.
+    /// Overrides one code's grade for this model. A code the catalog stops the robot
+    /// for can be raised but never lowered: [`Self::grade`] reads the catalog grade
+    /// over a lower override.
     #[must_use]
     pub fn with_grade(mut self, code: AlarmCode, grade: AlarmGrade) -> Self {
         self.grades[code.index()] = grade;
@@ -318,7 +320,20 @@ impl AlarmTable {
 
     #[must_use]
     pub fn grade(&self, code: AlarmCode) -> AlarmGrade {
-        self.grades[code.index()]
+        let set = self.grades[code.index()];
+        let catalog = CATALOG[code.index()].grade;
+        if catalog.is_full_stop() {
+            set.max(catalog)
+        } else {
+            set
+        }
+    }
+
+    /// Whether `grade` would lower a code the catalog stops the robot for.
+    #[must_use]
+    pub fn lowers_a_stop(code: AlarmCode, grade: AlarmGrade) -> bool {
+        let catalog = CATALOG[code.index()].grade;
+        catalog.is_full_stop() && grade < catalog
     }
 
     /// Zero for a code that stops the robot, by the catalog or by this table: a stop
@@ -488,6 +503,29 @@ mod tests {
         assert!(!filter.apply(&raw, &table, 60).contains(BMS_SENSOR_FAULT));
         assert!(!filter.apply(&raw, &table, 150).contains(BMS_SENSOR_FAULT));
         assert!(filter.apply(&raw, &table, 160).contains(BMS_SENSOR_FAULT));
+    }
+
+    #[test]
+    fn a_stopping_code_can_be_raised_but_never_lowered() {
+        let table = AlarmTable::catalog()
+            .with_grade(INTERLOCK_ESTOP_INPUT, AlarmGrade::Caution)
+            .with_grade(ESTOP_REQUESTED, AlarmGrade::Critical)
+            .with_grade(BATTERY_SOC_WARNING, AlarmGrade::Caution);
+        assert_eq!(table.grade(INTERLOCK_ESTOP_INPUT), AlarmGrade::Emergency);
+        assert_eq!(table.grade(ESTOP_REQUESTED), AlarmGrade::Critical);
+        assert_eq!(
+            table.grade(BATTERY_SOC_WARNING),
+            AlarmGrade::Caution,
+            "not a stop: free"
+        );
+        assert!(AlarmTable::lowers_a_stop(
+            INTERLOCK_ESTOP_INPUT,
+            AlarmGrade::Danger
+        ));
+        assert!(!AlarmTable::lowers_a_stop(
+            INTERLOCK_ESTOP_INPUT,
+            AlarmGrade::Critical
+        ));
     }
 
     #[test]
