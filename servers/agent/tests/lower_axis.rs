@@ -295,6 +295,13 @@ async fn a_refusal_from_the_managed_software_stops_the_stop() {
         "the retry hint must survive to the operator: {}",
         ack.error_message
     );
+    // The same refusal as a code and values, for a console that words it in the operator's language.
+    assert_eq!(ack.reason_code, "orders_in_flight");
+    assert_eq!(
+        ack.reason_params.get("count").map(String::as_str),
+        Some("2")
+    );
+    assert_eq!(ack.retry_after_secs, 30);
 
     // And it really did not stop. A refusal reflected only in the message while the process
     // dies anyway is the worst defect this contract could have.

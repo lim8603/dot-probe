@@ -252,6 +252,26 @@ fn refused(reason: String) -> Response<pb::ControlAck> {
         envelope: None,
         accepted: false,
         error_message: reason,
+        ..Default::default()
+    })
+}
+
+/// A refusal by the managed software itself, carrying its code and retry hint along.
+fn held(
+    reason: String,
+    code: Option<crate::peers::safety::ReasonCode>,
+    retry_after_secs: u32,
+) -> Response<pb::ControlAck> {
+    let (reason_code, reason_params) = code.map_or_else(Default::default, |c| {
+        (c.code, c.params.into_iter().collect())
+    });
+    Response::new(pb::ControlAck {
+        envelope: None,
+        accepted: false,
+        error_message: reason,
+        reason_code,
+        reason_params,
+        retry_after_secs,
     })
 }
 
@@ -259,7 +279,7 @@ fn accepted() -> Response<pb::ControlAck> {
     Response::new(pb::ControlAck {
         envelope: None,
         accepted: true,
-        error_message: String::new(),
+        ..Default::default()
     })
 }
 
@@ -554,6 +574,7 @@ impl AgentControlService for AgentControl {
             && let SafetyDecision::Hold {
                 reason,
                 retry_after_secs,
+                code,
             } = self.ask(&package, intent).await
         {
             // A refusal is not an error but the answer the contract provides for, so it goes out as
@@ -567,7 +588,11 @@ impl AgentControlService for AgentControl {
             } else {
                 String::new()
             };
-            return Ok(refused(format!("{intent} refused — {reason}{hint}")));
+            return Ok(held(
+                format!("{intent} refused — {reason}{hint}"),
+                code,
+                retry_after_secs,
+            ));
         }
 
         let outcome = match verb {

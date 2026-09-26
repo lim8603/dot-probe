@@ -305,6 +305,13 @@ message ControlAck {
   probe.common.MessageEnvelope envelope = 1;
   bool accepted = 2;
   string error_message = 3;
+  // A refusal by the managed software, as its code and values when it gave one
+  // (see `SafetyVerdict.reason_code`); empty otherwise, and `error_message` is
+  // what the operator reads.
+  string reason_code = 4;
+  map<string, string> reason_params = 5;
+  // Seconds before asking again, from the refusal; 0 = no estimate.
+  uint32 retry_after_secs = 6;
 }
 
 message ConfigureCommand {

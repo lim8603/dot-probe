@@ -24,6 +24,9 @@ pub const DEFAULT_PEER_ADDR: &str = "127.0.0.1:21062";
 /// Suggested wait before asking again while work runs.
 const RETRY_HINT_SECS: u32 = 30;
 
+/// Refusal code while work runs or robots charge; values `missions` and `charging`.
+pub const BUSY_CODE: &str = "fleet_busy";
+
 /// Host pressure worth a warning; integer percentages because byte counts can
 /// exceed the `f64` mantissa.
 const MEMORY_PRESSURE_PCT: u64 = 90;
@@ -133,6 +136,7 @@ impl ManagedSoftwareService for ManagedSurface {
                 safe: false,
                 reason,
                 retry_after_secs: 0,
+                ..Default::default()
             }));
         }
         let (under_way, charging) = {
@@ -152,6 +156,21 @@ impl ManagedSoftwareService for ManagedSurface {
                 )
             },
             retry_after_secs: if safe { 0 } else { RETRY_HINT_SECS },
+            reason_code: if safe {
+                String::new()
+            } else {
+                BUSY_CODE.to_owned()
+            },
+            reason_params: if safe {
+                std::collections::HashMap::new()
+            } else {
+                [
+                    ("missions".to_owned(), under_way.to_string()),
+                    ("charging".to_owned(), charging.to_string()),
+                ]
+                .into_iter()
+                .collect()
+            },
         }))
     }
 
@@ -268,6 +287,15 @@ mod tests {
                 verdict.reason
             );
             assert_eq!(verdict.retry_after_secs, RETRY_HINT_SECS);
+            assert_eq!(verdict.reason_code, BUSY_CODE);
+            assert_eq!(
+                verdict.reason_params.get("missions"),
+                Some(&under_way.to_string())
+            );
+            assert_eq!(
+                verdict.reason_params.get("charging"),
+                Some(&charging.to_string())
+            );
         }
     }
 

@@ -102,6 +102,7 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
                     query.package_name
                 ),
                 retry_after_secs: 0,
+                ..Default::default()
             }));
         }
 
@@ -115,8 +116,7 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
             pb::SafetyVerdict {
                 request_id: query.request_id,
                 safe: true,
-                reason: String::new(),
-                retry_after_secs: 0,
+                ..Default::default()
             }
         } else {
             pb::SafetyVerdict {
@@ -125,6 +125,10 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
                 // An operator reads this verbatim, so it uses people's words, not code's.
                 reason: format!("{} order(s) still in flight", outstanding.len()),
                 retry_after_secs: RETRY_HINT_SECS,
+                reason_code: "orders_in_flight".to_owned(),
+                reason_params: [("count".to_owned(), outstanding.len().to_string())]
+                    .into_iter()
+                    .collect(),
             }
         };
 

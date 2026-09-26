@@ -77,6 +77,11 @@ message SafetyVerdict {
   // "Ask again in N seconds." 0 means you have no estimate — the agent will
   // fall back to its own retry policy, which is coarser than yours.
   uint32 retry_after_secs = 4;
+  // Optional. A stable code for `reason` with the values it names, so a console
+  // can word the refusal in the operator's language. Leave it empty and the
+  // operator reads `reason` as written. See ADR-048.
+  string reason_code = 5;
+  map<string, string> reason_params = 6;
 }
 
 // ── PushHostHealth ──────────────────────────────────────────────────

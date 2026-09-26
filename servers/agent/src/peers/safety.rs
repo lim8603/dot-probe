@@ -39,6 +39,16 @@ impl fmt::Display for SafetyIntent {
     }
 }
 
+/// A refusal as a stable code and the values it names, so a console can word it in the
+/// operator's language. Only when the program gave one (ADR-048).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReasonCode {
+    /// The code.
+    pub code: String,
+    /// The values it names.
+    pub params: std::collections::BTreeMap<String, String>,
+}
+
 /// Result of asking one managed program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PeerVerdict {
@@ -50,6 +60,8 @@ pub enum PeerVerdict {
         reason: String,
         /// Seconds until asking again. 0 = the vendor gave no estimate.
         retry_after_secs: u32,
+        /// The reason as a code, when the vendor gave one.
+        code: Option<ReasonCode>,
     },
     /// No answer came. Dead and busy are not told apart; the agent does not proceed.
     Unreachable {
@@ -79,6 +91,9 @@ pub enum SafetyDecision {
         /// Seconds before retrying; with several, the longest. Going by the shortest would only
         /// wake a program that is still busy once more.
         retry_after_secs: u32,
+        /// The reason as a code, when exactly one program held and gave one. Several reasons
+        /// read as the joined sentence.
+        code: Option<ReasonCode>,
     },
 }
 
@@ -102,6 +117,7 @@ pub fn decide(answers: &[PeerAnswer]) -> SafetyDecision {
     let mut refusals = Vec::new();
     let mut silences = Vec::new();
     let mut retry_after_secs = 0;
+    let mut codes = Vec::new();
 
     for answer in answers {
         match &answer.verdict {
@@ -109,7 +125,9 @@ pub fn decide(answers: &[PeerAnswer]) -> SafetyDecision {
             PeerVerdict::Refused {
                 reason,
                 retry_after_secs: retry,
+                code,
             } => {
+                codes.push(code.clone());
                 let reason = if reason.trim().is_empty() {
                     // The contract requires a reason but cannot enforce it. An empty sentence would
                     // leave the operator nothing to read.
@@ -130,10 +148,15 @@ pub fn decide(answers: &[PeerAnswer]) -> SafetyDecision {
         return SafetyDecision::Proceed;
     }
 
+    let code = match codes.as_slice() {
+        [only] if silences.is_empty() => only.clone(),
+        _ => None,
+    };
     refusals.extend(silences);
     SafetyDecision::Hold {
         reason: refusals.join("; "),
         retry_after_secs,
+        code,
     }
 }
 
@@ -147,6 +170,7 @@ mod tests {
             verdict: PeerVerdict::Refused {
                 reason: reason.to_owned(),
                 retry_after_secs: retry,
+                code: None,
             },
         }
     }
@@ -198,6 +222,7 @@ mod tests {
         assert_eq!(
             decision,
             SafetyDecision::Hold {
+                code: None,
                 reason: "vendor-wcs: 3 orders in flight".to_owned(),
                 retry_after_secs: 30,
             }
@@ -234,5 +259,29 @@ mod tests {
             unreachable!()
         };
         assert_eq!(reason, "terse: refused without a reason");
+    }
+
+    /// One program's coded refusal travels as its code; two refusals read as the sentence.
+    #[test]
+    fn a_single_coded_refusal_keeps_its_code() {
+        let coded = |pkg: &str| PeerAnswer {
+            package_name: pkg.to_owned(),
+            verdict: PeerVerdict::Refused {
+                reason: "2 order(s) still in flight".to_owned(),
+                retry_after_secs: 30,
+                code: Some(ReasonCode {
+                    code: "orders_in_flight".to_owned(),
+                    params: [("count".to_owned(), "2".to_owned())].into_iter().collect(),
+                }),
+            },
+        };
+        let SafetyDecision::Hold { code, .. } = decide(&[coded("order-sim")]) else {
+            unreachable!()
+        };
+        assert_eq!(code.map(|c| c.code).as_deref(), Some("orders_in_flight"));
+        let SafetyDecision::Hold { code, .. } = decide(&[coded("order-sim"), coded("wcs")]) else {
+            unreachable!()
+        };
+        assert_eq!(code, None);
     }
 }

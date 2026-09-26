@@ -13,7 +13,7 @@ use probe_proto::managedsw as pb;
 use probe_proto::managedsw::managed_software_service_client::ManagedSoftwareServiceClient;
 use tonic::transport::{Channel, Endpoint};
 
-use crate::peers::safety::{PeerVerdict, SafetyIntent};
+use crate::peers::safety::{PeerVerdict, ReasonCode, SafetyIntent};
 
 /// Bound on one lower-axis call. Generous, since the peer runs on the same host by default:
 /// taking longer than this means blocked, not slow.
@@ -96,6 +96,10 @@ impl PeerClient {
                     PeerVerdict::Clear
                 } else {
                     PeerVerdict::Refused {
+                        code: (!verdict.reason_code.is_empty()).then(|| ReasonCode {
+                            code: verdict.reason_code,
+                            params: verdict.reason_params.into_iter().collect(),
+                        }),
                         reason: verdict.reason,
                         retry_after_secs: verdict.retry_after_secs,
                     }

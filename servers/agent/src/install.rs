@@ -206,19 +206,7 @@ pub async fn run(
     let known = supervisor.registry().get(&package).is_some();
     admit(known, SafetyBasis::from(command.safety_basis))?;
     if let Some(peer) = peers.get(&package) {
-        let verdict = peer.query_safety(SafetyIntent::Update, 0).await;
-        if let SafetyDecision::Hold {
-            reason,
-            retry_after_secs,
-        } = decide(&[PeerAnswer {
-            package_name: package.clone(),
-            verdict,
-        }]) {
-            return Err(InstallError::Held {
-                reason,
-                retry_after_secs,
-            });
-        }
+        ask_before_replacing(peer, &package).await?;
     }
 
     // (2) Signature re-check. The agent installs because the signature is valid, not because
@@ -420,6 +408,25 @@ fn site_of(
         )));
     }
     Ok(InstallSite::new(site_root))
+}
+
+/// Asks the running software whether it may be replaced now; a hold ends the install.
+async fn ask_before_replacing(peer: &PeerClient, package: &str) -> Result<(), InstallError> {
+    let verdict = peer.query_safety(SafetyIntent::Update, 0).await;
+    match decide(&[PeerAnswer {
+        package_name: package.to_owned(),
+        verdict,
+    }]) {
+        SafetyDecision::Hold {
+            reason,
+            retry_after_secs,
+            ..
+        } => Err(InstallError::Held {
+            reason,
+            retry_after_secs,
+        }),
+        SafetyDecision::Proceed => Ok(()),
+    }
 }
 
 /// Whether a crash loop of `current` may go back a version on its own: the install pointer
