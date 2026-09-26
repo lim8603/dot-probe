@@ -950,3 +950,98 @@ async fn two_young_deaths_name_the_order_both_were_moving() {
         .await
         .unwrap();
 }
+
+/// A run's life is read from its last beat: a restart that came late does not
+/// make two young deaths look old, and a run that beat past the limit is not young.
+#[tokio::test]
+async fn a_young_death_is_measured_to_its_last_beat_not_to_the_next_start() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let (first, second, current) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    for epoch in [first, second, current] {
+        ledger.begin_run(epoch, "host-b", "test").await.unwrap();
+    }
+    let at = |secs: i32| format!("now() + make_interval(hours => 1, secs => {secs})");
+    let set = |epoch: Uuid, started: i32, seen: Option<i32>| {
+        let pool = pool.clone();
+        let seen = seen.map_or_else(|| "NULL".to_owned(), at);
+        let sql = format!(
+            "UPDATE ledger.fleet_runs SET started_at = {}, last_seen_at = {seen} WHERE epoch = $1",
+            at(started)
+        );
+        async move {
+            sqlx::query(&sql).bind(epoch).execute(&pool).await.unwrap();
+        }
+    };
+    // Each lived 100 s and was started again 100 s after it died.
+    set(first, 0, Some(100)).await;
+    set(second, 200, Some(300)).await;
+    set(current, 400, None).await;
+    assert_eq!(
+        ledger.crash_loop_suspects(current).await.unwrap(),
+        Some(vec![])
+    );
+
+    set(second, 200, Some(330)).await;
+    assert_eq!(ledger.crash_loop_suspects(current).await.unwrap(), None);
+
+    sqlx::query("DELETE FROM ledger.fleet_runs WHERE epoch = ANY($1)")
+        .bind(vec![first, second, current])
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+/// The holds a boot puts on its orders are in the ledger before any tick.
+#[tokio::test]
+async fn saved_snapshots_carry_the_holds_a_boot_put_on() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let id = Uuid::new_v4();
+    ledger
+        .record_order(
+            &HostOrder::new(external_id(), "A", "M", "tote").with_order_id(id),
+            "simulator",
+            "order_simulator",
+            None,
+        )
+        .await
+        .unwrap();
+    let (record, missions): (serde_json::Value, serde_json::Value) =
+        sqlx::query_as("SELECT record, missions FROM ledger.orders WHERE order_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let bindings = serde_json::json!({
+        "missions": {},
+        "tasks": {},
+        "holds": { Uuid::new_v4().to_string(): { "cause": "restart_suspect" } },
+    });
+    ledger
+        .save_snapshots(&[probe_fleet_server::fleet_core::OrderLedgerRow {
+            order_id: id,
+            external_id: String::new(),
+            source: probe_fleet_server::order::OrderSource::OrderSimulator,
+            state: probe_fleet_server::order::OrderState::Processing,
+            cancel_kind: None,
+            record,
+            missions,
+            bindings: bindings.clone(),
+        }])
+        .await
+        .unwrap();
+    let stored: serde_json::Value =
+        sqlx::query_scalar("SELECT bindings FROM ledger.orders WHERE order_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, bindings);
+}

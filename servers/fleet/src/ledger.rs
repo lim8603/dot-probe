@@ -493,10 +493,42 @@ impl Ledger {
         Ok(noted > 0)
     }
 
+    /// Note on run `epoch`'s record that it is alive now.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn beat(&self, epoch: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE ledger.fleet_runs SET last_seen_at = now() WHERE epoch = $1")
+            .bind(epoch)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Note every [`RUN_BEAT`] that run `epoch` is alive, for as long as the process lives.
+    ///
+    /// Must be called inside a Tokio runtime.
+    pub fn spawn_beat(&self, epoch: Uuid) {
+        let ledger = self.clone();
+        tokio::spawn(async move {
+            loop {
+                if let Err(e) = ledger.beat(epoch).await {
+                    tracing::debug!("order ledger: the run's beat was not noted: {e}");
+                }
+                tokio::time::sleep(RUN_BEAT).await;
+            }
+        });
+    }
+
     /// When the two runs before `epoch` both ended unclean within
     /// [`SHORT_RUN_SECS`] of their start, the unfinished orders that moved in the
     /// last [`LAST_MOMENTS_SECS`] of both — an empty list when they share none.
     /// `None` when the runs before did not die young twice.
+    ///
+    /// How long an unclean run lived is read from its last beat, not from the
+    /// next start: the wait before a restart is not part of the run. A run that
+    /// died before its first beat lived no time.
     ///
     /// # Errors
     ///
@@ -504,9 +536,9 @@ impl Ledger {
     pub async fn crash_loop_suspects(&self, epoch: Uuid) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
         let runs: Vec<(Uuid, bool, Option<bool>)> = sqlx::query_as(
             "SELECT epoch, clean,
-                    lead(started_at) OVER w - started_at <= make_interval(secs => $1) AS young
+                    coalesce(last_seen_at, started_at) - started_at
+                        <= make_interval(secs => $1) AS young
                FROM ledger.fleet_runs
-             WINDOW w AS (ORDER BY started_at)
               ORDER BY started_at DESC
               LIMIT 3",
         )
@@ -551,6 +583,34 @@ impl Ledger {
         .await
     }
 
+    /// Write the current snapshot of orders a boot changed before its loop runs
+    /// (the holds a crash-loop check put on them), so a boot that dies before
+    /// its first tick does not lose them.
+    ///
+    /// # Errors
+    ///
+    /// Any database error; nothing is written then.
+    pub async fn save_snapshots(
+        &self,
+        rows: &[crate::fleet_core::OrderLedgerRow],
+    ) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        for row in rows {
+            sqlx::query(
+                "UPDATE ledger.orders
+                    SET record = $2, missions = $3, bindings = $4, updated_at = now()
+                  WHERE order_id = $1",
+            )
+            .bind(row.order_id)
+            .bind(&row.record)
+            .bind(&row.missions)
+            .bind(&row.bindings)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
+    }
+
     /// Record that run `epoch` finished its shutdown sequence.
     ///
     /// # Errors
@@ -592,6 +652,9 @@ pub const SHORT_RUN_SECS: f64 = 120.0;
 
 /// How far back from a run's last order event its death is looked for, in seconds.
 pub const LAST_MOMENTS_SECS: f64 = 10.0;
+
+/// How often a run notes on its record that it is alive.
+pub const RUN_BEAT: Duration = Duration::from_secs(5);
 
 /// Whether a boot quarantines what the runs before it kept dying with;
 /// `FLEET_RESTART_QUARANTINE=off` turns it off.

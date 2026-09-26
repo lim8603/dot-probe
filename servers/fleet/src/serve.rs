@@ -69,6 +69,8 @@ pub enum ServerCommand {
     Quarantine {
         /// The orders.
         orders: Vec<Uuid>,
+        /// Their ledger rows once held, for the caller to write before intake opens.
+        reply: oneshot::Sender<Vec<crate::fleet_core::OrderLedgerRow>>,
     },
     FleetAlarm {
         /// Alarm code.
@@ -845,8 +847,8 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             let _ = reply.send(());
         }
         ServerCommand::FleetAlarm { code, message } => runtime.raise_fleet_alarm(code, message),
-        ServerCommand::Quarantine { orders } => {
-            runtime.quarantine_orders(&orders);
+        ServerCommand::Quarantine { orders, reply } => {
+            let _ = reply.send(runtime.quarantine_for_ledger(&orders));
         }
         ServerCommand::SoftwareUpdateInstalled {
             robot_serial,

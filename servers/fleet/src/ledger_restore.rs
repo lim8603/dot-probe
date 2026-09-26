@@ -398,6 +398,7 @@ pub async fn restore_then_open(
         .await
     {
         Ok(previous) => {
+            ledger.spawn_beat(epoch);
             if let Some((code, message)) = crate::ledger::unclean_stop_alarm(previous.as_ref()) {
                 tracing::warn!("{message}");
                 let _ = commands
@@ -426,7 +427,7 @@ pub async fn restore_then_open(
 }
 
 /// The late path's crash-loop check: the orders go to the loop to be held
-/// apart before intake opens.
+/// apart, and their holds are in the ledger before intake opens.
 async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>, epoch: Uuid) {
     if !crate::ledger::restart_quarantine_on() {
         return;
@@ -435,7 +436,15 @@ async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>
         Ok(Some(orders)) => {
             let (code, message) = crate::ledger::crash_loop_alarm(orders.len());
             tracing::warn!("{message}");
-            let _ = commands.send(ServerCommand::Quarantine { orders }).await;
+            let (reply, rows) = tokio::sync::oneshot::channel();
+            let _ = commands
+                .send(ServerCommand::Quarantine { orders, reply })
+                .await;
+            if let Ok(rows) = rows.await
+                && let Err(e) = ledger.save_snapshots(&rows).await
+            {
+                tracing::warn!("order ledger: the held orders were not written yet: {e}");
+            }
             let _ = commands
                 .send(ServerCommand::FleetAlarm { code, message })
                 .await;

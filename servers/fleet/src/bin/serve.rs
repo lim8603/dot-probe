@@ -702,6 +702,7 @@ async fn restore_from_ledger(
                 .await
             {
                 Ok(previous) => {
+                    ledger.spawn_beat(epoch);
                     if let Some((code, message)) = ledger::unclean_stop_alarm(previous.as_ref()) {
                         eprintln!("{message}");
                         runtime.raise_fleet_alarm(code, message);
@@ -744,6 +745,13 @@ async fn quarantine_at_boot(ledger: &Ledger, runtime: &mut FleetRuntime, epoch: 
     match ledger.crash_loop_suspects(epoch).await {
         Ok(Some(orders)) => {
             let held = runtime.quarantine_orders(&orders);
+            // Written now: the loop's first snapshot may never come if this boot dies too.
+            if let Err(e) = ledger
+                .save_snapshots(&runtime.order_ledger_rows_of(&orders))
+                .await
+            {
+                eprintln!("order ledger: the held orders were not written yet: {e}");
+            }
             let (code, message) = ledger::crash_loop_alarm(orders.len());
             eprintln!("{message} ({held} mission(s) held)");
             runtime.raise_fleet_alarm(code, message);

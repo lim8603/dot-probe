@@ -1472,6 +1472,23 @@ impl FleetRuntime {
         self.core.order_ledger_rows(&self.robot_states())
     }
 
+    /// Quarantine `orders` and return their ledger rows as held.
+    pub fn quarantine_for_ledger(
+        &mut self,
+        orders: &[Uuid],
+    ) -> Vec<crate::fleet_core::OrderLedgerRow> {
+        self.quarantine_orders(orders);
+        self.order_ledger_rows_of(orders)
+    }
+
+    /// The ledger rows of `orders` alone.
+    #[must_use]
+    pub fn order_ledger_rows_of(&self, orders: &[Uuid]) -> Vec<crate::fleet_core::OrderLedgerRow> {
+        let mut rows = self.order_ledger_rows();
+        rows.retain(|row| orders.contains(&row.order_id));
+        rows
+    }
+
     /// Snapshot each robot Actor's latest report as a [`RobotInput`] with **no**
     /// task events — the shape [`FleetCore::begin_tick`] needs minus the per-tick
     /// event drain. The tick fills `task_events` in afterward; the console order
