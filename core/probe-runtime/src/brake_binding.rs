@@ -43,6 +43,7 @@ use std::sync::Arc;
 
 use probe_device::brake::{BrakePort, BrakeProtectionFlags, BrakeTelemetry, RequestableBrakeState};
 use probe_robot::AlarmGrade;
+use probe_robot::alarm::{AlarmCode, codes};
 
 /// Safety-thread brake binding — force-engages a brake on a full-stop
 /// condition and reports the escalation grade implied by brake telemetry.
@@ -76,21 +77,18 @@ impl BrakeBinding {
         self.brake.clone()
     }
 
-    /// Run one safety tick.
+    /// One safety cycle as the safety loop composes it, under catalog grades:
+    /// [`escalation`](Self::escalation) folded into `grade` **before**
+    /// [`enforce`](Self::enforce), and the escalation's grade returned.
     ///
-    /// Reads the brake's latest telemetry for a fault escalation, **folds it
-    /// into the engage decision**, force-engages every brake in the bank when
-    /// the (escalated) grade / `estop` demand a full stop, and returns the
-    /// escalation grade (`None` when the brake reports no fault). The caller
-    /// folds the returned grade into the published worst-wins alarm grade.
-    ///
-    /// Folding the escalation in *before* the engage decision is what makes
+    /// Folding the escalation in before the engage decision is what makes
     /// the latch real: a brake whose fault raises the grade to `Critical`
     /// keeps the engage demand asserted on the next tick even if the monitor
     /// side is otherwise clear, so a failing brake holds the robot stopped
     /// rather than oscillating.
-    pub fn tick(&self, grade: Option<AlarmGrade>, estop: bool) -> Option<AlarmGrade> {
-        let escalation = self.brake.latest_telemetry().and_then(fault_escalation);
+    #[cfg(test)]
+    fn tick(&self, grade: Option<AlarmGrade>, estop: bool) -> Option<AlarmGrade> {
+        let escalation = self.escalation().map(|code| code.spec().grade);
         // The grade the engage decision sees = worst of the monitor grade and
         // the brake's own escalation (telemetry reflects the prior outcome).
         let effective = match (grade, escalation) {
@@ -98,10 +96,22 @@ impl BrakeBinding {
             (g, None) => g,
             (None, e) => e,
         };
-        if engage_demanded(effective, estop) {
+        self.enforce(effective, estop);
+        escalation
+    }
+
+    /// The alarm the brake's latest telemetry raises, if any. The safety loop
+    /// folds it into the cycle's alarms before grading them.
+    #[must_use]
+    pub fn escalation(&self) -> Option<AlarmCode> {
+        self.brake.latest_telemetry().and_then(fault_escalation)
+    }
+
+    /// Force-engages every brake when `grade` or `estop` demands a full stop.
+    pub fn enforce(&self, grade: Option<AlarmGrade>, estop: bool) {
+        if engage_demanded(grade, estop) {
             engage_all(self.brake.as_ref());
         }
-        escalation
     }
 }
 
@@ -138,20 +148,20 @@ pub(crate) fn engage_all(brake: &dyn BrakePort) {
 /// Map the latest brake telemetry to an escalation grade — see
 /// [module docs](self#fault-escalation).
 #[must_use]
-fn fault_escalation(telemetry: &BrakeTelemetry) -> Option<AlarmGrade> {
+fn fault_escalation(telemetry: &BrakeTelemetry) -> Option<AlarmCode> {
     // A brake told to engage that did not engage is the worst case — the
     // robot is relying on a hold it does not have.
     if telemetry
         .protection_flags
         .contains(BrakeProtectionFlags::ENGAGE_TIMEOUT)
     {
-        return Some(AlarmGrade::Critical);
+        return Some(codes::BRAKE_ENGAGE_TIMEOUT);
     }
     // Any other fault — stuck-engaged release timeout, coil / supply fault,
     // or a snapshot reporting Fault — is degraded-but-holding.
     let any_snapshot_fault = telemetry.snapshots.iter().any(|s| s.state.is_fault());
     if telemetry.protection_flags.has_any_fault() || any_snapshot_fault {
-        return Some(AlarmGrade::Danger);
+        return Some(codes::BRAKE_FAULT);
     }
     None
 }

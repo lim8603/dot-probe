@@ -1,7 +1,5 @@
-use crate::mapping::{
-    bms_protection_to_grade, check_interlocks, contactor_protection_to_grade,
-    contactor_state_to_grade,
-};
+use crate::alarm::{ActiveAlarms, AlarmCode, codes};
+use crate::mapping::{raise_bms_alarms, raise_contactor_alarms, raise_interlock_alarms};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::types::{AlarmGrade, VelocityCommand};
 
@@ -149,13 +147,13 @@ enum SocBand {
 }
 
 impl SocBand {
-    const fn to_grade(self) -> Option<AlarmGrade> {
+    const fn code(self) -> Option<AlarmCode> {
         match self {
             Self::Healthy => None,
-            Self::Caution => Some(AlarmGrade::Caution),
-            Self::Warning => Some(AlarmGrade::Warning),
-            Self::Danger => Some(AlarmGrade::Danger),
-            Self::Emergency => Some(AlarmGrade::Emergency),
+            Self::Caution => Some(codes::BATTERY_SOC_CAUTION),
+            Self::Warning => Some(codes::BATTERY_SOC_WARNING),
+            Self::Danger => Some(codes::BATTERY_SOC_DANGER),
+            Self::Emergency => Some(codes::BATTERY_SOC_EMERGENCY),
         }
     }
 }
@@ -196,17 +194,6 @@ enum ThermalBand {
     /// below the low emergency threshold, or a non-finite (NaN/Inf)
     /// sensor value. No hysteresis — immediate fail-safe.
     Emergency,
-}
-
-impl ThermalBand {
-    const fn to_grade(self) -> Option<AlarmGrade> {
-        match self {
-            Self::Healthy => None,
-            Self::Warning => Some(AlarmGrade::Warning),
-            Self::Danger => Some(AlarmGrade::Danger),
-            Self::Emergency => Some(AlarmGrade::Emergency),
-        }
-    }
 }
 
 /// Hysteresis margin (°C) required below the Danger entry threshold
@@ -583,42 +570,48 @@ impl SafetyMonitor {
             }
         }
 
+        let mut active = ActiveAlarms::NONE;
+        self.check_alarms(battery, bank, estop_active, &mut active);
+        active.worst_by_catalog()
+    }
+
+    /// Raises into `out` the catalog code of every signal [`check`](Self::check)
+    /// evaluates, so each alarm stays visible even when a worse one decides the
+    /// grade (ADR-079). `estop_requested` raises `ESTOP_REQUESTED`; the latch set by
+    /// [`activate_estop`](Self::activate_estop) raises `STOP_LATCHED`.
+    ///
+    /// Advances the `SoC` and thermal band latches exactly as `check` does.
+    pub fn check_alarms(
+        &mut self,
+        battery: &BatteryStatus,
+        bank: &ContactorBankStatus,
+        estop_requested: bool,
+        out: &mut ActiveAlarms,
+    ) {
         // Advance hysteresis state first so it stays consistent with
         // the battery reading regardless of whether a higher-severity
         // signal from another source wins this tick.
-        let soc_grade = self.classify_soc(battery.preferred_soc);
-        let thermal_grade = self.classify_thermal(battery.max_cell_temp_c);
-
-        let mut highest: Option<AlarmGrade> = soc_grade;
-
-        // Independent source from `bms_protection_to_grade` (worst-wins
-        // combines them). A low-quality BMS that fails to raise a thermal
-        // protection flag must not silence the safety grade; the
-        // continuous-value path catches it (ADR-005).
-        bump(&mut highest, thermal_grade);
-        bump(
-            &mut highest,
-            bms_protection_to_grade(battery.protection_flags),
-        );
-        bump(
-            &mut highest,
-            contactor_protection_to_grade(bank.protection_flags),
-        );
-        bump(&mut highest, contactor_state_to_grade(bank));
-
-        if check_interlocks(battery, bank).is_some() {
-            bump(&mut highest, Some(AlarmGrade::Emergency));
+        if let Some(code) = self.classify_soc(battery.preferred_soc) {
+            out.raise(code);
         }
-
-        if estop_active || self.estop_active {
-            bump(&mut highest, Some(AlarmGrade::Emergency));
+        // Independent of the BMS thermal flags: a low-quality BMS that fails to
+        // raise one must not silence the continuous reading (ADR-005).
+        if let Some(code) = self.classify_thermal(battery.max_cell_temp_c) {
+            out.raise(code);
         }
-
-        if self.critical_fault {
-            bump(&mut highest, Some(AlarmGrade::Critical));
+        raise_bms_alarms(battery.protection_flags, out);
+        raise_contactor_alarms(bank, out);
+        raise_interlock_alarms(battery, bank, out);
+        // Only raises: `out` may already carry another source's alarms.
+        for (code, on) in [
+            (codes::ESTOP_REQUESTED, estop_requested),
+            (codes::STOP_LATCHED, self.estop_active),
+            (codes::CRITICAL_FAULT, self.critical_fault),
+        ] {
+            if on {
+                out.raise(code);
+            }
         }
-
-        highest
     }
 
     /// Compute the speed limit for the current alarm grade.
@@ -627,18 +620,18 @@ impl SafetyMonitor {
     }
 
     /// Classify `SoC` into a band with Caution / Warning hysteresis, and
-    /// update the latched band. Returns the alarm grade for the new
+    /// update the latched band. Returns the alarm code for the new
     /// band (if any).
     ///
     /// `preferred_soc` is a raw sensor reading; NaN / Inf collapses to
     /// `Emergency` (sensor fault assumed) without touching any
     /// threshold comparison path.
-    fn classify_soc(&mut self, preferred_soc: f32) -> Option<AlarmGrade> {
+    fn classify_soc(&mut self, preferred_soc: f32) -> Option<AlarmCode> {
         let soc = f64::from(preferred_soc);
 
         if !soc.is_finite() {
             self.soc_band = SocBand::Emergency;
-            return Some(AlarmGrade::Emergency);
+            return Some(codes::BATTERY_SOC_INVALID);
         }
 
         // Pure (ratcheting-down) classification against absolute
@@ -673,11 +666,11 @@ impl SafetyMonitor {
         };
 
         self.soc_band = next;
-        next.to_grade()
+        next.code()
     }
 
     /// Classify `max_cell_temp_c` into a thermal band with Danger→Warning
-    /// hysteresis and update the latched band. Returns the alarm grade
+    /// hysteresis and update the latched band. Returns the alarm code
     /// for the new band (if any).
     ///
     /// Independent of BMS protection flags; both are combined via
@@ -690,12 +683,12 @@ impl SafetyMonitor {
     /// detect staleness. Per the ADR-005 driver contract, the driver
     /// surfaces extended communication loss via
     /// `BmsProtectionFlags::COMMUNICATION_LOST` (→ Danger).
-    fn classify_thermal(&mut self, max_cell_temp_c: f32) -> Option<AlarmGrade> {
+    fn classify_thermal(&mut self, max_cell_temp_c: f32) -> Option<AlarmCode> {
         let temp = f64::from(max_cell_temp_c);
 
         if !temp.is_finite() {
             self.thermal_band = ThermalBand::Emergency;
-            return Some(AlarmGrade::Emergency);
+            return Some(codes::BATTERY_TEMP_INVALID);
         }
 
         // Pure classification against the high-side ladder plus the
@@ -727,25 +720,21 @@ impl SafetyMonitor {
         };
 
         self.thermal_band = next;
-        next.to_grade()
+        match next {
+            ThermalBand::Healthy => None,
+            ThermalBand::Warning => Some(codes::BATTERY_TEMP_WARNING),
+            ThermalBand::Danger => Some(codes::BATTERY_TEMP_DANGER),
+            ThermalBand::Emergency if temp <= self.thermal_low_emergency_c => {
+                Some(codes::BATTERY_TEMP_LOW_EMERGENCY)
+            }
+            ThermalBand::Emergency => Some(codes::BATTERY_TEMP_HIGH_EMERGENCY),
+        }
     }
 }
 
 impl Default for SafetyMonitor {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// Update `current` to the max of itself and `candidate`. Used as a
-/// small helper so each source of evidence in [`SafetyMonitor::check`]
-/// reads as a single line at the call site.
-fn bump(current: &mut Option<AlarmGrade>, candidate: Option<AlarmGrade>) {
-    if let Some(c) = candidate {
-        *current = Some(match *current {
-            Some(existing) => existing.max(c),
-            None => c,
-        });
     }
 }
 

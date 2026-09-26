@@ -26,8 +26,8 @@ use std::thread::{self, JoinHandle};
 use probe_robot::safety::SafetyMonitor;
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus};
 use probe_robot::{
-    ChargeProgressConfig, ChargeProgressMonitor, HealthDemand, MotionEnvelope, PowerEnvelope,
-    PowerEnvelopeConfig, SocThresholds,
+    ActiveAlarms, AlarmFilter, AlarmTable, ChargeProgressConfig, ChargeProgressMonitor,
+    HealthDemand, MotionEnvelope, PowerEnvelope, PowerEnvelopeConfig, SocThresholds,
 };
 
 use crate::brake_binding::{self, BrakeBinding};
@@ -59,6 +59,8 @@ pub struct SafetyThreadConfig {
     /// safety-monitor thresholds so that the fleet's escalation ladder
     /// can be retuned without changing motion-gating behaviour.
     pub soc_thresholds: SocThresholds,
+    /// Alarm grades and debounce for this model (ADR-079 D2).
+    pub alarm_table: AlarmTable,
 }
 
 impl Default for SafetyThreadConfig {
@@ -73,6 +75,7 @@ impl Default for SafetyThreadConfig {
             power_envelope: PowerEnvelopeConfig::default(),
             charge_progress: ChargeProgressConfig::default(),
             soc_thresholds: SocThresholds::default(),
+            alarm_table: AlarmTable::catalog(),
         }
     }
 }
@@ -463,6 +466,8 @@ fn safety_loop(
     let power_envelope = PowerEnvelope::new(config.power_envelope);
     let mut charge_progress = ChargeProgressMonitor::new(config.charge_progress);
     let soc_thresholds = config.soc_thresholds;
+    let mut filter = AlarmFilter::new();
+    let epoch = std::time::Instant::now();
 
     tracing::info!("SafetyThread started (interval={}ms)", config.interval_ms);
 
@@ -481,33 +486,29 @@ fn safety_loop(
         let estop_clears = inputs.estop_clears();
         let estop = inputs.is_estop_requested();
 
-        let safety_alarm = monitor.check(&battery, &contactor, estop);
+        // Every source raises its codes; nothing grades on its own.
+        let mut raw = ActiveAlarms::NONE;
+        monitor.check_alarms(&battery, &contactor, estop, &mut raw);
         let envelope = power_envelope.compute(&battery);
         let progress_fault = charge_progress.update(&battery);
-
-        // Worst-wins across the safety monitor and the charge-progress
-        // fault. Both evaluators ran regardless, so observability is
-        // preserved even when a higher-severity signal wins.
-        let combined_alarm = match progress_fault {
-            Some(fault) => Some(match safety_alarm {
-                Some(existing) => existing.max(fault.grade()),
-                None => fault.grade(),
-            }),
-            None => safety_alarm,
-        };
+        if let Some(fault) = progress_fault {
+            raw.raise(fault.code());
+        }
         let demand = HealthDemand::from_signals(&battery, progress_fault, soc_thresholds);
+        // The brake's own fault joins before grading, so a brake that cannot
+        // hold keeps the engage demand asserted on the next cycle.
+        if let Some(code) = brake.as_ref().and_then(BrakeBinding::escalation) {
+            raw.raise(code);
+        }
 
-        // Brake binding: force-engage on a full-stop demand, then
-        // fold any brake fault back into the worst-wins grade. The escalation
-        // uses `combined_alarm` (pre-brake) for the engage decision and feeds
-        // a brake fault forward — a brake that cannot hold latches Critical.
-        let final_alarm = match brake.as_ref().and_then(|b| b.tick(combined_alarm, estop)) {
-            Some(escalation) => Some(match combined_alarm {
-                Some(existing) => existing.max(escalation),
-                None => escalation,
-            }),
-            None => combined_alarm,
-        };
+        // Lossless: u64 milliseconds outlast any uptime.
+        #[allow(clippy::cast_possible_truncation)]
+        let now_ms = started.duration_since(epoch).as_millis() as u64;
+        let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
+        let final_alarm = config.alarm_table.worst(&alarms);
+        if let Some(brake) = &brake {
+            brake.enforce(final_alarm, estop);
+        }
 
         // Log alarm state transitions for audit trail.
         let previous = health.last();
@@ -528,6 +529,8 @@ fn safety_loop(
             envelope,
             demand,
             estop_clears,
+            alarms,
+            representative: config.alarm_table.representative(&alarms),
         });
 
         heartbeat.beat();
@@ -718,6 +721,35 @@ mod tests {
             handle.safety_grade(),
             Some(probe_robot::AlarmGrade::Emergency)
         );
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn the_snapshot_carries_every_raised_alarm_and_the_one_behind_the_grade() {
+        use probe_robot::alarm::codes;
+
+        let shutdown = ShutdownSignal::new();
+        let config = SafetyThreadConfig {
+            alarm_table: probe_robot::AlarmTable::catalog().with_grade(
+                codes::BATTERY_SOC_WARNING,
+                probe_robot::AlarmGrade::Critical,
+            ),
+            ..SafetyThreadConfig::default()
+        };
+        let mut handle = spawn(config, shutdown.clone(), None);
+        let mut feeds = handle.take_feeds().expect("feeds");
+
+        feeds.set_battery(0.12); // BATTERY_SOC_WARNING, Critical for this model
+        handle.inputs().request_estop(); // ESTOP_REQUESTED, Emergency
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        let snapshot = handle.health_snapshot();
+        assert!(snapshot.alarms.contains(codes::BATTERY_SOC_WARNING));
+        assert!(snapshot.alarms.contains(codes::ESTOP_REQUESTED));
+        assert_eq!(snapshot.grade, Some(probe_robot::AlarmGrade::Critical));
+        assert_eq!(snapshot.representative, Some(codes::BATTERY_SOC_WARNING));
 
         shutdown.trigger();
         handle.join().unwrap();

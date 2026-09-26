@@ -114,6 +114,10 @@ pub struct RuntimeHealthSnapshot {
     /// sampled them. A reader that has just cleared the E-Stop ignores a
     /// full stop from a cycle that sampled before the clear.
     pub estop_clears: u64,
+    /// The cycle's raised alarms, after debounce (ADR-079 D3).
+    pub alarms: probe_robot::ActiveAlarms,
+    /// The first alarm carrying [`grade`](Self::grade), reported alongside it.
+    pub representative: Option<probe_robot::AlarmCode>,
 }
 
 impl RuntimeHealthSnapshot {
@@ -124,6 +128,8 @@ impl RuntimeHealthSnapshot {
         envelope: MotionEnvelope::UNRESTRICTED,
         demand: HealthDemand::NONE,
         estop_clears: 0,
+        alarms: probe_robot::ActiveAlarms::NONE,
+        representative: None,
     };
 
     /// Whether this cycle's grade demands a full stop
@@ -194,13 +200,20 @@ impl HealthPublisher {
     /// the last cycle forward.
     pub fn publish_emergency_full_stop(&mut self) {
         let current = self.last;
-        let grade = match current.grade {
-            Some(existing) => Some(existing.max(probe_robot::AlarmGrade::Emergency)),
-            None => Some(probe_robot::AlarmGrade::Emergency),
+        let stopped = probe_robot::alarm::codes::SAFETY_LOOP_STOPPED;
+        let (grade, representative) = match current.grade {
+            Some(existing) if existing >= probe_robot::AlarmGrade::Emergency => {
+                (Some(existing), current.representative)
+            }
+            _ => (Some(probe_robot::AlarmGrade::Emergency), Some(stopped)),
         };
+        let mut alarms = current.alarms;
+        alarms.raise(stopped);
         self.publish(RuntimeHealthSnapshot {
             grade,
             envelope: MotionEnvelope::FULL_STOP,
+            alarms,
+            representative,
             ..current
         });
     }
@@ -439,6 +452,8 @@ mod tests {
             envelope: env,
             demand,
             estop_clears: 0,
+            alarms: probe_robot::ActiveAlarms::NONE,
+            representative: None,
         });
 
         let snap = health.snapshot();
@@ -487,6 +502,8 @@ mod tests {
             envelope: MotionEnvelope::UNRESTRICTED,
             demand,
             estop_clears: 0,
+            alarms: probe_robot::ActiveAlarms::NONE,
+            representative: None,
         });
 
         publisher.publish_emergency_full_stop();
@@ -500,13 +517,16 @@ mod tests {
         assert_eq!(snap.envelope, MotionEnvelope::FULL_STOP);
         assert_eq!(snap.demand, demand, "the advisory axis rides along");
 
+        let stopped = probe_robot::alarm::codes::SAFETY_LOOP_STOPPED;
+        assert!(snap.alarms.contains(stopped), "the stop is an alarm too");
+        assert_eq!(snap.representative, None, "Critical keeps its own");
+
         // From no alarm at all, it latches Emergency.
         let (mut publisher, health) = health_channel();
         publisher.publish_emergency_full_stop();
-        assert_eq!(
-            health.snapshot().grade,
-            Some(probe_robot::AlarmGrade::Emergency)
-        );
+        let snap = health.snapshot();
+        assert_eq!(snap.grade, Some(probe_robot::AlarmGrade::Emergency));
+        assert_eq!(snap.representative, Some(stopped));
     }
 
     /// A writer alternates between two internally coherent cycles; a reader
@@ -525,6 +545,8 @@ mod tests {
             envelope: MotionEnvelope::UNRESTRICTED,
             demand: HealthDemand::NONE,
             estop_clears: 0,
+            alarms: probe_robot::ActiveAlarms::NONE,
+            representative: None,
         };
         let alarmed = RuntimeHealthSnapshot {
             grade: Some(probe_robot::AlarmGrade::Emergency),
@@ -534,6 +556,8 @@ mod tests {
                 ..HealthDemand::NONE
             },
             estop_clears: 1,
+            alarms: probe_robot::ActiveAlarms::NONE,
+            representative: None,
         };
 
         let (mut publisher, health) = health_channel();

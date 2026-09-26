@@ -8,6 +8,7 @@
 //! `plugins/strategies/{slot}s/probe-{slot}-{name}/` (ADR-013). This crate holds the
 //! domain model and the common control skeleton only.
 
+pub mod alarm;
 pub mod charge_progress;
 pub mod envelope;
 pub mod error;
@@ -26,6 +27,7 @@ pub mod state;
 pub mod transform;
 pub mod types;
 
+pub use alarm::{ActiveAlarms, AlarmCategory, AlarmCode, AlarmFilter, AlarmSpec, AlarmTable};
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
@@ -36,7 +38,8 @@ pub use kinematics::{
 };
 pub use mapping::{
     InterlockViolation, bms_protection_to_grade, check_interlocks, contactor_protection_to_grade,
-    contactor_state_to_grade, is_expected_charging_interlock,
+    contactor_state_to_grade, is_expected_charging_interlock, raise_bms_alarms,
+    raise_contactor_alarms, raise_interlock_alarms,
 };
 pub use motion::{VelocityShaper, apply_arrival_limit, arrival_speed_limit};
 pub use motor::{MotorController, SteeringReadiness, SteeringServo};

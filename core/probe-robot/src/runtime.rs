@@ -1,6 +1,7 @@
 use probe_fleet_interface::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
+use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::kinematics;
@@ -34,6 +35,8 @@ pub struct RobotRuntimeConfig {
     pub initial_x: f64,
     pub initial_y: f64,
     pub initial_theta: f64,
+    /// Alarm grades for this model: catalog defaults plus overrides (ADR-079 D2).
+    pub alarm_table: AlarmTable,
 }
 
 impl RobotRuntimeConfig {
@@ -50,6 +53,7 @@ impl RobotRuntimeConfig {
             initial_x: 0.0,
             initial_y: 0.0,
             initial_theta: 0.0,
+            alarm_table: AlarmTable::catalog(),
         }
     }
 
@@ -81,6 +85,13 @@ impl RobotRuntimeConfig {
         self.eccentric_offset = offset;
         self
     }
+
+    /// Sets the model's alarm table.
+    #[must_use]
+    pub fn with_alarm_table(mut self, table: AlarmTable) -> Self {
+        self.alarm_table = table;
+        self
+    }
 }
 
 /// Events produced by the runtime.
@@ -108,8 +119,11 @@ pub enum RuntimeEvent {
         from: RobotFaultState,
         to: RobotFaultState,
     },
-    /// Safety alarm raised.
-    SafetyAlarm { grade: AlarmGrade },
+    /// An alarm was raised, reported once until it clears. Another alarm of the same
+    /// grade is reported on its own.
+    AlarmRaised { code: AlarmCode, grade: AlarmGrade },
+    /// A raised alarm cleared.
+    AlarmCleared { code: AlarmCode },
     /// Current navigation task completed (all waypoints reached).
     NavigationCompleted { task_id: Uuid },
     /// Position/velocity update.
@@ -121,10 +135,10 @@ pub enum RuntimeEvent {
     },
 }
 
-/// Room reserved for pending events, so pushing them does not allocate on the real-time
-/// path. One command or one tick raises about six; the rest is headroom (about 40 bytes
-/// each).
-const PENDING_EVENTS_CAPACITY: usize = 64;
+/// Room reserved for pending events beyond alarms, so pushing them does not allocate on
+/// the real-time path. One command or one tick raises about six besides alarm changes,
+/// which are at most one per catalog code.
+const PENDING_EVENTS_HEADROOM: usize = 64;
 
 /// Robot runtime, the aggregate root of the robot domain.
 ///
@@ -157,6 +171,9 @@ pub struct RobotRuntime {
     pub(crate) current_velocity: VelocityCommand,
     pub(crate) current_task_id: Option<Uuid>,
     pub(crate) pending_events: Vec<RuntimeEvent>,
+    pub(crate) alarm_table: AlarmTable,
+    /// The alarms reported so far; the next tick reports only what differs.
+    pub(crate) alarms: ActiveAlarms,
 }
 
 impl std::fmt::Debug for RobotRuntime {
@@ -219,7 +236,9 @@ impl RobotRuntime {
             battery: 1.0,
             current_velocity: VelocityCommand::ZERO,
             current_task_id: None,
-            pending_events: Vec::with_capacity(PENDING_EVENTS_CAPACITY),
+            pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
+            alarm_table: config.alarm_table,
+            alarms: ActiveAlarms::NONE,
         }
     }
 
@@ -297,6 +316,12 @@ impl RobotRuntime {
             preferred_soc,
             ..BatteryStatus::UNKNOWN
         }
+    }
+
+    /// The raised alarms as of the last tick.
+    #[must_use]
+    pub fn active_alarms(&self) -> &ActiveAlarms {
+        &self.alarms
     }
 
     #[must_use]
@@ -418,10 +443,16 @@ impl RobotRuntime {
     pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
         // Check residual alarm conditions (excluding E-Stop itself).
         self.safety.clear_estop();
-        let residual =
-            self.safety
-                .check(&self.battery_status(), &ContactorBankStatus::UNKNOWN, false);
-        if let Some(grade @ (AlarmGrade::Emergency | AlarmGrade::Critical)) = residual {
+        let mut residual = ActiveAlarms::NONE;
+        self.safety.check_alarms(
+            &self.battery_status(),
+            &ContactorBankStatus::UNKNOWN,
+            false,
+            &mut residual,
+        );
+        if let Some(grade @ (AlarmGrade::Emergency | AlarmGrade::Critical)) =
+            self.alarm_table.worst(&residual)
+        {
             // Unsafe to resume — re-activate E-Stop.
             self.safety.activate_estop();
             return Err(RobotError::SafetyAlarm(grade));
@@ -474,11 +505,14 @@ impl RobotRuntime {
         envelope: MotionEnvelope,
     ) -> Vec<RuntimeEvent> {
         let mut events = Vec::new();
-        self.tick_into(delta_ms, envelope, |event| events.push(event));
+        self.tick_into(delta_ms, envelope, &ActiveAlarms::NONE, |event| {
+            events.push(event);
+        });
         events
     }
 
-    /// [`tick_with_envelope`](Self::tick_with_envelope) without allocating: every event
+    /// [`tick_with_envelope`](Self::tick_with_envelope) without allocating, joined with
+    /// the alarms a safety thread raised (`safety_alarms`, empty without one). Every event
     /// raised since the last drain is handed to `emit` in order.
     ///
     /// The real-time control loop uses this; the pending buffer keeps its capacity.
@@ -486,43 +520,44 @@ impl RobotRuntime {
         &mut self,
         delta_ms: u64,
         envelope: MotionEnvelope,
+        safety_alarms: &ActiveAlarms,
         emit: impl FnMut(RuntimeEvent),
     ) {
         if delta_ms == 0 {
             return;
         }
-        self.advance(delta_ms, envelope);
+        self.advance(delta_ms, envelope, safety_alarms);
         self.drain_events_into(emit);
     }
 
-    fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope) {
-        // 1. Safety check
-        //
-        // The standalone runtime is driven by a scalar SoC; the safety thread variant feeds
-        // the real BatteryStatus / ContactorBank.
-        let alarm = self
-            .safety
-            .check(&self.battery_status(), &ContactorBankStatus::UNKNOWN, false);
-        if let Some(grade) = alarm {
-            self.pending_events
-                .push(RuntimeEvent::SafetyAlarm { grade });
-            if matches!(grade, AlarmGrade::Emergency | AlarmGrade::Critical)
-                && self.fault != RobotFaultState::EmergencyStop
-            {
-                self.current_velocity = VelocityCommand::ZERO;
-                self.set_fault(RobotFaultState::EmergencyStop);
-                if self.run.is_active() {
-                    let _ = self.transition(RobotRunState::Idle);
-                }
-                // Emit position even on early return so consumers see every tick.
-                self.pending_events.push(RuntimeEvent::PositionUpdated {
-                    x: self.odometry.x(),
-                    y: self.odometry.y(),
-                    theta: self.odometry.theta(),
-                    velocity: 0.0,
-                });
-                return;
+    fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
+        // 1. Safety check: this runtime's own signals (a scalar SoC, its stop latch)
+        //    joined with the safety thread's, graded by this model's table.
+        let mut active = *safety_alarms;
+        self.safety.check_alarms(
+            &self.battery_status(),
+            &ContactorBankStatus::UNKNOWN,
+            false,
+            &mut active,
+        );
+        self.observe_alarms(active);
+        let alarm = self.alarm_table.worst(&active);
+        if alarm.is_some_and(AlarmGrade::is_full_stop)
+            && self.fault != RobotFaultState::EmergencyStop
+        {
+            self.current_velocity = VelocityCommand::ZERO;
+            self.set_fault(RobotFaultState::EmergencyStop);
+            if self.run.is_active() {
+                let _ = self.transition(RobotRunState::Idle);
             }
+            // Emit position even on early return so consumers see every tick.
+            self.pending_events.push(RuntimeEvent::PositionUpdated {
+                x: self.odometry.x(),
+                y: self.odometry.y(),
+                theta: self.odometry.theta(),
+                velocity: 0.0,
+            });
+            return;
         }
 
         let safety_limit = SafetyMonitor::speed_limit(alarm);
@@ -618,6 +653,22 @@ impl RobotRuntime {
 
     // ── Private ─────────────────────────────────────────────────────
 
+    /// Reports each alarm raised or cleared since the last tick, once. An alarm that
+    /// stays raised is not reported again.
+    fn observe_alarms(&mut self, active: ActiveAlarms) {
+        for (code, raised) in self.alarms.changes(&active) {
+            self.pending_events.push(if raised {
+                RuntimeEvent::AlarmRaised {
+                    code,
+                    grade: self.alarm_table.grade(code),
+                }
+            } else {
+                RuntimeEvent::AlarmCleared { code }
+            });
+        }
+        self.alarms = active;
+    }
+
     fn transition(&mut self, target: RobotRunState) -> Result<(), RobotError> {
         let new_state = self.run.transition_to(target)?;
         let from = self.run;
@@ -645,6 +696,7 @@ impl RobotRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alarm::codes;
     use probe_fleet_interface::types::capability;
 
     fn make_config() -> RobotRuntimeConfig {
@@ -924,7 +976,8 @@ mod tests {
         let has_alarm = events.iter().any(|e| {
             matches!(
                 e,
-                RuntimeEvent::SafetyAlarm {
+                RuntimeEvent::AlarmRaised {
+                    code: codes::BATTERY_SOC_EMERGENCY,
                     grade: AlarmGrade::Emergency
                 }
             )
@@ -942,18 +995,18 @@ mod tests {
 
         // Set battery to warning level (between warning 0.15 and danger 0.08)
         rt.battery = 0.12;
-        rt.tick(100);
-
         let events = rt.tick(100);
         let has_warning = events.iter().any(|e| {
             matches!(
                 e,
-                RuntimeEvent::SafetyAlarm {
+                RuntimeEvent::AlarmRaised {
+                    code: codes::BATTERY_SOC_WARNING,
                     grade: AlarmGrade::Warning
                 }
             )
         });
         assert!(has_warning);
+        rt.tick(100);
         // Should still be navigating (not stopped)
         assert_eq!(rt.run_state(), RobotRunState::Navigating);
     }
@@ -971,7 +1024,8 @@ mod tests {
         let has_caution = events.iter().any(|e| {
             matches!(
                 e,
-                RuntimeEvent::SafetyAlarm {
+                RuntimeEvent::AlarmRaised {
+                    code: codes::BATTERY_SOC_CAUTION,
                     grade: AlarmGrade::Caution
                 }
             )
@@ -1051,7 +1105,14 @@ mod tests {
         for _ in 0..30 {
             let expected = collected.tick_with_envelope(100, MotionEnvelope::UNRESTRICTED);
             let mut got = Vec::new();
-            streamed.tick_into(100, MotionEnvelope::UNRESTRICTED, |e| got.push(e));
+            streamed.tick_into(
+                100,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |e| {
+                    got.push(e);
+                },
+            );
             assert_eq!(format!("{got:?}"), format!("{expected:?}"));
         }
         assert!(
@@ -1153,12 +1214,78 @@ mod tests {
         let has_alarm = events.iter().any(|e| {
             matches!(
                 e,
-                RuntimeEvent::SafetyAlarm {
-                    grade: AlarmGrade::Emergency
+                RuntimeEvent::AlarmRaised {
+                    grade: AlarmGrade::Emergency,
+                    ..
                 }
             )
         });
         assert!(has_alarm);
+    }
+
+    fn alarm_events(events: &[RuntimeEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    RuntimeEvent::AlarmRaised { .. } | RuntimeEvent::AlarmCleared { .. }
+                )
+            })
+            .map(|e| format!("{e:?}"))
+            .collect()
+    }
+
+    #[test]
+    fn an_alarm_is_reported_once_while_it_stays_raised_and_once_when_it_clears() {
+        let mut rt = make_runtime();
+        rt.battery = 0.12;
+        assert_eq!(alarm_events(&rt.tick(100)).len(), 1);
+        for _ in 0..10 {
+            assert!(
+                alarm_events(&rt.tick(100)).is_empty(),
+                "a held alarm repeats"
+            );
+        }
+        rt.battery = 0.5;
+        assert_eq!(
+            alarm_events(&rt.tick(100)),
+            vec!["AlarmCleared { code: BATTERY_SOC_WARNING }"]
+        );
+    }
+
+    #[test]
+    fn another_alarm_of_the_same_grade_is_reported_on_its_own() {
+        let mut rt = make_runtime();
+        let mut safety = ActiveAlarms::NONE;
+        safety.raise(codes::BMS_CELL_OV_WARNING);
+        let mut events = Vec::new();
+        rt.tick_into(100, MotionEnvelope::UNRESTRICTED, &safety, |e| {
+            events.push(e);
+        });
+        assert_eq!(alarm_events(&events).len(), 1);
+
+        safety.raise(codes::BMS_CELL_IMBALANCE); // Danger as well
+        events.clear();
+        rt.tick_into(100, MotionEnvelope::UNRESTRICTED, &safety, |e| {
+            events.push(e);
+        });
+        assert_eq!(
+            alarm_events(&events),
+            vec!["AlarmRaised { code: BMS_CELL_IMBALANCE, grade: Danger }"]
+        );
+    }
+
+    #[test]
+    fn a_model_override_changes_what_an_alarm_does() {
+        let config = make_config().with_alarm_table(
+            AlarmTable::catalog().with_grade(codes::BATTERY_SOC_WARNING, AlarmGrade::Emergency),
+        );
+        let mut rt = RobotRuntime::new(config);
+        rt.initialize().unwrap();
+        rt.battery = 0.12;
+        rt.tick(100);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
     #[test]

@@ -85,8 +85,17 @@ impl ChargeProgressFault {
     /// working" symptom, and consumers rarely need to discriminate via
     /// the grade itself (they inspect the enum variant directly).
     #[must_use]
-    pub const fn grade(self) -> AlarmGrade {
-        AlarmGrade::Warning
+    pub fn grade(self) -> AlarmGrade {
+        self.code().spec().grade
+    }
+
+    /// The catalog alarm this fault raises.
+    #[must_use]
+    pub const fn code(self) -> crate::alarm::AlarmCode {
+        match self {
+            Self::SocStagnant { .. } => crate::alarm::codes::CHARGE_SOC_STAGNANT,
+            Self::NoCurrentFlow { .. } => crate::alarm::codes::CHARGE_NO_CURRENT,
+        }
     }
 }
 

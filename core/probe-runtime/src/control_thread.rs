@@ -406,7 +406,13 @@ fn control_loop(
 
         // 4. Tick the runtime (actual elapsed time for physics accuracy)
         //    under that same cycle's motion envelope, and publish its events.
-        runtime.tick_into(delta_ms, health.envelope, |event| {
+        //    The safety thread's alarms join the runtime's own; a cycle that
+        //    sampled before the last clear no longer carries the E-Stop request.
+        let mut safety_alarms = health.alarms;
+        if health.estop_clears < clears_seen {
+            safety_alarms.set(probe_robot::alarm::codes::ESTOP_REQUESTED, false);
+        }
+        runtime.tick_into(delta_ms, health.envelope, &safety_alarms, |event| {
             publish(&mut evt_tx, &mut dropped_events, event);
         });
 

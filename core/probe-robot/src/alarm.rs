@@ -1,0 +1,480 @@
+//! Robot alarm catalog and the active-alarm bitmap (ADR-079).
+//!
+//! A source only raises or clears its alarm's bit. What the alarm does follows from its
+//! grade, read from an [`AlarmTable`] built once at start-up (catalog defaults plus model
+//! overrides). The set is a fixed-size bitmap: raising an alarm that is already raised
+//! changes nothing however often a sensor repeats it, and a scan costs the catalog's size,
+//! not the rate at which sources fire.
+
+use std::fmt;
+
+use crate::types::AlarmGrade;
+
+/// Bits in [`ActiveAlarms`]: the catalog's room to grow.
+pub const ALARM_CAPACITY: usize = 512;
+const WORDS: usize = ALARM_CAPACITY / 64;
+
+/// A catalog alarm. Its number is its bit in [`ActiveAlarms`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AlarmCode(u16);
+
+impl AlarmCode {
+    /// The bit this code owns.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// The catalog entry.
+    #[must_use]
+    pub fn spec(self) -> &'static AlarmSpec {
+        &CATALOG[self.index()]
+    }
+
+    /// The stable name reported upward — the code as the fleet sees it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        self.spec().name
+    }
+
+    /// The code with this stable name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        CATALOG.iter().find(|s| s.name == name).map(|s| s.code)
+    }
+}
+
+impl fmt::Debug for AlarmCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The closed classification the fleet imposes on every robot's alarms (ADR-079 D5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AlarmCategory {
+    Power,
+    Drive,
+    SafetySensor,
+    Communication,
+    Localization,
+    Payload,
+    System,
+    Other,
+}
+
+/// One catalog entry.
+#[derive(Debug)]
+pub struct AlarmSpec {
+    pub code: AlarmCode,
+    /// Stable name, never reused once released (ADR-079 D7).
+    pub name: &'static str,
+    pub category: AlarmCategory,
+    /// Default grade; a model may override it ([`AlarmTable::with_grade`]).
+    pub grade: AlarmGrade,
+    /// How long the source must hold the alarm before it counts.
+    pub debounce_ms: u32,
+}
+
+macro_rules! catalog {
+    ($( $(#[$doc:meta])* $name:ident = $grade:ident, $category:ident; )*) => {
+        /// Catalog codes, numbered in declaration order. Append only: a released code
+        /// keeps its number and meaning (ADR-079 D7).
+        pub mod codes {
+            use super::AlarmCode;
+            catalog!(@consts 0u16; $( $(#[$doc])* $name )*);
+        }
+
+        /// Every alarm, indexed by [`AlarmCode::index`].
+        pub static CATALOG: &[AlarmSpec] = &[
+            $( AlarmSpec {
+                code: codes::$name,
+                name: stringify!($name),
+                category: AlarmCategory::$category,
+                grade: AlarmGrade::$grade,
+                debounce_ms: 0,
+            }, )*
+        ];
+    };
+    (@consts $n:expr; ) => {};
+    (@consts $n:expr; $(#[$doc:meta])* $name:ident $($rest:tt)*) => {
+        $(#[$doc])*
+        pub const $name: AlarmCode = AlarmCode($n);
+        catalog!(@consts $n + 1; $($rest)*);
+    };
+}
+
+catalog! {
+    /// `SoC` in the caution band.
+    BATTERY_SOC_CAUTION = Caution, Power;
+    /// `SoC` in the warning band.
+    BATTERY_SOC_WARNING = Warning, Power;
+    /// `SoC` in the danger band.
+    BATTERY_SOC_DANGER = Danger, Power;
+    /// `SoC` below the emergency threshold.
+    BATTERY_SOC_EMERGENCY = Emergency, Power;
+    /// `SoC` reading is NaN or infinite.
+    BATTERY_SOC_INVALID = Emergency, SafetySensor;
+    /// Cell temperature in the warning band.
+    BATTERY_TEMP_WARNING = Warning, Power;
+    /// Cell temperature in the danger band.
+    BATTERY_TEMP_DANGER = Danger, Power;
+    /// Cell temperature at or above the high emergency threshold.
+    BATTERY_TEMP_HIGH_EMERGENCY = Emergency, Power;
+    /// Cell temperature at or below the low emergency threshold.
+    BATTERY_TEMP_LOW_EMERGENCY = Emergency, Power;
+    /// Temperature reading is NaN or infinite.
+    BATTERY_TEMP_INVALID = Emergency, SafetySensor;
+    BMS_THERMAL_RUNAWAY = Critical, Power;
+    BMS_INTERNAL_FAULT = Critical, Power;
+    BMS_SHORT_CIRCUIT_DISCHARGE = Critical, Power;
+    BMS_CELL_OVERVOLTAGE = Emergency, Power;
+    BMS_CELL_UNDERVOLTAGE = Emergency, Power;
+    BMS_CELL_OVERTEMP_CHARGE = Emergency, Power;
+    BMS_CELL_OVERTEMP_DISCHARGE = Emergency, Power;
+    BMS_CELL_UNDERTEMP_CHARGE = Emergency, Power;
+    BMS_CELL_UNDERTEMP_DISCHARGE = Emergency, Power;
+    BMS_DISCHARGE_OVERCURRENT = Emergency, Power;
+    BMS_PACK_OVERVOLTAGE = Emergency, Power;
+    BMS_PACK_UNDERVOLTAGE = Emergency, Power;
+    BMS_CELL_OV_WARNING = Danger, Power;
+    BMS_CELL_UV_WARNING = Danger, Power;
+    BMS_CHARGE_OVERCURRENT = Danger, Power;
+    BMS_CELL_IMBALANCE = Danger, Power;
+    /// Stale BMS data is assumed worst-case.
+    BMS_COMMUNICATION_LOST = Danger, Communication;
+    BMS_CALIBRATION_INVALID = Warning, Power;
+    BMS_SENSOR_FAULT = Warning, SafetySensor;
+    /// Raised by the bank flag or by any contactor reporting welded.
+    CONTACTOR_WELD_DETECTED = Critical, Power;
+    CONTACTOR_AUX_FEEDBACK_MISMATCH = Emergency, Power;
+    CONTACTOR_PRECHARGE_TIMEOUT = Emergency, Power;
+    CONTACTOR_PRECHARGE_VOLTAGE_LOW = Emergency, Power;
+    CONTACTOR_COMMAND_TIMEOUT = Emergency, Power;
+    CONTACTOR_CONTROLLER_FIRMWARE_FAULT = Emergency, Power;
+    CONTACTOR_COIL_OPEN_CIRCUIT = Danger, Power;
+    CONTACTOR_COIL_OVER_TEMPERATURE = Danger, Power;
+    CONTACTOR_COIL_OVERCURRENT = Danger, Power;
+    CONTACTOR_CONTROLLER_COMM_LOSS = Danger, Communication;
+    CONTACTOR_CONTROLLER_SUPPLY_LOW = Danger, Power;
+    CONTACTOR_CONTROLLER_SUPPLY_HIGH = Danger, Power;
+    /// The charge contactor conducts: no motion while coupled to a charger.
+    INTERLOCK_CHARGE_CONTACTOR_CONDUCTING = Emergency, Power;
+    /// The contactor bank reports its wired E-Stop input asserted.
+    INTERLOCK_ESTOP_INPUT = Emergency, SafetySensor;
+    /// The battery is in a charge-state transient that does not permit motion.
+    INTERLOCK_BATTERY_STATE = Emergency, Power;
+    /// A software E-Stop was requested and not yet cleared.
+    ESTOP_REQUESTED = Emergency, SafetySensor;
+    /// The runtime latched a stop (E-Stop or a full-stop alarm) and waits for a clear command.
+    STOP_LATCHED = Emergency, System;
+    /// A hardware fault was reported; cleared only after inspection.
+    CRITICAL_FAULT = Critical, System;
+    /// `SoC` failed to rise while charging.
+    CHARGE_SOC_STAGNANT = Warning, Power;
+    /// No charge current flowed while charging.
+    CHARGE_NO_CURRENT = Warning, Power;
+    /// A brake told to engage did not.
+    BRAKE_ENGAGE_TIMEOUT = Critical, Drive;
+    /// A brake reports a fault but still holds.
+    BRAKE_FAULT = Danger, Drive;
+    /// The safety loop panicked or shut down; motion is capped at a full stop.
+    SAFETY_LOOP_STOPPED = Emergency, System;
+}
+
+const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
+
+// ── Active set ─────────────────────────────────────────────────────────
+
+/// The raised alarms, one bit per catalog code. `Copy`, 64 bytes, no allocation.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct ActiveAlarms {
+    words: [u64; WORDS],
+}
+
+impl ActiveAlarms {
+    pub const NONE: Self = Self { words: [0; WORDS] };
+
+    pub fn raise(&mut self, code: AlarmCode) {
+        self.words[code.index() / 64] |= 1 << (code.index() % 64);
+    }
+
+    pub fn set(&mut self, code: AlarmCode, on: bool) {
+        if on {
+            self.raise(code);
+        } else {
+            self.words[code.index() / 64] &= !(1 << (code.index() % 64));
+        }
+    }
+
+    #[must_use]
+    pub fn contains(&self, code: AlarmCode) -> bool {
+        self.words[code.index() / 64] & (1 << (code.index() % 64)) != 0
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.words.iter().all(|w| *w == 0)
+    }
+
+    /// Raised codes in catalog order.
+    pub fn iter(&self) -> impl Iterator<Item = AlarmCode> + '_ {
+        Bits::new(self.words)
+    }
+
+    /// Adds every alarm raised in `other`.
+    pub fn union(&mut self, other: &Self) {
+        for (w, o) in self.words.iter_mut().zip(other.words) {
+            *w |= o;
+        }
+    }
+
+    /// Codes that differ from `self` in `next`, each with whether it is now raised.
+    /// One entry per changed code: an alarm that stays raised yields nothing.
+    pub fn changes<'a>(&'a self, next: &'a Self) -> impl Iterator<Item = (AlarmCode, bool)> + 'a {
+        let mut diff = [0; WORDS];
+        for (d, (a, b)) in diff.iter_mut().zip(self.words.iter().zip(next.words)) {
+            *d = a ^ b;
+        }
+        Bits::new(diff).map(|code| (code, next.contains(code)))
+    }
+
+    /// Worst grade under the catalog defaults, for callers without a model table.
+    #[must_use]
+    pub fn worst_by_catalog(&self) -> Option<AlarmGrade> {
+        self.iter().map(|code| code.spec().grade).max()
+    }
+}
+
+impl fmt::Debug for ActiveAlarms {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.iter()).finish()
+    }
+}
+
+struct Bits {
+    words: [u64; WORDS],
+    word: usize,
+}
+
+impl Bits {
+    const fn new(words: [u64; WORDS]) -> Self {
+        Self { words, word: 0 }
+    }
+}
+
+impl Iterator for Bits {
+    type Item = AlarmCode;
+
+    fn next(&mut self) -> Option<AlarmCode> {
+        while self.word < WORDS {
+            let bits = self.words[self.word];
+            if bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                self.words[self.word] = bits & (bits - 1);
+                // Lossless: the index is below ALARM_CAPACITY, far inside u16.
+                #[allow(clippy::cast_possible_truncation)]
+                return Some(AlarmCode((self.word * 64 + bit) as u16));
+            }
+            self.word += 1;
+        }
+        None
+    }
+}
+
+// ── Table ──────────────────────────────────────────────────────────────
+
+/// Grades and debounce per code: catalog defaults plus model overrides (ADR-079 D2).
+/// Built once at start-up; reading it never allocates.
+#[derive(Debug, Clone)]
+pub struct AlarmTable {
+    grades: Box<[AlarmGrade]>,
+    debounce_ms: Box<[u32]>,
+}
+
+impl AlarmTable {
+    /// The catalog defaults.
+    #[must_use]
+    pub fn catalog() -> Self {
+        Self {
+            grades: CATALOG.iter().map(|s| s.grade).collect(),
+            debounce_ms: CATALOG.iter().map(|s| s.debounce_ms).collect(),
+        }
+    }
+
+    /// Overrides one code's grade for this model.
+    #[must_use]
+    pub fn with_grade(mut self, code: AlarmCode, grade: AlarmGrade) -> Self {
+        self.grades[code.index()] = grade;
+        self
+    }
+
+    /// Overrides one code's debounce for this model.
+    #[must_use]
+    pub fn with_debounce(mut self, code: AlarmCode, ms: u32) -> Self {
+        self.debounce_ms[code.index()] = ms;
+        self
+    }
+
+    #[must_use]
+    pub fn grade(&self, code: AlarmCode) -> AlarmGrade {
+        self.grades[code.index()]
+    }
+
+    #[must_use]
+    pub fn debounce_ms(&self, code: AlarmCode) -> u32 {
+        self.debounce_ms[code.index()]
+    }
+
+    /// The worst grade among `active`, `None` when nothing is raised.
+    #[must_use]
+    pub fn worst(&self, active: &ActiveAlarms) -> Option<AlarmGrade> {
+        active.iter().map(|code| self.grade(code)).max()
+    }
+
+    /// The first code in catalog order that carries the worst grade — the one reported
+    /// alongside the grade.
+    #[must_use]
+    pub fn representative(&self, active: &ActiveAlarms) -> Option<AlarmCode> {
+        let worst = self.worst(active)?;
+        active.iter().find(|code| self.grade(*code) == worst)
+    }
+}
+
+impl Default for AlarmTable {
+    fn default() -> Self {
+        Self::catalog()
+    }
+}
+
+// ── Debounce ───────────────────────────────────────────────────────────
+
+/// Holds a raised alarm back until its source has kept it for the code's debounce time;
+/// a chattering source never gets through. Clearing is immediate.
+#[derive(Debug, Clone)]
+pub struct AlarmFilter {
+    raised_since_ms: Box<[Option<u64>]>,
+}
+
+impl AlarmFilter {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            raised_since_ms: vec![None; CATALOG.len()].into_boxed_slice(),
+        }
+    }
+
+    /// The alarms of `raw` that have been held long enough at `now_ms` (monotonic).
+    pub fn apply(&mut self, raw: &ActiveAlarms, table: &AlarmTable, now_ms: u64) -> ActiveAlarms {
+        for (code, since) in CATALOG
+            .iter()
+            .map(|s| s.code)
+            .zip(self.raised_since_ms.iter_mut())
+        {
+            if !raw.contains(code) {
+                *since = None;
+            } else if since.is_none() {
+                *since = Some(now_ms);
+            }
+        }
+        let mut held = ActiveAlarms::NONE;
+        for code in raw.iter() {
+            let since = self.raised_since_ms[code.index()].unwrap_or(now_ms);
+            if now_ms.saturating_sub(since) >= u64::from(table.debounce_ms(code)) {
+                held.raise(code);
+            }
+        }
+        held
+    }
+}
+
+impl Default for AlarmFilter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::codes::*;
+    use super::*;
+
+    #[test]
+    fn catalog_numbers_follow_declaration_and_names_are_unique() {
+        for (i, spec) in CATALOG.iter().enumerate() {
+            assert_eq!(spec.code.index(), i, "{}", spec.name);
+            assert_eq!(AlarmCode::from_name(spec.name), Some(spec.code));
+            assert!(
+                spec.name
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'),
+                "{}",
+                spec.name
+            );
+        }
+    }
+
+    #[test]
+    fn raising_twice_is_one_alarm_and_changes_are_per_code() {
+        let mut before = ActiveAlarms::NONE;
+        before.raise(BMS_CELL_OV_WARNING);
+
+        let mut after = before;
+        after.raise(BMS_CELL_OV_WARNING);
+        after.raise(BMS_CELL_IMBALANCE); // same grade, a different alarm
+        assert_eq!(after.iter().count(), 2);
+
+        let changes: Vec<_> = before.changes(&after).collect();
+        assert_eq!(changes, vec![(BMS_CELL_IMBALANCE, true)]);
+
+        let mut cleared = after;
+        cleared.set(BMS_CELL_OV_WARNING, false);
+        let changes: Vec<_> = after.changes(&cleared).collect();
+        assert_eq!(changes, vec![(BMS_CELL_OV_WARNING, false)]);
+    }
+
+    #[test]
+    fn bits_in_every_word_are_found() {
+        let mut active = ActiveAlarms::NONE;
+        let last = AlarmCode(u16::try_from(ALARM_CAPACITY - 1).unwrap());
+        active.words[0] = 1;
+        active.words[WORDS - 1] = 1 << 63;
+        let found: Vec<_> = active.iter().map(AlarmCode::index).collect();
+        assert_eq!(found, vec![0, last.index()]);
+    }
+
+    #[test]
+    fn a_model_override_moves_the_worst_grade_and_its_representative() {
+        let mut active = ActiveAlarms::NONE;
+        active.raise(BATTERY_SOC_WARNING);
+        active.raise(CHARGE_NO_CURRENT);
+
+        let table = AlarmTable::catalog();
+        assert_eq!(table.worst(&active), Some(AlarmGrade::Warning));
+        assert_eq!(table.representative(&active), Some(BATTERY_SOC_WARNING));
+
+        let table = table.with_grade(CHARGE_NO_CURRENT, AlarmGrade::Danger);
+        assert_eq!(table.worst(&active), Some(AlarmGrade::Danger));
+        assert_eq!(table.representative(&active), Some(CHARGE_NO_CURRENT));
+        assert_eq!(table.worst(&ActiveAlarms::NONE), None);
+    }
+
+    #[test]
+    fn debounce_holds_a_chattering_source_back() {
+        let table = AlarmTable::catalog().with_debounce(BMS_SENSOR_FAULT, 100);
+        let mut filter = AlarmFilter::new();
+        let mut raw = ActiveAlarms::NONE;
+        raw.raise(BMS_SENSOR_FAULT);
+        raw.raise(BMS_CELL_IMBALANCE); // no debounce: through at once
+
+        let held = filter.apply(&raw, &table, 0);
+        assert!(!held.contains(BMS_SENSOR_FAULT));
+        assert!(held.contains(BMS_CELL_IMBALANCE));
+
+        // Chatter: dropped at 50 ms, back at 60 ms — the clock restarts.
+        let _ = filter.apply(&ActiveAlarms::NONE, &table, 50);
+        assert!(!filter.apply(&raw, &table, 60).contains(BMS_SENSOR_FAULT));
+        assert!(!filter.apply(&raw, &table, 150).contains(BMS_SENSOR_FAULT));
+        assert!(filter.apply(&raw, &table, 160).contains(BMS_SENSOR_FAULT));
+    }
+}

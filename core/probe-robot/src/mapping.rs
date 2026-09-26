@@ -11,8 +11,185 @@
 use probe_device::bms::{BmsProtectionFlags, ChargeState};
 use probe_device::contactor::ContactorProtectionFlags;
 
+use crate::alarm::{ActiveAlarms, AlarmCode, codes};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::types::AlarmGrade;
+
+/// BMS fault flags and the alarm each raises. Informational state flags
+/// (`*_FET_OFF`, `BALANCING_ACTIVE`, `PRE_CHARGE_ACTIVE`) raise nothing.
+const BMS_FLAG_ALARMS: [(BmsProtectionFlags, AlarmCode); 19] = [
+    (
+        BmsProtectionFlags::THERMAL_RUNAWAY,
+        codes::BMS_THERMAL_RUNAWAY,
+    ),
+    (
+        BmsProtectionFlags::INTERNAL_FAULT,
+        codes::BMS_INTERNAL_FAULT,
+    ),
+    (
+        BmsProtectionFlags::SHORT_CIRCUIT_DISCHARGE,
+        codes::BMS_SHORT_CIRCUIT_DISCHARGE,
+    ),
+    (
+        BmsProtectionFlags::CELL_OVERVOLTAGE,
+        codes::BMS_CELL_OVERVOLTAGE,
+    ),
+    (
+        BmsProtectionFlags::CELL_UNDERVOLTAGE,
+        codes::BMS_CELL_UNDERVOLTAGE,
+    ),
+    (
+        BmsProtectionFlags::CELL_OVERTEMP_CHARGE,
+        codes::BMS_CELL_OVERTEMP_CHARGE,
+    ),
+    (
+        BmsProtectionFlags::CELL_OVERTEMP_DISCHARGE,
+        codes::BMS_CELL_OVERTEMP_DISCHARGE,
+    ),
+    (
+        BmsProtectionFlags::CELL_UNDERTEMP_CHARGE,
+        codes::BMS_CELL_UNDERTEMP_CHARGE,
+    ),
+    (
+        BmsProtectionFlags::CELL_UNDERTEMP_DISCHARGE,
+        codes::BMS_CELL_UNDERTEMP_DISCHARGE,
+    ),
+    (
+        BmsProtectionFlags::DISCHARGE_OVERCURRENT,
+        codes::BMS_DISCHARGE_OVERCURRENT,
+    ),
+    (
+        BmsProtectionFlags::PACK_OVERVOLTAGE,
+        codes::BMS_PACK_OVERVOLTAGE,
+    ),
+    (
+        BmsProtectionFlags::PACK_UNDERVOLTAGE,
+        codes::BMS_PACK_UNDERVOLTAGE,
+    ),
+    (
+        BmsProtectionFlags::CELL_OV_WARNING,
+        codes::BMS_CELL_OV_WARNING,
+    ),
+    (
+        BmsProtectionFlags::CELL_UV_WARNING,
+        codes::BMS_CELL_UV_WARNING,
+    ),
+    (
+        BmsProtectionFlags::CHARGE_OVERCURRENT,
+        codes::BMS_CHARGE_OVERCURRENT,
+    ),
+    (
+        BmsProtectionFlags::CELL_IMBALANCE,
+        codes::BMS_CELL_IMBALANCE,
+    ),
+    (
+        BmsProtectionFlags::COMMUNICATION_LOST,
+        codes::BMS_COMMUNICATION_LOST,
+    ),
+    (
+        BmsProtectionFlags::CALIBRATION_INVALID,
+        codes::BMS_CALIBRATION_INVALID,
+    ),
+    (BmsProtectionFlags::SENSOR_FAULT, codes::BMS_SENSOR_FAULT),
+];
+
+/// Contactor bank fault flags and the alarm each raises.
+const CONTACTOR_FLAG_ALARMS: [(ContactorProtectionFlags, AlarmCode); 12] = [
+    (
+        ContactorProtectionFlags::WELD_DETECTED,
+        codes::CONTACTOR_WELD_DETECTED,
+    ),
+    (
+        ContactorProtectionFlags::AUX_FEEDBACK_MISMATCH,
+        codes::CONTACTOR_AUX_FEEDBACK_MISMATCH,
+    ),
+    (
+        ContactorProtectionFlags::PRECHARGE_TIMEOUT,
+        codes::CONTACTOR_PRECHARGE_TIMEOUT,
+    ),
+    (
+        ContactorProtectionFlags::PRECHARGE_VOLTAGE_LOW,
+        codes::CONTACTOR_PRECHARGE_VOLTAGE_LOW,
+    ),
+    (
+        ContactorProtectionFlags::COMMAND_TIMEOUT,
+        codes::CONTACTOR_COMMAND_TIMEOUT,
+    ),
+    (
+        ContactorProtectionFlags::CONTROLLER_FIRMWARE_FAULT,
+        codes::CONTACTOR_CONTROLLER_FIRMWARE_FAULT,
+    ),
+    (
+        ContactorProtectionFlags::COIL_OPEN_CIRCUIT,
+        codes::CONTACTOR_COIL_OPEN_CIRCUIT,
+    ),
+    (
+        ContactorProtectionFlags::COIL_OVER_TEMPERATURE,
+        codes::CONTACTOR_COIL_OVER_TEMPERATURE,
+    ),
+    (
+        ContactorProtectionFlags::COIL_OVERCURRENT,
+        codes::CONTACTOR_COIL_OVERCURRENT,
+    ),
+    (
+        ContactorProtectionFlags::CONTROLLER_COMM_LOSS,
+        codes::CONTACTOR_CONTROLLER_COMM_LOSS,
+    ),
+    (
+        ContactorProtectionFlags::CONTROLLER_SUPPLY_LOW,
+        codes::CONTACTOR_CONTROLLER_SUPPLY_LOW,
+    ),
+    (
+        ContactorProtectionFlags::CONTROLLER_SUPPLY_HIGH,
+        codes::CONTACTOR_CONTROLLER_SUPPLY_HIGH,
+    ),
+];
+
+/// Raises the alarm of every BMS fault flag set in `flags`.
+pub fn raise_bms_alarms(flags: BmsProtectionFlags, out: &mut ActiveAlarms) {
+    for (flag, code) in BMS_FLAG_ALARMS {
+        if flags.contains(flag) {
+            out.raise(code);
+        }
+    }
+}
+
+/// Raises the alarm of every contactor fault flag set on `bank`, and the weld alarm
+/// when any contactor reports welded before the bank flag latches.
+pub fn raise_contactor_alarms(bank: &ContactorBankStatus, out: &mut ActiveAlarms) {
+    for (flag, code) in CONTACTOR_FLAG_ALARMS {
+        if bank.protection_flags.contains(flag) {
+            out.raise(code);
+        }
+    }
+    if bank.any_welded() {
+        out.raise(codes::CONTACTOR_WELD_DETECTED);
+    }
+}
+
+/// Raises the alarm of every violated interlock rule, not only the first.
+pub fn raise_interlock_alarms(
+    battery: &BatteryStatus,
+    bank: &ContactorBankStatus,
+    out: &mut ActiveAlarms,
+) {
+    if bank.charge_conducting() {
+        out.raise(codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING);
+    }
+    if bank.estop_asserted {
+        out.raise(codes::INTERLOCK_ESTOP_INPUT);
+    }
+    if battery_state_blocks_motion(battery) {
+        out.raise(codes::INTERLOCK_BATTERY_STATE);
+    }
+}
+
+fn battery_state_blocks_motion(battery: &BatteryStatus) -> bool {
+    matches!(
+        battery.charge_state,
+        ChargeState::PreCharging | ChargeState::Balancing | ChargeState::Fault,
+    )
+}
 
 // ── BMS flag → AlarmGrade ─────────────────────────────────────────────
 
@@ -23,47 +200,9 @@ use crate::types::AlarmGrade;
 /// Returns `None` when no fault flags are set.
 #[must_use]
 pub fn bms_protection_to_grade(flags: BmsProtectionFlags) -> Option<AlarmGrade> {
-    // Critical — driver-reinit-required faults.
-    if flags.intersects(
-        BmsProtectionFlags::THERMAL_RUNAWAY
-            | BmsProtectionFlags::INTERNAL_FAULT
-            | BmsProtectionFlags::SHORT_CIRCUIT_DISCHARGE,
-    ) {
-        return Some(AlarmGrade::Critical);
-    }
-    // Emergency — hard trips that require immediate full-stop.
-    if flags.intersects(
-        BmsProtectionFlags::CELL_OVERVOLTAGE
-            | BmsProtectionFlags::CELL_UNDERVOLTAGE
-            | BmsProtectionFlags::CELL_OVERTEMP_CHARGE
-            | BmsProtectionFlags::CELL_OVERTEMP_DISCHARGE
-            | BmsProtectionFlags::CELL_UNDERTEMP_CHARGE
-            | BmsProtectionFlags::CELL_UNDERTEMP_DISCHARGE
-            | BmsProtectionFlags::DISCHARGE_OVERCURRENT
-            | BmsProtectionFlags::PACK_OVERVOLTAGE
-            | BmsProtectionFlags::PACK_UNDERVOLTAGE,
-    ) {
-        return Some(AlarmGrade::Emergency);
-    }
-    // Danger — serious but recoverable; safety takes conservative
-    // defaults. Includes communication loss (stale data is assumed-
-    // worst-case).
-    if flags.intersects(
-        BmsProtectionFlags::CELL_OV_WARNING
-            | BmsProtectionFlags::CELL_UV_WARNING
-            | BmsProtectionFlags::CHARGE_OVERCURRENT
-            | BmsProtectionFlags::CELL_IMBALANCE
-            | BmsProtectionFlags::COMMUNICATION_LOST,
-    ) {
-        return Some(AlarmGrade::Danger);
-    }
-    // Warning — trust-degrading (estimates are less reliable) but not
-    // an immediate safety concern.
-    if flags.intersects(BmsProtectionFlags::CALIBRATION_INVALID | BmsProtectionFlags::SENSOR_FAULT)
-    {
-        return Some(AlarmGrade::Warning);
-    }
-    None
+    let mut active = ActiveAlarms::NONE;
+    raise_bms_alarms(flags, &mut active);
+    active.worst_by_catalog()
 }
 
 // ── Contactor flag → AlarmGrade ───────────────────────────────────────
@@ -79,29 +218,13 @@ pub fn bms_protection_to_grade(flags: BmsProtectionFlags) -> Option<AlarmGrade> 
 /// Returns `None` when no flags are set.
 #[must_use]
 pub fn contactor_protection_to_grade(flags: ContactorProtectionFlags) -> Option<AlarmGrade> {
-    if flags.contains(ContactorProtectionFlags::WELD_DETECTED) {
-        return Some(AlarmGrade::Critical);
+    let mut active = ActiveAlarms::NONE;
+    for (flag, code) in CONTACTOR_FLAG_ALARMS {
+        if flags.contains(flag) {
+            active.raise(code);
+        }
     }
-    if flags.intersects(
-        ContactorProtectionFlags::AUX_FEEDBACK_MISMATCH
-            | ContactorProtectionFlags::PRECHARGE_TIMEOUT
-            | ContactorProtectionFlags::PRECHARGE_VOLTAGE_LOW
-            | ContactorProtectionFlags::COMMAND_TIMEOUT
-            | ContactorProtectionFlags::CONTROLLER_FIRMWARE_FAULT,
-    ) {
-        return Some(AlarmGrade::Emergency);
-    }
-    if flags.intersects(
-        ContactorProtectionFlags::COIL_OPEN_CIRCUIT
-            | ContactorProtectionFlags::COIL_OVER_TEMPERATURE
-            | ContactorProtectionFlags::COIL_OVERCURRENT
-            | ContactorProtectionFlags::CONTROLLER_COMM_LOSS
-            | ContactorProtectionFlags::CONTROLLER_SUPPLY_LOW
-            | ContactorProtectionFlags::CONTROLLER_SUPPLY_HIGH,
-    ) {
-        return Some(AlarmGrade::Danger);
-    }
-    None
+    active.worst_by_catalog()
 }
 
 /// Escalate contactor state to an alarm grade — a welded contactor is
@@ -176,10 +299,7 @@ pub fn check_interlocks(
     if bank.estop_asserted {
         return Some(InterlockViolation::EmergencyStopInput);
     }
-    if matches!(
-        battery.charge_state,
-        ChargeState::PreCharging | ChargeState::Balancing | ChargeState::Fault,
-    ) {
+    if battery_state_blocks_motion(battery) {
         return Some(InterlockViolation::BatteryStateBlocksMotion);
     }
     None
