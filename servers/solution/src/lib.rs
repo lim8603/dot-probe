@@ -5,9 +5,13 @@
 //! the solution lifecycle, OTA, World Pack generation and users + auth, plus the
 //! gRPC surfaces the agents and the Fleet call in on.
 
-use sqlx::PgPool;
+use std::str::FromStr as _;
+
 use sqlx::migrate::Migrator;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{ConnectOptions as _, Connection as _, PgPool};
+
+use crate::config::PoolConfig;
 
 pub mod agent_reporting;
 pub mod app;
@@ -40,20 +44,50 @@ pub mod test_support;
 /// malformed or missing file is a build error rather than a runtime surprise.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
-/// Connect to `database_url` and apply all pending migrations.
+/// Connect to `database_url` with the pool settings from the environment
+/// ([`PoolConfig::from_env`]) and apply all pending migrations.
 ///
 /// Returns the connected pool so callers can reuse it for follow-up work.
 ///
 /// # Errors
 ///
-/// Returns an error if the database is unreachable or a migration fails to apply.
+/// Returns an error if a pool setting is malformed, the database is unreachable or a
+/// migration fails to apply.
 pub async fn connect_and_migrate(database_url: &str) -> anyhow::Result<PgPool> {
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(database_url)
-        .await?;
-    MIGRATOR.run(&pool).await?;
-    Ok(pool)
+    connect_and_migrate_with(database_url, &PoolConfig::from_env()?).await
+}
+
+/// [`connect_and_migrate`] with explicit pool settings.
+///
+/// Migrations run first, on a connection of their own without the statement timeout: an
+/// in-place upgrade may rewrite a large table for longer than any request should take.
+///
+/// # Errors
+///
+/// Returns an error if the database is unreachable or a migration fails to apply.
+pub async fn connect_and_migrate_with(
+    database_url: &str,
+    settings: &PoolConfig,
+) -> anyhow::Result<PgPool> {
+    let options = PgConnectOptions::from_str(database_url)?;
+    let mut migrating = options.connect().await?;
+    MIGRATOR.run(&mut migrating).await?;
+    migrating.close().await?;
+
+    let options = if settings.statement_timeout.is_zero() {
+        options
+    } else {
+        options.options([(
+            "statement_timeout",
+            format!("{}ms", settings.statement_timeout.as_millis()),
+        )])
+    };
+    Ok(PgPoolOptions::new()
+        .max_connections(settings.max_connections)
+        .acquire_timeout(settings.acquire_timeout)
+        .idle_timeout(settings.idle_timeout)
+        .connect_with(options)
+        .await?)
 }
 
 /// Default bootstrap credentials, used when the matching `BOOTSTRAP_*` env vars

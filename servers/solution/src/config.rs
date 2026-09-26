@@ -1,5 +1,5 @@
 //! Runtime configuration read from the environment: authentication, OTA
-//! package handling and background (map) asset storage.
+//! package handling, background (map) asset storage and the database pool.
 //!
 //! Every OTA upload and deploy verifies the package signature against
 //! [`OtaConfig::verifying_keys`]; a failed check rejects the request with no
@@ -7,6 +7,7 @@
 //! supplied out of band — the server never holds a private key.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use ed25519_dalek::VerifyingKey;
@@ -109,6 +110,77 @@ pub fn parse_trusted_proxies(raw: &str) -> anyhow::Result<Vec<ipnet::IpNet>> {
                 .with_context(|| format!("AUTH_TRUSTED_PROXY_CIDRS: invalid entry '{entry}'"))
         })
         .collect()
+}
+
+/// Database pool settings. The defaults suit one site server; each one can be overridden from
+/// the environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolConfig {
+    /// Connections kept at most (`DATABASE_POOL_MAX`, default 5).
+    pub max_connections: u32,
+    /// How long a request waits for a free connection before it fails
+    /// (`DATABASE_ACQUIRE_TIMEOUT_SECS`, default 30).
+    pub acquire_timeout: Duration,
+    /// An idle connection is closed after this (`DATABASE_IDLE_TIMEOUT_SECS`, default 600).
+    pub idle_timeout: Duration,
+    /// The database cancels a statement that runs longer than this
+    /// (`DATABASE_STATEMENT_TIMEOUT_SECS`, default 60, 0 = no limit), so a slow database fails
+    /// requests instead of queueing them without end. Migrations run without it.
+    pub statement_timeout: Duration,
+}
+
+impl Default for PoolConfig {
+    fn default() -> Self {
+        Self {
+            max_connections: 5,
+            acquire_timeout: Duration::from_secs(30),
+            idle_timeout: Duration::from_mins(10),
+            statement_timeout: Duration::from_mins(1),
+        }
+    }
+}
+
+impl PoolConfig {
+    /// Build from the environment; unset variables keep the defaults.
+    ///
+    /// # Errors
+    ///
+    /// When a variable is set but is not a non-negative integer, or the pool size is 0.
+    pub fn from_env() -> anyhow::Result<Self> {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        let number = |key: &str, default: u64| -> anyhow::Result<u64> {
+            lookup(key).map_or(Ok(default), |raw| {
+                raw.trim()
+                    .parse()
+                    .with_context(|| format!("{key} must be a non-negative integer"))
+            })
+        };
+        let defaults = Self::default();
+        let max_connections = u32::try_from(number(
+            "DATABASE_POOL_MAX",
+            defaults.max_connections.into(),
+        )?)
+        .context("DATABASE_POOL_MAX is too large")?;
+        anyhow::ensure!(max_connections > 0, "DATABASE_POOL_MAX must be at least 1");
+        Ok(Self {
+            max_connections,
+            acquire_timeout: Duration::from_secs(number(
+                "DATABASE_ACQUIRE_TIMEOUT_SECS",
+                defaults.acquire_timeout.as_secs(),
+            )?),
+            idle_timeout: Duration::from_secs(number(
+                "DATABASE_IDLE_TIMEOUT_SECS",
+                defaults.idle_timeout.as_secs(),
+            )?),
+            statement_timeout: Duration::from_secs(number(
+                "DATABASE_STATEMENT_TIMEOUT_SECS",
+                defaults.statement_timeout.as_secs(),
+            )?),
+        })
+    }
 }
 
 /// Read an optional integer env var, falling back to `default` when unset.
@@ -236,7 +308,8 @@ pub fn verifying_key_from_hex(hex_str: &str) -> anyhow::Result<VerifyingKey> {
 #[cfg(test)]
 mod tests {
     use super::{
-        OtaConfig, parse_trusted_proxies, verifying_key_from_hex, verifying_keys_from_list,
+        OtaConfig, PoolConfig, parse_trusted_proxies, verifying_key_from_hex,
+        verifying_keys_from_list,
     };
 
     #[test]
@@ -306,6 +379,36 @@ mod tests {
                 .expect("mixed")
                 .len(),
             2
+        );
+    }
+
+    #[test]
+    fn pool_settings_keep_the_defaults_and_take_overrides() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        assert_eq!(
+            PoolConfig::from_lookup(env(&[])).expect("defaults"),
+            PoolConfig::default()
+        );
+        let set = PoolConfig::from_lookup(env(&[
+            ("DATABASE_POOL_MAX", "12"),
+            ("DATABASE_STATEMENT_TIMEOUT_SECS", "0"),
+        ]))
+        .expect("overrides");
+        assert_eq!(set.max_connections, 12);
+        assert!(set.statement_timeout.is_zero());
+        assert_eq!(set.acquire_timeout, PoolConfig::default().acquire_timeout);
+
+        assert!(PoolConfig::from_lookup(env(&[("DATABASE_POOL_MAX", "0")])).is_err());
+        assert!(PoolConfig::from_lookup(env(&[("DATABASE_IDLE_TIMEOUT_SECS", "-1")])).is_err());
+        assert!(
+            PoolConfig::from_lookup(env(&[("DATABASE_ACQUIRE_TIMEOUT_SECS", "soon")])).is_err()
         );
     }
 

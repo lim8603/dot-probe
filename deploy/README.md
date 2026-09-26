@@ -146,11 +146,23 @@ export DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution
 cargo run -p probe-solution-server --bin solution-migrate
 ```
 
-This applies migrations `0001`–`0014` (data_model.md §2). Verify:
+This applies every pending migration (data_model.md §2); the server also applies
+them itself on boot. Verify:
 
 ```bash
 docker compose exec postgres psql -U probe -d probe_solution -c '\dt'
 ```
+
+The Solution server's database pool reads these; unset keeps the default.
+
+| Variable | Meaning |
+|---|---|
+| `DATABASE_POOL_MAX` | Connections kept at most. Default 5; 0 stops the server at startup |
+| `DATABASE_ACQUIRE_TIMEOUT_SECS` | How long a request waits for a free connection before it fails. Default 30 |
+| `DATABASE_IDLE_TIMEOUT_SECS` | An idle connection is closed after this. Default 600 |
+| `DATABASE_STATEMENT_TIMEOUT_SECS` | The database cancels a statement running longer than this, so a slow database fails requests instead of queueing them. Default 60; 0 = no limit. Migrations run on their own connection without it |
+
+Statements slower than one second are logged as warnings (the `sqlx` default).
 
 ## Fleet order ledger (ADR-077)
 
