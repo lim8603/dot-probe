@@ -43,6 +43,7 @@ pub mod order;
 pub mod order_manager;
 pub mod overrides;
 pub mod payload_deadlines;
+pub mod payload_hold;
 pub mod persist;
 #[cfg(feature = "serve")]
 pub mod recorder;

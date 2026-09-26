@@ -9,7 +9,7 @@
 //! Kept free of the database driver, so the decision core and its tests restore
 //! without one.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use probe_host_interface::HostOrder;
 use uuid::Uuid;
@@ -62,6 +62,8 @@ pub struct FleetPersistSnapshot {
     pub task_robot: HashMap<Uuid, Uuid>,
     /// mission → robot pins.
     pub mission_robot: HashMap<MissionId, Uuid>,
+    /// Missions held because their robot may carry the payload (TASK-169).
+    pub holds: BTreeMap<MissionId, crate::payload_hold::Hold>,
     /// Orders accepted into the ledger that no tick took in yet, with where
     /// they came from. The next tick takes them in as if just submitted.
     pub received: Vec<(OrderSource, HostOrder)>,
@@ -148,6 +150,21 @@ impl FleetPersistSnapshot {
                 .insert(MissionId::from_uuid(mission), robot);
         }
         self.task_robot.extend(pairs("tasks"));
+        let holds = bindings
+            .get("holds")
+            .and_then(serde_json::Value::as_object)
+            .into_iter()
+            .flatten();
+        for (mission, hold) in holds {
+            if let (Ok(mission), Ok(hold)) = (
+                Uuid::parse_str(mission),
+                serde_json::from_value::<crate::payload_hold::Hold>(hold.clone()),
+            ) {
+                self.holds.insert(MissionId::from_uuid(mission), hold);
+            } else {
+                tracing::warn!("order ledger: held mission {mission} unreadable");
+            }
+        }
     }
 }
 

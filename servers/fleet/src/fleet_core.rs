@@ -48,6 +48,7 @@ use crate::order_manager::{
     ClockReading, NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
 };
 use crate::payload_deadlines::PayloadDeadlines;
+use crate::payload_hold::{EndReason, HeldOutcome, Hold, PayloadJudgement};
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
@@ -348,6 +349,9 @@ mod order_alarm {
     /// notice that part of the payload did not move.
     pub const PARTIAL_CODE: &str = "order_partially_completed";
     pub const FAILED_GRADE: &str = "Warning";
+    /// An order's robot stopped while it may carry the payload, so the order is
+    /// held open (TASK-169) — Warning: a person may have to settle it.
+    pub const HELD_CODE: &str = "order_payload_held";
 }
 
 /// A robot's own report is internally inconsistent — the control plane raises
@@ -762,6 +766,16 @@ pub struct FleetCore {
     /// place and for the same reason the charge cycle pins its robot.
     /// Cleared when the mission reaches a terminal state.
     mission_robot: HashMap<MissionId, Uuid>,
+    /// Missions held because their robot may carry the payload (TASK-169). A
+    /// held mission stays `Running`, its order stays open and its robot takes
+    /// no other work.
+    held: BTreeMap<MissionId, Hold>,
+    /// Why each failed task failed, noted when the failure lands and read when
+    /// its mission ends.
+    failure_causes: HashMap<Uuid, EndReason>,
+    /// Failed tasks the robot failed before reporting it had started them: the
+    /// leg did not move, which the payload judgement needs.
+    failed_unstarted: HashSet<Uuid>,
     /// Software-update hold tasks already signalled ready to Solution, so a robot
     /// parked for an update is announced once, not every tick its hold task waits
     /// to be confirmed. Keyed on the hold task's uuid.
@@ -896,6 +910,9 @@ impl FleetCore {
             last_grant: HashMap::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
+            held: BTreeMap::new(),
+            failure_causes: HashMap::new(),
+            failed_unstarted: HashSet::new(),
             signaled_holds: HashSet::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
@@ -957,6 +974,7 @@ impl FleetCore {
             missions,
             task_robot,
             mission_robot,
+            holds,
             received,
         } = snapshot;
         // A deadline is a sim instant of the process that wrote it; this one's
@@ -981,6 +999,16 @@ impl FleetCore {
             .extend(missions.into_iter().filter(|m| restored.contains(&m.id())));
         self.task_robot.extend(task_robot);
         self.mission_robot.extend(mission_robot);
+        // A held mission stays held and its robot locked; it is not restored work
+        // for a robot to reclaim.
+        for (mission, hold) in holds {
+            self.mission_robot.insert(mission, hold.robot);
+            self.held.insert(mission, hold);
+        }
+        let restored: HashSet<MissionId> = restored
+            .into_iter()
+            .filter(|m| !self.held.contains_key(m))
+            .collect();
         let held: HashSet<Uuid> = self
             .orders
             .records()
@@ -1096,6 +1124,16 @@ impl FleetCore {
         inputs: &[RobotInput],
     ) {
         const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted";
+        if self
+            .try_hold(
+                mission,
+                EndReason::RestoredUnclaimed,
+                HeldOutcome::MissionFailed,
+            )
+            .is_some()
+        {
+            return;
+        }
         let Some(idx) = self.missions.iter().position(|m| m.id() == mission) else {
             return;
         };
@@ -1168,7 +1206,11 @@ impl FleetCore {
         let doomed: HashSet<MissionId> = self
             .missions
             .iter()
-            .filter(|m| !m.state().is_terminal() && (immediate || !Self::under_way(m)))
+            .filter(|m| {
+                !m.state().is_terminal()
+                    && !self.held.contains_key(&m.id())
+                    && (immediate || !Self::under_way(m))
+            })
             .map(Mission::id)
             .collect();
         // An order whose every live mission goes is withdrawn as a whole, the way
@@ -1200,7 +1242,7 @@ impl FleetCore {
         for (order_id, external_id, missions) in withdrawn {
             handled.extend(missions.iter().copied());
             pairs.extend(
-                self.withdraw_order(order_id, &external_id, missions)
+                self.withdraw_order(order_id, &external_id, missions, EndReason::SolutionStop)
                     .into_iter()
                     .filter_map(|i| match i.interrupt {
                         Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
@@ -1211,6 +1253,12 @@ impl FleetCore {
         let mut rest: Vec<MissionId> = doomed.difference(&handled).copied().collect();
         rest.sort_unstable_by_key(MissionId::as_uuid);
         for mission in rest {
+            if let Some(held) =
+                self.try_hold(mission, EndReason::SolutionStop, HeldOutcome::MissionFailed)
+            {
+                pairs.extend(held);
+                continue;
+            }
             if let Ok(cancelled) = self.cancel_mission(mission.as_uuid()) {
                 pairs.extend(cancelled);
             }
@@ -1303,6 +1351,12 @@ impl FleetCore {
                             .map(|robot| (task_id.to_string(), robot.to_string()))
                     })
                     .collect();
+                // Kept whatever the robot: a restart must not unlock a robot
+                // that may carry the payload.
+                let holds: BTreeMap<String, &Hold> = mission_ids
+                    .iter()
+                    .filter_map(|id| self.held.get(id).map(|hold| (id.to_string(), hold)))
+                    .collect();
                 OrderLedgerRow {
                     order_id: order.id().as_uuid(),
                     external_id: record.external_id().to_owned(),
@@ -1314,6 +1368,7 @@ impl FleetCore {
                     bindings: serde_json::json!({
                         "missions": mission_bindings,
                         "tasks": task_bindings,
+                        "holds": holds,
                     }),
                 }
             })
@@ -1478,7 +1533,7 @@ impl FleetCore {
         let mut missions: Vec<Uuid> = self
             .missions
             .iter()
-            .filter(|m| Self::under_way(m))
+            .filter(|m| Self::under_way(m) && !self.held.contains_key(&m.id()))
             .map(|m| m.id().as_uuid())
             .collect();
         missions.sort_unstable();
@@ -1714,6 +1769,35 @@ impl FleetCore {
     #[must_use]
     pub fn robot_of_task(&self, task: Uuid) -> Option<Uuid> {
         self.task_robot.get(&task).copied()
+    }
+
+    /// The missions held because their robot may carry the payload (TASK-169).
+    #[must_use]
+    pub fn held(&self) -> &BTreeMap<MissionId, Hold> {
+        &self.held
+    }
+
+    /// The robots a held mission locks: they take no other work.
+    fn held_robots(&self) -> HashSet<Uuid> {
+        self.held.values().map(|h| h.robot).collect()
+    }
+
+    /// The robots that may carry a payload: bound to an unfinished mission past
+    /// its first leg, or held.
+    fn carrying_robots(&self) -> HashSet<Uuid> {
+        let mut robots = self.held_robots();
+        for mission in &self.missions {
+            if mission.state().is_terminal() {
+                continue;
+            }
+            if let Some(&robot) = self.mission_robot.get(&mission.id())
+                && crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                    != PayloadJudgement::Absent
+            {
+                robots.insert(robot);
+            }
+        }
+        robots
     }
 
     /// The recorded event log.
@@ -2518,9 +2602,50 @@ impl FleetCore {
             else {
                 continue;
             };
-            interrupts.extend(self.withdraw_order(order_id, &external_id, missions));
+            interrupts.extend(self.withdraw_order(
+                order_id,
+                &external_id,
+                missions,
+                EndReason::UpstreamCancel,
+            ));
         }
         interrupts
+    }
+
+    /// Hold the missions of an order ending for `cause` whose robot may carry
+    /// the payload, and cancel the rest of its work; the order stays open until
+    /// the held missions resume or are settled. `None` when nothing was held:
+    /// the caller ends the order as before.
+    fn hold_order(
+        &mut self,
+        missions: &[MissionId],
+        cause: EndReason,
+        outcome: HeldOutcome,
+    ) -> Option<Vec<InterruptIntent>> {
+        let to_intent = |(robot_id, task_id): (Uuid, Uuid)| InterruptIntent {
+            robot_id,
+            interrupt: Interrupt::CancelTask { task_id },
+        };
+        let mut interrupts = Vec::new();
+        let mut held = false;
+        for mission in missions {
+            if let Some(pairs) = self.try_hold(*mission, cause, outcome) {
+                held = true;
+                interrupts.extend(pairs.into_iter().map(to_intent));
+            }
+        }
+        if !held {
+            return None;
+        }
+        for mission in missions {
+            if self.held.contains_key(mission) {
+                continue;
+            }
+            if let Ok(pairs) = self.cancel_mission(mission.as_uuid()) {
+                interrupts.extend(pairs.into_iter().map(to_intent));
+            }
+        }
+        Some(interrupts)
     }
 
     /// Withdraw a live order: cancel it (in flight or before start), cancel its
@@ -2530,7 +2655,28 @@ impl FleetCore {
         order_id: OrderId,
         external_id: &str,
         missions: Vec<MissionId>,
+        cause: EndReason,
     ) -> Vec<InterruptIntent> {
+        // Already held: the upstream no longer wants the work, so the order ends
+        // as withdrawn and where the payload went is the upstream's to handle
+        // (TASK-169 design §3).
+        let settled: Vec<MissionId> = missions
+            .iter()
+            .filter(|m| self.held.remove(m).is_some())
+            .copied()
+            .collect();
+        if settled.is_empty() {
+            let stage = if missions.iter().any(|m| self.mission_robot.contains_key(m)) {
+                CancelKind::InFlight
+            } else {
+                CancelKind::BeforeStart
+            };
+            if let Some(interrupts) =
+                self.hold_order(&missions, cause, HeldOutcome::Cancelled { stage })
+            {
+                return interrupts;
+            }
+        }
         let mut interrupts = Vec::new();
         // Only the fleet knows whether a robot took the work: `mission_robot`
         // holds the binding from the first dispatch onward. The order's own
@@ -2613,6 +2759,25 @@ impl FleetCore {
         let overdue = self.orders.overdue(now_ms);
         let mut interrupts = Vec::new();
         for (order_id, external_id, missions) in overdue {
+            // A held order waits for its payload to be settled; the deadline
+            // alarm was raised when it was held for it, or its hold says why.
+            if missions.iter().any(|m| self.held.contains_key(m)) {
+                continue;
+            }
+            if let Some(held) = self.hold_order(
+                &missions,
+                EndReason::DeadlineExceeded,
+                HeldOutcome::DeadlineExceeded,
+            ) {
+                self.raise_order_alarm(
+                    order_id,
+                    order_alarm::DEADLINE_CODE,
+                    order_alarm::DEADLINE_GRADE,
+                    format!("주문 {external_id} 이(가) 페이로드 노출 기한을 넘겼습니다"),
+                );
+                interrupts.extend(held);
+                continue;
+            }
             if self.orders.expire(order_id).is_err() {
                 continue;
             }
@@ -3125,6 +3290,19 @@ impl FleetCore {
 
         for input in inputs {
             for event in &input.task_events {
+                if let RobotTaskEvent::TaskFailed { task_id, .. } = event {
+                    if self.find_task_mut(*task_id).is_some_and(|t| {
+                        matches!(t.state(), TaskState::Assigned | TaskState::Dispatched)
+                    }) {
+                        self.failed_unstarted.insert(*task_id);
+                    }
+                    let cause = if input.reported_fault == RobotFaultState::EmergencyStop {
+                        EndReason::EmergencyStop
+                    } else {
+                        EndReason::TaskFailed
+                    };
+                    self.failure_causes.insert(*task_id, cause);
+                }
                 self.apply_robot_event(event);
             }
         }
@@ -3401,9 +3579,13 @@ impl FleetCore {
             return (dispatches, interrupts);
         }
 
-        // 2) Start cycles for idle, healthy, low-`SoC` robots without one.
+        // 2) Start cycles for idle, healthy, low-`SoC` robots without one. A
+        // robot between the legs of a mission, or held, may carry its payload
+        // and does not leave for the charger with it (TASK-169).
+        let carrying = self.carrying_robots();
         for input in inputs {
             if self.charge_assignments.contains_key(&input.robot_id)
+                || carrying.contains(&input.robot_id)
                 || input.tripped
                 || !input.available
                 || self.off_graph.contains(&input.robot_id)
@@ -3840,6 +4022,8 @@ impl FleetCore {
                 if let Some(task) = self.find_task_mut(task_uuid) {
                     let _ = task.fail();
                 }
+                self.failure_causes
+                    .insert(task_uuid, EndReason::CircuitBreaker);
                 self.task_robot.remove(&task_uuid);
                 self.clear_route(input.robot_id);
                 let envelope = self.envelope();
@@ -3964,8 +4148,11 @@ impl FleetCore {
         let mut completed = 0;
         let mut resolved: Vec<(MissionId, bool)> = Vec::new();
 
+        let mut failing: Vec<(MissionId, EndReason)> = Vec::new();
         for i in 0..self.missions.len() {
-            if self.missions[i].state() != MissionState::Running {
+            if self.missions[i].state() != MissionState::Running
+                || self.held.contains_key(&self.missions[i].id())
+            {
                 continue;
             }
             if self.missions[i].is_completable() {
@@ -3984,7 +4171,30 @@ impl FleetCore {
             // A failed task is never re-offered (`gather_task_views` yields only
             // `Pending` tasks), so `is_completable` can never become true again:
             // the mission would sit `Running` forever and the order behind it
-            // could never resolve. Fail it here instead.
+            // could never resolve. Fail it — or hold it, below.
+            let cause = self.missions[i]
+                .dag()
+                .tasks()
+                .iter()
+                .find(|t| t.state() == TaskState::Failed)
+                .map(|t| {
+                    self.failure_causes
+                        .get(&t.id().as_uuid())
+                        .copied()
+                        .unwrap_or(EndReason::TaskFailed)
+                });
+            if let Some(cause) = cause {
+                failing.push((self.missions[i].id(), cause));
+            }
+        }
+        // A failed mission whose robot may carry the payload is held, not ended.
+        for (mission_id, cause) in failing {
+            let held = self
+                .try_hold(mission_id, cause, HeldOutcome::MissionFailed)
+                .is_some();
+            let Some(i) = self.missions.iter().position(|m| m.id() == mission_id) else {
+                continue;
+            };
             let failed: Vec<String> = self.missions[i]
                 .dag()
                 .tasks()
@@ -3992,7 +4202,14 @@ impl FleetCore {
                 .filter(|t| t.state() == TaskState::Failed)
                 .map(|t| t.id().to_string())
                 .collect();
-            if !failed.is_empty() && self.missions[i].fail().is_ok() {
+            for task in self.missions[i].dag().tasks() {
+                self.failure_causes.remove(&task.id().as_uuid());
+                self.failed_unstarted.remove(&task.id().as_uuid());
+            }
+            if held {
+                continue;
+            }
+            if self.missions[i].fail().is_ok() {
                 let mission_id = self.missions[i].id();
                 let event = ProbeEvent::MissionFailed {
                     envelope: self.envelope(),
@@ -4067,12 +4284,89 @@ impl FleetCore {
         self.report_upstream(&outcome.external_id, outcome.order_id, host_state, None);
     }
 
+    /// Hold `mission` instead of ending it when its robot may carry the payload
+    /// (TASK-169): a mission of an order, bound to a robot, past its first leg.
+    /// Its in-flight tasks are cancelled so the robot stops; the returned
+    /// `(robot, task)` pairs are the interrupts to deliver. `None` = not held;
+    /// the caller ends the mission as before.
+    fn try_hold(
+        &mut self,
+        mission_id: MissionId,
+        cause: EndReason,
+        outcome: HeldOutcome,
+    ) -> Option<Vec<(Uuid, Uuid)>> {
+        if self.held.contains_key(&mission_id) {
+            return Some(Vec::new());
+        }
+        let robot = *self.mission_robot.get(&mission_id)?;
+        let order = self
+            .orders
+            .records()
+            .iter()
+            .find(|r| r.missions().contains(&mission_id))
+            .map(|r| (r.order().id(), r.external_id().to_owned()))?;
+        let idx = self.missions.iter().position(|m| m.id() == mission_id)?;
+        if self.missions[idx].state().is_terminal() {
+            return None;
+        }
+        let (judgement, place) =
+            crate::payload_hold::judge(&self.missions[idx], robot, &self.failed_unstarted);
+        if judgement == PayloadJudgement::Absent {
+            return None;
+        }
+
+        let in_flight: Vec<TaskId> = self.missions[idx]
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.state(),
+                    TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
+                )
+            })
+            .map(Task::id)
+            .collect();
+        for task_id in &in_flight {
+            if let Some(task) = self.missions[idx].dag_mut().task_mut(*task_id) {
+                let _ = task.cancel();
+            }
+        }
+        let interrupts: Vec<(Uuid, Uuid)> = in_flight
+            .iter()
+            .map(TaskId::as_uuid)
+            .filter_map(|task| self.task_robot.remove(&task).map(|r| (r, task)))
+            .collect();
+        self.clear_route(robot);
+
+        self.held.insert(
+            mission_id,
+            Hold {
+                robot,
+                cause,
+                judgement,
+                place,
+                outcome,
+                since_ms: self.clock.sim_time_ms(),
+            },
+        );
+        let (order_id, external_id) = order;
+        self.raise_order_alarm(
+            order_id,
+            order_alarm::HELD_CODE,
+            order_alarm::FAILED_GRADE,
+            format!("주문 {external_id} 의 로봇이 짐을 실었을 수 있는 채로 멈췄습니다 — 재개하거나 정리해 주세요"),
+        );
+        tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
+        Some(interrupts)
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     fn gather_task_views(&self) -> Vec<TaskView> {
         let mut views = Vec::new();
         for mission in &self.missions {
-            if mission.state() != MissionState::Running {
+            if mission.state() != MissionState::Running || self.held.contains_key(&mission.id()) {
                 continue;
             }
             let completed: HashSet<TaskId> = mission
@@ -4182,6 +4476,8 @@ impl FleetCore {
     }
 
     fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {
+        // A held mission's robot may carry its payload: no other work (TASK-169).
+        let locked = self.held_robots();
         inputs
             .iter()
             // Exclude tripped robots, any robot in a fleet-managed charge cycle
@@ -4191,6 +4487,7 @@ impl FleetCore {
                 !input.tripped
                     && !self.charge_assignments.contains_key(&input.robot_id)
                     && !self.park_moves.contains_key(&input.robot_id)
+                    && !locked.contains(&input.robot_id)
                     && self.robot_in_service(input)
             })
             .map(|input| RobotView {
@@ -5525,8 +5822,7 @@ mod tests {
         core.confirm_dispatch(leg1, second);
         core.finish_tick();
 
-        // Started then completed — the task machine has no Dispatched→Completed
-        // edge, and a robot that reports only the end never happened.
+        // Started then completed, the way a robot reports a leg it drove.
         let mut done = input(second, 10.0, 0.0, true);
         done.task_events.push(RobotTaskEvent::TaskStarted {
             robot_id: second,
@@ -5579,6 +5875,250 @@ mod tests {
             d2.dispatches.is_empty(),
             "an idle bystander must not take over the second leg"
         );
+    }
+
+    // ── Held missions (TASK-169) ────────────────────────────────────────────
+
+    /// A transport whose carrier finished the pickup leg and was sent the
+    /// delivery leg: `(core, host, carrier, delivery leg)`.
+    fn transport_past_the_pickup() -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        core.submit_order(transport_order(), "MES-H").unwrap();
+        let carrier = Uuid::new_v4();
+        let d1 = core.begin_tick(&[input(carrier, 0.0, 0.0, true)]);
+        let pickup = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(pickup, carrier);
+        core.finish_tick();
+        let mut done = input(carrier, 10.0, 0.0, true);
+        done.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: carrier,
+            task_id: pickup,
+        });
+        done.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: carrier,
+            task_id: pickup,
+        });
+        let d2 = core.begin_tick(&[done]);
+        let delivery = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(delivery, carrier);
+        core.finish_tick();
+        (core, host, carrier, delivery)
+    }
+
+    /// `carrier` reports `events`, the tick runs and ends.
+    fn report(core: &mut FleetCore, carrier: Uuid, events: Vec<RobotTaskEvent>) -> TickDecision {
+        let mut reported = input(carrier, 20.0, 0.0, true);
+        reported.task_events = events;
+        let decision = core.begin_tick(&[reported]);
+        core.finish_tick();
+        decision
+    }
+
+    /// Whether any work is dispatched to `robot` while it stands idle beside
+    /// another mission.
+    fn takes_new_work(core: &mut FleetCore, robot: Uuid) -> bool {
+        let (other, _) = nav_mission_to("A");
+        core.submit_mission(other).unwrap();
+        core.begin_tick(&[input(robot, 20.0, 0.0, true)])
+            .dispatches
+            .iter()
+            .any(|d| d.robot_id == robot)
+    }
+
+    /// Done-when, negative 1 — driving to the destination, the robot fails: the payload
+    /// is aboard, so the order stays open, nothing is reported upstream, and the
+    /// robot takes no new work.
+    #[test]
+    fn a_failure_while_carrying_holds_the_order_and_locks_the_robot() {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![
+                RobotTaskEvent::TaskStarted {
+                    robot_id: carrier,
+                    task_id: delivery,
+                },
+                RobotTaskEvent::TaskFailed {
+                    robot_id: carrier,
+                    task_id: delivery,
+                    error: "blocked".into(),
+                },
+            ],
+        );
+        let hold = core.held().values().next().expect("held");
+        assert_eq!(hold.robot, carrier);
+        assert_eq!(hold.cause, EndReason::TaskFailed);
+        assert_eq!(hold.judgement, PayloadJudgement::Present);
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Processing);
+        assert_ne!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Failed),
+            "the upstream hears no failure"
+        );
+        assert!(!takes_new_work(&mut core, carrier));
+    }
+
+    /// Done-when, negative 2 — at the pickup, before the delivery leg moved: the payload
+    /// may be either side, and the robot is locked all the same.
+    #[test]
+    fn a_failure_at_the_pickup_holds_with_the_payload_unknown() {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: carrier,
+                task_id: delivery,
+                error: "refused".into(),
+            }],
+        );
+        let hold = core.held().values().next().expect("held");
+        assert_eq!(hold.judgement, PayloadJudgement::Unknown);
+        assert!(!takes_new_work(&mut core, carrier));
+    }
+
+    /// Before the pickup nothing was handed over: the order fails as before and
+    /// the robot is free for other work.
+    #[test]
+    fn a_failure_before_the_pickup_ends_the_order_as_before() {
+        let mut core = core_with_world();
+        core.submit_order(transport_order(), "MES-H").unwrap();
+        let carrier = Uuid::new_v4();
+        let d1 = core.begin_tick(&[input(carrier, 0.0, 0.0, true)]);
+        let pickup = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(pickup, carrier);
+        core.finish_tick();
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: carrier,
+                task_id: pickup,
+                error: "blocked".into(),
+            }],
+        );
+        assert!(core.held().is_empty());
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Failed);
+        assert!(takes_new_work(&mut core, carrier));
+    }
+
+    /// A failure while emergency-stopped says so.
+    #[test]
+    fn an_emergency_stop_is_the_cause_of_its_hold() {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        let mut stopped = input(carrier, 20.0, 0.0, false);
+        stopped.reported_fault = RobotFaultState::EmergencyStop;
+        stopped.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id: delivery,
+            },
+            RobotTaskEvent::TaskFailed {
+                robot_id: carrier,
+                task_id: delivery,
+                error: "emergency stop".into(),
+            },
+        ];
+        core.begin_tick(&[stopped]);
+        core.finish_tick();
+        assert_eq!(
+            core.held().values().next().map(|h| h.cause),
+            Some(EndReason::EmergencyStop)
+        );
+    }
+
+    /// The upstream withdrawing an order its robot is carrying: the robot stops
+    /// and the order is held open. Withdrawn again while held, it ends as
+    /// withdrawn and the robot is free.
+    #[test]
+    fn an_upstream_withdrawal_while_carrying_holds_the_order_open() {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id: delivery,
+            }],
+        );
+        host.cancel("MES-H");
+        let decision = report(&mut core, carrier, Vec::new());
+        assert!(decision.interrupts.iter().any(|i| i.robot_id == carrier
+            && matches!(i.interrupt, Interrupt::CancelTask { task_id } if task_id == delivery)));
+        let hold = core.held().values().next().expect("held");
+        assert_eq!(hold.cause, EndReason::UpstreamCancel);
+        assert_eq!(
+            hold.outcome,
+            HeldOutcome::Cancelled {
+                stage: CancelKind::InFlight
+            }
+        );
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Processing);
+
+        host.cancel("MES-H");
+        report(&mut core, carrier, Vec::new());
+        assert!(core.held().is_empty());
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
+        assert_eq!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Cancelled)
+        );
+    }
+
+    /// A held mission does not hold a world swap or a solution stop back.
+    #[test]
+    fn a_held_mission_blocks_neither_a_swap_nor_a_stop() {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        assert_eq!(core.swap_blockers().missions.len(), 1, "under way");
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: carrier,
+                task_id: delivery,
+                error: "blocked".into(),
+            }],
+        );
+        assert!(core.swap_blockers().missions.is_empty());
+        core.begin_stop(true);
+        assert_eq!(core.held().len(), 1, "an immediate stop leaves it held");
+    }
+
+    /// A robot between the legs of a transport does not leave for the charger
+    /// with the payload (F5).
+    #[test]
+    fn a_robot_between_legs_does_not_leave_for_the_charger() {
+        let mut core = charge_core();
+        core.submit_order(transport_order(), "MES-C").unwrap();
+        let carrier = Uuid::new_v4();
+        let d1 = core.begin_tick(&[charge_input(carrier, 0.0, 0.0, true, 0.9, vec![])]);
+        let pickup = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(pickup, carrier);
+        core.finish_tick();
+        // The pickup leg ends with the battery low, and the robot not free yet.
+        core.begin_tick(&[charge_input(
+            carrier,
+            10.0,
+            0.0,
+            false,
+            0.1,
+            vec![
+                RobotTaskEvent::TaskStarted {
+                    robot_id: carrier,
+                    task_id: pickup,
+                },
+                RobotTaskEvent::TaskCompleted {
+                    robot_id: carrier,
+                    task_id: pickup,
+                },
+            ],
+        )]);
+        core.finish_tick();
+        core.begin_tick(&[charge_input(carrier, 10.0, 0.0, true, 0.1, vec![])]);
+        assert!(!core.charge_assignments.contains_key(&carrier));
     }
 
     /// The intake seam: an order handed to the port is taken in on the tick, in
@@ -7073,6 +7613,30 @@ mod tests {
         let (snapshot, unreadable) = FleetPersistSnapshot::from_stored(rows);
         assert!(unreadable.is_empty(), "every row reads back");
         snapshot
+    }
+
+    /// A held mission comes back held after a restart: its robot stays locked
+    /// and it is not restored work waiting to be reclaimed (TASK-169).
+    #[test]
+    fn a_held_mission_stays_held_across_a_restart() {
+        let (mut core1, _host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core1,
+            carrier,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: carrier,
+                task_id: delivery,
+                error: "blocked".into(),
+            }],
+        );
+        let before = core1.held().clone();
+        assert_eq!(before.len(), 1);
+
+        let mut core2 = core_with_world();
+        core2.restore(through_the_ledger(&core1, &[]));
+        assert_eq!(core2.held(), &before);
+        assert!(core2.unclaimed.is_none(), "not work to reclaim");
+        assert!(!takes_new_work(&mut core2, carrier));
     }
 
     /// The ledger's rows bring back the order, its missions and a lossy robot's
