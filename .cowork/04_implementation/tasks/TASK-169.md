@@ -11,7 +11,7 @@
 | 관련 Milestone | MS-005 (Fleet) · MS-007 (화면) |
 | 관련 Intent | INT-003 · INT-005 |
 | 담당 | Forge + Lux |
-| 상태 | **In Progress (#217)** — 설계 = [TASK-169_design.md](TASK-169_design.md) · S0(ADR-077 원장 · 「오더를 잃지 않는다」) Done · 다음 S1 예외 대기. 이하 #216 기록: **Planned — PROP-007 범위로 재정의 (#216)** — 재논의 1차 = [PROP-007](../../members/lim8603/proposals/PROP-007_payload_exception_resolution.md)(예외 대기 · 짐 위치 보고 · 사람 종결 · 로봇 잠금 · 옵션 셋). 아래 §3 의 판정 · 할당 게이트 · 푸는 자리는 PROP-007 이 구체화한다. ADR-035 의 나머지(증거 사다리 · 정책 축 · 신원 축)도 **착수 때 함께 재논의한다**(Master #216 Q4). |
+| 상태 | **In Progress (#221) — S0~S5 Done** · 남은 것 = `policy_json` 첫 소비 · 「다시 운반」 · 사유 통계(원장 집계 API 뒤) — 설계 = [TASK-169_design.md](TASK-169_design.md). 이하 #217: S0(ADR-077 원장 · 「오더를 잃지 않는다」) Done. 이하 #216 기록: **Planned — PROP-007 범위로 재정의 (#216)** — 재논의 1차 = [PROP-007](../../members/lim8603/proposals/PROP-007_payload_exception_resolution.md)(예외 대기 · 짐 위치 보고 · 사람 종결 · 로봇 잠금 · 옵션 셋). 아래 §3 의 판정 · 할당 게이트 · 푸는 자리는 PROP-007 이 구체화한다. ADR-035 의 나머지(증거 사다리 · 정책 축 · 신원 축)도 **착수 때 함께 재논의한다**(Master #216 Q4). |
 | 의존 | TASK-166 ①②③ (축 분리 · 허용 한 줄) |
 | 승격 | 이월 **B26** → 이 Task |
 | 근거 문서 | **ADR-035**(Accepted) · ADR-034(`CancelKind`) · TASK-166 §15-7·15-8 |
