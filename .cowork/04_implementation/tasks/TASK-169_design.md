@@ -239,8 +239,9 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 | **S0-d 재시작** ✅ `154d97fe` · `157d59bc` · `bcce95ca` | 원장에서 끝나지 않은 주문 · 미션 · 결속 재적재 · 현재 상태 재보고 · 미발행 재발행 · `SqlitePersist` · `persist-sqlite` 은퇴 · 재시작 드릴 | 기본이 영속 |
 | **S0-e 정리** ✅ `6862bfcc` | 끝난 주문 메모리 퇴장(B82) · 호스트 큐 상태 맵 퇴장 · 보존 90일 정리 작업 | 장시간 메모리 상한 |
 | **S0-f Redis** ✅ `6862bfcc` | 시간 기준 trim(`MINID`) · 벽시계 스트림 id · 재시작에도 키 유지 · 주문 이벤트는 outbox 에서만 | Live Rewind 꼬리가 재시작을 넘는다 |
+| **S0-g 재개 커서** ✅ `0ddc63bc` (#218 · Master 승인) | `OrderStatus.seq`(필드 9 · 원장 `order_events.seq` · 0 = 원장 밖 휘발성 접수) · `StreamOrderStatusRequest.after_seq`(필드 3 · 0 = 커서 없음 = 지금처럼 여는 스냅샷). 커서가 있으면 구독 → 원장에서 `seq > after_seq` 인 상태 이벤트를 차례로 다시 보냄 → 라이브(이미 보낸 번호 이하는 건너뜀). 구독자가 밀리면(`Lagged`) 스냅샷 대신 마지막 번호부터 원장을 다시 읽는다. 커서가 원장 보존 창보다 오래됐거나 원장이 없으면 여는 스냅샷으로 돌아간다. order-sim 이 첫 소비자(재접속마다 마지막 번호) | 재접속 사이 · 1024 창 밖 · 재시작을 넘어도 보고가 빠지지 않는다 |
 
-**S0 뒤 남은 것 (#217)** — ① `FleetCore.event_log` 무한 증가(콘솔 fanout 인덱스가 전체 로그 전제) ② 전체 스트림 구독자가 같은 epoch 에서 오래 끊기면 종결 1024 창 밖을 못 듣는다 → 재개 커서(Master 확인) ③ 틱 `Frame` 안의 주문 이벤트는 원장보다 앞설 수 있다 — 화면 표시용이라 두고, ADR-077 ⑤ 동등성은 주문 항목에 대한 것 ④ 미발행 · 원장 상태의 헬스 노출 자리(Fleet 에 헬스 면 없음) — S5 콘솔과 함께 ⑤ `OrderReceived` 의 `sim_time_ms` NULL ⑥ CI: timescale · Redis 서비스 레그(10/1 리셋 뒤 `.github` 와 함께) ⑦ 원장 복원 작업양식 주문이 InitFleet 명령 사이 틱에 `UnknownJobTemplate` 판정될 틈.
+**S0 뒤 남은 것 (#217)** — ① `FleetCore.event_log` 무한 증가(콘솔 fanout 인덱스가 전체 로그 전제) ~~② 전체 스트림 구독자가 같은 epoch 에서 오래 끊기면 종결 1024 창 밖을 못 듣는다~~ → S0-g 재개 커서로 해소(#218 · 남은 한계: 개발 원장을 비우면(`-ResetLedger`) 상위가 쥔 커서가 새 번호와 섞일 수 있다 — 개발 전용 조작이라 둔다) ③ 틱 `Frame` 안의 주문 이벤트는 원장보다 앞설 수 있다 — 화면 표시용이라 두고, ADR-077 ⑤ 동등성은 주문 항목에 대한 것 ④ 미발행 · 원장 상태의 헬스 노출 자리(Fleet 에 헬스 면 없음) — S5 콘솔과 함께 ⑤ `OrderReceived` 의 `sim_time_ms` NULL ⑥ CI: timescale · Redis 서비스 레그(10/1 리셋 뒤 `.github` 와 함께) ⑦ 원장 복원 작업양식 주문이 InitFleet 명령 사이 틱에 `UnknownJobTemplate` 판정될 틈.
 
 운영 이력 SQLite → `history` hypertable(ADR-056 매체 변경)은 주문 유실과 무관하므로 TASK-169 뒤 별도 조각으로 둔다.
 

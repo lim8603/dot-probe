@@ -395,12 +395,22 @@ enum OrderPriority {
   URGENT = 3;
 }
 
+message StreamOrderStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string order_id = 2;           // 상위의 external_id · 비면 모든 주문
+  uint64 after_seq = 3;          // 재개 커서: 이 seq 뒤의 상태를 원장에서 차례로 다시 보낸 뒤 라이브 · 0 = 여는 스냅샷
+}
+
 message OrderStatus {
   probe.common.MessageEnvelope envelope = 1;
-  string order_id = 2;
+  string order_id = 2;           // Probe 발급 id
+  string external_id = 8;        // 상위가 제출한 id (스트림 메시지를 상위가 짝지을 키)
   OrderState state = 3;
   repeated string linked_mission_ids = 4;
   string error_message = 5;
+  RejectionReason rejection_reason = 6;  // state == ORDER_REJECTED 일 때만
+  CancelKind cancel_kind = 7;            // state == ORDER_CANCELLED 일 때만
+  uint64 seq = 9;                // 관제 원장 순번(ADR-077) · 재시작을 넘어 증가 · 0 = 원장 밖
 }
 
 enum OrderState {
