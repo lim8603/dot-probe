@@ -41,7 +41,7 @@ pub enum NavigationError {
 }
 
 /// Planned path segment — output of navigation algorithms.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NavigationOutput {
     /// Target velocity command for the current cycle.
     pub velocity: VelocityCommand,
@@ -153,7 +153,7 @@ impl NavigationPort for StubNavigation {
     }
 
     fn output(&self) -> NavigationOutput {
-        self.out.clone()
+        self.out
     }
 
     fn set_goal(&mut self, _goal: Pose) -> Result<(), NavigationError> {

@@ -18,53 +18,41 @@ use probe_robot::types::Pose;
 use crate::joystick_thread::SharedJoystickState;
 use crate::thread::{Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
 
-// ── Watch-like channel using Arc<Mutex<Option<T>>> ───────────────────
+// ── Latest-value channel ────────────────────────────────────────────────
 
-/// Sender side of a "latest value" channel.
-///
-/// Latest-value semantics behind a mutex: `send_latest` replaces the stored
-/// value, so an unread value is overwritten and the receiver sees only the
-/// most recent write.
-#[derive(Clone)]
+/// Sender side of a "latest value" channel: an unread value is overwritten and
+/// the receiver sees only the most recent one. Wait-free, no lock.
 pub struct WatchSender<T> {
-    slot: std::sync::Arc<std::sync::Mutex<Option<T>>>,
+    tx: crate::exchange::LatestWriter<Option<T>>,
 }
 
-impl<T> WatchSender<T> {
+impl<T: Copy> WatchSender<T> {
     /// Send the latest value, replacing any unconsumed previous value.
-    pub fn send_latest(&self, value: T) {
-        if let Ok(mut guard) = self.slot.lock() {
-            *guard = Some(value);
-        }
+    pub fn send_latest(&mut self, value: T) {
+        self.tx.publish(Some(value));
     }
 }
 
 /// Receiver side of a "latest value" channel.
 pub struct WatchReceiver<T> {
-    slot: std::sync::Arc<std::sync::Mutex<Option<T>>>,
+    rx: crate::exchange::LatestReader<Option<T>>,
     last: Option<T>,
 }
 
-impl<T: Clone> WatchReceiver<T> {
-    /// Get the latest value (non-blocking). Returns the most recent
-    /// value sent, or the previous one if nothing new.
+impl<T: Copy> WatchReceiver<T> {
+    /// The most recent value sent, or `None` before the first send.
+    /// Wait-free, no lock.
     pub fn latest(&mut self) -> Option<&T> {
-        if let Ok(mut guard) = self.slot.lock()
-            && let Some(val) = guard.take()
-        {
-            self.last = Some(val);
-        }
+        self.last = self.rx.read();
         self.last.as_ref()
     }
 }
 
-/// Create a watch-like channel pair.
-pub fn watch_channel<T: Clone>() -> (WatchSender<T>, WatchReceiver<T>) {
-    let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
-    (
-        WatchSender { slot: slot.clone() },
-        WatchReceiver { slot, last: None },
-    )
+/// Create a latest-value channel pair.
+#[must_use]
+pub fn watch_channel<T: Copy + Send>() -> (WatchSender<T>, WatchReceiver<T>) {
+    let (tx, rx) = crate::exchange::latest(None);
+    (WatchSender { tx }, WatchReceiver { rx, last: None })
 }
 
 // ── Command channel ────────────────────────────────────────────────────
@@ -312,7 +300,7 @@ fn control_loop(
     mut loc_rx: WatchReceiver<LocalizationEstimate>,
     mut nav_rx: WatchReceiver<NavigationOutput>,
     mut per_rx: WatchReceiver<PerceptionOutput>,
-    pose_tx: WatchSender<Pose>,
+    mut pose_tx: WatchSender<Pose>,
     nav_goal_tx: cbc::Sender<NavGoalCommand>,
     manual_input: SharedJoystickState,
 ) {
@@ -455,7 +443,7 @@ fn handle_command(
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn localization_loop(
     mut port: Box<dyn LocalizationPort>,
-    tx: WatchSender<LocalizationEstimate>,
+    mut tx: WatchSender<LocalizationEstimate>,
     shutdown: ShutdownSignal,
 ) {
     let timer = TickTimer::from_ms(port.interval_ms());
@@ -512,7 +500,7 @@ fn localization_loop(
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn navigation_loop(
     mut port: Box<dyn NavigationPort>,
-    tx: WatchSender<NavigationOutput>,
+    mut tx: WatchSender<NavigationOutput>,
     goal_rx: cbc::Receiver<NavGoalCommand>,
     shutdown: ShutdownSignal,
 ) {
@@ -578,7 +566,7 @@ fn navigation_loop(
 #[allow(clippy::needless_pass_by_value, clippy::cast_possible_truncation)]
 fn perception_loop(
     mut port: Box<dyn PerceptionPort>,
-    tx: WatchSender<PerceptionOutput>,
+    mut tx: WatchSender<PerceptionOutput>,
     shutdown: ShutdownSignal,
 ) {
     let timer = TickTimer::from_ms(port.interval_ms());
@@ -641,7 +629,7 @@ mod tests {
 
     #[test]
     fn watch_channel_latest() {
-        let (tx, mut rx) = watch_channel::<u32>();
+        let (mut tx, mut rx) = watch_channel::<u32>();
         assert!(rx.latest().is_none());
 
         tx.send_latest(1);

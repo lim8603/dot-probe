@@ -37,7 +37,7 @@ pub enum PerceptionError {
 }
 
 /// Obstacle map update — output of perception algorithms.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PerceptionOutput {
     /// Nearest obstacle distance in meters. `f64::INFINITY` if none detected.
     pub nearest_obstacle: f64,
@@ -136,7 +136,7 @@ impl PerceptionPort for StubPerception {
     }
 
     fn output(&self) -> PerceptionOutput {
-        self.out.clone()
+        self.out
     }
 }
 

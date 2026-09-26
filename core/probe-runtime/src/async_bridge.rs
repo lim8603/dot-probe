@@ -216,7 +216,7 @@ mod tests {
     async fn bridge_publishes_pose() {
         let (sync_cmd_tx, _sync_cmd_rx) = cbc::bounded::<ControlCommand>(64);
         let (_sync_evt_tx, sync_evt_rx) = cbc::bounded::<RuntimeEvent>(64);
-        let (pose_send, pose_recv) = super::super::control_thread::watch_channel::<Pose>();
+        let (mut pose_send, pose_recv) = super::super::control_thread::watch_channel::<Pose>();
         let shutdown = crate::thread::ShutdownSignal::new();
 
         let handle = spawn(

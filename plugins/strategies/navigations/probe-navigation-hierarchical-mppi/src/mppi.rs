@@ -962,7 +962,7 @@ impl NavigationPort for MppiNavigator {
     }
 
     fn output(&self) -> NavigationOutput {
-        self.last_output.clone()
+        self.last_output
     }
 
     fn set_goal(&mut self, goal: Pose) -> Result<(), NavigationError> {
