@@ -1326,8 +1326,20 @@ impl OrderService for OrderGrpc {
                 _ => false,
             };
             let opened = if resume {
-                feed.replay(after).await
+                let opened = feed.replay(after).await;
+                tracing::info!(
+                    after,
+                    up_to = feed.sent,
+                    "order status stream resumed from the ledger"
+                );
+                opened
             } else {
+                if after > 0 {
+                    tracing::info!(
+                        after,
+                        "order status cursor not resumable: opening with the snapshot"
+                    );
+                }
                 feed.snapshot().await
             };
             if !opened {
