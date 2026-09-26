@@ -1,6 +1,7 @@
 # 로봇 상태 = 상태 제어 + 알람 제어 (설계 초안 · **승인 #220 → ADR-079**)
 
 - 성격: **ADR 후보** — 로봇 런타임의 상태 모델을 장기적으로 규정한다. 승인되면 ADR 로 승격한다.
+- 근거 코드: Master 가 이전에 개발한 아키텍처(C++ · 원본은 `imported_context/` 보관) · `core/probe-robot` · `core/probe-runtime` · `core/probe-alarm`
 
 ## 2. Probe 지금
 
