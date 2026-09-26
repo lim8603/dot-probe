@@ -157,6 +157,7 @@ use crate::entities::{
         sw_instances::SwInstanceRow,
         sw_instances::UpsertSwInstance,
         sw_operations::ControlRequest,
+        sw_operations::RestartOptionRequest,
         sw_operations::InstallRequest,
         // Discovery and approval. A `ToSchema` type left unregistered here would push
         // the client into mirroring it by hand — the kind of drift the generated

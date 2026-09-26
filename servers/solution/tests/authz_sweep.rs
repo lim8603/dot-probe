@@ -249,6 +249,11 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     // shares the rung for now.
     ("POST", "/sw-instances/{id}/observe", Tier::Administrator),
     ("POST", "/sw-instances/{id}/control", Tier::Administrator),
+    (
+        "PUT",
+        "/sw-instances/{id}/restart-option",
+        Tier::Administrator,
+    ),
     ("POST", "/sw-instances/{id}/install", Tier::Administrator),
     // Only force-stop sits a rung higher: `require_force_stop` narrows it to
     // Developer. A graceful operation asks for a safety verdict and honors a
@@ -504,6 +509,9 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         // extractor answers 422 **before** the gate. Give a value from the vocabulary
         // to reach the gate (the install does not exist, so it then dies with 404).
         ("POST", "/sw-instances/{id}/control") => Some(json!({ "verb": "Stop" })),
+        ("PUT", "/sw-instances/{id}/restart-option") => {
+            Some(json!({ "restart_policy": "on_failure" }))
+        }
         ("POST", "/sw-instances/{id}/install") => {
             Some(json!({ "package_id": uuid::Uuid::nil(), "version": "0.0.0" }))
         }

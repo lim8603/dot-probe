@@ -56,6 +56,7 @@ fn state_label(state: i32) -> &'static str {
         Ok(pb::SoftwareState::SoftwareStopped) => "Stopped",
         Ok(pb::SoftwareState::SoftwareUnresponsive) => "Unresponsive",
         Ok(pb::SoftwareState::SoftwareUnreachable) => "Unreachable",
+        Ok(pb::SoftwareState::SoftwareCrashLoop) => "CrashLoop",
         _ => "Unknown",
     }
 }
@@ -117,6 +118,37 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
         .bind(&managed.version)
         .execute(pool)
         .await?;
+
+        // The same family at another version: the agent moved it (an install, or a rollback
+        // it did on its own after a crash loop). The row follows to that release's build
+        // for the same OS.
+        let result = if result.rows_affected() == 0 {
+            sqlx::query(
+                "UPDATE sw_instances si
+                    SET artifact_id = na.id, state = $1, last_seen_at = now(), updated_at = now()
+                   FROM sw_instances ag,
+                        sw_release_artifacts ca
+                        JOIN sw_releases cr ON cr.id = ca.release_id
+                        JOIN sw_packages p ON p.id = cr.package_id,
+                        sw_release_artifacts na
+                        JOIN sw_releases nr ON nr.id = na.release_id
+                  WHERE si.artifact_id = ca.id
+                    AND ag.agent_id = $2
+                    AND (si.id = ag.id OR si.agent_instance_id = ag.id)
+                    AND p.name = $3
+                    AND nr.package_id = p.id
+                    AND nr.version = $4
+                    AND na.os = ca.os",
+            )
+            .bind(state_label(managed.state))
+            .bind(&frame.agent_id)
+            .bind(&managed.package_name)
+            .bind(&managed.version)
+            .execute(pool)
+            .await?
+        } else {
+            result
+        };
 
         if result.rows_affected() == 0 {
             // Reported something the ledger does not have. Do not create it — that would
@@ -217,7 +249,10 @@ impl AgentReportingService for AgentReporting {
             }
 
             match apply_frame(&self.pool, &frame).await {
-                Ok(_) => accepted_frames += 1,
+                Ok(_) => {
+                    accepted_frames += 1;
+                    resend_drifted_options(&self.pool, &frame);
+                }
                 // **The stream is not closed.** Closing the connection on one frame's DB
                 // error would send the agent into a reconnect storm, and the whole host would
                 // vanish from view meanwhile.
@@ -234,6 +269,68 @@ impl AgentReportingService for AgentReporting {
             accepted_frames,
         }))
     }
+}
+
+/// Installs on this host whose restart option differs from what the agent reports it holds:
+/// `(install id, the ledger's option)`. An unstated option on the wire is no drift.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn restart_drift(
+    pool: &PgPool,
+    frame: &pb::HealthReport,
+) -> Result<Vec<(uuid::Uuid, String)>, sqlx::Error> {
+    let rows: Vec<(uuid::Uuid, String, String)> = sqlx::query_as(
+        "SELECT si.id, p.name, si.restart_policy
+           FROM sw_instances si
+           JOIN sw_instances ag ON ag.id = COALESCE(si.agent_instance_id, si.id)
+           JOIN sw_release_artifacts a ON a.id = si.artifact_id
+           JOIN sw_releases r ON r.id = a.release_id
+           JOIN sw_packages p ON p.id = r.package_id
+          WHERE ag.agent_id = $1",
+    )
+    .bind(&frame.agent_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, package, ledger)| {
+            let reported = frame
+                .managed
+                .iter()
+                .find(|m| m.package_name == package)?
+                .restart_policy;
+            (reported != pb::RestartPolicy::Unspecified as i32
+                && reported
+                    != crate::entities::sw_operations::restart_policy_to_proto(&ledger) as i32)
+                .then_some((id, ledger))
+        })
+        .collect())
+}
+
+/// Sends the ledger's restart option again where the agent holds another — after an install,
+/// an agent restart or a change it missed. Off the report stream: a slow agent must not hold
+/// the frames up.
+fn resend_drifted_options(pool: &PgPool, frame: &pb::HealthReport) {
+    let pool = pool.clone();
+    let frame = frame.clone();
+    tokio::spawn(async move {
+        let drift = match restart_drift(&pool, &frame).await {
+            Ok(drift) => drift,
+            Err(e) => {
+                tracing::warn!(error = %e, "restart option drift not checked");
+                return;
+            }
+        };
+        for (id, policy) in drift {
+            let Ok(target) = crate::entities::sw_operations::resolve(&pool, id).await else {
+                continue;
+            };
+            let sent = crate::entities::sw_operations::send_restart_option(&target, &policy).await;
+            tracing::info!(instance = %id, %policy, sent, "restart option sent again to the host agent");
+        }
+    });
 }
 
 #[cfg(test)]

@@ -1327,6 +1327,11 @@ export interface components {
         RepublishVersion: {
             crs: components["schemas"]["CrsParams"];
         };
+        /** @description The restart option the screen sends. */
+        RestartOptionRequest: {
+            /** @description `off`, `on_failure` or `on_failure_rollback`. */
+            restart_policy: string;
+        };
         /** @description Body of `GET /robot-catalog`: the three lists the model form is built from. */
         RobotCatalog: {
             batteries: string[];
@@ -2031,6 +2036,11 @@ export interface components {
             release_id: string;
             release_version: string;
             /**
+             * @description What the host agent does when it dies on its own: `off`, `on_failure` or
+             *     `on_failure_rollback`.
+             */
+            restart_policy: string;
+            /**
              * Format: uuid
              * @description The robot this install belongs to. When both this and `equipment_id` are empty, the host is
              *     not a machine at all, as with the fleet server or the order simulator (ADR-048).
@@ -2083,6 +2093,8 @@ export interface components {
              * @description The row's own column: unlike the view's effective value, it is empty on inheriting rows.
              */
             organization_id?: string | null;
+            /** @description What the host agent does when it dies on its own. */
+            restart_policy: string;
             /** Format: uuid */
             robot_instance_id?: string | null;
             source: string;

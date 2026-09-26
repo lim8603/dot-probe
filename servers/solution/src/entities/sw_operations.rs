@@ -235,6 +235,79 @@ async fn current(state: &AppState, id: Uuid) -> ApiResult<Response> {
     Ok(json_with_etag(row.updated_at, row))
 }
 
+/// The restart options an install can hold.
+pub(crate) const RESTART_POLICIES: [&str; 3] = ["off", "on_failure", "on_failure_rollback"];
+
+/// The restart option the screen sends.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RestartOptionRequest {
+    /// `off`, `on_failure` or `on_failure_rollback`.
+    pub restart_policy: String,
+}
+
+/// The wire value of a ledger restart option.
+pub(crate) fn restart_policy_to_proto(raw: &str) -> pb::RestartPolicy {
+    match raw {
+        "off" => pb::RestartPolicy::RestartOff,
+        "on_failure_rollback" => pb::RestartPolicy::RestartOnFailureRollback,
+        _ => pb::RestartPolicy::RestartOnFailure,
+    }
+}
+
+/// Sends an install's restart option to its host agent; false when the agent did not take it.
+pub(crate) async fn send_restart_option(target: &Target, restart_policy: &str) -> bool {
+    let Some(mut client) = connect(target).await else {
+        return false;
+    };
+    client
+        .configure(pb::ConfigureCommand {
+            envelope: None,
+            package_name: target.package_name.clone(),
+            restart_policy: restart_policy_to_proto(restart_policy) as i32,
+        })
+        .await
+        .is_ok_and(|ack| ack.into_inner().accepted)
+}
+
+/// `PUT /sw-instances/{id}/restart-option`: what the host agent does when this install dies on
+/// its own. Saved first and sent at once; an agent that does not answer now gets
+/// it when its next report shows the old option.
+#[utoipa::path(
+    put, path = "/api/v1/sw-instances/{id}/restart-option",
+    params(("id" = Uuid, Path, description = "Install id")),
+    request_body = RestartOptionRequest,
+    responses(
+        (status = 200, description = "The install with its new option"),
+        (status = 400, description = "Not one of the three options"),
+        (status = 404, description = "No such install"),
+        (status = 409, description = "The install is not tied to a host agent"),
+    ),
+    tag = "sw-instances"
+)]
+async fn set_restart_option(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    user: crate::auth::AuthUser,
+    Json(body): Json<RestartOptionRequest>,
+) -> ApiResult<Response> {
+    crate::auth::require_sw_install(&user)?;
+    if !RESTART_POLICIES.contains(&body.restart_policy.as_str()) {
+        return Err(ApiError::BadRequest(format!(
+            "restart_policy must be one of {RESTART_POLICIES:?}"
+        )));
+    }
+    let target = resolve(&state.pool, id).await?;
+    sqlx::query("UPDATE sw_instances SET restart_policy = $1, updated_at = now() WHERE id = $2")
+        .bind(&body.restart_policy)
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    if !send_restart_option(&target, &body.restart_policy).await {
+        tracing::warn!(instance = %id, "restart option saved; the host agent gets it on its next report");
+    }
+    current(&state, id).await
+}
+
 /// Operation the screen sends.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ControlRequest {
@@ -399,6 +472,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/sw-instances/{id}/observe", post(observe_one))
         .route("/sw-instances/{id}/control", post(control_one))
+        .route(
+            "/sw-instances/{id}/restart-option",
+            axum::routing::put(set_restart_option),
+        )
         .route("/sw-instances/{id}/force-stop", post(force_stop_one))
         .route("/sw-instances/{id}/install", post(install_one))
 }

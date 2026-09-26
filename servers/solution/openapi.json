@@ -2623,6 +2623,19 @@
           }
         }
       },
+      "RestartOptionRequest": {
+        "type": "object",
+        "description": "The restart option the screen sends.",
+        "required": [
+          "restart_policy"
+        ],
+        "properties": {
+          "restart_policy": {
+            "type": "string",
+            "description": "`off`, `on_failure` or `on_failure_rollback`."
+          }
+        }
+      },
       "RobotCatalog": {
         "type": "object",
         "description": "Body of `GET /robot-catalog`: the three lists the model form is built from.",
@@ -3847,7 +3860,8 @@
           "package_id",
           "package_name",
           "release_version",
-          "target_device_type"
+          "target_device_type",
+          "restart_policy"
         ],
         "properties": {
           "agent_id": {
@@ -3974,6 +3988,10 @@
           "release_version": {
             "type": "string"
           },
+          "restart_policy": {
+            "type": "string",
+            "description": "What the host agent does when it dies on its own: `off`, `on_failure` or\n`on_failure_rollback`."
+          },
           "robot_instance_id": {
             "type": [
               "string",
@@ -4015,7 +4033,8 @@
           "source",
           "state",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "restart_policy"
         ],
         "properties": {
           "agent_id": {
@@ -4088,6 +4107,10 @@
             ],
             "format": "uuid",
             "description": "The row's own column: unlike the view's effective value, it is empty on inheriting rows."
+          },
+          "restart_policy": {
+            "type": "string",
+            "description": "What the host agent does when it dies on its own."
           },
           "robot_instance_id": {
             "type": [

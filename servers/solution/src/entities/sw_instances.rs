@@ -99,12 +99,13 @@ const SOURCES: [&str; 2] = ["Manual", "Discovered"];
 
 /// Remotely observed state. The default is `Unknown`: a row registered by hand has not been
 /// observed by any agent yet, and nothing unobserved is recorded as `Running`.
-const STATES: [&str; 5] = [
+const STATES: [&str; 6] = [
     "Unknown",
     "Running",
     "Stopped",
     "Unresponsive",
     "Unreachable",
+    "CrashLoop",
 ];
 
 /// What this host is. A different axis from the package's `target_device_type`: that one says
@@ -167,6 +168,9 @@ pub struct SwInstance {
     pub robot_serial_number: Option<String>,
     /// Equipment name.
     pub equipment_name: Option<String>,
+    /// What the host agent does when it dies on its own: `off`, `on_failure` or
+    /// `on_failure_rollback`.
+    pub restart_policy: String,
 }
 
 /// Base table row, returned by writes: the view is read-only, so `RETURNING *` cannot give the
@@ -196,6 +200,8 @@ pub struct SwInstanceRow {
     pub updated_at: DateTime<Utc>,
     pub robot_instance_id: Option<Uuid>,
     pub equipment_id: Option<Uuid>,
+    /// What the host agent does when it dies on its own.
+    pub restart_policy: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

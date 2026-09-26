@@ -15,7 +15,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_proto::agent as pb;
-use probe_solution_server::agent_reporting::{apply_frame, fingerprint_is_stale};
+use probe_solution_server::agent_reporting::{apply_frame, fingerprint_is_stale, restart_drift};
 
 mod common;
 use common::{Fixture, fixture, name};
@@ -270,4 +270,150 @@ async fn the_key_is_the_agent_id_not_the_host_name() {
         .await
         .expect("read back");
     assert_eq!(state, "Running");
+}
+
+/// A host agent with one supervised family released twice; returns
+/// `(agent key, host, family, supervised row, artifact of 1.9.0, artifact of 2.0.0)`, the row on
+/// 2.0.0.
+async fn two_versions(
+    fx: &Fixture,
+) -> (String, String, String, uuid::Uuid, uuid::Uuid, uuid::Uuid) {
+    let agent_artifact = seed_artifact(fx, &name("probe-agent"), "1.0.0").await;
+    let family = name("fleet");
+    let newer = seed_artifact(fx, &family, "2.0.0").await;
+    let package_id: uuid::Uuid = sqlx::query_scalar(
+        "SELECT r.package_id FROM sw_release_artifacts a JOIN sw_releases r ON r.id = a.release_id WHERE a.id = $1",
+    )
+    .bind(newer)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let older_release: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.9.0') RETURNING id",
+    )
+    .bind(package_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let older: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, 'linux', $2, 'sig', '/dev/null') RETURNING id",
+    )
+    .bind(older_release)
+    .bind(uuid::Uuid::new_v4().simple().to_string())
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+
+    let agent_key = format!("agent-{}", uuid::Uuid::new_v4().simple());
+    let host = name("host");
+    let agent_row: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_kind, agent_id)
+         VALUES ($1, $2, 'Server', $3) RETURNING id",
+    )
+    .bind(agent_artifact)
+    .bind(&host)
+    .bind(&agent_key)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let row: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_kind, agent_instance_id)
+         VALUES ($1, $2, 'Server', $3) RETURNING id",
+    )
+    .bind(newer)
+    .bind(&host)
+    .bind(agent_row)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    (agent_key, host, family, row, older, newer)
+}
+
+/// An agent that went back a version on its own reports the older version: the
+/// row follows to that release's build instead of leaving the ledger on the version that no
+/// longer runs. A crash loop is a state the ledger holds.
+#[tokio::test]
+async fn a_version_the_agent_moved_to_and_a_crash_loop_land_on_the_row() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (agent_key, host, family, row, older, _) = two_versions(&fx).await;
+    let report = |state: pb::SoftwareState| {
+        frame(
+            &agent_key,
+            &host,
+            vec![pb::ManagedSoftware {
+                package_name: family.clone(),
+                version: "1.9.0".to_owned(),
+                state: state as i32,
+                ..Default::default()
+            }],
+        )
+    };
+
+    apply_frame(&fx.pool, &report(pb::SoftwareState::SoftwareRunning))
+        .await
+        .unwrap();
+    let (artifact, state): (uuid::Uuid, String) =
+        sqlx::query_as("SELECT artifact_id, state FROM sw_instances WHERE id = $1")
+            .bind(row)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!((artifact, state.as_str()), (older, "Running"));
+
+    apply_frame(&fx.pool, &report(pb::SoftwareState::SoftwareCrashLoop))
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM sw_instances WHERE id = $1")
+        .bind(row)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "CrashLoop");
+}
+
+/// The ledger owns the restart option; an agent holding another is found so it can be sent
+/// again. An unstated option on the wire is no drift.
+#[tokio::test]
+async fn an_agent_holding_another_restart_option_is_a_drift() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (agent_key, host, family, row, _, _) = two_versions(&fx).await;
+    let holding = |policy: pb::RestartPolicy| {
+        frame(
+            &agent_key,
+            &host,
+            vec![pb::ManagedSoftware {
+                package_name: family.clone(),
+                version: "2.0.0".to_owned(),
+                state: pb::SoftwareState::SoftwareRunning as i32,
+                restart_policy: policy as i32,
+                ..Default::default()
+            }],
+        )
+    };
+
+    assert_eq!(
+        restart_drift(&fx.pool, &holding(pb::RestartPolicy::RestartOff))
+            .await
+            .unwrap(),
+        vec![(row, "on_failure".to_owned())]
+    );
+    assert!(
+        restart_drift(&fx.pool, &holding(pb::RestartPolicy::RestartOnFailure))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        restart_drift(&fx.pool, &holding(pb::RestartPolicy::Unspecified))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
