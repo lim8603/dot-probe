@@ -26,7 +26,7 @@
 | 공식 산출물 문서 언어 | 한국어 |
 | 마지막 갱신일 | 2026-09-26 (#220 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-26_003.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-09-26_003.md (#220) · session_2026-09-26_002.md (#219) · session_2026-09-26_001.md (#218) · session_2026-09-25_004.md (#217) |
+| 참조 세션 로그 | session_2026-09-26_003.md (#220) · session_2026-09-26_002.md (#219) · session_2026-09-26_001.md (#218) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,14 +43,13 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #219(2026-09-26): Fleet 종료 시퀀스(R4)와 에이전트 재기동 · 반복 죽음 격리(R12)를 세우고 드릴로 확인했다. 알람 · 거부 사유 · 임무 이름이 사용자 언어로 보이고 언어는 사람마다 저장된다(TASK-196 Done). PROP-002 는 D2 풀 설정 · D3 cargo-deny 까지 — 다음 = D1 테스트 격리(A안: 공용 임시 DB 도우미).**
+**Build Phase — #220(2026-09-26): 로봇 쪽 실시간 경로를 세웠다 — 실시간 설정(`[realtime]`) · 운영 코드 잠금 0(잠금 없는 교환 도구 · loom) · 절대 기한 주기(Linux 1 s 당 0.1 ms). ADR-079 로 로봇 상태를 상태 제어 + 알람 제어로 정했다. 다음 = Docker 티어 분리 안건 → TASK-195 P3 나머지(`tick_into` · `rtrb` 큐 · 알람 비트맵) → P4.**
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
 - **#219** — 디자인 회신 29 · 30 반입 · 예외 대기 = 주문 + 미션 두 층(S4b) · **TASK-193 R4** 종료 시퀀스(`RequestStop` · ADR-048 Am.2 · Fleet 하위 축) · **R12** 에이전트 재기동 · 반복 죽음 · 자동 롤백 옵션 · 부팅 격리(`restart_suspect`) · 드릴 · 리뷰 003(실결함 4) · **B84 종결**(보고에서 설치본 행 삽입 · ADR-047 Am.1) · **TASK-196 Done**(알람 코드 + 값 · `users.language` · `reason_code` ADR-048 Am.3 · 설치 경로 · 임무 이름) · **PROP-002 D2 · D3** · D1 = A안. 〔함정〕 방화벽 알림 끄기는 프로필별(이 PC = Public) · 테스트 exe 이름 = cargo 해시(기능 조합마다 새 이름) · `review.py pull` 은 HEAD 의 `> 처리 =` 줄을 본다.
 - **#218** — 리뷰 006 · 001 · 002 처리 · **TASK-169** S0-g 재개 커서 · S1 예외 대기 · S3 재개 · S4 사람 종결 · S2 상위 보고 두 칸(종결 사유 · 짐 위치) · **재시작 = 부팅 · 종료 시퀀스**(TASK-193 신설 · Master 「시작/재시작 구분 없이」) · **이중화**(메인 · 백업 · 승격 = 부팅 시퀀스 · 다수결 리스 = 활성 · 대기 · 감시자 Solution · 에이전트 = 자원 에이전트 · `FLEET_HA` · DB 배치 a/b) · **시간 동기화**(TASK-194 · T0 = 녹화 구간 번호 · 단조 회전 · 보존 가드 · JWT leeway · 에이전트 수신 순번) · **ADR-078** PREEMPT_RT → TASK-195 · MS-014 · PROP-002 · 004 재스케줄 · **R1** 실행 기록(`ledger.fleet_runs` · `fleet_unclean_stop`) · **R2** 부팅 단계(인계 전 접수 `UNAVAILABLE` · 되찾기 창 = 인계부터 · `GET /status`) · **R3** `RequestHandover`(Solution 이 직전 솔루션 / 최근 Running 을 인계) · 로컬 스택 드릴 · Master 질문 「fleet 은 agent 가 띄우나」 → 에이전트 실사 네 구멍 · **D6** 정지 경로. 〔함정〕 로컬 스택 스크립트가 Bash 파이프를 잡아 끝나지 않는다(로그로 확인) · heredoc 치환 스크립트가 백슬래시 줄끝 앵커를 못 맞춤(→ Edit).
-- **#217** — 푸시(255) · **리뷰 005 처리**(analyst 여섯 병렬 · 실결함 10: OTA 크기 초과 · 같은 릴리즈 동시 Stage · conduit 로봇 중복 등록 · 첫 부팅 테스트 조용한 skip · SPDX 괄호 · CA 키 불일치 발급 · Stub 계약 넷) · **TASK-169 설계 확정**(`TASK-169_design.md` — 미션이 끝나는 한 곳에서 짐 판단 · 원인이 붙은 예외 대기 · 최저 등급 = 재개 확인 한 축 · 사유 · 단계 · 짐 위치 세 칸 · 정지 때 승계 옵션) · **최상위 원칙 「오더를 잃지 않는다」 → PROP-005 개정 승인 → ADR-077**(한 인스턴스 `ledger` + `history` · 적고 나서 수락 · outbox · Redis 는 커밋된 원장 행만 · DB 없으면 접수 거절) · **S0 여섯 조각 Done**(`probe-timescale` 5433 · 멱등 재전송 · 재시작 복원 33건 드릴 · 보존 90일 · 노출 기한 벽시계 고정 · Redis 시간 trim · 키 유지) · 곁가지(중복이 원래 주문을 거절로 덮음 · Dropped 침묵 · 빈 작업양식 / 빈 target 이 InitFleet 전체 거절 · order-sim id 재사용 · 승격 게이트 `job_templates_have_steps` = ADR-076 첫 코드 경로). 〔함정〕 `-Plaintext -NoBuild` 가 테스트 빌드로 TLS 전용이 된 `solution-serve.exe` 를 씀(로컬 스택이 이제 생존 확인) · 실행 중 서버 exe 가 기본 target 을 잠가 에이전트가 `target/s0e`(14 GB)를 만듦 — 삭제는 Master 가 거부.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -80,7 +79,9 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#219 · 스케줄 확정)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → ~~③ PROP-002 D1 = A안~~ ✅(#220 공용 임시 DB 도우미 `scratch_database()` · 두 테스트) → **④ TASK-195** ~~P1 실사 · P2 프로세스 설정~~ ✅(#220) → **P3 잠금 없는 교환 · P4 강제 장치** ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
+**▶ 먼저 (#220 Master)** — **Docker 컨테이너 티어 분리**: 지금 compose 프로젝트 `probe-data-tier` 하나(DB · Redis · InfluxDB · Grafana)뿐이고, 오늘의 Linux 실시간 드릴 컨테이너(`probe-rt-drill` · 볼륨 `probe-rt-target`)는 어디에도 속하지 않는다. 권고 = data tier 유지 · **test tier 신설**(한 번 돌고 끝나는 검증 — `rust:1.96-slim` + `SYS_NICE` + 드릴을 `docker compose run`) · execution tier(우리 서버를 컨테이너로)는 B43 과 함께. 결정 뒤 `probe-rt-drill` 정리.
+
+**▶ 다음 (#219 · 스케줄 확정 · #220 갱신)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → ~~③ PROP-002 D1 = A안~~ ✅(#220 공용 임시 DB 도우미 `scratch_database()` · 두 테스트) → **④ TASK-195** ~~P1 실사 · P2 프로세스 설정~~ ✅(#220) → **P3 잠금 없는 교환 · P4 강제 장치** ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -186,7 +187,6 @@
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
 - **#220 (2026-09-26)** — PROP-002 D1 Done: `servers/solution/tests/common/mod.rs` `scratch_database()` → `ScratchDb`(삭제는 `Drop` · 패닉에도 남지 않음). 전역 상태를 단언하는 테스트만 이것을 쓴다. 두 번째 소비자 = 1.0.0 마이그레이션 통합본 검증(#197). TASK-195 P1 실사(`tasks/TASK-195_p1_audit.md`) · P2 `realtime.rs`(`f5a089a6` · `[realtime] mode` auto/required/off). P3 = 교환 도구(`exchange.rs` · loom) · 운영 코드 잠금 0 · 절대 기한 주기(Linux 드릴 1.000099 s / 1 s). ADR-079 승인(로봇 상태 = 상태 제어 + 알람 제어). **다음 = P3 나머지(`tick_into` · `rtrb` 큐 · 알람 비트맵) → P4.** Master 판단 대기 셋 = 조이스틱 등급 · attachment 자리 · 소프트웨어 E-Stop 이 안전 스레드에 안 닿음(실사 §7). Linux 검증 = Docker `rust:1.96-slim` + 볼륨 `probe-rt-target`.
-- **#219 (2026-09-26)** — 모두 커밋 · 푸시(`[skip ci]`). ~~다음 세션은 PROP-002 D1 A안부터~~(#220 Done): `servers/solution/tests/common/mod.rs` 에 임시 DB 도우미(`TEST_DATABASE_URL` 서버에 새 DB · 마이그레이션 · 끝나면 DROP · DB 없으면 스킵 · `PROBE_REQUIRE_DB` 면 단언) → `auth.rs` 의 `bootstrap_seeder_noops_while_an_active_admin_exists`(경합) · `first_boot_seeds_both_bootstrap_seats`(손으로 만든 임시 DB)를 옮긴다. 측정 = 새 DB + 마이그레이션 81 ≈ 1.4 s. 그 뒤 ④ TASK-195. 미확인 둘: 임무 이름 화면(다음 로컬 스택) · Solution 의 ack → `Refused` 옮김(R5 드릴). 하위 축 수동 호출 = `~/go/bin/grpcurl.exe -plaintext -import-path proto -proto managed_sw.proto`. 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 필요.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
@@ -226,8 +226,6 @@
 **#219 (2026-09-26)**: **예외 대기 = 주문(집계) + 미션(개별) 두 층 · 조작 입구 = 미션 · 결합 그룹으로 번지는 범위는 `CouplingConstraint`**(군집 = 단체줄넘기 — 그룹 전체 · 릴레이 · 독립 = 그 미션만) — Master 모델 · TASK-169 설계 §2-b · S4b. · **R4 Q1~Q3 · R12 Q1~Q4 = 권고대로**(Fleet `QuerySafety` = 도는 미션 · 충전 없을 때만 · 새 설치본 = 재기동 · 10분 3번 초과 = 반복 죽음 · 격리 = 예외 대기) · **재기동 옵션 = 끔 / 재기동 / 재기동 + 자동 롤백 한 번**(Solution 이 설정 주인) · **B84 = 보고에서 삽입**(승인된 에이전트 · 카탈로그 빌드만) · **TASK-196** 알람 = 코드 + 값 · 언어 = 로그인 사용자 설정 · 번역 못 하는 글은 원문 · 설치 경로 거부 · 임무 이름도 코드 + 값 · **PROP-002 D1 = A안**(`#[sqlx::test]` 대신 `TEST_DATABASE_URL` · 스킵 관례를 따르는 공용 임시 DB 도우미 · 자기 DB 가 필요한 테스트에만).
 
 **#218 (2026-09-26)**: **`StreamOrderStatus` 에 원장 `seq` 싣기 = Master 승인**(→ S0-g · `after_seq` 재개) · **순서 = TASK-169 먼저, PROP-003 둘째 조각은 그 뒤**(Master 위임 → AI 판단: 주문 유실과 무관 · 탈출구 있음 · 전제가 B44 · B46 · B87 과 한 뿌리). · **재시작 = 부팅 시퀀스 하나 · 종료 시퀀스 하나**(TASK-193 D1~D5 · 인계는 Fleet 이 Solution 에 청함 · 종료 때 로봇에 명령 안 함 · 인계 기한 30 s · 현장 구성은 기한 뒤에도 진행 안 함) · **이중화**(H1 active-standby · H2 자동 전환 옵션 기본 off · H3 비동기 복제 금지 · H4 다수결 리스 · 잃으면 멈춤(이중화 구성만) · DB 배치 a/b · W1 감시자 = Solution + 에이전트 · W2 뒤처진 동안만 보류 · W3 옛 활성은 대기로만) · **시간 동기화 = 에이전트 담당 · 허용 오차는 Solution 설정 · 에이전트는 기본 구성** · **ADR-078 주행 서버 Linux + PREEMPT_RT**(할당 · 잠금 제한 · EtherCAT > CANopen > CAN · RT 기본값은 RT 타겟에서만 자동) · **D6 정지 경로 = OS 신호 + 에이전트의 선택 정상 정지 RPC**.
-
-**#217 (2026-09-26)**: **최상위 원칙 「오더를 잃지 않는다」**(삭제돼 무응답 · 왔는지도 모름 = 상위 계약 위반) · **PROP-005 승인 → ADR-077**(관제 인스턴스당 TimescaleDB 하나 · `ledger` 권위 원장 + `history` 재구축 가능 인덱스 · 적고 나서 수락 · 커밋된 이벤트만 상위 · Redis(outbox) · DB 없으면 제어 계속 · 접수 거절 · 원장 보존 90일 현장 설정 · RDB = 주문 행 + 상태 컬럼 + `order_events` 같은 트랜잭션) · **ADR-051 D1 기본값 = 영속** · ADR-003 Am.2 · **TASK-169 설계**: 사람이 목적지로 가져감 = `COMPLETED` + 위치 · 최저 등급 축 = 재개 확인 옵션과 한 축(기본 L2) · 사유(`EndReason` 신설) · 단계(`CancelKind` 유지 · `Unknown` 추가 안 함) · 짐 위치 세 칸 · 정지 때 예외 대기 = 옵션(승계 기본 / 대기) · 월드 교체는 예외 대기를 기다리지 않음 · 옵션 자리 = `policy_json` · **S0-b 중복 = 같은 내용이면 같은 영수증 · 다른 내용이면 그 제출만 거절**.
 
 > ADR 전체 목록 · 상태 · 번복 이력 = **[adr_registry.md](../03_design_artifacts/adr_registry.md)** (ADR-001~079). 그 이전 결정 요약 = 세션 색인 → 원문.
 
