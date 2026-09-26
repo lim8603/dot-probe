@@ -16,19 +16,20 @@
 ## 3. 제안
 
 ```mermaid
-flowchart LR
-  subgraph Src["원천 (장치 스레드 · 안전 입력 · 런타임 · 시스템)"]
-    D1["alarms.set(code, on)<br/>잠금 없음 · 할당 없음"]
-  end
-  D1 --> BM["활성 비트맵<br/>AtomicU64 워드 배열<br/>(코드 = 비트 인덱스)"]
-  subgraph Boot["기동 때 한 번"]
-    TBL["알람 표 = 카탈로그 기본값<br/>+ 모델 설정 덮어쓰기<br/>(등급 · 디바운스 · 만료)"]
-  end
+graph TB
+  SRC["원천<br/>장치 스레드 · 안전 입력<br/>런타임 · 시스템"]
+  BM["활성 비트맵<br/>코드 = 비트<br/>잠금과 할당 없음"]
+  TBL["알람 표 · 기동 때 한 번<br/>카탈로그 기본값<br/>+ 모델 설정"]
+  SAF["안전 스레드 · 매 주기<br/>스캔 · 디바운스 · 만료<br/>→ 최고 등급"]
+  SNAP["스냅샷 한 값<br/>등급 · 봉투<br/>활성 비트맵 · 대표 코드"]
+  CTL["상태 제어 · 제어 스레드<br/>등급 → 행동 표"]
+  UP["상위 보고 · 비실시간<br/>Fleet AlarmManager"]
+  SRC -->|"alarms.set 코드, 켬/끔"| BM
+  BM --> SAF
   TBL --> SAF
-  BM --> SAF["안전 스레드 (매 주기)<br/>비트맵 스캔 → 최고 등급<br/>디바운스 · 만료 적용"]
-  SAF --> SNAP["스냅샷 (한 값)<br/>등급 · 봉투 · 수요<br/>활성 비트맵 사본 · 대표 코드"]
-  SNAP --> CTL["상태 제어 (제어 스레드)<br/>등급 → 행동 표"]
-  SNAP --> UP["상위 보고 (비실시간)<br/>활성 코드 → Fleet AlarmManager"]
+  SAF --> SNAP
+  SNAP --> CTL
+  SNAP --> UP
 ```
 
 **등급 → 행동 표 (상태 제어가 한 곳에서 갖는다)**
