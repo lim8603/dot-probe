@@ -1,5 +1,7 @@
 //! Mission aggregate root — structured operator intent over a [`TaskDag`].
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -55,10 +57,19 @@ impl MissionState {
 /// resolved by plugins from the task specs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MissionSpec {
-    /// Human-facing mission name.
+    /// Human-facing mission name, in English; the console reads it when it has no words for
+    /// `name_code`.
     pub name: String,
     /// The original mission JSON, preserved verbatim.
     pub source: Value,
+    /// Stable code the console words the name from, in the viewer's language. `None` for a
+    /// name with no words to translate (a transport is named by its payload and places) and
+    /// for missions recorded before names carried one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_code: Option<String>,
+    /// The values `name_code` is filled with.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub name_params: BTreeMap<String, String>,
 }
 
 impl MissionSpec {
@@ -68,7 +79,17 @@ impl MissionSpec {
         Self {
             name: name.into(),
             source: Value::Null,
+            name_code: None,
+            name_params: BTreeMap::new(),
         }
+    }
+
+    /// Attach the code and values the console words the name from.
+    #[must_use]
+    pub fn with_name_code(mut self, code: &str, params: BTreeMap<String, String>) -> Self {
+        self.name_code = Some(code.to_owned());
+        self.name_params = params;
+        self
     }
 
     /// Attach the original mission JSON.

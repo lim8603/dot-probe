@@ -624,7 +624,7 @@
               "string",
               "null"
             ],
-            "description": "Alarm code of an `AlarmRaised` frame: the console words the sentence from\nit and falls back to `detail`."
+            "description": "Code the console words `detail` from, falling back to `detail`: the alarm\ncode of an `AlarmRaised` frame, or the mission name's code of a mission\nframe."
           },
           "detail": {
             "type": [
@@ -663,7 +663,7 @@
               "object",
               "null"
             ],
-            "description": "Values the alarm sentence is filled with; `None` when the alarm has none.",
+            "description": "Values the code is filled with; `None` when it has none.",
             "additionalProperties": {
               "type": "string"
             },

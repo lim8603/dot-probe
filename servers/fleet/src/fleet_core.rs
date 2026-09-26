@@ -2444,7 +2444,15 @@ impl FleetCore {
             "park": park,
         });
         Mission::new(
-            MissionSpec::new(format!("SW 업데이트 {release_id} → {serial}")).with_source(source),
+            MissionSpec::new(format!("SW update {release_id} → {serial}"))
+                .with_name_code(
+                    "sw_update_robot",
+                    alarm_params([
+                        ("release", release_id.to_owned()),
+                        ("robot", serial.to_owned()),
+                    ]),
+                )
+                .with_source(source),
             dag,
         )
     }

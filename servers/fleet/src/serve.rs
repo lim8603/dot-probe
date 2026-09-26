@@ -570,6 +570,25 @@ pub fn spawn_fleet_loop(
 /// console refuses to print. This pass runs where the registry *is* in reach:
 /// mission events get the mission's name and the robot working it, task events
 /// swap the task id for "what work, where to".
+/// Puts the mission's name on a mission event: the name is the subject, and `MissionFailed`
+/// appends the cause so it is not lost. A name with a code rides with it and its values (the
+/// cause as `error`), so the console words it in the viewer's language.
+fn name_mission_event(spec: &crate::mission::MissionSpec, event: &mut FleetEvent) {
+    let cause = event.detail.take();
+    event.detail = Some(match &cause {
+        Some(error) => format!("{} — {error}", spec.name),
+        None => spec.name.clone(),
+    });
+    if let Some(code) = &spec.name_code {
+        let mut params = spec.name_params.clone();
+        if let Some(error) = cause {
+            params.insert("error".to_owned(), error);
+        }
+        event.code = Some(code.clone());
+        event.params = Some(params);
+    }
+}
+
 fn enrich_events(runtime: &FleetRuntime, events: &mut [FleetEvent]) {
     // Task → robot as this tick's task events state it. By the time a mission
     // completes, the core's pin (`task_robot`) is already cleared, so for
@@ -592,11 +611,7 @@ fn enrich_events(runtime: &FleetRuntime, events: &mut [FleetEvent]) {
                 else {
                     continue;
                 };
-                // The name is the subject; `MissionFailed` appends the cause so it is not lost.
-                event.detail = Some(match event.detail.take() {
-                    Some(error) => format!("{} — {error}", mission.spec().name),
-                    None => mission.spec().name.clone(),
-                });
+                name_mission_event(mission.spec(), event);
                 if event.robot_id.is_none() {
                     event.robot_id = mission.dag().tasks().iter().find_map(|task| {
                         let task_id = task.id().as_uuid();
@@ -4193,6 +4208,35 @@ mod order_stream_tests {
 mod tests {
     use super::*;
     use probe_proto::fleet::RobotRoster;
+
+    /// A failed mission's event keeps the English line for old readers and carries the name's
+    /// code, values and cause for the console.
+    #[test]
+    fn a_mission_event_carries_the_name_code_and_the_cause() {
+        let spec = MissionSpec::new("Move → P-4").with_name_code(
+            "move",
+            [("destination".to_owned(), "P-4".to_owned())].into(),
+        );
+        let mut event = FleetEvent {
+            sim_time_ms: 0,
+            kind: "MissionFailed".to_owned(),
+            category: crate::wire::EventCategory::Mission,
+            robot_id: None,
+            mission_id: None,
+            order_id: None,
+            severity: None,
+            origin: None,
+            detail: Some("no route".to_owned()),
+            code: None,
+            params: None,
+        };
+        name_mission_event(&spec, &mut event);
+        assert_eq!(event.detail.as_deref(), Some("Move → P-4 — no route"));
+        assert_eq!(event.code.as_deref(), Some("move"));
+        let params = event.params.expect("params");
+        assert_eq!(params.get("destination").map(String::as_str), Some("P-4"));
+        assert_eq!(params.get("error").map(String::as_str), Some("no route"));
+    }
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;

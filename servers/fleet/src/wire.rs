@@ -284,10 +284,11 @@ pub struct FleetEvent {
     /// Free-form detail (error text, zone, charger, reason) — already the most
     /// specific thing the event knows.
     pub detail: Option<String>,
-    /// Alarm code of an `AlarmRaised` frame: the console words the sentence from
-    /// it and falls back to `detail`.
+    /// Code the console words `detail` from, falling back to `detail`: the alarm
+    /// code of an `AlarmRaised` frame, or the mission name's code of a mission
+    /// frame.
     pub code: Option<String>,
-    /// Values the alarm sentence is filled with; `None` when the alarm has none.
+    /// Values the code is filled with; `None` when it has none.
     pub params: Option<BTreeMap<String, String>>,
 }
 

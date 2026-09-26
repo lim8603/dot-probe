@@ -14,10 +14,13 @@
 //! while the implementation returns one element: a comprehensive model does not
 //! require a comprehensive implementation. See ADR-021.
 
+use std::collections::BTreeMap;
+
 use probe_fleet_interface::{HOST_EXTRA_KEY, capability};
 use serde::{Deserialize, Serialize};
 
 use crate::error::FleetDomainError;
+use crate::fleet_core::alarm_params;
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec};
 use crate::order::{CancelKind, Order, OrderIntent, OrderState, RejectionReason};
@@ -123,8 +126,6 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
     }
 
     let dag = TaskDag::new(tasks)?;
-    // The name reads the **intent**, so every order kind gets a meaningful name.
-    let name = mission_name(&spec.intent);
     // The source order rides in the mission spec so anything reading a mission
     // in isolation can still name the order it serves.
     //
@@ -139,8 +140,9 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
     if let (Some(extra), Some(map)) = (spec.extra_json.as_ref(), source.as_object_mut()) {
         map.insert(HOST_EXTRA_KEY.to_string(), extra.clone());
     }
+    // The name reads the **intent**, so every order kind gets a meaningful name.
     Ok(vec![Mission::new(
-        MissionSpec::new(name).with_source(source),
+        mission_name(&spec.intent).with_source(source),
         dag,
     )])
 }
@@ -150,23 +152,47 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
 /// It differs per kind because **what is wanted differs**: a transport is named
 /// by what goes from where to where, a move by where, a job template by which
 /// course.
-fn mission_name(intent: &OrderIntent) -> String {
+///
+/// The words are the console's: the spec carries a code and values beside an English name
+/// the console falls back to. A transport's name is only its payload and places, so it has
+/// no code.
+fn mission_name(intent: &OrderIntent) -> MissionSpec {
     match intent {
         OrderIntent::Transport {
             origin,
             destination,
             payload_type,
-        } => format!("{payload_type} {origin} → {destination}"),
+        } => MissionSpec::new(format!("{payload_type} {origin} → {destination}")),
         OrderIntent::Move { destination, robot } => match robot {
-            Some(robot) => format!("이동 {robot} → {destination}"),
-            None => format!("이동 → {destination}"),
+            Some(robot) => MissionSpec::new(format!("Move {robot} → {destination}"))
+                .with_name_code(
+                    "move_robot",
+                    alarm_params([
+                        ("robot", robot.clone()),
+                        ("destination", destination.clone()),
+                    ]),
+                ),
+            None => MissionSpec::new(format!("Move → {destination}"))
+                .with_name_code("move", alarm_params([("destination", destination.clone())])),
         },
-        OrderIntent::JobTemplate { template_id, .. } => format!("작업양식 {template_id}"),
+        OrderIntent::JobTemplate { template_id, .. } => {
+            MissionSpec::new(format!("Job template {template_id}")).with_name_code(
+                "job_template",
+                alarm_params([("template", template_id.clone())]),
+            )
+        }
         OrderIntent::SoftwareUpdate { release_id, robots } => {
-            format!("SW 업데이트 {release_id} ({}대)", robots.len())
+            MissionSpec::new(format!("SW update {release_id} ({} robots)", robots.len()))
+                .with_name_code(
+                    "sw_update",
+                    alarm_params([
+                        ("release", release_id.clone()),
+                        ("robots", robots.len().to_string()),
+                    ]),
+                )
         }
         // The enum is the port's; an unknown kind still needs a name to stand in the list.
-        _ => "주문".to_owned(),
+        _ => MissionSpec::new("Order").with_name_code("order", BTreeMap::new()),
     }
 }
 
@@ -792,6 +818,30 @@ mod tests {
         let tasks = missions[0].dag().tasks();
         assert_eq!(tasks.len(), 2);
         assert!(tasks.iter().all(|t| t.task_type() == "navigate"));
+    }
+
+    /// A name with words carries its code and values for the console; a transport, whose name
+    /// is only its payload and places, carries none.
+    #[test]
+    fn a_mission_name_carries_the_code_the_console_words_it_from() {
+        let moved = mission_name(&OrderIntent::Move {
+            destination: "P-4".to_owned(),
+            robot: Some("R-1".to_owned()),
+        });
+        assert_eq!(moved.name, "Move R-1 → P-4");
+        assert_eq!(moved.name_code.as_deref(), Some("move_robot"));
+        assert_eq!(
+            moved.name_params.get("robot").map(String::as_str),
+            Some("R-1")
+        );
+        assert_eq!(
+            moved.name_params.get("destination").map(String::as_str),
+            Some("P-4")
+        );
+
+        let carried = mission_name(&order().spec().intent);
+        assert_eq!(carried.name_code, None);
+        assert!(carried.name_params.is_empty());
     }
 
     #[test]
