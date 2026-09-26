@@ -76,11 +76,6 @@ serde_json = "1"
 
 # Concurrency
 crossbeam-channel = "0.5"
-# Lock-free atomic swap of a whole `Arc<T>`. The safety thread publishes grade +
-# motion envelope + health demand as **one** value, so a reader can never observe a
-# mix of two cycles. A `Mutex` would close the same race but put the E-Stop hot path
-# behind a lock; `ArcSwap` keeps the read lock-free.
-arc-swap = "1"
 
 # Error handling
 thiserror = "2"

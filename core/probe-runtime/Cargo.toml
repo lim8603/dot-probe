@@ -20,7 +20,6 @@ probe-perception = { path = "../../ports/probe-perception" }
 probe-recording = { path = "../../ports/probe-recording" }
 tokio = { workspace = true }
 crossbeam-channel = { workspace = true }
-arc-swap = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }

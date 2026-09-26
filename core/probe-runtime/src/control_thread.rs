@@ -16,7 +16,7 @@ use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::Pose;
 
 use crate::joystick_thread::SharedJoystickState;
-use crate::thread::{Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
+use crate::thread::{HealthReader, Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
 
 // ── Latest-value channel ────────────────────────────────────────────────
 
@@ -155,8 +155,9 @@ impl ControlThreadHandle {
 ///
 /// # Panics
 /// Panics if the OS rejects spawning any of the four worker threads
-/// (localization / navigation / perception / control). Spawn failure here
-/// is unrecoverable — the robot process cannot start.
+/// (localization / navigation / perception / control), or if `health` has no
+/// reader slot left for the control loop. Either is unrecoverable — the robot
+/// process cannot start.
 // RATIONALE: every by-value argument (`health`, `shutdown`, `localization`,
 // `navigation`, `perception`, channels) is moved
 // into the spawned worker thread's closure. Borrowing would force callers to
@@ -165,7 +166,7 @@ impl ControlThreadHandle {
 #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
 #[expect(
     clippy::expect_used,
-    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
+    reason = "process start-up: the OS refusing a thread, or the health channel having no reader slot left, means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
 )]
 pub fn spawn(
     config: ControlThreadConfig,
@@ -177,6 +178,9 @@ pub fn spawn(
     perception: Box<dyn PerceptionPort>,
 ) -> ControlThreadHandle {
     let heartbeat = Heartbeat::new();
+    let health = health
+        .subscribe()
+        .expect("the health channel has a reader slot for the control loop");
 
     // Command channel: AsyncBridge → ControlThread
     let (cmd_tx, cmd_rx) = cbc::bounded::<ControlCommand>(64);
@@ -292,7 +296,7 @@ enum NavGoalCommand {
 fn control_loop(
     config: ControlThreadConfig,
     safety_inputs: std::sync::Arc<crate::safety_thread::SafetyInputs>,
-    health: SharedHealth,
+    mut health: HealthReader,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
     cmd_rx: cbc::Receiver<ControlCommand>,
@@ -344,7 +348,7 @@ fn control_loop(
             }
         }
 
-        // 2. Sample the safety thread's latest cycle — **one lock-free load**
+        // 2. Sample the safety thread's latest cycle — **one wait-free read**
         //    for both signals this tick needs. Reading the grade and the
         //    envelope separately would let them come from different safety
         //    cycles: a robot could stop on this cycle's Emergency while still
@@ -645,7 +649,7 @@ mod tests {
     fn spawn_and_shutdown() {
         let shutdown = ShutdownSignal::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
-        let health = SharedHealth::new();
+        let (_publisher, health) = crate::thread::health_channel();
 
         let handle = spawn(
             test_config(),
@@ -669,7 +673,7 @@ mod tests {
     fn command_initialize() {
         let shutdown = ShutdownSignal::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
-        let health = SharedHealth::new();
+        let (_publisher, health) = crate::thread::health_channel();
 
         let handle = spawn(
             test_config(),
@@ -724,7 +728,7 @@ mod tests {
         let handle = spawn(
             test_config(),
             std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0)),
-            SharedHealth::new(),
+            crate::thread::health_channel().1,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
             Box::new(StubNavigation::new()),
@@ -775,7 +779,7 @@ mod tests {
     fn pose_published() {
         let shutdown = ShutdownSignal::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
-        let health = SharedHealth::new();
+        let (_publisher, health) = crate::thread::health_channel();
 
         let mut handle = spawn(
             test_config(),
@@ -882,7 +886,7 @@ mod tests {
 
         let shutdown = ShutdownSignal::new();
         let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
-        let health = SharedHealth::new();
+        let (mut publisher, health) = crate::thread::health_channel();
 
         let handle = spawn(
             test_config(),
@@ -898,7 +902,7 @@ mod tests {
         // Clamp motion before navigation starts so the very first
         // Navigating tick already observes FULL_STOP — avoids racing
         // the first ramp step.
-        health.publish(crate::thread::RuntimeHealthSnapshot {
+        publisher.publish(crate::thread::RuntimeHealthSnapshot {
             envelope: MotionEnvelope::FULL_STOP,
             ..crate::thread::RuntimeHealthSnapshot::PERMISSIVE
         });

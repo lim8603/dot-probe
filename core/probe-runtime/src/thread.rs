@@ -142,47 +142,98 @@ impl Default for RuntimeHealthSnapshot {
     }
 }
 
-/// The cell every [`RuntimeHealthSnapshot`] is published into, shared between
-/// `SafetyThread` (the only writer) and its readers.
+/// Reader slots a safety health channel keeps beside its shared peek slot:
+/// the control loop takes one, and the rest leave room for other long-lived
+/// readers.
+const HEALTH_READERS: usize = 4;
+
+/// A channel for the safety thread's cycle output: one [`HealthPublisher`]
+/// (the safety thread) and a [`SharedHealth`] view any number of readers can
+/// clone. Allocates once, here.
+#[must_use]
+pub fn health_channel() -> (HealthPublisher, SharedHealth) {
+    let writer = crate::exchange::broadcast(RuntimeHealthSnapshot::PERMISSIVE, HEALTH_READERS);
+    let view = SharedHealth {
+        handle: writer.handle(),
+    };
+    (
+        HealthPublisher {
+            writer,
+            last: RuntimeHealthSnapshot::PERMISSIVE,
+        },
+        view,
+    )
+}
+
+/// The writing end of a [`health_channel`], owned by the safety thread.
 ///
-/// Reads are lock-free, which the E-Stop path needs: a poisoned mutex must
-/// never be what stands
-/// between a critical alarm and the control loop noticing it. A whole `Arc` is
-/// swapped per cycle, so a reader either sees the previous cycle or the next
-/// one, never a blend.
-#[derive(Debug, Clone)]
+/// Readers never wait on it and it never waits on them, and a reader always
+/// gets one whole cycle's output: grade, envelope and demand from the same
+/// cycle.
+pub struct HealthPublisher {
+    writer: crate::exchange::BroadcastWriter<RuntimeHealthSnapshot>,
+    last: RuntimeHealthSnapshot,
+}
+
+impl HealthPublisher {
+    /// Publish a whole cycle's output. Wait-free.
+    pub fn publish(&mut self, snapshot: RuntimeHealthSnapshot) {
+        self.last = snapshot;
+        self.writer.publish(snapshot);
+    }
+
+    /// The last published cycle.
+    #[must_use]
+    pub fn last(&self) -> RuntimeHealthSnapshot {
+        self.last
+    }
+
+    /// Fail-safe publish for the panic / shutdown paths: latch the grade at
+    /// `Emergency` (or leave it if something worse is already latched) and cap
+    /// motion at [`MotionEnvelope::FULL_STOP`], carrying everything else of
+    /// the last cycle forward.
+    pub fn publish_emergency_full_stop(&mut self) {
+        let current = self.last;
+        let grade = match current.grade {
+            Some(existing) => Some(existing.max(probe_robot::AlarmGrade::Emergency)),
+            None => Some(probe_robot::AlarmGrade::Emergency),
+        };
+        self.publish(RuntimeHealthSnapshot {
+            grade,
+            envelope: MotionEnvelope::FULL_STOP,
+            ..current
+        });
+    }
+}
+
+/// A view of a [`health_channel`] that any thread can clone.
+///
+/// A real-time reader takes its own slot with [`subscribe`](Self::subscribe)
+/// once and reads through it every cycle; other readers use
+/// [`snapshot`](Self::snapshot).
+#[derive(Clone)]
 pub struct SharedHealth {
-    cell: Arc<arc_swap::ArcSwap<RuntimeHealthSnapshot>>,
+    handle: crate::exchange::BroadcastHandle<RuntimeHealthSnapshot>,
 }
 
 impl SharedHealth {
-    /// Construct holding [`RuntimeHealthSnapshot::PERMISSIVE`].
+    /// A reader of its own, or `None` when every reader slot is taken.
     #[must_use]
-    pub fn new() -> Self {
-        Self {
-            cell: Arc::new(arc_swap::ArcSwap::from_pointee(
-                RuntimeHealthSnapshot::PERMISSIVE,
-            )),
-        }
+    pub fn subscribe(&self) -> Option<HealthReader> {
+        self.handle
+            .subscribe()
+            .map(|reader| HealthReader { reader })
     }
 
-    /// Publish a whole cycle's output. Called by the safety thread once per
-    /// cycle — **the only write path that should exist**, so that every stored
-    /// value is a coherent set.
-    pub fn publish(&self, snapshot: RuntimeHealthSnapshot) {
-        self.cell.store(Arc::new(snapshot));
-    }
-
-    /// Read the current snapshot. One load, so the three fields always belong
-    /// to the same cycle.
+    /// Read the current snapshot once. For non-real-time readers: see
+    /// [`BroadcastHandle::peek`](crate::exchange::BroadcastHandle::peek).
     #[must_use]
     pub fn snapshot(&self) -> RuntimeHealthSnapshot {
-        **self.cell.load()
+        self.handle.peek()
     }
 
-    /// Current alarm grade. Convenience for readers that need only this one
-    /// field; readers that need two or more must call [`Self::snapshot`] once
-    /// rather than two of these.
+    /// Current alarm grade. Readers that need two or more fields must call
+    /// [`Self::snapshot`] once rather than two of these.
     #[must_use]
     pub fn grade(&self) -> Option<probe_robot::AlarmGrade> {
         self.snapshot().grade
@@ -199,33 +250,17 @@ impl SharedHealth {
     pub fn demand(&self) -> HealthDemand {
         self.snapshot().demand
     }
-
-    /// Fail-safe publish for the panic / shutdown paths: latch the grade at
-    /// `Emergency` (or leave it if something worse is already latched) and cap
-    /// motion at [`MotionEnvelope::FULL_STOP`], carrying the demand axis
-    /// forward unchanged.
-    ///
-    /// This is a read-modify-write, so two concurrent callers could race on the
-    /// carried-over demand. That is acceptable *here and only here*: both
-    /// writers are publishing a full stop, and the field they might disagree on
-    /// is the advisory one.
-    pub fn publish_emergency_full_stop(&self) {
-        let current = self.snapshot();
-        let grade = match current.grade {
-            Some(existing) => Some(existing.max(probe_robot::AlarmGrade::Emergency)),
-            None => Some(probe_robot::AlarmGrade::Emergency),
-        };
-        self.publish(RuntimeHealthSnapshot {
-            grade,
-            envelope: MotionEnvelope::FULL_STOP,
-            ..current
-        });
-    }
 }
 
-impl Default for SharedHealth {
-    fn default() -> Self {
-        Self::new()
+/// A real-time reader of a [`health_channel`], holding its own slot.
+pub struct HealthReader {
+    reader: crate::exchange::Subscriber<RuntimeHealthSnapshot>,
+}
+
+impl HealthReader {
+    /// The newest published cycle. Wait-free.
+    pub fn snapshot(&mut self) -> RuntimeHealthSnapshot {
+        self.reader.read()
     }
 }
 
@@ -355,7 +390,7 @@ mod tests {
 
     #[test]
     fn health_defaults_are_permissive() {
-        let health = SharedHealth::new();
+        let (_publisher, health) = health_channel();
         let snap = health.snapshot();
         assert_eq!(snap.grade, None);
         assert_eq!(snap.envelope, MotionEnvelope::UNRESTRICTED);
@@ -365,14 +400,14 @@ mod tests {
 
     #[test]
     fn health_publishes_a_whole_cycle() {
-        let health = SharedHealth::new();
+        let (mut publisher, health) = health_channel();
         let env = MotionEnvelope::new(1.2, 0.8, 0.6);
         let demand = HealthDemand {
             charge: probe_robot::ChargeDemand::Warning,
             thermal: probe_robot::ThermalDemand::Monitor,
             service: probe_robot::ServiceDemand::ChargerNotProgressing,
         };
-        health.publish(RuntimeHealthSnapshot {
+        publisher.publish(RuntimeHealthSnapshot {
             grade: Some(probe_robot::AlarmGrade::Warning),
             envelope: env,
             demand,
@@ -390,7 +425,7 @@ mod tests {
 
     #[test]
     fn full_stop_follows_the_grade_not_the_envelope() {
-        let health = SharedHealth::new();
+        let (mut publisher, health) = health_channel();
         for (grade, expected) in [
             (None, false),
             (Some(probe_robot::AlarmGrade::Caution), false),
@@ -398,7 +433,7 @@ mod tests {
             (Some(probe_robot::AlarmGrade::Emergency), true),
             (Some(probe_robot::AlarmGrade::Critical), true),
         ] {
-            health.publish(RuntimeHealthSnapshot {
+            publisher.publish(RuntimeHealthSnapshot {
                 grade,
                 ..RuntimeHealthSnapshot::PERMISSIVE
             });
@@ -419,15 +454,15 @@ mod tests {
             charge: probe_robot::ChargeDemand::Warning,
             ..HealthDemand::NONE
         };
-        let health = SharedHealth::new();
-        health.publish(RuntimeHealthSnapshot {
+        let (mut publisher, health) = health_channel();
+        publisher.publish(RuntimeHealthSnapshot {
             grade: Some(probe_robot::AlarmGrade::Critical),
             envelope: MotionEnvelope::UNRESTRICTED,
             demand,
             estop_clears: 0,
         });
 
-        health.publish_emergency_full_stop();
+        publisher.publish_emergency_full_stop();
 
         let snap = health.snapshot();
         assert_eq!(
@@ -439,8 +474,8 @@ mod tests {
         assert_eq!(snap.demand, demand, "the advisory axis rides along");
 
         // From no alarm at all, it latches Emergency.
-        let health = SharedHealth::new();
-        health.publish_emergency_full_stop();
+        let (mut publisher, health) = health_channel();
+        publisher.publish_emergency_full_stop();
         assert_eq!(
             health.snapshot().grade,
             Some(probe_robot::AlarmGrade::Emergency)
@@ -474,16 +509,16 @@ mod tests {
             estop_clears: 1,
         };
 
-        let health = SharedHealth::new();
+        let (mut publisher, health) = health_channel();
+        let mut reader = health.subscribe().expect("reader slot");
         let stop = Arc::new(AtomicBool::new(false));
 
         let writer = {
-            let health = health.clone();
             let stop = stop.clone();
             std::thread::spawn(move || {
                 let mut alarm = false;
                 while !stop.load(Ordering::Relaxed) {
-                    health.publish(if alarm { alarmed } else { calm });
+                    publisher.publish(if alarm { alarmed } else { calm });
                     alarm = !alarm;
                 }
             })
@@ -494,7 +529,7 @@ mod tests {
         let mut seen_calm = 0_u32;
         let mut seen_alarmed = 0_u32;
         for _ in 0..200_000 {
-            let snap = health.snapshot();
+            let snap = reader.snapshot();
             assert!(
                 snap == calm || snap == alarmed,
                 "observed a mix of two cycles: {snap:?}"
@@ -520,9 +555,10 @@ mod tests {
 
     #[test]
     fn health_clone_shares_storage() {
-        let h1 = SharedHealth::new();
+        let (mut publisher, h1) = health_channel();
         let h2 = h1.clone();
-        h1.publish_emergency_full_stop();
+        publisher.publish_emergency_full_stop();
+        assert_eq!(h1.grade(), Some(probe_robot::AlarmGrade::Emergency));
         assert_eq!(h2.envelope(), MotionEnvelope::FULL_STOP);
         assert_eq!(h2.grade(), Some(probe_robot::AlarmGrade::Emergency));
     }

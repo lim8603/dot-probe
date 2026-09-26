@@ -3,8 +3,8 @@
 //! Runs on a dedicated OS thread, separate from the control loop.
 //! Publishes the worst-case [`AlarmGrade`](probe_robot::AlarmGrade) together
 //! with the auxiliary [`MotionEnvelope`] / [`HealthDemand`] as **one**
-//! [`RuntimeHealthSnapshot`] per cycle, swapped into [`SharedHealth`]
-//! (lock-free). One value per cycle is what keeps a reader from pairing this
+//! [`RuntimeHealthSnapshot`] per cycle through a
+//! [`HealthPublisher`] (wait-free, no lock). One value per cycle is what keeps a reader from pairing this
 //! cycle's grade with the last cycle's envelope.
 //!
 //! Three independent monitors run every tick:
@@ -31,7 +31,9 @@ use probe_robot::{
 };
 
 use crate::brake_binding::{self, BrakeBinding};
-use crate::thread::{Heartbeat, RuntimeHealthSnapshot, SharedHealth, ShutdownSignal, TickTimer};
+use crate::thread::{
+    HealthPublisher, Heartbeat, RuntimeHealthSnapshot, SharedHealth, ShutdownSignal, TickTimer,
+};
 
 /// Configuration for the safety thread.
 #[derive(Debug, Clone)]
@@ -369,25 +371,24 @@ pub fn spawn(
     brake: Option<BrakeBinding>,
 ) -> SafetyThreadHandle {
     let heartbeat = Heartbeat::new();
-    let health = SharedHealth::new();
+    let (publisher, health) = crate::thread::health_channel();
     let inputs = std::sync::Arc::new(SafetyInputs::new(1.0));
 
     let hb = heartbeat.clone();
-    let hl = health.clone();
     let inp = inputs.clone();
 
     // Shared handle to the brake so the panic path can force a safe engage
     // even if the loop unwinds, without taking the binding out of the loop.
     let brake_panic = brake.as_ref().map(BrakeBinding::port);
 
-    let health_panic = hl.clone();
     let shutdown_panic = shutdown.clone();
     let join = thread::Builder::new()
         .name("probe-safety".into())
         .spawn(move || {
             crate::realtime::enter_or_stop(crate::realtime::ThreadClass::Safety, &shutdown);
+            let mut publisher = publisher;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                safety_loop(config, shutdown.clone(), hb, hl.clone(), inp, brake);
+                safety_loop(config, shutdown.clone(), hb, &mut publisher, inp, brake);
             }));
             if result.is_err() {
                 // Fail-safe: latch EMERGENCY + FULL_STOP envelope, force the
@@ -395,7 +396,7 @@ pub fn spawn(
                 // a reader cannot catch the grade without the envelope that
                 // belongs with it. The demand axis rides along
                 // unchanged — consumers act on the alarm grade first.
-                health_panic.publish_emergency_full_stop();
+                publisher.publish_emergency_full_stop();
                 if let Some(brake) = &brake_panic {
                     brake_binding::engage_all(brake.as_ref());
                 }
@@ -422,7 +423,7 @@ fn safety_loop(
     config: SafetyThreadConfig,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
-    health: SharedHealth,
+    health: &mut HealthPublisher,
     inputs: std::sync::Arc<SafetyInputs>,
     brake: Option<BrakeBinding>,
 ) {
@@ -488,7 +489,7 @@ fn safety_loop(
         };
 
         // Log alarm state transitions for audit trail.
-        let previous = health.snapshot();
+        let previous = health.last();
         if previous.grade != final_alarm {
             tracing::warn!(
                 "SafetyThread: alarm transition {:?} → {:?} (soc={:.3}, estop={})",

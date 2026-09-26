@@ -13,6 +13,9 @@
 //! - [`broadcast`] — one writer, up to a fixed number of readers, each on its
 //!   own triple buffer. The writer publishes to every slot, so its cost grows
 //!   with the slot count chosen at start-up, not with anything at run time.
+//!   Occasional non-real-time readers share one extra slot through
+//!   [`BroadcastHandle::peek`], which may spin briefly on another peek but
+//!   never on the writer.
 //!
 //! Queues (every value, in order) are not here: those come from `rtrb` or
 //! `crossbeam`. See ADR-078.
@@ -31,17 +34,19 @@
     reason = "slot access is unsynchronised by design; ownership of each slot is handed over through the atomic index"
 )]
 
-use sync::{Arc, AtomicBool, AtomicU8, Ordering, UnsafeCell};
+use sync::{Arc, AtomicBool, AtomicU8, Ordering, UnsafeCell, spin_loop};
 
 #[cfg(loom)]
 mod sync {
     pub(super) use loom::cell::UnsafeCell;
+    pub(super) use loom::hint::spin_loop;
     pub(super) use loom::sync::Arc;
     pub(super) use loom::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 }
 
 #[cfg(not(loom))]
 mod sync {
+    pub(super) use std::hint::spin_loop;
     pub(super) use std::sync::Arc;
     pub(super) use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -176,8 +181,19 @@ struct Slot<T> {
     read: AtomicU8,
 }
 
+/// The reader slots, then one shared slot for [`BroadcastHandle::peek`].
 struct Hub<T> {
     slots: Box<[Slot<T>]>,
+}
+
+impl<T> Hub<T> {
+    fn reader_slots(&self) -> &[Slot<T>] {
+        &self.slots[..self.slots.len() - 1]
+    }
+
+    fn peek_slot(&self) -> &Slot<T> {
+        &self.slots[self.slots.len() - 1]
+    }
 }
 
 /// The writing half of a [`broadcast`].
@@ -185,6 +201,21 @@ pub struct BroadcastWriter<T> {
     hub: Arc<Hub<T>>,
     /// The writer's slot index in each reader slot.
     write: Box<[u8]>,
+}
+
+/// A way to reach a [`broadcast`] without holding a slot: take a reader slot
+/// with [`subscribe`](Self::subscribe), or read once with
+/// [`peek`](Self::peek).
+pub struct BroadcastHandle<T> {
+    hub: Arc<Hub<T>>,
+}
+
+impl<T> Clone for BroadcastHandle<T> {
+    fn clone(&self) -> Self {
+        Self {
+            hub: self.hub.clone(),
+        }
+    }
 }
 
 /// One reader of a [`broadcast`]. Dropping it frees its slot for another.
@@ -202,7 +233,7 @@ pub struct Subscriber<T> {
 #[must_use]
 pub fn broadcast<T: Copy + Send>(initial: T, readers: usize) -> BroadcastWriter<T> {
     assert!(readers > 0, "a broadcast needs at least one reader slot");
-    let slots = (0..readers)
+    let slots = (0..=readers)
         .map(|_| Slot {
             triple: Triple::new(initial),
             claimed: AtomicBool::new(false),
@@ -211,22 +242,25 @@ pub fn broadcast<T: Copy + Send>(initial: T, readers: usize) -> BroadcastWriter<
         .collect();
     BroadcastWriter {
         hub: Arc::new(Hub { slots }),
-        write: vec![0; readers].into_boxed_slice(),
+        write: vec![0; readers + 1].into_boxed_slice(),
     }
 }
 
-/// Claims a free slot of `hub`. Lock-free: one pass over the slots.
+/// Claims a free reader slot of `hub`. Lock-free: one pass over the slots.
 fn claim<T: Copy>(hub: &Arc<Hub<T>>) -> Option<Subscriber<T>> {
-    hub.slots.iter().enumerate().find_map(|(index, slot)| {
-        slot.claimed
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .ok()
-            .map(|_| Subscriber {
-                hub: hub.clone(),
-                slot: index,
-                read: slot.read.load(Ordering::Relaxed),
-            })
-    })
+    hub.reader_slots()
+        .iter()
+        .enumerate()
+        .find_map(|(index, slot)| {
+            slot.claimed
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .ok()
+                .map(|_| Subscriber {
+                    hub: hub.clone(),
+                    slot: index,
+                    read: slot.read.load(Ordering::Relaxed),
+                })
+        })
 }
 
 impl<T: Copy> BroadcastWriter<T> {
@@ -241,6 +275,42 @@ impl<T: Copy> BroadcastWriter<T> {
     #[must_use]
     pub fn subscribe(&self) -> Option<Subscriber<T>> {
         claim(&self.hub)
+    }
+
+    /// A handle for readers that come and go.
+    #[must_use]
+    pub fn handle(&self) -> BroadcastHandle<T> {
+        BroadcastHandle {
+            hub: self.hub.clone(),
+        }
+    }
+}
+
+impl<T: Copy> BroadcastHandle<T> {
+    /// A new reader, or `None` when every reader slot is taken.
+    #[must_use]
+    pub fn subscribe(&self) -> Option<Subscriber<T>> {
+        claim(&self.hub)
+    }
+
+    /// Reads the newest value once through the shared peek slot.
+    ///
+    /// For non-real-time readers: it spins while another peek holds the slot
+    /// (a copy's length), never on the writer.
+    #[must_use]
+    pub fn peek(&self) -> T {
+        let slot = self.hub.peek_slot();
+        while slot
+            .claimed
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
+        let (read, value) = slot.triple.read(slot.read.load(Ordering::Relaxed));
+        slot.read.store(read, Ordering::Relaxed);
+        slot.claimed.store(false, Ordering::Release);
+        value
     }
 }
 
@@ -301,6 +371,7 @@ mod tests {
         let mut c = w.subscribe().expect("the freed slot");
         assert_eq!(c.read(), 8, "a late reader starts at the newest value");
         assert_eq!(a.read(), 8);
+        assert_eq!(w.handle().peek(), 8, "a peek does not need a reader slot");
     }
 
     /// A value whose two halves must always match: a torn read shows up as a
@@ -383,6 +454,24 @@ mod loom_tests {
             assert!(second.0 >= first.0);
             writer.join().unwrap();
             assert_eq!(r.read(), Pair(2, 2));
+        });
+    }
+
+    #[test]
+    fn two_peeks_and_a_publish_never_tear() {
+        loom::model(|| {
+            let mut w = broadcast(Pair(0, 0), 1);
+            let handle = w.handle();
+            let other = handle.clone();
+            let peeker = loom::thread::spawn(move || {
+                let v = other.peek();
+                assert_eq!(v.0, v.1);
+            });
+            w.publish(Pair(1, 1));
+            let v = handle.peek();
+            assert_eq!(v.0, v.1);
+            peeker.join().unwrap();
+            assert_eq!(handle.peek(), Pair(1, 1));
         });
     }
 
