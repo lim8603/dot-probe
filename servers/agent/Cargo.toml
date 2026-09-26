@@ -50,6 +50,9 @@ probe-tls = { path = "../../core/probe-tls", default-features = false, features 
 mdns-sd = { version = "0.20", optional = true }
 # Health frames sent as a client stream.
 tokio-stream = { workspace = true, optional = true }
+# The discovery socket, opened so the programs the agent starts do not inherit it
+# (tokio's own UDP bind leaves it inheritable on Windows). Already in the tree via tokio.
+socket2 = { version = "0.6", optional = true }
 # Release archives are plain zip. Only deflate is enabled so one binary does not
 # carry several compression implementations. Vendors build these archives, so the
 # format choice is part of the contract.
@@ -64,6 +67,7 @@ serve = [
     "dep:futures-util",
     "dep:mdns-sd",
     "dep:tokio-stream",
+    "dep:socket2",
     "dep:tracing-subscriber",
     "dep:probe-tls",
     "dep:zip",

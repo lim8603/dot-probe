@@ -61,10 +61,27 @@ pub async fn serve_discovery(
     enrollment: std::sync::Arc<Enrollment>,
     port: u16,
 ) -> io::Result<()> {
-    let socket = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
-    socket.set_broadcast(true)?;
+    let socket = bind_discovery(port)?;
     tracing::info!(port, "agent: listening for discovery probes");
     serve_discovery_enrolled(socket, identity, enrollment).await
+}
+
+/// Opens the discovery socket on every interface, with broadcast on.
+///
+/// Not inheritable: a program the agent starts would otherwise keep the port open after
+/// the agent ends, and the agent could not start again while that program runs.
+///
+/// # Errors
+///
+/// When the socket cannot be opened or bound.
+pub fn bind_discovery(port: u16) -> io::Result<UdpSocket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    // socket2 opens sockets non-inheritable on every OS.
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_broadcast(true)?;
+    socket.bind(&SocketAddr::from(([0, 0, 0, 0], port)).into())?;
+    socket.set_nonblocking(true)?;
+    UdpSocket::from_std(socket.into())
 }
 
 /// Runs [`serve_discovery`] on a socket that is already open.
