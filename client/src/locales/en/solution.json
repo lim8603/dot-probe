@@ -451,6 +451,7 @@
       "fleet_override": "Turn fleet objects off and on",
       "fleet_configRetention": "Fleet retention settings",
       "fleet_withdrawWorld": "Withdraw a world swap",
+      "solution_confirmStop": "Confirm a stop without the fleet",
       "settings_write": "Change global settings",
       "simulation_read": "View simulation"
     }
@@ -976,6 +977,26 @@
     "stop": "Stop",
     "started": "Solution started",
     "stopped": "Stop requested",
+    "stopDialog": {
+      "title": "Stop",
+      "graceful": "Finish the work, then stop",
+      "gracefulSub": "Stops after the missions under way end",
+      "immediate": "Stop now",
+      "immediateSub": "Orders of stopped missions become held",
+      "liveGracefulOnly": "A live solution finishes its work before it stops",
+      "submit": "Stop"
+    },
+    "stoppingBand": {
+      "title": "Stopping",
+      "meta": "Requested {{time}} · {{min}} min",
+      "blocking": "Blocking missions *",
+      "pending": "contract pending",
+      "legend": "* contract pending",
+      "confirm": "Confirm stop",
+      "confirmSub": "{{name}} · without the fleet",
+      "confirmWarn": "Missions the fleet could not clear may remain. The confirmation is audited.",
+      "confirmed": "Stop confirmed"
+    },
     "cloned": "Copy created",
     "cloneName": "{{name}} (copy)",
     "saved": "Solution saved",

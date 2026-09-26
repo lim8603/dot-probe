@@ -61,6 +61,12 @@ export type Permission =
    */
   | 'fleet:withdrawWorld'
   /**
+   * Settling a solution's stop without its fleet's confirmation, for a fleet that will not come
+   * back. Administrator and above, matching the server's `require_stop_confirm`; audited. See
+   * PROP-003 D5.
+   */
+  | 'solution:confirmStop'
+  /**
    * Changing Solution server-wide settings such as the default batch-create prefix.
    * Administrator and above; the server applies the master-data write layer
    * (`require_master_write`). Every role can read them.
@@ -101,6 +107,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'simulation:read': 'administrator',
   'fleet:configRetention': 'administrator',
   'fleet:withdrawWorld': 'administrator',
+  'solution:confirmStop': 'administrator',
   'settings:write': 'administrator',
   // Top of the ladder: even administrator does not reach these.
   'solution:package:register': 'developer',

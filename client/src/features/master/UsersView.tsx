@@ -109,6 +109,7 @@ const PERMISSION_LABEL_KEYS = {
   'fleet:override': 'users.permissions.fleet_override',
   'fleet:configRetention': 'users.permissions.fleet_configRetention',
   'fleet:withdrawWorld': 'users.permissions.fleet_withdrawWorld',
+  'solution:confirmStop': 'users.permissions.solution_confirmStop',
   'robot:read': 'users.permissions.robot_read',
   'robot:manualControl': 'users.permissions.robot_manualControl',
   'analysis:read': 'users.permissions.analysis_read',

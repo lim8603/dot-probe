@@ -451,6 +451,7 @@
       "fleet_override": "关闭/开启调度对象",
       "fleet_configRetention": "调度保留设置",
       "fleet_withdrawWorld": "撤回世界替换预约",
+      "solution_confirmStop": "无调度确认的停止确认",
       "settings_write": "更改全局设置",
       "simulation_read": "查看模拟"
     }
@@ -976,6 +977,26 @@
     "stop": "停止",
     "started": "解决方案已启动",
     "stopped": "已请求停止解决方案",
+    "stopDialog": {
+      "title": "停止",
+      "graceful": "完成工作后停止",
+      "gracefulSub": "已开始的任务结束后停止",
+      "immediate": "立即停止",
+      "immediateSub": "被停止任务的订单进入异常等待",
+      "liveGracefulOnly": "上线的解决方案须完成工作后停止",
+      "submit": "停止"
+    },
+    "stoppingBand": {
+      "title": "停止中",
+      "meta": "{{time}} 请求 · 已过 {{min}} 分钟",
+      "blocking": "阻塞的任务 *",
+      "pending": "合约准备中",
+      "legend": "* 合约准备中",
+      "confirm": "确认停止",
+      "confirmSub": "{{name}} · 无调度确认",
+      "confirmWarn": "可能仍有调度未能清空的任务。确认会记入审计日志。",
+      "confirmed": "已确认停止"
+    },
     "cloned": "已创建副本",
     "cloneName": "{{name}}（副本）",
     "saved": "已保存解决方案",

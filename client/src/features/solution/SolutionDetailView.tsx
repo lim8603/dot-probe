@@ -36,6 +36,7 @@ import { usePermission } from '../auth/usePermission';
 import PromotionGatePanel from './PromotionGatePanel';
 import VersionLineagePanel from './VersionLineagePanel';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import { StopSolutionDialog, StoppingBand, type StopMode } from './SolutionStop';
 import { isRunning, lifecycleChip, robotCountOf, shortHash, stateLabelKey } from './solutionMeta';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
@@ -182,6 +183,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
 
   const [lineageOpen, setLineageOpen] = useState(false);
   const [repinOpen, setRepinOpen] = useState(false);
+  const [stopOpen, setStopOpen] = useState(false);
   const [sheetAnchor, setSheetAnchor] = useState<HTMLElement | null>(null);
   const [sheetBusy, setSheetBusy] = useState(false);
   // Edit draft, together with which solution it belongs to, like the tab choice, so a copy's
@@ -469,6 +471,19 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     [solution, draft],
   );
 
+  // While its fleet ends the work, the solution is read again every few seconds: the band's elapsed
+  // time moves and the band leaves the moment the fleet lets go.
+  const stoppingNow = solution?.state === 'Stopping';
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!stoppingNow) return undefined;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      void load();
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [stoppingNow, load]);
+
   if (loadError) {
     return (
       <Box sx={{ p: 2 }}>
@@ -498,18 +513,31 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
 
   // Transition responses carry an ETag too, so they apply directly without a refetch. If-Match
   // is checked atomically in the server's transition predicate.
+  // Stopping first asks how the fleet lets go (PROP-003 D5); starting goes at once.
+  const stopWith = (mode: StopMode) =>
+    act(
+      () =>
+        apiClient.postWithMeta<Solution>(
+          `/solutions/${solution.id}/stop`,
+          { mode },
+          etag ? { ifMatch: etag } : undefined,
+        ),
+      t('detail.stopped'),
+      'apply',
+    );
+  const confirmStop = () =>
+    act(
+      () =>
+        apiClient.postWithMeta<Solution>(
+          `/solutions/${solution.id}/confirm-stop`,
+          undefined,
+          etag ? { ifMatch: etag } : undefined,
+        ),
+      t('detail.stoppingBand.confirmed'),
+      'apply',
+    );
   const startStop = running
-    ? () =>
-        void act(
-          () =>
-            apiClient.postWithMeta<Solution>(
-              `/solutions/${solution.id}/stop`,
-              undefined,
-              etag ? { ifMatch: etag } : undefined,
-            ),
-          t('detail.stopped'),
-          'apply',
-        )
+    ? () => setStopOpen(true)
     : () =>
         void act(
           () =>
@@ -746,6 +774,15 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             </Box>
           ))}
         </Stack>
+        {stopping && (
+          <StoppingBand
+            solutionName={solution.name}
+            since={solution.updated_at}
+            now={now}
+            onConfirmStop={confirmStop}
+          />
+        )}
+        {stopOpen && <StopSolutionDialog live={isLive} onClose={() => setStopOpen(false)} onStop={stopWith} />}
       </Box>
 
       {/*
