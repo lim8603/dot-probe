@@ -284,9 +284,19 @@ test('layout editor - OL canvas render + background pin + status bar', async ({ 
   await expect(page.getByRole('button', { name: '미니맵 펼치기' })).toBeVisible();
 
   // The map is built once, so a language switch must still relabel the minimap button.
-  await page.getByRole('button', { name: '언어 — 한국어' }).click();
-  await page.getByRole('menuitem', { name: 'English' }).click();
-  await expect(page.getByRole('button', { name: 'Expand minimap' })).toHaveAttribute('title', 'Minimap');
+  // The switch is saved on the signed-in account, so it is put back whatever happens: left on
+  // English, every later spec would open in English.
+  try {
+    await page.getByRole('button', { name: '언어 — 한국어' }).click();
+    await page.getByRole('menuitem', { name: 'English' }).click();
+    await expect(page.getByRole('button', { name: 'Expand minimap' })).toHaveAttribute('title', 'Minimap');
+  } finally {
+    const reset = await request.put('/api/v1/auth/me/language', {
+      headers: { authorization: `Bearer ${await apiToken(request)}` },
+      data: { language: 'ko' },
+    });
+    expect(reset.status(), 'language put back').toBe(204);
+  }
 });
 
 test('layout editor - draw zone -> edit properties -> save -> stored on the server', async ({ page, request }) => {
