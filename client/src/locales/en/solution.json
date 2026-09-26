@@ -1882,6 +1882,11 @@
       "machineBound": "This install is bound to a robot or equipment — a control-plane safety check must come first",
       "crashLoopStopped": "Restarts stopped, so it is not running"
     },
+    "refusal": {
+      "fleet_busy": "The fleet has {{missions}} mission(s) under way and {{charging}} robot(s) charging — stop the solution first",
+      "orders_in_flight": "{{count}} order(s) still in flight",
+      "retry": "(try again in {{secs}} s)"
+    },
     "discovery": {
       "searchPlaceholder": "Find by host name or address",
       "rescan": "Scan again",

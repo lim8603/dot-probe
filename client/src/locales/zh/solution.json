@@ -1882,6 +1882,11 @@
       "machineBound": "此安装绑定到机器人或设备 — 强制终止前需先经过管控安全查询",
       "crashLoopStopped": "已停止重新启动，当前未在运行"
     },
+    "refusal": {
+      "fleet_busy": "管控中有 {{missions}} 个任务正在执行、{{charging}} 台机器人正在充电 — 请先停止方案",
+      "orders_in_flight": "仍有 {{count}} 个订单在处理中",
+      "retry": "（请在 {{secs}} 秒后重试）"
+    },
     "discovery": {
       "searchPlaceholder": "按主机名称或地址查找",
       "rescan": "重新搜索",

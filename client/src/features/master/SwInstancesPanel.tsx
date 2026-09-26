@@ -61,6 +61,7 @@ import type { SwPanelProps } from './softwareScope';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
 import { formatDateTime } from '../../lib/dateFormat';
+import { errorText } from './refusalText';
 
 /**
  * The list state column speaks by shape (icon-map): circle, square, triangle, plug and question
@@ -206,10 +207,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
           setNotice({ tone: 'success', text: successText });
           refresh();
         })
-        .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
+        .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
         .finally(() => setBusy(false));
     },
-    [refresh],
+    [refresh, t],
   );
 
   const state = asInstanceState(selected?.state);
@@ -488,7 +489,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                               setRestartEdit(null);
                               refresh();
                             })
-                            .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
+                            .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
                             .finally(() => setBusy(false));
                         }}
                         saving={busy}
