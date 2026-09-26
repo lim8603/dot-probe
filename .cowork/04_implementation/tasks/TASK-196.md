@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#219)** — 방향 확정(Master #219 「확정」) · 스케줄 = TASK-193 R12 다음 |
+| 상태 | **In Progress (#219)** — L1 Done · 다음 = L2 사용자 언어 저장 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 · MS-005 |
 | Intent | INT-002 · INT-006 |
@@ -25,6 +25,16 @@
 
 | # | 범위 | 게이트 |
 |---|---|---|
-| L1 | Fleet 알람에 `params` · 발행 9곳 코드 + 값 · openapi · 로캘 세 벌 문장 · 콘솔 「키 있으면 번역 · 없으면 원문」 | fleet 스위트 · tsc · eslint · vitest · 로캘 테스트 |
+| L1 ✅ | Fleet 알람에 `params` · 발행 9곳 코드 + 값 · openapi · 로캘 세 벌 문장 · 콘솔 「키 있으면 번역 · 없으면 원문」 | fleet 스위트 · tsc · eslint · vitest · 로캘 테스트 |
 | L2 | 사용자 언어 저장 — Solution 사용자 레코드 칸 · 마이그레이션 · 로그인 응답 · 전환기가 저장 | solution 스위트 · e2e |
 | L3 | 하위 축 `reason_code` + 값(ADR-048 Am.2) · Fleet 채움 · 에이전트 → Solution → 콘솔 전달 · order-sim 거부 사유도 | agent · solution 스위트 · 드릴 |
+
+## L1 결과 (#219)
+
+- 커밋 `ff13088c`(서버 · 공용 크레이트) · `7df9bd35`(콘솔) · `64b0ac64`.
+- 두 경로 모두: 이벤트 알람(`ProbeEvent::AlarmRaised` · 주문 · 관제 자신)과 상주 알람(`probe_alarm::Alarm` · 상태 불일치 · 경로망 이탈)에 `params`. 실시간 목록(`AlarmLive`) · 타임라인 항목(`FleetEvent`) · 이력 행(`TimelineRow`)이 `code` · `params` 를 싣는다. 이력 색인(SQLite `ops_events`)은 두 칸을 더하고 옛 파일을 `ALTER` 로 보강한다.
+- 한 코드의 다른 문장은 값 `variant` → i18next context(`order_payload_held_restart_suspect` · `fleet_crash_loop_none_held` · `robot_state_mismatch_*`).
+- 서버 문장은 **영어 대체 문구**가 됐다(코드에 한국어 문구를 두지 않는다 · ADR-076). 부팅 stderr 도 영어.
+- 콘솔 `alarmText.ts` — 활성 목록 · 로봇 팝업 · 타임라인 행 · 알람 띠 · 되감기 표지 · CSV 내보내기가 모두 이 도우미를 거친다. 키가 없는 코드(로봇 자신의 알람)와 옛 행은 원문.
+- 확인: fleet 492 · core 442 · vitest(도우미 4 + 로캘 짝) · 로컬 스택 화면 — 한국어 12건 / 영어 전환 뒤 이번 실행의 알람 셋(운반물 잠금 · 연속 재시작 · 비정상 종료)이 영어, 이전 실행이 남긴 옛 행 10건은 원문.
+- **남은 한국어(TASK-196 안에서 다룰 것)**: 서버가 짓는 **임무 이름**(`order_manager::mission_name` 「이동 …」 · 「작업양식 …」 · 「SW 업데이트 …(N대)」 · 「주문」) · 부팅 배너 등 stdout 문구. 임무 이름은 콘솔에 보이므로 L2 뒤 코드 + 값으로 옮길지 정한다.
