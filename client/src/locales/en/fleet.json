@@ -52,6 +52,14 @@
     "robot": "Robots",
     "alarm": "Alarms"
   },
+  "missionName": {
+    "move": "Move → {{destination}}",
+    "move_robot": "Move {{robot}} → {{destination}}",
+    "job_template": "Job template {{template}}",
+    "sw_update": "SW update {{release}} ({{robots}} robots)",
+    "sw_update_robot": "SW update {{release}} → {{robot}}",
+    "order": "Order"
+  },
   "alarm": {
     "grade": {
       "Caution": "Caution",

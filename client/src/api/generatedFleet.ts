@@ -343,8 +343,9 @@ export interface components {
             /** @description Lane the console files it under. */
             category: components["schemas"]["EventCategory"];
             /**
-             * @description Alarm code of an `AlarmRaised` frame: the console words the sentence from
-             *     it and falls back to `detail`.
+             * @description Code the console words `detail` from, falling back to `detail`: the alarm
+             *     code of an `AlarmRaised` frame, or the mission name's code of a mission
+             *     frame.
              */
             code?: string | null;
             /**
@@ -364,7 +365,7 @@ export interface components {
              *     that `robot_id` alone would blur (order alarms carry an order id here).
              */
             origin?: string | null;
-            /** @description Values the alarm sentence is filled with; `None` when the alarm has none. */
+            /** @description Values the code is filled with; `None` when it has none. */
             params?: {
                 [key: string]: string;
             } | null;

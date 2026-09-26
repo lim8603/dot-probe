@@ -52,6 +52,14 @@
     "robot": "机器人",
     "alarm": "报警"
   },
+  "missionName": {
+    "move": "移动 → {{destination}}",
+    "move_robot": "移动 {{robot}} → {{destination}}",
+    "job_template": "作业模板 {{template}}",
+    "sw_update": "软件更新 {{release}}（{{robots}} 台）",
+    "sw_update_robot": "软件更新 {{release}} → {{robot}}",
+    "order": "订单"
+  },
   "alarm": {
     "grade": {
       "Caution": "注意",

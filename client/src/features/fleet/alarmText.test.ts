@@ -29,3 +29,23 @@ describe('alarmSentence', () => {
     expect(eventDetail(tOf('ko'), { detail: 'zone A' })).toBe('zone A');
   });
 });
+
+describe('mission names', () => {
+  const failed = {
+    kind: 'MissionFailed',
+    code: 'move_robot',
+    params: { robot: 'R-1', destination: 'P-4', error: 'no route' },
+    detail: 'Move R-1 → P-4 — no route',
+  };
+
+  it('names a mission in the viewer’s language, with the cause after it', () => {
+    expect(eventDetail(tOf('ko'), failed)).toBe('이동 R-1 → P-4 — no route');
+    expect(eventDetail(tOf('zh'), { ...failed, kind: 'MissionStarted', params: { robot: 'R-1', destination: 'P-4' } })).toBe(
+      '移动 R-1 → P-4',
+    );
+  });
+
+  it('reads the server’s line for a name it has no words for', () => {
+    expect(eventDetail(tOf('ko'), { ...failed, code: 'unknown_kind' })).toBe('Move R-1 → P-4 — no route');
+  });
+});

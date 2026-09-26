@@ -52,6 +52,14 @@
     "robot": "로봇",
     "alarm": "알람"
   },
+  "missionName": {
+    "move": "이동 → {{destination}}",
+    "move_robot": "이동 {{robot}} → {{destination}}",
+    "job_template": "작업양식 {{template}}",
+    "sw_update": "SW 업데이트 {{release}} ({{robots}}대)",
+    "sw_update_robot": "SW 업데이트 {{release}} → {{robot}}",
+    "order": "주문"
+  },
   "alarm": {
     "grade": {
       "Caution": "주의",

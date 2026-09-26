@@ -24,10 +24,31 @@ export function alarmSentence(
   return fallback ?? null;
 }
 
-/** An event's detail line: the worded sentence for an alarm, else the event's own detail. */
+/**
+ * A mission's name in the viewer's language, with the failure cause after it when there is one,
+ * else `fallback` (the server's English line).
+ */
+export function missionName(
+  t: FleetT,
+  code: string,
+  params: Params,
+  fallback: string | null | undefined,
+): string | null {
+  const name = t(`missionName.${code}`, { ...params, defaultValue: '' });
+  if (!name) return fallback ?? null;
+  return params?.error ? `${name} — ${params.error}` : name;
+}
+
+/**
+ * An event's detail line: a mission event's name or an alarm's sentence in the viewer's
+ * language, else the event's own detail.
+ */
 export function eventDetail(
   t: FleetT,
-  event: { code?: string | null; params?: Params; detail?: string | null },
+  event: { kind?: string; code?: string | null; params?: Params; detail?: string | null },
 ): string | null {
-  return event.code ? alarmSentence(t, event.code, event.params, event.detail) : (event.detail ?? null);
+  if (!event.code) return event.detail ?? null;
+  return event.kind?.startsWith('Mission')
+    ? missionName(t, event.code, event.params, event.detail)
+    : alarmSentence(t, event.code, event.params, event.detail);
 }
