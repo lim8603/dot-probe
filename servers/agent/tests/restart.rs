@@ -189,6 +189,44 @@ async fn past_three_restarts_it_is_a_crash_loop_until_an_operator_starts_it() {
     let _ = agent.supervisor().stop("p").await;
 }
 
+/// A restart that cannot even start the program counts toward the crash loop, and the
+/// loop it ends in is handed back like a death, where the automatic rollback looks for it.
+#[tokio::test]
+async fn restarts_that_fail_to_start_end_in_a_crash_loop_the_watch_is_told_of() {
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-restart-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    let mut dying = entry("p", 50, 1, RestartPolicy::OnFailureRollback);
+    let supervisor = Supervisor::new(
+        Registry::from_entries(vec![dying.clone()], Path::new("test")).expect("registry"),
+        &data_dir,
+    );
+    supervisor.start("p").await.expect("first start");
+
+    // The program is gone from the disk after its first run.
+    dying.executable = data_dir.join("gone.exe");
+    supervisor.register(dying).expect("ledger");
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut loop_reported = false;
+    while Instant::now() < deadline && !loop_reported {
+        supervisor.reap().await;
+        loop_reported = supervisor
+            .restart_due()
+            .await
+            .iter()
+            .any(|d| d.verdict == probe_agent_server::restart::Verdict::CrashLoop);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        loop_reported,
+        "the failed restarts never reported a crash loop"
+    );
+    assert_eq!(
+        supervisor.tracked_state("p").await,
+        SoftwareState::CrashLoop
+    );
+}
+
 #[tokio::test]
 async fn a_stop_during_the_backoff_cancels_the_restart() {
     let agent = agent(entry("p", 50, 1, RestartPolicy::OnFailure));

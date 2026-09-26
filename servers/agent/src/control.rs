@@ -299,26 +299,32 @@ impl AgentControl {
     /// crash loop follows an install and the option allows it, start again what is due.
     pub async fn watch_once(&self) {
         for death in self.supervisor.reap().await {
-            let package = death.package_name.as_str();
-            match death.verdict {
-                Verdict::RestartAfter(delay) => tracing::warn!(
-                    %package, code = ?death.code, delay_ms = delay.as_millis(),
-                    "agent: died on its own — restarting"
-                ),
-                Verdict::CrashLoop => {
-                    tracing::error!(%package, code = ?death.code, "agent: crash loop — no more restarts");
-                    self.roll_back_on_its_own(package).await;
-                }
-                Verdict::Leave if death.code == Some(0) => {
-                    tracing::info!(%package, "agent: ended on its own");
-                }
-                Verdict::Leave => tracing::warn!(
-                    %package, code = ?death.code,
-                    "agent: died on its own — left stopped, the restart option is off"
-                ),
-            }
+            self.settle(&death).await;
         }
-        self.supervisor.restart_due().await;
+        for failed in self.supervisor.restart_due().await {
+            self.settle(&failed).await;
+        }
+    }
+
+    async fn settle(&self, death: &crate::supervise::Death) {
+        let package = death.package_name.as_str();
+        match death.verdict {
+            Verdict::RestartAfter(delay) => tracing::warn!(
+                %package, code = ?death.code, delay_ms = delay.as_millis(),
+                "agent: died on its own — restarting"
+            ),
+            Verdict::CrashLoop => {
+                tracing::error!(%package, code = ?death.code, "agent: crash loop — no more restarts");
+                self.roll_back_on_its_own(package).await;
+            }
+            Verdict::Leave if death.code == Some(0) => {
+                tracing::info!(%package, "agent: ended on its own");
+            }
+            Verdict::Leave => tracing::warn!(
+                %package, code = ?death.code,
+                "agent: died on its own — left stopped, the restart option is off"
+            ),
+        }
     }
 
     async fn roll_back_on_its_own(&self, package: &str) {

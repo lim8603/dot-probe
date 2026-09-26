@@ -422,10 +422,14 @@ fn site_of(
     Ok(InstallSite::new(site_root))
 }
 
-/// Whether a crash loop of `current` may go back a version on its own: there
-/// is one to go back to, and the running version was installed within
-/// [`crate::restart::ROLLBACK_RECENT`]. A version that ran long before it began to die is
-/// not blamed on its install.
+/// Whether a crash loop of `current` may go back a version on its own: the install pointer
+/// names the running version, there is one to go back to, and the running version was
+/// installed within [`crate::restart::ROLLBACK_RECENT`]. A version that ran long before it
+/// began to die is not blamed on its install.
+///
+/// A pointer naming another version means an install is still under way: its own failure
+/// path restores the version before it, and a rollback from the old pointer would race it and
+/// land one version further back.
 #[must_use]
 pub fn may_roll_back_on_its_own(
     install_root: &Path,
@@ -443,7 +447,7 @@ pub fn may_roll_back_on_its_own(
             .to_std()
             .is_ok_and(|age| age <= crate::restart::ROLLBACK_RECENT)
     });
-    pointer.previous_version.is_some() && recent
+    pointer.version == current.version && pointer.previous_version.is_some() && recent
 }
 
 /// The restart option is the operator's, not the release's: a new version keeps it.
@@ -927,6 +931,15 @@ mod tests {
     #[test]
     fn nothing_behind_it_means_no_rollback() {
         let (root, entry) = installed(chrono::Utc::now(), None);
+        assert!(!may_roll_back_on_its_own(&root, "fleet", &entry));
+    }
+
+    /// Mid-install the ledger already names the new version while the pointer still names the
+    /// one before it; going back from that pointer would land two versions back.
+    #[test]
+    fn a_version_the_pointer_does_not_name_yet_is_left_to_its_install() {
+        let (root, mut entry) = installed(chrono::Utc::now(), Some("1.9.0"));
+        entry.version = "2.1.0".to_owned();
         assert!(!may_roll_back_on_its_own(&root, "fleet", &entry));
     }
 }

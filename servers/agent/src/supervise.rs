@@ -331,7 +331,7 @@ pub struct Supervisor {
 pub struct Death {
     /// Which package.
     pub package_name: String,
-    /// Its exit code; `None` when a signal ended it.
+    /// Its exit code; `None` when a signal ended it or a restart failed to start it.
     pub code: Option<i32>,
     /// What the agent does about it.
     pub verdict: Verdict,
@@ -418,8 +418,9 @@ impl Supervisor {
         deaths
     }
 
-    /// Starts again what is due. A start that fails counts as another death.
-    pub async fn restart_due(&self) -> Vec<String> {
+    /// Starts again what is due. A start that fails counts as another death and is returned
+    /// like one, so a crash loop it ends in is settled the same way as one [`Self::reap`] finds.
+    pub async fn restart_due(&self) -> Vec<Death> {
         let now = std::time::Instant::now();
         let due: Vec<String> = self
             .children
@@ -429,12 +430,11 @@ impl Supervisor {
             .filter(|(_, slot)| matches!(slot, Slot::Restarting { at } if *at <= now))
             .map(|(name, _)| name.clone())
             .collect();
-        let mut started = Vec::new();
+        let mut failed = Vec::new();
         for package_name in due {
             match self.launch(&package_name, true).await {
                 Ok(true) => {
                     tracing::warn!(package = %package_name, "agent: restarted after it died");
-                    started.push(package_name);
                 }
                 Ok(false) => {}
                 Err(e) => {
@@ -447,7 +447,7 @@ impl Supervisor {
                     let mut children = self.children.lock().await;
                     if matches!(children.get(&package_name), Some(Slot::Restarting { .. })) {
                         children.insert(
-                            package_name,
+                            package_name.clone(),
                             match verdict {
                                 Verdict::RestartAfter(delay) => {
                                     Slot::Restarting { at: now + delay }
@@ -456,11 +456,16 @@ impl Supervisor {
                                 Verdict::Leave => Slot::Stopped,
                             },
                         );
+                        failed.push(Death {
+                            package_name,
+                            code: None,
+                            verdict,
+                        });
                     }
                 }
             }
         }
-        started
+        failed
     }
 
     /// Sets a program's restart option and writes the ledger.
