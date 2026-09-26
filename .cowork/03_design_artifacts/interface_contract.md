@@ -411,6 +411,23 @@ message OrderStatus {
   RejectionReason rejection_reason = 6;  // state == ORDER_REJECTED 일 때만
   CancelKind cancel_kind = 7;            // state == ORDER_CANCELLED 일 때만
   uint64 seq = 9;                // 관제 원장 순번(ADR-077) · 재시작을 넘어 증가 · 0 = 원장 밖
+  EndReason end_reason = 10;     // 끝난 까닭(TASK-169 §3-b) · 보통 완료 · 거절에는 없음
+  PayloadLocation payload_location = 11; // 끝났을 때 짐의 위치 · 거절에는 없음
+}
+
+// 끝난 까닭 — 집계 코드. 사람 정리 = 예외 대기 뒤 사람이 목적지로 옮겨 COMPLETED 로 끝남
+enum EndReason {
+  END_REASON_UNSPECIFIED = 0;  END_REASON_UPSTREAM_CANCEL = 1;  END_REASON_DEADLINE_EXCEEDED = 2;
+  END_REASON_OPERATOR_CANCEL = 3;  END_REASON_TASK_FAILED = 4;  END_REASON_EMERGENCY_STOP = 5;
+  END_REASON_CIRCUIT_BREAKER = 6;  END_REASON_RESTORED_UNCLAIMED = 7;  END_REASON_SOLUTION_STOP = 8;
+  END_REASON_WORLD_SWAP = 9;  END_REASON_SETTLED_BY_PERSON = 10;
+}
+
+message PayloadLocation {
+  PayloadPlace kind = 1;         // ORIGIN 출발 포트 · ON_ROBOT 로봇 위 · DESTINATION 도착 포트 · NAMED 사람이 적은 곳 · UNKNOWN 모름
+  string target = 2;             // ORIGIN · DESTINATION 의 노드 또는 포트
+  string robot_id = 3;           // ON_ROBOT
+  string place = 4;              // NAMED
 }
 
 enum OrderState {
