@@ -217,16 +217,17 @@ impl RobotProcess {
             tracing::warn!("RobotProcess: joystick already attached — ignoring second attach");
             return;
         }
-        // Write into the slot the control loop is **already reading**. A fresh
-        // slot would leave the joystick running while the loop reads neutral
-        // forever, so the mode would stay `Automatic` while a person drives.
-        let manual_input = self
+        // Write into the channel the control loop is **already reading**. A
+        // fresh one would leave the joystick running while the loop reads
+        // neutral forever, so the mode would stay `Automatic` while a person
+        // drives.
+        let writer = self
             .control_handle
-            .as_ref()
-            .map(|h| h.manual_input.clone())
-            .unwrap_or_default();
+            .as_mut()
+            .and_then(|h| h.manual_writer.take())
+            .unwrap_or_else(|| crate::joystick_thread::joystick_channel().0);
         let handle =
-            crate::joystick_thread::spawn_into(driver, config, self.shutdown.clone(), manual_input);
+            crate::joystick_thread::spawn_into(driver, config, self.shutdown.clone(), writer);
         self.joystick_handle = Some(handle);
     }
 

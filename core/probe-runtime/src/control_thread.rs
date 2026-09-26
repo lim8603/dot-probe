@@ -106,6 +106,9 @@ pub struct ControlThreadHandle {
     /// Without a joystick it stays neutral (`active == false`) and the mode does
     /// not move.
     pub manual_input: SharedJoystickState,
+    /// The writer for [`manual_input`](Self::manual_input), until a joystick
+    /// thread takes it.
+    pub manual_writer: Option<crate::joystick_thread::JoystickWriter>,
 }
 
 impl ControlThreadHandle {
@@ -237,8 +240,10 @@ pub fn spawn(
     let ctrl_shutdown = shutdown.clone();
     // The loop reads the manual-input slot from the start, even though a
     // joystick attaches later.
-    let manual_input = SharedJoystickState::new();
-    let ctrl_manual = manual_input.clone();
+    let (manual_writer, manual_input) = crate::joystick_thread::joystick_channel();
+    let ctrl_manual = manual_input
+        .subscribe()
+        .expect("the joystick channel has a reader slot for the control loop");
 
     let join = thread::Builder::new()
         .name("probe-control".into())
@@ -270,6 +275,7 @@ pub fn spawn(
         event_rx: evt_rx,
         pose_rx: Some(pose_rx),
         manual_input,
+        manual_writer: Some(manual_writer),
     }
 }
 
@@ -306,7 +312,7 @@ fn control_loop(
     mut per_rx: WatchReceiver<PerceptionOutput>,
     mut pose_tx: WatchSender<Pose>,
     nav_goal_tx: cbc::Sender<NavGoalCommand>,
-    manual_input: SharedJoystickState,
+    mut manual_input: crate::joystick_thread::JoystickReader,
 ) {
     let timer = TickTimer::from_ms(config.interval_ms);
     let mut runtime = RobotRuntime::new(config.robot_config);
@@ -725,7 +731,7 @@ mod tests {
         use crate::joystick_thread::JoystickCommand;
 
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(
+        let mut handle = spawn(
             test_config(),
             std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0)),
             crate::thread::health_channel().1,
@@ -753,7 +759,8 @@ mod tests {
         );
 
         // Held: a person presses the deadman.
-        handle.manual_input.set(JoystickCommand {
+        let mut writer = handle.manual_writer.take().expect("writer not taken");
+        writer.set(JoystickCommand {
             active: true,
             ..JoystickCommand::NEUTRAL
         });
@@ -764,7 +771,7 @@ mod tests {
         );
 
         // Released: back to the previous mode.
-        handle.manual_input.set(JoystickCommand::NEUTRAL);
+        writer.set(JoystickCommand::NEUTRAL);
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(
             drain_modes(&handle).contains(&probe_robot::RobotModeState::Automatic),

@@ -54,7 +54,8 @@ pub use device_manager::DeviceManager;
 pub use device_task::DeviceState;
 pub use error::RuntimeError;
 pub use joystick_thread::{
-    JoystickCommand, JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState,
+    JoystickCommand, JoystickReader, JoystickThreadConfig, JoystickThreadHandle, JoystickWriter,
+    SharedJoystickState, joystick_channel,
 };
 pub use maintenance::{MaintenanceConfig, MaintenanceHandle};
 pub use process::{RobotProcess, RobotProcessConfig};

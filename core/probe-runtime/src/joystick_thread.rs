@@ -18,7 +18,6 @@
 //! Auto/manual arbitration is not decided here: the control loop reads
 //! `active` each tick and switches the runtime's mode from it.
 
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -58,55 +57,71 @@ impl Default for JoystickCommand {
 
 // ── SharedJoystickState ────────────────────────────────────
 
-/// Latest [`JoystickCommand`] shared between the joystick thread and the
-/// control loop.
-///
-/// Mutex-guarded `Copy` payload: the writer (the joystick thread) and readers
-/// (the control loop) hold the lock only for the duration of a single struct
-/// copy. Unlike [`SharedHealth`](crate::thread::SharedHealth) this carries one
-/// value with no siblings, so there is nothing for a reader to pair it with
-/// inconsistently — the lock is enough.
-#[derive(Debug, Clone)]
-pub struct SharedJoystickState {
-    command: Arc<Mutex<JoystickCommand>>,
+/// Reader slots a joystick channel keeps: the control loop takes one.
+const JOYSTICK_READERS: usize = 2;
+
+/// A channel for the latest [`JoystickCommand`], starting at the fail-safe
+/// [`JoystickCommand::NEUTRAL`]: one [`JoystickWriter`] (the joystick thread)
+/// and a [`SharedJoystickState`] view any thread can clone. Allocates once,
+/// here.
+#[must_use]
+pub fn joystick_channel() -> (JoystickWriter, SharedJoystickState) {
+    let writer = crate::exchange::broadcast(JoystickCommand::NEUTRAL, JOYSTICK_READERS);
+    let view = SharedJoystickState {
+        handle: writer.handle(),
+    };
+    (JoystickWriter { writer }, view)
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "safety hot path: a poisoned lock means a thread panicked mid-update, so the value behind it is of unknown consistency. Recovering the guard would feed that unknown into the motion gate; failing fast is the documented behaviour."
-)]
-impl SharedJoystickState {
-    /// Construct initialized to the fail-safe [`JoystickCommand::NEUTRAL`].
+/// The writing end of a [`joystick_channel`]. Wait-free, no lock.
+pub struct JoystickWriter {
+    writer: crate::exchange::BroadcastWriter<JoystickCommand>,
+}
+
+impl JoystickWriter {
+    /// Publish a new command (the joystick thread, each tick).
+    pub fn set(&mut self, command: JoystickCommand) {
+        self.writer.publish(command);
+    }
+
+    /// A view of this channel for readers.
     #[must_use]
-    pub fn new() -> Self {
-        Self {
-            command: Arc::new(Mutex::new(JoystickCommand::NEUTRAL)),
+    pub fn view(&self) -> SharedJoystickState {
+        SharedJoystickState {
+            handle: self.writer.handle(),
         }
     }
+}
 
-    /// Publish a new command (called by the joystick thread each tick).
-    ///
-    /// # Panics
-    /// Panics if the mutex is poisoned — fail-fast, mirroring the other
-    /// shared-state primitives.
-    pub fn set(&self, command: JoystickCommand) {
-        let mut guard = self
-            .command
-            .lock()
-            .expect("SharedJoystickState mutex poisoned");
-        *guard = command;
+/// A view of a [`joystick_channel`] that any thread can clone. A real-time
+/// reader takes its own slot with [`subscribe`](Self::subscribe); other
+/// readers use [`get`](Self::get).
+#[derive(Clone)]
+pub struct SharedJoystickState {
+    handle: crate::exchange::BroadcastHandle<JoystickCommand>,
+}
+
+impl std::fmt::Debug for SharedJoystickState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SharedJoystickState")
+            .field(&self.get())
+            .finish()
+    }
+}
+
+impl SharedJoystickState {
+    /// A reader of its own, or `None` when every reader slot is taken.
+    #[must_use]
+    pub fn subscribe(&self) -> Option<JoystickReader> {
+        self.handle
+            .subscribe()
+            .map(|reader| JoystickReader { reader })
     }
 
-    /// Read the latest published command.
-    ///
-    /// # Panics
-    /// Panics if the mutex is poisoned.
+    /// Read the latest published command once. For non-real-time readers.
     #[must_use]
     pub fn get(&self) -> JoystickCommand {
-        *self
-            .command
-            .lock()
-            .expect("SharedJoystickState mutex poisoned")
+        self.handle.peek()
     }
 
     /// Convenience: the latest [`JoystickState`] (neutral when inactive).
@@ -122,9 +137,15 @@ impl SharedJoystickState {
     }
 }
 
-impl Default for SharedJoystickState {
-    fn default() -> Self {
-        Self::new()
+/// A real-time reader of a [`joystick_channel`], holding its own slot.
+pub struct JoystickReader {
+    reader: crate::exchange::Subscriber<JoystickCommand>,
+}
+
+impl JoystickReader {
+    /// Whether a fresh, deadman-engaged input is active. Wait-free.
+    pub fn is_active(&mut self) -> bool {
+        self.reader.read().active
     }
 }
 
@@ -234,10 +255,10 @@ pub fn spawn<J>(
 where
     J: JoystickPort + Connectable + Send + 'static,
 {
-    spawn_into(driver, config, shutdown, SharedJoystickState::new())
+    spawn_into(driver, config, shutdown, joystick_channel().0)
 }
 
-/// Like [`spawn`], but writes into an **existing** command slot.
+/// Like [`spawn`], but writes through an **existing** channel's writer.
 ///
 /// The control loop starts before any joystick (`attach_joystick` runs after
 /// start-up) and reads the manual input every tick, so the loop creates the
@@ -258,19 +279,18 @@ pub fn spawn_into<J>(
     driver: J,
     config: JoystickThreadConfig,
     shutdown: ShutdownSignal,
-    command: SharedJoystickState,
+    mut command: JoystickWriter,
 ) -> JoystickThreadHandle
 where
     J: JoystickPort + Connectable + Send + 'static,
 {
     let heartbeat = Heartbeat::new();
     let device_state = SharedDeviceState::new();
+    let command_view = command.view();
 
     let hb = heartbeat.clone();
-    let cmd = command.clone();
     let ds = device_state.clone();
 
-    let cmd_panic = command.clone();
     let ds_panic = device_state.clone();
     let shutdown_panic = shutdown.clone();
 
@@ -278,12 +298,12 @@ where
         .name("probe-joystick".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                joystick_loop(driver, config, shutdown.clone(), hb, cmd, ds);
+                joystick_loop(driver, config, shutdown.clone(), hb, &mut command, ds);
             }));
             if result.is_err() {
                 // Fail-safe: neutralize the command and flag the device as
                 // errored so no stale manual input survives the panic.
-                cmd_panic.set(JoystickCommand::NEUTRAL);
+                command.set(JoystickCommand::NEUTRAL);
                 ds_panic.set(DeviceState::Error);
                 shutdown_panic.trigger();
                 tracing::error!("JoystickThread panicked — neutralized manual command");
@@ -294,7 +314,7 @@ where
     JoystickThreadHandle {
         join: Some(join),
         heartbeat,
-        command,
+        command: command_view,
         device_state,
     }
 }
@@ -307,7 +327,7 @@ fn joystick_loop<J>(
     config: JoystickThreadConfig,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
-    command: SharedJoystickState,
+    command: &mut JoystickWriter,
     device_state: SharedDeviceState,
 ) where
     J: JoystickPort + Connectable,
@@ -387,6 +407,7 @@ fn joystick_loop<J>(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use probe_device::{DeviceDriver, DeviceError, DeviceInfo, JoyStick, JoystickCapability};
     use probe_device::{SensorHealth, SensorStatus};
@@ -527,7 +548,7 @@ mod tests {
 
     #[test]
     fn shared_state_roundtrip() {
-        let s = SharedJoystickState::new();
+        let (mut w, s) = joystick_channel();
         assert_eq!(s.get(), JoystickCommand::NEUTRAL);
         assert!(!s.is_active());
 
@@ -539,7 +560,7 @@ mod tests {
             },
             active: true,
         };
-        s.set(cmd);
+        w.set(cmd);
         assert_eq!(s.get(), cmd);
         assert!(s.is_active());
     }
