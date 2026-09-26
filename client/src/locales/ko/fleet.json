@@ -112,6 +112,64 @@
     "assigned": "배정됨",
     "unassigned": "미배정"
   },
+  "held": {
+    "stat": "예외 대기",
+    "empty": "예외 대기 주문이 없습니다",
+    "noRobot": "로봇 없음",
+    "elapsed": "멈춘 뒤 {{min}}분",
+    "cause": "원인",
+    "payload": "운반물",
+    "cleared": "원인 풀림",
+    "stillActive": "원인 남음",
+    "unconfirmed": "확인 안 됨",
+    "settle": "정리",
+    "resume": "재개",
+    "resumeAnyway": "그대로 재개",
+    "cannotResume": "{{cause}} 주문은 재개할 수 없습니다 — 정리만 합니다",
+    "causes": {
+      "task_failed": "태스크 실패",
+      "emergency_stop": "비상정지",
+      "circuit_breaker": "연속 실패 차단",
+      "upstream_cancel": "상위 취소",
+      "deadline_exceeded": "기한 초과",
+      "restored_unclaimed": "재시작 뒤 미회수",
+      "solution_stop": "솔루션 즉시 정지",
+      "operator_cancel": "운영자 취소",
+      "restart_suspect": "관제 연속 재시작"
+    },
+    "places": {
+      "origin": "출발 포트",
+      "on_robot": "로봇 위",
+      "destination": "도착 포트",
+      "unknown": "모름"
+    },
+    "outcomes": {
+      "completed": "완료",
+      "mission_failed": "실패",
+      "cancelled": "취소",
+      "deadline_exceeded": "기한 초과"
+    },
+    "settleQuestion": "운반물이 지금 있는 곳",
+    "settleOptions": {
+      "delivered": "목적지로 전달됨",
+      "returned_to_origin": "출발지로 되돌림",
+      "elsewhere": "다른 위치",
+      "unknown": "모름"
+    },
+    "reportedAs": "상위 보고 · {{outcome}}",
+    "placeHint": "포트를 고르거나 위치를 적습니다",
+    "pickWhere": "운반물이 있는 곳을 고르세요",
+    "enterPlace": "위치를 적으세요",
+    "resumeLine": "{{robot}} 이 멈춘 구간부터 이어 갑니다.",
+    "resumeLineNoRobot": "멈춘 구간부터 이어 갑니다 · 로봇은 작업 할당이 정합니다.",
+    "causeStillActive": "원인이 아직 남아 있습니다 · {{cause}}",
+    "failed": "처리하지 못했습니다 — {{reason}}",
+    "kpi": "예외 대기",
+    "kpiUnit": "건",
+    "kpiOldest": "가장 오래 {{min}}분",
+    "kpiNone": "없음",
+    "openInPanel": "운영 패널에서 열기"
+  },
   "status": {
     "Ready": "준비",
     "Working": "작업중",

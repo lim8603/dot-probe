@@ -1355,3 +1355,151 @@ test('monitor map - toolbar search finds by name and goes to that spot', async (
   await expect(popover.getByText(ko.map.searchEmpty)).toBeVisible();
   await expect(popover.getByTestId('map-search-hit')).toHaveCount(0);
 });
+
+// ── Held missions (TASK-169) ────────────────────────────────────────────────────────────
+
+const NIL = '00000000-0000-0000-0000-000000000000';
+
+/** Three held missions shaped like `GET /missions/held` (`HeldMission` in the Fleet OpenAPI). */
+const HELD_ROWS = [
+  {
+    mission_id: 'aaaaaaaa-0000-0000-0000-000000000001',
+    order_id: 'bbbbbbbb-0000-0000-0000-000000000001',
+    external_id: 'WMS-58812',
+    robot_id: READY_ROBOT.robot_id,
+    cause: 'emergency_stop',
+    judgement: 'present',
+    outcome: 'mission_failed',
+    place: { kind: 'on_robot', robot_id: READY_ROBOT.robot_id },
+    since_ms: 0,
+    resumable: false,
+    can_resume: true,
+  },
+  {
+    mission_id: 'aaaaaaaa-0000-0000-0000-000000000002',
+    order_id: 'bbbbbbbb-0000-0000-0000-000000000002',
+    external_id: 'WMS-58790',
+    robot_id: FAULT_ROBOT.robot_id,
+    cause: 'upstream_cancel',
+    judgement: 'unknown',
+    outcome: 'cancelled',
+    place: { kind: 'origin', target: 'P-1' },
+    since_ms: 0,
+    resumable: true,
+    can_resume: false,
+  },
+  {
+    mission_id: 'aaaaaaaa-0000-0000-0000-000000000003',
+    order_id: 'bbbbbbbb-0000-0000-0000-000000000003',
+    external_id: 'WMS-58771',
+    robot_id: NIL,
+    cause: 'restart_suspect',
+    judgement: 'unknown',
+    outcome: 'mission_failed',
+    place: { kind: 'unknown' },
+    since_ms: 0,
+    resumable: false,
+    can_resume: true,
+  },
+];
+
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': 'authorization, content-type',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+};
+
+/**
+ * Serves the held list from `rows` (mutated by the test to act like the server) and records every
+ * resume and settle the console sends.
+ */
+async function mockHeld(page: Page, rows: typeof HELD_ROWS) {
+  const acts: Array<{ path: string; body: unknown }> = [];
+  await page.route('**/missions/**', (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/missions/held')) {
+      return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(rows) });
+    }
+    const id = path.split('/')[2];
+    acts.push({ path, body: request.postDataJSON() as unknown });
+    rows.splice(rows.findIndex((r) => r.mission_id === id), 1);
+    const reply = path.endsWith('/resume')
+      ? { robot_id: READY_ROBOT.robot_id }
+      : { place: { kind: 'named', place: 'P-7' } };
+    return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(reply) });
+  });
+  return acts;
+}
+
+test('held missions - the KPI cell opens the held list under the order chip', async ({ page }) => {
+  await mockHeld(page, structuredClone(HELD_ROWS));
+  // No alarm event: a recent alarm would take the strip over and hide the KPI cells.
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  const cell = page.locator('[data-kpi="held"]');
+  await expect(cell).toHaveAttribute('data-kpi-hot', 'true');
+  await expect(cell).toContainText('3');
+  await cell.click();
+
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.locator('[data-chip="order"]')).toHaveClass(/MuiChip-filled/);
+  await expect(opsPanel.locator('[data-held-badge] .MuiBadge-badge')).toHaveText('3');
+  await expect(opsPanel.locator('[data-held]')).toHaveCount(3);
+  // Codes become words; a robot-less row says so instead of showing a blank.
+  await expect(opsPanel.getByText(ko.held.causes.emergency_stop)).toBeVisible();
+  await expect(opsPanel.getByText(ko.held.noRobot)).toBeVisible();
+  // Adding an order would compete with the rows' own acts, so the bar is gone.
+  await expect(opsPanel.locator('[data-primary-action]')).toHaveCount(0);
+});
+
+test('held missions - resuming with the cause still there takes a deliberate override', async ({ page }) => {
+  const rows = structuredClone(HELD_ROWS);
+  const acts = await mockHeld(page, rows);
+  // No alarm event: a recent alarm would take the strip over and hide the KPI cells.
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+
+  const first = page.locator(`[data-held="${HELD_ROWS[0].mission_id}"]`);
+  await first.locator('[data-held-resume]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-held-cause-active]')).toBeVisible();
+  await dialog.getByRole('button', { name: ko.held.resumeAnyway }).click();
+
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([{ path: `/missions/${HELD_ROWS[0].mission_id}/resume`, body: null }]);
+  // The list is fetched again at once: the row leaves without waiting for the next cycle.
+  await expect(first).toHaveCount(0);
+
+  // A mission of a withdrawn order is settled, never resumed.
+  const withdrawn = page.locator(`[data-held="${HELD_ROWS[1].mission_id}"]`);
+  await expect(withdrawn.locator('[data-held-resume]')).toBeDisabled();
+});
+
+test('held missions - settling elsewhere needs the place and sends it', async ({ page }) => {
+  const acts = await mockHeld(page, structuredClone(HELD_ROWS));
+  // No alarm event: a recent alarm would take the strip over and hide the KPI cells.
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+
+  await page.locator(`[data-held="${HELD_ROWS[1].mission_id}"] [data-held-settle]`).click();
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: ko.held.settle });
+  await expect(submit).toBeDisabled();
+
+  await dialog.locator('[data-settle-option="elsewhere"]').click();
+  // Anything but delivered ends the order as it would have: this one was cancelled upstream.
+  await expect(dialog.locator('[data-settle-option="elsewhere"]')).toContainText(ko.held.outcomes.cancelled);
+  await expect(submit).toBeDisabled();
+  await dialog.locator('[data-settle-place]').fill('P-7');
+  await submit.click();
+
+  await expect(dialog).toBeHidden();
+  expect(acts).toEqual([
+    { path: `/missions/${HELD_ROWS[1].mission_id}/settle`, body: { outcome: 'elsewhere', place: 'P-7' } },
+  ]);
+});

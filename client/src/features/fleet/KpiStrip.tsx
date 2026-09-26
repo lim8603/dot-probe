@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Box, Stack, Typography } from '@mui/material';
+import { Box, Stack, Tooltip, Typography } from '@mui/material';
 import { alpha, useTheme, type Theme } from '@mui/material/styles';
 import {
   BatteryStd as BatteryIcon,
   Cancel as CriticalIcon,
   History as HistoryIcon,
   Info as InfoIcon,
+  Inventory2 as PackageIcon,
   NotificationsActive as BellIcon,
   Warning as WarningIcon,
 } from '../../components/icons';
@@ -40,6 +41,13 @@ export interface KpiStripProps {
   /** Formats a sim time for display (local wall time when known). */
   timeOf: (simMs: number) => string;
   robotName: (robotId: string) => string | null;
+  /**
+   * Held missions waiting on a person (TASK-169): how many and the longest wait in minutes. Live
+   * only; `null` leaves the cell out.
+   */
+  held?: { count: number; oldestMin: number | null } | null;
+  /** Opens the held list in the operations panel. */
+  onOpenHeld?: () => void;
 }
 
 /**
@@ -58,6 +66,8 @@ export default function KpiStrip({
   rewindAt = null,
   timeOf,
   robotName,
+  held = null,
+  onOpenHeld,
 }: KpiStripProps) {
   const theme = useTheme();
   const { t } = useTranslation('fleet');
@@ -77,8 +87,11 @@ export default function KpiStrip({
     if (!rewindAt && throughput) {
       base.push(throughputCell(throughput, theme, t));
     }
+    if (!rewindAt && held) {
+      base.push(heldCell(held, theme, t, onOpenHeld));
+    }
     return base;
-  }, [kpi, throughput, rewindAt, theme, t]);
+  }, [kpi, throughput, rewindAt, held, onOpenHeld, theme, t]);
 
   return (
     <Stack
@@ -157,6 +170,11 @@ interface Cell {
   /** 0 to 100; null draws no track (the metric is not a ratio). */
   bar: number | null;
   icon?: ReactNode;
+  /** Something waits on a person: the cell stands out (tint and underline, with its icon and words). */
+  hot?: boolean;
+  /** Opens where the number is handled; the cell then says so in its tooltip. */
+  onClick?: () => void;
+  tip?: string;
 }
 
 const pct = (r: Ratio) => Math.round(r.ratio * 100);
@@ -238,11 +256,42 @@ function throughputCell(tp: TimelineThroughput, theme: Theme, t: FleetT): Cell {
   };
 }
 
+/**
+ * Held missions: a count with the longest wait. A non-zero count stands out and opens the held list;
+ * zero stays quiet, with no icon.
+ */
+function heldCell(
+  held: { count: number; oldestMin: number | null },
+  theme: Theme,
+  t: FleetT,
+  onOpen: (() => void) | undefined,
+): Cell {
+  const hot = held.count > 0;
+  return {
+    key: 'held',
+    label: t('held.kpi'),
+    value: String(held.count),
+    unit: t('held.kpiUnit'),
+    sub: hot && held.oldestMin !== null ? t('held.kpiOldest', { min: held.oldestMin }) : hot ? '' : t('held.kpiNone'),
+    color: hot ? theme.palette.warning.dark : theme.palette.text.disabled,
+    bar: null,
+    icon: hot ? <PackageIcon sx={{ fontSize: 13 }} /> : undefined,
+    hot,
+    onClick: onOpen,
+    tip: onOpen ? t('held.openInPanel') : undefined,
+  };
+}
+
 function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
-  return (
+  const theme = useTheme();
+  const warn = theme.palette.warning.dark;
+  const body = (
     <Stack
       data-kpi={cell.key}
+      data-kpi-hot={cell.hot ? true : undefined}
       justifyContent="center"
+      onClick={cell.onClick}
+      role={cell.onClick ? 'button' : undefined}
       sx={{
         gap: 0.5,
         px: 1.9,
@@ -250,6 +299,13 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
         whiteSpace: 'nowrap',
         borderLeft: first ? undefined : '1px solid',
         borderColor: 'divider',
+        cursor: cell.onClick ? 'pointer' : 'default',
+        ...(cell.hot
+          ? {
+              bgcolor: alpha(warn, theme.palette.mode === 'dark' ? 0.16 : 0.1),
+              boxShadow: `inset 0 -2px 0 ${warn}`,
+            }
+          : {}),
       }}
     >
       <Typography sx={{ fontSize: fs.micro, fontWeight: 700, letterSpacing: '.02em', color: 'probe.textFaint' }}>
@@ -289,6 +345,7 @@ function KpiCell({ cell, first }: { cell: Cell; first: boolean }) {
       )}
     </Stack>
   );
+  return cell.tip ? <Tooltip title={cell.tip}>{body}</Tooltip> : body;
 }
 
 /**

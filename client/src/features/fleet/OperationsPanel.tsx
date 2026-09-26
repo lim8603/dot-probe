@@ -47,6 +47,8 @@ import type { OpsSeverityCounts } from './fleetOpsHistory';
 import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 import { alarmSentence, eventDetail } from './alarmText';
+import { HeldList } from './HeldMissions';
+import type { HeldMission, SettleOutcome } from './heldApi';
 
 /** Chip order: all, orders, missions, robots, alarms. */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -150,6 +152,15 @@ export interface OperationsPanelProps {
   hiddenAhead?: number;
   /** Converts sim time to wall-clock epoch ms, so the timeline shows local time. */
   toWall?: (simMs: number) => number | null;
+  /**
+   * Missions held because their robot may carry the payload (TASK-169), the source of the order
+   * tab's "held" filter. `null` hides it: during rewind, where the list is not recorded.
+   */
+  held?: HeldMission[] | null;
+  onResumeHeld?: (missionId: string) => Promise<void>;
+  onSettleHeld?: (missionId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
+  /** Live solution, whose ports the settle dialog suggests for "elsewhere". */
+  solutionId?: string | null;
 }
 
 /**
@@ -190,10 +201,16 @@ export default function OperationsPanel({
   rewindAt = null,
   hiddenAhead = 0,
   toWall,
+  held = null,
+  onResumeHeld,
+  onSettleHeld,
+  solutionId = null,
 }: OperationsPanelProps) {
   const { t } = useTranslation('fleet');
 
   const isRoster = filter === 'robot';
+  // Held missions stand like active alarms: a list of what is on now, not a timeline.
+  const isHeld = filter === 'order' && statusFilter === 'held' && held !== null;
 
   // Material for one-line timeline messages: "who" resolves through the roster's serial.
   const robotName = useMemo(() => {
@@ -254,10 +271,14 @@ export default function OperationsPanel({
       case 'order': {
         // Assigned = orders with missions (`Processing`); unassigned = only received (`Received`).
         const open = orders.filter(orderIsOpen);
-        return [
+        const cells: Stat[] = [
           { key: 'assigned', label: t('stats.assigned'), value: open.filter(orderIsAssigned).length, action: null, tone: 'success' },
           { key: 'unassigned', label: t('stats.unassigned'), value: open.filter((o) => !orderIsAssigned(o)).length, action: null, tone: 'error' },
         ];
+        if (held !== null) {
+          cells.push({ key: 'held', label: t('held.stat'), value: held.length, action: { kind: 'status', value: 'held' }, tone: held.length > 0 ? 'warning' : 'muted' });
+        }
+        return cells;
       }
       default:
         return [
@@ -267,7 +288,7 @@ export default function OperationsPanel({
           { key: 'alarm', label: t('stats.alarms'), value: lane('Alarm'), action: { kind: 'chip', to: 'alarm' }, tone: 'error' },
         ];
     }
-  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, t]);
+  }, [filter, allEvents, allRobots, missions, orders, activeAlarms, severityCounts, held, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // The primary action of the all and order tabs opens the order dialog (Fleet `POST /orders`);
@@ -468,14 +489,23 @@ export default function OperationsPanel({
               onClick={() => onFilterChange(key)}
             />
           );
-          // The unread badge sits on the alarm chip only; elsewhere it would blur what is counted.
-          return key === 'alarm' && unreadAlarms > 0 ? (
-            <Badge key={key} badgeContent={unreadAlarms} color="error" overlap="circular">
-              {chip}
-            </Badge>
-          ) : (
-            <Box key={key}>{chip}</Box>
-          );
+          // The alarm chip counts unread alarms; the order chip counts held missions, which wait on a
+          // person. Anywhere else a badge would blur what is counted.
+          if (key === 'alarm' && unreadAlarms > 0) {
+            return (
+              <Badge key={key} badgeContent={unreadAlarms} color="error" overlap="circular">
+                {chip}
+              </Badge>
+            );
+          }
+          if (key === 'order' && held !== null && held.length > 0) {
+            return (
+              <Badge key={key} badgeContent={held.length} color="warning" overlap="circular" data-held-badge>
+                {chip}
+              </Badge>
+            );
+          }
+          return <Box key={key}>{chip}</Box>;
         })}
       </Stack>
 
@@ -547,6 +577,17 @@ export default function OperationsPanel({
             selectedRobotId={selectedRobotId}
             onSelectRobot={onSelectRobot}
           />
+        ) : isHeld ? (
+          <HeldList
+            held={held ?? []}
+            nowMs={nowMs}
+            robotName={robotName}
+            selectedRobotId={selectedRobotId}
+            onSelectRobot={onSelectRobot}
+            onResume={onResumeHeld ?? (() => Promise.resolve())}
+            onSettle={onSettleHeld ?? (() => Promise.resolve())}
+            solutionId={solutionId}
+          />
         ) : filter === 'alarm' && statusFilter === 'active' ? (
           <ActiveAlarmList
             alarms={activeAlarms}
@@ -578,60 +619,65 @@ export default function OperationsPanel({
         )}
       </Box>
 
-      {/* Control bar; the primary action follows the chip. */}
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider', flex: 'none' }}
-      >
-        {/* Disabled buttons receive no pointer events, so the wrapping `span` carries the tooltip. */}
-        {/* At the panel's bottom a downward tooltip would leave the window, so it opens upward. */}
-        <Tooltip placement="top" title={!primaryEnabled && primaryWhy ? primaryWhy : ''}>
-          <Box component="span" sx={{ flex: 1, display: 'flex' }}>
-            <Button
-              data-primary-action
-              fullWidth
-              variant="contained"
-              disabled={!primaryEnabled}
-              onClick={primaryEnabled ? onPrimary : undefined}
-              startIcon={primary.icon === 'check' ? <MarkReadIcon /> : <AddIcon />}
-              sx={{ height: 34, borderRadius: 2, fontWeight: 700 }}
-            >
-              {t(primary.key)}
-            </Button>
-          </Box>
-        </Tooltip>
-        <IconButton
-          onClick={(e) => setMenuAnchor(e.currentTarget)}
-          sx={{ width: 34, height: 34, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}
-          aria-label={t('control.more')}
-          aria-haspopup="menu"
-          aria-expanded={menuAnchor !== null}
+      {/*
+       * Control bar; the primary action follows the chip. Held rows carry their own acts, so adding an
+       * order there would only compete with them.
+       */}
+      {!isHeld && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider', flex: 'none' }}
         >
-          <MoreIcon fontSize="small" />
-        </IconButton>
-        <Menu
-          anchorEl={menuAnchor}
-          open={menuAnchor !== null}
-          onClose={closeMenu}
-          anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
-          transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-          slotProps={{ list: { dense: true, 'aria-label': t('control.more') } }}
-        >
-          {menuItems.map((item) => (
-            <MenuItem
-              key={item.key}
-              data-menu-item={item.key}
-              disabled={item.disabled}
-              onClick={item.onClick}
-              sx={{ fontSize: fs.label }}
-            >
-              {t(MENU_LABEL[item.key])}
-            </MenuItem>
-          ))}
-        </Menu>
-      </Stack>
+          {/* Disabled buttons receive no pointer events, so the wrapping `span` carries the tooltip. */}
+          {/* At the panel's bottom a downward tooltip would leave the window, so it opens upward. */}
+          <Tooltip placement="top" title={!primaryEnabled && primaryWhy ? primaryWhy : ''}>
+            <Box component="span" sx={{ flex: 1, display: 'flex' }}>
+              <Button
+                data-primary-action
+                fullWidth
+                variant="contained"
+                disabled={!primaryEnabled}
+                onClick={primaryEnabled ? onPrimary : undefined}
+                startIcon={primary.icon === 'check' ? <MarkReadIcon /> : <AddIcon />}
+                sx={{ height: 34, borderRadius: 2, fontWeight: 700 }}
+              >
+                {t(primary.key)}
+              </Button>
+            </Box>
+          </Tooltip>
+          <IconButton
+            onClick={(e) => setMenuAnchor(e.currentTarget)}
+            sx={{ width: 34, height: 34, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}
+            aria-label={t('control.more')}
+            aria-haspopup="menu"
+            aria-expanded={menuAnchor !== null}
+          >
+            <MoreIcon fontSize="small" />
+          </IconButton>
+          <Menu
+            anchorEl={menuAnchor}
+            open={menuAnchor !== null}
+            onClose={closeMenu}
+            anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+            transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+            slotProps={{ list: { dense: true, 'aria-label': t('control.more') } }}
+          >
+            {menuItems.map((item) => (
+              <MenuItem
+                key={item.key}
+                data-menu-item={item.key}
+                disabled={item.disabled}
+                onClick={item.onClick}
+                sx={{ fontSize: fs.label }}
+              >
+                {t(MENU_LABEL[item.key])}
+              </MenuItem>
+            ))}
+          </Menu>
+        </Stack>
+      )}
     </Stack>
   );
 }

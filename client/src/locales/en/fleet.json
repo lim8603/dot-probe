@@ -112,6 +112,64 @@
     "assigned": "Assigned",
     "unassigned": "Unassigned"
   },
+  "held": {
+    "stat": "Held",
+    "empty": "No held orders",
+    "noRobot": "No robot",
+    "elapsed": "{{min}} min held",
+    "cause": "Cause",
+    "payload": "Payload",
+    "cleared": "Cleared",
+    "stillActive": "Still active",
+    "unconfirmed": "unconfirmed",
+    "settle": "Settle",
+    "resume": "Resume",
+    "resumeAnyway": "Resume anyway",
+    "cannotResume": "This order cannot resume ({{cause}}) — settle it",
+    "causes": {
+      "task_failed": "Task failed",
+      "emergency_stop": "Emergency stop",
+      "circuit_breaker": "Circuit breaker",
+      "upstream_cancel": "Upstream cancel",
+      "deadline_exceeded": "Deadline exceeded",
+      "restored_unclaimed": "Unclaimed after restart",
+      "solution_stop": "Solution stopped",
+      "operator_cancel": "Operator cancel",
+      "restart_suspect": "Control restart loop"
+    },
+    "places": {
+      "origin": "Origin port",
+      "on_robot": "On robot",
+      "destination": "Destination port",
+      "unknown": "Unknown"
+    },
+    "outcomes": {
+      "completed": "Completed",
+      "mission_failed": "Failed",
+      "cancelled": "Cancelled",
+      "deadline_exceeded": "Deadline exceeded"
+    },
+    "settleQuestion": "Where the payload is now",
+    "settleOptions": {
+      "delivered": "Delivered to destination",
+      "returned_to_origin": "Returned to origin",
+      "elsewhere": "Elsewhere",
+      "unknown": "Unknown"
+    },
+    "reportedAs": "Reported as {{outcome}}",
+    "placeHint": "Pick a port or type a location",
+    "pickWhere": "Pick where the payload is",
+    "enterPlace": "Enter the location",
+    "resumeLine": "{{robot}} continues from where it stopped.",
+    "resumeLineNoRobot": "Continues from where it stopped · task assignment picks the robot.",
+    "causeStillActive": "Cause still active · {{cause}}",
+    "failed": "Could not complete — {{reason}}",
+    "kpi": "Held orders",
+    "kpiUnit": "orders",
+    "kpiOldest": "oldest {{min}} min",
+    "kpiNone": "None",
+    "openInPanel": "Open in panel"
+  },
   "status": {
     "Ready": "Ready",
     "Working": "Working",

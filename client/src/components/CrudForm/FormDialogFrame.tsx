@@ -8,6 +8,7 @@ import {
   DialogTitle,
   IconButton,
   Stack,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { Close as CloseIcon } from '../icons';
@@ -34,6 +35,10 @@ export interface FormDialogFrameProps {
   cancelLabel?: string;
   submitLabel?: string;
   submitDisabled?: boolean;
+  /** Why submit is disabled, as its tooltip (a disabled button says why). */
+  submitWhy?: string;
+  /** Submit color: `warning` for going ahead despite a warning, `error` for what cannot be undone. */
+  submitColor?: 'primary' | 'warning' | 'error';
   /** Add dialog with only a few fields: 440 wide (form dialogs are 560). */
   narrow?: boolean;
   children: ReactNode;
@@ -59,6 +64,8 @@ export default function FormDialogFrame({
   cancelLabel,
   submitLabel,
   submitDisabled = false,
+  submitWhy,
+  submitColor = 'primary',
   narrow = false,
   children,
 }: FormDialogFrameProps) {
@@ -96,14 +103,20 @@ export default function FormDialogFrame({
             <Button onClick={onClose} disabled={busy} color="inherit" variant="outlined">
               {cancelLabel ?? t('action.cancel')}
             </Button>
-            <Button
-              type="submit"
-              variant="contained"
-              disabled={busy || submitDisabled}
-              startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
-            >
-              {submitLabel ?? (busy ? t('crud.saving') : t('action.save'))}
-            </Button>
+            {/* A disabled button receives no pointer events, so the span carries the tooltip. */}
+            <Tooltip placement="top" title={submitDisabled && submitWhy ? submitWhy : ''}>
+              <span>
+                <Button
+                  type="submit"
+                  variant="contained"
+                  color={submitColor}
+                  disabled={busy || submitDisabled}
+                  startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
+                >
+                  {submitLabel ?? (busy ? t('crud.saving') : t('action.save'))}
+                </Button>
+              </span>
+            </Tooltip>
           </Stack>
         </DialogActions>
       </form>

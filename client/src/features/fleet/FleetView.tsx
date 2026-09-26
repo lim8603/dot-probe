@@ -57,6 +57,14 @@ import {
 } from './fleetSlice';
 import { computeFleetKpi, recentAlarms } from './fleetKpi';
 import KpiStrip from './KpiStrip';
+import {
+  fetchHeldMissions,
+  resumeHeldMission,
+  settleHeldMission,
+  type HeldMission,
+  type SettleOutcome,
+} from './heldApi';
+import { oldestHeldMinutes } from './heldText';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
@@ -319,6 +327,9 @@ export default function FleetView() {
   // strip carries it separately. Its window is the calendar day, so it is live-only (independent of
   // rewind scrubbing) and refreshes on the same 15 s cycle.
   const [throughput, setThroughput] = useState<TimelineThroughput | null>(null);
+  // Missions held because their robot may carry the payload (TASK-169). Current state only, refreshed
+  // on the same cycle; `null` = not received (or the server has no such surface), which hides it.
+  const [held, setHeld] = useState<HeldMission[] | null>(null);
   // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
   // overwrite newer counts, so each request is numbered and only the latest is applied.
   const opsSeqRef = useRef(0);
@@ -340,6 +351,13 @@ export default function FleetView() {
       })
       .catch(() => {
         if (!stale()) setThroughput(null);
+      });
+    fetchHeldMissions(token)
+      .then((next) => {
+        if (!stale()) setHeld(next);
+      })
+      .catch(() => {
+        if (!stale()) setHeld(null);
       });
   }, [opsBase, dispatch]);
   useEffect(() => {
@@ -678,6 +696,41 @@ export default function FleetView() {
     [dispatch],
   );
 
+  // ── Held missions (TASK-169) ───────────────────────────────────────
+  //
+  // Resume and settle go to Fleet, then the list is fetched again at once: the row must leave the
+  // moment the act lands, not up to 15 s later.
+  const resumeHeld = useCallback(
+    async (missionId: string) => {
+      const token = currentAuthToken();
+      if (!token) throw new Error('no session');
+      await resumeHeldMission(missionId, token);
+      refreshOpsCounts();
+    },
+    [refreshOpsCounts],
+  );
+  const settleHeld = useCallback(
+    async (missionId: string, outcome: SettleOutcome, place: string | null) => {
+      const token = currentAuthToken();
+      if (!token) throw new Error('no session');
+      await settleHeldMission(missionId, outcome, place, token);
+      refreshOpsCounts();
+    },
+    [refreshOpsCounts],
+  );
+  // The KPI cell opens the held list: the order lane, its held filter, the panel expanded.
+  const openHeld = useCallback(() => {
+    dispatch(feedFilterChanged('order'));
+    dispatch(statusFilterToggled('held'));
+    if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
+  }, [dispatch, opsPanelCollapsed]);
+  // Live only: the list is current state, not recorded for rewind.
+  const liveHeld = frame || !live ? null : held;
+  const heldSummary = useMemo(
+    () => (liveHeld === null ? null : { count: liveHeld.length, oldestMin: oldestHeldMinutes(liveHeld, stripNowMs) }),
+    [liveHeld, stripNowMs],
+  );
+
   return (
     // useFlexGap: margin-based spacing would reset the live strip's negative horizontal margins to 0.
     <Stack useFlexGap sx={{ height: '100%', px: 3.5, pb: 2, boxSizing: 'border-box' }} spacing={2}>
@@ -790,6 +843,8 @@ export default function FleetView() {
               rewindAt={playClock}
               timeOf={stripTimeOf}
               robotName={stripRobotName}
+              held={heldSummary}
+              onOpenHeld={openHeld}
             />
           </>
         )}
@@ -886,6 +941,10 @@ export default function FleetView() {
             rewindAt={playClock}
             hiddenAhead={hiddenAhead}
             toWall={toWall}
+            held={liveHeld}
+            onResumeHeld={resumeHeld}
+            onSettleHeld={settleHeld}
+            solutionId={live?.id ?? null}
           />
         </Paper>
       </Stack>

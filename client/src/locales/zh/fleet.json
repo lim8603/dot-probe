@@ -112,6 +112,64 @@
     "assigned": "已分配",
     "unassigned": "未分配"
   },
+  "held": {
+    "stat": "异常等待",
+    "empty": "没有异常等待的订单",
+    "noRobot": "无机器人",
+    "elapsed": "停止 {{min}} 分钟",
+    "cause": "原因",
+    "payload": "搬运物",
+    "cleared": "原因已解除",
+    "stillActive": "原因仍在",
+    "unconfirmed": "未确认",
+    "settle": "处理",
+    "resume": "恢复",
+    "resumeAnyway": "仍然恢复",
+    "cannotResume": "{{cause}} 的订单不能恢复 — 只能处理",
+    "causes": {
+      "task_failed": "任务失败",
+      "emergency_stop": "急停",
+      "circuit_breaker": "连续失败熔断",
+      "upstream_cancel": "上位取消",
+      "deadline_exceeded": "超过期限",
+      "restored_unclaimed": "重启后未取回",
+      "solution_stop": "解决方案立即停止",
+      "operator_cancel": "操作员取消",
+      "restart_suspect": "调度连续重启"
+    },
+    "places": {
+      "origin": "出发端口",
+      "on_robot": "在机器人上",
+      "destination": "到达端口",
+      "unknown": "未知"
+    },
+    "outcomes": {
+      "completed": "完成",
+      "mission_failed": "失败",
+      "cancelled": "取消",
+      "deadline_exceeded": "超过期限"
+    },
+    "settleQuestion": "搬运物现在所在位置",
+    "settleOptions": {
+      "delivered": "已送达目的地",
+      "returned_to_origin": "已送回出发地",
+      "elsewhere": "其他位置",
+      "unknown": "未知"
+    },
+    "reportedAs": "上报为 {{outcome}}",
+    "placeHint": "选择端口或填写位置",
+    "pickWhere": "请选择搬运物所在位置",
+    "enterPlace": "请填写位置",
+    "resumeLine": "{{robot}} 从停止的区段继续。",
+    "resumeLineNoRobot": "从停止的区段继续 · 由作业分配决定机器人。",
+    "causeStillActive": "原因仍然存在 · {{cause}}",
+    "failed": "未能处理 — {{reason}}",
+    "kpi": "异常等待",
+    "kpiUnit": "件",
+    "kpiOldest": "最久 {{min}} 分钟",
+    "kpiNone": "无",
+    "openInPanel": "在运营面板中打开"
+  },
   "status": {
     "Ready": "就绪",
     "Working": "作业中",
