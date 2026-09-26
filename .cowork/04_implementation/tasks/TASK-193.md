@@ -276,6 +276,17 @@ Solution 은 이미 전체 에이전트를 관리한다(TASK-194 · 에이전트
 
 **W2 — 따라잡지 못하는 경우.** 열린 시나리오로 남긴다(R14). 후보: 대기 DB 가 메인의 WAL 을 놓쳐(보존 넘김) 스트리밍으로는 영원히 못 따라잡음 → 새로 받기(base backup) 필요 · 그동안은 보호 없는 단독 상태(알람) · 그 사이 메인이 죽으면 「강제 승격 + 유실 범위 확인」 절차(상위와 `seq` 대조 · order-sim 식 재조회)를 사람이 밟는다.
 
+## 14. R1 코드 설계 (#218)
+
+| 자리 | 무엇 |
+|---|---|
+| 마이그레이션 `0002_fleet_runs.sql` | `ledger.fleet_runs(epoch uuid PK, host text, version text, started_at timestamptz DEFAULT now(), stopped_at timestamptz, clean bool DEFAULT false, serving_solution text, stop_state text, world_hash text)` — 시각은 DB `now()` 한 원천(TASK-194 컨벤션) |
+| `ledger.rs` | `begin_run(epoch, host, version) -> Option<PreviousRun>`(직전 행을 읽고 새 행을 한 트랜잭션에) · `note_service(epoch, serving, stop_state, world_hash)` · `end_run(epoch)`(R4 가 부른다) |
+| epoch 한 값 | 지금 `OrderGrpc::new` 가 속에서 새 UUID 를 만든다 → 부팅이 한 번 만들고 실행 기록 · `fleet-epoch` 헤더 · 인계 요청(R3)이 같은 값을 쓴다 |
+| 기동 순서 | 원장이 닿으면(부팅 때 또는 늦게) 복원 **앞에서** `begin_run`. 직전 행이 `stopped_at` 없이 남았으면 「관제가 비정상 종료됐다」 알람(`fleet_unclean_stop` · 호스트 · 직전 시작 시각) — 부팅 경로는 바꾸지 않는다 |
+| 서비스 상태 기록 | `BeginService` · 정지 상태 변화 · 월드 설치 때 `note_service` — R3 인계 요청이 이 값을 싣는다 |
+| 적재물 기한 앵커(TASK-194 T0 남은 것) | 벽시계 앵커를 DB `now()` 기준으로 — 다른 호스트로 승격해도 호스트 시계 차이가 기한에 들어가지 않게 |
+
 ## 7. 결정 (Master)
 
 | # | 결정 | 권고 |
