@@ -362,6 +362,118 @@ pub fn skip_unless_required(reason: &str) {
     eprintln!("skipping: {reason}");
 }
 
+// --- scratch databases ------------------------------------------------------
+
+/// A database of the test's own, migrated from zero, dropped when this value
+/// goes out of scope.
+///
+/// For tests whose subject is a state of the **whole** database ("no
+/// administrator yet", "this table's row count"). The shared test database is
+/// never in such a state: sibling binaries write to it concurrently. Every
+/// other test stays on the shared database, since each scratch database costs
+/// a create plus a full migration run (about 1.4 s).
+///
+/// The drop runs in `Drop`, so a panicking assertion still removes it.
+pub struct ScratchDb {
+    pub pool: PgPool,
+    name: String,
+    maintenance_url: String,
+}
+
+/// A fresh, fully migrated database on the `TEST_DATABASE_URL` server, or
+/// `None` to let the caller skip (the same gate as [`require_database_url`]).
+///
+/// It also skips when the server has no `postgres` database to connect to or
+/// the role lacks `CREATEDB`, unless `PROBE_REQUIRE_DB` is set.
+pub async fn scratch_database() -> Option<ScratchDb> {
+    let url = require_database_url()?;
+    let (base, tail) = url.rsplit_once('/').expect("database url carries a path");
+    let query = tail.split_once('?').map_or("", |(_, q)| q);
+    let with_query = |database: &str| {
+        if query.is_empty() {
+            format!("{base}/{database}")
+        } else {
+            format!("{base}/{database}?{query}")
+        }
+    };
+    // Postgres truncates identifiers past 63 bytes; the longest suite name keeps
+    // this well under it.
+    let name = format!(
+        "probe_scratch_{SUITE}_{}",
+        &Uuid::new_v4().simple().to_string()[..12]
+    );
+    let maintenance_url = with_query("postgres");
+
+    let maintenance = match PgPool::connect(&maintenance_url).await {
+        Ok(pool) => pool,
+        Err(e) => {
+            skip_unless_required(&format!("there is no maintenance connection ({e})"));
+            return None;
+        }
+    };
+    // The name is minted above from the suite name and hex, never from data.
+    if let Err(e) = sqlx::query(&format!("CREATE DATABASE {name}"))
+        .execute(&maintenance)
+        .await
+    {
+        skip_unless_required(&format!("a scratch database cannot be created ({e})"));
+        return None;
+    }
+    maintenance.close().await;
+
+    // Owned before migrating (the lazy pool opens nothing), so a failed
+    // migration still drops the database.
+    let scratch_url = with_query(&name);
+    let mut scratch = ScratchDb {
+        pool: PgPool::connect_lazy(&scratch_url).expect("scratch url parses"),
+        name,
+        maintenance_url,
+    };
+    scratch.pool = connect_and_migrate(&scratch_url)
+        .await
+        .expect("migrate scratch database");
+    Some(scratch)
+}
+
+impl ScratchDb {
+    /// The database's name, for tests that look it up in `pg_database`.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for ScratchDb {
+    /// `Drop` cannot await, and blocking on the test's own runtime would
+    /// deadlock it, so the drop runs on a short-lived runtime of its own thread.
+    /// `WITH (FORCE)` ends the pool's connections instead of waiting for them.
+    /// A failure is reported, not raised: a panic here during an unwind aborts
+    /// the whole test binary.
+    fn drop(&mut self) {
+        let name = std::mem::take(&mut self.name);
+        let url = std::mem::take(&mut self.maintenance_url);
+        let outcome = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            runtime.block_on(async {
+                let maintenance = PgPool::connect(&url).await?;
+                sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+                    .execute(&maintenance)
+                    .await?;
+                maintenance.close().await;
+                Ok::<_, anyhow::Error>(())
+            })
+        })
+        .join();
+        match outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => eprintln!("warning: a scratch database was not dropped ({e})"),
+            Err(_) => eprintln!("warning: dropping a scratch database panicked"),
+        }
+    }
+}
+
 /// One installed-software row (`sw_instances`), seeded through the four tiers
 /// the FKs require: package, release, artifact, install (an install points at an
 /// **artifact**).

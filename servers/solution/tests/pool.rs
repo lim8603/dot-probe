@@ -1,5 +1,6 @@
 //! The pool's statement timeout: the database cancels a statement past it, and migrations,
-//! which run before the pool, are not bound by it.
+//! which run before the pool, are not bound by it. Also the scratch databases the suites
+//! borrow (`common::scratch_database`): each is gone once its test ends, however it ends.
 
 #![allow(clippy::expect_used)]
 
@@ -40,4 +41,46 @@ async fn a_statement_past_the_timeout_is_cancelled() {
         .execute(&pool)
         .await
         .expect("under the limit");
+}
+
+#[tokio::test]
+async fn a_scratch_database_is_dropped_even_when_its_test_panics() {
+    let Some(url) = common::require_database_url() else {
+        return;
+    };
+    let shared = sqlx::PgPool::connect(&url).await.expect("connect");
+    let exists = |name: String| {
+        let shared = shared.clone();
+        async move {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)",
+            )
+            .bind(name)
+            .fetch_one(&shared)
+            .await
+            .expect("look up the database")
+        }
+    };
+
+    let Some(db) = common::scratch_database().await else {
+        return;
+    };
+    let name = db.name().to_owned();
+    assert!(exists(name.clone()).await, "created");
+    drop(db);
+    assert!(!exists(name).await, "dropped at the end of its scope");
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    // A local task: the setup future is not `Send`, and the runtime is single-threaded anyway.
+    let tasks = tokio::task::LocalSet::new();
+    let test = tasks.spawn_local(async move {
+        let db = common::scratch_database()
+            .await
+            .expect("the gate passed above");
+        tx.send(db.name().to_owned()).expect("report the name");
+        panic!("a failing assertion, on purpose");
+    });
+    assert!(tasks.run_until(test).await.is_err(), "the task panicked");
+    let name = rx.await.expect("the task reported its database");
+    assert!(!exists(name).await, "dropped while the panic unwound");
 }

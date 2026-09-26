@@ -385,36 +385,38 @@ async fn update_cannot_revive_deleted_user() {
 
 /// The bootstrap seeder must be a no-op while an active `Administrator`
 /// exists; otherwise renaming the bootstrap account would let a restart
-/// silently resurrect a default-credential admin. `common::auth_token`
-/// guarantees the shared DB already has an active administrator (the suite's
-/// `t-auth-admin`).
+/// silently resurrect a default-credential admin. The administrator here is
+/// seeded under a non-default name, as after such a rename.
 ///
 /// This also pins the developer seat's gate: it rides the admin gate, so a
 /// database past first boot gains **no** `developer` account; otherwise every
 /// restart of an established deployment would mint default credentials.
+///
+/// Runs on a database of its own: the assertion is about every row in `users`,
+/// which sibling binaries write to concurrently on the shared database.
 #[tokio::test]
 async fn bootstrap_seeder_noops_while_an_active_admin_exists() {
-    let Some(_app) = router().await else {
-        eprintln!("skipping: TEST_DATABASE_URL not set");
+    let Some(db) = common::scratch_database().await else {
         return;
     };
-    let _admin = common::auth_token().await;
-    let url = std::env::var("TEST_DATABASE_URL").unwrap();
-    let pool = connect_and_migrate(&url).await.expect("connect");
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, role)
+         VALUES ('renamed-admin', 'x', 'Administrator')",
+    )
+    .execute(&db.pool)
+    .await
+    .expect("seed an administrator");
 
-    let count = || async {
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
-            .fetch_one(&pool)
-            .await
-            .expect("count users")
-    };
-    let before = count().await;
-    probe_solution_server::ensure_bootstrap_accounts(&pool)
+    probe_solution_server::ensure_bootstrap_accounts(&db.pool)
         .await
         .expect("bootstrap accounts");
+    let users: Vec<String> = sqlx::query_scalar("SELECT username FROM users")
+        .fetch_all(&db.pool)
+        .await
+        .expect("read users");
     assert_eq!(
-        before,
-        count().await,
+        users,
+        vec!["renamed-admin".to_owned()],
         "seeder must not create rows while an active admin exists"
     );
 }
@@ -427,45 +429,17 @@ async fn bootstrap_seeder_noops_while_an_active_admin_exists() {
 /// other test in the suite.
 #[tokio::test]
 async fn first_boot_seeds_both_bootstrap_seats() {
-    let Some(url) = common::require_database_url() else {
+    let Some(db) = common::scratch_database().await else {
         return;
     };
-    let (base, _) = url.rsplit_once('/').expect("database url carries a path");
-    let scratch = format!("probe_bootstrap_{}", Uuid::new_v4().simple());
-
-    let maintenance = match sqlx::PgPool::connect(&format!("{base}/postgres")).await {
-        Ok(pool) => pool,
-        Err(e) => {
-            common::skip_unless_required(&format!("there is no maintenance connection ({e})"));
-            return;
-        }
-    };
-    if let Err(e) = sqlx::query(&format!("CREATE DATABASE {scratch}"))
-        .execute(&maintenance)
-        .await
-    {
-        common::skip_unless_required(&format!("a scratch database cannot be created ({e})"));
-        return;
-    }
-
-    let pool = connect_and_migrate(&format!("{base}/{scratch}"))
-        .await
-        .expect("migrate scratch db");
-    probe_solution_server::ensure_bootstrap_accounts(&pool)
+    probe_solution_server::ensure_bootstrap_accounts(&db.pool)
         .await
         .expect("bootstrap accounts");
     let seats: Vec<(String, String)> =
         sqlx::query_as("SELECT username, role FROM users ORDER BY role")
-            .fetch_all(&pool)
+            .fetch_all(&db.pool)
             .await
             .expect("read the seeded seats");
-
-    // Drop before asserting — a failed assertion must not leak the database.
-    pool.close().await;
-    sqlx::query(&format!("DROP DATABASE {scratch}"))
-        .execute(&maintenance)
-        .await
-        .expect("drop scratch db");
 
     assert_eq!(
         seats,
