@@ -56,6 +56,7 @@ use crate::entities::{
         settings::SetSetting,
         host_clocks::HostClock,
         host_clocks::HostClocks,
+        host_clocks::SetClockManagement,
         capabilities::CapabilityEntry,
         equipment_kinds::EquipmentKindDef,
         equipment_types::EquipmentType,

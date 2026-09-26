@@ -1154,6 +1154,7 @@
           "instance_id",
           "host_name",
           "solution_host",
+          "clock_management",
           "offset_ms",
           "rtt_ms",
           "level",
@@ -1161,6 +1162,10 @@
           "measured_at"
         ],
         "properties": {
+          "clock_management": {
+            "type": "string",
+            "description": "`solution`: the server keeps this clock; `site_it`: the site's IT does, it is only measured."
+          },
           "host_kind": {
             "type": [
               "string",
@@ -1214,8 +1219,10 @@
       },
       "HostClocks": {
         "type": "object",
-        "description": "Every host's reading with the tolerance they are judged by.",
+        "description": "Every host's reading with the tolerance they are judged by and how the server keeps time.",
         "required": [
+          "source",
+          "ntp_servers",
           "warn_ms",
           "error_ms",
           "hosts"
@@ -1233,6 +1240,17 @@
               "$ref": "#/components/schemas/HostClock"
             },
             "description": "Worst first, then by host name."
+          },
+          "ntp_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`clock.ntp_servers`, followed when the source is `ntp`."
+          },
+          "source": {
+            "type": "string",
+            "description": "`clock.source`: `ntp` or `self`."
           },
           "warn_ms": {
             "type": "integer",
@@ -3147,6 +3165,19 @@
         ],
         "properties": {
           "robot_assignments": {}
+        }
+      },
+      "SetClockManagement": {
+        "type": "object",
+        "description": "Body of the management change.",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "description": "`solution` or `site_it`."
+          }
         }
       },
       "SetLock": {

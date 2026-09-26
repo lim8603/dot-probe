@@ -192,3 +192,69 @@ async fn the_level_since_moves_only_when_the_level_changes() {
         Some((1500.0, 1.0, "warn".to_owned()))
     );
 }
+
+#[tokio::test]
+async fn who_keeps_a_host_clock_is_set_per_host_and_the_source_is_a_setting() {
+    let Some(fx) = fixture().await else { return };
+    let id = seed_agent(&fx, "127.0.0.1:1").await;
+    clock_watch::record(
+        &fx.pool,
+        id,
+        Reading {
+            offset_ms: 1.0,
+            rtt_ms: 1.0,
+        },
+        "ok",
+    )
+    .await
+    .unwrap();
+
+    let uri = format!("/api/v1/host-clocks/{id}/management");
+    let (status, body) = common::send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(serde_json::json!({ "mode": "site_it" })),
+    )
+    .await;
+    assert_eq!(status, 204, "{body}");
+    let (status, _) = common::send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(serde_json::json!({ "mode": "gpo" })),
+    )
+    .await;
+    assert_eq!(status, 422);
+    let (status, _) = common::send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/host-clocks/{}/management", Uuid::new_v4()),
+        Some(serde_json::json!({ "mode": "site_it" })),
+    )
+    .await;
+    assert_eq!(status, 404);
+
+    let (_, list) = common::send(&fx.app, "GET", "/api/v1/host-clocks", None).await;
+    let row = list["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["instance_id"] == id.to_string())
+        .expect("our host");
+    assert_eq!(row["clock_management"], "site_it");
+    assert!(
+        list["source"] == "ntp" || list["source"] == "self",
+        "{list}"
+    );
+    assert!(list["ntp_servers"].is_array());
+
+    let (status, body) = common::send(
+        &fx.app,
+        "PUT",
+        "/api/v1/settings/clock.ntp_servers",
+        Some(serde_json::json!({ "value": ["10.0.0.1", "a b"] })),
+    )
+    .await;
+    assert_eq!(status, 422, "a host with a space is refused: {body}");
+}

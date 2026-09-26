@@ -610,6 +610,8 @@ export interface components {
         HandlingKind: "standard_single" | "standard_stacked" | "fork_stacked";
         /** @description The latest reading of one agent host. */
         HostClock: {
+            /** @description `solution`: the server keeps this clock; `site_it`: the site's IT does, it is only measured. */
+            clock_management: string;
             /** @description `Server`, `Robot` or `Equipment`; `null` when nobody said. */
             host_kind?: string | null;
             host_name: string;
@@ -642,7 +644,7 @@ export interface components {
             /** @description This server runs on this host; it serves time to the others (ADR-080). */
             solution_host: boolean;
         };
-        /** @description Every host's reading with the tolerance they are judged by. */
+        /** @description Every host's reading with the tolerance they are judged by and how the server keeps time. */
         HostClocks: {
             /**
              * Format: int64
@@ -651,6 +653,10 @@ export interface components {
             error_ms: number;
             /** @description Worst first, then by host name. */
             hosts: components["schemas"]["HostClock"][];
+            /** @description `clock.ntp_servers`, followed when the source is `ntp`. */
+            ntp_servers: string[];
+            /** @description `clock.source`: `ntp` or `self`. */
+            source: string;
             /**
              * Format: int64
              * @description `clock.warn_ms`.
@@ -1607,6 +1613,11 @@ export interface components {
          */
         SetAssignments: {
             robot_assignments: unknown;
+        };
+        /** @description Body of the management change. */
+        SetClockManagement: {
+            /** @description `solution` or `site_it`. */
+            mode: string;
         };
         /**
          * @description Body of `PUT /users/{id}/lock`: lock or unlock an account by hand. Either way

@@ -1,20 +1,23 @@
 //! `GET /host-clocks`: how far each agent host's clock is from this server's (TASK-194).
 //!
-//! The rows come from [`crate::clock_watch`]; this only reads them. Open to every
-//! authenticated role, like the other master-data reads.
+//! The readings come from [`crate::clock_watch`]; this reads them, open to every
+//! authenticated role like the other master-data reads. Who keeps a host's clock
+//! (`solution` or the site's IT) is set here by an Administrator (ADR-080).
 
-use axum::extract::State;
-use axum::routing::get;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::auth::{AuthUser, require_sw_install};
 use crate::entities::settings::clock_tolerance;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 
 /// The latest reading of one agent host.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
@@ -28,6 +31,8 @@ pub struct HostClock {
     pub robot_serial: Option<String>,
     /// This server runs on this host; it serves time to the others (ADR-080).
     pub solution_host: bool,
+    /// `solution`: the server keeps this clock; `site_it`: the site's IT does, it is only measured.
+    pub clock_management: String,
     /// Host minus server, milliseconds; positive when the host is ahead.
     pub offset_ms: f64,
     /// Round trip on the wire, milliseconds. The offset is off by at most half of it.
@@ -39,9 +44,13 @@ pub struct HostClock {
     pub measured_at: DateTime<Utc>,
 }
 
-/// Every host's reading with the tolerance they are judged by.
+/// Every host's reading with the tolerance they are judged by and how the server keeps time.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HostClocks {
+    /// `clock.source`: `ntp` or `self`.
+    pub source: String,
+    /// `clock.ntp_servers`, followed when the source is `ntp`.
+    pub ntp_servers: Vec<String>,
     /// `clock.warn_ms`.
     pub warn_ms: u64,
     /// `clock.error_ms`.
@@ -50,15 +59,57 @@ pub struct HostClocks {
     pub hosts: Vec<HostClock>,
 }
 
+/// Body of the management change.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetClockManagement {
+    /// `solution` or `site_it`.
+    pub mode: String,
+}
+
+/// The values `clock_management` takes.
+pub const CLOCK_MANAGEMENT: [&str; 2] = ["solution", "site_it"];
+
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/host-clocks", get(list))
+    Router::new()
+        .route("/host-clocks", get(list))
+        .route("/host-clocks/{instance_id}/management", put(set_management))
+}
+
+/// Sets who keeps one agent host's clock. Administrator and above, as for approving hosts.
+async fn set_management(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(instance_id): Path<Uuid>,
+    Json(body): Json<SetClockManagement>,
+) -> ApiResult<StatusCode> {
+    require_sw_install(&user)?;
+    if !CLOCK_MANAGEMENT.contains(&body.mode.as_str()) {
+        return Err(ApiError::Validation(format!(
+            "mode must be one of {}",
+            CLOCK_MANAGEMENT.join(" / ")
+        )));
+    }
+    let updated = sqlx::query(
+        "UPDATE sw_instances SET clock_management = $2, updated_at = now()
+          WHERE id = $1 AND agent_id IS NOT NULL",
+    )
+    .bind(instance_id)
+    .bind(&body.mode)
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+    if updated == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list(State(state): State<AppState>) -> ApiResult<Json<HostClocks>> {
     let (warn_ms, error_ms) = clock_tolerance(&state.pool).await?;
+    let (source, ntp_servers) = crate::entities::settings::clock_source(&state.pool).await?;
     let hosts = sqlx::query_as::<_, HostClock>(
         "SELECT c.instance_id, si.host_name, si.host_kind, ri.serial_number AS robot_serial,
-                si.solution_host,
+                si.solution_host, si.clock_management,
                 c.offset_ms, c.rtt_ms, c.level, c.level_since, c.measured_at
            FROM host_clock_readings c
            JOIN sw_instances si ON si.id = c.instance_id
@@ -69,6 +120,8 @@ async fn list(State(state): State<AppState>) -> ApiResult<Json<HostClocks>> {
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(HostClocks {
+        source,
+        ntp_servers,
         warn_ms,
         error_ms,
         hosts,

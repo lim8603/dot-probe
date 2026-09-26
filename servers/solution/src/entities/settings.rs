@@ -37,6 +37,13 @@ pub const DEFAULT_CHARGER_RATIO: f64 = 0.3;
 pub const CLOCK_WARN_MS: &str = "clock.warn_ms";
 /// And this far, an error.
 pub const CLOCK_ERROR_MS: &str = "clock.error_ms";
+/// `ntp`: this server's host follows [`CLOCK_NTP_SERVERS`]; `self`: its own clock is the
+/// reference. Either way it serves time to the hosts it keeps (ADR-080).
+pub const CLOCK_SOURCE: &str = "clock.source";
+/// The site NTP servers the server's host follows when [`CLOCK_SOURCE`] is `ntp`.
+pub const CLOCK_NTP_SERVERS: &str = "clock.ntp_servers";
+/// The values [`CLOCK_SOURCE`] takes.
+pub const CLOCK_SOURCES: [&str; 2] = ["ntp", "self"];
 /// This server's id, told to every agent it enrolls. Minted by the migration and never
 /// written through the API (not in `KNOWN`).
 pub const SERVER_ID: &str = "server.id";
@@ -55,12 +62,16 @@ const KNOWN: &[(&str, Shape)] = &[
     (CLOCK_WARN_MS, Shape::Millis),
     (CLOCK_ERROR_MS, Shape::Millis),
     (SERVER_NAME, Shape::Name),
+    (CLOCK_SOURCE, Shape::OneOf(&CLOCK_SOURCES)),
+    (CLOCK_NTP_SERVERS, Shape::Hosts),
 ];
 
 /// Longest serial prefix accepted — a serial has to stay readable on a label.
 const MAX_PREFIX_LEN: usize = 40;
 /// Longest server name.
 const MAX_NAME_LEN: usize = 80;
+/// Most NTP servers a site lists; chrony and w32time both take a handful.
+const MAX_HOSTS: usize = 8;
 /// Largest duration setting: an hour.
 const MAX_MILLIS: u64 = 3_600_000;
 
@@ -74,6 +85,10 @@ enum Shape {
     Millis,
     /// Non-blank string, trimmed, at most [`MAX_NAME_LEN`] characters.
     Name,
+    /// One of the listed words.
+    OneOf(&'static [&'static str]),
+    /// Up to [`MAX_HOSTS`] host names or addresses, trimmed, no blanks, no spaces inside.
+    Hosts,
 }
 
 /// One stored setting; `updated_by` is the account that last wrote it, `null` for a seeded value.
@@ -153,6 +168,37 @@ fn normalise(shape: Shape, value: &Value) -> ApiResult<Value> {
                 })?;
             Ok(Value::from(millis))
         }
+        Shape::OneOf(words) => {
+            let word = value
+                .as_str()
+                .filter(|w| words.contains(w))
+                .ok_or_else(|| {
+                    ApiError::Validation(format!("value must be one of {}", words.join(" / ")))
+                })?;
+            Ok(Value::from(word))
+        }
+        Shape::Hosts => {
+            let refuse = || {
+                ApiError::Validation(format!(
+                    "value must be a list of at most {MAX_HOSTS} host names or addresses"
+                ))
+            };
+            let list = value.as_array().ok_or_else(refuse)?;
+            if list.len() > MAX_HOSTS {
+                return Err(refuse());
+            }
+            let hosts = list
+                .iter()
+                .map(|h| {
+                    h.as_str()
+                        .map(str::trim)
+                        .filter(|h| !h.is_empty() && !h.contains(char::is_whitespace))
+                        .map(str::to_owned)
+                        .ok_or_else(refuse)
+                })
+                .collect::<ApiResult<Vec<_>>>()?;
+            Ok(Value::from(hosts))
+        }
     }
 }
 
@@ -195,6 +241,35 @@ pub async fn clock_tolerance(pool: &PgPool) -> ApiResult<(u64, u64)> {
         read(CLOCK_WARN_MS, DEFAULT_CLOCK_WARN_MS),
         read(CLOCK_ERROR_MS, DEFAULT_CLOCK_ERROR_MS),
     ))
+}
+
+/// How this server keeps time: `(source, ntp servers)`. A missing row reads as `self` with
+/// no servers, the reference being this host's own clock.
+///
+/// # Errors
+///
+/// Database errors only.
+pub async fn clock_source(pool: &PgPool) -> Result<(String, Vec<String>), sqlx::Error> {
+    let rows: Vec<(String, Value)> =
+        sqlx::query_as("SELECT key, value FROM solution_settings WHERE key = ANY($1)")
+            .bind([CLOCK_SOURCE, CLOCK_NTP_SERVERS])
+            .fetch_all(pool)
+            .await?;
+    let find = |key: &str| rows.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    let source = find(CLOCK_SOURCE)
+        .and_then(Value::as_str)
+        .filter(|s| CLOCK_SOURCES.contains(s))
+        .unwrap_or("self")
+        .to_owned();
+    let servers = find(CLOCK_NTP_SERVERS)
+        .and_then(Value::as_array)
+        .map(|l| {
+            l.iter()
+                .filter_map(|h| h.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((source, servers))
 }
 
 /// This server's `(id, name)` as its agents know it.
@@ -302,6 +377,22 @@ mod tests {
         assert!(normalise(Shape::Prefix, &json!("   ")).is_err());
         assert!(normalise(Shape::Prefix, &json!(42)).is_err());
         assert!(normalise(Shape::Prefix, &json!("x".repeat(41))).is_err());
+    }
+
+    #[test]
+    fn the_clock_source_is_a_known_word_and_the_servers_a_short_clean_list() {
+        let source = Shape::OneOf(&super::CLOCK_SOURCES);
+        assert_eq!(normalise(source, &json!("ntp")).unwrap(), json!("ntp"));
+        assert!(normalise(source, &json!("gps")).is_err());
+        assert_eq!(
+            normalise(Shape::Hosts, &json!([" 10.0.0.1 ", "ntp.site"])).unwrap(),
+            json!(["10.0.0.1", "ntp.site"])
+        );
+        assert_eq!(normalise(Shape::Hosts, &json!([])).unwrap(), json!([]));
+        assert!(normalise(Shape::Hosts, &json!(["a b"])).is_err());
+        assert!(normalise(Shape::Hosts, &json!([""])).is_err());
+        assert!(normalise(Shape::Hosts, &json!("10.0.0.1")).is_err());
+        assert!(normalise(Shape::Hosts, &json!(vec!["h"; 9])).is_err());
     }
 
     #[test]
