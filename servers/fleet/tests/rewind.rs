@@ -212,7 +212,7 @@ async fn the_bearer_gate_refuses_bad_credentials() {
 /// 102–103 s), cleared first so a panicked earlier run leaves nothing behind.
 /// Sim times are spaced in whole seconds because `span_secs` is the window unit.
 fn segment_dir(tag: &str) -> std::path::PathBuf {
-    use probe_fleet_server::recorder::{RecorderConfig, SegmentRecorder};
+    use probe_fleet_server::recorder::{Now, RecorderConfig, SegmentRecorder};
     let dir = std::env::temp_dir().join(format!("probe-rewind-http-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut rec = SegmentRecorder::new(RecorderConfig {
@@ -230,10 +230,13 @@ fn segment_dir(tag: &str) -> std::path::PathBuf {
             ),
             StreamEvent::new(100_500, "MissionStarted", r#"{"type":"MissionStarted"}"#),
         ],
-        1_000,
+        Now {
+            wall_ms: 1_000,
+            mono_ms: 1_000,
+        },
     )
     .expect("segment 1");
-    // Wall crosses the rotation boundary — the first segment seals.
+    // Time crosses the rotation boundary — the first segment seals.
     rec.append(
         &[
             StreamEvent::new(
@@ -247,7 +250,10 @@ fn segment_dir(tag: &str) -> std::path::PathBuf {
                 r#"{"sim_time_ms":103000,"robots":[]}"#,
             ),
         ],
-        2_100,
+        Now {
+            wall_ms: 2_100,
+            mono_ms: 2_100,
+        },
     )
     .expect("segment 2");
     rec.close_segment().expect("seal");

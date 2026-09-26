@@ -10,9 +10,9 @@
 //! ## Runs
 //!
 //! The sim clock restarts with the server, so segment sim ranges repeat
-//! across process runs while wall-named files stay ordered. Segments are
-//! grouped into **runs** (sim going backwards between wall-consecutive
-//! segments = a restart), and a window request resolves within the **latest**
+//! across process runs while numbered files stay ordered. Segments are
+//! grouped into **runs** (sim going backwards between consecutive segments =
+//! a restart), and a window request resolves within the **latest**
 //! run that covers it: the same disambiguation an operator applies when two
 //! recordings both claim "sim 00:05".
 
@@ -24,8 +24,7 @@ use probe_event_stream::StreamEvent;
 
 use crate::recorder::RecorderError;
 
-/// Prefix + suffix a closed segment file carries (the recorder's naming).
-const SEGMENT_PREFIX: &str = "rewind-";
+/// Suffix a closed segment file carries (the recorder's naming).
 const CLOSED_SUFFIX: &str = ".mcap";
 
 /// One closed segment's metadata, derived from its footer (or a linear scan
@@ -36,6 +35,8 @@ pub struct SegmentMeta {
     pub file: String,
     /// Absolute path for reads.
     pub path: PathBuf,
+    /// Order among segments (from the file name; 0 for the older unnumbered ones).
+    pub seq: u64,
     /// Wall-clock open time (from the file name).
     pub wall_start_ms: u64,
     /// First entry sim time (ms).
@@ -60,7 +61,7 @@ pub struct WindowSlice {
     pub truncated: bool,
 }
 
-/// Scan the segment directory: closed segments only, wall order, runs
+/// Scan the segment directory: closed segments only, file order, runs
 /// assigned. Unreadable files are skipped with a warning — one corrupt
 /// segment must not take the whole manifest down.
 #[must_use]
@@ -72,22 +73,18 @@ pub fn scan(dir: &Path) -> Vec<SegmentMeta> {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Some(stamp) = name
-            .strip_prefix(SEGMENT_PREFIX)
-            .and_then(|s| s.strip_suffix(CLOSED_SUFFIX))
+        let Some((seq, wall_start_ms)) = crate::recorder::parse_segment_name(name, CLOSED_SUFFIX)
         else {
             continue;
         };
-        let Ok(wall_start_ms) = stamp.parse::<u64>() else {
-            continue;
-        };
-        match segment_meta(&entry.path(), name, wall_start_ms) {
+        match segment_meta(&entry.path(), name, seq, wall_start_ms) {
             Ok(Some(meta)) => segments.push(meta),
             Ok(None) => tracing::warn!("rewind: segment {name} holds no messages — skipped"),
             Err(e) => tracing::warn!("rewind: segment {name} unreadable ({e}) — skipped"),
         }
     }
-    segments.sort_by_key(|s| s.wall_start_ms);
+    // The sequence, not the wall clock, which may have stepped back.
+    segments.sort_by_key(|s| (s.seq, s.wall_start_ms));
     let mut run = 0u32;
     for i in 0..segments.len() {
         if i > 0 && segments[i].sim_from_ms < segments[i - 1].sim_to_ms {
@@ -103,11 +100,13 @@ pub fn scan(dir: &Path) -> Vec<SegmentMeta> {
 fn segment_meta(
     path: &Path,
     name: &str,
+    seq: u64,
     wall_start_ms: u64,
 ) -> Result<Option<SegmentMeta>, RecorderError> {
     let mut meta = SegmentMeta {
         file: name.to_string(),
         path: path.to_path_buf(),
+        seq,
         wall_start_ms,
         sim_from_ms: 0,
         sim_to_ms: 0,
@@ -306,7 +305,14 @@ fn push_in_range(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recorder::{RecorderConfig, SegmentRecorder};
+    use crate::recorder::{Now, RecorderConfig, SegmentRecorder};
+
+    fn at(ms: u64) -> Now {
+        Now {
+            wall_ms: ms,
+            mono_ms: ms,
+        }
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("probe-replay-{}-{tag}", std::process::id()));
@@ -328,15 +334,15 @@ mod tests {
             retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         };
         let mut run0 = SegmentRecorder::new(cfg(dir)).expect("run0");
-        run0.append(&[frame(0, "{\"run\":0,\"t\":0}")], 1_000)
+        run0.append(&[frame(0, "{\"run\":0,\"t\":0}")], at(1_000))
             .expect("r0 a");
-        run0.append(&[frame(100, "{\"run\":0,\"t\":100}")], 1_500)
+        run0.append(&[frame(100, "{\"run\":0,\"t\":100}")], at(1_500))
             .expect("r0 b");
         run0.close_segment().expect("seal r0");
         let mut run1 = SegmentRecorder::new(cfg(dir)).expect("run1");
-        run1.append(&[frame(0, "{\"run\":1,\"t\":0}")], 9_000)
+        run1.append(&[frame(0, "{\"run\":1,\"t\":0}")], at(9_000))
             .expect("r1 a");
-        run1.append(&[frame(80, "{\"run\":1,\"t\":80}")], 9_500)
+        run1.append(&[frame(80, "{\"run\":1,\"t\":80}")], at(9_500))
             .expect("r1 b");
         run1.close_segment().expect("seal r1");
     }
@@ -368,6 +374,34 @@ mod tests {
         assert!(segments[0].seekable && segments[1].seekable);
     }
 
+    /// A wall clock stepped back an hour mid-run leaves the run whole and in
+    /// order: segments are ordered by their number, not their wall stamp.
+    #[test]
+    fn a_wall_clock_stepped_back_keeps_one_run_in_order() {
+        let dir = scratch("stepback");
+        let mut rec = SegmentRecorder::new(RecorderConfig {
+            dir: dir.clone(),
+            segment_ms: 1_000,
+            retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+        })
+        .expect("new");
+        rec.append(&[frame(0, "{\"t\":0}")], at(10_000_000))
+            .expect("a");
+        rec.append(
+            &[frame(100, "{\"t\":100}")],
+            Now {
+                wall_ms: 10_000_000 - 3_600_000,
+                mono_ms: 10_000_000 + 1_500,
+            },
+        )
+        .expect("b");
+        rec.close_segment().expect("seal");
+        let segments = scan(&dir);
+        assert_eq!(segments.len(), 2);
+        assert_eq!((segments[0].sim_from_ms, segments[1].sim_from_ms), (0, 100));
+        assert_eq!((segments[0].run, segments[1].run), (0, 0), "one run");
+    }
+
     #[test]
     fn ambiguous_sim_time_resolves_to_the_latest_run() {
         let dir = scratch("resolve");
@@ -394,10 +428,10 @@ mod tests {
             retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         })
         .expect("new");
-        rec.append(&[frame(10, "{\"n\":1}")], 1_000).expect("a");
-        rec.append(&[frame(20, "{\"n\":2}")], 1_200).expect("b");
+        rec.append(&[frame(10, "{\"n\":1}")], at(1_000)).expect("a");
+        rec.append(&[frame(20, "{\"n\":2}")], at(1_200)).expect("b");
         // Wall crosses the rotation boundary — same run, next segment.
-        rec.append(&[frame(30, "{\"n\":3}")], 2_100).expect("c");
+        rec.append(&[frame(30, "{\"n\":3}")], at(2_100)).expect("c");
         rec.close_segment().expect("seal");
 
         let segments = scan(&dir);
@@ -419,8 +453,11 @@ mod tests {
         })
         .expect("new");
         let big = format!("{{\"pad\":\"{}\"}}", "x".repeat(300));
-        rec.append(&[frame(10, &big), frame(20, &big), frame(30, &big)], 1_000)
-            .expect("append");
+        rec.append(
+            &[frame(10, &big), frame(20, &big), frame(30, &big)],
+            at(1_000),
+        )
+        .expect("append");
         rec.close_segment().expect("seal");
 
         let segments = scan(&dir);
@@ -442,11 +479,11 @@ mod tests {
             retention_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         })
         .expect("new");
-        rec.append(&[frame(10, "{\"n\":1}"), frame(20, "{\"n\":2}")], 1_000)
+        rec.append(&[frame(10, "{\"n\":1}"), frame(20, "{\"n\":2}")], at(1_000))
             .expect("append");
         rec.close_segment().expect("seal");
 
-        let path = dir.join("rewind-0000000001000.mcap");
+        let path = dir.join("rewind-0000000001-0000000001000.mcap");
         let bytes = fs::read(&path).expect("read sealed");
         let summary = mcap::Summary::read(&bytes)
             .expect("parse")

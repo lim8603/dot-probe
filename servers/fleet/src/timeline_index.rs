@@ -448,12 +448,16 @@ impl IndexHandle {
     }
 }
 
-/// Unix epoch ms — the same reading the tick loop stamps frames with.
+/// Both clocks now: Unix epoch ms (the reading the tick loop stamps frames
+/// with) and monotonic ms since `started`.
 #[cfg(feature = "serve")]
-fn wall_now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+fn now_since(started: std::time::Instant) -> crate::recorder::Now {
+    crate::recorder::Now {
+        wall_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+        mono_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    }
 }
 
 /// Open the index at `path` and spawn its writer thread; returns a handle for the
@@ -470,18 +474,20 @@ pub fn spawn(
     path: impl AsRef<std::path::Path>,
     retention_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<IndexHandle, rusqlite::Error> {
+    let started = std::time::Instant::now();
     spawn_with(
         path,
         retention_ms,
         PRUNE_WAKE,
         PRUNE_INTERVAL_MS,
-        wall_now_ms,
+        move || now_since(started),
     )
 }
 
-/// Testable core of [`spawn`]: the prune wake interval, prune cadence, and wall
-/// clock are all injected so a test can drive idle/startup pruning without real
-/// time. `spawn` supplies the production values.
+/// Testable core of [`spawn`]: the prune wake interval, prune cadence, and both
+/// clocks are injected so a test can drive idle/startup pruning without real
+/// time. `spawn` supplies the production values. The cadence runs on monotonic
+/// time; the cutoff on the wall clock as far as it can be trusted.
 ///
 /// # Errors
 /// Returns the `rusqlite` error if the database cannot be opened or the writer
@@ -495,7 +501,7 @@ fn spawn_with<C>(
     clock: C,
 ) -> Result<IndexHandle, rusqlite::Error>
 where
-    C: Fn() -> u64 + Send + 'static,
+    C: Fn() -> crate::recorder::Now + Send + 'static,
 {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{RecvTimeoutError, sync_channel};
@@ -516,8 +522,9 @@ where
             // Startup sweep: drop anything already past retention before serving
             // a single query (a fleet back after a long downtime must not answer
             // "today" with stale rows).
-            let mut last_prune_ms = clock();
-            prune_to(last_prune_ms);
+            let anchor = clock();
+            let mut last_prune_ms = anchor.mono_ms;
+            prune_to(anchor.wall_ms);
             loop {
                 match rx.recv_timeout(wake) {
                     Ok(batch) => {
@@ -534,9 +541,13 @@ where
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
                 let now = clock();
-                if now.saturating_sub(last_prune_ms) >= prune_interval_ms {
-                    last_prune_ms = now;
-                    prune_to(now);
+                if now.mono_ms.saturating_sub(last_prune_ms) >= prune_interval_ms {
+                    last_prune_ms = now.mono_ms;
+                    prune_to(crate::recorder::trusted_wall_ms(
+                        anchor,
+                        now,
+                        "ops-timeline",
+                    ));
                 }
             }
         })
@@ -555,6 +566,19 @@ mod writer_tests {
     // suite failing.
     #![allow(clippy::expect_used, clippy::unwrap_used)]
     use super::{IndexRow, TimelineIndex, spawn_with};
+    use crate::recorder::Now;
+
+    /// A clock whose wall and monotonic readings move together from `ms`.
+    fn steady(clock: &Arc<AtomicU64>) -> impl Fn() -> Now + Send + 'static {
+        let ck = Arc::clone(clock);
+        move || {
+            let ms = ck.load(Ordering::Relaxed);
+            Now {
+                wall_ms: ms,
+                mono_ms: ms,
+            }
+        }
+    }
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
@@ -610,13 +634,12 @@ mod writer_tests {
         // Clock says "now" = 60_000; retention 20_000 → cutoff 40_000, so the
         // 1_000 row is stale and the 50_000 row survives. No batch is ever sent.
         let clock = Arc::new(AtomicU64::new(60_000));
-        let ck = Arc::clone(&clock);
         let _handle = spawn_with(
             &path,
             Arc::new(AtomicU64::new(20_000)),
             Duration::from_millis(10),
             60 * 60 * 1000,
-            move || ck.load(Ordering::Relaxed),
+            steady(&clock),
         )
         .unwrap();
         assert_eq!(
@@ -643,13 +666,12 @@ mod writer_tests {
         // the startup sweep keeps both rows — proving the later drop is the idle
         // periodic prune, not startup. prune_interval 0 → every wake re-checks.
         let clock = Arc::new(AtomicU64::new(10_000));
-        let ck = Arc::clone(&clock);
         let _handle = spawn_with(
             &path,
             Arc::new(AtomicU64::new(50_000)),
             Duration::from_millis(10),
             0,
-            move || ck.load(Ordering::Relaxed),
+            steady(&clock),
         )
         .unwrap();
         assert_eq!(
@@ -667,18 +689,50 @@ mod writer_tests {
         );
     }
 
+    /// The wall clock stepping a day forward, with no time passing, does not
+    /// age out a day of history.
+    #[test]
+    fn a_wall_clock_stepped_forward_does_not_prune_the_history() {
+        let dir = scratch("stepforward");
+        let path = dir.join("ops.sqlite");
+        {
+            let idx = TimelineIndex::open(&path).unwrap();
+            idx.insert_batch(&[row(10_000), row(80_000)]).unwrap();
+        }
+        let wall = Arc::new(AtomicU64::new(100_000));
+        let w = Arc::clone(&wall);
+        let _handle = spawn_with(
+            &path,
+            Arc::new(AtomicU64::new(3_600_000)),
+            Duration::from_millis(10),
+            0,
+            move || Now {
+                wall_ms: w.load(Ordering::Relaxed),
+                mono_ms: 100_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(wait_for_count(&path, 2), 2);
+        wall.store(100_000 + 86_400_000, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            wait_for_count(&path, 2),
+            2,
+            "a day's step of the wall clock is not a day of age"
+        );
+    }
+
     #[test]
     fn records_batches_through_handle() {
         let dir = scratch("record");
         let path = dir.join("ops.sqlite");
         let clock = Arc::new(AtomicU64::new(1_000));
-        let ck = Arc::clone(&clock);
         let handle = spawn_with(
             &path,
             Arc::new(AtomicU64::new(u64::MAX)), // never prune
             Duration::from_millis(10),
             60 * 60 * 1000,
-            move || ck.load(Ordering::Relaxed),
+            steady(&clock),
         )
         .unwrap();
         assert!(handle.try_record(vec![row(1_000), row(2_000)]));

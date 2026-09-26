@@ -1,8 +1,8 @@
 //! MCAP segment recorder: Live Rewind's write side. See ADR-042.
 //!
 //! The tick loop's fanout batch (domain events plus one full-frame snapshot) is
-//! appended to an open MCAP segment. Segments rotate on a wall-clock period, and
-//! closing one writes the summary section (chunk index) that makes it seekable;
+//! appended to an open MCAP segment. Segments rotate on a period of monotonic
+//! time, and closing one writes the summary section (chunk index) that makes it seekable;
 //! the replay read side ([`crate::replay`]) picks chunks by time from exactly that
 //! index. Closed segments open directly in Foxglove Studio.
 //!
@@ -26,6 +26,27 @@ const SEGMENT_PREFIX: &str = "rewind-";
 const CLOSED_SUFFIX: &str = ".mcap";
 /// Suffix while the segment is still being appended to (no summary yet).
 const OPEN_SUFFIX: &str = ".mcap.part";
+/// How far the wall clock may run ahead of the monotonic clock before retention
+/// stops trusting it.
+const CLOCK_JUMP_TOLERANCE_MS: u64 = 60_000;
+
+/// The wall clock as far as a retention sweep trusts it: no further ahead of
+/// `anchor` (the first reading) than the monotonic time since. A clock stepped
+/// forward would otherwise age everything at once and delete it; one stepped
+/// back only postpones deletion. `what` names the sweep in the warning.
+pub(crate) fn trusted_wall_ms(anchor: Now, now: Now, what: &str) -> u64 {
+    let bound = anchor
+        .wall_ms
+        .saturating_add(now.mono_ms.saturating_sub(anchor.mono_ms))
+        .saturating_add(CLOCK_JUMP_TOLERANCE_MS);
+    if now.wall_ms > bound {
+        tracing::warn!(
+            ahead_ms = now.wall_ms - bound,
+            "{what}: the wall clock ran ahead of monotonic time; retention holds back"
+        );
+    }
+    now.wall_ms.min(bound)
+}
 /// Buffer between the tick loop and the recorder thread. At the default 5
 /// frames/s this holds nearly a minute; a disk that lags longer than that gets
 /// ticks dropped from the recording (and the loop says so), never a stalled
@@ -38,7 +59,7 @@ const RECORD_BUFFER: usize = 256;
 pub struct RecorderConfig {
     /// Segment directory (created if absent).
     pub dir: PathBuf,
-    /// Wall-clock length of one segment before rotation.
+    /// Length of one segment before rotation, in monotonic time.
     pub segment_ms: u64,
     /// Wall-clock age (ms) past which a closed segment is deleted. Shared and
     /// runtime-mutable: the sweep reads it live, so the settings page can change
@@ -62,19 +83,46 @@ struct OpenSegment {
     writer: mcap::Writer<BufWriter<File>>,
     part_path: PathBuf,
     final_path: PathBuf,
-    opened_wall_ms: u64,
+    opened_mono_ms: u64,
     /// kind → channel id, so repeated kinds don't re-negotiate with the writer.
     channels: HashMap<String, u16>,
     sequence: u32,
 }
 
+/// A reading of both clocks: the wall clock names and ages segments, the
+/// monotonic one (ms since the recorder started) times rotation and checks the
+/// wall clock did not jump.
+#[derive(Clone, Copy, Debug)]
+pub struct Now {
+    /// Unix epoch ms.
+    pub wall_ms: u64,
+    /// Monotonic ms since the recorder started.
+    pub mono_ms: u64,
+}
+
+/// A segment file's name: `rewind-<seq>-<wall ms>.mcap`, or the older
+/// `rewind-<wall ms>.mcap`, read as sequence 0 (every such file predates the
+/// numbered ones).
+#[must_use]
+pub(crate) fn parse_segment_name(name: &str, suffix: &str) -> Option<(u64, u64)> {
+    let stem = name.strip_prefix(SEGMENT_PREFIX)?.strip_suffix(suffix)?;
+    match stem.split_once('-') {
+        Some((seq, wall)) => Some((seq.parse().ok()?, wall.parse().ok()?)),
+        None => Some((0, stem.parse().ok()?)),
+    }
+}
+
 /// Synchronous segment writer — rotation, retention, and crash recovery.
 ///
-/// Wall time is always passed in (never read here) so rotation and retention
-/// are unit-testable without waiting.
+/// Time is always passed in (never read here) so rotation and retention are
+/// unit-testable without waiting. Files are ordered by a sequence number that
+/// carries on across restarts, never by the wall clock, which may step back.
 pub struct SegmentRecorder {
     cfg: RecorderConfig,
     open: Option<OpenSegment>,
+    next_seq: u64,
+    /// The first reading, which retention measures the wall clock against.
+    anchor: Option<Now>,
 }
 
 impl SegmentRecorder {
@@ -86,7 +134,26 @@ impl SegmentRecorder {
     pub fn new(cfg: RecorderConfig) -> Result<Self, RecorderError> {
         fs::create_dir_all(&cfg.dir)?;
         Self::adopt_orphans(&cfg.dir);
-        Ok(Self { cfg, open: None })
+        let next_seq = Self::last_seq(&cfg.dir).map_or(1, |seq| seq + 1);
+        Ok(Self {
+            cfg,
+            open: None,
+            next_seq,
+            anchor: None,
+        })
+    }
+
+    /// The highest sequence number among the segments already in `dir`.
+    fn last_seq(dir: &Path) -> Option<u64> {
+        fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name();
+                parse_segment_name(name.to_str()?, CLOSED_SUFFIX)
+            })
+            .map(|(seq, _)| seq)
+            .max()
     }
 
     /// A `.mcap.part` left by a crash still holds every fully-written chunk
@@ -113,26 +180,28 @@ impl SegmentRecorder {
     }
 
     /// Append one tick's batch, rotating first when the open segment's
-    /// wall-clock age has reached the configured period.
+    /// monotonic age has reached the configured period.
     ///
     /// # Errors
     /// On filesystem or encoding failure; the open segment should be
     /// considered lost after an error.
-    pub fn append(&mut self, batch: &[StreamEvent], wall_now_ms: u64) -> Result<(), RecorderError> {
+    pub fn append(&mut self, batch: &[StreamEvent], now: Now) -> Result<(), RecorderError> {
+        let anchor = *self.anchor.get_or_insert(now);
         let due = self
             .open
             .as_ref()
-            .is_some_and(|o| wall_now_ms.saturating_sub(o.opened_wall_ms) >= self.cfg.segment_ms);
+            .is_some_and(|o| now.mono_ms.saturating_sub(o.opened_mono_ms) >= self.cfg.segment_ms);
         if due {
             self.close_segment()?;
-            self.sweep_retention(wall_now_ms);
+            self.sweep_retention(trusted_wall_ms(anchor, now, "rewind"));
         }
         if batch.is_empty() {
             return Ok(());
         }
         if self.open.is_none() {
-            self.open_segment(wall_now_ms)?;
+            self.open_segment(now)?;
         }
+        let wall_now_ms = now.wall_ms;
         let Some(seg) = self.open.as_mut() else {
             return Ok(());
         };
@@ -180,9 +249,11 @@ impl SegmentRecorder {
         Ok(())
     }
 
-    fn open_segment(&mut self, wall_now_ms: u64) -> Result<(), RecorderError> {
-        // Zero-padded epoch ms: lexicographic file order = time order.
-        let stem = format!("{SEGMENT_PREFIX}{wall_now_ms:013}");
+    fn open_segment(&mut self, now: Now) -> Result<(), RecorderError> {
+        // Zero-padded: lexicographic file order = sequence order. The wall ms
+        // is for people reading the directory.
+        let stem = format!("{SEGMENT_PREFIX}{:010}-{:013}", self.next_seq, now.wall_ms);
+        self.next_seq += 1;
         let part_path = self.cfg.dir.join(format!("{stem}{OPEN_SUFFIX}"));
         let final_path = self.cfg.dir.join(format!("{stem}{CLOSED_SUFFIX}"));
         let writer = mcap::WriteOptions::new()
@@ -192,7 +263,7 @@ impl SegmentRecorder {
             writer,
             part_path,
             final_path,
-            opened_wall_ms: wall_now_ms,
+            opened_mono_ms: now.mono_ms,
             channels: HashMap::new(),
             sequence: 0,
         });
@@ -200,7 +271,7 @@ impl SegmentRecorder {
     }
 
     /// Delete closed segments older than the retention period. Only files this
-    /// recorder plausibly named (`rewind-<ms>.mcap`) are candidates — an
+    /// recorder plausibly named ([`parse_segment_name`]) are candidates — an
     /// unparseable name is somebody else's file and is left alone.
     fn sweep_retention(&self, wall_now_ms: u64) {
         let Ok(entries) = fs::read_dir(&self.cfg.dir) else {
@@ -210,13 +281,7 @@ impl SegmentRecorder {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let Some(stamp) = name
-                .strip_prefix(SEGMENT_PREFIX)
-                .and_then(|s| s.strip_suffix(CLOSED_SUFFIX))
-            else {
-                continue;
-            };
-            let Ok(opened_ms) = stamp.parse::<u64>() else {
+            let Some((_, opened_ms)) = parse_segment_name(name, CLOSED_SUFFIX) else {
                 continue;
             };
             let retention_ms = self
@@ -262,11 +327,16 @@ impl RecorderHandle {
 pub fn spawn(cfg: RecorderConfig) -> Result<RecorderHandle, RecorderError> {
     let mut recorder = SegmentRecorder::new(cfg)?;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<StreamEvent>>(RECORD_BUFFER);
+    let started = std::time::Instant::now();
     std::thread::Builder::new()
         .name("rewind-recorder".into())
         .spawn(move || {
             while let Some(batch) = rx.blocking_recv() {
-                if let Err(e) = recorder.append(&batch, wall_now_ms()) {
+                let now = Now {
+                    wall_ms: wall_now_ms(),
+                    mono_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                };
+                if let Err(e) = recorder.append(&batch, now) {
                     tracing::error!("rewind recording stopped: {e}");
                     return;
                 }
@@ -309,6 +379,14 @@ mod tests {
         StreamEvent::new(sim_ms, kind, payload)
     }
 
+    /// Both clocks at `ms`: a machine whose wall clock does not jump.
+    fn at(ms: u64) -> Now {
+        Now {
+            wall_ms: ms,
+            mono_ms: ms,
+        }
+    }
+
     fn names(dir: &Path) -> Vec<String> {
         let mut v: Vec<String> = fs::read_dir(dir)
             .expect("scratch dir")
@@ -324,19 +402,19 @@ mod tests {
         let dir = scratch("rotate");
         let mut rec = SegmentRecorder::new(cfg(&dir, 1_000, u64::MAX)).expect("new");
 
-        rec.append(&[entry(10, "Frame", "{\"a\":1}")], 1_000)
+        rec.append(&[entry(10, "Frame", "{\"a\":1}")], at(1_000))
             .expect("first");
-        rec.append(&[entry(20, "Frame", "{\"a\":2}")], 1_500)
+        rec.append(&[entry(20, "Frame", "{\"a\":2}")], at(1_500))
             .expect("same segment");
-        rec.append(&[entry(30, "Frame", "{\"a\":3}")], 2_100)
+        rec.append(&[entry(30, "Frame", "{\"a\":3}")], at(2_100))
             .expect("rotates");
 
         let names = names(&dir);
         assert_eq!(
             names,
             vec![
-                "rewind-0000000001000.mcap".to_string(),
-                "rewind-0000000002100.mcap.part".to_string(),
+                "rewind-0000000001-0000000001000.mcap".to_string(),
+                "rewind-0000000002-0000000002100.mcap.part".to_string(),
             ]
         );
 
@@ -362,12 +440,12 @@ mod tests {
                 entry(100, "Frame", "{\"robots\":[]}"),
                 entry(150, "Frame", "{\"robots\":[1]}"),
             ],
-            5_000,
+            at(5_000),
         )
         .expect("append");
         rec.close_segment().expect("seal");
 
-        let bytes = fs::read(dir.join("rewind-0000000005000.mcap")).expect("read");
+        let bytes = fs::read(dir.join("rewind-0000000001-0000000005000.mcap")).expect("read");
         let messages: Vec<_> = mcap::MessageStream::new(&bytes)
             .expect("stream")
             .collect::<Result<_, _>>()
@@ -387,7 +465,7 @@ mod tests {
         let rec = SegmentRecorder::new(cfg(&dir, 1_000, 10_000)).expect("new");
 
         fs::write(dir.join("rewind-0000000001000.mcap"), b"old").expect("old");
-        fs::write(dir.join("rewind-0000000009000.mcap"), b"fresh").expect("fresh");
+        fs::write(dir.join("rewind-0000000002-0000000009000.mcap"), b"fresh").expect("fresh");
         // Not ours to delete: foreign name, unparseable stamp, open segment.
         fs::write(dir.join("notes.txt"), b"keep").expect("foreign");
         fs::write(dir.join("rewind-abc.mcap"), b"keep").expect("unparseable");
@@ -400,9 +478,77 @@ mod tests {
             vec![
                 "notes.txt".to_string(),
                 "rewind-0000000001000.mcap.part".to_string(),
-                "rewind-0000000009000.mcap".to_string(),
+                "rewind-0000000002-0000000009000.mcap".to_string(),
                 "rewind-abc.mcap".to_string(),
             ]
+        );
+    }
+
+    /// The wall clock stepping back (a daylight-saving change handled wrong, a
+    /// clock set by hand) neither stops rotation nor puts the new segment
+    /// before the old one.
+    #[test]
+    fn a_wall_clock_stepped_back_still_rotates_and_orders() {
+        let dir = scratch("stepback");
+        let mut rec = SegmentRecorder::new(cfg(&dir, 1_000, u64::MAX)).expect("new");
+        rec.append(&[entry(10, "Frame", "{}")], at(10_000_000))
+            .expect("first");
+        let back = Now {
+            wall_ms: 10_000_000 - 3_600_000,
+            mono_ms: 10_000_000 + 1_500,
+        };
+        rec.append(&[entry(20, "Frame", "{}")], back)
+            .expect("rotates on monotonic time");
+        rec.close_segment().expect("seal");
+        assert_eq!(
+            names(&dir),
+            vec![
+                "rewind-0000000001-0000010000000.mcap".to_string(),
+                "rewind-0000000002-0000006400000.mcap".to_string(),
+            ],
+            "sequence order, although the second wall stamp is an hour earlier"
+        );
+    }
+
+    /// The wall clock stepping a day forward does not age every segment at once.
+    #[test]
+    fn a_wall_clock_stepped_forward_does_not_delete_the_recording() {
+        let dir = scratch("stepforward");
+        let mut rec = SegmentRecorder::new(cfg(&dir, 1_000, 3_600_000)).expect("new");
+        rec.append(&[entry(10, "Frame", "{}")], at(100_000_000))
+            .expect("first");
+        rec.append(&[entry(20, "Frame", "{}")], at(100_001_500))
+            .expect("second");
+        let ahead = Now {
+            wall_ms: 100_003_000 + 86_400_000,
+            mono_ms: 100_003_000,
+        };
+        rec.append(&[entry(30, "Frame", "{}")], ahead)
+            .expect("rotates and sweeps");
+        assert_eq!(
+            names(&dir)
+                .iter()
+                .filter(|n| n.ends_with(CLOSED_SUFFIX))
+                .count(),
+            2,
+            "both closed segments kept"
+        );
+    }
+
+    /// Numbering carries on after a restart, past older unnumbered files.
+    #[test]
+    fn numbering_carries_on_across_a_restart() {
+        let dir = scratch("renumber");
+        fs::create_dir_all(&dir).expect("mkdir");
+        fs::write(dir.join("rewind-0000000001000.mcap"), b"legacy").expect("legacy");
+        fs::write(dir.join("rewind-0000000007-0000000002000.mcap"), b"seven").expect("seven");
+        let mut rec = SegmentRecorder::new(cfg(&dir, 1_000, u64::MAX)).expect("new");
+        rec.append(&[entry(10, "Frame", "{}")], at(500))
+            .expect("append");
+        assert!(names(&dir).contains(&"rewind-0000000008-0000000000500.mcap.part".to_string()));
+        assert_eq!(
+            parse_segment_name("rewind-0000000001000.mcap", CLOSED_SUFFIX),
+            Some((0, 1_000))
         );
     }
 
