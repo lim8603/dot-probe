@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#218)** — 결정 모두 확정 · R0 · R1 Done · 다음 = R2 · R3 · R4 · R12 |
+| 상태 | **In Progress (#218)** — 결정 모두 확정 · R0 · R1 · R2 Done · 다음 = R3 · R4 · R12 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
@@ -45,6 +45,8 @@ stateDiagram-v2
 
 - 처음 켜진 Fleet 은 ①에서 복원할 것이 없고, ②에서 서비스할 솔루션이 없다는 답을 받아 곧바로 ③ · ④ 로 간다. 지금 동작(솔루션 시작 때 `InitFleet`)은 ② 에 온 인계 하나로 같은 길을 탄다.
 - 현재 단계는 `GET /status`(신설 · 모든 토큰)로 드러낸다. 콘솔 표시는 디자인 요청으로 따로 보낸다.
+- ① 적재 동안에는 gRPC · HTTP 가 아직 열리지 않는다(복원이 끝난 뒤 연다). 그래서 `GET /status` 의 단계는 `awaiting_handover` · `reclaiming` · `serving` 셋이다. ⓪ 대기(`standby`)는 R7 에서 더한다.
+- 인계 대기는 `FLEET_SOLUTION_SIGNAL_ADDR` 가 있을 때만 한다. 기한은 단조 시계로 잰다(TASK-194).
 
 ## 3. 종료 시퀀스
 
@@ -274,6 +276,15 @@ Master 현장 경험(TCP 로 프로토콜을 직접 구현하던 때): **로봇�
 
 Solution 은 이미 전체 에이전트를 관리한다(TASK-194 · 에이전트 기본 구성). PROP-003 의 「Fleet 생존 관측」(둘째 조각)도 이 길로 풀린다.
 
+**에이전트 실사(#218)** — 설계는 「에이전트가 Fleet 을 띄운다」인데 코드는 아직 거기에 못 미친다.
+
+| 자리 | 지금 | 필요한 것 | 슬라이스 |
+|---|---|---|---|
+| 기동 | `managed.json` 에 등록된 프로그램을 Solution 의 `Control` 로 시작 · 정지 · 재시작(`servers/agent/src/supervise.rs`). 개발 스택은 `run-local-stack.ps1` 이 직접 띄운다 | 그대로 | — |
+| 정지 | 강제 종료뿐(「정상 정지 신호는 아직 없다」) | 정상 정지 요청 → 기한 뒤 강제 종료(D6) | R4 |
+| 죽음 감지 · 재기동 | 스스로 죽으면 상태만 바뀐다 | 창 안 N 번 재기동 · 반복 죽음 판정 | R12 |
+| 하위 축(`managed_sw.proto`) | Fleet 은 `QuerySafety` · `Alive` · `PushHostHealth` 를 구현하지 않는다 | Fleet 이 구현한다. `Alive` 의 「준비됨」은 ② 이상(프로세스가 떠서 복원을 마침)이다 — ④ 로 두면 Solution 이 꺼져 인계를 기다리는 동안 에이전트가 설치 실패로 보고 되돌린다 | R4 |
+
 **W2 — 따라잡지 못하는 경우.** 열린 시나리오로 남긴다(R14). 후보: 대기 DB 가 메인의 WAL 을 놓쳐(보존 넘김) 스트리밍으로는 영원히 못 따라잡음 → 새로 받기(base backup) 필요 · 그동안은 보호 없는 단독 상태(알람) · 그 사이 메인이 죽으면 「강제 승격 + 유실 범위 확인」 절차(상위와 `seq` 대조 · order-sim 식 재조회)를 사람이 밟는다.
 
 ## 14. R1 코드 설계 (#218)
@@ -296,6 +307,7 @@ Solution 은 이미 전체 에이전트를 관리한다(TASK-194 · 에이전트
 | D3 ✅ | 인계는 Fleet 이 **Solution 서버에** 청한다(`RequestHandover` · §13) | **확정(#218)** |
 | D4 ✅ | 종료 시퀀스에서 로봇에 명령하지 않는다(받은 경로 끝에서 멈춤) | **확정(#218)** |
 | D5 ✅ | 인계 기한 30 s — 현장 구성은 기한이 지나도 진행하지 않고 알람 · 재시도, 개발 구성(부팅 월드)만 진행(§13) | **확정(#218)** |
+| D6 ✅ | 정지 경로 둘 — Fleet 이 OS 신호(Ctrl-C · SIGTERM · Windows 서비스 정지)로 종료 시퀀스를 돌리고, 에이전트는 하위 축에 **정상 정지 요청 RPC**(선택 · 미구현 `UNIMPLEMENTED` 이면 지금처럼 강제 종료)를 먼저 보낸 뒤 기한이 지나면 강제 종료한다 | **확정(#218 「R4 는 권고대로」)** — Windows 에서 남의 프로세스에 Ctrl-C 를 보내는 길은 콘솔 공유가 필요해 불안정하다 · RPC 는 OS 와 무관 · 외부 업체 계약(ADR-048)이라 선택으로 둔다 |
 
 **이중화 (§9)**
 
@@ -324,7 +336,7 @@ D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 �
 |---|---|---|
 | R0 ✅ | 부팅 월드 없이 복원된 일이 있을 때 인계 월드가 예약으로만 들어가던 결함 — `637287da` | 코어 테스트(옛 코드 실패 확인) |
 | R1 ✅ #218 | 실행 기록 표(`0002_fleet_runs`) · 부팅 ① 기록(부팅 때 · 늦게 닿을 때) · 비정상 종료 알람 `fleet_unclean_stop` · `fleet-epoch` = 실행 epoch — 실물 두 번 기동(강제 종료 사이)으로 확인. 서비스 상태 기록(`note_service`)은 소비자인 R3 과 함께 · 적재물 기한 앵커는 R1b | 원장 스위트 |
-| R2 | 부팅 단계 상태 기계 · 인계 전 접수 `UNAVAILABLE` · claim window 를 인계 시각부터 · `GET /status` | fleet serve 스위트 · 재시작 드릴 |
+| R2 ✅ #218 | 부팅 단계(`BootPhase` = 인계 대기 · 되찾기 · 서비스) — 코어가 인계 전에는 주문을 들이지 않고(큐에 남음 · `FleetNotReady` 로 거절하지 않음) 할당 · 충전 사이클도 멈춤 · claim window 는 인계 시각부터 · 런타임이 인계 기한(`FLEET_HANDOVER_DEADLINE_SECS` 기본 30 · 단조 시계)을 재고 부팅 월드가 있으면 진행, 없으면 `fleet_handover_overdue` 알람 뒤 계속 대기 · 관제 루프가 단계를 `watch` 로 게시 → gRPC `SubmitOrder` `UNAVAILABLE`(`fleet is starting…`) · `POST /orders` 503 · `GET /status`(단계 · epoch · 호스트 · 버전 · 서비스 중 솔루션 · 기한 초과). 재시작 드릴은 R3 뒤(인계 요청 없이는 현장 구성이 인계를 받지 못한다) | fleet serve 스위트 · 변이 3건 |
 | R3 | 인계 요청 — proto `RequestHandover` · Solution 응답(Running → `InitFleet` · Stopping → + `ShutdownFleet` · 없음) · 재시도 · 기한 | Solution · Fleet 스위트 · e2e |
 | R4 | 종료 시퀀스 — 신호(Unix · Windows 서비스) · 접수 닫기 · outbox 비우기 · 깨끗한 종료 기록 · 기한 | 스위트 · 로컬 스택 드릴(정상 종료 / kill 둘 다) |
 | R5 | 드릴 — mTLS 스택에서 주문을 넣는 중 Fleet 정상 종료 · kill 각각 → 인계 · 되찾기 · 집계 일치 | 드릴 기록 |
