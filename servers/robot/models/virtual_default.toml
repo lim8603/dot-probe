@@ -20,6 +20,12 @@ control_interval_ms = 20
 # control_priority = 70
 # cpus = []                  # empty = the kernel's isolated CPUs
 
+# Alarm overrides (ADR-079). The catalog sets each code's grade and debounce;
+# a model changes them per code. An unknown code stops the start.
+# [alarms.BATTERY_SOC_WARNING]
+# grade = "Danger"           # Caution | Warning | Danger | Emergency | Critical
+# debounce_ms = 200
+
 [algorithms.localization]
 type = "reflector"          # builtin reflector strategy (feature = "reflector")
 

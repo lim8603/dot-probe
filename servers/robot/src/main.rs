@@ -79,7 +79,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     caps.add(capability::NAVIGATION);
     let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
     let process_config = RobotProcessConfig::new(robot_config)
-        .with_control_interval(config.robot.control_interval_ms);
+        .with_control_interval(config.robot.control_interval_ms)
+        .with_alarm_table(config.alarm_table()?);
     let mut process = RobotProcess::spawn(process_config, localization, navigation, perception);
 
     // ── 4. DeviceFactory: assemble + manage virtual devices ──

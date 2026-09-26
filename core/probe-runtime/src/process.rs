@@ -67,9 +67,20 @@ impl RobotProcessConfig {
         self
     }
 
+    /// Replaces the safety thread's config, alarm table included — set the
+    /// model's table with [`with_alarm_table`](Self::with_alarm_table) after this.
     #[must_use]
     pub fn with_safety(mut self, config: SafetyThreadConfig) -> Self {
         self.safety = config;
+        self
+    }
+
+    /// The model's alarm table, for both the safety thread and the runtime, so the
+    /// two grade the same alarm alike (ADR-079 D2).
+    #[must_use]
+    pub fn with_alarm_table(mut self, table: probe_robot::AlarmTable) -> Self {
+        self.robot.alarm_table = table.clone();
+        self.safety.alarm_table = table;
         self
     }
 

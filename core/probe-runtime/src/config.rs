@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 
+use probe_robot::{AlarmCode, AlarmGrade, AlarmTable};
 use serde::Deserialize;
 
 use crate::realtime::RealtimeConfig;
@@ -23,6 +24,9 @@ pub enum ConfigError {
     /// The TOML failed to parse / deserialize into the schema.
     #[error("invalid model config: {0}")]
     Parse(String),
+    /// An `[alarms.<code>]` section names a code the catalog does not have.
+    #[error("unknown alarm code in [alarms]: {0}")]
+    UnknownAlarm(String),
 }
 
 /// A complete per-model assembly configuration.
@@ -47,6 +51,18 @@ pub struct ModelConfig {
     /// [`RealtimeMode::Auto`]: crate::realtime::RealtimeMode::Auto
     #[serde(default)]
     pub realtime: RealtimeConfig,
+    /// This model's overrides of the alarm catalog, keyed by code name
+    /// (ADR-079 D2), e.g. `[alarms.BATTERY_SOC_WARNING]` with `grade = "Danger"`.
+    #[serde(default)]
+    pub alarms: BTreeMap<String, AlarmOverride>,
+}
+
+/// One code's override. Absent fields keep the catalog value.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlarmOverride {
+    pub grade: Option<AlarmGrade>,
+    pub debounce_ms: Option<u32>,
 }
 
 impl ModelConfig {
@@ -56,7 +72,31 @@ impl ModelConfig {
     /// Returns [`ConfigError::Parse`] if the TOML is malformed or does not
     /// match the schema.
     pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
-        toml::from_str(s).map_err(|e| ConfigError::Parse(e.to_string()))
+        let config: Self = toml::from_str(s).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        // A misspelt code must stop the start, not silently keep the default.
+        config.alarm_table()?;
+        Ok(config)
+    }
+
+    /// The alarm table this model grades by: catalog defaults plus `[alarms]`.
+    ///
+    /// # Errors
+    /// [`ConfigError::UnknownAlarm`] for a code the catalog does not have.
+    pub fn alarm_table(&self) -> Result<AlarmTable, ConfigError> {
+        self.alarms
+            .iter()
+            .try_fold(AlarmTable::catalog(), |table, (name, over)| {
+                let code = AlarmCode::from_name(name)
+                    .ok_or_else(|| ConfigError::UnknownAlarm(name.clone()))?;
+                let table = match over.grade {
+                    Some(grade) => table.with_grade(code, grade),
+                    None => table,
+                };
+                Ok(match over.debounce_ms {
+                    Some(ms) => table.with_debounce(code, ms),
+                    None => table,
+                })
+            })
     }
 }
 
@@ -213,6 +253,38 @@ mod tests {
         assert_eq!(att.kind, "virtual_lift");
         assert_eq!(att.control, "direct");
         assert!((att.params["up_limit_m"].as_float().unwrap() - 1.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn alarm_overrides_reach_the_table_and_an_unknown_code_stops_the_load() {
+        use probe_robot::alarm::codes;
+
+        let cfg = ModelConfig::from_toml_str(
+            r#"
+            [robot]
+            name = "overrides"
+
+            [alarms.BATTERY_SOC_WARNING]
+            grade = "Danger"
+
+            [alarms.BMS_SENSOR_FAULT]
+            debounce_ms = 200
+            "#,
+        )
+        .unwrap();
+        let table = cfg.alarm_table().unwrap();
+        assert_eq!(table.grade(codes::BATTERY_SOC_WARNING), AlarmGrade::Danger);
+        assert_eq!(table.debounce_ms(codes::BMS_SENSOR_FAULT), 200);
+        assert_eq!(table.grade(codes::BMS_SENSOR_FAULT), AlarmGrade::Warning);
+
+        let err = ModelConfig::from_toml_str(
+            "[robot]
+name = \"typo\"
+[alarms.BATTERY_SOC_WARNNG]
+grade = \"Danger\"",
+        )
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::UnknownAlarm(ref c) if c == "BATTERY_SOC_WARNNG"));
     }
 
     #[test]
