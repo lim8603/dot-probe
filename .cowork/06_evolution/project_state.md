@@ -79,7 +79,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 먼저 (#220 Master)** — **Docker 컨테이너 티어 분리**: 지금 compose 프로젝트 `probe-data-tier` 하나(DB · Redis · InfluxDB · Grafana)뿐이고, 오늘의 Linux 실시간 드릴 컨테이너(`probe-rt-drill` · 볼륨 `probe-rt-target`)는 어디에도 속하지 않는다. 권고 = data tier 유지 · **test tier 신설**(한 번 돌고 끝나는 검증 — `rust:1.96-slim` + `SYS_NICE` + 드릴을 `docker compose run`) · execution tier(우리 서버를 컨테이너로)는 B43 과 함께. 결정 뒤 `probe-rt-drill` 정리.
+**✅ Docker 티어 분리 (#221 Master)** — data tier(`probe-data-tier`) + **execution tier**(`probe-execution-tier` · `deploy/docker-compose.execution.yml`). test tier 는 두지 않는다 — Linux 테스트 · 드릴은 execution tier 의 `linux-build`(프로필 `tools` · `run --rm`)가 맡는다. 백업 관제 + 에이전트 · 주행 서버 + 에이전트는 TASK-193 R8 · B43 때 이 파일에 서비스로 얹는다. 옛 `probe-rt-drill` 컨테이너 · `probe-rt-target` 볼륨(525 MB)은 Master 삭제 대기.
 
 **▶ 다음 (#219 · 스케줄 확정 · #220 갱신)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → ~~③ PROP-002 D1 = A안~~ ✅(#220 공용 임시 DB 도우미 `scratch_database()` · 두 테스트) → **④ TASK-195** ~~P1 실사 · P2 프로세스 설정~~ ✅(#220) → **P3 잠금 없는 교환 · P4 강제 장치** ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
 

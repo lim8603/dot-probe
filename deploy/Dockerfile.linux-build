@@ -1,0 +1,18 @@
+# Linux toolchain for the execution tier (`docker-compose.execution.yml`).
+#
+# Holds the pinned toolchain only; the source is bind-mounted read-only and the
+# target directory and cargo caches live in tier volumes, so a `run --rm` keeps
+# incremental builds. The same image builds the Linux binaries the tier's servers
+# run and runs the Linux test and real-time drills.
+
+FROM rust:1.96.0-slim-bookworm
+
+# protoc — called by the `probe-proto` build.rs.
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+# rust-toolchain.toml asks for these; baked in so a throwaway container does not fetch them.
+RUN rustup component add rustfmt clippy
+
+ENV CARGO_TARGET_DIR=/target
+WORKDIR /src

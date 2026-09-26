@@ -664,6 +664,30 @@ node deploy/generate-sbom.mjs     # 부품표 → sbom/ (gitignore)
 - 게이트는 비대칭이다: **스케줄 실행(매일 03:00 UTC)이 막고, PR·push 는 요약에만 적는다**
   (`.github/workflows/security.yml`).
 
+## Execution tier (`docker-compose.execution.yml`)
+
+Our own programs on Linux, as compose project `probe-execution-tier` next to the
+data tier. The backup control server + agent and the drive server + agent join it
+as services (TASK-193 R8, B43); today it holds the Linux toolchain.
+
+| Service | Image | Role |
+|---------|-------|------|
+| `linux-build` | `probe-linux-build:1.96.0` ([`Dockerfile.linux-build`](./Dockerfile.linux-build)) | Builds Linux binaries and runs the Linux tests and real-time drills. Profile `tools` — `run` only, never `up` |
+
+The source is mounted read-only; `target` and the cargo caches are tier volumes,
+so every `run --rm` builds incrementally. `SYS_NICE` + unlimited `memlock` let the
+realtime plan (ADR-078) apply SCHED_FIFO and `mlockall`; the kernel is Docker's
+(WSL2 on Windows), so latency figures are not those of a PREEMPT_RT target.
+
+```bash
+# from the repo root
+docker compose -f deploy/docker-compose.execution.yml run --rm linux-build \
+  cargo test -p probe-runtime
+# absolute-deadline and SCHED_FIFO drills (#[ignore])
+docker compose -f deploy/docker-compose.execution.yml run --rm linux-build \
+  cargo test -p probe-runtime --lib -- --ignored --nocapture ticks_do_not_drift a_thread_takes_fifo
+```
+
 ## Teardown
 
 ```bash

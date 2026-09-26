@@ -191,6 +191,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 # 설치 = cargo install cargo-deny --locked. 의존성(Cargo.toml · Cargo.lock)을 바꾼 커밋 앞에서 돌린다
 cargo deny check licenses bans sources
 
+# Linux 검증(실행 티어 빌더 · 주행 서버 실시간 경로를 바꿨을 때) — deploy/README.md §Execution tier
+docker compose -f deploy/docker-compose.execution.yml run --rm linux-build cargo test -p probe-runtime
+
 # 클라이언트 (`--noEmit` 이 아니라 `-b` — 위 표 참조)
 cd client
 npx tsc -b --force && npm run lint && npx vitest run

@@ -1,0 +1,42 @@
+# Probe execution tier (dev)
+#
+# Our own programs on Linux, next to the data tier (`docker-compose.yml`).
+#   - linux-build : pinned toolchain; builds the Linux binaries and runs the Linux
+#                   test and real-time drills. Profile `tools` keeps it out of `up`.
+# The backup control server + agent and the drive server + agent join this file
+# as services (TASK-193 R8, B43).
+#
+# Usage (from the repo root):
+#   docker compose -f deploy/docker-compose.execution.yml run --rm linux-build \
+#     cargo test -p probe-runtime
+#   docker compose -f deploy/docker-compose.execution.yml run --rm linux-build \
+#     cargo test -p probe-runtime --lib -- --ignored --nocapture ticks_do_not_drift
+#
+# The container kernel is Docker's (WSL2 on Windows), not PREEMPT_RT: SCHED_FIFO and
+# mlockall take effect, latency figures do not stand for a real-time target.
+
+name: probe-execution-tier
+
+services:
+  linux-build:
+    build:
+      context: .
+      dockerfile: Dockerfile.linux-build
+    image: probe-linux-build:1.96.0
+    profiles: ["tools"]
+    volumes:
+      - ..:/src:ro
+      - target:/target
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-git:/usr/local/cargo/git
+    # SCHED_FIFO and mlockall for the realtime plan (ADR-078).
+    cap_add:
+      - SYS_NICE
+    ulimits:
+      memlock: -1
+      rtprio: 99
+
+volumes:
+  target:
+  cargo-registry:
+  cargo-git:
