@@ -3,14 +3,17 @@
 //! Each event is appended with `XADD key MINID <now - retention> * kind … payload
 //! … sim … [seq …]`: Redis assigns the id from its own clock and never lets it
 //! go backwards (not even across a Redis or producer restart), so the key is
-//! kept from run to run, and `MINID` trims by time rather than by count. The
-//! trim is exact, not `~`: at a few appends per second its cost is negligible,
-//! and the retention window then means exactly what it says.
+//! kept from run to run, and `MINID` trims by time rather than by count. `now`
+//! is Redis's `TIME`, the clock the ids come from, so this host's clock never
+//! shifts the window. The trim is exact, not `~`: at a few appends per second
+//! its cost is negligible, and the retention window then means exactly what it
+//! says.
 //!
-//! An event carrying a `seq` goes through a script that appends it only if that
-//! `seq` is not in the companion sorted set `<key>:seq` (member = seq, score =
-//! the entry's id milliseconds), trimmed with the stream. A re-published ledger
-//! row therefore lands once while its first copy is retained.
+//! Every append goes through one script. An event carrying a `seq` is appended
+//! only if that `seq` is not in the companion sorted set `<key>:seq` (member =
+//! seq, score = the entry's id milliseconds), trimmed with the stream. A
+//! re-published ledger row therefore lands once while its first copy is
+//! retained.
 //!
 //! No TLS — plaintext to an on-prem Redis.
 
@@ -33,12 +36,16 @@ const FIELD_SEQ: &str = "seq";
 /// Entries fetched per `XREVRANGE` round trip while reading.
 const READ_PAGE: usize = 256;
 
-/// Appends a batch, skipping every `seq` the companion set still holds.
+/// Appends a batch, skipping every `seq` the companion set still holds, and
+/// trims both keys to the retention window by Redis's own clock.
 ///
-/// `KEYS[1]` = stream, `KEYS[2]` = seq set; `ARGV[1]` = MINID, then per event
-/// `seq` (`""` = none), `sim`, `kind`, `payload`. Returns the entries appended.
+/// `KEYS[1]` = stream, `KEYS[2]` = seq set; `ARGV[1]` = retention ms, then per
+/// event `seq` (`""` = none), `sim`, `kind`, `payload`. Returns the entries
+/// appended.
 const APPEND_ONCE: &str = r"
-local minid = ARGV[1]
+local now = redis.call('TIME')
+local oldest = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000) - tonumber(ARGV[1])
+local minid = string.format('%.0f', math.max(oldest, 0))
 local added = 0
 for i = 2, #ARGV, 4 do
   local seq = ARGV[i]
@@ -74,21 +81,14 @@ pub struct RedisEventStream {
     retention_ms: u64,
 }
 
-/// Unix milliseconds now; `0` if the system clock is before 1970.
-fn wall_now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
 fn transport(e: &redis::RedisError) -> EventStreamError {
     EventStreamError::Transport(e.to_string())
 }
 
 impl RedisEventStream {
     /// Open a client for `url` (e.g. `redis://127.0.0.1:6379`). `stream_key`
-    /// names the Redis Stream; entries older than `retention` (by Redis's clock
-    /// against this host's) are trimmed on every append.
+    /// names the Redis Stream; entries older than `retention` by Redis's clock
+    /// are trimmed on every append.
     ///
     /// # Errors
     ///
@@ -161,37 +161,15 @@ impl EventStream for RedisEventStream {
         if events.is_empty() {
             return Ok(());
         }
-        let minid = wall_now_ms().saturating_sub(self.retention_ms);
         let mut conn = self.conn().await?;
-        if events.iter().all(|e| e.seq.is_none()) {
-            let mut pipe = redis::pipe();
-            for ev in events {
-                pipe.cmd("XADD")
-                    .arg(&self.stream_key)
-                    .arg("MINID")
-                    .arg(minid)
-                    .arg("*")
-                    .arg(FIELD_KIND)
-                    .arg(&ev.kind)
-                    .arg(FIELD_PAYLOAD)
-                    .arg(&ev.payload)
-                    .arg(FIELD_SIM)
-                    .arg(ev.sim_time_ms)
-                    .ignore();
-            }
-            return pipe
-                .query_async::<()>(&mut conn)
-                .await
-                .map_err(|e| transport(&e));
-        }
-        // Plain EVAL: the script is sent with each ledger batch (a few per
-        // second at most), which spares the `script` feature and its hashing.
+        // Plain EVAL: Redis caches the compiled script by its body, and sending
+        // it with each batch (a few per second) spares the `script` feature.
         let mut eval = redis::cmd("EVAL");
         eval.arg(APPEND_ONCE)
             .arg(2)
             .arg(&self.stream_key)
             .arg(&self.seq_key)
-            .arg(minid);
+            .arg(self.retention_ms);
         for ev in events {
             eval.arg(ev.seq.map(|s| s.to_string()).unwrap_or_default())
                 .arg(ev.sim_time_ms)
