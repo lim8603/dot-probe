@@ -61,6 +61,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #218 | 2026-09-26 | 리뷰 006 · 001 · 002 처리 · TASK-169 S0-g 재개 커서 · S1~S4 · S2 종결 사유 · 짐 위치 · 재시작을 부팅 · 종료 시퀀스로 분리(TASK-193) · 이중화 설계(메인 · 백업 · 다수결 리스 · 에이전트 = 자원 에이전트) · 시간 동기화(TASK-194 · T0 시계 점프 수정) · ADR-078 PREEMPT_RT(TASK-195) · MS-014 · 스케줄 재편 · TASK-193 R0~R3 Done(실행 기록 · 부팅 단계 · 인계 요청 · 로컬 스택 드릴) · D6 정지 경로 | `## #218 하베스트 이관분` | session_2026-09-26_001.md |
 | #217 | 2026-09-26 | 푸시 · 리뷰 005 처리(실결함 10 · 공백 11) · TASK-169 설계 확정 · 최상위 원칙 「오더를 잃지 않는다」 → PROP-005 승인 · ADR-077(관제 TimescaleDB 원장 · 적고 나서 수락 · outbox · Redis 는 커밋된 행만) · S0 여섯 조각 Done(재시작 복원 · 보존 90일 · 노출 기한 벽시계) · 곁가지(중복 덮어쓰기 · Dropped 침묵 · 빈 양식 / 빈 target InitFleet 거절 · order-sim id 재사용) · 승격 게이트 `job_templates_have_steps` | `## #217 하베스트 이관분` | session_2026-09-25_004.md |
 | #216 | 2026-09-25 | PROP-003 막힘 판별(사라진 로봇에 묶인 복원 미션 → ADR-051 Am.1) · 로컬 스택 저장소 비움 · D2 C3a(`off_graph` · 로봇 크기) · C3b(교체 전 이동) · D5 정지 순서 본체(ADR-070 Am.3 · `Stopping` · `FleetReleased` · `confirm-stop`) · REQ-005 · PROP-007 Approved(짐을 든 채 멈춘 주문 = 예외 대기 · ADR-035 재논의 1차) · TASK-169 재정의 | `## #216 하베스트 이관분` | session_2026-09-25_003.md |
 | #215 | 2026-09-25 | dot-cowork 1.5.1 · Gemini 리뷰 001 · `review.py` 왕복 · 규칙 30 개정 · PROP-003 B1 · B2 · 결정 D1~D5 · D5 계약 정리 · D1 운영 중 동기화 · D3 채널 capability · D4 OTA 이어받기 · D2 월드 인계 C1 · C2(예약 교체 · `/world`) · 리뷰 002~004 처리(401 복구 · 외부 바인드 CA 필수 · SW 업데이트 콘솔 전용) · REQ-001~004 | `## #215 하베스트 이관분` | session_2026-09-25_002.md |
@@ -4983,3 +4984,17 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### 이월 백로그 표 — B82 (종결 #217, 원문 보존)
 
 | **B82** | **`FleetCore.missions` 가 정리되지 않는다** — 넣기만 하고 지우는 곳이 없다(`fleet_core.rs`). 결과: ① `FLEET_PERSIST_PATH` 를 켜면 매 틱 전체 미션을 JSON 으로 **틱 스레드에서 동기 저장**하고 크기가 끝없이 는다 ② `finish_tick` · `find_task_mut` · `mission_of_task` 가 매 틱 O(전체 미션) ③ 끝난 태스크 · 미션의 로봇 바인딩이 다시 심긴다. 필요 = 끝난 미션의 보존 · 정리 규칙(Live Rewind 기록과의 관계) + 저장을 틱 밖으로. **같은 축(#215 리뷰 002 R4)**: 호스트 큐의 주문 상태 맵(`host_queue.rs` `status`)도 종결 주문을 지우지 않고, 구독 · Lagged 복구마다 전량을 복제한다 — 지우면 상위 시스템 `GetOrderStatus` · 대사가 그 주문을 못 찾으므로 보존 기간 · 상한을 미션과 함께 정한다 | 장시간 운전 · 영속화 사용 전 | #213 |
+
+## #218 하베스트 이관분 (2026-09-26 · R1 — `project_state.md` 스트림 최근 3세션 = #218 · #217 · #216 유지 · 결정 최근 3 = #218 · #217 · #216 유지 · append-only)
+
+### 현재 작업 스트림 — #215 한 줄 (원문 보존)
+
+- **#215** — dot-cowork 1.5.0 → 1.5.1(PR #11 · 태그 · 이월 감시 · git 실태 복원) · Gemini 리뷰 001 F1~F6 · `review.py` 왕복(PROP-006 D3 개정 · D8) · 규칙 30 개정 · **PROP-003**: B1 Fleet 바인드 env · B2 로컬 스택 배선 · Master 결정 D1~D5 · D5 계약 정리(solution/simulation proto 삭제 · 미션 RPC 넷) · D1 운영 중 동기화(ADR-039 Am.3) · D3 채널 capability(ADR-052 Am.) · D4 OTA 이어받기 · D2 월드 인계 C1 · C2(ADR-039 Am.4 · `GET /world` · `POST /world/withdraw`) · 리뷰 002~004 처리(getBlob 401 · 주문 제출 401 · 외부 바인드 gRPC CA 필수 · CA 단독 거절 · SW 업데이트 = 콘솔 전용) · REQ-001~004 · 메모리(리뷰 요청은 주 세션이 알아서). 〔함정〕 Bash 의 `python - <<'EOF'` 안 `\` 줄 이음이 사라진다(Rust 문자열에 긴 공백 · 네 번) · `cargo test` 필터는 하나만 · 월드 해시는 정렬 키 JSON 문자열이라 JSONB 왕복이 재현한다.
+
+### 최근 승인된 결정 — #215 (원문 보존)
+
+**#215 (2026-09-25)**: **dot-cowork 1.5.1**(이월 감시 · git 실태 복원) · **규칙 30 = 실제로 준비 중인 칸은 `*` + 계약 준비 중, 안 올 칸은 없앤다** · **리뷰 요청은 주 세션이 알아서 쓴다** · **PROP-003**: D1 운영 중 작업양식 · 적재물 동기화 · D2 번들 하나(솔루션끼리 파일 · Solution → Fleet 네트워크) · D3 채널 = capability(`vda5050` · `conduit`) · D4 OTA 이어받기 · D5 SolutionService · SimulationService 걷음(새 이름 `SimulatorSwitchService`) · 솔루션 정지 = 묶인 Fleet · 시뮬레이터를 순서대로(라이브 = GRACEFUL 고정 · 시뮬 = 선택 · IMMEDIATE = 가장 빠른 안전 정지) · 미션 RPC 는 gRPC 에서 걷고 내부 유지(미션 스위칭 = B89) · **SW 업데이트 주문은 콘솔 전용**(gRPC `PERMISSION_DENIED`) · **D2 설계 W1 = InitFleet 한 번 + 64 MiB 한도 · W2 = 예약 교체(새 주문은 받아 새 월드로 판정 · 강제 취소 없음 · 기한 초과 = 철회) · W2-b = 긴 변 × 1.5 넘으면 교체 뒤 경로 이탈 알람 · W3 = `WORLD_IR_PATH` 는 부팅 월드**.
+
+### AI 핸드오프 메모 — #217 (원문 보존)
+
+- **#217 (2026-09-26)** — TASK-169 S0(ADR-077) 전부 커밋(`7e9978b9`~`6862bfcc` · `af0b5288`) · 리뷰 005 처리 커밋 · 푸시 완료. **다음 세션은 Master 에게 재개 커서를 먼저 묻고**(권고안 있음), S0 뒤 정리 → S1. 로컬 개발: `probe-timescale`(5433) 컨테이너가 떠 있어야 원장 경로를 탄다(`FLEET_LEDGER=off` 는 개발 탈출구) · 서버 exe 는 `serve,insecure-plaintext` 로 다시 빌드한 뒤 `-Plaintext -NoBuild` · `target/s0e` 14 GB 는 Master 판단 대기.
