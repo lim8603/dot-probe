@@ -684,14 +684,16 @@ struct LateLedger {
 /// Restart recovery (ADR-051, ADR-077 ⑧): with a ledger reached at boot, what
 /// it holds unfinished is back in `runtime` and announced upstream before the
 /// first tick and before intake opens. A failed read-back stops startup rather
-/// than take orders over the ones the ledger holds.
+/// than take orders over the ones the ledger holds. Returns the solution the
+/// previous run served, as its record holds it.
 async fn restore_from_ledger(
     runtime: &mut FleetRuntime,
     intake: &Intake,
     order_host: &QueuedHost,
     epoch: Uuid,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
     let claim_s = wire_claim_window(runtime)?;
+    let mut last_solution = None;
     match intake {
         Intake::Ledger(ledger) => {
             match ledger
@@ -703,6 +705,7 @@ async fn restore_from_ledger(
                         eprintln!("{message}");
                         runtime.raise_fleet_alarm(code, message);
                     }
+                    last_solution = previous.and_then(|p| p.serving_solution);
                 }
                 Err(e) => eprintln!("order ledger: this run was not recorded: {e}"),
             }
@@ -727,7 +730,30 @@ async fn restore_from_ledger(
             eprintln!("restart recovery: NONE — no order ledger, so nothing survives a restart");
         }
     }
-    Ok(())
+    Ok(last_solution)
+}
+
+/// Ask Solution for the handover when one is wired, and note this run's
+/// service on its record as it changes (TASK-193).
+fn spawn_handover(
+    handle: &FleetServerHandle,
+    intake: &Intake,
+    epoch: Uuid,
+    last_solution: Option<String>,
+) {
+    if let Ok(addr) = std::env::var(ENV_SOLUTION_SIGNAL_ADDR) {
+        probe_fleet_server::handover::spawn_request(
+            addr,
+            epoch,
+            last_solution,
+            handle.commands.clone(),
+        );
+    }
+    probe_fleet_server::handover::spawn_service_record(
+        handle.status.clone(),
+        intake.clone(),
+        epoch,
+    );
 }
 
 /// Finished orders past `FLEET_LEDGER_RETENTION_DAYS` leave the ledger, once
@@ -1200,7 +1226,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let epoch = Uuid::new_v4();
     let (intake, late_ledger) = order_intake().await?;
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
-    restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
+    let last_solution = restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);
 
     // Intake guard sized to the site (ADR-043): the default fits the demo, but at
@@ -1251,6 +1277,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         spawn_late_restore(late, &handle, &order_host, epoch);
     }
 
+    spawn_handover(&handle, &intake, epoch, last_solution);
     spawn_demo_patrol(world.is_some(), &handle);
 
     // Resolve the transport before announcing the addresses: the banner is what

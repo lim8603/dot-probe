@@ -1,0 +1,128 @@
+//! A booted fleet asks Solution for its handover (TASK-193 ②), and notes its
+//! service on its run record so the next boot knows whom to ask for.
+
+use std::time::Duration;
+
+use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
+use probe_proto::fleetsignal::{HandoverAnswer, RequestHandoverRequest};
+use tokio::sync::{mpsc, watch};
+use uuid::Uuid;
+
+use crate::ledger::{Intake, ServiceNote};
+use crate::runtime::RunState;
+use crate::serve::ServerCommand;
+
+const RETRY_MIN: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(30);
+/// Solution sends `InitFleet`, world pack included, before it answers.
+const ANSWER_TIMEOUT: Duration = Duration::from_mins(2);
+/// How often a service note that could not be written is tried again.
+const NOTE_RETRY: Duration = Duration::from_secs(5);
+
+/// Ask Solution at `addr` for the handover until it answers, 1 s doubling to
+/// 30 s between tries. `last_solution` is the solution the previous run served.
+/// A `HANDOVER_SENT` answer means `InitFleet` is already in; `HANDOVER_NONE`
+/// stands the fleet released.
+pub fn spawn_request(
+    addr: String,
+    epoch: Uuid,
+    last_solution: Option<String>,
+    commands: mpsc::Sender<ServerCommand>,
+) {
+    tokio::spawn(async move {
+        let mut delay = RETRY_MIN;
+        let mut failing = false;
+        loop {
+            match ask(&addr, epoch, last_solution.as_deref()).await {
+                Ok((HandoverAnswer::HandoverSent, solution)) => {
+                    tracing::info!(%solution, "Solution handed the solution over");
+                    return;
+                }
+                Ok((HandoverAnswer::HandoverNone, _)) => {
+                    let _ = commands.send(ServerCommand::NoHandover).await;
+                    return;
+                }
+                Ok((HandoverAnswer::Unspecified, _)) => {
+                    if !failing {
+                        tracing::warn!("Solution answered the handover request with no answer");
+                    }
+                    failing = true;
+                }
+                Err(e) => {
+                    if !failing {
+                        tracing::warn!(
+                            error = %e,
+                            "no handover from Solution at {addr} yet: asking again, 1 s doubling to 30 s"
+                        );
+                    }
+                    failing = true;
+                }
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(RETRY_MAX);
+        }
+    });
+}
+
+async fn ask(
+    addr: &str,
+    epoch: Uuid,
+    last_solution: Option<&str>,
+) -> Result<(HandoverAnswer, String), Box<dyn std::error::Error + Send + Sync>> {
+    let channel = probe_tls::grpc::endpoint_for(addr)?
+        .timeout(ANSWER_TIMEOUT)
+        .connect()
+        .await?;
+    let answer = FleetSignalServiceClient::new(channel)
+        .request_handover(RequestHandoverRequest {
+            envelope: None,
+            fleet_epoch: epoch.to_string(),
+            last_solution_id: last_solution.unwrap_or_default().to_owned(),
+        })
+        .await?
+        .into_inner();
+    Ok((answer.answer(), answer.solution_id))
+}
+
+/// Note run `epoch`'s service on its record whenever it changes. A note the
+/// ledger did not take (not reached yet, or the record is written late) is
+/// tried again every few seconds.
+pub fn spawn_service_record(mut status: watch::Receiver<RunState>, intake: Intake, epoch: Uuid) {
+    if matches!(intake, Intake::Volatile | Intake::Unavailable) {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut noted: Option<ServiceNote> = None;
+        let mut retry = tokio::time::interval(NOTE_RETRY);
+        loop {
+            tokio::select! {
+                changed = status.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                _ = retry.tick() => {}
+            }
+            let note = note_of(&status.borrow_and_update());
+            if noted.as_ref() == Some(&note) {
+                continue;
+            }
+            let Intake::Ledger(ledger) = intake.current() else {
+                continue;
+            };
+            match ledger.note_service(epoch, &note).await {
+                Ok(true) => noted = Some(note),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("run record: the service was not noted: {e}"),
+            }
+        }
+    });
+}
+
+fn note_of(state: &RunState) -> ServiceNote {
+    ServiceNote {
+        serving_solution: state.serving_solution.clone(),
+        stop_state: state.stop_state.map(str::to_owned),
+        world_hash: state.world_hash.clone(),
+    }
+}

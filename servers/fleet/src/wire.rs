@@ -934,7 +934,7 @@ pub struct RetentionUpdate {
 
 /// Where a fleet run stands in its boot sequence (TASK-193). Before the
 /// handover no order is taken; the process is not listening while it loads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BootPhase {
     /// Waiting for its solution's handover: robots report, nothing is assigned,
@@ -944,6 +944,7 @@ pub enum BootPhase {
     /// reclaim it within the claim window.
     Reclaiming,
     /// In service.
+    #[default]
     Serving,
 }
 

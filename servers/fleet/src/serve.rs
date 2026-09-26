@@ -216,6 +216,8 @@ pub enum ServerCommand {
         /// `Err` names the solution still stopping.
         reply: oneshot::Sender<Result<(), String>>,
     },
+    /// Solution has no solution running for this fleet (TASK-193).
+    NoHandover,
     /// The starting solution is in place: serve it.
     BeginService {
         /// The solution starting.
@@ -841,6 +843,7 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         ServerCommand::BeginService { owner, reply } => {
             let _ = reply.send(runtime.begin_service(&owner));
         }
+        ServerCommand::NoHandover => runtime.no_handover(),
     }
 }
 
@@ -2351,11 +2354,7 @@ pub struct RunInfo {
 impl Default for RunInfo {
     /// A run in service from the start, as a fleet without a boot sequence is.
     fn default() -> Self {
-        let (_, status) = watch::channel(crate::runtime::RunState {
-            phase: crate::wire::BootPhase::Serving,
-            serving_solution: None,
-            handover_overdue: false,
-        });
+        let (_, status) = watch::channel(crate::runtime::RunState::default());
         Self {
             status,
             epoch: Uuid::nil(),
@@ -3943,8 +3942,7 @@ mod order_stream_tests {
         let (host, service) = service();
         let (phase, status) = watch::channel(crate::runtime::RunState {
             phase: crate::wire::BootPhase::AwaitingHandover,
-            serving_solution: None,
-            handover_overdue: false,
+            ..Default::default()
         });
         let service = service.with_status(status);
         let order = || {

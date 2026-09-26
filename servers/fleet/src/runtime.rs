@@ -366,9 +366,9 @@ pub enum FleetSignal {
     },
 }
 
-/// Where a fleet run stands, as `GET /status` and the order intake read it
-/// (TASK-193).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Where a fleet run stands, as `GET /status`, the order intake and the run
+/// record read it (TASK-193).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunState {
     /// Boot phase.
     pub phase: crate::wire::BootPhase,
@@ -376,6 +376,10 @@ pub struct RunState {
     pub serving_solution: Option<String>,
     /// The handover is past its deadline and still awaited.
     pub handover_overdue: bool,
+    /// `draining` or `released` while a stop stands.
+    pub stop_state: Option<&'static str>,
+    /// The world pack it runs on, when it came with a hash.
+    pub world_hash: Option<String>,
 }
 
 /// Alarm code of a fleet still waiting for its handover past the deadline.
@@ -398,6 +402,15 @@ enum ServiceStop {
     Draining { owner: String },
     /// Let go; waiting for the next solution's `InitFleet`.
     Released,
+}
+
+impl ServiceStop {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Draining { .. } => "draining",
+            Self::Released => "released",
+        }
+    }
 }
 
 /// Where a stop stands, as `ShutdownFleet` answers it.
@@ -1011,6 +1024,18 @@ impl FleetRuntime {
         });
     }
 
+    /// Solution has no solution running for this fleet: stand released until
+    /// one starts, taking orders only to say so (`FleetNotReady`). A fleet no
+    /// longer waiting (it went on with its boot world) is left as it is.
+    pub fn no_handover(&mut self) {
+        if self.handover.is_none() {
+            return;
+        }
+        tracing::info!("no solution runs for this fleet: it stands released until one starts");
+        self.stop = Some(ServiceStop::Released);
+        self.end_handover();
+    }
+
     fn end_handover(&mut self) {
         if let Some(wait) = self.handover.take()
             && wait.overdue
@@ -1058,6 +1083,8 @@ impl FleetRuntime {
             phase,
             serving_solution: self.serving.clone(),
             handover_overdue: self.handover.as_ref().is_some_and(|w| w.overdue),
+            stop_state: self.stop.as_ref().map(ServiceStop::name),
+            world_hash: self.world_hash.clone(),
         }
     }
 
@@ -1760,6 +1787,22 @@ mod tests {
 
         rt.begin_service("sol-1").expect("sol-1 starts");
         assert!(!rt.run_state().handover_overdue);
+    }
+
+    /// Solution has nothing to hand over: the fleet stands released and takes
+    /// orders only to refuse them.
+    #[tokio::test]
+    async fn no_handover_stands_the_fleet_released() {
+        use crate::wire::BootPhase;
+        let mut rt = runtime();
+        rt.await_handover(Duration::from_secs(30), false);
+        rt.no_handover();
+        let state = rt.run_state();
+        assert_eq!(state.phase, BootPhase::Serving);
+        assert_eq!(state.stop_state, Some("released"));
+
+        rt.begin_service("sol-1").expect("the next solution starts");
+        assert_eq!(rt.run_state().stop_state, None);
     }
 
     /// Past the deadline a fleet with a boot world goes on with it.

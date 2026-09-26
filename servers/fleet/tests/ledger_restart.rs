@@ -745,3 +745,33 @@ async fn a_run_that_ended_unclean_is_raised_on_the_next_boot() {
     );
     assert!(probe_fleet_server::ledger::unclean_stop_alarm(previous.as_ref()).is_none());
 }
+
+/// A run notes the solution it serves, and the next boot reads it to ask for
+/// that solution's handover (TASK-193 R3).
+#[tokio::test]
+async fn the_next_boot_reads_the_solution_the_run_served() {
+    use probe_fleet_server::ledger::ServiceNote;
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    ledger.begin_run(first, "host-a", "test").await.unwrap();
+    let note = ServiceNote {
+        serving_solution: Some("sol-1".to_owned()),
+        stop_state: None,
+        world_hash: Some("h1".to_owned()),
+    };
+    assert!(ledger.note_service(first, &note).await.unwrap());
+    assert!(
+        !ledger.note_service(Uuid::new_v4(), &note).await.unwrap(),
+        "a run with no record has nothing to note on"
+    );
+
+    let previous = ledger.begin_run(second, "host-a", "test").await.unwrap();
+    assert_eq!(
+        previous.and_then(|p| p.serving_solution).as_deref(),
+        Some("sol-1")
+    );
+}

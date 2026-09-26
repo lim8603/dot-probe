@@ -417,6 +417,20 @@ pub struct PreviousRun {
     pub started_at: String,
     /// Whether its shutdown sequence finished.
     pub clean: bool,
+    /// The solution it served when it last noted its service.
+    pub serving_solution: Option<String>,
+}
+
+/// What a run notes about its service as it changes (TASK-193): the next boot
+/// asks for its handover by it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceNote {
+    /// The solution served.
+    pub serving_solution: Option<String>,
+    /// `draining` or `released` while a stop stands.
+    pub stop_state: Option<String>,
+    /// The world pack it runs on.
+    pub world_hash: Option<String>,
 }
 
 impl Ledger {
@@ -432,8 +446,9 @@ impl Ledger {
         version: &str,
     ) -> Result<Option<PreviousRun>, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let previous: Option<(Uuid, String, String, bool)> = sqlx::query_as(
-            "SELECT epoch, host, started_at::text, stopped_at IS NOT NULL AND clean \
+        let previous: Option<(Uuid, String, String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT epoch, host, started_at::text, stopped_at IS NOT NULL AND clean, \
+                    serving_solution \
                FROM ledger.fleet_runs ORDER BY started_at DESC LIMIT 1",
         )
         .fetch_optional(&mut *tx)
@@ -445,14 +460,37 @@ impl Ledger {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(
-            previous.map(|(epoch, host, started_at, clean)| PreviousRun {
+        Ok(previous.map(
+            |(epoch, host, started_at, clean, serving_solution)| PreviousRun {
                 epoch,
                 host,
                 started_at,
                 clean,
-            }),
+                serving_solution,
+            },
+        ))
+    }
+
+    /// Note run `epoch`'s service. Returns whether its record was there to note
+    /// it on (a run recorded late is not, until the ledger answers).
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn note_service(&self, epoch: Uuid, note: &ServiceNote) -> Result<bool, sqlx::Error> {
+        let noted = sqlx::query(
+            "UPDATE ledger.fleet_runs \
+                SET serving_solution = $2, stop_state = $3, world_hash = $4 \
+              WHERE epoch = $1",
         )
+        .bind(epoch)
+        .bind(&note.serving_solution)
+        .bind(&note.stop_state)
+        .bind(&note.world_hash)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(noted > 0)
     }
 
     /// Record that run `epoch` finished its shutdown sequence.

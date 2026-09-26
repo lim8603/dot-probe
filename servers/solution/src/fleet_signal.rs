@@ -58,6 +58,43 @@ impl FleetSignalService for FleetSignal {
         }))
     }
 
+    /// A booted fleet asks for its handover (TASK-193): `InitFleet` goes out
+    /// before the answer does. `UNAVAILABLE` when it did not get through — the
+    /// fleet asks again.
+    async fn request_handover(
+        &self,
+        request: Request<pb::RequestHandoverRequest>,
+    ) -> Result<Response<pb::RequestHandoverResponse>, Status> {
+        use crate::fleet_handover::Handover;
+
+        let req = request.into_inner();
+        let last =
+            match req.last_solution_id.trim() {
+                "" => None,
+                id => Some(uuid::Uuid::parse_str(id).map_err(|_| {
+                    Status::invalid_argument("last_solution_id is not a solution id")
+                })?),
+            };
+        let handover = crate::fleet_handover::choose(&self.pool, last)
+            .await
+            .map_err(|e| Status::internal(format!("could not read the solutions: {e}")))?;
+        tracing::info!(fleet_epoch = %req.fleet_epoch, ?last, ?handover, "a booted fleet asks for its handover");
+        crate::fleet_handover::hand_over(&self.pool, handover)
+            .await
+            .map_err(Status::unavailable)?;
+        let (answer, solution_id) = match handover {
+            Handover::Serve(id) | Handover::ServeAndStop(id) => {
+                (pb::HandoverAnswer::HandoverSent, id.to_string())
+            }
+            Handover::Nothing => (pb::HandoverAnswer::HandoverNone, String::new()),
+        };
+        Ok(Response::new(pb::RequestHandoverResponse {
+            envelope: None,
+            answer: answer.into(),
+            solution_id,
+        }))
+    }
+
     async fn robot_ready_for_update(
         &self,
         request: Request<pb::RobotReadyForUpdateRequest>,

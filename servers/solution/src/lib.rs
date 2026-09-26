@@ -17,6 +17,7 @@ pub mod config;
 pub mod entities;
 pub mod error;
 pub mod fleet_client;
+pub mod fleet_handover;
 pub mod fleet_signal;
 pub mod openapi;
 pub mod ordersim_client;

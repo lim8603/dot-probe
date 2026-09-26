@@ -24,6 +24,8 @@
 
 pub mod error;
 pub mod fleet_core;
+#[cfg(feature = "serve")]
+pub mod handover;
 pub mod health;
 pub mod host_queue;
 pub mod ids;

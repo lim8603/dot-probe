@@ -28,6 +28,37 @@ service FleetSignalService {
   // work it started has ended and its roster is withdrawn. Solution moves the
   // solution from `Stopping` to `Stopped`.
   rpc FleetReleased(FleetReleasedRequest) returns (FleetReleasedResponse);
+
+  // The fleet has booted and asks for its handover (TASK-193): a fleet
+  // remembers no world, roster or job templates across a restart, and Solution
+  // owns them. Solution sends `InitFleet` (and `ShutdownFleet` again for a
+  // solution that was stopping) before it answers, so an answer of
+  // `HANDOVER_SENT` means the handover is already in.
+  rpc RequestHandover(RequestHandoverRequest) returns (RequestHandoverResponse);
+}
+
+message RequestHandoverRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The run asking, for the log.
+  string fleet_epoch = 2;
+  // The solution the fleet's previous run served, from its run record; empty
+  // when it served none or the record is out of reach.
+  string last_solution_id = 3;
+}
+
+enum HandoverAnswer {
+  HANDOVER_ANSWER_UNSPECIFIED = 0;
+  // `InitFleet` went out for `solution_id` and the fleet took it.
+  HANDOVER_SENT = 1;
+  // No solution is running for this fleet: it stands released until one starts.
+  HANDOVER_NONE = 2;
+}
+
+message RequestHandoverResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  HandoverAnswer answer = 2;
+  // The solution handed over; empty for `HANDOVER_NONE`.
+  string solution_id = 3;
 }
 
 message FleetReleasedRequest {
