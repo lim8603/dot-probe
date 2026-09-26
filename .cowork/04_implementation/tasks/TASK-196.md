@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#219)** — L1 Done · 다음 = L2 사용자 언어 저장 |
+| 상태 | **In Progress (#219)** — L1 · L2 Done · 다음 = L3 거부 사유 `reason_code` |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 · MS-005 |
 | Intent | INT-002 · INT-006 |
@@ -26,8 +26,14 @@
 | # | 범위 | 게이트 |
 |---|---|---|
 | L1 ✅ | Fleet 알람에 `params` · 발행 9곳 코드 + 값 · openapi · 로캘 세 벌 문장 · 콘솔 「키 있으면 번역 · 없으면 원문」 | fleet 스위트 · tsc · eslint · vitest · 로캘 테스트 |
-| L2 | 사용자 언어 저장 — Solution 사용자 레코드 칸 · 마이그레이션 · 로그인 응답 · 전환기가 저장 | solution 스위트 · e2e |
+| L2 ✅ | 사용자 언어 저장 — Solution 사용자 레코드 칸 · 마이그레이션 · 로그인 응답 · 전환기가 저장 | solution 스위트 · e2e |
 | L3 | 하위 축 `reason_code` + 값(ADR-048 Am.2) · Fleet 채움 · 에이전트 → Solution → 콘솔 전달 · order-sim 거부 사유도 | agent · solution 스위트 · 드릴 |
+
+## L2 결과 (#219)
+
+- 커밋 `95bc2dc3`(Solution) · 콘솔 커밋(아래 세션 로그).
+- Solution: `users.language`(ko · en · zh · 비면 한국어 · 마이그레이션 0081 · CHECK) · 로그인 응답 · `/auth/me` 가 싣는다 · `PUT /auth/me/language`(모든 역할 · 본인만 · 204) · 갱신(refresh) 응답엔 없다(화면 언어를 건드리지 않는다). 테스트 `a_user_keeps_the_language_they_chose` · Solution 371.
+- 콘솔: 저장 세션(`probe.auth`)의 사용자에 `language` · 로그인하면 그 언어로(없으면 한국어) · 새로 고침은 저장 세션의 언어로 연다 · 전환기가 고르면 화면 즉시 + 세션 + 서버 저장(실패해도 화면은 바뀜). 로그아웃은 언어를 그대로 둔다. e2e 한 건(임시 사용자 · 영어 선택 → 새로 고침 → 세션 지우고 재로그인 모두 영어 · 복원 코드를 빼면 실패 확인) · 전체 e2e 134 · vitest 372.
 
 ## L1 결과 (#219)
 
