@@ -4593,7 +4593,7 @@ impl FleetCore {
             order_id,
             order_alarm::HELD_CODE,
             order_alarm::FAILED_GRADE,
-            format!("주문 {external_id} 의 로봇이 짐을 실었을 수 있는 채로 멈췄습니다 — 재개하거나 정리해 주세요"),
+            format!("주문 {external_id} 의 로봇이 운반물을 실었을 수 있는 채로 멈췄습니다 — 재개하거나 정리해 주세요"),
         );
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)

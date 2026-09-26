@@ -720,7 +720,7 @@
     "useOverride": "설비 기준정보는 「{{unit}}」입니다",
     "useRevert": "기준값",
     "direction": "방향",
-    "directionHint": "짐이 이 포트를 지나는 쪽 — 비우면 양방향",
+    "directionHint": "운반물이 이 포트를 지나는 쪽 — 비우면 양방향",
     "directionOption": {
       "In": "입고",
       "Out": "출고",
