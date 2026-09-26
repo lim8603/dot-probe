@@ -74,8 +74,7 @@ pub struct ManagedEntry {
     /// (ADR-048); when absent, [`DEFAULT_STOP_GRACE_SECS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_grace_secs: Option<u32>,
-    /// What to do when it dies on its own — the operator's option, sent by Solution
-    ///.
+    /// What to do when it dies on its own: the operator's option, sent by Solution.
     #[serde(default)]
     pub restart: RestartPolicy,
 }

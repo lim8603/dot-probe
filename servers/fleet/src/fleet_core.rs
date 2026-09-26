@@ -2737,8 +2737,7 @@ impl FleetCore {
         cause: EndReason,
     ) -> Vec<InterruptIntent> {
         // Already held: the upstream no longer wants the work, so the order ends
-        // as withdrawn and where the payload went is the upstream's to handle
-        //.
+        // as withdrawn and where the payload went is the upstream's to handle.
         let settled: Vec<PayloadPlace> = missions
             .iter()
             .filter_map(|m| self.held.remove(m))
