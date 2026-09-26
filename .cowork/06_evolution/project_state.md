@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R3 Done(실행 기록 · 부팅 단계 · 인계 요청 · 로컬 스택 드릴) · 다음 = **R4 종료 시퀀스(D6 정지 경로)** · R12 · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
-| 상태 | **Green — #218(2026-09-26)**: fmt · clippy `-D warnings` workspace · workspace 2,652(T0 뒤) · fleet serve 478 · Solution 366 · agent 104 · order-sim 66(`PROBE_REQUIRE_DB=1`) · tsc 0 · mTLS 로컬 스택 드릴(기동 인계 · Fleet 강제 재시작 → 비정상 종료 알람 · 직전 솔루션 인계 1.7 s · 되찾기 창 인계부터) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
+| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 로컬 스택 드릴 둘) · 다음 = **R12 같은 호스트 재기동** · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
+| 상태 | **Green — #219(2026-09-26)**: fmt · clippy `-D warnings` workspace · fleet 486(`PROBE_REQUIRE_DB=1`) · agent 106 · order-sim 66 · tsc 0 · 로컬 스택 드릴(`QuerySafety` 거부 · `RequestStop` → 깨끗한 종료 기록 · 재기동 알람 없음 / kill → 비정상 종료 알람) · Solution 스위트는 이번 세션 코드 변경 없음(proto 추가만 · 워크스페이스 clippy 로 컴파일 확인) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-09-26 (#218 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-26_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-09-26 (#219 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-26_002.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-09-26_001.md (#218) · session_2026-09-25_004.md (#217) · session_2026-09-25_003.md (#216) |
+| 참조 세션 로그 | session_2026-09-26_002.md (#219) · session_2026-09-26_001.md (#218) · session_2026-09-25_004.md (#217) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -61,7 +61,7 @@
 | Task ID | 제목 | 담당 | 상태 | 마지막 갱신일 | 다음 액션 |
 |---------|------|------|------|---------------|-----------|
 | **PROP-003** | **프로토콜 적합 · 배선 공백 (D1~D5 구현)** | Forge + Sage | **In Progress (#216)** | 2026-09-25 (#216) | ① 정지 순서 둘째 조각 = 에이전트 우회(관제 응답 없음의 원인 판정 · 전제 P1 Solution 이 관제 설치본을 안다 · P2 Fleet `ManagedSoftwareService` — Master 계획: Fleet 이 에이전트에 호스트 자원을 주기적으로 물어 하트비트 · Solution 이 관제 SW 목록을 에이전트에 넘김) ② 콘솔 표시(예약 상태 · 철회 · 정지 모드 · 정지 확정 · 막는 미션) 디자인 요청. 근거 = [PROP-003](../members/lim8603/proposals/PROP-003_protocol_fit_and_wiring_gaps.md) · ADR-039 Am.4 · ADR-051 Am.1 · ADR-070 Am.3 |
-| **TASK-193** | **Fleet 부팅 시퀀스 · 종료 시퀀스 · 이중화** | Forge + Sage | **In Progress (#218) — R0~R3 Done** | 2026-09-26 (#218) | **R4 종료 시퀀스** = D6(Fleet OS 신호 · 에이전트가 하위 축 정상 정지 요청 RPC → 기한 뒤 강제 종료 · Fleet 이 `managed_sw` 구현 · `Alive` 준비됨 = ② 이상) → R12 같은 호스트 재기동(에이전트) → R5 드릴 · R6 콘솔. 이중화 R7~R11 · R13 · R14 는 스케줄 ⑦(`fleet-backup` 도커 + 에이전트 드릴 = R8). 근거 = [TASK-193.md](../04_implementation/tasks/TASK-193.md) |
+| **TASK-193** | **Fleet 부팅 시퀀스 · 종료 시퀀스 · 이중화** | Forge + Sage | **In Progress (#219) — R0~R4 Done** | 2026-09-26 (#219) | R4 = 신호 · `RequestStop`(ADR-048 Am.1) → 한 종료 시퀀스 · 하위 축 21062 · 에이전트 정상 정지(`800c726a` · `9df0bc61`) → **R12** 같은 호스트 재기동(에이전트) → R5 드릴 · R6 콘솔. 이중화 R7~R11 · R13 · R14 는 스케줄 ⑦(`fleet-backup` 도커 + 에이전트 드릴 = R8). 근거 = [TASK-193.md](../04_implementation/tasks/TASK-193.md) |
 | **TASK-194** | **시간 동기화 (Solution · 관제 · 로봇)** | Forge + Sage | **In Progress (#218) — T0 Done** | 2026-09-26 (#218) | T1~T4 = 스케줄 ⑥. 근거 = [TASK-194.md](../04_implementation/tasks/TASK-194.md) |
 | **TASK-169** | **운반물 보유 잠금 = PROP-007 구현 (예외 대기 · 짐 위치 보고 · 사람 종결)** | Forge + Lux | **In Progress (#218) — S0~S4 Done** | 2026-09-26 (#218) | S5 콘솔 = 디자인 요청 29 회신 뒤 · `policy_json` 첫 소비 · 「다시 운반」 = 스케줄 ⑤. 설계 = [TASK-169_design.md](../04_implementation/tasks/TASK-169_design.md) |
 | **TASK-191** | **자가 등록 + 관리자 활성화** | Forge + Lux + Sage | **Planned (#212)** | 2026-09-24 (#212) | #140 확정 정책(Inactive 로 등록 · developer/administrator 가 사용자 화면에서 역할 · 조직과 함께 활성화)이 Task 없이 비어 있었다. 등록 API · Inactive 로그인 차단 · 활성화 API · `/signup` · 목록 「대기」. 근거 = [tasks/TASK-191.md](../04_implementation/tasks/TASK-191.md) |
@@ -80,7 +80,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#218 마감 · 스케줄 확정)** = ② **TASK-193 R4 종료 시퀀스**(D6 확정: Fleet 이 Ctrl-C · SIGTERM · Windows 서비스 정지로 종료 시퀀스 = 접수 닫기 · outbox 비우기 · `end_run` · 기한 / 에이전트는 `managed_sw.proto` 에 선택 RPC 「정상 정지 요청」 → `UNIMPLEMENTED` 면 강제 종료 · Fleet 이 하위 축 `QuerySafety` · `Alive`(준비됨 = ② 이상) · `PushHostHealth` 구현 · 외부 업체 계약 = ADR-048 개정 판단) → **R12** 같은 호스트 재기동 · 반복 죽음 감지(에이전트) → ③ PROP-002 D1~D3(번갈아) ④ TASK-195 P1~P4 ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
+**▶ 다음 (#219 · 스케줄 확정)** = ② ~~TASK-193 R4~~ ✅(#219) → **R12** 같은 호스트 재기동 · 반복 죽음 감지(에이전트) → ③ PROP-002 D1~D3(번갈아) ④ TASK-195 P1~P4 ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -185,7 +185,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#218 (2026-09-26)** — TASK-193 R0~R3 커밋(`c83e5cd8` · `8de90b44` · `b5e573f0`) · 푸시 완료. **로컬 스택은 이제 부팅마다 Solution 에 인계를 청한다** — `FLEET_SOLUTION_SIGNAL_ADDR` 가 있으면 인계 전 주문은 `UNAVAILABLE`, 부팅 월드가 있으면 30 s 뒤 진행(`FLEET_HANDOVER_DEADLINE_SECS`). 스택 스크립트는 Bash 에서 끝나지 않으니 `storages/local-stack/*.log` 로 확인하고, 빌드 전 `-Stop`. R4 는 외부 업체 계약(`managed_sw.proto`)을 건드리니 설계를 먼저 보인다.
+- **#219 (2026-09-26)** — 디자인 요청 29 회신 반입(`777ef5d2`) · SW 업데이트 거짓 예외 대기 수정(`e3108808`) · 예외 대기 = 주문 + 미션 두 층(TASK-169 §2-b · S4b) · **TASK-193 R4 Done** — Fleet 은 OS 신호 또는 에이전트 `RequestStop` 으로 종료 시퀀스를 돌고(`stopping` → outbox · 녹화기 · `end_run`), 하위 축은 `127.0.0.1:21062`(`FLEET_PEER_ADDR` · 루프백만). 하위 축 수동 호출은 `~/go/bin/grpcurl.exe -plaintext -import-path proto -proto managed_sw.proto`(리플렉션 없음). 스택 스크립트 `-RestartFleet` 는 이번엔 파이프를 놓았다(전체 기동은 여전히 로그로 확인).
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
