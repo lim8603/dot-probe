@@ -366,7 +366,8 @@ sequenceDiagram
 
 - **무엇** — `SafetyVerdict` 에 선택 칸 `reason_code`(안정된 코드) · `reason_params`(그 코드가 가리키는 값). 에이전트는 거부한 프로그램이 **하나**이고 코드를 줬을 때만 그 코드를 `ControlAck.reason_code` · `reason_params` · `retry_after_secs` 로 올린다(여럿이면 합친 문장만). Solution 은 409 본문에 `reason_code` · `reason_params` · `retry_after_secs` 를 문장 곁에 싣고, 콘솔은 자기 로캘에 그 코드의 문장이 있으면 채워 보이고 없으면 `reason` 원문을 보인다.
 - **선택인 이유** — 외부 업체 계약이다. 비워 두면 지금처럼 `reason` 원문이 운영자에게 간다. 번역할 수 없는 타사 문장을 억지로 바꾸지 않는다(TASK-196 결정 3).
-- **첫 구현** — Fleet `fleet_busy{missions, charging}` · order-sim `orders_in_flight{count}`. 설치 · 롤백 경로의 거부는 아직 문장만 간다.
+- **첫 구현** — Fleet `fleet_busy{missions, charging}` · order-sim `orders_in_flight{count}`.
+- **설치 경로** — 설치 전 안전 질의의 거부도 같은 세 칸을 `InstallProgress`(`INSTALL_FAILED` 프레임)에 싣고, Solution 이 같은 409 본문으로 옮긴다. 운영자 롤백(`Rollback`)은 Solution · 콘솔에 부르는 곳이 없어 지금은 `failed_precondition` 문장 그대로다 — 부르는 곳이 생길 때 같은 칸으로 옮긴다.
 
 ---
 
