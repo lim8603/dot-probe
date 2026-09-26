@@ -527,6 +527,7 @@ describe('fleet slice — standing active alarms (ADR-054)', () => {
     recovery: 'Manual',
     origin: 'Robot',
     source,
+    params: {},
   });
 
   it('replaces FleetUpdate.alarms wholesale every frame, since they are state', () => {

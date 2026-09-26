@@ -15,6 +15,7 @@ import { fs } from '../../theme/tokens';
 import { batteryTone, type Severity } from './fleetSlice';
 import type { FleetKpi, Ratio, StripAlarm } from './fleetKpi';
 import type { TimelineThroughput } from './fleetTypes';
+import { eventDetail } from './alarmText';
 
 /** Interval in ms before the next alarm when several rotate. */
 const ROTATE_MS = 4000;
@@ -375,7 +376,7 @@ function AlarmOccupancy({
           <Typography sx={{ fontSize: fs.label, fontWeight: 700, flex: 'none' }}>{who}</Typography>
         )}
         <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary', minWidth: 0 }}>
-          {current.detail ?? t(`event.${current.kind}`, { defaultValue: current.kind })}
+          {eventDetail(t, current) ?? t(`event.${current.kind}`, { defaultValue: current.kind })}
         </Typography>
       </Stack>
 

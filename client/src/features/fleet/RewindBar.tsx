@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { REWIND_ACCENT, localClock, localShort, rewindClock } from './fleetRewind';
 import type { RewindMode, RewindSpeed } from './fleetSlice';
 import type { FleetEvent } from './fleetTypes';
+import { eventDetail } from './alarmText';
 
 /** Window length in ms the track assumes while live; display only. */
 const LIVE_TRACK_SPAN_MS = 600_000;
@@ -318,7 +319,7 @@ export default function RewindBar({
                           .join(' · ')}
                       </Typography>
                       <Typography sx={{ fontSize: '10.5px', opacity: 0.8, fontVariantNumeric: 'tabular-nums' }}>
-                        {[clockOf(at), event.detail].filter(Boolean).join(' · ')}
+                        {[clockOf(at), eventDetail(t, event)].filter(Boolean).join(' · ')}
                       </Typography>
                     </Box>
                   }

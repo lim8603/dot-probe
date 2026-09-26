@@ -15,6 +15,7 @@ import OverrideSwitch from './OverrideSwitch';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
+import { alarmSentence } from './alarmText';
 
 export interface RobotPopupProps {
   robot: Robot;
@@ -216,9 +217,9 @@ export default function RobotPopup({
             >
               {alarmMark ? t(alarmMark.labelKey) : alarm.grade}
             </Box>
-            <Tooltip title={alarm.message}>
+            <Tooltip title={alarmSentence(t, alarm.code, alarm.params, alarm.message)}>
               <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0 }}>
-                {alarm.message}
+                {alarmSentence(t, alarm.code, alarm.params, alarm.message)}
               </Typography>
             </Tooltip>
           </Stack>

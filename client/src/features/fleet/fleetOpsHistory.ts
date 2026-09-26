@@ -112,6 +112,8 @@ export function opsRowToEvent(row: TimelineRow): FleetEvent {
     order_id: null,
     severity: row.grade,
     detail: row.detail,
+    code: row.code ?? null,
+    params: row.params ?? null,
   } as FleetEvent;
 }
 

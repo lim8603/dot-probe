@@ -106,6 +106,7 @@ describe('robotTopAlarm', () => {
     recovery: 'Manual',
     origin: 'Robot',
     raised_at_ms: raised,
+    params: {},
   });
 
   it("returns the robot's highest-grade active alarm, the earliest on a tie", () => {

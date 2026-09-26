@@ -66,6 +66,21 @@
     },
     "empty": {
       "title": "无活动报警"
+    },
+    "message": {
+      "order_deadline_exceeded": "订单 {{order}} 已超过运载物暴露期限",
+      "order_partially_completed": "订单 {{order}} 仅部分完成",
+      "order_failed": "订单 {{order}} 失败",
+      "order_payload_held": "订单 {{order}} 的机器人在可能载有运载物的状态下停止 — 请恢复或处理",
+      "order_payload_held_restart_suspect": "订单 {{order}} 在前几次管控运行反复崩溃时正在执行 — 请确认后恢复或处理",
+      "fleet_handover_overdue": "管控已等待方案交接超过 {{secs}} 秒 — 交接前不接收订单，也不分配任务",
+      "fleet_unclean_stop": "管控未正常关闭 — 上一次运行（主机 {{host}}，开始于 {{started_at}}）未经关闭流程而结束",
+      "fleet_crash_loop": "管控连续两次在短时间内崩溃 — 两次均涉及的 {{count}} 个订单已置为异常等待",
+      "fleet_crash_loop_none_held": "管控连续两次在短时间内崩溃 — 没有两次均涉及的订单",
+      "robot_state_mismatch": "机器人的状态报告前后矛盾 — 请确认",
+      "robot_state_mismatch_alarms_without_fault": "机器人报告无故障（fault=None）却同时有活动报警 — 请确认",
+      "robot_state_mismatch_fault_without_alarms": "机器人报告故障却没有活动报警 — 请确认",
+      "off_graph": "距路径网络 {{distance}} m（允许 {{tolerance}} m，最近节点 {{nearest}}）— 请将其移入路径网络或重新定位"
     }
   },
   "stats": {

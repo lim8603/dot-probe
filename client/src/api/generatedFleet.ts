@@ -286,6 +286,13 @@ export interface components {
              */
             origin: string;
             /**
+             * @description Values the console words the sentence with from `code`; empty for a
+             *     robot's own alarm, whose `message` is shown as written.
+             */
+            params: {
+                [key: string]: string;
+            };
+            /**
              * Format: int64
              * @description Sim time it was raised (ms) — the panel shows how long it has stood.
              */
@@ -336,6 +343,11 @@ export interface components {
             /** @description Lane the console files it under. */
             category: components["schemas"]["EventCategory"];
             /**
+             * @description Alarm code of an `AlarmRaised` frame: the console words the sentence from
+             *     it and falls back to `detail`.
+             */
+            code?: string | null;
+            /**
              * @description Free-form detail (error text, zone, charger, reason) — already the most
              *     specific thing the event knows.
              */
@@ -352,6 +364,10 @@ export interface components {
              *     that `robot_id` alone would blur (order alarms carry an order id here).
              */
             origin?: string | null;
+            /** @description Values the alarm sentence is filled with; `None` when the alarm has none. */
+            params?: {
+                [key: string]: string;
+            } | null;
             /** @description Subject robot, when the variant names one. */
             robot_id?: string | null;
             /** @description Alarm severity, for `Alarm` events that carry one. */
@@ -888,6 +904,11 @@ export interface components {
         TimelineRow: {
             /** @description Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`). */
             category: string;
+            /**
+             * @description Alarm code, for rows recorded with one: the console words the sentence
+             *     from it and falls back to `detail`.
+             */
+            code?: string | null;
             /** @description Free-form detail (error text, zone, reason). */
             detail?: string | null;
             /** @description Severity grade for alarm-lane events, else `null`. */
@@ -899,6 +920,10 @@ export interface components {
             id: number;
             /** @description `ProbeEvent` discriminant (the i18n key on the client). */
             kind: string;
+            /** @description Values the alarm sentence is filled with. */
+            params?: {
+                [key: string]: string;
+            } | null;
             /** @description Subject robot, when the event names one. */
             robot_id?: string | null;
             /**

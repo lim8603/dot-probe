@@ -149,6 +149,9 @@ export interface StripAlarm {
   /** Event kind; the screen builds the text through i18n. */
   kind: string;
   detail: string | null;
+  /** Alarm code and values; the screen words the sentence from them. */
+  code: string | null;
+  params: Record<string, string> | null;
 }
 
 /**
@@ -176,6 +179,8 @@ export function recentAlarms(
       robotId: e.robot_id ?? null,
       kind: e.kind,
       detail: e.detail ?? null,
+      code: e.code ?? null,
+      params: e.params ?? null,
     }));
 }
 

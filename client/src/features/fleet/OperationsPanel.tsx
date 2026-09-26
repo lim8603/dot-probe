@@ -46,6 +46,7 @@ import {
 import type { OpsSeverityCounts } from './fleetOpsHistory';
 import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
+import { alarmSentence, eventDetail } from './alarmText';
 
 /** Chip order: all, orders, missions, robots, alarms. */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -315,7 +316,7 @@ export default function OperationsPanel({
             timeOf(e.sim_time_ms),
             t(`event.${e.kind}`, { defaultValue: e.kind }),
             e.robot_id ? (robotName(e.robot_id) ?? e.robot_id.slice(0, 8)) : '',
-            e.detail ?? '',
+            eventDetail(t, e) ?? '',
           ]),
         );
     downloadCsv(`probe-${isRoster ? 'roster' : filter}.csv`, csv);
@@ -776,7 +777,9 @@ function ActiveAlarmList({
               </Typography>
             </Stack>
             {/* Bottom line: the human-readable reason */}
-            <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{alarm.message}</Typography>
+            <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+              {alarmSentence(t, alarm.code, alarm.params, alarm.message)}
+            </Typography>
           </Stack>
         );
       })}
@@ -889,7 +892,8 @@ function Timeline({
         const who = event.robot_id ? robotName(event.robot_id) : null;
         const what = t(`event.${event.kind}`, { defaultValue: event.kind });
         const headline = [what, who].filter(Boolean).join(' · ');
-        const extra = event.detail && !UUID_RE.test(event.detail) ? event.detail : null;
+        const detail = eventDetail(t, event);
+        const extra = detail && !UUID_RE.test(detail) ? detail : null;
         return (
           <Stack
             key={`${event.sim_time_ms}-${event.kind}-${index}`}

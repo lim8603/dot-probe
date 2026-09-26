@@ -66,6 +66,21 @@
     },
     "empty": {
       "title": "No active alarms"
+    },
+    "message": {
+      "order_deadline_exceeded": "Order {{order}} passed its payload exposure deadline",
+      "order_partially_completed": "Order {{order}} was only partly completed",
+      "order_failed": "Order {{order}} failed",
+      "order_payload_held": "The robot of order {{order}} stopped while it may carry the payload — resume or settle it",
+      "order_payload_held_restart_suspect": "Order {{order}} was under way when the fleet runs before kept dying — check it, then resume or settle it",
+      "fleet_handover_overdue": "The fleet has waited over {{secs}} s for the solution handover — no orders are taken and no work is assigned until then",
+      "fleet_unclean_stop": "The fleet did not stop cleanly — the run before (host {{host}}, started {{started_at}}) ended without its shutdown sequence",
+      "fleet_crash_loop": "The fleet died young twice in a row — {{count}} order(s) both runs moved are held",
+      "fleet_crash_loop_none_held": "The fleet died young twice in a row — no order was under way both times",
+      "robot_state_mismatch": "The robot’s state report contradicts itself — check it",
+      "robot_state_mismatch_alarms_without_fault": "The robot reported no fault (fault=None) with active alarms — check it",
+      "robot_state_mismatch_fault_without_alarms": "The robot reported a fault with no active alarm — check it",
+      "off_graph": "{{distance}} m off the route network (allowed {{tolerance}} m, nearest node {{nearest}}) — move it onto the network or localize it again"
     }
   },
   "stats": {
