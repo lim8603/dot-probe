@@ -478,6 +478,7 @@ class Component extends DCLogic {
     this.RECENT = [
       { time: "15:41:08", id: "a3f1", mode: "B", sched: "1번 포트 설비", from: "1번 포트", to: "4번 포트", kind: "accept" },
       { time: "15:40:44", id: "9c2e", mode: "B", sched: "2번 포트 설비", from: "2번 포트", to: "4번 포트", kind: "reject", reason: "dest" },
+      { time: "15:40:31", id: "e7a2", mode: "B", sched: "2번 포트 설비", from: "2번 포트", to: "4번 포트", kind: "exception", reason: "비상정지" },
       { time: "15:40:12", id: "77b0", mode: "A", sched: "3번 포트 설비", from: "3번 포트", to: "4번 포트", kind: "complete" },
       { time: "15:39:51", id: "1d4a", mode: "B", sched: "5번 포트 설비", from: "5번 포트", to: "4번 포트", kind: "accept" },
       { time: "15:39:20", id: "5e88", mode: "A", sched: "입고 컨베이어", from: "입고 슈트", to: "1번 포트", kind: "reject", reason: "cap" },
@@ -708,6 +709,7 @@ class Component extends DCLogic {
       complete: { label: "완료", col: t.success, icon: "flag" },
       fail: { label: "실패", col: t.error, icon: "alert" },
       issue: { label: "발행", col: t.textMute, icon: "check" },
+      exception: { label: "예외 대기", col: t.warnInk, icon: "clock" },
     };
     const reasonLabel = (k) => (this.REJECTS.filter(r => r.key === k)[0] || {}).label || "";
     const f = s.filter;

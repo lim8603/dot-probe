@@ -338,7 +338,12 @@
                   <div style="{{ foundAddrStyle }}">{{ f.addr }}</div>
                 </div>
                 <div style="{{ cellMuteStyle }}">{{ f.agent }}</div>
-                <div><span style="{{ chipMuted }}">미등록</span></div>
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                  <span style="{{ chipMuted }}">미등록</span>
+                  <sc-if value="{{ f.owned }}" hint-placeholder-val="{{ false }}">
+                    <span style="{{ ownChip }}" title="{{ f.ownChipText }}">{{ f.ownChipText }}</span>
+                  </sc-if>
+                </div>
               </div>
             </sc-for>
           </div>
@@ -460,6 +465,21 @@
               </div>
             </div>
             <div style="{{ regWrap }}">
+              <sc-if value="{{ selOwned }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ ownWarn }}">
+                  <div style="display:flex; align-items:flex-start; gap:8px;">
+                    <span style="{{ ownWarnIcon }}">{{ alertIconEl }}</span>
+                    <div style="display:flex; flex-direction:column; gap:3px; min-width:0;">
+                      <span style="{{ ownWarnTitle }}">{{ ownWarnTitleText }}</span>
+                      <span style="{{ ownWarnBody }}">가져오면 그 서버는 이 호스트를 더는 제어하지 못합니다.</span>
+                    </div>
+                  </div>
+                  <label style="{{ ownCheckRow }}">
+                    <input type="checkbox" checked="{{ takeOver }}" onChange="{{ onTakeOver }}" style="width:15px; height:15px; margin:0; accent-color:currentColor;"></input>
+                    <span>이 서버로 가져온다</span>
+                  </label>
+                </div>
+              </sc-if>
               <div style="{{ secHead }}">
                 <span style="{{ secTitleInline }}">등록 정보</span>
                 <span style="{{ chipMuted }}">호스트당 한 번</span>
@@ -763,7 +783,7 @@ class Component extends DCLogic {
     this.INSTANCES = this.buildInstances();
     this.FOUND = [
       { host: "dc-edge-07", addr: "10.20.9.31:8443", agent: "2.4.1" },
-      { host: "wh-node-12", addr: "10.31.2.8:8443", agent: "2.3.0" },
+      { host: "wh-node-12", addr: "10.31.2.8:8443", agent: "2.3.0", ownedElsewhere: true, ownerName: "probe-sol-02" },
       { host: "sfk-gw-02", addr: "172.16.4.90:8443", agent: "2.4.1" },
     ];
     this.state = {
@@ -1342,8 +1362,9 @@ class Component extends DCLogic {
     const foundPage = clampPage(s.foundPage || 0, foundShown.length);
     const foundHosts = pageOf(foundShown, foundPage).map(({ f, i }) => ({
       host: f.host, addr: f.addr, agent: f.agent,
+      owned: !!f.ownedElsewhere, ownChipText: "다른 서버 소속 · " + (f.ownerName || ""),
       _rowStyle: rowStyle(foundCols, s.foundSel === i && !s.manualOpen),
-      _onClick: () => this.setState({ foundSel: i, manualOpen: false, regName: null, regKind: null, regEntity: "" }),
+      _onClick: () => this.setState({ foundSel: i, manualOpen: false, regName: null, regKind: null, regEntity: "", takeOver: false }),
     }));
 
     const inputBase = "width:100%; box-sizing:border-box; height:34px; padding:0 12px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none;";
@@ -1409,7 +1430,9 @@ class Component extends DCLogic {
       _onClick: () => this.setState({ regKind: k.key, regEntity: "" }),
     }));
     const regNeedsEntity = regKind !== "server";
-    const canRegister = (s.foundSel !== null || s.manualOpen) && !!s.assignOrg && !!regName && (!regNeedsEntity || !!regEntity);
+    // ADR-047 Am.2 — 다른 서버에 등록된 호스트는 「가져온다」 확인 전까지 승인이 꺼진다(take_over)
+    const selOwned = !s.manualOpen && !!(selFound && selFound.ownedElsewhere);
+    const canRegister = (s.foundSel !== null || s.manualOpen) && !!s.assignOrg && !!regName && (!regNeedsEntity || !!regEntity) && (!selOwned || !!s.takeOver);
 
     return {
       cWrap: "position:relative; display:flex; flex-direction:column; height:100%; min-height:640px; background:" + t.paper + "; border-radius:10px; overflow:hidden; font-family:Pretendard, Roboto, 'Helvetica Neue', Arial, sans-serif; color:" + t.text + "; border:1px solid " + t.border + ";",
@@ -1456,6 +1479,16 @@ class Component extends DCLogic {
       cellNumStyle: "font-size:13px; font-weight:600; color:" + t.textMute + "; text-align:right; font-variant-numeric:tabular-nums;",
       cellNumCenter: "font-size:13px; font-weight:700; color:" + t.text + "; text-align:center; font-variant-numeric:tabular-nums;",
       chipCap: chipCap, chipMuted: chipMuted,
+      ownChip: "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; background:" + (dark ? "rgba(255,183,77,.14)" : "#FFF3E0") + "; color:" + t.warnInk + ";",
+      selOwned: selOwned, takeOver: !!s.takeOver,
+      onTakeOver: (e) => this.setState({ takeOver: e.target.checked }),
+      alertIconEl: this.icon("alert-triangle", 16),
+      ownWarn: "display:flex; flex-direction:column; gap:10px; padding:12px 14px; border-radius:6px; border:1px solid " + (dark ? "rgba(255,183,77,.4)" : "#FFCC80") + "; background:" + (dark ? "rgba(255,183,77,.08)" : "#FFF8EE") + ";",
+      ownWarnIcon: "display:flex; flex:none; margin-top:1px; color:" + t.warnInk + ";",
+      ownWarnTitle: "font-size:13px; font-weight:700; color:" + t.warnInk + "; line-height:1.5;",
+      ownWarnTitleText: selOwned ? "이 호스트는 다른 서버 「" + selFound.ownerName + "」에 등록돼 있습니다" : "",
+      ownWarnBody: "font-size:12.5px; color:" + t.text + "; line-height:1.6;",
+      ownCheckRow: "display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:" + t.text + "; cursor:pointer;",
 
       isPkgTab: s.tab === "pkg", isRelTab: s.tab === "rel", isInstTab: s.tab === "inst",
 

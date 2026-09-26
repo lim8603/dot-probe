@@ -56,6 +56,9 @@
               <div style="{{ it._style }}" onClick="{{ it._onClick }}" title="{{ it._nativeTitle }}" aria-label="{{ it.label }}" onMouseEnter="{{ it._onEnter }}" onMouseLeave="{{ it._onLeave }}" onFocus="{{ it._onEnter }}" onBlur="{{ it._onLeave }}">
                 <span style="{{ it._iconStyle }}">{{ it._iconEl }}</span>
                 <span style="{{ it._labelStyle }}">{{ it.label }}</span>
+                <sc-if value="{{ it._hasBadge }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ it._badgeStyle }}" title="{{ it._badgeTitle }}">{{ it._badgeIcon }}{{ it._badgeText }}</span>
+                </sc-if>
               </div>
             </sc-for>
           </sc-for>
@@ -345,6 +348,13 @@
                           <span style="{{ popupHeldChev }}">{{ chevRightSm }}</span>
                         </div>
                       </sc-if>
+                      <sc-if value="{{ selRobotRedirect }}" hint-placeholder-val="{{ false }}">
+                        <div style="{{ popupRow }}">
+                          <span style="{{ popupIconMute }}">{{ popupRouteIcon }}</span>
+                          <span style="{{ popupRowLabel }}">{{ txRedirectStar }}</span>
+                          <span style="{{ popupRedirectPending }}">{{ txContractPending }}</span>
+                        </div>
+                      </sc-if>
                       <sc-if value="{{ selHasDest }}" hint-placeholder-val="{{ true }}">
                         <div style="{{ popupRow }}">
                           <span style="{{ popupIconMute }}">{{ popupRouteIcon }}</span>
@@ -600,6 +610,7 @@
                         </div>
                         <div style="{{ heldActions }}">
                           <button style="{{ heldSettleBtn }}" onClick="{{ h._onSettle }}">{{ txSettle }}</button>
+                          <button style="{{ h._redirectStyle }}" onClick="{{ h._onRedirect }}" title="{{ h.redirectTip }}">{{ txRedirect }}</button>
                           <button style="{{ h._resumeStyle }}" onClick="{{ h._onResume }}" title="{{ h.resumeTip }}">{{ txResume }}</button>
                         </div>
                       </div>
@@ -803,6 +814,41 @@
           <div style="{{ ordFoot }}">
             <button style="{{ ordCancelBtn }}" onClick="{{ closeHeldDlg }}">{{ txOrdCancel }}</button>
             <button style="{{ resumeSubmitBtn }}" onClick="{{ submitResume }}">{{ resumeSubmitLabel }}</button>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+    <sc-if value="{{ redirectOpen }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ ordScrim }}" onClick="{{ closeHeldDlg }}">
+        <div style="{{ heldCard }}" onClick="{{ stopOrdClick }}">
+          <div style="{{ ordHead }}">
+            <div style="{{ heldDlgHeadText }}">
+              <span style="{{ ordTitle }}">{{ txRedirect }}</span>
+              <span style="{{ heldDlgSub }}">{{ heldDlgSubText }}</span>
+            </div>
+            <span style="{{ ordHeadX }}" onClick="{{ closeHeldDlg }}">{{ closeIcon }}</span>
+          </div>
+          <div style="{{ heldDlgBody }}">
+            <span style="{{ heldDlgLabel }}">{{ txRedirectQ }}</span>
+            <input style="{{ redirectInput }}" placeholder="{{ txRedirectPh }}" value="{{ redirectPlace }}" onChange="{{ onRedirectPlace }}"></input>
+            <sc-if value="{{ redirectHasErr }}" hint-placeholder-val="{{ false }}">
+              <span style="{{ redirectErrStyle }}">{{ redirectErr }}</span>
+            </sc-if>
+            <div style="{{ settleSuggestRow }}">
+              <sc-for list="{{ redirectSuggests }}" as="rg" hint-placeholder-count="4">
+                <span style="{{ rg._style }}" onClick="{{ rg._onClick }}" title="{{ rg.name }}"><span style="{{ redirectChipId }}">{{ rg.id }}</span><span style="{{ redirectChipName }}">{{ rg.name }}</span></span>
+              </sc-for>
+            </div>
+            <sc-if value="{{ redirectHasReport }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ redirectReportRow }}">
+                <span style="{{ settleOptLabel }}">{{ redirectRobotLine }}</span>
+                <span style="{{ redirectReportStyle }}">{{ redirectReport }}</span>
+              </div>
+            </sc-if>
+          </div>
+          <div style="{{ ordFoot }}">
+            <button style="{{ ordCancelBtn }}" onClick="{{ closeHeldDlg }}">{{ txOrdCancel }}</button>
+            <button style="{{ redirectSubmitBtn }}" onClick="{{ submitRedirect }}" title="{{ redirectSubmitTip }}">{{ txRedirect }}</button>
           </div>
         </div>
       </div>
@@ -1587,7 +1633,7 @@ class Component extends DCLogic {
       if (!s.ordDest) rej.push({ msg: T("목적지를 고르세요 — 이동 주문은 목적지 한 곳이 필요합니다.", "Pick a destination — a move order needs exactly one.") });
       if (rej.length) { this.setState({ ordRejects: rej }); return; }
       this.setState({ ordDlg: false, ordRejects: [], ordDest: "", ordPin: null,
-        ordNotice: T("이동 주문을 추가했습니다 · " + pt(s.ordDest) + (s.ordPin ? " · 지목 " + s.ordPin : " · 배차 대기"),
+        ordNotice: T("이동 주문을 추가했습니다 · " + pt(s.ordDest) + (s.ordPin ? " · 지목 " + s.ordPin : " · 할당 대기"),
                      "Move order added · " + pt(s.ordDest) + (s.ordPin ? " · pinned " + s.ordPin : " · awaiting assignment")) });
       return;
     }
@@ -1678,6 +1724,8 @@ class Component extends DCLogic {
     }));
 
     const navCollapsed = s.navCollapsed;
+    // GET /host-clocks 의 level 을 센다 — 새 계약 칸 없음
+    const clockBad = this.props.clockAlert === false ? { error: 0, warn: 0, total: 0 } : { error: 1, warn: 2, total: 3 };
     const canGoBack = s.historyIndex > 0;
     const canGoForward = s.historyIndex < s.viewHistory.length - 1;
     const navBase = "display:flex; align-items:center; gap:11px; padding:9px " + (navCollapsed ? "0" : "12px") + "; justify-content:" + (navCollapsed ? "center" : "flex-start") + "; margin:1px 8px; border-radius:6px; font-size:13.5px; font-weight:500; color:" + t.textMute + "; cursor:pointer; transition:background .1s;";
@@ -1693,7 +1741,15 @@ class Component extends DCLogic {
         const active = it.view === s.view;
         return {
           label: tx(it.label),
-          _style: active ? navActive : navBase,
+          _style: (active ? navActive : navBase) + " position:relative;",
+          // 요청 32 B — 호스트 시계 경고 · 오류가 있으면 「설정」 항목에 글리프 + 수(색만으로 말하지 않는다)
+          _hasBadge: it.key === "settings" && clockBad.total > 0,
+          _badgeStyle: navCollapsed
+            ? "position:absolute; top:5px; right:12px; display:flex; align-items:center; justify-content:center; min-width:16px; height:16px; padding:0 4px; box-sizing:border-box; border-radius:8px; font-size:10px; font-weight:700; background:" + (clockBad.error ? t.error : "#EF6C00") + "; color:" + (clockBad.error ? t.onError : "#212121") + ";"
+            : "margin-left:auto; display:inline-flex; align-items:center; gap:3px; height:18px; padding:0 6px; border-radius:9px; font-size:11px; font-weight:700; background:" + (clockBad.error ? t.error : "#EF6C00") + "; color:" + (clockBad.error ? t.onError : "#212121") + ";",
+          _badgeIcon: navCollapsed ? null : this.iconEl("alert-triangle", 11),
+          _badgeText: String(clockBad.total),
+          _badgeTitle: tx("시계") + " — " + (clockBad.error ? T("오류 ", "error ") + clockBad.error : "") + (clockBad.error && clockBad.warn ? " · " : "") + (clockBad.warn ? T("경고 ", "warning ") + clockBad.warn : ""),
           _iconStyle: "display:flex; flex:none; color:" + (active ? t.primary : t.textFaint) + ";",
           _iconEl: this.iconEl(it.icon, 18),
           _labelStyle: navLabelStyle,
@@ -1796,10 +1852,16 @@ class Component extends DCLogic {
       .sort((a, b) => (this.GRADE_RANK[b.grade] - this.GRADE_RANK[a.grade]) || (b.min - a.min));
     // ===== 예외 대기 주문(TASK-169) — GET /orders/held. 코드값 → 낱말은 로케일이 정한다
     const HELD_SEED = [
-      { id: "a71c09e4", ext: "WMS-58812", mission: "5d1e7a20", robot: "R-033", cause: "emergency_stop", judgement: "present", outcome: "mission_failed", place: "on_robot", min: 12, resumable: false, canResume: true },
-      { id: "c3f0b812", ext: "WMS-58790", mission: "9a4b6c01", robot: "R-015", cause: "upstream_cancel", judgement: "unknown", outcome: "cancelled", place: "origin", min: 4, resumable: true, canResume: false },
+      { id: "a71c09e4", ext: "WMS-58812", mission: "5d1e7a20", robot: "R-033", cause: "emergency_stop", judgement: "present", outcome: "mission_failed", place: "on_robot", min: 12, resumable: false, canResume: true, canRedirect: true, dest: "P-04" },
+      { id: "c3f0b812", ext: "WMS-58790", mission: "9a4b6c01", robot: "R-015", cause: "upstream_cancel", judgement: "unknown", outcome: "cancelled", place: "origin", min: 4, resumable: true, canResume: false, canRedirect: true, dest: "P-09" },
       // restart_suspect(TASK-193 R4) — 로봇 없이 쥘 수 있다(robot_id = nil)
-      { id: "e90d4471", ext: "WMS-58771", mission: "7b2e9f13", robot: null, cause: "restart_suspect", judgement: "unknown", outcome: "mission_failed", place: "unknown", min: 21, resumable: false, canResume: true },
+      { id: "e90d4471", ext: "WMS-58771", mission: "7b2e9f13", robot: null, cause: "restart_suspect", judgement: "unknown", outcome: "mission_failed", place: "unknown", min: 21, resumable: false, canResume: true, canRedirect: false, dest: "P-04" },
+    ];
+    // 다시 운반 자리 = 포트 · 노드 id(POST /missions/{id}/redirect). 제안은 콘솔이 가진 월드에서 뽑는다
+    const REDIR_PLACES = [
+      { id: "P-01", name: "1번 포트", en: "Port 1" }, { id: "P-04", name: "4번 포트", en: "Port 4" },
+      { id: "P-09", name: "9번 포트", en: "Port 9" }, { id: "BUF-1", name: "출고 버퍼", en: "Outbound buffer" },
+      { id: "N-112", name: "회랑 N2", en: "Aisle N2" },
     ];
     const heldN = this.props.heldOrders === "none" ? 0 : this.props.heldOrders === "one" ? 1 : this.props.heldOrders === "two" ? 2 : 3;
     const held = HELD_SEED.slice(0, heldN).filter(h => !(s.heldDone || {})[h.id]);
@@ -1827,6 +1889,11 @@ class Component extends DCLogic {
         : " border:none; background:" + (dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; cursor:default;"),
       _onResume: (e) => { e.stopPropagation(); if (h.canResume) this.setState({ heldDlg: { kind: "resume", id: h.id } }); },
       _onSettle: (e) => { e.stopPropagation(); this.setState({ heldDlg: { kind: "settle", id: h.id }, settleSel: "", settlePlace: "" }); },
+      redirectTip: h.canRedirect ? "" : T("적재 · 하역 단계가 남은 주문입니다 — 정리만 합니다", "Load/unload steps remain — settle only"),
+      _redirectStyle: heldBtn + (h.canRedirect
+        ? " border:1px solid " + t.border + "; background:transparent; color:" + t.text + ";"
+        : " border:1px solid " + t.border + "; background:transparent; color:" + t.textFaint + "; cursor:default;"),
+      _onRedirect: (e) => { e.stopPropagation(); if (h.canRedirect) this.setState({ heldDlg: { kind: "redirect", id: h.id }, redirectPlace: "" }); },
       _onSelect: h.robot ? () => selectRobotById(h.robot) : undefined,
       _rowStyle: "display:flex; flex-direction:column; gap:9px; padding:11px 12px; margin-bottom:8px; border-radius:8px; cursor:" + (h.robot ? "pointer" : "default") + "; border:1px solid " + (robotsFrame[selIdx] && robotsFrame[selIdx].id === h.robot ? t.primary : t.border) + "; background:" + t.cardBg + ";",
     }));
@@ -2404,7 +2471,7 @@ class Component extends DCLogic {
       onOrdDest: (e) => this.setState({ ordDest: e.target.value, ordRejects: [] }),
       txOrdPinRobot: T("지목 로봇", "Pinned robot"),
       txOrdAuto: T("지목 없음", "No pin"),
-      txOrdAutoHint: T("관제가 배차한다", "fleet assigns"),
+      txOrdAutoHint: T("관제가 작업을 할당한다", "fleet assigns"),
       ordAutoRowStyle: ordPickRow(!s.ordPin),
       ordAutoRadio: ordRadio(!s.ordPin),
       pickAutoRobot: () => this.setState({ ordPin: null, ordRejects: [] }),
@@ -3121,7 +3188,7 @@ class Component extends DCLogic {
       },
       resumeCauseOpen: !!(heldDlgRec && !heldDlgRec.resumable),
       resumeLine: "font-size:13px; font-weight:500; line-height:1.55; color:" + t.text + ";",
-      resumeLineText: heldDlgRec ? (heldDlgRec.robot ? T(heldDlgRec.robot + " 이 멈춘 구간부터 이어 갑니다.", heldDlgRec.robot + " continues from where it stopped.") : T("멈춘 구간부터 이어 갑니다 · 로봇은 배차가 정합니다.", "Continues from where it stopped · dispatch picks the robot.")) : "",
+      resumeLineText: heldDlgRec ? (heldDlgRec.robot ? T(heldDlgRec.robot + " 이 멈춘 구간부터 이어 갑니다.", heldDlgRec.robot + " continues from where it stopped.") : T("멈춘 구간부터 이어 갑니다 · 로봇은 작업 할당이 정합니다.", "Continues from where it stopped · task assignment picks the robot.")) : "",
       resumeWarn: "display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border-radius:7px; font-size:12.5px; font-weight:600; line-height:1.5; color:" + t.warnInk + "; background:rgba(245,124,0," + (dark ? ".14" : ".08") + "); border:1px solid " + heldWarn + ";",
       resumeWarnIcon: "display:flex; flex:none; margin-top:2px; color:" + heldWarn + ";",
       resumeWarnText: heldDlgRec ? T("원인이 아직 남아 있습니다 · ", "Cause still active · ") + W(CAUSE_W, heldDlgRec.cause) : "",
@@ -3129,13 +3196,55 @@ class Component extends DCLogic {
       resumeSubmitBtn: "flex:none; height:33px; padding:0 16px; border-radius:7px; white-space:nowrap; border:none; font:inherit; font-size:13px; font-weight:700; cursor:pointer; " + (heldDlgRec && !heldDlgRec.resumable ? "background:" + heldWarn + "; color:" + t.onWarning + ";" : "background:" + t.primary + "; color:" + t.onPrimary + ";"),
       submitResume: () => { if (!heldDlgRec) return; this.setState(p => ({ heldDlg: null, heldDone: { ...(p.heldDone || {}), [heldDlgRec.id]: true } })); },
 
+      // ---- 다시 운반(TASK-169) — 400 = 지금 월드에 없는 자리 ----
+      ...(() => {
+        const q = (s.redirectPlace || "").trim();
+        const known = REDIR_PLACES.some(p => p.id === q);
+        const toDest = !!heldDlgRec && q === heldDlgRec.dest;
+        const ok = !!q && known;
+        return {
+          redirectOpen: !!(s.heldDlg && s.heldDlg.kind === "redirect" && heldDlgRec),
+          txRedirectQ: T("보낼 자리", "Send to"),
+          txRedirectPh: T("포트 · 노드 id", "Port or node id"),
+          redirectPlace: s.redirectPlace || "",
+          onRedirectPlace: (e) => this.setState({ redirectPlace: e.target.value }),
+          redirectInput: "box-sizing:border-box; width:100%; height:34px; padding:0 10px; border-radius:6px; border:1px solid " + (q && !known ? t.error : t.border) + "; background:" + (dark ? "#141414" : "#fafafa") + "; color:" + t.text + "; font-family:ui-monospace, 'SF Mono', Menlo, Consolas, 'Cascadia Mono', monospace; font-size:13px; outline:none;",
+          redirectHasErr: !!q && !known,
+          redirectErr: T("지금 월드에 없는 자리입니다", "Not in the current world"),
+          redirectErrStyle: "font-size:12px; font-weight:600; color:" + t.errInk + ";",
+          redirectSuggests: REDIR_PLACES.filter(p => !q || (p.id + p.name).toLowerCase().indexOf(q.toLowerCase()) !== -1).map(p => ({
+            id: p.id, name: T(p.name, p.en),
+            _onClick: () => this.setState({ redirectPlace: p.id }),
+            _style: "display:inline-flex; align-items:center; gap:6px; flex:none; white-space:nowrap; height:24px; padding:0 9px; border-radius:12px; cursor:pointer; border:1px solid " + (q === p.id ? t.primary : t.border) + ";",
+          })),
+          redirectChipId: "font-family:ui-monospace, 'SF Mono', Menlo, Consolas, 'Cascadia Mono', monospace; font-size:11.5px; font-weight:700; color:" + t.text + ";",
+          redirectChipName: "font-size:11px; font-weight:600; color:" + t.textMute + ";",
+          redirectHasReport: ok,
+          redirectReportRow: "display:flex; align-items:center; gap:10px; margin-top:4px; padding:10px 12px; border-radius:7px; border:1px solid " + t.border + ";",
+          redirectRobotLine: heldDlgRec ? T((heldDlgRec.robot || "") + " → " + q + (toDest ? " · 원래 도착지" : ""), (heldDlgRec.robot || "") + " → " + q + (toDest ? " · original destination" : "")) : "",
+          redirectReport: heldDlgRec ? T("도착하면 상위 보고 · ", "On arrival reported as ") + (toDest ? T("완료", "Completed") : W(OUTCOME_W, heldDlgRec.outcome)) : "",
+          redirectReportStyle: "flex:none; margin-left:auto; font-size:11.5px; font-weight:700; white-space:nowrap; color:" + (toDest ? t.success : t.textMute) + ";",
+          redirectSubmitTip: !q ? T("보낼 자리를 적으세요", "Enter a place") : !known ? T("지금 월드에 없는 자리입니다", "Not in the current world") : "",
+          redirectSubmitBtn: "flex:none; height:33px; padding:0 16px; border-radius:7px; white-space:nowrap; border:none; font:inherit; font-size:13px; font-weight:700; " + (ok ? "background:" + t.primary + "; color:" + t.onPrimary + "; cursor:pointer;" : "background:" + (dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; cursor:default;"),
+          submitRedirect: () => {
+            if (!ok || !heldDlgRec) return;
+            this.setState(p => ({ heldDlg: null, heldDone: { ...(p.heldDone || {}), [heldDlgRec.id]: true }, redirecting: { ...(p.redirecting || {}), [heldDlgRec.robot]: q } }));
+          },
+        };
+      })(),
+      txRedirect: T("다시 운반", "Redirect"),
+      txRedirectStar: T("다시 운반 *", "Redirect *"),
+      txContractPending: T("계약 준비 중", "Contract pending"),
+      selRobotRedirect: !!(selRobot && (s.redirecting || {})[selRobot.id]),
+      popupRedirectPending: "margin-left:auto; font-size:12px; font-weight:600; color:" + t.textFaint + ";",
+
       // ---- 월드 교체 대기(ADR-039 Am.4) — GET /world ----
       worldReserved: this.props.worldReserve === true && !s.worldWithdrawn,
       txWorldReserved: T("월드 교체 대기", "World swap pending"),
       worldHashText: "a1b2c3d4 → 7c41e2a9",
       txWorldWaiting: T("기다리는 것", "Waiting on"),
       worldWaits: [
-        { kind: T("미션", "Mission"), id: "8f2a10b1" },
+        { kind: T("임무", "Mission"), id: "8f2a10b1" },
         { kind: T("충전", "Charging"), id: "R-018", robot: true },
         { kind: T("이동", "Moving"), id: "R-022", robot: true },
       ].map(w => ({
