@@ -42,7 +42,7 @@
 ## 다음 시작점
 
 - ✅ Docker 티어 분리(#221) — data tier + execution tier(`linux-build` 가 Linux 테스트 · 드릴 겸임, test tier 없음).
-- **TASK-195 P3 나머지** — `RobotRuntime::tick` 매 tick `Vec` 할당(`tick_into`) · 명령 · 이벤트 큐 → `rtrb` · ADR-079 알람 카탈로그 + 활성 비트맵 → P4(`assert_no_alloc` · clippy 금지 목록). 근거 = [TASK-195.md](../../../04_implementation/tasks/TASK-195.md) · [ADR-079](../../../03_design_artifacts/adrs/ADR-079_Robot_State_Is_State_Control_Plus_Alarm_Control.md).
+- **TASK-195 P3 잔여 → P4** — #221 에 `tick_into` · `rtrb` 큐 · ADR-079 알람 카탈로그 + 비트맵(코드마다 발생 / 해제 한 번) Done. 남은 P3 = `PositionUpdated` 매 tick 이벤트(`pose` 채널과 중복) · `Vec<Waypoint>` 실시간 해제(경로 버퍼) · 모델 TOML 등급 · 디바운스 덮어쓰기 · 코드마다 값 칸. 그 뒤 P4(`assert_no_alloc` · clippy 금지 목록). 근거 = [TASK-195.md](../../../04_implementation/tasks/TASK-195.md) · [ADR-079](../../../03_design_artifacts/adrs/ADR-079_Robot_State_Is_State_Control_Plus_Alarm_Control.md).
 - Linux 검증 = `docker compose -f deploy/docker-compose.execution.yml run --rm linux-build cargo test -p probe-runtime` · 드릴 `… --lib -- --ignored --nocapture ticks_do_not_drift a_thread_takes_fifo` · loom = `RUSTFLAGS="--cfg loom" cargo test -p probe-runtime --lib --release exchange`.
 - 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도.
 
