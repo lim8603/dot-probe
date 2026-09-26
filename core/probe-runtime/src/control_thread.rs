@@ -149,7 +149,7 @@ impl ControlThreadHandle {
 /// stops on and the envelope it shapes with always come from the same safety
 /// cycle; it forwards the envelope to
 /// [`RobotRuntime::tick_with_envelope`]. Passing an independent
-/// [`SharedHealth::new()`] leaves the runtime with no alarm under an
+/// view from [`health_channel`](crate::thread::health_channel) leaves the runtime with no alarm under an
 /// `UNRESTRICTED` envelope — useful for tests that do not spin up the safety
 /// thread.
 ///
