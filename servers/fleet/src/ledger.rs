@@ -630,16 +630,22 @@ impl Ledger {
 /// The alarm a boot raises when the run before it ended without its shutdown
 /// sequence: `(code, message)`. `None` for a first boot or a clean stop.
 #[must_use]
-pub fn unclean_stop_alarm(previous: Option<&PreviousRun>) -> Option<(&'static str, String)> {
+pub fn unclean_stop_alarm(previous: Option<&PreviousRun>) -> Option<FleetAlarmText> {
     let previous = previous.filter(|p| !p.clean)?;
     Some((
         UNCLEAN_STOP_CODE,
         format!(
-            "관제가 정상 종료되지 않았습니다 — 직전 실행(호스트 {}, 시작 {})이 종료 절차 없이 끝났습니다",
+            "The fleet did not stop cleanly — the run before (host {}, started {}) ended without its shutdown sequence",
             previous.host, previous.started_at
         ),
+        crate::fleet_core::alarm_params([
+            ("host", previous.host.clone()),
+            ("started_at", previous.started_at.clone()),
+        ]),
     ))
 }
+
+pub use crate::fleet_core::FleetAlarmText;
 
 /// Alarm code of a run that ended without its shutdown sequence.
 pub const UNCLEAN_STOP_CODE: &str = "fleet_unclean_stop";
@@ -666,17 +672,25 @@ pub fn restart_quarantine_on() -> bool {
 
 /// The alarm a boot raises when the runs before it kept dying.
 #[must_use]
-pub fn crash_loop_alarm(quarantined: usize) -> (&'static str, String) {
-    (
-        CRASH_LOOP_CODE,
-        if quarantined == 0 {
-            "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문은 없습니다".to_owned()
-        } else {
+pub fn crash_loop_alarm(quarantined: usize) -> FleetAlarmText {
+    if quarantined == 0 {
+        (
+            CRASH_LOOP_CODE,
+            "The fleet died young twice in a row — no order was under way both times".to_owned(),
+            crate::fleet_core::alarm_params([
+                ("count", "0".to_owned()),
+                ("variant", "none_held".to_owned()),
+            ]),
+        )
+    } else {
+        (
+            CRASH_LOOP_CODE,
             format!(
-                "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문 {quarantined}건을 예외 대기로 두었습니다"
-            )
-        },
-    )
+                "The fleet died young twice in a row — {quarantined} order(s) both runs moved are held"
+            ),
+            crate::fleet_core::alarm_params([("count", quarantined.to_string())]),
+        )
+    }
 }
 
 /// This host's name for the run record: `COMPUTERNAME` on Windows, `HOSTNAME`

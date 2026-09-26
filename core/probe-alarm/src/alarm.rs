@@ -135,6 +135,10 @@ pub struct Alarm {
     /// robot-reported).
     #[serde(default)]
     pub origin: AlarmOrigin,
+    /// Values the alarm's sentence is filled with, by name, so a console can word
+    /// it in the viewer's language; empty when the text is not ours (a robot's).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 impl Alarm {
@@ -156,7 +160,15 @@ impl Alarm {
             timeout_ms: None,
             recovery: AlarmRecovery::Auto,
             origin: AlarmOrigin::Robot,
+            params: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// Set the values the alarm's sentence is filled with.
+    #[must_use]
+    pub fn with_params(mut self, params: std::collections::BTreeMap<String, String>) -> Self {
+        self.params = params;
+        self
     }
 
     /// Set an auto-clear timeout.

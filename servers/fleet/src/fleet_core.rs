@@ -841,6 +841,19 @@ pub struct FleetCore {
     alarms: AlarmManager,
 }
 
+/// An alarm about the fleet itself: its code, the fallback sentence and the
+/// values the console words it with.
+pub type FleetAlarmText = (&'static str, String, BTreeMap<String, String>);
+
+/// An off-graph verdict's fallback sentence and the values the console words it with.
+type OffGraphText = (String, BTreeMap<String, String>);
+
+/// The values an alarm sentence is filled with, from `(name, value)` pairs.
+#[must_use]
+pub fn alarm_params<const N: usize>(pairs: [(&str, String); N]) -> BTreeMap<String, String> {
+    pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
 /// Translate a robot's reported alarm (contract types) into the domain [`Alarm`]
 /// the `AlarmManager` holds. See ADR-054.
 ///
@@ -2857,7 +2870,8 @@ impl FleetCore {
                     order_id,
                     order_alarm::DEADLINE_CODE,
                     order_alarm::DEADLINE_GRADE,
-                    format!("주문 {external_id} 이(가) 페이로드 노출 기한을 넘겼습니다"),
+                    format!("Order {external_id} passed its payload exposure deadline"),
+                    alarm_params([("order", external_id.clone())]),
                 );
                 interrupts.extend(held);
                 continue;
@@ -2876,7 +2890,8 @@ impl FleetCore {
                 order_id,
                 order_alarm::DEADLINE_CODE,
                 order_alarm::DEADLINE_GRADE,
-                format!("주문 {external_id} 이(가) 페이로드 노출 기한을 넘겼습니다"),
+                format!("Order {external_id} passed its payload exposure deadline"),
+                alarm_params([("order", external_id.clone())]),
             );
 
             // Planned-but-undispatched and in-flight missions both go: the order
@@ -2912,7 +2927,12 @@ impl FleetCore {
 
     /// Raise an operator alarm about the fleet itself (source `fleet`) — a
     /// `Warning` from the control plane, such as a run that ended unclean.
-    pub fn raise_fleet_alarm(&mut self, code: &str, message: String) {
+    pub fn raise_fleet_alarm(
+        &mut self,
+        code: &str,
+        message: String,
+        params: BTreeMap<String, String>,
+    ) {
         let envelope = self.envelope();
         self.append(ProbeEvent::AlarmRaised {
             envelope,
@@ -2921,6 +2941,7 @@ impl FleetCore {
             grade: order_alarm::FAILED_GRADE.to_owned(),
             message,
             origin: AlarmOrigin::Control.as_str().to_owned(),
+            params,
         });
     }
 
@@ -2931,7 +2952,14 @@ impl FleetCore {
     /// (Order lane), this is the operator alert (alarm lane, carrying the grade
     /// its cause earns). Order alarms are events, not standing `AlarmManager`
     /// conditions (see [`order_alarm`]).
-    fn raise_order_alarm(&mut self, order_id: OrderId, code: &str, grade: &str, message: String) {
+    fn raise_order_alarm(
+        &mut self,
+        order_id: OrderId,
+        code: &str,
+        grade: &str,
+        message: String,
+        params: BTreeMap<String, String>,
+    ) {
         let envelope = self.envelope();
         self.append(ProbeEvent::AlarmRaised {
             envelope,
@@ -2939,6 +2967,7 @@ impl FleetCore {
             alarm_code: code.to_owned(),
             grade: grade.to_owned(),
             message,
+            params,
             // Order alarms are the control plane's own judgement, not a robot
             // report (ADR-055) — the fleet detected the deadline/failure.
             origin: AlarmOrigin::Control.as_str().to_owned(),
@@ -3197,6 +3226,7 @@ impl FleetCore {
                     grade: a.grade.to_string(),
                     message: a.message.clone(),
                     origin: a.origin.as_str().to_owned(),
+                    params: a.params.clone(),
                 });
             }
             AlarmTransition::Cleared { code, source, .. } => {
@@ -3238,14 +3268,21 @@ impl FleetCore {
                 }
                 continue;
             }
-            let detail = if has_alarms {
-                "로봇이 이상 없음(fault=None)을 보고하면서 활성 알람을 함께 올렸습니다 — 확인 필요"
+            let (detail, variant) = if has_alarms {
+                (
+                    "The robot reported no fault (fault=None) with active alarms — check it",
+                    "alarms_without_fault",
+                )
             } else {
-                "로봇이 이상(fault)을 보고하면서 활성 알람이 비어 있습니다 — 확인 필요"
+                (
+                    "The robot reported a fault with no active alarm — check it",
+                    "fault_without_alarms",
+                )
             };
             let alarm = Alarm::new(MISMATCH_CODE, AlarmGrade::Danger, detail, &source, now_ms)
                 .with_recovery(AlarmRecovery::Manual)
-                .with_origin(AlarmOrigin::Control);
+                .with_origin(AlarmOrigin::Control)
+                .with_params(alarm_params([("variant", variant.to_owned())]));
             if let Some(t) = self.alarms.raise(alarm) {
                 self.emit_alarm_transition(t);
             }
@@ -3392,7 +3429,7 @@ impl FleetCore {
     /// localized is not judged; it is nowhere yet (ADR-034 `PositionUnknown`).
     fn detect_off_graph(&mut self, inputs: &[RobotInput]) {
         let now_ms = self.clock.sim_time_ms();
-        let verdicts: Vec<(Uuid, Option<String>)> = inputs
+        let verdicts: Vec<(Uuid, Option<OffGraphText>)> = inputs
             .iter()
             .map(|input| {
                 let detail = self.world.as_ref().filter(|_| input.localized).and_then(|w| {
@@ -3401,8 +3438,15 @@ impl FleetCore {
                     let tolerance = self.off_graph_tolerance(input);
                     (distance > tolerance).then(|| {
                         let nearest = w.graph.nearest_node(x, y).map_or("-", |n| n.id.as_str());
-                        format!(
-                            "경로망에서 {distance:.1} m 떨어져 있습니다(허용 {tolerance:.1} m · 가장 가까운 노드 {nearest}) — 경로망 안으로 옮기거나 위치를 다시 잡으세요"
+                        (
+                            format!(
+                                "{distance:.1} m off the route network (allowed {tolerance:.1} m, nearest node {nearest}) — move it onto the network or localize it again"
+                            ),
+                            alarm_params([
+                                ("distance", format!("{distance:.1}")),
+                                ("tolerance", format!("{tolerance:.1}")),
+                                ("nearest", nearest.to_owned()),
+                            ]),
                         )
                     })
                 });
@@ -3412,7 +3456,7 @@ impl FleetCore {
         self.off_graph.clear();
         for (robot, detail) in verdicts {
             let source = robot.to_string();
-            let Some(detail) = detail else {
+            let Some((detail, params)) = detail else {
                 if let Some(t) = self
                     .alarms
                     .clear(&AlarmCode::new(OFF_GRAPH_CODE), &source, now_ms)
@@ -3424,7 +3468,8 @@ impl FleetCore {
             self.off_graph.insert(robot);
             let alarm = Alarm::new(OFF_GRAPH_CODE, AlarmGrade::Warning, detail, &source, now_ms)
                 .with_recovery(AlarmRecovery::Auto)
-                .with_origin(AlarmOrigin::Control);
+                .with_origin(AlarmOrigin::Control)
+                .with_params(params);
             if let Some(t) = self.alarms.raise(alarm) {
                 self.emit_alarm_transition(t);
             }
@@ -4474,13 +4519,15 @@ impl FleetCore {
                 outcome.order_id,
                 order_alarm::PARTIAL_CODE,
                 order_alarm::FAILED_GRADE,
-                format!("주문 {} 이(가) 일부만 완료됐습니다", outcome.external_id),
+                format!("Order {} was only partly completed", outcome.external_id),
+                alarm_params([("order", outcome.external_id.clone())]),
             ),
             _ => self.raise_order_alarm(
                 outcome.order_id,
                 order_alarm::FAILED_CODE,
                 order_alarm::FAILED_GRADE,
-                format!("주문 {} 이(가) 실패했습니다", outcome.external_id),
+                format!("Order {} failed", outcome.external_id),
+                alarm_params([("order", outcome.external_id.clone())]),
             ),
         }
 
@@ -4593,7 +4640,10 @@ impl FleetCore {
             order_id,
             order_alarm::HELD_CODE,
             order_alarm::FAILED_GRADE,
-            format!("주문 {external_id} 의 로봇이 운반물을 실었을 수 있는 채로 멈췄습니다 — 재개하거나 정리해 주세요"),
+            format!(
+                "The robot of order {external_id} stopped while it may carry the payload — resume or settle it"
+            ),
+            alarm_params([("order", external_id.clone())]),
         );
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)
@@ -4679,7 +4729,13 @@ impl FleetCore {
                 order_id,
                 order_alarm::HELD_CODE,
                 order_alarm::FAILED_GRADE,
-                format!("주문 {external_id} 은 직전 관제 실행들이 죽을 때 움직이던 주문입니다 — 확인한 뒤 재개하거나 정리해 주세요"),
+                format!(
+                    "Order {external_id} was under way when the fleet runs before kept dying — check it, then resume or settle it"
+                ),
+                alarm_params([
+                    ("order", external_id.clone()),
+                    ("variant", "restart_suspect".to_owned()),
+                ]),
             );
             tracing::warn!(%order_id, held, "order quarantined: the runs before kept dying with it under way");
         }

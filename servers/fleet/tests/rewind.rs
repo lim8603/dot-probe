@@ -483,6 +483,8 @@ fn timeline_db_with_rows() -> std::path::PathBuf {
         grade: grade.map(Into::into),
         robot_id: Some("R-1".into()),
         detail: Some("pre-connect".into()),
+        code: None,
+        params: None,
     };
     let idx = TimelineIndex::open(&path).expect("open index");
     idx.insert_batch(&[

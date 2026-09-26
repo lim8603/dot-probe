@@ -399,10 +399,12 @@ pub async fn restore_then_open(
     {
         Ok(previous) => {
             ledger.spawn_beat(epoch);
-            if let Some((code, message)) = crate::ledger::unclean_stop_alarm(previous.as_ref()) {
+            if let Some((code, message, params)) =
+                crate::ledger::unclean_stop_alarm(previous.as_ref())
+            {
                 tracing::warn!("{message}");
                 let _ = commands
-                    .send(ServerCommand::FleetAlarm { code, message })
+                    .send(ServerCommand::FleetAlarm((code, message, params)))
                     .await;
             }
         }
@@ -434,7 +436,7 @@ async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>
     }
     match ledger.crash_loop_suspects(epoch).await {
         Ok(Some(orders)) => {
-            let (code, message) = crate::ledger::crash_loop_alarm(orders.len());
+            let (code, message, params) = crate::ledger::crash_loop_alarm(orders.len());
             tracing::warn!("{message}");
             let (reply, rows) = tokio::sync::oneshot::channel();
             let _ = commands
@@ -446,7 +448,7 @@ async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>
                 tracing::warn!("order ledger: the held orders were not written yet: {e}");
             }
             let _ = commands
-                .send(ServerCommand::FleetAlarm { code, message })
+                .send(ServerCommand::FleetAlarm((code, message, params)))
                 .await;
         }
         Ok(None) => {}

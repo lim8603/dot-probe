@@ -18,6 +18,8 @@
 //! this robot doing", the same reason ADR-025 moved the payload shapes into a
 //! generated contract.
 
+use std::collections::BTreeMap;
+
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -282,6 +284,11 @@ pub struct FleetEvent {
     /// Free-form detail (error text, zone, charger, reason) — already the most
     /// specific thing the event knows.
     pub detail: Option<String>,
+    /// Alarm code of an `AlarmRaised` frame: the console words the sentence from
+    /// it and falls back to `detail`.
+    pub code: Option<String>,
+    /// Values the alarm sentence is filled with; `None` when the alarm has none.
+    pub params: Option<BTreeMap<String, String>>,
 }
 
 impl FleetEvent {
@@ -303,6 +310,8 @@ impl FleetEvent {
             severity: None,
             origin: None,
             detail: None,
+            code: None,
+            params: None,
         };
 
         match event {
@@ -405,6 +414,7 @@ impl FleetEvent {
                 grade,
                 message,
                 origin,
+                params,
                 ..
             } => {
                 frame.category = EventCategory::Alarm;
@@ -412,6 +422,8 @@ impl FleetEvent {
                 frame.severity = Some(grade.clone());
                 frame.origin = Some(origin.clone());
                 frame.detail = Some(format!("{alarm_code}: {message}"));
+                frame.code = Some(alarm_code.clone());
+                frame.params = (!params.is_empty()).then(|| params.clone());
             }
             ProbeEvent::AlarmCleared {
                 source, alarm_code, ..
@@ -586,6 +598,9 @@ pub struct AlarmLive {
     pub origin: String,
     /// Sim time it was raised (ms) — the panel shows how long it has stood.
     pub raised_at_ms: u64,
+    /// Values the console words the sentence with from `code`; empty for a
+    /// robot's own alarm, whose `message` is shown as written.
+    pub params: BTreeMap<String, String>,
 }
 
 impl AlarmLive {
@@ -600,6 +615,7 @@ impl AlarmLive {
             recovery: format!("{:?}", alarm.recovery),
             origin: alarm.origin.as_str().to_owned(),
             raised_at_ms: alarm.raised_at_ms,
+            params: alarm.params.clone(),
         }
     }
 }
@@ -764,6 +780,11 @@ pub struct TimelineRow {
     pub robot_id: Option<String>,
     /// Free-form detail (error text, zone, reason).
     pub detail: Option<String>,
+    /// Alarm code, for rows recorded with one: the console words the sentence
+    /// from it and falls back to `detail`.
+    pub code: Option<String>,
+    /// Values the alarm sentence is filled with.
+    pub params: Option<BTreeMap<String, String>>,
 }
 
 /// `GET /timeline/list` response — a page of the day's events (newest first)

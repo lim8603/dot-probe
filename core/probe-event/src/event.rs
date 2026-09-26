@@ -116,6 +116,11 @@ pub enum ProbeEvent {
         /// valid (all were robot-reported).
         #[serde(default = "default_alarm_origin")]
         origin: String,
+        /// Values the alarm's sentence is filled with, by name. The console words
+        /// the sentence from `alarm_code` in the viewer's language and falls back
+        /// to `message`; empty for alarms whose text is not ours (a robot's).
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        params: std::collections::BTreeMap<String, String>,
     },
     AlarmCleared {
         envelope: EventEnvelope,
@@ -414,6 +419,9 @@ mod tests {
                 grade: "Warning".into(),
                 message: "Battery 12%".into(),
                 origin: "Robot".into(),
+                params: [("level".to_owned(), "12".to_owned())]
+                    .into_iter()
+                    .collect(),
             },
             ProbeEvent::AlarmCleared {
                 envelope: env(),
@@ -559,6 +567,7 @@ mod tests {
                 grade: "g".into(),
                 message: "m".into(),
                 origin: "Control".into(),
+                params: std::collections::BTreeMap::new(),
             },
             ProbeEvent::AlarmCleared {
                 envelope: env(),
@@ -623,6 +632,24 @@ mod tests {
                 "order classification of {tag}"
             );
         }
+    }
+
+    /// An alarm with no values leaves the field out, and an event written before
+    /// the field existed reads back with none.
+    #[test]
+    fn an_alarm_without_params_leaves_the_field_out_and_reads_back() {
+        let event = ProbeEvent::AlarmRaised {
+            envelope: EventEnvelope::new(SimTime::from_ms(1), "p"),
+            source: "R1".into(),
+            alarm_code: "a".into(),
+            grade: "g".into(),
+            message: "m".into(),
+            origin: "Robot".into(),
+            params: std::collections::BTreeMap::new(),
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        assert!(!json.contains("params"), "{json}");
+        assert_eq!(serde_json::from_str::<ProbeEvent>(&json).unwrap(), event);
     }
 
     #[test]

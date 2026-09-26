@@ -72,12 +72,7 @@ pub enum ServerCommand {
         /// Their ledger rows once held, for the caller to write before intake opens.
         reply: oneshot::Sender<Vec<crate::fleet_core::OrderLedgerRow>>,
     },
-    FleetAlarm {
-        /// Alarm code.
-        code: &'static str,
-        /// Operator message.
-        message: String,
-    },
+    FleetAlarm(crate::fleet_core::FleetAlarmText),
     /// Submit a mission; replies the new mission id or an error string.
     SubmitMission {
         /// The parsed mission.
@@ -846,7 +841,7 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             runtime.restore(*snapshot);
             let _ = reply.send(());
         }
-        ServerCommand::FleetAlarm { code, message } => runtime.raise_fleet_alarm(code, message),
+        ServerCommand::FleetAlarm(alarm) => runtime.raise_fleet_alarm(alarm),
         ServerCommand::Quarantine { orders, reply } => {
             let _ = reply.send(runtime.quarantine_for_ledger(&orders));
         }
@@ -940,6 +935,8 @@ fn index_row_of(e: &FleetEvent, wall_ms: u64) -> crate::timeline_index::IndexRow
         grade: e.severity.clone(),
         robot_id: e.robot_id.clone(),
         detail: e.detail.clone(),
+        code: e.code.clone(),
+        params: e.params.clone(),
     }
 }
 
@@ -3402,6 +3399,8 @@ async fn timeline_list_handler(
                 grade: r.row.grade,
                 robot_id: r.row.robot_id,
                 detail: r.row.detail,
+                code: r.row.code,
+                params: r.row.params,
             })
             .collect(),
         next_cursor: page.next_cursor,

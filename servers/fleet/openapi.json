@@ -513,7 +513,8 @@
           "message",
           "recovery",
           "origin",
-          "raised_at_ms"
+          "raised_at_ms",
+          "params"
         ],
         "properties": {
           "code": {
@@ -531,6 +532,16 @@
           "origin": {
             "type": "string",
             "description": "Which layer authored it (ADR-055) — `Robot` or `Control`. Distinct from\n`source` (who it is *about*): a `robot_state_mismatch` alarm is\n`Control` but its `source` is a robot id. Presentation stays a single\nunified channel; this rides along so the origin is not lost."
+          },
+          "params": {
+            "type": "object",
+            "description": "Values the console words the sentence with from `code`; empty for a\nrobot's own alarm, whose `message` is shown as written.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "raised_at_ms": {
             "type": "integer",
@@ -608,6 +619,13 @@
             "$ref": "#/components/schemas/EventCategory",
             "description": "Lane the console files it under."
           },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alarm code of an `AlarmRaised` frame: the console words the sentence from\nit and falls back to `detail`."
+          },
           "detail": {
             "type": [
               "string",
@@ -639,6 +657,19 @@
               "null"
             ],
             "description": "Which layer authored an alarm (ADR-055) — `Robot` or `Control` — for\n`AlarmRaised` frames. `None` for non-alarm events. Preserves the origin\nthat `robot_id` alone would blur (order alarms carry an order id here)."
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Values the alarm sentence is filled with; `None` when the alarm has none.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "robot_id": {
             "type": [
@@ -1436,6 +1467,13 @@
             "type": "string",
             "description": "Lane (`Order`/`Mission`/`Robot`/`Alarm`/`System`)."
           },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alarm code, for rows recorded with one: the console words the sentence\nfrom it and falls back to `detail`."
+          },
           "detail": {
             "type": [
               "string",
@@ -1458,6 +1496,19 @@
           "kind": {
             "type": "string",
             "description": "`ProbeEvent` discriminant (the i18n key on the client)."
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Values the alarm sentence is filled with.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "robot_id": {
             "type": [

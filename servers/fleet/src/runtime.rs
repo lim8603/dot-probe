@@ -889,8 +889,11 @@ impl FleetRuntime {
     }
 
     /// Raise an operator alarm about the fleet itself (source `fleet`).
-    pub fn raise_fleet_alarm(&mut self, code: &str, message: String) {
-        self.core.raise_fleet_alarm(code, message);
+    pub fn raise_fleet_alarm(
+        &mut self,
+        (code, message, params): crate::fleet_core::FleetAlarmText,
+    ) {
+        self.core.raise_fleet_alarm(code, message, params);
     }
 
     /// Bring back the work in progress a restart read from the order ledger
@@ -1070,10 +1073,14 @@ impl FleetRuntime {
         }
         wait.overdue = true;
         let message = format!(
-            "관제가 솔루션 인계를 {secs}초 넘게 기다리고 있습니다 — 인계 전에는 주문을 받지 않고 작업을 할당하지 않습니다"
+            "The fleet has waited over {secs} s for the solution handover — no orders are taken and no work is assigned until then"
         );
         tracing::warn!("{message}");
-        self.core.raise_fleet_alarm(HANDOVER_OVERDUE_CODE, message);
+        self.core.raise_fleet_alarm(
+            HANDOVER_OVERDUE_CODE,
+            message,
+            crate::fleet_core::alarm_params([("secs", secs.to_string())]),
+        );
     }
 
     /// Where this run stands in its boot sequence.

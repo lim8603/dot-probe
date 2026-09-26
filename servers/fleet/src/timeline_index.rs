@@ -37,6 +37,10 @@ pub struct IndexRow {
     pub robot_id: Option<String>,
     /// Free-form detail (error text, zone, reason) — the most specific string.
     pub detail: Option<String>,
+    /// Alarm code, for alarm rows: the console words the sentence from it.
+    pub code: Option<String>,
+    /// Values the alarm sentence is filled with.
+    pub params: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// One `(category, grade)` bucket's count within a window: the summary shape
@@ -120,10 +124,23 @@ mod store {
                     category TEXT NOT NULL,
                     grade    TEXT,
                     robot_id TEXT,
-                    detail   TEXT
+                    detail   TEXT,
+                    code     TEXT,
+                    params   TEXT
                 )",
                 [],
             )?;
+            // An index written before alarms carried their code gains the two columns;
+            // its old rows keep `detail` alone.
+            let has_code = conn
+                .prepare("SELECT 1 FROM pragma_table_info('ops_events') WHERE name = 'code'")?
+                .exists([])?;
+            if !has_code {
+                conn.execute_batch(
+                    "ALTER TABLE ops_events ADD COLUMN code TEXT;
+                     ALTER TABLE ops_events ADD COLUMN params TEXT;",
+                )?;
+            }
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS ix_ops_events_wall ON ops_events(wall_ms)",
                 [],
@@ -139,12 +156,25 @@ mod store {
         /// Returns the `rusqlite` error if the statement fails to prepare or execute.
         pub fn insert_batch(&self, rows: &[IndexRow]) -> Result<(), rusqlite::Error> {
             let mut stmt = self.conn.prepare_cached(
-                "INSERT INTO ops_events (wall_ms, sim_ms, kind, category, grade, robot_id, detail)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO ops_events
+                     (wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
             for r in rows {
+                let params_json = r
+                    .params
+                    .as_ref()
+                    .and_then(|p| serde_json::to_string(p).ok());
                 stmt.execute(params![
-                    r.wall_ms, r.sim_ms, r.kind, r.category, r.grade, r.robot_id, r.detail,
+                    r.wall_ms,
+                    r.sim_ms,
+                    r.kind,
+                    r.category,
+                    r.grade,
+                    r.robot_id,
+                    r.detail,
+                    r.code,
+                    params_json,
                 ])?;
             }
             Ok(())
@@ -223,7 +253,7 @@ mod store {
         ) -> Result<ListPage, rusqlite::Error> {
             let lim = i64::from(limit.max(1));
             let mut stmt = self.conn.prepare(
-                "SELECT id, wall_ms, sim_ms, kind, category, grade, robot_id, detail
+                "SELECT id, wall_ms, sim_ms, kind, category, grade, robot_id, detail, code, params
                  FROM ops_events
                  WHERE wall_ms >= ?1 AND wall_ms < ?2 AND (?3 IS NULL OR id < ?3)
                  ORDER BY id DESC
@@ -240,6 +270,10 @@ mod store {
                         grade: row.get(5)?,
                         robot_id: row.get(6)?,
                         detail: row.get(7)?,
+                        code: row.get(8)?,
+                        params: row
+                            .get::<_, Option<String>>(9)?
+                            .and_then(|raw| serde_json::from_str(&raw).ok()),
                     },
                 })
             })?;
@@ -281,6 +315,8 @@ mod store {
                 grade: grade.map(Into::into),
                 robot_id: Some("R-1".into()),
                 detail: Some("d".into()),
+                code: None,
+                params: None,
             }
         }
 
@@ -337,6 +373,8 @@ mod store {
                 grade: None,
                 robot_id: None,
                 detail: None,
+                code: None,
+                params: None,
             }
         }
 
@@ -374,6 +412,40 @@ mod store {
             let p3 = idx.list(0, 100_000, p2.next_cursor, 2).unwrap();
             assert_eq!(p3.rows.len(), 1, "last page is short");
             assert!(p3.next_cursor.is_none());
+        }
+
+        #[test]
+        fn an_alarm_row_keeps_its_code_and_values() {
+            let idx = TimelineIndex::open_in_memory().unwrap();
+            let mut alarm = row(1_000, "Alarm", Some("Warning"));
+            alarm.code = Some("off_graph".into());
+            alarm.params = Some(
+                [("distance".to_owned(), "3.2".to_owned())]
+                    .into_iter()
+                    .collect(),
+            );
+            idx.insert_batch(std::slice::from_ref(&alarm)).unwrap();
+            assert_eq!(idx.list(0, 10_000, None, 5).unwrap().rows[0].row, alarm);
+        }
+
+        /// An index file written before alarm rows carried a code opens, gains
+        /// the columns, and its old rows read back with `detail` alone.
+        #[test]
+        fn an_index_from_before_alarm_codes_gains_the_columns() {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE ops_events (
+                     id INTEGER PRIMARY KEY, wall_ms INTEGER NOT NULL, sim_ms INTEGER NOT NULL,
+                     kind TEXT NOT NULL, category TEXT NOT NULL, grade TEXT, robot_id TEXT,
+                     detail TEXT);
+                 INSERT INTO ops_events (wall_ms, sim_ms, kind, category, detail)
+                     VALUES (1000, 1, 'AlarmRaised', 'Alarm', 'old');",
+            )
+            .unwrap();
+            let idx = TimelineIndex::from_conn(conn).unwrap();
+            let rows = idx.list(0, 10_000, None, 5).unwrap().rows;
+            assert_eq!(rows[0].row.detail.as_deref(), Some("old"));
+            assert_eq!(rows[0].row.code, None);
         }
 
         #[test]
@@ -601,6 +673,8 @@ mod writer_tests {
             grade: Some("Warning".into()),
             robot_id: Some("R-1".into()),
             detail: Some("d".into()),
+            code: None,
+            params: None,
         }
     }
 

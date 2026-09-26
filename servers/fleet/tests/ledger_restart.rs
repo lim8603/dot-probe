@@ -737,10 +737,11 @@ async fn a_run_that_ended_unclean_is_raised_on_the_next_boot() {
         (previous.epoch, previous.host.as_str(), previous.clean),
         (first, "host-a", false)
     );
-    let (code, message) =
+    let (code, message, params) =
         probe_fleet_server::ledger::unclean_stop_alarm(Some(&previous)).expect("raised");
     assert_eq!(code, probe_fleet_server::ledger::UNCLEAN_STOP_CODE);
     assert!(message.contains("host-a"), "{message}");
+    assert_eq!(params.get("host").map(String::as_str), Some("host-a"));
 
     ledger.end_run(second).await.unwrap();
     let previous = ledger.begin_run(third, "host-b", "test").await.unwrap();
