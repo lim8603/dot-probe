@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-26 (#220 마감) |
-| 참조 세션 로그 | session_2026-09-26_003.md (#220) · session_2026-09-26_002.md (#219) · session_2026-09-26_001.md (#218) |
+| 마지막 갱신일 | 2026-09-26 (#221 마감) |
+| 참조 세션 로그 | session_2026-09-26_004.md (#221) · session_2026-09-26_003.md (#220) · session_2026-09-26_002.md (#219) |
 
 ---
 
@@ -24,9 +24,9 @@
 |---------|------|------|--------|
 | TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 | In Progress (#219) — R0~R4 · R12 Done | 스케줄 ⑦ 이중화 · R5 · R6 |
 | PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D1 · D2 · D3 Done (#220 · #219) | D4 tracer · D6 = 이중화 때 |
-| TASK-194 | 시간 동기화 | In Progress (#218) — T0 Done | 스케줄 ⑥ |
-| TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress (#220) — P1 · P2 Done · P3 잠금 0 · 절대 기한 | P3 나머지 · P4 · P5~P7 = Master 실물 PC |
-| TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | In Progress (#219) — S0~S4 Done · 회신 29 · 30 반입 | S4b → S5 (스케줄 ⑤) |
+| TASK-194 | 시간 동기화 (ADR-080) | In Progress (#221) — T0 · T1 · T3 Done | T2 화면 = 디자인 요청 32 · T4 실 서비스 드릴 |
+| TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress (#221) — P1~P4 Done · REQ-007 실결함 4 고침 | P5~P7 = Master 실물 PC · 제3자 알람 계약 매뉴얼 |
+| TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | In Progress (#221) — S0~S6 Done · 백엔드 전부 | 화면 둘 = 디자인 요청 31 |
 | PROP-003 | 프로토콜 적합 · 배선 공백 (D1~D5 구현) | In Progress (#216) — 남은 것 = 정지 순서 둘째 조각(에이전트 우회) · 콘솔 표시 | 에이전트 하트비트 · 관제 SW 목록(Master 계획) |
 | TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | 없음 — PROP-003 뒤 |
 | TASK-191 | 자가 등록 + 관리자 활성화 | Planned (#212 신설) | 없음 — Plan → Approve 부터 |
@@ -41,10 +41,10 @@
 
 ## 다음 시작점
 
-- ✅ Docker 티어 분리(#221) — data tier + execution tier(`linux-build` 가 Linux 테스트 · 드릴 겸임, test tier 없음).
-- **TASK-195 P3 잔여 → P4** — #221 에 `tick_into` · `rtrb` 큐 · ADR-079 알람 카탈로그 + 비트맵(코드마다 발생 / 해제 한 번) Done. 남은 P3 = `PositionUpdated` 매 tick 이벤트(`pose` 채널과 중복) · `Vec<Waypoint>` 실시간 해제(경로 버퍼) · 모델 TOML 등급 · 디바운스 덮어쓰기 · 코드마다 값 칸. 그 뒤 P4(`assert_no_alloc` · clippy 금지 목록). 근거 = [TASK-195.md](../../../04_implementation/tasks/TASK-195.md) · [ADR-079](../../../03_design_artifacts/adrs/ADR-079_Robot_State_Is_State_Control_Plus_Alarm_Control.md).
-- Linux 검증 = `docker compose -f deploy/docker-compose.execution.yml run --rm linux-build cargo test -p probe-runtime` · 드릴 `… --lib -- --ignored --nocapture ticks_do_not_drift a_thread_takes_fifo` · loom = `RUSTFLAGS="--cfg loom" cargo test -p probe-runtime --lib --release exchange`.
-- 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도.
+- **⑦ TASK-193 이중화** — R7 · R10 · R11 · R13 · R14 · R8 드릴(`fleet-backup` 도커 + 에이전트) · InfluxDB = execution tier 로봇 단위(ADR-006 수정 함께). 근거 = `tasks/TASK-193.md`.
+- 디자인 회신(31 · 32)이 오면 「동기화」 → 반입 → TASK-169 화면 둘 · TASK-194 T2 · 스캔 화면 시안 대조. 반입 때 요청 29 · 30 을 §📦 로.
+- 실물 PC 가 생기면: TASK-195 P5~P7 + TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴).
+- 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 · 시간 역할 테스트는 격리 DB(`scratch_database`) — 서버 id 캐시가 프로세스 단위다.
 
 ## 이월 항목 (개인)
 
@@ -53,7 +53,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-26_004.md](session_logs/session_2026-09-26_004.md) (#221) — TASK-195 P3 · P4 · REQ-007 실결함 4 · TASK-169 백엔드 전부 · TASK-194 T1 · T3 · ADR-080 · ADR-047 Am.2 등록 절차
 - [session_2026-09-26_003.md](session_logs/session_2026-09-26_003.md) (#220) — PROP-002 D1 · TASK-195 P1 · P2 · E-Stop → 안전 스레드 · ADR-079 · P3 잠금 0 · 절대 기한 · Docker 티어 안건
 - [session_2026-09-26_002.md](session_logs/session_2026-09-26_002.md) (#219) — 디자인 회신 29 · 30 · TASK-193 R4 · R12 · 리뷰 003 · B84 · TASK-196 L1~L4 · PROP-002 D2 · D3 · D1 A안
-- [session_2026-09-26_001.md](session_logs/session_2026-09-26_001.md) (#218) — 리뷰 001 · 002 · 006 · TASK-169 S0-g~S4 · TASK-193 신설 · R0~R3 · 이중화 · TASK-194 T0 · ADR-078 · 스케줄 재편 · D6
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

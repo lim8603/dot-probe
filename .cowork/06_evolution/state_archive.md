@@ -61,6 +61,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #221 | 2026-09-26 | TASK-195 P3 · P4 + REQ-007 리뷰 실결함 4 · ADR-079 Am.1 · TASK-169 백엔드 전부(S4b~S6 · 현장 옵션 · 다시 운반 · 원장 집계) · TASK-194 T1 · T3(ADR-080) · 에이전트 등록 ADR-047 Am.2 · Docker 티어 둘 | — (본문 = project_state 최근 3) | session_2026-09-26_004.md |
 | #219 | 2026-09-26 | 디자인 회신 29 · 30 · 예외 대기 두 층(S4b) · TASK-193 R4 종료 시퀀스 · R12 재기동 · 반복 죽음 · 부팅 격리 · 드릴 · 리뷰 003 · B84 종결 · TASK-196 Done(알람 · 언어 저장 · 거부 사유 · 임무 이름) · PROP-002 D2 · D3 · D1 A안 결정 | #219 하베스트 이관분 | session_2026-09-26_002.md |
 | #218 | 2026-09-26 | 리뷰 006 · 001 · 002 처리 · TASK-169 S0-g 재개 커서 · S1~S4 · S2 종결 사유 · 짐 위치 · 재시작을 부팅 · 종료 시퀀스로 분리(TASK-193) · 이중화 설계(메인 · 백업 · 다수결 리스 · 에이전트 = 자원 에이전트) · 시간 동기화(TASK-194 · T0 시계 점프 수정) · ADR-078 PREEMPT_RT(TASK-195) · MS-014 · 스케줄 재편 · TASK-193 R0~R3 Done(실행 기록 · 부팅 단계 · 인계 요청 · 로컬 스택 드릴) · D6 정지 경로 | `## #218 하베스트 이관분` | session_2026-09-26_001.md |
 | #217 | 2026-09-26 | 푸시 · 리뷰 005 처리(실결함 10 · 공백 11) · TASK-169 설계 확정 · 최상위 원칙 「오더를 잃지 않는다」 → PROP-005 승인 · ADR-077(관제 TimescaleDB 원장 · 적고 나서 수락 · outbox · Redis 는 커밋된 행만) · S0 여섯 조각 Done(재시작 복원 · 보존 90일 · 노출 기한 벽시계) · 곁가지(중복 덮어쓰기 · Dropped 침묵 · 빈 양식 / 빈 target InitFleet 거절 · order-sim id 재사용) · 승격 게이트 `job_templates_have_steps` | `## #217 하베스트 이관분` | session_2026-09-25_004.md |
@@ -5024,3 +5025,13 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 - **#219 (2026-09-26)** — 모두 커밋 · 푸시(`[skip ci]`). ~~다음 세션은 PROP-002 D1 A안부터~~(#220 Done): `servers/solution/tests/common/mod.rs` 에 임시 DB 도우미(`TEST_DATABASE_URL` 서버에 새 DB · 마이그레이션 · 끝나면 DROP · DB 없으면 스킵 · `PROBE_REQUIRE_DB` 면 단언) → `auth.rs` 의 `bootstrap_seeder_noops_while_an_active_admin_exists`(경합) · `first_boot_seeds_both_bootstrap_seats`(손으로 만든 임시 DB)를 옮긴다. 측정 = 새 DB + 마이그레이션 81 ≈ 1.4 s. 그 뒤 ④ TASK-195. 미확인 둘: 임무 이름 화면(다음 로컬 스택) · Solution 의 ack → `Refused` 옮김(R5 드릴). 하위 축 수동 호출 = `~/go/bin/grpcurl.exe -plaintext -import-path proto -proto managed_sw.proto`. 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 필요.
 
+
+## #221 하베스트 이관분 (2026-09-26 · R1 — `project_state.md` 스트림 최근 3세션 = #221 · #220 · #219 유지 · 결정 최근 3 = #221 · #220 · #219 유지 · append-only)
+
+### 현재 작업 스트림 — #218 한 줄 (원문 보존)
+
+- **#218** — 리뷰 006 · 001 · 002 처리 · **TASK-169** S0-g 재개 커서 · S1 예외 대기 · S3 재개 · S4 사람 종결 · S2 상위 보고 두 칸(종결 사유 · 짐 위치) · **재시작 = 부팅 · 종료 시퀀스**(TASK-193 신설 · Master 「시작/재시작 구분 없이」) · **이중화**(메인 · 백업 · 승격 = 부팅 시퀀스 · 다수결 리스 = 활성 · 대기 · 감시자 Solution · 에이전트 = 자원 에이전트 · `FLEET_HA` · DB 배치 a/b) · **시간 동기화**(TASK-194 · T0 = 녹화 구간 번호 · 단조 회전 · 보존 가드 · JWT leeway · 에이전트 수신 순번) · **ADR-078** PREEMPT_RT → TASK-195 · MS-014 · PROP-002 · 004 재스케줄 · **R1** 실행 기록(`ledger.fleet_runs` · `fleet_unclean_stop`) · **R2** 부팅 단계(인계 전 접수 `UNAVAILABLE` · 되찾기 창 = 인계부터 · `GET /status`) · **R3** `RequestHandover`(Solution 이 직전 솔루션 / 최근 Running 을 인계) · 로컬 스택 드릴 · Master 질문 「fleet 은 agent 가 띄우나」 → 에이전트 실사 네 구멍 · **D6** 정지 경로. 〔함정〕 로컬 스택 스크립트가 Bash 파이프를 잡아 끝나지 않는다(로그로 확인) · heredoc 치환 스크립트가 백슬래시 줄끝 앵커를 못 맞춤(→ Edit).
+
+### 최근 승인된 결정 — #218 (원문 보존)
+
+**#218 (2026-09-26)**: **`StreamOrderStatus` 에 원장 `seq` 싣기 = Master 승인**(→ S0-g · `after_seq` 재개) · **순서 = TASK-169 먼저, PROP-003 둘째 조각은 그 뒤**(Master 위임 → AI 판단: 주문 유실과 무관 · 탈출구 있음 · 전제가 B44 · B46 · B87 과 한 뿌리). · **재시작 = 부팅 시퀀스 하나 · 종료 시퀀스 하나**(TASK-193 D1~D5 · 인계는 Fleet 이 Solution 에 청함 · 종료 때 로봇에 명령 안 함 · 인계 기한 30 s · 현장 구성은 기한 뒤에도 진행 안 함) · **이중화**(H1 active-standby · H2 자동 전환 옵션 기본 off · H3 비동기 복제 금지 · H4 다수결 리스 · 잃으면 멈춤(이중화 구성만) · DB 배치 a/b · W1 감시자 = Solution + 에이전트 · W2 뒤처진 동안만 보류 · W3 옛 활성은 대기로만) · **시간 동기화 = 에이전트 담당 · 허용 오차는 Solution 설정 · 에이전트는 기본 구성** · **ADR-078 주행 서버 Linux + PREEMPT_RT**(할당 · 잠금 제한 · EtherCAT > CANopen > CAN · RT 기본값은 RT 타겟에서만 자동) · **D6 정지 경로 = OS 신호 + 에이전트의 선택 정상 정지 RPC**.
