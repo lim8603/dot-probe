@@ -175,13 +175,13 @@ sequenceDiagram
   R->>F: E-stop 해제 · fault 없음 · 자동 모드
   F->>F: 원인 풀림 → 근거 L3 < 최저 등급 L2 → 재개확인대기
   alt 짐 그대로
-    C->>F: POST /orders/{id}/resume (sub)
+    C->>F: POST /missions/{id}/resume (sub)
     F->>F: 실패 태스크 → Pending · breaker 초기화 · 이벤트 PayloadResumed(sub)
     F->>R: 같은 로봇에 이어서 할당
     R->>F: 도착
     F->>H: COMPLETED + payload_location = 도착 포트
   else 작업자가 짐을 가져감
-    C->>F: POST /orders/{id}/settle {outcome, place} (sub)
+    C->>F: POST /missions/{id}/settle {outcome, place} (sub)
     F->>F: 이벤트 PayloadSettled(sub, outcome, place) · 로봇 잠금 해제
     F->>H: 종결 상태(목적지로 전달 = COMPLETED) + end_reason + payload_location
   end

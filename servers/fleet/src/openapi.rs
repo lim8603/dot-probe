@@ -196,30 +196,30 @@ fn world_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn world_withdraw_doc() {}
 
-/// `GET /orders/held` — the orders held because their robot may carry the
+/// `GET /missions/held` — the orders held because their robot may carry the
 /// payload (TASK-169). Any access token reads.
 #[utoipa::path(
     get,
-    path = "/orders/held",
+    path = "/missions/held",
     responses(
-        (status = 200, description = "Every held order.", body = Vec<wire::HeldOrder>),
+        (status = 200, description = "Every held mission.", body = Vec<wire::HeldMission>),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
         (status = 503, description = "The fleet loop is not running")
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
-fn held_orders_doc() {}
+fn held_missions_doc() {}
 
-/// `POST /orders/{id}/resume` — the payload is still aboard: the same robot
+/// `POST /missions/{id}/resume` — the payload is still aboard: the same robot
 /// carries on and its circuit breaker is cleared (TASK-169). Any access token.
 #[utoipa::path(
     post,
-    path = "/orders/{id}/resume",
-    params(("id" = String, Path, description = "Probe order id")),
+    path = "/missions/{id}/resume",
+    params(("id" = String, Path, description = "Held mission id")),
     responses(
-        (status = 200, description = "Resumed.", body = wire::HeldOrderResumed),
+        (status = 200, description = "Resumed.", body = wire::HeldMissionResumed),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "The order is not held"),
+        (status = 404, description = "The mission is not held"),
         (status = 409, description = "Withdrawn or overdue: settle it instead"),
         (status = 503, description = "The fleet loop is not running")
     )
@@ -227,18 +227,18 @@ fn held_orders_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn resume_held_doc() {}
 
-/// `POST /orders/{id}/settle` — a person says where the payload went; the order
+/// `POST /missions/{id}/settle` — a person says where the payload went; the order
 /// ends and the robot is free (TASK-169). Any access token.
 #[utoipa::path(
     post,
-    path = "/orders/{id}/settle",
-    params(("id" = String, Path, description = "Probe order id")),
-    request_body = wire::SettleHeldOrder,
+    path = "/missions/{id}/settle",
+    params(("id" = String, Path, description = "Held mission id")),
+    request_body = wire::SettleHeldMission,
     responses(
-        (status = 200, description = "Settled; where the payload is.", body = wire::HeldOrderSettled),
+        (status = 200, description = "Settled; where the payload is.", body = wire::HeldMissionSettled),
         (status = 400, description = "Unknown outcome, or `elsewhere` without a place"),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "The order is not held"),
+        (status = 404, description = "The mission is not held"),
         (status = 503, description = "The fleet loop is not running")
     )
 )]
@@ -264,7 +264,7 @@ fn status_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/orders/held` lists the orders held because their robot may carry the payload, and `/orders/{id}/resume` · `/orders/{id}/settle` release them (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` release them (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -277,7 +277,7 @@ fn status_doc() {}
         config_retention_put_doc,
         world_get_doc,
         world_withdraw_doc,
-        held_orders_doc,
+        held_missions_doc,
         resume_held_doc,
         settle_held_doc,
         status_doc
@@ -305,10 +305,10 @@ fn status_doc() {}
         wire::RetentionUpdate,
         wire::WorldSwapStatus,
         wire::PayloadPlaceWire,
-        wire::HeldOrder,
-        wire::SettleHeldOrder,
-        wire::HeldOrderSettled,
-        wire::HeldOrderResumed,
+        wire::HeldMission,
+        wire::SettleHeldMission,
+        wire::HeldMissionSettled,
+        wire::HeldMissionResumed,
         wire::BootPhase,
         wire::FleetRunStatus
     ))
@@ -347,10 +347,10 @@ mod tests {
             "RetentionUpdate",
             "WorldSwapStatus",
             "PayloadPlaceWire",
-            "HeldOrder",
-            "SettleHeldOrder",
-            "HeldOrderSettled",
-            "HeldOrderResumed",
+            "HeldMission",
+            "SettleHeldMission",
+            "HeldMissionSettled",
+            "HeldMissionResumed",
             "BootPhase",
             "FleetRunStatus",
         ] {
@@ -373,9 +373,9 @@ mod tests {
             "/config/retention",
             "/world",
             "/world/withdraw",
-            "/orders/held",
-            "/orders/{id}/resume",
-            "/orders/{id}/settle",
+            "/missions/held",
+            "/missions/{id}/resume",
+            "/missions/{id}/settle",
             "/status",
         ] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");

@@ -167,27 +167,27 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<crate::runtime::WorldStatus>,
     },
-    /// The orders held because their robot may carry the payload.
-    HeldOrders {
+    /// The missions held because their robot may carry the payload.
+    HeldMissions {
         /// Reply channel.
-        reply: oneshot::Sender<Vec<crate::wire::HeldOrder>>,
+        reply: oneshot::Sender<Vec<crate::wire::HeldMission>>,
     },
-    /// Resume a held order on the same robot.
+    /// Resume a held mission on the same robot.
     ResumeHeld {
-        /// Probe order id.
-        order_id: Uuid,
-        /// The robot carrying on, or why not.
-        reply: oneshot::Sender<Result<Uuid, crate::payload_hold::HoldError>>,
+        /// Held mission id.
+        mission_id: Uuid,
+        /// The robot carrying on and the mission's order, or why not.
+        reply: oneshot::Sender<Result<(Uuid, Uuid), crate::payload_hold::HoldError>>,
     },
-    /// Settle a held order the way a person found it.
+    /// Settle a held mission the way a person found it.
     SettleHeld {
-        /// Probe order id.
-        order_id: Uuid,
+        /// Held mission id.
+        mission_id: Uuid,
         /// How it was found.
         settlement: crate::payload_hold::Settlement,
-        /// Where the payload is now, or why not.
+        /// Where the payload is now and the mission's order, or why not.
         reply: oneshot::Sender<
-            Result<crate::payload_hold::PayloadPlace, crate::payload_hold::HoldError>,
+            Result<(crate::payload_hold::PayloadPlace, Uuid), crate::payload_hold::HoldError>,
         >,
     },
     /// Drop a reserved world swap; replies the hash that was reserved, if any.
@@ -790,21 +790,21 @@ fn mission_live(mission: &Mission) -> MissionLive {
     }
 }
 
-/// The held-order commands.
+/// The held-mission commands.
 async fn apply_hold_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
-        ServerCommand::HeldOrders { reply } => {
-            let _ = reply.send(runtime.held_orders());
+        ServerCommand::HeldMissions { reply } => {
+            let _ = reply.send(runtime.held_missions());
         }
-        ServerCommand::ResumeHeld { order_id, reply } => {
-            let _ = reply.send(runtime.resume_held(order_id).await);
+        ServerCommand::ResumeHeld { mission_id, reply } => {
+            let _ = reply.send(runtime.resume_held(mission_id).await);
         }
         ServerCommand::SettleHeld {
-            order_id,
+            mission_id,
             settlement,
             reply,
         } => {
-            let _ = reply.send(runtime.settle_held(order_id, &settlement));
+            let _ = reply.send(runtime.settle_held(mission_id, &settlement));
         }
         _ => {}
     }
@@ -876,7 +876,7 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         ServerCommand::WithdrawWorld { reply } => {
             let _ = reply.send(runtime.withdraw_world());
         }
-        command @ (ServerCommand::HeldOrders { .. }
+        command @ (ServerCommand::HeldMissions { .. }
         | ServerCommand::ResumeHeld { .. }
         | ServerCommand::SettleHeld { .. }) => apply_hold_command(runtime, command).await,
         ServerCommand::UnconnectedChannels { reply } => {
@@ -2502,15 +2502,15 @@ pub fn ws_router(
             post(submit_order_handler).options(orders_preflight),
         )
         .route(
-            "/orders/held",
-            get(held_orders_handler).options(world_preflight),
+            "/missions/held",
+            get(held_missions_handler).options(world_preflight),
         )
         .route(
-            "/orders/{id}/resume",
+            "/missions/{id}/resume",
             post(resume_held_handler).options(world_preflight),
         )
         .route(
-            "/orders/{id}/settle",
+            "/missions/{id}/settle",
             post(settle_held_handler).options(orders_preflight),
         )
         .route("/world", get(world_get_handler).options(world_preflight))
@@ -2597,9 +2597,9 @@ async fn world_preflight() -> AxumResponse {
     )
 }
 
-/// `GET /orders/held` — the orders held because their robot may carry the
+/// `GET /missions/held` — the missions held because their robot may carry the
 /// payload. Any access token reads.
-async fn held_orders_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
+async fn held_missions_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
@@ -2607,7 +2607,7 @@ async fn held_orders_handler(State(state): State<WsState>, headers: HeaderMap) -
     let (tx, rx) = oneshot::channel();
     if state
         .commands
-        .send(ServerCommand::HeldOrders { reply: tx })
+        .send(ServerCommand::HeldMissions { reply: tx })
         .await
         .is_err()
     {
@@ -2632,8 +2632,8 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
     with_cors((status, error.to_string()).into_response())
 }
 
-/// Record who resumed or settled a held order, beside its events in the
-/// ledger. Best effort: the act already happened.
+/// Record who resumed or settled a held mission, beside its order's events in
+/// the ledger. Best effort: the act already happened.
 async fn record_hold_act(
     intake: &crate::ledger::Intake,
     order_id: Uuid,
@@ -2653,12 +2653,12 @@ async fn record_hold_act(
     }
 }
 
-/// `POST /orders/{id}/resume` — the payload is still aboard: the same robot
-/// carries on from the leg that stopped, and its circuit breaker is cleared
-///. Any access token.
+/// `POST /missions/{id}/resume` — the payload is still aboard: the same robot
+/// carries on from the leg that stopped, and its circuit breaker is cleared.
+/// Any access token.
 async fn resume_held_handler(
     State(state): State<WsState>,
-    axum::extract::Path(order_id): axum::extract::Path<Uuid>,
+    axum::extract::Path(mission_id): axum::extract::Path<Uuid>,
     headers: HeaderMap,
 ) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
@@ -2670,7 +2670,7 @@ async fn resume_held_handler(
     if state
         .commands
         .send(ServerCommand::ResumeHeld {
-            order_id,
+            mission_id,
             reply: tx,
         })
         .await
@@ -2681,17 +2681,17 @@ async fn resume_held_handler(
         );
     }
     match rx.await {
-        Ok(Ok(robot)) => {
+        Ok(Ok((robot, order_id))) => {
             record_hold_act(
                 &state.intake,
                 order_id,
                 crate::ledger::EVENT_PAYLOAD_RESUMED,
-                serde_json::json!({ "robot_id": robot }),
+                serde_json::json!({ "mission_id": mission_id, "robot_id": robot }),
                 &claims,
             )
             .await;
             with_cors(
-                axum::Json(crate::wire::HeldOrderResumed {
+                axum::Json(crate::wire::HeldMissionResumed {
                     robot_id: robot.to_string(),
                 })
                 .into_response(),
@@ -2704,13 +2704,16 @@ async fn resume_held_handler(
     }
 }
 
-/// `POST /orders/{id}/settle` — a person says where the payload went; the order
-/// ends and the robot is free. Any access token.
+/// `POST /missions/{id}/settle` — a person says where the payload went; the
+/// mission's order ends and the robot is free. Any access token.
 async fn settle_held_handler(
     State(state): State<WsState>,
-    axum::extract::Path(order_id): axum::extract::Path<Uuid>,
+    axum::extract::Path(mission_id): axum::extract::Path<Uuid>,
     headers: HeaderMap,
-    body: Result<axum::Json<crate::wire::SettleHeldOrder>, axum::extract::rejection::JsonRejection>,
+    body: Result<
+        axum::Json<crate::wire::SettleHeldMission>,
+        axum::extract::rejection::JsonRejection,
+    >,
 ) -> AxumResponse {
     use crate::payload_hold::Settlement;
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
@@ -2748,7 +2751,7 @@ async fn settle_held_handler(
     if state
         .commands
         .send(ServerCommand::SettleHeld {
-            order_id,
+            mission_id,
             settlement: settlement.clone(),
             reply: tx,
         })
@@ -2760,17 +2763,17 @@ async fn settle_held_handler(
         );
     }
     match rx.await {
-        Ok(Ok(place)) => {
+        Ok(Ok((place, order_id))) => {
             record_hold_act(
                 &state.intake,
                 order_id,
                 crate::ledger::EVENT_PAYLOAD_SETTLED,
-                serde_json::json!({ "settlement": settlement, "place": place }),
+                serde_json::json!({ "mission_id": mission_id, "settlement": settlement, "place": place }),
                 &claims,
             )
             .await;
             with_cors(
-                axum::Json(crate::wire::HeldOrderSettled {
+                axum::Json(crate::wire::HeldMissionSettled {
                     place: (&place).into(),
                 })
                 .into_response(),

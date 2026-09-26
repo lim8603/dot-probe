@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/orders/held` lists the orders held because their robot may carry the payload, and `/orders/{id}/resume` · `/orders/{id}/settle` release them (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` release them (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -77,20 +77,20 @@
         }
       }
     },
-    "/orders/held": {
+    "/missions/held": {
       "get": {
         "tags": [],
-        "summary": "`GET /orders/held` — the orders held because their robot may carry the\npayload (TASK-169). Any access token reads.",
-        "operationId": "held_orders_doc",
+        "summary": "`GET /missions/held` — the orders held because their robot may carry the\npayload (TASK-169). Any access token reads.",
+        "operationId": "held_missions_doc",
         "responses": {
           "200": {
-            "description": "Every held order.",
+            "description": "Every held mission.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/HeldOrder"
+                    "$ref": "#/components/schemas/HeldMission"
                   }
                 }
               }
@@ -105,16 +105,16 @@
         }
       }
     },
-    "/orders/{id}/resume": {
+    "/missions/{id}/resume": {
       "post": {
         "tags": [],
-        "summary": "`POST /orders/{id}/resume` — the payload is still aboard: the same robot\ncarries on and its circuit breaker is cleared (TASK-169). Any access token.",
+        "summary": "`POST /missions/{id}/resume` — the payload is still aboard: the same robot\ncarries on and its circuit breaker is cleared (TASK-169). Any access token.",
         "operationId": "resume_held_doc",
         "parameters": [
           {
             "name": "id",
             "in": "path",
-            "description": "Probe order id",
+            "description": "Held mission id",
             "required": true,
             "schema": {
               "type": "string"
@@ -127,7 +127,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HeldOrderResumed"
+                  "$ref": "#/components/schemas/HeldMissionResumed"
                 }
               }
             }
@@ -136,7 +136,7 @@
             "description": "Missing, invalid, or non-access bearer token"
           },
           "404": {
-            "description": "The order is not held"
+            "description": "The mission is not held"
           },
           "409": {
             "description": "Withdrawn or overdue: settle it instead"
@@ -147,16 +147,16 @@
         }
       }
     },
-    "/orders/{id}/settle": {
+    "/missions/{id}/settle": {
       "post": {
         "tags": [],
-        "summary": "`POST /orders/{id}/settle` — a person says where the payload went; the order\nends and the robot is free (TASK-169). Any access token.",
+        "summary": "`POST /missions/{id}/settle` — a person says where the payload went; the order\nends and the robot is free (TASK-169). Any access token.",
         "operationId": "settle_held_doc",
         "parameters": [
           {
             "name": "id",
             "in": "path",
-            "description": "Probe order id",
+            "description": "Held mission id",
             "required": true,
             "schema": {
               "type": "string"
@@ -167,7 +167,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SettleHeldOrder"
+                "$ref": "#/components/schemas/SettleHeldMission"
               }
             }
           },
@@ -179,7 +179,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HeldOrderSettled"
+                  "$ref": "#/components/schemas/HeldMissionSettled"
                 }
               }
             }
@@ -191,7 +191,7 @@
             "description": "Missing, invalid, or non-access bearer token"
           },
           "404": {
-            "description": "The order is not held"
+            "description": "The mission is not held"
           },
           "503": {
             "description": "The fleet loop is not running"
@@ -811,13 +811,13 @@
           }
         }
       },
-      "HeldOrder": {
+      "HeldMission": {
         "type": "object",
-        "description": "`GET /orders/held` item: an order held because its robot may carry the\npayload. The robot takes no other work until it is resumed or\nsettled.",
+        "description": "`GET /missions/held` item: a mission held because its robot may carry the\npayload. The robot takes no other work until it is resumed or settled.\nIts order counts as held while any of its missions is.",
         "required": [
+          "mission_id",
           "order_id",
           "external_id",
-          "mission_id",
           "robot_id",
           "cause",
           "judgement",
@@ -830,7 +830,7 @@
         "properties": {
           "can_resume": {
             "type": "boolean",
-            "description": "Whether it can be resumed at all: a withdrawn or overdue order is\nsettled, not resumed."
+            "description": "Whether it can be resumed at all: a mission of a withdrawn or overdue\norder is settled, not resumed."
           },
           "cause": {
             "type": "string",
@@ -846,15 +846,15 @@
           },
           "mission_id": {
             "type": "string",
-            "description": "The held mission."
+            "description": "The held mission — the id `/missions/{id}/resume` and `/settle` take."
           },
           "order_id": {
             "type": "string",
-            "description": "Probe order id — the one `/orders/{id}/resume` and `/settle` take."
+            "description": "Its Probe order."
           },
           "outcome": {
             "type": "string",
-            "description": "What the order ends as unless it resumes or is delivered:\n`mission_failed` · `cancelled` · `deadline_exceeded`."
+            "description": "What its order ends as unless it resumes or is delivered:\n`mission_failed` · `cancelled` · `deadline_exceeded`."
           },
           "place": {
             "$ref": "#/components/schemas/PayloadPlaceWire",
@@ -876,9 +876,9 @@
           }
         }
       },
-      "HeldOrderResumed": {
+      "HeldMissionResumed": {
         "type": "object",
-        "description": "`POST /orders/{id}/resume` response.",
+        "description": "`POST /missions/{id}/resume` response.",
         "required": [
           "robot_id"
         ],
@@ -889,9 +889,9 @@
           }
         }
       },
-      "HeldOrderSettled": {
+      "HeldMissionSettled": {
         "type": "object",
-        "description": "`POST /orders/{id}/settle` response.",
+        "description": "`POST /missions/{id}/settle` response.",
         "required": [
           "place"
         ],
@@ -1367,9 +1367,9 @@
           "Offline"
         ]
       },
-      "SettleHeldOrder": {
+      "SettleHeldMission": {
         "type": "object",
-        "description": "`POST /orders/{id}/settle` body: how a person found the payload.",
+        "description": "`POST /missions/{id}/settle` body: how a person found the payload.",
         "required": [
           "outcome"
         ],

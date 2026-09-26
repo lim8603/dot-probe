@@ -909,37 +909,46 @@ impl FleetRuntime {
         self.core.set_unstarted_on_stop(policy);
     }
 
-    /// Resume a held order on the same robot and clear that robot's circuit
-    /// breaker. See [`FleetCore::resume_held`].
+    /// Resume a held mission on the same robot and clear that robot's circuit
+    /// breaker. Returns the robot and the mission's order. See
+    /// [`FleetCore::resume_held`].
     ///
     /// # Errors
     /// See [`FleetCore::resume_held`].
     pub async fn resume_held(
         &mut self,
-        order_id: Uuid,
-    ) -> Result<Uuid, crate::payload_hold::HoldError> {
-        let robot = self.core.resume_held(order_id)?;
+        mission: Uuid,
+    ) -> Result<(Uuid, Uuid), crate::payload_hold::HoldError> {
+        let order = self
+            .core
+            .order_of_mission(mission)
+            .ok_or(crate::payload_hold::HoldError::NotHeld)?;
+        let robot = self.core.resume_held(mission)?;
         self.reset_breaker(robot).await;
-        Ok(robot)
+        Ok((robot, order))
     }
 
-    /// Settle a held order the way a person found it. See
-    /// [`FleetCore::settle_held`].
+    /// Settle a held mission the way a person found it. Returns where the
+    /// payload is and the mission's order. See [`FleetCore::settle_held`].
     ///
     /// # Errors
     /// See [`FleetCore::settle_held`].
     pub fn settle_held(
         &mut self,
-        order_id: Uuid,
+        mission: Uuid,
         settlement: &crate::payload_hold::Settlement,
-    ) -> Result<crate::payload_hold::PayloadPlace, crate::payload_hold::HoldError> {
-        self.core.settle_held(order_id, settlement)
+    ) -> Result<(crate::payload_hold::PayloadPlace, Uuid), crate::payload_hold::HoldError> {
+        let order = self
+            .core
+            .order_of_mission(mission)
+            .ok_or(crate::payload_hold::HoldError::NotHeld)?;
+        Ok((self.core.settle_held(mission, settlement)?, order))
     }
 
-    /// The held orders as the console lists them.
+    /// The held missions as the console lists them.
     #[must_use]
-    pub fn held_orders(&self) -> Vec<crate::wire::HeldOrder> {
-        self.core.held_orders()
+    pub fn held_missions(&self) -> Vec<crate::wire::HeldMission> {
+        self.core.held_missions()
     }
 
     /// The missions held because their robot may carry the payload.

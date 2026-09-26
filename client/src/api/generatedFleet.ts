@@ -30,7 +30,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/orders/held": {
+    "/missions/held": {
         parameters: {
             query?: never;
             header?: never;
@@ -38,10 +38,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /orders/held` — the orders held because their robot may carry the
+         * `GET /missions/held` — the orders held because their robot may carry the
          *     payload (TASK-169). Any access token reads.
          */
-        get: operations["held_orders_doc"];
+        get: operations["held_missions_doc"];
         put?: never;
         post?: never;
         delete?: never;
@@ -50,7 +50,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/orders/{id}/resume": {
+    "/missions/{id}/resume": {
         parameters: {
             query?: never;
             header?: never;
@@ -60,7 +60,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /orders/{id}/resume` — the payload is still aboard: the same robot
+         * `POST /missions/{id}/resume` — the payload is still aboard: the same robot
          *     carries on and its circuit breaker is cleared (TASK-169). Any access token.
          */
         post: operations["resume_held_doc"];
@@ -70,7 +70,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/orders/{id}/settle": {
+    "/missions/{id}/settle": {
         parameters: {
             query?: never;
             header?: never;
@@ -80,7 +80,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /orders/{id}/settle` — a person says where the payload went; the order
+         * `POST /missions/{id}/settle` — a person says where the payload went; the order
          *     ends and the robot is free (TASK-169). Any access token.
          */
         post: operations["settle_held_doc"];
@@ -430,14 +430,14 @@ export interface components {
             zones: components["schemas"]["ZoneLive"][];
         };
         /**
-         * @description `GET /orders/held` item: an order held because its robot may carry the
-         *     payload. The robot takes no other work until it is resumed or
-         *     settled.
+         * @description `GET /missions/held` item: a mission held because its robot may carry the
+         *     payload. The robot takes no other work until it is resumed or settled.
+         *     Its order counts as held while any of its missions is.
          */
-        HeldOrder: {
+        HeldMission: {
             /**
-             * @description Whether it can be resumed at all: a withdrawn or overdue order is
-             *     settled, not resumed.
+             * @description Whether it can be resumed at all: a mission of a withdrawn or overdue
+             *     order is settled, not resumed.
              */
             can_resume: boolean;
             /**
@@ -450,12 +450,12 @@ export interface components {
             external_id: string;
             /** @description `present` (aboard) or `unknown` (at the pickup, or mid pick or drop). */
             judgement: string;
-            /** @description The held mission. */
+            /** @description The held mission — the id `/missions/{id}/resume` and `/settle` take. */
             mission_id: string;
-            /** @description Probe order id — the one `/orders/{id}/resume` and `/settle` take. */
+            /** @description Its Probe order. */
             order_id: string;
             /**
-             * @description What the order ends as unless it resumes or is delivered:
+             * @description What its order ends as unless it resumes or is delivered:
              *     `mission_failed` · `cancelled` · `deadline_exceeded`.
              */
             outcome: string;
@@ -471,13 +471,13 @@ export interface components {
              */
             since_ms: number;
         };
-        /** @description `POST /orders/{id}/resume` response. */
-        HeldOrderResumed: {
+        /** @description `POST /missions/{id}/resume` response. */
+        HeldMissionResumed: {
             /** @description The robot carrying on. */
             robot_id: string;
         };
-        /** @description `POST /orders/{id}/settle` response. */
-        HeldOrderSettled: {
+        /** @description `POST /missions/{id}/settle` response. */
+        HeldMissionSettled: {
             /** @description Where the payload is now. */
             place: components["schemas"]["PayloadPlaceWire"];
         };
@@ -853,8 +853,8 @@ export interface components {
          * @enum {string}
          */
         RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
-        /** @description `POST /orders/{id}/settle` body: how a person found the payload. */
-        SettleHeldOrder: {
+        /** @description `POST /missions/{id}/settle` body: how a person found the payload. */
+        SettleHeldMission: {
             /**
              * @description `delivered` (someone took it to its destination — the order completes) ·
              *     `returned_to_origin` · `elsewhere` (name it in `place`) · `unknown`.
@@ -1133,7 +1133,7 @@ export interface operations {
             };
         };
     };
-    held_orders_doc: {
+    held_missions_doc: {
         parameters: {
             query?: never;
             header?: never;
@@ -1142,13 +1142,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every held order. */
+            /** @description Every held mission. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HeldOrder"][];
+                    "application/json": components["schemas"]["HeldMission"][];
                 };
             };
             /** @description Missing, invalid, or non-access bearer token */
@@ -1172,7 +1172,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Probe order id */
+                /** @description Held mission id */
                 id: string;
             };
             cookie?: never;
@@ -1185,7 +1185,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HeldOrderResumed"];
+                    "application/json": components["schemas"]["HeldMissionResumed"];
                 };
             };
             /** @description Missing, invalid, or non-access bearer token */
@@ -1195,7 +1195,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The order is not held */
+            /** @description The mission is not held */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1223,14 +1223,14 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Probe order id */
+                /** @description Held mission id */
                 id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SettleHeldOrder"];
+                "application/json": components["schemas"]["SettleHeldMission"];
             };
         };
         responses: {
@@ -1240,7 +1240,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HeldOrderSettled"];
+                    "application/json": components["schemas"]["HeldMissionSettled"];
                 };
             };
             /** @description Unknown outcome, or `elsewhere` without a place */
@@ -1257,7 +1257,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The order is not held */
+            /** @description The mission is not held */
             404: {
                 headers: {
                     [name: string]: unknown;

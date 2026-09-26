@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use probe_fleet_server::payload_hold::{HoldError, PayloadPlace, Settlement};
 use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ServerCommand, ws_router};
-use probe_fleet_server::wire::{HeldOrder, PayloadPlaceWire};
+use probe_fleet_server::wire::{HeldMission, PayloadPlaceWire};
 use probe_fleet_server::ws_auth::WsAuth;
 
 const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
@@ -67,16 +67,17 @@ async fn serve() -> (u16, Known) {
         robot: Uuid::new_v4(),
     };
     let (failed, withdrawn, robot) = (known.failed, known.withdrawn, known.robot);
+    let order = Uuid::new_v4();
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
     let (commands, mut rx) = tokio::sync::mpsc::channel(8);
     tokio::spawn(async move {
         while let Some(command) = rx.recv().await {
             match command {
-                ServerCommand::HeldOrders { reply } => {
-                    let _ = reply.send(vec![HeldOrder {
-                        order_id: failed.to_string(),
+                ServerCommand::HeldMissions { reply } => {
+                    let _ = reply.send(vec![HeldMission {
+                        mission_id: failed.to_string(),
+                        order_id: order.to_string(),
                         external_id: "MES-1".to_owned(),
-                        mission_id: Uuid::new_v4().to_string(),
                         robot_id: robot.to_string(),
                         cause: "task_failed".to_owned(),
                         judgement: "present".to_owned(),
@@ -87,25 +88,28 @@ async fn serve() -> (u16, Known) {
                         can_resume: true,
                     }]);
                 }
-                ServerCommand::ResumeHeld { order_id, reply } => {
-                    let _ = reply.send(if order_id == failed {
-                        Ok(robot)
-                    } else if order_id == withdrawn {
+                ServerCommand::ResumeHeld { mission_id, reply } => {
+                    let _ = reply.send(if mission_id == failed {
+                        Ok((robot, order))
+                    } else if mission_id == withdrawn {
                         Err(HoldError::NotResumable)
                     } else {
                         Err(HoldError::NotHeld)
                     });
                 }
                 ServerCommand::SettleHeld {
-                    order_id,
+                    mission_id,
                     settlement,
                     reply,
                 } => {
-                    let _ = reply.send(if order_id == failed {
-                        Ok(match settlement {
-                            Settlement::Elsewhere { place } => PayloadPlace::Named { place },
-                            _ => PayloadPlace::Unknown,
-                        })
+                    let _ = reply.send(if mission_id == failed {
+                        Ok((
+                            match settlement {
+                                Settlement::Elsewhere { place } => PayloadPlace::Named { place },
+                                _ => PayloadPlace::Unknown,
+                            },
+                            order,
+                        ))
                     } else {
                         Err(HoldError::NotHeld)
                     });
@@ -172,9 +176,9 @@ async fn every_path_needs_an_access_token() {
     let (port, known) = serve().await;
     let failed = known.failed;
     for (method, path) in [
-        ("GET", "/orders/held".to_owned()),
-        ("POST", format!("/orders/{failed}/resume")),
-        ("POST", format!("/orders/{failed}/settle")),
+        ("GET", "/missions/held".to_owned()),
+        ("POST", format!("/missions/{failed}/resume")),
+        ("POST", format!("/missions/{failed}/settle")),
     ] {
         let (status, _) = call(port, method, &path, "{}", None).await;
         assert_eq!(status, 401, "{method} {path}");
@@ -182,12 +186,12 @@ async fn every_path_needs_an_access_token() {
 }
 
 #[tokio::test]
-async fn the_console_lists_held_orders() {
+async fn the_console_lists_held_missions() {
     let (port, known) = serve().await;
-    let (status, body) = call(port, "GET", "/orders/held", "", Some(&token())).await;
+    let (status, body) = call(port, "GET", "/missions/held", "", Some(&token())).await;
     assert_eq!(status, 200, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).expect("json");
-    assert_eq!(json[0]["order_id"], known.failed.to_string());
+    assert_eq!(json[0]["mission_id"], known.failed.to_string());
     assert_eq!(json[0]["cause"], "task_failed");
     assert_eq!(json[0]["place"]["kind"], "on_robot");
     assert_eq!(json[0]["place"]["robot_id"], known.robot.to_string());
@@ -200,7 +204,7 @@ async fn resuming_answers_the_robot_or_why_not() {
     let (status, body) = call(
         port,
         "POST",
-        &format!("/orders/{}/resume", known.failed),
+        &format!("/missions/{}/resume", known.failed),
         "",
         Some(&token),
     )
@@ -212,7 +216,7 @@ async fn resuming_answers_the_robot_or_why_not() {
     let (status, _) = call(
         port,
         "POST",
-        &format!("/orders/{}/resume", known.withdrawn),
+        &format!("/missions/{}/resume", known.withdrawn),
         "",
         Some(&token),
     )
@@ -221,7 +225,7 @@ async fn resuming_answers_the_robot_or_why_not() {
     let (status, _) = call(
         port,
         "POST",
-        &format!("/orders/{}/resume", Uuid::new_v4()),
+        &format!("/missions/{}/resume", Uuid::new_v4()),
         "",
         Some(&token),
     )
@@ -233,7 +237,7 @@ async fn resuming_answers_the_robot_or_why_not() {
 async fn settling_names_where_the_payload_went() {
     let (port, known) = serve().await;
     let token = token();
-    let path = format!("/orders/{}/settle", known.failed);
+    let path = format!("/missions/{}/settle", known.failed);
     let (status, body) = call(
         port,
         "POST",

@@ -4750,9 +4750,9 @@ impl FleetCore {
         held
     }
 
-    /// The held orders as the console lists them.
+    /// The held missions as the console lists them, one row each.
     #[must_use]
-    pub fn held_orders(&self) -> Vec<crate::wire::HeldOrder> {
+    pub fn held_missions(&self) -> Vec<crate::wire::HeldMission> {
         let name = |value: serde_json::Value| {
             value
                 .as_str()
@@ -4768,7 +4768,7 @@ impl FleetCore {
                     .records()
                     .iter()
                     .find(|r| r.missions().contains(mission))?;
-                Some(crate::wire::HeldOrder {
+                Some(crate::wire::HeldMission {
                     order_id: record.order().id().to_string(),
                     external_id: record.external_id().to_owned(),
                     mission_id: mission.to_string(),
@@ -4785,24 +4785,37 @@ impl FleetCore {
             .collect()
     }
 
-    /// The held missions of `order_id`.
-    fn held_missions_of(&self, order_id: OrderId) -> Vec<MissionId> {
+    /// The order `mission` belongs to.
+    #[must_use]
+    pub fn order_of_mission(&self, mission: Uuid) -> Option<Uuid> {
+        let mission = MissionId::from_uuid(mission);
         self.orders
-            .missions_of(order_id)
+            .records()
             .iter()
-            .filter(|m| self.held.contains_key(m))
-            .copied()
-            .collect()
+            .find(|r| r.missions().contains(&mission))
+            .map(|r| r.order().id().as_uuid())
     }
 
-    /// Resume a held order: the same robot carries on from the leg that
+    /// The held missions an act on `mission` covers: the mission itself and,
+    /// once missions couple into groups (ADR-021 ⓓ), the members its coupling
+    /// holds with it — a formation holds the whole group, a handoff or an
+    /// independent group only that mission.
+    fn hold_scope(&self, mission: MissionId) -> Vec<MissionId> {
+        if self.held.contains_key(&mission) {
+            vec![mission]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Resume a held mission: the same robot carries on from the leg that
     /// stopped. Returns the robot, whose circuit breaker the caller clears.
     ///
     /// # Errors
-    /// [`HoldError::NotHeld`] for an order with nothing held;
-    /// [`HoldError::NotResumable`] for one withdrawn or overdue.
-    pub fn resume_held(&mut self, order_id: Uuid) -> Result<Uuid, HoldError> {
-        let missions = self.held_missions_of(OrderId::from_uuid(order_id));
+    /// [`HoldError::NotHeld`] for a mission not held;
+    /// [`HoldError::NotResumable`] for one whose order was withdrawn or is overdue.
+    pub fn resume_held(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
+        let missions = self.hold_scope(MissionId::from_uuid(mission));
         let Some(first) = missions.first() else {
             return Err(HoldError::NotHeld);
         };
@@ -4836,19 +4849,21 @@ impl FleetCore {
         Ok(robot)
     }
 
-    /// Settle a held order the way a person found it.
-    /// Delivered completes it; otherwise it ends as it would have when it was
-    /// held. Returns where the payload is.
+    /// Settle a held mission the way a person found it. Delivered completes its
+    /// order; otherwise the order ends as it would have when it was held.
+    /// Returns where the payload is.
     ///
     /// # Errors
-    /// [`HoldError::NotHeld`] for an order with nothing held.
+    /// [`HoldError::NotHeld`] for a mission not held.
     pub fn settle_held(
         &mut self,
-        order_id: Uuid,
+        mission: Uuid,
         settlement: &Settlement,
     ) -> Result<PayloadPlace, HoldError> {
-        let order_id = OrderId::from_uuid(order_id);
-        let missions = self.held_missions_of(order_id);
+        let missions = self.hold_scope(MissionId::from_uuid(mission));
+        let Some(order_id) = self.order_of_mission(mission).map(OrderId::from_uuid) else {
+            return Err(HoldError::NotHeld);
+        };
         if missions.is_empty() {
             return Err(HoldError::NotHeld);
         }
@@ -5009,18 +5024,11 @@ impl FleetCore {
             if let Some(hold) = self.held.get_mut(&mission) {
                 hold.resumable = back;
             }
-            if back && self.payload_min_grade >= EvidenceGrade::L3 {
-                let order = self
-                    .orders
-                    .records()
-                    .iter()
-                    .find(|r| r.missions().contains(&mission))
-                    .map(|r| r.order().id().as_uuid());
-                if let Some(order) = order
-                    && let Ok(robot) = self.resume_held(order)
-                {
-                    ready.push(robot);
-                }
+            if back
+                && self.payload_min_grade >= EvidenceGrade::L3
+                && let Ok(robot) = self.resume_held(mission.as_uuid())
+            {
+                ready.push(robot);
             }
         }
         ready
@@ -6670,7 +6678,8 @@ mod tests {
         core.finish_tick();
         assert_eq!(core.quarantine_order(order_id), 0, "held once");
 
-        core.resume_held(order_id).expect("resume");
+        let mission = core.held().keys().next().expect("held").as_uuid();
+        core.resume_held(mission).expect("resume");
         assert!(core.held().is_empty());
         assert!(
             !core
@@ -6789,7 +6798,7 @@ mod tests {
     }
 
     /// A transport held while its carrier drove the delivery leg:
-    /// `(core, host, carrier, order id)`.
+    /// `(core, host, carrier, held mission id)`.
     fn held_transport() -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
         let (mut core, host, carrier, delivery) = transport_past_the_pickup();
         report(
@@ -6807,8 +6816,8 @@ mod tests {
                 },
             ],
         );
-        let order = core.orders()[0].order().id().as_uuid();
-        (core, host, carrier, order)
+        let mission = core.held().keys().next().expect("held").as_uuid();
+        (core, host, carrier, mission)
     }
 
     /// Resumed, the same robot carries on from the leg that stopped.
@@ -6841,7 +6850,7 @@ mod tests {
         );
         host.cancel("MES-H");
         report(&mut core, carrier, Vec::new());
-        let order = core.orders()[0].order().id().as_uuid();
+        let order = core.held().keys().next().expect("held").as_uuid();
         assert_eq!(core.resume_held(order), Err(HoldError::NotResumable));
 
         assert_eq!(

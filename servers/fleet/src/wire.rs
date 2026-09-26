@@ -867,17 +867,17 @@ impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
     }
 }
 
-/// `GET /orders/held` item: an order held because its robot may carry the
-/// payload. The robot takes no other work until it is resumed or
-/// settled.
+/// `GET /missions/held` item: a mission held because its robot may carry the
+/// payload. The robot takes no other work until it is resumed or settled.
+/// Its order counts as held while any of its missions is.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
-pub struct HeldOrder {
-    /// Probe order id — the one `/orders/{id}/resume` and `/settle` take.
+pub struct HeldMission {
+    /// The held mission — the id `/missions/{id}/resume` and `/settle` take.
+    pub mission_id: String,
+    /// Its Probe order.
     pub order_id: String,
     /// The upstream's id.
     pub external_id: String,
-    /// The held mission.
-    pub mission_id: String,
     /// The robot that may carry the payload.
     pub robot_id: String,
     /// What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
@@ -886,7 +886,7 @@ pub struct HeldOrder {
     pub cause: String,
     /// `present` (aboard) or `unknown` (at the pickup, or mid pick or drop).
     pub judgement: String,
-    /// What the order ends as unless it resumes or is delivered:
+    /// What its order ends as unless it resumes or is delivered:
     /// `mission_failed` · `cancelled` · `deadline_exceeded`.
     pub outcome: String,
     /// Where the payload is.
@@ -895,14 +895,14 @@ pub struct HeldOrder {
     pub since_ms: u64,
     /// The cause has cleared and a person may confirm the resume.
     pub resumable: bool,
-    /// Whether it can be resumed at all: a withdrawn or overdue order is
-    /// settled, not resumed.
+    /// Whether it can be resumed at all: a mission of a withdrawn or overdue
+    /// order is settled, not resumed.
     pub can_resume: bool,
 }
 
-/// `POST /orders/{id}/settle` body: how a person found the payload.
+/// `POST /missions/{id}/settle` body: how a person found the payload.
 #[derive(Clone, Debug, serde::Deserialize, ToSchema)]
-pub struct SettleHeldOrder {
+pub struct SettleHeldMission {
     /// `delivered` (someone took it to its destination — the order completes) ·
     /// `returned_to_origin` · `elsewhere` (name it in `place`) · `unknown`.
     pub outcome: String,
@@ -910,16 +910,16 @@ pub struct SettleHeldOrder {
     pub place: Option<String>,
 }
 
-/// `POST /orders/{id}/settle` response.
+/// `POST /missions/{id}/settle` response.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
-pub struct HeldOrderSettled {
+pub struct HeldMissionSettled {
     /// Where the payload is now.
     pub place: PayloadPlaceWire,
 }
 
-/// `POST /orders/{id}/resume` response.
+/// `POST /missions/{id}/resume` response.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
-pub struct HeldOrderResumed {
+pub struct HeldMissionResumed {
     /// The robot carrying on.
     pub robot_id: String,
 }
