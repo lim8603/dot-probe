@@ -177,3 +177,45 @@ test('software instance: changing the organization uses the card edit mode and t
     await dropSeries(request, seriesId);
   }
 });
+
+test('software instance: a crash loop reads as its glyph, start stands out and stop is closed', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !(await serverUsesFixtureKey(request)),
+    'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header',
+  );
+  const token = await developerToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token!}` } };
+  const host = 'e2e-crash-loop-host';
+  const seriesId = await createSeries(request, 'e2e-crash-loop-pkg');
+  let instanceId: string | null = null;
+  try {
+    const releaseId = await createRelease(request, seriesId, '1.0.0');
+    const release = (await (await request.get(`/api/v1/sw-releases/${releaseId}`, auth)).json()) as {
+      artifacts: { id: string }[];
+    };
+    const created = await request.post('/api/v1/sw-instances', {
+      ...auth,
+      data: { artifact_id: release.artifacts[0].id, host_name: host, organization_id: null, state: 'CrashLoop' },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    instanceId = ((await created.json()) as { id: string }).id;
+
+    await page.goto('/master/sw-packages');
+    await page.getByRole('tab', { name: '설치본', exact: true }).click();
+    await page.getByPlaceholder('호스트 · 개체 이름 · 주소로 찾기').fill(host);
+    const row = page.getByRole('row').filter({ hasText: host });
+    await expect(row.getByRole('img', { name: '반복 죽음' })).toBeVisible();
+    await row.click();
+
+    const start = page.getByRole('button', { name: '기동', exact: true });
+    await expect(start).toBeEnabled();
+    await expect(start).toHaveClass(/MuiButton-contained/);
+    await expect(page.getByRole('button', { name: '정지', exact: true })).toBeDisabled();
+  } finally {
+    if (instanceId) await request.delete(`/api/v1/test-support/sw-instances/${instanceId}`, auth);
+    await dropSeries(request, seriesId);
+  }
+});

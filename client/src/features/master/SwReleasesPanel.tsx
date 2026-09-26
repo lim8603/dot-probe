@@ -134,7 +134,13 @@ export default function SwReleasesPanel({ scope, onDrill }: SwPanelProps) {
       headerAlign: 'center',
       renderCell: () => (
         <Tooltip title={t('swPackages.verified')}>
-          <CheckCircle fontSize="small" color="success" role="img" aria-label={t('swPackages.verified')} />
+          <CheckCircle
+            fontSize="small"
+            color="success"
+            role="img"
+            aria-label={t('swPackages.verified')}
+            aria-hidden={false}
+          />
         </Tooltip>
       ),
     },

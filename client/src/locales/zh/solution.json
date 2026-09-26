@@ -1879,7 +1879,8 @@
       "alreadyStopped": "已处于停止状态",
       "unavailable": "当前状态下无法执行",
       "forceStopState": "强制终止仅在无响应状态下可用",
-      "machineBound": "此安装绑定到机器人或设备 — 强制终止前需先经过管控安全查询"
+      "machineBound": "此安装绑定到机器人或设备 — 强制终止前需先经过管控安全查询",
+      "crashLoopStopped": "已停止重新启动，当前未在运行"
     },
     "discovery": {
       "searchPlaceholder": "按主机名称或地址查找",

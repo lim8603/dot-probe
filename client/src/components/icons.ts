@@ -125,6 +125,9 @@ export {
   LoginOutlined as DirIn,
   LogoutOutlined as DirOut,
   SwapHorizOutlined as SwapHoriz,
+  // Install state "crash loop" (icon-map `sync-problem`): a loop with an exclamation, apart from
+  // the triangle of "unresponsive" and the single arrow of the "observe" button.
+  SyncProblemOutlined as SyncProblem,
   // Background editor segment tool (icon-map `segment`): two endpoints and the line between,
   // distinct from the node `link`.
   TimelineOutlined as Timeline,

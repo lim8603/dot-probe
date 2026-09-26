@@ -1879,7 +1879,8 @@
       "alreadyStopped": "이미 정지 상태입니다",
       "unavailable": "지금 상태에서는 할 수 없습니다",
       "forceStopState": "강제 종료는 무응답 상태에서만 가능합니다",
-      "machineBound": "로봇·설비에 결속된 설치본입니다 — 강제 종료 전에 관제 안전 질의가 먼저 필요합니다"
+      "machineBound": "로봇·설비에 결속된 설치본입니다 — 강제 종료 전에 관제 안전 질의가 먼저 필요합니다",
+      "crashLoopStopped": "다시 띄우기를 멈춰 돌고 있지 않습니다"
     },
     "discovery": {
       "searchPlaceholder": "호스트 이름 · 주소로 찾기",

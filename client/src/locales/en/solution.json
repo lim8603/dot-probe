@@ -1879,7 +1879,8 @@
       "alreadyStopped": "Already stopped",
       "unavailable": "Not available in this state",
       "forceStopState": "Force stop is only available when unresponsive",
-      "machineBound": "This install is bound to a robot or equipment — a control-plane safety check must come first"
+      "machineBound": "This install is bound to a robot or equipment — a control-plane safety check must come first",
+      "crashLoopStopped": "Restarts stopped, so it is not running"
     },
     "discovery": {
       "searchPlaceholder": "Find by host name or address",

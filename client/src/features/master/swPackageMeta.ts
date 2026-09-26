@@ -123,8 +123,9 @@ export function opsGate(state: SwInstanceState): SwOpsGate {
       // Force stop is the remedy and is gated outside this table. Only observe stays open.
       return { observe: true, install: false, start: false, stop: false, update: false };
     case 'CrashLoop':
-      // Nothing runs. Start clears the loop and tries again; an update or a stop settles it too.
-      return { observe: true, install: true, start: true, stop: true, update: true };
+      // Nothing runs, so there is nothing to stop. Start clears the loop and tries again; an
+      // update can bring a version that does not die.
+      return { observe: true, install: true, start: true, stop: false, update: true };
     case 'Unreachable':
       // Observe stays open: it is the only way a lost row comes back.
       return { observe: true, install: false, start: false, stop: false, update: false };
@@ -140,5 +141,6 @@ export function opsReason(state: SwInstanceState, op: keyof SwOpsGate): string {
   if (state === 'Unreachable') return 'unreachable';
   if (state === 'Running' && op === 'start') return 'alreadyRunning';
   if (state === 'Stopped' && op === 'stop') return 'alreadyStopped';
+  if (state === 'CrashLoop' && op === 'stop') return 'crashLoopStopped';
   return 'unavailable';
 }

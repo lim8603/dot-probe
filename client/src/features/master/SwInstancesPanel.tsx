@@ -20,7 +20,15 @@ import {
 import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CrudTable from '../../components/CrudTable/CrudTable';
-import { HelpOutline, Layers, PlayCircle, PowerOff, StopCircle, WarningAmber } from '../../components/icons';
+import {
+  HelpOutline,
+  Layers,
+  PlayCircle,
+  PowerOff,
+  StopCircle,
+  SyncProblem,
+  WarningAmber,
+} from '../../components/icons';
 import { SwDrillCard } from './swParts';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
@@ -59,12 +67,12 @@ import { formatDateTime } from '../../lib/dateFormat';
  * mark are distinct silhouettes, with the word in a tooltip. Text chips were too wide and clipped
  * the host name.
  */
-// A state with no glyph in icon-map yet reads as its word.
-const SW_STATE_ICON: Partial<Record<SwInstanceState, typeof PlayCircle>> = {
+const SW_STATE_ICON: Record<SwInstanceState, typeof PlayCircle> = {
   Running: PlayCircle,
   Stopped: StopCircle,
   Unresponsive: WarningAmber,
   Unreachable: PowerOff,
+  CrashLoop: SyncProblem,
   Unknown: HelpOutline,
 };
 
@@ -316,16 +324,16 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
           const Icon = SW_STATE_ICON[value];
           const label = t(`software.states.${value}`);
           const tone = SW_STATE_COLOR[value];
-          if (!Icon) {
-            return (
-              <Typography noWrap sx={{ fontSize: fs.tag, fontWeight: 700, color: `${tone}.main` }}>
-                {label}
-              </Typography>
-            );
-          }
+          // SvgIcon hides itself from assistive tech unless told otherwise; the glyph is the cell's only word.
           return (
             <Tooltip title={label}>
-              <Icon fontSize="small" color={tone === 'default' ? 'action' : tone} role="img" aria-label={label} />
+              <Icon
+                fontSize="small"
+                color={tone === 'default' ? 'action' : tone}
+                role="img"
+                aria-label={label}
+                aria-hidden={false}
+              />
             </Tooltip>
           );
         },
@@ -608,7 +616,14 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       opButton('install', t('software.ops.install'), gate.install, () =>
                         setInstall({ lockedPackage: false, packageId: '', version: '' }),
                       )}
-                    {opButton('start', t('software.ops.start'), gate.start, () => runVerb('Start'))}
+                    {opButton(
+                      'start',
+                      t('software.ops.start'),
+                      gate.start,
+                      () => runVerb('Start'),
+                      // Start is the one way out of a crash loop.
+                      state === 'CrashLoop' ? 'primary' : 'inherit',
+                    )}
                     {/* Stop is reversible; red is reserved for force stop. */}
                     {opButton('stop', t('software.ops.stop'), gate.stop, () => runVerb('Stop'))}
                     {opButton('update', t('software.ops.update'), gate.update, () =>
