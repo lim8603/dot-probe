@@ -449,14 +449,17 @@ async fn a_full_lifecycle_is_written_in_order_and_published_after_commit() {
     assert_eq!(kinds, ["OrderReceived", "OrderStatus", "OrderStatus"]);
     assert_eq!(events[1].1["state"], "Processing");
     assert_eq!(events[2].1["state"], "Completed");
-    let (state, finished): (String, bool) = sqlx::query_as(
-        "SELECT state, finished_at IS NOT NULL FROM ledger.orders WHERE order_id = $1",
-    )
-    .bind(order_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (state, finished, reason, place): (String, bool, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT state, finished_at IS NOT NULL, end_reason, payload_location->>'kind'                FROM ledger.orders WHERE order_id = $1",
+        )
+        .bind(order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!((state.as_str(), finished), ("completed", true));
+    // A plain completion names no reason; the payload is at the destination.
+    assert_eq!((reason, place.as_deref()), (None, Some("destination")));
 
     // The snapshot and the sent marks follow in the writer's next rounds.
     let settled = tokio::time::timeout(WAIT, async {

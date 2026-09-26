@@ -34,8 +34,30 @@ pub enum EndReason {
     CircuitBreaker,
     /// No robot reclaimed the work after a fleet restart (ADR-051 Am.1).
     RestoredUnclaimed,
-    /// The solution stopped at once (IMMEDIATE).
+    /// The solution stopped at once (IMMEDIATE), or stopped with work not yet
+    /// started.
     SolutionStop,
+    /// The new world has no place the work needed.
+    WorldSwap,
+    /// A person settled a held order by taking the payload to its destination.
+    SettledByPerson,
+}
+
+impl From<EndReason> for probe_host_interface::HostEndReason {
+    fn from(reason: EndReason) -> Self {
+        match reason {
+            EndReason::UpstreamCancel => Self::UpstreamCancel,
+            EndReason::DeadlineExceeded => Self::DeadlineExceeded,
+            EndReason::OperatorCancel => Self::OperatorCancel,
+            EndReason::TaskFailed => Self::TaskFailed,
+            EndReason::EmergencyStop => Self::EmergencyStop,
+            EndReason::CircuitBreaker => Self::CircuitBreaker,
+            EndReason::RestoredUnclaimed => Self::RestoredUnclaimed,
+            EndReason::SolutionStop => Self::SolutionStop,
+            EndReason::WorldSwap => Self::WorldSwap,
+            EndReason::SettledByPerson => Self::SettledByPerson,
+        }
+    }
 }
 
 /// Whether the payload is on the robot.
@@ -76,6 +98,18 @@ pub enum PayloadPlace {
     },
     /// Not known.
     Unknown,
+}
+
+impl From<PayloadPlace> for probe_host_interface::HostPayloadLocation {
+    fn from(place: PayloadPlace) -> Self {
+        match place {
+            PayloadPlace::Origin { target } => Self::Origin { target },
+            PayloadPlace::OnRobot { robot } => Self::OnRobot { robot_id: robot },
+            PayloadPlace::Destination { target } => Self::Destination { target },
+            PayloadPlace::Named { place } => Self::Named { place },
+            PayloadPlace::Unknown => Self::Unknown,
+        }
+    }
 }
 
 /// What the order would have ended as, had the payload not held it.

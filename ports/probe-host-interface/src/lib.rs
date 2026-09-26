@@ -362,6 +362,63 @@ pub enum HostCancelKind {
     InFlight,
 }
 
+/// Why a finished order ended (TASK-169 design §3-b): one closed code the
+/// upstream counts by, beside the free-text `detail`. Absent on a plain
+/// completion and on a refusal, whose reason is [`HostRejectionReason`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostEndReason {
+    /// The upstream withdrew the order.
+    UpstreamCancel,
+    /// The payload outstayed its exposure limit.
+    DeadlineExceeded,
+    /// An operator cancelled the work.
+    OperatorCancel,
+    /// A robot failed a task.
+    TaskFailed,
+    /// A robot failed a task while emergency-stopped.
+    EmergencyStop,
+    /// A robot's circuit breaker tripped.
+    CircuitBreaker,
+    /// No robot reclaimed the work after a fleet restart.
+    RestoredUnclaimed,
+    /// The solution the fleet served stopped.
+    SolutionStop,
+    /// The new world has no place the work needed.
+    WorldSwap,
+    /// A person settled it after it was held: the payload was taken to its
+    /// destination by hand.
+    SettledByPerson,
+}
+
+/// Where a finished order's payload is (TASK-169 design §3-b).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostPayloadLocation {
+    /// Never left the pickup.
+    Origin {
+        /// The pickup's node or port, when the order names one.
+        target: Option<String>,
+    },
+    /// Aboard a robot.
+    OnRobot {
+        /// The robot.
+        robot_id: Uuid,
+    },
+    /// At the destination.
+    Destination {
+        /// The destination's node or port, when the order names one.
+        target: Option<String>,
+    },
+    /// Where a person said it is.
+    Named {
+        /// A port, an equipment or free text.
+        place: String,
+    },
+    /// Not known: someone has to go and look.
+    Unknown,
+}
+
 /// One status update the Fleet reports back upstream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -390,6 +447,12 @@ pub struct OrderStatusReport {
     /// asks *"which legs are left"* after a `PartiallyCompleted`: without it,
     /// the partial state names a problem the caller has no way to look into.
     pub mission_ids: Vec<Uuid>,
+    /// Why it ended, once it has; see [`HostEndReason`].
+    #[serde(default)]
+    pub end_reason: Option<HostEndReason>,
+    /// Where its payload is, once it has ended.
+    #[serde(default)]
+    pub payload_location: Option<HostPayloadLocation>,
 }
 
 impl OrderStatusReport {
@@ -410,6 +473,8 @@ impl OrderStatusReport {
             reason: None,
             cancel_kind: None,
             mission_ids: Vec::new(),
+            end_reason: None,
+            payload_location: None,
         }
     }
 
@@ -458,6 +523,18 @@ impl OrderStatusReport {
     #[must_use]
     pub fn with_missions(mut self, mission_ids: Vec<Uuid>) -> Self {
         self.mission_ids = mission_ids;
+        self
+    }
+
+    /// Say why the order ended and where its payload is.
+    #[must_use]
+    pub fn with_ending(
+        mut self,
+        reason: Option<HostEndReason>,
+        location: Option<HostPayloadLocation>,
+    ) -> Self {
+        self.end_reason = reason;
+        self.payload_location = location;
         self
     }
 }
@@ -643,6 +720,26 @@ mod tests {
     fn an_ordinary_report_carries_neither() {
         let report = OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Completed, 1);
         assert!(report.reason.is_none() && report.cancel_kind.is_none());
+    }
+
+    /// A report stored before the two ending fields existed still reads.
+    #[test]
+    fn a_report_without_an_ending_still_reads() {
+        let report = OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Failed, 1)
+            .with_ending(
+                Some(HostEndReason::EmergencyStop),
+                Some(HostPayloadLocation::OnRobot {
+                    robot_id: Uuid::nil(),
+                }),
+            );
+        let mut json = serde_json::to_value(&report).expect("serialize");
+        let parsed: OrderStatusReport = serde_json::from_value(json.clone()).expect("deserialize");
+        assert_eq!(parsed, report);
+        let object = json.as_object_mut().expect("an object");
+        object.remove("end_reason");
+        object.remove("payload_location");
+        let old: OrderStatusReport = serde_json::from_value(json).expect("deserialize");
+        assert_eq!((old.end_reason, old.payload_location), (None, None));
     }
 
     #[test]

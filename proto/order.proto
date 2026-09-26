@@ -101,7 +101,53 @@ enum CancelKind {
   CANCEL_IN_FLIGHT = 2;
 }
 
+// Why a finished order ended: one closed code to count by, beside the
+// free-text `error_message`. Unset on a plain completion and on a refusal
+// (`rejection_reason` says why).
+enum EndReason {
+  END_REASON_UNSPECIFIED = 0;
+  END_REASON_UPSTREAM_CANCEL = 1;
+  END_REASON_DEADLINE_EXCEEDED = 2;
+  END_REASON_OPERATOR_CANCEL = 3;
+  END_REASON_TASK_FAILED = 4;
+  END_REASON_EMERGENCY_STOP = 5;
+  END_REASON_CIRCUIT_BREAKER = 6;
+  // No robot reclaimed the work after a fleet restart.
+  END_REASON_RESTORED_UNCLAIMED = 7;
+  // The solution the fleet served stopped.
+  END_REASON_SOLUTION_STOP = 8;
+  // The new world has no place the work needed.
+  END_REASON_WORLD_SWAP = 9;
+  // Held with the payload possibly aboard, then settled by a person who took
+  // it to its destination: the order reads COMPLETED.
+  END_REASON_SETTLED_BY_PERSON = 10;
+}
+
+enum PayloadPlace {
+  PAYLOAD_PLACE_UNSPECIFIED = 0;
+  // Never left the pickup.
+  PAYLOAD_PLACE_ORIGIN = 1;
+  // Aboard `robot_id`.
+  PAYLOAD_PLACE_ON_ROBOT = 2;
+  PAYLOAD_PLACE_DESTINATION = 3;
+  // Where a person said it is (`place`).
+  PAYLOAD_PLACE_NAMED = 4;
+  // Someone has to go and look.
+  PAYLOAD_PLACE_UNKNOWN = 5;
+}
+
 // ── Messages ────────────────────────────────────────────────────────
+
+// Where a finished order's payload is.
+message PayloadLocation {
+  PayloadPlace kind = 1;
+  // The pickup's or destination's node or port, for ORIGIN and DESTINATION.
+  string target = 2;
+  // For ON_ROBOT.
+  string robot_id = 3;
+  // For NAMED: a port, an equipment or free text.
+  string place = 4;
+}
 
 // What the upstream system wants.
 //
@@ -213,6 +259,10 @@ message OrderStatus {
   // resumes a stream after it (`StreamOrderStatusRequest.after_seq`). 0 = not
   // from the ledger (a fleet taking orders without one).
   uint64 seq = 9;
+  // Set once the order has ended, except on a plain completion or a refusal.
+  EndReason end_reason = 10;
+  // Where the payload is, once the order has ended (a refusal excepted).
+  PayloadLocation payload_location = 11;
 }
 
 message CancelOrderRequest {

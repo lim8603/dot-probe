@@ -19,7 +19,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use probe_host_interface::{
-    HostInterfaceError, HostInterfacePort, HostOrder, HostOrderState, HostSystem, OrderStatusReport,
+    HostInterfaceError, HostInterfacePort, HostOrder, HostOrderState, HostPayloadLocation,
+    HostSystem, OrderStatusReport,
 };
 use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
@@ -202,6 +203,8 @@ struct RowPatch {
     source: Option<OrderSource>,
     state: String,
     cancel_kind: Option<String>,
+    end_reason: Option<String>,
+    payload_location: Option<serde_json::Value>,
     terminal: bool,
     /// `record`, `missions`, `bindings` from the latest snapshot, if any came.
     snapshot: Option<(serde_json::Value, serde_json::Value, serde_json::Value)>,
@@ -232,12 +235,20 @@ impl Batch {
                         source: None,
                         state: String::new(),
                         cancel_kind: None,
+                        end_reason: None,
+                        payload_location: None,
                         terminal: false,
                         snapshot: None,
                     });
                 patch.state = snake_name(&report.state);
                 if let Some(kind) = report.cancel_kind {
                     patch.cancel_kind = Some(snake_name(&kind));
+                }
+                if let Some(reason) = report.end_reason {
+                    patch.end_reason = Some(snake_name(&reason));
+                }
+                if let Some(location) = &report.payload_location {
+                    patch.payload_location = Some(location_json(location));
                 }
                 patch.terminal = !matches!(
                     report.state,
@@ -262,6 +273,8 @@ impl Batch {
                     source: None,
                     state: String::new(),
                     cancel_kind: None,
+                    end_reason: None,
+                    payload_location: None,
                     terminal: false,
                     snapshot: None,
                 });
@@ -311,6 +324,23 @@ impl Batch {
     }
 }
 
+/// A payload location as the ledger column holds it: `kind` in snake case
+/// beside the one field that kind carries.
+fn location_json(location: &HostPayloadLocation) -> serde_json::Value {
+    let (kind, field) = match location {
+        HostPayloadLocation::Origin { target } => ("origin", ("target", serde_json::json!(target))),
+        HostPayloadLocation::OnRobot { robot_id } => {
+            ("on_robot", ("robot_id", serde_json::json!(robot_id)))
+        }
+        HostPayloadLocation::Destination { target } => {
+            ("destination", ("target", serde_json::json!(target)))
+        }
+        HostPayloadLocation::Named { place } => ("named", ("place", serde_json::json!(place))),
+        _ => return serde_json::json!({ "kind": "unknown" }),
+    };
+    serde_json::json!({ "kind": kind, field.0: field.1 })
+}
+
 /// Commit `batch` in one transaction. Returns the event sequence numbers in
 /// report order.
 async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<i64>, sqlx::Error> {
@@ -332,13 +362,16 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         sqlx::query(
             "INSERT INTO ledger.orders \
                  (order_id, host_system, external_id, source, state, cancel_kind, \
-                  record, missions, bindings, finished_at) \
+                  record, missions, bindings, finished_at, end_reason, payload_location) \
              VALUES ($1, $2, $3, $4, $5, $6, \
                      COALESCE($7, '{}'::jsonb), COALESCE($8, '[]'::jsonb), \
-                     COALESCE($9, '{}'::jsonb), CASE WHEN $10 THEN now() END) \
+                     COALESCE($9, '{}'::jsonb), CASE WHEN $10 THEN now() END, $11, $12) \
              ON CONFLICT (order_id) DO UPDATE SET \
                  state = EXCLUDED.state, \
                  cancel_kind = COALESCE(EXCLUDED.cancel_kind, ledger.orders.cancel_kind), \
+                 end_reason = COALESCE(EXCLUDED.end_reason, ledger.orders.end_reason), \
+                 payload_location = COALESCE(EXCLUDED.payload_location, \
+                                             ledger.orders.payload_location), \
                  record = COALESCE($7, ledger.orders.record), \
                  missions = COALESCE($8, ledger.orders.missions), \
                  bindings = COALESCE($9, ledger.orders.bindings), \
@@ -356,6 +389,8 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         .bind(missions)
         .bind(bindings)
         .bind(patch.terminal)
+        .bind(patch.end_reason.as_deref())
+        .bind(patch.payload_location.as_ref())
         .execute(&mut *tx)
         .await?;
     }

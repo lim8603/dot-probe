@@ -41,17 +41,18 @@ use probe_order_sim_server::http::{
     TokenVerifier,
 };
 use probe_order_sim_server::{
-    CancelInjector, CancelKind, ConfigSource, DueOrder, Journal, OrderProgress, Outcome,
-    Publication, RejectionReason, Schedule, ScheduleSet, ScheduleStep, SimSnapshot, StatusUpdate,
-    SyncDecision, sync_decision,
+    CancelInjector, CancelKind, ConfigSource, DueOrder, EndReason, Journal, OrderProgress, Outcome,
+    PayloadLocation, Publication, RejectionReason, Schedule, ScheduleSet, ScheduleStep,
+    SimSnapshot, StatusUpdate, SyncDecision, sync_decision,
 };
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
 use probe_proto::order::{
-    CancelKind as ProtoCancelKind, CancelOrderRequest, GetOrderStatusRequest, OrderState,
-    OrderStatus as ProtoOrderStatus, OrderStep as ProtoOrderStep,
-    RejectionReason as ProtoRejectionReason, StepKind as ProtoStepKind, StreamOrderStatusRequest,
-    SubmitOrderRequest,
+    CancelKind as ProtoCancelKind, CancelOrderRequest, EndReason as ProtoEndReason,
+    GetOrderStatusRequest, OrderState, OrderStatus as ProtoOrderStatus,
+    OrderStep as ProtoOrderStep, PayloadLocation as ProtoPayloadLocation,
+    PayloadPlace as ProtoPayloadPlace, RejectionReason as ProtoRejectionReason,
+    StepKind as ProtoStepKind, StreamOrderStatusRequest, SubmitOrderRequest,
 };
 use probe_proto::ordersim::order_sim_sync_service_server::{
     OrderSimSyncService, OrderSimSyncServiceServer,
@@ -569,6 +570,8 @@ async fn submit_one(
                     // Not split yet — the fleet mints missions on its own tick,
                     // and the stream tells us when it has.
                     mission_ids: Vec::new(),
+                    end_reason: None,
+                    payload_location: None,
                 }
             } else {
                 tracing::warn!("fleet refused {external_id}: {}", body.error_message);
@@ -1109,6 +1112,47 @@ fn status_update(body: &ProtoOrderStatus) -> Option<StatusUpdate> {
         reason: rejection_reason(body.rejection_reason),
         cancel_kind: cancel_kind(body.cancel_kind),
         mission_ids: body.linked_mission_ids.clone(),
+        end_reason: end_reason(body.end_reason),
+        payload_location: body.payload_location.as_ref().and_then(payload_location),
+    })
+}
+
+/// Map why the order ended onto ours. `UNSPECIFIED` and a value newer than
+/// this build become `None`: the state still stands without it.
+fn end_reason(raw: i32) -> Option<EndReason> {
+    Some(match ProtoEndReason::try_from(raw).ok()? {
+        ProtoEndReason::UpstreamCancel => EndReason::UpstreamCancel,
+        ProtoEndReason::DeadlineExceeded => EndReason::DeadlineExceeded,
+        ProtoEndReason::OperatorCancel => EndReason::OperatorCancel,
+        ProtoEndReason::TaskFailed => EndReason::TaskFailed,
+        ProtoEndReason::EmergencyStop => EndReason::EmergencyStop,
+        ProtoEndReason::CircuitBreaker => EndReason::CircuitBreaker,
+        ProtoEndReason::RestoredUnclaimed => EndReason::RestoredUnclaimed,
+        ProtoEndReason::SolutionStop => EndReason::SolutionStop,
+        ProtoEndReason::WorldSwap => EndReason::WorldSwap,
+        ProtoEndReason::SettledByPerson => EndReason::SettledByPerson,
+        ProtoEndReason::Unspecified => return None,
+    })
+}
+
+/// Map where the payload is onto ours; an unset or newer kind is `None`.
+fn payload_location(raw: &ProtoPayloadLocation) -> Option<PayloadLocation> {
+    let named = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+    Some(match ProtoPayloadPlace::try_from(raw.kind).ok()? {
+        ProtoPayloadPlace::Origin => PayloadLocation::Origin {
+            target: named(&raw.target),
+        },
+        ProtoPayloadPlace::OnRobot => PayloadLocation::OnRobot {
+            robot_id: raw.robot_id.clone(),
+        },
+        ProtoPayloadPlace::Destination => PayloadLocation::Destination {
+            target: named(&raw.target),
+        },
+        ProtoPayloadPlace::Named => PayloadLocation::Named {
+            place: raw.place.clone(),
+        },
+        ProtoPayloadPlace::Unknown => PayloadLocation::Unknown,
+        ProtoPayloadPlace::Unspecified => return None,
     })
 }
 
@@ -1199,6 +1243,8 @@ mod tests {
                     reason: None,
                     cancel_kind: None,
                     mission_ids: Vec::new(),
+                    end_reason: None,
+                    payload_location: None,
                 },
                 snapshot_hash: None,
             });

@@ -411,7 +411,68 @@ pub enum Outcome {
         /// are the only thing that can answer.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         mission_ids: Vec<String>,
+        /// Why it ended, once it has — the code the fleet counts by.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        end_reason: Option<EndReason>,
+        /// Where its payload is, once it has ended.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        payload_location: Option<PayloadLocation>,
     },
+}
+
+/// Why a finished order ended, as the fleet reports it. Absent on a plain
+/// completion and on a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    /// We withdrew it.
+    UpstreamCancel,
+    /// The payload outstayed its exposure limit.
+    DeadlineExceeded,
+    /// An operator at the fleet cancelled the work.
+    OperatorCancel,
+    /// A robot failed a task.
+    TaskFailed,
+    /// A robot failed a task while emergency-stopped.
+    EmergencyStop,
+    /// A robot's circuit breaker tripped.
+    CircuitBreaker,
+    /// No robot reclaimed the work after a fleet restart.
+    RestoredUnclaimed,
+    /// The solution the fleet served stopped.
+    SolutionStop,
+    /// The fleet's new world has no place the work needed.
+    WorldSwap,
+    /// A person at the site carried the payload to its destination.
+    SettledByPerson,
+}
+
+/// Where a finished order's payload is, as the fleet reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PayloadLocation {
+    /// Never left the pickup.
+    Origin {
+        /// The pickup, when the fleet names it.
+        target: Option<String>,
+    },
+    /// Aboard a robot.
+    OnRobot {
+        /// The robot.
+        robot_id: String,
+    },
+    /// At the destination.
+    Destination {
+        /// The destination, when the fleet names it.
+        target: Option<String>,
+    },
+    /// Where a person at the site said it is.
+    Named {
+        /// A port, an equipment or free text.
+        place: String,
+    },
+    /// Someone has to go and look.
+    Unknown,
 }
 
 /// How far an order had got when we withdrew it — the fleet's verdict
@@ -444,6 +505,10 @@ pub struct StatusUpdate {
     pub cancel_kind: Option<CancelKind>,
     /// The missions the fleet split this order into; empty until it has.
     pub mission_ids: Vec<String>,
+    /// Why it ended, once it has.
+    pub end_reason: Option<EndReason>,
+    /// Where its payload is, once it has ended.
+    pub payload_location: Option<PayloadLocation>,
 }
 
 impl StatusUpdate {
@@ -455,6 +520,8 @@ impl StatusUpdate {
             reason: None,
             cancel_kind: None,
             mission_ids: Vec::new(),
+            end_reason: None,
+            payload_location: None,
         }
     }
 
@@ -761,6 +828,8 @@ impl Journal {
             reason,
             cancel_kind,
             mission_ids,
+            end_reason,
+            payload_location,
         } = update;
         let Some(index) = self.pending.iter().position(|id| id == order_id) else {
             return false;
@@ -772,12 +841,16 @@ impl Journal {
             reason: current_reason,
             cancel_kind: current_kind,
             mission_ids: current_missions,
+            end_reason: current_end,
+            payload_location: current_place,
             ..
         } = &mut entry.outcome
         {
             *current = state;
             *current_reason = reason;
             *current_kind = cancel_kind;
+            *current_end = end_reason;
+            *current_place = payload_location;
             // An empty list does not overwrite what we were told before: a
             // refusal report carries none, and a terminal report arriving after
             // the legs were named must not erase them.
@@ -1320,6 +1393,8 @@ mod tests {
                 reason: None,
                 cancel_kind: None,
                 mission_ids: Vec::new(),
+                end_reason: None,
+                payload_location: None,
             },
         )
     }
@@ -1330,6 +1405,8 @@ mod tests {
             reason: Some(reason),
             cancel_kind: None,
             mission_ids: Vec::new(),
+            end_reason: None,
+            payload_location: None,
         }
     }
 
@@ -1532,6 +1609,8 @@ mod tests {
                 reason: None,
                 cancel_kind: Some(CancelKind::InFlight),
                 mission_ids: vec!["m1".to_string()],
+                end_reason: None,
+                payload_location: None,
             },
         );
         let t = j.tally();
@@ -1543,6 +1622,37 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A finished row says why it ended and where the payload is, as the fleet
+    /// reported it.
+    #[test]
+    fn a_finished_row_keeps_why_it_ended_and_where_the_payload_is() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        j.report(
+            "o1",
+            StatusUpdate {
+                end_reason: Some(EndReason::EmergencyStop),
+                payload_location: Some(PayloadLocation::OnRobot {
+                    robot_id: "r1".to_string(),
+                }),
+                ..StatusUpdate::plain(OrderProgress::Failed)
+            },
+        );
+        let Outcome::Accepted {
+            end_reason,
+            payload_location,
+            ..
+        } = &j.recent()[0].outcome
+        else {
+            panic!("an accepted row");
+        };
+        assert_eq!(*end_reason, Some(EndReason::EmergencyStop));
+        assert_eq!(
+            serde_json::to_value(payload_location).unwrap(),
+            serde_json::json!({ "kind": "on_robot", "robot_id": "r1" })
+        );
     }
 
     /// Deadline exceeded is terminal and counted apart from failure: no mission failed,

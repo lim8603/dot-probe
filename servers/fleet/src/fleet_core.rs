@@ -705,6 +705,14 @@ struct ChargeAssignment {
     dock_xy: (f64, f64),
 }
 
+/// Why an order ended and where its payload is (TASK-169 S2). No reason on a
+/// plain completion.
+#[derive(Debug, Clone)]
+struct Ending {
+    reason: Option<EndReason>,
+    place: PayloadPlace,
+}
+
 /// The Fleet decision core: orchestration plugins + missions + event log.
 pub struct FleetCore {
     scheduler: Box<dyn SchedulerPort>,
@@ -782,6 +790,9 @@ pub struct FleetCore {
     /// Failed tasks the robot failed before reporting it had started them: the
     /// leg did not move, which the payload judgement needs.
     failed_unstarted: HashSet<Uuid>,
+    /// Why each order is ending and where its payload is, noted where its
+    /// mission ends and read when the order's final report goes out.
+    endings: HashMap<OrderId, Ending>,
     /// The lowest evidence the site accepts that a held payload is still
     /// aboard; below it a cleared cause waits for a person (ADR-035).
     payload_min_grade: EvidenceGrade,
@@ -922,6 +933,7 @@ impl FleetCore {
             held: BTreeMap::new(),
             failure_causes: HashMap::new(),
             failed_unstarted: HashSet::new(),
+            endings: HashMap::new(),
             payload_min_grade: EvidenceGrade::default(),
             signaled_holds: HashSet::new(),
             orders: OrderManager::new(),
@@ -1177,6 +1189,7 @@ impl FleetCore {
         {
             self.clear_route(robot);
         }
+        self.note_ending(mission, EndReason::RestoredUnclaimed);
         if self.missions[idx].fail().is_ok() {
             let envelope = self.envelope();
             self.append(ProbeEvent::MissionFailed {
@@ -1269,6 +1282,7 @@ impl FleetCore {
                 pairs.extend(held);
                 continue;
             }
+            self.note_ending(mission, EndReason::SolutionStop);
             if let Ok(cancelled) = self.cancel_mission(mission.as_uuid()) {
                 pairs.extend(cancelled);
             }
@@ -1628,6 +1642,7 @@ impl FleetCore {
             .collect();
         for (mission, place) in lost {
             tracing::warn!(%mission, %place, "the new world has no such place: mission cancelled");
+            self.note_ending(MissionId::from_uuid(mission), EndReason::WorldSwap);
             let _ = self.cancel_mission(mission);
         }
     }
@@ -2670,10 +2685,10 @@ impl FleetCore {
         // Already held: the upstream no longer wants the work, so the order ends
         // as withdrawn and where the payload went is the upstream's to handle
         // (TASK-169 design §3).
-        let settled: Vec<MissionId> = missions
+        let settled: Vec<PayloadPlace> = missions
             .iter()
-            .filter(|m| self.held.remove(m).is_some())
-            .copied()
+            .filter_map(|m| self.held.remove(m))
+            .map(|hold| hold.place)
             .collect();
         if settled.is_empty() {
             let stage = if missions.iter().any(|m| self.mission_robot.contains_key(m)) {
@@ -2716,6 +2731,10 @@ impl FleetCore {
         // legs that existed when the withdrawal landed, which is what the
         // upstream needs to reconcile what it had already been told.
         let mission_uuids = missions.iter().map(MissionId::as_uuid).collect();
+        let place = settled
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| self.order_place(&missions));
 
         // Planned-but-undispatched missions must go too, or the order is
         // withdrawn while its work is still queued. The order is already
@@ -2735,6 +2754,7 @@ impl FleetCore {
             }
         }
 
+        self.endings.remove(&order_id);
         let sim_time_ms = self.clock.sim_time_ms();
         self.send_report(
             &OrderStatusReport::cancelled(
@@ -2743,7 +2763,8 @@ impl FleetCore {
                 kind.into(),
                 sim_time_ms,
             )
-            .with_missions(mission_uuids),
+            .with_missions(mission_uuids)
+            .with_ending(Some(cause.into()), Some(place.into())),
         );
         interrupts
     }
@@ -2791,6 +2812,7 @@ impl FleetCore {
             if self.orders.expire(order_id).is_err() {
                 continue;
             }
+            let place = self.order_place(&missions);
             let event = ProbeEvent::OrderFailed {
                 envelope: self.envelope(),
                 order_id: order_id.to_string(),
@@ -2820,11 +2842,16 @@ impl FleetCore {
                     Err(e) => tracing::warn!("mission cancel for overdue {external_id}: {e}"),
                 }
             }
-            self.report_upstream(
+            self.endings.remove(&order_id);
+            self.report_ended(
                 &external_id,
                 order_id,
                 HostOrderState::DeadlineExceeded,
                 Some("deadline exceeded".to_string()),
+                Some(Ending {
+                    reason: Some(EndReason::DeadlineExceeded),
+                    place,
+                }),
             );
         }
         interrupts
@@ -2859,6 +2886,18 @@ impl FleetCore {
         state: HostOrderState,
         detail: Option<String>,
     ) {
+        self.report_ended(external_id, order_id, state, detail, None);
+    }
+
+    /// Report an order's state with why it ended and where its payload is.
+    fn report_ended(
+        &mut self,
+        external_id: &str,
+        order_id: OrderId,
+        state: HostOrderState,
+        detail: Option<String>,
+        ending: Option<Ending>,
+    ) {
         let sim_time_ms = self.clock.sim_time_ms();
         // Read at report time rather than passed in: every caller of this would
         // otherwise have to remember to look the missions up, and the one that
@@ -2869,11 +2908,93 @@ impl FleetCore {
             .iter()
             .map(MissionId::as_uuid)
             .collect();
+        let (reason, place) = ending.map_or((None, None), |e| {
+            (e.reason.map(Into::into), Some(e.place.into()))
+        });
         let mut report =
             OrderStatusReport::new(external_id, order_id.as_uuid(), state, sim_time_ms)
-                .with_missions(mission_ids);
+                .with_missions(mission_ids)
+                .with_ending(reason, place);
         report.detail = detail;
         self.send_report(&report);
+    }
+
+    /// Note why the order of `mission_id` is ending and where its payload is,
+    /// unless a reason was noted first: the first cause is why it ended. The
+    /// place is judged now, before the mission's tasks are cancelled.
+    fn note_ending(&mut self, mission_id: MissionId, reason: EndReason) {
+        let Some(order_id) = self
+            .orders
+            .records()
+            .iter()
+            .find(|r| r.missions().contains(&mission_id))
+            .map(|r| r.order().id())
+        else {
+            return;
+        };
+        if self.endings.contains_key(&order_id) {
+            return;
+        }
+        let place = self.ending_place(mission_id);
+        self.endings.insert(
+            order_id,
+            Ending {
+                reason: Some(reason),
+                place,
+            },
+        );
+    }
+
+    /// Where the payload of `mission_id` is as it ends without being held:
+    /// the progress judgement, or the pickup when no robot took it.
+    fn ending_place(&self, mission_id: MissionId) -> PayloadPlace {
+        let Some(mission) = self.missions.iter().find(|m| m.id() == mission_id) else {
+            return PayloadPlace::Unknown;
+        };
+        let robot = self.mission_robot.get(&mission_id).copied();
+        let (_, place) = crate::payload_hold::judge(
+            mission,
+            robot.unwrap_or_else(Uuid::nil),
+            &self.failed_unstarted,
+        );
+        match place {
+            PayloadPlace::OnRobot { .. } if robot.is_none() => PayloadPlace::Unknown,
+            place => place,
+        }
+    }
+
+    /// Where an order's payload is as the order ends without being held: that
+    /// of its mission a robot took, else of its first.
+    fn order_place(&self, missions: &[MissionId]) -> PayloadPlace {
+        missions
+            .iter()
+            .find(|m| self.mission_robot.contains_key(m))
+            .or_else(|| missions.first())
+            .map_or(PayloadPlace::Origin { target: None }, |m| {
+                self.ending_place(*m)
+            })
+    }
+
+    /// The first and last targets of `mission`: its pickup and destination.
+    fn end_targets(&self, mission: MissionId) -> (Option<String>, Option<String>) {
+        let targets: Vec<Option<String>> = self
+            .missions
+            .iter()
+            .find(|m| m.id() == mission)
+            .map(|m| {
+                let dag = m.dag();
+                dag.topological_order()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|id| dag.task(id))
+                    .map(|t| t.target().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        (
+            targets.first().cloned().flatten(),
+            targets.last().cloned().flatten(),
+        )
     }
 
     /// Hand one status report to the upstream; a dead link is logged, not fatal.
@@ -2907,6 +3028,8 @@ impl FleetCore {
             .position(|m| m.id() == mission_id)
             .ok_or(crate::FleetDomainError::MissionNotFound(mission_id))?;
         self.missions[idx].cancel()?;
+        // Noted before its tasks are cancelled, which the place judgement reads.
+        self.note_ending(mission_id, EndReason::OperatorCancel);
 
         let task_uuids: Vec<Uuid> = {
             let mission = &mut self.missions[idx];
@@ -4222,6 +4345,7 @@ impl FleetCore {
             if held {
                 continue;
             }
+            self.note_ending(mission_id, cause);
             if self.missions[i].fail().is_ok() {
                 let mission_id = self.missions[i].id();
                 let event = ProbeEvent::MissionFailed {
@@ -4294,7 +4418,29 @@ impl FleetCore {
             OrderState::PartiallyCompleted => HostOrderState::PartiallyCompleted,
             _ => HostOrderState::Failed,
         };
-        self.report_upstream(&outcome.external_id, outcome.order_id, host_state, None);
+        let ending = self.endings.remove(&outcome.order_id);
+        let ending = if outcome.state == OrderState::Completed {
+            // Completed by the robots, or by a person who carried it there.
+            ending
+                .filter(|e| e.reason == Some(EndReason::SettledByPerson))
+                .or_else(|| {
+                    Some(Ending {
+                        reason: None,
+                        place: PayloadPlace::Destination {
+                            target: self.end_targets(mission_id).1,
+                        },
+                    })
+                })
+        } else {
+            ending
+        };
+        self.report_ended(
+            &outcome.external_id,
+            outcome.order_id,
+            host_state,
+            None,
+            ending,
+        );
     }
 
     /// Hold `mission` instead of ending it when its robot may carry the payload
@@ -4484,45 +4630,40 @@ impl FleetCore {
             return Err(HoldError::NotHeld);
         }
         let place = self.settled_place(missions[0], settlement);
-        let outcome = self.held[&missions[0]].outcome;
+        let Hold { outcome, cause, .. } = self.held[&missions[0]];
         for mission in &missions {
             self.held.remove(mission);
         }
         let delivered = *settlement == Settlement::Delivered;
+        let ending = Ending {
+            reason: Some(if delivered {
+                EndReason::SettledByPerson
+            } else {
+                cause
+            }),
+            place: place.clone(),
+        };
         // An order withdrawn or overdue ends as such unless it was delivered.
         if !delivered {
-            self.close_withdrawn_or_overdue(order_id, outcome);
+            self.close_withdrawn_or_overdue(order_id, outcome, &ending);
         }
+        self.endings.insert(order_id, ending);
         for mission_id in missions {
             self.end_settled_mission(mission_id, delivered);
         }
+        self.endings.remove(&order_id);
         tracing::info!(%order_id, ?place, "held order settled");
         Ok(place)
     }
 
     /// Where a settlement puts the payload of `mission`.
     fn settled_place(&self, mission: MissionId, settlement: &Settlement) -> PayloadPlace {
-        let targets: Vec<Option<String>> = self
-            .missions
-            .iter()
-            .find(|m| m.id() == mission)
-            .map(|m| {
-                let dag = m.dag();
-                dag.topological_order()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|id| dag.task(id))
-                    .map(|t| t.target().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let (origin, destination) = self.end_targets(mission);
         match settlement {
             Settlement::Delivered => PayloadPlace::Destination {
-                target: targets.last().cloned().flatten(),
+                target: destination,
             },
-            Settlement::ReturnedToOrigin => PayloadPlace::Origin {
-                target: targets.first().cloned().flatten(),
-            },
+            Settlement::ReturnedToOrigin => PayloadPlace::Origin { target: origin },
             Settlement::Elsewhere { place } => PayloadPlace::Named {
                 place: place.clone(),
             },
@@ -4531,7 +4672,12 @@ impl FleetCore {
     }
 
     /// End an order held after it was withdrawn or overdue, and tell the upstream.
-    fn close_withdrawn_or_overdue(&mut self, order_id: OrderId, outcome: HeldOutcome) {
+    fn close_withdrawn_or_overdue(
+        &mut self,
+        order_id: OrderId,
+        outcome: HeldOutcome,
+        ending: &Ending,
+    ) {
         let external_id = self
             .orders
             .records()
@@ -4555,15 +4701,20 @@ impl FleetCore {
                         stage.into(),
                         sim_time_ms,
                     )
-                    .with_missions(mission_uuids),
+                    .with_missions(mission_uuids)
+                    .with_ending(
+                        ending.reason.map(Into::into),
+                        Some(ending.place.clone().into()),
+                    ),
                 );
             }
             HeldOutcome::DeadlineExceeded if self.orders.expire(order_id).is_ok() => {
-                self.report_upstream(
+                self.report_ended(
                     &external_id,
                     order_id,
                     HostOrderState::DeadlineExceeded,
                     Some("deadline exceeded".to_string()),
+                    Some(ending.clone()),
                 );
             }
             _ => {}
@@ -4912,7 +5063,9 @@ impl FleetCore {
 mod tests {
     use super::*;
     use probe_fleet_interface::{Capabilities, capability};
-    use probe_host_interface::{HostCancelKind, HostRejectionReason, HostSystem};
+    use probe_host_interface::{
+        HostCancelKind, HostEndReason, HostPayloadLocation, HostRejectionReason, HostSystem,
+    };
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;
@@ -6440,8 +6593,12 @@ mod tests {
         );
         assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
         assert_eq!(
-            host.status_of("MES-H").map(|r| r.state),
-            Some(HostOrderState::Cancelled)
+            ending_of(&host),
+            (
+                HostOrderState::Cancelled,
+                Some(HostEndReason::UpstreamCancel),
+                Some(HostPayloadLocation::Unknown)
+            )
         );
     }
 
@@ -6458,8 +6615,14 @@ mod tests {
         );
         assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
         assert_eq!(
-            host.status_of("MES-H").map(|r| r.state),
-            Some(HostOrderState::Completed)
+            ending_of(&host),
+            (
+                HostOrderState::Completed,
+                Some(HostEndReason::SettledByPerson),
+                Some(HostPayloadLocation::Destination {
+                    target: Some("B".into())
+                })
+            )
         );
         assert!(takes_new_work(&mut core, carrier));
     }
@@ -6476,8 +6639,122 @@ mod tests {
         );
         assert_eq!(order_state(&core, "MES-H"), OrderState::Failed);
         assert_eq!(
-            host.status_of("MES-H").map(|r| r.state),
-            Some(HostOrderState::Failed)
+            ending_of(&host),
+            (
+                HostOrderState::Failed,
+                Some(HostEndReason::TaskFailed),
+                Some(HostPayloadLocation::Origin {
+                    target: Some("M".into())
+                })
+            )
+        );
+    }
+
+    /// The last report `host` holds for `MES-H`: its state, why it ended and
+    /// where its payload is.
+    fn ending_of(
+        host: &crate::host_queue::QueuedHost,
+    ) -> (
+        HostOrderState,
+        Option<HostEndReason>,
+        Option<HostPayloadLocation>,
+    ) {
+        let report = host.status_of("MES-H").expect("a report");
+        (report.state, report.end_reason, report.payload_location)
+    }
+
+    /// Delivered by the robot: the payload is at the destination, and a plain
+    /// completion names no reason.
+    #[test]
+    fn a_completed_order_reports_its_payload_at_the_destination() {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![
+                RobotTaskEvent::TaskStarted {
+                    robot_id: carrier,
+                    task_id: delivery,
+                },
+                RobotTaskEvent::TaskCompleted {
+                    robot_id: carrier,
+                    task_id: delivery,
+                },
+            ],
+        );
+        assert_eq!(
+            ending_of(&host),
+            (
+                HostOrderState::Completed,
+                None,
+                Some(HostPayloadLocation::Destination {
+                    target: Some("B".into())
+                })
+            )
+        );
+    }
+
+    /// Failing on the way to the pickup: nothing was handed over, the order
+    /// fails at once and the payload never left.
+    #[test]
+    fn a_failure_before_the_pickup_reports_the_payload_at_the_origin() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        core.submit_order(transport_order(), "MES-H").unwrap();
+        let carrier = Uuid::new_v4();
+        let d1 = core.begin_tick(&[input(carrier, 0.0, 0.0, true)]);
+        let pickup = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(pickup, carrier);
+        core.finish_tick();
+        report(
+            &mut core,
+            carrier,
+            vec![
+                RobotTaskEvent::TaskStarted {
+                    robot_id: carrier,
+                    task_id: pickup,
+                },
+                RobotTaskEvent::TaskFailed {
+                    robot_id: carrier,
+                    task_id: pickup,
+                    error: "blocked".into(),
+                },
+            ],
+        );
+        assert!(core.held().is_empty());
+        assert_eq!(
+            ending_of(&host),
+            (
+                HostOrderState::Failed,
+                Some(HostEndReason::TaskFailed),
+                Some(HostPayloadLocation::Origin {
+                    target: Some("M".into())
+                })
+            )
+        );
+    }
+
+    /// Withdrawn before any robot took it: cancelled by the upstream, the
+    /// payload never left.
+    #[test]
+    fn an_upstream_cancel_before_start_reports_the_payload_at_the_origin() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        core.submit_order(transport_order(), "MES-H").unwrap();
+        host.cancel("MES-H");
+        core.begin_tick(&[]);
+        core.finish_tick();
+        assert_eq!(
+            ending_of(&host),
+            (
+                HostOrderState::Cancelled,
+                Some(HostEndReason::UpstreamCancel),
+                Some(HostPayloadLocation::Origin {
+                    target: Some("M".into())
+                })
+            )
         );
     }
 

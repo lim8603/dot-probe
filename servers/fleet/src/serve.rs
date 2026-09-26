@@ -899,8 +899,9 @@ use probe_proto::fleet::{
 };
 use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
 use probe_proto::order::{
-    CancelKind as ProtoCancelKind, CancelOrderRequest, CancelOrderResponse, GetOrderStatusRequest,
-    OrderKind as ProtoOrderKind, OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
+    CancelKind as ProtoCancelKind, CancelOrderRequest, CancelOrderResponse,
+    EndReason as ProtoEndReason, GetOrderStatusRequest, OrderKind as ProtoOrderKind,
+    OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
     RejectionReason as ProtoRejectionReason, StreamOrderStatusRequest, SubmitOrderRequest,
     SubmitOrderResponse,
 };
@@ -1039,6 +1040,8 @@ fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
         error_message: report.detail.clone().unwrap_or_default(),
         rejection_reason: proto_rejection_reason(report.reason),
         cancel_kind: proto_cancel_kind(report.cancel_kind),
+        end_reason: proto_end_reason(report.end_reason),
+        payload_location: report.payload_location.as_ref().map(proto_payload_location),
     }
 }
 
@@ -1500,6 +1503,46 @@ fn proto_cancel_kind(kind: Option<probe_host_interface::HostCancelKind>) -> i32 
         _ => ProtoCancelKind::Unspecified,
     };
     k as i32
+}
+
+/// Map why an order ended onto the proto enum.
+fn proto_end_reason(reason: Option<probe_host_interface::HostEndReason>) -> i32 {
+    use probe_host_interface::HostEndReason as R;
+    let r = match reason {
+        Some(R::UpstreamCancel) => ProtoEndReason::UpstreamCancel,
+        Some(R::DeadlineExceeded) => ProtoEndReason::DeadlineExceeded,
+        Some(R::OperatorCancel) => ProtoEndReason::OperatorCancel,
+        Some(R::TaskFailed) => ProtoEndReason::TaskFailed,
+        Some(R::EmergencyStop) => ProtoEndReason::EmergencyStop,
+        Some(R::CircuitBreaker) => ProtoEndReason::CircuitBreaker,
+        Some(R::RestoredUnclaimed) => ProtoEndReason::RestoredUnclaimed,
+        Some(R::SolutionStop) => ProtoEndReason::SolutionStop,
+        Some(R::WorldSwap) => ProtoEndReason::WorldSwap,
+        Some(R::SettledByPerson) => ProtoEndReason::SettledByPerson,
+        _ => ProtoEndReason::Unspecified,
+    };
+    r as i32
+}
+
+/// Map where a payload is onto the proto message.
+fn proto_payload_location(
+    location: &probe_host_interface::HostPayloadLocation,
+) -> probe_proto::order::PayloadLocation {
+    use probe_host_interface::HostPayloadLocation as L;
+    use probe_proto::order::PayloadPlace as P;
+    let (kind, target, robot_id, place) = match location {
+        L::Origin { target } => (P::Origin, target.clone(), None, None),
+        L::OnRobot { robot_id } => (P::OnRobot, None, Some(robot_id.to_string()), None),
+        L::Destination { target } => (P::Destination, target.clone(), None, None),
+        L::Named { place } => (P::Named, None, None, Some(place.clone())),
+        _ => (P::Unknown, None, None, None),
+    };
+    probe_proto::order::PayloadLocation {
+        kind: kind as i32,
+        target: target.unwrap_or_default(),
+        robot_id: robot_id.unwrap_or_default(),
+        place: place.unwrap_or_default(),
+    }
 }
 
 /// gRPC `FleetService` backed by the command channel.
