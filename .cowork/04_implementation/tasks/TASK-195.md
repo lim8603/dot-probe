@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#220) — P1 · P2 Done** · 실물 PREEMPT_RT PC 는 Master 가 마련(P5 · P6 전제) |
+| 상태 | **In Progress (#221) — P1 · P2 Done · P3 대부분(교환 · 큐 · 알람 비트맵)** · 실물 PREEMPT_RT PC 는 Master 가 마련(P5 · P6 전제) |
 | 담당 | Forge + Sage |
 | Milestone | 미배정(MS-002 후속) |
 | Intent | INT-003 |
@@ -28,4 +28,6 @@
 - **P3 진행 (#220)** — 교환 도구 `core/probe-runtime/src/exchange.rs`(`d4c78c08`): `latest`(SPSC 트리플 버퍼) · `broadcast`(SPMC — 읽는 쪽마다 트리플 버퍼 칸 · 비실시간 조회는 공용 peek 칸) · 대기 · 할당 · 재시도 없음 · `loom` 전 교차 검사(순서 약화 변이 → Causality violation 확인). 라이브러리 원칙 = 검증된 크레이트 먼저, 아주 가벼운 것만 직접(`triple_buffer` 는 MPL-2.0 이라 직접).
   - 잠금 7곳 → **운영 코드 잠금 0**: 워치 채널 4(자세 · 알고리즘 출력 셋 · `84b1428d`) · 안전 스냅샷(`47f144dd` — 매 주기 `Arc` 할당도 사라짐 · `arc-swap` 퇴장) · 조이스틱 명령(`d439fd40` — 쓰는 권한은 제어 핸들 → 조이스틱 스레드) · 배터리 · 접촉기(`19a9ca1b` — `SafetyInputs::new` 가 `SafetyFeeds` 를 함께 돌려줌, 쓰는 쪽은 하나). 남은 잠금 = 브레이크 스텁(`BrakePort` `&self` 명령 계약 → P7).
   - 주기 대기(`7eb8ffc8`) = 단조 절대 기한(Linux `clock_nanosleep` `TIMER_ABSTIME`) · 놓친 주기는 건너뜀 · 초과는 카운트(첫 번만 로그). 드릴(ignored): 10 ms × 100 tick(일 3 ms) = Linux 컨테이너 **1.000099 s** · Windows 1.0036 s.
-  - 남은 P3: `RobotRuntime::tick` 의 매 tick `Vec` 할당(`tick_into`) · 명령 · 이벤트 큐 → `rtrb` · ADR-079 알람 비트맵(카탈로그와 함께).
+  - **#221** `tick_into`(`22093def` — 이벤트를 콜백으로 넘김 · 대기 버퍼 64 미리 확보) · 명령 · 이벤트 · 내비 목표 큐 → `rtrb` SPSC(`6e99dea4` — 이벤트 큐 1024 · 수신자 복제로 둘이던 소비자를 브리지 하나로 · 가득 참은 카운트 · 첫 번만 로그). Linux(execution tier) 드릴 1.000091 s.
+  - **#221 ADR-079 ① · ②**(`d23b9ff7`): `probe-robot::alarm` — 카탈로그 51(선언 순서 = 코드 번호 = 비트 · 추가만 · 이름 불변) · 활성 비트맵 512칸(64 B · `Copy`) · `AlarmTable`(카탈로그 기본 등급 + 모델 덮어쓰기 · 기동 때 한 번) · `AlarmFilter`(디바운스 — 흔들리는 원천은 통과 못 함 · 해제는 즉시). `SafetyMonitor::check_alarms` 가 원천마다 코드를 세운다(SoC · 온도 단계 · BMS 19 · 접촉기 12 + 융착 · 위반한 인터록 전부 · `ESTOP_REQUESTED` · `STOP_LATCHED` · `CRITICAL_FAULT`) — `check()` 는 그 최고 등급(기존 382 테스트 그대로 통과 = 등급 동일). 안전 스레드 = 원천 모음 → 디바운스 → 표로 등급 → 스냅샷에 비트맵 사본 · 대표 코드 · 브레이크는 `escalation`(코드) + `enforce`. 제어 = 안전 스레드 비트맵을 런타임 것과 합침(해제 전 주기의 `ESTOP_REQUESTED` 는 가림) → **코드마다 한 번** `AlarmRaised` / `AlarmCleared`(같은 알람 반복 없음 · 같은 등급 다른 알람은 따로). `SafetyAlarm { grade }` 퇴장. 안전 루프 패닉 = `SAFETY_LOOP_STOPPED`.
+  - 남은 P3: `PositionUpdated` 매 tick 이벤트(`pose` 최신값 채널과 중복 — 소비처 확인 뒤) · `StartNavigation` 의 `Vec<Waypoint>` 가 실시간 쪽에서 해제됨(경로 버퍼) · 모델 설정(TOML)에서 등급 · 디바운스 덮어쓰기 읽기 · **코드마다 값 칸 하나**(장치 번호 · 측정값 — ADR-079 D2 「장치 번호는 인자」 · ADR-076 코드 + 값, 상위 보고 때). ADR-079 ③ 등급 → 행동 표(Danger 일시정지 · 재개 · 고장 축 파생) · ④ Fleet 보고 · ⑤ 카탈로그 릴리즈 동반은 그 뒤.
