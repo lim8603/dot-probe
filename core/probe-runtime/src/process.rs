@@ -134,8 +134,15 @@ impl RobotProcess {
         let device_manager = DeviceManager::with_shutdown(shutdown.clone());
 
         // 1. Safety thread
-        let safety_handle =
+        let mut safety_handle =
             crate::safety_thread::spawn(config.safety, shutdown.clone(), config.brake);
+        #[expect(
+            clippy::expect_used,
+            reason = "unreachable: a freshly spawned safety thread still holds its feeds and this is their only taker"
+        )]
+        let safety_feeds = safety_handle
+            .take_feeds()
+            .expect("safety feeds should be present");
 
         // 2. Control thread + algorithm threads
         let control_config = ControlThreadConfig {
@@ -145,6 +152,7 @@ impl RobotProcess {
         let mut control_handle = crate::control_thread::spawn(
             control_config,
             safety_handle.inputs.clone(),
+            safety_feeds,
             safety_handle.health.clone(),
             shutdown.clone(),
             localization,

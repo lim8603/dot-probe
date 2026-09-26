@@ -77,111 +77,76 @@ impl Default for SafetyThreadConfig {
     }
 }
 
-/// Shared state that the safety thread reads each cycle.
+/// What the safety thread reads each cycle, shared with every thread that
+/// needs to look at it or raise an E-Stop.
 ///
-/// Updated by the `ControlThread` or `AsyncBridge` with the latest
-/// `BMS` / contactor telemetry. Snapshots are carried as full
-/// [`BatteryStatus`] / [`ContactorBankStatus`] values under independent
-/// mutexes: the safety thread reads at 100 Hz, publishers write at
-/// telemetry rate (typically 10–100 Hz) and hold each mutex only for
-/// the duration of a single struct copy — contention is negligible in
-/// practice, and the `std` primitives avoid pulling in an extra crate.
-///
-/// The estop flag stays on its own atomic since it is only a single
-/// bit and carries no payload.
+/// The battery and contactor snapshots are published by the one holder of
+/// the matching [`SafetyFeeds`] and read without a lock: the safety loop
+/// through a slot of its own, other readers through a peek. The E-Stop is a
+/// single bit any thread may raise, so it stays an atomic.
 pub struct SafetyInputs {
-    battery_status: std::sync::Mutex<BatteryStatus>,
-    contactor_status: std::sync::Mutex<ContactorBankStatus>,
+    battery: crate::exchange::BroadcastHandle<BatteryStatus>,
+    contactor: crate::exchange::BroadcastHandle<ContactorBankStatus>,
     estop_requested: std::sync::atomic::AtomicBool,
     estop_clears: std::sync::atomic::AtomicU64,
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "safety hot path: a poisoned lock means a thread panicked mid-update, so the value behind it is of unknown consistency. Recovering the guard would feed that unknown into the motion gate; failing fast is the documented behaviour."
-)]
+/// The writing ends of a [`SafetyInputs`]: whoever holds them publishes the
+/// battery and contactor snapshots. Wait-free, no lock.
+pub struct SafetyFeeds {
+    battery: crate::exchange::BroadcastWriter<BatteryStatus>,
+    contactor: crate::exchange::BroadcastWriter<ContactorBankStatus>,
+}
+
+/// The safety loop's own read slots.
+pub(crate) struct SafetyReaders {
+    battery: crate::exchange::Subscriber<BatteryStatus>,
+    contactor: crate::exchange::Subscriber<ContactorBankStatus>,
+}
+
+/// Reader slots each input keeps beside its peek slot: the safety loop's.
+const INPUT_READERS: usize = 1;
+
 impl SafetyInputs {
-    /// Construct with an initial scalar `SoC`. Other `BMS` / contactor
-    /// fields start at the permissive [`BatteryStatus::UNKNOWN`] /
+    /// Construct with an initial scalar `SoC`, returning the inputs and the
+    /// feeds that publish into them. Other `BMS` / contactor fields start at
+    /// the permissive [`BatteryStatus::UNKNOWN`] /
     /// [`ContactorBankStatus::UNKNOWN`] baselines so safety degrades
     /// gracefully before any real telemetry frame arrives.
     #[must_use]
-    pub fn new(initial_battery: f64) -> Self {
-        Self {
-            battery_status: std::sync::Mutex::new(battery_status_from_scalar(initial_battery)),
-            contactor_status: std::sync::Mutex::new(ContactorBankStatus::UNKNOWN),
-            estop_requested: std::sync::atomic::AtomicBool::new(false),
-            estop_clears: std::sync::atomic::AtomicU64::new(0),
-        }
+    pub fn new(initial_battery: f64) -> (Self, SafetyFeeds) {
+        let battery =
+            crate::exchange::broadcast(battery_status_from_scalar(initial_battery), INPUT_READERS);
+        let contactor = crate::exchange::broadcast(ContactorBankStatus::UNKNOWN, INPUT_READERS);
+        (
+            Self {
+                battery: battery.handle(),
+                contactor: contactor.handle(),
+                estop_requested: std::sync::atomic::AtomicBool::new(false),
+                estop_clears: std::sync::atomic::AtomicU64::new(0),
+            },
+            SafetyFeeds { battery, contactor },
+        )
     }
 
-    /// Publish a new battery snapshot. Typically called from the
-    /// control thread or async bridge after converting a fresh `BMS`
-    /// telemetry frame via `BatteryStatus::from(&bms_telemetry)`.
-    ///
-    /// # Panics
-    /// Panics if the `battery_status` mutex is poisoned (i.e. another
-    /// thread panicked while holding it) — a fail-fast signal for the
-    /// safety subsystem.
-    pub fn set_battery_status(&self, status: BatteryStatus) {
-        let mut guard = self
-            .battery_status
-            .lock()
-            .expect("SafetyInputs::battery_status mutex poisoned");
-        *guard = status;
+    /// The safety loop's read slots, or `None` if they are already taken.
+    pub(crate) fn readers(&self) -> Option<SafetyReaders> {
+        Some(SafetyReaders {
+            battery: self.battery.subscribe()?,
+            contactor: self.contactor.subscribe()?,
+        })
     }
 
-    /// Read the latest published battery snapshot. Returns a fresh
-    /// [`BatteryStatus`] copy so callers never hold the mutex across
-    /// safety-monitor evaluation.
-    ///
-    /// # Panics
-    /// Panics if the `battery_status` mutex is poisoned.
+    /// Read the latest published battery snapshot once.
     #[must_use]
     pub fn battery_status(&self) -> BatteryStatus {
-        *self
-            .battery_status
-            .lock()
-            .expect("SafetyInputs::battery_status mutex poisoned")
+        self.battery.peek()
     }
 
-    /// Publish a new contactor bank snapshot. Typically called from
-    /// the control thread or async bridge after converting a fresh
-    /// contactor telemetry frame via
-    /// `ContactorBankStatus::from(&contactor_telemetry)`.
-    ///
-    /// # Panics
-    /// Panics if the `contactor_status` mutex is poisoned.
-    pub fn set_contactor_status(&self, status: ContactorBankStatus) {
-        let mut guard = self
-            .contactor_status
-            .lock()
-            .expect("SafetyInputs::contactor_status mutex poisoned");
-        *guard = status;
-    }
-
-    /// Read the latest published contactor bank snapshot. Returns a
-    /// fresh copy to keep the mutex scope minimal.
-    ///
-    /// # Panics
-    /// Panics if the `contactor_status` mutex is poisoned.
+    /// Read the latest published contactor bank snapshot once.
     #[must_use]
     pub fn contactor_status(&self) -> ContactorBankStatus {
-        *self
-            .contactor_status
-            .lock()
-            .expect("SafetyInputs::contactor_status mutex poisoned")
-    }
-
-    /// Scalar setter — delegates to `set_battery_status` using
-    /// a [`BatteryStatus::UNKNOWN`]-derived frame with the given `SoC`.
-    ///
-    /// Kept for simulation runtimes that drive `SoC` directly rather
-    /// than via a full `BMS` telemetry conversion. `NaN` / infinite
-    /// inputs propagate so [`SafetyMonitor`]'s sensor-fail-safe path
-    /// triggers.
-    pub fn set_battery(&self, level: f64) {
-        self.set_battery_status(battery_status_from_scalar(level));
+        self.contactor.peek()
     }
 
     /// Scalar reader — returns the `preferred_soc` field of the
@@ -217,6 +182,41 @@ impl SafetyInputs {
     pub fn is_estop_requested(&self) -> bool {
         self.estop_requested
             .load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl SafetyFeeds {
+    /// Publish a new battery snapshot, typically converted from a fresh `BMS`
+    /// telemetry frame via `BatteryStatus::from(&bms_telemetry)`.
+    pub fn set_battery_status(&mut self, status: BatteryStatus) {
+        self.battery.publish(status);
+    }
+
+    /// Publish a new contactor bank snapshot, typically converted via
+    /// `ContactorBankStatus::from(&contactor_telemetry)`.
+    pub fn set_contactor_status(&mut self, status: ContactorBankStatus) {
+        self.contactor.publish(status);
+    }
+
+    /// Scalar setter — publishes a [`BatteryStatus::UNKNOWN`]-derived frame
+    /// with the given `SoC`.
+    ///
+    /// Kept for simulation runtimes that drive `SoC` directly rather
+    /// than via a full `BMS` telemetry conversion. `NaN` / infinite
+    /// inputs propagate so [`SafetyMonitor`]'s sensor-fail-safe path
+    /// triggers.
+    pub fn set_battery(&mut self, level: f64) {
+        self.set_battery_status(battery_status_from_scalar(level));
+    }
+}
+
+impl SafetyReaders {
+    fn battery_status(&mut self) -> BatteryStatus {
+        self.battery.read()
+    }
+
+    fn contactor_status(&mut self) -> ContactorBankStatus {
+        self.contactor.read()
     }
 }
 
@@ -260,6 +260,7 @@ pub struct SafetyThreadHandle {
     pub(crate) heartbeat: Heartbeat,
     pub(crate) health: SharedHealth,
     pub(crate) inputs: std::sync::Arc<SafetyInputs>,
+    feeds: Option<SafetyFeeds>,
 }
 
 impl SafetyThreadHandle {
@@ -314,6 +315,12 @@ impl SafetyThreadHandle {
         &self.inputs
     }
 
+    /// The feeds that publish battery and contactor snapshots into this
+    /// thread, for the one producer that takes them; `None` once taken.
+    pub fn take_feeds(&mut self) -> Option<SafetyFeeds> {
+        self.feeds.take()
+    }
+
     /// Clone of the shared health cell — exposed so downstream threads can
     /// take their own reader handle without going through the safety-thread
     /// handle every tick.
@@ -363,7 +370,7 @@ impl SafetyThreadHandle {
 #[must_use]
 #[expect(
     clippy::expect_used,
-    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
+    reason = "process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting; fresh inputs always have the loop's read slots. Documented under # Panics."
 )]
 pub fn spawn(
     config: SafetyThreadConfig,
@@ -372,7 +379,11 @@ pub fn spawn(
 ) -> SafetyThreadHandle {
     let heartbeat = Heartbeat::new();
     let (publisher, health) = crate::thread::health_channel();
-    let inputs = std::sync::Arc::new(SafetyInputs::new(1.0));
+    let (inputs, feeds) = SafetyInputs::new(1.0);
+    let inputs = std::sync::Arc::new(inputs);
+    let readers = inputs
+        .readers()
+        .expect("fresh safety inputs have the loop's read slots");
 
     let hb = heartbeat.clone();
     let inp = inputs.clone();
@@ -388,7 +399,15 @@ pub fn spawn(
             crate::realtime::enter_or_stop(crate::realtime::ThreadClass::Safety, &shutdown);
             let mut publisher = publisher;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                safety_loop(config, shutdown.clone(), hb, &mut publisher, inp, brake);
+                safety_loop(
+                    config,
+                    shutdown.clone(),
+                    hb,
+                    &mut publisher,
+                    &inp,
+                    readers,
+                    brake,
+                );
             }));
             if result.is_err() {
                 // Fail-safe: latch EMERGENCY + FULL_STOP envelope, force the
@@ -411,6 +430,7 @@ pub fn spawn(
         heartbeat,
         health,
         inputs,
+        feeds: Some(feeds),
     }
 }
 
@@ -424,7 +444,8 @@ fn safety_loop(
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
     health: &mut HealthPublisher,
-    inputs: std::sync::Arc<SafetyInputs>,
+    inputs: &SafetyInputs,
+    mut readers: SafetyReaders,
     brake: Option<BrakeBinding>,
 ) {
     let timer = TickTimer::from_ms(config.interval_ms);
@@ -454,8 +475,8 @@ fn safety_loop(
         // `clear_estop()`), so mirroring the flag would only create a
         // second source of truth that can drift. The parameter path
         // produces the same worst-wins Emergency without any sync.
-        let battery = inputs.battery_status();
-        let contactor = inputs.contactor_status();
+        let battery = readers.battery_status();
+        let contactor = readers.contactor_status();
         // The count before the flag: see `SafetyInputs::clear_estop`.
         let estop_clears = inputs.estop_clears();
         let estop = inputs.is_estop_requested();
@@ -551,51 +572,51 @@ mod tests {
 
     #[test]
     fn safety_inputs_battery() {
-        let inp = SafetyInputs::new(1.0);
+        let (inp, mut feeds) = SafetyInputs::new(1.0);
         assert!((inp.battery() - 1.0).abs() < 1e-9);
-        inp.set_battery(0.5);
+        feeds.set_battery(0.5);
         assert!((inp.battery() - 0.5).abs() < 1e-9);
     }
 
     #[test]
     fn safety_inputs_set_battery_clamps_out_of_range() {
-        let inp = SafetyInputs::new(1.0);
-        inp.set_battery(1.5);
+        let (inp, mut feeds) = SafetyInputs::new(1.0);
+        feeds.set_battery(1.5);
         assert!((inp.battery() - 1.0).abs() < 1e-9);
-        inp.set_battery(-0.1);
+        feeds.set_battery(-0.1);
         assert!(inp.battery().abs() < 1e-9);
     }
 
     #[test]
     fn safety_inputs_set_battery_preserves_nan() {
-        let inp = SafetyInputs::new(1.0);
-        inp.set_battery(f64::NAN);
+        let (inp, mut feeds) = SafetyInputs::new(1.0);
+        feeds.set_battery(f64::NAN);
         assert!(inp.battery().is_nan());
     }
 
     #[test]
     fn safety_inputs_snapshot_roundtrip() {
-        let inp = SafetyInputs::new(1.0);
+        let (inp, mut feeds) = SafetyInputs::new(1.0);
         let battery = BatteryStatus {
             preferred_soc: 0.42,
             max_cell_temp_c: 38.0,
             charge_state: ChargeState::Discharging,
             ..BatteryStatus::UNKNOWN
         };
-        inp.set_battery_status(battery);
+        feeds.set_battery_status(battery);
         assert_eq!(inp.battery_status(), battery);
 
         let bank = ContactorBankStatus {
             charge_state: Some(ContactorState::Closed),
             ..ContactorBankStatus::UNKNOWN
         };
-        inp.set_contactor_status(bank);
+        feeds.set_contactor_status(bank);
         assert_eq!(inp.contactor_status(), bank);
     }
 
     #[test]
     fn safety_inputs_estop() {
-        let inp = SafetyInputs::new(1.0);
+        let (inp, _feeds) = SafetyInputs::new(1.0);
         assert!(!inp.is_estop_requested());
         inp.request_estop();
         assert!(inp.is_estop_requested());
@@ -634,10 +655,11 @@ mod tests {
     #[test]
     fn detects_low_battery() {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut feeds = handle.take_feeds().expect("feeds");
 
         // Set battery to emergency level
-        handle.inputs.set_battery(0.03);
+        feeds.set_battery(0.03);
 
         // Wait for safety thread to detect
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -682,13 +704,14 @@ mod tests {
         // through to the monitor and raise Emergency without any
         // scalar-battery coupling.
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut feeds = handle.take_feeds().expect("feeds");
 
         let bank = ContactorBankStatus {
             charge_state: Some(ContactorState::Closed),
             ..ContactorBankStatus::UNKNOWN
         };
-        handle.inputs.set_contactor_status(bank);
+        feeds.set_contactor_status(bank);
         std::thread::sleep(std::time::Duration::from_millis(50));
 
         assert_eq!(
@@ -703,7 +726,8 @@ mod tests {
     #[test]
     fn hot_battery_drives_thermal_monitor_demand() {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut feeds = handle.take_feeds().expect("feeds");
 
         let battery = BatteryStatus {
             preferred_soc: 0.8,
@@ -711,7 +735,7 @@ mod tests {
             charge_state: ChargeState::Discharging,
             ..BatteryStatus::UNKNOWN
         };
-        handle.inputs.set_battery_status(battery);
+        feeds.set_battery_status(battery);
         std::thread::sleep(std::time::Duration::from_millis(50));
 
         assert_eq!(handle.safety_grade(), None);
@@ -798,7 +822,8 @@ mod tests {
     #[test]
     fn thermal_runaway_flag_raises_critical_and_evacuate() {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut feeds = handle.take_feeds().expect("feeds");
 
         let battery = BatteryStatus {
             preferred_soc: 0.8,
@@ -807,7 +832,7 @@ mod tests {
             charge_state: ChargeState::Discharging,
             ..BatteryStatus::UNKNOWN
         };
-        handle.inputs.set_battery_status(battery);
+        feeds.set_battery_status(battery);
         std::thread::sleep(std::time::Duration::from_millis(50));
 
         assert_eq!(handle.safety_grade(), Some(AlarmGrade::Critical));

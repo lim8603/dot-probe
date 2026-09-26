@@ -55,7 +55,6 @@
 //! default config (300 000 ms stagnation window, 30 000 ms no-current
 //! window).
 
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -63,7 +62,7 @@ use probe_device::bms::{BmsProtectionFlags, ChargeState};
 use probe_device::contactor::ContactorState;
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus};
 use probe_robot::{AlarmGrade, ChargeDemand, HealthDemand, ServiceDemand, ThermalDemand};
-use probe_runtime::safety_thread::{SafetyInputs, SafetyThreadConfig, SafetyThreadHandle, spawn};
+use probe_runtime::safety_thread::{SafetyFeeds, SafetyThreadConfig, SafetyThreadHandle, spawn};
 use probe_runtime::thread::ShutdownSignal;
 
 /// Overall safety-loop convergence budget. Each scenario gives the 10 ms
@@ -92,24 +91,28 @@ const TRACKER_SEED_SETTLEMENT: Duration = Duration::from_millis(30);
 /// panics mid-scenario.
 struct SafetyTestRig {
     handle: Option<SafetyThreadHandle>,
+    feeds: std::cell::RefCell<SafetyFeeds>,
     shutdown: ShutdownSignal,
 }
 
 impl SafetyTestRig {
     fn spawn() -> Self {
         let shutdown = ShutdownSignal::new();
-        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let feeds = handle
+            .take_feeds()
+            .expect("a fresh safety thread holds its feeds");
         Self {
             handle: Some(handle),
+            feeds: std::cell::RefCell::new(feeds),
             shutdown,
         }
     }
 
-    fn inputs(&self) -> &Arc<SafetyInputs> {
-        self.handle
-            .as_ref()
-            .expect("safety handle is present until Drop runs")
-            .inputs()
+    /// The feeds that publish battery and contactor snapshots into the
+    /// safety thread; the rig is their only holder.
+    fn feeds(&self) -> std::cell::RefMut<'_, SafetyFeeds> {
+        self.feeds.borrow_mut()
     }
 
     fn handle(&self) -> &SafetyThreadHandle {
@@ -222,7 +225,7 @@ fn scenario_battery_drain_contracts_speed_and_envelope() {
     // though — `max_linear_accel = INFINITY` — so the wait condition
     // explicitly pins the cap to the nominal (finite) value to prove
     // the `PowerEnvelope` has actually run at least once.
-    rig.inputs().set_battery_status(discharging_at_soc(0.50));
+    rig.feeds().set_battery_status(discharging_at_soc(0.50));
     wait_until(
         || {
             let env = rig.handle().motion_envelope();
@@ -238,7 +241,7 @@ fn scenario_battery_drain_contracts_speed_and_envelope() {
     // ── Mid-drain: Warning band (0.10–0.20 row of the derate table
     // gives velocity_factor = 0.8; SoC ≤ 0.15 gives Warning grade and
     // Warning demand).
-    rig.inputs().set_battery_status(discharging_at_soc(0.12));
+    rig.feeds().set_battery_status(discharging_at_soc(0.12));
     wait_until(
         || rig.handle().safety_grade() == Some(AlarmGrade::Warning),
         "mid-drain: grade=Warning at SoC 0.12",
@@ -274,7 +277,7 @@ fn scenario_battery_drain_contracts_speed_and_envelope() {
 
     // ── Deep drain: Danger band (SoC < 0.10 gives factor 0.5; SoC ≤
     // 0.08 gives Danger grade and Danger demand).
-    rig.inputs().set_battery_status(discharging_at_soc(0.05));
+    rig.feeds().set_battery_status(discharging_at_soc(0.05));
     wait_until(
         || rig.handle().safety_grade() == Some(AlarmGrade::Danger),
         "deep drain: grade=Danger at SoC 0.05",
@@ -330,14 +333,14 @@ fn scenario_charge_stagnation_raises_charger_demand() {
     // elapsed time). There is no externally visible signal that marks
     // the seed — the demand and grade stay at `None` / `None` either
     // way — so a small fixed settlement window is unavoidable here.
-    rig.inputs().set_battery_status(charging_at(0, 0.50));
+    rig.feeds().set_battery_status(charging_at(0, 0.50));
     thread::sleep(TRACKER_SEED_SETTLEMENT);
 
     // ── Advance past the 5 min stagnation window with flat `SoC` and
     // flat (meaningful-magnitude) current. The stagnation path is the
     // only progress fault that can fire here; the no-current path is
     // refreshed every tick by the non-zero pack current.
-    rig.inputs().set_battery_status(charging_at(300_000, 0.50));
+    rig.feeds().set_battery_status(charging_at(300_000, 0.50));
 
     wait_until(
         || rig.handle().health_demand().service == ServiceDemand::ChargerNotProgressing,
@@ -382,7 +385,7 @@ fn scenario_charge_stagnation_raises_charger_demand() {
 fn scenario_charge_contactor_closed_forces_emergency() {
     let rig = SafetyTestRig::spawn();
 
-    rig.inputs().set_contactor_status(ContactorBankStatus {
+    rig.feeds().set_contactor_status(ContactorBankStatus {
         charge_state: Some(ContactorState::Closed),
         ..ContactorBankStatus::UNKNOWN
     });
@@ -423,7 +426,7 @@ fn scenario_charge_contactor_closed_forces_emergency() {
 fn scenario_thermal_runaway_raises_critical_and_evacuate() {
     let rig = SafetyTestRig::spawn();
 
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         preferred_soc: 0.80,
         max_cell_temp_c: 25.0,
         protection_flags: BmsProtectionFlags::THERMAL_RUNAWAY,
@@ -497,7 +500,7 @@ fn scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag() {
                 expected_grade: Option<AlarmGrade>,
                 expected_thermal: ThermalDemand,
                 note: &str| {
-        rig.inputs().set_battery_status(BatteryStatus {
+        rig.feeds().set_battery_status(BatteryStatus {
             preferred_soc: 0.80,
             max_cell_temp_c: temp_c,
             protection_flags: BmsProtectionFlags::empty(),
@@ -607,7 +610,7 @@ fn scenario_soc_recovery_hysteresis_upward() {
     // so the monitor latches `SocBand::Warning` on the first tick that
     // the safety loop observes. This is the starting point from which
     // the recovery ladder climbs.
-    rig.inputs().set_battery_status(discharging_at_soc(0.10));
+    rig.feeds().set_battery_status(discharging_at_soc(0.10));
     converge_to(
         &rig,
         Some(AlarmGrade::Warning),
@@ -619,7 +622,7 @@ fn scenario_soc_recovery_hysteresis_upward() {
     // 20 = caution threshold), but the hysteresis window is [15, 18)
     // so the monitor must STAY at Warning. This is the core
     // "transient rebound does not clear the alarm" assertion.
-    rig.inputs().set_battery_status(discharging_at_soc(0.17));
+    rig.feeds().set_battery_status(discharging_at_soc(0.17));
     converge_to(
         &rig,
         Some(AlarmGrade::Warning),
@@ -629,7 +632,7 @@ fn scenario_soc_recovery_hysteresis_upward() {
 
     // Step 2: 19 % — past the Warning hysteresis exit (≥ 0.18) so
     // the band releases to Caution. ChargeDemand tracks.
-    rig.inputs().set_battery_status(discharging_at_soc(0.19));
+    rig.feeds().set_battery_status(discharging_at_soc(0.19));
     converge_to(
         &rig,
         Some(AlarmGrade::Caution),
@@ -640,7 +643,7 @@ fn scenario_soc_recovery_hysteresis_upward() {
     // Step 3: 22 % — pure classification would exit to Healthy (22 >
     // 20 = caution threshold), but the Caution hysteresis window is
     // [20, 23) so the band must STAY at Caution.
-    rig.inputs().set_battery_status(discharging_at_soc(0.22));
+    rig.feeds().set_battery_status(discharging_at_soc(0.22));
     converge_to(
         &rig,
         Some(AlarmGrade::Caution),
@@ -650,7 +653,7 @@ fn scenario_soc_recovery_hysteresis_upward() {
 
     // Step 4: 24 % — past the Caution hysteresis exit (≥ 0.23) so
     // the band releases to Healthy. ChargeDemand clears.
-    rig.inputs().set_battery_status(discharging_at_soc(0.24));
+    rig.feeds().set_battery_status(discharging_at_soc(0.24));
     converge_to(
         &rig,
         None,
@@ -697,7 +700,7 @@ fn scenario_critical_releases_to_emergency_on_flag_clear() {
     // Step 0: 65 °C + THERMAL_RUNAWAY flag — flag maps to Critical
     // and the continuous path maps to Emergency; worst-wins surfaces
     // Critical because Critical > Emergency in `AlarmGrade`.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         preferred_soc: 0.80,
         max_cell_temp_c: 65.0,
         protection_flags: BmsProtectionFlags::THERMAL_RUNAWAY,
@@ -714,7 +717,7 @@ fn scenario_critical_releases_to_emergency_on_flag_clear() {
     // Step 1: 65 °C, flag CLEARED — Critical releases, but the
     // continuous thermal path still reads 65 °C which is ≥ 60 so the
     // grade drops only to Emergency, not to `None`.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         preferred_soc: 0.80,
         max_cell_temp_c: 65.0,
         protection_flags: BmsProtectionFlags::empty(),
@@ -730,7 +733,7 @@ fn scenario_critical_releases_to_emergency_on_flag_clear() {
 
     // Step 2: 57 °C — crosses back below Emergency (60) but still
     // within Danger (≥ 55). Fleet-routing stays at `Isolate`.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         preferred_soc: 0.80,
         max_cell_temp_c: 57.0,
         protection_flags: BmsProtectionFlags::empty(),
@@ -749,7 +752,7 @@ fn scenario_critical_releases_to_emergency_on_flag_clear() {
     // (55 − 2, 55] = (53, 55]. 54 is inside so the band STAYS at
     // Danger. This is the thermal equivalent of the SoC hysteresis
     // latch in scenario 6.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         preferred_soc: 0.80,
         max_cell_temp_c: 54.0,
         protection_flags: BmsProtectionFlags::empty(),
@@ -767,7 +770,7 @@ fn scenario_critical_releases_to_emergency_on_flag_clear() {
     // the band releases to Warning. Fleet axis stays `Isolate`
     // because its threshold is ≥ 50: safety grade thresholds and
     // ThermalDemand thresholds live on different knobs.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         preferred_soc: 0.80,
         max_cell_temp_c: 52.0,
         protection_flags: BmsProtectionFlags::empty(),
@@ -808,7 +811,7 @@ fn scenario_multi_axis_mix_calibration_and_charger_not_progressing() {
     // Seed the progress tracker at ts = 0 with CALIBRATION_INVALID
     // set and charging current flowing. Same settlement pattern as
     // scenario 2.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         timestamp_ms: 0,
         preferred_soc: 0.50,
         pack_current_a: -5.0,
@@ -821,7 +824,7 @@ fn scenario_multi_axis_mix_calibration_and_charger_not_progressing() {
     // Advance past the 5 min stagnation window while keeping the
     // calibration flag asserted. Both signals now drive the safety
     // loop concurrently.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         timestamp_ms: 300_000,
         preferred_soc: 0.50,
         pack_current_a: -5.0,
@@ -872,7 +875,7 @@ fn scenario_battery_state_blocks_motion_release_timing() {
     // Step 0: PreCharging — interlock fires, grade=Emergency.
     // Battery is otherwise healthy (80 % SoC, 25 °C) so the ONLY
     // source of Emergency is the interlock rule.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         preferred_soc: 0.80,
         charge_state: ChargeState::PreCharging,
         ..BatteryStatus::UNKNOWN
@@ -887,7 +890,7 @@ fn scenario_battery_state_blocks_motion_release_timing() {
     // Step 1: Idle — interlock releases; no other alarm source is
     // active, so the grade must clear to None. A sticky re-evaluation
     // shared with the SoC band would keep Emergency asserted here.
-    rig.inputs().set_battery_status(BatteryStatus {
+    rig.feeds().set_battery_status(BatteryStatus {
         preferred_soc: 0.80,
         charge_state: ChargeState::Idle,
         ..BatteryStatus::UNKNOWN

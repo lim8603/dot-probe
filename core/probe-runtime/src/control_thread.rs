@@ -174,6 +174,7 @@ impl ControlThreadHandle {
 pub fn spawn(
     config: ControlThreadConfig,
     safety_inputs: std::sync::Arc<crate::safety_thread::SafetyInputs>,
+    safety_feeds: crate::safety_thread::SafetyFeeds,
     health: SharedHealth,
     shutdown: ShutdownSignal,
     localization: Box<dyn LocalizationPort>,
@@ -252,6 +253,7 @@ pub fn spawn(
             control_loop(
                 config,
                 safety_inputs,
+                safety_feeds,
                 health,
                 ctrl_shutdown,
                 hb,
@@ -302,6 +304,7 @@ enum NavGoalCommand {
 fn control_loop(
     config: ControlThreadConfig,
     safety_inputs: std::sync::Arc<crate::safety_thread::SafetyInputs>,
+    mut safety_feeds: crate::safety_thread::SafetyFeeds,
     mut health: HealthReader,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
@@ -382,7 +385,7 @@ fn control_loop(
         }
 
         // 6. Update battery in SafetyInputs (for SafetyThread to read)
-        safety_inputs.set_battery(runtime.battery());
+        safety_feeds.set_battery(runtime.battery());
 
         // 7. Publish current pose
         let pose = Pose::new(runtime.x(), runtime.y(), runtime.theta());
@@ -654,12 +657,14 @@ mod tests {
     #[test]
     fn spawn_and_shutdown() {
         let shutdown = ShutdownSignal::new();
-        let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
         let handle = spawn(
             test_config(),
             safety_inputs,
+            safety_feeds,
             health,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
@@ -678,12 +683,14 @@ mod tests {
     #[test]
     fn command_initialize() {
         let shutdown = ShutdownSignal::new();
-        let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
         let handle = spawn(
             test_config(),
             safety_inputs,
+            safety_feeds,
             health,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
@@ -731,9 +738,11 @@ mod tests {
         use crate::joystick_thread::JoystickCommand;
 
         let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         let mut handle = spawn(
             test_config(),
-            std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0)),
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
             crate::thread::health_channel().1,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
@@ -785,12 +794,14 @@ mod tests {
     #[test]
     fn pose_published() {
         let shutdown = ShutdownSignal::new();
-        let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
         let mut handle = spawn(
             test_config(),
             safety_inputs,
+            safety_feeds,
             health,
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
@@ -832,7 +843,7 @@ mod tests {
         use probe_robot::{AlarmGrade, RobotFaultState};
 
         let shutdown = ShutdownSignal::new();
-        let safety = crate::safety_thread::spawn(
+        let mut safety = crate::safety_thread::spawn(
             crate::safety_thread::SafetyThreadConfig::default(),
             shutdown.clone(),
             None,
@@ -840,6 +851,7 @@ mod tests {
         let handle = spawn(
             test_config(),
             safety.inputs().clone(),
+            safety.take_feeds().expect("feeds"),
             safety.health.clone(),
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
@@ -892,12 +904,14 @@ mod tests {
         use probe_robot::types::Waypoint;
 
         let shutdown = ShutdownSignal::new();
-        let safety_inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0));
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (mut publisher, health) = crate::thread::health_channel();
 
         let handle = spawn(
             test_config(),
             safety_inputs,
+            safety_feeds,
             health.clone(),
             shutdown.clone(),
             Box::new(StubLocalization::new(Pose::ORIGIN)),
