@@ -450,6 +450,7 @@
       "solution_forceStop": "Force-stop software",
       "fleet_override": "Turn fleet objects off and on",
       "fleet_configRetention": "Fleet retention settings",
+      "fleet_withdrawWorld": "Withdraw a world swap",
       "settings_write": "Change global settings",
       "simulation_read": "View simulation"
     }

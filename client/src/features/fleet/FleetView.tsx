@@ -65,6 +65,8 @@ import {
   type SettleOutcome,
 } from './heldApi';
 import { hasRobot, oldestHeldMinutes } from './heldText';
+import WorldSwapBand from './WorldSwapBand';
+import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
@@ -330,6 +332,8 @@ export default function FleetView() {
   // Missions held because their robot may carry the payload (TASK-169). Current state only, refreshed
   // on the same cycle; `null` = not received (or the server has no such surface), which hides it.
   const [held, setHeld] = useState<HeldMission[] | null>(null);
+  // A reserved world swap and what it waits on (ADR-039 Amendment 4); null = none known.
+  const [world, setWorld] = useState<WorldSwapStatus | null>(null);
   // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
   // overwrite newer counts, so each request is numbered and only the latest is applied.
   const opsSeqRef = useRef(0);
@@ -358,6 +362,13 @@ export default function FleetView() {
       })
       .catch(() => {
         if (!stale()) setHeld(null);
+      });
+    fetchWorldStatus(token)
+      .then((next) => {
+        if (!stale()) setWorld(next);
+      })
+      .catch(() => {
+        if (!stale()) setWorld(null);
       });
   }, [opsBase, dispatch]);
   useEffect(() => {
@@ -727,6 +738,12 @@ export default function FleetView() {
     },
     [refreshOpsCounts],
   );
+  const withdrawSwap = useCallback(async () => {
+    const token = currentAuthToken();
+    if (!token) throw new Error('no session');
+    await withdrawWorld(token);
+    refreshOpsCounts();
+  }, [refreshOpsCounts]);
   // The KPI cell opens the held list: the order lane, its held filter, the panel expanded.
   const openHeld = useCallback(() => {
     dispatch(feedFilterChanged('order'));
@@ -860,6 +877,15 @@ export default function FleetView() {
       {/* Map and operations panel */}
       <Stack direction="row" spacing={1.5} sx={{ flex: 1, minHeight: 0 }}>
         <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
+          {/* Live only: a reservation is current state, not recorded for rewind. */}
+          {!frame && live && world?.reserved && (
+            <WorldSwapBand
+              status={world}
+              robotName={stripRobotName}
+              onSelectRobot={handleSelectRobot}
+              onWithdraw={withdrawSwap}
+            />
+          )}
           <FleetMap
             solutionId={live?.id ?? null}
             mapId={live?.mapId ?? null}

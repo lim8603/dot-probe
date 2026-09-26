@@ -172,6 +172,19 @@
     "view": "查看异常等待订单",
     "openInPanel": "在运营面板中打开"
   },
+  "world": {
+    "reserved": "世界替换等待",
+    "waiting": "等待中",
+    "kinds": {
+      "mission": "任务",
+      "charging": "充电",
+      "moving": "移动"
+    },
+    "soon": "即将替换",
+    "withdraw": "撤回预约",
+    "withdrawLine": "放弃预约的世界，继续使用当前世界。",
+    "failed": "未能撤回 — {{reason}}"
+  },
   "status": {
     "Ready": "就绪",
     "Working": "作业中",

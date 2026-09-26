@@ -172,6 +172,19 @@
     "view": "View held order",
     "openInPanel": "Open in panel"
   },
+  "world": {
+    "reserved": "World swap pending",
+    "waiting": "Waiting on",
+    "kinds": {
+      "mission": "Mission",
+      "charging": "Charging",
+      "moving": "Moving"
+    },
+    "soon": "Swapping shortly",
+    "withdraw": "Withdraw",
+    "withdrawLine": "Drop the reserved world and keep the current one.",
+    "failed": "Could not withdraw — {{reason}}"
+  },
   "status": {
     "Ready": "Ready",
     "Working": "Working",

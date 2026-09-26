@@ -172,6 +172,19 @@
     "view": "예외 대기 주문 보기",
     "openInPanel": "운영 패널에서 열기"
   },
+  "world": {
+    "reserved": "월드 교체 대기",
+    "waiting": "기다리는 것",
+    "kinds": {
+      "mission": "임무",
+      "charging": "충전",
+      "moving": "이동"
+    },
+    "soon": "곧 바뀝니다",
+    "withdraw": "예약 철회",
+    "withdrawLine": "예약한 월드를 버리고 지금 월드로 계속합니다.",
+    "failed": "철회하지 못했습니다 — {{reason}}"
+  },
   "status": {
     "Ready": "준비",
     "Working": "작업중",

@@ -1,6 +1,5 @@
-import { recoverSession } from '../../api/client';
 import type { components } from '../../api/generatedFleet';
-import { fleetHttpBase } from './orderApi';
+import { fleetRequest as send } from './fleetRest';
 
 /**
  * Held missions (TASK-169): a mission whose robot may carry its payload stops without ending its
@@ -16,25 +15,6 @@ export type SettleOutcome = 'delivered' | 'returned_to_origin' | 'elsewhere' | '
 
 /** A held mission with no robot bound: held across a restart before any robot took it. */
 export const NIL_ROBOT = '00000000-0000-0000-0000-000000000000';
-
-/** Sends one request, reviving an expired access token once through the shared refresh. */
-async function send(path: string, token: string, init: RequestInit = {}): Promise<Response> {
-  const call = (bearer: string) =>
-    fetch(`${fleetHttpBase()}${path}`, {
-      ...init,
-      headers: { ...init.headers, Authorization: `Bearer ${bearer}` },
-    });
-  let response = await call(token);
-  if (response.status === 401) {
-    const fresh = await recoverSession();
-    if (fresh) response = await call(fresh);
-  }
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new Error(detail || `HTTP ${response.status}`);
-  }
-  return response;
-}
 
 /** The missions held right now. */
 export async function fetchHeldMissions(token: string): Promise<HeldMission[]> {

@@ -55,6 +55,12 @@ export type Permission =
    */
   | 'fleet:configRetention'
   /**
+   * Withdrawing a world swap the fleet has reserved, so it keeps the current world. Administrator
+   * and above, matching the fleet server's `role_at_least_administrator`. Everyone sees what the swap
+   * waits on. See ADR-039 Amendment 4.
+   */
+  | 'fleet:withdrawWorld'
+  /**
    * Changing Solution server-wide settings such as the default batch-create prefix.
    * Administrator and above; the server applies the master-data write layer
    * (`require_master_write`). Every role can read them.
@@ -94,6 +100,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'solution:promote': 'administrator',
   'simulation:read': 'administrator',
   'fleet:configRetention': 'administrator',
+  'fleet:withdrawWorld': 'administrator',
   'settings:write': 'administrator',
   // Top of the ladder: even administrator does not reach these.
   'solution:package:register': 'developer',

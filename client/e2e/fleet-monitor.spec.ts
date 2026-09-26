@@ -1415,7 +1415,7 @@ const CORS = {
  */
 async function mockHeld(page: Page, rows: typeof HELD_ROWS) {
   const acts: Array<{ path: string; body: unknown }> = [];
-  await page.route('**/missions/**', (route) => {
+  await page.route(/:8081\/missions\//, (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const path = new URL(request.url()).pathname;
@@ -1518,7 +1518,6 @@ test('held missions - a locked robot says so in the roster and its popup, and bo
   await locked.click();
   const popupRow = page.locator(`[data-popup-held="${HELD_ROWS[0].mission_id}"]`);
   await expect(popupRow).toContainText(HELD_ROWS[0].external_id);
-  await page.screenshot({ path: 'test-results/held-lock-map.png' });
 
   await popupRow.click();
   const opsPanel = page.getByRole('region', { name: ko.ops.title });
@@ -1528,4 +1527,47 @@ test('held missions - a locked robot says so in the roster and its popup, and bo
   await page.locator('[data-chip="robot"]').click();
   await roster.locator('[data-roster-held]').first().click();
   await expect(opsPanel.locator('[data-held]')).toHaveCount(3);
+});
+
+// ── World swap wait (ADR-039 Amendment 4) ───────────────────────────────────────────────
+
+test('world swap - the band shows what it waits on, and withdrawing drops it', async ({ page }) => {
+  const world = {
+    current_hash: 'a1b2c3d4e5f60718',
+    reserved: true,
+    reserved_hash: '7c41e2a9deadbeef',
+    blocking_missions: ['8f2a10b1-0000-0000-0000-000000000000'],
+    charging_robots: [FAULT_ROBOT.robot_id],
+    parking_robots: [],
+  };
+  const withdrawn: string[] = [];
+  // Fleet's surface only: a glob like `**/world**` would also catch the app's own `worldApi.ts` module.
+  await page.route(/:8081\/world(\/withdraw)?$/, (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    if (request.method() === 'POST') {
+      withdrawn.push(new URL(request.url()).pathname);
+      world.reserved = false;
+      world.reserved_hash = null as unknown as string;
+      world.blocking_missions = [];
+      world.charging_robots = [];
+      return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: '{}' });
+    }
+    return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(world) });
+  });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  const band = page.locator('[data-world-band]');
+  await expect(band).toContainText(ko.world.reserved);
+  await expect(band).toContainText('a1b2c3d4 → 7c41e2a9');
+  await expect(band.locator('[data-world-wait="mission"]')).toContainText('8f2a10b1');
+  // A robot it waits on is named by its serial and selects that robot.
+  await band.locator('[data-world-wait="charging"]').click();
+  await expect(page.getByText('E2E-AMR-002').first()).toBeVisible();
+
+  await band.locator('[data-world-withdraw]').click();
+  await page.getByRole('dialog').getByRole('button', { name: ko.world.withdraw }).click();
+  await expect(band).toHaveCount(0);
+  expect(withdrawn).toEqual(['/world/withdraw']);
 });

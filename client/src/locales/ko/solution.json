@@ -450,6 +450,7 @@
       "solution_forceStop": "소프트웨어 강제 종료",
       "fleet_override": "관제 객체 끄기 · 켜기",
       "fleet_configRetention": "관제 보존 설정",
+      "fleet_withdrawWorld": "월드 교체 예약 철회",
       "settings_write": "전역 설정 변경",
       "simulation_read": "시뮬레이션 조회"
     }
