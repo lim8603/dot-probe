@@ -142,7 +142,7 @@ Master 질문 「주문 하나에 미션이 여럿이면?」 · 「큰 짐을 �
 | 출발지로 되돌림 | 원래 종결 상태 | 출발 포트 | 잠금 해제 |
 | 다른 위치(지정) | 원래 종결 상태 | 지정 위치(포트 > 설비 > 자유 글) | 잠금 해제 |
 | 모름으로 종결 | 원래 종결 상태 | 모름 | 잠금 해제 |
-| 다시 운반(관제) | 보고 없음(진행 계속) | — | 남은 구간을 새 도착지로 바꿔 같은 로봇이 이어 간다 → 정상 완료 흐름 |
+| 다시 운반(관제) | 가는 동안 없음(진행 계속) · 도착하면 정리와 같은 규칙 — 원래 도착지 = `COMPLETED` · 그 밖 = 원래 종결 상태 | 도착한 자리 | 남은 구간(이동 하나)을 새 자리로 바꿔 같은 로봇이 이어 간다. 적재 · 하역이 남았으면 안 된다(정리만). 상위 취소 · 기한 초과 주문도 된다(되돌려 놓기) · 도중에 다시 멈추면 같은 보류 종결로 다시 예외 대기 (#221) |
 | (상위 취소가 보류 중 주문에 옴) | 취소됨 | 모름(상위가 처리) | 잠금 해제 |
 
 「원래 종결 상태」 = 예외 대기로 들어올 때 보류해 둔 것(태스크 실패 → `Failed` · 상위 취소 → `Cancelled` · 기한 → `DeadlineExceeded`).
@@ -215,7 +215,7 @@ sequenceDiagram
 | 예외 상태 상위 보고 | 알리지 않음 / `ORDER_EXCEPTION` 으로 알림 | 알리지 않음 | PROP-007 Q3 |
 | 정지 때 예외 대기 | 승계 / 대기 | 승계 | §5 (Master #217 Q3) |
 
-자리 = **`InitFleet.policy_json`**(Solution 이 이미 저장하는 칸 · 지금 빈 문자열을 보낸다) — 현장 성질이므로 솔루션 정책이다(ADR-035 옵션 4 판정과 같다). 이 옵션들이 `policy_json` 의 첫 소비자가 되어 이월 **B12 `policy`** 를 푼다. 모르는 키는 무시 · 없으면 기본값. 「정지 때 예외 대기」는 정지하는 솔루션의 정책을 따른다.
+자리 = **`InitFleet.policy_json`** 의 `payload_hold` 객체 — `min_grade` · `exception_report`(`silent` · `notify`) · `on_stop`(`inherit` · `wait`). Solution 이 저장된 정책을 싣고 Fleet 이 인계 때 읽는다(#221 · 아는 키에 어휘 밖 값 = `INVALID_ARGUMENT`). Fleet 이 혼자 재시작하면 인계가 다시 오지 않아 기본값으로 돈다 — S0 뒤 남은 것 ⑦ 과 같은 공백(Solution 이 Fleet epoch 변화를 보고 `InitFleet` 을 다시 보내면 함께 풀린다). 처음 자리 설명 — 현장 성질이므로 솔루션 정책이다(ADR-035 옵션 4 판정과 같다). 이 옵션들이 `policy_json` 의 첫 소비자가 되어 이월 **B12 `policy`** 를 푼다. 모르는 키는 무시 · 없으면 기본값. 「정지 때 예외 대기」는 정지하는 솔루션의 정책을 따른다.
 
 ---
 
@@ -243,11 +243,11 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 | **S0** | **오더를 잃지 않는다(F11) = [ADR-077](../../03_design_artifacts/adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) 구현** — 관제 TimescaleDB `ledger`(`orders` · `order_events`) · 적고 나서 수락 · 「바뀐 주문 집합」 원장 작업자 · outbox(커밋된 이벤트만 Redis · 상위 · 재발행) · 재시작 재적재 + 현재 상태 재보고 · 끝난 주문 메모리 퇴장(B82) · DB 없으면 접수 거절 · `history` 이관 · Redis 시간 trim · 키 유지. 세부 조각은 착수 때 | 재시작 드릴에서 진행 · 대기 · 끝난 주문이 모두 보고 · 조회된다 · DB 끊김 중 접수 거절 · 복귀 뒤 미발행 재발행 |
 | **S1** ✅ `ad74f681` · `54c8c036` (#218) | Fleet 판단 + 예외 대기 + 잠금 — 미션이 끝나는 한 곳 · `EndReason` · 할당 · 충전 · 교체 전 이동 제외 · 곁가지 F5(충전이 결속 무시) · `Dispatched` 에서 온 실패가 조용히 버려지는 구멍(실사 10번) 확인 · 영속 스냅샷에 실림 | TASK-169 DoD 음성 둘 · 회수 예외 |
 | **S2** ✅ #218 | 상위 보고 두 칸 — proto `OrderStatus.payload_location` · `end_reason` · 포트 `OrderStatusReport` · Fleet 매핑(모르는 상태 폴백 점검) · order-sim 소비 · 원장 `end_reason` · `payload_location` 열 채움. 콘솔 `OrderLive` 표시는 S5 로 | 완료 · 자동종결 · 사람 종결 보고에 위치와 사유 |
-| **S3** ✅ `0db3bdc7` (#218 · `policy_json` 소비는 남음 — 최저 등급은 코어 설정만) | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |
-| **S4** ✅ `0db3bdc7` (#218 · 「다시 운반」 · 정지 대기 옵션은 남음) | 사람 종결 · 다시 운반 — REST 두 개(`resume` · `settle`) · 이벤트(`sub` · `role`) · 상위 취소가 보류 주문에 올 때 · 정지 승계 / 대기 · 월드 교체(§5) | DoD 양성 · 해소 경로 · 주체 기록 · 승계 |
+| **S3** ✅ `0db3bdc7` (#218) · `policy_json` 첫 소비 ✅ #221 | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |
+| **S4** ✅ `0db3bdc7` (#218) · 「다시 운반」 · 정지 대기 옵션 ✅ #221 | 사람 종결 · 다시 운반 — REST 두 개(`resume` · `settle`) · 이벤트(`sub` · `role`) · 상위 취소가 보류 주문에 올 때 · 정지 승계 / 대기 · 월드 교체(§5) | DoD 양성 · 해소 경로 · 주체 기록 · 승계 |
 | **S4b** ✅ `846d8121` (#221) | 조작 입구를 미션으로(§2-b · #219) — `POST /missions/{id}/resume` · `settle` · 목록 행 = 미션 · openapi 재생성 · 테스트 · 코어 조작을 미션 키로(주문 키 조작 `held_missions_of` 걷음) | fleet serve 스위트 · openapi 일치 |
-| **S5** ✅ #221 (`2f5b1b97` 목록 · 다이얼로그 · KPI · `0200047f` 짐 잠금 · `306fac93` 월드 교체 대기 · `89fe6349` 관제 정지 중 · 사유 통계는 원장 집계 API 뒤) | 콘솔 — 예외 대기 목록 · 정리 다이얼로그 · 잠금 표시 · 재개 버튼 · 사유 통계. **디자인 요청 먼저** | tsc · eslint · vitest · e2e |
-| **S6** | 문서 — ADR-035 Am.1 · ADR-051 D1 기본값 확정 기록 · ADR-034 정정 · order-sim `InFlight` 주석 둘(`lib.rs:425` · `:835`) · 콘솔 주석 「bulk mission cancel exists only over gRPC」 정정 | — |
+| **S5** ✅ #221 (`2f5b1b97` 목록 · 다이얼로그 · KPI · `0200047f` 짐 잠금 · `306fac93` 월드 교체 대기 · `89fe6349` 관제 정지 중) · 원장 집계 API ✅ #221 · 화면 둘(다시 운반 · 사유 통계) = 디자인 요청 31 | 콘솔 — 예외 대기 목록 · 정리 다이얼로그 · 잠금 표시 · 재개 버튼 · 사유 통계. **디자인 요청 먼저** | tsc · eslint · vitest · e2e |
+| **S6** ✅ #221 | 문서 — ADR-035 Am.1 · ADR-051 D1 기본값 확정 기록(#217 에 이미) · ADR-034 정정 · order-sim `InFlight` 주석 둘 · 콘솔 주석 「bulk mission cancel exists only over gRPC」 정정(그런 RPC 는 없다) · 로케일 「배차 전 / 운반 중 취소」 → 「할당 전 / 뒤」 · `interface_contract` `OrderState` 5~8 · `payload_hold` 표 | — |
 
 ### S0 조각 (ADR-077 구현 · #217)
 

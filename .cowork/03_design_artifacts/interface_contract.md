@@ -216,7 +216,7 @@ message InitFleetRequest {
   string solution_id = 2;
   bytes world_pack = 3;          // World Pack 바이너리
   string world_pack_hash = 4;
-  string policy_json = 5;
+  string policy_json = 5;        // 솔루션 정책 문서 · 관제는 `payload_hold` 객체를 읽는다(TASK-169 · 아래)
   EnvironmentProfile profile = 6;
   repeated RobotConfig robot_configs = 7;
 }
@@ -436,8 +436,20 @@ enum OrderState {
   ORDER_COMPLETED = 2;
   ORDER_PARTIALLY_COMPLETED = 3;
   ORDER_FAILED = 4;
+  ORDER_REJECTED = 5;            // 접수 거절 — 아무것도 시작하지 않음(ADR-034)
+  ORDER_CANCELLED = 6;           // 상위 취소
+  ORDER_DEADLINE_EXCEEDED = 7;   // 운반물 노출 기한 초과
+  ORDER_EXCEPTION = 8;           // 예외 대기 — 끝이 아니다. 현장 정책이 켤 때만 보낸다(TASK-169)
 }
 ```
+
+**현장 옵션 — `policy_json` 의 `payload_hold` (TASK-169 §6).** 모르는 키는 무시하고 없는 키는 기본값이다. 아는 키에 어휘 밖 값이 오면 `InitFleet` 이 `INVALID_ARGUMENT` 로 거절한다(오타가 기본값으로 조용히 돌지 않게).
+
+| 키 | 값 | 기본 | 뜻 |
+|---|---|---|---|
+| `min_grade` | `L1` · `L2` · `L3` | `L2` | 운반물이 로봇 위에 그대로 있다고 사실로 인정할 최저 근거(ADR-035). `L3` 면 원인이 풀릴 때 스스로 재개 |
+| `exception_report` | `silent` · `notify` | `silent` | `notify` = 예외 대기에 들 때 `ORDER_EXCEPTION`(사유 · 운반물 위치 동봉), 다시 돌 때 `ORDER_PROCESSING` |
+| `on_stop` | `inherit` · `wait` | `inherit` | 정상 정지가 예외 대기를 기다리는가. 즉시 정지는 늘 승계 |
 
 ---
 

@@ -9,6 +9,7 @@
 ## 상태
 Accepted
 **수용 시점 (2026-09-25 #217)** — 「큐에 넣음 = 수용」은 「원장에 적음 = 수용」으로 좁혀진다 → [ADR-077](ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) ②.
+**`CancelKind` 정정 철회 (2026-09-25 #217 · ADR-035 Amendment 1)** — ADR-035 승인 3 의 `CancelKind::Unknown` 은 추가하지 않는다. `CancelKind` 는 「할당 전 / 뒤」 단계만 말하고(`InFlight` = 로봇이 할당됨 · 운반물을 싣고 있다는 뜻이 아니다), 끝난 까닭은 `EndReason`, 운반물 위치는 `payload_location` 이 따로 말한다.
 
 ## 날짜
 2026-08-01
