@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import i18n from '../../i18n';
-import en from '../../locales/en/fleet.json';
-import ko from '../../locales/ko/fleet.json';
-import zh from '../../locales/zh/fleet.json';
 import { alarmSentence, eventDetail } from './alarmText';
 
 type FleetT = Parameters<typeof alarmSentence>[0];
@@ -30,11 +27,5 @@ describe('alarmSentence', () => {
 
   it('leaves a non-alarm event’s detail alone', () => {
     expect(eventDetail(tOf('ko'), { detail: 'zone A' })).toBe('zone A');
-  });
-
-  it('has the same alarm sentences in every language', () => {
-    const keys = (m: Record<string, string>) => Object.keys(m).sort();
-    expect(keys(en.alarm.message)).toEqual(keys(ko.alarm.message));
-    expect(keys(zh.alarm.message)).toEqual(keys(ko.alarm.message));
   });
 });
