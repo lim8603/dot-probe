@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#218)** — 결정 모두 확정 · R0 · R1 · R2 Done · 다음 = R3 · R4 · R12 |
+| 상태 | **In Progress (#218)** — 결정 모두 확정 · R0 · R1 · R2 · R3 Done · 다음 = R4 · R12 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
@@ -337,12 +337,12 @@ D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 �
 | R0 ✅ | 부팅 월드 없이 복원된 일이 있을 때 인계 월드가 예약으로만 들어가던 결함 — `637287da` | 코어 테스트(옛 코드 실패 확인) |
 | R1 ✅ #218 | 실행 기록 표(`0002_fleet_runs`) · 부팅 ① 기록(부팅 때 · 늦게 닿을 때) · 비정상 종료 알람 `fleet_unclean_stop` · `fleet-epoch` = 실행 epoch — 실물 두 번 기동(강제 종료 사이)으로 확인. 서비스 상태 기록(`note_service`)은 소비자인 R3 과 함께 · 적재물 기한 앵커는 R1b | 원장 스위트 |
 | R2 ✅ #218 | 부팅 단계(`BootPhase` = 인계 대기 · 되찾기 · 서비스) — 코어가 인계 전에는 주문을 들이지 않고(큐에 남음 · `FleetNotReady` 로 거절하지 않음) 할당 · 충전 사이클도 멈춤 · claim window 는 인계 시각부터 · 런타임이 인계 기한(`FLEET_HANDOVER_DEADLINE_SECS` 기본 30 · 단조 시계)을 재고 부팅 월드가 있으면 진행, 없으면 `fleet_handover_overdue` 알람 뒤 계속 대기 · 관제 루프가 단계를 `watch` 로 게시 → gRPC `SubmitOrder` `UNAVAILABLE`(`fleet is starting…`) · `POST /orders` 503 · `GET /status`(단계 · epoch · 호스트 · 버전 · 서비스 중 솔루션 · 기한 초과). 재시작 드릴은 R3 뒤(인계 요청 없이는 현장 구성이 인계를 받지 못한다) | fleet serve 스위트 · 변이 3건 |
-| R3 | 인계 요청 — proto `RequestHandover` · Solution 응답(Running → `InitFleet` · Stopping → + `ShutdownFleet` · 없음) · 재시도 · 기한 | Solution · Fleet 스위트 · e2e |
+| R3 ✅ #218 | 인계 요청 — proto `FleetSignalService.RequestHandover`(epoch · 직전 서비스 솔루션) · Solution `fleet_handover`(직전이 Running → 그것 · Stopping → `InitFleet` + `ShutdownFleet` · 그 밖 → 가장 최근 Running · 없으면 `HANDOVER_NONE`, 인계를 마치고 답) · Fleet `handover`(1 s 두 배 30 s 재시도 · 없음 → Released 로 서서 접수 엶) · 실행 기록에 서비스 기록(`serving_solution` · `stop_state` · `world_hash`, 원장이 늦으면 5 s 재시도) · **로컬 스택 드릴**: 기동 = `last=None` → 최근 Running 인계 · `-RestartFleet` = 비정상 종료 알람 + `last=직전 솔루션` → 1.7 s 에 인계 · 되찾기 창은 인계 뒤 60 s | Solution · Fleet 스위트 · 드릴 |
 | R4 | 종료 시퀀스 — 신호(Unix · Windows 서비스) · 접수 닫기 · outbox 비우기 · 깨끗한 종료 기록 · 기한 | 스위트 · 로컬 스택 드릴(정상 종료 / kill 둘 다) |
 | R5 | 드릴 — mTLS 스택에서 주문을 넣는 중 Fleet 정상 종료 · kill 각각 → 인계 · 되찾기 · 집계 일치 | 드릴 기록 |
 | R6 | 콘솔 — 부팅 단계 · 비정상 종료 · 호스트 전환 알람 표시(디자인 요청) | tsc · eslint · vitest · e2e |
 | R7 | 활성 리스 — 원장 잠금 · ⓪ 대기 단계 · 리스를 잃으면 스스로 멈춤(이중화 구성만) · 실행 기록에 호스트 | 원장 스위트 · 두 프로세스 테스트(한쪽만 제어) |
-| R8 | 이중화 드릴 — 두 호스트(또는 두 프로세스 + 가상 주소) · 메인 kill → 백업 승격 · 로봇 재접속 · 주문 집계 일치 · 네트워크 분리(메인이 DB 만 잃음) → 메인이 멈춤 | 드릴 기록 |
+| R8 | 이중화 드릴 — 두 호스트(또는 두 프로세스 + 가상 주소 · **Master #218: 백업 호스트를 `fleet-backup` 도커 컨테이너로 세우고 그 안에 에이전트를 설치해 에이전트 · Fleet 이중화를 함께 시험** — 망 분리는 `docker network disconnect` 로 흉내, 방식 b 는 컨테이너마다 DB · 동기 복제. Linux 컨테이너라 Windows 서비스 정지 · UPS(R13)는 여기서 못 본다) · 메인 kill → 백업 승격 · 로봇 재접속 · 주문 집계 일치 · 네트워크 분리(메인이 DB 만 잃음) → 메인이 멈춤 | 드릴 기록 |
 | R9 | 배포 문서 — 두 호스트 설치 · 인증서 SAN · 시간 동기화(TASK-194) · 원장 DB 배치 a/b · 상용 이중화 연동(시작/정지 = 시퀀스, 감시 = `GET /status`) | 문서 |
 | R10 | 자동 전환(builtin) — 감시자 리스(Solution) · 하트비트 망 둘 · 스스로 멈춤 · `FLEET_HA` | 두 프로세스 + 감시자 테스트 · 드릴 |
 | R11 | 관제마다 자기 DB — 동기 복제 설정 · 승격(`pg_promote`) · 뒤처짐 감시 · 복귀(다시 받기) | 두 DB 드릴(전환 전후 `seq` 연속 · 유실 0) |
