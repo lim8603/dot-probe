@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#222)** — 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md)) · R0~R4 · R7 · R12 Done · 다음 = R8 이중화 드릴 · R5 드릴 · R6 콘솔 |
+| 상태 | **In Progress (#223)** — 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md)) · R0~R4 · R7 · R8 · R12 Done · 다음 = R10 자동 전환 · R5 드릴 · R6 콘솔 · 열린 질문 = SW 오류 때 활성 자리(§17) |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
@@ -450,6 +450,88 @@ stateDiagram-v2
 - 드릴(로컬 스택 평문 · 에이전트가 `managed.json` 으로 Fleet 을 띄움): kill 1 → 1 s 뒤 재기동 · 「관제가 정상 종료되지 않았습니다」 · 인계 / kill 2 → 2 s 뒤 재기동 · 「관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문은 없습니다」(두 실행의 마지막 10 s 주문이 서로 달라 맞는 판정 · 겹치는 경우는 원장 스위트) / kill 3 → 4 s 뒤 재기동 / kill 4 → `SOFTWARE_CRASH_LOOP`(다시 띄우지 않음) → 「기동」 → Running · 인계 / `Configure` 끔 → `managed.json` 에 남음 · kill → Stopped 그대로.
 - 남은 것: 반복 죽음 **알림 목록**은 Solution 에 없어 설치본 상태로만 드러난다 → **R6**(콘솔 알람). R12b 켜고 끄기는 솔루션 정책(`policy_json`)을 읽는 길이 없어 환경 변수 `FLEET_RESTART_QUARANTINE`(기본 켬 · `off`) → 정책 배선은 **TASK-169**(`policy_json`)와 함께. 알람 문구 한국어 하드코딩은 **TASK-196**. 콘솔 글리프 · 관제 쪽 낱말 = 디자인 요청 30. 독립 리뷰 = REQ-006.
 
+## 17. R8 설계 — 이중화 드릴 (#223)
+
+**이름 = `fleet-redundancy`** (Master #223 「`fleet-backup` 과 `fleet-redundancy` 중 괜찮은 이름으로」). W3(옛 활성은 돌아와도 대기로만) 때문에 역할은 전환마다 바뀐다. 첫 전환 뒤 그 컨테이너는 활성이 되므로, 역할 이름(backup)은 절반의 시간 동안 틀린 이름이 된다. 그래서 역할이 아니라 쓰임새(이중화 짝)로 이름을 붙인다.
+
+**R7 이 남긴 공백 둘 (실사 #223)**
+
+| # | 공백 | 코드 자리 | 결과 |
+|---|---|---|---|
+| G1 | ⓪ 대기는 `GET /status` 만 열고 하위 축(21062)을 열지 않는다 | `bin/serve.rs` `stand_by` → `spawn_lower_axis` 는 리스를 얻은 뒤에만 | ① **대기 중 설치 실패** — 에이전트 설치 ⑦ `confirm_alive` 가 약 10 s 동안 `Alive` 를 묻다가 답이 없으면 `NotAlive` → 되돌림(첫 설치면 원장 줄 회수). 대기 호스트에는 관제를 설치 · 업데이트할 수 없다 ② **에이전트 재시작 뒤 오판** — 핸들을 잃은 에이전트는 `Alive` 로 `Unreachable` → `Running` 을 올리는데, 답이 없으니 pid 가 살아 있는 대기 관제를 `Unresponsive`(강제 종료 대상)로 보고한다 ③ 정지 · 재시작 때 `QuerySafety` · `RequestStop` 이 없어 곧바로 강제 종료 |
+| G2 | 리스 상실 종료(코드 3)가 반복 죽음으로 세어진다 | 에이전트 `restart.rs` `on_exit` — 코드 0 만 「깨끗함」 · 나머지는 10분 창 3번 | DB 가 끊길 때마다 그때 리스를 쥔 관제가 한 번 끝난다. 10분 안에 같은 관제가 네 번 끝나면 그 관제는 **반복 죽음으로 멈춘다**. 끊김이 더 잦으면 두 관제가 모두 멈추고, DB 가 돌아와도 사람이 「기동」을 누를 때까지 관제가 없다. 망 · DB 가 흔들린 것이지 SW 가 죽은 것이 아닌데, 이중화가 오히려 복구를 막는다 |
+
+**고침**
+
+| # | 무엇 | 모양 |
+|---|---|---|
+| F1 | 대기도 하위 축을 연다 | `Alive` = `ready = true` · `detail = "standby"`(대기는 제 할 일을 하는 정상 상태 · 설치 판정은 답의 유무만 본다) · `QuerySafety` = 안전(움직이는 것이 없다) · `RequestStop` = 곧바로 종료(코드 0 · 실행 기록 전이라 적을 것 없음) · `PushHostHealth` = 받음. 리스를 얻으면 `/status` 처럼 그 태스크를 끊고 전체 하위 축이 같은 주소를 잡는다 |
+| F2 | 「다시 띄우되 세지 않는」 종료 코드를 매니페스트 데이터로 | 매니페스트 선택 칸 `respawn_exit_codes`(기본 빈 목록) — 이 코드로 끝나면 옵션이 `재기동` 이상일 때 1 s 뒤 다시 띄우고 반복 죽음 창에 넣지 않는다. 선례 = systemd `RestartForceExitStatus=`. 관제 매니페스트는 `[3]` 을 선언한다. ADR-048 「나머지는 데이터」 — 에이전트는 관제를 모른다. **ADR-048 Am.4**(외부 업체 계약의 선택 칸 추가 · Master #223 승인) |
+
+**드릴 구성**
+
+```mermaid
+flowchart LR
+  subgraph W["Windows 호스트 (로컬 스택)"]
+    SA["에이전트 A"] --> FA["Fleet A<br/>FLEET_HA=external"]
+    S["Solution :8080"]
+    U["order-sim (상위)"]
+    R["conduit-robot"]
+    V{{"가상 주소 흉내<br/>vip_proxy.py<br/>gRPC · HTTP · MQTT"}}
+  end
+  subgraph C["컨테이너 fleet-redundancy (Linux)"]
+    SB["에이전트 B"] --> FB["Fleet B<br/>FLEET_HA=external"]
+  end
+  subgraph D["data tier (호스트 밖 원장 = 방식 a)"]
+    L[("TimescaleDB<br/>ledger.fleet_lease")]
+  end
+  U --> V
+  R --> V
+  S --> V
+  V -- "활성 쪽으로만<br/>(GET /status 로 판정)" --> FA
+  V -.-> FB
+  FA -- 리스 --> L
+  FB -. 리스 대기 .-> L
+  FB -- "인계 요청" --> S
+```
+
+- **가상 주소 = 드릴용 TCP 전달기**(`deploy/drills/vip_proxy.py`). 상용 이중화의 가상 IP 자리다 — `GET /status` 가 `standby` 가 아닌 쪽으로 새 연결을 보낸다. 상위 · Solution · 로봇이 모두 한 주소를 쓰므로 전환을 한 방식으로 본다. 로봇은 다시 붙으면 명령 토픽을 다시 구독하고 자기 상태를 다시 알린다(`MqttConduitRobot` ConnAck 처리) — 로봇 코드는 바꾸지 않는다.
+- **원장 = 방식 a**(data tier 의 DB 하나를 두 관제가 쓴다). 컨테이너는 data tier 네트워크에 붙고, 망 분리는 `docker network disconnect` 로 **DB 만** 끊는다(호스트 쪽 Solution · 가상 주소는 그대로). 방식 b(관제마다 DB · 동기 복제)는 R11.
+- **컨테이너** = execution tier 서비스 `fleet-redundancy` — `linux-build` 이미지로 만든 평문 빌드(`insecure-plaintext`)의 에이전트 · Fleet, 에이전트가 미리 적은 `managed.json`(재기동 옵션 · `respawn_exit_codes = [3]`)으로 Fleet 을 띄운다. 호스트 이름 = `fleet-redundancy`(호스트 전환 알람이 이 이름을 적는다). Solution 이 컨테이너 에이전트를 발견 · 등록하는 길은 NAT 뒤 발견(B43) 결정이 필요해 R8 범위 밖이다.
+- mTLS 와 인증서 SAN(가상 주소 이름)은 R9 문서 · R5 드릴 몫이다. R8 은 평문으로 전환 거동만 본다.
+
+**드릴 순서 (`deploy/drills/r8_redundancy.py`)**
+
+| # | 조작 | 기대 |
+|---|---|---|
+| 1 | 스택 기동 · A 가 먼저 리스 · B 대기 | B `/status` = `standby` · 에이전트 B 상태 = Running(`Alive` detail `standby`) — **G1** |
+| 2 | 에이전트 B 재시작(핸들 잃음) | B 는 `Unresponsive` 가 아니라 Running — **G1 ②** |
+| 3 | 상위가 주문을 넣는 중 A kill | B 가 TTL 안에 승격 · 호스트 전환 · 비정상 종료 알람 · 인계 · 로봇이 가상 주소로 다시 붙음 · 에이전트 A 가 A 를 대기로 다시 띄움 |
+| 4 | 주문 집계 대조 | 상위가 받은 종결 = 원장 종결 · 잃은 주문 0 · `seq` 이어짐 |
+| 5 | B 를 DB 에서 떼어 냄(`network disconnect`) | B 가 만료 전에 코드 3 으로 끝남 → 에이전트 B 가 곧바로 다시 띄움(대기 · DB 대기) · A 승격 · 로봇은 A 로 |
+| 6 | 다시 붙임 | B 는 대기로 남는다(W3) |
+| 7 | 한 관제가 10분 안에 네 번 넘게 리스를 잃도록 DB 를 끊었다 붙임(`docker pause`) | 어느 쪽도 반복 죽음이 되지 않는다 · 마지막에 하나가 활성 — **G2** |
+
+**게이트** — Fleet: 대기 하위 축 스위트(`Alive` · `QuerySafety` · `RequestStop` → 종료 · 승격 뒤 같은 주소). 에이전트: `respawn_exit_codes` 로 끝난 종료는 창에 들어가지 않음 · 목록 밖 코드는 지금처럼 · 옵션 끔이면 다시 띄우지 않음. fmt · clippy `-D warnings` · fleet · agent 전 스위트(`PROBE_REQUIRE_DB=1`) · 드릴 기록.
+
+**결과 (#223)** — F1 `38f8ab5f`(대기도 하위 축을 연다 · 대기 중 정지 요청 · OS 신호 = 코드 0 · 정지 요청 하나가 실행 전체를 덮는다) · F2 `a0f73e54`(ADR-048 Am.4 `respawn_exit_codes` · 변이: 칸을 비우면 통합 테스트가 네 번째 죽음에서 반복 죽음으로 실패) · 드릴이 찾은 곁가지 결함 `f2862667`(아래 G3) · 드릴 `dc61c4be`(`deploy/drills/r8_redundancy.py` · execution tier `fleet-redundancy`). 스위트: fleet + agent 658(F1 · F2 뒤) · agent 139(G3 뒤) — 모두 `PROBE_REQUIRE_DB=1` · 리스 스위트는 실 DB 에서 5.6 s.
+
+| 드릴 판정(6회차 · 22/22 통과) | 결과 |
+|---|---|
+| 1 A 가 먼저 리스 · B 대기 | A 세대 1 · B `standby` |
+| 3-i 관제 A 만 kill(SW 오류) | 5.0 s 안에 누군가 활성 — 회차마다 **B**(2 · 5 · 6회차) 또는 **다시 뜬 A**(1 · 4회차) |
+| 3-ii 호스트 A 통째로 내림(에이전트 + 관제) | B 가 4.7 s 에 승격(4회차 · 6회차는 3-i 에서 B 가 이겨 건너뜀) |
+| 3 인계 · 알람 · 로봇 | 새 활성이 인계받음 · 「The fleet moved from host A9950X3D2 to host fleet-redundancy」 · conduit 로봇이 가상 주소로 B 의 브로커에 다시 붙음 · A 는 대기로 돌아옴 |
+| 2 대기 곁에서 에이전트 A 재시작 | 새 에이전트가 대기 관제를 `SOFTWARE_RUNNING` 으로 봄(G1 ②) |
+| 4 · 7b 주문 | 상위가 받은 주문 = 원장(8 · 11) · 잊힌 주문(`orphaned`) 0 · 활성 관제가 없던 동안의 발행 14 건은 `unreachable`(수락 전이라 잃은 것이 아님) |
+| 5 활성 B 를 원장에서 떼어 냄 | B 가 **4.0 s** 에 리스를 놓고 코드 3 종료(TTL 5 − 여유 1) · A 승격 · 에이전트 B 가 세지 않고 1 s 뒤 대기로 다시 띄움 |
+| 6 다시 붙임 | B 는 대기로 남음(W3) |
+| 7 원장 다섯 번 정지(`docker pause`) | 리스 세대 5 → 9 로 A · B 가 번갈아 잃고 얻음 · 세지 않은 재기동 A 3 · B 3 · 반복 죽음 없음 · **두 관제가 동시에 활성인 순간 0** |
+
+- **G3(곁가지 결함 · 고침 `f2862667`)** — Windows 에서 에이전트의 UDP 발견 소켓(tokio 기본 바인드)이 상속 가능해, 에이전트가 띄운 관제가 udp/27411 을 쥐었다. 관제가 도는 동안 에이전트가 다시 뜨지 못하고 `WSAEADDRINUSE` 로 끝났다(드릴 2단계가 잡음). `socket2` 로 상속 금지 소켓을 연다 · 회귀 테스트(자식을 띄운 뒤 같은 포트를 다시 연다 · 옛 바인드로 바꾸면 실패).
+- **드릴 한계** — ① stub 로봇은 부팅 월드가 있어야 생기는데, 부팅 월드와 Solution 월드가 다르면 월드 교체가 예약되어 새 일이 시작되지 않는다. 그래서 부팅 월드 없이(현장 구성) conduit 로봇 하나로 돌렸고, 그 로봇은 일을 끝내지 않으므로 **끝난 주문 대조는 0 = 0 으로 비어 있다**. 증명한 것은 「받아들인 주문은 모두 원장에 있고 잊힌 것이 없다」까지다. ② Docker Desktop 은 컨테이너를 한 네트워크에서 떼면 게시한 포트 전달도 멈춘다 — 5단계는 「DB 만 끊김」보다 넓은 고립이고, 판정은 컨테이너 로그 시각으로 했다. ③ 평문 · 한 PC 위 두 호스트(방식 a) — mTLS · SAN 은 R9 · R5, 방식 b 는 R11.
+- **열린 질문(Master)** — **SW 오류 때 누가 활성이 되는가.** 리스가 풀리면 먼저 닿은 대기가 얻는다. 같은 호스트 에이전트의 재기동(1 s 뒤 대기로 뜸)과 상대 호스트의 대기가 경쟁하므로 결과가 회차마다 다르다. §10-b 의 「같은 호스트에서 먼저 다시 띄운다」는 재기동 순서로는 지켜지지만, **활성 자리를 같은 호스트가 되찾는다는 보장은 아니다**. 안전 면(두 관제 동시 활성 없음)은 어느 쪽이든 같다.
+
 ## 7. 결정 (Master)
 
 | # | 결정 | 권고 |
@@ -494,7 +576,7 @@ D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 �
 | R5 | 드릴 — mTLS 스택에서 주문을 넣는 중 Fleet 정상 종료 · kill 각각 → 인계 · 되찾기 · 집계 일치 | 드릴 기록 |
 | R6 | 콘솔 — 부팅 단계 · 비정상 종료 · 호스트 전환 알람 표시(디자인 요청) | tsc · eslint · vitest · e2e |
 | R7 ✅ #222 | 활성 리스 — `0004_fleet_lease`(한 행 · 만료 시각은 DB 시계 · 획득 = 비었거나 만료 · 갱신 = 쥔 쪽 + 만료 전만 · 놓기) · `lease.rs`(`FLEET_HA` = `off` · `external` · `builtin` 은 R10 까지 기동 거절 · `FLEET_LEASE_TTL_SECS` 기본 10 · 갱신 · 여유 = 1/5 · 쥔 쪽 단조 시계 가드) · ⓪ 대기(브로커 · 어댑터 · 접수 · 하위 축 전에 · `GET /status` = `standby` 만) · 리스 상실 = 종료 코드 3 · 정상 종료 = 실행 기록 뒤 즉시 놓기 · 호스트 전환 알람 `fleet_host_switched`(콘솔 문구 3 언어). **드릴**(두 프로세스 · TTL 5 s): A kill → B 4.5 s 에 승격 + 호스트 전환 · 비정상 종료 알람 · A 재기동 = 대기 · B 정상 종료 → A 1.0 s · 리스 가로챔 → A 0.9 s 에 종료(3) · **DB 정지 → 활성 3.7 s 에 종료(만료 전) · 대기는 DB 가 돌아온 뒤에만 승격**. 남긴 것 = 대기 노드의 하위 축(`Alive` — 대기 중 설치 판정) · 리스 상실 종료가 반복 죽음에 세어짐 → R8 · R10 | 원장 스위트(리스 5 · 변이 확인) · 두 프로세스 드릴 |
-| R8 | 이중화 드릴 — 두 호스트(또는 두 프로세스 + 가상 주소 · **Master #218: 백업 호스트를 `fleet-backup` 도커 컨테이너로 세우고 그 안에 에이전트를 설치해 에이전트 · Fleet 이중화를 함께 시험** — 망 분리는 `docker network disconnect` 로 흉내, 방식 b 는 컨테이너마다 DB · 동기 복제. Linux 컨테이너라 Windows 서비스 정지 · UPS(R13)는 여기서 못 본다) · 메인 kill → 백업 승격 · 로봇 재접속 · 주문 집계 일치 · 네트워크 분리(메인이 DB 만 잃음) → 메인이 멈춤 | 드릴 기록 |
+| R8 ✅ #223 | 이중화 드릴 — **Done**: F1 대기 하위 축 · F2 `respawn_exit_codes`(ADR-048 Am.4) · G3 발견 소켓 상속 · 드릴 22/22(§17 결과) — 원 범위: 두 호스트(또는 두 프로세스 + 가상 주소 · **Master #218: 백업 호스트를 `fleet-backup` 도커 컨테이너로 세우고 그 안에 에이전트를 설치해 에이전트 · Fleet 이중화를 함께 시험** — 망 분리는 `docker network disconnect` 로 흉내, 방식 b 는 컨테이너마다 DB · 동기 복제. Linux 컨테이너라 Windows 서비스 정지 · UPS(R13)는 여기서 못 본다) · 메인 kill → 백업 승격 · 로봇 재접속 · 주문 집계 일치 · 네트워크 분리(메인이 DB 만 잃음) → 메인이 멈춤 | 드릴 기록 |
 | R9 | 배포 문서 — 두 호스트 설치 · 인증서 SAN · 시간 동기화(TASK-194) · 원장 DB 배치 a/b · 상용 이중화 연동(시작/정지 = 시퀀스, 감시 = `GET /status`) | 문서 |
 | R10 | 자동 전환(builtin) — 감시자 리스(Solution) · 하트비트 망 둘 · 스스로 멈춤 · `FLEET_HA` | 두 프로세스 + 감시자 테스트 · 드릴 |
 | R11 | 관제마다 자기 DB — 동기 복제 설정 · 승격(`pg_promote`) · 뒤처짐 감시 · 복귀(다시 받기) | 두 DB 드릴(전환 전후 `seq` 연속 · 유실 0) |

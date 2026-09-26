@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R7 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋 · **R7 원장 활성 리스 · ⓪ 대기 #222 · ADR-081**) · **④ TASK-195 P1~P4 Done**(#220 · #221 — 잠금 0 · 절대 기한 · `rtrb` 큐 · 알람 카탈로그 + 비트맵 · 할당 가드 · clippy 금지 목록 · 리뷰 REQ-007) · 남은 P5~P7 = 실물 PC 뒤 · PROP-002 D1 · D2 · D3 Done(#220 · #219) · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 · T1 · T3 Done(#221 · 재기 · 솔루션이 책임지는 맞추기 ADR-080 · 에이전트 등록 ADR-047 Am.2) · 남은 것 = T2 화면(회신 32 반입 #222 · 구현 대기) · T4 실 서비스 드릴 · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S6 Done · 백엔드 전부(#221) · 남은 화면 둘 = 디자인 회신 31 반입(#222) · 구현 대기. 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
-| 상태 | **Green — #222(2026-09-26)**: fleet 519(`PROBE_REQUIRE_DB=1`) · clippy fleet `-D warnings` · tsc · eslint · vitest 379 · R7 드릴 둘(두 프로세스 · DB 정지) / **#219**: fmt · clippy `-D warnings` · fleet 494 · Solution 385(`PROBE_REQUIRE_DB=1`) · agent 123 · order-sim 66 · tsc · eslint · vitest 376 · e2e 134(L2 때) · `cargo deny` licenses · bans · sources ok · 로컬 스택 드릴(R4 · R12) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
+| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R7 · R8 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋 · R7 원장 활성 리스 · ⓪ 대기 #222 · ADR-081 · **R8 대기 하위 축 · `respawn_exit_codes`(ADR-048 Am.4) · 이중화 드릴 22/22 #223**) · **④ TASK-195 P1~P4 Done**(#220 · #221 — 잠금 0 · 절대 기한 · `rtrb` 큐 · 알람 카탈로그 + 비트맵 · 할당 가드 · clippy 금지 목록 · 리뷰 REQ-007) · 남은 P5~P7 = 실물 PC 뒤 · PROP-002 D1 · D2 · D3 Done(#220 · #219) · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 · T1 · T3 Done(#221 · 재기 · 솔루션이 책임지는 맞추기 ADR-080 · 에이전트 등록 ADR-047 Am.2) · 남은 것 = T2 화면(회신 32 반입 #222 · 구현 대기) · T4 실 서비스 드릴 · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S6 Done · 백엔드 전부(#221) · 남은 화면 둘 = 디자인 회신 31 반입(#222) · 구현 대기. 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
+| 상태 | **Green — #223(2026-09-27)**: fleet + agent 658 · agent 139(`PROBE_REQUIRE_DB=1`) · fmt · clippy fleet · agent `-D warnings` · R8 드릴 22/22(Windows + `fleet-redundancy` 컨테이너) / **#222(2026-09-26)**: fleet 519(`PROBE_REQUIRE_DB=1`) · clippy fleet `-D warnings` · tsc · eslint · vitest 379 · R7 드릴 둘(두 프로세스 · DB 정지) / **#219**: fmt · clippy `-D warnings` · fleet 494 · Solution 385(`PROBE_REQUIRE_DB=1`) · agent 123 · order-sim 66 · tsc · eslint · vitest 376 · e2e 134(L2 때) · `cargo deny` licenses · bans · sources ok · 로컬 스택 드릴(R4 · R12) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-09-26 (#222 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-26_005.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-09-27 (#223 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-09-27_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-09-26_005.md (#222) · session_2026-09-26_004.md (#221) · session_2026-09-26_003.md (#220) |
+| 참조 세션 로그 | session_2026-09-27_001.md (#223) · session_2026-09-26_005.md (#222) · session_2026-09-26_004.md (#221) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,11 +43,12 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #222(2026-09-26): 디자인 회신 31 · 32 반입(계약 둘 받음 · 요청 29 · 30 이관) · TASK-193 R7 원장 활성 리스 · ⓪ 대기 · 리스 상실 = 종료 — 부팅 · 종료 · 이중화 결정을 ADR-081 로(ADR-077 개정). 남은 화면 = TASK-169 둘 · TASK-194 T2(회신 반입 · 구현 대기). 다음 = TASK-193 R8 이중화 드릴.**
+**Build Phase — #223(2026-09-27): 리뷰 요청 REQ-008 ~ 010 · TASK-193 R8 이중화 드릴 Done — 대기도 하위 축을 열고, 리스 상실 종료(코드 3)는 매니페스트 `respawn_exit_codes`(ADR-048 Am.4)로 반복 죽음에서 빠지며, 에이전트 발견 소켓 상속 결함을 고쳤다. Windows + `fleet-redundancy` 컨테이너 드릴 22/22. 남은 화면 = TASK-169 둘 · TASK-194 T2. 열린 질문 = SW 오류 때 활성 자리(같은 호스트 재기동과 상대 대기의 경쟁).**
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#223** — 리뷰 요청 셋(REQ-008 R7 리스 · REQ-009 에이전트 등록 · 시간 동기화 · REQ-010 TASK-169 조작) · **TASK-193 R8**(이름 `fleet-redundancy` = 역할이 아니라 쓰임새 · F1 `38f8ab5f` 대기 하위 축 · 대기 중 정지 = 코드 0 · F2 `a0f73e54` `respawn_exit_codes` ADR-048 Am.4 · G3 `f2862667` 에이전트 UDP 발견 소켓이 자식에 상속돼 에이전트 재기동 불가 → `socket2` · 드릴 `dc61c4be` 가상 주소 전달기 + 컨테이너 · 22/22). 〔함정〕 `cargo test --features serve` 가 `agent-serve.exe` 도 TLS 전용으로 덮는다(→ 드릴이 스스로 평문 빌드) · Git Bash 가 `taskkill /F` 를 경로로 바꾼다 · Docker Desktop 은 네트워크를 떼면 게시 포트 전달도 멈춘다 · 로그의 ANSI 색 코드가 문자열 판정을 깬다.
 - **#222** — 오늘 업무일지 · 링크드인 요약(대화) · **디자인 회신 31 · 32 반입**(시안 여섯 바이트 일치 · 작은 시안은 세션 transcript 의 도구 결과에서 꺼내 `unwrap` · 256 KiB 넘는 `AppShell` 은 두 구간 이어 붙여 크기 대조 · 📥 = 다시 운반 자리에 노드도 됨 · 「관리자 이상」 = administrator + developer · 계약 `redirect` · `stale_after_ms` 받음) · 요청 29 · 30 + 🧭 둘 → archive `arc-69`~`arc-72` · **TASK-193 R7**(`8316d22f` · 원장 리스 한 행 · DB 시계 판정 · 쥔 쪽 단조 시계 가드 · `FLEET_HA=external` ⓪ 대기 = `/status` 만 · 리스 상실 = 종료 코드 3 · 정상 종료 = 즉시 놓기 · `fleet_host_switched`) · 드릴(kill → 4.5 s 승격 · 정상 종료 → 1.0 s · 가로챔 → 0.9 s 종료 · DB 정지 → 3.7 s 종료 · 대기는 DB 복귀 뒤에만) · **ADR-081**(#218 결정 기록 · ADR-077 개정). 〔함정〕 표 셀 안 백틱 코드의 `|` 도 셀을 가른다 · 원장 테이블 목록을 못박은 스키마 테스트.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
@@ -80,7 +81,7 @@
 
 **✅ Docker 티어 분리 (#221 Master)** — data tier(`probe-data-tier`) + **execution tier**(`probe-execution-tier` · `deploy/docker-compose.execution.yml`). test tier 는 두지 않는다 — Linux 테스트 · 드릴은 execution tier 의 `linux-build`(프로필 `tools` · `run --rm`)가 맡는다. 백업 관제 + 에이전트 · 주행 서버 + 에이전트는 TASK-193 R8 · B43 때 이 파일에 서비스로 얹는다. 옛 `probe-rt-drill` 컨테이너 · `probe-rt-target` 볼륨은 Master 가 지웠다(#221).
 
-**▶ 다음 (#219 · 스케줄 확정 · #220 갱신)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → ~~③ PROP-002 D1 = A안~~ ✅(#220 공용 임시 DB 도우미 `scratch_database()` · 두 테스트) → **④ TASK-195** ~~P1 실사 · P2 프로세스 설정~~ ✅(#220) → ~~P3 · P4~~ ✅(#221 · 리뷰 REQ-007) ⑤ TASK-169 나머지(~~S4b 조작 입구 = 미션~~ ✅ · ~~S5 콘솔 + PROP-003 콘솔~~ ✅ · ~~`policy_json` · 「다시 운반」 · 원장 집계 · S6 문서~~ ✅ #221 → 화면 둘 = 회신 31 반입 #222 · 계약 `redirect` 함께) ⑥ TASK-194 ~~T1 · T3a~T3e~~ ✅(#221 · ADR-080 · ADR-047 Am.2 등록 절차) → T2 콘솔(회신 32 반입 #222 · 계약 `stale_after_ms` 함께) · T4 드릴(실 chrony · w32time · 관리자 권한) · REQ-007 리뷰 실결함 4 ✅(#221) ⑦ TASK-193 이중화(~~R7 활성 리스~~ ✅ #222 · **다음 = R8 드릴**(`fleet-backup` 도커 + 에이전트 · 대기 노드 하위 축 `Alive` · 리스 상실 종료와 반복 죽음 판정) · R10 · R11 · R13 · R14) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
+**▶ 다음 (#219 · 스케줄 확정 · #220 갱신)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → ~~③ PROP-002 D1 = A안~~ ✅(#220 공용 임시 DB 도우미 `scratch_database()` · 두 테스트) → **④ TASK-195** ~~P1 실사 · P2 프로세스 설정~~ ✅(#220) → ~~P3 · P4~~ ✅(#221 · 리뷰 REQ-007) ⑤ TASK-169 나머지(~~S4b 조작 입구 = 미션~~ ✅ · ~~S5 콘솔 + PROP-003 콘솔~~ ✅ · ~~`policy_json` · 「다시 운반」 · 원장 집계 · S6 문서~~ ✅ #221 → 화면 둘 = 회신 31 반입 #222 · 계약 `redirect` 함께) ⑥ TASK-194 ~~T1 · T3a~T3e~~ ✅(#221 · ADR-080 · ADR-047 Am.2 등록 절차) → T2 콘솔(회신 32 반입 #222 · 계약 `stale_after_ms` 함께) · T4 드릴(실 chrony · w32time · 관리자 권한) · REQ-007 리뷰 실결함 4 ✅(#221) ⑦ TASK-193 이중화(~~R7 활성 리스~~ ✅ #222 · ~~R8 드릴~~ ✅ #223 · **다음 = R10 자동 전환**(Solution 감시자 리스) · R11 · R13 · R14 · 열린 질문 = SW 오류 때 활성 자리) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -185,6 +186,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **#223 (2026-09-27)** — REQ-008 ~ 010 (`d3081118`) · TASK-193 R8 Done(`a0f73e54` · `38f8ab5f` · `f2862667` · `dc61c4be`). 드릴 = `python deploy/drills/r8_redundancy.py`(스스로 평문 빌드 · 로그 · 보고서 = `storages/r8/`). 열린 질문(Master) = SW 오류 때 리스가 풀리면 같은 호스트의 재기동과 상대 대기가 경쟁한다 — 안전은 같고, 같은 호스트 우선을 보장하려면 상대 호스트 획득에 여유를 두는 규칙이 필요하다(TASK-193 §17). 드릴 한계 = 끝난 주문 대조가 비어 있음(stub 로봇은 부팅 월드가 있어야 생김).
 - **#222 (2026-09-26)** — 디자인 회신 31 · 32 반입(`d89f4997`) · TASK-193 R7(`8316d22f`) · ADR-081. 모두 커밋 · 푸시(`[skip ci]`). 다음 = **R8 이중화 드릴**(`fleet-backup` 도커 + 에이전트 — 대기 노드는 하위 축을 열지 않아 대기 중 설치의 `Alive` 판정이 비고, 리스 상실 종료(코드 3)가 에이전트 반복 죽음에 세어진다 · 둘 다 R8 에서 본다). `builtin` 은 R10 까지 기동을 거절한다. 드릴 스크립트 모양 = 두 프로세스를 `COMPUTERNAME` · 포트 · `REWIND_DIR` 만 갈라 띄우고 `/status` 는 HS256 토큰을 직접 서명(#222 세션 로그). 구현 몫 = 디자인 31 · 32 화면(계약 둘 포함).
 - **#221 (2026-09-26)** — 모두 커밋 · 푸시(`[skip ci]`). 다음 = ⑦ **TASK-193 이중화**(R7 · R10 · R11 · R13 · R14 · R8 드릴 · InfluxDB 는 execution tier 로봇 단위로 · ADR-006 수정). 대기 = 디자인 요청 **31**(다시 운반 · 사유 통계) · **32**(시계 표 · 전체 동기화 · 관리 방식 · 동기화 설정 · 스캔 화면 소속 칩) — 회신 반입 때 요청 29 · 30 을 §📦 로 옮긴다. 실 서비스 드릴 둘 = TASK-194 T4(chrony · w32time 실기 · 관리자 권한 · 이 PC 는 w32time 꺼짐) · TASK-195 P5~P7 — 실물 PC 와 함께. 후속 과제 = 제3자 알람 계약 매뉴얼(TASK-195). 한계 = Fleet 단독 재시작 때 `policy_json` 기본값(S0 ⑦과 같은 공백).
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
@@ -220,6 +222,8 @@
 ---
 
 ## 최근 승인된 결정
+
+**#223 (2026-09-27)**: **ADR-048 Am.4 = 매니페스트 선택 칸 `respawn_exit_codes`**(Master 승인 — 이 코드로 끝나면 재기동 옵션이 켜져 있을 때 1 s 뒤 다시 띄우고 반복 죽음에 세지 않음 · 0 거절 · systemd `RestartForceExitStatus=` 선례) · 이중화 짝의 컨테이너 이름 = `fleet-redundancy`(Master 가 둘 중 고르라 함 — 역할은 전환마다 바뀐다).
 
 **#222 (2026-09-26)**: **ADR-081 = #218 의 부팅 · 종료 · 이중화 결정 기록**(D1 · D2 · D3 · D5 · D6 · H1~H5 · W1~W4 · ADR-077 개정 — 이중화 구성은 리스를 잃으면 멈춤) · **R7 리스 모양 = 원장 만료 시각 행**(구현 선택 — 세션 잠금은 망 분리 때 DB 가 늦게 풀어 순서 보장이 없다) · 리스 상실 = 프로세스 종료(내장 브로커를 멈추는 API 가 없다) · 디자인 31 · 32 계약 둘 받음(`redirect` · `stale_after_ms` — 화면 구현과 함께) · 「관리자 이상」 = administrator + developer(시안 정정 청함).
 
