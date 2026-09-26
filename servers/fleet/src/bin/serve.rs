@@ -689,10 +689,23 @@ async fn restore_from_ledger(
     runtime: &mut FleetRuntime,
     intake: &Intake,
     order_host: &QueuedHost,
+    epoch: Uuid,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let claim_s = wire_claim_window(runtime)?;
     match intake {
         Intake::Ledger(ledger) => {
+            match ledger
+                .begin_run(epoch, &ledger::host_name(), env!("CARGO_PKG_VERSION"))
+                .await
+            {
+                Ok(previous) => {
+                    if let Some((code, message)) = ledger::unclean_stop_alarm(previous.as_ref()) {
+                        eprintln!("{message}");
+                        runtime.raise_fleet_alarm(code, message);
+                    }
+                }
+                Err(e) => eprintln!("order ledger: this run was not recorded: {e}"),
+            }
             let restored =
                 ledger_restore::restore_at_boot(ledger, runtime, &mut order_host.clone())
                     .await
@@ -731,12 +744,18 @@ fn spawn_retention_sweep(intake: &Intake, host: &QueuedHost) {
 
 /// For a ledger reached after boot: restore through the running tick loop,
 /// then open intake and say so.
-fn spawn_late_restore(late: LateLedger, handle: &FleetServerHandle, host: &QueuedHost) {
+fn spawn_late_restore(
+    late: LateLedger,
+    handle: &FleetServerHandle,
+    host: &QueuedHost,
+    epoch: Uuid,
+) {
     let (commands, host) = (handle.commands.clone(), host.clone());
     tokio::spawn(async move {
         let target = late.target;
         if let Some(restored) =
-            ledger_restore::restore_then_open(late.connected, late.open, commands, host).await
+            ledger_restore::restore_then_open(late.connected, late.open, commands, host, epoch)
+                .await
         {
             println!(
                 "order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied) — \
@@ -1140,9 +1159,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // embed.
     let conduit = wire_conduit_robots(&mut runtime)?;
 
+    // One per boot: the run record's key and the `fleet-epoch` an upstream sees.
+    let epoch = Uuid::new_v4();
     let (intake, late_ledger) = order_intake().await?;
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
-    restore_from_ledger(&mut runtime, &intake, &order_host).await?;
+    restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);
 
     // Fleet → Solution: forward update-ready signals. Wired only when
@@ -1196,7 +1217,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         handle = handle.with_conduit(connector);
     }
     if let Some(late) = late_ledger {
-        spawn_late_restore(late, &handle, &order_host);
+        spawn_late_restore(late, &handle, &order_host, epoch);
     }
 
     spawn_demo_patrol(world.is_some(), &handle);
@@ -1239,6 +1260,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         probe_fleet_server::serve::OrderIntake {
             queue: order_host,
             intake,
+            epoch,
         },
         transport,
     )

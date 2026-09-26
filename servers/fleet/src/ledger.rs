@@ -406,6 +406,97 @@ impl Ledger {
     }
 }
 
+/// The run before this one, as the ledger holds it (TASK-193).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviousRun {
+    /// Its epoch.
+    pub epoch: Uuid,
+    /// The host it ran on.
+    pub host: String,
+    /// When it started, as the database wrote it.
+    pub started_at: String,
+    /// Whether its shutdown sequence finished.
+    pub clean: bool,
+}
+
+impl Ledger {
+    /// Record the start of run `epoch` on `host` and return the run before it.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn begin_run(
+        &self,
+        epoch: Uuid,
+        host: &str,
+        version: &str,
+    ) -> Result<Option<PreviousRun>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let previous: Option<(Uuid, String, String, bool)> = sqlx::query_as(
+            "SELECT epoch, host, started_at::text, stopped_at IS NOT NULL AND clean \
+               FROM ledger.fleet_runs ORDER BY started_at DESC LIMIT 1",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO ledger.fleet_runs (epoch, host, version) VALUES ($1, $2, $3)")
+            .bind(epoch)
+            .bind(host)
+            .bind(version)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(
+            previous.map(|(epoch, host, started_at, clean)| PreviousRun {
+                epoch,
+                host,
+                started_at,
+                clean,
+            }),
+        )
+    }
+
+    /// Record that run `epoch` finished its shutdown sequence.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn end_run(&self, epoch: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE ledger.fleet_runs SET stopped_at = now(), clean = true WHERE epoch = $1",
+        )
+        .bind(epoch)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// The alarm a boot raises when the run before it ended without its shutdown
+/// sequence: `(code, message)`. `None` for a first boot or a clean stop.
+#[must_use]
+pub fn unclean_stop_alarm(previous: Option<&PreviousRun>) -> Option<(&'static str, String)> {
+    let previous = previous.filter(|p| !p.clean)?;
+    Some((
+        UNCLEAN_STOP_CODE,
+        format!(
+            "관제가 정상 종료되지 않았습니다 — 직전 실행(호스트 {}, 시작 {})이 종료 절차 없이 끝났습니다",
+            previous.host, previous.started_at
+        ),
+    ))
+}
+
+/// Alarm code of a run that ended without its shutdown sequence.
+pub const UNCLEAN_STOP_CODE: &str = "fleet_unclean_stop";
+
+/// This host's name for the run record: `COMPUTERNAME` on Windows, `HOSTNAME`
+/// elsewhere, or `unknown`.
+#[must_use]
+pub fn host_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "unknown".to_owned())
+}
+
 /// `host:port/database` for a banner or log line. The password never appears;
 /// an unparseable URL is described as such rather than echoed.
 #[must_use]

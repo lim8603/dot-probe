@@ -379,14 +379,34 @@ async fn restore_through(
 /// order until now, so nothing new is in the ledger that this could miss.
 ///
 /// A database error is retried; a repeated restore adds nothing twice. Returns
-/// `None` when the ledger never connects or the tick loop is gone.
+/// `None` when the ledger never connects or the tick loop is gone. The run
+/// `epoch` is recorded first, and a run before it that ended unclean raised.
 pub async fn restore_then_open(
     mut connected: watch::Receiver<Option<Ledger>>,
     open: watch::Sender<Option<Ledger>>,
     commands: mpsc::Sender<ServerCommand>,
     mut host: QueuedHost,
+    epoch: Uuid,
 ) -> Option<Restored> {
     let ledger = connected.wait_for(Option::is_some).await.ok()?.clone()?;
+    match ledger
+        .begin_run(
+            epoch,
+            &crate::ledger::host_name(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .await
+    {
+        Ok(previous) => {
+            if let Some((code, message)) = crate::ledger::unclean_stop_alarm(previous.as_ref()) {
+                tracing::warn!("{message}");
+                let _ = commands
+                    .send(ServerCommand::FleetAlarm { code, message })
+                    .await;
+            }
+        }
+        Err(e) => tracing::warn!("order ledger: this run was not recorded: {e}"),
+    }
     let mut delay = RETRY_MIN;
     loop {
         match restore_through(&ledger, &commands, &mut host).await {

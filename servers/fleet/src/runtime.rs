@@ -840,6 +840,11 @@ impl FleetRuntime {
         self.core.set_host(host);
     }
 
+    /// Raise an operator alarm about the fleet itself (source `fleet`).
+    pub fn raise_fleet_alarm(&mut self, code: &str, message: String) {
+        self.core.raise_fleet_alarm(code, message);
+    }
+
     /// Bring back the work in progress a restart read from the order ledger
     /// (ADR-051, ADR-077 ⑧). See
     /// [`FleetCore::restore`](crate::fleet_core::FleetCore::restore).

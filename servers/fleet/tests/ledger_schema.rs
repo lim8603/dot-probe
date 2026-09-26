@@ -94,7 +94,7 @@ fn is_unique_violation(err: &sqlx::Error) -> bool {
 }
 
 #[tokio::test]
-async fn migrations_create_both_ledger_tables() {
+async fn migrations_create_the_ledger_tables() {
     let Some(pool) = ledger().await else { return };
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables \
@@ -103,7 +103,7 @@ async fn migrations_create_both_ledger_tables() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(tables, ["order_events", "orders"]);
+    assert_eq!(tables, ["fleet_runs", "order_events", "orders"]);
 }
 
 #[tokio::test]

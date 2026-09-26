@@ -2859,6 +2859,20 @@ impl FleetCore {
         interrupts
     }
 
+    /// Raise an operator alarm about the fleet itself (source `fleet`) — a
+    /// `Warning` from the control plane, such as a run that ended unclean.
+    pub fn raise_fleet_alarm(&mut self, code: &str, message: String) {
+        let envelope = self.envelope();
+        self.append(ProbeEvent::AlarmRaised {
+            envelope,
+            source: "fleet".to_owned(),
+            alarm_code: code.to_owned(),
+            grade: order_alarm::FAILED_GRADE.to_owned(),
+            message,
+            origin: AlarmOrigin::Control.as_str().to_owned(),
+        });
+    }
+
     /// Raise an operator alarm for an order that failed or overran its deadline.
     ///
     /// Emitted as an `AlarmRaised` event **alongside** the order's `OrderFailed`

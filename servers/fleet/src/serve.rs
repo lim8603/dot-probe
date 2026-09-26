@@ -54,6 +54,14 @@ const MIN_WALL_SLEEP_MS: u64 = 10;
 
 /// A control command into the runtime-owning tick task.
 pub enum ServerCommand {
+    /// Raise an alarm about the fleet itself (a run that ended unclean, found
+    /// when the ledger answered after boot).
+    FleetAlarm {
+        /// Alarm code.
+        code: &'static str,
+        /// Operator message.
+        message: String,
+    },
     /// Submit a mission; replies the new mission id or an error string.
     SubmitMission {
         /// The parsed mission.
@@ -767,6 +775,7 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
             runtime.restore(*snapshot);
             let _ = reply.send(());
         }
+        ServerCommand::FleetAlarm { code, message } => runtime.raise_fleet_alarm(code, message),
         ServerCommand::SoftwareUpdateInstalled {
             robot_serial,
             release_id,
@@ -939,6 +948,13 @@ impl OrderGrpc {
             intake,
             fleet_epoch: Uuid::new_v4().to_string(),
         }
+    }
+
+    /// The same, answering under `epoch` — the one the run record holds.
+    #[must_use]
+    pub fn with_epoch(mut self, epoch: Uuid) -> Self {
+        self.fleet_epoch = epoch.to_string();
+        self
     }
 
     /// Wrap an intake buffer as a tonic service.
@@ -3599,6 +3615,8 @@ pub struct OrderIntake {
     pub queue: crate::host_queue::QueuedHost,
     /// Written before accepted, volatile, or refused.
     pub intake: crate::ledger::Intake,
+    /// This run's epoch: the `fleet-epoch` header and the run record's key.
+    pub epoch: Uuid,
 }
 
 /// Run the gRPC server and the WebSocket server until one of them stops.
@@ -3647,7 +3665,9 @@ pub async fn serve(
             handle.commands.clone(),
             handle.conduit.clone(),
         ))
-        .add_service(OrderGrpc::server(orders.queue, orders.intake.clone()))
+        .add_service(OrderServiceServer::new(
+            OrderGrpc::new(orders.queue, orders.intake.clone()).with_epoch(orders.epoch),
+        ))
         .serve(grpc_addr);
 
     let app = ws_router(

@@ -598,6 +598,7 @@ async fn a_ledger_reached_late_restores_before_intake_opens() {
         open,
         handle.commands.clone(),
         host.clone(),
+        Uuid::new_v4(),
     ));
 
     // What intake and the upstream see the instant intake opens.
@@ -710,4 +711,37 @@ async fn announcing_goes_out_in_ledger_order() {
         heard.push(published.seq.unwrap());
     }
     assert_eq!(heard, [seqs[1], seqs[2], seqs[2]], "in ledger order");
+}
+
+/// A run that ended without its shutdown sequence is raised on the next boot;
+/// one that finished it is not (TASK-193 R1).
+#[tokio::test]
+async fn a_run_that_ended_unclean_is_raised_on_the_next_boot() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool);
+    let (first, second, third) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    ledger.begin_run(first, "host-a", "test").await.unwrap();
+
+    let previous = ledger.begin_run(second, "host-b", "test").await.unwrap();
+    let previous = previous.expect("the first run");
+    assert_eq!(
+        (previous.epoch, previous.host.as_str(), previous.clean),
+        (first, "host-a", false)
+    );
+    let (code, message) =
+        probe_fleet_server::ledger::unclean_stop_alarm(Some(&previous)).expect("raised");
+    assert_eq!(code, probe_fleet_server::ledger::UNCLEAN_STOP_CODE);
+    assert!(message.contains("host-a"), "{message}");
+
+    ledger.end_run(second).await.unwrap();
+    let previous = ledger.begin_run(third, "host-b", "test").await.unwrap();
+    assert!(
+        previous
+            .as_ref()
+            .is_some_and(|p| p.epoch == second && p.clean)
+    );
+    assert!(probe_fleet_server::ledger::unclean_stop_alarm(previous.as_ref()).is_none());
 }
