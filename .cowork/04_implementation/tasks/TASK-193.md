@@ -2,12 +2,12 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#219)** — 결정 모두 확정 · R0~R4 · R12 Done · 다음 = R5 드릴 · R6 콘솔 |
+| 상태 | **In Progress (#222)** — 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md)) · R0~R4 · R7 · R12 Done · 다음 = R8 이중화 드릴 · R5 드릴 · R6 콘솔 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
 | 유래 | #218 Master 「재시작 자체를 별도 기능으로 분리하고 본격적으로 대비」 · 「재시작/시작 구분 없이 부팅 시퀀스 · 종료 시퀀스로 기능을 나누면 그대로 쓰인다」 · 「현장은 관제를 메인 · 백업으로 이중 설치한다 — 물리 호스트가 바뀌는 재시작에도 대응」 · 직전 결정 「Fleet 재시작 뒤 `InitFleet` 재전송 적용」은 이 Task 의 R3 으로 흡수 |
-| 관련 | [ADR-077](../../03_design_artifacts/adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md)(원장 = 복구 원천) · ADR-051(재시작 되찾기) · ADR-039 Am.4(월드 예약) · PROP-003(정지 순서 · Fleet 생존 관측) · TASK-169(예외 대기) |
+| 관련 | [ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md)(부팅 · 종료 · 이중화) · [ADR-077](../../03_design_artifacts/adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md)(원장 = 복구 원천) · ADR-051(재시작 되찾기) · ADR-039 Am.4(월드 예약) · PROP-003(정지 순서 · Fleet 생존 관측) · TASK-169(예외 대기) |
 
 ## 1. 원칙
 
@@ -480,7 +480,7 @@ stateDiagram-v2
 | W3 ✅ | 옛 활성 노드는 돌아와도 대기로만(자동 되찾기 없음) | **확정(#218)** |
 | W4 ✅ | 로봇 연결 — ADR-053 유지 + 로봇에 메인 · 백업 브로커 주소 둘 · 같은 CA | **정리(#218)** — Master: 로봇이 서버인 방식은 TCP 직접 구현 때의 것, MQTT 에서는 그 개념이 아니다. 원칙(둘을 미리 알고 인증)만 옮긴다 |
 
-D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 — 운영 · 신뢰성 · 안전 세 축, 되돌리기 어렵다).
+D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 — 운영 · 신뢰성 · 안전 세 축, 되돌리기 어렵다) → **ADR-081(#222)** · 리스 모양(R7 구현 선택)은 그 D7.
 
 ## 8. 슬라이스
 
@@ -493,7 +493,7 @@ D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 �
 | R4 ✅ #219 | 종료 시퀀스 — `800c726a`(에이전트 정상 정지 · `RequestStop` · `stop_grace_secs`) · `9df0bc61`(Fleet 신호 · `RequestStop` → 한 시퀀스 · `stopping` 단계 · outbox · 녹화기 기다림 · `end_run` · 기한 · 하위 축 21062). **로컬 스택 드릴**: 일이 돌 때 `QuerySafety` 거부(「2 mission(s) under way …」) · `Alive` 준비됨(`reclaiming`) · `RequestStop` → 168 ms 에 종료 · `fleet_runs.clean = true` → 재기동은 알람 없이 복원 · 인계 / `-RestartFleet`(kill) → 다음 부팅 「관제가 정상 종료되지 않았습니다」 알람. Windows 서비스 래퍼 = R13 | 스위트 · 로컬 스택 드릴(정상 종료 / kill 둘 다) |
 | R5 | 드릴 — mTLS 스택에서 주문을 넣는 중 Fleet 정상 종료 · kill 각각 → 인계 · 되찾기 · 집계 일치 | 드릴 기록 |
 | R6 | 콘솔 — 부팅 단계 · 비정상 종료 · 호스트 전환 알람 표시(디자인 요청) | tsc · eslint · vitest · e2e |
-| R7 | 활성 리스 — 원장 잠금 · ⓪ 대기 단계 · 리스를 잃으면 스스로 멈춤(이중화 구성만) · 실행 기록에 호스트 | 원장 스위트 · 두 프로세스 테스트(한쪽만 제어) |
+| R7 ✅ #222 | 활성 리스 — `0004_fleet_lease`(한 행 · 만료 시각은 DB 시계 · 획득 = 비었거나 만료 · 갱신 = 쥔 쪽 + 만료 전만 · 놓기) · `lease.rs`(`FLEET_HA` = `off` · `external` · `builtin` 은 R10 까지 기동 거절 · `FLEET_LEASE_TTL_SECS` 기본 10 · 갱신 · 여유 = 1/5 · 쥔 쪽 단조 시계 가드) · ⓪ 대기(브로커 · 어댑터 · 접수 · 하위 축 전에 · `GET /status` = `standby` 만) · 리스 상실 = 종료 코드 3 · 정상 종료 = 실행 기록 뒤 즉시 놓기 · 호스트 전환 알람 `fleet_host_switched`(콘솔 문구 3 언어). **드릴**(두 프로세스 · TTL 5 s): A kill → B 4.5 s 에 승격 + 호스트 전환 · 비정상 종료 알람 · A 재기동 = 대기 · B 정상 종료 → A 1.0 s · 리스 가로챔 → A 0.9 s 에 종료(3) · **DB 정지 → 활성 3.7 s 에 종료(만료 전) · 대기는 DB 가 돌아온 뒤에만 승격**. 남긴 것 = 대기 노드의 하위 축(`Alive` — 대기 중 설치 판정) · 리스 상실 종료가 반복 죽음에 세어짐 → R8 · R10 | 원장 스위트(리스 5 · 변이 확인) · 두 프로세스 드릴 |
 | R8 | 이중화 드릴 — 두 호스트(또는 두 프로세스 + 가상 주소 · **Master #218: 백업 호스트를 `fleet-backup` 도커 컨테이너로 세우고 그 안에 에이전트를 설치해 에이전트 · Fleet 이중화를 함께 시험** — 망 분리는 `docker network disconnect` 로 흉내, 방식 b 는 컨테이너마다 DB · 동기 복제. Linux 컨테이너라 Windows 서비스 정지 · UPS(R13)는 여기서 못 본다) · 메인 kill → 백업 승격 · 로봇 재접속 · 주문 집계 일치 · 네트워크 분리(메인이 DB 만 잃음) → 메인이 멈춤 | 드릴 기록 |
 | R9 | 배포 문서 — 두 호스트 설치 · 인증서 SAN · 시간 동기화(TASK-194) · 원장 DB 배치 a/b · 상용 이중화 연동(시작/정지 = 시퀀스, 감시 = `GET /status`) | 문서 |
 | R10 | 자동 전환(builtin) — 감시자 리스(Solution) · 하트비트 망 둘 · 스스로 멈춤 · `FLEET_HA` | 두 프로세스 + 감시자 테스트 · 드릴 |
