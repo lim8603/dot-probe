@@ -12,7 +12,7 @@ use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPo
 use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
 use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
-use probe_robot::types::Pose;
+use probe_robot::types::{Pose, Waypoint};
 
 use crate::joystick_thread::SharedJoystickState;
 use crate::thread::{HealthReader, Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
@@ -112,6 +112,74 @@ impl EventReceiver {
     }
 }
 
+/// The robot's latest motion, published every control tick as a latest value:
+/// a continuous value never goes through a queue.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MotionSample {
+    pub pose: Pose,
+    /// Speed the runtime commands (m/s).
+    pub speed: f64,
+}
+
+impl MotionSample {
+    /// At the origin, standing still: the value before the first tick.
+    pub const REST: Self = Self {
+        pose: Pose::ORIGIN,
+        speed: 0.0,
+    };
+}
+
+/// Paths the control loop replaced or refused wait here to be freed off the
+/// real-time path. Navigation commands are rare; a full ring frees in place.
+const RETIRE_QUEUE_CAPACITY: usize = 16;
+
+/// The async side of the control thread: its command and event queues, the
+/// latest motion, and the ring returning buffers the loop no longer holds. The
+/// async bridge takes it whole.
+pub struct ControlLink {
+    pub commands: CommandSender,
+    pub events: EventReceiver,
+    pub motion: WatchReceiver<MotionSample>,
+    retired: rtrb::Consumer<Vec<Waypoint>>,
+}
+
+impl ControlLink {
+    /// Frees the paths the control loop handed back.
+    pub fn free_retired(&mut self) {
+        while self.retired.pop().is_ok() {}
+    }
+}
+
+/// The control loop's ends of the same queues.
+pub(crate) struct LoopEnds {
+    pub(crate) commands: rtrb::Consumer<ControlCommand>,
+    pub(crate) events: rtrb::Producer<RuntimeEvent>,
+    pub(crate) motion: WatchSender<MotionSample>,
+    pub(crate) retire: rtrb::Producer<Vec<Waypoint>>,
+}
+
+/// Both sides of a fresh set of control queues.
+pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
+    let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+    let (evt_tx, evt_rx) = rtrb::RingBuffer::new(EVENT_QUEUE_CAPACITY);
+    let (motion_tx, motion_rx) = watch_channel();
+    let (retire_tx, retire_rx) = rtrb::RingBuffer::new(RETIRE_QUEUE_CAPACITY);
+    (
+        ControlLink {
+            commands: CommandSender(cmd_tx),
+            events: EventReceiver(evt_rx),
+            motion: motion_rx,
+            retired: retire_rx,
+        },
+        LoopEnds {
+            commands: cmd_rx,
+            events: evt_tx,
+            motion: motion_tx,
+            retire: retire_tx,
+        },
+    )
+}
+
 // ── ControlThread config & handle ──────────────────────────────────────
 
 /// Configuration for the control thread.
@@ -128,10 +196,8 @@ pub struct ControlThreadHandle {
     join: Option<JoinHandle<()>>,
     algorithm_joins: Vec<JoinHandle<()>>,
     pub heartbeat: Heartbeat,
-    /// Each queue has one end per side; the async bridge takes these.
-    pub command_tx: Option<CommandSender>,
-    pub event_rx: Option<EventReceiver>,
-    pub pose_rx: Option<WatchReceiver<Pose>>,
+    /// The async side of the control queues, until the async bridge takes it.
+    pub link: Option<ControlLink>,
     /// The manual-input slot — it **exists before any joystick does**.
     ///
     /// A joystick is attached after start-up (`RobotProcess::attach_joystick`),
@@ -220,19 +286,13 @@ pub fn spawn(
         .subscribe()
         .expect("the health channel has a reader slot for the control loop");
 
-    // Command queue: AsyncBridge → ControlThread
-    let (cmd_tx, cmd_rx) = rtrb::RingBuffer::<ControlCommand>::new(COMMAND_QUEUE_CAPACITY);
-
-    // Event queue: ControlThread → AsyncBridge
-    let (evt_tx, evt_rx) = rtrb::RingBuffer::<RuntimeEvent>::new(EVENT_QUEUE_CAPACITY);
+    // Commands, events, motion and retired paths between the loop and the async side.
+    let (link, ends) = control_link();
 
     // Watch channels for algorithm outputs
     let (loc_tx, loc_rx) = watch_channel::<LocalizationEstimate>();
     let (nav_tx, nav_rx) = watch_channel::<NavigationOutput>();
     let (per_tx, per_rx) = watch_channel::<PerceptionOutput>();
-
-    // Pose output for external consumers
-    let (pose_tx, pose_rx) = watch_channel::<Pose>();
 
     // Nav goal queue: ControlThread → NavigationThread
     let (nav_goal_tx, nav_goal_rx) =
@@ -292,12 +352,10 @@ pub fn spawn(
                 health,
                 ctrl_shutdown,
                 hb,
-                cmd_rx,
-                evt_tx,
+                ends,
                 loc_rx,
                 nav_rx,
                 per_rx,
-                pose_tx,
                 nav_goal_tx,
                 ctrl_manual,
             );
@@ -308,9 +366,7 @@ pub fn spawn(
         join: Some(join),
         algorithm_joins,
         heartbeat,
-        command_tx: Some(CommandSender(cmd_tx)),
-        event_rx: Some(EventReceiver(evt_rx)),
-        pose_rx: Some(pose_rx),
+        link: Some(link),
         manual_input,
         manual_writer: Some(manual_writer),
     }
@@ -343,12 +399,10 @@ fn control_loop(
     mut health: HealthReader,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
-    mut cmd_rx: rtrb::Consumer<ControlCommand>,
-    mut evt_tx: rtrb::Producer<RuntimeEvent>,
+    mut ends: LoopEnds,
     mut loc_rx: WatchReceiver<LocalizationEstimate>,
     mut nav_rx: WatchReceiver<NavigationOutput>,
     mut per_rx: WatchReceiver<PerceptionOutput>,
-    mut pose_tx: WatchSender<Pose>,
     mut nav_goal_tx: rtrb::Producer<NavGoalCommand>,
     mut manual_input: crate::joystick_thread::JoystickReader,
 ) {
@@ -377,15 +431,18 @@ fn control_loop(
 
         // 1. Process pending commands, handing each one's events over before the
         //    next, so the pending buffer holds one command's events at most.
-        while let Ok(cmd) = cmd_rx.pop() {
+        while let Ok(cmd) = ends.commands.pop() {
             handle_command(
                 &mut runtime,
                 cmd,
                 &mut nav_goal_tx,
+                &mut ends.retire,
                 &safety_inputs,
                 &mut clears_seen,
             );
-            runtime.drain_events_into(|event| publish(&mut evt_tx, &mut dropped_events, event));
+            runtime.drain_events_into(|event| {
+                publish(&mut ends.events, &mut dropped_events, event);
+            });
         }
 
         // 2. Sample the safety thread's latest cycle — **one wait-free read**
@@ -413,17 +470,19 @@ fn control_loop(
             safety_alarms.set(probe_robot::alarm::codes::ESTOP_REQUESTED, false);
         }
         runtime.tick_into(delta_ms, health.envelope, &safety_alarms, |event| {
-            publish(&mut evt_tx, &mut dropped_events, event);
+            publish(&mut ends.events, &mut dropped_events, event);
         });
 
-        // 6. Update battery in SafetyInputs (for SafetyThread to read)
+        // 5. Update battery in SafetyInputs (for SafetyThread to read)
         safety_feeds.set_battery(runtime.battery());
 
-        // 7. Publish current pose
-        let pose = Pose::new(runtime.x(), runtime.y(), runtime.theta());
-        pose_tx.send_latest(pose);
+        // 6. Publish the latest motion
+        ends.motion.send_latest(MotionSample {
+            pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
+            speed: runtime.current_velocity().speed(),
+        });
 
-        // 8. Read latest algorithm outputs (not consumed yet)
+        // 7. Read latest algorithm outputs (not consumed yet)
         let _loc = loc_rx.latest();
         let _nav = nav_rx.latest();
         let _per = per_rx.latest();
@@ -458,6 +517,7 @@ fn handle_command(
     runtime: &mut RobotRuntime,
     cmd: ControlCommand,
     nav_goal_tx: &mut rtrb::Producer<NavGoalCommand>,
+    retire: &mut rtrb::Producer<Vec<Waypoint>>,
     safety_inputs: &crate::safety_thread::SafetyInputs,
     clears_seen: &mut u64,
 ) {
@@ -468,8 +528,12 @@ fn handle_command(
             }
         }
         ControlCommand::StartNavigation { task_id, waypoints } => {
-            let task = probe_fleet_interface::types::TaskSpec::new(task_id, "navigate");
-            if let Err(e) = runtime.start_navigation(&task, waypoints) {
+            let (result, unused) = runtime.start_path(task_id, waypoints);
+            // An empty buffer owns no memory; anything else is freed off this thread.
+            if unused.capacity() > 0 {
+                let _ = retire.push(unused);
+            }
+            if let Err(e) = result {
                 tracing::warn!("StartNavigation failed: {e}");
             }
         }
@@ -678,18 +742,20 @@ mod tests {
     use probe_localization::StubLocalization;
     use probe_navigation::StubNavigation;
     use probe_perception::StubPerception;
+    fn link(handle: &mut ControlThreadHandle) -> &mut ControlLink {
+        handle.link.as_mut().expect("control link")
+    }
+
     fn send(handle: &mut ControlThreadHandle, cmd: ControlCommand) {
-        handle
-            .command_tx
-            .as_mut()
-            .expect("command queue")
+        link(handle)
+            .commands
             .send(cmd)
             .expect("command queue has room");
     }
 
     fn drain(handle: &mut ControlThreadHandle) -> Vec<RuntimeEvent> {
-        let rx = handle.event_rx.as_mut().expect("event queue");
-        std::iter::from_fn(|| rx.try_recv()).collect()
+        let events = &mut link(handle).events;
+        std::iter::from_fn(|| events.try_recv()).collect()
     }
 
     fn test_config() -> ControlThreadConfig {
@@ -851,6 +917,46 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_path_goes_back_to_the_async_side_to_be_freed() {
+        use probe_robot::types::Waypoint;
+
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let mut handle = spawn(
+            test_config(),
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            crate::thread::health_channel().1,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        send(&mut handle, ControlCommand::Initialize);
+        for _ in 0..2 {
+            send(
+                &mut handle,
+                ControlCommand::StartNavigation {
+                    task_id: uuid::Uuid::new_v4(),
+                    waypoints: vec![Waypoint::new(50.0, 0.0)],
+                },
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        // The second start was refused while navigating; its buffer waits here.
+        let retired = &mut link(&mut handle).retired;
+        let mut returned = 0;
+        while retired.pop().is_ok() {
+            returned += 1;
+        }
+        assert_eq!(returned, 1);
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
     fn pose_published() {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
@@ -873,8 +979,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
 
         // Should have a pose
-        let pose = handle.pose_rx.as_mut().unwrap().latest();
-        assert!(pose.is_some());
+        assert!(link(&mut handle).motion.latest().is_some());
 
         shutdown.trigger();
         handle.join().unwrap();
@@ -990,14 +1095,11 @@ mod tests {
 
         std::thread::sleep(std::time::Duration::from_millis(200));
 
-        // Drain events, find the most recent PositionUpdated.
-        let mut last_velocity = f64::NAN;
-        for e in drain(&mut handle) {
-            if let RuntimeEvent::PositionUpdated { velocity, .. } = e {
-                last_velocity = velocity;
-            }
-        }
-        assert!(last_velocity.is_finite(), "should have a position event");
+        let last_velocity = link(&mut handle)
+            .motion
+            .latest()
+            .map_or(f64::NAN, |m| m.speed);
+        assert!(last_velocity.is_finite(), "should have a motion sample");
         assert!(
             last_velocity.abs() < 1e-6,
             "FULL_STOP envelope must hold control-loop velocity at 0, got {last_velocity}",

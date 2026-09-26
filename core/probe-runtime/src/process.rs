@@ -119,7 +119,7 @@ impl RobotProcess {
     ///
     /// # Panics
     /// Panics if any worker thread (safety / control / algorithm / bridge /
-    /// supervisor) fails to spawn, or if `pose_rx` is unexpectedly absent
+    /// supervisor) fails to spawn, or if the control link is unexpectedly absent
     /// from the `ControlThreadHandle`. Both are unrecoverable startup errors.
     #[must_use]
     pub fn spawn(
@@ -160,37 +160,14 @@ impl RobotProcess {
             perception,
         );
 
-        // 3. Async bridge — takes ownership of pose_rx from control handle.
-        // `control_thread::spawn` always fills it and nothing has taken it
-        // yet, so the `None` arm is unreachable.
+        // 3. Async bridge — takes the control link whole. `control_thread::spawn`
+        // always fills it and this is its only taker.
         #[expect(
             clippy::expect_used,
-            reason = "unreachable: control_thread::spawn always populates pose_rx and this is its only taker"
+            reason = "unreachable: control_thread::spawn always populates the link and this is its only taker"
         )]
-        let pose_rx = control_handle
-            .pose_rx
-            .take()
-            .expect("pose_rx should be present");
-        // The bridge is the one producer of commands and the one consumer of
-        // events; `spawn` fills both queue ends and this is their only taker.
-        #[expect(
-            clippy::expect_used,
-            reason = "unreachable: control_thread::spawn always populates both queue ends and this is their only taker"
-        )]
-        let (command_tx, event_rx) = (
-            control_handle
-                .command_tx
-                .take()
-                .expect("command queue present"),
-            control_handle.event_rx.take().expect("event queue present"),
-        );
-        let async_handle = crate::async_bridge::spawn(
-            config.async_bridge,
-            command_tx,
-            event_rx,
-            pose_rx,
-            shutdown.clone(),
-        );
+        let link = control_handle.link.take().expect("control link present");
+        let async_handle = crate::async_bridge::spawn(config.async_bridge, link, shutdown.clone());
 
         // 4. Supervisor
         let supervisor_handle = crate::supervisor::spawn(
@@ -829,12 +806,12 @@ mod tests {
             Box::new(StubPerception::new()),
         );
 
-        let pose_rx = &process.async_handle.pose_rx;
+        let motion_rx = &process.async_handle.motion_rx;
 
-        // Wait for pose to be published
+        // Wait for motion to be published
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-        let pose = *pose_rx.borrow();
+        let pose = motion_rx.borrow().pose;
         // Should be near origin (robot hasn't moved)
         assert!(
             pose.x.abs() < 1.0 && pose.y.abs() < 1.0,

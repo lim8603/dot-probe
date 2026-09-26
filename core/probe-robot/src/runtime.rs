@@ -126,13 +126,6 @@ pub enum RuntimeEvent {
     AlarmCleared { code: AlarmCode },
     /// Current navigation task completed (all waypoints reached).
     NavigationCompleted { task_id: Uuid },
-    /// Position/velocity update.
-    PositionUpdated {
-        x: f64,
-        y: f64,
-        theta: f64,
-        velocity: f64,
-    },
 }
 
 /// Room reserved for pending events beyond alarms, so pushing them does not allocate on
@@ -399,21 +392,34 @@ impl RobotRuntime {
         task: &TaskSpec,
         waypoints: Vec<Waypoint>,
     ) -> Result<(), RobotError> {
+        self.start_path(task.task_id, waypoints).0
+    }
+
+    /// [`start_navigation`](Self::start_navigation) for a real-time caller: nothing is
+    /// freed here. The buffer this runtime does not keep comes back — the previous path
+    /// on success, `waypoints` itself on refusal — for the caller to free off the
+    /// real-time path.
+    pub fn start_path(
+        &mut self,
+        task_id: Uuid,
+        waypoints: Vec<Waypoint>,
+    ) -> (Result<(), RobotError>, Vec<Waypoint>) {
         if !self.can_dispatch() {
-            return Err(RobotError::NotDispatchable {
+            let refused = RobotError::NotDispatchable {
                 mode: self.mode,
                 fault: self.fault,
                 run: self.run,
-            });
+            };
+            return (Err(refused), waypoints);
         }
         if waypoints.is_empty() {
-            return Err(RobotError::NoWaypoints);
+            return (Err(RobotError::NoWaypoints), waypoints);
         }
         // Reset shaper to avoid stale velocity/accel from a prior navigation.
         self.shaper.stop();
-        self.path_follower.set_waypoints(waypoints);
-        self.current_task_id = Some(task.task_id);
-        self.transition(RobotRunState::Navigating)
+        let previous = self.path_follower.replace_waypoints(waypoints);
+        self.current_task_id = Some(task_id);
+        (self.transition(RobotRunState::Navigating), previous)
     }
 
     /// Trigger emergency stop from any state.
@@ -550,13 +556,6 @@ impl RobotRuntime {
             if self.run.is_active() {
                 let _ = self.transition(RobotRunState::Idle);
             }
-            // Emit position even on early return so consumers see every tick.
-            self.pending_events.push(RuntimeEvent::PositionUpdated {
-                x: self.odometry.x(),
-                y: self.odometry.y(),
-                theta: self.odometry.theta(),
-                velocity: 0.0,
-            });
             return;
         }
 
@@ -631,14 +630,6 @@ impl RobotRuntime {
         let base_drain = 0.000_000_5 * delta_ms_f;
         let load_drain = 0.000_002 * self.current_velocity.ground_speed() * delta_ms_f;
         self.battery = (self.battery - base_drain - load_drain).max(0.0);
-
-        // 5. Position event
-        self.pending_events.push(RuntimeEvent::PositionUpdated {
-            x: self.odometry.x(),
-            y: self.odometry.y(),
-            theta: self.odometry.theta(),
-            velocity: self.current_velocity.speed(),
-        });
     }
 
     /// Drain pending events (alternative to collecting tick return value).
@@ -1088,6 +1079,28 @@ mod tests {
             a, b,
             "tick() and tick_with_envelope(UNRESTRICTED) must agree"
         );
+    }
+
+    #[test]
+    fn start_path_hands_back_the_buffer_it_does_not_keep() {
+        let mut rt = make_runtime();
+        let first = vec![Waypoint::new(5.0, 0.0)];
+        let (result, previous) = rt.start_path(Uuid::nil(), first);
+        result.unwrap();
+        assert_eq!(previous.capacity(), 0, "no path before the first");
+
+        // Refused while navigating: the new path comes straight back.
+        let second = vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)];
+        let (result, refused) = rt.start_path(Uuid::nil(), second);
+        assert!(result.is_err());
+        assert_eq!(refused.len(), 2);
+
+        // After the first path is cancelled, a new one takes over and the old
+        // buffer comes back.
+        rt.cancel_task();
+        let (result, previous) = rt.start_path(Uuid::nil(), vec![Waypoint::new(3.0, 0.0)]);
+        result.unwrap();
+        assert!(previous.capacity() >= 1);
     }
 
     #[test]

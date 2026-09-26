@@ -57,8 +57,13 @@ impl PathFollower {
 
     /// Set waypoints for the current navigation task.
     pub fn set_waypoints(&mut self, waypoints: Vec<Waypoint>) {
-        self.waypoints = waypoints;
+        drop(self.replace_waypoints(waypoints));
+    }
+
+    /// Sets waypoints and hands back the previous buffer instead of freeing it.
+    pub fn replace_waypoints(&mut self, waypoints: Vec<Waypoint>) -> Vec<Waypoint> {
         self.current_index = 0;
+        std::mem::replace(&mut self.waypoints, waypoints)
     }
 
     /// Enable physics-based arrival deceleration using the given profile.
