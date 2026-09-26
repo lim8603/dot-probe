@@ -1,0 +1,259 @@
+//! Held orders over HTTP (TASK-169): the console lists the orders held because
+//! their robot may carry the payload, and resumes or settles them.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![cfg(feature = "serve")]
+
+use std::sync::Arc;
+
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use serde::Serialize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use probe_fleet_server::payload_hold::{HoldError, PayloadPlace, Settlement};
+use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ServerCommand, ws_router};
+use probe_fleet_server::wire::{HeldOrder, PayloadPlaceWire};
+use probe_fleet_server::ws_auth::WsAuth;
+
+const SECRET: &[u8] = b"an-integration-test-secret-of-32-bytes-plus";
+
+#[derive(Serialize)]
+struct Claims {
+    sub: Uuid,
+    role: String,
+    token_type: &'static str,
+    exp: i64,
+    iat: i64,
+}
+
+fn token() -> String {
+    let iat = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_secs(),
+    )
+    .expect("timestamp fits i64");
+    encode(
+        &Header::new(Algorithm::HS256),
+        &Claims {
+            sub: Uuid::new_v4(),
+            role: "Operator".to_owned(),
+            token_type: "access",
+            exp: iat + 900,
+            iat,
+        },
+        &EncodingKey::from_secret(SECRET),
+    )
+    .expect("encode")
+}
+
+/// The orders the stand-in tick knows: one held after a failure, one held after
+/// the upstream withdrew it.
+struct Known {
+    failed: Uuid,
+    withdrawn: Uuid,
+    robot: Uuid,
+}
+
+/// Serve the router with a stand-in tick task.
+async fn serve() -> (u16, Known) {
+    let known = Known {
+        failed: Uuid::new_v4(),
+        withdrawn: Uuid::new_v4(),
+        robot: Uuid::new_v4(),
+    };
+    let (failed, withdrawn, robot) = (known.failed, known.withdrawn, known.robot);
+    let (updates, _) = broadcast::channel::<FleetUpdate>(16);
+    let (commands, mut rx) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(async move {
+        while let Some(command) = rx.recv().await {
+            match command {
+                ServerCommand::HeldOrders { reply } => {
+                    let _ = reply.send(vec![HeldOrder {
+                        order_id: failed.to_string(),
+                        external_id: "MES-1".to_owned(),
+                        mission_id: Uuid::new_v4().to_string(),
+                        robot_id: robot.to_string(),
+                        cause: "task_failed".to_owned(),
+                        judgement: "present".to_owned(),
+                        outcome: "mission_failed".to_owned(),
+                        place: (&PayloadPlace::OnRobot { robot }).into(),
+                        since_ms: 1_000,
+                        resumable: true,
+                        can_resume: true,
+                    }]);
+                }
+                ServerCommand::ResumeHeld { order_id, reply } => {
+                    let _ = reply.send(if order_id == failed {
+                        Ok(robot)
+                    } else if order_id == withdrawn {
+                        Err(HoldError::NotResumable)
+                    } else {
+                        Err(HoldError::NotHeld)
+                    });
+                }
+                ServerCommand::SettleHeld {
+                    order_id,
+                    settlement,
+                    reply,
+                } => {
+                    let _ = reply.send(if order_id == failed {
+                        Ok(match settlement {
+                            Settlement::Elsewhere { place } => PayloadPlace::Named { place },
+                            _ => PayloadPlace::Unknown,
+                        })
+                    } else {
+                        Err(HoldError::NotHeld)
+                    });
+                }
+                _ => {}
+            }
+        }
+    });
+    let app = ws_router(
+        updates,
+        Arc::new(WsAuth::from_secret(SECRET)),
+        ReplaySources::default(),
+        commands,
+        probe_fleet_server::ledger::Intake::Volatile,
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let port = listener.local_addr().expect("local addr").port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (port, known)
+}
+
+/// One request over a raw socket; returns (status, body).
+async fn call(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: &str,
+    bearer: Option<&str>,
+) -> (u16, String) {
+    let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+    let auth = bearer
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n{auth}\r\n{body}",
+        body.len()
+    );
+    socket.write_all(request.as_bytes()).await.expect("write");
+    let mut raw = Vec::new();
+    socket.read_to_end(&mut raw).await.expect("read");
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let status = text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .expect("status line");
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+#[tokio::test]
+async fn every_path_needs_an_access_token() {
+    let (port, known) = serve().await;
+    let failed = known.failed;
+    for (method, path) in [
+        ("GET", "/orders/held".to_owned()),
+        ("POST", format!("/orders/{failed}/resume")),
+        ("POST", format!("/orders/{failed}/settle")),
+    ] {
+        let (status, _) = call(port, method, &path, "{}", None).await;
+        assert_eq!(status, 401, "{method} {path}");
+    }
+}
+
+#[tokio::test]
+async fn the_console_lists_held_orders() {
+    let (port, known) = serve().await;
+    let (status, body) = call(port, "GET", "/orders/held", "", Some(&token())).await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json[0]["order_id"], known.failed.to_string());
+    assert_eq!(json[0]["cause"], "task_failed");
+    assert_eq!(json[0]["place"]["kind"], "on_robot");
+    assert_eq!(json[0]["place"]["robot_id"], known.robot.to_string());
+}
+
+#[tokio::test]
+async fn resuming_answers_the_robot_or_why_not() {
+    let (port, known) = serve().await;
+    let token = token();
+    let (status, body) = call(
+        port,
+        "POST",
+        &format!("/orders/{}/resume", known.failed),
+        "",
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json["robot_id"], known.robot.to_string());
+
+    let (status, _) = call(
+        port,
+        "POST",
+        &format!("/orders/{}/resume", known.withdrawn),
+        "",
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, 409, "withdrawn: settle it instead");
+    let (status, _) = call(
+        port,
+        "POST",
+        &format!("/orders/{}/resume", Uuid::new_v4()),
+        "",
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn settling_names_where_the_payload_went() {
+    let (port, known) = serve().await;
+    let token = token();
+    let path = format!("/orders/{}/settle", known.failed);
+    let (status, body) = call(
+        port,
+        "POST",
+        &path,
+        r#"{"outcome":"elsewhere","place":"P-7"}"#,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    let expected = PayloadPlaceWire {
+        kind: "named".to_owned(),
+        target: None,
+        robot_id: None,
+        place: Some("P-7".to_owned()),
+    };
+    assert_eq!(json["place"]["kind"], expected.kind);
+    assert_eq!(json["place"]["place"], "P-7");
+
+    for bad in [r#"{"outcome":"elsewhere"}"#, r#"{"outcome":"lost"}"#, "{}"] {
+        let (status, _) = call(port, "POST", &path, bad, Some(&token)).await;
+        assert_eq!(status, 400, "{bad}");
+    }
+}

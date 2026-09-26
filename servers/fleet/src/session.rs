@@ -95,6 +95,11 @@ impl RobotSession {
         self.consecutive_failures
     }
 
+    /// Clear the circuit breaker: the work it stopped resumed (TASK-169).
+    pub fn reset_failures(&mut self) {
+        self.consecutive_failures = 0;
+    }
+
     /// Reconcile stage: drain all pending state updates and task events, folding
     /// the state into the snapshot and returning the task events for the core to
     /// apply to its missions.

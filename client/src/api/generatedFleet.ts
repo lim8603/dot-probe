@@ -30,6 +30,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orders/held": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /orders/held` — the orders held because their robot may carry the
+         *     payload (TASK-169). Any access token reads.
+         */
+        get: operations["held_orders_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /orders/{id}/resume` — the payload is still aboard: the same robot
+         *     carries on and its circuit breaker is cleared (TASK-169). Any access token.
+         */
+        post: operations["resume_held_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{id}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /orders/{id}/settle` — a person says where the payload went; the order
+         *     ends and the robot is free (TASK-169). Any access token.
+         */
+        post: operations["settle_held_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rewind/manifest": {
         parameters: {
             query?: never;
@@ -311,6 +371,58 @@ export interface components {
             /** @description Occupied/reserved zones this tick. Empty when no world is configured. */
             zones: components["schemas"]["ZoneLive"][];
         };
+        /**
+         * @description `GET /orders/held` item: an order held because its robot may carry the
+         *     payload (TASK-169). The robot takes no other work until it is resumed or
+         *     settled.
+         */
+        HeldOrder: {
+            /**
+             * @description Whether it can be resumed at all: a withdrawn or overdue order is
+             *     settled, not resumed.
+             */
+            can_resume: boolean;
+            /**
+             * @description What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
+             *     `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
+             *     `solution_stop` · `operator_cancel`.
+             */
+            cause: string;
+            /** @description The upstream's id. */
+            external_id: string;
+            /** @description `present` (aboard) or `unknown` (at the pickup, or mid pick or drop). */
+            judgement: string;
+            /** @description The held mission. */
+            mission_id: string;
+            /** @description Probe order id — the one `/orders/{id}/resume` and `/settle` take. */
+            order_id: string;
+            /**
+             * @description What the order ends as unless it resumes or is delivered:
+             *     `mission_failed` · `cancelled` · `deadline_exceeded`.
+             */
+            outcome: string;
+            /** @description Where the payload is. */
+            place: components["schemas"]["PayloadPlaceWire"];
+            /** @description The cause has cleared and a person may confirm the resume. */
+            resumable: boolean;
+            /** @description The robot that may carry the payload. */
+            robot_id: string;
+            /**
+             * Format: int64
+             * @description Fleet sim time (ms) it was held.
+             */
+            since_ms: number;
+        };
+        /** @description `POST /orders/{id}/resume` response. */
+        HeldOrderResumed: {
+            /** @description The robot carrying on. */
+            robot_id: string;
+        };
+        /** @description `POST /orders/{id}/settle` response. */
+        HeldOrderSettled: {
+            /** @description Where the payload is now. */
+            place: components["schemas"]["PayloadPlaceWire"];
+        };
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -383,6 +495,17 @@ export interface components {
             source: string;
             /** @description `OrderState` discriminant name. */
             state: string;
+        };
+        /** @description Where a held order's payload is (TASK-169). */
+        PayloadPlaceWire: {
+            /** @description `origin` · `on_robot` · `destination` · `named` · `unknown`. */
+            kind: string;
+            /** @description The place a person named, for `named`. */
+            place?: string | null;
+            /** @description The robot, for `on_robot`. */
+            robot_id?: string | null;
+            /** @description The pickup's or destination's node or port, for `origin` and `destination`. */
+            target?: string | null;
         };
         /**
          * @description `GET /config/retention` response (also the body a successful `PUT` echoes) —
@@ -672,6 +795,16 @@ export interface components {
          * @enum {string}
          */
         RobotStatus: "Ready" | "Working" | "Charging" | "Fault" | "Offline";
+        /** @description `POST /orders/{id}/settle` body: how a person found the payload. */
+        SettleHeldOrder: {
+            /**
+             * @description `delivered` (someone took it to its destination — the order completes) ·
+             *     `returned_to_origin` · `elsewhere` (name it in `place`) · `unknown`.
+             */
+            outcome: string;
+            /** @description Where, for `elsewhere`: a port, an equipment or free text. */
+            place?: string | null;
+        };
         /**
          * @description One `(category, grade)` count within a day — the summary the console's
          *     severity chips fold client-side (`Alarm` category by severity).
@@ -925,6 +1058,146 @@ export interface operations {
                 content?: never;
             };
             /** @description Recording (and thus retention config) not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    held_orders_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every held order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldOrder"][];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    resume_held_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Probe order id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resumed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldOrderResumed"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The order is not held */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Withdrawn or overdue: settle it instead */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    settle_held_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Probe order id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleHeldOrder"];
+            };
+        };
+        responses: {
+            /** @description Settled; where the payload is. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldOrderSettled"];
+                };
+            };
+            /** @description Unknown outcome, or `elsewhere` without a place */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The order is not held */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
             503: {
                 headers: {
                     [name: string]: unknown;

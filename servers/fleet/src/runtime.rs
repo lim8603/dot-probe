@@ -106,6 +106,8 @@ enum Command {
     },
     /// Intervene mid-task (cancel, pause, emergency stop, …).
     Interrupt(Interrupt),
+    /// Clear the circuit breaker: held work resumed on this robot (TASK-169).
+    ResetBreaker,
     /// Stop the Actor task.
     Shutdown,
 }
@@ -190,6 +192,7 @@ impl RobotActor {
                     Some(Command::Interrupt(interrupt)) => {
                         let _ = self.session.interrupt(&interrupt);
                     }
+                    Some(Command::ResetBreaker) => self.session.reset_failures(),
                     Some(Command::Shutdown) | None => break,
                 },
                 // Fast Path: a fleet-wide safety interrupt is applied immediately,
@@ -850,6 +853,61 @@ impl FleetRuntime {
         self.core.set_unstarted_on_stop(policy);
     }
 
+    /// Resume a held order on the same robot and clear that robot's circuit
+    /// breaker (TASK-169). See [`FleetCore::resume_held`].
+    ///
+    /// # Errors
+    /// See [`FleetCore::resume_held`].
+    pub async fn resume_held(
+        &mut self,
+        order_id: Uuid,
+    ) -> Result<Uuid, crate::payload_hold::HoldError> {
+        let robot = self.core.resume_held(order_id)?;
+        self.reset_breaker(robot).await;
+        Ok(robot)
+    }
+
+    /// Settle a held order the way a person found it (TASK-169). See
+    /// [`FleetCore::settle_held`].
+    ///
+    /// # Errors
+    /// See [`FleetCore::settle_held`].
+    pub fn settle_held(
+        &mut self,
+        order_id: Uuid,
+        settlement: &crate::payload_hold::Settlement,
+    ) -> Result<crate::payload_hold::PayloadPlace, crate::payload_hold::HoldError> {
+        self.core.settle_held(order_id, settlement)
+    }
+
+    /// The held orders as the console lists them.
+    #[must_use]
+    pub fn held_orders(&self) -> Vec<crate::wire::HeldOrder> {
+        self.core.held_orders()
+    }
+
+    /// The missions held because their robot may carry the payload.
+    #[must_use]
+    pub fn held(
+        &self,
+    ) -> &std::collections::BTreeMap<crate::ids::MissionId, crate::payload_hold::Hold> {
+        self.core.held()
+    }
+
+    async fn reset_breaker(&mut self, robot: Uuid) {
+        let Some(command_tx) = self
+            .handles
+            .iter()
+            .find(|h| h.robot_id == robot)
+            .map(|h| h.command_tx.clone())
+        else {
+            return;
+        };
+        let _ = command_tx
+            .send_timeout(Command::ResetBreaker, INTERRUPT_SEND_TIMEOUT)
+            .await;
+    }
+
     /// Stop for solution `owner` (PROP-003 D5): take nothing new, end or hold
     /// what has not started, let what runs finish — or, `immediate`, cancel
     /// everything and stop every robot at once. Asking again reports where the
@@ -1362,6 +1420,9 @@ impl FleetRuntime {
 
         let decision = self.core.begin_tick(&inputs);
         self.settle_world_swap();
+        for robot in &decision.resumed {
+            self.reset_breaker(*robot).await;
+        }
 
         // Hand any update-ready signals to Solution. Non-blocking and best-effort:
         // a closed or absent channel drops the signal rather than stalling the tick —

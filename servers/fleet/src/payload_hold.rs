@@ -64,6 +64,16 @@ pub enum PayloadPlace {
         /// The robot.
         robot: Uuid,
     },
+    /// Delivered at the destination.
+    Destination {
+        /// The destination's node or port, when the mission names one.
+        target: Option<String>,
+    },
+    /// Somewhere a person named.
+    Named {
+        /// The place as the person gave it: a port, an equipment or free text.
+        place: String,
+    },
     /// Not known.
     Unknown,
 }
@@ -98,6 +108,70 @@ pub struct Hold {
     pub outcome: HeldOutcome,
     /// Fleet sim time (ms) the mission was held.
     pub since_ms: u64,
+    /// The cause has cleared: the robot is back, healthy and in automatic.
+    /// Whether that resumes the work by itself is the minimum evidence grade's
+    /// call ([`EvidenceGrade`]).
+    #[serde(default)]
+    pub resumable: bool,
+}
+
+impl Hold {
+    /// Whether the cause can clear by itself. A withdrawn or overdue order is
+    /// not wanted any more, and a tripped breaker is cleared by a person.
+    #[must_use]
+    pub fn clears_by_itself(&self) -> bool {
+        matches!(self.outcome, HeldOutcome::MissionFailed)
+            && matches!(
+                self.cause,
+                EndReason::TaskFailed
+                    | EndReason::EmergencyStop
+                    | EndReason::RestoredUnclaimed
+                    | EndReason::SolutionStop
+            )
+    }
+}
+
+/// The lowest evidence the site accepts as fact that the payload is still
+/// aboard (ADR-035). Inference from the mission's progress is L3; with the
+/// default L2 a cleared cause waits for a person to confirm the resume.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EvidenceGrade {
+    /// The robot's own load sensor.
+    L1,
+    /// A handover the equipment confirmed.
+    #[default]
+    L2,
+    /// Inferred from the mission's progress.
+    L3,
+}
+
+/// How a person settled a held order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Settlement {
+    /// Someone took the payload to its destination: the order completed.
+    Delivered,
+    /// The payload went back to the pickup.
+    ReturnedToOrigin,
+    /// The payload is somewhere a person names.
+    Elsewhere {
+        /// Where: a port, an equipment or free text.
+        place: String,
+    },
+    /// Where the payload went is not known.
+    Unknown,
+}
+
+/// Why a held order could not be resumed or settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HoldError {
+    /// The order has no held mission.
+    #[error("the order is not held")]
+    NotHeld,
+    /// The order was withdrawn or outstayed its deadline: the work is not
+    /// wanted any more, so it is settled, not resumed.
+    #[error("the order is not wanted any more; settle it instead")]
+    NotResumable,
 }
 
 /// The pick and drop step kinds, during which the payload is changing hands.

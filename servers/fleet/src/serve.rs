@@ -148,6 +148,29 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<crate::runtime::WorldStatus>,
     },
+    /// The orders held because their robot may carry the payload (TASK-169).
+    HeldOrders {
+        /// Reply channel.
+        reply: oneshot::Sender<Vec<crate::wire::HeldOrder>>,
+    },
+    /// Resume a held order on the same robot.
+    ResumeHeld {
+        /// Probe order id.
+        order_id: Uuid,
+        /// The robot carrying on, or why not.
+        reply: oneshot::Sender<Result<Uuid, crate::payload_hold::HoldError>>,
+    },
+    /// Settle a held order the way a person found it.
+    SettleHeld {
+        /// Probe order id.
+        order_id: Uuid,
+        /// How it was found.
+        settlement: crate::payload_hold::Settlement,
+        /// Where the payload is now, or why not.
+        reply: oneshot::Sender<
+            Result<crate::payload_hold::PayloadPlace, crate::payload_hold::HoldError>,
+        >,
+    },
     /// Drop a reserved world swap; replies the hash that was reserved, if any.
     WithdrawWorld {
         /// Reply channel.
@@ -680,6 +703,26 @@ fn mission_live(mission: &Mission) -> MissionLive {
     }
 }
 
+/// The held-order commands (TASK-169).
+async fn apply_hold_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+    match command {
+        ServerCommand::HeldOrders { reply } => {
+            let _ = reply.send(runtime.held_orders());
+        }
+        ServerCommand::ResumeHeld { order_id, reply } => {
+            let _ = reply.send(runtime.resume_held(order_id).await);
+        }
+        ServerCommand::SettleHeld {
+            order_id,
+            settlement,
+            reply,
+        } => {
+            let _ = reply.send(runtime.settle_held(order_id, &settlement));
+        }
+        _ => {}
+    }
+}
+
 async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
         ServerCommand::SubmitMission { mission, reply } => {
@@ -740,6 +783,9 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         ServerCommand::WithdrawWorld { reply } => {
             let _ = reply.send(runtime.withdraw_world());
         }
+        command @ (ServerCommand::HeldOrders { .. }
+        | ServerCommand::ResumeHeld { .. }
+        | ServerCommand::SettleHeld { .. }) => apply_hold_command(runtime, command).await,
         ServerCommand::UnconnectedChannels { reply } => {
             let _ = reply.send(runtime.unconnected_channels());
         }
@@ -2248,6 +2294,18 @@ pub fn ws_router(
             "/orders",
             post(submit_order_handler).options(orders_preflight),
         )
+        .route(
+            "/orders/held",
+            get(held_orders_handler).options(world_preflight),
+        )
+        .route(
+            "/orders/{id}/resume",
+            post(resume_held_handler).options(world_preflight),
+        )
+        .route(
+            "/orders/{id}/settle",
+            post(settle_held_handler).options(orders_preflight),
+        )
         .route("/world", get(world_get_handler).options(world_preflight))
         .route(
             "/world/withdraw",
@@ -2308,6 +2366,192 @@ async fn world_preflight() -> AxumResponse {
         )
             .into_response(),
     )
+}
+
+/// `GET /orders/held` — the orders held because their robot may carry the
+/// payload (TASK-169). Any access token reads.
+async fn held_orders_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::HeldOrders { reply: tx })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(held) => with_cors(axum::Json(held).into_response()),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// The answer to a resume or settle the core refused.
+fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
+    let status = match error {
+        crate::payload_hold::HoldError::NotHeld => StatusCode::NOT_FOUND,
+        crate::payload_hold::HoldError::NotResumable => StatusCode::CONFLICT,
+    };
+    with_cors((status, error.to_string()).into_response())
+}
+
+/// Record who resumed or settled a held order, beside its events in the
+/// ledger (TASK-169 design §4). Best effort: the act already happened.
+async fn record_hold_act(
+    intake: &crate::ledger::Intake,
+    order_id: Uuid,
+    kind: &str,
+    body: serde_json::Value,
+    claims: &crate::ws_auth::WsClaims,
+) {
+    let crate::ledger::Intake::Ledger(ledger) = intake.current() else {
+        return;
+    };
+    let actor = crate::ledger::Actor {
+        sub: claims.sub.to_string(),
+        role: claims.role.clone(),
+    };
+    if let Err(e) = ledger.record_act(order_id, kind, &body, &actor).await {
+        tracing::warn!("order {order_id}: {kind} not recorded in the ledger: {e}");
+    }
+}
+
+/// `POST /orders/{id}/resume` — the payload is still aboard: the same robot
+/// carries on from the leg that stopped, and its circuit breaker is cleared
+/// (TASK-169). Any access token.
+async fn resume_held_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(order_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::ResumeHeld {
+            order_id,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Ok(robot)) => {
+            record_hold_act(
+                &state.intake,
+                order_id,
+                crate::ledger::EVENT_PAYLOAD_RESUMED,
+                serde_json::json!({ "robot_id": robot }),
+                &claims,
+            )
+            .await;
+            with_cors(
+                axum::Json(crate::wire::HeldOrderResumed {
+                    robot_id: robot.to_string(),
+                })
+                .into_response(),
+            )
+        }
+        Ok(Err(e)) => hold_refusal(e),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// `POST /orders/{id}/settle` — a person says where the payload went; the order
+/// ends and the robot is free (TASK-169). Any access token.
+async fn settle_held_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(order_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<axum::Json<crate::wire::SettleHeldOrder>, axum::extract::rejection::JsonRejection>,
+) -> AxumResponse {
+    use crate::payload_hold::Settlement;
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    let axum::Json(body) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    let settlement = match (body.outcome.as_str(), body.place.as_deref().map(str::trim)) {
+        ("delivered", _) => Settlement::Delivered,
+        ("returned_to_origin", _) => Settlement::ReturnedToOrigin,
+        ("elsewhere", Some(place)) if !place.is_empty() => Settlement::Elsewhere {
+            place: place.to_owned(),
+        },
+        ("elsewhere", _) => {
+            return with_cors(
+                (StatusCode::BAD_REQUEST, "`elsewhere` names the place").into_response(),
+            );
+        }
+        ("unknown", _) => Settlement::Unknown,
+        (other, _) => {
+            return with_cors(
+                (
+                    StatusCode::BAD_REQUEST,
+                    format!("unknown outcome `{other}`"),
+                )
+                    .into_response(),
+            );
+        }
+    };
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::SettleHeld {
+            order_id,
+            settlement: settlement.clone(),
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Ok(place)) => {
+            record_hold_act(
+                &state.intake,
+                order_id,
+                crate::ledger::EVENT_PAYLOAD_SETTLED,
+                serde_json::json!({ "settlement": settlement, "place": place }),
+                &claims,
+            )
+            .await;
+            with_cors(
+                axum::Json(crate::wire::HeldOrderSettled {
+                    place: (&place).into(),
+                })
+                .into_response(),
+            )
+        }
+        Ok(Err(e)) => hold_refusal(e),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
 }
 
 /// Ask the tick for the world status.

@@ -211,6 +211,12 @@ pub const EVENT_ORDER_STATUS: &str = "OrderStatus";
 /// `OrderReceived` event kind: the order as submitted.
 pub const EVENT_ORDER_RECEIVED: &str = "OrderReceived";
 
+/// A person resumed a held order (TASK-169): the event carries who.
+pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";
+
+/// A person settled a held order (TASK-169): the event carries who and how.
+pub const EVENT_PAYLOAD_SETTLED: &str = "PayloadSettled";
+
 /// `PascalCase` enum names as the ledger's `snake_case` column values, so a state
 /// the fleet adds later is stored under its own name rather than a fallback.
 #[must_use]
@@ -239,6 +245,35 @@ fn submitted_json(order: &HostOrder) -> serde_json::Value {
 }
 
 impl Ledger {
+    /// Records a person's act on an order — resuming or settling a held one —
+    /// with who did it. Not a status for the upstream, so it is written as
+    /// delivered.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn record_act(
+        &self,
+        order_id: Uuid,
+        kind: &str,
+        body: &serde_json::Value,
+        actor: &Actor,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO ledger.order_events \
+                 (order_id, kind, body, actor_sub, actor_role, upstream_sent_at) \
+             VALUES ($1, $2, $3, $4, $5, now())",
+        )
+        .bind(order_id)
+        .bind(kind)
+        .bind(body)
+        .bind(&actor.sub)
+        .bind(&actor.role)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Writes a newly submitted order (`orders` row in `received` plus its
     /// `OrderReceived` event, one transaction) under the id `order` carries, or
     /// a fresh one when it carries none.

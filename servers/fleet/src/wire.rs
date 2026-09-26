@@ -801,6 +801,107 @@ pub struct WorldSwapStatus {
     pub parking_robots: Vec<String>,
 }
 
+/// Where a held order's payload is (TASK-169).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct PayloadPlaceWire {
+    /// `origin` · `on_robot` · `destination` · `named` · `unknown`.
+    pub kind: String,
+    /// The pickup's or destination's node or port, for `origin` and `destination`.
+    pub target: Option<String>,
+    /// The robot, for `on_robot`.
+    pub robot_id: Option<String>,
+    /// The place a person named, for `named`.
+    pub place: Option<String>,
+}
+
+impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
+    fn from(place: &crate::payload_hold::PayloadPlace) -> Self {
+        use crate::payload_hold::PayloadPlace;
+        let empty = |kind: &str| Self {
+            kind: kind.to_owned(),
+            target: None,
+            robot_id: None,
+            place: None,
+        };
+        match place {
+            PayloadPlace::Origin { target } => Self {
+                target: target.clone(),
+                ..empty("origin")
+            },
+            PayloadPlace::OnRobot { robot } => Self {
+                robot_id: Some(robot.to_string()),
+                ..empty("on_robot")
+            },
+            PayloadPlace::Destination { target } => Self {
+                target: target.clone(),
+                ..empty("destination")
+            },
+            PayloadPlace::Named { place } => Self {
+                place: Some(place.clone()),
+                ..empty("named")
+            },
+            PayloadPlace::Unknown => empty("unknown"),
+        }
+    }
+}
+
+/// `GET /orders/held` item: an order held because its robot may carry the
+/// payload (TASK-169). The robot takes no other work until it is resumed or
+/// settled.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct HeldOrder {
+    /// Probe order id — the one `/orders/{id}/resume` and `/settle` take.
+    pub order_id: String,
+    /// The upstream's id.
+    pub external_id: String,
+    /// The held mission.
+    pub mission_id: String,
+    /// The robot that may carry the payload.
+    pub robot_id: String,
+    /// What stopped it: `task_failed` · `emergency_stop` · `circuit_breaker` ·
+    /// `upstream_cancel` · `deadline_exceeded` · `restored_unclaimed` ·
+    /// `solution_stop` · `operator_cancel`.
+    pub cause: String,
+    /// `present` (aboard) or `unknown` (at the pickup, or mid pick or drop).
+    pub judgement: String,
+    /// What the order ends as unless it resumes or is delivered:
+    /// `mission_failed` · `cancelled` · `deadline_exceeded`.
+    pub outcome: String,
+    /// Where the payload is.
+    pub place: PayloadPlaceWire,
+    /// Fleet sim time (ms) it was held.
+    pub since_ms: u64,
+    /// The cause has cleared and a person may confirm the resume.
+    pub resumable: bool,
+    /// Whether it can be resumed at all: a withdrawn or overdue order is
+    /// settled, not resumed.
+    pub can_resume: bool,
+}
+
+/// `POST /orders/{id}/settle` body: how a person found the payload.
+#[derive(Clone, Debug, serde::Deserialize, ToSchema)]
+pub struct SettleHeldOrder {
+    /// `delivered` (someone took it to its destination — the order completes) ·
+    /// `returned_to_origin` · `elsewhere` (name it in `place`) · `unknown`.
+    pub outcome: String,
+    /// Where, for `elsewhere`: a port, an equipment or free text.
+    pub place: Option<String>,
+}
+
+/// `POST /orders/{id}/settle` response.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct HeldOrderSettled {
+    /// Where the payload is now.
+    pub place: PayloadPlaceWire,
+}
+
+/// `POST /orders/{id}/resume` response.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct HeldOrderResumed {
+    /// The robot carrying on.
+    pub robot_id: String,
+}
+
 /// `GET /config/retention` response (also the body a successful `PUT` echoes) —
 /// the two retention axes plus the read-only calendar-day boundary the settings
 /// page shows (ADR-056). The two axes are **separate on purpose**: rewind

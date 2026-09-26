@@ -48,7 +48,10 @@ use crate::order_manager::{
     ClockReading, NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
 };
 use crate::payload_deadlines::PayloadDeadlines;
-use crate::payload_hold::{EndReason, HeldOutcome, Hold, PayloadJudgement};
+use crate::payload_hold::{
+    EndReason, EvidenceGrade, HeldOutcome, Hold, HoldError, PayloadJudgement, PayloadPlace,
+    Settlement,
+};
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
@@ -595,6 +598,9 @@ pub struct TickDecision {
     /// Robots that parked for a software update and are ready — hand each to
     /// Solution. Empty on ticks with no fresh parking.
     pub signals: Vec<UpdateReadySignal>,
+    /// Robots whose held work resumed by itself this tick: clear their circuit
+    /// breakers (TASK-169).
+    pub resumed: Vec<Uuid>,
 }
 
 /// What became of one inbound order after `FleetCore::process_order` judged
@@ -776,6 +782,9 @@ pub struct FleetCore {
     /// Failed tasks the robot failed before reporting it had started them: the
     /// leg did not move, which the payload judgement needs.
     failed_unstarted: HashSet<Uuid>,
+    /// The lowest evidence the site accepts that a held payload is still
+    /// aboard; below it a cleared cause waits for a person (ADR-035).
+    payload_min_grade: EvidenceGrade,
     /// Software-update hold tasks already signalled ready to Solution, so a robot
     /// parked for an update is announced once, not every tick its hold task waits
     /// to be confirmed. Keyed on the hold task's uuid.
@@ -913,6 +922,7 @@ impl FleetCore {
             held: BTreeMap::new(),
             failure_causes: HashMap::new(),
             failed_unstarted: HashSet::new(),
+            payload_min_grade: EvidenceGrade::default(),
             signaled_holds: HashSet::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
@@ -3263,6 +3273,7 @@ impl FleetCore {
                 dispatches: Vec::new(),
                 interrupts: Vec::new(),
                 signals: Vec::new(),
+                resumed: Vec::new(),
             };
         }
 
@@ -3308,6 +3319,7 @@ impl FleetCore {
         }
 
         self.fail_tripped_robots_work(inputs);
+        let resumed = self.watch_holds(inputs);
 
         // Per-hop traffic gating for robots already moving along a route.
         let mut interrupts = self.gate_traffic(inputs);
@@ -3375,6 +3387,7 @@ impl FleetCore {
             dispatches,
             interrupts,
             signals,
+            resumed,
         }
     }
 
@@ -4348,6 +4361,7 @@ impl FleetCore {
                 place,
                 outcome,
                 since_ms: self.clock.sim_time_ms(),
+                resumable: false,
             },
         );
         let (order_id, external_id) = order;
@@ -4359,6 +4373,283 @@ impl FleetCore {
         );
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)
+    }
+
+    /// The lowest evidence the site accepts that a held payload is still
+    /// aboard (ADR-035). At L3 a cleared cause resumes the work by itself.
+    pub fn set_payload_min_grade(&mut self, grade: EvidenceGrade) {
+        self.payload_min_grade = grade;
+    }
+
+    /// The held orders as the console lists them.
+    #[must_use]
+    pub fn held_orders(&self) -> Vec<crate::wire::HeldOrder> {
+        let name = |value: serde_json::Value| {
+            value
+                .as_str()
+                .or_else(|| value.get("kind").and_then(serde_json::Value::as_str))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        self.held
+            .iter()
+            .filter_map(|(mission, hold)| {
+                let record = self
+                    .orders
+                    .records()
+                    .iter()
+                    .find(|r| r.missions().contains(mission))?;
+                Some(crate::wire::HeldOrder {
+                    order_id: record.order().id().to_string(),
+                    external_id: record.external_id().to_owned(),
+                    mission_id: mission.to_string(),
+                    robot_id: hold.robot.to_string(),
+                    cause: name(serde_json::to_value(hold.cause).unwrap_or_default()),
+                    judgement: name(serde_json::to_value(hold.judgement).unwrap_or_default()),
+                    outcome: name(serde_json::to_value(hold.outcome).unwrap_or_default()),
+                    place: (&hold.place).into(),
+                    since_ms: hold.since_ms,
+                    resumable: hold.resumable,
+                    can_resume: hold.outcome == HeldOutcome::MissionFailed,
+                })
+            })
+            .collect()
+    }
+
+    /// The held missions of `order_id`.
+    fn held_missions_of(&self, order_id: OrderId) -> Vec<MissionId> {
+        self.orders
+            .missions_of(order_id)
+            .iter()
+            .filter(|m| self.held.contains_key(m))
+            .copied()
+            .collect()
+    }
+
+    /// Resume a held order: the same robot carries on from the leg that
+    /// stopped. Returns the robot, whose circuit breaker the caller clears.
+    ///
+    /// # Errors
+    /// [`HoldError::NotHeld`] for an order with nothing held;
+    /// [`HoldError::NotResumable`] for one withdrawn or overdue.
+    pub fn resume_held(&mut self, order_id: Uuid) -> Result<Uuid, HoldError> {
+        let missions = self.held_missions_of(OrderId::from_uuid(order_id));
+        let Some(first) = missions.first() else {
+            return Err(HoldError::NotHeld);
+        };
+        if missions
+            .iter()
+            .any(|m| self.held[m].outcome != HeldOutcome::MissionFailed)
+        {
+            return Err(HoldError::NotResumable);
+        }
+        let robot = self.held[first].robot;
+        for mission_id in missions {
+            self.held.remove(&mission_id);
+            let Some(mission) = self.missions.iter_mut().find(|m| m.id() == mission_id) else {
+                continue;
+            };
+            let stopped: Vec<TaskId> = mission
+                .dag()
+                .tasks()
+                .iter()
+                .filter(|t| t.state() != TaskState::Completed)
+                .map(Task::id)
+                .collect();
+            for task_id in stopped {
+                if let Some(task) = mission.dag_mut().task_mut(task_id) {
+                    task.reconcile_state(TaskState::Pending);
+                }
+                self.failed_unstarted.remove(&task_id.as_uuid());
+            }
+            tracing::info!(%mission_id, %robot, "held mission resumed");
+        }
+        Ok(robot)
+    }
+
+    /// Settle a held order the way a person found it (TASK-169 design §3).
+    /// Delivered completes it; otherwise it ends as it would have when it was
+    /// held. Returns where the payload is.
+    ///
+    /// # Errors
+    /// [`HoldError::NotHeld`] for an order with nothing held.
+    pub fn settle_held(
+        &mut self,
+        order_id: Uuid,
+        settlement: &Settlement,
+    ) -> Result<PayloadPlace, HoldError> {
+        let order_id = OrderId::from_uuid(order_id);
+        let missions = self.held_missions_of(order_id);
+        if missions.is_empty() {
+            return Err(HoldError::NotHeld);
+        }
+        let place = self.settled_place(missions[0], settlement);
+        let outcome = self.held[&missions[0]].outcome;
+        for mission in &missions {
+            self.held.remove(mission);
+        }
+        let delivered = *settlement == Settlement::Delivered;
+        // An order withdrawn or overdue ends as such unless it was delivered.
+        if !delivered {
+            self.close_withdrawn_or_overdue(order_id, outcome);
+        }
+        for mission_id in missions {
+            self.end_settled_mission(mission_id, delivered);
+        }
+        tracing::info!(%order_id, ?place, "held order settled");
+        Ok(place)
+    }
+
+    /// Where a settlement puts the payload of `mission`.
+    fn settled_place(&self, mission: MissionId, settlement: &Settlement) -> PayloadPlace {
+        let targets: Vec<Option<String>> = self
+            .missions
+            .iter()
+            .find(|m| m.id() == mission)
+            .map(|m| {
+                let dag = m.dag();
+                dag.topological_order()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|id| dag.task(id))
+                    .map(|t| t.target().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        match settlement {
+            Settlement::Delivered => PayloadPlace::Destination {
+                target: targets.last().cloned().flatten(),
+            },
+            Settlement::ReturnedToOrigin => PayloadPlace::Origin {
+                target: targets.first().cloned().flatten(),
+            },
+            Settlement::Elsewhere { place } => PayloadPlace::Named {
+                place: place.clone(),
+            },
+            Settlement::Unknown => PayloadPlace::Unknown,
+        }
+    }
+
+    /// End an order held after it was withdrawn or overdue, and tell the upstream.
+    fn close_withdrawn_or_overdue(&mut self, order_id: OrderId, outcome: HeldOutcome) {
+        let external_id = self
+            .orders
+            .records()
+            .iter()
+            .find(|r| r.order().id() == order_id)
+            .map(|r| r.external_id().to_owned())
+            .unwrap_or_default();
+        match outcome {
+            HeldOutcome::Cancelled { stage } if self.orders.cancel(order_id, stage).is_ok() => {
+                let sim_time_ms = self.clock.sim_time_ms();
+                let mission_uuids = self
+                    .orders
+                    .missions_of(order_id)
+                    .iter()
+                    .map(MissionId::as_uuid)
+                    .collect();
+                self.send_report(
+                    &OrderStatusReport::cancelled(
+                        &external_id,
+                        order_id.as_uuid(),
+                        stage.into(),
+                        sim_time_ms,
+                    )
+                    .with_missions(mission_uuids),
+                );
+            }
+            HeldOutcome::DeadlineExceeded if self.orders.expire(order_id).is_ok() => {
+                self.report_upstream(
+                    &external_id,
+                    order_id,
+                    HostOrderState::DeadlineExceeded,
+                    Some("deadline exceeded".to_string()),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// End a settled mission: completed when delivered, failed otherwise.
+    fn end_settled_mission(&mut self, mission_id: MissionId, delivered: bool) {
+        let Some(i) = self.missions.iter().position(|m| m.id() == mission_id) else {
+            return;
+        };
+        let open: Vec<TaskId> = self.missions[i]
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| t.state() != TaskState::Completed)
+            .map(Task::id)
+            .collect();
+        for task_id in open {
+            if let Some(task) = self.missions[i].dag_mut().task_mut(task_id) {
+                task.reconcile_state(TaskState::Cancelled);
+            }
+            self.failed_unstarted.remove(&task_id.as_uuid());
+        }
+        let ended = if delivered {
+            self.missions[i].complete().is_ok()
+        } else {
+            self.missions[i].fail().is_ok()
+        };
+        if !ended {
+            return;
+        }
+        let envelope = self.envelope();
+        self.append(if delivered {
+            ProbeEvent::MissionCompleted {
+                envelope,
+                mission_id: mission_id.to_string(),
+            }
+        } else {
+            ProbeEvent::MissionFailed {
+                envelope,
+                mission_id: mission_id.to_string(),
+                error: "settled by a person".to_string(),
+            }
+        });
+        self.release_mission(mission_id, delivered);
+    }
+
+    /// Mark the held missions whose cause cleared — the robot is back, healthy
+    /// and free — and resume them when the site accepts inference as evidence.
+    /// Returns the robots resumed, whose breakers the caller clears.
+    fn watch_holds(&mut self, inputs: &[RobotInput]) -> Vec<Uuid> {
+        let cleared: Vec<(MissionId, bool)> = self
+            .held
+            .iter()
+            .filter(|(_, hold)| hold.clears_by_itself())
+            .map(|(mission, hold)| {
+                let back = inputs.iter().any(|i| {
+                    i.robot_id == hold.robot
+                        && i.available
+                        && !i.tripped
+                        && i.reported_fault == RobotFaultState::None
+                });
+                (*mission, back)
+            })
+            .collect();
+        let mut ready: Vec<Uuid> = Vec::new();
+        for (mission, back) in cleared {
+            if let Some(hold) = self.held.get_mut(&mission) {
+                hold.resumable = back;
+            }
+            if back && self.payload_min_grade >= EvidenceGrade::L3 {
+                let order = self
+                    .orders
+                    .records()
+                    .iter()
+                    .find(|r| r.missions().contains(&mission))
+                    .map(|r| r.order().id().as_uuid());
+                if let Some(order) = order
+                    && let Ok(robot) = self.resume_held(order)
+                {
+                    ready.push(robot);
+                }
+            }
+        }
+        ready
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
@@ -6085,6 +6376,135 @@ mod tests {
         assert!(core.swap_blockers().missions.is_empty());
         core.begin_stop(true);
         assert_eq!(core.held().len(), 1, "an immediate stop leaves it held");
+    }
+
+    /// A transport held while its carrier drove the delivery leg:
+    /// `(core, host, carrier, order id)`.
+    fn held_transport() -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![
+                RobotTaskEvent::TaskStarted {
+                    robot_id: carrier,
+                    task_id: delivery,
+                },
+                RobotTaskEvent::TaskFailed {
+                    robot_id: carrier,
+                    task_id: delivery,
+                    error: "blocked".into(),
+                },
+            ],
+        );
+        let order = core.orders()[0].order().id().as_uuid();
+        (core, host, carrier, order)
+    }
+
+    /// Resumed, the same robot carries on from the leg that stopped.
+    #[test]
+    fn a_resumed_order_carries_on_with_the_same_robot() {
+        let (mut core, _host, carrier, order) = held_transport();
+        assert_eq!(core.resume_held(order), Ok(carrier));
+        assert!(core.held().is_empty());
+        let other = Uuid::new_v4();
+        let decision = core.begin_tick(&[
+            input(other, 20.0, 0.0, true),
+            input(carrier, 20.0, 0.0, true),
+        ]);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert_eq!(decision.dispatches[0].robot_id, carrier);
+        assert_eq!(core.resume_held(order), Err(HoldError::NotHeld));
+    }
+
+    /// A withdrawn order is not wanted any more: it is settled, not resumed.
+    #[test]
+    fn a_withdrawn_held_order_cannot_be_resumed() {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id: delivery,
+            }],
+        );
+        host.cancel("MES-H");
+        report(&mut core, carrier, Vec::new());
+        let order = core.orders()[0].order().id().as_uuid();
+        assert_eq!(core.resume_held(order), Err(HoldError::NotResumable));
+
+        assert_eq!(
+            core.settle_held(order, &Settlement::Unknown),
+            Ok(PayloadPlace::Unknown)
+        );
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
+        assert_eq!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Cancelled)
+        );
+    }
+
+    /// Someone took the payload to its destination: the order completes and the
+    /// robot is free.
+    #[test]
+    fn a_held_order_settled_as_delivered_completes() {
+        let (mut core, host, carrier, order) = held_transport();
+        assert_eq!(
+            core.settle_held(order, &Settlement::Delivered),
+            Ok(PayloadPlace::Destination {
+                target: Some("B".into())
+            })
+        );
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
+        assert_eq!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Completed)
+        );
+        assert!(takes_new_work(&mut core, carrier));
+    }
+
+    /// Taken back to the pickup: the order ends as it would have (failed).
+    #[test]
+    fn a_held_order_settled_as_returned_ends_as_it_would_have() {
+        let (mut core, host, _carrier, order) = held_transport();
+        assert_eq!(
+            core.settle_held(order, &Settlement::ReturnedToOrigin),
+            Ok(PayloadPlace::Origin {
+                target: Some("M".into())
+            })
+        );
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Failed);
+        assert_eq!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Failed)
+        );
+    }
+
+    /// A cleared cause marks the hold resumable; with the default minimum grade
+    /// (L2) the inference is not enough and a person confirms. At L3 it resumes
+    /// by itself and the robot's breaker is cleared.
+    #[test]
+    fn a_cleared_cause_resumes_by_itself_only_when_inference_is_accepted() {
+        let (mut core, _host, carrier, _order) = held_transport();
+        let decision = core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
+        assert!(decision.resumed.is_empty());
+        assert!(core.held().values().all(|h| h.resumable));
+
+        core.set_payload_min_grade(EvidenceGrade::L3);
+        let decision = core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
+        assert_eq!(decision.resumed, vec![carrier]);
+        assert!(core.held().is_empty());
+    }
+
+    /// A robot still faulted leaves its hold waiting.
+    #[test]
+    fn a_hold_waits_while_its_robot_is_faulted() {
+        let (mut core, _host, carrier, _order) = held_transport();
+        let mut faulted = input(carrier, 20.0, 0.0, false);
+        faulted.reported_fault = RobotFaultState::Fault;
+        core.begin_tick(&[faulted]);
+        assert!(core.held().values().all(|h| !h.resumable));
     }
 
     /// A robot between the legs of a transport does not leave for the charger

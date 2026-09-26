@@ -695,6 +695,49 @@ async fn a_lagging_stream_catches_up_from_the_ledger() {
     assert_eq!(received, committed);
 }
 
+/// A person's act on a held order is written with who did it (TASK-169), and
+/// is not a status the upstream is owed.
+#[tokio::test]
+async fn a_persons_act_on_an_order_is_written_with_who() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let ext = external_id();
+    let order_id = Uuid::new_v4();
+    let submitted =
+        probe_host_interface::HostOrder::new(&ext, "A", "B", "tote").with_order_id(order_id);
+    ledger
+        .record_order(&submitted, "simulator", "order_simulator", None)
+        .await
+        .unwrap();
+    let actor = probe_fleet_server::ledger::Actor {
+        sub: "u-7".to_owned(),
+        role: "Operator".to_owned(),
+    };
+    ledger
+        .record_act(
+            order_id,
+            probe_fleet_server::ledger::EVENT_PAYLOAD_SETTLED,
+            &serde_json::json!({ "settlement": { "outcome": "unknown" } }),
+            &actor,
+        )
+        .await
+        .unwrap();
+    let (kind, sub, role, sent): (String, Option<String>, Option<String>, bool) = sqlx::query_as(
+        "SELECT kind, actor_sub, actor_role, upstream_sent_at IS NOT NULL \
+           FROM ledger.order_events WHERE order_id = $1 ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kind, "PayloadSettled");
+    assert_eq!(sub.as_deref(), Some("u-7"));
+    assert_eq!(role.as_deref(), Some("Operator"));
+    assert!(sent, "not a status the upstream is owed");
+}
+
 /// A TCP forwarder to the database that can be cut and restored.
 struct Proxy {
     addr: SocketAddr,
