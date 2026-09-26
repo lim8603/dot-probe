@@ -1571,3 +1571,20 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
   await expect(band).toHaveCount(0);
   expect(withdrawn).toEqual(['/world/withdraw']);
 });
+
+test('fleet stopping - the connection says so and adding an order is refused with the reason', async ({ page }) => {
+  await page.route(/:8081\/status$/, (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({ epoch: 'e', handover_overdue: false, host: 'h', phase: 'stopping', version: '0' }),
+    });
+  });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  await expect(page.getByTestId('fleet-connection')).toContainText(ko.live.stopping);
+  await expect(page.locator('[data-primary-action]')).toBeDisabled();
+});

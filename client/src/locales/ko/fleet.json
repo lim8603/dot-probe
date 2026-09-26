@@ -43,7 +43,9 @@
     "pick": "라이브 선택",
     "barLabel": "라이브 솔루션",
     "noResults": "검색 결과가 없습니다.",
-    "connectedTo": "{{name}} 관제 서버에 연결됨"
+    "connectedTo": "{{name}} 관제 서버에 연결됨",
+    "stopping": "관제 서버 정지 중 · 새 주문 받지 않음",
+    "stoppingNoOrders": "관제 서버가 정지 절차 중이라 새 주문을 받지 않습니다"
   },
   "filter": {
     "all": "전체",

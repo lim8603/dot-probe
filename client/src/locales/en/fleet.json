@@ -43,7 +43,9 @@
     "pick": "Select live",
     "barLabel": "Live solution",
     "noResults": "No results.",
-    "connectedTo": "Connected to the {{name}} fleet server"
+    "connectedTo": "Connected to the {{name}} fleet server",
+    "stopping": "Fleet server stopping · no new orders",
+    "stoppingNoOrders": "The fleet server is stopping and takes no new orders"
   },
   "filter": {
     "all": "All",

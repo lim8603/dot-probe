@@ -141,6 +141,8 @@ export interface OperationsPanelProps {
    * that button stays disabled.
    */
   onAddOrder?: () => void;
+  /** Why adding an order is refused right now (the fleet server is stopping); null = allowed. */
+  addOrderBlocked?: string | null;
   /** Collapsed state, which yields the space to the map. */
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -197,6 +199,7 @@ export default function OperationsPanel({
   onAcknowledge,
   onClear,
   onAddOrder,
+  addOrderBlocked = null,
   collapsed,
   onToggleCollapse,
   rewindAt = null,
@@ -298,12 +301,22 @@ export default function OperationsPanel({
   // disabled button reads as "coming soon", which these are not. Missions come from orders (Fleet
   // decomposes them; the contract has no route for a person to enter), and robot registration
   // belongs to master data.
-  const opensOrder = (filter === 'order' || filter === 'all') && onAddOrder !== undefined;
+  const ordersTab = filter === 'order' || filter === 'all';
+  const opensOrder = ordersTab && onAddOrder !== undefined && addOrderBlocked === null;
   const primaryEnabled = (filter === 'alarm' && unreadAlarms > 0) || opensOrder;
   const onPrimary = filter === 'alarm' ? onAcknowledge : opensOrder ? onAddOrder : undefined;
-  /** Why it is disabled: not a state, but the fact that this path does not exist here. */
+  /**
+   * Why it is disabled: for missions and robots the path does not exist here; for orders the fleet
+   * server refuses them right now.
+   */
   const primaryWhy =
-    filter === 'mission' ? t('control.addMissionWhy') : filter === 'robot' ? t('control.registerRobotWhy') : null;
+    filter === 'mission'
+      ? t('control.addMissionWhy')
+      : filter === 'robot'
+        ? t('control.registerRobotWhy')
+        : ordersTab
+          ? addOrderBlocked
+          : null;
 
   // The more (⋯) menu; see `MENU_LABEL` for what it may hold.
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);

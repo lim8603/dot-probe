@@ -43,7 +43,9 @@
     "pick": "选择实时方案",
     "barLabel": "运行中方案",
     "noResults": "没有搜索结果。",
-    "connectedTo": "已连接 {{name}} 管控服务器"
+    "connectedTo": "已连接 {{name}} 管控服务器",
+    "stopping": "管控服务器停止中 · 不接收新订单",
+    "stoppingNoOrders": "管控服务器正在停止，不接收新订单"
   },
   "filter": {
     "all": "全部",

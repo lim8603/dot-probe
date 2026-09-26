@@ -67,6 +67,7 @@ import {
 import { hasRobot, oldestHeldMinutes } from './heldText';
 import WorldSwapBand from './WorldSwapBand';
 import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldApi';
+import { fetchFleetRunStatus, type FleetRunStatus } from './fleetRunApi';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
@@ -334,6 +335,8 @@ export default function FleetView() {
   const [held, setHeld] = useState<HeldMission[] | null>(null);
   // A reserved world swap and what it waits on (ADR-039 Amendment 4); null = none known.
   const [world, setWorld] = useState<WorldSwapStatus | null>(null);
+  // Where the fleet run stands (TASK-193): while it stops it refuses new orders.
+  const [runPhase, setRunPhase] = useState<FleetRunStatus['phase'] | null>(null);
   // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
   // overwrite newer counts, so each request is numbered and only the latest is applied.
   const opsSeqRef = useRef(0);
@@ -369,6 +372,13 @@ export default function FleetView() {
       })
       .catch(() => {
         if (!stale()) setWorld(null);
+      });
+    fetchFleetRunStatus(token)
+      .then((next) => {
+        if (!stale()) setRunPhase(next.phase);
+      })
+      .catch(() => {
+        if (!stale()) setRunPhase(null);
       });
   }, [opsBase, dispatch]);
   useEffect(() => {
@@ -750,6 +760,9 @@ export default function FleetView() {
     dispatch(statusFilterToggled('held'));
     if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
   }, [dispatch, opsPanelCollapsed]);
+  // The fleet server itself is stopping (not a solution): it refuses new orders, so the console says so
+  // before anyone meets the 503.
+  const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
   const heldSummary = useMemo(
     () => (liveHeld === null ? null : { count: liveHeld.length, oldestMin: oldestHeldMinutes(liveHeld, stripNowMs) }),
     [liveHeld, stripNowMs],
@@ -853,11 +866,20 @@ export default function FleetView() {
              * relying on color alone.
              */}
             <Stack direction="row" spacing={0.75} alignItems="center" data-testid="fleet-connection" sx={{ flex: 'none' }}>
-              <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: CONN_DOT[connectionStatus] }} />
-              <Typography variant="body2" color="text.secondary" noWrap>
-                {connectionStatus === 'connected'
-                  ? t('live.connectedTo', { name: live.name })
-                  : t(`connection.${connectionStatus}`, { ns: 'common' })}
+              <Box
+                sx={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  bgcolor: fleetStopping ? 'warning.main' : CONN_DOT[connectionStatus],
+                }}
+              />
+              <Typography variant="body2" color="text.secondary" noWrap data-fleet-stopping={fleetStopping || undefined}>
+                {fleetStopping
+                  ? t('live.stopping')
+                  : connectionStatus === 'connected'
+                    ? t('live.connectedTo', { name: live.name })
+                    : t(`connection.${connectionStatus}`, { ns: 'common' })}
               </Typography>
             </Stack>
             <KpiStrip
@@ -973,6 +995,7 @@ export default function FleetView() {
             onAcknowledge={() => dispatch(alarmsAcknowledged())}
             onClear={() => dispatch(timelineCleared())}
             onAddOrder={() => setOrderOpen(true)}
+            addOrderBlocked={fleetStopping ? t('live.stoppingNoOrders') : null}
             rewindAt={playClock}
             hiddenAhead={hiddenAhead}
             toWall={toWall}
