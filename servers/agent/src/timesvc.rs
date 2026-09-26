@@ -99,6 +99,45 @@ pub fn chrony_conf(role: &Role) -> String {
     out
 }
 
+/// Marks a line this module turned off in the main file.
+const DISABLED: &str = "# disabled by probe-agent (ADR-080): ";
+
+/// The main chrony file with every other time source turned off and the drop-in included;
+/// `None` when it already is.
+///
+/// One reference per host (ADR-080 D1): a distribution's `pool`, `server`, `peer` or
+/// `sourcedir` (DHCP-provided servers) would give the host a second one. Lines are commented,
+/// not deleted, so a person can see what was there. Red Hat family files read no `conf.d`, so
+/// the drop-in is included by path when no `confdir` or `include` already reaches it.
+#[must_use]
+pub fn chrony_main(text: &str, drop_in: &std::path::Path) -> Option<String> {
+    let dir = drop_in
+        .parent()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let file = drop_in.to_string_lossy();
+    let glob = format!("{dir}/*.conf");
+    let mut reached = false;
+    let mut out = String::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("pool" | "server" | "peer" | "sourcedir") => out.push_str(DISABLED),
+            Some("confdir") if words.any(|d| d.trim_end_matches('/') == dir) => reached = true,
+            Some("include") if words.next().is_some_and(|p| p == file || p == glob) => {
+                reached = true;
+            }
+            _ => {}
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !reached {
+        let _ = writeln!(out, "include {file}");
+    }
+    (out != text).then_some(out)
+}
+
 /// Reads `chronyc -c tracking`: CSV, reference name second, stratum third, system time offset
 /// (seconds) fifth, leap status last.
 #[must_use]
@@ -121,10 +160,21 @@ pub fn chrony_status(csv: &str) -> Option<Status> {
 const NTP_SERVER_KEY: &str =
     r"HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpServer";
 
+const W32TIME_CONFIG_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\W32Time\Config";
+
+/// Rule name for the NTP port the server's host opens.
+const FIREWALL_RULE: &str = "name=Probe NTP (ADR-080)";
+
 /// Steps that set w32time for `role`.
+///
+/// Both roles take Microsoft's high-accuracy settings (poll every 64 s, update often, correct
+/// frequency fast); the defaults drift by seconds. The server's host opens UDP 123.
 #[must_use]
 pub fn w32time_steps(role: &Role) -> Vec<Step> {
-    let mut steps = Vec::new();
+    let mut steps = w32time_accuracy();
+    if matches!(role, Role::Serve { .. }) {
+        steps.extend(ntp_port_open());
+    }
     match role {
         Role::Serve { upstream } => {
             steps.push(run(
@@ -200,6 +250,56 @@ pub fn w32time_steps(role: &Role) -> Vec<Step> {
     steps
 }
 
+/// Microsoft's high-accuracy w32time values.
+fn w32time_accuracy() -> Vec<Step> {
+    [
+        ("MinPollInterval", "6"),
+        ("MaxPollInterval", "6"),
+        ("UpdateInterval", "100"),
+        ("FrequencyCorrectRate", "2"),
+    ]
+    .into_iter()
+    .map(|(name, value)| {
+        let args = [
+            "add",
+            W32TIME_CONFIG_KEY,
+            "/v",
+            name,
+            "/t",
+            "REG_DWORD",
+            "/d",
+            value,
+            "/f",
+        ];
+        run("reg", &args)
+    })
+    .collect()
+}
+
+/// UDP 123 inbound; deleted first so repeated roles leave one rule.
+fn ntp_port_open() -> [Step; 2] {
+    [
+        run(
+            "netsh",
+            &["advfirewall", "firewall", "delete", "rule", FIREWALL_RULE],
+        ),
+        run(
+            "netsh",
+            &[
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                FIREWALL_RULE,
+                "dir=in",
+                "action=allow",
+                "protocol=UDP",
+                "localport=123",
+            ],
+        ),
+    ]
+}
+
 /// `host,0x8 host,0x8`: client mode, one space-separated list.
 fn peer_list(hosts: &[String]) -> String {
     hosts
@@ -269,9 +369,11 @@ pub fn execute(steps: &[Step]) -> Result<(), TimeError> {
                     TimeError::Failed(format!("cannot write {}: {e}", path.display()))
                 })?;
             }
-            // Stopping a service that is not running is not a failure of the plan.
+            // Stopping a service that is not running, or deleting a rule that is not there, is
+            // not a failure of the plan.
             Step::Run { program, args }
-                if program == "net" && args.first().is_some_and(|a| a == "stop") =>
+                if (program == "net" && args.first().is_some_and(|a| a == "stop"))
+                    || (program == "netsh" && args.get(2).is_some_and(|a| a == "delete")) =>
             {
                 let _ = output(program, args);
             }
@@ -299,6 +401,14 @@ fn output(program: &str, args: &[String]) -> Result<String, TimeError> {
             String::from_utf8_lossy(&out.stderr).trim()
         )))
     }
+}
+
+/// The distribution's main chrony file: Debian family first, then Red Hat family.
+fn chrony_main_path() -> Option<PathBuf> {
+    ["/etc/chrony/chrony.conf", "/etc/chrony.conf"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists())
 }
 
 fn chrony_conf_path() -> PathBuf {
@@ -387,13 +497,27 @@ impl Unset {
 /// [`TimeError::Unsupported`] off Linux and Windows; otherwise the first failing step.
 pub fn apply(role: &Role) -> Result<(), TimeError> {
     match std::env::consts::OS {
-        "linux" => execute(&[
-            Step::Write {
-                path: chrony_conf_path(),
+        "linux" => {
+            let drop_in = chrony_conf_path();
+            let main = chrony_main_path().ok_or_else(|| {
+                TimeError::Failed("chrony is not installed (no chrony.conf)".to_owned())
+            })?;
+            let text = std::fs::read_to_string(&main)
+                .map_err(|e| TimeError::Failed(format!("cannot read {}: {e}", main.display())))?;
+            let mut steps = Vec::new();
+            if let Some(contents) = chrony_main(&text, &drop_in) {
+                steps.push(Step::Write {
+                    path: main,
+                    contents,
+                });
+            }
+            steps.push(Step::Write {
+                path: drop_in,
                 contents: chrony_conf(role),
-            },
-            run("systemctl", &["restart", chrony_unit()]),
-        ]),
+            });
+            steps.push(run("systemctl", &["restart", chrony_unit()]));
+            execute(&steps)
+        }
         "windows" => execute(&w32time_steps(role)),
         other => Err(TimeError::Unsupported(other.to_owned())),
     }
@@ -468,6 +592,31 @@ mod tests {
     }
 
     #[test]
+    fn the_main_chrony_file_keeps_one_reference_and_reaches_the_drop_in() {
+        let drop_in = std::path::Path::new("/etc/chrony/conf.d/probe.conf");
+        let debian = "pool 2.debian.pool.ntp.org iburst\nsourcedir /run/chrony-dhcp\nconfdir /etc/chrony/conf.d\ndriftfile /var/lib/chrony/chrony.drift\n";
+        let out = chrony_main(debian, drop_in).unwrap();
+        assert!(
+            out.contains(
+                "# disabled by probe-agent (ADR-080): pool 2.debian.pool.ntp.org iburst\n"
+            )
+        );
+        assert!(out.contains("# disabled by probe-agent (ADR-080): sourcedir /run/chrony-dhcp\n"));
+        assert!(out.contains("driftfile /var/lib/chrony/chrony.drift\n"));
+        assert!(!out.contains("include "), "confdir already reaches it");
+        assert_eq!(
+            chrony_main(&out, drop_in),
+            None,
+            "a second pass changes nothing"
+        );
+
+        let rhel = "server 0.rhel.pool.ntp.org iburst\nmakestep 1.0 3\n";
+        let out = chrony_main(rhel, drop_in).unwrap();
+        assert!(out.ends_with("include /etc/chrony/conf.d/probe.conf\n"));
+        assert_eq!(chrony_main(&out, drop_in), None);
+    }
+
+    #[test]
     fn chrony_tracking_reads_source_offset_and_leap() {
         let line = "0A000002,10.0.0.2,3,1727300000.123,-0.000123456,0.0001,0.0002,-12.3,0.01,0.2,0.001,0.002,64.5,Normal\n";
         let s = chrony_status(line).unwrap();
@@ -515,5 +664,11 @@ mod tests {
         assert!(
             matches!(follow.last(), Some(Step::Run { program, args }) if program == "net" && args[0] == "start")
         );
+        assert!(
+            flat.contains("MinPollInterval"),
+            "high accuracy on every host"
+        );
+        assert!(!flat.contains("netsh"), "a follower opens no port");
+        assert!(own.contains("localport=123"), "the server's host opens NTP");
     }
 }

@@ -636,6 +636,29 @@ npm run dev
 - 운영 배포에서는 콘솔이 정적 산출물(`client/dist`)로 나가므로 이 절차는
   개발용이다. 배포 형상이 정해지면(B10) 그 형상의 절차로 대체된다.
 
+## 시간 동기화 — 솔루션이 책임진다 (ADR-080 · TASK-194)
+
+솔루션 서버가 도는 호스트가 NTP 서버가 되고, 거느린 호스트는 모두 그 호스트를 따른다. 솔루션 호스트는
+설정 `clock.source` 가 `ntp` 면 `clock.ntp_servers`(현장 NTP)를, `self` 면 자기 시계를 기준으로 삼는다.
+에이전트가 OS 시간 서비스의 설정을 바꾸고, 보정(천천히 · 한 번에)은 그 서비스가 한다. 어느 호스트가
+솔루션 호스트인지는 등록 때 에이전트가 알려 준다(ADR-047 Amendment 2).
+
+**에이전트가 스스로 하는 것**
+
+| OS | 하는 것 |
+|---|---|
+| Linux (chrony) | `/etc/chrony/conf.d/probe.conf` 를 쓴다(`PROBE_AGENT_CHRONY_CONF` 로 바꿀 수 있다). 기본 설정 파일의 `pool` · `server` · `peer` · `sourcedir` 줄은 `# disabled by probe-agent (ADR-080):` 표시와 함께 주석으로 바꾼다 — 기준은 하나다. `conf.d` 를 읽지 않는 Red Hat 계열에는 `include` 한 줄을 붙인다. 그 뒤 `chrony` · `chronyd` 를 다시 띄운다 |
+| Windows (w32time) | 서비스를 자동 시작으로 바꾸고, Microsoft 고정밀 설정(폴링 64 초 · `UpdateInterval` 100 · `FrequencyCorrectRate` 2)을 넣는다. 솔루션 호스트는 NTP 서버 제공자를 켜고 방화벽 규칙 `Probe NTP (ADR-080)`(UDP 123 인바운드)을 연다. 따르는 호스트는 `/manualpeerlist:<솔루션 호스트>,0x8` 만 둔다 |
+
+**설치하는 사람이 챙길 것**
+
+- 에이전트는 시간 설정을 바꿀 권한으로 돈다: Linux = root(또는 `CAP_SYS_TIME` + 설정 파일 쓰기), Windows = LocalSystem 서비스.
+- Linux 는 `chrony` 가 깔려 있어야 한다(없으면 역할을 거절하고 이유를 남긴다). Linux 솔루션 호스트의 방화벽(firewalld · ufw)은 에이전트가 건드리지 않는다 — UDP 123 인바운드를 연다.
+- 솔루션 호스트의 에이전트는 **현장망 주소로** 등록한다(스캔으로). 루프백으로만 알려지면 다른 호스트가 따를 수 없어 역할을 보내지 않고 이유를 남긴다.
+- 도메인에 가입해 그룹 정책이 시간을 관리하는 Windows 호스트는 `PUT /host-clocks/{id}/management { "mode": "site_it" }` 로 넘긴다 — 설정을 건드리지 않고 재기만 한다.
+
+**확인** — `GET /api/v1/host-clocks`(호스트별 오차 · 수준 · 시간 서비스가 동기화됐는가 · 역할을 못 받은 이유) · `POST /api/v1/host-clocks/sync { "instance_ids": [] }`(전체 동기화 · 관리자) · `GET /api/v1/host-clocks/sync/latest`. 실제 서비스 위 드릴(시계를 ±1 시간 뛰게 해도 대기 · 기한 · 리스 · 보존이 흔들리지 않는가)은 TASK-194 T4.
+
 ## Security scanning & SBOM (B29, ADR-040)
 
 의존성 취약점 감시와 부품표 생성. **CI 와 로컬이 같은 스크립트를 실행한다** — 둘이 다른
