@@ -4527,12 +4527,19 @@ impl FleetCore {
             return Some(Vec::new());
         }
         let robot = *self.mission_robot.get(&mission_id)?;
-        let order = self
+        let record = self
             .orders
             .records()
             .iter()
-            .find(|r| r.missions().contains(&mission_id))
-            .map(|r| (r.order().id(), r.external_id().to_owned()))?;
+            .find(|r| r.missions().contains(&mission_id))?;
+        // A move or a software update carries no payload: nothing to hold.
+        if matches!(
+            record.order().spec().intent,
+            OrderIntent::Move { .. } | OrderIntent::SoftwareUpdate { .. }
+        ) {
+            return None;
+        }
+        let order = (record.order().id(), record.external_id().to_owned());
         let idx = self.missions.iter().position(|m| m.id() == mission_id)?;
         if self.missions[idx].state().is_terminal() {
             return None;
@@ -7565,6 +7572,69 @@ mod tests {
             1,
             "the mission is still live — parking did not finish it"
         );
+    }
+
+    /// A software-update order carries no payload, so a failure after parking
+    /// ends it as before instead of holding it with a payload that is not there.
+    #[test]
+    fn a_failed_software_update_is_not_held() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-FAIL",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-9".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+        let r1 = Uuid::new_v4();
+        let d1 = core.begin_tick(&[with_serial(input(r1, 0.0, 0.0, true), "AMR-1")]);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, r1);
+        let d2 = core.begin_tick(&[with_serial(
+            {
+                let mut i = input(r1, -10.0, 0.0, true);
+                i.task_events = vec![
+                    RobotTaskEvent::TaskStarted {
+                        robot_id: r1,
+                        task_id: nav_task,
+                    },
+                    RobotTaskEvent::TaskCompleted {
+                        robot_id: r1,
+                        task_id: nav_task,
+                    },
+                ];
+                i
+            },
+            "AMR-1",
+        )]);
+        let update_task = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(update_task, r1);
+        core.begin_tick(&[with_serial(
+            {
+                let mut i = input(r1, -10.0, 0.0, true);
+                i.task_events = vec![
+                    RobotTaskEvent::TaskStarted {
+                        robot_id: r1,
+                        task_id: update_task,
+                    },
+                    RobotTaskEvent::TaskFailed {
+                        robot_id: r1,
+                        task_id: update_task,
+                        error: "install failed".into(),
+                    },
+                ];
+                i
+            },
+            "AMR-1",
+        )]);
+        core.finish_tick();
+
+        assert!(core.held().is_empty(), "nothing to hold without a payload");
+        assert_eq!(order_state(&core, "SW-FAIL"), OrderState::Failed);
     }
 
     /// A software-update order naming a robot the fleet does not have is refused,
