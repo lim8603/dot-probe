@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#221) — P1 · P2 Done · P3 대부분(교환 · 큐 · 알람 비트맵)** · 실물 PREEMPT_RT PC 는 Master 가 마련(P5 · P6 전제) |
+| 상태 | **In Progress (#221) — P1~P4 Done · 리뷰 REQ-007** · 실물 PREEMPT_RT PC 는 Master 가 마련(P5 · P6 전제) |
 | 담당 | Forge + Sage |
 | Milestone | 미배정(MS-002 후속) |
 | Intent | INT-003 |
@@ -30,4 +30,6 @@
   - 주기 대기(`7eb8ffc8`) = 단조 절대 기한(Linux `clock_nanosleep` `TIMER_ABSTIME`) · 놓친 주기는 건너뜀 · 초과는 카운트(첫 번만 로그). 드릴(ignored): 10 ms × 100 tick(일 3 ms) = Linux 컨테이너 **1.000099 s** · Windows 1.0036 s.
   - **#221** `tick_into`(`22093def` — 이벤트를 콜백으로 넘김 · 대기 버퍼 64 미리 확보) · 명령 · 이벤트 · 내비 목표 큐 → `rtrb` SPSC(`6e99dea4` — 이벤트 큐 1024 · 수신자 복제로 둘이던 소비자를 브리지 하나로 · 가득 참은 카운트 · 첫 번만 로그). Linux(execution tier) 드릴 1.000091 s.
   - **#221 ADR-079 ① · ②**(`d23b9ff7`): `probe-robot::alarm` — 카탈로그 51(선언 순서 = 코드 번호 = 비트 · 추가만 · 이름 불변) · 활성 비트맵 512칸(64 B · `Copy`) · `AlarmTable`(카탈로그 기본 등급 + 모델 덮어쓰기 · 기동 때 한 번) · `AlarmFilter`(디바운스 — 흔들리는 원천은 통과 못 함 · 해제는 즉시). `SafetyMonitor::check_alarms` 가 원천마다 코드를 세운다(SoC · 온도 단계 · BMS 19 · 접촉기 12 + 융착 · 위반한 인터록 전부 · `ESTOP_REQUESTED` · `STOP_LATCHED` · `CRITICAL_FAULT`) — `check()` 는 그 최고 등급(기존 382 테스트 그대로 통과 = 등급 동일). 안전 스레드 = 원천 모음 → 디바운스 → 표로 등급 → 스냅샷에 비트맵 사본 · 대표 코드 · 브레이크는 `escalation`(코드) + `enforce`. 제어 = 안전 스레드 비트맵을 런타임 것과 합침(해제 전 주기의 `ESTOP_REQUESTED` 는 가림) → **코드마다 한 번** `AlarmRaised` / `AlarmCleared`(같은 알람 반복 없음 · 같은 등급 다른 알람은 따로). `SafetyAlarm { grade }` 퇴장. 안전 루프 패닉 = `SAFETY_LOOP_STOPPED`.
-  - 남은 P3: `PositionUpdated` 매 tick 이벤트(`pose` 최신값 채널과 중복 — 소비처 확인 뒤) · `StartNavigation` 의 `Vec<Waypoint>` 가 실시간 쪽에서 해제됨(경로 버퍼) · 모델 설정(TOML)에서 등급 · 디바운스 덮어쓰기 읽기 · **코드마다 값 칸 하나**(장치 번호 · 측정값 — ADR-079 D2 「장치 번호는 인자」 · ADR-076 코드 + 값, 상위 보고 때). ADR-079 ③ 등급 → 행동 표(Danger 일시정지 · 재개 · 고장 축 파생) · ④ Fleet 보고 · ⑤ 카탈로그 릴리즈 동반은 그 뒤.
+  - **P3 Done (#221)** — `PositionUpdated` 는 이벤트에서 빠지고 자세 + 속도가 최신값 `MotionSample` 로(`b74a6853` — 연속값은 큐에 넣지 않는다) · 교체 · 거절된 경로 `Vec` 은 반납 링(16)으로 브리지가 해제(`RobotRuntime::start_path` 가 안 쥔 버퍼를 돌려줌) · 비동기 쪽 끝단 = `ControlLink` 하나 · 모델 `[alarms.<코드>]` 등급 · 디바운스 덮어쓰기(`192ec20a` — 모르는 코드는 기동 거부 · 안전 스레드와 런타임이 한 표). 코드마다 값 칸은 소비자가 생기는 ADR-079 ④ 로.
+- **P4 Done (#221 `362f79df`)** — ① 할당 가드 = `assert_no_alloc`(BSD-1-Clause): 안전 · 제어 루프의 매 주기 본문을 감싼다. 디버그 · 테스트는 할당 즉시 중단, 릴리스는 no-op. 테스트 바이너리(`probe-runtime` · `probe-tests`)와 디버그 `robot-serve` 가 할당자를 설치. 예외 표시(`permit_alloc`) = 로그 포맷 · 브레이크 포트(`&self` 명령 API → P7) · 반납 링 가득 참. ② clippy 금지 = `probe-runtime` · `probe-robot` 의 `clippy.toml`: `Mutex` · `RwLock` · `Condvar` · std `mpsc` · crossbeam 채널 · `thread::sleep` · `SystemTime::now`(테스트는 크레이트 머리에서 면제). 운영 예외 = tokio 쪽 모듈 둘(attachment · batch) · 장치 복구 경로(P7) · 비 Linux 대기 폴백 — 모두 이유를 단 `expect`. 둘 다 변이로 확인(할당 한 줄 → 테스트 중단 · `Mutex` 하나 → clippy 오류). 디버그 `robot-serve` 기동 · 동작 · 종료 정상. Linux(execution tier) 스위트 + 드릴 1.00008 s.
+- **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(버스 포트 · 장치 복구 분리 · 브레이크 명령 API).
