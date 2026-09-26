@@ -7,12 +7,16 @@ Each side writes only its own files, so nothing is ever merged:
 
 Review clone (remote `main` = the main clone folder):
   python .cowork/tools/review.py sync
-  python .cowork/tools/review.py finish --model "<model name>" [--advance]
+  python .cowork/tools/review.py finish --model "<model name>" [--advance [<commit>]]
 Main clone (SessionStart hook or by hand):
   python .cowork/tools/review.py pull
 
 A request is open until some report names its id; a report is handled once it carries a
 line starting with `> 처리 =`.
+
+The main clone decides where the default scope starts: a request may carry a `기준점` row,
+the commit before which every code change has been sent for review. The round that closes
+that request passes it to `finish --advance <commit>`.
 """
 
 import argparse
@@ -54,14 +58,25 @@ def read_at(ref, path):
     return git("show", f"{ref}:{path}", check=False)
 
 
+def baseline_of(text):
+    """The commit a request's `기준점` row names, or None."""
+    match = re.search(r"^\|\s*기준점\s*\|\s*`?([0-9a-f]{7,40})`?", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
 def open_requests(ref):
     reports = " ".join(read_at(ref, f"{REVIEWS}/{name}") for name in names_at(ref, REVIEWS))
     found = []
     for name in sorted(names_at(ref, REQUESTS)):
         match = re.match(r"(REQ-\d+)", name)
         if match and match.group(1) not in reports:
-            title = read_at(ref, f"{REQUESTS}/{name}").splitlines()[:1]
-            found.append(f"{name}  {title[0] if title else ''}")
+            text = read_at(ref, f"{REQUESTS}/{name}")
+            title = text.splitlines()[:1]
+            baseline = baseline_of(text)
+            line = f"{name}  {title[0] if title else ''}"
+            if baseline:
+                line += f"\n      closing it: finish --advance {baseline}"
+            found.append(line)
     return found
 
 
@@ -105,7 +120,7 @@ def cmd_sync(args):
     for line in requests:
         print(f"  {line}")
     print(f"write your report as: {REVIEWS}/{next_report_name('HEAD')}")
-    print("then: python .cowork/tools/review.py finish --model \"<model name>\" [--advance]")
+    print("then: python .cowork/tools/review.py finish --model \"<model name>\" [--advance [<commit>]]")
 
 
 def cmd_finish(args):
@@ -130,8 +145,15 @@ def cmd_finish(args):
     )
     print(f"committed {git('rev-parse', '--short', 'HEAD')}: {names}")
     if args.advance:
-        git("update-ref", LAST_REF, MAIN_REF)
-        print(f"{LAST_REF} -> {git('rev-parse', '--short', MAIN_REF)}")
+        target = git("rev-parse", "--verify", f"{args.advance}^{{commit}}")
+        if subprocess.run(["git", "merge-base", "--is-ancestor", target, MAIN_REF]).returncode != 0:
+            sys.exit(f"{args.advance} is not on {MAIN_REF}; {LAST_REF} stays")
+        if ref_exists(LAST_REF) and subprocess.run(
+            ["git", "merge-base", "--is-ancestor", target, LAST_REF]
+        ).returncode == 0:
+            sys.exit(f"{args.advance} is not past {LAST_REF}; it stays")
+        git("update-ref", LAST_REF, target)
+        print(f"{LAST_REF} -> {git('rev-parse', '--short', LAST_REF)}")
 
 
 def cmd_pull(args):
@@ -176,7 +198,11 @@ def main():
     sync.add_argument("--force", action="store_true", help="drop reports the main clone has not pulled")
     finish = sub.add_parser("finish", help="review clone: commit the new report")
     finish.add_argument("--model", required=True, help="model that wrote the report, recorded as the author")
-    finish.add_argument("--advance", action="store_true", help=f"move {LAST_REF} (only after reviewing the whole default scope)")
+    finish.add_argument(
+        "--advance", nargs="?", const=MAIN_REF, default=None, metavar="COMMIT",
+        help=f"move {LAST_REF} to COMMIT: the `기준점` of the request this round closes; "
+        f"without COMMIT, to {MAIN_REF} (only after reviewing the whole default scope)",
+    )
     sub.add_parser("pull", help="main clone: import new reports from the review clone")
     args = parser.parse_args()
     {"sync": cmd_sync, "finish": cmd_finish, "pull": cmd_pull}[args.command](args)
