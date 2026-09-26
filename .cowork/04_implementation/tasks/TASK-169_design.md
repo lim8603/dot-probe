@@ -223,10 +223,10 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 | S | 무엇 | 게이트 |
 |---|---|---|
 | **S0** | **오더를 잃지 않는다(F11) = [ADR-077](../../03_design_artifacts/adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) 구현** — 관제 TimescaleDB `ledger`(`orders` · `order_events`) · 적고 나서 수락 · 「바뀐 주문 집합」 원장 작업자 · outbox(커밋된 이벤트만 Redis · 상위 · 재발행) · 재시작 재적재 + 현재 상태 재보고 · 끝난 주문 메모리 퇴장(B82) · DB 없으면 접수 거절 · `history` 이관 · Redis 시간 trim · 키 유지. 세부 조각은 착수 때 | 재시작 드릴에서 진행 · 대기 · 끝난 주문이 모두 보고 · 조회된다 · DB 끊김 중 접수 거절 · 복귀 뒤 미발행 재발행 |
-| **S1** | Fleet 판단 + 예외 대기 + 잠금 — 미션이 끝나는 한 곳 · `EndReason` · 할당 · 충전 · 교체 전 이동 제외 · 곁가지 F5(충전이 결속 무시) · `Dispatched` 에서 온 실패가 조용히 버려지는 구멍(실사 10번) 확인 · 영속 스냅샷에 실림 | TASK-169 DoD 음성 둘 · 회수 예외 |
+| **S1** ✅ `ad74f681` · `54c8c036` (#218) | Fleet 판단 + 예외 대기 + 잠금 — 미션이 끝나는 한 곳 · `EndReason` · 할당 · 충전 · 교체 전 이동 제외 · 곁가지 F5(충전이 결속 무시) · `Dispatched` 에서 온 실패가 조용히 버려지는 구멍(실사 10번) 확인 · 영속 스냅샷에 실림 | TASK-169 DoD 음성 둘 · 회수 예외 |
 | **S2** | 상위 보고 두 칸 — proto `OrderStatus.payload_location` · `end_reason` · 포트 `OrderStatusReport` · Fleet 매핑(모르는 상태 폴백 점검) · order-sim 소비 · 콘솔 `OrderLive` | 완료 · 자동종결 · 사람 종결 보고에 위치와 사유 |
-| **S3** | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |
-| **S4** | 사람 종결 · 다시 운반 — REST 두 개(`resume` · `settle`) · 이벤트(`sub` · `role`) · 상위 취소가 보류 주문에 올 때 · 정지 승계 / 대기 · 월드 교체(§5) | DoD 양성 · 해소 경로 · 주체 기록 · 승계 |
+| **S3** ✅ `0db3bdc7` (#218 · `policy_json` 소비는 남음 — 최저 등급은 코어 설정만) | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |
+| **S4** ✅ `0db3bdc7` (#218 · 「다시 운반」 · 정지 대기 옵션은 남음) | 사람 종결 · 다시 운반 — REST 두 개(`resume` · `settle`) · 이벤트(`sub` · `role`) · 상위 취소가 보류 주문에 올 때 · 정지 승계 / 대기 · 월드 교체(§5) | DoD 양성 · 해소 경로 · 주체 기록 · 승계 |
 | **S5** | 콘솔 — 예외 대기 목록 · 정리 다이얼로그 · 잠금 표시 · 재개 버튼 · 사유 통계. **디자인 요청 먼저** | tsc · eslint · vitest · e2e |
 | **S6** | 문서 — ADR-035 Am.1 · ADR-051 D1 기본값 확정 기록 · ADR-034 정정 · order-sim `InFlight` 주석 둘(`lib.rs:425` · `:835`) · 콘솔 주석 「bulk mission cancel exists only over gRPC」 정정 | — |
 
@@ -246,6 +246,23 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 Solution `map_versions` 병렬 경합(#217 기록) — #218 에 Solution 스위트를 세 번 연달아 돌려 재현되지 않았다(363 × 3 통과). 운영 경로의 번호 할당은 이미 `lock_map` 안이고 재현 조건 기록이 없어 **관찰로 둔다** — 다시 보이면 테스트 이름과 함께 적는다.
 
 운영 이력 SQLite → `history` hypertable(ADR-056 매체 변경)은 주문 유실과 무관하므로 TASK-169 뒤 별도 조각으로 둔다.
+
+### S1~S4 코드 설계 (#218)
+
+실사(#218) — 미션 · 태스크 FSM 은 fleet 크레이트(`mission.rs` · `task.rs`)에 있다. `Dispatched` 에서 실패 · 완료가 막혀 미션이 영구히 `Running` 으로 남던 구멍(실사 10번)은 먼저 고쳤다(`ad74f681`).
+
+| 결정 | 내용 | 이유 |
+|---|---|---|
+| 예외 대기의 자리 | 새 `MissionState` 를 만들지 않는다. `FleetCore.held: BTreeMap<MissionId, Hold>` — 미션은 `Running` 그대로 | 상태를 늘리면 미션 FSM · 직렬화 · 화면 매칭이 모두 따라 바뀐다. 「끝내지 않는다」는 `Running` 이 이미 말한다 |
+| `Hold` | 로봇 · 원인(`EndReason`) · 짐 판단(없음 / 모름 / 있음 + 근거 L3) · 짐 위치 · 보류한 종결(`Failed` · `Cancelled(kind)` · `DeadlineExceeded`) · 시작 시각 · 재개 확인 대기 | §2 · §3 의 사실을 한 곳에 |
+| 한 곳 | `end_mission(mission, cause)` — 결속 로봇이 있고 첫 구간이 끝났으면 예외 대기, 아니면 지금처럼 끝낸다. `finish_tick`(태스크 실패 · breaker) · `withdraw_order`(상위 취소) · `expire_overdue_orders`(기한) · `cancel_mission`(운영자) · `fail_unclaimed_mission`(복원 미회수) · `begin_stop` IMMEDIATE(솔루션 정지)가 모두 이 함수를 지난다 | 경로마다 막지 않는다(F1) |
+| 주문 쪽 | 예외 대기 미션이 있는 주문은 종결하지 않고 보고도 보내지 않는다(기본 「알리지 않음」). 취소 · 기한은 판단 뒤에 주문을 닫는다 | 지금은 주문을 먼저 닫고 미션을 취소한다 → 순서를 바꾼다 |
+| 잠금 | 예외 대기 로봇 = 할당 후보 · `allocate_pinned` · 새 충전 · 교체 전 이동에서 뺀다. 예외 대기 미션의 태스크는 할당에 내놓지 않는다 | §1 |
+| F5 | 끝나지 않은 미션에 결속된 로봇은 새 충전 주기를 시작하지 않는다 | 구간 사이에 짐을 든 채 충전하러 가던 곁가지 |
+| 정지 · 교체 | 예외 대기 미션은 `swap_blockers` · `stop_drained` 에 세지 않는다(기본 = 승계) | §5 |
+| 영속 | `bindings` JSON 에 `holds` 를 늘 싣는다(자기 복구 로봇이어도) — 재시작 뒤에도 잠금 · 보류 종결이 남는다 | 「잃지 않는다」 |
+| 재개(S3) | 원인이 풀리면(로봇 가용 · 고장 없음 · breaker 아님) 최저 등급과 비교 — 기본 L2 > L3 이므로 재개 확인 대기. 재개 = 실패 · 취소된 태스크를 `Pending` 으로 · 예외 대기 해제 · breaker 초기화 | §2 |
+| 사람 종결(S4) | REST `POST /orders/{id}/resume` · `POST /orders/{id}/settle {outcome, place}` · 이벤트에 `sub` · `role` | §3 · §4 |
 
 **`ledger` 스키마 초안**
 

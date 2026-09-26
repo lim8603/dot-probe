@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-169 구현 진행(#218)** — S0(ADR-077 원장) · **S0-g 재개 커서**(Master 승인 · 스택 드릴 확인) · S0 뒤 정리(`EventLog` 증가 해소) Done · 다음 = **S1 예외 대기**(S1~S4 코어를 한 흐름으로 — S1 만 들어가면 잠긴 로봇이 풀릴 길이 없다). PROP-003 은 TASK-169 뒤(AI 판단 #218). 리뷰 005 · **006 처리 완료**(#218). TASK-192 · TASK-191 은 Planned · TASK-165 는 S5(MS-006)만. 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-169 구현 진행(#218)** — S0(ADR-077 원장) · **S0-g 재개 커서**(Master 승인 · 스택 드릴 확인) · S0 뒤 정리(`EventLog` 증가 해소) Done · **S1 예외 대기 · S3 재개 · S4 사람 종결(REST) Done** · 다음 = S2 상위 보고 두 칸 · S5 콘솔(디자인 요청 Master 확인). PROP-003 은 TASK-169 뒤(AI 판단 #218). 리뷰 005 · **006 처리 완료**(#218). TASK-192 · TASK-191 은 Planned · TASK-165 는 S5(MS-006)만. 상세 = §활성 Task 요약 |
 | 상태 | **Green — #218(2026-09-26)**: fmt · clippy `-D warnings`(workspace + serve 셋) · workspace 2,622(`PROBE_REQUIRE_DB=1` · skip 0) · fleet serve 431 · order-sim 65 · Solution 스위트 3회 반복 363 · mTLS 로컬 스택 재시작 드릴(커서 재개 · order-sim 집계 = 원장) · 클라이언트 변경 없음 · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -80,7 +80,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#218 · TASK-169 S0-g Done)** = ⓪ **Master 결정 — Fleet 재시작 뒤 인계**(Solution 이 `InitFleet` 을 솔루션 시작 때만 보낸다 → Fleet 재시작 뒤 로스터 · 작업양식 · 오버라이드 · 적재물 기한 · 월드 팩이 비어 있다. 권고 = Solution 이 Fleet epoch 변화를 보고 실행 중 솔루션의 `InitFleet` 재전송 · PROP-003 둘째 조각(Fleet 생존 관측)과 한 묶음 가능) ① **TASK-169 S1~S4 코어** — 미션이 끝나는 한 곳에서 짐 판단 · 예외 대기 · 로봇 잠금 · `EndReason` → 상위 보고 두 칸 → 재개 → 사람 종결 REST(설계 §1~§5 · §8). S1 만 들어가면 잠긴 로봇이 풀릴 길이 없으므로 S4 까지 한 흐름 · S5 콘솔 디자인 요청은 S1 끝에 ② PROP-003 정지 순서 둘째 조각. TASK-192 · TASK-191 은 그 뒤.
+**▶ 다음 (#218 · TASK-169 S1 · S3 · S4 Done)** = ⓪ **Master 결정 — Fleet 재시작 뒤 인계**(Solution 이 `InitFleet` 을 솔루션 시작 때만 보낸다 → Fleet 재시작 뒤 로스터 · 작업양식 · 오버라이드 · 적재물 기한 · 월드 팩이 비어 있다. 권고 = Solution 이 Fleet epoch 변화를 보고 실행 중 솔루션의 `InitFleet` 재전송 · PROP-003 둘째 조각(Fleet 생존 관측)과 한 묶음 가능) ① **Master 확인 — S5 콘솔 디자인 요청**(예외 대기 목록 · 정리 다이얼로그 · 재개 · 잠금 표시 — REST 는 섰다) ② **TASK-169 S2** 상위 보고 두 칸(`payload_location` · `end_reason` — proto · 포트 · Fleet 매핑 · order-sim) · `policy_json` 첫 소비(최저 등급 · 예외 알림 · 정지 대기) · 「다시 운반」 ③ PROP-003 정지 순서 둘째 조각. TASK-192 · TASK-191 은 그 뒤.
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
