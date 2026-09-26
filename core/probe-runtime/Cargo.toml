@@ -34,6 +34,10 @@ libc = "0.2"
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }
 
+# Model checker for `exchange`; only built under `RUSTFLAGS="--cfg loom"`.
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7"
+
 [lints.rust]
 # `realtime::sys` calls libc for memory locking, thread scheduling and CPU
 # affinity, which needs `unsafe` blocks. The workspace `unsafe_code = "forbid"`
@@ -41,6 +45,7 @@ tokio = { workspace = true, features = ["full", "test-util"] }
 # workspace tables, downgrades the lint to `deny` and allows it only on that
 # module.
 unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
 [lints.clippy]
 # Mirrors `[workspace.lints.clippy]`, which opting out of the workspace tables
