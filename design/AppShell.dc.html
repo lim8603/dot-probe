@@ -595,8 +595,6 @@
                         <div style="{{ heldGrid }}">
                           <span style="{{ heldK }}">{{ txHeldCause }}</span>
                           <span style="{{ heldCauseRow }}"><span style="{{ heldV }}">{{ h.cause }}</span><span style="{{ h._resolvedStyle }}">{{ h._resolvedIcon }}{{ h.resolvedLabel }}</span></span>
-                          <span style="{{ heldK }}">{{ txHeldJudge }}</span>
-                          <span style="{{ heldV }}">{{ h.judgement }}</span>
                           <span style="{{ heldK }}">{{ txHeldPlace }}</span>
                           <span style="{{ heldV }}">{{ h.place }}</span>
                         </div>
@@ -638,7 +636,7 @@
                 </sc-if>
 
                 <div style="{{ controlBarStyle }}">
-                  <button style="{{ controlPrimaryStyle }}" onClick="{{ controlPrimaryClick }}">{{ controlPrimaryIcon }}{{ controlPrimaryLabel }}</button>
+                  <button style="{{ controlPrimaryStyle }}" onClick="{{ controlPrimaryClick }}" title="{{ controlPrimaryTip }}">{{ controlPrimaryIcon }}{{ controlPrimaryLabel }}</button>
                   <div style="{{ moreWrap }}">
                     <button style="{{ controlSecondaryStyle }}" title="{{ controlSecondaryTitle }}" onClick="{{ onToggleMore }}">{{ trashIcon }}</button>
                     <sc-if value="{{ moreOpen }}" hint-placeholder-val="{{ false }}">
@@ -1092,7 +1090,7 @@
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;developer&quot;,&quot;administrator&quot;,&quot;manager&quot;,&quot;operator&quot;],&quot;default&quot;:&quot;administrator&quot;,&quot;tsType&quot;:&quot;'developer' | 'administrator' | 'manager' | 'operator'&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;startView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;control&quot;,&quot;ordersim&quot;,&quot;robotsim&quot;,&quot;envsim&quot;,&quot;rules&quot;],&quot;default&quot;:&quot;control&quot;,&quot;tsType&quot;:&quot;'control' | 'ordersim' | 'robotsim' | 'envsim' | 'rules'&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;selectedRobot&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;routeGraphVisible&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;panelCollapsed&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;activeAlarms&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;three&quot;,&quot;one&quot;,&quot;none&quot;],&quot;default&quot;:&quot;three&quot;,&quot;tsType&quot;:&quot;'three' | 'one' | 'none'&quot;,&quot;section&quot;:&quot;활성 알람&quot;},&quot;orderDialog&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;off&quot;,&quot;carry&quot;,&quot;move&quot;,&quot;job&quot;,&quot;sw&quot;],&quot;default&quot;:&quot;off&quot;,&quot;tsType&quot;:&quot;'off' | 'carry' | 'move' | 'job' | 'sw'&quot;,&quot;section&quot;:&quot;주문 추가&quot;},&quot;stripMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;kpi&quot;,&quot;alarm&quot;,&quot;alarmMulti&quot;],&quot;default&quot;:&quot;kpi&quot;,&quot;tsType&quot;:&quot;'kpi' | 'alarm' | 'alarmMulti'&quot;,&quot;section&quot;:&quot;헤더 스트립&quot;},&quot;severity&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;critical&quot;,&quot;warning&quot;,&quot;info&quot;],&quot;default&quot;:&quot;critical&quot;,&quot;tsType&quot;:&quot;'critical' | 'warning' | 'info'&quot;,&quot;section&quot;:&quot;헤더 스트립&quot;},&quot;simRunning&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;stopped&quot;,&quot;running&quot;,&quot;paused&quot;],&quot;default&quot;:&quot;running&quot;,&quot;tsType&quot;:&quot;'stopped' | 'running' | 'paused'&quot;,&quot;section&quot;:&quot;시뮬레이션&quot;},&quot;injectionOn&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;시뮬레이션&quot;},&quot;rewindMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;live&quot;,&quot;paused&quot;,&quot;playing&quot;],&quot;default&quot;:&quot;live&quot;,&quot;tsType&quot;:&quot;'live' | 'paused' | 'playing'&quot;,&quot;section&quot;:&quot;Live Rewind&quot;},&quot;eventTooltip&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Live Rewind&quot;},&quot;heldOrders&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;two&quot;,&quot;options&quot;:[&quot;two&quot;,&quot;one&quot;,&quot;none&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;예외 대기&quot;},&quot;heldView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;off&quot;,&quot;options&quot;:[&quot;off&quot;,&quot;list&quot;,&quot;settle&quot;,&quot;resume&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;예외 대기&quot;},&quot;worldReserve&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;예외 대기&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;developer&quot;,&quot;administrator&quot;,&quot;manager&quot;,&quot;operator&quot;],&quot;default&quot;:&quot;administrator&quot;,&quot;tsType&quot;:&quot;'developer' | 'administrator' | 'manager' | 'operator'&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;startView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;control&quot;,&quot;ordersim&quot;,&quot;robotsim&quot;,&quot;envsim&quot;,&quot;rules&quot;],&quot;default&quot;:&quot;control&quot;,&quot;tsType&quot;:&quot;'control' | 'ordersim' | 'robotsim' | 'envsim' | 'rules'&quot;,&quot;section&quot;:&quot;프리뷰&quot;},&quot;selectedRobot&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;routeGraphVisible&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;panelCollapsed&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;관제 맵&quot;},&quot;activeAlarms&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;three&quot;,&quot;one&quot;,&quot;none&quot;],&quot;default&quot;:&quot;three&quot;,&quot;tsType&quot;:&quot;'three' | 'one' | 'none'&quot;,&quot;section&quot;:&quot;활성 알람&quot;},&quot;orderDialog&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;off&quot;,&quot;carry&quot;,&quot;move&quot;,&quot;job&quot;,&quot;sw&quot;],&quot;default&quot;:&quot;off&quot;,&quot;tsType&quot;:&quot;'off' | 'carry' | 'move' | 'job' | 'sw'&quot;,&quot;section&quot;:&quot;주문 추가&quot;},&quot;stripMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;kpi&quot;,&quot;alarm&quot;,&quot;alarmMulti&quot;],&quot;default&quot;:&quot;kpi&quot;,&quot;tsType&quot;:&quot;'kpi' | 'alarm' | 'alarmMulti'&quot;,&quot;section&quot;:&quot;헤더 스트립&quot;},&quot;severity&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;critical&quot;,&quot;warning&quot;,&quot;info&quot;],&quot;default&quot;:&quot;critical&quot;,&quot;tsType&quot;:&quot;'critical' | 'warning' | 'info'&quot;,&quot;section&quot;:&quot;헤더 스트립&quot;},&quot;simRunning&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;stopped&quot;,&quot;running&quot;,&quot;paused&quot;],&quot;default&quot;:&quot;running&quot;,&quot;tsType&quot;:&quot;'stopped' | 'running' | 'paused'&quot;,&quot;section&quot;:&quot;시뮬레이션&quot;},&quot;injectionOn&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;시뮬레이션&quot;},&quot;rewindMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;live&quot;,&quot;paused&quot;,&quot;playing&quot;],&quot;default&quot;:&quot;live&quot;,&quot;tsType&quot;:&quot;'live' | 'paused' | 'playing'&quot;,&quot;section&quot;:&quot;Live Rewind&quot;},&quot;eventTooltip&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Live Rewind&quot;},&quot;heldOrders&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;three&quot;,&quot;options&quot;:[&quot;three&quot;,&quot;two&quot;,&quot;one&quot;,&quot;none&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;예외 대기&quot;},&quot;heldView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;off&quot;,&quot;options&quot;:[&quot;off&quot;,&quot;list&quot;,&quot;settle&quot;,&quot;resume&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;예외 대기&quot;},&quot;worldReserve&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;예외 대기&quot;},&quot;fleetStopping&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;예외 대기&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -1255,9 +1253,11 @@ class Component extends DCLogic {
       info: { time: "14:20", robot: "1층 피킹", msg: "솔루션 재시작 완료", label: "정보", contract: "발행자 부재 · 계약 준비 중" },
     };
     this.ALARMS = [
-      { id: "al4", time: "14:53", level: "warning", code: "order_payload_held", message: "R-033 짐 잠금 · 주문 예외 대기" },
+      { id: "al4", time: "14:53", level: "warning", code: "order_payload_held", message: "R-033 운반물 잠금 · 주문 예외 대기" },
       { id: "al5", time: "14:49", level: "warning", code: "off_graph", message: "R-030 노선 밖" },
       { id: "al1", time: "14:52", level: "error", message: "R-033 연결 끊김 (1F-C)" },
+      { id: "al6", time: "14:31", level: "error", code: "fleet_crash_loop", message: "관제 연속 재시작 · 주문 1건 예외 대기" },
+      { id: "al7", time: "14:31", level: "warning", code: "fleet_unclean_stop", message: "관제 비정상 종료" },
       { id: "al2", time: "14:47", level: "warning", message: "R-041 배터리 부족 (18%)" },
       { id: "al3", time: "14:20", level: "info", message: "1층 피킹 솔루션 재시작 완료" },
     ];
@@ -1273,11 +1273,13 @@ class Component extends DCLogic {
     ];
     // unified feed (orders + missions + alarms; robots are state, not events)
     this.FEED = [
-      { type: "alarm", time: "14:53", title: "R-033 짐 잠금 · 주문 예외 대기", sub: "WMS-58812 · 비상정지", level: "warning", alarmId: "al4" },
+      { type: "alarm", time: "14:53", title: "R-033 운반물 잠금 · 주문 예외 대기", sub: "WMS-58812 · 비상정지", level: "warning", alarmId: "al4" },
       { type: "alarm", time: "14:52", title: "R-033 연결 끊김", sub: "회랑 · 통신 두절", level: "error", alarmId: "al1" },
       { type: "alarm", time: "14:49", title: "R-030 노선 밖", sub: "라우트 그래프에서 벗어남", level: "warning", alarmId: "al5" },
       { type: "alarm", time: "14:47", title: "R-041 배터리 부족", sub: "18% 이하로 감소", level: "warning", alarmId: "al2" },
       { type: "order", time: "14:41", title: "Transport 주문 접수", sub: "미배정 · P3", orderStatus: "Created" },
+      { type: "alarm", time: "14:31", title: "관제 연속 재시작", sub: "주문 1건을 예외 대기로 둠", level: "error", alarmId: "al6" },
+      { type: "alarm", time: "14:31", title: "관제 비정상 종료", sub: "직전 실행이 정지 절차 없이 끝남", level: "warning", alarmId: "al7" },
       { type: "order", time: "14:30", title: "Move 주문 접수", sub: "배정 대기중 · P2", orderStatus: "Pending" },
       { type: "alarm", time: "14:20", title: "1층 피킹 솔루션 재시작 완료", sub: "시스템 알림", level: "info", alarmId: "al3" },
       { type: "mission", time: "14:20", title: "Pick 임무 예상완료", sub: "InProgress · P1", missionStatus: "InProgress" },
@@ -1339,8 +1341,8 @@ class Component extends DCLogic {
       "R-033 연결 끊김 (1F-C)": "R-033 disconnected (1F-C)",
       "R-041 배터리 부족 (18%)": "R-041 low battery (18%)",
       "1층 피킹 솔루션 재시작 완료": "1F Picking solution restarted",
-      "R-033 연결 끊김": "R-033 disconnected", "R-033 짐 잠금 · 주문 예외 대기": "R-033 payload hold · order held", "R-030 노선 밖": "R-030 off graph",
-      "WMS-58812 · 비상정지": "WMS-58812 · emergency stop", "라우트 그래프에서 벗어남": "Left the route graph", "예외 대기": "Held", "R-041 배터리 부족": "R-041 low battery",
+      "R-033 연결 끊김": "R-033 disconnected", "R-033 운반물 잠금 · 주문 예외 대기": "R-033 payload hold · order held", "R-030 노선 밖": "R-030 off graph",
+      "WMS-58812 · 비상정지": "WMS-58812 · emergency stop", "라우트 그래프에서 벗어남": "Left the route graph", "관제 연속 재시작": "Control restart loop", "주문 1건을 예외 대기로 둠": "1 order held", "관제 비정상 종료": "Control unclean stop", "직전 실행이 정지 절차 없이 끝남": "Previous run ended without stop procedure", "예외 대기": "Held", "R-041 배터리 부족": "R-041 low battery",
       "회랑 · 통신 두절": "Aisle · comms loss", "18% 이하로 감소": "Dropped below 18%",
       "Transport 주문 접수": "Transport order received", "미배정 · P3": "Unassigned · P3",
       "Move 주문 접수": "Move order received", "배정 대기중 · P2": "Awaiting assignment · P2",
@@ -1796,11 +1798,13 @@ class Component extends DCLogic {
     const HELD_SEED = [
       { id: "a71c09e4", ext: "WMS-58812", mission: "5d1e7a20", robot: "R-033", cause: "emergency_stop", judgement: "present", outcome: "mission_failed", place: "on_robot", min: 12, resumable: false, canResume: true },
       { id: "c3f0b812", ext: "WMS-58790", mission: "9a4b6c01", robot: "R-015", cause: "upstream_cancel", judgement: "unknown", outcome: "cancelled", place: "origin", min: 4, resumable: true, canResume: false },
+      // restart_suspect(TASK-193 R4) — 로봇 없이 쥘 수 있다(robot_id = nil)
+      { id: "e90d4471", ext: "WMS-58771", mission: "7b2e9f13", robot: null, cause: "restart_suspect", judgement: "unknown", outcome: "mission_failed", place: "unknown", min: 21, resumable: false, canResume: true },
     ];
-    const heldN = this.props.heldOrders === "none" ? 0 : this.props.heldOrders === "one" ? 1 : 2;
+    const heldN = this.props.heldOrders === "none" ? 0 : this.props.heldOrders === "one" ? 1 : this.props.heldOrders === "two" ? 2 : 3;
     const held = HELD_SEED.slice(0, heldN).filter(h => !(s.heldDone || {})[h.id]);
-    const heldByRobot = {}; held.forEach(h => { heldByRobot[h.robot] = h; });
-    const CAUSE_W = { task_failed: ["태스크 실패", "Task failed"], emergency_stop: ["비상정지", "Emergency stop"], circuit_breaker: ["연속 실패 차단", "Circuit breaker"], upstream_cancel: ["상위 취소", "Upstream cancel"], deadline_exceeded: ["기한 초과", "Deadline exceeded"], restored_unclaimed: ["재시작 뒤 미회수", "Unclaimed after restart"], solution_stop: ["솔루션 즉시 정지", "Solution stopped"], operator_cancel: ["운영자 취소", "Operator cancel"] };
+    const heldByRobot = {}; held.forEach(h => { if (h.robot) heldByRobot[h.robot] = h; });
+    const CAUSE_W = { task_failed: ["태스크 실패", "Task failed"], emergency_stop: ["비상정지", "Emergency stop"], circuit_breaker: ["연속 실패 차단", "Circuit breaker"], upstream_cancel: ["상위 취소", "Upstream cancel"], deadline_exceeded: ["기한 초과", "Deadline exceeded"], restored_unclaimed: ["재시작 뒤 미회수", "Unclaimed after restart"], solution_stop: ["솔루션 즉시 정지", "Solution stopped"], operator_cancel: ["운영자 취소", "Operator cancel"], restart_suspect: ["관제 연속 재시작", "Control restart loop"] };
     const JUDGE_W = { present: ["있음", "Present"], unknown: ["모름", "Unknown"] };
     const PLACE_W = { origin: ["출발 포트", "Origin port"], on_robot: ["로봇 위", "On robot"], destination: ["도착 포트", "Destination port"], unknown: ["모름", "Unknown"] };
     const OUTCOME_W = { mission_failed: ["실패", "Failed"], cancelled: ["취소", "Cancelled"], deadline_exceeded: ["기한 초과", "Deadline exceeded"] };
@@ -1810,9 +1814,10 @@ class Component extends DCLogic {
     const selectRobotById = (id) => { const i = robotsFrame.findIndex(r => r.id === id); if (i >= 0) this.setState({ selectedRobotIdx: i, selObj: null }); };
     const heldBtn = "flex:1; height:30px; border-radius:6px; font:inherit; font-size:12.5px; font-weight:700; white-space:nowrap; cursor:pointer;";
     const heldRows = held.map(h => ({
-      ext: h.ext, robot: h.robot,
+      ext: h.ext, robot: h.robot || T("로봇 없음", "No robot"),
       elapsed: T("멈춘 뒤 " + h.min + "분", h.min + " min held"),
-      cause: W(CAUSE_W, h.cause), judgement: W(JUDGE_W, h.judgement), place: h.place === "named" ? (h.placeText || "") : W(PLACE_W, h.place),
+      cause: W(CAUSE_W, h.cause), judgement: W(JUDGE_W, h.judgement), // 운반물 한 칸 = 위치. 판단 「모름」은 위치가 있을 때만 덧붙인다(위치도 모름이면 한 낱말)
+      place: (h.place === "named" ? (h.placeText || "") : W(PLACE_W, h.place)) + (h.judgement === "unknown" && h.place !== "unknown" ? T(" · 확인 안 됨", " · unconfirmed") : ""),
       resolvedLabel: h.resumable ? T("원인 풀림", "Cleared") : T("원인 남음", "Still active"),
       _resolvedIcon: this.iconEl(h.resumable ? "check" : "alert-triangle", 11),
       _resolvedStyle: "display:inline-flex; align-items:center; gap:3px; font-size:10.5px; font-weight:700; white-space:nowrap; color:" + (h.resumable ? t.success : t.warnInk) + ";",
@@ -1822,8 +1827,8 @@ class Component extends DCLogic {
         : " border:none; background:" + (dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; cursor:default;"),
       _onResume: (e) => { e.stopPropagation(); if (h.canResume) this.setState({ heldDlg: { kind: "resume", id: h.id } }); },
       _onSettle: (e) => { e.stopPropagation(); this.setState({ heldDlg: { kind: "settle", id: h.id }, settleSel: "", settlePlace: "" }); },
-      _onSelect: () => selectRobotById(h.robot),
-      _rowStyle: "display:flex; flex-direction:column; gap:9px; padding:11px 12px; margin-bottom:8px; border-radius:8px; cursor:pointer; border:1px solid " + (robotsFrame[selIdx] && robotsFrame[selIdx].id === h.robot ? t.primary : t.border) + "; background:" + t.cardBg + ";",
+      _onSelect: h.robot ? () => selectRobotById(h.robot) : undefined,
+      _rowStyle: "display:flex; flex-direction:column; gap:9px; padding:11px 12px; margin-bottom:8px; border-radius:8px; cursor:" + (h.robot ? "pointer" : "default") + "; border:1px solid " + (robotsFrame[selIdx] && robotsFrame[selIdx].id === h.robot ? t.primary : t.border) + "; background:" + t.cardBg + ";",
     }));
     const heldDlgRec = s.heldDlg ? HELD_SEED.find(h => h.id === s.heldDlg.id) : null;
 
@@ -1953,6 +1958,8 @@ class Component extends DCLogic {
     const CONTROL_LABEL = { all: "새 항목 추가", order: "주문 추가", mission: "임무 추가", robot: "로봇 등록", alarm: "모두 읽음" };
     const controlPrimaryIcon = s.feedFilter === "alarm" ? this.iconEl("check", 15) : this.iconEl("plus", 15);
     const canAddOrder = s.feedFilter === "all" || s.feedFilter === "order";
+    const fleetStopping = this.props.fleetStopping === true;
+    const fleetStopBlock = fleetStopping && canAddOrder;
     const controlPrimaryClick = s.feedFilter === "alarm"
       ? () => this.markAllAlarmsRead()
       : canAddOrder ? () => this.setState({ ordDlg: true, ordKind: "sw", ordLine: "", ordVer: "", ordTargets: [], ordSerial: "", ordRejects: [], ordNotice: "" }) : () => {};
@@ -2084,7 +2091,7 @@ class Component extends DCLogic {
         held: isHeld,
         _heldBadge: "position:absolute; top:-7px; right:-8px; display:flex; align-items:center; justify-content:center; width:15px; height:15px; border-radius:4px; background:#F57C00; color:" + t.onWarning + "; border:1.5px solid " + (dark ? "#1e1e1e" : "#fff") + "; box-sizing:border-box;",
         _heldIcon: this.iconEl("package", 9),
-        title: r.id + " · " + tx(r.status) + (isHeld ? T(" · 짐 잠금", " · payload hold") : "") + (off ? T(" · 사용 안 함(분모 제외)", " · disabled (out of denominator)") : "") + T(" · 헤딩 ", " · heading ") + Math.round((headingOf(d, i) + 360) % 360) + "°",
+        title: r.id + " · " + tx(r.status) + (isHeld ? T(" · 운반물 잠금", " · payload hold") : "") + (off ? T(" · 사용 안 함(분모 제외)", " · disabled (out of denominator)") : "") + T(" · 헤딩 ", " · heading ") + Math.round((headingOf(d, i) + 360) % 360) + "°",
         _onClick: () => this.setState(p => ({ selectedRobotIdx: p.selectedRobotIdx === i ? null : i, selObj: null })),
         _style: "position:absolute; z-index:5; left:" + d.x + "%; top:" + d.y + "%; width:" + size + "px; height:" + size + "px; margin:" + (-size / 2) + "px; border-radius:50%; cursor:pointer; display:flex; align-items:center; justify-content:center; box-sizing:border-box; background:" + (off ? (dark ? "#5b5b5b" : "#9e9e9e") : col) + "; border:2px " + (off ? "dashed " + (dark ? "#e0e0e0" : "#37474F") : "solid " + (dark ? "rgba(255,255,255,.92)" : "#fff")) + "; box-shadow:0 1px 4px rgba(0,0,0,.28)" + (selected ? ", 0 0 0 3px " + (dark ? "rgba(66,165,245,.35)" : "rgba(21,101,192,.22)") : "") + ";",
         _arrowStyle: "display:flex; align-items:center; justify-content:center; color:#fff; transform:rotate(" + headingOf(d, i).toFixed(1) + "deg);",
@@ -2684,8 +2691,9 @@ class Component extends DCLogic {
       lives: lives,
       liveBarConnTextStyle: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       liveBarConn: "display:inline-flex; align-items:center; gap:7px; flex:none; font-size:12.5px; color:" + t.textMute + "; white-space:nowrap;",
-      liveBarConnDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + ";",
-      liveBarConnText: T(liveSelLabel + " 관제 서버에 연결됨", "Connected to " + liveSelLabel + " control server"),
+      // 관제 자신의 정지 절차(Stopping) = 연결 칩이 말한다 — 새 주문은 503
+      liveBarConnDot: "width:7px; height:7px; border-radius:50%; background:" + (fleetStopping ? "#F57C00" : t.success) + ";" + (fleetStopping ? " box-shadow:0 0 0 3px rgba(245,124,0,.22);" : ""),
+      liveBarConnText: fleetStopping ? T(liveSelLabel + " 관제 서버 정지 중 · 새 주문 받지 않음", liveSelLabel + " control server stopping · no new orders") : T(liveSelLabel + " 관제 서버에 연결됨", "Connected to " + liveSelLabel + " control server"),
 
       controlRow: "display:flex; gap:16px; height:100%; min-height:560px; padding-top:20px;",
       mapCanvas: "flex:1; min-width:660px; position:relative; overflow:hidden; background:" + (dark ? "#181c1f" : "#eef1f4") + "; border:1px solid " + t.border + "; border-radius:10px;",
@@ -3031,9 +3039,9 @@ class Component extends DCLogic {
       heldRows: heldRows,
       heldEmpty: held.length === 0,
       txHeldNone: T("예외 대기 주문이 없습니다", "No held orders"),
-      txHeldCause: T("원인", "Cause"), txHeldJudge: T("짐", "Payload"), txHeldPlace: T("짐 위치", "Location"),
+      txHeldCause: T("원인", "Cause"), txHeldPlace: T("운반물", "Payload"),
       txSettle: T("정리", "Settle"), txResume: T("재개", "Resume"),
-      txHeldLock: T("짐 잠금", "Payload hold"),
+      txHeldLock: T("운반물 잠금", "Payload hold"),
       ttHeldOpen: T("예외 대기 주문 보기", "View held order"),
       heldIconEl: this.iconEl("package", 14),
       heldIconSm: this.iconEl("package", 10),
@@ -3065,10 +3073,10 @@ class Component extends DCLogic {
       heldCardSm: "width:400px; max-width:100%; max-height:100%; display:flex; flex-direction:column; border-radius:11px; background:" + t.shell + "; border:1px solid " + t.border + "; box-shadow:0 18px 48px rgba(0,0,0,.32); overflow:hidden;",
       heldDlgHeadText: "display:flex; flex-direction:column; gap:3px; min-width:0;",
       heldDlgSub: "font-size:12px; font-weight:600; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-      heldDlgSubText: heldDlgRec ? heldDlgRec.ext + " · " + heldDlgRec.robot + " · " + W(CAUSE_W, heldDlgRec.cause) : "",
+      heldDlgSubText: heldDlgRec ? heldDlgRec.ext + " · " + (heldDlgRec.robot || T("로봇 없음", "No robot")) + " · " + W(CAUSE_W, heldDlgRec.cause) : "",
       heldDlgBody: "padding:8px 18px 16px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; overflow-x:hidden;",
       heldDlgLabel: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; margin-bottom:2px;",
-      txSettleQ: T("짐이 지금 있는 곳", "Where the payload is now"),
+      txSettleQ: T("운반물이 지금 있는 곳", "Where the payload is now"),
       settleOpts: (() => {
         if (!heldDlgRec) return [];
         const rep = (k) => T("상위 보고 · ", "Reported as ") + k;
@@ -3102,7 +3110,7 @@ class Component extends DCLogic {
         _onClick: () => this.setState({ settlePlace: T(p.name, p.en) }),
         _style: "display:inline-flex; align-items:center; flex:none; white-space:nowrap; height:24px; padding:0 9px; border-radius:12px; font-size:11.5px; font-weight:600; cursor:pointer; color:" + t.textMute + "; border:1px solid " + t.border + ";" + ((s.settlePlace || "") === T(p.name, p.en) ? " color:" + t.primary + "; border-color:" + t.primary + ";" : ""),
       })),
-      settleSubmitTip: !s.settleSel ? T("짐이 있는 곳을 고르세요", "Pick where the payload is") : (s.settleSel === "elsewhere" && !(s.settlePlace || "").trim()) ? T("위치를 적으세요", "Enter the location") : "",
+      settleSubmitTip: !s.settleSel ? T("운반물이 있는 곳을 고르세요", "Pick where the payload is") : (s.settleSel === "elsewhere" && !(s.settlePlace || "").trim()) ? T("위치를 적으세요", "Enter the location") : "",
       settleSubmitBtn: (() => {
         const ok = !!s.settleSel && !(s.settleSel === "elsewhere" && !(s.settlePlace || "").trim());
         return "flex:none; height:33px; padding:0 16px; border-radius:7px; white-space:nowrap; border:none; font:inherit; font-size:13px; font-weight:700; " + (ok ? "background:" + t.primary + "; color:" + t.onPrimary + "; cursor:pointer;" : "background:" + (dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; cursor:default;");
@@ -3113,7 +3121,7 @@ class Component extends DCLogic {
       },
       resumeCauseOpen: !!(heldDlgRec && !heldDlgRec.resumable),
       resumeLine: "font-size:13px; font-weight:500; line-height:1.55; color:" + t.text + ";",
-      resumeLineText: heldDlgRec ? T(heldDlgRec.robot + " 이 멈춘 구간부터 이어 갑니다.", heldDlgRec.robot + " continues from where it stopped.") : "",
+      resumeLineText: heldDlgRec ? (heldDlgRec.robot ? T(heldDlgRec.robot + " 이 멈춘 구간부터 이어 갑니다.", heldDlgRec.robot + " continues from where it stopped.") : T("멈춘 구간부터 이어 갑니다 · 로봇은 배차가 정합니다.", "Continues from where it stopped · dispatch picks the robot.")) : "",
       resumeWarn: "display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border-radius:7px; font-size:12.5px; font-weight:600; line-height:1.5; color:" + t.warnInk + "; background:rgba(245,124,0," + (dark ? ".14" : ".08") + "); border:1px solid " + heldWarn + ";",
       resumeWarnIcon: "display:flex; flex:none; margin-top:2px; color:" + heldWarn + ";",
       resumeWarnText: heldDlgRec ? T("원인이 아직 남아 있습니다 · ", "Cause still active · ") + W(CAUSE_W, heldDlgRec.cause) : "",
@@ -3160,10 +3168,11 @@ class Component extends DCLogic {
       feedSubStyle: "font-size:11.5px; color:" + t.textMute + "; margin-top:2px;",
 
       controlBarStyle: feedIsHeld ? "display:none;" : "display:flex; align-items:center; gap:8px; padding:10px 16px; border-top:1px solid " + t.border + "; flex:none;",
-      controlPrimaryStyle: "flex:1; display:flex; align-items:center; justify-content:center; gap:6px; height:34px; border-radius:8px; border:none; background:" + t.primary + "; color:" + t.onPrimary + "; font-size:12.5px; font-weight:700; cursor:pointer;",
+      controlPrimaryTip: fleetStopBlock ? T("관제 서버가 정지 중입니다", "Control server is stopping") : "",
+      controlPrimaryStyle: fleetStopBlock ? "flex:1; display:flex; align-items:center; justify-content:center; gap:6px; height:34px; border-radius:8px; border:none; background:" + (dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; font:inherit; font-size:13px; font-weight:700; cursor:default;" : "flex:1; display:flex; align-items:center; justify-content:center; gap:6px; height:34px; border-radius:8px; border:none; background:" + t.primary + "; color:" + t.onPrimary + "; font-size:12.5px; font-weight:700; cursor:pointer;",
       controlPrimaryIcon: controlPrimaryIcon,
       controlPrimaryLabel: controlPrimaryLabel,
-      controlPrimaryClick: controlPrimaryClick,
+      controlPrimaryClick: fleetStopBlock ? () => {} : controlPrimaryClick,
       controlSecondaryStyle: "flex:none; width:34px; height:34px; display:flex; align-items:center; justify-content:center; border-radius:8px; border:1px solid " + t.border + "; background:transparent; color:" + t.textFaint + "; cursor:pointer;",
       controlSecondaryTitle: T("더 보기", "More"),
       trashIcon: this.iconEl("dots", 16),

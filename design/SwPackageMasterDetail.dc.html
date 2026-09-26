@@ -573,6 +573,24 @@
                 </sc-if>
               </div>
             </sc-for>
+            <sc-if value="{{ showAutoRestart }}" hint-placeholder-val="{{ false }}">
+              <div>
+                <div style="{{ attrKey }}" title="{{ ttAutoRestart }}">자동 재기동</div>
+                <sc-if value="{{ autoRestartEdit }}" hint-placeholder-val="{{ false }}">
+                  <div style="position:relative;">
+                    <select style="{{ attrOrgSelect }}" onChange="{{ onAutoRestart }}">
+                      <sc-for list="{{ autoRestartOptions }}" as="o" hint-placeholder-count="3">
+                        <option value="{{ o.value }}" selected="{{ o.sel }}">{{ o.label }}</option>
+                      </sc-for>
+                    </select>
+                    <span style="{{ selectChevron }}">{{ chevronIconEl }}</span>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ autoRestartRead }}" hint-placeholder-val="{{ true }}">
+                  <div style="{{ attrVal }}">{{ autoRestartLabel }}</div>
+                </sc-if>
+              </div>
+            </sc-if>
           </div>
 
           <div style="{{ opsWrap }}">
@@ -902,7 +920,7 @@ class Component extends DCLogic {
       ["오션허브 터미널", "oh-ctrl-01", "10.44.1.9:8443", "p0", "2.4.1", "2026-06-14 10:31", "running", "windows", "server", ""],
       ["오션허브 터미널", "nuc-a933", "10.44.9.33:8443", "p4", "4.1.3", "2026-05-06 09:20", "disconnected", "linux", "robot", "R-033"],
       ["1공장 운영팀", "f1-node-01", "192.168.10.4:8443", "p0", "2.2.5", "2026-03-09 15:12", "running", "windows", "server", ""],
-      ["1공장 운영팀", "f1-node-01", "192.168.10.4:8443", "p3", "1.0.3", "2026-07-01 09:44", "running", "windows", "server", ""],
+      ["1공장 운영팀", "f1-node-01", "192.168.10.4:8443", "p3", "1.0.3", "2026-07-01 09:44", "crash_loop", "windows", "server", ""],
       ["그린로지스틱스", "gl-sim-02", "10.20.4.24:8443", "p0", "2.4.1", "2026-06-06 14:00", "unknown", "windows", "server", ""],
       ["스마트팩토리 코리아", "nuc-9f14", "172.16.9.14:8443", "p0", "2.4.1", "2026-06-30 08:55", "running", "linux", "robot", "R-014"],
       ["스마트팩토리 코리아", "nuc-9f18", "172.16.9.18:8443", "p0", "2.3.0", "2026-05-03 13:30", "running", "linux", "robot", "R-018"],
@@ -944,6 +962,8 @@ class Component extends DCLogic {
     if (name === "play-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("M10.2 8.6 15.5 12l-5.3 3.4z", "a")]);
     if (name === "stop-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), rc(9, 9, 6, 6, 1, "a")]);
     if (name === "plug-off") return svg([p("M6.3 6.3 3 3", "z"), p("M9 5V2", "a"), p("M15 5V2", "b"), p("M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6z", "c"), p("M12 17v5", "d")]);
+    // 반복 죽음(CrashLoop) — 두 화살 고리 + 느낌표. 무응답(삼각) · 연결 끊김(플러그)과 실루엣이 갈린다
+    if (name === "sync-problem") return svg([p("M3 12a9 9 0 0 1 15.4-6.4L21 8", "a"), p("M21 3v5h-5", "b"), p("M21 12a9 9 0 0 1-15.4 6.4L3 16", "c"), p("M8 16H3v5", "d"), p("M12 8.5v4", "e"), p("M12 15.5h.01", "f")]);
     if (name === "help-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("M9.6 9.3a2.5 2.5 0 0 1 4.9.8c0 1.7-2.5 2.2-2.5 3.9", "a"), p("M12 17.5h.01", "b")]);
     if (name === "layers") return svg([p("m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z", "a"), p("m6.08 9.5-3.48 1.59a1 1 0 0 0 0 1.81l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.82L17.92 9.5", "b")]);
     if (name === "tag") return svg([p("M12.6 2.6a2 2 0 0 0-1.4-.6H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.2 8.2a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8Z", "a"), p("M7 7h.01", "b")]);
@@ -981,6 +1001,7 @@ class Component extends DCLogic {
     if (kind === "stopped") return "stop-circle";
     if (kind === "no_response") return "alert-triangle";
     if (kind === "disconnected") return "plug-off";
+    if (kind === "crash_loop") return "sync-problem";
     return "help-circle";
   }
 
@@ -989,6 +1010,7 @@ class Component extends DCLogic {
     if (kind === "stopped") return t.textMute;
     if (kind === "no_response") return "#D32F2F";
     if (kind === "disconnected") return "#F57C00";
+    if (kind === "crash_loop") return "#D32F2F";
     return t.textFaint;
   }
 
@@ -996,7 +1018,7 @@ class Component extends DCLogic {
     const base = "display:inline-flex; align-items:center; height:22px; padding:0 9px; border-radius:11px; font-size:11.5px; font-weight:600; white-space:nowrap;";
     if (kind === "running") return base + " background:" + t.success + "; color:" + t.onSuccess + ";";
     if (kind === "no_response") return base + " background:" + t.warn + "; color:" + t.onWarning + ";";
-    if (kind === "disconnected") return base + " background:" + t.error + "; color:" + t.onError + ";";
+    if (kind === "disconnected" || kind === "crash_loop") return base + " background:" + t.error + "; color:" + t.onError + ";";
     if (kind === "unknown") return base + " background:transparent; color:" + t.textMute + "; border:1px dashed " + t.textFaint + ";";
     return base + " background:" + t.chipBg + "; color:" + t.chipText + ";";
   }
@@ -1010,6 +1032,8 @@ class Component extends DCLogic {
       stopped:      { check: 1, start: 1, stop: 0, kill: 0, update: 1, install: 1, remove: 1 },
       no_response:  { check: 1, start: 0, stop: 0, kill: 1, update: 0, install: 0, remove: 0 },
       disconnected: { check: 1, start: 0, stop: 0, kill: 0, update: 0, install: 0, remove: 0 },
+      // 반복 죽음 = 다시 띄우기를 멈춘 상태 · 「기동」이 푼다 → 채움
+      crash_loop:   { check: 1, start: 2, stop: 0, kill: 0, update: 1, install: 1, remove: 1 },
     };
     return M[st] || M.unknown;
   }
@@ -1018,6 +1042,7 @@ class Component extends DCLogic {
     if (st === "disconnected") return "연결이 끊겨 원격 조작을 할 수 없습니다 — 먼저 연결을 고치세요";
     if (st === "running" && op === "start") return "이미 실행 중입니다";
     if (st === "stopped" && op === "stop") return "이미 정지 상태입니다";
+    if (st === "crash_loop" && op === "stop") return "다시 띄우기를 멈춰 돌고 있지 않습니다";
     if (st === "no_response") {
       if (op === "start") return "프로세스가 남아 있어 두 번 뜨게 됩니다 — 강제 종료 후 다시 시도";
       if (op === "stop" || op === "update") return "응답이 없어 안전을 물을 수 없습니다 — 강제 종료 후 다시 시도";
@@ -1065,7 +1090,7 @@ class Component extends DCLogic {
     const s = this.state;
     const dark = !!this.props.dark;
     const TARGETS = this.TARGETS();
-    const STATUS = { running: "실행 중", stopped: "정지", no_response: "무응답", disconnected: "연결 끊김", unknown: "알 수 없음" };
+    const STATUS = { running: "실행 중", stopped: "정지", no_response: "무응답", disconnected: "연결 끊김", crash_loop: "반복 죽음", unknown: "알 수 없음" };
     const MACHINE = { server: "서버", robot: "로봇", equipment: "설비" };
     const machineChip = s.fMachine !== undefined ? s.fMachine : (this.props.machineFilter || "");
     const q = (s.hostQuery || "").trim().toLowerCase();
@@ -1280,6 +1305,15 @@ class Component extends DCLogic {
       },
     ] : [];
 
+    // 자동 재기동(TASK-193 R12) — 에이전트가 띄우는 설치본만(에이전트 행 · 에이전트 없는 행은 칸 없음)
+    const AUTO_RESTART = [
+      { value: "off", label: "끔" },
+      { value: "restart", label: "재기동" },
+      { value: "restart_rollback", label: "재기동 + 자동 롤백" },
+    ];
+    const showAutoRestart = !!selInstObj && !isAgentInst && !!this.agentOf(selInstObj);
+    const autoRestartVal = selInstObj ? ((s.autoRestart || {})[selInstObj.id] || "restart") : "restart";
+
     const orgList = this.ORGS();
 
     const hostSwCols = "grid-template-columns:minmax(0,1.3fr) minmax(0,0.7fr) minmax(0,0.7fr) minmax(0,0.8fr);";
@@ -1340,7 +1374,7 @@ class Component extends DCLogic {
     ];
     if (isAgentInst) opButtons.push(mkBtn("install", "패키지 설치", this.icon("download", 15), "primary", gate.install, true,
       () => this.setState(p => ({ installOpen: !p.installOpen }))));
-    opButtons.push(mkBtn("start", "기동", this.icon("play", 15), "primary", gate.start, false,
+    opButtons.push(mkBtn("start", "기동", this.icon("play", 15), "primary", gate.start, gate.start === 2,
       () => this.setState({ notice: "기동 요청을 보냈습니다." })));
     opButtons.push(mkBtn("stop", "정지", this.icon("stop", 13), "danger", gate.stop, false,
       () => this.setState({ notice: "정지 요청을 보냈습니다 — 아래 축이 안전을 먼저 묻고 거부할 수 있습니다." })));
@@ -1459,6 +1493,7 @@ class Component extends DCLogic {
         { value: "stopped", label: "정지", sel: s.fStatus === "stopped" },
         { value: "no_response", label: "무응답", sel: s.fStatus === "no_response" },
         { value: "disconnected", label: "연결 끊김", sel: s.fStatus === "disconnected" },
+        { value: "crash_loop", label: "반복 죽음", sel: s.fStatus === "crash_loop" },
         { value: "unknown", label: "알 수 없음", sel: s.fStatus === "unknown" },
       ],
       onStatusFilter: (e) => this.setState({ fStatus: e.target.value, instPage: 0 }),
@@ -1741,6 +1776,13 @@ class Component extends DCLogic {
       orgComboOpen: !!selInstObj && this.orgSelfHeld(selInstObj) && !!s.editOpen,
       orgReadOnly: !!selInstObj && !(this.orgSelfHeld(selInstObj) && !!s.editOpen),
       editOpen: !!s.editOpen,
+      showAutoRestart: showAutoRestart,
+      autoRestartEdit: showAutoRestart && !!s.editOpen,
+      autoRestartRead: showAutoRestart && !s.editOpen,
+      autoRestartLabel: (AUTO_RESTART.find(o => o.value === autoRestartVal) || AUTO_RESTART[1]).label,
+      autoRestartOptions: AUTO_RESTART.map(o => ({ value: o.value, label: o.label, sel: o.value === autoRestartVal })),
+      onAutoRestart: (e) => { const v = e.target.value; const id = selInstObj && selInstObj.id; this.setState(p => ({ autoRestart: Object.assign({}, p.autoRestart, { [id]: v }) })); },
+      ttAutoRestart: "스스로 죽으면 다시 띄웁니다 · 10분 안 3번을 넘으면 멈추고 「반복 죽음」 · 자동 롤백 = 설치 1시간 안의 새 버전이면 직전 버전으로 한 번 되돌림",
       editBtnLabel: s.editOpen ? "완료" : "편집",
       editBtnStyle: s.editOpen
         ? "white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:1px solid " + t.primary + "; border-radius:4px; padding:6px 14px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;"
@@ -1748,7 +1790,7 @@ class Component extends DCLogic {
       toggleEdit: () => this.setState(p => ({ editOpen: !p.editOpen })),
       detHeadBtns: "display:flex; align-items:center; gap:8px; flex:none;",
       editBar: "padding:9px 20px; font-size:12px; color:" + t.textMute + "; background:" + t.cardBg + "; border-bottom:1px solid " + t.border + "; flex:none; line-height:1.6;",
-      editBarText: selInstObj && this.orgSelfHeld(selInstObj)
+      editBarText: showAutoRestart ? "편집 중" : selInstObj && this.orgSelfHeld(selInstObj)
         ? "편집 중 — 이 화면에서 고칠 수 있는 것은 조직 하나입니다. 패키지·버전·분류·상태는 설치와 관측이 정합니다."
         : "편집 중 — 이 설치본은 조직을 그 호스트의 agent 에서 상속받으므로 여기서 고칠 것이 없습니다.",
       orgSelfHeld: !!selInstObj && this.orgSelfHeld(selInstObj),
