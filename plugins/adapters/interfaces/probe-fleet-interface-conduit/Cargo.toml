@@ -3,6 +3,7 @@ name = "probe-fleet-interface-conduit"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "conduit — Probe's native, full-fidelity robot interface adapter over gRPC and MQTT (ADR-052); the full-fidelity sibling of the VDA5050 adapter."
 

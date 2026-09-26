@@ -35,12 +35,13 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      # cargo-audit reads Cargo.lock only — no compilation, so this job needs
-      # neither protoc nor libudev and stays fast enough to run on every push.
-      - name: Install cargo-audit
+      # cargo-audit and cargo-deny read the lockfile and manifests only — no
+      # compilation, so this job needs neither protoc nor libudev and stays fast
+      # enough to run on every push.
+      - name: Install cargo-audit and cargo-deny
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-audit
+          tool: cargo-audit,cargo-deny
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -60,6 +61,12 @@ jobs:
         continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         run: cargo audit
 
+      # Allowed licenses, banned crates (one crypto backend) and sources; see deny.toml.
+      - name: cargo deny
+        id: cargo_deny
+        continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        run: cargo deny check licenses bans sources
+
       # npm has no adjudication file of its own; deploy/audit-npm.mjs supplies one.
       - name: npm audit
         id: npm_audit
@@ -75,6 +82,7 @@ jobs:
             echo "| Check | Result |"
             echo "|---|---|"
             echo "| cargo audit | ${{ steps.cargo_audit.outcome }} |"
+            echo "| cargo deny | ${{ steps.cargo_deny.outcome }} |"
             echo "| npm audit | ${{ steps.npm_audit.outcome }} |"
             echo ""
             if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "push" ]; then

@@ -65,6 +65,8 @@ edition = "2024"
 authors = ["LIM SEUNG HYUN <lim8603@gmail.com>"]
 # Dual-licensed: AGPL-3.0-or-later or commercial (ADR-045); terms in COMMERCIAL-LICENSE.md.
 license = "AGPL-3.0-or-later"
+# Never published: dependencies reach these crates by path only.
+publish = false
 repository = "https://github.com/lim8603/dot-probe"
 
 [workspace.dependencies]

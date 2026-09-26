@@ -3,6 +3,7 @@ name = "probe-agent-server"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "probe-agent: the delegate on each host for discovery, remote install and coordination with the software it manages."
 

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Transport security for Probe servers — TLS material loading, mTLS policy, and site CA issuance"
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 
 # Issues the site CA and certificates at installation. Binaries are named

@@ -187,6 +187,9 @@ cargo test -p probe-agent-server --features serve
 # 워크스페이스 린트 (CI 와 같은 선)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+# 라이선스 · 금지 크레이트(암호 백엔드 = ring 하나) · 출처 — deny.toml. 취약점은 cargo audit(.cargo/audit.toml)
+# 설치 = cargo install cargo-deny --locked. 의존성(Cargo.toml · Cargo.lock)을 바꾼 커밋 앞에서 돌린다
+cargo deny check licenses bans sources
 
 # 클라이언트 (`--noEmit` 이 아니라 `-b` — 위 표 참조)
 cd client

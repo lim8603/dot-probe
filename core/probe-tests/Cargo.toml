@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "Cross-crate integration tests for Probe core"
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
-publish = false
 
 [dependencies]
 probe-world = { path = "../probe-world" }
