@@ -78,6 +78,7 @@
   "result": {
     "received": "접수됨",
     "processing": "진행 중",
+    "exception": "예외 대기",
     "completed": "완료",
     "partially_completed": "부분 완료",
     "failed": "실패",
@@ -89,8 +90,8 @@
     "unreachable": "도달 실패"
   },
   "cancelKind": {
-    "before_start": "배차 전 취소",
-    "in_flight": "운반 중 취소"
+    "before_start": "할당 전 취소",
+    "in_flight": "할당 뒤 취소"
   },
   "missionCount": "임무 {{count}}건",
   "reasons": {

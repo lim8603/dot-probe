@@ -898,6 +898,9 @@ pub struct HeldMission {
     /// Whether it can be resumed at all: a mission of a withdrawn or overdue
     /// order is settled, not resumed.
     pub can_resume: bool,
+    /// Whether it can be sent on to another place: a single drive is left
+    /// (not a pick or a drop).
+    pub can_redirect: bool,
 }
 
 /// `POST /missions/{id}/settle` body: how a person found the payload.
@@ -917,7 +920,58 @@ pub struct HeldMissionSettled {
     pub place: PayloadPlaceWire,
 }
 
-/// `POST /missions/{id}/resume` response.
+/// `GET /orders/endings` response: how orders ended over the last `days`
+/// (TASK-169), from the order ledger.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct OrderEndingTally {
+    /// The window, in days back from now.
+    pub days: u32,
+    /// Orders that ended alike, most first.
+    pub endings: Vec<OrderEndingCount>,
+    /// People's acts on held orders, by what held them.
+    pub acts: Vec<HeldActCount>,
+}
+
+/// Orders that ended alike.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct OrderEndingCount {
+    /// Final state: `completed` · `partially_completed` · `failed` ·
+    /// `cancelled` · `deadline_exceeded`.
+    pub state: String,
+    /// Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);
+    /// absent for a plain completion.
+    pub end_reason: Option<String>,
+    /// `before_start` · `in_flight`, for a cancelled order.
+    pub cancel_kind: Option<String>,
+    /// Where the payload was: `origin` · `on_robot` · `destination` · `named` ·
+    /// `unknown`; absent when the order recorded none.
+    pub payload: Option<String>,
+    /// How many orders.
+    pub orders: u64,
+}
+
+/// People's acts on held orders alike.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct HeldActCount {
+    /// `resumed` · `settled` · `redirected`.
+    pub act: String,
+    /// What held the order (`emergency_stop`, `circuit_breaker`, …); absent for
+    /// acts recorded before the cause was.
+    pub cause: Option<String>,
+    /// How many acts.
+    pub count: u64,
+}
+
+/// `POST /missions/{id}/redirect` body: where the payload goes instead.
+#[derive(Clone, Debug, serde::Deserialize, ToSchema)]
+pub struct RedirectHeldMission {
+    /// A port or a route node of the running world. The order's own
+    /// destination completes it on arrival; any other place ends it as it would
+    /// have ended when it was held, with the payload there.
+    pub place: String,
+}
+
+/// `POST /missions/{id}/resume` and `/redirect` response.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct HeldMissionResumed {
     /// The robot carrying on.

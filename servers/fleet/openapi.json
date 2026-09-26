@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` release them (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -105,6 +105,61 @@
         }
       }
     },
+    "/missions/{id}/redirect": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /missions/{id}/redirect` — the payload is still aboard and goes to\nanother place: the same robot drives there and its circuit breaker is\ncleared; on arrival the order ends as a settlement there would end it\n(TASK-169). Any access token.",
+        "operationId": "redirect_held_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Held mission id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedirectHeldMission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sent on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldMissionResumed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No place, or one the running world does not have"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "404": {
+            "description": "The mission is not held"
+          },
+          "409": {
+            "description": "More than one drive is left: settle it instead"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
     "/missions/{id}/resume": {
       "post": {
         "tags": [],
@@ -195,6 +250,44 @@
           },
           "503": {
             "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
+    "/orders/endings": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /orders/endings` — how orders ended over the last `days` (final state\n× end reason × cancel stage × payload place) and people's acts on held\norders by what held them, from the order ledger (TASK-169). Any access token.",
+        "operationId": "order_endings_doc",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Days back from now; 7 when absent, at most 90",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tally.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderEndingTally"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "503": {
+            "description": "The order ledger is off or not reached"
           }
         }
       }
@@ -811,6 +904,33 @@
           }
         }
       },
+      "HeldActCount": {
+        "type": "object",
+        "description": "People's acts on held orders alike.",
+        "required": [
+          "act",
+          "count"
+        ],
+        "properties": {
+          "act": {
+            "type": "string",
+            "description": "`resumed` · `settled` · `redirected`."
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What held the order (`emergency_stop`, `circuit_breaker`, …); absent for\nacts recorded before the cause was."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many acts.",
+            "minimum": 0
+          }
+        }
+      },
       "HeldMission": {
         "type": "object",
         "description": "`GET /missions/held` item: a mission held because its robot may carry the\npayload. The robot takes no other work until it is resumed or settled.\nIts order counts as held while any of its missions is.",
@@ -825,9 +945,14 @@
           "place",
           "since_ms",
           "resumable",
-          "can_resume"
+          "can_resume",
+          "can_redirect"
         ],
         "properties": {
+          "can_redirect": {
+            "type": "boolean",
+            "description": "Whether it can be sent on to another place: a single drive is left\n(not a pick or a drop)."
+          },
           "can_resume": {
             "type": "boolean",
             "description": "Whether it can be resumed at all: a mission of a withdrawn or overdue\norder is settled, not resumed."
@@ -878,7 +1003,7 @@
       },
       "HeldMissionResumed": {
         "type": "object",
-        "description": "`POST /missions/{id}/resume` response.",
+        "description": "`POST /missions/{id}/resume` and `/redirect` response.",
         "required": [
           "robot_id"
         ],
@@ -932,6 +1057,78 @@
             "format": "int32",
             "description": "Total tasks in the DAG.",
             "minimum": 0
+          }
+        }
+      },
+      "OrderEndingCount": {
+        "type": "object",
+        "description": "Orders that ended alike.",
+        "required": [
+          "state",
+          "orders"
+        ],
+        "properties": {
+          "cancel_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`before_start` · `in_flight`, for a cancelled order."
+          },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);\nabsent for a plain completion."
+          },
+          "orders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many orders.",
+            "minimum": 0
+          },
+          "payload": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the payload was: `origin` · `on_robot` · `destination` · `named` ·\n`unknown`; absent when the order recorded none."
+          },
+          "state": {
+            "type": "string",
+            "description": "Final state: `completed` · `partially_completed` · `failed` ·\n`cancelled` · `deadline_exceeded`."
+          }
+        }
+      },
+      "OrderEndingTally": {
+        "type": "object",
+        "description": "`GET /orders/endings` response: how orders ended over the last `days`\n(TASK-169), from the order ledger.",
+        "required": [
+          "days",
+          "endings",
+          "acts"
+        ],
+        "properties": {
+          "acts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldActCount"
+            },
+            "description": "People's acts on held orders, by what held them."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The window, in days back from now.",
+            "minimum": 0
+          },
+          "endings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderEndingCount"
+            },
+            "description": "Orders that ended alike, most first."
           }
         }
       },
@@ -1040,6 +1237,19 @@
               "null"
             ],
             "description": "The pickup's or destination's node or port, for `origin` and `destination`."
+          }
+        }
+      },
+      "RedirectHeldMission": {
+        "type": "object",
+        "description": "`POST /missions/{id}/redirect` body: where the payload goes instead.",
+        "required": [
+          "place"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "description": "A port or a route node of the running world. The order's own\ndestination completes it on arrival; any other place ends it as it would\nhave ended when it was held, with the payload there."
           }
         }
       },

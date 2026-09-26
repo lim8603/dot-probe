@@ -1,5 +1,5 @@
 //! Held orders over HTTP (TASK-169): the console lists the orders held because
-//! their robot may carry the payload, and resumes or settles them.
+//! their robot may carry the payload, and resumes, settles or sends them on.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -13,7 +13,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use probe_fleet_server::payload_hold::{HoldError, PayloadPlace, Settlement};
+use probe_fleet_server::payload_hold::{EndReason, HoldError, PayloadPlace, Settlement};
+use probe_fleet_server::runtime::HeldAct;
 use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::wire::{HeldMission, PayloadPlaceWire};
 use probe_fleet_server::ws_auth::WsAuth;
@@ -86,15 +87,39 @@ async fn serve() -> (u16, Known) {
                         since_ms: 1_000,
                         resumable: true,
                         can_resume: true,
+                        can_redirect: true,
                     }]);
                 }
                 ServerCommand::ResumeHeld { mission_id, reply } => {
                     let _ = reply.send(if mission_id == failed {
-                        Ok((robot, order))
+                        Ok(HeldAct {
+                            result: robot,
+                            order,
+                            cause: EndReason::TaskFailed,
+                        })
                     } else if mission_id == withdrawn {
                         Err(HoldError::NotResumable)
                     } else {
                         Err(HoldError::NotHeld)
+                    });
+                }
+                ServerCommand::RedirectHeld {
+                    mission_id,
+                    place,
+                    reply,
+                } => {
+                    let _ = reply.send(if mission_id != failed {
+                        Err(HoldError::NotHeld)
+                    } else if place == "NOWHERE" {
+                        Err(HoldError::UnknownPlace)
+                    } else if place == "PICK-LEFT" {
+                        Err(HoldError::NotRedirectable)
+                    } else {
+                        Ok(HeldAct {
+                            result: robot,
+                            order,
+                            cause: EndReason::TaskFailed,
+                        })
                     });
                 }
                 ServerCommand::SettleHeld {
@@ -103,13 +128,14 @@ async fn serve() -> (u16, Known) {
                     reply,
                 } => {
                     let _ = reply.send(if mission_id == failed {
-                        Ok((
-                            match settlement {
+                        Ok(HeldAct {
+                            result: match settlement {
                                 Settlement::Elsewhere { place } => PayloadPlace::Named { place },
                                 _ => PayloadPlace::Unknown,
                             },
                             order,
-                        ))
+                            cause: EndReason::TaskFailed,
+                        })
                     } else {
                         Err(HoldError::NotHeld)
                     });
@@ -179,6 +205,7 @@ async fn every_path_needs_an_access_token() {
         ("GET", "/missions/held".to_owned()),
         ("POST", format!("/missions/{failed}/resume")),
         ("POST", format!("/missions/{failed}/settle")),
+        ("POST", format!("/missions/{failed}/redirect")),
     ] {
         let (status, _) = call(port, method, &path, "{}", None).await;
         assert_eq!(status, 401, "{method} {path}");
@@ -261,4 +288,38 @@ async fn settling_names_where_the_payload_went() {
         let (status, _) = call(port, "POST", &path, bad, Some(&token)).await;
         assert_eq!(status, 400, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_held_mission_is_sent_on_to_another_place() {
+    let (port, known) = serve().await;
+    let failed = known.failed;
+    let path = format!("/missions/{failed}/redirect");
+    let (status, body) = call(port, "POST", &path, r#"{"place":"B"}"#, Some(&token())).await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json["robot_id"], known.robot.to_string());
+
+    for (body, expected) in [
+        (r#"{"place":"  "}"#, 400),
+        ("{}", 400),
+        (r#"{"place":"NOWHERE"}"#, 400),
+        (r#"{"place":"PICK-LEFT"}"#, 409),
+    ] {
+        let (status, text) = call(port, "POST", &path, body, Some(&token())).await;
+        assert_eq!(status, expected, "{body}: {text}");
+    }
+    let unknown = format!("/missions/{}/redirect", Uuid::new_v4());
+    let (status, _) = call(port, "POST", &unknown, r#"{"place":"B"}"#, Some(&token())).await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn the_endings_tally_needs_a_token_and_the_ledger() {
+    let (port, _known) = serve().await;
+    let (status, _) = call(port, "GET", "/orders/endings", "", None).await;
+    assert_eq!(status, 401);
+    // This fleet runs without a ledger, and the tally is read from it.
+    let (status, body) = call(port, "GET", "/orders/endings?days=3", "", Some(&token())).await;
+    assert_eq!(status, 503, "{body}");
 }

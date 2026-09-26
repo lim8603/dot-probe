@@ -197,6 +197,32 @@ pub enum Admission {
     Conflict,
 }
 
+/// Orders that ended alike: one cell of [`Ledger::ending_tally`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndingCount {
+    /// Final state (`completed`, `failed`, `cancelled`, …).
+    pub state: String,
+    /// Why it ended; `None` for a plain completion.
+    pub end_reason: Option<String>,
+    /// Before or after assignment, for a cancelled order.
+    pub cancel_kind: Option<String>,
+    /// Where the payload was: the `kind` of its location.
+    pub payload: Option<String>,
+    /// How many orders.
+    pub orders: i64,
+}
+
+/// People's acts on held orders alike: one cell of [`Ledger::ending_tally`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActCount {
+    /// The event kind ([`EVENT_PAYLOAD_RESUMED`], …).
+    pub kind: String,
+    /// What held the order.
+    pub cause: Option<String>,
+    /// How many acts.
+    pub acts: i64,
+}
+
 /// Who placed an order through an authenticated surface (the console's JWT).
 #[derive(Debug, Clone)]
 pub struct Actor {
@@ -216,6 +242,10 @@ pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";
 
 /// A person settled a held order (TASK-169): the event carries who and how.
 pub const EVENT_PAYLOAD_SETTLED: &str = "PayloadSettled";
+
+/// A person sent a held order on to another place (TASK-169): the event
+/// carries who and where.
+pub const EVENT_PAYLOAD_REDIRECTED: &str = "PayloadRedirected";
 
 /// `PascalCase` enum names as the ledger's `snake_case` column values, so a state
 /// the fleet adds later is stored under its own name rather than a fallback.
@@ -370,6 +400,58 @@ pub struct PrunedOrder {
 }
 
 impl Ledger {
+    /// How the orders that ended in the last `days` ended — final state × end
+    /// reason × cancel stage × where the payload was — and how many held
+    /// orders people resumed, settled or sent on, by what held them (TASK-169).
+    /// Read from the ledger because it keeps every ending within its retention;
+    /// the history stream drops entries under load.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn ending_tally(
+        &self,
+        days: u32,
+    ) -> Result<(Vec<EndingCount>, Vec<ActCount>), sqlx::Error> {
+        type EndingRow = (String, Option<String>, Option<String>, Option<String>, i64);
+        let days = i32::try_from(days).unwrap_or(i32::MAX);
+        let endings: Vec<EndingRow> =
+            sqlx::query_as(
+                "SELECT state, end_reason, cancel_kind, payload_location->>'kind', count(*)                    FROM ledger.orders                   WHERE finished_at >= now() - make_interval(days => $1)                   GROUP BY 1, 2, 3, 4                   ORDER BY 5 DESC, 1, 2, 3, 4",
+            )
+            .bind(days)
+            .fetch_all(&self.pool)
+            .await?;
+        let acts: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+            "SELECT kind, body->>'cause', count(*)                FROM ledger.order_events               WHERE at >= now() - make_interval(days => $1) AND kind = ANY($2)               GROUP BY 1, 2               ORDER BY 3 DESC, 1, 2",
+        )
+        .bind(days)
+        .bind([
+            EVENT_PAYLOAD_RESUMED,
+            EVENT_PAYLOAD_SETTLED,
+            EVENT_PAYLOAD_REDIRECTED,
+        ])
+        .fetch_all(&self.pool)
+        .await?;
+        Ok((
+            endings
+                .into_iter()
+                .map(
+                    |(state, end_reason, cancel_kind, payload, orders)| EndingCount {
+                        state,
+                        end_reason,
+                        cancel_kind,
+                        payload,
+                        orders,
+                    },
+                )
+                .collect(),
+            acts.into_iter()
+                .map(|(kind, cause, acts)| ActCount { kind, cause, acts })
+                .collect(),
+        ))
+    }
+
     /// Delete up to `limit` orders that finished more than the retention period
     /// ago, their events with them. An unfinished order is never touched, and
     /// neither is one with a status event the upstream was never sent: it has

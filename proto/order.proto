@@ -48,6 +48,10 @@ enum OrderState {
   // differs (the payload is somewhere past its limit, a quality or safety concern), so
   // it counts apart.
   ORDER_DEADLINE_EXCEEDED = 7;
+  // Stopped while its robot may carry the payload; the work resumes or a person
+  // settles it. Not final: PROCESSING or a final state follows. Sent only when the
+  // site's policy asks for it (TASK-169); otherwise the upstream sees PROCESSING.
+  ORDER_EXCEPTION = 8;
 }
 
 // Why the Fleet refused an order. A closed vocabulary — the upstream counts

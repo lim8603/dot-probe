@@ -64,6 +64,8 @@ pub struct FleetPersistSnapshot {
     pub mission_robot: HashMap<MissionId, Uuid>,
     /// Missions held because their robot may carry the payload (TASK-169).
     pub holds: BTreeMap<MissionId, crate::payload_hold::Hold>,
+    /// Held missions a person sent on to another place, under way again.
+    pub redirects: BTreeMap<MissionId, crate::payload_hold::Redirect>,
     /// Orders accepted into the ledger that no tick took in yet, with where
     /// they came from. The next tick takes them in as if just submitted.
     pub received: Vec<(OrderSource, HostOrder)>,
@@ -163,6 +165,22 @@ impl FleetPersistSnapshot {
                 self.holds.insert(MissionId::from_uuid(mission), hold);
             } else {
                 tracing::warn!("order ledger: held mission {mission} unreadable");
+            }
+        }
+        let redirects = bindings
+            .get("redirects")
+            .and_then(serde_json::Value::as_object)
+            .into_iter()
+            .flatten();
+        for (mission, redirect) in redirects {
+            if let (Ok(mission), Ok(redirect)) = (
+                Uuid::parse_str(mission),
+                serde_json::from_value::<crate::payload_hold::Redirect>(redirect.clone()),
+            ) {
+                self.redirects
+                    .insert(MissionId::from_uuid(mission), redirect);
+            } else {
+                tracing::warn!("order ledger: redirected mission {mission} unreadable");
             }
         }
     }

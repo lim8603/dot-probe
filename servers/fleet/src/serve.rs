@@ -37,7 +37,7 @@ use probe_event::ProbeEvent;
 use probe_event_stream::{EventStream, StreamEvent};
 
 use crate::mission::Mission;
-use crate::runtime::FleetRuntime;
+use crate::runtime::{FleetRuntime, HeldAct};
 use crate::snapshot::RobotSnapshot;
 
 const COMMAND_BUFFER: usize = 64;
@@ -177,7 +177,23 @@ pub enum ServerCommand {
         /// Held mission id.
         mission_id: Uuid,
         /// The robot carrying on and the mission's order, or why not.
-        reply: oneshot::Sender<Result<(Uuid, Uuid), crate::payload_hold::HoldError>>,
+        reply: oneshot::Sender<Result<HeldAct<Uuid>, crate::payload_hold::HoldError>>,
+    },
+    /// Send a held mission on to another place with the same robot.
+    RedirectHeld {
+        /// Held mission id.
+        mission_id: Uuid,
+        /// Where it goes: a port or a node.
+        place: String,
+        /// The robot carrying on and the mission's order, or why not.
+        reply: oneshot::Sender<Result<HeldAct<Uuid>, crate::payload_hold::HoldError>>,
+    },
+    /// Apply the site's payload-hold options from `InitFleet.policy_json`.
+    SetSitePolicy {
+        /// The options.
+        policy: crate::site_policy::SitePolicy,
+        /// Done.
+        reply: oneshot::Sender<()>,
     },
     /// Settle a held mission the way a person found it.
     SettleHeld {
@@ -187,7 +203,7 @@ pub enum ServerCommand {
         settlement: crate::payload_hold::Settlement,
         /// Where the payload is now and the mission's order, or why not.
         reply: oneshot::Sender<
-            Result<(crate::payload_hold::PayloadPlace, Uuid), crate::payload_hold::HoldError>,
+            Result<HeldAct<crate::payload_hold::PayloadPlace>, crate::payload_hold::HoldError>,
         >,
     },
     /// Drop a reserved world swap; replies the hash that was reserved, if any.
@@ -790,14 +806,25 @@ fn mission_live(mission: &Mission) -> MissionLive {
     }
 }
 
-/// The held-mission commands.
+/// The held-mission commands and the site's payload-hold options.
 async fn apply_hold_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
+        ServerCommand::SetSitePolicy { policy, reply } => {
+            runtime.set_site_policy(policy);
+            let _ = reply.send(());
+        }
         ServerCommand::HeldMissions { reply } => {
             let _ = reply.send(runtime.held_missions());
         }
         ServerCommand::ResumeHeld { mission_id, reply } => {
             let _ = reply.send(runtime.resume_held(mission_id).await);
+        }
+        ServerCommand::RedirectHeld {
+            mission_id,
+            place,
+            reply,
+        } => {
+            let _ = reply.send(runtime.redirect_held(mission_id, &place).await);
         }
         ServerCommand::SettleHeld {
             mission_id,
@@ -805,6 +832,22 @@ async fn apply_hold_command(runtime: &mut FleetRuntime, command: ServerCommand) 
             reply,
         } => {
             let _ = reply.send(runtime.settle_held(mission_id, &settlement));
+        }
+        _ => {}
+    }
+}
+
+/// The world commands (ADR-039 Amendment 4).
+fn apply_world_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+    match command {
+        ServerCommand::InstallWorld { world, reply } => {
+            let _ = reply.send(runtime.install_world(*world));
+        }
+        ServerCommand::WorldStatus { reply } => {
+            let _ = reply.send(runtime.world_status());
+        }
+        ServerCommand::WithdrawWorld { reply } => {
+            let _ = reply.send(runtime.withdraw_world());
         }
         _ => {}
     }
@@ -867,18 +910,14 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         } => {
             let _ = reply.send(runtime.complete_software_update(&robot_serial, &release_id));
         }
-        ServerCommand::InstallWorld { world, reply } => {
-            let _ = reply.send(runtime.install_world(*world));
-        }
-        ServerCommand::WorldStatus { reply } => {
-            let _ = reply.send(runtime.world_status());
-        }
-        ServerCommand::WithdrawWorld { reply } => {
-            let _ = reply.send(runtime.withdraw_world());
-        }
+        command @ (ServerCommand::InstallWorld { .. }
+        | ServerCommand::WorldStatus { .. }
+        | ServerCommand::WithdrawWorld { .. }) => apply_world_command(runtime, command),
         command @ (ServerCommand::HeldMissions { .. }
         | ServerCommand::ResumeHeld { .. }
-        | ServerCommand::SettleHeld { .. }) => apply_hold_command(runtime, command).await,
+        | ServerCommand::RedirectHeld { .. }
+        | ServerCommand::SettleHeld { .. }
+        | ServerCommand::SetSitePolicy { .. }) => apply_hold_command(runtime, command).await,
         ServerCommand::UnconnectedChannels { reply } => {
             let _ = reply.send(runtime.unconnected_channels());
         }
@@ -1605,6 +1644,7 @@ fn proto_order_state(state: probe_host_interface::HostOrderState) -> i32 {
         // counts deadline-exceeded apart from failed, so it must not read as
         // `OrderFailed`.
         S::DeadlineExceeded => ProtoOrderState::OrderDeadlineExceeded,
+        S::Exception => ProtoOrderState::OrderException,
         // `HostOrderState` is `#[non_exhaustive]`: a state this build does not
         // know must not silently read as success.
         _ => ProtoOrderState::OrderFailed,
@@ -2106,8 +2146,8 @@ impl FleetService for FleetGrpc {
     /// live `enabled` layer arrive in the same call.
     ///
     /// The world pack is verified here and installed, or reserved until the work
-    /// under way ends (ADR-039 Amendment 4). Partial: policy and profile are not
-    /// applied yet.
+    /// under way ends (ADR-039 Amendment 4). The policy's payload-hold options
+    /// apply from here (TASK-169); the profile is not applied yet.
     async fn init_fleet(
         &self,
         request: Request<InitFleetRequest>,
@@ -2128,6 +2168,8 @@ impl FleetService for FleetGrpc {
         // and equipment under repair at that moment must come back still under repair.
         let overrides = overrides_from_wire(&req.overrides);
         let override_count = overrides.len();
+        let policy = crate::site_policy::SitePolicy::parse(&req.policy_json)
+            .map_err(Status::invalid_argument)?;
 
         // A fleet still letting the previous solution go takes no new one.
         let (tx, rx) = oneshot::channel();
@@ -2152,9 +2194,17 @@ impl FleetService for FleetGrpc {
         self.sync_templates(templates).await?;
         self.sync_payload_deadlines(payload_deadlines).await?;
         self.sync_overrides(overrides).await?;
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::SetSitePolicy { policy, reply: tx })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        rx.await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
 
         tracing::info!(
             solution = %req.solution_id,
+            ?policy,
             applied = outcome.reached + connected,
             templates = template_count,
             payloads = payload_count,
@@ -2506,12 +2556,20 @@ pub fn ws_router(
             get(held_missions_handler).options(world_preflight),
         )
         .route(
+            "/orders/endings",
+            get(order_endings_handler).options(world_preflight),
+        )
+        .route(
             "/missions/{id}/resume",
             post(resume_held_handler).options(world_preflight),
         )
         .route(
             "/missions/{id}/settle",
             post(settle_held_handler).options(orders_preflight),
+        )
+        .route(
+            "/missions/{id}/redirect",
+            post(redirect_held_handler).options(orders_preflight),
         )
         .route("/world", get(world_get_handler).options(world_preflight))
         .route(
@@ -2623,11 +2681,83 @@ async fn held_missions_handler(State(state): State<WsState>, headers: HeaderMap)
     }
 }
 
+/// `GET /orders/endings` query.
+#[derive(Debug, serde::Deserialize)]
+struct EndingsQuery {
+    /// Days back from now; 7 when absent, at most the ledger's default
+    /// retention.
+    days: Option<u32>,
+}
+
+/// Serve `GET /orders/endings` (TASK-169): how orders ended over the last
+/// `days`, and people's acts on held orders, counted from the order ledger.
+/// Any access token. `503` when the ledger is off or not reached.
+async fn order_endings_handler(
+    State(state): State<WsState>,
+    Query(query): Query<EndingsQuery>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    let days = query
+        .days
+        .unwrap_or(7)
+        .clamp(1, crate::ledger::DEFAULT_RETENTION_DAYS);
+    let crate::ledger::Intake::Ledger(ledger) = state.intake.current() else {
+        return with_cors(
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the order ledger is not reached",
+            )
+                .into_response(),
+        );
+    };
+    let (endings, acts) = match ledger.ending_tally(days).await {
+        Ok(tally) => tally,
+        Err(e) => {
+            tracing::warn!("/orders/endings query failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+    };
+    let count = |n: i64| u64::try_from(n).unwrap_or(0);
+    let act = |kind: &str| match kind {
+        crate::ledger::EVENT_PAYLOAD_RESUMED => "resumed",
+        crate::ledger::EVENT_PAYLOAD_SETTLED => "settled",
+        _ => "redirected",
+    };
+    let body = crate::wire::OrderEndingTally {
+        days,
+        endings: endings
+            .into_iter()
+            .map(|e| crate::wire::OrderEndingCount {
+                state: e.state,
+                end_reason: e.end_reason,
+                cancel_kind: e.cancel_kind,
+                payload: e.payload,
+                orders: count(e.orders),
+            })
+            .collect(),
+        acts: acts
+            .into_iter()
+            .map(|a| crate::wire::HeldActCount {
+                act: act(&a.kind).to_owned(),
+                cause: a.cause,
+                count: count(a.acts),
+            })
+            .collect(),
+    };
+    with_cors(axum::Json(body).into_response())
+}
+
 /// The answer to a resume or settle the core refused.
 fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
     let status = match error {
         crate::payload_hold::HoldError::NotHeld => StatusCode::NOT_FOUND,
-        crate::payload_hold::HoldError::NotResumable => StatusCode::CONFLICT,
+        crate::payload_hold::HoldError::NotResumable
+        | crate::payload_hold::HoldError::NotRedirectable => StatusCode::CONFLICT,
+        crate::payload_hold::HoldError::UnknownPlace => StatusCode::BAD_REQUEST,
     };
     with_cors((status, error.to_string()).into_response())
 }
@@ -2681,12 +2811,87 @@ async fn resume_held_handler(
         );
     }
     match rx.await {
-        Ok(Ok((robot, order_id))) => {
+        Ok(Ok(HeldAct {
+            result: robot,
+            order,
+            cause,
+        })) => {
             record_hold_act(
                 &state.intake,
-                order_id,
+                order,
                 crate::ledger::EVENT_PAYLOAD_RESUMED,
-                serde_json::json!({ "mission_id": mission_id, "robot_id": robot }),
+                serde_json::json!({ "mission_id": mission_id, "robot_id": robot, "cause": cause }),
+                &claims,
+            )
+            .await;
+            with_cors(
+                axum::Json(crate::wire::HeldMissionResumed {
+                    robot_id: robot.to_string(),
+                })
+                .into_response(),
+            )
+        }
+        Ok(Err(e)) => hold_refusal(e),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// `POST /missions/{id}/redirect` — the payload is still aboard and goes to
+/// another place: the same robot drives there and its circuit breaker is
+/// cleared; on arrival the order ends as a settlement there would end it. Any
+/// access token.
+async fn redirect_held_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(mission_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::RedirectHeldMission>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    let axum::Json(body) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    let place = body.place.trim().to_owned();
+    if place.is_empty() {
+        return with_cors((StatusCode::BAD_REQUEST, "name the place").into_response());
+    }
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::RedirectHeld {
+            mission_id,
+            place: place.clone(),
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Ok(HeldAct {
+            result: robot,
+            order,
+            cause,
+        })) => {
+            record_hold_act(
+                &state.intake,
+                order,
+                crate::ledger::EVENT_PAYLOAD_REDIRECTED,
+                serde_json::json!({
+                    "mission_id": mission_id, "robot_id": robot, "place": place, "cause": cause
+                }),
                 &claims,
             )
             .await;
@@ -2763,12 +2968,18 @@ async fn settle_held_handler(
         );
     }
     match rx.await {
-        Ok(Ok((place, order_id))) => {
+        Ok(Ok(HeldAct {
+            result: place,
+            order,
+            cause,
+        })) => {
             record_hold_act(
                 &state.intake,
-                order_id,
+                order,
                 crate::ledger::EVENT_PAYLOAD_SETTLED,
-                serde_json::json!({ "mission_id": mission_id, "settlement": settlement, "place": place }),
+                serde_json::json!({
+                    "mission_id": mission_id, "settlement": settlement, "place": place, "cause": cause
+                }),
                 &claims,
             )
             .await;
@@ -4545,6 +4756,44 @@ mod tests {
             !echoed.applied,
             "InitFleet had already installed the layer, so re-sending it is free"
         );
+    }
+
+    /// The site's policy rides the hand-over: its payload-hold options are read,
+    /// and a known option holding a value outside its vocabulary refuses the
+    /// whole hand-over before anything of it is applied (TASK-169).
+    #[tokio::test]
+    async fn init_fleet_reads_the_site_policy_and_refuses_a_bad_option() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let mut bad = init_with_overrides(vec![("equipment", "EQ1", false)]);
+        bad.policy_json = r#"{"payload_hold": {"min_grade": "L9"}}"#.to_owned();
+        let refused = grpc
+            .init_fleet(Request::new(bad))
+            .await
+            .expect_err("refused");
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        assert!(
+            refused.message().contains("policy_json"),
+            "{}",
+            refused.message()
+        );
+
+        let mut good = init_with_overrides(vec![("equipment", "EQ1", false)]);
+        good.policy_json =
+            r#"{"planner": "x", "payload_hold": {"min_grade": "L3", "on_stop": "wait"}}"#
+                .to_owned();
+        grpc.init_fleet(Request::new(good)).await.expect("init ok");
+        // The refused hand-over applied nothing: the layer arrives only now.
+        let echoed = grpc
+            .sync_fleet(Request::new(override_sync(vec![(
+                "equipment",
+                "EQ1",
+                false,
+            )])))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(!echoed.applied);
     }
 
     // ── The world InitFleet carries (ADR-039 Amendment 4) ────────────────────

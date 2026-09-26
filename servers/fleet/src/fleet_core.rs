@@ -50,9 +50,10 @@ use crate::order_manager::{
 use crate::payload_deadlines::PayloadDeadlines;
 use crate::payload_hold::{
     EndReason, EvidenceGrade, HeldOutcome, Hold, HoldError, PayloadJudgement, PayloadPlace,
-    Settlement,
+    Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
+use crate::site_policy::{ExceptionReport, HeldOnStop, SitePolicy};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
@@ -788,6 +789,9 @@ pub struct FleetCore {
     /// held mission stays `Running`, its order stays open and its robot takes
     /// no other work.
     held: BTreeMap<MissionId, Hold>,
+    /// Held missions a person sent on to another place, under way again until
+    /// they arrive and their order ends there.
+    redirects: BTreeMap<MissionId, Redirect>,
     /// Why each failed task failed, noted when the failure lands and read when
     /// its mission ends.
     failure_causes: HashMap<Uuid, EndReason>,
@@ -797,9 +801,11 @@ pub struct FleetCore {
     /// Why each order is ending and where its payload is, noted where its
     /// mission ends and read when the order's final report goes out.
     endings: HashMap<OrderId, Ending>,
-    /// The lowest evidence the site accepts that a held payload is still
-    /// aboard; below it a cleared cause waits for a person (ADR-035).
-    payload_min_grade: EvidenceGrade,
+    /// The site's payload-hold options (`InitFleet.policy_json`).
+    site: SitePolicy,
+    /// A graceful stop under [`HeldOnStop::Wait`] is under way: it has not
+    /// drained while anything is held.
+    stop_waits_on_held: bool,
     /// Software-update hold tasks already signalled ready to Solution, so a robot
     /// parked for an update is announced once, not every tick its hold task waits
     /// to be confirmed. Keyed on the hold task's uuid.
@@ -949,10 +955,12 @@ impl FleetCore {
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
             held: BTreeMap::new(),
+            redirects: BTreeMap::new(),
             failure_causes: HashMap::new(),
             failed_unstarted: HashSet::new(),
             endings: HashMap::new(),
-            payload_min_grade: EvidenceGrade::default(),
+            site: SitePolicy::default(),
+            stop_waits_on_held: false,
             signaled_holds: HashSet::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
@@ -1015,6 +1023,7 @@ impl FleetCore {
             task_robot,
             mission_robot,
             holds,
+            redirects,
             received,
         } = snapshot;
         // A deadline is a sim instant of the process that wrote it; this one's
@@ -1048,6 +1057,7 @@ impl FleetCore {
             }
             self.held.insert(mission, hold);
         }
+        self.redirects.extend(redirects);
         let restored: HashSet<MissionId> = restored
             .into_iter()
             .filter(|m| !self.held.contains_key(m))
@@ -1246,6 +1256,7 @@ impl FleetCore {
     pub fn begin_stop(&mut self, immediate: bool) -> Vec<(Uuid, Uuid)> {
         self.stopping = true;
         self.reserved_world = None;
+        self.stop_waits_on_held = !immediate && self.site.on_stop == HeldOnStop::Wait;
         if !immediate && self.unstarted_on_stop == UnstartedOnStop::Hold {
             return Vec::new();
         }
@@ -1319,11 +1330,13 @@ impl FleetCore {
     }
 
     /// Whether a stop has drained: nothing runs, charges or is being moved.
-    /// Work held under [`UnstartedOnStop::Hold`] does not count.
+    /// Work held under [`UnstartedOnStop::Hold`] does not count, nor do held
+    /// missions unless the site's policy has the stop wait for them
+    /// ([`HeldOnStop::Wait`]).
     #[must_use]
     pub fn stop_drained(&self) -> bool {
         let blockers = self.swap_blockers();
-        self.stopping && blockers.is_empty()
+        self.stopping && blockers.is_empty() && (!self.stop_waits_on_held || self.held.is_empty())
     }
 
     /// Whether the fleet is stopping or stopped for its solution.
@@ -1441,6 +1454,10 @@ impl FleetCore {
                     .iter()
                     .filter_map(|id| self.held.get(id).map(|hold| (id.to_string(), hold)))
                     .collect();
+                let redirects: BTreeMap<String, &Redirect> = mission_ids
+                    .iter()
+                    .filter_map(|id| self.redirects.get(id).map(|r| (id.to_string(), r)))
+                    .collect();
                 OrderLedgerRow {
                     order_id: order.id().as_uuid(),
                     external_id: record.external_id().to_owned(),
@@ -1453,6 +1470,7 @@ impl FleetCore {
                         "missions": mission_bindings,
                         "tasks": task_bindings,
                         "holds": holds,
+                        "redirects": redirects,
                     }),
                 }
             })
@@ -2866,7 +2884,10 @@ impl FleetCore {
         for (order_id, external_id, missions) in overdue {
             // A held order waits for its payload to be settled; the deadline
             // alarm was raised when it was held for it, or its hold says why.
-            if missions.iter().any(|m| self.held.contains_key(m)) {
+            if missions
+                .iter()
+                .any(|m| self.held.contains_key(m) || self.redirects.contains_key(m))
+            {
                 continue;
             }
             if let Some(held) = self.hold_order(
@@ -4409,6 +4430,7 @@ impl FleetCore {
         let mut resolved: Vec<(MissionId, bool)> = Vec::new();
 
         let mut failing: Vec<(MissionId, EndReason)> = Vec::new();
+        let mut arrived: Vec<MissionId> = Vec::new();
         for i in 0..self.missions.len() {
             if self.missions[i].state() != MissionState::Running
                 || self.held.contains_key(&self.missions[i].id())
@@ -4416,6 +4438,10 @@ impl FleetCore {
                 continue;
             }
             if self.missions[i].is_completable() {
+                if self.redirects.contains_key(&self.missions[i].id()) {
+                    arrived.push(self.missions[i].id());
+                    continue;
+                }
                 if self.missions[i].complete().is_ok() {
                     completed += 1;
                     let mission_id = self.missions[i].id();
@@ -4446,6 +4472,9 @@ impl FleetCore {
             if let Some(cause) = cause {
                 failing.push((self.missions[i].id(), cause));
             }
+        }
+        for mission_id in arrived {
+            self.end_redirected(mission_id);
         }
         // A failed mission whose robot may carry the payload is held, not ended.
         for (mission_id, cause) in failing {
@@ -4583,6 +4612,12 @@ impl FleetCore {
         if self.held.contains_key(&mission_id) {
             return Some(Vec::new());
         }
+        // Sent on by a person and stopped again: it still ends the way it was
+        // held for, unless this stop is a new withdrawal or deadline.
+        let outcome = match self.redirects.remove(&mission_id) {
+            Some(redirect) if outcome == HeldOutcome::MissionFailed => redirect.hold.outcome,
+            _ => outcome,
+        };
         let robot = *self.mission_robot.get(&mission_id)?;
         let record = self
             .orders
@@ -4637,13 +4672,14 @@ impl FleetCore {
                 robot,
                 cause,
                 judgement,
-                place,
+                place: place.clone(),
                 outcome,
                 since_ms: self.clock.sim_time_ms(),
                 resumable: false,
             },
         );
         let (order_id, external_id) = order;
+        self.report_held(&external_id, order_id, cause, place);
         self.raise_order_alarm(
             order_id,
             order_alarm::HELD_CODE,
@@ -4657,10 +4693,52 @@ impl FleetCore {
         Some(interrupts)
     }
 
-    /// The lowest evidence the site accepts that a held payload is still
-    /// aboard (ADR-035). At L3 a cleared cause resumes the work by itself.
-    pub fn set_payload_min_grade(&mut self, grade: EvidenceGrade) {
-        self.payload_min_grade = grade;
+    /// The site's payload-hold options: the lowest evidence accepted that a
+    /// held payload is still aboard (ADR-035; at L3 a cleared cause resumes the
+    /// work by itself), whether the upstream hears of a hold, and whether a
+    /// graceful stop waits for held missions.
+    pub fn set_site_policy(&mut self, policy: SitePolicy) {
+        self.site = policy;
+    }
+
+    /// Tell the upstream an order is held, where the site asks for it.
+    fn report_held(
+        &mut self,
+        external_id: &str,
+        order_id: OrderId,
+        cause: EndReason,
+        place: PayloadPlace,
+    ) {
+        if self.site.exception_report == ExceptionReport::Notify {
+            self.report_ended(
+                external_id,
+                order_id,
+                HostOrderState::Exception,
+                None,
+                Some(Ending {
+                    reason: Some(cause),
+                    place,
+                }),
+            );
+        }
+    }
+
+    /// Tell the upstream a held order's work runs again, where it was told of
+    /// the hold.
+    fn report_running_again(&mut self, order_id: OrderId) {
+        if self.site.exception_report != ExceptionReport::Notify {
+            return;
+        }
+        let Some(external_id) = self
+            .orders
+            .records()
+            .iter()
+            .find(|r| r.order().id() == order_id && !r.order().state().is_terminal())
+            .map(|r| r.external_id().to_owned())
+        else {
+            return;
+        };
+        self.report_upstream(&external_id, order_id, HostOrderState::Processing, None);
     }
 
     /// Hold every live mission of `order` apart for a person, whatever its
@@ -4745,6 +4823,12 @@ impl FleetCore {
                     ("variant", "restart_suspect".to_owned()),
                 ]),
             );
+            self.report_held(
+                &external_id,
+                order_id,
+                EndReason::RestartSuspect,
+                PayloadPlace::Unknown,
+            );
             tracing::warn!(%order_id, held, "order quarantined: the runs before kept dying with it under way");
         }
         held
@@ -4780,6 +4864,7 @@ impl FleetCore {
                     since_ms: hold.since_ms,
                     resumable: hold.resumable,
                     can_resume: hold.outcome == HeldOutcome::MissionFailed,
+                    can_redirect: self.redirect_leg(*mission).is_some(),
                 })
             })
             .collect()
@@ -4826,7 +4911,19 @@ impl FleetCore {
             return Err(HoldError::NotResumable);
         }
         let robot = self.held[first].robot;
-        for mission_id in missions {
+        let order_id = self.order_of_mission(mission).map(OrderId::from_uuid);
+        self.run_again(&missions);
+        if let Some(order_id) = order_id {
+            self.report_running_again(order_id);
+        }
+        tracing::info!(%mission, %robot, "held mission resumed");
+        Ok(robot)
+    }
+
+    /// Put held missions back to work: out of `held`, and every task not done
+    /// back to `Pending` for the same robot.
+    fn run_again(&mut self, missions: &[MissionId]) {
+        for &mission_id in missions {
             self.held.remove(&mission_id);
             let Some(mission) = self.missions.iter_mut().find(|m| m.id() == mission_id) else {
                 continue;
@@ -4844,9 +4941,115 @@ impl FleetCore {
                 }
                 self.failed_unstarted.remove(&task_id.as_uuid());
             }
-            tracing::info!(%mission_id, %robot, "held mission resumed");
         }
+    }
+
+    /// Send a held mission on to `place`: its robot drives there instead of the
+    /// leg it was on, and on arrival the order ends as a settlement there would
+    /// end it (see [`Redirect`]). Returns the robot, whose circuit breaker the
+    /// caller clears. Any held mission can go on, a withdrawn or overdue one too:
+    /// taking the payload back somewhere is how that work is wound up.
+    ///
+    /// # Errors
+    /// [`HoldError::NotHeld`] for a mission not held;
+    /// [`HoldError::UnknownPlace`] for a place the running world does not have;
+    /// [`HoldError::NotRedirectable`] when more than one drive is left.
+    pub fn redirect_held(&mut self, mission: Uuid, place: &str) -> Result<Uuid, HoldError> {
+        let missions = self.hold_scope(MissionId::from_uuid(mission));
+        let Some(&first) = missions.first() else {
+            return Err(HoldError::NotHeld);
+        };
+        let node = self
+            .world
+            .as_ref()
+            .map(|w| w.node_of(place))
+            .filter(|node| {
+                self.world
+                    .as_ref()
+                    .is_some_and(|w| w.graph.get_node(node).is_some())
+            })
+            .map(str::to_owned)
+            .ok_or(HoldError::UnknownPlace)?;
+        let mut legs = Vec::new();
+        for mission_id in &missions {
+            let (leg, original) = self
+                .redirect_leg(*mission_id)
+                .ok_or(HoldError::NotRedirectable)?;
+            legs.push((*mission_id, leg, original));
+        }
+        let robot = self.held[&first].robot;
+        for (mission_id, leg, original) in legs {
+            if let Some(task) = self
+                .missions
+                .iter_mut()
+                .find(|m| m.id() == mission_id)
+                .and_then(|m| m.dag_mut().task_mut(leg))
+            {
+                task.retarget(node.clone());
+            }
+            let hold = self.held[&mission_id].clone();
+            self.redirects.insert(
+                mission_id,
+                Redirect {
+                    hold,
+                    place: place.to_owned(),
+                    original,
+                },
+            );
+        }
+        self.run_again(&missions);
+        if let Some(order_id) = self.order_of_mission(mission).map(OrderId::from_uuid) {
+            self.report_running_again(order_id);
+        }
+        tracing::info!(%mission, %robot, place, "held mission sent on elsewhere");
         Ok(robot)
+    }
+
+    /// The leg a held mission would be sent on with, and where it drove to: the
+    /// one task left, when it is a drive. A pick or a drop still to come has no
+    /// single leg to send elsewhere.
+    fn redirect_leg(&self, mission: MissionId) -> Option<(TaskId, Option<String>)> {
+        let open: Vec<&Task> = self
+            .missions
+            .iter()
+            .find(|m| m.id() == mission)?
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| t.state() != TaskState::Completed)
+            .collect();
+        match open.as_slice() {
+            [leg] if leg.task_type() == NAVIGATE => {
+                Some((leg.id(), leg.target().map(str::to_owned)))
+            }
+            _ => None,
+        }
+    }
+
+    /// A redirected mission arrived: end its order as a settlement at the place
+    /// it went to would.
+    fn end_redirected(&mut self, mission_id: MissionId) {
+        let Some(redirect) = self.redirects.remove(&mission_id) else {
+            return;
+        };
+        let arrived = self
+            .missions
+            .iter()
+            .find(|m| m.id() == mission_id)
+            .and_then(|m| m.dag().tasks().last())
+            .and_then(Task::target)
+            .map(str::to_owned);
+        let settlement = if arrived.is_some() && arrived == redirect.original {
+            Settlement::Delivered
+        } else {
+            Settlement::Elsewhere {
+                place: redirect.place.clone(),
+            }
+        };
+        self.held.insert(mission_id, redirect.hold);
+        if let Err(e) = self.settle_held(mission_id.as_uuid(), &settlement) {
+            tracing::warn!(%mission_id, "redirected mission could not end its order: {e}");
+        }
     }
 
     /// Settle a held mission the way a person found it. Delivered completes its
@@ -5025,7 +5228,7 @@ impl FleetCore {
                 hold.resumable = back;
             }
             if back
-                && self.payload_min_grade >= EvidenceGrade::L3
+                && self.site.min_grade >= EvidenceGrade::L3
                 && let Ok(robot) = self.resume_held(mission.as_uuid())
             {
                 ready.push(robot);
@@ -6868,6 +7071,280 @@ mod tests {
         );
     }
 
+    /// The redirected robot is dispatched to `node`, arrives, and the tick ends.
+    fn drive_redirect(core: &mut FleetCore, carrier: Uuid, node: &str) {
+        let decision = core.begin_tick(&[input(carrier, 10.0, 0.0, true)]);
+        assert_eq!(decision.dispatches.len(), 1, "the robot is sent on");
+        let leg = &decision.dispatches[0];
+        assert_eq!(leg.robot_id, carrier);
+        assert_eq!(leg.spec.target.as_deref(), Some(node));
+        let task_id = leg.task_uuid;
+        core.confirm_dispatch(task_id, carrier);
+        core.finish_tick();
+        report(
+            core,
+            carrier,
+            vec![
+                RobotTaskEvent::TaskStarted {
+                    robot_id: carrier,
+                    task_id,
+                },
+                RobotTaskEvent::TaskCompleted {
+                    robot_id: carrier,
+                    task_id,
+                },
+            ],
+        );
+    }
+
+    /// Sent on elsewhere, the same robot drives there; on arrival the order ends
+    /// as it would have when it was held, with the payload at that place, and the
+    /// robot is free.
+    #[test]
+    fn a_held_mission_sent_elsewhere_ends_its_order_there() {
+        let (mut core, host, carrier, mission) = held_transport();
+        assert!(core.held_missions()[0].can_redirect);
+        assert_eq!(core.redirect_held(mission, "A"), Ok(carrier));
+        assert!(core.held().is_empty(), "under way again");
+        assert!(
+            host.status_of("MES-H")
+                .is_none_or(|r| r.state == HostOrderState::Processing)
+        );
+
+        drive_redirect(&mut core, carrier, "A");
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Failed);
+        assert_eq!(
+            ending_of(&host),
+            (
+                HostOrderState::Failed,
+                Some(HostEndReason::TaskFailed),
+                Some(HostPayloadLocation::Named { place: "A".into() })
+            )
+        );
+        assert!(core.redirects.is_empty());
+        assert!(takes_new_work(&mut core, carrier), "the robot is free");
+    }
+
+    /// Sent on to the order's own destination, the order completes there.
+    #[test]
+    fn a_held_mission_sent_to_its_own_destination_completes_the_order() {
+        let (mut core, host, carrier, mission) = held_transport();
+        assert_eq!(core.redirect_held(mission, "B"), Ok(carrier));
+        drive_redirect(&mut core, carrier, "B");
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Completed);
+        let (state, _, place) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Completed);
+        assert_eq!(
+            place,
+            Some(HostPayloadLocation::Destination {
+                target: Some("B".into())
+            })
+        );
+    }
+
+    /// A withdrawn order can be sent back too: winding the payload up is what
+    /// is left of it, and it ends withdrawn with the payload where it went.
+    #[test]
+    fn a_withdrawn_held_order_can_be_sent_back() {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id: delivery,
+            }],
+        );
+        host.cancel("MES-H");
+        report(&mut core, carrier, Vec::new());
+        let mission = core.held().keys().next().expect("held").as_uuid();
+
+        assert_eq!(core.redirect_held(mission, "M"), Ok(carrier));
+        drive_redirect(&mut core, carrier, "M");
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
+        assert_eq!(
+            ending_of(&host),
+            (
+                HostOrderState::Cancelled,
+                Some(HostEndReason::UpstreamCancel),
+                Some(HostPayloadLocation::Named { place: "M".into() })
+            )
+        );
+    }
+
+    /// With a drop still to come there is no single leg to send elsewhere: the
+    /// row says so and a redirect is refused.
+    #[test]
+    fn a_held_mission_with_a_drop_left_cannot_be_sent_elsewhere() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let mut order = probe_host_interface::HostOrder::new("MES-H", "M", "B", "pallet");
+        order.steps = vec![
+            probe_host_interface::HostOrderStep::new(probe_host_interface::HostStepKind::Pick, "M"),
+            probe_host_interface::HostOrderStep::new(probe_host_interface::HostStepKind::Drop, "B"),
+        ];
+        host.submit(order);
+        let carrier = Uuid::new_v4();
+        let mut robot = input(carrier, 10.0, 0.0, true);
+        robot.capabilities.add(capability::LOAD_HANDLING);
+        // Drive to the pickup and pick; then the drive to the drop fails.
+        let mut events = Vec::new();
+        for step in 0..3 {
+            let mut reported = robot.clone();
+            reported.task_events = std::mem::take(&mut events);
+            let decision = core.begin_tick(&[reported]);
+            let task_id = decision.dispatches[0].task_uuid;
+            core.confirm_dispatch(task_id, carrier);
+            core.finish_tick();
+            events.push(RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id,
+            });
+            events.push(if step < 2 {
+                RobotTaskEvent::TaskCompleted {
+                    robot_id: carrier,
+                    task_id,
+                }
+            } else {
+                RobotTaskEvent::TaskFailed {
+                    robot_id: carrier,
+                    task_id,
+                    error: "blocked".into(),
+                }
+            });
+        }
+        let mut reported = robot.clone();
+        reported.task_events = events;
+        core.begin_tick(&[reported]);
+        core.finish_tick();
+
+        let row = core.held_missions().pop().expect("held");
+        assert!(!row.can_redirect);
+        let mission = Uuid::parse_str(&row.mission_id).unwrap();
+        assert_eq!(
+            core.redirect_held(mission, "A"),
+            Err(HoldError::NotRedirectable)
+        );
+        assert_eq!(core.held().len(), 1, "still held");
+    }
+
+    /// A place the running world does not have, or a mission not held, is
+    /// refused and changes nothing.
+    #[test]
+    fn a_redirect_is_refused_for_an_unknown_place_or_a_mission_not_held() {
+        let (mut core, _host, _carrier, mission) = held_transport();
+        assert_eq!(
+            core.redirect_held(mission, "NOWHERE"),
+            Err(HoldError::UnknownPlace)
+        );
+        assert_eq!(core.held().len(), 1, "still held");
+        assert_eq!(
+            core.redirect_held(Uuid::new_v4(), "A"),
+            Err(HoldError::NotHeld)
+        );
+    }
+
+    /// Sent on and stopped again, it is held again for what it was held for,
+    /// and a restart in between keeps where it was going.
+    #[test]
+    fn a_redirect_survives_a_restart_and_a_second_stop() {
+        let (mut core1, _host, carrier, mission) = held_transport();
+        core1.redirect_held(mission, "A").unwrap();
+        let mut core2 = core_with_world();
+        core2.restore(through_the_ledger(&core1, &[]));
+        assert_eq!(core2.redirects, core1.redirects);
+
+        let (mut core, _host, carrier2, mission) = held_transport();
+        let _ = carrier;
+        core.redirect_held(mission, "A").unwrap();
+        let decision = core.begin_tick(&[input(carrier2, 10.0, 0.0, true)]);
+        let task_id = decision.dispatches[0].task_uuid;
+        core.confirm_dispatch(task_id, carrier2);
+        core.finish_tick();
+        report(
+            &mut core,
+            carrier2,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: carrier2,
+                task_id,
+                error: "blocked".into(),
+            }],
+        );
+        let hold = core.held().values().next().expect("held again");
+        assert_eq!(hold.outcome, HeldOutcome::MissionFailed);
+        assert!(core.redirects.is_empty());
+    }
+
+    /// Where the site asks, the upstream hears of a hold and of the work
+    /// running again; by default it keeps seeing `Processing`.
+    #[test]
+    fn the_upstream_hears_of_a_hold_only_where_the_site_asks() {
+        let (_core, host, _carrier, _mission) = held_transport();
+        assert_ne!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Exception),
+            "silent by default"
+        );
+
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        core.set_site_policy(SitePolicy {
+            exception_report: ExceptionReport::Notify,
+            ..SitePolicy::default()
+        });
+        report(
+            &mut core,
+            carrier,
+            vec![
+                RobotTaskEvent::TaskStarted {
+                    robot_id: carrier,
+                    task_id: delivery,
+                },
+                RobotTaskEvent::TaskFailed {
+                    robot_id: carrier,
+                    task_id: delivery,
+                    error: "blocked".into(),
+                },
+            ],
+        );
+        let (state, reason, place) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Exception);
+        assert_eq!(reason, Some(HostEndReason::TaskFailed));
+        assert!(matches!(place, Some(HostPayloadLocation::OnRobot { .. })));
+
+        let mission = core.held().keys().next().expect("held").as_uuid();
+        core.resume_held(mission).unwrap();
+        assert_eq!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Processing)
+        );
+    }
+
+    /// By default a graceful stop does not wait for held missions; where the
+    /// site asks, it waits until they are settled. An immediate stop never does.
+    #[test]
+    fn a_graceful_stop_waits_for_held_missions_only_where_the_site_asks() {
+        let (mut core, _host, _carrier, _mission) = held_transport();
+        core.begin_stop(false);
+        assert!(core.stop_drained(), "inherited by the next solution");
+
+        let wait = SitePolicy {
+            on_stop: HeldOnStop::Wait,
+            ..SitePolicy::default()
+        };
+        let (mut core, _host, _carrier, mission) = held_transport();
+        core.set_site_policy(wait);
+        core.begin_stop(false);
+        assert!(!core.stop_drained(), "the stop waits for the held mission");
+        core.settle_held(mission, &Settlement::Unknown).unwrap();
+        assert!(core.stop_drained());
+
+        let (mut core, _host, _carrier, _mission) = held_transport();
+        core.set_site_policy(wait);
+        core.begin_stop(true);
+        assert!(core.stop_drained(), "an immediate stop is always inherited");
+    }
+
     /// Someone took the payload to its destination: the order completes and the
     /// robot is free.
     #[test]
@@ -7034,7 +7511,10 @@ mod tests {
         assert!(decision.resumed.is_empty());
         assert!(core.held().values().all(|h| h.resumable));
 
-        core.set_payload_min_grade(EvidenceGrade::L3);
+        core.set_site_policy(SitePolicy {
+            min_grade: EvidenceGrade::L3,
+            ..SitePolicy::default()
+        });
         let decision = core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
         assert_eq!(decision.resumed, vec![carrier]);
         assert!(core.held().is_empty());

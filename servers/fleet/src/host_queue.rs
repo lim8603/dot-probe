@@ -17,7 +17,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use probe_host_interface::{
-    HostInterfaceError, HostInterfacePort, HostOrder, HostOrderState, HostSystem, OrderStatusReport,
+    HostInterfaceError, HostInterfacePort, HostOrder, HostSystem, OrderStatusReport,
 };
 use tokio::sync::broadcast;
 
@@ -78,9 +78,9 @@ impl State {
     /// go past [`FINISHED_KEPT`].
     fn hold(&mut self, published: &Published) {
         let report = &published.report;
-        let finished = is_finished(report.state);
+        let finished = report.state.is_final();
         let repeated = self.status.get(&report.external_id).is_some_and(|held| {
-            held.report.order_id == report.order_id && is_finished(held.report.state)
+            held.report.order_id == report.order_id && held.report.state.is_final()
         });
         self.status
             .insert(report.external_id.clone(), published.clone());
@@ -95,17 +95,12 @@ impl State {
             };
             // The id may name a newer order by now; that one stays.
             if self.status.get(&external_id).is_some_and(|held| {
-                held.report.order_id == order_id && is_finished(held.report.state)
+                held.report.order_id == order_id && held.report.state.is_final()
             }) {
                 self.status.remove(&external_id);
             }
         }
     }
-}
-
-/// Whether no later report follows this state.
-fn is_finished(state: HostOrderState) -> bool {
-    !matches!(state, HostOrderState::Received | HostOrderState::Processing)
 }
 
 impl QueuedHost {
@@ -258,6 +253,7 @@ impl HostInterfacePort for QueuedHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use probe_host_interface::HostOrderState;
     use uuid::Uuid;
 
     fn order(id: &str) -> HostOrder {

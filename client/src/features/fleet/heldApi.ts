@@ -49,3 +49,32 @@ export async function settleHeldMission(
     body: JSON.stringify(outcome === 'elsewhere' ? { outcome, place } : { outcome }),
   });
 }
+
+/**
+ * The payload is still aboard and goes to another place: the same robot drives there. On arrival
+ * the order completes if that is its own destination; anywhere else it ends as it would have when
+ * it was held, with the payload at that place.
+ *
+ * @throws `Error` with the server's reason: 400 for a place the running world does not have, 409
+ *   when more than one drive is left (settle it instead), 404 once it is no longer held.
+ */
+export async function redirectHeldMission(missionId: string, place: string, token: string): Promise<void> {
+  await send(`/missions/${encodeURIComponent(missionId)}/redirect`, token, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ place }),
+  });
+}
+
+/** `GET /orders/endings`: how orders ended over the last `days`, from the order ledger. */
+export type OrderEndingTally = components['schemas']['OrderEndingTally'];
+
+/**
+ * How orders ended over the last `days` (state × end reason × cancel stage × payload place) and
+ * people's acts on held orders by what held them.
+ *
+ * @throws `Error` with the server's reason: 503 while the order ledger is not reached.
+ */
+export async function fetchOrderEndings(days: number, token: string): Promise<OrderEndingTally> {
+  return (await (await send(`/orders/endings?days=${days}`, token)).json()) as OrderEndingTally;
+}

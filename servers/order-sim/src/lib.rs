@@ -399,9 +399,8 @@ pub enum Outcome {
         reason: Option<RejectionReason>,
         /// How far it had got when we withdrew it, when `state` is `Cancelled`.
         ///
-        /// The upstream is exactly who needs this: `InFlight` means a robot is
-        /// holding the payload somewhere, which is a different next move from a
-        /// withdrawal that beat the dispatch.
+        /// The stage only: `InFlight` means a robot had been assigned, not that it
+        /// carries the payload. Where the payload is rides in `payload_location`.
         #[serde(skip_serializing_if = "Option::is_none")]
         cancel_kind: Option<CancelKind>,
         /// The missions the fleet split this order into.
@@ -483,9 +482,9 @@ pub enum PayloadLocation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CancelKind {
-    /// No robot had taken it yet.
+    /// No robot had been assigned yet.
     BeforeStart,
-    /// A robot was carrying it and was interrupted.
+    /// A robot had been assigned. Says nothing about the payload.
     InFlight,
 }
 
@@ -543,6 +542,8 @@ pub enum OrderProgress {
     Received,
     /// Missions are running.
     Processing,
+    /// Stopped while its robot may carry the payload; resumes or is settled.
+    Exception,
     /// Every mission finished.
     Completed,
     /// Some missions finished, some did not.
@@ -883,7 +884,7 @@ impl Journal {
             // forgot. We infer it ([`orphan`](Self::orphan)), so
             // this arm exists only to keep the match total.
             OrderProgress::Orphaned => self.tally.orphaned += 1,
-            OrderProgress::Received | OrderProgress::Processing => {}
+            OrderProgress::Received | OrderProgress::Processing | OrderProgress::Exception => {}
         }
         true
     }

@@ -209,6 +209,27 @@ pub enum HoldError {
     /// wanted any more, so it is settled, not resumed.
     #[error("the order is not wanted any more; settle it instead")]
     NotResumable,
+    /// More than one drive is left (a pick or a drop), so there is no single
+    /// leg to send elsewhere; settle it instead.
+    #[error("the work left is not a single drive; settle it instead")]
+    NotRedirectable,
+    /// The place is not in the world the fleet runs on.
+    #[error("the place is not in the running world")]
+    UnknownPlace,
+}
+
+/// A held mission a person sent on to another place. Its robot runs it again,
+/// and on arrival the order ends as a settlement there would end it: delivered
+/// at the order's own destination, otherwise as it would have ended when it was
+/// held, with the payload at that place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Redirect {
+    /// The hold it left.
+    pub hold: Hold,
+    /// Where it goes, as the person named it: a port or a node.
+    pub place: String,
+    /// The node its last leg drove to before: the order's own destination.
+    pub original: Option<String>,
 }
 
 /// The pick and drop step kinds, during which the payload is changing hands.

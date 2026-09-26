@@ -81,6 +81,7 @@ const RECONCILE_LABEL: Record<TallyCellKey, `simulation:reconcile.${TallyCellKey
 const RESULT_LABEL: Record<ResultKey, `result.${ResultKey}`> = {
   received: 'result.received',
   processing: 'result.processing',
+  exception: 'result.exception',
   completed: 'result.completed',
   partially_completed: 'result.partially_completed',
   failed: 'result.failed',
@@ -741,8 +742,8 @@ function Result({ outcome }: { outcome: OrderOutcome }) {
                 ? FailedIcon
                 : InFlightIcon;
   // The reason is attached to the row as text: someone coming down from "rejected N" in the
-  // tally must see why (a tooltip does not open without a mouse). Cancel too: an in-flight
-  // cancel means the load is on a robot, which calls for a different next step.
+  // tally must see why (a tooltip does not open without a mouse). Cancel too: before or after
+  // assignment calls for a different next step.
   const rejection =
     outcome.kind !== 'accepted'
       ? undefined

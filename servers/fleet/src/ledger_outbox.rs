@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use probe_host_interface::{
-    HostInterfaceError, HostInterfacePort, HostOrder, HostOrderState, HostPayloadLocation,
-    HostSystem, OrderStatusReport,
+    HostInterfaceError, HostInterfacePort, HostOrder, HostPayloadLocation, HostSystem,
+    OrderStatusReport,
 };
 use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
@@ -255,16 +255,18 @@ impl Batch {
                 if let Some(kind) = report.cancel_kind {
                     patch.cancel_kind = Some(snake_name(&kind));
                 }
-                if let Some(reason) = report.end_reason {
-                    patch.end_reason = Some(snake_name(&reason));
+                patch.terminal = report.state.is_final();
+                // Why and where are the order's end. A held order's report
+                // carries its cause and the payload's place too, but the order
+                // may still resume and complete: those stay in the event only.
+                if patch.terminal {
+                    if let Some(reason) = report.end_reason {
+                        patch.end_reason = Some(snake_name(&reason));
+                    }
+                    if let Some(location) = &report.payload_location {
+                        patch.payload_location = Some(location_json(location));
+                    }
                 }
-                if let Some(location) = &report.payload_location {
-                    patch.payload_location = Some(location_json(location));
-                }
-                patch.terminal = !matches!(
-                    report.state,
-                    HostOrderState::Received | HostOrderState::Processing
-                );
                 self.events.push(report);
             }
             Message::TickEnd => {}
@@ -555,5 +557,39 @@ async fn run_writer(
                 backoff = (backoff * 2).min(MAX_BACKOFF);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_host_interface::{HostEndReason, HostOrderState};
+
+    fn report(state: HostOrderState) -> Message {
+        Message::Report(
+            OrderStatusReport::new("MES-1", Uuid::nil(), state, 0).with_ending(
+                Some(HostEndReason::TaskFailed),
+                Some(HostPayloadLocation::Unknown),
+            ),
+        )
+    }
+
+    /// A held order's report does not end its row: the order is restored on a
+    /// restart, and its cause is not written as the order's end reason until
+    /// the order does end.
+    #[test]
+    fn an_exception_report_leaves_the_order_open() {
+        let mut batch = Batch::default();
+        batch.push(report(HostOrderState::Exception));
+        let patch = &batch.rows[&Uuid::nil()];
+        assert!(!patch.terminal);
+        assert_eq!(patch.end_reason, None);
+        assert_eq!(patch.payload_location, None);
+
+        batch.push(report(HostOrderState::Failed));
+        let patch = &batch.rows[&Uuid::nil()];
+        assert!(patch.terminal);
+        assert_eq!(patch.end_reason.as_deref(), Some("task_failed"));
+        assert!(patch.payload_location.is_some());
     }
 }

@@ -258,6 +258,19 @@ impl RobotActor {
     }
 }
 
+/// A person's act on a held mission, as the runtime carried it out: what it
+/// returned, the mission's order and what had held it, which the ledger
+/// records beside who acted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldAct<T> {
+    /// The act's own answer: the robot carrying on, or where the payload is.
+    pub result: T,
+    /// The mission's order.
+    pub order: Uuid,
+    /// What held it.
+    pub cause: crate::payload_hold::EndReason,
+}
+
 /// The asynchronous Fleet runtime: a shared [`FleetCore`] plus one
 /// `RobotActor` per robot, driven by a 5 Hz tick (ADR-015 §1–§5).
 pub struct FleetRuntime {
@@ -910,22 +923,39 @@ impl FleetRuntime {
     }
 
     /// Resume a held mission on the same robot and clear that robot's circuit
-    /// breaker. Returns the robot and the mission's order. See
-    /// [`FleetCore::resume_held`].
+    /// breaker. See [`FleetCore::resume_held`].
     ///
     /// # Errors
     /// See [`FleetCore::resume_held`].
     pub async fn resume_held(
         &mut self,
         mission: Uuid,
-    ) -> Result<(Uuid, Uuid), crate::payload_hold::HoldError> {
+    ) -> Result<HeldAct<Uuid>, crate::payload_hold::HoldError> {
+        let (order, cause) = self.held_order(mission)?;
+        let robot = self.core.resume_held(mission)?;
+        self.reset_breaker(robot).await;
+        Ok(HeldAct {
+            result: robot,
+            order,
+            cause,
+        })
+    }
+
+    /// The order of held `mission` and what held it.
+    fn held_order(
+        &self,
+        mission: Uuid,
+    ) -> Result<(Uuid, crate::payload_hold::EndReason), crate::payload_hold::HoldError> {
+        let hold = self
+            .core
+            .held()
+            .get(&crate::ids::MissionId::from_uuid(mission))
+            .ok_or(crate::payload_hold::HoldError::NotHeld)?;
         let order = self
             .core
             .order_of_mission(mission)
             .ok_or(crate::payload_hold::HoldError::NotHeld)?;
-        let robot = self.core.resume_held(mission)?;
-        self.reset_breaker(robot).await;
-        Ok((robot, order))
+        Ok((order, hold.cause))
     }
 
     /// Settle a held mission the way a person found it. Returns where the
@@ -937,12 +967,39 @@ impl FleetRuntime {
         &mut self,
         mission: Uuid,
         settlement: &crate::payload_hold::Settlement,
-    ) -> Result<(crate::payload_hold::PayloadPlace, Uuid), crate::payload_hold::HoldError> {
-        let order = self
-            .core
-            .order_of_mission(mission)
-            .ok_or(crate::payload_hold::HoldError::NotHeld)?;
-        Ok((self.core.settle_held(mission, settlement)?, order))
+    ) -> Result<HeldAct<crate::payload_hold::PayloadPlace>, crate::payload_hold::HoldError> {
+        let (order, cause) = self.held_order(mission)?;
+        Ok(HeldAct {
+            result: self.core.settle_held(mission, settlement)?,
+            order,
+            cause,
+        })
+    }
+
+    /// Send a held mission on to `place` with the same robot and clear that
+    /// robot's circuit breaker. Returns the robot and the mission's order. See
+    /// [`FleetCore::redirect_held`].
+    ///
+    /// # Errors
+    /// See [`FleetCore::redirect_held`].
+    pub async fn redirect_held(
+        &mut self,
+        mission: Uuid,
+        place: &str,
+    ) -> Result<HeldAct<Uuid>, crate::payload_hold::HoldError> {
+        let (order, cause) = self.held_order(mission)?;
+        let robot = self.core.redirect_held(mission, place)?;
+        self.reset_breaker(robot).await;
+        Ok(HeldAct {
+            result: robot,
+            order,
+            cause,
+        })
+    }
+
+    /// Apply the site's payload-hold options (`InitFleet.policy_json`).
+    pub fn set_site_policy(&mut self, policy: crate::site_policy::SitePolicy) {
+        self.core.set_site_policy(policy);
     }
 
     /// The held missions as the console lists them.

@@ -245,6 +245,43 @@ fn resume_held_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn settle_held_doc() {}
 
+/// `POST /missions/{id}/redirect` — the payload is still aboard and goes to
+/// another place: the same robot drives there and its circuit breaker is
+/// cleared; on arrival the order ends as a settlement there would end it
+/// (TASK-169). Any access token.
+#[utoipa::path(
+    post,
+    path = "/missions/{id}/redirect",
+    params(("id" = String, Path, description = "Held mission id")),
+    request_body = wire::RedirectHeldMission,
+    responses(
+        (status = 200, description = "Sent on.", body = wire::HeldMissionResumed),
+        (status = 400, description = "No place, or one the running world does not have"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 404, description = "The mission is not held"),
+        (status = 409, description = "More than one drive is left: settle it instead"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn redirect_held_doc() {}
+
+/// `GET /orders/endings` — how orders ended over the last `days` (final state
+/// × end reason × cancel stage × payload place) and people's acts on held
+/// orders by what held them, from the order ledger (TASK-169). Any access token.
+#[utoipa::path(
+    get,
+    path = "/orders/endings",
+    params(("days" = Option<u32>, Query, description = "Days back from now; 7 when absent, at most 90")),
+    responses(
+        (status = 200, description = "The tally.", body = wire::OrderEndingTally),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 503, description = "The order ledger is off or not reached")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn order_endings_doc() {}
+
 /// `GET /status` — where this fleet run stands in its boot sequence
 /// (TASK-193). Any access token reads.
 #[utoipa::path(
@@ -264,7 +301,7 @@ fn status_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` release them (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -280,6 +317,8 @@ fn status_doc() {}
         held_missions_doc,
         resume_held_doc,
         settle_held_doc,
+        redirect_held_doc,
+        order_endings_doc,
         status_doc
     ),
     components(schemas(
@@ -307,6 +346,10 @@ fn status_doc() {}
         wire::PayloadPlaceWire,
         wire::HeldMission,
         wire::SettleHeldMission,
+        wire::RedirectHeldMission,
+        wire::OrderEndingTally,
+        wire::OrderEndingCount,
+        wire::HeldActCount,
         wire::HeldMissionSettled,
         wire::HeldMissionResumed,
         wire::BootPhase,
@@ -349,6 +392,10 @@ mod tests {
             "PayloadPlaceWire",
             "HeldMission",
             "SettleHeldMission",
+            "RedirectHeldMission",
+            "OrderEndingTally",
+            "OrderEndingCount",
+            "HeldActCount",
             "HeldMissionSettled",
             "HeldMissionResumed",
             "BootPhase",
@@ -376,6 +423,8 @@ mod tests {
             "/missions/held",
             "/missions/{id}/resume",
             "/missions/{id}/settle",
+            "/missions/{id}/redirect",
+            "/orders/endings",
             "/status",
         ] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");

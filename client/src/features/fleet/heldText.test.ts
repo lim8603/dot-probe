@@ -23,6 +23,7 @@ const row = (over: Partial<HeldMission>): HeldMission => ({
   since_ms: 0,
   resumable: false,
   can_resume: true,
+  can_redirect: true,
   ...over,
 });
 

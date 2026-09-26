@@ -348,13 +348,16 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         }
         None => (Vec::new(), String::new()),
     };
+    // The site's policy: the fleet reads the options it acts on and refuses a
+    // hand-over whose known option holds a value outside its vocabulary.
+    let policy_json = own_policy(pool, solution_id).await?;
 
     let request = InitFleetRequest {
         envelope: None,
         solution_id: solution_id.to_string(),
         world_pack,
         world_pack_hash,
-        policy_json: String::new(),
+        policy_json,
         profile: 0,
         robot_configs,
         job_templates,
@@ -386,6 +389,18 @@ async fn promoted_world(pool: &PgPool, solution_id: Uuid) -> Result<Option<Strin
         .await
         .map(Option::flatten)
         .map_err(|e| format!("could not read the solution's world pack: {e}"))
+}
+
+/// This solution's policy document as text; empty when it has none.
+async fn own_policy(pool: &PgPool, solution_id: Uuid) -> Result<String, String> {
+    sqlx::query_scalar::<_, Option<serde_json::Value>>(
+        "SELECT policy_json FROM solutions WHERE id = $1",
+    )
+    .bind(solution_id)
+    .fetch_optional(pool)
+    .await
+    .map(|policy| policy.flatten().map_or_else(String::new, |p| p.to_string()))
+    .map_err(|e| format!("could not read the solution's policy: {e}"))
 }
 
 /// Refuse an `InitFleet` the fleet would refuse for its size, naming the parts

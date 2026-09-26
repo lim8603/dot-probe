@@ -1,0 +1,122 @@
+//! The site's options a solution sets in `InitFleet.policy_json` (TASK-169).
+//!
+//! The document is the solution's policy as a whole; this reads the part the
+//! fleet acts on today, the `payload_hold` object. Keys it does not know are
+//! ignored and a missing key keeps its default, so other consumers can grow the
+//! document without the fleet refusing it. A known key with a value outside its
+//! vocabulary refuses the hand-over: a typo must not quietly run the site on a
+//! default.
+
+use serde::Deserialize;
+
+use crate::payload_hold::EvidenceGrade;
+
+/// Whether the upstream hears that an order is held.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExceptionReport {
+    /// It keeps seeing `Processing` until the order ends.
+    #[default]
+    Silent,
+    /// It is told `Exception` when the order is held and `Processing` when the
+    /// work resumes.
+    Notify,
+}
+
+/// What a graceful stop does with held missions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldOnStop {
+    /// The stop does not wait; the next solution resumes or settles them.
+    #[default]
+    Inherit,
+    /// The stop waits until each is resumed and done, or settled.
+    Wait,
+}
+
+/// The site's payload-hold options.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SitePolicy {
+    /// The lowest evidence accepted that a held payload is still aboard (ADR-035).
+    pub min_grade: EvidenceGrade,
+    /// See [`ExceptionReport`].
+    pub exception_report: ExceptionReport,
+    /// See [`HeldOnStop`].
+    pub on_stop: HeldOnStop,
+}
+
+#[derive(Deserialize)]
+struct Document {
+    #[serde(default)]
+    payload_hold: SitePolicy,
+}
+
+impl SitePolicy {
+    /// Read the policy document. Empty text (a solution with no policy) is the
+    /// defaults.
+    ///
+    /// # Errors
+    /// The text is not a JSON object, or a known key holds a value outside its
+    /// vocabulary.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        if raw.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        serde_json::from_str::<Document>(raw)
+            .map(|doc| doc.payload_hold)
+            .map_err(|e| format!("policy_json: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_set_is_the_defaults() {
+        let defaults = SitePolicy {
+            min_grade: EvidenceGrade::L2,
+            exception_report: ExceptionReport::Silent,
+            on_stop: HeldOnStop::Inherit,
+        };
+        assert_eq!(SitePolicy::parse("").unwrap(), defaults);
+        assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
+        assert_eq!(
+            SitePolicy::parse(r#"{"payload_hold": {}}"#).unwrap(),
+            defaults
+        );
+    }
+
+    #[test]
+    fn reads_every_option_and_ignores_what_it_does_not_know() {
+        let policy = SitePolicy::parse(
+            r#"{
+                "planner": "astar",
+                "payload_hold": {
+                    "min_grade": "L3",
+                    "exception_report": "notify",
+                    "on_stop": "wait",
+                    "later": true
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            policy,
+            SitePolicy {
+                min_grade: EvidenceGrade::L3,
+                exception_report: ExceptionReport::Notify,
+                on_stop: HeldOnStop::Wait,
+            }
+        );
+    }
+
+    #[test]
+    fn a_value_outside_the_vocabulary_is_refused() {
+        let err = SitePolicy::parse(r#"{"payload_hold": {"min_grade": "L4"}}"#).unwrap_err();
+        assert!(err.contains("policy_json"), "{err}");
+        assert!(SitePolicy::parse(r#"{"payload_hold": {"on_stop": "linger"}}"#).is_err());
+        assert!(SitePolicy::parse("[1, 2]").is_err());
+    }
+}

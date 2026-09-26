@@ -78,6 +78,7 @@
   "result": {
     "received": "已接收",
     "processing": "进行中",
+    "exception": "异常等待",
     "completed": "已完成",
     "partially_completed": "部分完成",
     "failed": "失败",
@@ -89,8 +90,8 @@
     "unreachable": "未送达"
   },
   "cancelKind": {
-    "before_start": "派车前取消",
-    "in_flight": "运输中取消"
+    "before_start": "分配前取消",
+    "in_flight": "分配后取消"
   },
   "missionCount": "{{count}} 个任务",
   "reasons": {

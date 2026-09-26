@@ -50,6 +50,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/missions/{id}/redirect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /missions/{id}/redirect` — the payload is still aboard and goes to
+         *     another place: the same robot drives there and its circuit breaker is
+         *     cleared; on arrival the order ends as a settlement there would end it
+         *     (TASK-169). Any access token.
+         */
+        post: operations["redirect_held_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/missions/{id}/resume": {
         parameters: {
             query?: never;
@@ -84,6 +106,27 @@ export interface paths {
          *     ends and the robot is free (TASK-169). Any access token.
          */
         post: operations["settle_held_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/endings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /orders/endings` — how orders ended over the last `days` (final state
+         *     × end reason × cancel stage × payload place) and people's acts on held
+         *     orders by what held them, from the order ledger (TASK-169). Any access token.
+         */
+        get: operations["order_endings_doc"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -429,12 +472,32 @@ export interface components {
             /** @description Occupied/reserved zones this tick. Empty when no world is configured. */
             zones: components["schemas"]["ZoneLive"][];
         };
+        /** @description People's acts on held orders alike. */
+        HeldActCount: {
+            /** @description `resumed` · `settled` · `redirected`. */
+            act: string;
+            /**
+             * @description What held the order (`emergency_stop`, `circuit_breaker`, …); absent for
+             *     acts recorded before the cause was.
+             */
+            cause?: string | null;
+            /**
+             * Format: int64
+             * @description How many acts.
+             */
+            count: number;
+        };
         /**
          * @description `GET /missions/held` item: a mission held because its robot may carry the
          *     payload. The robot takes no other work until it is resumed or settled.
          *     Its order counts as held while any of its missions is.
          */
         HeldMission: {
+            /**
+             * @description Whether it can be sent on to another place: a single drive is left
+             *     (not a pick or a drop).
+             */
+            can_redirect: boolean;
             /**
              * @description Whether it can be resumed at all: a mission of a withdrawn or overdue
              *     order is settled, not resumed.
@@ -471,7 +534,7 @@ export interface components {
              */
             since_ms: number;
         };
-        /** @description `POST /missions/{id}/resume` response. */
+        /** @description `POST /missions/{id}/resume` and `/redirect` response. */
         HeldMissionResumed: {
             /** @description The robot carrying on. */
             robot_id: string;
@@ -500,6 +563,46 @@ export interface components {
              * @description Total tasks in the DAG.
              */
             total_tasks: number;
+        };
+        /** @description Orders that ended alike. */
+        OrderEndingCount: {
+            /** @description `before_start` · `in_flight`, for a cancelled order. */
+            cancel_kind?: string | null;
+            /**
+             * @description Why it ended (`task_failed`, `emergency_stop`, `settled_by_person`, …);
+             *     absent for a plain completion.
+             */
+            end_reason?: string | null;
+            /**
+             * Format: int64
+             * @description How many orders.
+             */
+            orders: number;
+            /**
+             * @description Where the payload was: `origin` · `on_robot` · `destination` · `named` ·
+             *     `unknown`; absent when the order recorded none.
+             */
+            payload?: string | null;
+            /**
+             * @description Final state: `completed` · `partially_completed` · `failed` ·
+             *     `cancelled` · `deadline_exceeded`.
+             */
+            state: string;
+        };
+        /**
+         * @description `GET /orders/endings` response: how orders ended over the last `days`
+         *     (TASK-169), from the order ledger.
+         */
+        OrderEndingTally: {
+            /** @description People's acts on held orders, by what held them. */
+            acts: components["schemas"]["HeldActCount"][];
+            /**
+             * Format: int32
+             * @description The window, in days back from now.
+             */
+            days: number;
+            /** @description Orders that ended alike, most first. */
+            endings: components["schemas"]["OrderEndingCount"][];
         };
         /**
          * @description One order the fleet is carrying, as the console's order lane lists it.
@@ -564,6 +667,15 @@ export interface components {
             robot_id?: string | null;
             /** @description The pickup's or destination's node or port, for `origin` and `destination`. */
             target?: string | null;
+        };
+        /** @description `POST /missions/{id}/redirect` body: where the payload goes instead. */
+        RedirectHeldMission: {
+            /**
+             * @description A port or a route node of the running world. The order's own
+             *     destination completes it on arrival; any other place ends it as it would
+             *     have ended when it was held, with the payload there.
+             */
+            place: string;
         };
         /**
          * @description `GET /config/retention` response (also the body a successful `PUT` echoes) —
@@ -1167,6 +1279,68 @@ export interface operations {
             };
         };
     };
+    redirect_held_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Held mission id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedirectHeldMission"];
+            };
+        };
+        responses: {
+            /** @description Sent on. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldMissionResumed"];
+                };
+            };
+            /** @description No place, or one the running world does not have */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The mission is not held */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description More than one drive is left: settle it instead */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     resume_held_doc: {
         parameters: {
             query?: never;
@@ -1265,6 +1439,43 @@ export interface operations {
                 content?: never;
             };
             /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    order_endings_doc: {
+        parameters: {
+            query?: {
+                /** @description Days back from now; 7 when absent, at most 90 */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tally. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderEndingTally"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The order ledger is off or not reached */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -302,6 +302,19 @@ pub enum HostOrderState {
     /// deadline the payload's master data set did. The upstream counts it apart
     /// because the next move differs (the payload is somewhere past its limit).
     DeadlineExceeded,
+    /// Stopped while its robot may carry the payload, waiting for the work to
+    /// resume or a person to settle it (TASK-169). Not final: `Processing` or a
+    /// final state follows. Sent only where the site asks for it; elsewhere the
+    /// upstream keeps seeing `Processing`.
+    Exception,
+}
+
+impl HostOrderState {
+    /// Whether no later report follows this state: the order has ended.
+    #[must_use]
+    pub const fn is_final(self) -> bool {
+        !matches!(self, Self::Received | Self::Processing | Self::Exception)
+    }
 }
 
 /// Why the Fleet refused an order (ADR-034).

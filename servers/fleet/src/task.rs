@@ -112,6 +112,12 @@ impl Task {
         self
     }
 
+    /// Point the task at another target: a held mission a person sends on to
+    /// another place.
+    pub fn retarget(&mut self, target: impl Into<String>) {
+        self.target = Some(target.into());
+    }
+
     /// Require a capability for allocation.
     #[must_use]
     pub fn with_capability(mut self, capability: impl Into<String>) -> Self {

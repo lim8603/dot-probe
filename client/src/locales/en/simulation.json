@@ -78,6 +78,7 @@
   "result": {
     "received": "Received",
     "processing": "Processing",
+    "exception": "Held",
     "completed": "Completed",
     "partially_completed": "Partially completed",
     "failed": "Failed",
@@ -89,8 +90,8 @@
     "unreachable": "Unreachable"
   },
   "cancelKind": {
-    "before_start": "Cancelled before dispatch",
-    "in_flight": "Cancelled while carrying"
+    "before_start": "Cancelled before assignment",
+    "in_flight": "Cancelled after assignment"
   },
   "missionCount": "{{count}} missions",
   "reasons": {

@@ -71,8 +71,9 @@ const PRIMARY_ACTION = {
  * What the more (⋯) menu may hold: **only actions with an execution path**.
  *
  * Bulk order assignment, reprioritizing, bulk robot stop and return-to-dock have no contract, and
- * bulk mission cancel exists only over gRPC, which the browser cannot reach. Items that do nothing
- * when pressed would turn the menu into decoration, so they are left out.
+ * there is no mission cancel: work whose robot may carry the payload ends by being settled, one
+ * held mission at a time. Items that do nothing when pressed would turn the menu into decoration,
+ * so they are left out.
  */
 const MENU_LABEL = {
   markAllRead: 'control.markAllRead',

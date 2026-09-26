@@ -41,6 +41,11 @@ export type CancelKind = 'before_start' | 'in_flight';
 export type OrderProgress =
   | 'received'
   | 'processing'
+  /**
+   * Stopped while its robot may carry the payload, until the work resumes or a person settles
+   * it. Not final. The fleet reports it only where the site's policy asks (TASK-169).
+   */
+  | 'exception'
   | 'completed'
   | 'partially_completed'
   | 'failed'
@@ -278,7 +283,7 @@ export function resultKey(outcome: OrderOutcome): ResultKey {
 export function isWithdrawable(outcome: OrderOutcome): boolean {
   return (
     outcome.kind === 'accepted' &&
-    (outcome.state === 'received' || outcome.state === 'processing')
+    (outcome.state === 'received' || outcome.state === 'processing' || outcome.state === 'exception')
   );
 }
 
@@ -300,6 +305,7 @@ export function resultTone(
       return 'error';
     // A cancel is something we asked for and an orphan is lost to a restart; neither is a robot
     // or mission fault, and red would read as something to investigate.
+    case 'exception':
     case 'partially_completed':
     case 'cancelled':
     case 'orphaned':
