@@ -91,6 +91,7 @@ pub struct SafetyInputs {
     battery_status: std::sync::Mutex<BatteryStatus>,
     contactor_status: std::sync::Mutex<ContactorBankStatus>,
     estop_requested: std::sync::atomic::AtomicBool,
+    estop_clears: std::sync::atomic::AtomicU64,
 }
 
 #[expect(
@@ -108,6 +109,7 @@ impl SafetyInputs {
             battery_status: std::sync::Mutex::new(battery_status_from_scalar(initial_battery)),
             contactor_status: std::sync::Mutex::new(ContactorBankStatus::UNKNOWN),
             estop_requested: std::sync::atomic::AtomicBool::new(false),
+            estop_clears: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -192,9 +194,21 @@ impl SafetyInputs {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
+    /// Clears the E-Stop request and counts the clear.
+    ///
+    /// The flag goes down before the count goes up, so a reader that loads
+    /// the count first and sees this clear also sees the flag down.
     pub fn clear_estop(&self) {
         self.estop_requested
             .store(false, std::sync::atomic::Ordering::Release);
+        self.estop_clears
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    /// How many times the E-Stop request has been cleared.
+    #[must_use]
+    pub fn estop_clears(&self) -> u64 {
+        self.estop_clears.load(std::sync::atomic::Ordering::Acquire)
     }
 
     #[must_use]
@@ -441,6 +455,8 @@ fn safety_loop(
         // produces the same worst-wins Emergency without any sync.
         let battery = inputs.battery_status();
         let contactor = inputs.contactor_status();
+        // The count before the flag: see `SafetyInputs::clear_estop`.
+        let estop_clears = inputs.estop_clears();
         let estop = inputs.is_estop_requested();
 
         let safety_alarm = monitor.check(&battery, &contactor, estop);
@@ -489,6 +505,7 @@ fn safety_loop(
             grade: final_alarm,
             envelope,
             demand,
+            estop_clears,
         });
 
         heartbeat.beat();

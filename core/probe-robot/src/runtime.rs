@@ -460,13 +460,14 @@ impl RobotRuntime {
     /// derived envelope. Emergency / Critical alarms still short-circuit
     /// into the emergency-stop path without consulting the envelope, so
     /// a tighter envelope can never delay a hard stop.
+    ///
+    /// Returns every event raised since the last drain, not only this tick's:
+    /// an E-Stop latched between ticks is reported, not dropped.
     pub fn tick_with_envelope(
         &mut self,
         delta_ms: u64,
         envelope: MotionEnvelope,
     ) -> Vec<RuntimeEvent> {
-        self.pending_events.clear();
-
         if delta_ms == 0 {
             return Vec::new();
         }

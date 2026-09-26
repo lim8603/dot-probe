@@ -110,6 +110,10 @@ pub struct RuntimeHealthSnapshot {
     /// Orthogonal charge / thermal / service requests, published to the fleet
     /// at a slower cadence than the control tick.
     pub demand: HealthDemand,
+    /// How many E-Stop clears the safety inputs had counted when this cycle
+    /// sampled them. A reader that has just cleared the E-Stop ignores a
+    /// full stop from a cycle that sampled before the clear.
+    pub estop_clears: u64,
 }
 
 impl RuntimeHealthSnapshot {
@@ -119,6 +123,7 @@ impl RuntimeHealthSnapshot {
         grade: None,
         envelope: MotionEnvelope::UNRESTRICTED,
         demand: HealthDemand::NONE,
+        estop_clears: 0,
     };
 
     /// Whether this cycle's grade demands a full stop
@@ -213,7 +218,7 @@ impl SharedHealth {
         self.publish(RuntimeHealthSnapshot {
             grade,
             envelope: MotionEnvelope::FULL_STOP,
-            demand: current.demand,
+            ..current
         });
     }
 }
@@ -371,6 +376,7 @@ mod tests {
             grade: Some(probe_robot::AlarmGrade::Warning),
             envelope: env,
             demand,
+            estop_clears: 0,
         });
 
         let snap = health.snapshot();
@@ -418,6 +424,7 @@ mod tests {
             grade: Some(probe_robot::AlarmGrade::Critical),
             envelope: MotionEnvelope::UNRESTRICTED,
             demand,
+            estop_clears: 0,
         });
 
         health.publish_emergency_full_stop();
@@ -455,6 +462,7 @@ mod tests {
             grade: None,
             envelope: MotionEnvelope::UNRESTRICTED,
             demand: HealthDemand::NONE,
+            estop_clears: 0,
         };
         let alarmed = RuntimeHealthSnapshot {
             grade: Some(probe_robot::AlarmGrade::Emergency),
@@ -463,6 +471,7 @@ mod tests {
                 charge: probe_robot::ChargeDemand::Danger,
                 ..HealthDemand::NONE
             },
+            estop_clears: 1,
         };
 
         let health = SharedHealth::new();
