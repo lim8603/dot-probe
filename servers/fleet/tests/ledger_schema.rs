@@ -103,7 +103,10 @@ async fn migrations_create_the_ledger_tables() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(tables, ["fleet_runs", "order_events", "orders"]);
+    assert_eq!(
+        tables,
+        ["fleet_lease", "fleet_runs", "order_events", "orders"]
+    );
 }
 
 #[tokio::test]

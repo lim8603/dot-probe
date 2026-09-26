@@ -30,6 +30,8 @@ pub mod health;
 pub mod host_queue;
 pub mod ids;
 #[cfg(feature = "serve")]
+pub mod lease;
+#[cfg(feature = "serve")]
 pub mod ledger;
 #[cfg(feature = "serve")]
 pub mod ledger_outbox;

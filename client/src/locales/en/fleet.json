@@ -85,6 +85,7 @@
       "order_payload_held_restart_suspect": "Order {{order}} was under way when the fleet runs before kept dying — check it, then resume or settle it",
       "fleet_handover_overdue": "The fleet has waited over {{secs}} s for the solution handover — no orders are taken and no work is assigned until then",
       "fleet_unclean_stop": "The fleet did not stop cleanly — the run before (host {{host}}, started {{started_at}}) ended without its shutdown sequence",
+      "fleet_host_switched": "The fleet moved from host {{from}} to host {{to}} — the run before started {{started_at}}",
       "fleet_crash_loop": "The fleet died young twice in a row — {{count}} order(s) both runs moved are held",
       "fleet_crash_loop_none_held": "The fleet died young twice in a row — no order was under way both times",
       "robot_state_mismatch": "The robot’s state report contradicts itself — check it",

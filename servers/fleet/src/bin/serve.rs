@@ -29,7 +29,13 @@
 //! `FLEET_LEDGER_DATABASE_URL` holds it (ADR-077). A restart restores what the
 //! ledger holds unfinished before intake opens. Without a reachable ledger the
 //! fleet refuses orders (`UNAVAILABLE`); `FLEET_LEDGER=off` accepts them in memory
-//! only, for development. Submit one with grpcurl on a plaintext build, e.g.:
+//! only, for development.
+//!
+//! `FLEET_HA=external` makes this fleet one of a redundant pair on one ledger
+//! (TASK-193): it boots into standby, serving only `GET /status`, until it takes
+//! the ledger's active lease, and it exits the moment it cannot keep that lease,
+//! so two fleets never drive robots at once. Submit an order with grpcurl on a
+//! plaintext build, e.g.:
 //!
 //! ```text
 //! grpcurl -plaintext -d '{"source_zone_id":"N-WH-N","dest_zone_id":"N-SHIP"}' \
@@ -52,6 +58,7 @@ use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
+use probe_fleet_server::lease::{self, HaMode, LeaseTerms};
 use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
@@ -697,17 +704,16 @@ async fn restore_from_ledger(
     let mut last_solution = None;
     match intake {
         Intake::Ledger(ledger) => {
+            let host_name = ledger::host_name();
             match ledger
-                .begin_run(epoch, &ledger::host_name(), env!("CARGO_PKG_VERSION"))
+                .begin_run(epoch, &host_name, env!("CARGO_PKG_VERSION"))
                 .await
             {
                 Ok(previous) => {
                     ledger.spawn_beat(epoch);
-                    if let Some((code, message, params)) =
-                        ledger::unclean_stop_alarm(previous.as_ref())
-                    {
-                        eprintln!("{message}");
-                        runtime.raise_fleet_alarm((code, message, params));
+                    for alarm in ledger::boot_alarms(previous.as_ref(), &host_name) {
+                        eprintln!("{}", alarm.1);
+                        runtime.raise_fleet_alarm(alarm);
                     }
                     last_solution = previous.and_then(|p| p.serving_solution);
                 }
@@ -846,10 +852,22 @@ fn ledger_retention_days(raw: Option<&str>) -> Result<u32, String> {
 /// `FLEET_LEDGER=off` is the only way to accept orders without one; otherwise
 /// a missing or unreachable ledger refuses intake rather than accepting orders
 /// it cannot keep.
-async fn order_intake()
--> Result<(Intake, Option<LateLedger>), Box<dyn std::error::Error + Send + Sync>> {
+///
+/// `leased` is the ledger a fleet of a redundant pair already holds its lease on.
+async fn order_intake(
+    leased: Option<Ledger>,
+) -> Result<(Intake, Option<LateLedger>), Box<dyn std::error::Error + Send + Sync>> {
     let retention_days =
         ledger_retention_days(std::env::var("FLEET_LEDGER_RETENTION_DAYS").ok().as_deref())?;
+    if let Some(ledger) = leased {
+        println!(
+            "order ledger: finished orders kept {retention_days} days (FLEET_LEDGER_RETENTION_DAYS)"
+        );
+        return Ok((
+            Intake::Ledger(ledger.with_retention_days(retention_days)),
+            None,
+        ));
+    }
     match std::env::var("FLEET_LEDGER").ok().as_deref() {
         None => {}
         Some(v) if v.eq_ignore_ascii_case("off") => {
@@ -888,6 +906,107 @@ fn wire_order_host(
     } else {
         runtime.set_host(Box::new(order_host.clone()));
         (order_host, None)
+    }
+}
+
+/// Exit code of a fleet that lost its active lease: its agent starts it again,
+/// and it comes back as the standby.
+const EXIT_LEASE_LOST: i32 = 3;
+
+/// One of a redundant pair (`FLEET_HA=external`): answer only `GET /status` as
+/// the standby until this run takes the ledger's active lease, then keep the
+/// lease in the background and exit the moment it is lost. Returns the ledger
+/// the lease is held on — the pair cannot run without one — or `None` for a
+/// single fleet.
+async fn stand_by(
+    auth: Arc<WsAuth>,
+    epoch: Uuid,
+) -> Result<Option<Ledger>, Box<dyn std::error::Error + Send + Sync>> {
+    if HaMode::from_env_value(std::env::var(lease::ENV_HA).ok().as_deref())? == HaMode::Off {
+        return Ok(None);
+    }
+    let http_addr = bind_addr(
+        "FLEET_HTTP_ADDR",
+        std::env::var("FLEET_HTTP_ADDR").ok().as_deref(),
+        WS_ADDR,
+    )?;
+    let terms = LeaseTerms::from_env_value(std::env::var(lease::ENV_LEASE_TTL).ok().as_deref())?;
+    if std::env::var("FLEET_LEDGER").is_ok_and(|v| v.eq_ignore_ascii_case("off")) {
+        return Err(
+            "FLEET_HA=external needs the order ledger: FLEET_LEDGER=off holds no lease".into(),
+        );
+    }
+    let url = std::env::var("FLEET_LEDGER_DATABASE_URL").map_err(|_| {
+        "FLEET_HA=external needs FLEET_LEDGER_DATABASE_URL: the active lease lives in the ledger"
+    })?;
+    let transport = probe_tls::server_transport()?;
+    let status = tokio::spawn(async move {
+        if let Err(e) =
+            probe_fleet_server::serve::serve_standby_status(http_addr, auth, epoch, transport).await
+        {
+            eprintln!("fleet: standby status on {http_addr} is not served: {e}");
+        }
+    });
+    println!(
+        "fleet: STANDBY (FLEET_HA=external) — waiting for the active lease in the ledger at {}; \
+         only GET /status answers on {http_addr}",
+        ledger::describe_url(&url)
+    );
+    let ledger = connect_until_reached(&url).await;
+    let held =
+        lease::wait_for_lease(
+            &ledger,
+            epoch,
+            &ledger::host_name(),
+            terms,
+            |holder| match holder {
+                Some(h) if !h.expired => println!(
+                    "fleet: standby — host {} holds the lease (generation {})",
+                    h.host, h.generation
+                ),
+                Some(h) => println!("fleet: standby — the lease of host {} has lapsed", h.host),
+                None => {}
+            },
+        )
+        .await;
+    // The full surface binds the same address next.
+    status.abort();
+    let _ = status.await;
+    println!(
+        "fleet: ACTIVE — took the lease (generation {}); it lasts {}s and is renewed every {}s \
+         (FLEET_LEASE_TTL_SECS)",
+        held.generation,
+        terms.ttl.as_secs(),
+        terms.renew_every.as_secs()
+    );
+    let keeper = ledger.clone();
+    tokio::spawn(async move {
+        let lost = lease::keep_lease(&keeper, epoch, held, terms).await;
+        eprintln!(
+            "fleet: LOST THE ACTIVE LEASE ({lost:?}) — exiting so that this fleet stops driving \
+             robots; started again, it comes back as the standby"
+        );
+        std::process::exit(EXIT_LEASE_LOST);
+    });
+    Ok(Some(ledger))
+}
+
+/// Connect to the ledger at `url`, retrying until it answers.
+async fn connect_until_reached(url: &str) -> Ledger {
+    let mut delay = Duration::from_secs(1);
+    let mut said = false;
+    loop {
+        match Ledger::connect(url).await {
+            Ok(ledger) => return ledger,
+            Err(e) => {
+                if !said {
+                    eprintln!("fleet: standby — the ledger is not reached yet ({e}); retrying");
+                    said = true;
+                }
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(30));
+            }
+        }
     }
 }
 
@@ -1328,7 +1447,14 @@ fn spawn_shutdown_sequence(
             }
             match intake.current() {
                 Intake::Ledger(ledger) => match ledger.end_run(epoch).await {
-                    Ok(()) => true,
+                    Ok(()) => {
+                        // The standby of a pair need not wait out the lease; a
+                        // single fleet holds none, so nothing changes for it.
+                        if let Err(e) = ledger.release_lease(epoch).await {
+                            tracing::warn!("fleet: the active lease was not released: {e}");
+                        }
+                        true
+                    }
                     Err(e) => {
                         tracing::warn!("fleet: the run record was not ended: {e}");
                         false
@@ -1399,6 +1525,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // reachable even for the moment it takes to notice the misconfiguration.
     let auth = Arc::new(ws_auth()?);
 
+    // One per boot: the run record's key, the lease holder and the `fleet-epoch`
+    // an upstream sees.
+    let epoch = Uuid::new_v4();
+
+    // Standby comes before anything that reaches robots, orders or Solution: the
+    // broker, the adapters and the listeners start only once the lease is held.
+    let leased = stand_by(Arc::clone(&auth), epoch).await?;
+
     let world = load_world()?;
 
     // The planner is replaced with one on the world's graph when a world is
@@ -1424,9 +1558,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // handover.
     let mut runtime = wire_solution(runtime, world.is_some())?;
 
-    // One per boot: the run record's key and the `fleet-epoch` an upstream sees.
-    let epoch = Uuid::new_v4();
-    let (intake, late_ledger) = order_intake().await?;
+    let (intake, late_ledger) = order_intake(leased).await?;
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
     let last_solution = restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);

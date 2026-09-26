@@ -727,10 +727,45 @@ pub fn unclean_stop_alarm(previous: Option<&PreviousRun>) -> Option<FleetAlarmTe
     ))
 }
 
+/// Every alarm a boot on `host` raises about the run before it.
+#[must_use]
+pub fn boot_alarms(previous: Option<&PreviousRun>, host: &str) -> Vec<FleetAlarmText> {
+    [
+        unclean_stop_alarm(previous),
+        host_switch_alarm(previous, host),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The alarm a boot raises when the run before it ran on another host — the
+/// other fleet of a redundant pair took over: `(code, message)`. `None` for a
+/// first boot or the same host.
+#[must_use]
+pub fn host_switch_alarm(previous: Option<&PreviousRun>, host: &str) -> Option<FleetAlarmText> {
+    let previous = previous.filter(|p| p.host != host)?;
+    Some((
+        HOST_SWITCH_CODE,
+        format!(
+            "The fleet moved from host {} to host {host} — the run before started {}",
+            previous.host, previous.started_at
+        ),
+        crate::fleet_core::alarm_params([
+            ("from", previous.host.clone()),
+            ("to", host.to_owned()),
+            ("started_at", previous.started_at.clone()),
+        ]),
+    ))
+}
+
 pub use crate::fleet_core::FleetAlarmText;
 
 /// Alarm code of a run that ended without its shutdown sequence.
 pub const UNCLEAN_STOP_CODE: &str = "fleet_unclean_stop";
+
+/// Alarm code of a boot on another host than the run before it.
+pub const HOST_SWITCH_CODE: &str = "fleet_host_switched";
 
 /// Alarm code of a boot that found the two runs before it dying young.
 pub const CRASH_LOOP_CODE: &str = "fleet_crash_loop";
@@ -801,7 +836,42 @@ pub fn describe_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{describe_url, snake_name};
+    use super::{HOST_SWITCH_CODE, PreviousRun, boot_alarms, describe_url, snake_name};
+
+    fn previous(host: &str, clean: bool) -> PreviousRun {
+        PreviousRun {
+            epoch: uuid::Uuid::nil(),
+            host: host.to_owned(),
+            started_at: "2026-09-26 23:00:00+00".to_owned(),
+            clean,
+            serving_solution: None,
+        }
+    }
+
+    #[test]
+    fn a_boot_on_another_host_says_the_fleet_moved() {
+        assert!(boot_alarms(None, "host-b").is_empty(), "first boot");
+        assert!(boot_alarms(Some(&previous("host-b", true)), "host-b").is_empty());
+
+        let alarms = boot_alarms(Some(&previous("host-a", true)), "host-b");
+        let [(code, message, params)] = alarms.as_slice() else {
+            panic!("one alarm for a clean stop on another host: {alarms:?}");
+        };
+        assert_eq!(*code, HOST_SWITCH_CODE);
+        assert!(
+            message.contains("host-a") && message.contains("host-b"),
+            "{message}"
+        );
+        assert_eq!(params.get("from").map(String::as_str), Some("host-a"));
+        assert_eq!(params.get("to").map(String::as_str), Some("host-b"));
+
+        // A takeover after the active host died says both.
+        let codes: Vec<_> = boot_alarms(Some(&previous("host-a", false)), "host-b")
+            .into_iter()
+            .map(|(code, _, _)| code)
+            .collect();
+        assert_eq!(codes, [super::UNCLEAN_STOP_CODE, HOST_SWITCH_CODE]);
+    }
 
     #[test]
     fn enum_names_are_stored_in_snake_case() {

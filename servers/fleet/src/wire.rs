@@ -1013,6 +1013,9 @@ pub struct RetentionUpdate {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BootPhase {
+    /// One of a redundant pair waiting for the active lease: no robot, order or
+    /// solution is served — only this status answers.
+    Standby,
     /// Waiting for its solution's handover: robots report, nothing is assigned,
     /// and orders are refused `UNAVAILABLE` for the upstream to resend.
     AwaitingHandover,
@@ -1031,7 +1034,10 @@ impl BootPhase {
     /// Whether orders are taken.
     #[must_use]
     pub fn takes_orders(self) -> bool {
-        !matches!(self, Self::AwaitingHandover | Self::Stopping)
+        !matches!(
+            self,
+            Self::Standby | Self::AwaitingHandover | Self::Stopping
+        )
     }
 }
 

@@ -389,18 +389,14 @@ pub async fn restore_then_open(
     epoch: Uuid,
 ) -> Option<Restored> {
     let ledger = connected.wait_for(Option::is_some).await.ok()?.clone()?;
+    let host_name = crate::ledger::host_name();
     match ledger
-        .begin_run(
-            epoch,
-            &crate::ledger::host_name(),
-            env!("CARGO_PKG_VERSION"),
-        )
+        .begin_run(epoch, &host_name, env!("CARGO_PKG_VERSION"))
         .await
     {
         Ok(previous) => {
             ledger.spawn_beat(epoch);
-            if let Some((code, message, params)) =
-                crate::ledger::unclean_stop_alarm(previous.as_ref())
+            for (code, message, params) in crate::ledger::boot_alarms(previous.as_ref(), &host_name)
             {
                 tracing::warn!("{message}");
                 let _ = commands

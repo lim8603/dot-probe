@@ -1124,10 +1124,14 @@ pub const STARTING_MESSAGE: &str = "fleet is starting: waiting for its solution'
 /// The `UNAVAILABLE` message for an order that arrives during the shutdown sequence.
 pub const STOPPING_MESSAGE: &str = "fleet is stopping: send it again to the next run";
 
+/// The `UNAVAILABLE` message for an order that reaches the standby of a redundant pair.
+pub const STANDBY_MESSAGE: &str = "fleet is on standby: send it to the active fleet";
+
 /// Why an order is refused in `phase`; `None` while orders are taken.
 #[must_use]
 pub fn refusal_of(phase: crate::wire::BootPhase) -> Option<&'static str> {
     match phase {
+        crate::wire::BootPhase::Standby => Some(STANDBY_MESSAGE),
         crate::wire::BootPhase::AwaitingHandover => Some(STARTING_MESSAGE),
         crate::wire::BootPhase::Stopping => Some(STOPPING_MESSAGE),
         crate::wire::BootPhase::Reclaiming | crate::wire::BootPhase::Serving => None,
@@ -4095,6 +4099,58 @@ pub async fn serve(
             }
         } => r.map_err(Into::into),
     }
+}
+
+/// The standby of a redundant pair answers `GET /status` with `standby` on the
+/// fleet's HTTP address, and nothing else, until the caller drops this future
+/// on taking the lease. Same TLS rule and bearer check as the full surface.
+///
+/// # Errors
+///
+/// The address cannot be bound, or the TLS material does not load.
+pub async fn serve_standby_status(
+    ws_addr: SocketAddr,
+    auth: Arc<WsAuth>,
+    epoch: Uuid,
+    transport: probe_tls::ServerTransport,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    async fn standby_status(
+        State((auth, epoch)): State<(Arc<WsAuth>, Uuid)>,
+        headers: HeaderMap,
+    ) -> AxumResponse {
+        let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+        if let Err(e) = auth.authenticate_bearer(authorization) {
+            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        }
+        with_cors(
+            axum::Json(crate::wire::FleetRunStatus {
+                phase: crate::wire::BootPhase::Standby,
+                epoch: epoch.to_string(),
+                host: crate::ledger::host_name(),
+                version: env!("CARGO_PKG_VERSION").to_owned(),
+                serving_solution: None,
+                handover_overdue: false,
+            })
+            .into_response(),
+        )
+    }
+
+    let app = axum::Router::new()
+        .route("/status", get(standby_status).options(rewind_preflight))
+        .with_state((auth, epoch));
+    let listener = tokio::net::TcpListener::bind(ws_addr).await?;
+    match transport {
+        probe_tls::ServerTransport::Tls(material) => {
+            let config = probe_tls::rustls_server_config(&probe_tls::ServerTlsMaterial {
+                client_ca_pem: None,
+                ..*material
+            })?;
+            let listener = probe_tls::TlsListener::from_listener(listener, config)?;
+            axum::serve(listener, app).await?;
+        }
+        probe_tls::ServerTransport::Plaintext => axum::serve(listener, app).await?,
+    }
+    Ok(())
 }
 
 /// `StreamOrderStatus` behaviour, driven through the service impl directly —
