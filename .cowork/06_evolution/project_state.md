@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋) · 다음 = **④ TASK-195 P3 · P4**(P1 · P2 Done #220) · PROP-002 D1 · D2 · D3 Done(#220 · #219) · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋) · 다음 = **④ TASK-195 P3 나머지 · P4**(P1 · P2 Done · P3 잠금 0 · 절대 기한 #220) · PROP-002 D1 · D2 · D3 Done(#220 · #219) · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
 | 상태 | **Green — #219(2026-09-26)**: fmt · clippy `-D warnings` · fleet 494 · Solution 385(`PROBE_REQUIRE_DB=1`) · agent 123 · order-sim 66 · tsc · eslint · vitest 376 · e2e 134(L2 때) · `cargo deny` licenses · bans · sources ok · 로컬 스택 드릴(R4 · R12) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -185,7 +185,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#220 (2026-09-26)** — PROP-002 D1 Done: `servers/solution/tests/common/mod.rs` `scratch_database()` → `ScratchDb`(삭제는 `Drop` · 패닉에도 남지 않음). 전역 상태를 단언하는 테스트만 이것을 쓴다. 두 번째 소비자 = 1.0.0 마이그레이션 통합본 검증(#197). TASK-195 P1 실사(`tasks/TASK-195_p1_audit.md`) · P2 `realtime.rs`(`f5a089a6` · `[realtime] mode` auto/required/off). **다음 = P3 · P4.** Master 판단 대기 셋 = 조이스틱 등급 · attachment 자리 · 소프트웨어 E-Stop 이 안전 스레드에 안 닿음(실사 §7). Linux 검증 = Docker `rust:1.96-slim` + 볼륨 `probe-rt-target`.
+- **#220 (2026-09-26)** — PROP-002 D1 Done: `servers/solution/tests/common/mod.rs` `scratch_database()` → `ScratchDb`(삭제는 `Drop` · 패닉에도 남지 않음). 전역 상태를 단언하는 테스트만 이것을 쓴다. 두 번째 소비자 = 1.0.0 마이그레이션 통합본 검증(#197). TASK-195 P1 실사(`tasks/TASK-195_p1_audit.md`) · P2 `realtime.rs`(`f5a089a6` · `[realtime] mode` auto/required/off). P3 = 교환 도구(`exchange.rs` · loom) · 운영 코드 잠금 0 · 절대 기한 주기(Linux 드릴 1.000099 s / 1 s). ADR-079 승인(로봇 상태 = 상태 제어 + 알람 제어). **다음 = P3 나머지(`tick_into` · `rtrb` 큐 · 알람 비트맵) → P4.** Master 판단 대기 셋 = 조이스틱 등급 · attachment 자리 · 소프트웨어 E-Stop 이 안전 스레드에 안 닿음(실사 §7). Linux 검증 = Docker `rust:1.96-slim` + 볼륨 `probe-rt-target`.
 - **#219 (2026-09-26)** — 모두 커밋 · 푸시(`[skip ci]`). ~~다음 세션은 PROP-002 D1 A안부터~~(#220 Done): `servers/solution/tests/common/mod.rs` 에 임시 DB 도우미(`TEST_DATABASE_URL` 서버에 새 DB · 마이그레이션 · 끝나면 DROP · DB 없으면 스킵 · `PROBE_REQUIRE_DB` 면 단언) → `auth.rs` 의 `bootstrap_seeder_noops_while_an_active_admin_exists`(경합) · `first_boot_seeds_both_bootstrap_seats`(손으로 만든 임시 DB)를 옮긴다. 측정 = 새 DB + 마이그레이션 81 ≈ 1.4 s. 그 뒤 ④ TASK-195. 미확인 둘: 임무 이름 화면(다음 로컬 스택) · Solution 의 ack → `Refused` 옮김(R5 드릴). 하위 축 수동 호출 = `~/go/bin/grpcurl.exe -plaintext -import-path proto -proto managed_sw.proto`. 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 필요.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
