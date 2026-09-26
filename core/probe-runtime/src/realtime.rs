@@ -207,6 +207,47 @@ pub fn enter_or_stop(class: ThreadClass, shutdown: &ShutdownSignal) {
     }
 }
 
+/// A reading of the monotonic clock, for waits that target an absolute
+/// deadline. Its epoch is arbitrary (boot on Linux), so only differences and
+/// comparisons mean anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MonoTime(std::time::Duration);
+
+impl MonoTime {
+    #[must_use]
+    pub fn now() -> Self {
+        Self(sys::monotonic_now())
+    }
+
+    /// Time from `earlier` to `self`, zero if `earlier` is later.
+    #[must_use]
+    pub fn saturating_since(self, earlier: Self) -> std::time::Duration {
+        self.0.saturating_sub(earlier.0)
+    }
+
+    /// `self` moved back by `d`, stopping at the epoch.
+    #[must_use]
+    pub fn saturating_sub(self, d: std::time::Duration) -> Self {
+        Self(self.0.saturating_sub(d))
+    }
+}
+
+impl std::ops::Add<std::time::Duration> for MonoTime {
+    type Output = Self;
+
+    fn add(self, d: std::time::Duration) -> Self {
+        Self(self.0 + d)
+    }
+}
+
+/// Sleeps until the monotonic clock reaches `deadline`; returns at once if it
+/// already has. On Linux the wait is `clock_nanosleep` with `TIMER_ABSTIME`,
+/// so a preemption between reading the clock and sleeping cannot push the
+/// wake-up later.
+pub fn sleep_until(deadline: MonoTime) {
+    sys::sleep_until(deadline.0);
+}
+
 /// Stack bytes a real-time thread touches on entry, so its first cycles do not
 /// take page faults.
 const STACK_PREFAULT_BYTES: usize = 256 * 1024;
@@ -372,6 +413,43 @@ fn parse_cpu_list(s: &str) -> Result<Vec<usize>, String> {
 )]
 mod sys {
     use std::io;
+    use std::time::Duration;
+
+    pub(super) fn monotonic_now() -> Duration {
+        // SAFETY: `timespec` is plain data, valid when zeroed.
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: `ts` is a valid, writable `timespec`; CLOCK_MONOTONIC always
+        // exists on Linux, so the call cannot fail.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut ts) };
+        Duration::new(
+            u64::try_from(ts.tv_sec).unwrap_or(0),
+            u32::try_from(ts.tv_nsec).unwrap_or(0),
+        )
+    }
+
+    pub(super) fn sleep_until(deadline: Duration) {
+        // SAFETY: `timespec` is plain data, valid when zeroed.
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        ts.tv_sec = libc::time_t::try_from(deadline.as_secs()).unwrap_or(libc::time_t::MAX);
+        ts.tv_nsec = libc::c_long::from(deadline.subsec_nanos());
+        loop {
+            // SAFETY: `ts` outlives the call; a null remainder is allowed with
+            // TIMER_ABSTIME.
+            let rc = unsafe {
+                libc::clock_nanosleep(
+                    libc::CLOCK_MONOTONIC,
+                    libc::TIMER_ABSTIME,
+                    &raw const ts,
+                    std::ptr::null_mut(),
+                )
+            };
+            // A signal interrupts the sleep; the absolute deadline makes the
+            // retry exact.
+            if rc != libc::EINTR {
+                break;
+            }
+        }
+    }
 
     pub(super) fn lock_memory() -> io::Result<()> {
         // SAFETY: mlockall takes flags only and touches no Rust-owned memory.
@@ -429,6 +507,23 @@ mod sys {
 #[cfg(not(target_os = "linux"))]
 mod sys {
     use std::io;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+
+    pub(super) fn monotonic_now() -> Duration {
+        EPOCH.get_or_init(Instant::now).elapsed()
+    }
+
+    /// No absolute sleep here: the remaining time is computed from the same
+    /// deadline, so waits still do not drift, but a preemption before the
+    /// sleep delays the wake-up. Development and simulation only.
+    pub(super) fn sleep_until(deadline: Duration) {
+        if let Some(remaining) = deadline.checked_sub(monotonic_now()) {
+            std::thread::sleep(remaining);
+        }
+    }
 
     fn unsupported() -> io::Error {
         io::Error::new(

@@ -397,7 +397,7 @@ fn device_task_loop(
     state: &SharedDeviceState,
     auto_connect: &AtomicBool,
 ) {
-    let timer = TickTimer::from_ms(config.cycle_interval_ms);
+    let mut timer = TickTimer::from_ms(config.cycle_interval_ms);
     let connect_timeout = Duration::from_millis(config.reconnect.connect_timeout_ms);
     let disconnect_timeout = Duration::from_millis(config.reconnect.disconnect_timeout_ms);
     let mut connect_failures: u32 = 0;
@@ -568,7 +568,7 @@ fn sensor_update_task_loop(
     heartbeat: &Heartbeat,
     state: &SharedDeviceState,
 ) {
-    let timer = TickTimer::from_ms(config.cycle_interval_ms);
+    let mut timer = TickTimer::from_ms(config.cycle_interval_ms);
     state.set(DeviceState::Running);
 
     tracing::info!(task = %config.task_id, "sensor update task started");

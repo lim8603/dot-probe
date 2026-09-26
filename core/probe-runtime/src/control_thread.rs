@@ -317,7 +317,7 @@ fn control_loop(
     nav_goal_tx: cbc::Sender<NavGoalCommand>,
     mut manual_input: crate::joystick_thread::JoystickReader,
 ) {
-    let timer = TickTimer::from_ms(config.interval_ms);
+    let mut timer = TickTimer::from_ms(config.interval_ms);
     let mut runtime = RobotRuntime::new(config.robot_config);
 
     tracing::info!("ControlThread started (interval={}ms)", config.interval_ms);
@@ -459,7 +459,7 @@ fn localization_loop(
     mut tx: WatchSender<LocalizationEstimate>,
     shutdown: ShutdownSignal,
 ) {
-    let timer = TickTimer::from_ms(port.interval_ms());
+    let mut timer = TickTimer::from_ms(port.interval_ms());
     let epoch = std::time::Instant::now();
 
     tracing::info!(
@@ -517,7 +517,7 @@ fn navigation_loop(
     goal_rx: cbc::Receiver<NavGoalCommand>,
     shutdown: ShutdownSignal,
 ) {
-    let timer = TickTimer::from_ms(port.interval_ms());
+    let mut timer = TickTimer::from_ms(port.interval_ms());
     let epoch = std::time::Instant::now();
 
     tracing::info!(
@@ -582,7 +582,7 @@ fn perception_loop(
     mut tx: WatchSender<PerceptionOutput>,
     shutdown: ShutdownSignal,
 ) {
-    let timer = TickTimer::from_ms(port.interval_ms());
+    let mut timer = TickTimer::from_ms(port.interval_ms());
     let epoch = std::time::Instant::now();
 
     tracing::info!(

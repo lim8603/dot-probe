@@ -266,17 +266,24 @@ impl HealthReader {
 
 // ── TickTimer ──────────────────────────────────────────────────────────
 
-/// Fixed-interval tick timer that compensates for execution time.
+/// Fixed-interval tick timer on absolute monotonic deadlines.
+///
+/// Each wait targets the previous deadline plus the interval, so the time a
+/// tick takes, or a late wake-up, never shifts the ticks after it. A tick that
+/// overruns so far that whole intervals were missed resumes at the next
+/// deadline still ahead rather than running the missed ones back to back.
 ///
 /// ```text
 /// loop {
 ///     let started = timer.begin();
 ///     // ... do work ...
-///     timer.wait(started); // sleep for remaining interval
+///     timer.wait(started); // sleep until the next deadline
 /// }
 /// ```
 pub struct TickTimer {
     interval: std::time::Duration,
+    next: Option<crate::realtime::MonoTime>,
+    overruns: u64,
 }
 
 impl TickTimer {
@@ -290,6 +297,8 @@ impl TickTimer {
         assert!(ms > 0, "TickTimer interval must be > 0, got {ms}");
         Self {
             interval: std::time::Duration::from_millis(ms),
+            next: None,
+            overruns: 0,
         }
     }
 
@@ -299,38 +308,39 @@ impl TickTimer {
         Instant::now()
     }
 
-    /// How much of the tick is left after `elapsed` of work, or `None` if the
-    /// work overran it.
+    /// Sleep until this tick's deadline; returns the time since `started`.
     ///
-    /// Split out from [`Self::wait`] so the compensation rule can be asserted
-    /// without a clock. Measuring the sleep only measures the OS scheduler: on
-    /// a shared CI runner that reading is noise, and a 50 ms tick after 10 ms
-    /// of work lands above 45 ms whether or not anything was compensated, so
-    /// such an assertion cannot fail either way.
-    #[must_use]
-    pub fn remaining(&self, elapsed: std::time::Duration) -> Option<std::time::Duration> {
-        self.interval.checked_sub(elapsed)
+    /// The first deadline is one interval after `started`. An overrun is
+    /// counted in [`overruns`](Self::overruns); only the first is logged, so
+    /// an overloaded loop does not also format a log line every tick.
+    pub fn wait(&mut self, started: Instant) -> std::time::Duration {
+        let now = crate::realtime::MonoTime::now();
+        let deadline = self
+            .next
+            .unwrap_or_else(|| now.saturating_sub(started.elapsed()) + self.interval);
+        if now < deadline {
+            crate::realtime::sleep_until(deadline);
+        } else {
+            self.overruns += 1;
+            if self.overruns == 1 {
+                tracing::warn!(
+                    "tick overrun at {:?}; later overruns are counted, not logged",
+                    self.interval
+                );
+            }
+        }
+        self.next = Some(next_deadline(
+            deadline,
+            crate::realtime::MonoTime::now(),
+            self.interval,
+        ));
+        started.elapsed()
     }
 
-    /// Sleep for the remaining interval after work is done.
-    /// Returns the actual elapsed time.
-    ///
-    /// On overrun, yields to avoid starving other threads on the same
-    /// core (especially important when safety and control share a core).
-    // TODO: Replace std::thread::sleep with probe-clock precision sleep
-    // for sub-16ms intervals on Windows (timer resolution ~15.6ms).
-    pub fn wait(&self, started: Instant) -> std::time::Duration {
-        if let Some(remaining) = self.remaining(started.elapsed()) {
-            std::thread::sleep(remaining);
-        } else {
-            tracing::warn!(
-                "tick overrun: {:?} > {:?}",
-                started.elapsed(),
-                self.interval
-            );
-            std::thread::yield_now();
-        }
-        started.elapsed()
+    /// How many ticks overran their deadline.
+    #[must_use]
+    pub fn overruns(&self) -> u64 {
+        self.overruns
     }
 
     /// The configured interval.
@@ -349,6 +359,23 @@ impl TickTimer {
         let ms = self.interval.as_millis() as u64;
         ms
     }
+}
+
+/// The deadline after `deadline`: one interval on, or, when `now` is already
+/// past that, the first deadline on the same grid that is still ahead.
+fn next_deadline(
+    deadline: crate::realtime::MonoTime,
+    now: crate::realtime::MonoTime,
+    interval: std::time::Duration,
+) -> crate::realtime::MonoTime {
+    let next = deadline + interval;
+    if next > now {
+        return next;
+    }
+    let behind = now.saturating_since(deadline).as_nanos();
+    let skipped = behind / interval.as_nanos() + 1;
+    let offset = u64::try_from(interval.as_nanos() * skipped).unwrap_or(u64::MAX);
+    deadline + std::time::Duration::from_nanos(offset)
 }
 
 #[cfg(test)]
@@ -570,36 +597,48 @@ mod tests {
         assert_eq!(timer.interval(), std::time::Duration::from_millis(20));
     }
 
-    /// Compensation is arithmetic, so assert the arithmetic. Sleeping and
-    /// measuring fails on loaded CI runners and cannot fail where it matters:
-    /// 50 ms of interval after 10 ms of work clears a `>= 45 ms` floor whether
-    /// the timer subtracted the work or slept the whole interval.
+    /// Deadlines are arithmetic, so assert the arithmetic: measuring sleeps
+    /// only measures the scheduler.
     #[test]
-    fn tick_timer_compensates_for_work_already_done() {
-        let timer = TickTimer::from_ms(50);
-        assert_eq!(
-            timer.remaining(std::time::Duration::from_millis(10)),
-            Some(std::time::Duration::from_millis(40)),
-            "the 10ms already spent must come off the tick"
-        );
-        // No work done: the whole interval is left.
-        assert_eq!(
-            timer.remaining(std::time::Duration::ZERO),
-            Some(std::time::Duration::from_millis(50))
-        );
+    fn the_next_deadline_stays_on_the_grid() {
+        use crate::realtime::MonoTime;
+        let ms = std::time::Duration::from_millis;
+        let base = MonoTime::now();
+        let interval = ms(10);
+
+        // On time, or late by less than an interval: one interval on, however
+        // long the tick took.
+        assert_eq!(next_deadline(base, base, interval), base + ms(10));
+        assert_eq!(next_deadline(base, base + ms(7), interval), base + ms(10));
+
+        // Late by 25 ms: the deadlines at 10 and 20 are gone, the next is 30.
+        assert_eq!(next_deadline(base, base + ms(25), interval), base + ms(30));
+        // Exactly on a missed boundary still moves strictly ahead.
+        assert_eq!(next_deadline(base, base + ms(20), interval), base + ms(30));
     }
 
-    /// Work that outlasts the tick has nothing left to wait for (`None`);
-    /// finishing exactly on time still leaves a zero remainder.
+    /// Drill, not a gate: 100 ticks of 10 ms with 3 ms of work each must
+    /// end one second after the first began, give or take the last wake-up;
+    /// relative sleeps would add every tick's oversleep to the total.
     #[test]
-    fn tick_timer_reports_overrun_rather_than_a_zero_wait() {
-        let timer = TickTimer::from_ms(50);
-        assert_eq!(
-            timer.remaining(std::time::Duration::from_millis(50)),
-            Some(std::time::Duration::ZERO),
-            "exactly on time still has a (zero) remainder"
+    #[ignore = "timing drill; run on a quiet machine or the real-time target"]
+    fn ticks_do_not_drift() {
+        let mut timer = TickTimer::from_ms(10);
+        let first = Instant::now();
+        for _ in 0..100 {
+            let started = timer.begin();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            timer.wait(started);
+        }
+        let total = first.elapsed();
+        eprintln!(
+            "100 ticks of 10 ms took {total:?}, overruns {}",
+            timer.overruns()
         );
-        assert_eq!(timer.remaining(std::time::Duration::from_millis(51)), None);
+        assert!(
+            total < std::time::Duration::from_millis(1_005),
+            "drifted: {total:?}"
+        );
     }
 
     /// The wall-clock half, kept deliberately loose: it exists only to catch a
@@ -607,7 +646,7 @@ mod tests {
     /// is a bet on how busy the runner is.
     #[test]
     fn tick_timer_wait_returns() {
-        let timer = TickTimer::from_ms(50);
+        let mut timer = TickTimer::from_ms(50);
         let started = timer.begin();
         std::thread::sleep(std::time::Duration::from_millis(10));
         let total = timer.wait(started);

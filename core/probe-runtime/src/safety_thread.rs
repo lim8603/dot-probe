@@ -448,7 +448,7 @@ fn safety_loop(
     mut readers: SafetyReaders,
     brake: Option<BrakeBinding>,
 ) {
-    let timer = TickTimer::from_ms(config.interval_ms);
+    let mut timer = TickTimer::from_ms(config.interval_ms);
     let mut monitor = SafetyMonitor::new();
     if let Err(e) = monitor.set_battery_thresholds(
         config.battery_caution,

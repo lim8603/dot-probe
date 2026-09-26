@@ -332,7 +332,7 @@ fn joystick_loop<J>(
 ) where
     J: JoystickPort + Connectable,
 {
-    let timer = TickTimer::from_ms(config.interval_ms);
+    let mut timer = TickTimer::from_ms(config.interval_ms);
     let connect_timeout = Duration::from_millis(config.connect_timeout_ms);
     let stale_threshold = u64::from(config.stale_ticks);
 
