@@ -18,7 +18,7 @@ use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -304,6 +304,14 @@ struct RefreshRequest {
     refresh_token: String,
 }
 
+/// The console languages a person can choose; must match the console's own list.
+pub const LANGUAGES: [&str; 3] = ["ko", "en", "zh"];
+
+#[derive(Debug, Deserialize)]
+struct LanguageRequest {
+    language: String,
+}
+
 #[derive(Debug, Serialize)]
 struct TokenResponse {
     access_token: String,
@@ -316,6 +324,10 @@ struct TokenResponse {
     user_id: Uuid,
     /// Authenticated user's role, same rationale as `user_id`.
     role: String,
+    /// The language the user reads the console in, so it opens in it. Absent when never
+    /// chosen (the console opens in Korean) and on a refresh, which leaves it alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
 }
 
 /// Row shape needed to authenticate a login attempt. The failure counter is not
@@ -328,6 +340,7 @@ struct AuthRow {
     role: String,
     state: String,
     locked_until: Option<chrono::DateTime<Utc>>,
+    language: Option<String>,
 }
 
 /// Unauthenticated `/auth/*` routes — the only endpoints reachable without a
@@ -343,6 +356,7 @@ pub fn protected_routes() -> Router<AppState> {
     Router::new()
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
+        .route("/auth/me/language", put(set_language))
 }
 
 /// Middleware that rejects any request lacking a valid Bearer access token, so
@@ -675,8 +689,38 @@ fn resolve_client_ip(
 
 /// `GET /api/v1/auth/me` — the authenticated caller's identity, resolved from
 /// the access token (SOL-USR-002, own profile). Requires a valid Bearer token.
-async fn me(user: AuthUser) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "user_id": user.user_id, "role": user.role }))
+async fn me(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<serde_json::Value>> {
+    let language: Option<String> = sqlx::query_scalar("SELECT language FROM users WHERE id = $1")
+        .bind(user.user_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .flatten();
+    Ok(Json(serde_json::json!({
+        "user_id": user.user_id,
+        "role": user.role,
+        "language": language,
+    })))
+}
+
+/// `PUT /api/v1/auth/me/language` — the caller's own console language, kept on their
+/// record so the next sign-in opens in it. Any role; only one's own record.
+async fn set_language(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<LanguageRequest>,
+) -> ApiResult<StatusCode> {
+    if !LANGUAGES.contains(&body.language.as_str()) {
+        return Err(ApiError::Validation(format!(
+            "language must be one of {}",
+            LANGUAGES.join(" / ")
+        )));
+    }
+    sqlx::query("UPDATE users SET language = $2, updated_at = now() WHERE id = $1")
+        .bind(user.user_id)
+        .bind(&body.language)
+        .execute(&state.pool)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Build the access + refresh token pair for an authenticated user.
@@ -688,6 +732,7 @@ fn issue_tokens(config: &AuthConfig, user_id: Uuid, role: &str) -> ApiResult<Tok
         expires_in: config.access_ttl_secs,
         user_id,
         role: role.to_owned(),
+        language: None,
     })
 }
 
@@ -703,7 +748,7 @@ async fn login(
     let invalid = || ApiError::Unauthorized("invalid username or password".to_owned());
 
     let Some(row) = sqlx::query_as::<_, AuthRow>(
-        "SELECT id, password_hash, role, state, locked_until
+        "SELECT id, password_hash, role, state, locked_until, language
          FROM users WHERE username = $1",
     )
     .bind(&body.username)
@@ -796,7 +841,9 @@ async fn login(
     )
     .await?;
 
-    Ok(Json(issue_tokens(&state.auth, row.id, &row.role)?))
+    let mut tokens = issue_tokens(&state.auth, row.id, &row.role)?;
+    tokens.language = row.language;
+    Ok(Json(tokens))
 }
 
 /// `POST /api/v1/auth/refresh` — exchange a valid refresh token for a fresh

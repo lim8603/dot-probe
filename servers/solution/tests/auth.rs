@@ -653,3 +653,61 @@ async fn reserved_usernames_are_rejected() {
     )
     .await;
 }
+
+/// A person's console language is kept on their record: the next sign-in and `/me` carry
+/// it, a refresh leaves it alone, and only the console's languages are taken.
+#[tokio::test]
+async fn a_user_keeps_the_language_they_chose() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let username = common::name("lang");
+    create_user(&app, &username, "s3cret-pw", "Operator").await;
+    let login = || {
+        send(
+            &app,
+            "POST",
+            "/api/v1/auth/login",
+            Some(json!({ "username": username, "password": "s3cret-pw" })),
+            None,
+        )
+    };
+
+    let (_, tokens) = login().await;
+    assert!(tokens.get("language").is_none(), "never chosen: {tokens}");
+    let access = tokens["access_token"].as_str().expect("access").to_owned();
+
+    let (status, _) = send(
+        &app,
+        "PUT",
+        "/api/v1/auth/me/language",
+        Some(json!({ "language": "en" })),
+        Some(&access),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, me) = send(&app, "GET", "/api/v1/auth/me", None, Some(&access)).await;
+    assert_eq!(me["language"], "en");
+    let (_, again) = login().await;
+    assert_eq!(again["language"], "en");
+
+    let (status, _) = send(
+        &app,
+        "PUT",
+        "/api/v1/auth/me/language",
+        Some(json!({ "language": "fr" })),
+        Some(&access),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}");
+    let (status, _) = send(
+        &app,
+        "PUT",
+        "/api/v1/auth/me/language",
+        Some(json!({ "language": "en" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
