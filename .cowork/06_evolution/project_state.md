@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋) · 다음 = **④ TASK-195 P1~P4** · PROP-002 D1 · D2 · D3 Done(#220 · #219) · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋) · 다음 = **④ TASK-195 P3 · P4**(P1 · P2 Done #220) · PROP-002 D1 · D2 · D3 Done(#220 · #219) · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
 | 상태 | **Green — #219(2026-09-26)**: fmt · clippy `-D warnings` · fleet 494 · Solution 385(`PROBE_REQUIRE_DB=1`) · agent 123 · order-sim 66 · tsc · eslint · vitest 376 · e2e 134(L2 때) · `cargo deny` licenses · bans · sources ok · 로컬 스택 드릴(R4 · R12) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -80,7 +80,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#219 · 스케줄 확정)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → ~~③ PROP-002 D1 = A안~~ ✅(#220 공용 임시 DB 도우미 `scratch_database()` · 두 테스트) → **④ TASK-195 P1~P4** ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
+**▶ 다음 (#219 · 스케줄 확정)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → ~~③ PROP-002 D1 = A안~~ ✅(#220 공용 임시 DB 도우미 `scratch_database()` · 두 테스트) → **④ TASK-195** ~~P1 실사 · P2 프로세스 설정~~ ✅(#220) → **P3 잠금 없는 교환 · P4 강제 장치** ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -185,7 +185,7 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
-- **#220 (2026-09-26)** — PROP-002 D1 Done: `servers/solution/tests/common/mod.rs` `scratch_database()` → `ScratchDb`(삭제는 `Drop` · 패닉에도 남지 않음). 전역 상태를 단언하는 테스트만 이것을 쓴다. 두 번째 소비자 = 1.0.0 마이그레이션 통합본 검증(#197). **다음 = ④ TASK-195 P1~P4.**
+- **#220 (2026-09-26)** — PROP-002 D1 Done: `servers/solution/tests/common/mod.rs` `scratch_database()` → `ScratchDb`(삭제는 `Drop` · 패닉에도 남지 않음). 전역 상태를 단언하는 테스트만 이것을 쓴다. 두 번째 소비자 = 1.0.0 마이그레이션 통합본 검증(#197). TASK-195 P1 실사(`tasks/TASK-195_p1_audit.md`) · P2 `realtime.rs`(`f5a089a6` · `[realtime] mode` auto/required/off). **다음 = P3 · P4.** Master 판단 대기 셋 = 조이스틱 등급 · attachment 자리 · 소프트웨어 E-Stop 이 안전 스레드에 안 닿음(실사 §7). Linux 검증 = Docker `rust:1.96-slim` + 볼륨 `probe-rt-target`.
 - **#219 (2026-09-26)** — 모두 커밋 · 푸시(`[skip ci]`). ~~다음 세션은 PROP-002 D1 A안부터~~(#220 Done): `servers/solution/tests/common/mod.rs` 에 임시 DB 도우미(`TEST_DATABASE_URL` 서버에 새 DB · 마이그레이션 · 끝나면 DROP · DB 없으면 스킵 · `PROBE_REQUIRE_DB` 면 단언) → `auth.rs` 의 `bootstrap_seeder_noops_while_an_active_admin_exists`(경합) · `first_boot_seeds_both_bootstrap_seats`(손으로 만든 임시 DB)를 옮긴다. 측정 = 새 DB + 마이그레이션 81 ≈ 1.4 s. 그 뒤 ④ TASK-195. 미확인 둘: 임무 이름 화면(다음 로컬 스택) · Solution 의 ack → `Refused` 옮김(R5 드릴). 하위 축 수동 호출 = `~/go/bin/grpcurl.exe -plaintext -import-path proto -proto managed_sw.proto`. 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 필요.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
