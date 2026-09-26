@@ -565,11 +565,16 @@ async fn control_one(
     if !ack.accepted {
         // The agent knows why it refused (busy, safety condition unmet). Pass it through; rewording
         // it would lose what the operator has to wait for.
-        return Err(ApiError::Conflict(if ack.error_message.is_empty() {
-            "the software refused the request".to_owned()
-        } else {
-            ack.error_message
-        }));
+        return Err(ApiError::Refused(Box::new(crate::error::Refusal {
+            message: if ack.error_message.is_empty() {
+                "the software refused the request".to_owned()
+            } else {
+                ack.error_message
+            },
+            code: ack.reason_code,
+            params: ack.reason_params.into_iter().collect(),
+            retry_after_secs: ack.retry_after_secs,
+        })));
     }
 
     // A request being accepted is not the state having changed; ask again and record that.
