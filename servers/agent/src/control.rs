@@ -309,9 +309,13 @@ impl AgentControl {
                     tracing::error!(%package, code = ?death.code, "agent: crash loop — no more restarts");
                     self.roll_back_on_its_own(package).await;
                 }
-                Verdict::Leave => {
-                    tracing::info!(%package, code = ?death.code, "agent: ended on its own");
+                Verdict::Leave if death.code == Some(0) => {
+                    tracing::info!(%package, "agent: ended on its own");
                 }
+                Verdict::Leave => tracing::warn!(
+                    %package, code = ?death.code,
+                    "agent: died on its own — left stopped, the restart option is off"
+                ),
             }
         }
         self.supervisor.restart_due().await;
