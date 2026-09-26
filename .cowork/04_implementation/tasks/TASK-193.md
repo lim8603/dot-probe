@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#218)** — 결정 모두 확정 · 다음 = R1~R4 · R12(단일 호스트) · R0 Done(`637287da`) |
+| 상태 | **In Progress (#218)** — 결정 모두 확정 · R0 · R1 Done · 다음 = R2 · R3 · R4 · R12 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
@@ -323,7 +323,7 @@ D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 �
 | # | 범위 | 게이트 |
 |---|---|---|
 | R0 ✅ | 부팅 월드 없이 복원된 일이 있을 때 인계 월드가 예약으로만 들어가던 결함 — `637287da` | 코어 테스트(옛 코드 실패 확인) |
-| R1 | 실행 기록 표 · 부팅 ① 기록 · 비정상 종료 알람 | 원장 스위트 |
+| R1 ✅ #218 | 실행 기록 표(`0002_fleet_runs`) · 부팅 ① 기록(부팅 때 · 늦게 닿을 때) · 비정상 종료 알람 `fleet_unclean_stop` · `fleet-epoch` = 실행 epoch — 실물 두 번 기동(강제 종료 사이)으로 확인. 서비스 상태 기록(`note_service`)은 소비자인 R3 과 함께 · 적재물 기한 앵커는 R1b | 원장 스위트 |
 | R2 | 부팅 단계 상태 기계 · 인계 전 접수 `UNAVAILABLE` · claim window 를 인계 시각부터 · `GET /status` | fleet serve 스위트 · 재시작 드릴 |
 | R3 | 인계 요청 — proto `RequestHandover` · Solution 응답(Running → `InitFleet` · Stopping → + `ShutdownFleet` · 없음) · 재시도 · 기한 | Solution · Fleet 스위트 · e2e |
 | R4 | 종료 시퀀스 — 신호(Unix · Windows 서비스) · 접수 닫기 · outbox 비우기 · 깨끗한 종료 기록 · 기한 | 스위트 · 로컬 스택 드릴(정상 종료 / kill 둘 다) |
