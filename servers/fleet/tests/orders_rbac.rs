@@ -91,6 +91,7 @@ async fn serve_orders_through(intake: Intake, handed_on: Arc<AtomicUsize>) -> u1
         ReplaySources::default(),
         commands,
         intake,
+        probe_fleet_server::serve::RunInfo::default(),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

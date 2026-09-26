@@ -245,13 +245,26 @@ fn resume_held_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn settle_held_doc() {}
 
+/// `GET /status` — where this fleet run stands in its boot sequence
+/// (TASK-193). Any access token reads.
+#[utoipa::path(
+    get,
+    path = "/status",
+    responses(
+        (status = 200, description = "Boot phase, epoch, host and the solution served.", body = wire::FleetRunStatus),
+        (status = 401, description = "Missing, invalid, or non-access bearer token")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn status_doc() {}
+
 /// Aggregated contract for the realtime channel: the WebSocket fanout payloads
 /// plus the Live-Rewind replay reads.
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/orders/held` lists the orders held because their robot may carry the payload, and `/orders/{id}/resume` · `/orders/{id}/settle` release them (TASK-169). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/orders/held` lists the orders held because their robot may carry the payload, and `/orders/{id}/resume` · `/orders/{id}/settle` release them (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -266,7 +279,8 @@ fn settle_held_doc() {}
         world_withdraw_doc,
         held_orders_doc,
         resume_held_doc,
-        settle_held_doc
+        settle_held_doc,
+        status_doc
     ),
     components(schemas(
         wire::FleetUpdate,
@@ -294,7 +308,9 @@ fn settle_held_doc() {}
         wire::HeldOrder,
         wire::SettleHeldOrder,
         wire::HeldOrderSettled,
-        wire::HeldOrderResumed
+        wire::HeldOrderResumed,
+        wire::BootPhase,
+        wire::FleetRunStatus
     ))
 )]
 pub struct ApiDoc;
@@ -335,6 +351,8 @@ mod tests {
             "SettleHeldOrder",
             "HeldOrderSettled",
             "HeldOrderResumed",
+            "BootPhase",
+            "FleetRunStatus",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
@@ -358,6 +376,7 @@ mod tests {
             "/orders/held",
             "/orders/{id}/resume",
             "/orders/{id}/settle",
+            "/status",
         ] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");
         }

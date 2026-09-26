@@ -304,6 +304,8 @@ pub struct FleetRuntime {
     /// since the world and job templates are one per fleet. `None` until a
     /// solution starts after boot.
     serving: Option<String>,
+    /// Set while the boot waits for its solution's handover (TASK-193 ②).
+    handover: Option<HandoverWait>,
     /// Content hash of the world this fleet runs on (ADR-039 Amendment 4). `None`
     /// for no world, or a boot world read from a file that carries no hash.
     world_hash: Option<String>,
@@ -362,6 +364,31 @@ pub enum FleetSignal {
         /// The solution that stopped.
         solution_id: String,
     },
+}
+
+/// Where a fleet run stands, as `GET /status` and the order intake read it
+/// (TASK-193).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunState {
+    /// Boot phase.
+    pub phase: crate::wire::BootPhase,
+    /// The solution served, once one has handed over.
+    pub serving_solution: Option<String>,
+    /// The handover is past its deadline and still awaited.
+    pub handover_overdue: bool,
+}
+
+/// Alarm code of a fleet still waiting for its handover past the deadline.
+pub const HANDOVER_OVERDUE_CODE: &str = "fleet_handover_overdue";
+
+/// A boot waiting for its solution's handover, timed on the monotonic clock.
+#[derive(Debug)]
+struct HandoverWait {
+    since: std::time::Instant,
+    deadline: Duration,
+    /// A boot world is there to go on with once the deadline passes.
+    boot_world: bool,
+    overdue: bool,
 }
 
 /// Where the fleet stands with the solution it serves after `ShutdownFleet`.
@@ -488,6 +515,7 @@ impl FleetRuntime {
             signal_tx: None,
             stop: None,
             serving: None,
+            handover: None,
             world_hash: None,
             reserved_hash: None,
             _fast_path: fast_path,
@@ -965,7 +993,72 @@ impl FleetRuntime {
         self.stop = None;
         self.serving = Some(owner.to_owned());
         self.core.resume_service();
+        self.end_handover();
         Ok(())
+    }
+
+    /// Wait for the solution's handover before taking orders or assigning work
+    /// (TASK-193 ②). Past `deadline` a fleet with a `boot_world` goes on with
+    /// it; one without raises [`HANDOVER_OVERDUE_CODE`] and keeps waiting — it
+    /// has nothing to serve with. Call before [`restore`](Self::restore).
+    pub fn await_handover(&mut self, deadline: Duration, boot_world: bool) {
+        self.core.await_handover();
+        self.handover = Some(HandoverWait {
+            since: std::time::Instant::now(),
+            deadline,
+            boot_world,
+            overdue: false,
+        });
+    }
+
+    fn end_handover(&mut self) {
+        if let Some(wait) = self.handover.take()
+            && wait.overdue
+        {
+            tracing::info!(
+                waited_s = wait.since.elapsed().as_secs(),
+                "the handover came in after its deadline"
+            );
+        }
+        self.core.end_handover();
+    }
+
+    fn watch_handover(&mut self) {
+        let Some(wait) = &mut self.handover else {
+            return;
+        };
+        if wait.overdue || wait.since.elapsed() < wait.deadline {
+            return;
+        }
+        let secs = wait.deadline.as_secs();
+        if wait.boot_world {
+            tracing::warn!("no handover within {secs} s: going on with the boot world");
+            self.end_handover();
+            return;
+        }
+        wait.overdue = true;
+        let message = format!(
+            "관제가 솔루션 인계를 {secs}초 넘게 기다리고 있습니다 — 인계 전에는 주문을 받지 않고 작업을 할당하지 않습니다"
+        );
+        tracing::warn!("{message}");
+        self.core.raise_fleet_alarm(HANDOVER_OVERDUE_CODE, message);
+    }
+
+    /// Where this run stands in its boot sequence.
+    #[must_use]
+    pub fn run_state(&self) -> RunState {
+        let phase = if self.core.awaiting_handover() {
+            crate::wire::BootPhase::AwaitingHandover
+        } else if self.core.reclaiming() {
+            crate::wire::BootPhase::Reclaiming
+        } else {
+            crate::wire::BootPhase::Serving
+        };
+        RunState {
+            phase,
+            serving_solution: self.serving.clone(),
+            handover_overdue: self.handover.as_ref().is_some_and(|w| w.overdue),
+        }
     }
 
     /// Whether a stop from `owner` is a stop of the fleet. Before any solution
@@ -1423,6 +1516,7 @@ impl FleetRuntime {
             input.task_events = events_by_robot.remove(&input.robot_id).unwrap_or_default();
         }
 
+        self.watch_handover();
         let decision = self.core.begin_tick(&inputs);
         self.settle_world_swap();
         for robot in &decision.resumed {
@@ -1622,6 +1716,64 @@ mod tests {
         ))
         .expect("demo world");
         crate::world_install::world_install(&model, Some(hash.to_owned()))
+    }
+
+    fn overdue_alarms(rt: &mut FleetRuntime) -> usize {
+        rt.take_events()
+            .iter()
+            .filter(|e| {
+                matches!(e, probe_event::ProbeEvent::AlarmRaised { alarm_code, .. }
+                    if alarm_code == HANDOVER_OVERDUE_CODE)
+            })
+            .count()
+    }
+
+    /// A boot with a Solution waits for its handover; the solution starting
+    /// ends the wait.
+    #[tokio::test]
+    async fn the_handover_ends_the_wait() {
+        use crate::wire::BootPhase;
+        let mut rt = runtime();
+        rt.await_handover(Duration::from_secs(30), false);
+        rt.tick().await;
+        assert_eq!(rt.run_state().phase, BootPhase::AwaitingHandover);
+
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        let state = rt.run_state();
+        assert_eq!(state.phase, BootPhase::Serving);
+        assert_eq!(state.serving_solution.as_deref(), Some("sol-1"));
+    }
+
+    /// Past the deadline a fleet with no world of its own has nothing to serve
+    /// with: it says so once and keeps waiting.
+    #[tokio::test]
+    async fn past_the_deadline_without_a_boot_world_the_fleet_keeps_waiting_and_says_so() {
+        use crate::wire::BootPhase;
+        let mut rt = runtime();
+        rt.await_handover(Duration::ZERO, false);
+        rt.tick().await;
+        rt.tick().await;
+        let state = rt.run_state();
+        assert_eq!(state.phase, BootPhase::AwaitingHandover);
+        assert!(state.handover_overdue);
+        assert_eq!(overdue_alarms(&mut rt), 1, "raised once, not every tick");
+
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        assert!(!rt.run_state().handover_overdue);
+    }
+
+    /// Past the deadline a fleet with a boot world goes on with it.
+    #[tokio::test]
+    async fn past_the_deadline_a_boot_world_is_gone_on_with() {
+        use crate::wire::BootPhase;
+        let mut rt = runtime();
+        rt.install_world(demo_world("boot"));
+        rt.await_handover(Duration::ZERO, true);
+        rt.tick().await;
+        let state = rt.run_state();
+        assert_eq!(state.phase, BootPhase::Serving);
+        assert_eq!(state.serving_solution, None);
+        assert_eq!(overdue_alarms(&mut rt), 0);
     }
 
     /// An idle fleet takes the world at once; the same world again costs nothing.

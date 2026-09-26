@@ -120,6 +120,7 @@ async fn serve() -> (u16, Known) {
         ReplaySources::default(),
         commands,
         probe_fleet_server::ledger::Intake::Volatile,
+        probe_fleet_server::serve::RunInfo::default(),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

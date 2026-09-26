@@ -30,7 +30,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use probe_event::ProbeEvent;
@@ -262,6 +262,8 @@ pub struct FleetServerHandle {
     /// Connects a robot that declares the `conduit` channel; `None` when this
     /// fleet runs no conduit broker.
     pub conduit: Option<ConduitConnector>,
+    /// Where the run stands in its boot sequence, as of the last tick.
+    pub status: watch::Receiver<crate::runtime::RunState>,
 }
 
 /// Opens a conduit channel to one robot, addressed by its master-data id
@@ -313,6 +315,15 @@ pub fn spawn_fleet_loop(
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ServerCommand>(COMMAND_BUFFER);
     let (upd_tx, _) = broadcast::channel::<FleetUpdate>(UPDATE_BUFFER);
     let updates = upd_tx.clone();
+    let (status_tx, status) = watch::channel(runtime.run_state());
+    let publish_status = move |runtime: &FleetRuntime| {
+        status_tx.send_if_modified(|current| {
+            let now = runtime.run_state();
+            let changed = *current != now;
+            *current = now;
+            changed
+        });
+    };
     if outbox.is_some() {
         runtime.retire_on_commit();
     }
@@ -365,6 +376,7 @@ pub fn spawn_fleet_loop(
                     Err(mpsc::error::TryRecvError::Disconnected) => break 'run,
                 }
             }
+            publish_status(&runtime);
 
             // Before the ticks: the last iteration has described its events.
             let committed = outbox
@@ -388,6 +400,7 @@ pub fn spawn_fleet_loop(
             if let Some(outbox) = &mut outbox {
                 outbox.offer(runtime.order_ledger_rows());
             }
+            publish_status(&runtime);
 
             // Taken, not read: the fan-out is the log's only reader here, and a
             // log kept whole would grow for the life of the process.
@@ -496,6 +509,7 @@ pub fn spawn_fleet_loop(
         commands: cmd_tx,
         updates: upd_tx,
         conduit: None,
+        status,
     }
 }
 
@@ -937,6 +951,9 @@ pub struct OrderGrpc {
     ///
     /// [`stream_order_status`]: OrderService::stream_order_status
     fleet_epoch: String,
+    /// The boot phase; orders are refused `UNAVAILABLE` before the handover.
+    /// `None` takes orders from the start.
+    status: Option<watch::Receiver<crate::runtime::RunState>>,
 }
 
 impl OrderGrpc {
@@ -947,7 +964,21 @@ impl OrderGrpc {
             host,
             intake,
             fleet_epoch: Uuid::new_v4().to_string(),
+            status: None,
         }
+    }
+
+    /// The same, taking orders only once the boot phase does.
+    #[must_use]
+    pub fn with_status(mut self, status: watch::Receiver<crate::runtime::RunState>) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    fn starting(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|s| !s.borrow().phase.takes_orders())
     }
 
     /// The same, answering under `epoch` — the one the run record holds.
@@ -974,6 +1005,9 @@ impl OrderGrpc {
 /// different live order. Stable: upstreams match on the prefix.
 pub const DUPLICATE_ORDER_MESSAGE: &str =
     "DUPLICATE_ORDER: external id already names a different live order";
+
+/// The `UNAVAILABLE` message for an order that arrives before the handover.
+pub const STARTING_MESSAGE: &str = "fleet is starting: waiting for its solution's handover";
 
 /// The `UNAVAILABLE` message when an order cannot be written to the ledger.
 pub const LEDGER_UNAVAILABLE_MESSAGE: &str = "order ledger unavailable";
@@ -1186,6 +1220,9 @@ impl OrderService for OrderGrpc {
         &self,
         request: Request<SubmitOrderRequest>,
     ) -> Result<Response<SubmitOrderResponse>, Status> {
+        if self.starting() {
+            return Err(Status::unavailable(STARTING_MESSAGE));
+        }
         let req = request.into_inner();
         // The upstream's own id rides in the envelope's correlation id when it
         // sets one; otherwise we mint one so status can still be looked up.
@@ -2298,6 +2335,32 @@ struct WsState {
     commands: mpsc::Sender<ServerCommand>,
     /// Where `POST /orders` writes an order before handing it on (ADR-077).
     intake: crate::ledger::Intake,
+    /// This run: `GET /status`, and `POST /orders` closed before the handover.
+    run: RunInfo,
+}
+
+/// This fleet run as the REST surface reports it (TASK-193).
+#[derive(Clone)]
+pub struct RunInfo {
+    /// Boot phase and service, as of the last tick.
+    pub status: watch::Receiver<crate::runtime::RunState>,
+    /// The run's epoch.
+    pub epoch: Uuid,
+}
+
+impl Default for RunInfo {
+    /// A run in service from the start, as a fleet without a boot sequence is.
+    fn default() -> Self {
+        let (_, status) = watch::channel(crate::runtime::RunState {
+            phase: crate::wire::BootPhase::Serving,
+            serving_solution: None,
+            handover_overdue: false,
+        });
+        Self {
+            status,
+            epoch: Uuid::nil(),
+        }
+    }
 }
 
 /// Build the axum router: `GET /ws` (the fanout endpoint), the replay reads
@@ -2320,9 +2383,11 @@ pub fn ws_router(
     replay: ReplaySources,
     commands: mpsc::Sender<ServerCommand>,
     intake: crate::ledger::Intake,
+    run: RunInfo,
 ) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
+        .route("/status", get(status_handler).options(rewind_preflight))
         .route(
             "/rewind/manifest",
             get(rewind_manifest_handler).options(rewind_preflight),
@@ -2381,7 +2446,29 @@ pub fn ws_router(
             retention: replay.retention,
             commands,
             intake,
+            run,
         })
+}
+
+/// `GET /status` — where this run stands in its boot sequence (TASK-193). Any
+/// access token reads; the host's agent and a clustering monitor watch it.
+async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    let run = state.run.status.borrow().clone();
+    with_cors(
+        axum::Json(crate::wire::FleetRunStatus {
+            phase: run.phase,
+            epoch: state.run.epoch.to_string(),
+            host: crate::ledger::host_name(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            serving_solution: run.serving_solution,
+            handover_overdue: run.handover_overdue,
+        })
+        .into_response(),
+    )
 }
 
 /// CORS for the REST routes — the console is served from another origin (vite
@@ -2957,6 +3044,9 @@ async fn submit_order_handler(
             return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
         }
     };
+    if !state.run.status.borrow().phase.takes_orders() {
+        return with_cors((StatusCode::SERVICE_UNAVAILABLE, STARTING_MESSAGE).into_response());
+    }
     let axum::Json(body) = match body {
         Ok(body) => body,
         Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
@@ -3666,7 +3756,9 @@ pub async fn serve(
             handle.conduit.clone(),
         ))
         .add_service(OrderServiceServer::new(
-            OrderGrpc::new(orders.queue, orders.intake.clone()).with_epoch(orders.epoch),
+            OrderGrpc::new(orders.queue, orders.intake.clone())
+                .with_epoch(orders.epoch)
+                .with_status(handle.status.clone()),
         ))
         .serve(grpc_addr);
 
@@ -3676,6 +3768,10 @@ pub async fn serve(
         replay,
         handle.commands.clone(),
         orders.intake,
+        RunInfo {
+            status: handle.status.clone(),
+            epoch: orders.epoch,
+        },
     );
 
     tokio::select! {
@@ -3717,6 +3813,7 @@ mod order_stream_tests {
             host: host.clone(),
             intake: crate::ledger::Intake::Volatile,
             fleet_epoch: Uuid::new_v4().to_string(),
+            status: None,
         };
         (host, service)
     }
@@ -3836,6 +3933,46 @@ mod order_stream_tests {
         // second frame ready immediately.
         let more = tokio::time::timeout(std::time::Duration::from_millis(50), stream.next()).await;
         assert!(more.is_err(), "the other order must not be on this stream");
+    }
+
+    /// Before the handover an order is refused `UNAVAILABLE` — the upstream
+    /// resends it, and it is not counted as refused — and taken once the boot
+    /// phase opens.
+    #[tokio::test]
+    async fn an_order_before_the_handover_is_unavailable_then_taken() {
+        let (host, service) = service();
+        let (phase, status) = watch::channel(crate::runtime::RunState {
+            phase: crate::wire::BootPhase::AwaitingHandover,
+            serving_solution: None,
+            handover_overdue: false,
+        });
+        let service = service.with_status(status);
+        let order = || {
+            Request::new(SubmitOrderRequest {
+                envelope: None,
+                order_source: "ORDER_SIM".to_owned(),
+                kind: ProtoOrderKind::JobTemplate as i32,
+                source_zone_id: String::new(),
+                dest_zone_id: String::new(),
+                payload_type: String::new(),
+                priority: 0,
+                extra_json: String::new(),
+                steps: Vec::new(),
+                template_id: "JT-01".to_owned(),
+                template_bindings: std::collections::HashMap::new(),
+                release_id: String::new(),
+                robots: Vec::new(),
+            })
+        };
+
+        let refused = service.submit_order(order()).await.expect_err("starting");
+        assert_eq!(refused.code(), tonic::Code::Unavailable);
+        assert_eq!(refused.message(), STARTING_MESSAGE);
+        assert!(host.clone().poll_orders().expect("poll").is_empty());
+
+        phase.send_modify(|s| s.phase = crate::wire::BootPhase::Reclaiming);
+        service.submit_order(order()).await.expect("taken");
+        assert_eq!(host.clone().poll_orders().expect("poll").len(), 1);
     }
 
     /// The gRPC wire for a `JobTemplate` order: kind + `template_id` + bindings

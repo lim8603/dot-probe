@@ -932,6 +932,46 @@ pub struct RetentionUpdate {
     pub rewind_retention_hours: u64,
 }
 
+/// Where a fleet run stands in its boot sequence (TASK-193). Before the
+/// handover no order is taken; the process is not listening while it loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BootPhase {
+    /// Waiting for its solution's handover: robots report, nothing is assigned,
+    /// and orders are refused `UNAVAILABLE` for the upstream to resend.
+    AwaitingHandover,
+    /// Handed over and taking orders; restored work waits for its robots to
+    /// reclaim it within the claim window.
+    Reclaiming,
+    /// In service.
+    Serving,
+}
+
+impl BootPhase {
+    /// Whether orders are taken.
+    #[must_use]
+    pub fn takes_orders(self) -> bool {
+        !matches!(self, Self::AwaitingHandover)
+    }
+}
+
+/// `GET /status`: where this fleet run stands (TASK-193).
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct FleetRunStatus {
+    /// Boot phase.
+    pub phase: BootPhase,
+    /// This run's epoch: the run record's key and the `fleet-epoch` header.
+    pub epoch: String,
+    /// The host it runs on.
+    pub host: String,
+    /// Fleet build version.
+    pub version: String,
+    /// The solution it serves, once one has handed over.
+    pub serving_solution: Option<String>,
+    /// The handover is past its deadline and the fleet still waits for it.
+    pub handover_overdue: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

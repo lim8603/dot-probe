@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/orders/held` lists the orders held because their robot may carry the payload, and `/orders/{id}/resume` · `/orders/{id}/settle` release them (TASK-169). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/orders/held` lists the orders held because their robot may carry the payload, and `/orders/{id}/resume` · `/orders/{id}/settle` release them (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -281,6 +281,28 @@
         }
       }
     },
+    "/status": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /status` — where this fleet run stands in its boot sequence\n(TASK-193). Any access token reads.",
+        "operationId": "status_doc",
+        "responses": {
+          "200": {
+            "description": "Boot phase, epoch, host and the solution served.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetRunStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          }
+        }
+      }
+    },
     "/timeline/list": {
       "get": {
         "tags": [],
@@ -526,6 +548,15 @@
           }
         }
       },
+      "BootPhase": {
+        "type": "string",
+        "description": "Where a fleet run stands in its boot sequence (TASK-193). Before the\nhandover no order is taken; the process is not listening while it loads.",
+        "enum": [
+          "awaiting_handover",
+          "reclaiming",
+          "serving"
+        ]
+      },
       "ChargerLive": {
         "type": "object",
         "description": "One charge station's live state for the console's equipment status colouring.",
@@ -627,6 +658,46 @@
             "format": "int64",
             "description": "Sim-time of the event (ms) — the timeline ordering key.",
             "minimum": 0
+          }
+        }
+      },
+      "FleetRunStatus": {
+        "type": "object",
+        "description": "`GET /status`: where this fleet run stands (TASK-193).",
+        "required": [
+          "phase",
+          "epoch",
+          "host",
+          "version",
+          "handover_overdue"
+        ],
+        "properties": {
+          "epoch": {
+            "type": "string",
+            "description": "This run's epoch: the run record's key and the `fleet-epoch` header."
+          },
+          "handover_overdue": {
+            "type": "boolean",
+            "description": "The handover is past its deadline and the fleet still waits for it."
+          },
+          "host": {
+            "type": "string",
+            "description": "The host it runs on."
+          },
+          "phase": {
+            "$ref": "#/components/schemas/BootPhase",
+            "description": "Boot phase."
+          },
+          "serving_solution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The solution it serves, once one has handed over."
+          },
+          "version": {
+            "type": "string",
+            "description": "Fleet build version."
           }
         }
       },

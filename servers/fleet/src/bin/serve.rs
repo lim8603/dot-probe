@@ -1030,6 +1030,39 @@ fn wire_world(runtime: &mut FleetRuntime, model: &WorldModel) {
     );
 }
 
+/// How long a boot waits for its solution's handover before it raises an alarm
+/// (or, with a boot world, goes on with it).
+const DEFAULT_HANDOVER_DEADLINE_SECS: u64 = 30;
+
+/// Fleet → Solution: forward update-ready and release signals, wired only when
+/// `FLEET_SOLUTION_SIGNAL_ADDR` names a Solution (otherwise they drop). A fleet
+/// with a Solution waits for its handover at every boot (TASK-193 ②).
+fn wire_solution(
+    runtime: FleetRuntime,
+    boot_world: bool,
+) -> Result<FleetRuntime, Box<dyn std::error::Error + Send + Sync>> {
+    let Some(tx) = spawn_signal_forwarder() else {
+        return Ok(runtime);
+    };
+    let mut runtime = runtime.with_signal_sink(tx);
+    let deadline_s = env_positive_u64(
+        "FLEET_HANDOVER_DEADLINE_SECS",
+        DEFAULT_HANDOVER_DEADLINE_SECS,
+        "seconds",
+    )?;
+    runtime.await_handover(Duration::from_secs(deadline_s), boot_world);
+    let then = if boot_world {
+        ", then the boot world"
+    } else {
+        ""
+    };
+    println!(
+        "boot: waiting for the solution's handover, alarm after {deadline_s} s{then} \
+         (FLEET_HANDOVER_DEADLINE_SECS)"
+    );
+    Ok(runtime)
+}
+
 /// Env naming Solution's fleet-signal endpoint. Absent = no Solution wired, so
 /// update-ready signals are dropped (a fleet can run alone).
 const ENV_SOLUTION_SIGNAL_ADDR: &str = "FLEET_SOLUTION_SIGNAL_ADDR";
@@ -1159,18 +1192,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // embed.
     let conduit = wire_conduit_robots(&mut runtime)?;
 
+    // Before the restore, so the claim window of restored work starts at the
+    // handover.
+    let mut runtime = wire_solution(runtime, world.is_some())?;
+
     // One per boot: the run record's key and the `fleet-epoch` an upstream sees.
     let epoch = Uuid::new_v4();
     let (intake, late_ledger) = order_intake().await?;
     let (order_host, outbox) = wire_order_host(&mut runtime, &intake);
     restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);
-
-    // Fleet → Solution: forward update-ready signals. Wired only when
-    // `FLEET_SOLUTION_SIGNAL_ADDR` names a Solution; otherwise signals drop.
-    if let Some(tx) = spawn_signal_forwarder() {
-        runtime = runtime.with_signal_sink(tx);
-    }
 
     // Intake guard sized to the site (ADR-043): the default fits the demo, but at
     // 300 robots a fixed 200 is a guard smaller than the fleet it guards, and

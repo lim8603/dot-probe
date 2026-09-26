@@ -135,6 +135,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /status` — where this fleet run stands in its boot sequence
+         *     (TASK-193). Any access token reads.
+         */
+        get: operations["status_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/timeline/list": {
         parameters: {
             query?: never;
@@ -275,6 +295,12 @@ export interface components {
             /** @description What raised it — the robot's runtime id, as a string. */
             source: string;
         };
+        /**
+         * @description Where a fleet run stands in its boot sequence (TASK-193). Before the
+         *     handover no order is taken; the process is not listening while it loads.
+         * @enum {string}
+         */
+        BootPhase: "awaiting_handover" | "reclaiming" | "serving";
         /** @description One charge station's live state for the console's equipment status colouring. */
         ChargerLive: {
             /**
@@ -335,6 +361,21 @@ export interface components {
              * @description Sim-time of the event (ms) — the timeline ordering key.
              */
             sim_time_ms: number;
+        };
+        /** @description `GET /status`: where this fleet run stands (TASK-193). */
+        FleetRunStatus: {
+            /** @description This run's epoch: the run record's key and the `fleet-epoch` header. */
+            epoch: string;
+            /** @description The handover is past its deadline and the fleet still waits for it. */
+            handover_overdue: boolean;
+            /** @description The host it runs on. */
+            host: string;
+            /** @description Boot phase. */
+            phase: components["schemas"]["BootPhase"];
+            /** @description The solution it serves, once one has handed over. */
+            serving_solution?: string | null;
+            /** @description Fleet build version. */
+            version: string;
         };
         /** @description A per-tick fanout update broadcast to WebSocket clients. */
         FleetUpdate: {
@@ -1286,6 +1327,33 @@ export interface operations {
             };
             /** @description Rewind recording not configured */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Boot phase, epoch, host and the solution served. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetRunStatus"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

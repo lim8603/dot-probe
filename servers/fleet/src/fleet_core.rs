@@ -423,8 +423,9 @@ struct ReservedWorld {
 /// yet (ADR-051).
 #[derive(Debug)]
 struct UnclaimedWork {
-    /// Sim time at which work still unclaimed fails.
-    deadline_ms: u64,
+    /// Sim time at which work still unclaimed fails; `None` until the handover,
+    /// when the window starts.
+    deadline_ms: Option<u64>,
     /// Each restored mission and the robot it was bound to, if any.
     missions: HashMap<MissionId, Option<Uuid>>,
 }
@@ -741,6 +742,9 @@ pub struct FleetCore {
     /// Stopping for the solution it serves (PROP-003 D5): no order is taken and
     /// no new work starts until [`resume_service`](Self::resume_service).
     stopping: bool,
+    /// Booted and waiting for its solution's handover (TASK-193 ②): robots
+    /// report, nothing is taken in or assigned, and the claim window waits.
+    awaiting_handover: bool,
     /// See [`set_unstarted_on_stop`](Self::set_unstarted_on_stop).
     unstarted_on_stop: UnstartedOnStop,
     /// Active fleet-managed charge cycles, keyed by robot id.
@@ -918,6 +922,7 @@ impl FleetCore {
             park_moves: HashMap::new(),
             park_limit_m: DEFAULT_PARK_LIMIT_M,
             stopping: false,
+            awaiting_handover: false,
             unstarted_on_stop: UnstartedOnStop::Cancel,
             charge_assignments: HashMap::new(),
             low_soc: DEFAULT_LOW_SOC,
@@ -1068,10 +1073,9 @@ impl FleetCore {
         if missions.is_empty() {
             return;
         }
-        let deadline_ms = self
-            .clock
-            .sim_time_ms()
-            .saturating_add(self.claim_window_ms);
+        // Before the handover no robot has been told where it is, so the window
+        // would run out on robots that are fine.
+        let deadline_ms = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
         match &mut self.unclaimed {
             Some(unclaimed) => unclaimed.missions.extend(missions),
             None => {
@@ -1095,7 +1099,10 @@ impl FleetCore {
         if unclaimed.missions.is_empty() {
             return;
         }
-        if self.clock.sim_time_ms() < unclaimed.deadline_ms {
+        if unclaimed
+            .deadline_ms
+            .is_none_or(|deadline| self.clock.sim_time_ms() < deadline)
+        {
             self.unclaimed = Some(unclaimed);
             return;
         }
@@ -1312,6 +1319,43 @@ impl FleetCore {
     /// Serve again: the next solution has started. Held work runs.
     pub fn resume_service(&mut self) {
         self.stopping = false;
+    }
+
+    /// Wait for the solution's handover before taking in or assigning anything
+    /// (TASK-193 ②). Call before [`restore`](Self::restore), so the claim window
+    /// of restored work starts at the handover rather than at boot.
+    pub fn await_handover(&mut self) {
+        self.awaiting_handover = true;
+    }
+
+    /// The handover is in (or the fleet goes on without one): orders are taken
+    /// in, work is assigned, and the claim window of restored work starts now.
+    pub fn end_handover(&mut self) {
+        if !std::mem::take(&mut self.awaiting_handover) {
+            return;
+        }
+        let deadline_ms = self.claim_deadline_ms();
+        if let Some(unclaimed) = &mut self.unclaimed {
+            unclaimed.deadline_ms.get_or_insert(deadline_ms);
+        }
+    }
+
+    /// Whether the fleet is waiting for its solution's handover.
+    #[must_use]
+    pub fn awaiting_handover(&self) -> bool {
+        self.awaiting_handover
+    }
+
+    /// Whether restored work still waits for its robots to reclaim it.
+    #[must_use]
+    pub fn reclaiming(&self) -> bool {
+        self.unclaimed.is_some()
+    }
+
+    fn claim_deadline_ms(&self) -> u64 {
+        self.clock
+            .sim_time_ms()
+            .saturating_add(self.claim_window_ms)
     }
 
     /// How far (route length on the current world) an idle robot may be moved
@@ -2126,6 +2170,11 @@ impl FleetCore {
     /// A failing upstream is logged and retried next tick: the tick must not
     /// stop because the system above us did.
     fn intake_orders(&mut self, inputs: &[RobotInput]) {
+        // Before the handover an order would be judged on a world and roster
+        // that are not there yet; it stays queued until they are.
+        if self.awaiting_handover {
+            return;
+        }
         // Accepted before a restart, so taken in before anything newer, and only
         // once the fleet can judge it: `FleetNotReady` would be the restart's
         // timing, not the order's fault. A console order has no upstream to
@@ -2478,7 +2527,7 @@ impl FleetCore {
     /// not stopping for its solution (stopped, nothing is taken until the next
     /// solution starts). Otherwise the verdict is `FleetNotReady`.
     fn ready_to_judge(&self, inputs: &[RobotInput]) -> bool {
-        self.world.is_some() && !self.stopping && !inputs.is_empty()
+        self.world.is_some() && !self.stopping && !self.awaiting_handover && !inputs.is_empty()
     }
 
     fn admit(&self, order: &HostOrder, inputs: &[RobotInput]) -> Result<(), RejectionReason> {
@@ -3478,8 +3527,12 @@ impl FleetCore {
         // transport carries what the first leg picked up. Those tasks never
         // reach the scheduler — first-fit would hand them to whichever robot is
         // listed first, and the payload would be left behind.
-        let (pinned_tasks, free_tasks): (Vec<TaskView>, Vec<TaskView>) = self
-            .gather_task_views()
+        let views = if self.awaiting_handover {
+            Vec::new()
+        } else {
+            self.gather_task_views()
+        };
+        let (pinned_tasks, free_tasks): (Vec<TaskView>, Vec<TaskView>) = views
             .into_iter()
             .partition(|view| self.pinned_robot(view.task_id).is_some());
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
@@ -3727,7 +3780,7 @@ impl FleetCore {
         // A reserved world swap starts no cycle: it would dock at a charger the new
         // world may not have, and hold the swap back until it ends. A stop starts
         // none either: it would hold the stop back.
-        if self.reserved_world.is_some() || self.stopping {
+        if self.reserved_world.is_some() || self.stopping || self.awaiting_handover {
             return (dispatches, interrupts);
         }
 
@@ -8423,6 +8476,59 @@ mod tests {
             core.begin_tick(inputs);
             core.finish_tick();
         }
+    }
+
+    /// A handover that comes late must not fail work whose robot is fine: the
+    /// claim window of restored work starts at the handover, not at boot.
+    #[test]
+    fn the_claim_window_starts_at_the_handover() {
+        let gone = Uuid::new_v4();
+        let mut before = core_with_world();
+        let _host = with_upstream(&mut before, "MES-HO");
+        let task = before.begin_tick(&[input(gone, 0.0, 0.0, true)]).dispatches[0].task_uuid;
+        before.confirm_dispatch(task, gone);
+        let inputs = [input(gone, 0.0, 0.0, false)];
+        before.begin_tick(&inputs);
+
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.await_handover();
+        core.restore(through_the_ledger(&before, &inputs));
+        let others = [input(Uuid::new_v4(), 0.0, 0.0, false)];
+
+        tick_n(&mut core, 20, &others);
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Running,
+            "no window runs before the handover"
+        );
+        assert!(core.reclaiming());
+
+        core.end_handover();
+        tick_n(&mut core, 3, &others);
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+        tick_n(&mut core, 4, &others);
+        assert_eq!(core.missions()[0].state(), MissionState::Failed);
+        assert!(!core.reclaiming());
+    }
+
+    /// Before the handover nothing is assigned and an order stays queued rather
+    /// than refused `FleetNotReady`; after it the order runs.
+    #[test]
+    fn nothing_is_taken_in_or_assigned_before_the_handover() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-WAIT");
+        core.await_handover();
+        let robot = [input(Uuid::new_v4(), 0.0, 0.0, true)];
+
+        let decision = core.begin_tick(&robot);
+        assert!(decision.dispatches.is_empty());
+        assert!(core.orders().is_empty());
+        assert!(host.status_of("MES-WAIT").is_none(), "not refused either");
+
+        core.end_handover();
+        let decision = core.begin_tick(&robot);
+        assert_eq!(decision.dispatches.len(), 1);
     }
 
     /// A robot that does not come back after a restart leaves its restored

@@ -996,6 +996,7 @@ async fn a_console_order_is_written_with_who_placed_it() {
         ReplaySources::default(),
         fleet.handle.commands.clone(),
         fleet.intake.clone(),
+        probe_fleet_server::serve::RunInfo::default(),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
