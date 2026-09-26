@@ -25,9 +25,10 @@ use crate::net::announcement_to_proto;
 use crate::peers::book::PeerBook;
 use crate::peers::client::PeerClient;
 use crate::peers::safety::{PeerAnswer, SafetyDecision, SafetyIntent, decide};
+use crate::restart::Verdict;
 use crate::stage;
 use crate::store::ReleaseStore;
-use crate::supervise::{SoftwareState, Supervisor};
+use crate::supervise::{RestartPolicy, SoftwareState, Supervisor};
 use crate::trust::TrustedKeys;
 
 /// Where the transfer phase pulls bytes from, and the grounds for trusting them.
@@ -148,7 +149,7 @@ impl AgentControl {
         // lower axis. `probe` collects the entries still `Unreachable` that this
         // agent once launched (a persisted pid), so the OS process-list scan runs
         // once, only on the rare recovery path, not every frame.
-        let mut rows: Vec<(String, String, SoftwareState)> = Vec::new();
+        let mut rows: Vec<(String, String, SoftwareState, RestartPolicy)> = Vec::new();
         let mut probe: Vec<(usize, u32, String)> = Vec::new();
         for entry in self.supervisor.registry().entries() {
             let mut state = self.supervisor.tracked_state(&entry.package_name).await;
@@ -176,7 +177,12 @@ impl AgentControl {
             {
                 probe.push((rows.len(), pid, name.to_owned()));
             }
-            rows.push((entry.package_name.clone(), entry.version.clone(), state));
+            rows.push((
+                entry.package_name.clone(),
+                entry.version.clone(),
+                state,
+                entry.restart,
+            ));
         }
 
         // One OS process-table scan for every deferred probe, off the async runtime because it
@@ -202,19 +208,22 @@ impl AgentControl {
         }
 
         rows.into_iter()
-            .map(|(package_name, version, state)| pb::ManagedSoftware {
-                // Staged but not yet installed. A field separate from the installed version, so a
-                // reader of the ledger can tell *received but not installed yet*.
-                staged_version: self
-                    .stage
-                    .as_ref()
-                    .and_then(|ctx| ctx.store.latest_for(&package_name))
-                    .map(|meta| meta.version)
-                    .unwrap_or_default(),
-                package_name,
-                version,
-                state: state_to_proto(state) as i32,
-            })
+            .map(
+                |(package_name, version, state, restart)| pb::ManagedSoftware {
+                    restart_policy: policy_to_proto(restart) as i32,
+                    // Staged but not yet installed. A field separate from the installed version, so a
+                    // reader of the ledger can tell *received but not installed yet*.
+                    staged_version: self
+                        .stage
+                        .as_ref()
+                        .and_then(|ctx| ctx.store.latest_for(&package_name))
+                        .map(|meta| meta.version)
+                        .unwrap_or_default(),
+                    package_name,
+                    version,
+                    state: state_to_proto(state) as i32,
+                },
+            )
             .collect()
     }
 
@@ -260,7 +269,89 @@ fn state_to_proto(state: SoftwareState) -> pb::SoftwareState {
         SoftwareState::Stopped => pb::SoftwareState::SoftwareStopped,
         SoftwareState::Unresponsive => pb::SoftwareState::SoftwareUnresponsive,
         SoftwareState::Unreachable => pb::SoftwareState::SoftwareUnreachable,
+        SoftwareState::CrashLoop => pb::SoftwareState::SoftwareCrashLoop,
     }
+}
+
+fn policy_to_proto(policy: RestartPolicy) -> pb::RestartPolicy {
+    match policy {
+        RestartPolicy::Off => pb::RestartPolicy::RestartOff,
+        RestartPolicy::OnFailure => pb::RestartPolicy::RestartOnFailure,
+        RestartPolicy::OnFailureRollback => pb::RestartPolicy::RestartOnFailureRollback,
+    }
+}
+
+/// `None` for an unstated option: the agent keeps what it holds.
+fn policy_from_proto(raw: i32) -> Option<RestartPolicy> {
+    match pb::RestartPolicy::try_from(raw).ok()? {
+        pb::RestartPolicy::RestartOff => Some(RestartPolicy::Off),
+        pb::RestartPolicy::RestartOnFailure => Some(RestartPolicy::OnFailure),
+        pb::RestartPolicy::RestartOnFailureRollback => Some(RestartPolicy::OnFailureRollback),
+        pb::RestartPolicy::Unspecified => None,
+    }
+}
+
+/// How often the agent looks for programs that died on their own.
+pub const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+impl AgentControl {
+    /// One round of the watch (TASK-193 R12): settle what died, go back a version where a
+    /// crash loop follows an install and the option allows it, start again what is due.
+    pub async fn watch_once(&self) {
+        for death in self.supervisor.reap().await {
+            let package = death.package_name.as_str();
+            match death.verdict {
+                Verdict::RestartAfter(delay) => tracing::warn!(
+                    %package, code = ?death.code, delay_ms = delay.as_millis(),
+                    "agent: died on its own — restarting"
+                ),
+                Verdict::CrashLoop => {
+                    tracing::error!(%package, code = ?death.code, "agent: crash loop — no more restarts");
+                    self.roll_back_on_its_own(package).await;
+                }
+                Verdict::Leave => {
+                    tracing::info!(%package, code = ?death.code, "agent: ended on its own");
+                }
+            }
+        }
+        self.supervisor.restart_due().await;
+    }
+
+    async fn roll_back_on_its_own(&self, package: &str) {
+        let Some(context) = self.stage.as_ref() else {
+            return;
+        };
+        let Some(entry) = self.supervisor.registry().get(package).cloned() else {
+            return;
+        };
+        if !entry.restart.rolls_back()
+            || !install::may_roll_back_on_its_own(&context.install_root, package, &entry)
+        {
+            return;
+        }
+        // Nobody watches this rollback's progress; its outcome is the state and version the
+        // next report carries.
+        let (tx, _unwatched) = tokio::sync::mpsc::channel(8);
+        match install::roll_back_to_previous(&self.supervisor, &context.install_root, package, &tx)
+            .await
+        {
+            Ok(restored) => {
+                self.peers.refresh(&restored);
+                tracing::warn!(%package, version = %restored.version, "agent: crash loop after an install — rolled back on its own");
+            }
+            Err(e) => tracing::error!(%package, error = %e, "agent: automatic rollback failed"),
+        }
+    }
+}
+
+/// Runs the watch for as long as the agent lives.
+pub fn spawn_watch(control: std::sync::Arc<AgentControl>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(WATCH_INTERVAL).await;
+            control.watch_once().await;
+        }
+    });
 }
 
 #[tonic::async_trait]
@@ -483,6 +574,27 @@ impl AgentControlService for AgentControl {
                 Ok(accepted())
             }
             Err(e) => Ok(refused(e.to_string())),
+        }
+    }
+
+    async fn configure(
+        &self,
+        request: Request<pb::ConfigureCommand>,
+    ) -> Result<Response<pb::ControlAck>, Status> {
+        let command = request.into_inner();
+        let package = command.package_name.trim().to_owned();
+        if package.is_empty() {
+            return Err(Status::invalid_argument("package_name is required"));
+        }
+        let Some(restart) = policy_from_proto(command.restart_policy) else {
+            return Ok(accepted());
+        };
+        match self.supervisor.configure(&package, restart) {
+            Ok(()) => {
+                tracing::info!(%package, ?restart, "agent: restart option set");
+                Ok(accepted())
+            }
+            Err(e) => Err(Status::not_found(e.to_string())),
         }
     }
 

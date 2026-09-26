@@ -33,6 +33,7 @@ pub mod manifest;
 pub mod peers;
 #[cfg(feature = "serve")]
 pub mod reporting;
+pub mod restart;
 pub mod store;
 pub mod supervise;
 pub mod trust;

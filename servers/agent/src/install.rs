@@ -335,24 +335,9 @@ pub async fn roll_back_to_previous(
         .get(package)
         .cloned()
         .ok_or_else(|| InstallError::Invalid(format!("`{package}` is not managed here")))?;
-    // Traced back from the layout: `<site>/versions/<version>` is the working directory.
-    let version_dir = current.working_dir.clone().ok_or_else(|| {
-        InstallError::Invalid(format!(
-            "`{package}` has no working directory — it was not installed by this agent"
-        ))
-    })?;
-    let site_root = version_dir
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| InstallError::Invalid(format!("`{package}` is not in an install site")))?;
-    if !site_root.starts_with(install_root) {
-        // The ledger path points outside this host's install root. A hand-written
-        // `managed.json` can do that, and that place is not ours to handle.
-        return Err(InstallError::Invalid(format!(
-            "`{package}` lives outside this host's install root — rollback is for what the agent installed"
-        )));
-    }
-    let site = InstallSite::new(site_root);
+    let site = site_of(install_root, package, &current)?;
+    // `site_of` proved it is there.
+    let version_dir = current.working_dir.clone().unwrap_or_default();
 
     let pointer = site
         .current()?
@@ -409,6 +394,63 @@ pub async fn roll_back_to_previous(
     })?;
     report(progress, pb::InstallState::InstallCompleted, "rolled back").await;
     Ok(restored)
+}
+
+/// The install site `current` lives in, traced back from its working directory.
+fn site_of(
+    install_root: &Path,
+    package: &str,
+    current: &ManagedEntry,
+) -> Result<InstallSite, InstallError> {
+    // Traced back from the layout: `<site>/versions/<version>` is the working directory.
+    let version_dir = current.working_dir.clone().ok_or_else(|| {
+        InstallError::Invalid(format!(
+            "`{package}` has no working directory — it was not installed by this agent"
+        ))
+    })?;
+    let site_root = version_dir
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| InstallError::Invalid(format!("`{package}` is not in an install site")))?;
+    if !site_root.starts_with(install_root) {
+        // The ledger path points outside this host's install root. A hand-written
+        // `managed.json` can do that, and that place is not ours to handle.
+        return Err(InstallError::Invalid(format!(
+            "`{package}` lives outside this host's install root — rollback is for what the agent installed"
+        )));
+    }
+    Ok(InstallSite::new(site_root))
+}
+
+/// Whether a crash loop of `current` may go back a version on its own (TASK-193 R12): there
+/// is one to go back to, and the running version was installed within
+/// [`crate::restart::ROLLBACK_RECENT`]. A version that ran long before it began to die is
+/// not blamed on its install.
+#[must_use]
+pub fn may_roll_back_on_its_own(
+    install_root: &Path,
+    package: &str,
+    current: &ManagedEntry,
+) -> bool {
+    let Ok(site) = site_of(install_root, package, current) else {
+        return false;
+    };
+    let Ok(Some(pointer)) = site.current() else {
+        return false;
+    };
+    let recent = chrono::DateTime::parse_from_rfc3339(&pointer.installed_at).is_ok_and(|at| {
+        (chrono::Utc::now() - at.with_timezone(&chrono::Utc))
+            .to_std()
+            .is_ok_and(|age| age <= crate::restart::ROLLBACK_RECENT)
+    });
+    pointer.previous_version.is_some() && recent
+}
+
+/// The restart option is the operator's, not the release's: a new version keeps it.
+fn keep_operator_options(entry: &mut ManagedEntry, previous: Option<&ManagedEntry>) {
+    if let Some(previous) = previous {
+        entry.restart = previous.restart;
+    }
 }
 
 /// Where progress reports flow.
@@ -618,10 +660,11 @@ async fn run_post_install(version_dir: &Path, script: &Path) -> Result<(), Insta
 /// Stops the old version, swaps in the new line and starts it.
 async fn take_over(
     supervisor: &Supervisor,
-    entry: ManagedEntry,
+    mut entry: ManagedEntry,
     known: bool,
 ) -> Result<(), InstallError> {
     let package = entry.package_name.clone();
+    keep_operator_options(&mut entry, supervisor.registry().get(&package));
     if known {
         // Stop it if this agent started it. If it did not, `stop` returns `NotOurs`, which is not
         // a failure here: a person may have started an old version by hand, and the agent was not
@@ -830,5 +873,60 @@ mod tests {
             matches!(err, InstallError::Manifest(ManifestError::Disagreement { field, .. }) if field == "package_name"),
             "{err}"
         );
+    }
+
+    /// A site under a fresh install root with the pointer set as given, and the ledger line
+    /// that lives in it.
+    fn installed(
+        installed_at: chrono::DateTime<chrono::Utc>,
+        previous: Option<&str>,
+    ) -> (PathBuf, ManagedEntry) {
+        let root =
+            std::env::temp_dir().join(format!("probe-agent-rollback-{}", uuid::Uuid::new_v4()));
+        let site = InstallSite::new(&root.join("fleet"));
+        let version_dir = site.version_dir("2.0.0").unwrap();
+        std::fs::create_dir_all(&version_dir).unwrap();
+        site.set_current(&CurrentInstall {
+            version: "2.0.0".to_owned(),
+            release_id: String::new(),
+            installed_at: installed_at.to_rfc3339(),
+            previous_version: previous.map(str::to_owned),
+        })
+        .unwrap();
+        let entry = ManagedEntry {
+            package_name: "fleet".to_owned(),
+            version: "2.0.0".to_owned(),
+            executable: version_dir.join("fleet-serve"),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+            working_dir: Some(version_dir),
+            peer_port: 0,
+            peer_host: "127.0.0.1".to_owned(),
+            peer_url: None,
+            stop_grace_secs: None,
+            restart: crate::supervise::RestartPolicy::OnFailureRollback,
+        };
+        (root, entry)
+    }
+
+    #[test]
+    fn a_crash_loop_right_after_an_install_may_go_back() {
+        let (root, entry) = installed(chrono::Utc::now(), Some("1.9.0"));
+        assert!(may_roll_back_on_its_own(&root, "fleet", &entry));
+    }
+
+    #[test]
+    fn a_version_that_ran_long_before_it_died_is_not_blamed_on_its_install() {
+        let (root, entry) = installed(
+            chrono::Utc::now() - chrono::Duration::hours(2),
+            Some("1.9.0"),
+        );
+        assert!(!may_roll_back_on_its_own(&root, "fleet", &entry));
+    }
+
+    #[test]
+    fn nothing_behind_it_means_no_rollback() {
+        let (root, entry) = installed(chrono::Utc::now(), None);
+        assert!(!may_roll_back_on_its_own(&root, "fleet", &entry));
     }
 }

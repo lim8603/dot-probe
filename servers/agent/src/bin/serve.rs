@@ -144,6 +144,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         control_surface = control_surface.with_stage(context);
     }
     let control_surface = std::sync::Arc::new(control_surface);
+    probe_agent_server::control::spawn_watch(std::sync::Arc::clone(&control_surface));
 
     tracing::info!(%endpoint, interval_secs = interval.as_secs(), "agent: reporting health");
     tokio::spawn(probe_agent_server::reporting::run(

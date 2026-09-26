@@ -86,6 +86,11 @@ service AgentControlService {
   rpc Install(InstallCommand) returns (stream InstallProgress);
   rpc Control(ControlCommand) returns (ControlAck);
   rpc Rollback(RollbackCommand) returns (stream InstallProgress);
+
+  // The operator's options for one managed program (TASK-193 R12). Solution owns them and
+  // sends them when they change, after an install and when the agent reconnects; the
+  // agent keeps them in its ledger so they survive its own restart.
+  rpc Configure(ConfigureCommand) returns (ControlAck);
 }
 
 message GetStatusRequest {
@@ -151,6 +156,8 @@ message ManagedSoftware {
   SoftwareState state = 3;
   // Release downloaded but not yet installed (the result of `Stage`). Empty = none.
   string staged_version = 4;
+  // The restart option the agent holds, so Solution sees a drift and sends it again.
+  RestartPolicy restart_policy = 5;
 }
 
 enum SoftwareState {
@@ -166,6 +173,21 @@ enum SoftwareState {
   // Kept apart from `Unreachable` (no process at all) because it is the only state that
   // allows `CONTROL_FORCE_STOP`.
   SOFTWARE_UNRESPONSIVE = 4;
+  // It kept dying: past three restarts in ten minutes the agent stopped restarting it
+  // (TASK-193 R12). An operator start clears it.
+  SOFTWARE_CRASH_LOOP = 5;
+}
+
+// What the agent does when a program it started dies on its own (TASK-193 R12). An exit
+// with code 0 is never restarted: the program ended itself.
+enum RestartPolicy {
+  // Not said: the agent keeps what it holds (a new entry restarts).
+  RESTART_POLICY_UNSPECIFIED = 0;
+  RESTART_OFF = 1;
+  RESTART_ON_FAILURE = 2;
+  // As ON_FAILURE, and on a crash loop within an hour of an install it goes back to the
+  // previous version once.
+  RESTART_ON_FAILURE_ROLLBACK = 3;
 }
 
 // ── Update phases ─────────────────────────────────────────────────────
@@ -283,6 +305,12 @@ message ControlAck {
   probe.common.MessageEnvelope envelope = 1;
   bool accepted = 2;
   string error_message = 3;
+}
+
+message ConfigureCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_name = 2;
+  RestartPolicy restart_policy = 3;
 }
 
 message RollbackCommand {

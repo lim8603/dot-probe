@@ -19,10 +19,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::restart::RestartPolicy;
+
 #[cfg(feature = "serve")]
 use crate::peers::client::PeerClient;
 #[cfg(feature = "serve")]
 use crate::peers::safety::SafetyIntent;
+#[cfg(feature = "serve")]
+use crate::restart::{RestartBook, Verdict};
 #[cfg(feature = "serve")]
 use std::time::Duration;
 
@@ -70,6 +74,10 @@ pub struct ManagedEntry {
     /// (ADR-048 Am.1); when absent, [`DEFAULT_STOP_GRACE_SECS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_grace_secs: Option<u32>,
+    /// What to do when it dies on its own — the operator's option, sent by Solution
+    /// (TASK-193 R12).
+    #[serde(default)]
+    pub restart: RestartPolicy,
 }
 
 /// Grace for a graceful stop when the manifest names none.
@@ -258,6 +266,8 @@ pub enum SoftwareState {
     Unresponsive,
     /// The agent cannot see it. That does not mean it is not running.
     Unreachable,
+    /// It kept dying and the agent stopped restarting it (TASK-193 R12).
+    CrashLoop,
 }
 
 /// Why a start or stop failed.
@@ -312,6 +322,20 @@ pub struct Supervisor {
     /// Where the ledger is written back, since installs must survive restarts.
     data_dir: PathBuf,
     children: tokio::sync::Mutex<BTreeMap<String, Slot>>,
+    /// Restarts per package within the window.
+    restarts: std::sync::Mutex<RestartBook>,
+}
+
+/// A program that died on its own, found by [`Supervisor::reap`].
+#[cfg(feature = "serve")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Death {
+    /// Which package.
+    pub package_name: String,
+    /// Its exit code; `None` when a signal ended it.
+    pub code: Option<i32>,
+    /// What the agent does about it.
+    pub verdict: Verdict,
 }
 
 /// What the agent knows first-hand about one package.
@@ -326,6 +350,13 @@ enum Slot {
     Running(Box<tokio::process::Child>),
     /// Being stopped: the handle is out with the stop, and the process still runs.
     Stopping,
+    /// Died on its own; started again at `at` (TASK-193 R12).
+    Restarting {
+        /// When.
+        at: std::time::Instant,
+    },
+    /// Kept dying; left for a person (TASK-193 R12).
+    CrashLoop,
     /// Stopped by this agent (or what it started exited on its own).
     Stopped,
 }
@@ -339,7 +370,124 @@ impl Supervisor {
             registry: std::sync::RwLock::new(registry),
             data_dir: data_dir.to_path_buf(),
             children: tokio::sync::Mutex::new(BTreeMap::new()),
+            restarts: std::sync::Mutex::new(RestartBook::default()),
         }
+    }
+
+    fn book(&self) -> std::sync::MutexGuard<'_, RestartBook> {
+        self.restarts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Finds the programs that died on their own since the last call and settles each by
+    /// its restart option: left stopped, due for a restart, or in a crash loop.
+    pub async fn reap(&self) -> Vec<Death> {
+        let registry = self.registry();
+        let now = std::time::Instant::now();
+        let mut deaths = Vec::new();
+        let mut children = self.children.lock().await;
+        for (package_name, slot) in children.iter_mut() {
+            let Slot::Running(child) = slot else {
+                continue;
+            };
+            let Ok(Some(status)) = child.try_wait() else {
+                continue;
+            };
+            let policy = registry
+                .get(package_name)
+                .map_or(RestartPolicy::Off, |e| e.restart);
+            let verdict = self
+                .book()
+                .on_exit(package_name, status.success(), policy, now);
+            *slot = match verdict {
+                Verdict::RestartAfter(delay) => Slot::Restarting { at: now + delay },
+                Verdict::CrashLoop => Slot::CrashLoop,
+                Verdict::Leave => Slot::Stopped,
+            };
+            deaths.push(Death {
+                package_name: package_name.clone(),
+                code: status.code(),
+                verdict,
+            });
+        }
+        drop(children);
+        // A dead process is not something to recover; a restart records its new pid.
+        for death in &deaths {
+            self.clear_pid(&death.package_name);
+        }
+        deaths
+    }
+
+    /// Starts again what is due. A start that fails counts as another death.
+    pub async fn restart_due(&self) -> Vec<String> {
+        let now = std::time::Instant::now();
+        let due: Vec<String> = self
+            .children
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, slot)| matches!(slot, Slot::Restarting { at } if *at <= now))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let mut started = Vec::new();
+        for package_name in due {
+            match self.launch(&package_name, true).await {
+                Ok(true) => {
+                    tracing::warn!(package = %package_name, "agent: restarted after it died");
+                    started.push(package_name);
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::error!(package = %package_name, error = %e, "agent: restart failed");
+                    let policy = self
+                        .registry()
+                        .get(&package_name)
+                        .map_or(RestartPolicy::Off, |e| e.restart);
+                    let verdict = self.book().on_exit(&package_name, false, policy, now);
+                    let mut children = self.children.lock().await;
+                    if matches!(children.get(&package_name), Some(Slot::Restarting { .. })) {
+                        children.insert(
+                            package_name,
+                            match verdict {
+                                Verdict::RestartAfter(delay) => {
+                                    Slot::Restarting { at: now + delay }
+                                }
+                                Verdict::CrashLoop => Slot::CrashLoop,
+                                Verdict::Leave => Slot::Stopped,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        started
+    }
+
+    /// Sets a program's restart option and writes the ledger.
+    ///
+    /// # Errors
+    ///
+    /// [`SuperviseError::Unknown`] when it is not managed here; the ledger write failing is
+    /// logged, not returned — the option holds in memory until the next write.
+    pub fn configure(
+        &self,
+        package_name: &str,
+        restart: RestartPolicy,
+    ) -> Result<(), SuperviseError> {
+        let mut entry = self
+            .registry()
+            .get(package_name)
+            .cloned()
+            .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
+        if entry.restart == restart {
+            return Ok(());
+        }
+        entry.restart = restart;
+        if let Err(e) = self.register(entry) {
+            tracing::warn!(%package_name, error = %e, "agent: the restart option was not written");
+        }
+        Ok(())
     }
 
     /// A copy of the managed ledger as it is now.
@@ -404,6 +552,13 @@ impl Supervisor {
     /// ([`SuperviseError::AlreadyRunning`]), or the executable fails to start
     /// ([`SuperviseError::Spawn`]).
     pub async fn start(&self, package_name: &str) -> Result<(), SuperviseError> {
+        self.book().clear(package_name);
+        self.launch(package_name, false).await.map(|_| ())
+    }
+
+    /// Starts a program; with `only_if_due`, only while its slot still waits for a restart
+    /// (a person may have stopped it meanwhile) — false when it no longer does.
+    async fn launch(&self, package_name: &str, only_if_due: bool) -> Result<bool, SuperviseError> {
         let entry = self
             .registry()
             .get(package_name)
@@ -420,6 +575,9 @@ impl Supervisor {
         }
         if matches!(children.get(package_name), Some(Slot::Stopping)) {
             return Err(SuperviseError::Stopping(package_name.to_owned()));
+        }
+        if only_if_due && !matches!(children.get(package_name), Some(Slot::Restarting { .. })) {
+            return Ok(false);
         }
 
         let mut command = tokio::process::Command::new(&entry.executable);
@@ -444,7 +602,7 @@ impl Supervisor {
         if let Some(pid) = pid {
             self.record_pid(package_name, pid);
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Stops a program; see [`Self::stop_for`].
@@ -488,8 +646,11 @@ impl Supervisor {
                     children.insert(package_name.to_owned(), Slot::Stopping);
                     child
                 }
-                Some(Slot::Stopped) => {
+                // Nothing runs: settle it as stopped, and a pending restart is off.
+                Some(Slot::Stopped | Slot::Restarting { .. } | Slot::CrashLoop) => {
                     children.insert(package_name.to_owned(), Slot::Stopped);
+                    drop(children);
+                    self.book().clear(package_name);
                     return Ok(());
                 }
                 Some(Slot::Stopping) => {
@@ -617,8 +778,9 @@ impl Supervisor {
             },
             // Winding down: it still runs until the stop ends.
             Some(Slot::Stopping) => SoftwareState::Running,
-            // We stopped it.
-            Some(Slot::Stopped) => SoftwareState::Stopped,
+            Some(Slot::CrashLoop) => SoftwareState::CrashLoop,
+            // We stopped it, or it is dead until its restart comes due.
+            Some(Slot::Stopped | Slot::Restarting { .. }) => SoftwareState::Stopped,
             // Never started by us. That does not mean it is not running.
             None => SoftwareState::Unreachable,
         }
@@ -712,6 +874,7 @@ mod tests {
             peer_host: loopback(),
             peer_url: None,
             stop_grace_secs: None,
+            restart: RestartPolicy::default(),
             env: BTreeMap::new(),
         }
     }

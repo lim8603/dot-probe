@@ -119,6 +119,7 @@ mod tests {
             peer_host: "127.0.0.1".to_owned(),
             peer_url: None,
             stop_grace_secs: None,
+            restart: crate::supervise::RestartPolicy::default(),
         }
     }
 

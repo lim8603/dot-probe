@@ -424,6 +424,7 @@ pub fn to_entry(
         peer_host: "127.0.0.1".to_owned(),
         peer_url: None,
         stop_grace_secs: manifest.stop_grace_secs,
+        restart: crate::supervise::RestartPolicy::default(),
     })
 }
 

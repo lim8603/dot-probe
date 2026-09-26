@@ -1,0 +1,243 @@
+//! The agent restarts what it started when it dies on its own (TASK-193 R12a).
+//!
+//! The child is this test binary itself (`die`), so every OS runs it the same way.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![cfg(feature = "serve")]
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use probe_agent_server::control::AgentControl;
+use probe_agent_server::identity::AgentIdentity;
+use probe_agent_server::supervise::{
+    ManagedEntry, Registry, RestartPolicy, SoftwareState, Supervisor,
+};
+use probe_proto::agent as pb;
+use probe_proto::agent::agent_control_service_server::AgentControlService;
+use tonic::Request;
+use uuid::Uuid;
+
+/// How long the child lives before it exits.
+const LIVE_MS_ENV: &str = "PROBE_AGENT_TEST_LIVE_MS";
+/// The child's exit code.
+const CODE_ENV: &str = "PROBE_AGENT_TEST_EXIT_CODE";
+
+/// Stand-in for a program that dies: lives, then exits with the code the test set.
+#[test]
+#[ignore = "helper — spawned as a child by the restart tests, not run on its own"]
+fn die() {
+    let Ok(live) = std::env::var(LIVE_MS_ENV) else {
+        return;
+    };
+    std::thread::sleep(Duration::from_millis(live.parse().expect("live ms")));
+    std::process::exit(
+        std::env::var(CODE_ENV)
+            .ok()
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(1),
+    );
+}
+
+fn entry(package: &str, live_ms: u64, code: i32, restart: RestartPolicy) -> ManagedEntry {
+    ManagedEntry {
+        package_name: package.to_owned(),
+        version: "0.1.0".to_owned(),
+        executable: std::env::current_exe().expect("test binary path"),
+        args: vec![
+            "--ignored".to_owned(),
+            "--exact".to_owned(),
+            "die".to_owned(),
+        ],
+        env: [
+            (LIVE_MS_ENV.to_owned(), live_ms.to_string()),
+            (CODE_ENV.to_owned(), code.to_string()),
+        ]
+        .into_iter()
+        .collect(),
+        working_dir: None,
+        peer_port: 0,
+        peer_host: "127.0.0.1".to_owned(),
+        peer_url: None,
+        stop_grace_secs: None,
+        restart,
+    }
+}
+
+fn agent(entry: ManagedEntry) -> AgentControl {
+    let registry = Registry::from_entries(vec![entry], Path::new("test")).expect("registry");
+    let identity = AgentIdentity::new(Uuid::new_v4(), "test-host".to_owned(), 47412);
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-restart-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    AgentControl::new(identity, Supervisor::new(registry, &data_dir))
+}
+
+async fn control(agent: &AgentControl, verb: pb::ControlVerb) -> pb::ControlAck {
+    agent
+        .control(Request::new(pb::ControlCommand {
+            envelope: None,
+            package_name: "p".to_owned(),
+            verb: verb as i32,
+        }))
+        .await
+        .expect("control call")
+        .into_inner()
+}
+
+/// Runs the watch until `state` or the deadline.
+async fn watch_until(agent: &AgentControl, state: SoftwareState, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        agent.watch_once().await;
+        if agent.supervisor().tracked_state("p").await == state {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// Runs the watch until the pid changes: a new process was started.
+async fn watch_until_restarted(agent: &AgentControl, within: Duration) -> bool {
+    let first = agent.supervisor().persisted_pid("p");
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        agent.watch_once().await;
+        let now = agent.supervisor().persisted_pid("p");
+        if now.is_some() && now != first {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn a_program_that_dies_is_started_again() {
+    let agent = agent(entry("p", 200, 3, RestartPolicy::OnFailure));
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    assert!(
+        watch_until_restarted(&agent, Duration::from_secs(5)).await,
+        "restarted after the first backoff"
+    );
+    let _ = agent.supervisor().stop("p").await;
+}
+
+#[tokio::test]
+async fn a_program_that_ends_itself_is_left_stopped() {
+    let agent = agent(entry("p", 100, 0, RestartPolicy::OnFailure));
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    assert!(watch_until(&agent, SoftwareState::Stopped, Duration::from_secs(5)).await);
+    assert!(
+        !watch_until_restarted(&agent, Duration::from_secs(2)).await,
+        "code 0 is the program's own stop"
+    );
+}
+
+#[tokio::test]
+async fn restart_off_only_reports_the_death() {
+    let agent = agent(entry("p", 100, 1, RestartPolicy::Off));
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    assert!(watch_until(&agent, SoftwareState::Stopped, Duration::from_secs(5)).await);
+    assert!(!watch_until_restarted(&agent, Duration::from_secs(2)).await);
+}
+
+#[tokio::test]
+async fn past_three_restarts_it_is_a_crash_loop_until_an_operator_starts_it() {
+    let agent = agent(entry("p", 50, 1, RestartPolicy::OnFailure));
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    // Backoffs 1 + 2 + 4 s, then the fourth death.
+    assert!(
+        watch_until(&agent, SoftwareState::CrashLoop, Duration::from_secs(15)).await,
+        "a crash loop past three restarts"
+    );
+    let reported = agent
+        .get_status(Request::new(pb::GetStatusRequest { envelope: None }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        reported.managed[0].state,
+        pb::SoftwareState::SoftwareCrashLoop as i32
+    );
+
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    assert_ne!(
+        agent.supervisor().tracked_state("p").await,
+        SoftwareState::CrashLoop,
+        "an operator start clears it"
+    );
+    let _ = agent.supervisor().stop("p").await;
+}
+
+#[tokio::test]
+async fn a_stop_during_the_backoff_cancels_the_restart() {
+    let agent = agent(entry("p", 50, 1, RestartPolicy::OnFailure));
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    agent.watch_once().await; // the death: a restart is due in 1 s
+    agent.supervisor().stop("p").await.expect("stop");
+    assert!(
+        !watch_until_restarted(&agent, Duration::from_secs(2)).await,
+        "a person stopped it"
+    );
+}
+
+#[tokio::test]
+async fn configure_sets_the_option_and_an_unstated_one_keeps_it() {
+    let agent = agent(entry("p", 60_000, 1, RestartPolicy::OnFailure));
+    let configure = |policy: pb::RestartPolicy| {
+        Request::new(pb::ConfigureCommand {
+            envelope: None,
+            package_name: "p".to_owned(),
+            restart_policy: policy as i32,
+        })
+    };
+    assert!(
+        agent
+            .configure(configure(pb::RestartPolicy::RestartOnFailureRollback))
+            .await
+            .unwrap()
+            .into_inner()
+            .accepted
+    );
+    agent
+        .configure(configure(pb::RestartPolicy::Unspecified))
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.supervisor().registry().get("p").unwrap().restart,
+        RestartPolicy::OnFailureRollback
+    );
+    let unknown = agent
+        .configure(Request::new(pb::ConfigureCommand {
+            envelope: None,
+            package_name: "nope".to_owned(),
+            restart_policy: pb::RestartPolicy::RestartOff as i32,
+        }))
+        .await;
+    assert_eq!(unknown.unwrap_err().code(), tonic::Code::NotFound);
+}
