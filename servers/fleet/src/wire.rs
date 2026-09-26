@@ -801,7 +801,7 @@ pub struct WorldSwapStatus {
     pub parking_robots: Vec<String>,
 }
 
-/// Where a held order's payload is (TASK-169).
+/// Where a held order's payload is.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub struct PayloadPlaceWire {
     /// `origin` · `on_robot` · `destination` · `named` · `unknown`.
@@ -846,7 +846,7 @@ impl From<&crate::payload_hold::PayloadPlace> for PayloadPlaceWire {
 }
 
 /// `GET /orders/held` item: an order held because its robot may carry the
-/// payload (TASK-169). The robot takes no other work until it is resumed or
+/// payload. The robot takes no other work until it is resumed or
 /// settled.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct HeldOrder {
@@ -932,7 +932,7 @@ pub struct RetentionUpdate {
     pub rewind_retention_hours: u64,
 }
 
-/// Where a fleet run stands in its boot sequence (TASK-193). Before the
+/// Where a fleet run stands in its boot sequence. Before the
 /// handover no order is taken; the process is not listening while it loads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -959,7 +959,7 @@ impl BootPhase {
     }
 }
 
-/// `GET /status`: where this fleet run stands (TASK-193).
+/// `GET /status`: where this fleet run stands.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct FleetRunStatus {
     /// Boot phase.

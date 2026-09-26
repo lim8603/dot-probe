@@ -1,5 +1,5 @@
 //! `ManagedSoftwareService`: the fleet's side of the agent's lower axis
-//! (ADR-048 §5 · Am. 1, TASK-193 R4).
+//! (ADR-048).
 //!
 //! Plaintext on loopback, like order-sim's: only the agent on this host calls it,
 //! and the loopback bind is the control.
@@ -118,7 +118,7 @@ fn percent(part: u64, whole: u64) -> Option<u64> {
 
 #[tonic::async_trait]
 impl ManagedSoftwareService for ManagedSurface {
-    /// Safe only when nothing runs or charges (PROP-003 P2): the orders are in
+    /// Safe only when nothing runs or charges: the orders are in
     /// the ledger either way, but a stop leaves robots at the end of the path they
     /// were given and drops the traffic reservations. The way to empty the fleet
     /// is the solution's graceful stop; held work does not count.

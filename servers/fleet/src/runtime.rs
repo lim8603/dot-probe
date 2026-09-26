@@ -106,7 +106,7 @@ enum Command {
     },
     /// Intervene mid-task (cancel, pause, emergency stop, …).
     Interrupt(Interrupt),
-    /// Clear the circuit breaker: held work resumed on this robot (TASK-169).
+    /// Clear the circuit breaker: held work resumed on this robot.
     ResetBreaker,
     /// Stop the Actor task.
     Shutdown,
@@ -298,13 +298,13 @@ pub struct FleetRuntime {
     /// gate). The concrete gRPC sender lives in `serve`; the runtime only knows
     /// this channel, so the core and runtime stay free of tonic.
     signal_tx: Option<mpsc::UnboundedSender<FleetSignal>>,
-    /// Where the fleet stands with the solution it serves (PROP-003 D5).
+    /// Where the fleet stands with the solution it serves.
     stop: Option<ServiceStop>,
     /// The solution whose `InitFleet` the fleet serves: the last one to start,
     /// since the world and job templates are one per fleet. `None` until a
     /// solution starts after boot.
     serving: Option<String>,
-    /// Set while the boot waits for its solution's handover (TASK-193 ②).
+    /// Set while the boot waits for its solution's handover.
     handover: Option<HandoverWait>,
     /// Set once the shutdown sequence has begun.
     closing: bool,
@@ -361,7 +361,7 @@ pub struct WorldStatus {
 pub enum FleetSignal {
     /// A robot is parked and held for a software update.
     UpdateReady(UpdateReadySignal),
-    /// The fleet has let a stopping solution go (PROP-003 D5).
+    /// The fleet has let a stopping solution go.
     Released {
         /// The solution that stopped.
         solution_id: String,
@@ -369,7 +369,7 @@ pub enum FleetSignal {
 }
 
 /// Where a fleet run stands, as `GET /status`, the order intake and the run
-/// record read it (TASK-193).
+/// record read it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunState {
     /// Boot phase.
@@ -456,7 +456,7 @@ pub struct RobotDeclaration {
     pub longer_side_m: Option<f64>,
 }
 
-/// A declared channel with no registered robot behind it yet (PROP-003 D3). The
+/// A declared channel with no registered robot behind it yet. The
 /// serve layer connects it and registers the session; the runtime never blocks
 /// on a connect.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -654,7 +654,7 @@ impl FleetRuntime {
             ..RosterOutcome::default()
         };
         for declaration in roster {
-            // The channel caps what the declaration can grant (PROP-003 D3).
+            // The channel caps what the declaration can grant.
             let capabilities = capability::within_channel(declaration.capabilities);
             match previous.declarations.get(&declaration.serial_number) {
                 Some(before) if *before == capabilities => {}
@@ -725,7 +725,7 @@ impl FleetRuntime {
     }
 
     /// Declared channels no registered robot answers for yet — what the serve
-    /// layer should connect (PROP-003 D3). A robot declared without an id cannot
+    /// layer should connect. A robot declared without an id cannot
     /// be addressed and is left out.
     #[must_use]
     pub fn unconnected_channels(&self) -> Vec<ChannelRequest> {
@@ -907,7 +907,7 @@ impl FleetRuntime {
     }
 
     /// Resume a held order on the same robot and clear that robot's circuit
-    /// breaker (TASK-169). See [`FleetCore::resume_held`].
+    /// breaker. See [`FleetCore::resume_held`].
     ///
     /// # Errors
     /// See [`FleetCore::resume_held`].
@@ -920,7 +920,7 @@ impl FleetRuntime {
         Ok(robot)
     }
 
-    /// Settle a held order the way a person found it (TASK-169). See
+    /// Settle a held order the way a person found it. See
     /// [`FleetCore::settle_held`].
     ///
     /// # Errors
@@ -961,7 +961,7 @@ impl FleetRuntime {
             .await;
     }
 
-    /// Stop for solution `owner` (PROP-003 D5): take nothing new, end or hold
+    /// Stop for solution `owner`: take nothing new, end or hold
     /// what has not started, let what runs finish — or, `immediate`, cancel
     /// everything and stop every robot at once. Asking again reports where the
     /// stop stands; an immediate request escalates a graceful one.
@@ -1018,7 +1018,7 @@ impl FleetRuntime {
     }
 
     /// Wait for the solution's handover before taking orders or assigning work
-    /// (TASK-193 ②). Past `deadline` a fleet with a `boot_world` goes on with
+    ///. Past `deadline` a fleet with a `boot_world` goes on with
     /// it; one without raises [`HANDOVER_OVERDUE_CODE`] and keeps waiting — it
     /// has nothing to serve with. Call before [`restore`](Self::restore).
     pub fn await_handover(&mut self, deadline: Duration, boot_world: bool) {
@@ -1100,7 +1100,7 @@ impl FleetRuntime {
         }
     }
 
-    /// Enter the shutdown sequence (TASK-193 §3): orders are refused and nothing
+    /// Enter the shutdown sequence: orders are refused and nothing
     /// new is assigned from here on.
     pub fn begin_closing(&mut self) {
         self.closing = true;
@@ -2138,7 +2138,7 @@ mod tests {
         }]
     }
 
-    /// The declared channel caps what the declaration grants (PROP-003 D3).
+    /// The declared channel caps what the declaration grants.
     #[tokio::test]
     async fn a_robot_without_the_conduit_channel_does_not_get_the_conduit_tier() {
         let mut runtime = runtime();

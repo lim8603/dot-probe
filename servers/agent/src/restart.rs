@@ -1,4 +1,4 @@
-//! What to do when a program the agent started dies on its own (TASK-193 R12a).
+//! What to do when a program the agent started dies on its own.
 //!
 //! Socket-free so the counting can be tested without processes: a death is restarted after a
 //! doubling backoff, and past [`MAX_RESTARTS`] restarts within [`WINDOW`] the program is

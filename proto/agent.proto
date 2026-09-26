@@ -87,7 +87,7 @@ service AgentControlService {
   rpc Control(ControlCommand) returns (ControlAck);
   rpc Rollback(RollbackCommand) returns (stream InstallProgress);
 
-  // The operator's options for one managed program (TASK-193 R12). Solution owns them and
+  // The operator's options for one managed program. Solution owns them and
   // sends them when they change, after an install and when the agent reconnects; the
   // agent keeps them in its ledger so they survive its own restart.
   rpc Configure(ConfigureCommand) returns (ControlAck);
@@ -174,11 +174,11 @@ enum SoftwareState {
   // allows `CONTROL_FORCE_STOP`.
   SOFTWARE_UNRESPONSIVE = 4;
   // It kept dying: past three restarts in ten minutes the agent stopped restarting it
-  // (TASK-193 R12). An operator start clears it.
+  //. An operator start clears it.
   SOFTWARE_CRASH_LOOP = 5;
 }
 
-// What the agent does when a program it started dies on its own (TASK-193 R12). An exit
+// What the agent does when a program it started dies on its own. An exit
 // with code 0 is never restarted: the program ended itself.
 enum RestartPolicy {
   // Not said: the agent keeps what it holds (a new entry restarts).

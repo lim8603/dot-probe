@@ -714,7 +714,7 @@ async fn announcing_goes_out_in_ledger_order() {
 }
 
 /// A run that ended without its shutdown sequence is raised on the next boot;
-/// one that finished it is not (TASK-193 R1).
+/// one that finished it is not.
 #[tokio::test]
 async fn a_run_that_ended_unclean_is_raised_on_the_next_boot() {
     let _serial = SERIAL.lock().await;
@@ -747,7 +747,7 @@ async fn a_run_that_ended_unclean_is_raised_on_the_next_boot() {
 }
 
 /// A run notes the solution it serves, and the next boot reads it to ask for
-/// that solution's handover (TASK-193 R3).
+/// that solution's handover.
 #[tokio::test]
 async fn the_next_boot_reads_the_solution_the_run_served() {
     use probe_fleet_server::ledger::ServiceNote;
@@ -776,7 +776,7 @@ async fn the_next_boot_reads_the_solution_the_run_served() {
     );
 }
 
-/// A clean stop (TASK-193 §3): once the loop has closed, orders are refused as
+/// A clean stop: once the loop has closed, orders are refused as
 /// stopping, and every report the run made is committed and delivered — nothing
 /// is left in the writer for the next boot to resend.
 #[tokio::test]

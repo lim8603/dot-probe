@@ -296,7 +296,7 @@ export interface components {
             source: string;
         };
         /**
-         * @description Where a fleet run stands in its boot sequence (TASK-193). Before the
+         * @description Where a fleet run stands in its boot sequence. Before the
          *     handover no order is taken; the process is not listening while it loads.
          * @enum {string}
          */
@@ -362,7 +362,7 @@ export interface components {
              */
             sim_time_ms: number;
         };
-        /** @description `GET /status`: where this fleet run stands (TASK-193). */
+        /** @description `GET /status`: where this fleet run stands. */
         FleetRunStatus: {
             /** @description This run's epoch: the run record's key and the `fleet-epoch` header. */
             epoch: string;
@@ -414,7 +414,7 @@ export interface components {
         };
         /**
          * @description `GET /orders/held` item: an order held because its robot may carry the
-         *     payload (TASK-169). The robot takes no other work until it is resumed or
+         *     payload. The robot takes no other work until it is resumed or
          *     settled.
          */
         HeldOrder: {
@@ -537,7 +537,7 @@ export interface components {
             /** @description `OrderState` discriminant name. */
             state: string;
         };
-        /** @description Where a held order's payload is (TASK-169). */
+        /** @description Where a held order's payload is. */
         PayloadPlaceWire: {
             /** @description `origin` · `on_robot` · `destination` · `named` · `unknown`. */
             kind: string;

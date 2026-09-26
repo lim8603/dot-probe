@@ -295,7 +295,7 @@ fn policy_from_proto(raw: i32) -> Option<RestartPolicy> {
 pub const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl AgentControl {
-    /// One round of the watch (TASK-193 R12): settle what died, go back a version where a
+    /// One round of the watch: settle what died, go back a version where a
     /// crash loop follows an install and the option allows it, start again what is due.
     pub async fn watch_once(&self) {
         for death in self.supervisor.reap().await {

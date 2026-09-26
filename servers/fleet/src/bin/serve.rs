@@ -232,7 +232,7 @@ fn wire_off_graph(
     Ok(())
 }
 
-/// What a graceful stop does with work that has not started (PROP-003 D5 S1):
+/// What a graceful stop does with work that has not started:
 /// `cancel` (the default) cancels it and tells the upstream, `hold` keeps it
 /// unrun for the next solution. Upstream systems differ on which they want.
 fn wire_stop_policy(
@@ -538,7 +538,7 @@ fn broker_dial_addr(listen: std::net::SocketAddr) -> std::net::SocketAddr {
 /// Development override: robot ids to connect over conduit MQTT without a roster
 /// declaring them, from `CONDUIT_MQTT_ROBOTS` (comma-separated UUIDs). Unset/empty =
 /// none. The regular source is the roster: a robot that declares the `conduit`
-/// channel is connected by its master-data id (PROP-003 D3).
+/// channel is connected by its master-data id.
 fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + Sync>> {
     let Ok(raw) = std::env::var("CONDUIT_MQTT_ROBOTS") else {
         return Ok(Vec::new());
@@ -735,7 +735,7 @@ async fn restore_from_ledger(
 }
 
 /// Ask Solution for the handover when one is wired, and note this run's
-/// service on its record as it changes (TASK-193).
+/// service on its record as it changes.
 fn spawn_handover(
     handle: &FleetServerHandle,
     intake: &Intake,
@@ -1063,7 +1063,7 @@ const DEFAULT_HANDOVER_DEADLINE_SECS: u64 = 30;
 
 /// Fleet → Solution: forward update-ready and release signals, wired only when
 /// `FLEET_SOLUTION_SIGNAL_ADDR` names a Solution (otherwise they drop). A fleet
-/// with a Solution waits for its handover at every boot (TASK-193 ②).
+/// with a Solution waits for its handover at every boot.
 fn wire_solution(
     runtime: FleetRuntime,
     boot_world: bool,
@@ -1135,7 +1135,7 @@ fn spawn_signal_forwarder()
     Some(tx)
 }
 
-/// Tell Solution the fleet has let a stopping solution go (PROP-003 D5).
+/// Tell Solution the fleet has let a stopping solution go.
 async fn report_released(
     addr: &str,
     solution_id: &str,
@@ -1271,7 +1271,7 @@ fn spawn_lower_axis(handle: &FleetServerHandle, shutdown: ShutdownRequest) -> Re
     Ok(())
 }
 
-/// The shutdown sequence (TASK-193 §3), run once when asked: the loop closes
+/// The shutdown sequence, run once when asked: the loop closes
 /// intake and hands the ledger what it held, then the run record is ended clean.
 /// Past the deadline it ends anyway and the next boot reports an unclean stop.
 /// The receiver fires when the process may exit.

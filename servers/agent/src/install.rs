@@ -422,7 +422,7 @@ fn site_of(
     Ok(InstallSite::new(site_root))
 }
 
-/// Whether a crash loop of `current` may go back a version on its own (TASK-193 R12): there
+/// Whether a crash loop of `current` may go back a version on its own: there
 /// is one to go back to, and the running version was installed within
 /// [`crate::restart::ROLLBACK_RECENT`]. A version that ran long before it began to die is
 /// not blamed on its install.

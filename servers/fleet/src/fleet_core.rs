@@ -353,7 +353,7 @@ mod order_alarm {
     pub const PARTIAL_CODE: &str = "order_partially_completed";
     pub const FAILED_GRADE: &str = "Warning";
     /// An order's robot stopped while it may carry the payload, so the order is
-    /// held open (TASK-169) — Warning: a person may have to settle it.
+    /// held open — Warning: a person may have to settle it.
     pub const HELD_CODE: &str = "order_payload_held";
 }
 
@@ -449,7 +449,7 @@ impl SwapBlockers {
     }
 }
 
-/// What a graceful stop does with work that has not started (PROP-003 D5 S1).
+/// What a graceful stop does with work that has not started.
 /// Upstream systems differ on what they want, so the site chooses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UnstartedOnStop {
@@ -600,7 +600,7 @@ pub struct TickDecision {
     /// Solution. Empty on ticks with no fresh parking.
     pub signals: Vec<UpdateReadySignal>,
     /// Robots whose held work resumed by itself this tick: clear their circuit
-    /// breakers (TASK-169).
+    /// breakers.
     pub resumed: Vec<Uuid>,
 }
 
@@ -706,7 +706,7 @@ struct ChargeAssignment {
     dock_xy: (f64, f64),
 }
 
-/// Why an order ended and where its payload is (TASK-169 S2). No reason on a
+/// Why an order ended and where its payload is. No reason on a
 /// plain completion.
 #[derive(Debug, Clone)]
 struct Ending {
@@ -739,10 +739,10 @@ pub struct FleetCore {
     park_moves: HashMap<Uuid, ParkMove>,
     /// See [`set_park_limit_m`](Self::set_park_limit_m).
     park_limit_m: f64,
-    /// Stopping for the solution it serves (PROP-003 D5): no order is taken and
+    /// Stopping for the solution it serves: no order is taken and
     /// no new work starts until [`resume_service`](Self::resume_service).
     stopping: bool,
-    /// Booted and waiting for its solution's handover (TASK-193 ②): robots
+    /// Booted and waiting for its solution's handover: robots
     /// report, nothing is taken in or assigned, and the claim window waits.
     awaiting_handover: bool,
     /// See [`set_unstarted_on_stop`](Self::set_unstarted_on_stop).
@@ -784,7 +784,7 @@ pub struct FleetCore {
     /// place and for the same reason the charge cycle pins its robot.
     /// Cleared when the mission reaches a terminal state.
     mission_robot: HashMap<MissionId, Uuid>,
-    /// Missions held because their robot may carry the payload (TASK-169). A
+    /// Missions held because their robot may carry the payload. A
     /// held mission stays `Running`, its order stays open and its robot takes
     /// no other work.
     held: BTreeMap<MissionId, Hold>,
@@ -1221,7 +1221,7 @@ impl FleetCore {
         self.unstarted_on_stop = policy;
     }
 
-    /// Stop for the solution this fleet serves (PROP-003 D5). From here no order
+    /// Stop for the solution this fleet serves. From here no order
     /// is taken (`FleetNotReady`), no new work or charge cycle starts, and a
     /// reserved world swap is withdrawn. Graceful: missions under way and charge
     /// cycles finish; work that has not started is cancelled and reported, or held
@@ -1322,7 +1322,7 @@ impl FleetCore {
     }
 
     /// Wait for the solution's handover before taking in or assigning anything
-    /// (TASK-193 ②). Call before [`restore`](Self::restore), so the claim window
+    ///. Call before [`restore`](Self::restore), so the claim window
     /// of restored work starts at the handover rather than at boot.
     pub fn await_handover(&mut self) {
         self.awaiting_handover = true;
@@ -1842,7 +1842,7 @@ impl FleetCore {
         self.task_robot.get(&task).copied()
     }
 
-    /// The missions held because their robot may carry the payload (TASK-169).
+    /// The missions held because their robot may carry the payload.
     #[must_use]
     pub fn held(&self) -> &BTreeMap<MissionId, Hold> {
         &self.held
@@ -2735,7 +2735,7 @@ impl FleetCore {
     ) -> Vec<InterruptIntent> {
         // Already held: the upstream no longer wants the work, so the order ends
         // as withdrawn and where the payload went is the upstream's to handle
-        // (TASK-169 design §3).
+        //.
         let settled: Vec<PayloadPlace> = missions
             .iter()
             .filter_map(|m| self.held.remove(m))
@@ -3786,7 +3786,7 @@ impl FleetCore {
 
         // 2) Start cycles for idle, healthy, low-`SoC` robots without one. A
         // robot between the legs of a mission, or held, may carry its payload
-        // and does not leave for the charger with it (TASK-169).
+        // and does not leave for the charger with it.
         let carrying = self.carrying_robots();
         for input in inputs {
             if self.charge_assignments.contains_key(&input.robot_id)
@@ -4513,7 +4513,7 @@ impl FleetCore {
     }
 
     /// Hold `mission` instead of ending it when its robot may carry the payload
-    /// (TASK-169): a mission of an order, bound to a robot, past its first leg.
+    ///: a mission of an order, bound to a robot, past its first leg.
     /// Its in-flight tasks are cancelled so the robot stops; the returned
     /// `(robot, task)` pairs are the interrupts to deliver. `None` = not held;
     /// the caller ends the mission as before.
@@ -4689,7 +4689,7 @@ impl FleetCore {
         Ok(robot)
     }
 
-    /// Settle a held order the way a person found it (TASK-169 design §3).
+    /// Settle a held order the way a person found it.
     /// Delivered completes it; otherwise it ends as it would have when it was
     /// held. Returns where the payload is.
     ///
@@ -4994,7 +4994,7 @@ impl FleetCore {
     }
 
     fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {
-        // A held mission's robot may carry its payload: no other work (TASK-169).
+        // A held mission's robot may carry its payload: no other work.
         let locked = self.held_robots();
         inputs
             .iter()
@@ -6397,7 +6397,7 @@ mod tests {
         );
     }
 
-    // ── Held missions (TASK-169) ────────────────────────────────────────────
+    // ── Held missions ────────────────────────────────────────────
 
     /// A transport whose carrier finished the pickup leg and was sent the
     /// delivery leg: `(core, host, carrier, delivery leg)`.
@@ -8452,7 +8452,7 @@ mod tests {
     }
 
     /// A held mission comes back held after a restart: its robot stays locked
-    /// and it is not restored work waiting to be reclaimed (TASK-169).
+    /// and it is not restored work waiting to be reclaimed.
     #[test]
     fn a_held_mission_stays_held_across_a_restart() {
         let (mut core1, _host, carrier, delivery) = transport_past_the_pickup();

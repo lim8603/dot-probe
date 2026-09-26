@@ -1,4 +1,4 @@
-//! The agent restarts what it started when it dies on its own (TASK-193 R12a).
+//! The agent restarts what it started when it dies on its own.
 //!
 //! The child is this test binary itself (`die`), so every OS runs it the same way.
 #![allow(clippy::expect_used, clippy::unwrap_used)]

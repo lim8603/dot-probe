@@ -71,11 +71,11 @@ pub struct ManagedEntry {
     #[serde(default)]
     pub peer_url: Option<String>,
     /// How long a graceful stop (`RequestStop`) may take before the agent kills. Manifest data
-    /// (ADR-048 Am.1); when absent, [`DEFAULT_STOP_GRACE_SECS`].
+    /// (ADR-048); when absent, [`DEFAULT_STOP_GRACE_SECS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_grace_secs: Option<u32>,
     /// What to do when it dies on its own — the operator's option, sent by Solution
-    /// (TASK-193 R12).
+    ///.
     #[serde(default)]
     pub restart: RestartPolicy,
 }
@@ -266,7 +266,7 @@ pub enum SoftwareState {
     Unresponsive,
     /// The agent cannot see it. That does not mean it is not running.
     Unreachable,
-    /// It kept dying and the agent stopped restarting it (TASK-193 R12).
+    /// It kept dying and the agent stopped restarting it.
     CrashLoop,
 }
 
@@ -350,12 +350,12 @@ enum Slot {
     Running(Box<tokio::process::Child>),
     /// Being stopped: the handle is out with the stop, and the process still runs.
     Stopping,
-    /// Died on its own; started again at `at` (TASK-193 R12).
+    /// Died on its own; started again at `at`.
     Restarting {
         /// When.
         at: std::time::Instant,
     },
-    /// Kept dying; left for a person (TASK-193 R12).
+    /// Kept dying; left for a person.
     CrashLoop,
     /// Stopped by this agent (or what it started exited on its own).
     Stopped,
@@ -616,7 +616,7 @@ impl Supervisor {
 
     /// Stops a program. When its lower axis offers `RequestStop` it is asked to stop cleanly and
     /// given its grace to exit; when it declines, does not answer or outstays the grace, it is
-    /// killed (ADR-048 Am.1). Already stopped by us counts as success; without idempotence a
+    /// killed (ADR-048). Already stopped by us counts as success; without idempotence a
     /// restart would trip on its first call.
     ///
     /// Safety is kept by the lower-axis veto, not here: `QuerySafety` is asked first, and a

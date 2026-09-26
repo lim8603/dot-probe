@@ -54,7 +54,7 @@ const MIN_WALL_SLEEP_MS: u64 = 10;
 
 /// A control command into the runtime-owning tick task.
 pub enum ServerCommand {
-    /// Run the loop's part of the shutdown sequence (TASK-193 §3): stop taking
+    /// Run the loop's part of the shutdown sequence: stop taking
     /// orders, hand the ledger the last snapshot, stop the robot actors and wait
     /// until the ledger writer has committed what it held. Replies when done;
     /// the loop has ended by then.
@@ -164,7 +164,7 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<crate::runtime::WorldStatus>,
     },
-    /// The orders held because their robot may carry the payload (TASK-169).
+    /// The orders held because their robot may carry the payload.
     HeldOrders {
         /// Reply channel.
         reply: oneshot::Sender<Vec<crate::wire::HeldOrder>>,
@@ -192,7 +192,7 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<Option<Option<String>>>,
     },
-    /// Declared channels no registered robot answers for yet (PROP-003 D3).
+    /// Declared channels no registered robot answers for yet.
     UnconnectedChannels {
         /// Reply channel.
         reply: oneshot::Sender<Vec<crate::runtime::ChannelRequest>>,
@@ -209,7 +209,7 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<FleetStatusSnapshot>,
     },
-    /// Stop for a solution (PROP-003 D5): the loop keeps running and the fleet
+    /// Stop for a solution: the loop keeps running and the fleet
     /// waits for the next solution.
     Shutdown {
         /// The solution stopping.
@@ -224,7 +224,7 @@ pub enum ServerCommand {
         /// `Err` names the solution still stopping.
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// Solution has no solution running for this fleet (TASK-193).
+    /// Solution has no solution running for this fleet.
     NoHandover,
     /// The starting solution is in place: serve it.
     BeginService {
@@ -277,7 +277,7 @@ pub struct FleetServerHandle {
 }
 
 /// Opens a conduit channel to one robot, addressed by its master-data id
-/// (PROP-003 D3). Blocking: the gRPC layer calls it off the async runtime.
+///. Blocking: the gRPC layer calls it off the async runtime.
 pub type ConduitConnector = Arc<
     dyn Fn(Uuid) -> Result<Box<dyn probe_fleet_interface::FleetInterfacePort>, String>
         + Send
@@ -772,7 +772,7 @@ fn mission_live(mission: &Mission) -> MissionLive {
     }
 }
 
-/// The held-order commands (TASK-169).
+/// The held-order commands.
 async fn apply_hold_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
         ServerCommand::HeldOrders { reply } => {
@@ -1761,7 +1761,7 @@ impl FleetGrpc {
     }
 
     /// Connect the robots a roster declares a channel for but the fleet has no
-    /// session with yet, and register them under their serial (PROP-003 D3).
+    /// session with yet, and register them under their serial.
     /// Returns how many connected. A robot that cannot connect stays declared and
     /// is tried again on the next roster.
     async fn connect_declared_channels(&self) -> Result<usize, Status> {
@@ -2279,7 +2279,7 @@ impl FleetService for FleetGrpc {
         }
     }
 
-    /// Stop for the solution named in `fleet_id` (PROP-003 D5). Answers at once
+    /// Stop for the solution named in `fleet_id`. Answers at once
     /// with where the stop stands; `released` turns true once nothing the
     /// solution started still runs, and Solution also hears it as a signal.
     async fn shutdown_fleet(
@@ -2402,7 +2402,7 @@ struct WsState {
     run: RunInfo,
 }
 
-/// This fleet run as the REST surface reports it (TASK-193).
+/// This fleet run as the REST surface reports it.
 #[derive(Clone)]
 pub struct RunInfo {
     /// Boot phase and service, as of the last tick.
@@ -2509,7 +2509,7 @@ pub fn ws_router(
         })
 }
 
-/// `GET /status` — where this run stands in its boot sequence (TASK-193). Any
+/// `GET /status` — where this run stands in its boot sequence. Any
 /// access token reads; the host's agent and a clustering monitor watch it.
 async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
@@ -2574,7 +2574,7 @@ async fn world_preflight() -> AxumResponse {
 }
 
 /// `GET /orders/held` — the orders held because their robot may carry the
-/// payload (TASK-169). Any access token reads.
+/// payload. Any access token reads.
 async fn held_orders_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
@@ -2609,7 +2609,7 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
 }
 
 /// Record who resumed or settled a held order, beside its events in the
-/// ledger (TASK-169 design §4). Best effort: the act already happened.
+/// ledger. Best effort: the act already happened.
 async fn record_hold_act(
     intake: &crate::ledger::Intake,
     order_id: Uuid,
@@ -2631,7 +2631,7 @@ async fn record_hold_act(
 
 /// `POST /orders/{id}/resume` — the payload is still aboard: the same robot
 /// carries on from the leg that stopped, and its circuit breaker is cleared
-/// (TASK-169). Any access token.
+///. Any access token.
 async fn resume_held_handler(
     State(state): State<WsState>,
     axum::extract::Path(order_id): axum::extract::Path<Uuid>,
@@ -2681,7 +2681,7 @@ async fn resume_held_handler(
 }
 
 /// `POST /orders/{id}/settle` — a person says where the payload went; the order
-/// ends and the robot is free (TASK-169). Any access token.
+/// ends and the robot is free. Any access token.
 async fn settle_held_handler(
     State(state): State<WsState>,
     axum::extract::Path(order_id): axum::extract::Path<Uuid>,
@@ -4781,7 +4781,7 @@ mod tests {
         assert!(!applied(&grpc, deadline_set(60)).await);
     }
 
-    // ── Robots connected from their declared channel (PROP-003 D3) ───────────
+    // ── Robots connected from their declared channel ───────────
 
     async fn robot_ids(grpc: &FleetGrpc) -> Vec<uuid::Uuid> {
         let (tx, rx) = oneshot::channel();
