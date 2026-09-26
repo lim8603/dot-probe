@@ -145,8 +145,26 @@ pub(crate) async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> 
     })
 }
 
-pub(crate) type ControlClient =
-    pb::agent_control_service_client::AgentControlServiceClient<Channel>;
+pub(crate) type ControlClient = pb::agent_control_service_client::AgentControlServiceClient<
+    tonic::service::interceptor::InterceptedService<Channel, ServerIdHeader>,
+>;
+
+/// Puts this server's id on every call, so an agent enrolled with it takes the command and
+/// one enrolled elsewhere refuses it (ADR-047 Amendment 2).
+#[derive(Clone)]
+pub(crate) struct ServerIdHeader(Option<tonic::metadata::MetadataValue<tonic::metadata::Ascii>>);
+
+impl tonic::service::Interceptor for ServerIdHeader {
+    fn call(
+        &mut self,
+        mut request: tonic::Request<()>,
+    ) -> Result<tonic::Request<()>, tonic::Status> {
+        if let Some(id) = &self.0 {
+            request.metadata_mut().insert("probe-server-id", id.clone());
+        }
+        Ok(request)
+    }
+}
 
 /// Connects to the agent control surface. `None` when it cannot, and the caller records that on
 /// the ledger.
@@ -166,7 +184,10 @@ pub(crate) async fn connect_to(address: &str) -> Option<ControlClient> {
         .connect()
         .await
         .ok()?;
-    Some(ControlClient::new(channel))
+    let header = crate::entities::settings::cached_server_id().and_then(|id| id.parse().ok());
+    Some(ControlClient::new(
+        tonic::service::interceptor::InterceptedService::new(channel, ServerIdHeader(header)),
+    ))
 }
 
 /// Records that the agent cannot be reached, on every row of its host.

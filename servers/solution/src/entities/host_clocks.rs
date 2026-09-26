@@ -6,7 +6,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,12 @@ pub struct HostClock {
     pub solution_host: bool,
     /// `solution`: the server keeps this clock; `site_it`: the site's IT does, it is only measured.
     pub clock_management: String,
+    /// The host's time service says it is synchronised; `null` until first read.
+    pub time_synced: Option<bool>,
+    /// What the time service follows, in its own words.
+    pub time_source: Option<String>,
+    /// Why the host has not taken its time role, when it has not.
+    pub time_role_error: Option<String>,
     /// Host minus server, milliseconds; positive when the host is ahead.
     pub offset_ms: f64,
     /// Round trip on the wire, milliseconds. The offset is off by at most half of it.
@@ -73,6 +79,53 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/host-clocks", get(list))
         .route("/host-clocks/{instance_id}/management", put(set_management))
+        .route("/host-clocks/sync", post(sync_all))
+        .route("/host-clocks/sync/latest", get(latest_sync))
+}
+
+/// Sends every host the server keeps (or the ones named) its time role again and resyncs it
+/// now, the server's own host first. Administrator and above. Answers when every host has
+/// answered.
+async fn sync_all(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<SyncHosts>,
+) -> ApiResult<Json<crate::time_roles::SyncRun>> {
+    require_sw_install(&user)?;
+    let only = if body.instance_ids.is_empty() {
+        None
+    } else {
+        let known: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sw_instances WHERE id = ANY($1) AND agent_id IS NOT NULL",
+        )
+        .bind(&body.instance_ids)
+        .fetch_one(&state.pool)
+        .await?;
+        if usize::try_from(known).ok() != Some(body.instance_ids.len()) {
+            return Err(ApiError::NotFound);
+        }
+        Some(body.instance_ids.as_slice())
+    };
+    Ok(Json(
+        crate::time_roles::sync_all(&state.pool, Some(user.user_id), only).await?,
+    ))
+}
+
+/// Which hosts a sync covers.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SyncHosts {
+    /// Agent rows to sync; empty = every host the server keeps. An id that is not an agent
+    /// row refuses the whole request with 404.
+    #[serde(default)]
+    pub instance_ids: Vec<Uuid>,
+}
+
+/// The most recent sync-all; 404 before the first.
+async fn latest_sync(State(state): State<AppState>) -> ApiResult<Json<crate::time_roles::SyncRun>> {
+    crate::time_roles::latest_run(&state.pool)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 /// Sets who keeps one agent host's clock. Administrator and above, as for approving hosts.
@@ -110,6 +163,7 @@ async fn list(State(state): State<AppState>) -> ApiResult<Json<HostClocks>> {
     let hosts = sqlx::query_as::<_, HostClock>(
         "SELECT c.instance_id, si.host_name, si.host_kind, ri.serial_number AS robot_serial,
                 si.solution_host, si.clock_management,
+                si.time_synced, si.time_source, si.time_role_error,
                 c.offset_ms, c.rtt_ms, c.level, c.level_since, c.measured_at
            FROM host_clock_readings c
            JOIN sw_instances si ON si.id = c.instance_id

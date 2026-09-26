@@ -137,9 +137,12 @@ async fn server_id(fx: &Fixture) -> String {
         .0
 }
 
-async fn enrollment_row(fx: &Fixture, agent_id: &str) -> (bool, bool, Option<String>) {
+/// `(enrolled, held by)`. Which row is the server's own host is asserted in `time_roles.rs`
+/// on a database of its own: here every agent is on loopback and they would take the mark from
+/// each other.
+async fn enrollment_row(fx: &Fixture, agent_id: &str) -> (bool, Option<String>) {
     sqlx::query_as(
-        "SELECT enrolled_at IS NOT NULL, solution_host, held_by_server
+        "SELECT enrolled_at IS NOT NULL, held_by_server
            FROM sw_instances WHERE agent_id = $1",
     )
     .bind(agent_id)
@@ -164,11 +167,7 @@ async fn approval_enrolls_the_host_and_the_next_scan_shows_whose_it_is() {
         agent.enrollment.owner().map(|o| o.server_id),
         Some(ours.clone())
     );
-    assert_eq!(
-        enrollment_row(&fx, &agent_id).await,
-        (true, true, None),
-        "enrolled, and on this server's own machine (the call came over loopback)"
-    );
+    assert_eq!(enrollment_row(&fx, &agent_id).await, (true, None),);
 
     let again = candidate(&fx, &agent).await;
     assert_eq!(again["owner_server_id"], ours.as_str());
@@ -240,7 +239,7 @@ async fn a_row_approved_before_enrollment_is_enrolled_on_the_next_round_and_let_
     probe_solution_server::enrollment::enroll_pending(&fx.pool)
         .await
         .unwrap();
-    assert_eq!(enrollment_row(&fx, &agent_id).await, (true, true, None));
+    assert_eq!(enrollment_row(&fx, &agent_id).await, (true, None));
     assert!(agent.enrollment.owner().is_some());
 
     let (status, body) = send(

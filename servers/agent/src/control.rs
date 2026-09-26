@@ -30,6 +30,7 @@ use crate::restart::Verdict;
 use crate::stage;
 use crate::store::ReleaseStore;
 use crate::supervise::{RestartPolicy, SoftwareState, Supervisor};
+use crate::timesvc;
 use crate::trust::TrustedKeys;
 
 /// Where the transfer phase pulls bytes from, and the grounds for trusting them.
@@ -66,6 +67,8 @@ pub struct AgentControl {
     host: Option<tokio::sync::watch::Receiver<crate::health::HostIndicators>>,
     /// Which server this host belongs to; shared with the discovery responder.
     enrollment: std::sync::Arc<Enrollment>,
+    /// Where time settings go; refuses until the binary hands it the OS.
+    time: std::sync::Arc<dyn timesvc::Backend>,
 }
 
 impl AgentControl {
@@ -85,7 +88,31 @@ impl AgentControl {
             stage: None,
             host: None,
             enrollment: std::sync::Arc::new(Enrollment::in_memory()),
+            time: std::sync::Arc::new(timesvc::Unset),
         }
+    }
+
+    /// Sets where time settings go ([`timesvc::Os`] in the agent binary).
+    #[must_use]
+    pub fn with_time_backend(mut self, time: std::sync::Arc<dyn timesvc::Backend>) -> Self {
+        self.time = time;
+        self
+    }
+
+    /// Refuses a command from a server other than the one this host is enrolled with. A host
+    /// enrolled with nobody takes commands from anyone.
+    fn refusal_for<T>(&self, request: &Request<T>) -> Option<Status> {
+        let owner = self.enrollment.owner()?;
+        let caller = request
+            .metadata()
+            .get(SERVER_ID_HEADER)
+            .and_then(|v| v.to_str().ok());
+        (caller != Some(owner.server_id.as_str())).then(|| {
+            Status::permission_denied(format!(
+                "this host is enrolled with another server ('{}')",
+                owner.server_name
+            ))
+        })
     }
 
     /// Uses `enrollment` instead of an in-memory one, so it outlives a restart and the
@@ -295,6 +322,38 @@ fn accepted() -> Response<pb::ControlAck> {
     })
 }
 
+/// Metadata key carrying the calling server's id.
+pub const SERVER_ID_HEADER: &str = "probe-server-id";
+
+/// Runs a time-service change off the runtime threads (the tools block), then reads the
+/// service's state: `w32tm` answers 0 even when it failed, so the state is the judge.
+async fn time_task(
+    time: std::sync::Arc<dyn timesvc::Backend>,
+    change: impl FnOnce() -> Result<(), timesvc::TimeError> + Send + 'static,
+) -> Result<pb::TimeReply, Status> {
+    tokio::task::spawn_blocking(move || {
+        let changed = change();
+        let status = time.status();
+        let (ok, reason) = match (&changed, &status) {
+            (Err(e), _) | (Ok(()), Err(e)) => (false, e.to_string()),
+            (Ok(()), Ok(_)) => (true, String::new()),
+        };
+        pb::TimeReply {
+            envelope: None,
+            ok,
+            reason,
+            status: status.ok().map(|s| pb::TimeStatus {
+                synced: s.synced,
+                source: s.source,
+                stratum: s.stratum.unwrap_or(0),
+                offset_ms: s.offset_ms,
+            }),
+        }
+    })
+    .await
+    .map_err(|e| Status::internal(format!("time service task failed: {e}")))
+}
+
 /// Whether a call came from this host: loopback, or the same address at both ends (a host
 /// dialling one of its own addresses leaves from that address). Unknown ends read as not.
 fn same_host(remote: Option<std::net::SocketAddr>, local: Option<std::net::SocketAddr>) -> bool {
@@ -477,6 +536,53 @@ impl AgentControlService for AgentControl {
         })
     }
 
+    async fn set_time_role(
+        &self,
+        request: Request<pb::TimeRoleRequest>,
+    ) -> Result<Response<pb::TimeReply>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
+        let req = request.into_inner();
+        let role = if req.serve {
+            timesvc::Role::Serve {
+                upstream: req.upstream,
+            }
+        } else if req.server.is_empty() {
+            return Err(Status::invalid_argument(
+                "a follower needs the server to follow",
+            ));
+        } else {
+            timesvc::Role::Follow { server: req.server }
+        };
+        let time = std::sync::Arc::clone(&self.time);
+        Ok(Response::new(
+            time_task(std::sync::Arc::clone(&self.time), move || time.apply(&role)).await?,
+        ))
+    }
+
+    async fn resync_time(
+        &self,
+        request: Request<pb::ResyncTimeRequest>,
+    ) -> Result<Response<pb::TimeReply>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
+        let time = std::sync::Arc::clone(&self.time);
+        Ok(Response::new(
+            time_task(std::sync::Arc::clone(&self.time), move || time.resync()).await?,
+        ))
+    }
+
+    async fn get_time_status(
+        &self,
+        _request: Request<pb::GetTimeStatusRequest>,
+    ) -> Result<Response<pb::TimeReply>, Status> {
+        Ok(Response::new(
+            time_task(std::sync::Arc::clone(&self.time), || Ok(())).await?,
+        ))
+    }
+
     async fn read_clock(
         &self,
         _request: Request<pb::ReadClockRequest>,
@@ -528,6 +634,9 @@ impl AgentControlService for AgentControl {
         &self,
         request: Request<pb::StageCommand>,
     ) -> Result<Response<Self::StageStream>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
         let command = request.into_inner();
         let Some(context) = self.stage.clone() else {
             return Err(Status::failed_precondition(
@@ -575,6 +684,9 @@ impl AgentControlService for AgentControl {
         &self,
         request: Request<pb::InstallCommand>,
     ) -> Result<Response<Self::InstallStream>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
         let command = request.into_inner();
         let Some(context) = self.stage.clone() else {
             return Err(Status::failed_precondition(
@@ -625,6 +737,9 @@ impl AgentControlService for AgentControl {
         &self,
         request: Request<pb::ControlCommand>,
     ) -> Result<Response<pb::ControlAck>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
         let command = request.into_inner();
         let package = command.package_name.trim().to_owned();
         if package.is_empty() {
@@ -703,6 +818,9 @@ impl AgentControlService for AgentControl {
         &self,
         request: Request<pb::ConfigureCommand>,
     ) -> Result<Response<pb::ControlAck>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
         let command = request.into_inner();
         let package = command.package_name.trim().to_owned();
         if package.is_empty() {
@@ -731,6 +849,9 @@ impl AgentControlService for AgentControl {
         &self,
         request: Request<pb::RollbackCommand>,
     ) -> Result<Response<Self::RollbackStream>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
         let command = request.into_inner();
         let package = command.package_name.trim().to_owned();
         if package.is_empty() {

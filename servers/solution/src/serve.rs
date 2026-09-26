@@ -80,6 +80,10 @@ pub async fn run() -> anyhow::Result<()> {
     let installer_pool = pool.clone();
     let stop_pool = pool.clone();
     let clock_pool = pool.clone();
+    // The agent connection carries this server's id on every call; read it before any.
+    crate::entities::settings::server_identity(&pool)
+        .await
+        .context("this server has no id (migration 0083)")?;
     let app = build_router(AppState {
         pool,
         ota,

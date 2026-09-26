@@ -93,6 +93,16 @@ pub async fn record(
     .execute(pool)
     .await?
     .rows_affected();
+    // The server runs on one machine: a newly found one (a replaced PC) takes the mark.
+    if same_host {
+        sqlx::query(
+            "UPDATE sw_instances SET solution_host = false, updated_at = now()
+              WHERE solution_host AND id <> $1",
+        )
+        .bind(instance_id)
+        .execute(pool)
+        .await?;
+    }
     Ok(changed > 0)
 }
 

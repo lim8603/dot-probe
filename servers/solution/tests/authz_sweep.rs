@@ -86,6 +86,7 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/host-clocks/{instance_id}/management",
         Tier::Administrator,
     ),
+    ("POST", "/host-clocks/sync", Tier::Administrator),
     ("PUT", "/equipments/{id}", Tier::Administrator),
     ("DELETE", "/equipments/{id}", Tier::Administrator),
     ("POST", "/equipment-types", Tier::Administrator),
@@ -477,6 +478,8 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("PUT", "/users/{id}/lock") => Some(json!({ "locked": true })),
         ("PUT", "/settings/{key}") => Some(json!({ "value": "authz-" })),
         ("PUT", "/host-clocks/{instance_id}/management") => Some(json!({ "mode": "site_it" })),
+        // Names a host that does not exist: 404 after the gate, nothing synced.
+        ("POST", "/host-clocks/sync") => Some(json!({ "instance_ids": [Uuid::new_v4()] })),
         ("PUT", "/users/{id}/password") => Some(json!({ "password": "authz-sweep-pw-long" })),
         ("POST", "/robot-instances/batch") => Some(json!({
             "model_id": Uuid::new_v4(), "serial_prefix": "authz-", "start_no": 1, "count": 1

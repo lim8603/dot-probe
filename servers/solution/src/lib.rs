@@ -39,6 +39,7 @@ pub mod sw_update_installer;
 /// `test-support` feature — see the module docs before enabling it.
 #[cfg(feature = "test-support")]
 pub mod test_support;
+pub mod time_roles;
 
 /// Embedded schema migrations (`migrations/`, `data_model.md` §2).
 ///
@@ -214,7 +215,7 @@ mod tests {
     /// Number of embedded migrations (`migrations/0001` onward). Bump when a
     /// migration is added. Guards against an accidentally dropped or duplicated
     /// migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 84;
+    const MIGRATION_COUNT: usize = 85;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

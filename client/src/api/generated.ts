@@ -643,6 +643,12 @@ export interface components {
             rtt_ms: number;
             /** @description This server runs on this host; it serves time to the others (ADR-080). */
             solution_host: boolean;
+            /** @description Why the host has not taken its time role, when it has not. */
+            time_role_error?: string | null;
+            /** @description What the time service follows, in its own words. */
+            time_source?: string | null;
+            /** @description The host's time service says it is synchronised; `null` until first read. */
+            time_synced?: boolean | null;
         };
         /** @description Every host's reading with the tolerance they are judged by and how the server keeps time. */
         HostClocks: {
@@ -2316,6 +2322,43 @@ export interface components {
             removed: number;
             /** Format: int32 */
             updated: number;
+        };
+        /** @description Which hosts a sync covers. */
+        SyncHosts: {
+            /**
+             * @description Agent rows to sync; empty = every host the server keeps. An id that is not an agent
+             *     row refuses the whole request with 404.
+             */
+            instance_ids?: string[];
+        };
+        /** @description One host's part in a sync-all. */
+        SyncResult: {
+            host_name: string;
+            /** Format: uuid */
+            instance_id: string;
+            /**
+             * Format: double
+             * @description How far off the service still says it is, when it says.
+             */
+            offset_ms?: number | null;
+            /** @description The role stands and the service answered after the resync. */
+            ok: boolean;
+            /** @description Why not, in the tool's or the agent's words. */
+            reason: string;
+            source?: string | null;
+            synced?: boolean | null;
+        };
+        /** @description A sync-all and what each host came to. */
+        SyncRun: {
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            requested_by?: string | null;
+            results: components["schemas"]["SyncResult"][];
+            /** Format: date-time */
+            started_at: string;
         };
         /** @description What one scenario push did (ADR-043). */
         SyncSimulationOutcome: {

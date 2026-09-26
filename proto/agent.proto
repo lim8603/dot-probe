@@ -63,6 +63,12 @@ message AgentProbe {
 // Provider: probe-agent (listens on the host) · Consumer: Solution
 //
 // After approval this surface uses the ADR-041 trust model; it adds no new one.
+//
+// A host enrolled with a server takes commands (stage, install, control, rollback, configure,
+// time) only from that server: every call carries the caller's server id in the
+// `probe-server-id` metadata, and the agent refuses a different one with PERMISSION_DENIED.
+// Reads and `ReadClock` are open. A host enrolled with nobody takes commands from anyone
+// (ADR-047 Amendment 2).
 service AgentControlService {
   // Liveness and what the host holds. Right after approval Solution uses this to set
   // the ledger `state` for the first time; until then it is `Unknown`, never an
@@ -106,6 +112,46 @@ service AgentControlService {
   rpc Enroll(EnrollRequest) returns (EnrollReply);
   // The owner lets go, when its ledger row is deleted. Anyone else is refused.
   rpc Leave(LeaveRequest) returns (ControlAck);
+
+  // Points the OS time service (chrony, w32time): the server's host serves and follows the
+  // site NTP or its own clock, every other host follows the server's host (ADR-080).
+  rpc SetTimeRole(TimeRoleRequest) returns (TimeReply);
+  // Measure again now and step to it.
+  rpc ResyncTime(ResyncTimeRequest) returns (TimeReply);
+  // What the OS time service says.
+  rpc GetTimeStatus(GetTimeStatusRequest) returns (TimeReply);
+}
+
+message TimeRoleRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // true: serve the others and follow `upstream` (empty = own clock). false: follow `server`.
+  bool serve = 2;
+  repeated string upstream = 3;
+  string server = 4;
+}
+
+message ResyncTimeRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+message GetTimeStatusRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+// `ok` false carries the reason (no right to change the time settings, no known time service,
+// the tool's own message). The status is read after the change, when it can be.
+message TimeReply {
+  probe.common.MessageEnvelope envelope = 1;
+  bool ok = 2;
+  string reason = 3;
+  TimeStatus status = 4;
+}
+
+message TimeStatus {
+  bool synced = 1;
+  string source = 2;
+  uint32 stratum = 3;
+  optional double offset_ms = 4;
 }
 
 message EnrollRequest {

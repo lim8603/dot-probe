@@ -152,7 +152,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // paths needed to fix it.
     let mut control_surface = AgentControl::new(identity, supervisor)
         .with_host_indicators(host_indicators.clone())
-        .with_enrollment(enrollment);
+        .with_enrollment(enrollment)
+        .with_time_backend(std::sync::Arc::new(probe_agent_server::timesvc::Os));
     if let Some(context) = stage_context(&data_dir, &endpoint) {
         control_surface = control_surface.with_stage(context);
     }

@@ -1214,6 +1214,27 @@
           "solution_host": {
             "type": "boolean",
             "description": "This server runs on this host; it serves time to the others (ADR-080)."
+          },
+          "time_role_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the host has not taken its time role, when it has not."
+          },
+          "time_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the time service follows, in its own words."
+          },
+          "time_synced": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The host's time service says it is synchronised; `null` until first read."
           }
         }
       },
@@ -4607,6 +4628,106 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SyncHosts": {
+        "type": "object",
+        "description": "Which hosts a sync covers.",
+        "properties": {
+          "instance_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Agent rows to sync; empty = every host the server keeps. An id that is not an agent\nrow refuses the whole request with 404."
+          }
+        }
+      },
+      "SyncResult": {
+        "type": "object",
+        "description": "One host's part in a sync-all.",
+        "required": [
+          "instance_id",
+          "host_name",
+          "ok",
+          "reason"
+        ],
+        "properties": {
+          "host_name": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offset_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How far off the service still says it is, when it says."
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "The role stands and the service answered after the resync."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why not, in the tool's or the agent's words."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "synced": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "SyncRun": {
+        "type": "object",
+        "description": "A sync-all and what each host came to.",
+        "required": [
+          "id",
+          "started_at",
+          "results"
+        ],
+        "properties": {
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requested_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncResult"
+            }
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

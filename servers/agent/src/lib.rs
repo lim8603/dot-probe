@@ -37,6 +37,7 @@ pub mod reporting;
 pub mod restart;
 pub mod store;
 pub mod supervise;
+pub mod timesvc;
 pub mod trust;
 
 #[cfg(feature = "serve")]
