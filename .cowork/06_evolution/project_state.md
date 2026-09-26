@@ -19,7 +19,7 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋) · 다음 = **③ PROP-002 D1~D3** · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
+| 활성 Task | **TASK-193 부팅 · 종료 시퀀스 · 이중화(#218)** — R0~R4 · R12 Done(실행 기록 · 부팅 단계 · 인계 요청 · 종료 시퀀스 · 에이전트 재기동 · 부팅 격리 · 로컬 스택 드릴 셋) · 다음 = **③ PROP-002** D2 · D3 Done · D1 방식 판단 대기 · TASK-196 Done(L1~L4) · **TASK-194** 시간 동기화 T0 Done · **TASK-195** PREEMPT_RT(ADR-078) Planned · **TASK-169** S0~S4 · S2 Done(S5 콘솔 = 디자인 요청 29 회신 대기). 스케줄 = §다음 시작점. 상세 = §활성 Task 요약 |
 | 상태 | **Green — #219(2026-09-26)**: fmt · clippy `-D warnings` workspace · fleet 486(`PROBE_REQUIRE_DB=1`) · agent 106 · order-sim 66 · tsc 0 · 로컬 스택 드릴(`QuerySafety` 거부 · `RequestStop` → 깨끗한 종료 기록 · 재기동 알람 없음 / kill → 비정상 종료 알람) · Solution 스위트는 이번 세션 코드 변경 없음(proto 추가만 · 워크스페이스 clippy 로 컴파일 확인) · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이) |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
@@ -80,12 +80,12 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#219 · 스케줄 확정)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → **③ PROP-002 D1~D3(번갈아)** ④ TASK-195 P1~P4 ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
+**▶ 다음 (#219 · 스케줄 확정)** = ② ~~TASK-193 R4 · R12~~ ✅(#219) → ~~**TASK-196** 알람 · 거부 사유 · 임무 이름을 사용자 언어로~~ ✅(#219 L1~L4) → **③ PROP-002**(~~D2 · D3~~ ✅ #219 · D1 = `#[sqlx::test]` 가 DB 없는 CI 매트릭스에서 패닉 → 방식 Master 판단) ④ TASK-195 P1~P4 ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
 ⚠ **화면 작업 방침(#198 Master)** — 시안은 참고로만 쓰고 **계약과 기존 관용구를 우선**한다. 통일성 · 깔끔함 판단은 AI 몫으로 위임됐다(「반드시 시안대로 안 해도 되니 더 나아지게」).
-⏰ **CI(Master #186 · #208)**: 9월 잔여 ≈ 21 환산분 — 10/1 리셋까지 모든 푸시 `[skip ci]` · 로컬 게이트가 CI 대신 · 리셋 뒤 첫 푸시는 마커 없이 태우고 `.github/` 미검증 변경(`solution-db` 잡 · `only` 입력 · `PROBE_TEST_MDNS`)을 그때 확인한다.
+⏰ **CI(Master #186 · #208)**: 9월 잔여 ≈ 21 환산분 — 10/1 리셋까지 모든 푸시 `[skip ci]` · 로컬 게이트가 CI 대신 · 리셋 뒤 첫 푸시는 마커 없이 태우고 `.github/` 미검증 변경(`solution-db` 잡 · `only` 입력 · `PROBE_TEST_MDNS` · `security.yml` 의 `cargo deny` 단계)을 그때 확인한다.
 
 ### 이번 작업에서 다음에 읽을 문서
 
