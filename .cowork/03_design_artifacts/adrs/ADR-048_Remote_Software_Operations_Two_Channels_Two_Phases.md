@@ -7,7 +7,7 @@
 SW 업데이트는 **전송(대역폭)과 설치(안전)** 두 국면으로 갈리고, **관제 주문**과 **솔루션 수동** 두 채널로 들어오며 **Solution 에서 합류**한다. 안전 조건 다섯 중 넷은 **관제만 만들 수 있고** 나머지는 **그 SW 자신만 안다**. `probe-agent` 는 심부름꾼이 아니라 **대리인**이며, 아래로 **세 개짜리 계약**을 열어 **타사 SW 도 같은 배포 체계에 올린다**.
 
 ## 상태
-**Accepted (2026-08-08 #144, Master 승인)** — ADR-046/047 의 후속. **Amendment 1 — 선택 RPC `RequestStop`(2026-09-26 #219, TASK-193 D6).**
+**Accepted (2026-08-08 #144, Master 승인)** — ADR-046/047 의 후속. **Amendment 2 — 선택 RPC `RequestStop`(2026-09-26 #219, TASK-193 D6) · Amendment 3 — 거부 사유의 선택 칸 `reason_code`(2026-09-26 #219, TASK-196 L3).**
 Proposed 로 선 것은 #142, 승격은 **슬라이스 ②(#143)가 아래 축 3 RPC 를 실물로 세운 뒤**다
 (`managed_sw.proto` 신설 · `Control` 이 거부를 존중 · 헬스가 원장까지 관통).
 **§Decision 5 는 이제 도는 코드이고, 나머지(두 국면 · 두 채널 · 카나리 플래그)는 구현 전이다.**
@@ -348,7 +348,9 @@ sequenceDiagram
 - 승격 게이트 내용 — **TASK-165** (논의 선행)
 - 카나리 판정 보조(AI/LLM) — 별도. **지금 계약에 남길 것은 플래그 하나**이고, 그것이 없으면 나중에 그 기간 데이터를 되돌아가 가를 수 없다
 
-## Amendment 1 — 필수 셋 + 선택 하나: `RequestStop` (2026-09-26 #219, TASK-193 D6)
+## Amendment 2 — 필수 셋 + 선택 하나: `RequestStop` (2026-09-26 #219, TASK-193 D6)
+
+> 번호 정정(#219): 처음에 Amendment 1 로 적었으나 #144 의 매니페스트 절이 이미 Amendment 1 이다.
 
 §Decision 5 의 「RPC 셋이 타사가 구현할 전부」를 **필수 셋 + 선택 하나**로 넓힌다.
 
@@ -357,6 +359,14 @@ sequenceDiagram
 - **순서** — `QuerySafety` 가 먼저다. 안전 판정(거부권)은 그대로이고, `RequestStop` 은 「어떻게 내려가는가」만 바꾼다.
 - **grace 는 데이터다** — 매니페스트 `stop_grace_secs`(기본 30). 「나머지는 코드가 아니라 데이터」 원칙 그대로.
 - **선택인 이유** — 외부 업체 계약이다. 옛 계약으로 만든 SW 는 tonic 이 `UNIMPLEMENTED` 를 돌려주므로 바뀌는 것이 없다. order-sim 은 구현하지 않고 두어 「선택 RPC 를 빼도 된다」의 실물 증거로 삼는다. 첫 구현자는 Fleet(TASK-193 R4).
+
+## Amendment 3 — 거부 사유의 선택 칸 `reason_code` (2026-09-26 #219, TASK-196 L3 · Master 「확정」)
+
+§Decision 5 의 「운영자가 사유를 그대로 읽는다」를 유지하면서, 사유를 **운영자의 언어로** 보일 길을 연다.
+
+- **무엇** — `SafetyVerdict` 에 선택 칸 `reason_code`(안정된 코드) · `reason_params`(그 코드가 가리키는 값). 에이전트는 거부한 프로그램이 **하나**이고 코드를 줬을 때만 그 코드를 `ControlAck.reason_code` · `reason_params` · `retry_after_secs` 로 올린다(여럿이면 합친 문장만). Solution 은 409 본문에 `reason_code` · `reason_params` · `retry_after_secs` 를 문장 곁에 싣고, 콘솔은 자기 로캘에 그 코드의 문장이 있으면 채워 보이고 없으면 `reason` 원문을 보인다.
+- **선택인 이유** — 외부 업체 계약이다. 비워 두면 지금처럼 `reason` 원문이 운영자에게 간다. 번역할 수 없는 타사 문장을 억지로 바꾸지 않는다(TASK-196 결정 3).
+- **첫 구현** — Fleet `fleet_busy{missions, charging}` · order-sim `orders_in_flight{count}`. 설치 · 롤백 경로의 거부는 아직 문장만 간다.
 
 ---
 

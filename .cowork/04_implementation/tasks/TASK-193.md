@@ -349,7 +349,7 @@ sequenceDiagram
 
 **에이전트** — `supervise.stop` 을 「정상 정지 요청 → grace 안에 끝나기를 기다림 → 넘으면 강제 종료」로 바꾼다. 하위 축이 없거나(`peer_port = 0`) `UNIMPLEMENTED` · 거부 · 무응답이면 지금처럼 곧바로 강제 종료한다. Stop · Restart · 설치 세 곳이 모두 이 함수를 탄다. grace 는 매니페스트 데이터 `stop_grace_secs`(기본 30 · ADR-048 「나머지는 데이터」). 이전 에이전트가 띄운 프로세스(핸들 없이 pid 만 앎)는 지금처럼 `stop` 대상이 아니다(`NotOurs` · 강제 종료만) — 구현 때 정리.
 
-**계약 변경 (`managed_sw.proto` · ADR-048 Am.1)** — 필수 셋 + **선택 하나**.
+**계약 변경 (`managed_sw.proto` · ADR-048 Am.2)** — 필수 셋 + **선택 하나**.
 
 ```proto
 // Optional. "Stop the way you stop cleanly, then exit." Answer at once; the
@@ -378,7 +378,7 @@ message StopAck {
 | # | 질문 | 권고 |
 |---|---|---|
 | Q1 ✅ | Fleet 의 `QuerySafety` | **이미 결정 — PROP-003 P2**: 도는 미션 · 충전이 없을 때만 안전(「진행 중 미션 N건 · 충전 M대 — 솔루션을 먼저 정지하세요」 · 재시도 30 s). 솔루션 정지(graceful = 일을 비움) → Released → `QuerySafety` 허용 → `RequestStop` → 종료 시퀀스(프로세스를 깨끗이 내림)로 한 흐름이다. OS 신호는 묻지 않고 곧바로 종료 시퀀스 |
-| Q2 ✅ | 계약 변경 모양 | **확정(#219 권고대로)** — `RequestStop` + 매니페스트 `stop_grace_secs` · ADR-048 Am.1 |
+| Q2 ✅ | 계약 변경 모양 | **확정(#219 권고대로)** — `RequestStop` + 매니페스트 `stop_grace_secs` · ADR-048 Am.2 |
 | Q3 ✅ | Windows 서비스 래퍼 | **확정(#219 권고대로)** — R13(정전 · UPS)로 미룬다 |
 
 **게이트** — Fleet: 루프 `Shutdown` 이 outbox 를 비우고 끝남 · `stopping` 에서 접수 거절 · `RequestStop` → `fleet_runs.clean = true` · 기한 초과 시 `clean = false` 남음. 에이전트: 가짜 하위 축(구현 / `UNIMPLEMENTED` / 무응답) 셋에서 정상 종료 · 강제 종료 갈림(`tests/lower_axis.rs`). 드릴: 로컬 스택에서 `RequestStop` 으로 멈춘 뒤 재기동 → 비정상 종료 알람 없음 · kill 뒤 재기동 → 알람 있음. fmt · clippy · 전 스위트(`PROBE_REQUIRE_DB=1`).

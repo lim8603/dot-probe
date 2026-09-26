@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#219)** — L1 · L2 Done · 다음 = L3 거부 사유 `reason_code` |
+| 상태 | **In Progress (#219)** — L1 ~ L3 Done · 남은 둘(임무 이름 · 설치/롤백 거부 사유)은 Master 판단 대기 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 · MS-005 |
 | Intent | INT-002 · INT-006 |
@@ -19,7 +19,7 @@
 
 1. **알람 = 코드 + 값, 번역은 콘솔.** 서버는 `code` · `params`(주문 · 로봇 · 호스트 · 시각 등)를 보내고 콘솔이 현재 언어의 로캘 문장으로 채운다. 서버 문장은 키가 없을 때의 대체 문구로 남긴다.
 2. **언어 = 로그인한 사용자의 설정.** 사용자 레코드에 언어를 저장하고 로그인 때 그 언어로 연다. 없으면 한국어.
-3. **번역할 수 없는 글은 원문.** 로봇이 보고한 고장 문구 · 타사 SW 거부 사유는 원문 그대로. 우리 Fleet 의 거부 사유는 하위 축 계약에 **선택 칸 `reason_code` + 값**을 더해 번역한다(ADR-048 개정 2 · 채우지 않은 업체는 원문).
+3. **번역할 수 없는 글은 원문.** 로봇이 보고한 고장 문구 · 타사 SW 거부 사유는 원문 그대로. 우리 Fleet 의 거부 사유는 하위 축 계약에 **선택 칸 `reason_code` + 값**을 더해 번역한다(ADR-048 Amendment 3 · 채우지 않은 업체는 원문).
 
 ## 슬라이스
 
@@ -27,7 +27,15 @@
 |---|---|---|
 | L1 ✅ | Fleet 알람에 `params` · 발행 9곳 코드 + 값 · openapi · 로캘 세 벌 문장 · 콘솔 「키 있으면 번역 · 없으면 원문」 | fleet 스위트 · tsc · eslint · vitest · 로캘 테스트 |
 | L2 ✅ | 사용자 언어 저장 — Solution 사용자 레코드 칸 · 마이그레이션 · 로그인 응답 · 전환기가 저장 | solution 스위트 · e2e |
-| L3 | 하위 축 `reason_code` + 값(ADR-048 Am.2) · Fleet 채움 · 에이전트 → Solution → 콘솔 전달 · order-sim 거부 사유도 | agent · solution 스위트 · 드릴 |
+| L3 ✅ | 하위 축 `reason_code` + 값(ADR-048 Am.3) · Fleet 채움 · 에이전트 → Solution → 콘솔 전달 · order-sim 거부 사유도 | agent · solution 스위트 · 드릴 |
+
+## L3 결과 (#219)
+
+- 커밋 `67035b70`(계약 · 에이전트 · 관제 · order-sim) · `ac6a2c88`(Solution) · `a1d4af45`(콘솔) · ADR-048 **Amendment 3**. 같은 세션의 `RequestStop` 개정은 #144 매니페스트 절과 번호가 겹쳐 **Amendment 2** 로 바로잡았다.
+- 사슬: `SafetyVerdict.reason_code` · `reason_params`(선택) → 에이전트(거부한 프로그램이 하나이고 코드를 줬을 때만 · 여럿이면 합친 문장) `ControlAck.reason_code` · `reason_params` · `retry_after_secs` → Solution 409 본문에 문장 곁 세 칸(`ApiError::Refused`) → 콘솔 `refusalText.ts` 가 `software.refusal.<code>` + 「N초 뒤 다시」로 채움 · 키가 없으면 원문.
+- 첫 코드: Fleet `fleet_busy{missions, charging}` · order-sim `orders_in_flight{count}`.
+- 확인: agent 122(하위 축 실물 order-sim 테스트가 `orders_in_flight` · `count` · `retry 30` 단언) · order-sim 66 · Solution 371 + 오류 본문 단위 테스트 · Fleet 판정 단위 테스트 · vitest 374. **Solution 이 에이전트 응답을 오류로 옮기는 몇 줄(`sw_operations::control`)은 가짜 에이전트가 없어 테스트로 지나지 않았다** — 실물 확인은 에이전트 드릴(R5)에서.
+- **남은 것(Master 판단)**: ① 설치 · 롤백 경로의 거부(`InstallError::Held` · 롤백 `failed_precondition`)는 문장만 간다 — `InstallProgress` 에 같은 세 칸을 더하면 된다. ② 서버가 짓는 임무 이름(아래 L1 결과).
 
 ## L2 결과 (#219)
 
