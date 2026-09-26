@@ -53,6 +53,7 @@ export const SW_INSTANCE_STATES = [
   'Stopped',
   'Unresponsive',
   'Unreachable',
+  'CrashLoop',
 ] as const;
 export type SwInstanceState = (typeof SW_INSTANCE_STATES)[number];
 
@@ -70,8 +71,14 @@ export const SW_STATE_COLOR: Record<SwInstanceState, 'success' | 'default' | 'er
     // Unresponsive is as severe as Unreachable, so both are red; the label tells them apart, and only Unresponsive allows force stop.
     Unresponsive: 'error',
     Unreachable: 'error',
+    // It kept dying and the agent stopped restarting it: a person has to look.
+    CrashLoop: 'error',
     Unknown: 'warning',
   };
+
+/** What the host agent does when an install dies on its own; must match the server's options. */
+export const SW_RESTART_POLICIES = ['off', 'on_failure', 'on_failure_rollback'] as const;
+export type SwRestartPolicy = (typeof SW_RESTART_POLICIES)[number];
 
 /**
  * What the host is, set once at approval. A different layer from the package's
@@ -115,6 +122,9 @@ export function opsGate(state: SwInstanceState): SwOpsGate {
       // The process is alive but stuck; normal operations (start, stop, install) cannot reach it.
       // Force stop is the remedy and is gated outside this table. Only observe stays open.
       return { observe: true, install: false, start: false, stop: false, update: false };
+    case 'CrashLoop':
+      // Nothing runs. Start clears the loop and tries again; an update or a stop settles it too.
+      return { observe: true, install: true, start: true, stop: true, update: true };
     case 'Unreachable':
       // Observe stays open: it is the only way a lost row comes back.
       return { observe: true, install: false, start: false, stop: false, update: false };

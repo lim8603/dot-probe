@@ -1771,7 +1771,8 @@
       "Running": "Running",
       "Stopped": "Stopped",
       "Unresponsive": "Unresponsive",
-      "Unreachable": "Unreachable"
+      "Unreachable": "Unreachable",
+      "CrashLoop": "Crash loop"
     },
     "hostKinds": {
       "Server": "Server",
@@ -1838,6 +1839,13 @@
       "agentVersion": "Agent version",
       "hostOs": "Host OS",
       "installedAt": "Installed",
+      "restart": {
+        "label": "Auto restart",
+        "help": "When it dies on its own the agent starts it again. Past three restarts in ten minutes it stops; with automatic rollback, a version installed within the hour goes back to the previous one once.",
+        "off": "Off",
+        "on_failure": "Restart",
+        "on_failure_rollback": "Restart + automatic rollback"
+      },
       "orgInherited": "Inherited from this host’s agent",
       "opsTitle": "Remote operations",
       "drillTitle": "Where this install belongs",

@@ -1771,7 +1771,8 @@
       "Running": "运行中",
       "Stopped": "已停止",
       "Unresponsive": "无响应",
-      "Unreachable": "连接中断"
+      "Unreachable": "连接中断",
+      "CrashLoop": "反复崩溃"
     },
     "hostKinds": {
       "Server": "服务器",
@@ -1838,6 +1839,13 @@
       "agentVersion": "代理版本",
       "hostOs": "主机操作系统",
       "installedAt": "安装时间",
+      "restart": {
+        "label": "自动重启",
+        "help": "自行退出时由代理重新启动。10 分钟内超过 3 次则停止；若开启自动回滚，安装 1 小时内的新版本会回退到上一版本一次。",
+        "off": "关闭",
+        "on_failure": "重启",
+        "on_failure_rollback": "重启 + 自动回滚"
+      },
       "orgInherited": "继承自该主机的 agent",
       "opsTitle": "远程操作",
       "drillTitle": "该安装所属",

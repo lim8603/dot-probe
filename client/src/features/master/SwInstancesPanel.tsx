@@ -39,6 +39,7 @@ import { useOrganizations } from './useOrganizations';
 import AgentDiscoveryPanel from './AgentDiscoveryPanel';
 import {
   SW_INSTANCE_STATES,
+  SW_RESTART_POLICIES,
   SW_STATE_COLOR,
   asInstanceState,
   opsGate,
@@ -46,6 +47,7 @@ import {
   type SwControlVerb,
   type SwInstanceState,
   type SwOpsGate,
+  type SwRestartPolicy,
 } from './swPackageMeta';
 import type { SwPanelProps } from './softwareScope';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
@@ -57,7 +59,8 @@ import { formatDateTime } from '../../lib/dateFormat';
  * mark are distinct silhouettes, with the word in a tooltip. Text chips were too wide and clipped
  * the host name.
  */
-const SW_STATE_ICON: Record<SwInstanceState, typeof PlayCircle> = {
+// A state with no glyph in icon-map yet reads as its word.
+const SW_STATE_ICON: Partial<Record<SwInstanceState, typeof PlayCircle>> = {
   Running: PlayCircle,
   Stopped: StopCircle,
   Unresponsive: WarningAmber,
@@ -66,6 +69,13 @@ const SW_STATE_ICON: Record<SwInstanceState, typeof PlayCircle> = {
 };
 
 type SwInstance = components['schemas']['SwInstance'];
+
+/** The install's restart option; an unknown value reads as the default. */
+function restartOf(instance: SwInstance): SwRestartPolicy {
+  return (SW_RESTART_POLICIES as readonly string[]).includes(instance.restart_policy)
+    ? (instance.restart_policy as SwRestartPolicy)
+    : 'on_failure';
+}
 type SwPackage = components['schemas']['SwPackage'];
 type SwRelease = components['schemas']['SwRelease'];
 type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
@@ -112,6 +122,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [install, setInstall] = useState<InstallDraft | null>(null);
   const [orgEdit, setOrgEdit] = useState<string | null>(null);
+  const [restartEdit, setRestartEdit] = useState<SwRestartPolicy | null>(null);
   // Force stop cannot be undone, so it asks once more before sending.
   const [confirmKill, setConfirmKill] = useState(false);
 
@@ -194,6 +205,24 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   );
 
   const state = asInstanceState(selected?.state);
+  const editing = orgEdit !== null || restartEdit !== null;
+  const orgEditable = !!selected && !selected.organization_inherited;
+  // The agent does not supervise itself, and a row tied to no agent has nobody to take the option.
+  const restartEditable =
+    !!selected && !selected.agent_id && !!selected.agent_instance_id;
+
+  /** Saves what the edit toggle changed; the organization and the restart option have their own endpoints. */
+  async function saveEdits() {
+    if (!selected) return;
+    if (orgEdit !== null && orgEdit !== (selected.organization_id ?? '')) {
+      await crud.update(selected.id, orgChangeBody(selected, orgEdit || null));
+    }
+    if (restartEdit !== null && restartEdit !== restartOf(selected)) {
+      await apiClient.put<SwInstance>(`/sw-instances/${selected.id}/restart-option`, {
+        restart_policy: restartEdit,
+      });
+    }
+  }
   const gate: SwOpsGate = opsGate(state);
   // Only the agent (supervisor) row offers installing a new package; other rows offer "update" there instead.
   const isAgentRow = !!selected?.agent_id;
@@ -287,6 +316,13 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
           const Icon = SW_STATE_ICON[value];
           const label = t(`software.states.${value}`);
           const tone = SW_STATE_COLOR[value];
+          if (!Icon) {
+            return (
+              <Typography noWrap sx={{ fontSize: fs.tag, fontWeight: 700, color: `${tone}.main` }}>
+                {label}
+              </Typography>
+            );
+          }
           return (
             <Tooltip title={label}>
               <Icon fontSize="small" color={tone === 'default' ? 'action' : tone} role="img" aria-label={label} />
@@ -428,16 +464,22 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     />
                   }
                   subtitle={selected.host_address ?? undefined}
-                  editing={orgEdit !== null}
+                  editing={editing}
                   footer={
-                    orgEdit !== null ? (
+                    editing ? (
                       <EditToggleBar
-                        onCancel={() => setOrgEdit(null)}
+                        onCancel={() => {
+                          setOrgEdit(null);
+                          setRestartEdit(null);
+                        }}
                         onSave={() => {
                           setBusy(true);
-                          void crud
-                            .update(selected.id, orgChangeBody(selected, orgEdit || null))
-                            .then(() => setOrgEdit(null))
+                          void saveEdits()
+                            .then(() => {
+                              setOrgEdit(null);
+                              setRestartEdit(null);
+                              refresh();
+                            })
                             .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
                             .finally(() => setBusy(false));
                         }}
@@ -446,9 +488,12 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     ) : undefined
                   }
                   onEdit={
-                    // Inherited rows cannot be edited; the server rejects it too.
-                    canOperate && !selected.organization_inherited
-                      ? () => setOrgEdit(selected.organization_id ?? '')
+                    canOperate && (orgEditable || restartEditable)
+                      ? () => {
+                          // Inherited rows keep their host's organization; the server rejects it too.
+                          if (orgEditable) setOrgEdit(selected.organization_id ?? '');
+                          if (restartEditable) setRestartEdit(restartOf(selected));
+                        }
                       : undefined
                   }
                   attributes={[
@@ -479,6 +524,34 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         ) : undefined,
                     },
                     { label: t('software.package'), value: selected.package_name },
+                    ...(restartEditable
+                      ? [
+                          {
+                            label: t('software.instances.restart.label'),
+                            value: (
+                              <Tooltip title={t('software.instances.restart.help')}>
+                                <span>{t(`software.instances.restart.${restartOf(selected)}`)}</span>
+                              </Tooltip>
+                            ),
+                            editor:
+                              restartEdit !== null ? (
+                                <TextField
+                                  select
+                                  fullWidth
+                                  size="small"
+                                  value={restartEdit}
+                                  onChange={(e) => setRestartEdit(e.target.value as SwRestartPolicy)}
+                                >
+                                  {SW_RESTART_POLICIES.map((policy) => (
+                                    <MenuItem key={policy} value={policy}>
+                                      {t(`software.instances.restart.${policy}`)}
+                                    </MenuItem>
+                                  ))}
+                                </TextField>
+                              ) : undefined,
+                          },
+                        ]
+                      : []),
                     { label: t('swPackages.columns.version'), value: selected.release_version },
                     {
                       label: t('software.instances.columns.kind'),
