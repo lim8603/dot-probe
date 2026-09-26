@@ -102,6 +102,17 @@ pub struct OutboxHandle {
 }
 
 impl OutboxHandle {
+    /// Let go of the writer and wait until it has committed what it was given
+    /// and stopped. The writer stops once every sender is gone, so the ledger
+    /// host inside the core must be dropped first.
+    pub async fn closed(self) {
+        let Self {
+            tx, mut committed, ..
+        } = self;
+        drop(tx);
+        while committed.recv().await.is_some() {}
+    }
+
     /// The finished orders whose final state the ledger now holds, since the
     /// last call. The core may let go of them.
     pub fn take_committed(&mut self) -> Vec<Uuid> {

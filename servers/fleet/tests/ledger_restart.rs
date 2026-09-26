@@ -775,3 +775,100 @@ async fn the_next_boot_reads_the_solution_the_run_served() {
         Some("sol-1")
     );
 }
+
+/// A clean stop (TASK-193 §3): once the loop has closed, orders are refused as
+/// stopping, and every report the run made is committed and delivered — nothing
+/// is left in the writer for the next boot to resend.
+#[tokio::test]
+async fn a_closed_fleet_leaves_nothing_in_the_writer() {
+    let _serial = SERIAL.lock().await;
+    let Some((url, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&url).await.unwrap();
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let mut rt = runtime(0.05);
+    rt.set_host(Box::new(port));
+    let handle = spawn_fleet_loop(
+        rt,
+        Duration::from_millis(50),
+        None,
+        None,
+        None,
+        Some(outbox),
+    );
+    let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger.clone()))
+        .with_status(handle.status.clone());
+
+    let under_way = external_id();
+    assert!(
+        grpc.submit_order(Request::new(transport(&under_way, "B")))
+            .await
+            .unwrap()
+            .into_inner()
+            .success
+    );
+    let status = handle.status.clone();
+    wait_until("the order under way", || status.borrow().under_way == 1).await;
+
+    assert!(handle.close().await);
+    assert_eq!(
+        handle.status.borrow().phase,
+        probe_fleet_server::wire::BootPhase::Stopping
+    );
+    let refused = grpc
+        .submit_order(Request::new(transport(&external_id(), "B")))
+        .await
+        .expect_err("stopping");
+    assert_eq!(refused.code(), tonic::Code::Unavailable);
+    assert_eq!(
+        refused.message(),
+        probe_fleet_server::serve::STOPPING_MESSAGE
+    );
+
+    let order_id: Uuid =
+        sqlx::query_scalar("SELECT order_id FROM ledger.orders WHERE external_id = $1")
+            .bind(&under_way)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (events, unsent): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE kind = 'OrderStatus'), \
+                count(*) FILTER (WHERE upstream_sent_at IS NULL) \
+           FROM ledger.order_events WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(events >= 1, "the order's progress is in the ledger");
+    assert_eq!(
+        unsent, 0,
+        "every committed report went out before the close returned"
+    );
+}
+
+/// Closing the outbox waits for its writer: while the ledger is out of reach it
+/// does not return, and once reached it returns when the writer is done.
+#[tokio::test]
+async fn closing_the_outbox_waits_for_its_writer() {
+    let _serial = SERIAL.lock().await;
+    let Some((url, _pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&url).await.unwrap();
+    let (reach, reached) = watch::channel(None);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, outbox) = ledger_outbox::spawn_when_connected(reached, host);
+    drop(port);
+    let closing = tokio::spawn(outbox.closed());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!closing.is_finished(), "the writer has not written yet");
+
+    reach.send(Some(ledger)).unwrap();
+    tokio::time::timeout(WAIT, closing)
+        .await
+        .expect("closed once the writer is done")
+        .unwrap();
+}

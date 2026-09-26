@@ -946,13 +946,16 @@ pub enum BootPhase {
     /// In service.
     #[default]
     Serving,
+    /// Running its shutdown sequence: orders are refused `UNAVAILABLE`, nothing
+    /// new is assigned, and the process exits once the ledger has what it held.
+    Stopping,
 }
 
 impl BootPhase {
     /// Whether orders are taken.
     #[must_use]
     pub fn takes_orders(self) -> bool {
-        !matches!(self, Self::AwaitingHandover)
+        !matches!(self, Self::AwaitingHandover | Self::Stopping)
     }
 }
 

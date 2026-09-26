@@ -554,7 +554,8 @@
         "enum": [
           "awaiting_handover",
           "reclaiming",
-          "serving"
+          "serving",
+          "stopping"
         ]
       },
       "ChargerLive": {

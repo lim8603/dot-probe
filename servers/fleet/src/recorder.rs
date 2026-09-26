@@ -304,6 +304,7 @@ impl SegmentRecorder {
 /// Handle the tick loop records through — a bounded, non-blocking send.
 pub struct RecorderHandle {
     tx: tokio::sync::mpsc::Sender<Vec<StreamEvent>>,
+    sealed: tokio::sync::oneshot::Receiver<()>,
 }
 
 impl RecorderHandle {
@@ -312,6 +313,13 @@ impl RecorderHandle {
     #[must_use]
     pub fn try_record(&self, batch: Vec<StreamEvent>) -> bool {
         self.tx.try_send(batch).is_ok()
+    }
+
+    /// Stop recording and wait until the open segment is sealed.
+    pub async fn closed(self) {
+        let Self { tx, sealed } = self;
+        drop(tx);
+        let _ = sealed.await;
     }
 }
 
@@ -327,6 +335,7 @@ impl RecorderHandle {
 pub fn spawn(cfg: RecorderConfig) -> Result<RecorderHandle, RecorderError> {
     let mut recorder = SegmentRecorder::new(cfg)?;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<StreamEvent>>(RECORD_BUFFER);
+    let (sealed_tx, sealed) = tokio::sync::oneshot::channel();
     let started = std::time::Instant::now();
     std::thread::Builder::new()
         .name("rewind-recorder".into())
@@ -344,8 +353,9 @@ pub fn spawn(cfg: RecorderConfig) -> Result<RecorderHandle, RecorderError> {
             if let Err(e) = recorder.close_segment() {
                 tracing::warn!("rewind: sealing final segment failed: {e}");
             }
+            let _ = sealed_tx.send(());
         })?;
-    Ok(RecorderHandle { tx })
+    Ok(RecorderHandle { tx, sealed })
 }
 
 /// Unix epoch ms — the same reading `build_update` stamps frames with.

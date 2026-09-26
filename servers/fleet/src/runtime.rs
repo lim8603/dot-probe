@@ -306,6 +306,8 @@ pub struct FleetRuntime {
     serving: Option<String>,
     /// Set while the boot waits for its solution's handover (TASK-193 ②).
     handover: Option<HandoverWait>,
+    /// Set once the shutdown sequence has begun.
+    closing: bool,
     /// Content hash of the world this fleet runs on (ADR-039 Amendment 4). `None`
     /// for no world, or a boot world read from a file that carries no hash.
     world_hash: Option<String>,
@@ -380,6 +382,10 @@ pub struct RunState {
     pub stop_state: Option<&'static str>,
     /// The world pack it runs on, when it came with a hash.
     pub world_hash: Option<String>,
+    /// Missions under way and robots being moved onto a new route network.
+    pub under_way: usize,
+    /// Robots in a fleet-managed charge cycle.
+    pub charging: usize,
 }
 
 /// Alarm code of a fleet still waiting for its handover past the deadline.
@@ -529,6 +535,7 @@ impl FleetRuntime {
             stop: None,
             serving: None,
             handover: None,
+            closing: false,
             world_hash: None,
             reserved_hash: None,
             _fast_path: fast_path,
@@ -1072,20 +1079,31 @@ impl FleetRuntime {
     /// Where this run stands in its boot sequence.
     #[must_use]
     pub fn run_state(&self) -> RunState {
-        let phase = if self.core.awaiting_handover() {
+        let phase = if self.closing {
+            crate::wire::BootPhase::Stopping
+        } else if self.core.awaiting_handover() {
             crate::wire::BootPhase::AwaitingHandover
         } else if self.core.reclaiming() {
             crate::wire::BootPhase::Reclaiming
         } else {
             crate::wire::BootPhase::Serving
         };
+        let blockers = self.core.swap_blockers();
         RunState {
             phase,
             serving_solution: self.serving.clone(),
             handover_overdue: self.handover.as_ref().is_some_and(|w| w.overdue),
             stop_state: self.stop.as_ref().map(ServiceStop::name),
             world_hash: self.world_hash.clone(),
+            under_way: blockers.missions.len() + blockers.parking.len(),
+            charging: blockers.charging.len(),
         }
+    }
+
+    /// Enter the shutdown sequence (TASK-193 §3): orders are refused and nothing
+    /// new is assigned from here on.
+    pub fn begin_closing(&mut self) {
+        self.closing = true;
     }
 
     /// Whether a stop from `owner` is a stop of the fleet. Before any solution

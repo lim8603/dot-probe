@@ -39,6 +39,8 @@ pub mod ledger_restore;
 pub mod ledger_retention;
 #[cfg(feature = "serve")]
 pub mod ledger_stream;
+#[cfg(feature = "serve")]
+pub mod managed;
 pub mod mission;
 pub mod openapi;
 pub mod order;

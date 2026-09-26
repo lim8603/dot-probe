@@ -54,6 +54,14 @@ const MIN_WALL_SLEEP_MS: u64 = 10;
 
 /// A control command into the runtime-owning tick task.
 pub enum ServerCommand {
+    /// Run the loop's part of the shutdown sequence (TASK-193 §3): stop taking
+    /// orders, hand the ledger the last snapshot, stop the robot actors and wait
+    /// until the ledger writer has committed what it held. Replies when done;
+    /// the loop has ended by then.
+    Close {
+        /// Reply channel.
+        reply: oneshot::Sender<()>,
+    },
     /// Raise an alarm about the fleet itself (a run that ended unclean, found
     /// when the ledger answered after boot).
     FleetAlarm {
@@ -277,6 +285,21 @@ pub type ConduitConnector = Arc<
 >;
 
 impl FleetServerHandle {
+    /// Run the loop's part of the shutdown sequence and wait for it; false when
+    /// the loop is already gone.
+    pub async fn close(&self) -> bool {
+        let (reply, done) = oneshot::channel();
+        if self
+            .commands
+            .send(ServerCommand::Close { reply })
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        done.await.is_ok()
+    }
+
     /// Let roster declarations of the `conduit` channel connect through `connector`.
     #[must_use]
     pub fn with_conduit(mut self, connector: ConduitConnector) -> Self {
@@ -352,6 +375,7 @@ pub fn spawn_fleet_loop(
         // Same transition-only logging for the ops-timeline index sink (ADR-056).
         let mut index_stalled = false;
 
+        let mut closed_reply: Option<oneshot::Sender<()>> = None;
         'run: loop {
             // Pace wall-time by the sim-clock rate (rate > 1 = accelerated).
             // `base_ms` is a tick period (~hundreds of ms) and the result is a positive
@@ -372,6 +396,16 @@ pub fn spawn_fleet_loop(
 
             loop {
                 match cmd_rx.try_recv() {
+                    // Between ticks, so the last tick is whole.
+                    Ok(ServerCommand::Close { reply }) => {
+                        runtime.begin_closing();
+                        publish_status(&runtime);
+                        if let Some(outbox) = &mut outbox {
+                            outbox.offer(runtime.order_ledger_rows());
+                        }
+                        closed_reply = Some(reply);
+                        break 'run;
+                    }
                     Ok(command) => apply_command(&mut runtime, command).await,
                     Err(mpsc::error::TryRecvError::Empty) => break,
                     // Every sender is gone: nothing can reach this fleet any more.
@@ -503,8 +537,19 @@ pub fn spawn_fleet_loop(
             let _ = updates.send(update);
         }
 
-        // Graceful: stop every Actor before the task ends.
+        // Graceful: stop every Actor before the task ends. The runtime goes with
+        // it, and so does the ledger host inside it — the writer's last sender
+        // but the outbox's own.
         runtime.shutdown().await;
+        if let Some(outbox) = outbox {
+            outbox.closed().await;
+        }
+        if let Some(recorder) = recorder {
+            recorder.closed().await;
+        }
+        if let Some(reply) = closed_reply {
+            let _ = reply.send(());
+        }
     });
 
     FleetServerHandle {
@@ -749,6 +794,8 @@ async fn apply_hold_command(runtime: &mut FleetRuntime, command: ServerCommand) 
 
 async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
+        // The loop takes it before it gets here: closing ends the loop.
+        ServerCommand::Close { reply } => drop(reply),
         ServerCommand::SubmitMission { mission, reply } => {
             let id = mission.id().as_uuid();
             let result = runtime
@@ -978,10 +1025,10 @@ impl OrderGrpc {
         self
     }
 
-    fn starting(&self) -> bool {
+    fn refusal(&self) -> Option<&'static str> {
         self.status
             .as_ref()
-            .is_some_and(|s| !s.borrow().phase.takes_orders())
+            .and_then(|s| refusal_of(s.borrow().phase))
     }
 
     /// The same, answering under `epoch` — the one the run record holds.
@@ -1011,6 +1058,19 @@ pub const DUPLICATE_ORDER_MESSAGE: &str =
 
 /// The `UNAVAILABLE` message for an order that arrives before the handover.
 pub const STARTING_MESSAGE: &str = "fleet is starting: waiting for its solution's handover";
+
+/// The `UNAVAILABLE` message for an order that arrives during the shutdown sequence.
+pub const STOPPING_MESSAGE: &str = "fleet is stopping: send it again to the next run";
+
+/// Why an order is refused in `phase`; `None` while orders are taken.
+#[must_use]
+pub fn refusal_of(phase: crate::wire::BootPhase) -> Option<&'static str> {
+    match phase {
+        crate::wire::BootPhase::AwaitingHandover => Some(STARTING_MESSAGE),
+        crate::wire::BootPhase::Stopping => Some(STOPPING_MESSAGE),
+        crate::wire::BootPhase::Reclaiming | crate::wire::BootPhase::Serving => None,
+    }
+}
 
 /// The `UNAVAILABLE` message when an order cannot be written to the ledger.
 pub const LEDGER_UNAVAILABLE_MESSAGE: &str = "order ledger unavailable";
@@ -1223,8 +1283,8 @@ impl OrderService for OrderGrpc {
         &self,
         request: Request<SubmitOrderRequest>,
     ) -> Result<Response<SubmitOrderResponse>, Status> {
-        if self.starting() {
-            return Err(Status::unavailable(STARTING_MESSAGE));
+        if let Some(refusal) = self.refusal() {
+            return Err(Status::unavailable(refusal));
         }
         let req = request.into_inner();
         // The upstream's own id rides in the envelope's correlation id when it
@@ -3043,8 +3103,9 @@ async fn submit_order_handler(
             return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
         }
     };
-    if !state.run.status.borrow().phase.takes_orders() {
-        return with_cors((StatusCode::SERVICE_UNAVAILABLE, STARTING_MESSAGE).into_response());
+    let refusal = refusal_of(state.run.status.borrow().phase);
+    if let Some(refusal) = refusal {
+        return with_cors((StatusCode::SERVICE_UNAVAILABLE, refusal).into_response());
     }
     let axum::Json(body) = match body {
         Ok(body) => body,

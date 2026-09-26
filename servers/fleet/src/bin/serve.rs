@@ -53,6 +53,7 @@ use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::ledger::{self, Intake, Ledger};
+use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::runtime::FleetRuntime;
 use probe_fleet_server::serve::{
@@ -1188,6 +1189,178 @@ async fn report_ready(
     Ok(())
 }
 
+/// Seconds the shutdown sequence may take when no one waiting named a grace.
+const DEFAULT_SHUTDOWN_DEADLINE_SECS: u64 = 20;
+
+/// Taken off an asker's grace so the run record is written before it kills.
+const SHUTDOWN_MARGIN: Duration = Duration::from_secs(2);
+
+/// The OS asks the process to stop: Ctrl-C everywhere, SIGTERM on Unix, Ctrl-Break
+/// and console close on Windows. A second signal ends the process at once.
+fn spawn_os_signal(shutdown: ShutdownRequest) {
+    tokio::spawn(async move {
+        os_stop_signal().await;
+        if shutdown.request(None) {
+            tracing::info!("fleet: stop signal — running the shutdown sequence");
+        }
+        os_stop_signal().await;
+        tracing::warn!("fleet: second stop signal — ending without the shutdown sequence");
+        std::process::exit(130);
+    });
+}
+
+#[cfg(unix)]
+async fn os_stop_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
+}
+
+#[cfg(windows)]
+async fn os_stop_signal() {
+    use tokio::signal::windows::{ctrl_break, ctrl_close};
+    let (Ok(mut brk), Ok(mut close)) = (ctrl_break(), ctrl_close()) else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = brk.recv() => {}
+        _ = close.recv() => {}
+    }
+}
+
+/// The agent's lower axis (ADR-048): safety, health, `Alive` and the optional
+/// graceful stop. Loopback only — it has no authentication and can stop the fleet.
+fn spawn_lower_axis(handle: &FleetServerHandle, shutdown: ShutdownRequest) -> Result<(), String> {
+    let addr = bind_addr(
+        "FLEET_PEER_ADDR",
+        std::env::var("FLEET_PEER_ADDR").ok().as_deref(),
+        managed::DEFAULT_PEER_ADDR,
+    )?;
+    if !addr.ip().is_loopback() {
+        return Err(format!(
+            "FLEET_PEER_ADDR `{addr}` must be a loopback address — the agent's lower axis has \
+             no authentication and can stop the fleet"
+        ));
+    }
+    let package = std::env::var("FLEET_PACKAGE_NAME")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| managed::DEFAULT_PACKAGE_NAME.to_owned());
+    println!("agent lower axis on http://{addr} as `{package}` (FLEET_PEER_ADDR)");
+    let surface = ManagedSurface::new(package, handle.status.clone(), shutdown);
+    tokio::spawn(async move {
+        let served = tonic::transport::Server::builder()
+            .add_service(
+                probe_proto::managedsw::managed_software_service_server::ManagedSoftwareServiceServer::new(surface),
+            )
+            .serve(addr)
+            .await;
+        if let Err(e) = served {
+            tracing::error!("fleet: the agent's lower axis on {addr} stopped: {e}");
+        }
+    });
+    Ok(())
+}
+
+/// The shutdown sequence (TASK-193 §3), run once when asked: the loop closes
+/// intake and hands the ledger what it held, then the run record is ended clean.
+/// Past the deadline it ends anyway and the next boot reports an unclean stop.
+/// The receiver fires when the process may exit.
+fn spawn_shutdown_sequence(
+    shutdown: ShutdownRequest,
+    handle: FleetServerHandle,
+    intake: Intake,
+    epoch: Uuid,
+    default_deadline: Duration,
+) -> oneshot::Receiver<()> {
+    let (done, finished) = oneshot::channel();
+    tokio::spawn(async move {
+        let grace = shutdown.requested().await;
+        let deadline = grace.map_or(default_deadline, |g| {
+            g.saturating_sub(SHUTDOWN_MARGIN)
+                .max(Duration::from_secs(1))
+        });
+        tracing::info!(
+            deadline_secs = deadline.as_secs(),
+            "fleet: shutdown sequence"
+        );
+        let sequence = async {
+            if !handle.close().await {
+                return false;
+            }
+            match intake.current() {
+                Intake::Ledger(ledger) => match ledger.end_run(epoch).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        tracing::warn!("fleet: the run record was not ended: {e}");
+                        false
+                    }
+                },
+                // Nothing to record in; a ledger still out of reach cannot take it.
+                Intake::Volatile | Intake::Unavailable => true,
+                Intake::Connecting(_) => false,
+            }
+        };
+        match tokio::time::timeout(deadline, sequence).await {
+            Ok(true) => tracing::info!("fleet: stopped cleanly"),
+            Ok(false) => tracing::warn!("fleet: stopped; the run record keeps it as unclean"),
+            Err(_) => tracing::warn!(
+                "fleet: the shutdown sequence passed its deadline — ending anyway; the next \
+                 boot reports an unclean stop"
+            ),
+        }
+        let _ = done.send(());
+    });
+    finished
+}
+
+/// Copies committed order events from the ledger into the event stream.
+fn spawn_ledger_copy(
+    intake: &Intake,
+    event_stream: Option<&Arc<dyn EventStream>>,
+    retention: Duration,
+) {
+    if let Some(stream) = event_stream
+        && ledger_stream::spawn_for(intake, Arc::clone(stream), retention).is_some()
+    {
+        println!("event stream: order events are copied from the ledger once committed");
+    }
+}
+
+/// The two ways into the shutdown sequence — an OS signal and the agent's
+/// `RequestStop` — and the sequence itself; the receiver fires when the process
+/// may exit.
+fn wire_shutdown(
+    handle: &FleetServerHandle,
+    intake: &Intake,
+    epoch: Uuid,
+) -> Result<oneshot::Receiver<()>, Box<dyn std::error::Error + Send + Sync>> {
+    let shutdown_deadline = env_positive_u64(
+        "FLEET_SHUTDOWN_DEADLINE_SECS",
+        DEFAULT_SHUTDOWN_DEADLINE_SECS,
+        "seconds",
+    )?;
+    let shutdown = ShutdownRequest::default();
+    spawn_os_signal(shutdown.clone());
+    spawn_lower_axis(handle, shutdown.clone())?;
+    Ok(spawn_shutdown_sequence(
+        shutdown,
+        handle.clone(),
+        intake.clone(),
+        epoch,
+        Duration::from_secs(shutdown_deadline),
+    ))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_tracing();
@@ -1254,11 +1427,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stream_retention = stream_retention(segment_secs);
     let event_stream = event_stream(stream_retention);
     let live_since_wall_ms = live_since(event_stream.as_deref()).await;
-    if let Some(stream) = &event_stream
-        && ledger_stream::spawn_for(&intake, Arc::clone(stream), stream_retention).is_some()
-    {
-        println!("event stream: order events are copied from the ledger once committed");
-    }
+    spawn_ledger_copy(&intake, event_stream.as_ref(), stream_retention);
     let (recorder, rewind_dir, retention) = rewind_recorder(segment_secs)?;
     let ops_index = ops_history_index(rewind_dir.as_deref(), retention.as_ref());
 
@@ -1279,6 +1448,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     spawn_handover(&handle, &intake, epoch, last_solution);
     spawn_demo_patrol(world.is_some(), &handle);
+
+    let finished = wire_shutdown(&handle, &intake, epoch)?;
 
     // Resolve the transport before announcing the addresses: the banner is what
     // an operator copies, and a hard-coded `ws://` on a TLS build sends them to
@@ -1303,7 +1474,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Same file the ops-history writer opened (beside the recording), so the HTTP
     // read connections hit the writer's table (ADR-056).
     let timeline_db = rewind_dir.as_ref().map(|d| d.join("ops_history.sqlite"));
-    serve(
+    let serving = serve(
         &handle,
         grpc_addr,
         http_addr,
@@ -1321,8 +1492,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             epoch,
         },
         transport,
-    )
-    .await
+    );
+    // The listeners are not drained: a WebSocket client would hold the process
+    // open. Once the sequence is done, the process ends.
+    tokio::select! {
+        served = serving => served,
+        _ = finished => Ok(()),
+    }
 }
 
 #[cfg(test)]
