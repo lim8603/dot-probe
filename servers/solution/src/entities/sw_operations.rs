@@ -155,7 +155,12 @@ pub(crate) type ControlClient =
 /// material. The agent control surface requires a client certificate once mTLS is on, so a
 /// hard-coded `http://` here would silently break only this connection.
 pub(crate) async fn connect(target: &Target) -> Option<ControlClient> {
-    let endpoint = probe_tls::grpc::endpoint_for(&target.agent_address).ok()?;
+    connect_to(&target.agent_address).await
+}
+
+/// [`connect`] by address alone, for callers that walk every agent rather than one install.
+pub(crate) async fn connect_to(address: &str) -> Option<ControlClient> {
+    let endpoint = probe_tls::grpc::endpoint_for(address).ok()?;
     let channel = endpoint
         .connect_timeout(CONTROL_TIMEOUT)
         .connect()

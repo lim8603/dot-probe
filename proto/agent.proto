@@ -91,6 +91,22 @@ service AgentControlService {
   // sends them when they change, after an install and when the agent reconnects; the
   // agent keeps them in its ledger so they survive its own restart.
   rpc Configure(ConfigureCommand) returns (ControlAck);
+
+  // The host's wall clock, stamped on arrival and on reply. Solution keeps the send and
+  // receive stamps and works out offset and round trip the NTP way (TASK-194).
+  rpc ReadClock(ReadClockRequest) returns (ClockReading);
+}
+
+message ReadClockRequest {
+  probe.common.MessageEnvelope envelope = 1;
+}
+
+// Both stamps are UTC nanoseconds since the Unix epoch, read as close to the wire as the
+// handler can.
+message ClockReading {
+  probe.common.MessageEnvelope envelope = 1;
+  int64 received_unix_nanos = 2;
+  int64 replied_unix_nanos = 3;
 }
 
 message GetStatusRequest {

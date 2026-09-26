@@ -283,6 +283,15 @@ fn accepted() -> Response<pb::ControlAck> {
     })
 }
 
+/// Wall clock as UTC nanoseconds since the epoch; before the epoch reads negative, never panics.
+fn unix_nanos() -> i64 {
+    let nanos = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => i128::try_from(after.as_nanos()).unwrap_or(i128::MAX),
+        Err(before) => -i128::try_from(before.duration().as_nanos()).unwrap_or(i128::MAX),
+    };
+    i64::try_from(nanos).unwrap_or(if nanos < 0 { i64::MIN } else { i64::MAX })
+}
+
 fn state_to_proto(state: SoftwareState) -> pb::SoftwareState {
     match state {
         SoftwareState::Running => pb::SoftwareState::SoftwareRunning,
@@ -399,6 +408,18 @@ impl AgentControlService for AgentControl {
             ))),
             managed,
             uptime_secs: self.started.elapsed().as_secs(),
+        }))
+    }
+
+    async fn read_clock(
+        &self,
+        _request: Request<pb::ReadClockRequest>,
+    ) -> Result<Response<pb::ClockReading>, Status> {
+        let received = unix_nanos();
+        Ok(Response::new(pb::ClockReading {
+            envelope: None,
+            received_unix_nanos: received,
+            replied_unix_nanos: unix_nanos(),
         }))
     }
 

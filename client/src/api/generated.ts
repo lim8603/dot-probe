@@ -592,6 +592,53 @@ export interface components {
          * @enum {string}
          */
         HandlingKind: "standard_single" | "standard_stacked" | "fork_stacked";
+        /** @description The latest reading of one agent host. */
+        HostClock: {
+            /** @description `Server`, `Robot` or `Equipment`; `null` when nobody said. */
+            host_kind?: string | null;
+            host_name: string;
+            /**
+             * Format: uuid
+             * @description The agent's `sw_instances` row.
+             */
+            instance_id: string;
+            /** @description `ok`, `warn` or `error` against the tolerance when it was measured. */
+            level: string;
+            /** Format: date-time */
+            level_since: string;
+            /**
+             * Format: date-time
+             * @description When this reading was taken. A host that stopped answering keeps its last one.
+             */
+            measured_at: string;
+            /**
+             * Format: double
+             * @description Host minus server, milliseconds; positive when the host is ahead.
+             */
+            offset_ms: number;
+            /** @description The robot this host is, when it is one. */
+            robot_serial?: string | null;
+            /**
+             * Format: double
+             * @description Round trip on the wire, milliseconds. The offset is off by at most half of it.
+             */
+            rtt_ms: number;
+        };
+        /** @description Every host's reading with the tolerance they are judged by. */
+        HostClocks: {
+            /**
+             * Format: int64
+             * @description `clock.error_ms`.
+             */
+            error_ms: number;
+            /** @description Worst first, then by host name. */
+            hosts: components["schemas"]["HostClock"][];
+            /**
+             * Format: int64
+             * @description `clock.warn_ms`.
+             */
+            warn_ms: number;
+        };
         /** @description "This candidate may be that row", with the evidence. */
         HostMatch: {
             host_name: string;
@@ -1572,7 +1619,8 @@ export interface components {
          * @description Body of `PUT /settings/{key}`.
          *
          *     `value` must match the key's shape: a non-blank serial prefix of at most 40
-         *     characters (stored trimmed), or a ratio between 0 and 1.
+         *     characters (stored trimmed), a ratio between 0 and 1, or whole milliseconds
+         *     between 1 and an hour.
          */
         SetSetting: {
             value: unknown;

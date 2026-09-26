@@ -33,6 +33,13 @@ pub const BATCH_PREFIX_PAYLOAD: &str = "batch.default_prefix.payload";
 pub const GATE_CHARGER_RATIO: &str = "gate.charger_ratio";
 /// What `chargers_enough` uses when the row is missing.
 pub const DEFAULT_CHARGER_RATIO: f64 = 0.3;
+/// A host clock this far from the server's, either way, is a warning (TASK-194).
+pub const CLOCK_WARN_MS: &str = "clock.warn_ms";
+/// And this far, an error.
+pub const CLOCK_ERROR_MS: &str = "clock.error_ms";
+/// What the clock watch uses when a row is missing.
+pub const DEFAULT_CLOCK_WARN_MS: u64 = 1_000;
+pub const DEFAULT_CLOCK_ERROR_MS: u64 = 5_000;
 
 /// Every key the server knows, with the shape its value must take.
 const KNOWN: &[(&str, Shape)] = &[
@@ -40,10 +47,14 @@ const KNOWN: &[(&str, Shape)] = &[
     (BATCH_PREFIX_EQUIPMENT, Shape::Prefix),
     (BATCH_PREFIX_PAYLOAD, Shape::Prefix),
     (GATE_CHARGER_RATIO, Shape::Ratio),
+    (CLOCK_WARN_MS, Shape::Millis),
+    (CLOCK_ERROR_MS, Shape::Millis),
 ];
 
 /// Longest serial prefix accepted — a serial has to stay readable on a label.
 const MAX_PREFIX_LEN: usize = 40;
+/// Largest duration setting: an hour.
+const MAX_MILLIS: u64 = 3_600_000;
 
 #[derive(Debug, Clone, Copy)]
 enum Shape {
@@ -51,6 +62,8 @@ enum Shape {
     Prefix,
     /// A number in `0..=1`.
     Ratio,
+    /// Whole milliseconds, `1..=`[`MAX_MILLIS`].
+    Millis,
 }
 
 /// One stored setting; `updated_by` is the account that last wrote it, `null` for a seeded value.
@@ -65,7 +78,8 @@ pub struct Setting {
 /// Body of `PUT /settings/{key}`.
 ///
 /// `value` must match the key's shape: a non-blank serial prefix of at most 40
-/// characters (stored trimmed), or a ratio between 0 and 1.
+/// characters (stored trimmed), a ratio between 0 and 1, or whole milliseconds
+/// between 1 and an hour.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetSetting {
     pub value: Value,
@@ -113,6 +127,17 @@ fn normalise(shape: Shape, value: &Value) -> ApiResult<Value> {
                 })?;
             Ok(Value::from(ratio))
         }
+        Shape::Millis => {
+            let millis = value
+                .as_u64()
+                .filter(|v| (1..=MAX_MILLIS).contains(v))
+                .ok_or_else(|| {
+                    ApiError::Validation(format!(
+                        "value must be whole milliseconds between 1 and {MAX_MILLIS}"
+                    ))
+                })?;
+            Ok(Value::from(millis))
+        }
     }
 }
 
@@ -131,6 +156,30 @@ pub async fn charger_ratio(pool: &PgPool) -> ApiResult<f64> {
     Ok(value
         .and_then(|v| v.as_f64())
         .unwrap_or(DEFAULT_CHARGER_RATIO))
+}
+
+/// The clock tolerance as `(warn, error)` milliseconds, each falling back to its default
+/// when its row is missing.
+///
+/// # Errors
+///
+/// Database errors only.
+pub async fn clock_tolerance(pool: &PgPool) -> ApiResult<(u64, u64)> {
+    let rows: Vec<(String, Value)> =
+        sqlx::query_as("SELECT key, value FROM solution_settings WHERE key = ANY($1)")
+            .bind([CLOCK_WARN_MS, CLOCK_ERROR_MS])
+            .fetch_all(pool)
+            .await?;
+    let read = |key: &str, fallback: u64| {
+        rows.iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| v.as_u64())
+            .unwrap_or(fallback)
+    };
+    Ok((
+        read(CLOCK_WARN_MS, DEFAULT_CLOCK_WARN_MS),
+        read(CLOCK_ERROR_MS, DEFAULT_CLOCK_ERROR_MS),
+    ))
 }
 
 /// The stored value of a prefix key: what a batch uses when its body sends no
@@ -215,5 +264,15 @@ mod tests {
         assert!(normalise(Shape::Prefix, &json!("   ")).is_err());
         assert!(normalise(Shape::Prefix, &json!(42)).is_err());
         assert!(normalise(Shape::Prefix, &json!("x".repeat(41))).is_err());
+    }
+
+    #[test]
+    fn a_duration_is_whole_positive_milliseconds_up_to_an_hour() {
+        assert_eq!(normalise(Shape::Millis, &json!(1000)).unwrap(), json!(1000));
+        assert!(normalise(Shape::Millis, &json!(0)).is_err());
+        assert!(normalise(Shape::Millis, &json!(1.5)).is_err());
+        assert!(normalise(Shape::Millis, &json!(-1)).is_err());
+        assert!(normalise(Shape::Millis, &json!(3_600_001)).is_err());
+        assert!(normalise(Shape::Millis, &json!("1000")).is_err());
     }
 }

@@ -71,6 +71,8 @@ pub fn build_router(state: AppState) -> Router {
         // Solution-wide settings: reads open, writes Administrator and above —
         // exactly the master-data tiers, so the same middleware.
         .merge(entities::settings::routes())
+        // Agent host clocks (TASK-194): read-only here, the clock watch writes them.
+        .merge(entities::host_clocks::routes())
         .route_layer(middleware::from_fn(auth::require_master_write));
 
     // Simulation domain (ADR-043): reads are gated too — the whole simulation

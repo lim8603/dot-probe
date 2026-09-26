@@ -79,6 +79,7 @@ pub async fn run() -> anyhow::Result<()> {
     let signal_pool = pool.clone();
     let installer_pool = pool.clone();
     let stop_pool = pool.clone();
+    let clock_pool = pool.clone();
     let app = build_router(AppState {
         pool,
         ota,
@@ -107,6 +108,9 @@ pub async fn run() -> anyhow::Result<()> {
 
     // Solutions still stopping: ask their fleet again until it lets them go.
     tokio::spawn(crate::solution_stop::run(stop_pool));
+
+    // Every agent host's clock against this one's, once a minute (TASK-194).
+    tokio::spawn(crate::clock_watch::run(clock_pool));
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await

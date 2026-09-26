@@ -17,10 +17,10 @@ use utoipa::OpenApi;
 use crate::cad;
 use crate::entities::{
     agent_discovery, audit, batch, capabilities, equipment_kinds, equipment_types, equipments,
-    gate_catalog, job_templates, map_versions, maps, organizations, overlays, payload_instances,
-    payloads, promotion_gates, protocols, reference_sheet, robot_instances, robot_models, settings,
-    simulation_jobs, solution_overrides, solutions, sw_instances, sw_operations, sw_packages,
-    sw_releases, users, work_instruction_packs, world_packs,
+    gate_catalog, host_clocks, job_templates, map_versions, maps, organizations, overlays,
+    payload_instances, payloads, promotion_gates, protocols, reference_sheet, robot_instances,
+    robot_models, settings, simulation_jobs, solution_overrides, solutions, sw_instances,
+    sw_operations, sw_packages, sw_releases, users, work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -54,6 +54,8 @@ use crate::entities::{
         robot_instances::SwapRobotModel,
         settings::Setting,
         settings::SetSetting,
+        host_clocks::HostClock,
+        host_clocks::HostClocks,
         capabilities::CapabilityEntry,
         equipment_kinds::EquipmentKindDef,
         equipment_types::EquipmentType,

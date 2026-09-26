@@ -279,3 +279,26 @@ async fn configure_sets_the_option_and_an_unstated_one_keeps_it() {
         .await;
     assert_eq!(unknown.unwrap_err().code(), tonic::Code::NotFound);
 }
+
+#[tokio::test]
+async fn the_clock_is_stamped_on_arrival_and_on_reply() {
+    let agent = agent(entry("p", 60_000, 0, RestartPolicy::Off));
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let reading = agent
+        .read_clock(Request::new(pb::ReadClockRequest { envelope: None }))
+        .await
+        .expect("read clock")
+        .into_inner();
+    let after = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let (received, replied) = (
+        u128::try_from(reading.received_unix_nanos).unwrap(),
+        u128::try_from(reading.replied_unix_nanos).unwrap(),
+    );
+    assert!(before <= received && received <= replied && replied <= after);
+}

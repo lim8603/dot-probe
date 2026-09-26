@@ -1125,6 +1125,96 @@
           "fork_stacked"
         ]
       },
+      "HostClock": {
+        "type": "object",
+        "description": "The latest reading of one agent host.",
+        "required": [
+          "instance_id",
+          "host_name",
+          "offset_ms",
+          "rtt_ms",
+          "level",
+          "level_since",
+          "measured_at"
+        ],
+        "properties": {
+          "host_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`Server`, `Robot` or `Equipment`; `null` when nobody said."
+          },
+          "host_name": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The agent's `sw_instances` row."
+          },
+          "level": {
+            "type": "string",
+            "description": "`ok`, `warn` or `error` against the tolerance when it was measured."
+          },
+          "level_since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "measured_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this reading was taken. A host that stopped answering keeps its last one."
+          },
+          "offset_ms": {
+            "type": "number",
+            "format": "double",
+            "description": "Host minus server, milliseconds; positive when the host is ahead."
+          },
+          "robot_serial": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The robot this host is, when it is one."
+          },
+          "rtt_ms": {
+            "type": "number",
+            "format": "double",
+            "description": "Round trip on the wire, milliseconds. The offset is off by at most half of it."
+          }
+        }
+      },
+      "HostClocks": {
+        "type": "object",
+        "description": "Every host's reading with the tolerance they are judged by.",
+        "required": [
+          "warn_ms",
+          "error_ms",
+          "hosts"
+        ],
+        "properties": {
+          "error_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`clock.error_ms`.",
+            "minimum": 0
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostClock"
+            },
+            "description": "Worst first, then by host name."
+          },
+          "warn_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`clock.warn_ms`.",
+            "minimum": 0
+          }
+        }
+      },
       "HostMatch": {
         "type": "object",
         "description": "\"This candidate may be that row\", with the evidence.",
@@ -3087,7 +3177,7 @@
       },
       "SetSetting": {
         "type": "object",
-        "description": "Body of `PUT /settings/{key}`.\n\n`value` must match the key's shape: a non-blank serial prefix of at most 40\ncharacters (stored trimmed), or a ratio between 0 and 1.",
+        "description": "Body of `PUT /settings/{key}`.\n\n`value` must match the key's shape: a non-blank serial prefix of at most 40\ncharacters (stored trimmed), a ratio between 0 and 1, or whole milliseconds\nbetween 1 and an hour.",
         "required": [
           "value"
         ],
