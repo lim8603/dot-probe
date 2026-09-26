@@ -1,6 +1,7 @@
-import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { apiClient } from '../../api/client';
 import { ApiError } from '../../api/types';
+import { isSupportedLanguage, type SupportedLanguage } from '../../i18n';
 import {
   normalizeRole,
   type AuthResult,
@@ -75,7 +76,12 @@ export const login = createAsyncThunk<AuthResult, LoginCredentials, { rejectValu
     return {
       token: tokens.access_token,
       refreshToken: tokens.refresh_token,
-      user: { id: tokens.user_id, name: creds.username, role: normalizeRole(tokens.role) },
+      user: {
+        id: tokens.user_id,
+        name: creds.username,
+        role: normalizeRole(tokens.role),
+        ...(isSupportedLanguage(tokens.language) ? { language: tokens.language } : {}),
+      },
     };
   },
 );
@@ -114,6 +120,10 @@ const authSlice = createSlice({
   name: 'auth',
   initialState,
   reducers: {
+    /** The person picked a console language; it rides in the saved session. */
+    languageChosen(state, action: PayloadAction<SupportedLanguage>) {
+      if (state.user) state.user.language = action.payload;
+    },
     loggedOut(state) {
       state.token = null;
       state.refreshToken = null;
@@ -150,5 +160,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { loggedOut } = authSlice.actions;
+export const { languageChosen, loggedOut } = authSlice.actions;
 export default authSlice.reducer;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import reducer, { loggedOut, login } from './authSlice';
+import reducer, { languageChosen, loggedOut, login } from './authSlice';
 import { normalizeRole } from './authTypes';
 
 function initialState() {
@@ -31,6 +31,12 @@ describe('auth slice', () => {
     expect(state.token).toBe('acc');
     expect(state.refreshToken).toBe('ref');
     expect(state.user?.role).toBe('operator');
+  });
+
+  it('a language pick rides on the signed-in user and does nothing when signed out', () => {
+    const signedIn = reducer(initialState(), { type: login.fulfilled.type, payload: session('operator') });
+    expect(reducer(signedIn, languageChosen('en')).user?.language).toBe('en');
+    expect(reducer(initialState(), languageChosen('en')).user).toBeNull();
   });
 
   it('login.rejected sets error with the failure kind, not the server message', () => {

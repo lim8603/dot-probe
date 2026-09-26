@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test';
-import { ADMIN_USER, apiToken, rowByName } from './helpers';
+import { ADMIN_USER, apiToken, loginAs, rowByName } from './helpers';
 import { expect, test } from './fixtures';
 
 /**
@@ -252,4 +252,43 @@ test('you cannot lock your own account: the button is disabled', async ({ page }
   await rowByName(page, ADMIN_USER).getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
   await expect(page.getByRole('button', { name: '계정 잠금' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '비밀번호 변경' })).toBeEnabled();
+});
+
+test('a person’s language opens with them: after a reload and on the next sign-in', async ({
+  browser,
+  request,
+  cleanup,
+}) => {
+  const username = 'e2e-language';
+  cleanup.track('users', username);
+  await cleanup.reclaim();
+  const token = await apiToken(request);
+  const created = await request.post('/api/v1/users', {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { username, password: 'e2e-password', role: 'Operator' },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+
+  // Its own browser context: the stored admin session must not be the one that changes.
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const page = await context.newPage();
+  try {
+    await loginAs(page, username, 'e2e-password');
+    const switcher = page.getByRole('button', { name: /^언어/ });
+    await switcher.click();
+    const saved = page.waitForResponse((r) => r.url().endsWith('/auth/me/language') && r.status() === 204);
+    await page.getByRole('menuitem', { name: 'English' }).click();
+    await saved;
+    await expect(page.getByRole('button', { name: /^Language/ })).toHaveText('EN');
+
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Language/ })).toHaveText('EN');
+
+    // A new device: no saved session, so the sign-in page is Korean until the account says otherwise.
+    await page.evaluate(() => localStorage.clear());
+    await loginAs(page, username, 'e2e-password');
+    await expect(page.getByRole('button', { name: /^Language/ })).toHaveText('EN');
+  } finally {
+    await context.close();
+  }
 });

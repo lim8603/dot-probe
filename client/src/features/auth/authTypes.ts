@@ -1,3 +1,5 @@
+import type { SupportedLanguage } from '../../i18n';
+
 /** User role. */
 export type Role = 'developer' | 'administrator' | 'manager' | 'operator';
 
@@ -31,6 +33,8 @@ export interface User {
   id: string;
   name: string;
   role: Role;
+  /** The language the person chose; absent until they choose one (the console opens in Korean). */
+  language?: SupportedLanguage;
 }
 
 export interface LoginCredentials {
@@ -56,6 +60,8 @@ export interface TokenResponse {
   expires_in: number;
   user_id: string;
   role: string;
+  /** Present on sign-in once the person has chosen a language. */
+  language?: string;
 }
 
 export type AuthStatus = 'anonymous' | 'authenticating' | 'authenticated' | 'error';

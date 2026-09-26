@@ -26,6 +26,11 @@ import zhSimulation from './locales/zh/simulation.json';
 export const SUPPORTED_LANGUAGES = ['ko', 'en', 'zh'] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 
+/** Whether `raw` is one of the console's languages. */
+export function isSupportedLanguage(raw: unknown): raw is SupportedLanguage {
+  return (SUPPORTED_LANGUAGES as readonly unknown[]).includes(raw);
+}
+
 /** Labels shown in the language switcher. */
 export const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   ko: '한국어',

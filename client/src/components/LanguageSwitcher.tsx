@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Language as LanguageIcon } from './icons';
 import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from '../i18n';
 import { fs } from '../theme/tokens';
+import { apiClient } from '../api/client';
+import { useAppDispatch, useAppSelector } from '../app/hooks';
+import { languageChosen } from '../features/auth/authSlice';
 
 /**
  * Language switcher for Korean, English and Chinese. `i18n.changeLanguage` switches the whole
@@ -17,6 +20,16 @@ export default function LanguageSwitcher() {
   const { i18n, t } = useTranslation();
   const current = (i18n.resolvedLanguage ?? 'ko') as SupportedLanguage;
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const dispatch = useAppDispatch();
+  const signedIn = useAppSelector((state) => state.auth.token !== null);
+
+  /** Switches the screen now and keeps the pick on the person's record for the next sign-in. */
+  function choose(lng: SupportedLanguage) {
+    void i18n.changeLanguage(lng);
+    dispatch(languageChosen(lng));
+    // Best effort: a failed save only means the next sign-in opens in the previous language.
+    if (signedIn) void apiClient.put('/auth/me/language', { language: lng }).catch(() => undefined);
+  }
 
   return (
     <>
@@ -39,7 +52,7 @@ export default function LanguageSwitcher() {
             selected={lng === current}
             onClick={() => {
               setAnchor(null);
-              void i18n.changeLanguage(lng);
+              choose(lng);
             }}
           >
             {LANGUAGE_LABELS[lng]}

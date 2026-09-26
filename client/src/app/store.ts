@@ -12,10 +12,12 @@ import uiReducer, {
 } from '../features/ui/uiSlice';
 import authReducer, {
   AUTH_STORAGE_KEY,
+  languageChosen,
   loggedOut,
   login,
   refreshSession,
 } from '../features/auth/authSlice';
+import i18n from '../i18n';
 
 /**
  * Redux store.
@@ -88,9 +90,9 @@ listenerMiddleware.startListening({
   },
 });
 
-// Persist the auth session: saved on login or refresh, removed on logout.
+// Persist the auth session: saved on login, refresh or a language pick, removed on logout.
 listenerMiddleware.startListening({
-  matcher: isAnyOf(login.fulfilled, loggedOut, refreshSession.fulfilled),
+  matcher: isAnyOf(login.fulfilled, loggedOut, refreshSession.fulfilled, languageChosen),
   effect: (_action, api) => {
     if (typeof localStorage === 'undefined') return;
     const { token, refreshToken, user } = (api.getState() as RootState).auth;
@@ -101,3 +103,14 @@ listenerMiddleware.startListening({
     }
   },
 });
+
+// The console speaks the signed-in person's language: a sign-in switches to it, and a saved
+// session opens in it. Someone who never chose one reads Korean.
+listenerMiddleware.startListening({
+  actionCreator: login.fulfilled,
+  effect: (action) => {
+    void i18n.changeLanguage(action.payload.user.language ?? 'ko');
+  },
+});
+const savedLanguage = store.getState().auth.user?.language;
+if (savedLanguage) void i18n.changeLanguage(savedLanguage);
