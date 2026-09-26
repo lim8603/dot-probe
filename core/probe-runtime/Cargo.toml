@@ -21,6 +21,7 @@ probe-recording = { path = "../../ports/probe-recording" }
 tokio = { workspace = true }
 crossbeam-channel = { workspace = true }
 rtrb = { workspace = true }
+assert_no_alloc = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }

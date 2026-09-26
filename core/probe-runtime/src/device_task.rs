@@ -389,6 +389,10 @@ fn try_reset(driver: &mut Box<dyn Connectable + Send>, device_id: &str) -> bool 
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "connect / retry back-off sleeps on the recovery path; P7 splits connection management off the cyclic I/O"
+)]
 fn device_task_loop(
     mut driver: Box<dyn Connectable + Send>,
     config: &DeviceTaskConfig,

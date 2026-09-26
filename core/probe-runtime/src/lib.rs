@@ -16,6 +16,15 @@
 //! `probe-robot` remains pure domain logic. This crate adds only the
 //! threading, channel, and lifecycle infrastructure.
 
+// Tests may sleep and lock; the real-time bans in clippy.toml cover production code.
+#![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_types))]
+
+/// Tests run every real-time loop under the allocation guard, so a heap call in
+/// a guarded cycle aborts the test binary (ADR-078 P4).
+#[cfg(test)]
+#[global_allocator]
+static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
 pub mod async_bridge;
 pub mod attachment_runtime;
 pub mod batch_task;

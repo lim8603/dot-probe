@@ -29,6 +29,11 @@
 //! rule such as "lift blocked while gripper gripped" needs *another*
 //! attachment's state.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "the attachment sequence runs on tokio (ADR-006 §2); its bus I/O moves to the real-time path in P7"
+)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;

@@ -3,6 +3,12 @@
 //! Tests the interaction between `probe-world`, `probe-event`, and
 //! `probe-clock` as they would be used in a real simulation pipeline.
 
+/// The safety and control loops these suites spawn run under the allocation
+/// guard: a heap call inside a guarded cycle aborts the run (ADR-078 P4).
+#[cfg(test)]
+#[global_allocator]
+static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
 #[cfg(test)]
 mod world_pipeline;
 

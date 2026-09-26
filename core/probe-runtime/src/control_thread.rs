@@ -8,6 +8,8 @@
 
 use std::thread::{self, JoinHandle};
 
+use assert_no_alloc::{assert_no_alloc, permit_alloc};
+
 use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort};
 use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
 use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
@@ -423,69 +425,73 @@ fn control_loop(
         let delta_ms = (actual_delta.as_millis() as u64).clamp(1, config.interval_ms * 2);
         last_tick = started;
 
-        // 0. Is a person holding manual control? Read it **before the commands.**
-        //
-        //    The mode is the top axis of every decision, so this tick's commands
-        //    must not be handled without it.
-        runtime.set_teleop_engaged(manual_input.is_active());
+        // One tick under the allocation guard (ADR-078 P4): debug builds and
+        // tests abort on a heap call here, release builds skip the check.
+        assert_no_alloc(|| {
+            // 0. Is a person holding manual control? Read it **before the commands.**
+            //
+            //    The mode is the top axis of every decision, so this tick's commands
+            //    must not be handled without it.
+            runtime.set_teleop_engaged(manual_input.is_active());
 
-        // 1. Process pending commands, handing each one's events over before the
-        //    next, so the pending buffer holds one command's events at most.
-        while let Ok(cmd) = ends.commands.pop() {
-            handle_command(
-                &mut runtime,
-                cmd,
-                &mut nav_goal_tx,
-                &mut ends.retire,
-                &safety_inputs,
-                &mut clears_seen,
-            );
-            runtime.drain_events_into(|event| {
+            // 1. Process pending commands, handing each one's events over before the
+            //    next, so the pending buffer holds one command's events at most.
+            while let Ok(cmd) = ends.commands.pop() {
+                handle_command(
+                    &mut runtime,
+                    cmd,
+                    &mut nav_goal_tx,
+                    &mut ends.retire,
+                    &safety_inputs,
+                    &mut clears_seen,
+                );
+                runtime.drain_events_into(|event| {
+                    publish(&mut ends.events, &mut dropped_events, event);
+                });
+            }
+
+            // 2. Sample the safety thread's latest cycle — **one wait-free read**
+            //    for both signals this tick needs. Reading the grade and the
+            //    envelope separately would let them come from different safety
+            //    cycles: a robot could stop on this cycle's Emergency while still
+            //    shaped by the previous cycle's unrestricted envelope.
+            let health = health.snapshot();
+
+            // 3. Act on the grade first — a full-stop grade latches the runtime
+            //    into E-Stop before the tick runs.
+            if health.is_full_stop()
+                && health.estop_clears >= clears_seen
+                && runtime.fault() != probe_robot::RobotFaultState::EmergencyStop
+            {
+                runtime.emergency_stop();
+            }
+
+            // 4. Tick the runtime (actual elapsed time for physics accuracy)
+            //    under that same cycle's motion envelope, and publish its events.
+            //    The safety thread's alarms join the runtime's own; a cycle that
+            //    sampled before the last clear no longer carries the E-Stop request.
+            let mut safety_alarms = health.alarms;
+            if health.estop_clears < clears_seen {
+                safety_alarms.set(probe_robot::alarm::codes::ESTOP_REQUESTED, false);
+            }
+            runtime.tick_into(delta_ms, health.envelope, &safety_alarms, |event| {
                 publish(&mut ends.events, &mut dropped_events, event);
             });
-        }
 
-        // 2. Sample the safety thread's latest cycle — **one wait-free read**
-        //    for both signals this tick needs. Reading the grade and the
-        //    envelope separately would let them come from different safety
-        //    cycles: a robot could stop on this cycle's Emergency while still
-        //    shaped by the previous cycle's unrestricted envelope.
-        let health = health.snapshot();
+            // 5. Update battery in SafetyInputs (for SafetyThread to read)
+            safety_feeds.set_battery(runtime.battery());
 
-        // 3. Act on the grade first — a full-stop grade latches the runtime
-        //    into E-Stop before the tick runs.
-        if health.is_full_stop()
-            && health.estop_clears >= clears_seen
-            && runtime.fault() != probe_robot::RobotFaultState::EmergencyStop
-        {
-            runtime.emergency_stop();
-        }
+            // 6. Publish the latest motion
+            ends.motion.send_latest(MotionSample {
+                pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
+                speed: runtime.current_velocity().speed(),
+            });
 
-        // 4. Tick the runtime (actual elapsed time for physics accuracy)
-        //    under that same cycle's motion envelope, and publish its events.
-        //    The safety thread's alarms join the runtime's own; a cycle that
-        //    sampled before the last clear no longer carries the E-Stop request.
-        let mut safety_alarms = health.alarms;
-        if health.estop_clears < clears_seen {
-            safety_alarms.set(probe_robot::alarm::codes::ESTOP_REQUESTED, false);
-        }
-        runtime.tick_into(delta_ms, health.envelope, &safety_alarms, |event| {
-            publish(&mut ends.events, &mut dropped_events, event);
+            // 7. Read latest algorithm outputs (not consumed yet)
+            let _loc = loc_rx.latest();
+            let _nav = nav_rx.latest();
+            let _per = per_rx.latest();
         });
-
-        // 5. Update battery in SafetyInputs (for SafetyThread to read)
-        safety_feeds.set_battery(runtime.battery());
-
-        // 6. Publish the latest motion
-        ends.motion.send_latest(MotionSample {
-            pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
-            speed: runtime.current_velocity().speed(),
-        });
-
-        // 7. Read latest algorithm outputs (not consumed yet)
-        let _loc = loc_rx.latest();
-        let _nav = nav_rx.latest();
-        let _per = per_rx.latest();
 
         heartbeat.beat();
         timer.wait(started);
@@ -503,9 +509,11 @@ fn publish(evt_tx: &mut rtrb::Producer<RuntimeEvent>, dropped: &mut u64, event: 
     if evt_tx.push(event).is_err() {
         *dropped += 1;
         if *dropped == 1 {
-            tracing::warn!(
-                "ControlThread: event queue full, RuntimeEvent dropped; further drops are counted"
-            );
+            permit_alloc(|| {
+                tracing::warn!(
+                    "ControlThread: event queue full, RuntimeEvent dropped; further drops are counted"
+                );
+            });
         }
     }
 }
@@ -524,17 +532,20 @@ fn handle_command(
     match cmd {
         ControlCommand::Initialize => {
             if let Err(e) = runtime.initialize() {
-                tracing::warn!("Initialize failed: {e}");
+                permit_alloc(|| tracing::warn!("Initialize failed: {e}"));
             }
         }
         ControlCommand::StartNavigation { task_id, waypoints } => {
             let (result, unused) = runtime.start_path(task_id, waypoints);
             // An empty buffer owns no memory; anything else is freed off this thread.
-            if unused.capacity() > 0 {
-                let _ = retire.push(unused);
+            if unused.capacity() > 0
+                && let Err(rtrb::PushError::Full(unused)) = retire.push(unused)
+            {
+                // Permitted: the return ring is full, so this one is freed here.
+                permit_alloc(|| drop(unused));
             }
             if let Err(e) = result {
-                tracing::warn!("StartNavigation failed: {e}");
+                permit_alloc(|| tracing::warn!("StartNavigation failed: {e}"));
             }
         }
         ControlCommand::EmergencyStop => {
@@ -546,7 +557,7 @@ fn handle_command(
                 safety_inputs.clear_estop();
                 *clears_seen = safety_inputs.estop_clears();
             }
-            Err(e) => tracing::warn!("ClearEmergencyStop failed: {e}"),
+            Err(e) => permit_alloc(|| tracing::warn!("ClearEmergencyStop failed: {e}")),
         },
         ControlCommand::CancelTask => {
             runtime.cancel_task();

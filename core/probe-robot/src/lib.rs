@@ -8,6 +8,9 @@
 //! `plugins/strategies/{slot}s/probe-{slot}-{name}/` (ADR-013). This crate holds the
 //! domain model and the common control skeleton only.
 
+// Tests may sleep and lock; the real-time bans in clippy.toml cover production code.
+#![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_types))]
+
 pub mod alarm;
 pub mod charge_progress;
 pub mod envelope;

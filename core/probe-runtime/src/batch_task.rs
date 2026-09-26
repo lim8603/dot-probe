@@ -21,6 +21,11 @@
 //! - a sink write error is the sink's concern ([`BatchSink::write_batch`]
 //!   logs and swallows) — a batch is never retried, so it can never back up.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "a tokio task draining observability streams, off the real-time path"
+)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

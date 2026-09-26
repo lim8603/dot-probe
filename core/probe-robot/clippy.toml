@@ -1,0 +1,18 @@
+# Real-time crate (ADR-078): the root clippy.toml's settings, plus the calls the
+# real-time path must not make. A production exception carries
+# `#[expect(clippy::disallowed_…, reason = "…")]`; tests are exempt at the crate root.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "a lock inverts priorities on the real-time path; exchange through crate::exchange or an rtrb ring (ADR-078)" },
+    { path = "std::sync::RwLock", reason = "a lock inverts priorities on the real-time path; exchange through crate::exchange or an rtrb ring (ADR-078)" },
+    { path = "std::sync::Condvar", reason = "blocks the waiting thread; real-time loops never wait on another thread (ADR-078)" },
+    { path = "std::sync::mpsc::Sender", reason = "allocates per message; use an rtrb ring (ADR-078)" },
+    { path = "std::sync::mpsc::SyncSender", reason = "blocks when full; use an rtrb ring (ADR-078)" },
+    { path = "std::sync::mpsc::Receiver", reason = "use an rtrb ring (ADR-078)" },
+]
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "a relative sleep drifts; wait on TickTimer's absolute deadline (ADR-078)" },
+    { path = "std::time::SystemTime::now", reason = "the wall clock jumps; wait and measure on Instant (TASK-194)" },
+]

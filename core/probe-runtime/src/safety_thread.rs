@@ -23,6 +23,8 @@
 
 use std::thread::{self, JoinHandle};
 
+use assert_no_alloc::{assert_no_alloc, permit_alloc};
+
 use probe_robot::safety::SafetyMonitor;
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus};
 use probe_robot::{
@@ -474,63 +476,72 @@ fn safety_loop(
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
-        // E-Stop is passed to `SafetyMonitor::check` as a parameter
-        // rather than latched inside the monitor: `SafetyInputs` is
-        // already the authoritative software E-Stop state (held until
-        // `clear_estop()`), so mirroring the flag would only create a
-        // second source of truth that can drift. The parameter path
-        // produces the same worst-wins Emergency without any sync.
-        let battery = readers.battery_status();
-        let contactor = readers.contactor_status();
-        // The count before the flag: see `SafetyInputs::clear_estop`.
-        let estop_clears = inputs.estop_clears();
-        let estop = inputs.is_estop_requested();
+        // One cycle under the allocation guard (ADR-078 P4): debug builds and
+        // tests abort on a heap call here, release builds skip the check.
+        assert_no_alloc(|| {
+            // E-Stop is passed to `SafetyMonitor::check` as a parameter
+            // rather than latched inside the monitor: `SafetyInputs` is
+            // already the authoritative software E-Stop state (held until
+            // `clear_estop()`), so mirroring the flag would only create a
+            // second source of truth that can drift. The parameter path
+            // produces the same worst-wins Emergency without any sync.
+            let battery = readers.battery_status();
+            let contactor = readers.contactor_status();
+            // The count before the flag: see `SafetyInputs::clear_estop`.
+            let estop_clears = inputs.estop_clears();
+            let estop = inputs.is_estop_requested();
 
-        // Every source raises its codes; nothing grades on its own.
-        let mut raw = ActiveAlarms::NONE;
-        monitor.check_alarms(&battery, &contactor, estop, &mut raw);
-        let envelope = power_envelope.compute(&battery);
-        let progress_fault = charge_progress.update(&battery);
-        if let Some(fault) = progress_fault {
-            raw.raise(fault.code());
-        }
-        let demand = HealthDemand::from_signals(&battery, progress_fault, soc_thresholds);
-        // The brake's own fault joins before grading, so a brake that cannot
-        // hold keeps the engage demand asserted on the next cycle.
-        if let Some(code) = brake.as_ref().and_then(BrakeBinding::escalation) {
-            raw.raise(code);
-        }
+            // Every source raises its codes; nothing grades on its own.
+            let mut raw = ActiveAlarms::NONE;
+            monitor.check_alarms(&battery, &contactor, estop, &mut raw);
+            let envelope = power_envelope.compute(&battery);
+            let progress_fault = charge_progress.update(&battery);
+            if let Some(fault) = progress_fault {
+                raw.raise(fault.code());
+            }
+            let demand = HealthDemand::from_signals(&battery, progress_fault, soc_thresholds);
+            // The brake's own fault joins before grading, so a brake that cannot
+            // hold keeps the engage demand asserted on the next cycle.
+            if let Some(code) = brake.as_ref().and_then(BrakeBinding::escalation) {
+                raw.raise(code);
+            }
 
-        // Lossless: u64 milliseconds outlast any uptime.
-        #[allow(clippy::cast_possible_truncation)]
-        let now_ms = started.duration_since(epoch).as_millis() as u64;
-        let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
-        let final_alarm = config.alarm_table.worst(&alarms);
-        if let Some(brake) = &brake {
-            brake.enforce(final_alarm, estop);
-        }
+            // Lossless: u64 milliseconds outlast any uptime.
+            #[allow(clippy::cast_possible_truncation)]
+            let now_ms = started.duration_since(epoch).as_millis() as u64;
+            let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
+            let final_alarm = config.alarm_table.worst(&alarms);
+            if let Some(brake) = &brake {
+                // Permitted: `BrakePort` takes commands through `&self`, so a driver
+                // keeps them behind its own lock (P7 replaces the command API).
+                permit_alloc(|| brake.enforce(final_alarm, estop));
+            }
 
-        // Log alarm state transitions for audit trail.
-        let previous = health.last();
-        if previous.grade != final_alarm {
-            tracing::warn!(
-                "SafetyThread: alarm transition {:?} → {:?} (soc={:.3}, estop={})",
-                previous.grade,
-                final_alarm,
-                battery.preferred_soc,
-                estop,
-            );
-        }
+            // Log alarm state transitions for audit trail.
+            let previous = health.last();
+            if previous.grade != final_alarm {
+                // Permitted: a log subscriber formats on the heap.
+                permit_alloc(|| {
+                    tracing::warn!(
+                        "SafetyThread: alarm transition {:?} → {:?} (soc={:.3}, estop={})",
+                        previous.grade,
+                        final_alarm,
+                        battery.preferred_soc,
+                        estop,
+                    );
+                });
+            }
 
-        // Publish the cycle's whole output as one value — a reader can never
-        // pair this grade with the previous cycle's envelope.
-        health.publish(RuntimeHealthSnapshot {
-            grade: final_alarm,
-            envelope,
-            demand,
-            estop_clears,
-            alarms,
-            representative: config.alarm_table.representative(&alarms),
+            // Publish the cycle's whole output as one value — a reader can never
+            // pair this grade with the previous cycle's envelope.
+            health.publish(RuntimeHealthSnapshot {
+                grade: final_alarm,
+                envelope,
+                demand,
+                estop_clears,
+                alarms,
+                representative: config.alarm_table.representative(&alarms),
+            });
         });
 
         heartbeat.beat();

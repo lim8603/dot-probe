@@ -519,6 +519,10 @@ mod sys {
     /// No absolute sleep here: the remaining time is computed from the same
     /// deadline, so waits still do not drift, but a preemption before the
     /// sleep delays the wake-up. Development and simulation only.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "no absolute sleep off Linux; the relative sleep is computed from the deadline"
+    )]
     pub(super) fn sleep_until(deadline: Duration) {
         if let Some(remaining) = deadline.checked_sub(monotonic_now()) {
             std::thread::sleep(remaining);

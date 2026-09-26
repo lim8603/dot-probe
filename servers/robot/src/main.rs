@@ -38,6 +38,13 @@ use probe_runtime::{
 /// Embedded default model — also the parse fixture for the factory tests.
 const DEFAULT_CONFIG: &str = include_str!("../models/virtual_default.toml");
 
+/// A debug build runs the real-time loops under the allocation guard, so a heap
+/// call inside a guarded cycle aborts at once (ADR-078 P4). Release builds keep
+/// the system allocator and skip the check.
+#[cfg(debug_assertions)]
+#[global_allocator]
+static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
 #[tokio::main]
 async fn main() {
     if let Err(e) = run().await {
