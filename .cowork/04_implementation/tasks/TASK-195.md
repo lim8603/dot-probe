@@ -4,7 +4,7 @@
 |---|---|
 | 상태 | **Planned (#218)** — 실물 PREEMPT_RT PC 는 Master 가 마련(P5 · P6 전제) |
 | 담당 | Forge + Sage |
-| Milestone | MS-002 |
+| Milestone | 미배정(MS-002 후속) |
 | Intent | INT-003 |
 | 유래 | [ADR-078](../../03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md) Accepted(#218 · Master 「가장 큰 결정」) |
 

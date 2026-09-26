@@ -40,6 +40,7 @@ Milestone은 `Phase`와 다르다.
 | MS-010 | Device & Attachment Framework | INT-003 | Build | **Done (2026-06-24 #065)** | TASK-081~089 + 089B + 103S + 107~110 + 127C~D + 131~133 | MS-004 | `milestones/MS-010_Device_Attachment_Framework.md` | 2-Layer Device, ports/probe-device 단일 크레이트(R4) + plugins/devices/, 설정 조립, 예지보전(089), Safety Brake(103S), 통합테스트(110) 전부 Done. ports/probe-recording + plugins/adapters/{recording,maintenance} 신설 |
 | MS-011 | External Integration Framework | INT-001~007 | Build | Planned | TASK-090~098 + 111~112 + 128 + 152 | MS-005 | `milestones/MS-011_External_Integration_Framework.md` | 통신/서비스 Port(ports/), plugins/adapters/, 시설, 알고리즘 SDK, 영상 (ADR-016/006). **TASK-128 core 완료로 unblock (#061)** |
 | MS-012 | Advanced Localization Algorithms | INT-008 | Build | Planned | TASK-042~043 + 113~116 + 156 | MS-004 | `milestones/MS-012_Advanced_Localization.md` | FAST-LIO2, Voxel-SLAM, Relocalization (MS-004에서 이관) + **로봇↔CAD 프레임 정합(TASK-156, ADR-027, #106)** |
+| MS-014 | 운영 준비 (관측성 · 백업/복구 · 설정 통합) | INT-001~007 | Verify | **Planned (#218)** — 트리거 = 첫 현장 파일럿 설치 계획 | 트리거 뒤 실사로 분해 | — | `milestones/MS-014_Operational_Readiness.md` | PROP-004 Approved(#218) · B31 흡수 · 원장 복제 = TASK-193 R11 · Fleet 헬스 = TASK-193 R2 |
 | MS-013 | Sensor Simulation & Tier 3 | INT-008 | Build | Planned | TASK-117~121 | MS-012 | `milestones/MS-013_Sensor_Simulation_Tier3.md` | SensorSimPlugin, 레이캐스팅, Neural Sensor Model |
 
 - `주 Phase`: `Define` / `Design` / `Build` / `Verify` / `Evolve` / `Deliver`

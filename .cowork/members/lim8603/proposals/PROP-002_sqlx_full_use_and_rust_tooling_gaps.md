@@ -9,11 +9,11 @@
 | ID | `PROP-002` |
 | 제안자 | AI (Opus 5.5, 데스크톱 논의 세션 · 세션 로그 없음) — Master 검토용 |
 | 대상 파일 | `servers/solution/` (테스트 · 풀 설정 · 쿼리), `03_design_artifacts/adrs/ADR-003_EventLog_Storage_Pipeline.md`(근거 문구), `.github/workflows/`(도구 게이트), 신규 `deny.toml` |
-| 상태 | Pending |
+| 상태 | **Partially Approved (#218)** — D1 · D2 · D3 승인 · D4 tracer 뒤 결정 · D5 는 D4 와 함께 · D6 은 D3 와 함께 검토 |
 | 제안일 | 2026-09-25 |
-| 처리일 | |
-| 처리자 | |
-| 사유 | |
+| 처리일 | 2026-09-26 |
+| 처리자 | Master |
+| 사유 | #218 스케줄 제안 「제안대로 시작하자」 |
 
 ---
 
@@ -100,4 +100,4 @@ Rust 생태계에서는 SQL 을 바인딩 코드 옆에 두는 것이 정석이�
 
 ## 처리 결과
 
-<!-- Master 권한자가 처리 후 기록 -->
+- **#218 Master 승인(스케줄 제안대로)** — D1 `#[sqlx::test]` 격리 · D2 풀 운영 설정 · D3 cargo-deny 를 다음 일 순서 3번으로(TASK-194 T0 · TASK-193 단일 호스트와 번갈아). D4 는 엔티티 하나로 tracer 실측 뒤 결정, D5 는 그 결과와 함께, D6(squawk)은 D3 와 함께 검토.

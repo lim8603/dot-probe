@@ -9,11 +9,11 @@
 | ID | `PROP-004` |
 | 제안자 | AI (Opus 5.5, 데스크톱 논의 세션 · 세션 로그 없음) — Master 검토용 |
 | 대상 파일 | `06_evolution/project_state.md`(이월 표 B 항목) 또는 `04_implementation/milestone_registry.md`(Verify 단계 Milestone), `02_project_definition/requirement_spec.md`(CON-011 배정 표기) |
-| 상태 | Pending |
+| 상태 | **Approved (#218)** — Milestone MS-014 「운영 준비」 |
 | 제안일 | 2026-09-25 |
-| 처리일 | |
-| 처리자 | |
-| 사유 | |
+| 처리일 | 2026-09-26 |
+| 처리자 | Master |
+| 사유 | #218 스케줄 제안 「제안대로 시작하자」 |
 
 ---
 
@@ -66,4 +66,6 @@ DB(PROP-002) · 네트워크(PROP-003) 다음 리뷰 대상을 찾으며 관측�
 
 ## 처리 결과
 
-<!-- Master 권한자가 처리 후 기록 -->
+- **#218 Master 승인** — 권고대로 세 축을 묶은 Verify Milestone [MS-014](../../../04_implementation/milestones/MS-014_Operational_Readiness.md) · 트리거 = 첫 현장 파일럿 설치 계획 · B31 도 여기로.
+- 그사이 다른 곳이 가져간 것: 관제 원장 백업 · 복구(DB 복제 · 승격) = TASK-193 R11 · R14, Fleet 헬스 = TASK-193 R2 `GET /status`.
+- **정정**: 이 제안의 「Fleet 정상 종료 = 괴리 아님(크래시 내성 설계)」 판정은 #218 실사로 뒤집혔다 — Fleet 에는 신호 처리 · 종료 표식 · outbox 비우기가 없고, 재시작 뒤 인계(월드 · 로스터 · 양식)를 다시 받는 길도 없었다 → TASK-193.
