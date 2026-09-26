@@ -321,9 +321,21 @@ impl AlarmTable {
         self.grades[code.index()]
     }
 
+    /// Zero for a code that stops the robot, by the catalog or by this table: a stop
+    /// that waits for its input to settle is the hazard itself.
     #[must_use]
     pub fn debounce_ms(&self, code: AlarmCode) -> u32 {
-        self.debounce_ms[code.index()]
+        if self.stops(code) {
+            0
+        } else {
+            self.debounce_ms[code.index()]
+        }
+    }
+
+    /// Whether `code` is a full stop in the catalog or in this table.
+    #[must_use]
+    pub fn stops(&self, code: AlarmCode) -> bool {
+        CATALOG[code.index()].grade.is_full_stop() || self.grade(code).is_full_stop()
     }
 
     /// The worst grade among `active`, `None` when nothing is raised.
@@ -476,5 +488,23 @@ mod tests {
         assert!(!filter.apply(&raw, &table, 60).contains(BMS_SENSOR_FAULT));
         assert!(!filter.apply(&raw, &table, 150).contains(BMS_SENSOR_FAULT));
         assert!(filter.apply(&raw, &table, 160).contains(BMS_SENSOR_FAULT));
+    }
+
+    #[test]
+    fn a_stopping_code_is_never_held_back() {
+        let table = AlarmTable::catalog()
+            .with_debounce(INTERLOCK_ESTOP_INPUT, 1000)
+            .with_debounce(BMS_SENSOR_FAULT, 1000)
+            .with_grade(BMS_SENSOR_FAULT, AlarmGrade::Emergency);
+        let mut filter = AlarmFilter::new();
+        let mut raw = ActiveAlarms::NONE;
+        raw.raise(INTERLOCK_ESTOP_INPUT);
+        raw.raise(BMS_SENSOR_FAULT);
+        let held = filter.apply(&raw, &table, 0);
+        assert!(held.contains(INTERLOCK_ESTOP_INPUT), "catalog stop");
+        assert!(
+            held.contains(BMS_SENSOR_FAULT),
+            "raised to a stop by the model"
+        );
     }
 }

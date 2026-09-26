@@ -1,7 +1,7 @@
 use probe_fleet_interface::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
-use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG};
+use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, codes};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::kinematics;
@@ -440,16 +440,19 @@ impl RobotRuntime {
     /// Clears the emergency stop on the fault axis.
     ///
     /// The run axis is already `Idle` after an emergency stop. Before clearing, verifies
-    /// that no other alarm condition (battery, critical fault) still requires Emergency or
-    /// Critical; if one does, the E-Stop stays active and an error is returned.
+    /// that no other alarm condition (battery, the safety thread's inputs as of the last
+    /// tick) still requires Emergency or Critical; if one does, the E-Stop stays active
+    /// and an error is returned.
     ///
     /// # Errors
     ///
     /// [`RobotError::SafetyAlarm`] if residual alarm conditions prevent safe resumption.
     pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
-        // Check residual alarm conditions (excluding E-Stop itself).
+        // Residual = everything still raised except the stop being cleared.
         self.safety.clear_estop();
-        let mut residual = ActiveAlarms::NONE;
+        let mut residual = self.alarms;
+        residual.set(codes::ESTOP_REQUESTED, false);
+        residual.set(codes::STOP_LATCHED, false);
         self.safety.check_alarms(
             &self.battery_status(),
             &ContactorBankStatus::UNKNOWN,
@@ -928,6 +931,26 @@ mod tests {
         let result = rt.clear_emergency_stop();
         assert!(result.is_err(), "should reject: battery still critical");
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+    }
+
+    #[test]
+    fn clear_estop_rejected_while_the_safety_thread_still_reports_an_emergency() {
+        let mut rt = make_runtime();
+        let mut safety = ActiveAlarms::NONE;
+        safety.raise(codes::CONTACTOR_AUX_FEEDBACK_MISMATCH);
+        rt.tick_into(20, MotionEnvelope::default(), &safety, |_| {});
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+        let mut events = Vec::new();
+        let result = rt.clear_emergency_stop();
+        rt.drain_events_into(|e| events.push(e));
+        assert!(result.is_err(), "the contactor mismatch is still there");
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::FaultChanged { .. })),
+            "a refused clear does not flap the fault axis: {events:?}"
+        );
     }
 
     #[test]

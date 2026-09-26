@@ -27,6 +27,9 @@ pub enum ConfigError {
     /// An `[alarms.<code>]` section names a code the catalog does not have.
     #[error("unknown alarm code in [alarms]: {0}")]
     UnknownAlarm(String),
+    /// An `[alarms.<code>]` section debounces a code that stops the robot.
+    #[error("[alarms.{0}] debounce_ms: a code that stops the robot cannot be debounced")]
+    StopDebounced(String),
 }
 
 /// A complete per-model assembly configuration.
@@ -81,7 +84,8 @@ impl ModelConfig {
     /// The alarm table this model grades by: catalog defaults plus `[alarms]`.
     ///
     /// # Errors
-    /// [`ConfigError::UnknownAlarm`] for a code the catalog does not have.
+    /// [`ConfigError::UnknownAlarm`] for a code the catalog does not have;
+    /// [`ConfigError::StopDebounced`] for a debounce on a code that stops the robot.
     pub fn alarm_table(&self) -> Result<AlarmTable, ConfigError> {
         self.alarms
             .iter()
@@ -93,6 +97,9 @@ impl ModelConfig {
                     None => table,
                 };
                 Ok(match over.debounce_ms {
+                    Some(ms) if ms > 0 && table.stops(code) => {
+                        return Err(ConfigError::StopDebounced(name.clone()));
+                    }
                     Some(ms) => table.with_debounce(code, ms),
                     None => table,
                 })
@@ -285,6 +292,37 @@ grade = \"Danger\"",
         )
         .unwrap_err();
         assert!(matches!(err, ConfigError::UnknownAlarm(ref c) if c == "BATTERY_SOC_WARNNG"));
+    }
+
+    #[test]
+    fn a_debounce_on_a_stopping_code_stops_the_load() {
+        let err = ModelConfig::from_toml_str(
+            "[robot]
+name = \"late\"
+[alarms.INTERLOCK_ESTOP_INPUT]
+debounce_ms = 1000",
+        )
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::StopDebounced(ref c) if c == "INTERLOCK_ESTOP_INPUT"));
+
+        // Lowering the grade first does not open the door: the catalog says it stops.
+        let err = ModelConfig::from_toml_str(
+            "[robot]
+name = \"late\"
+[alarms.INTERLOCK_ESTOP_INPUT]
+grade = \"Warning\"
+debounce_ms = 1000",
+        )
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::StopDebounced(_)));
+
+        ModelConfig::from_toml_str(
+            "[robot]
+name = \"zero\"
+[alarms.INTERLOCK_ESTOP_INPUT]
+debounce_ms = 0",
+        )
+        .expect("zero is no debounce");
     }
 
     #[test]
