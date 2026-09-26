@@ -74,8 +74,13 @@ pub struct StagedRelease {
     pub signature: String,
     /// Size in bytes.
     pub size_bytes: u64,
-    /// When it was received (RFC 3339). Picks the newest when one package is staged twice.
+    /// When it was received (RFC 3339) — for people; the order is `staged_seq`.
     pub staged_at: String,
+    /// Order of receipt, set by [`ReleaseStore::commit`]: picks the newest when one
+    /// package is staged twice. Not the wall clock, which may step back. 0 on
+    /// entries written before it existed, which are older than any numbered one.
+    #[serde(default)]
+    pub staged_seq: u64,
 }
 
 /// A problem while handling the store.
@@ -196,12 +201,17 @@ impl ReleaseStore {
         Ok(self.root.join(STAGING_DIR).join(format!("{id}.hash")))
     }
 
-    /// Moves a verified piece into place and writes its metadata.
+    /// Moves a verified piece into place and writes its metadata, numbered after
+    /// every release already staged.
     ///
     /// # Errors
     ///
     /// [`StoreError::Io`] when it cannot be moved or the metadata cannot be written.
     pub fn commit(&self, meta: &StagedRelease) -> Result<PathBuf, StoreError> {
+        let meta = &StagedRelease {
+            staged_seq: self.all().iter().map(|m| m.staged_seq).max().unwrap_or(0) + 1,
+            ..meta.clone()
+        };
         let staged = self.staging_path(&meta.release_id)?;
         let dir = self.release_dir(&meta.release_id)?;
         std::fs::create_dir_all(&dir).map_err(|source| StoreError::Io {
@@ -280,7 +290,7 @@ impl ReleaseStore {
                 }
             }
         }
-        staged.sort_by(|a, b| a.staged_at.cmp(&b.staged_at));
+        staged.sort_by(|a, b| (a.staged_seq, &a.staged_at).cmp(&(b.staged_seq, &b.staged_at)));
         staged
     }
 
@@ -352,6 +362,7 @@ mod tests {
             signature: "def".to_owned(),
             size_bytes: 3,
             staged_at: at.to_owned(),
+            staged_seq: 0,
         }
     }
 
@@ -407,6 +418,28 @@ mod tests {
         );
         // Nothing from another package is mixed in.
         assert!(store.latest_for("probe-fleet").is_none());
+    }
+
+    /// A clock stepped back between two receipts does not make the older one
+    /// look newest.
+    #[test]
+    fn the_latest_staged_release_wins_even_when_the_clock_stepped_back() {
+        let dir = temp_dir("stepback");
+        let store = ReleaseStore::new(&dir);
+        for (id, version, at) in [
+            ("rel-a", "1.0.0", "2026-10-25T02:30:00Z"),
+            ("rel-b", "1.1.0", "2026-10-25T01:45:00Z"),
+        ] {
+            std::fs::write(store.begin(id).expect("staging"), b"x").expect("write");
+            store
+                .commit(&meta(id, "probe-robot", version, at))
+                .expect("commit");
+        }
+        assert_eq!(
+            store.latest_for("probe-robot").expect("staged").version,
+            "1.1.0",
+            "received last, although its clock reads earlier"
+        );
     }
 
     #[test]

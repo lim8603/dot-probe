@@ -397,6 +397,7 @@ async fn stage_inner(
         signature: facts.signature.clone(),
         size_bytes: bytes,
         staged_at: chrono::Utc::now().to_rfc3339(),
+        staged_seq: 0,
     };
     let artifact: PathBuf = link.store.commit(&meta)?;
     tracing::info!(

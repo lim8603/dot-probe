@@ -163,6 +163,7 @@ fn stage(store: &ReleaseStore, version: &str, artifact: &[u8]) -> String {
             signature: hex::encode(signing_key().sign(artifact).to_bytes()),
             size_bytes: artifact.len() as u64,
             staged_at: "2026-08-08T00:00:00Z".to_owned(),
+            staged_seq: 0,
         })
         .expect("commit");
     release_id
