@@ -189,9 +189,13 @@ impl TokenVerifier {
     /// Build a verifier for tokens signed with `secret` (HS256, `exp` required).
     #[must_use]
     pub fn from_secret(secret: &[u8]) -> Self {
+        // Stated, not left to the library default: the issuer's clock and this
+        // host's are compared (time synchronisation, TASK-194).
+        let mut validation = Validation::new(Algorithm::HS256);
+        validation.leeway = 60;
         Self {
             key: DecodingKey::from_secret(secret),
-            validation: Validation::new(Algorithm::HS256),
+            validation,
         }
     }
 

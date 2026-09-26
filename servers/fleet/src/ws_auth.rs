@@ -59,6 +59,47 @@ pub struct WsClaims {
     pub token_type: TokenType,
     /// Expiry (Unix seconds).
     pub exp: i64,
+    /// Issued at (Unix seconds), by the issuer's clock.
+    #[serde(default)]
+    pub iat: i64,
+}
+
+/// How far the issuer's clock (Solution) and this host's may differ before a
+/// token reads as expired or not yet issued. Stated here rather than left to
+/// the library default: two hosts' clocks are compared, and the gap is theirs
+/// to keep inside it (time synchronisation, TASK-194).
+pub const CLOCK_LEEWAY_S: u64 = 60;
+
+/// How far ahead of this host's clock the issuer's clock reads, when more than
+/// the leeway: a token issued in this host's future.
+#[must_use]
+pub fn issuer_clock_ahead_s(iat: i64, now: i64) -> Option<i64> {
+    let ahead = iat.saturating_sub(now);
+    (ahead > i64::try_from(CLOCK_LEEWAY_S).unwrap_or(i64::MAX)).then_some(ahead)
+}
+
+/// Unix seconds by this host's clock.
+fn now_s() -> i64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    i64::try_from(now).unwrap_or(i64::MAX)
+}
+
+/// Unix second of the last clock warning, so a skewed pair of hosts warns
+/// once a minute, not on every request.
+static LAST_CLOCK_WARNING: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+fn warn_about_clocks(now: i64, message: std::fmt::Arguments<'_>) {
+    use std::sync::atomic::Ordering;
+    let last = LAST_CLOCK_WARNING.load(Ordering::Relaxed);
+    if now.saturating_sub(last) >= 60
+        && LAST_CLOCK_WARNING
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        tracing::warn!("{message}");
+    }
 }
 
 /// Why a handshake was refused. Every variant answers `401` — the distinction
@@ -138,9 +179,11 @@ impl WsAuth {
     /// Build a verifier for tokens signed with `secret` (HS256, `exp` required).
     #[must_use]
     pub fn from_secret(secret: &[u8]) -> Self {
+        let mut validation = Validation::new(Algorithm::HS256);
+        validation.leeway = CLOCK_LEEWAY_S;
         Self {
             key: DecodingKey::from_secret(secret),
-            validation: Validation::new(Algorithm::HS256),
+            validation,
         }
     }
 
@@ -177,14 +220,57 @@ impl WsAuth {
         self.verify(token)
     }
 
-    /// Decode + validate one JWT and require the access type.
+    /// Decode + validate one JWT and require the access type. A token issued in
+    /// this host's future, or refused as expired, is logged with the clock
+    /// reading that decided it: when two hosts' clocks drift apart, every token
+    /// fails at once and nothing else says why.
     fn verify(&self, token: &str) -> Result<WsClaims, WsAuthError> {
-        let data = decode::<WsClaims>(token, &self.key, &self.validation)
-            .map_err(|_| WsAuthError::InvalidToken)?;
+        let now = now_s();
+        let data = match decode::<WsClaims>(token, &self.key, &self.validation) {
+            Ok(data) => data,
+            Err(e) => {
+                if matches!(e.kind(), jsonwebtoken::errors::ErrorKind::ExpiredSignature) {
+                    self.explain_expiry(token, now);
+                }
+                return Err(WsAuthError::InvalidToken);
+            }
+        };
+        if let Some(ahead) = issuer_clock_ahead_s(data.claims.iat, now) {
+            warn_about_clocks(
+                now,
+                format_args!(
+                    "a token was issued {ahead}s in this host's future: the issuer's clock is ahead \
+                     of this one, so tokens stay valid that much longer (time synchronisation)"
+                ),
+            );
+        }
         if data.claims.token_type != TokenType::Access {
             return Err(WsAuthError::WrongTokenType);
         }
         Ok(data.claims)
+    }
+}
+
+impl WsAuth {
+    /// Log how old an expired token was by this host's clock.
+    fn explain_expiry(&self, token: &str, now: i64) {
+        let mut lenient = self.validation.clone();
+        lenient.validate_exp = false;
+        let Ok(data) = decode::<WsClaims>(token, &self.key, &lenient) else {
+            return;
+        };
+        let WsClaims { iat, exp, .. } = data.claims;
+        warn_about_clocks(
+            now,
+            format_args!(
+                "a token expired {}s ago by this host's clock (issued {}s ago, lifetime {}s); \
+                 when fresh tokens fail this way the issuer's clock is behind this one \
+                 (time synchronisation)",
+                now.saturating_sub(exp),
+                now.saturating_sub(iat),
+                exp.saturating_sub(iat)
+            ),
+        );
     }
 }
 
@@ -206,16 +292,15 @@ fn bearer_token(header: &str) -> Option<&str> {
 /// claim. Used to schedule the [`CLOSE_TOKEN_EXPIRED`] close.
 #[must_use]
 pub fn seconds_until(exp: i64) -> u64 {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let now = i64::try_from(now).unwrap_or(i64::MAX);
-    u64::try_from(exp.saturating_sub(now)).unwrap_or(0)
+    u64::try_from(exp.saturating_sub(now_s())).unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BEARER_PREFIX, TokenType, WsAuth, WsAuthError, bearer_token, seconds_until};
+    use super::{
+        BEARER_PREFIX, CLOCK_LEEWAY_S, TokenType, WsAuth, WsAuthError, bearer_token,
+        issuer_clock_ahead_s, seconds_until,
+    };
     use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
     use serde::Serialize;
     use uuid::Uuid;
@@ -376,5 +461,15 @@ mod tests {
         assert_eq!(seconds_until(0), 0);
         assert_eq!(seconds_until(i64::MIN), 0);
         assert!(seconds_until(chrono_now() + 100) > 90);
+    }
+
+    /// A token from an issuer whose clock runs ahead still passes, and the gap
+    /// is measured; within the leeway it is not reported.
+    #[test]
+    fn an_issuer_clock_ahead_is_measured_past_the_leeway() {
+        let leeway = i64::try_from(CLOCK_LEEWAY_S).expect("fits");
+        assert_eq!(issuer_clock_ahead_s(1_000 + 600, 1_000), Some(600));
+        assert_eq!(issuer_clock_ahead_s(1_000 + leeway, 1_000), None);
+        assert_eq!(issuer_clock_ahead_s(900, 1_000), None);
     }
 }
