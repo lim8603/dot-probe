@@ -360,4 +360,29 @@ mod tests {
             assert_eq!(reply.ready, ready, "{phase:?}");
         }
     }
+
+    /// The agent confirms an install through `Alive`: a standby must pass it and
+    /// say what it is, and nothing it runs holds a stop.
+    #[tokio::test]
+    async fn a_standby_is_alive_as_the_standby_and_may_stop() {
+        let (surface, _) = surface(RunState {
+            phase: BootPhase::Standby,
+            ..RunState::default()
+        });
+        let reply = surface
+            .alive(Request::new(pb::AliveQuery {
+                request_id: "r".to_owned(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(reply.ready);
+        assert_eq!(reply.detail, "standby");
+        let verdict = surface
+            .query_safety(query("fleet"))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(verdict.safe);
+    }
 }

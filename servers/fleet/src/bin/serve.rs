@@ -62,12 +62,13 @@ use probe_fleet_server::lease::{self, HaMode, LeaseTerms};
 use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
-use probe_fleet_server::runtime::FleetRuntime;
+use probe_fleet_server::runtime::{FleetRuntime, RunState};
 use probe_fleet_server::serve::{
     ConduitConnector, FleetServerHandle, ServerCommand, serve, spawn_fleet_loop,
 };
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
+use probe_fleet_server::wire::BootPhase;
 use probe_fleet_server::world_install::world_install;
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_fleet_server::{ledger_outbox, ledger_restore, ledger_retention, ledger_stream};
@@ -910,20 +911,28 @@ fn wire_order_host(
 }
 
 /// Exit code of a fleet that lost its active lease: its agent starts it again,
-/// and it comes back as the standby.
+/// and it comes back as the standby. The fleet's manifest lists it in
+/// `respawn_exit_codes` (ADR-048 Am.4), or losses count toward a crash loop.
 const EXIT_LEASE_LOST: i32 = 3;
 
-/// One of a redundant pair (`FLEET_HA=external`): answer only `GET /status` as
-/// the standby until this run takes the ledger's active lease, then keep the
-/// lease in the background and exit the moment it is lost. Returns the ledger
-/// the lease is held on — the pair cannot run without one — or `None` for a
-/// single fleet.
+/// One of a redundant pair (`FLEET_HA=external`): answer `GET /status` and the
+/// agent's lower axis as the standby until this run takes the ledger's active
+/// lease, then keep the lease in the background and exit the moment it is lost.
+/// A stop asked for while standing by ends the process at once: it holds no
+/// lease and has begun no run.
+///
+/// Returns the ledger the lease is held on — the pair cannot run without one —
+/// or `None` for a single fleet, and the run's one stop request, already fed by
+/// the OS signals: a stop asked for later in the boot runs the sequence once it
+/// is wired.
 async fn stand_by(
     auth: Arc<WsAuth>,
     epoch: Uuid,
-) -> Result<Option<Ledger>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(Option<Ledger>, ShutdownRequest), Box<dyn std::error::Error + Send + Sync>> {
+    let shutdown = ShutdownRequest::default();
+    spawn_os_signal(shutdown.clone());
     if HaMode::from_env_value(std::env::var(lease::ENV_HA).ok().as_deref())? == HaMode::Off {
-        return Ok(None);
+        return Ok((None, shutdown));
     }
     let http_addr = bind_addr(
         "FLEET_HTTP_ADDR",
@@ -947,31 +956,30 @@ async fn stand_by(
             eprintln!("fleet: standby status on {http_addr} is not served: {e}");
         }
     });
+    // The agent confirms an install and a running program through `Alive`; a
+    // standby that did not answer would be rolled back or taken for hung.
+    let standby = watch::channel(RunState {
+        phase: BootPhase::Standby,
+        ..RunState::default()
+    });
+    let lower_axis = spawn_lower_axis(standby.1, shutdown.clone())?;
     println!(
         "fleet: STANDBY (FLEET_HA=external) — waiting for the active lease in the ledger at {}; \
-         only GET /status answers on {http_addr}",
+         only GET /status and the agent's lower axis answer",
         ledger::describe_url(&url)
     );
-    let ledger = connect_until_reached(&url).await;
-    let held =
-        lease::wait_for_lease(
-            &ledger,
-            epoch,
-            &ledger::host_name(),
-            terms,
-            |holder| match holder {
-                Some(h) if !h.expired => println!(
-                    "fleet: standby — host {} holds the lease (generation {})",
-                    h.host, h.generation
-                ),
-                Some(h) => println!("fleet: standby — the lease of host {} has lapsed", h.host),
-                None => {}
-            },
-        )
-        .await;
-    // The full surface binds the same address next.
+    let (ledger, held) = tokio::select! {
+        taken = take_lease(&url, epoch, terms) => taken,
+        _ = shutdown.requested() => {
+            println!("fleet: standby stopped on request — it held no lease");
+            std::process::exit(0);
+        }
+    };
+    // The full surfaces bind the same addresses next.
     status.abort();
+    lower_axis.abort();
     let _ = status.await;
+    let _ = lower_axis.await;
     println!(
         "fleet: ACTIVE — took the lease (generation {}); it lasts {}s and is renewed every {}s \
          (FLEET_LEASE_TTL_SECS)",
@@ -988,7 +996,29 @@ async fn stand_by(
         );
         std::process::exit(EXIT_LEASE_LOST);
     });
-    Ok(Some(ledger))
+    Ok((Some(ledger), shutdown))
+}
+
+/// Reach the ledger at `url` and wait there until this run holds the lease.
+async fn take_lease(url: &str, epoch: Uuid, terms: LeaseTerms) -> (Ledger, lease::HeldLease) {
+    let ledger = connect_until_reached(url).await;
+    let held =
+        lease::wait_for_lease(
+            &ledger,
+            epoch,
+            &ledger::host_name(),
+            terms,
+            |holder| match holder {
+                Some(h) if !h.expired => println!(
+                    "fleet: standby — host {} holds the lease (generation {})",
+                    h.host, h.generation
+                ),
+                Some(h) => println!("fleet: standby — the lease of host {} has lapsed", h.host),
+                None => {}
+            },
+        )
+        .await;
+    (ledger, held)
 }
 
 /// Connect to the ledger at `url`, retrying until it answers.
@@ -1386,7 +1416,10 @@ async fn os_stop_signal() {
 
 /// The agent's lower axis (ADR-048): safety, health, `Alive` and the optional
 /// graceful stop. Loopback only — it has no authentication and can stop the fleet.
-fn spawn_lower_axis(handle: &FleetServerHandle, shutdown: ShutdownRequest) -> Result<(), String> {
+fn spawn_lower_axis(
+    status: watch::Receiver<RunState>,
+    shutdown: ShutdownRequest,
+) -> Result<tokio::task::JoinHandle<()>, String> {
     let addr = bind_addr(
         "FLEET_PEER_ADDR",
         std::env::var("FLEET_PEER_ADDR").ok().as_deref(),
@@ -1404,8 +1437,8 @@ fn spawn_lower_axis(handle: &FleetServerHandle, shutdown: ShutdownRequest) -> Re
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| managed::DEFAULT_PACKAGE_NAME.to_owned());
     println!("agent lower axis on http://{addr} as `{package}` (FLEET_PEER_ADDR)");
-    let surface = ManagedSurface::new(package, handle.status.clone(), shutdown);
-    tokio::spawn(async move {
+    let surface = ManagedSurface::new(package, status, shutdown);
+    Ok(tokio::spawn(async move {
         let served = tonic::transport::Server::builder()
             .add_service(
                 probe_proto::managedsw::managed_software_service_server::ManagedSoftwareServiceServer::new(surface),
@@ -1415,8 +1448,7 @@ fn spawn_lower_axis(handle: &FleetServerHandle, shutdown: ShutdownRequest) -> Re
         if let Err(e) = served {
             tracing::error!("fleet: the agent's lower axis on {addr} stopped: {e}");
         }
-    });
-    Ok(())
+    }))
 }
 
 /// The shutdown sequence, run once when asked: the loop closes
@@ -1498,15 +1530,14 @@ fn wire_shutdown(
     handle: &FleetServerHandle,
     intake: &Intake,
     epoch: Uuid,
+    shutdown: ShutdownRequest,
 ) -> Result<oneshot::Receiver<()>, Box<dyn std::error::Error + Send + Sync>> {
     let shutdown_deadline = env_positive_u64(
         "FLEET_SHUTDOWN_DEADLINE_SECS",
         DEFAULT_SHUTDOWN_DEADLINE_SECS,
         "seconds",
     )?;
-    let shutdown = ShutdownRequest::default();
-    spawn_os_signal(shutdown.clone());
-    spawn_lower_axis(handle, shutdown.clone())?;
+    drop(spawn_lower_axis(handle.status.clone(), shutdown.clone())?);
     Ok(spawn_shutdown_sequence(
         shutdown,
         handle.clone(),
@@ -1531,7 +1562,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Standby comes before anything that reaches robots, orders or Solution: the
     // broker, the adapters and the listeners start only once the lease is held.
-    let leased = stand_by(Arc::clone(&auth), epoch).await?;
+    let (leased, shutdown) = stand_by(Arc::clone(&auth), epoch).await?;
 
     let world = load_world()?;
 
@@ -1610,7 +1641,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     spawn_handover(&handle, &intake, epoch, last_solution);
     spawn_demo_patrol(world.is_some(), &handle);
 
-    let finished = wire_shutdown(&handle, &intake, epoch)?;
+    let finished = wire_shutdown(&handle, &intake, epoch, shutdown)?;
 
     // Resolve the transport before announcing the addresses: the banner is what
     // an operator copies, and a hard-coded `ws://` on a TLS build sends them to
