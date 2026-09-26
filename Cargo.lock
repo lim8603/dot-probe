@@ -3167,6 +3167,7 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "crossbeam-channel",
+ "libc",
  "probe-attachment",
  "probe-clock",
  "probe-device",

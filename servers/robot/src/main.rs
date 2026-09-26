@@ -58,6 +58,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.robot.name, config.robot.control_interval_ms
     );
 
+    // A field robot's model sets `[realtime] mode = "required"`, so an error
+    // here stops the start before any robot thread runs.
+    let realtime = probe_runtime::realtime::prepare(&config.realtime)?;
+    println!("[robot-server] realtime: {realtime}");
+
     // ── 2. AlgoFactory: assemble the algorithm strategies ──
     let localization = factory::build_localization(&config.algorithms.localization)?;
     let navigation = factory::build_navigation(&config.algorithms.navigation)?;

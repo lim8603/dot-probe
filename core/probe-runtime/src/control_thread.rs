@@ -251,6 +251,7 @@ pub fn spawn(
     let join = thread::Builder::new()
         .name("probe-control".into())
         .spawn(move || {
+            crate::realtime::enter_or_stop(crate::realtime::ThreadClass::Control, &ctrl_shutdown);
             control_loop(
                 config,
                 safety_battery_tx,

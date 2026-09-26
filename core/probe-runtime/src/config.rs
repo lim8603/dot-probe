@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::realtime::RealtimeConfig;
 use crate::teleop::TeleopBinding;
 
 /// Error parsing a [`ModelConfig`].
@@ -41,6 +42,11 @@ pub struct ModelConfig {
     /// Optional manual-input teleop binding.
     #[serde(default)]
     pub teleop: Option<TeleopBinding>,
+    /// Real-time process settings. Absent means [`RealtimeMode::Auto`].
+    ///
+    /// [`RealtimeMode::Auto`]: crate::realtime::RealtimeMode::Auto
+    #[serde(default)]
+    pub realtime: RealtimeConfig,
 }
 
 impl ModelConfig {

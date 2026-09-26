@@ -8,6 +8,18 @@
 name = "virtual-default"
 control_interval_ms = 20
 
+# Real-time settings (ADR-078). Omitted means mode = "auto": on a PREEMPT_RT
+# kernel the safety, device I/O and control threads run SCHED_FIFO with locked
+# memory (pinned to the isolated CPUs, if any); elsewhere they run as ordinary
+# threads. A field robot's model sets mode = "required", which refuses to start
+# without real time.
+# [realtime]
+# mode = "auto"              # auto | required | off
+# safety_priority = 80
+# device_io_priority = 75
+# control_priority = 70
+# cpus = []                  # empty = the kernel's isolated CPUs
+
 [algorithms.localization]
 type = "reflector"          # builtin reflector strategy (feature = "reflector")
 

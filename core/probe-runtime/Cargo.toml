@@ -28,8 +28,24 @@ serde = { workspace = true }
 toml = "0.8"
 uuid = { version = "1", features = ["v4", "serde"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }
 
-[lints]
-workspace = true
+[lints.rust]
+# `realtime::sys` calls libc for memory locking, thread scheduling and CPU
+# affinity, which needs `unsafe` blocks. The workspace `unsafe_code = "forbid"`
+# cannot be overridden by `#[allow(unsafe_code)]`, so this crate opts out of the
+# workspace tables, downgrades the lint to `deny` and allows it only on that
+# module.
+unsafe_code = "deny"
+
+[lints.clippy]
+# Mirrors `[workspace.lints.clippy]`, which opting out of the workspace tables
+# drops.
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"

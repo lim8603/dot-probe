@@ -29,6 +29,7 @@ pub mod error;
 pub mod joystick_thread;
 pub mod maintenance;
 pub mod process;
+pub mod realtime;
 pub mod recording;
 pub mod safety_thread;
 pub mod supervisor;

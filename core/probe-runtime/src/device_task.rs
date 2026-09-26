@@ -339,6 +339,7 @@ pub fn spawn_connectable(
     let join_handle = std::thread::Builder::new()
         .name(format!("device-{}", config.device_id))
         .spawn(move || {
+            crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, &sd);
             device_task_loop(driver, &config, &sd, &hb, &ss, &ac);
         })
         .expect("failed to spawn device task thread");
@@ -547,6 +548,7 @@ pub fn spawn_relay(
     let join_handle = std::thread::Builder::new()
         .name(format!("relay-{}", config.task_id))
         .spawn(move || {
+            crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, &sd);
             sensor_update_task_loop(driver, &config, &sd, &hb, &ss);
         })
         .expect("failed to spawn sensor update task thread");

@@ -1,0 +1,669 @@
+//! Real-time process settings: memory locking, fixed-priority scheduling and
+//! CPU pinning for the real-time threads (safety, device I/O, control).
+//!
+//! The settings switch on only where they can hold. [`prepare`] runs once at
+//! start-up, before the robot threads spawn: it checks for a `PREEMPT_RT` kernel,
+//! locks memory and probes that the scheduling and pinning are permitted, then
+//! installs the resulting [`RealtimePlan`] for the process. Each real-time
+//! thread applies it to itself on entry ([`enter_or_stop`]).
+//!
+//! The same code runs on a development machine or in simulation, where the
+//! plan comes out inactive and the threads run as ordinary threads. A field
+//! robot sets [`RealtimeMode::Required`], so a missing real-time kernel or a
+//! refused setting stops the start instead of running quietly without real
+//! time. See ADR-078.
+
+use std::io;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+use crate::thread::ShutdownSignal;
+
+/// How the process treats real-time settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RealtimeMode {
+    /// Apply the settings on a `PREEMPT_RT` kernel when all of them take hold;
+    /// otherwise warn and run as an ordinary process.
+    #[default]
+    Auto,
+    /// Refuse to start unless the kernel is `PREEMPT_RT` and every setting takes
+    /// hold. For field robots.
+    Required,
+    /// Never touch scheduling or memory locking.
+    Off,
+}
+
+/// The real-time threads, each with its own fixed priority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadClass {
+    Safety,
+    DeviceIo,
+    Control,
+}
+
+impl std::fmt::Display for ThreadClass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Safety => "safety",
+            Self::DeviceIo => "device I/O",
+            Self::Control => "control",
+        })
+    }
+}
+
+/// The `[realtime]` section of a model config.
+///
+/// Priorities are `SCHED_FIFO` levels (1–99, higher runs first). The defaults
+/// sit above the `PREEMPT_RT` interrupt threads (50) and below the kernel's own
+/// per-CPU threads (99), with safety above device I/O above control.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RealtimeConfig {
+    pub mode: RealtimeMode,
+    pub safety_priority: i32,
+    pub device_io_priority: i32,
+    pub control_priority: i32,
+    /// CPUs the real-time threads are pinned to. Empty means the kernel's
+    /// isolated CPUs (`isolcpus`), or no pinning when none are isolated.
+    pub cpus: Vec<usize>,
+}
+
+impl Default for RealtimeConfig {
+    fn default() -> Self {
+        Self {
+            mode: RealtimeMode::Auto,
+            safety_priority: 80,
+            device_io_priority: 75,
+            control_priority: 70,
+            cpus: Vec::new(),
+        }
+    }
+}
+
+/// Why the real-time settings could not be put in force.
+#[derive(Debug, thiserror::Error)]
+pub enum RealtimeError {
+    #[error("invalid [realtime] config: {0}")]
+    InvalidConfig(String),
+    #[error(
+        "realtime mode is `required` but the kernel is not PREEMPT_RT (/sys/kernel/realtime is not 1)"
+    )]
+    NotRealtimeKernel,
+    #[error("locking the process memory failed: {0}")]
+    MemoryLock(io::Error),
+    #[error("real-time scheduling or CPU pinning was refused: {0}")]
+    Scheduling(io::Error),
+    #[error("the real-time plan is already installed for this process")]
+    AlreadyPrepared,
+}
+
+/// The settings this process runs under, decided once by [`prepare`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealtimePlan {
+    active: bool,
+    required: bool,
+    safety_priority: i32,
+    device_io_priority: i32,
+    control_priority: i32,
+    cpus: Vec<usize>,
+}
+
+impl RealtimePlan {
+    /// A plan that changes nothing. What every thread sees until [`prepare`]
+    /// installs one, and what tests run under.
+    #[must_use]
+    pub fn inactive() -> Self {
+        Self {
+            active: false,
+            required: false,
+            safety_priority: 0,
+            device_io_priority: 0,
+            control_priority: 0,
+            cpus: Vec::new(),
+        }
+    }
+
+    /// Whether the real-time settings are in force.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// The CPUs the real-time threads are pinned to (empty = not pinned).
+    #[must_use]
+    pub fn cpus(&self) -> &[usize] {
+        &self.cpus
+    }
+
+    #[must_use]
+    pub fn priority(&self, class: ThreadClass) -> i32 {
+        match class {
+            ThreadClass::Safety => self.safety_priority,
+            ThreadClass::DeviceIo => self.device_io_priority,
+            ThreadClass::Control => self.control_priority,
+        }
+    }
+}
+
+impl std::fmt::Display for RealtimePlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.active {
+            return f.write_str("off");
+        }
+        write!(
+            f,
+            "on (SCHED_FIFO safety={} device_io={} control={}, cpus={:?})",
+            self.safety_priority, self.device_io_priority, self.control_priority, self.cpus
+        )
+    }
+}
+
+static PLAN: OnceLock<RealtimePlan> = OnceLock::new();
+
+/// Decides the real-time settings for this process, puts the process-wide
+/// ones in force (memory locking) and installs the plan the real-time threads
+/// apply on entry. Call once at start-up, before [`RobotProcess::spawn`].
+///
+/// [`RobotProcess::spawn`]: crate::process::RobotProcess::spawn
+///
+/// # Errors
+/// In [`RealtimeMode::Required`], any setting that cannot be put in force.
+/// In every mode other than `Off`, an out-of-range priority or CPU, and a
+/// second call.
+pub fn prepare(config: &RealtimeConfig) -> Result<RealtimePlan, RealtimeError> {
+    let plan = plan_with(config, &Os)?;
+    PLAN.set(plan.clone())
+        .map_err(|_| RealtimeError::AlreadyPrepared)?;
+    Ok(plan)
+}
+
+/// Applies the installed plan to the calling thread: fixed priority for
+/// `class`, CPU pinning and a touched stack. A no-op while the plan is
+/// inactive or not installed.
+///
+/// When the plan is required and the thread cannot take its setting, the
+/// failure is logged and `shutdown` is triggered: the process does not run a
+/// real-time thread without real time. [`prepare`] probed the same settings,
+/// so this is not expected to fail.
+pub fn enter_or_stop(class: ThreadClass, shutdown: &ShutdownSignal) {
+    let Some(plan) = PLAN.get() else {
+        return;
+    };
+    if !plan.active {
+        return;
+    }
+    prefault_stack();
+    if let Err(e) = sys::set_current_thread(plan.priority(class), &plan.cpus) {
+        if plan.required {
+            tracing::error!(
+                "realtime: the {class} thread could not take its setting ({e}) — stopping"
+            );
+            shutdown.trigger();
+        } else {
+            tracing::warn!("realtime: the {class} thread runs without its setting ({e})");
+        }
+    }
+}
+
+/// Stack bytes a real-time thread touches on entry, so its first cycles do not
+/// take page faults.
+const STACK_PREFAULT_BYTES: usize = 256 * 1024;
+
+#[expect(
+    clippy::large_stack_arrays,
+    reason = "the array exists to touch this many stack pages; on the heap it would prefault nothing"
+)]
+fn prefault_stack() {
+    let mut touched = [0_u8; STACK_PREFAULT_BYTES];
+    std::hint::black_box(&mut touched);
+}
+
+/// What [`plan_with`] needs from the operating system, so the decision can be
+/// tested without one.
+trait Platform {
+    fn kernel_is_realtime(&self) -> bool;
+    fn isolated_cpus(&self) -> Vec<usize>;
+    fn lock_memory(&self) -> io::Result<()>;
+    fn unlock_memory(&self);
+    /// Applies `priority` and `cpus` to a throwaway thread and reports whether
+    /// both were accepted.
+    fn probe_thread(&self, priority: i32, cpus: &[usize]) -> io::Result<()>;
+}
+
+struct Os;
+
+impl Platform for Os {
+    fn kernel_is_realtime(&self) -> bool {
+        std::fs::read_to_string("/sys/kernel/realtime").is_ok_and(|s| s.trim() == "1")
+    }
+
+    fn isolated_cpus(&self) -> Vec<usize> {
+        std::fs::read_to_string("/sys/devices/system/cpu/isolated")
+            .ok()
+            .and_then(|s| parse_cpu_list(&s).ok())
+            .unwrap_or_default()
+    }
+
+    fn lock_memory(&self) -> io::Result<()> {
+        sys::lock_memory()
+    }
+
+    fn unlock_memory(&self) {
+        sys::unlock_memory();
+    }
+
+    fn probe_thread(&self, priority: i32, cpus: &[usize]) -> io::Result<()> {
+        let cpus = cpus.to_vec();
+        std::thread::Builder::new()
+            .name("probe-rt-probe".into())
+            .spawn(move || sys::set_current_thread(priority, &cpus))?
+            .join()
+            .map_err(|_| io::Error::other("the probe thread panicked"))?
+    }
+}
+
+fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan, RealtimeError> {
+    if config.mode == RealtimeMode::Off {
+        return Ok(RealtimePlan::inactive());
+    }
+    validate(config)?;
+    let required = config.mode == RealtimeMode::Required;
+
+    if !os.kernel_is_realtime() {
+        if required {
+            return Err(RealtimeError::NotRealtimeKernel);
+        }
+        tracing::info!("realtime: not a PREEMPT_RT kernel — running without real-time settings");
+        return Ok(RealtimePlan::inactive());
+    }
+
+    let cpus = if config.cpus.is_empty() {
+        os.isolated_cpus()
+    } else {
+        config.cpus.clone()
+    };
+
+    if let Err(e) = os.lock_memory() {
+        if required {
+            return Err(RealtimeError::MemoryLock(e));
+        }
+        tracing::warn!(
+            "realtime: memory locking refused ({e}) — running without real-time settings"
+        );
+        return Ok(RealtimePlan::inactive());
+    }
+
+    let highest = config
+        .safety_priority
+        .max(config.device_io_priority)
+        .max(config.control_priority);
+    if let Err(e) = os.probe_thread(highest, &cpus) {
+        // Nothing is half-applied: either every setting holds or none does.
+        os.unlock_memory();
+        if required {
+            return Err(RealtimeError::Scheduling(e));
+        }
+        tracing::warn!(
+            "realtime: SCHED_FIFO or CPU pinning refused ({e}) — running without real-time settings"
+        );
+        return Ok(RealtimePlan::inactive());
+    }
+
+    Ok(RealtimePlan {
+        active: true,
+        required,
+        safety_priority: config.safety_priority,
+        device_io_priority: config.device_io_priority,
+        control_priority: config.control_priority,
+        cpus,
+    })
+}
+
+/// Largest CPU index a `cpu_set_t` holds.
+const MAX_CPUS: usize = 1024;
+
+fn validate(config: &RealtimeConfig) -> Result<(), RealtimeError> {
+    for (name, priority) in [
+        ("safety_priority", config.safety_priority),
+        ("device_io_priority", config.device_io_priority),
+        ("control_priority", config.control_priority),
+    ] {
+        if !(1..=99).contains(&priority) {
+            return Err(RealtimeError::InvalidConfig(format!(
+                "{name} = {priority} is outside SCHED_FIFO 1..=99"
+            )));
+        }
+    }
+    if let Some(cpu) = config.cpus.iter().find(|&&c| c >= MAX_CPUS) {
+        return Err(RealtimeError::InvalidConfig(format!(
+            "cpu {cpu} is past the largest supported index {}",
+            MAX_CPUS - 1
+        )));
+    }
+    Ok(())
+}
+
+/// Parses the kernel's CPU list format (`"2-3,6"`); blank means none.
+fn parse_cpu_list(s: &str) -> Result<Vec<usize>, String> {
+    let mut cpus = Vec::new();
+    for part in s.trim().split(',').filter(|p| !p.is_empty()) {
+        let bad = || format!("bad CPU list entry `{part}`");
+        match part.split_once('-') {
+            Some((lo, hi)) => {
+                let lo: usize = lo.parse().map_err(|_| bad())?;
+                let hi: usize = hi.parse().map_err(|_| bad())?;
+                if lo > hi {
+                    return Err(bad());
+                }
+                cpus.extend(lo..=hi);
+            }
+            None => cpus.push(part.parse().map_err(|_| bad())?),
+        }
+    }
+    Ok(cpus)
+}
+
+#[cfg(target_os = "linux")]
+#[allow(
+    unsafe_code,
+    reason = "libc calls for memory locking, thread scheduling and CPU affinity; no safe std equivalent"
+)]
+mod sys {
+    use std::io;
+
+    pub(super) fn lock_memory() -> io::Result<()> {
+        // SAFETY: mlockall takes flags only and touches no Rust-owned memory.
+        let rc = unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    pub(super) fn unlock_memory() {
+        // SAFETY: munlockall takes no arguments; failure leaves memory locked,
+        // which is harmless.
+        unsafe {
+            libc::munlockall();
+        }
+    }
+
+    pub(super) fn set_current_thread(priority: i32, cpus: &[usize]) -> io::Result<()> {
+        // SAFETY: `sched_param` is plain data; zeroing covers the extra
+        // fields some libcs carry beside `sched_priority`.
+        let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
+        param.sched_priority = priority;
+        // SAFETY: `pthread_self` is always valid for the calling thread and
+        // `param` outlives the call.
+        let rc = unsafe {
+            libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &raw const param)
+        };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        if cpus.is_empty() {
+            return Ok(());
+        }
+        // SAFETY: `cpu_set_t` is a plain bit array, valid when zeroed.
+        let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        for &cpu in cpus {
+            // SAFETY: `validate` keeps every index below the set's capacity.
+            unsafe { libc::CPU_SET(cpu, &mut set) };
+        }
+        // SAFETY: pid 0 is the calling thread; `set` is initialised and its
+        // size is passed alongside.
+        let rc = unsafe {
+            libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &raw const set)
+        };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod sys {
+    use std::io;
+
+    fn unsupported() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "real-time settings are only supported on Linux",
+        )
+    }
+
+    pub(super) fn lock_memory() -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    pub(super) fn unlock_memory() {}
+
+    pub(super) fn set_current_thread(_priority: i32, _cpus: &[usize]) -> io::Result<()> {
+        Err(unsupported())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    /// A platform whose answers are set per test, recording what was called.
+    struct Fake {
+        realtime: bool,
+        isolated: Vec<usize>,
+        lock: bool,
+        probe: bool,
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn rt() -> Self {
+            Self {
+                realtime: true,
+                isolated: Vec::new(),
+                lock: true,
+                probe: true,
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.borrow().clone()
+        }
+    }
+
+    impl Platform for Fake {
+        fn kernel_is_realtime(&self) -> bool {
+            self.calls.borrow_mut().push("kernel".into());
+            self.realtime
+        }
+        fn isolated_cpus(&self) -> Vec<usize> {
+            self.isolated.clone()
+        }
+        fn lock_memory(&self) -> io::Result<()> {
+            self.calls.borrow_mut().push("lock".into());
+            if self.lock {
+                Ok(())
+            } else {
+                Err(io::Error::other("EPERM"))
+            }
+        }
+        fn unlock_memory(&self) {
+            self.calls.borrow_mut().push("unlock".into());
+        }
+        fn probe_thread(&self, priority: i32, cpus: &[usize]) -> io::Result<()> {
+            self.calls
+                .borrow_mut()
+                .push(format!("probe {priority} {cpus:?}"));
+            if self.probe {
+                Ok(())
+            } else {
+                Err(io::Error::other("EPERM"))
+            }
+        }
+    }
+
+    fn config(mode: RealtimeMode) -> RealtimeConfig {
+        RealtimeConfig {
+            mode,
+            ..RealtimeConfig::default()
+        }
+    }
+
+    #[test]
+    fn off_touches_nothing() {
+        let os = Fake::rt();
+        let plan = plan_with(&config(RealtimeMode::Off), &os).expect("off");
+        assert!(!plan.is_active());
+        assert!(os.calls().is_empty());
+    }
+
+    #[test]
+    fn auto_on_an_ordinary_kernel_runs_without_real_time_and_locks_nothing() {
+        let os = Fake {
+            realtime: false,
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert!(!plan.is_active());
+        assert_eq!(os.calls(), ["kernel"]);
+    }
+
+    #[test]
+    fn required_on_an_ordinary_kernel_refuses_to_start() {
+        let os = Fake {
+            realtime: false,
+            ..Fake::rt()
+        };
+        let err = plan_with(&config(RealtimeMode::Required), &os).expect_err("refuse");
+        assert!(matches!(err, RealtimeError::NotRealtimeKernel), "{err}");
+    }
+
+    #[test]
+    fn a_real_time_kernel_with_every_setting_accepted_is_active() {
+        let os = Fake::rt();
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert!(plan.is_active());
+        assert_eq!(plan.priority(ThreadClass::Safety), 80);
+        assert_eq!(plan.priority(ThreadClass::DeviceIo), 75);
+        assert_eq!(plan.priority(ThreadClass::Control), 70);
+        // The probe asks for the highest priority any thread will take.
+        assert_eq!(os.calls(), ["kernel", "lock", "probe 80 []"]);
+    }
+
+    #[test]
+    fn refused_memory_locking_is_a_warning_in_auto_and_a_refusal_when_required() {
+        let os = Fake {
+            lock: false,
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert!(!plan.is_active());
+
+        let err = plan_with(&config(RealtimeMode::Required), &os).expect_err("refuse");
+        assert!(matches!(err, RealtimeError::MemoryLock(_)), "{err}");
+    }
+
+    #[test]
+    fn refused_scheduling_undoes_the_memory_lock() {
+        let os = Fake {
+            probe: false,
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert!(!plan.is_active());
+        assert_eq!(os.calls(), ["kernel", "lock", "probe 80 []", "unlock"]);
+
+        let os = Fake {
+            probe: false,
+            ..Fake::rt()
+        };
+        let err = plan_with(&config(RealtimeMode::Required), &os).expect_err("refuse");
+        assert!(matches!(err, RealtimeError::Scheduling(_)), "{err}");
+        assert!(os.calls().contains(&"unlock".to_owned()));
+    }
+
+    #[test]
+    fn pinning_defaults_to_the_isolated_cpus_and_the_config_overrides_them() {
+        let os = Fake {
+            isolated: vec![2, 3],
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert_eq!(plan.cpus(), [2, 3]);
+
+        let explicit = RealtimeConfig {
+            cpus: vec![1],
+            ..RealtimeConfig::default()
+        };
+        let plan = plan_with(&explicit, &os).expect("auto");
+        assert_eq!(plan.cpus(), [1]);
+    }
+
+    #[test]
+    fn out_of_range_values_are_rejected_before_anything_is_touched() {
+        let os = Fake::rt();
+        let bad_priority = RealtimeConfig {
+            control_priority: 0,
+            ..RealtimeConfig::default()
+        };
+        let err = plan_with(&bad_priority, &os).expect_err("reject");
+        assert!(matches!(err, RealtimeError::InvalidConfig(_)), "{err}");
+
+        let bad_cpu = RealtimeConfig {
+            cpus: vec![MAX_CPUS],
+            ..RealtimeConfig::default()
+        };
+        let err = plan_with(&bad_cpu, &os).expect_err("reject");
+        assert!(matches!(err, RealtimeError::InvalidConfig(_)), "{err}");
+        assert!(os.calls().is_empty());
+    }
+
+    #[test]
+    fn cpu_lists_parse_in_the_kernel_format() {
+        assert_eq!(parse_cpu_list(""), Ok(vec![]));
+        assert_eq!(parse_cpu_list("\n"), Ok(vec![]));
+        assert_eq!(parse_cpu_list("2"), Ok(vec![2]));
+        assert_eq!(parse_cpu_list("2-3\n"), Ok(vec![2, 3]));
+        assert_eq!(parse_cpu_list("0-1,4,6-7"), Ok(vec![0, 1, 4, 6, 7]));
+        assert!(parse_cpu_list("3-1").is_err());
+        assert!(parse_cpu_list("a").is_err());
+    }
+
+    #[test]
+    fn the_section_defaults_to_auto_and_rejects_unknown_keys() {
+        let parsed: RealtimeConfig = toml::from_str("").expect("empty section");
+        assert_eq!(parsed, RealtimeConfig::default());
+
+        let parsed: RealtimeConfig =
+            toml::from_str("mode = \"required\"\ncpus = [2, 3]").expect("parse");
+        assert_eq!(parsed.mode, RealtimeMode::Required);
+        assert_eq!(parsed.cpus, [2, 3]);
+
+        assert!(toml::from_str::<RealtimeConfig>("priority = 90").is_err());
+    }
+
+    /// Needs `CAP_SYS_NICE` (or an `rtprio` limit) on Linux; run in the
+    /// real-time drill or a container started with `--cap-add SYS_NICE`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs permission to set SCHED_FIFO"]
+    fn a_thread_takes_fifo_priority_and_pinning() {
+        std::thread::spawn(|| {
+            sys::set_current_thread(10, &[0]).expect("set");
+            #[allow(unsafe_code, reason = "reads back the scheduling policy")]
+            // SAFETY: pid 0 is the calling thread.
+            let policy = unsafe { libc::sched_getscheduler(0) };
+            assert_eq!(policy, libc::SCHED_FIFO);
+        })
+        .join()
+        .expect("thread");
+    }
+}

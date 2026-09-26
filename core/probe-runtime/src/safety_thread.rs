@@ -371,6 +371,7 @@ pub fn spawn(
     let join = thread::Builder::new()
         .name("probe-safety".into())
         .spawn(move || {
+            crate::realtime::enter_or_stop(crate::realtime::ThreadClass::Safety, &shutdown);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 safety_loop(config, shutdown.clone(), hb, hl.clone(), inp, brake);
             }));
