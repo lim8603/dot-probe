@@ -49,7 +49,12 @@ impl TaskState {
             (self, to),
             (Self::Pending | Self::Failed, Self::Assigned)
                 | (Self::Assigned, Self::Dispatched | Self::Cancelled)
-                | (Self::Dispatched, Self::InProgress)
+                // A robot may refuse or fail a task, or be cancelled, before it
+                // reports starting it — and a start report can be lost.
+                | (
+                    Self::Dispatched,
+                    Self::InProgress | Self::Completed | Self::Failed | Self::Cancelled
+                )
                 | (
                     Self::InProgress,
                     Self::Completed | Self::Failed | Self::Cancelled

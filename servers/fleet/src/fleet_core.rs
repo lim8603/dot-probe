@@ -5385,6 +5385,71 @@ mod tests {
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
     }
 
+    /// Dispatch a one-leg mission to `robot` and return its mission id and task.
+    fn dispatched_leg(core: &mut FleetCore, robot: Uuid) -> (MissionId, Uuid) {
+        let (mission, _) = nav_mission_to("A");
+        let mission_id = mission.id();
+        core.submit_mission(mission).unwrap();
+        let d = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.9, vec![])]);
+        let task = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(task, robot);
+        (mission_id, task)
+    }
+
+    fn mission_state(core: &FleetCore, mission_id: MissionId) -> Option<MissionState> {
+        core.missions()
+            .iter()
+            .find(|m| m.id() == mission_id)
+            .map(Mission::state)
+    }
+
+    /// A robot can refuse or fail a task before it ever reports starting it;
+    /// the failure still ends the mission instead of leaving it running forever.
+    #[test]
+    fn a_failure_reported_before_the_task_started_ends_the_mission() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let (mission_id, task) = dispatched_leg(&mut core, robot);
+        core.begin_tick(&[charge_input(
+            robot,
+            0.0,
+            0.0,
+            true,
+            0.9,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: task,
+                error: "refused".into(),
+            }],
+        )]);
+        core.finish_tick();
+        assert_eq!(mission_state(&core, mission_id), Some(MissionState::Failed));
+    }
+
+    /// A completion whose start report was lost still completes the task.
+    #[test]
+    fn a_completion_reported_without_a_start_completes_the_mission() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let (mission_id, task) = dispatched_leg(&mut core, robot);
+        core.begin_tick(&[charge_input(
+            robot,
+            0.0,
+            0.0,
+            true,
+            0.9,
+            vec![RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: task,
+            }],
+        )]);
+        core.finish_tick();
+        assert_eq!(
+            mission_state(&core, mission_id),
+            Some(MissionState::Completed)
+        );
+    }
+
     #[test]
     fn nonfinite_battery_does_not_trigger_a_charge_cycle() {
         let mut core = charge_core();
