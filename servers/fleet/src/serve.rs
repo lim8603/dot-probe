@@ -302,7 +302,6 @@ pub fn spawn_fleet_loop(
 
     tokio::spawn(async move {
         let base_ms = u64::try_from(tick_dt.as_millis()).unwrap_or(u64::MAX);
-        let mut emitted = 0usize;
         // Transition-only logging for the recorder sink: log state changes, not
         // every occurrence — a dead recorder must not warn 5×/s.
         let mut recorder_stalled = false;
@@ -359,13 +358,12 @@ pub fn spawn_fleet_loop(
                 outbox.offer(runtime.order_ledger_rows());
             }
 
-            let events = runtime.event_log().events();
-            let fresh_events = events.get(emitted.min(events.len())..).unwrap_or(&[]);
+            // Taken, not read: the fan-out is the log's only reader here, and a
+            // log kept whole would grow for the life of the process.
+            let fresh_events = runtime.take_events();
             let mut fresh: Vec<FleetEvent> =
                 fresh_events.iter().map(FleetEvent::from_event).collect();
             enrich_events(&runtime, &mut fresh);
-
-            emitted = events.len();
 
             let update = build_update(&runtime, report.sim_time_ms, fresh);
 
@@ -379,7 +377,7 @@ pub fn spawn_fleet_loop(
                 // Parallel to `batch`: whether the entry is an order event, which
                 // reaches the event stream only from the ledger (ADR-077 ④).
                 let mut ledger_owned = Vec::with_capacity(fresh_events.len() + 1);
-                for event in fresh_events {
+                for event in &fresh_events {
                     if let Some(entry) = to_stream_event(event) {
                         batch.push(entry);
                         ledger_owned.push(event.is_order());

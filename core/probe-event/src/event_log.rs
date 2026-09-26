@@ -82,6 +82,12 @@ impl EventLog {
         &self.events
     }
 
+    /// Take every recorded event, leaving the log empty. The time guard carries
+    /// on from the last one, so later appends are still checked against it.
+    pub fn take(&mut self) -> Vec<ProbeEvent> {
+        std::mem::take(&mut self.events)
+    }
+
     /// Events within a sim time range, inclusive on both boundaries.
     ///
     /// Returns all events `e` with `from <= e.sim_time() <= to`.
@@ -143,6 +149,18 @@ impl EventLog {
 mod tests {
     use super::*;
     use crate::types::EventEnvelope;
+
+    #[test]
+    fn taking_empties_the_log_and_keeps_the_time_guard() {
+        let mut log = EventLog::new();
+        log.append(make_event(100, "mission")).unwrap();
+        log.append(make_event(200, "task")).unwrap();
+        assert_eq!(log.take().len(), 2);
+        assert!(log.is_empty());
+        assert!(log.append(make_event(150, "task")).is_err());
+        log.append(make_event(200, "task")).unwrap();
+        assert_eq!(log.len(), 1);
+    }
 
     fn make_event(time_ms: u64, type_: &str) -> ProbeEvent {
         let env = EventEnvelope::new(SimTime::from_ms(time_ms), "test");

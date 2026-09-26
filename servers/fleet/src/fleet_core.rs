@@ -1722,6 +1722,13 @@ impl FleetCore {
         &self.event_log
     }
 
+    /// Take the events recorded since the last take. A long-running consumer
+    /// that forwards them takes them, so the log does not grow for the life of
+    /// the process.
+    pub fn take_events(&mut self) -> Vec<ProbeEvent> {
+        self.event_log.take()
+    }
+
     /// Simulated time so far (ms).
     #[must_use]
     pub fn sim_time_ms(&self) -> u64 {

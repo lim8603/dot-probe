@@ -1170,6 +1170,12 @@ impl FleetRuntime {
         self.core.event_log()
     }
 
+    /// Take the events recorded since the last take. See
+    /// [`FleetCore::take_events`](crate::fleet_core::FleetCore::take_events).
+    pub fn take_events(&mut self) -> Vec<probe_event::ProbeEvent> {
+        self.core.take_events()
+    }
+
     /// The sim-clock playback rate (the loop paces wall-time by it).
     #[must_use]
     pub fn rate(&self) -> f64 {
