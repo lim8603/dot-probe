@@ -8,7 +8,6 @@
 
 use std::thread::{self, JoinHandle};
 
-use crossbeam_channel as cbc;
 use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort};
 use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
 use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
@@ -79,6 +78,40 @@ pub enum ControlCommand {
     CancelGoal,
 }
 
+// ── Queues ─────────────────────────────────────────────────────────────
+//
+// Wait-free single-producer single-consumer rings (ADR-078): no lock, no
+// allocation after start-up. A full ring refuses the item instead of waiting.
+
+const COMMAND_QUEUE_CAPACITY: usize = 64;
+/// A full event ring drops the event, so it is sized far past what the async
+/// bridge's 10 ms drain leaves behind (about 40 bytes an event).
+const EVENT_QUEUE_CAPACITY: usize = 1024;
+const NAV_GOAL_QUEUE_CAPACITY: usize = 8;
+
+/// The one producer of [`ControlCommand`]s.
+pub struct CommandSender(pub(crate) rtrb::Producer<ControlCommand>);
+
+impl CommandSender {
+    /// Queues a command without waiting.
+    ///
+    /// # Errors
+    /// Hands the command back when the queue is full.
+    pub fn send(&mut self, cmd: ControlCommand) -> Result<(), ControlCommand> {
+        self.0.push(cmd).map_err(|rtrb::PushError::Full(cmd)| cmd)
+    }
+}
+
+/// The one consumer of [`RuntimeEvent`]s.
+pub struct EventReceiver(pub(crate) rtrb::Consumer<RuntimeEvent>);
+
+impl EventReceiver {
+    /// The oldest queued event, if any. Never waits.
+    pub fn try_recv(&mut self) -> Option<RuntimeEvent> {
+        self.0.pop().ok()
+    }
+}
+
 // ── ControlThread config & handle ──────────────────────────────────────
 
 /// Configuration for the control thread.
@@ -95,8 +128,9 @@ pub struct ControlThreadHandle {
     join: Option<JoinHandle<()>>,
     algorithm_joins: Vec<JoinHandle<()>>,
     pub heartbeat: Heartbeat,
-    pub command_tx: cbc::Sender<ControlCommand>,
-    pub event_rx: cbc::Receiver<RuntimeEvent>,
+    /// Each queue has one end per side; the async bridge takes these.
+    pub command_tx: Option<CommandSender>,
+    pub event_rx: Option<EventReceiver>,
     pub pose_rx: Option<WatchReceiver<Pose>>,
     /// The manual-input slot — it **exists before any joystick does**.
     ///
@@ -186,11 +220,11 @@ pub fn spawn(
         .subscribe()
         .expect("the health channel has a reader slot for the control loop");
 
-    // Command channel: AsyncBridge → ControlThread
-    let (cmd_tx, cmd_rx) = cbc::bounded::<ControlCommand>(64);
+    // Command queue: AsyncBridge → ControlThread
+    let (cmd_tx, cmd_rx) = rtrb::RingBuffer::<ControlCommand>::new(COMMAND_QUEUE_CAPACITY);
 
-    // Event channel: ControlThread → AsyncBridge
-    let (evt_tx, evt_rx) = cbc::bounded::<RuntimeEvent>(256);
+    // Event queue: ControlThread → AsyncBridge
+    let (evt_tx, evt_rx) = rtrb::RingBuffer::<RuntimeEvent>::new(EVENT_QUEUE_CAPACITY);
 
     // Watch channels for algorithm outputs
     let (loc_tx, loc_rx) = watch_channel::<LocalizationEstimate>();
@@ -200,8 +234,9 @@ pub fn spawn(
     // Pose output for external consumers
     let (pose_tx, pose_rx) = watch_channel::<Pose>();
 
-    // Nav goal channel: ControlThread → NavigationThread
-    let (nav_goal_tx, nav_goal_rx) = cbc::bounded::<NavGoalCommand>(8);
+    // Nav goal queue: ControlThread → NavigationThread
+    let (nav_goal_tx, nav_goal_rx) =
+        rtrb::RingBuffer::<NavGoalCommand>::new(NAV_GOAL_QUEUE_CAPACITY);
 
     // Spawn algorithm threads
     let mut algorithm_joins = Vec::new();
@@ -273,8 +308,8 @@ pub fn spawn(
         join: Some(join),
         algorithm_joins,
         heartbeat,
-        command_tx: cmd_tx,
-        event_rx: evt_rx,
+        command_tx: Some(CommandSender(cmd_tx)),
+        event_rx: Some(EventReceiver(evt_rx)),
         pose_rx: Some(pose_rx),
         manual_input,
         manual_writer: Some(manual_writer),
@@ -308,13 +343,13 @@ fn control_loop(
     mut health: HealthReader,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
-    cmd_rx: cbc::Receiver<ControlCommand>,
-    evt_tx: cbc::Sender<RuntimeEvent>,
+    mut cmd_rx: rtrb::Consumer<ControlCommand>,
+    mut evt_tx: rtrb::Producer<RuntimeEvent>,
     mut loc_rx: WatchReceiver<LocalizationEstimate>,
     mut nav_rx: WatchReceiver<NavigationOutput>,
     mut per_rx: WatchReceiver<PerceptionOutput>,
     mut pose_tx: WatchSender<Pose>,
-    nav_goal_tx: cbc::Sender<NavGoalCommand>,
+    mut nav_goal_tx: rtrb::Producer<NavGoalCommand>,
     mut manual_input: crate::joystick_thread::JoystickReader,
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms);
@@ -326,6 +361,7 @@ fn control_loop(
     // Safety cycles that sampled before the last E-Stop clear this loop made
     // still carry that E-Stop; they must not latch it again.
     let mut clears_seen = safety_inputs.estop_clears();
+    let mut dropped_events = 0_u64;
     while !shutdown.is_triggered() {
         let started = timer.begin();
         // Use actual elapsed time for physics accuracy.
@@ -339,22 +375,17 @@ fn control_loop(
         //    must not be handled without it.
         runtime.set_teleop_engaged(manual_input.is_active());
 
-        // 1. Process pending commands
-        while let Ok(cmd) = cmd_rx.try_recv() {
+        // 1. Process pending commands, handing each one's events over before the
+        //    next, so the pending buffer holds one command's events at most.
+        while let Ok(cmd) = cmd_rx.pop() {
             handle_command(
                 &mut runtime,
                 cmd,
-                &nav_goal_tx,
+                &mut nav_goal_tx,
                 &safety_inputs,
                 &mut clears_seen,
             );
-        }
-
-        // 1b. Drain events generated by commands (before tick clears them)
-        for event in runtime.drain_events() {
-            if evt_tx.try_send(event).is_err() {
-                tracing::warn!("ControlThread: event channel full — RuntimeEvent dropped");
-            }
+            runtime.drain_events_into(|event| publish(&mut evt_tx, &mut dropped_events, event));
         }
 
         // 2. Sample the safety thread's latest cycle — **one wait-free read**
@@ -374,15 +405,10 @@ fn control_loop(
         }
 
         // 4. Tick the runtime (actual elapsed time for physics accuracy)
-        //    under that same cycle's motion envelope.
-        let events = runtime.tick_with_envelope(delta_ms, health.envelope);
-
-        // 5. Publish events
-        for event in events {
-            if evt_tx.try_send(event).is_err() {
-                tracing::warn!("ControlThread: event channel full — RuntimeEvent dropped");
-            }
-        }
+        //    under that same cycle's motion envelope, and publish its events.
+        runtime.tick_into(delta_ms, health.envelope, |event| {
+            publish(&mut evt_tx, &mut dropped_events, event);
+        });
 
         // 6. Update battery in SafetyInputs (for SafetyThread to read)
         safety_feeds.set_battery(runtime.battery());
@@ -400,7 +426,23 @@ fn control_loop(
         timer.wait(started);
     }
 
+    if dropped_events > 0 {
+        tracing::warn!("ControlThread: {dropped_events} RuntimeEvents dropped on a full queue");
+    }
     tracing::info!("ControlThread shutting down");
+}
+
+/// Queues an event for the async bridge. A full queue drops it; only the first
+/// drop is logged, so a stalled bridge does not turn every tick into log I/O.
+fn publish(evt_tx: &mut rtrb::Producer<RuntimeEvent>, dropped: &mut u64, event: RuntimeEvent) {
+    if evt_tx.push(event).is_err() {
+        *dropped += 1;
+        if *dropped == 1 {
+            tracing::warn!(
+                "ControlThread: event queue full, RuntimeEvent dropped; further drops are counted"
+            );
+        }
+    }
 }
 
 /// Applies one command. An E-Stop goes to the safety thread as well as the
@@ -409,7 +451,7 @@ fn control_loop(
 fn handle_command(
     runtime: &mut RobotRuntime,
     cmd: ControlCommand,
-    nav_goal_tx: &cbc::Sender<NavGoalCommand>,
+    nav_goal_tx: &mut rtrb::Producer<NavGoalCommand>,
     safety_inputs: &crate::safety_thread::SafetyInputs,
     clears_seen: &mut u64,
 ) {
@@ -440,10 +482,10 @@ fn handle_command(
             runtime.cancel_task();
         }
         ControlCommand::SetGoal { goal } => {
-            let _ = nav_goal_tx.try_send(NavGoalCommand::SetGoal(goal));
+            let _ = nav_goal_tx.push(NavGoalCommand::SetGoal(goal));
         }
         ControlCommand::CancelGoal => {
-            let _ = nav_goal_tx.try_send(NavGoalCommand::Cancel);
+            let _ = nav_goal_tx.push(NavGoalCommand::Cancel);
         }
     }
 }
@@ -514,7 +556,7 @@ fn localization_loop(
 fn navigation_loop(
     mut port: Box<dyn NavigationPort>,
     mut tx: WatchSender<NavigationOutput>,
-    goal_rx: cbc::Receiver<NavGoalCommand>,
+    mut goal_rx: rtrb::Consumer<NavGoalCommand>,
     shutdown: ShutdownSignal,
 ) {
     let mut timer = TickTimer::from_ms(port.interval_ms());
@@ -531,7 +573,7 @@ fn navigation_loop(
         let started = timer.begin();
 
         // Check for goal commands
-        while let Ok(cmd) = goal_rx.try_recv() {
+        while let Ok(cmd) = goal_rx.pop() {
             match cmd {
                 NavGoalCommand::SetGoal(goal) => {
                     // Log the rejection reason instead of dropping it.
@@ -630,6 +672,20 @@ mod tests {
     use probe_localization::StubLocalization;
     use probe_navigation::StubNavigation;
     use probe_perception::StubPerception;
+    fn send(handle: &mut ControlThreadHandle, cmd: ControlCommand) {
+        handle
+            .command_tx
+            .as_mut()
+            .expect("command queue")
+            .send(cmd)
+            .expect("command queue has room");
+    }
+
+    fn drain(handle: &mut ControlThreadHandle) -> Vec<RuntimeEvent> {
+        let rx = handle.event_rx.as_mut().expect("event queue");
+        std::iter::from_fn(|| rx.try_recv()).collect()
+    }
+
     fn test_config() -> ControlThreadConfig {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
@@ -687,7 +743,7 @@ mod tests {
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
-        let handle = spawn(
+        let mut handle = spawn(
             test_config(),
             safety_inputs,
             safety_feeds,
@@ -699,16 +755,13 @@ mod tests {
         );
 
         // Send initialize command
-        handle.command_tx.send(ControlCommand::Initialize).unwrap();
+        send(&mut handle, ControlCommand::Initialize);
 
         // Wait for processing
         std::thread::sleep(std::time::Duration::from_millis(100));
 
         // Should have events (StateChanged: Initializing → Idle)
-        let mut events = Vec::new();
-        while let Ok(e) = handle.event_rx.try_recv() {
-            events.push(e);
-        }
+        let events = drain(&mut handle);
         let has_state_change = events.iter().any(|e| {
             matches!(
                 e,
@@ -750,20 +803,20 @@ mod tests {
             Box::new(StubPerception::new()),
         );
 
-        let drain_modes = |h: &ControlThreadHandle| {
-            let mut seen = Vec::new();
-            while let Ok(e) = h.event_rx.try_recv() {
-                if let RuntimeEvent::ModeChanged { to, .. } = e {
-                    seen.push(to);
-                }
-            }
-            seen
+        let drain_modes = |h: &mut ControlThreadHandle| {
+            drain(h)
+                .into_iter()
+                .filter_map(|e| match e {
+                    RuntimeEvent::ModeChanged { to, .. } => Some(to),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
         };
 
         // Nobody holding the controls: the mode does not move.
         std::thread::sleep(std::time::Duration::from_millis(80));
         assert!(
-            drain_modes(&handle).is_empty(),
+            drain_modes(&mut handle).is_empty(),
             "the mode must not move while no joystick is held"
         );
 
@@ -775,7 +828,7 @@ mod tests {
         });
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(
-            drain_modes(&handle).contains(&probe_robot::RobotModeState::Manual),
+            drain_modes(&mut handle).contains(&probe_robot::RobotModeState::Manual),
             "a held deadman must put the runtime into manual"
         );
 
@@ -783,7 +836,7 @@ mod tests {
         writer.set(JoystickCommand::NEUTRAL);
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(
-            drain_modes(&handle).contains(&probe_robot::RobotModeState::Automatic),
+            drain_modes(&mut handle).contains(&probe_robot::RobotModeState::Automatic),
             "releasing must restore the previous mode"
         );
 
@@ -810,7 +863,7 @@ mod tests {
         );
 
         // Initialize
-        handle.command_tx.send(ControlCommand::Initialize).unwrap();
+        send(&mut handle, ControlCommand::Initialize);
         std::thread::sleep(std::time::Duration::from_millis(100));
 
         // Should have a pose
@@ -823,11 +876,11 @@ mod tests {
 
     /// The last fault the runtime reported, draining the event channel.
     fn last_fault(
-        events: &cbc::Receiver<RuntimeEvent>,
+        handle: &mut ControlThreadHandle,
         last: probe_robot::RobotFaultState,
     ) -> probe_robot::RobotFaultState {
         let mut fault = last;
-        while let Ok(e) = events.try_recv() {
+        for e in drain(handle) {
             if let RuntimeEvent::FaultChanged { to, .. } = e {
                 fault = to;
             }
@@ -848,7 +901,7 @@ mod tests {
             shutdown.clone(),
             None,
         );
-        let handle = spawn(
+        let mut handle = spawn(
             test_config(),
             safety.inputs().clone(),
             safety.take_feeds().expect("feeds"),
@@ -858,22 +911,16 @@ mod tests {
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
         );
-        handle.command_tx.send(ControlCommand::Initialize).unwrap();
-        handle
-            .command_tx
-            .send(ControlCommand::EmergencyStop)
-            .unwrap();
+        send(&mut handle, ControlCommand::Initialize);
+        send(&mut handle, ControlCommand::EmergencyStop);
         std::thread::sleep(std::time::Duration::from_millis(100));
 
         assert!(safety.inputs().is_estop_requested());
         assert_eq!(safety.health_snapshot().grade, Some(AlarmGrade::Emergency));
-        let fault = last_fault(&handle.event_rx, RobotFaultState::None);
+        let fault = last_fault(&mut handle, RobotFaultState::None);
         assert_eq!(fault, RobotFaultState::EmergencyStop);
 
-        handle
-            .command_tx
-            .send(ControlCommand::ClearEmergencyStop)
-            .unwrap();
+        send(&mut handle, ControlCommand::ClearEmergencyStop);
         // Several control and safety cycles: long enough for a stale full
         // stop to latch the E-Stop again if anything allowed it.
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -881,7 +928,7 @@ mod tests {
         assert!(!safety.inputs().is_estop_requested());
         assert_eq!(safety.health_snapshot().grade, None);
         assert_eq!(
-            last_fault(&handle.event_rx, fault),
+            last_fault(&mut handle, fault),
             RobotFaultState::None,
             "the clear must hold, not be latched again by a pre-clear safety cycle"
         );
@@ -908,7 +955,7 @@ mod tests {
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (mut publisher, health) = crate::thread::health_channel();
 
-        let handle = spawn(
+        let mut handle = spawn(
             test_config(),
             safety_inputs,
             safety_feeds,
@@ -919,7 +966,7 @@ mod tests {
             Box::new(StubPerception::new()),
         );
 
-        handle.command_tx.send(ControlCommand::Initialize).unwrap();
+        send(&mut handle, ControlCommand::Initialize);
         // Clamp motion before navigation starts so the very first
         // Navigating tick already observes FULL_STOP — avoids racing
         // the first ramp step.
@@ -927,19 +974,19 @@ mod tests {
             envelope: MotionEnvelope::FULL_STOP,
             ..crate::thread::RuntimeHealthSnapshot::PERMISSIVE
         });
-        handle
-            .command_tx
-            .send(ControlCommand::StartNavigation {
+        send(
+            &mut handle,
+            ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
                 waypoints: vec![Waypoint::new(10.0, 0.0)],
-            })
-            .unwrap();
+            },
+        );
 
         std::thread::sleep(std::time::Duration::from_millis(200));
 
         // Drain events, find the most recent PositionUpdated.
         let mut last_velocity = f64::NAN;
-        while let Ok(e) = handle.event_rx.try_recv() {
+        for e in drain(&mut handle) {
             if let RuntimeEvent::PositionUpdated { velocity, .. } = e {
                 last_velocity = velocity;
             }

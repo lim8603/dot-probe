@@ -5,13 +5,12 @@
 //! - Reads events from `ControlThread` → broadcasts to async subscribers.
 //! - Reads pose from `ControlThread` → publishes via `watch`.
 
-use crossbeam_channel as cbc;
 use tokio::sync::{broadcast, mpsc, watch};
 
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::types::Pose;
 
-use crate::control_thread::{ControlCommand, WatchReceiver};
+use crate::control_thread::{CommandSender, ControlCommand, EventReceiver, WatchReceiver};
 
 /// Configuration for the async bridge.
 #[derive(Debug, Clone)]
@@ -19,7 +18,7 @@ pub struct AsyncBridgeConfig {
     /// Broadcast buffer depth. A subscriber that falls further behind loses
     /// the oldest events (`RecvError::Lagged`).
     pub event_capacity: usize,
-    /// Polling interval for draining crossbeam channels (ms).
+    /// Polling interval for draining the control thread's queues (ms).
     pub poll_interval_ms: u64,
 }
 
@@ -55,9 +54,9 @@ pub struct AsyncBridge {
     config: AsyncBridgeConfig,
     // Async → Sync (commands)
     async_cmd_rx: mpsc::Receiver<ControlCommand>,
-    sync_cmd_tx: cbc::Sender<ControlCommand>,
+    sync_cmd_tx: CommandSender,
     // Sync → Async (events)
-    sync_evt_rx: cbc::Receiver<RuntimeEvent>,
+    sync_evt_rx: EventReceiver,
     event_broadcast_tx: broadcast::Sender<RuntimeEvent>,
     // Sync → Async (pose)
     sync_pose_rx: WatchReceiver<Pose>,
@@ -67,12 +66,12 @@ pub struct AsyncBridge {
 /// Spawn the async bridge.
 ///
 /// Returns an [`AsyncHandle`] for external consumers and spawns a tokio
-/// task that relays between crossbeam (sync) and tokio (async) channels.
+/// task that relays between the control thread's queues (sync) and tokio (async) channels.
 #[must_use]
 pub fn spawn(
     config: AsyncBridgeConfig,
-    sync_cmd_tx: cbc::Sender<ControlCommand>,
-    sync_evt_rx: cbc::Receiver<RuntimeEvent>,
+    sync_cmd_tx: CommandSender,
+    sync_evt_rx: EventReceiver,
     sync_pose_rx: WatchReceiver<Pose>,
     shutdown: crate::thread::ShutdownSignal,
 ) -> AsyncHandle {
@@ -113,8 +112,8 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
 
             // Forward async commands → sync ControlThread
             Some(cmd) = bridge.async_cmd_rx.recv() => {
-                if bridge.sync_cmd_tx.try_send(cmd).is_err() {
-                    tracing::warn!("AsyncBridge: command channel full or closed — command dropped");
+                if bridge.sync_cmd_tx.send(cmd).is_err() {
+                    tracing::warn!("AsyncBridge: command queue full, command dropped");
                 }
             }
             // Periodic: drain sync events → async broadcast
@@ -123,7 +122,7 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
                     break;
                 }
 
-                while let Ok(evt) = bridge.sync_evt_rx.try_recv() {
+                while let Some(evt) = bridge.sync_evt_rx.try_recv() {
                     let _ = bridge.event_broadcast_tx.send(evt);
                 }
 
@@ -135,7 +134,7 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
     }
 
     // Flush remaining events before shutdown.
-    while let Ok(evt) = bridge.sync_evt_rx.try_recv() {
+    while let Some(evt) = bridge.sync_evt_rx.try_recv() {
         let _ = bridge.event_broadcast_tx.send(evt);
     }
 
@@ -148,15 +147,15 @@ mod tests {
 
     #[tokio::test]
     async fn bridge_forwards_commands() {
-        let (sync_cmd_tx, sync_cmd_rx) = cbc::bounded::<ControlCommand>(64);
-        let (_sync_evt_tx, sync_evt_rx) = cbc::bounded::<RuntimeEvent>(64);
+        let (sync_cmd_tx, mut sync_cmd_rx) = rtrb::RingBuffer::<ControlCommand>::new(64);
+        let (_sync_evt_tx, sync_evt_rx) = rtrb::RingBuffer::<RuntimeEvent>::new(64);
         let (_pose_send, pose_recv) = super::super::control_thread::watch_channel::<Pose>();
         let shutdown = crate::thread::ShutdownSignal::new();
 
         let handle = spawn(
             AsyncBridgeConfig::default(),
-            sync_cmd_tx,
-            sync_evt_rx,
+            CommandSender(sync_cmd_tx),
+            EventReceiver(sync_evt_rx),
             pose_recv,
             shutdown.clone(),
         );
@@ -171,7 +170,7 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
         // Should appear on sync side
-        let cmd = sync_cmd_rx.try_recv().unwrap();
+        let cmd = sync_cmd_rx.pop().unwrap();
         assert!(matches!(cmd, ControlCommand::Initialize));
 
         shutdown.trigger();
@@ -179,15 +178,15 @@ mod tests {
 
     #[tokio::test]
     async fn bridge_broadcasts_events() {
-        let (sync_cmd_tx, _sync_cmd_rx) = cbc::bounded::<ControlCommand>(64);
-        let (sync_evt_tx, sync_evt_rx) = cbc::bounded::<RuntimeEvent>(64);
+        let (sync_cmd_tx, _sync_cmd_rx) = rtrb::RingBuffer::<ControlCommand>::new(64);
+        let (mut sync_evt_tx, sync_evt_rx) = rtrb::RingBuffer::<RuntimeEvent>::new(64);
         let (_pose_send, pose_recv) = super::super::control_thread::watch_channel::<Pose>();
         let shutdown = crate::thread::ShutdownSignal::new();
 
         let handle = spawn(
             AsyncBridgeConfig::default(),
-            sync_cmd_tx,
-            sync_evt_rx,
+            CommandSender(sync_cmd_tx),
+            EventReceiver(sync_evt_rx),
             pose_recv,
             shutdown.clone(),
         );
@@ -195,7 +194,7 @@ mod tests {
         let mut event_rx = handle.subscribe_events();
 
         sync_evt_tx
-            .send(RuntimeEvent::PositionUpdated {
+            .push(RuntimeEvent::PositionUpdated {
                 x: 1.0,
                 y: 2.0,
                 theta: 0.5,
@@ -214,15 +213,15 @@ mod tests {
 
     #[tokio::test]
     async fn bridge_publishes_pose() {
-        let (sync_cmd_tx, _sync_cmd_rx) = cbc::bounded::<ControlCommand>(64);
-        let (_sync_evt_tx, sync_evt_rx) = cbc::bounded::<RuntimeEvent>(64);
+        let (sync_cmd_tx, _sync_cmd_rx) = rtrb::RingBuffer::<ControlCommand>::new(64);
+        let (_sync_evt_tx, sync_evt_rx) = rtrb::RingBuffer::<RuntimeEvent>::new(64);
         let (mut pose_send, pose_recv) = super::super::control_thread::watch_channel::<Pose>();
         let shutdown = crate::thread::ShutdownSignal::new();
 
         let handle = spawn(
             AsyncBridgeConfig::default(),
-            sync_cmd_tx,
-            sync_evt_rx,
+            CommandSender(sync_cmd_tx),
+            EventReceiver(sync_evt_rx),
             pose_recv,
             shutdown.clone(),
         );

@@ -171,13 +171,23 @@ impl RobotProcess {
             .pose_rx
             .take()
             .expect("pose_rx should be present");
-        // Note: event_rx.clone() creates a second consumer on the same
-        // crossbeam MPMC channel. AsyncBridge becomes the sole consumer;
-        // the original in ControlThreadHandle is no longer drained.
+        // The bridge is the one producer of commands and the one consumer of
+        // events; `spawn` fills both queue ends and this is their only taker.
+        #[expect(
+            clippy::expect_used,
+            reason = "unreachable: control_thread::spawn always populates both queue ends and this is their only taker"
+        )]
+        let (command_tx, event_rx) = (
+            control_handle
+                .command_tx
+                .take()
+                .expect("command queue present"),
+            control_handle.event_rx.take().expect("event queue present"),
+        );
         let async_handle = crate::async_bridge::spawn(
             config.async_bridge,
-            control_handle.command_tx.clone(),
-            control_handle.event_rx.clone(),
+            command_tx,
+            event_rx,
             pose_rx,
             shutdown.clone(),
         );
