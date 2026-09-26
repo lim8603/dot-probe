@@ -22,7 +22,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         <span style="{{ pageTitle }}">{{ solutionName }}</span>
         <span style="{{ lifecycleBadge }}">{{ lifecycleLabel }}</span>
         <sc-if value="{{ showExecChip }}" hint-placeholder-val="{{ false }}">
-          <span style="{{ execChip }}"><span style="{{ execDot }}"></span>Running</span>
+          <span style="{{ execChip }}"><span style="{{ execDot }}"></span>{{ execLabel }}</span>
         </sc-if>
       </div>
     </div>
@@ -32,6 +32,23 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
         <button style="{{ runToggleBtn }}" disabled="{{ runToggleOff }}" title="{{ runToggleTip }}" onClick="{{ onRunToggle }}">{{ runToggleLabel }}</button>
         <button style="{{ outlineBtn }}" onClick="{{ openExport }}" title="{{ exportTip }}">참조표 내보내기</button>
     </div>
+
+    <sc-if value="{{ isStopping }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ stopBanner }}">
+        <div style="{{ stopBannerMain }}">
+          <span style="{{ stopBannerTitle }}">정지 중</span>
+          <span style="{{ stopBannerMeta }}">{{ stopBannerMetaText }}</span>
+        </div>
+        <div style="{{ stopBannerRow }}">
+          <span style="{{ stopBannerLabel }}">막는 미션 *</span>
+          <span style="{{ stopBannerPending }}">계약 준비 중</span>
+        </div>
+        <sc-if value="{{ canConfirmStop }}" hint-placeholder-val="{{ true }}">
+          <button style="{{ dangerOutlineBtn }}" onClick="{{ openConfirmStop }}">정지 확정</button>
+        </sc-if>
+      </div>
+      <div style="{{ stopLegend }}">* 계약 준비 중</div>
+    </sc-if>
 
     <sc-if value="{{ hasNotice }}" hint-placeholder-val="{{ false }}">
       <div style="{{ noticeBar }}">{{ noticeText }}</div>
@@ -351,9 +368,54 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
       </div>
     </div>
   </sc-if>
+
+  <sc-if value="{{ stopDlgOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeStopDlg }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">정지</div>
+          <div style="{{ dlgSub }}">{{ solutionName }}</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <sc-for list="{{ stopModes }}" as="sm" hint-placeholder-count="2">
+            <div style="{{ sm._style }}" onClick="{{ sm._onClick }}" title="{{ sm.tip }}">
+              <span style="{{ sm._radio }}"><span style="{{ sm._radioDot }}"></span></span>
+              <div style="{{ stopModeText }}">
+                <span style="{{ sm._labelStyle }}">{{ sm.label }}</span>
+                <span style="{{ sm._subStyle }}">{{ sm.sub }}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <span style="{{ dlgFootNote }}">{{ stopFoot }}</span>
+          <button style="{{ dlgCancel }}" onClick="{{ closeStopDlg }}">취소</button>
+          <button style="{{ dlgPrimary }}" onClick="{{ submitStop }}">정지</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ confirmStopOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ dlgScrim }}" onClick="{{ closeConfirmStop }}">
+      <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
+        <div style="{{ dlgHead }}">
+          <div style="{{ dlgTitle }}">정지 확정</div>
+          <div style="{{ dlgSub }}">{{ solutionName }} · Fleet 확인 없음</div>
+        </div>
+        <div style="{{ dlgBody }}">
+          <div style="{{ confirmWarnBox }}">Fleet 이 비우지 못한 미션이 남아 있을 수 있습니다. 확정은 감사 기록에 남습니다.</div>
+        </div>
+        <div style="{{ dlgFoot }}">
+          <button style="{{ dlgCancel }}" onClick="{{ closeConfirmStop }}">취소</button>
+          <button style="{{ dlgDanger }}" onClick="{{ submitConfirmStop }}">정지 확정</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;,&quot;gates&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;runMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;sim&quot;,&quot;options&quot;:[&quot;sim&quot;,&quot;live&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;canPromote&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;,&quot;gates&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;runMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;sim&quot;,&quot;options&quot;:[&quot;sim&quot;,&quot;live&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;canPromote&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;},&quot;runState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;running&quot;,&quot;options&quot;:[&quot;running&quot;,&quot;stopping&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;draftRunning&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;administrator&quot;,&quot;options&quot;:[&quot;administrator&quot;,&quot;manager&quot;,&quot;developer&quot;,&quot;operator&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -424,6 +486,27 @@ class Component extends DCLogic {
     const isDraft = lifecycle === "draft", isLive = lifecycle === "live", isRetired = lifecycle === "retired";
     const d = this.data(lifecycle);
     const tab = s.tab;
+    const role = this.props.role || "administrator";
+    // 실행 상태(PROP-003) — 라이브 = 실행 중 기본 · 초안은 시뮬에서 돌 때만(draftRunning)
+    const runBase = isRetired ? "stopped" : (isLive || this.props.draftRunning) ? (this.props.runState === "stopping" ? "stopping" : "running") : "stopped";
+    const runState = s.runOverride || runBase;
+    const isRunning = runState === "running", isStopping = runState === "stopping";
+    const stopModeSel = isLive ? "graceful" : (s.stopModeSel || "graceful");
+    const stopModeRows = [
+      { key: "graceful", label: "일을 마치고 정지", sub: "시작한 미션이 끝난 뒤 멈춥니다", off: false },
+      { key: "immediate", label: "즉시 정지", sub: "멈춘 미션의 주문은 예외 대기로 갑니다", off: isLive },
+    ].map(m => {
+      const on = stopModeSel === m.key;
+      return {
+        label: m.label, sub: m.sub, tip: m.off ? "라이브 솔루션은 일을 마치고 멈춥니다" : "",
+        _onClick: m.off ? undefined : () => this.setState({ stopModeSel: m.key }),
+        _style: "display:flex; align-items:flex-start; gap:10px; padding:11px 12px; border-radius:6px; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? (dark ? "rgba(66,165,245,.10)" : "rgba(21,101,192,.05)") : "transparent") + "; cursor:" + (m.off ? "default" : "pointer") + ";",
+        _radio: "display:flex; align-items:center; justify-content:center; width:16px; height:16px; margin-top:1px; flex:none; box-sizing:border-box; border-radius:50%; border:2px solid " + (m.off ? t.border : on ? t.primary : t.textFaint) + ";",
+        _radioDot: on ? "width:7px; height:7px; border-radius:50%; background:" + t.primary + ";" : "display:none;",
+        _labelStyle: "font-size:13px; font-weight:700; color:" + (m.off ? t.textFaint : t.text) + ";",
+        _subStyle: "font-size:12px; font-weight:500; color:" + (m.off ? t.textFaint : t.textMute) + ";",
+      };
+    });
 
     const btnBase = "display:inline-flex; align-items:center; justify-content:center; white-space:nowrap; border-radius:4px; padding:0 14px; height:32px; font:inherit; font-size:13px; font-weight:600; cursor:pointer;";
     const thCell = "font-size:11.5px; font-weight:700; color:" + t.textFaint + "; letter-spacing:.04em;";
@@ -527,9 +610,36 @@ class Component extends DCLogic {
           : isLive ? "background:" + t.success + "; color:" + t.onSuccess + ";"
           : "background:" + t.chipBg + "; color:" + t.textMute + ";"),
       lifecycleLabel: isDraft ? "Draft" : isLive ? "Live" : "Retired",
-      showExecChip: isLive,
-      execChip: "display:inline-flex; align-items:center; gap:6px; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:600; background:" + (dark ? "rgba(102,187,106,.14)" : "rgba(46,125,50,.08)") + "; color:" + t.success + ";",
-      execDot: "width:7px; height:7px; border-radius:50%; background:" + t.success + "; animation:dcpulse 1.6s ease-in-out infinite;",
+      showExecChip: isRunning || isStopping,
+      execLabel: isStopping ? "Stopping" : "Running",
+      execChip: "display:inline-flex; align-items:center; gap:6px; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:600; background:" + (isStopping ? (dark ? "rgba(255,167,38,.14)" : "rgba(239,108,0,.08)") : (dark ? "rgba(102,187,106,.14)" : "rgba(46,125,50,.08)")) + "; color:" + (isStopping ? t.warnInk : t.success) + ";",
+      execDot: "width:7px; height:7px; border-radius:50%; background:" + (isStopping ? t.warn : t.success) + "; animation:dcpulse 1.6s ease-in-out infinite;",
+
+      // PROP-003 — 정지 중 = 머리 아래 띠. 「정지 확정」은 이 띠 안에서만(Administrator · 위험 동작)
+      isStopping: isStopping,
+      stopBanner: "display:flex; align-items:center; flex-wrap:wrap; gap:10px 20px; margin:0 0 6px; padding:10px 12px; border-radius:6px; border:1px solid " + t.warn + "; background:" + (dark ? "rgba(255,167,38,.10)" : "rgba(239,108,0,.06)") + ";",
+      stopBannerMain: "display:flex; align-items:baseline; gap:10px; flex:none;",
+      stopBannerTitle: "font-size:13px; font-weight:700; color:" + t.warnInk + ";",
+      stopBannerMeta: "font-size:12px; font-weight:600; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      stopBannerMetaText: "14:52 요청 · 3분 경과 · " + (s.stopMode === "immediate" ? "즉시" : "일을 마치고"),
+      stopBannerRow: "display:flex; align-items:baseline; gap:8px; flex:1; min-width:180px;",
+      stopBannerLabel: "font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      stopBannerPending: "font-size:12px; font-weight:600; color:" + t.textFaint + ";",
+      stopLegend: "margin:0 0 12px; font-size:11px; font-weight:600; color:" + t.textFaint + ";",
+      canConfirmStop: role === "administrator",
+      openConfirmStop: () => this.setState({ confirmStopOpen: true }),
+      confirmStopOpen: !!s.confirmStopOpen,
+      closeConfirmStop: () => this.setState({ confirmStopOpen: false }),
+      submitConfirmStop: () => this.setState({ confirmStopOpen: false, runOverride: "stopped", notice: "정지를 확정했습니다." }),
+      confirmWarnBox: "padding:10px 12px; border-radius:6px; font-size:12.5px; font-weight:600; line-height:1.55; color:" + t.errInk + "; background:" + (dark ? "rgba(239,83,80,.12)" : "rgba(211,47,47,.06)") + ";",
+      dlgDanger: "flex:none; white-space:nowrap; background:" + t.error + "; color:" + t.onError + "; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
+
+      stopDlgOpen: !!s.stopDlgOpen,
+      closeStopDlg: () => this.setState({ stopDlgOpen: false }),
+      submitStop: () => this.setState({ stopDlgOpen: false, runOverride: "stopping", stopMode: stopModeSel }),
+      stopModes: stopModeRows,
+      stopModeText: "display:flex; flex-direction:column; gap:3px; flex:1; min-width:0;",
+      stopFoot: isLive ? "라이브 솔루션은 일을 마치고 멈춥니다" : "",
 
       // 헤더 액션 = 상시 표시 · 상태 때문에 못 쓰면 비활성 + 사유 툴팁(D8). 숨김은 권한 축에만
       primaryBtn: btnBase + " border:none; background:" + t.primary + "; color:" + t.onPrimary + ";",
@@ -544,15 +654,15 @@ class Component extends DCLogic {
       bgUpdateBtn: btnBase + " border:1px solid " + t.border + "; background:transparent; color:" + (isRetired ? t.textFaint : t.text) + ";" + (isRetired ? " cursor:default;" : ""),
       onBgUpdate: () => { if (isRetired) return; this.setState({ repinOpen: true }); },
       runToggleLabel: isRetired ? "시작" : "정지",
-      runToggleOff: isDraft || isRetired,
-      runToggleTip: isDraft ? "초안은 실행 중이 아닙니다 — 승격 후에 정지할 수 있습니다" : isRetired ? "보관된 솔루션은 실행할 수 없습니다" : "실행을 멈춥니다 — 발행된 오더는 그대로 끝납니다",
+      runToggleOff: !isRunning,
+      runToggleTip: isStopping ? "정지 중입니다" : isRetired ? "보관된 솔루션은 실행할 수 없습니다" : !isRunning ? "실행 중이 아닙니다" : "실행을 멈춥니다",
       // 시작 = 채움 · 정지 = 회색 외곽선. 재활성화의 입구는 승격 게이트 탭 하나(#204)
       runToggleBtn: btnBase + (isRetired
         ? " border:none; background:" + (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)") + "; color:" + (dark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.26)") + "; cursor:default;"
-        : " border:1px solid " + t.border + "; background:transparent; color:" + (isDraft ? t.textFaint : t.textMute) + ";" + (isDraft ? " cursor:default;" : "")),
+        : " border:1px solid " + t.border + "; background:transparent; color:" + (!isRunning ? t.textFaint : t.textMute) + ";" + (!isRunning ? " cursor:default;" : "")),
       onRunToggle: () => {
-        if (isDraft || isRetired) return;
-        this.setState({ notice: "정지 요청을 보냈습니다 — 진행 중인 오더는 끝까지 수행됩니다." });
+        if (!isRunning) return;
+        this.setState({ stopDlgOpen: true, stopModeSel: "graceful" });
       },
       hasNotice: !!s.notice,
       noticeText: s.notice || "",
