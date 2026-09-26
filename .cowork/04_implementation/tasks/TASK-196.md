@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#219)** — L1 ~ L3 Done · 남은 둘(임무 이름 · 설치/롤백 거부 사유)은 Master 판단 대기 |
+| 상태 | **Done (#219)** — L1 ~ L4 · 설치 경로 거부 사유까지. 남은 것 = 운영자 롤백 거부(부르는 곳이 생길 때) · 로컬 스택에서 임무 이름 화면 확인(다음 스택 실행 때) |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 · MS-005 |
 | Intent | INT-002 · INT-006 |
@@ -28,6 +28,25 @@
 | L1 ✅ | Fleet 알람에 `params` · 발행 9곳 코드 + 값 · openapi · 로캘 세 벌 문장 · 콘솔 「키 있으면 번역 · 없으면 원문」 | fleet 스위트 · tsc · eslint · vitest · 로캘 테스트 |
 | L2 ✅ | 사용자 언어 저장 — Solution 사용자 레코드 칸 · 마이그레이션 · 로그인 응답 · 전환기가 저장 | solution 스위트 · e2e |
 | L3 ✅ | 하위 축 `reason_code` + 값(ADR-048 Am.3) · Fleet 채움 · 에이전트 → Solution → 콘솔 전달 · order-sim 거부 사유도 | agent · solution 스위트 · 드릴 |
+| L3b ✅ | 설치 경로의 거부 사유 — `InstallProgress` 세 칸 · Solution 409 | agent · solution 스위트 |
+| L4 ✅ | 임무 이름 = 코드 + 값 · 영어 대체 · 임무 이벤트가 싣고 콘솔이 짓는다 | fleet 스위트 · vitest |
+
+## L4 결과 (#219)
+
+- Master 「권고대로」(설치 경로 거부 = 바로 · 임무 이름 = L4).
+- 커밋 `a9ad4264`(Fleet) · `26553784`(콘솔).
+- `MissionSpec` 에 `name_code` · `name_params`(serde 기본값 · 옛 원장 행은 코드 없이 읽혀 이름 원문). 이름 코드: `move` · `move_robot` · `job_template` · `sw_update` · `sw_update_robot`(로봇별 SW 업데이트 임무 · `fleet_core`) · `order`(모르는 종류). 운반은 운반물 · 장소뿐이라 코드 없음. 서버 이름은 영어 대체.
+- 임무 이벤트(`MissionStarted` · `Completed` · `Failed`)가 `code` · `params` 를 싣는다(실패 원인 = 값 `error`) — L1 의 이벤트 두 칸 · 이력 색인 칸을 그대로 쓴다(스키마 변경 없음). 알람 고르기는 `kind` 라 섞이지 않는다.
+- 콘솔 `eventDetail` 이 임무 이벤트면 `missionName.<code>`, 아니면 `alarm.message.<code>` · 로캘 세 벌.
+- 확인: fleet 494(`PROBE_REQUIRE_DB=1`) · 단위 2(이름 코드 · 이벤트 코드 + 원인) 변이 실패 확인 · vitest 376(+2) · tsc · eslint · clippy · openapi 재생성. **로컬 스택 화면 확인은 안 했다** — 이벤트 두 칸 경로는 L1 화면 확인이 지났고, 다음 스택 실행 때 임무 이름을 본다.
+- Fleet 코드에 남은 한국어 문자열 = 0(테스트 · 주석 제외).
+
+## L3b 결과 (#219)
+
+- 커밋 `dc07fa44` · ADR-048 Am.3 한 줄 `187ba0f0`.
+- `InstallError::Held` 에 `code` · `report_failure` 가 오류를 받아 `INSTALL_FAILED` 프레임에 세 칸을 싣는다 · Solution `install_failure` 가 코드 있는 프레임을 `Refused`(409 본문 세 칸)로 — 콘솔은 이미 `errorText` 를 지난다.
+- 운영자 롤백(`Rollback` RPC)은 Solution · 콘솔에 부르는 곳이 없어 `failed_precondition` 문장 그대로 둔다.
+- 확인: agent 123 · Solution lib 188 · 단위 둘 변이 실패 확인.
 
 ## L3 결과 (#219)
 
@@ -35,7 +54,7 @@
 - 사슬: `SafetyVerdict.reason_code` · `reason_params`(선택) → 에이전트(거부한 프로그램이 하나이고 코드를 줬을 때만 · 여럿이면 합친 문장) `ControlAck.reason_code` · `reason_params` · `retry_after_secs` → Solution 409 본문에 문장 곁 세 칸(`ApiError::Refused`) → 콘솔 `refusalText.ts` 가 `software.refusal.<code>` + 「N초 뒤 다시」로 채움 · 키가 없으면 원문.
 - 첫 코드: Fleet `fleet_busy{missions, charging}` · order-sim `orders_in_flight{count}`.
 - 확인: agent 122(하위 축 실물 order-sim 테스트가 `orders_in_flight` · `count` · `retry 30` 단언) · order-sim 66 · Solution 371 + 오류 본문 단위 테스트 · Fleet 판정 단위 테스트 · vitest 374. **Solution 이 에이전트 응답을 오류로 옮기는 몇 줄(`sw_operations::control`)은 가짜 에이전트가 없어 테스트로 지나지 않았다** — 실물 확인은 에이전트 드릴(R5)에서.
-- **남은 것(Master 판단)**: ① 설치 · 롤백 경로의 거부(`InstallError::Held` · 롤백 `failed_precondition`)는 문장만 간다 — `InstallProgress` 에 같은 세 칸을 더하면 된다. ② 서버가 짓는 임무 이름(아래 L1 결과).
+- 남은 둘은 Master 「권고대로」 → L3b · L4.
 
 ## L2 결과 (#219)
 
