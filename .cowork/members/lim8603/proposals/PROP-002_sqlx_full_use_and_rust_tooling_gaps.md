@@ -9,7 +9,7 @@
 | ID | `PROP-002` |
 | 제안자 | AI (Opus 5.5, 데스크톱 논의 세션 · 세션 로그 없음) — Master 검토용 |
 | 대상 파일 | `servers/solution/` (테스트 · 풀 설정 · 쿼리), `03_design_artifacts/adrs/ADR-003_EventLog_Storage_Pipeline.md`(근거 문구), `.github/workflows/`(도구 게이트), 신규 `deny.toml` |
-| 상태 | **Partially Approved (#218)** — D1 · D2 · D3 승인 · D4 tracer 뒤 결정 · D5 는 D4 와 함께 · D6 은 D3 와 함께 검토 · **#219: D2 · D3 Done · D1 = A안(Master #219) · D6 = 이중화 때 Fleet 만 권고** |
+| 상태 | **Partially Approved (#218)** — D1 · D2 · D3 승인 · D4 tracer 뒤 결정 · D5 는 D4 와 함께 · D6 은 D3 와 함께 검토 · **#219: D2 · D3 Done · D1 = A안(Master #219) · D6 = 이중화 때 Fleet 만 권고 · #220: D1 Done** |
 | 제안일 | 2026-09-25 |
 | 처리일 | 2026-09-26 |
 | 처리자 | Master |
@@ -106,3 +106,4 @@ Rust 생태계에서는 SQL 을 바인딩 코드 옆에 두는 것이 정석이�
 - **#219 D1 멈춤 — Master 판단 대기.** `#[sqlx::test]` 는 `DATABASE_URL` 만 읽고 DB 가 없으면 스킵하지 않고 패닉한다. CI 3 OS 매트릭스는 DB 없이 `cargo test --workspace`(`ci.yml`)를 돌리며 「DB 없으면 스킵」 관례에 기대고 있어 옮긴 테스트가 거기서 빨개진다. 실측: 새 DB + 마이그레이션 81 = 테스트당 ≈ 1.4 초. 경합 난 테스트 = `bootstrap_seeder_noops_while_an_active_admin_exists`(전체 사용자 수 전후 비교), 옆의 `first_boot_seeds_both_bootstrap_seats` 는 이미 임시 DB 를 손으로 만든다.
 - **D6 검토(#219)** — 두 서버 모두 마이그레이션을 **서비스 전에** 돌린다(Solution = 바인드 전 · Fleet = 접수 열기 전) → 잠금 경합 상대가 없어 지금은 이득이 작다. 단 **이중화(TASK-193 R7~)** 에서 백업 · 새 버전이 기동하며 **메인이 쓰는 원장에** 마이그레이션을 걸면 그때부터 잠금이 실제 문제다 → Fleet 마이그레이션에 한해 이중화 착수 때 도입 권고.
 - **#219 Master 「A안으로 선정」** — D1 은 `#[sqlx::test]` 대신 **공용 임시 DB 도우미**(`TEST_DATABASE_URL` 서버에 테스트 전용 DB · 마이그레이션 · 끝나면 DROP · DB 없으면 스킵 · `PROBE_REQUIRE_DB` 면 단언)를 두고, 자기 DB 가 필요한 테스트(전역 상태를 단언하는 것)에만 쓴다. 다음 세션에 진행.
+- **#220 D1 Done (A안)** — `tests/common/mod.rs` 의 `scratch_database()` → `ScratchDb`(`probe_scratch_<suite>_<hex>` · 전체 마이그레이션 · 관리 연결 / `CREATEDB` 없으면 스킵 관례 · **삭제는 `Drop`** 이라 단언이 패닉해도 남지 않는다). `auth.rs` 두 테스트를 옮겼다 — 경합 테스트는 임시 DB 에 이름 바꾼 관리자 한 명을 심고 시더 뒤 `users` 가 그 한 명뿐임을 단언한다. `pool.rs` 에 스코프 끝 · 패닉 두 경로의 삭제 테스트(변이 확인). Master 가 Opus 의 「소비자 하나라 이르다」 재론을 물리고 A안 유지 — **두 번째 소비자 = 1.0.0 마이그레이션 통합본 검증**(순차 적용 DB ↔ 통합본 DB 스키마 비교 · #197 결정).
