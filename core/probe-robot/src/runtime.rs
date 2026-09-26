@@ -121,6 +121,11 @@ pub enum RuntimeEvent {
     },
 }
 
+/// Room reserved for pending events, so pushing them does not allocate on the real-time
+/// path. One command or one tick raises about six; the rest is headroom (about 40 bytes
+/// each).
+const PENDING_EVENTS_CAPACITY: usize = 64;
+
 /// Robot runtime, the aggregate root of the robot domain.
 ///
 /// The same runtime drives simulated and real robots. It advances via
@@ -214,7 +219,7 @@ impl RobotRuntime {
             battery: 1.0,
             current_velocity: VelocityCommand::ZERO,
             current_task_id: None,
-            pending_events: Vec::new(),
+            pending_events: Vec::with_capacity(PENDING_EVENTS_CAPACITY),
         }
     }
 
@@ -468,10 +473,29 @@ impl RobotRuntime {
         delta_ms: u64,
         envelope: MotionEnvelope,
     ) -> Vec<RuntimeEvent> {
-        if delta_ms == 0 {
-            return Vec::new();
-        }
+        let mut events = Vec::new();
+        self.tick_into(delta_ms, envelope, |event| events.push(event));
+        events
+    }
 
+    /// [`tick_with_envelope`](Self::tick_with_envelope) without allocating: every event
+    /// raised since the last drain is handed to `emit` in order.
+    ///
+    /// The real-time control loop uses this; the pending buffer keeps its capacity.
+    pub fn tick_into(
+        &mut self,
+        delta_ms: u64,
+        envelope: MotionEnvelope,
+        emit: impl FnMut(RuntimeEvent),
+    ) {
+        if delta_ms == 0 {
+            return;
+        }
+        self.advance(delta_ms, envelope);
+        self.drain_events_into(emit);
+    }
+
+    fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope) {
         // 1. Safety check
         //
         // The standalone runtime is driven by a scalar SoC; the safety thread variant feeds
@@ -497,7 +521,7 @@ impl RobotRuntime {
                     theta: self.odometry.theta(),
                     velocity: 0.0,
                 });
-                return self.pending_events.drain(..).collect();
+                return;
             }
         }
 
@@ -580,13 +604,16 @@ impl RobotRuntime {
             theta: self.odometry.theta(),
             velocity: self.current_velocity.speed(),
         });
-
-        self.pending_events.drain(..).collect()
     }
 
     /// Drain pending events (alternative to collecting tick return value).
     pub fn drain_events(&mut self) -> Vec<RuntimeEvent> {
         self.pending_events.drain(..).collect()
+    }
+
+    /// Hands every pending event to `emit` in order, without allocating.
+    pub fn drain_events_into(&mut self, emit: impl FnMut(RuntimeEvent)) {
+        self.pending_events.drain(..).for_each(emit);
     }
 
     // ── Private ─────────────────────────────────────────────────────
@@ -1006,6 +1033,34 @@ mod tests {
         assert_eq!(
             a, b,
             "tick() and tick_with_envelope(UNRESTRICTED) must agree"
+        );
+    }
+
+    #[test]
+    fn tick_into_hands_over_the_same_events_and_keeps_the_buffer() {
+        let navigate = || {
+            let mut rt = make_runtime();
+            let task = TaskSpec::new(Uuid::nil(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(0.5, 0.0)])
+                .unwrap();
+            rt
+        };
+        let mut collected = navigate();
+        let mut streamed = navigate();
+        let capacity = streamed.pending_events.capacity();
+        for _ in 0..30 {
+            let expected = collected.tick_with_envelope(100, MotionEnvelope::UNRESTRICTED);
+            let mut got = Vec::new();
+            streamed.tick_into(100, MotionEnvelope::UNRESTRICTED, |e| got.push(e));
+            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
+        }
+        assert!(
+            collected
+                .pending_events
+                .capacity()
+                .max(streamed.pending_events.capacity())
+                <= capacity,
+            "no tick grew the pending buffer"
         );
     }
 
