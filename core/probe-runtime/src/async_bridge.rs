@@ -1,16 +1,23 @@
 //! `AsyncBridge` — tokio-based command ingress and event broadcast.
 //!
 //! Bridges the synchronous RT threads with the async world:
-//! - Receives commands from external async callers → forwards to `ControlThread`.
+//! - Receives commands from external async callers → forwards to `ControlThread`,
+//!   in order and never dropping one: a full control ring holds the bridge back.
+//!   An E-Stop is raised on the safety inputs at send time, so it does not wait
+//!   for the queue.
 //! - Reads events from `ControlThread` → broadcasts to async subscribers.
-//! - Reads the latest motion from `ControlThread` → publishes via `watch`.
+//! - Reads the latest motion and raised alarms from `ControlThread` → publishes via `watch`.
 //! - Frees the paths the control loop handed back, off the real-time path.
+
+use std::sync::Arc;
 
 use tokio::sync::{broadcast, mpsc, watch};
 
+use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
 
 use crate::control_thread::{ControlCommand, ControlLink, MotionSample};
+use crate::safety_thread::SafetyInputs;
 
 /// Configuration for the async bridge.
 #[derive(Debug, Clone)]
@@ -33,15 +40,51 @@ impl Default for AsyncBridgeConfig {
 
 /// Async-side handle for sending commands and subscribing to events.
 pub struct AsyncHandle {
-    /// Send commands to the control thread.
-    pub command_tx: mpsc::Sender<ControlCommand>,
+    /// Only [`AsyncHandle::send`] writes here, so no caller can skip its E-Stop path.
+    command_tx: mpsc::Sender<ControlCommand>,
+    safety: Arc<SafetyInputs>,
     /// Subscribe to runtime events (broadcast).
     pub event_rx: broadcast::Receiver<RuntimeEvent>,
     /// Watch the robot's latest motion.
     pub motion_rx: watch::Receiver<MotionSample>,
+    /// Watch every alarm raised as of the latest tick. The alarm events can be
+    /// lost to a lagging subscriber or a full queue; this cannot.
+    pub alarms_rx: watch::Receiver<ActiveAlarms>,
 }
 
+/// The bridge has shut down.
+#[derive(Debug, thiserror::Error)]
+#[error("the control command channel is closed")]
+pub struct CommandChannelClosed;
+
 impl AsyncHandle {
+    /// Sends a command to the control thread, in order.
+    ///
+    /// An E-Stop is raised on the safety inputs before this awaits anything:
+    /// the safety thread brakes on it whatever the queues hold. A clear
+    /// captures the requests made so far, so it cannot take back a later stop.
+    ///
+    /// # Errors
+    /// [`CommandChannelClosed`] after shutdown. An E-Stop is still raised.
+    pub async fn send(&self, cmd: ControlCommand) -> Result<(), CommandChannelClosed> {
+        let cmd = match cmd {
+            ControlCommand::EmergencyStop => {
+                self.safety.request_estop();
+                cmd
+            }
+            ControlCommand::ClearEmergencyStop { through: None } => {
+                ControlCommand::ClearEmergencyStop {
+                    through: Some(self.safety.estop_requests()),
+                }
+            }
+            other => other,
+        };
+        self.command_tx
+            .send(cmd)
+            .await
+            .map_err(|_| CommandChannelClosed)
+    }
+
     /// Subscribe to runtime events (creates a new receiver).
     #[must_use]
     pub fn subscribe_events(&self) -> broadcast::Receiver<RuntimeEvent> {
@@ -53,9 +96,12 @@ impl AsyncHandle {
 pub struct AsyncBridge {
     config: AsyncBridgeConfig,
     async_cmd_rx: mpsc::Receiver<ControlCommand>,
+    /// A command the control ring had no room for, sent before any other.
+    held: Option<ControlCommand>,
     link: ControlLink,
     event_broadcast_tx: broadcast::Sender<RuntimeEvent>,
     async_motion_tx: watch::Sender<MotionSample>,
+    async_alarms_tx: watch::Sender<ActiveAlarms>,
 }
 
 /// Spawn the async bridge.
@@ -66,27 +112,33 @@ pub struct AsyncBridge {
 pub fn spawn(
     config: AsyncBridgeConfig,
     link: ControlLink,
+    safety: Arc<SafetyInputs>,
     shutdown: crate::thread::ShutdownSignal,
 ) -> AsyncHandle {
     let (async_cmd_tx, async_cmd_rx) = mpsc::channel::<ControlCommand>(64);
     let (event_broadcast_tx, event_broadcast_rx) =
         broadcast::channel::<RuntimeEvent>(config.event_capacity);
     let (async_motion_tx, async_motion_rx) = watch::channel(MotionSample::REST);
+    let (async_alarms_tx, async_alarms_rx) = watch::channel(ActiveAlarms::NONE);
 
     let bridge = AsyncBridge {
         config,
         async_cmd_rx,
+        held: None,
         link,
         event_broadcast_tx,
         async_motion_tx,
+        async_alarms_tx,
     };
 
     tokio::spawn(bridge_task(bridge, shutdown));
 
     AsyncHandle {
         command_tx: async_cmd_tx,
+        safety,
         event_rx: event_broadcast_rx,
         motion_rx: async_motion_rx,
+        alarms_rx: async_alarms_rx,
     }
 }
 
@@ -99,18 +151,19 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
 
     loop {
         tokio::select! {
-            biased; // Prioritize commands (safety-critical) over periodic polling.
-
-            // Forward async commands → sync ControlThread
-            Some(cmd) = bridge.async_cmd_rx.recv() => {
-                if bridge.link.commands.send(cmd).is_err() {
-                    tracing::warn!("AsyncBridge: command queue full, command dropped");
-                }
+            // Forward async commands → sync ControlThread. Nothing new is taken
+            // while one is held; the channel behind fills and callers wait.
+            Some(cmd) = bridge.async_cmd_rx.recv(), if bridge.held.is_none() => {
+                forward(&mut bridge, cmd);
             }
-            // Periodic: drain sync events → async broadcast
+            // Periodic: retry a held command, drain sync events → async broadcast
             _ = interval.tick() => {
                 if shutdown.is_triggered() {
                     break;
+                }
+
+                if let Some(cmd) = bridge.held.take() {
+                    forward(&mut bridge, cmd);
                 }
 
                 while let Some(evt) = bridge.link.events.try_recv() {
@@ -119,6 +172,13 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
 
                 if let Some(motion) = bridge.link.motion.latest() {
                     let _ = bridge.async_motion_tx.send(*motion);
+                }
+                if let Some(alarms) = bridge.link.alarms.latest() {
+                    bridge.async_alarms_tx.send_if_modified(|held| {
+                        let changed = held != alarms;
+                        *held = *alarms;
+                        changed
+                    });
                 }
                 bridge.link.free_retired();
             }
@@ -133,23 +193,106 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
     tracing::info!("AsyncBridge shutting down");
 }
 
+/// Pushes `cmd` onto the control ring, or holds it when the ring is full.
+fn forward(bridge: &mut AsyncBridge, cmd: ControlCommand) {
+    if let Err(cmd) = bridge.link.commands.send(cmd) {
+        if bridge.held.is_none() {
+            tracing::warn!("AsyncBridge: control ring full, holding commands until it drains");
+        }
+        bridge.held = Some(cmd);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::control_thread::control_link;
     use probe_robot::types::{Pose, Waypoint};
 
+    fn inputs() -> Arc<SafetyInputs> {
+        Arc::new(SafetyInputs::new(1.0).0)
+    }
+
+    /// A full control ring can neither drop nor hold back an E-Stop: the safety
+    /// inputs carry it at once, and the command itself arrives once there is room.
+    #[tokio::test]
+    async fn an_estop_stands_at_once_and_arrives_even_past_a_full_ring() {
+        let (link, mut ends) = control_link();
+        let shutdown = crate::thread::ShutdownSignal::new();
+        let safety = inputs();
+        let handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            Arc::clone(&safety),
+            shutdown.clone(),
+        );
+
+        let capacity = ends.commands.buffer().capacity();
+        for _ in 0..capacity {
+            handle.send(ControlCommand::Initialize).await.unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        handle.send(ControlCommand::EmergencyStop).await.unwrap();
+        assert!(safety.is_estop_requested(), "raised before any queue");
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let mut seen = Vec::new();
+        while let Ok(cmd) = ends.commands.pop() {
+            seen.push(cmd);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        while let Ok(cmd) = ends.commands.pop() {
+            seen.push(cmd);
+        }
+        assert_eq!(seen.len(), capacity + 1, "nothing dropped");
+        assert!(matches!(seen.last(), Some(ControlCommand::EmergencyStop)));
+
+        shutdown.trigger();
+    }
+
+    #[tokio::test]
+    async fn a_clear_carries_the_requests_its_sender_saw() {
+        let (link, mut ends) = control_link();
+        let shutdown = crate::thread::ShutdownSignal::new();
+        let safety = inputs();
+        let handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            Arc::clone(&safety),
+            shutdown.clone(),
+        );
+
+        handle.send(ControlCommand::EmergencyStop).await.unwrap();
+        handle
+            .send(ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert!(matches!(
+            ends.commands.pop(),
+            Ok(ControlCommand::EmergencyStop)
+        ));
+        assert!(matches!(
+            ends.commands.pop(),
+            Ok(ControlCommand::ClearEmergencyStop { through: Some(1) })
+        ));
+
+        shutdown.trigger();
+    }
+
     #[tokio::test]
     async fn bridge_forwards_commands() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
-        let handle = spawn(AsyncBridgeConfig::default(), link, shutdown.clone());
+        let handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            inputs(),
+            shutdown.clone(),
+        );
 
-        handle
-            .command_tx
-            .send(ControlCommand::Initialize)
-            .await
-            .unwrap();
+        handle.send(ControlCommand::Initialize).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
         let cmd = ends.commands.pop().unwrap();
@@ -162,7 +305,12 @@ mod tests {
     async fn bridge_broadcasts_events() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
-        let handle = spawn(AsyncBridgeConfig::default(), link, shutdown.clone());
+        let handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            inputs(),
+            shutdown.clone(),
+        );
         let mut event_rx = handle.subscribe_events();
 
         let task_id = uuid::Uuid::new_v4();
@@ -181,7 +329,12 @@ mod tests {
     async fn bridge_publishes_motion() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
-        let handle = spawn(AsyncBridgeConfig::default(), link, shutdown.clone());
+        let handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            inputs(),
+            shutdown.clone(),
+        );
 
         ends.motion.send_latest(MotionSample {
             pose: Pose::new(3.0, 4.0, 1.0),
@@ -196,11 +349,40 @@ mod tests {
         shutdown.trigger();
     }
 
+    /// An alarm whose raised event was lost still shows in the latest alarms.
+    #[tokio::test]
+    async fn the_raised_alarms_reach_the_async_side_whatever_happened_to_the_events() {
+        use probe_robot::alarm::codes;
+
+        let (link, mut ends) = control_link();
+        let shutdown = crate::thread::ShutdownSignal::new();
+        let handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            inputs(),
+            shutdown.clone(),
+        );
+
+        let mut raised = ActiveAlarms::NONE;
+        raised.raise(codes::ESTOP_REQUESTED);
+        ends.alarms.send_latest(raised); // no AlarmRaised event at all
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert!(handle.alarms_rx.borrow().contains(codes::ESTOP_REQUESTED));
+
+        shutdown.trigger();
+    }
+
     #[tokio::test]
     async fn bridge_frees_the_paths_the_loop_hands_back() {
         let (link, mut ends) = control_link();
         let shutdown = crate::thread::ShutdownSignal::new();
-        let _handle = spawn(AsyncBridgeConfig::default(), link, shutdown.clone());
+        let _handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            inputs(),
+            shutdown.clone(),
+        );
 
         for _ in 0..3 {
             ends.retire.push(vec![Waypoint::new(1.0, 0.0)]).unwrap();

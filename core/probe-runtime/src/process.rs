@@ -178,7 +178,12 @@ impl RobotProcess {
             reason = "unreachable: control_thread::spawn always populates the link and this is its only taker"
         )]
         let link = control_handle.link.take().expect("control link present");
-        let async_handle = crate::async_bridge::spawn(config.async_bridge, link, shutdown.clone());
+        let async_handle = crate::async_bridge::spawn(
+            config.async_bridge,
+            link,
+            safety_handle.inputs.clone(),
+            shutdown.clone(),
+        );
 
         // 4. Supervisor
         let supervisor_handle = crate::supervisor::spawn(
@@ -343,7 +348,6 @@ impl RobotProcess {
     /// channel has been closed (e.g., after shutdown).
     pub async fn send_command(&self, cmd: ControlCommand) -> Result<(), RuntimeError> {
         self.async_handle
-            .command_tx
             .send(cmd)
             .await
             .map_err(|_| RuntimeError::ChannelClosed("command".into()))

@@ -87,12 +87,15 @@ impl Default for SafetyThreadConfig {
 ///
 /// The battery and contactor snapshots are published by the one holder of
 /// the matching [`SafetyFeeds`] and read without a lock: the safety loop
-/// through a slot of its own, other readers through a peek. The E-Stop is a
-/// single bit any thread may raise, so it stays an atomic.
+/// through a slot of its own, other readers through a peek. The E-Stop is
+/// two counters any thread may move: requests made, and requests a clear has
+/// covered. It stands while the first is ahead, so a clear only takes back the
+/// requests its sender had seen and a newer one survives it.
 pub struct SafetyInputs {
     battery: crate::exchange::BroadcastHandle<BatteryStatus>,
     contactor: crate::exchange::BroadcastHandle<ContactorBankStatus>,
-    estop_requested: std::sync::atomic::AtomicBool,
+    estop_requests: std::sync::atomic::AtomicU64,
+    estop_cleared_through: std::sync::atomic::AtomicU64,
     estop_clears: std::sync::atomic::AtomicU64,
 }
 
@@ -127,7 +130,8 @@ impl SafetyInputs {
             Self {
                 battery: battery.handle(),
                 contactor: contactor.handle(),
-                estop_requested: std::sync::atomic::AtomicBool::new(false),
+                estop_requests: std::sync::atomic::AtomicU64::new(0),
+                estop_cleared_through: std::sync::atomic::AtomicU64::new(0),
                 estop_clears: std::sync::atomic::AtomicU64::new(0),
             },
             SafetyFeeds { battery, contactor },
@@ -161,18 +165,32 @@ impl SafetyInputs {
         f64::from(self.battery_status().preferred_soc)
     }
 
+    /// Raises the E-Stop. Wait-free; any thread, any time.
     pub fn request_estop(&self) {
-        self.estop_requested
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.estop_requests
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
 
-    /// Clears the E-Stop request and counts the clear.
+    /// Requests made so far: what a clear captures when it is sent.
+    #[must_use]
+    pub fn estop_requests(&self) -> u64 {
+        self.estop_requests
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Clears every request made so far and counts the clear.
+    pub fn clear_estop(&self) {
+        self.clear_estop_through(self.estop_requests());
+    }
+
+    /// Clears the requests up to `through` and counts the clear; a request
+    /// made after `through` was captured still stands.
     ///
     /// The flag goes down before the count goes up, so a reader that loads
     /// the count first and sees this clear also sees the flag down.
-    pub fn clear_estop(&self) {
-        self.estop_requested
-            .store(false, std::sync::atomic::Ordering::Release);
+    pub fn clear_estop_through(&self, through: u64) {
+        self.estop_cleared_through
+            .fetch_max(through, std::sync::atomic::Ordering::AcqRel);
         self.estop_clears
             .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
@@ -183,10 +201,14 @@ impl SafetyInputs {
         self.estop_clears.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// Cleared-through first, then requests: a request or clear racing the
+    /// two loads can only make the answer `true`, never lose a stop.
     #[must_use]
     pub fn is_estop_requested(&self) -> bool {
-        self.estop_requested
-            .load(std::sync::atomic::Ordering::Acquire)
+        let cleared = self
+            .estop_cleared_through
+            .load(std::sync::atomic::Ordering::Acquire);
+        self.estop_requests() > cleared
     }
 }
 
@@ -635,6 +657,20 @@ mod tests {
         inp.request_estop();
         assert!(inp.is_estop_requested());
         inp.clear_estop();
+        assert!(!inp.is_estop_requested());
+    }
+
+    #[test]
+    fn a_clear_takes_back_only_the_requests_its_sender_saw() {
+        let (inp, _feeds) = SafetyInputs::new(1.0);
+        inp.request_estop();
+        let seen = inp.estop_requests();
+        inp.request_estop(); // a new stop after the clear was sent
+        inp.clear_estop_through(seen);
+        assert!(inp.is_estop_requested(), "the newer stop survives");
+        inp.clear_estop_through(inp.estop_requests());
+        assert!(!inp.is_estop_requested());
+        inp.clear_estop_through(seen); // a stale clear arriving late moves nothing back
         assert!(!inp.is_estop_requested());
     }
 

@@ -13,6 +13,7 @@ use assert_no_alloc::{assert_no_alloc, permit_alloc};
 use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort};
 use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
 use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
+use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::{Pose, Waypoint};
 
@@ -68,10 +69,13 @@ pub enum ControlCommand {
         task_id: uuid::Uuid,
         waypoints: Vec<probe_robot::types::Waypoint>,
     },
-    /// Emergency stop.
+    /// Emergency stop. [`crate::async_bridge::AsyncHandle::send`] raises it on
+    /// the safety inputs before queueing, so a full queue cannot hold it back.
     EmergencyStop,
-    /// Clear emergency stop.
-    ClearEmergencyStop,
+    /// Clear the emergency stop: the requests made up to `through`, or every
+    /// request made so far when `None`. The async handle fills it at send time,
+    /// so a stop raised after the clear was sent is not taken back with it.
+    ClearEmergencyStop { through: Option<u64> },
     /// Cancel current task.
     CancelTask,
     /// Set navigation goal for `NavigationPort` plugin.
@@ -136,12 +140,16 @@ impl MotionSample {
 const RETIRE_QUEUE_CAPACITY: usize = 16;
 
 /// The async side of the control thread: its command and event queues, the
-/// latest motion, and the ring returning buffers the loop no longer holds. The
-/// async bridge takes it whole.
+/// latest motion and raised alarms, and the ring returning buffers the loop no
+/// longer holds. The async bridge takes it whole.
 pub struct ControlLink {
     pub commands: CommandSender,
     pub events: EventReceiver,
     pub motion: WatchReceiver<MotionSample>,
+    /// Every alarm raised as of the latest tick. The alarm events say when one
+    /// changed; this says what holds now, so an event lost to a full queue is
+    /// made good on the next read.
+    pub alarms: WatchReceiver<ActiveAlarms>,
     retired: rtrb::Consumer<Vec<Waypoint>>,
 }
 
@@ -157,6 +165,7 @@ pub(crate) struct LoopEnds {
     pub(crate) commands: rtrb::Consumer<ControlCommand>,
     pub(crate) events: rtrb::Producer<RuntimeEvent>,
     pub(crate) motion: WatchSender<MotionSample>,
+    pub(crate) alarms: WatchSender<ActiveAlarms>,
     pub(crate) retire: rtrb::Producer<Vec<Waypoint>>,
 }
 
@@ -165,18 +174,21 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
     let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
     let (evt_tx, evt_rx) = rtrb::RingBuffer::new(EVENT_QUEUE_CAPACITY);
     let (motion_tx, motion_rx) = watch_channel();
+    let (alarms_tx, alarms_rx) = watch_channel();
     let (retire_tx, retire_rx) = rtrb::RingBuffer::new(RETIRE_QUEUE_CAPACITY);
     (
         ControlLink {
             commands: CommandSender(cmd_tx),
             events: EventReceiver(evt_rx),
             motion: motion_rx,
+            alarms: alarms_rx,
             retired: retire_rx,
         },
         LoopEnds {
             commands: cmd_rx,
             events: evt_tx,
             motion: motion_tx,
+            alarms: alarms_tx,
             retire: retire_tx,
         },
     )
@@ -481,11 +493,12 @@ fn control_loop(
             // 5. Update battery in SafetyInputs (for SafetyThread to read)
             safety_feeds.set_battery(runtime.battery());
 
-            // 6. Publish the latest motion
+            // 6. Publish the latest motion and raised alarms
             ends.motion.send_latest(MotionSample {
                 pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
                 speed: runtime.current_velocity().speed(),
             });
+            ends.alarms.send_latest(*runtime.active_alarms());
 
             // 7. Read latest algorithm outputs (not consumed yet)
             let _loc = loc_rx.latest();
@@ -549,16 +562,29 @@ fn handle_command(
             }
         }
         ControlCommand::EmergencyStop => {
-            safety_inputs.request_estop();
+            // Already raised when it came through the async handle.
+            if !safety_inputs.is_estop_requested() {
+                safety_inputs.request_estop();
+            }
             runtime.emergency_stop();
         }
-        ControlCommand::ClearEmergencyStop => match runtime.clear_emergency_stop() {
-            Ok(()) => {
-                safety_inputs.clear_estop();
-                *clears_seen = safety_inputs.estop_clears();
+        ControlCommand::ClearEmergencyStop { through } => {
+            let through = through.unwrap_or_else(|| safety_inputs.estop_requests());
+            if safety_inputs.estop_requests() > through {
+                // A stop raised after this clear was sent: it stands.
+                permit_alloc(|| tracing::warn!("ClearEmergencyStop overtaken by a newer stop"));
+            } else {
+                match runtime.clear_emergency_stop() {
+                    Ok(()) => {
+                        safety_inputs.clear_estop_through(through);
+                        *clears_seen = safety_inputs.estop_clears();
+                    }
+                    Err(e) => {
+                        permit_alloc(|| tracing::warn!("ClearEmergencyStop failed: {e}"));
+                    }
+                }
             }
-            Err(e) => permit_alloc(|| tracing::warn!("ClearEmergencyStop failed: {e}")),
-        },
+        }
         ControlCommand::CancelTask => {
             runtime.cancel_task();
         }
@@ -1041,8 +1067,19 @@ mod tests {
         assert_eq!(safety.health_snapshot().grade, Some(AlarmGrade::Emergency));
         let fault = last_fault(&mut handle, RobotFaultState::None);
         assert_eq!(fault, RobotFaultState::EmergencyStop);
+        let alarms = *handle
+            .link
+            .as_mut()
+            .expect("link")
+            .alarms
+            .latest()
+            .expect("published every tick");
+        assert!(alarms.contains(probe_robot::alarm::codes::ESTOP_REQUESTED));
 
-        send(&mut handle, ControlCommand::ClearEmergencyStop);
+        send(
+            &mut handle,
+            ControlCommand::ClearEmergencyStop { through: None },
+        );
         // Several control and safety cycles: long enough for a stale full
         // stop to latch the E-Stop again if anything allowed it.
         std::thread::sleep(std::time::Duration::from_millis(200));
