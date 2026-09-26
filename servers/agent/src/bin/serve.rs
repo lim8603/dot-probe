@@ -92,7 +92,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     let supervisor = probe_agent_server::supervise::Supervisor::new(registry, &data_dir);
 
-    let discovery = tokio::spawn(net::serve_discovery(identity.clone(), discovery_port));
+    // Which server this host belongs to. A damaged file stops the start: running as nobody's
+    // would let any server claim a host that was someone's.
+    let enrollment =
+        std::sync::Arc::new(probe_agent_server::enrollment::Enrollment::load(&data_dir)?);
+    if let Some(owner) = enrollment.owner() {
+        tracing::info!(server = %owner.server_name, id = %owner.server_id, "agent: enrolled");
+    }
+
+    let discovery = tokio::spawn(net::serve_discovery(
+        identity.clone(),
+        std::sync::Arc::clone(&enrollment),
+        discovery_port,
+    ));
 
     // The second path. Failure does not stop startup: many sites block multicast, and on
     // those the UDP path works fine. Dying here would defeat the point of having two paths with
@@ -138,8 +150,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // release calls refuse with a reason and the rest stands: blocking startup over missing
     // keys would cost a freshly placed host its discovery and health, which are exactly the
     // paths needed to fix it.
-    let mut control_surface =
-        AgentControl::new(identity, supervisor).with_host_indicators(host_indicators.clone());
+    let mut control_surface = AgentControl::new(identity, supervisor)
+        .with_host_indicators(host_indicators.clone())
+        .with_enrollment(enrollment);
     if let Some(context) = stage_context(&data_dir, &endpoint) {
         control_surface = control_surface.with_stage(context);
     }

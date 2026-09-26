@@ -45,6 +45,11 @@ message AgentAnnouncement {
   // reply from an earlier round would keep a vanished host as a candidate. Empty on the
   // mDNS path, which has no probe.
   string nonce = 7;
+  // The Solution server this host is enrolled with; empty when none. A hint for another
+  // server's scan: the agent itself refuses a second server's `Enroll` (ADR-047 Amendment 2).
+  // UDP path only; the mDNS record is fixed at start.
+  string owner_server_id = 8;
+  string owner_server_name = 9;
 }
 
 // UDP broadcast probe. Solution sends it to the subnet and agents reply with
@@ -95,6 +100,35 @@ service AgentControlService {
   // The host's wall clock, stamped on arrival and on reply. Solution keeps the send and
   // receive stamps and works out offset and round trip the NTP way (TASK-194).
   rpc ReadClock(ReadClockRequest) returns (ClockReading);
+
+  // Approval tells the host which server it now belongs to. A host enrolled with another
+  // server refuses unless `take_over` is set; a person asked for that (ADR-047 Amendment 2).
+  rpc Enroll(EnrollRequest) returns (EnrollReply);
+  // The owner lets go, when its ledger row is deleted. Anyone else is refused.
+  rpc Leave(LeaveRequest) returns (ControlAck);
+}
+
+message EnrollRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string server_id = 2;
+  string server_name = 3;
+  bool take_over = 4;
+}
+
+message EnrollReply {
+  probe.common.MessageEnvelope envelope = 1;
+  bool enrolled = 2;
+  // Who holds the host when `enrolled` is false.
+  string owner_server_id = 3;
+  string owner_server_name = 4;
+  // The request came from this host itself: the server runs here (ADR-080 — this agent serves
+  // time to the others).
+  bool same_host = 5;
+}
+
+message LeaveRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string server_id = 2;
 }
 
 message ReadClockRequest {

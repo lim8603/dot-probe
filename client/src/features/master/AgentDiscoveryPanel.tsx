@@ -3,7 +3,9 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Chip,
+  FormControlLabel,
   MenuItem,
   Stack,
   TextField,
@@ -54,6 +56,8 @@ interface ApproveDraft {
   hostAddress: string;
   /** Manual registration only; on the discovery path the ledger picks the build from the OS the candidate reported. */
   artifactId: string;
+  /** Move a host another server holds to this one; the agent refuses otherwise (ADR-047 Amendment 2). */
+  takeOver: boolean;
 }
 
 interface Props {
@@ -236,6 +240,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     manual,
     hostAddress: '',
     artifactId: '',
+    takeOver: false,
   });
 
   function pick(candidate: AgentCandidate) {
@@ -307,6 +312,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
             host_kind: draft.hostKind,
             robot_instance_id: robotId,
             equipment_id: equipmentId,
+            take_over: draft.takeOver,
           } satisfies ApproveCandidate,
         );
 
@@ -321,7 +327,8 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     !!draft &&
     !!draft.hostName.trim() &&
     (draft.manual ? !!draft.artifactId : !!draft.releaseId && !!selected) &&
-    (!needsEntity || (draft.hostKind === 'Robot' ? !!draft.robotInstanceId : !!draft.equipmentId));
+    (!needsEntity || (draft.hostKind === 'Robot' ? !!draft.robotInstanceId : !!draft.equipmentId)) &&
+    (draft.manual || !selected?.owned_elsewhere || draft.takeOver);
 
   // Same frame as the installed list: list card on the left (segment header), detail card on the right (empty until a pick).
   return (
@@ -387,6 +394,15 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       {candidate.via.map((via) => (
                         <Chip key={via} variant="outlined" label={via} />
                       ))}
+                      {/* Enrolled with another server: approving needs a take-over. */}
+                      {candidate.owned_elsewhere && (
+                        <Chip
+                          color="warning"
+                          label={t('software.discovery.ownedElsewhereChip', {
+                            server: candidate.owner_server_name ?? '',
+                          })}
+                        />
+                      )}
                       {/* The same id answered from several addresses: machines cloned from one SSD. */}
                       {candidate.clone_addresses.length > 0 && (
                         <Chip
@@ -490,6 +506,32 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                   <Alert severity="error" variant="outlined" sx={{ fontSize: fs.body }}>
                     {error}
                   </Alert>
+                )}
+
+                {/*
+                 * Another server holds this host. Said up front rather than as the server's 409: the
+                 * person decides whether to take it, knowing that server loses it.
+                 */}
+                {!draft.manual && selected?.owned_elsewhere && (
+                  <Stack spacing={1}>
+                    <Alert severity="warning" variant="outlined" sx={{ fontSize: fs.body }}>
+                      {t('software.discovery.ownedElsewhereTitle', {
+                        server: selected.owner_server_name ?? '',
+                      })}
+                    </Alert>
+                    <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
+                      {t('software.discovery.ownedElsewhereBody')}
+                    </Typography>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={draft.takeOver}
+                          onChange={(e) => setDraft({ ...draft, takeOver: e.target.checked })}
+                        />
+                      }
+                      label={t('software.discovery.takeOver')}
+                    />
+                  </Stack>
                 )}
 
                 {/* Hardware facts of this host. Approval does not require them; they inform the decision. */}

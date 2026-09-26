@@ -26,7 +26,8 @@
           "discovered_at",
           "already_registered",
           "via",
-          "clone_addresses"
+          "clone_addresses",
+          "owned_elsewhere"
         ],
         "properties": {
           "agent_id": {
@@ -65,6 +66,23 @@
           },
           "os": {
             "type": "string"
+          },
+          "owned_elsewhere": {
+            "type": "boolean",
+            "description": "Enrolled with a server other than this one. Approving needs `take_over`; the agent\nrefuses otherwise (ADR-047 Amendment 2)."
+          },
+          "owner_server_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server the host says it is enrolled with; `None` when none, or seen over mDNS only\n(the record there is fixed at the agent's start)."
+          },
+          "owner_server_name": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "protocol_version": {
             "type": "integer",
@@ -156,6 +174,10 @@
             ],
             "format": "uuid",
             "description": "With kind `Robot`, which robot. Leave empty when not known yet: the kind can be set now and\nthe binding added later."
+          },
+          "take_over": {
+            "type": "boolean",
+            "description": "Move a host enrolled with another server to this one. Without it such a host is\nrefused with 409 naming its server: a person has to choose to take it."
           }
         }
       },
@@ -1131,6 +1153,7 @@
         "required": [
           "instance_id",
           "host_name",
+          "solution_host",
           "offset_ms",
           "rtt_ms",
           "level",
@@ -1182,6 +1205,10 @@
             "type": "number",
             "format": "double",
             "description": "Round trip on the wire, milliseconds. The offset is off by at most half of it."
+          },
+          "solution_host": {
+            "type": "boolean",
+            "description": "This server runs on this host; it serves time to the others (ADR-080)."
           }
         }
       },

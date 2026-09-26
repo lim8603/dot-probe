@@ -176,11 +176,15 @@ pub async fn measure_all(pool: &PgPool) -> Result<usize, sqlx::Error> {
     Ok(answered)
 }
 
-/// The worker: read every host every [`MEASURE_INTERVAL`].
+/// The worker: every [`MEASURE_INTERVAL`], enroll the agents not enrolled yet
+/// ([`crate::enrollment`]) and read every host.
 pub async fn run(pool: PgPool) {
     let mut ticker = tokio::time::interval(MEASURE_INTERVAL);
     loop {
         ticker.tick().await;
+        if let Err(e) = crate::enrollment::enroll_pending(&pool).await {
+            tracing::warn!(error = %e, "cannot enroll pending agents");
+        }
         if let Err(e) = measure_all(&pool).await {
             tracing::warn!(error = %e, "cannot record host clock readings");
         }

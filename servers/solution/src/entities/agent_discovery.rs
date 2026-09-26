@@ -103,6 +103,13 @@ pub struct AgentCandidate {
     /// per interface), so using the address as a key there would make a normal single host look
     /// cloned.
     pub clone_addresses: Vec<String>,
+    /// The server the host says it is enrolled with; `None` when none, or seen over mDNS only
+    /// (the record there is fixed at the agent's start).
+    pub owner_server_id: Option<String>,
+    pub owner_server_name: Option<String>,
+    /// Enrolled with a server other than this one. Approving needs `take_over`; the agent
+    /// refuses otherwise (ADR-047 Amendment 2).
+    pub owned_elsewhere: bool,
 }
 
 /// Service type advertised over mDNS. Must equal `probe_agent_server::discovery::SERVICE_TYPE`.
@@ -305,6 +312,8 @@ async fn probe_subnet(
         }
         let port = u16::try_from(reply.control_port).unwrap_or(0);
         let address = from.ip().to_string();
+        let owner_server_id = Some(reply.owner_server_id).filter(|s| !s.is_empty());
+        let owner_server_name = owner_server_id.as_ref().map(|_| reply.owner_server_name);
         found.insert(
             (reply.agent_id.clone(), address.clone()),
             AgentCandidate {
@@ -319,6 +328,9 @@ async fn probe_subnet(
                 already_registered: false,
                 via: vec![VIA_UDP.to_owned()],
                 clone_addresses: Vec::new(),
+                owner_server_id,
+                owner_server_name,
+                owned_elsewhere: false,
             },
         );
     }
@@ -428,6 +440,9 @@ async fn browse_mdns(window: Duration) -> Vec<AgentCandidate> {
                 already_registered: false,
                 via: vec![VIA_MDNS.to_owned()],
                 clone_addresses: Vec::new(),
+                owner_server_id: None,
+                owner_server_name: None,
+                owned_elsewhere: false,
             },
         );
     }
@@ -465,7 +480,9 @@ fn merge(udp: Vec<AgentCandidate>, mdns: Vec<AgentCandidate>) -> Vec<AgentCandid
 /// matching anyway. `agent_id` persists on the host and survives restarts
 /// (`AgentAnnouncement`).
 async fn mark_registered(state: &AppState, found: &mut [AgentCandidate]) -> ApiResult<()> {
+    let (server_id, _) = crate::entities::settings::server_identity(&state.pool).await?;
     for c in found.iter_mut() {
+        c.owned_elsewhere = c.owner_server_id.as_ref().is_some_and(|o| *o != server_id);
         let exists: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM sw_instances WHERE agent_id = $1 LIMIT 1")
                 .bind(&c.agent_id)
@@ -553,6 +570,11 @@ pub struct ApproveCandidate {
     pub robot_instance_id: Option<Uuid>,
     /// With kind `Equipment`, which equipment.
     pub equipment_id: Option<Uuid>,
+
+    /// Move a host enrolled with another server to this one. Without it such a host is
+    /// refused with 409 naming its server: a person has to choose to take it.
+    #[serde(default)]
+    pub take_over: bool,
 }
 
 /// Approves a candidate: puts the host's agent on the ledger as a `Discovered` row.
@@ -604,6 +626,8 @@ async fn approve(
             addresses.join(", "),
         )));
     }
+
+    let enrolled = enroll_or_refuse(&state, &candidate, body.take_over).await?;
 
     // Ask right after approval: nothing unobserved is recorded as `Running`.
     let observed = observe_state(&candidate).await;
@@ -680,6 +704,10 @@ async fn approve(
     .fetch_one(&state.pool)
     .await?;
 
+    if let Some(outcome) = &enrolled {
+        crate::enrollment::record(&state.pool, id, outcome).await?;
+    }
+
     // Approval is the first place the fingerprint is recorded. A failure does not undo the
     // approval: the network does not reverse a person's decision (the same rule as
     // `observe_state`), and the fingerprint is filled in again on the next lookup.
@@ -703,6 +731,27 @@ async fn approve(
             "source": "Discovered",
         })),
     ))
+}
+
+/// Enrolls the candidate with this server before anything is written.
+///
+/// A host another server holds is refused with its name unless the approver chose to take it
+/// over. Unreachable is `None` and does not stop approval (the network does not cancel a
+/// person's decision); the next round enrolls it.
+async fn enroll_or_refuse(
+    state: &AppState,
+    candidate: &AgentCandidate,
+    take_over: bool,
+) -> ApiResult<Option<crate::enrollment::Outcome>> {
+    let (server_id, server_name) = crate::entities::settings::server_identity(&state.pool).await?;
+    let address = format!("{}:{}", candidate.host_address, candidate.control_port);
+    let enrolled = crate::enrollment::enroll(&address, &server_id, &server_name, take_over).await;
+    if let Some(crate::enrollment::Outcome::HeldBy { server_name, .. }) = &enrolled {
+        return Err(ApiError::Conflict(format!(
+            "this host is enrolled with another server ('{server_name}'). Approve with take_over              to move it here; that server can no longer command it."
+        )));
+    }
+    Ok(enrolled)
 }
 
 /// Connects to the control surface to see whether the agent is alive. `Unreachable` when it
@@ -1120,7 +1169,8 @@ async fn rebind(
 
     sqlx::query(
         "UPDATE sw_instances
-            SET agent_id = $1, host_address = $2, state = $3, updated_at = now()
+            SET agent_id = $1, host_address = $2, state = $3, updated_at = now(),
+                enrolled_at = NULL, solution_host = false, held_by_server = NULL
           WHERE id = $4",
     )
     .bind(&candidate.agent_id)
@@ -1252,6 +1302,9 @@ mod tests {
             already_registered: false,
             via: vec![via.to_owned()],
             clone_addresses: Vec::new(),
+            owner_server_id: None,
+            owner_server_name: None,
+            owned_elsewhere: false,
         }
     }
 

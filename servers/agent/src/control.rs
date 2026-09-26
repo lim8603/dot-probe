@@ -19,6 +19,7 @@ use probe_proto::agent as pb;
 use probe_proto::agent::agent_control_service_server::AgentControlService;
 use tonic::{Request, Response, Status};
 
+use crate::enrollment::{self, Enrollment, Owner};
 use crate::identity::AgentIdentity;
 use crate::install;
 use crate::net::announcement_to_proto;
@@ -63,6 +64,8 @@ pub struct AgentControl {
     stage: Option<std::sync::Arc<StageContext>>,
     /// View of the host indicators, held to check free disk before receiving.
     host: Option<tokio::sync::watch::Receiver<crate::health::HostIndicators>>,
+    /// Which server this host belongs to; shared with the discovery responder.
+    enrollment: std::sync::Arc<Enrollment>,
 }
 
 impl AgentControl {
@@ -81,7 +84,16 @@ impl AgentControl {
             peers: std::sync::Arc::new(peers),
             stage: None,
             host: None,
+            enrollment: std::sync::Arc::new(Enrollment::in_memory()),
         }
+    }
+
+    /// Uses `enrollment` instead of an in-memory one, so it outlives a restart and the
+    /// discovery responder answers with the same owner.
+    #[must_use]
+    pub fn with_enrollment(mut self, enrollment: std::sync::Arc<Enrollment>) -> Self {
+        self.enrollment = enrollment;
+        self
     }
 
     /// Attaches the transfer phase material.
@@ -283,6 +295,12 @@ fn accepted() -> Response<pb::ControlAck> {
     })
 }
 
+/// Whether a call came from this host: loopback, or the same address at both ends (a host
+/// dialling one of its own addresses leaves from that address). Unknown ends read as not.
+fn same_host(remote: Option<std::net::SocketAddr>, local: Option<std::net::SocketAddr>) -> bool {
+    remote.is_some_and(|r| r.ip().is_loopback() || local.is_some_and(|l| l.ip() == r.ip()))
+}
+
 /// Wall clock as UTC nanoseconds since the epoch; before the epoch reads negative, never panics.
 fn unix_nanos() -> i64 {
     let nanos = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
@@ -409,6 +427,54 @@ impl AgentControlService for AgentControl {
             managed,
             uptime_secs: self.started.elapsed().as_secs(),
         }))
+    }
+
+    async fn enroll(
+        &self,
+        request: Request<pb::EnrollRequest>,
+    ) -> Result<Response<pb::EnrollReply>, Status> {
+        let same_host = same_host(request.remote_addr(), request.local_addr());
+        let req = request.into_inner();
+        if req.server_id.is_empty() {
+            return Err(Status::invalid_argument("server_id is empty"));
+        }
+        let to = Owner {
+            server_id: req.server_id,
+            server_name: req.server_name,
+        };
+        let verdict = self
+            .enrollment
+            .enroll(to, req.take_over)
+            .map_err(|e| Status::internal(format!("cannot record the enrollment: {e}")))?;
+        let (enrolled, owner) = match verdict {
+            enrollment::Verdict::Enrolled => (true, None),
+            enrollment::Verdict::HeldBy(owner) => (false, Some(owner)),
+        };
+        Ok(Response::new(pb::EnrollReply {
+            envelope: None,
+            enrolled,
+            owner_server_id: owner
+                .as_ref()
+                .map(|o| o.server_id.clone())
+                .unwrap_or_default(),
+            owner_server_name: owner.map(|o| o.server_name).unwrap_or_default(),
+            same_host,
+        }))
+    }
+
+    async fn leave(
+        &self,
+        request: Request<pb::LeaveRequest>,
+    ) -> Result<Response<pb::ControlAck>, Status> {
+        let left = self
+            .enrollment
+            .leave(&request.into_inner().server_id)
+            .map_err(|e| Status::internal(format!("cannot clear the enrollment: {e}")))?;
+        Ok(if left {
+            accepted()
+        } else {
+            refused("this host is not enrolled with that server".to_owned())
+        })
     }
 
     async fn read_clock(
@@ -708,5 +774,23 @@ impl AgentControlService for AgentControl {
         Ok(Response::new(Box::pin(
             tokio_stream::wrappers::ReceiverStream::new(rx),
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_host;
+
+    #[test]
+    fn a_call_is_from_this_host_over_loopback_or_from_the_address_it_arrived_on() {
+        let at = |s: &str| Some(s.parse().unwrap());
+        assert!(same_host(at("127.0.0.1:5000"), at("127.0.0.1:27410")));
+        assert!(same_host(at("[::1]:5000"), at("[::1]:27410")));
+        assert!(same_host(at("10.0.0.5:5000"), at("10.0.0.5:27410")));
+        assert!(!same_host(at("10.0.0.7:5000"), at("10.0.0.5:27410")));
+        assert!(
+            !same_host(None, at("10.0.0.5:27410")),
+            "unknown is not ours"
+        );
     }
 }

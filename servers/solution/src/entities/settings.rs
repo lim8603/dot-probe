@@ -37,6 +37,11 @@ pub const DEFAULT_CHARGER_RATIO: f64 = 0.3;
 pub const CLOCK_WARN_MS: &str = "clock.warn_ms";
 /// And this far, an error.
 pub const CLOCK_ERROR_MS: &str = "clock.error_ms";
+/// This server's id, told to every agent it enrolls. Minted by the migration and never
+/// written through the API (not in `KNOWN`).
+pub const SERVER_ID: &str = "server.id";
+/// What another server's scan shows for a host enrolled here.
+pub const SERVER_NAME: &str = "server.name";
 /// What the clock watch uses when a row is missing.
 pub const DEFAULT_CLOCK_WARN_MS: u64 = 1_000;
 pub const DEFAULT_CLOCK_ERROR_MS: u64 = 5_000;
@@ -49,10 +54,13 @@ const KNOWN: &[(&str, Shape)] = &[
     (GATE_CHARGER_RATIO, Shape::Ratio),
     (CLOCK_WARN_MS, Shape::Millis),
     (CLOCK_ERROR_MS, Shape::Millis),
+    (SERVER_NAME, Shape::Name),
 ];
 
 /// Longest serial prefix accepted — a serial has to stay readable on a label.
 const MAX_PREFIX_LEN: usize = 40;
+/// Longest server name.
+const MAX_NAME_LEN: usize = 80;
 /// Largest duration setting: an hour.
 const MAX_MILLIS: u64 = 3_600_000;
 
@@ -64,6 +72,8 @@ enum Shape {
     Ratio,
     /// Whole milliseconds, `1..=`[`MAX_MILLIS`].
     Millis,
+    /// Non-blank string, trimmed, at most [`MAX_NAME_LEN`] characters.
+    Name,
 }
 
 /// One stored setting; `updated_by` is the account that last wrote it, `null` for a seeded value.
@@ -103,7 +113,12 @@ fn shape_of(key: &str) -> Option<Shape> {
 /// Normalise a value for its key, or say why it cannot be stored.
 fn normalise(shape: Shape, value: &Value) -> ApiResult<Value> {
     match shape {
-        Shape::Prefix => {
+        Shape::Prefix | Shape::Name => {
+            let max = if matches!(shape, Shape::Prefix) {
+                MAX_PREFIX_LEN
+            } else {
+                MAX_NAME_LEN
+            };
             let text = value
                 .as_str()
                 .map(str::trim)
@@ -111,9 +126,9 @@ fn normalise(shape: Shape, value: &Value) -> ApiResult<Value> {
                 .ok_or_else(|| {
                     ApiError::Validation("value must be a non-empty string".to_owned())
                 })?;
-            if text.chars().count() > MAX_PREFIX_LEN {
+            if text.chars().count() > max {
                 return Err(ApiError::Validation(format!(
-                    "value must be at most {MAX_PREFIX_LEN} characters"
+                    "value must be at most {max} characters"
                 )));
             }
             Ok(Value::String(text.to_owned()))
@@ -180,6 +195,27 @@ pub async fn clock_tolerance(pool: &PgPool) -> ApiResult<(u64, u64)> {
         read(CLOCK_WARN_MS, DEFAULT_CLOCK_WARN_MS),
         read(CLOCK_ERROR_MS, DEFAULT_CLOCK_ERROR_MS),
     ))
+}
+
+/// This server's `(id, name)` as its agents know it.
+///
+/// # Errors
+///
+/// Database errors, or a missing `server.id` row: enrolling under an invented id would split
+/// the site's hosts between two identities.
+pub async fn server_identity(pool: &PgPool) -> Result<(String, String), sqlx::Error> {
+    let rows: Vec<(String, Value)> =
+        sqlx::query_as("SELECT key, value FROM solution_settings WHERE key = ANY($1)")
+            .bind([SERVER_ID, SERVER_NAME])
+            .fetch_all(pool)
+            .await?;
+    let read = |key: &str| {
+        rows.iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| v.as_str().map(str::to_owned))
+    };
+    let id = read(SERVER_ID).ok_or(sqlx::Error::RowNotFound)?;
+    Ok((id, read(SERVER_NAME).unwrap_or_default()))
 }
 
 /// The stored value of a prefix key: what a batch uses when its body sends no
@@ -252,6 +288,8 @@ mod tests {
     #[test]
     fn only_known_keys_have_a_shape() {
         assert!(shape_of("batch.default_prefix.robot").is_some());
+        assert!(shape_of("server.name").is_some());
+        assert!(shape_of("server.id").is_none(), "the id is never written");
         assert!(shape_of("batch.default_prefix.anything").is_none());
     }
 

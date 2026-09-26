@@ -40,6 +40,17 @@ export interface components {
             host_address: string;
             host_name: string;
             os: string;
+            /**
+             * @description Enrolled with a server other than this one. Approving needs `take_over`; the agent
+             *     refuses otherwise (ADR-047 Amendment 2).
+             */
+            owned_elsewhere: boolean;
+            /**
+             * @description The server the host says it is enrolled with; `None` when none, or seen over mDNS only
+             *     (the record there is fixed at the agent's start).
+             */
+            owner_server_id?: string | null;
+            owner_server_name?: string | null;
             /** Format: int32 */
             protocol_version: number;
             /**
@@ -104,6 +115,11 @@ export interface components {
              *     the binding added later.
              */
             robot_instance_id?: string | null;
+            /**
+             * @description Move a host enrolled with another server to this one. Without it such a host is
+             *     refused with 409 naming its server: a person has to choose to take it.
+             */
+            take_over?: boolean;
         };
         /** @description One audit trail entry, as served by history endpoints. */
         AuditEntry: {
@@ -623,6 +639,8 @@ export interface components {
              * @description Round trip on the wire, milliseconds. The offset is off by at most half of it.
              */
             rtt_ms: number;
+            /** @description This server runs on this host; it serves time to the others (ADR-080). */
+            solution_host: boolean;
         };
         /** @description Every host's reading with the tolerance they are judged by. */
         HostClocks: {

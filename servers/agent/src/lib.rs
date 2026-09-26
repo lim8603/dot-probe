@@ -24,6 +24,7 @@
 #![deny(missing_docs)]
 
 pub mod discovery;
+pub mod enrollment;
 pub mod health;
 pub mod hostinfo;
 pub mod identity;

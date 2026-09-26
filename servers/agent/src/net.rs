@@ -10,6 +10,7 @@ use prost::Message as _;
 use tokio::net::UdpSocket;
 
 use crate::discovery::{Announcement, Probe, answer};
+use crate::enrollment::Enrollment;
 use crate::identity::AgentIdentity;
 use crate::{MAX_DATAGRAM_BYTES, PROTOCOL_VERSION};
 
@@ -24,6 +25,8 @@ pub fn announcement_to_proto(a: &Announcement) -> pb::AgentAnnouncement {
         os: a.identity.os.clone(),
         protocol_version: a.protocol_version,
         nonce: a.nonce.clone(),
+        owner_server_id: String::new(),
+        owner_server_name: String::new(),
     }
 }
 
@@ -53,11 +56,15 @@ pub fn probe_bytes(nonce: &str) -> Vec<u8> {
 /// When the socket cannot be opened. Read and write failures do not end the loop: if one
 /// ICMP rejection made the agent invisible for good, someone would have to go on site to
 /// fix it.
-pub async fn serve_discovery(identity: AgentIdentity, port: u16) -> io::Result<()> {
+pub async fn serve_discovery(
+    identity: AgentIdentity,
+    enrollment: std::sync::Arc<Enrollment>,
+    port: u16,
+) -> io::Result<()> {
     let socket = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
     socket.set_broadcast(true)?;
     tracing::info!(port, "agent: listening for discovery probes");
-    serve_discovery_on(socket, identity).await
+    serve_discovery_enrolled(socket, identity, enrollment).await
 }
 
 /// Runs [`serve_discovery`] on a socket that is already open.
@@ -70,6 +77,24 @@ pub async fn serve_discovery(identity: AgentIdentity, port: u16) -> io::Result<(
 ///
 /// Does not return. Read and write failures do not end the loop.
 pub async fn serve_discovery_on(socket: UdpSocket, identity: AgentIdentity) -> io::Result<()> {
+    serve_discovery_enrolled(
+        socket,
+        identity,
+        std::sync::Arc::new(Enrollment::in_memory()),
+    )
+    .await
+}
+
+/// [`serve_discovery_on`], answering with the server this host is enrolled with.
+///
+/// # Errors
+///
+/// Does not return. Read and write failures do not end the loop.
+pub async fn serve_discovery_enrolled(
+    socket: UdpSocket,
+    identity: AgentIdentity,
+    enrollment: std::sync::Arc<Enrollment>,
+) -> io::Result<()> {
     let mut buf = vec![0_u8; MAX_DATAGRAM_BYTES];
     loop {
         let (len, from) = match socket.recv_from(&mut buf).await {
@@ -83,7 +108,12 @@ pub async fn serve_discovery_on(socket: UdpSocket, identity: AgentIdentity) -> i
             tracing::debug!(%from, len, "agent: unreadable discovery probe, ignored");
             continue;
         };
-        let payload = announcement_to_proto(&answer(&identity, &probe)).encode_to_vec();
+        let mut reply = announcement_to_proto(&answer(&identity, &probe));
+        if let Some(owner) = enrollment.owner() {
+            reply.owner_server_id = owner.server_id;
+            reply.owner_server_name = owner.server_name;
+        }
+        let payload = reply.encode_to_vec();
         if payload.len() > MAX_DATAGRAM_BYTES {
             // Fragmented replies vanish silently on some sites; log it where it happens.
             tracing::error!(
