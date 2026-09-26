@@ -135,15 +135,17 @@ fn report_of(order_id: Uuid, body: serde_json::Value) -> Option<OrderStatusRepor
 }
 
 /// Deliver to `host` what the previous process committed but never delivered,
-/// in commit order, marking each delivered. Then announce the current status of
-/// every unfinished order `host` speaks for, and of every order an undelivered
-/// event belonged to, so an older event delivered here never has the last word.
-/// Returns `(republished, announced)`. No event rows are added: every state
-/// announced is already committed.
+/// marking each delivered, and announce the current status of every unfinished
+/// order `host` speaks for and of every order an undelivered event belonged to,
+/// so an older event delivered here never has the last word. Everything goes
+/// out in one `seq` order: a stream already open skips a `seq` at or below the
+/// highest it holds. Returns `(republished, announced)`. No event rows are
+/// added: every state announced is already committed.
 ///
 /// # Errors
 ///
-/// Any database error. What was delivered before it stays marked.
+/// Any database error, before anything is marked delivered; announcing again
+/// repeats only what a subscriber already treats as the same state.
 pub async fn announce(
     ledger: &Ledger,
     host: &mut QueuedHost,
@@ -163,18 +165,13 @@ pub async fn announce(
     .await?;
     let mut delivered = Vec::with_capacity(unsent.len());
     let mut touched = Vec::with_capacity(unsent.len());
+    let mut committed = Vec::new();
     for (seq, order_id, body) in unsent {
         touched.push(order_id);
         if let Some(report) = report_of(order_id, body) {
-            host.publish_committed(&report, seq);
+            committed.push((seq, report));
             delivered.push(seq);
         }
-    }
-    if !delivered.is_empty() {
-        sqlx::query("UPDATE ledger.order_events SET upstream_sent_at = now() WHERE seq = ANY($1)")
-            .bind(&delivered)
-            .execute(pool)
-            .await?;
     }
 
     let current: Vec<(Uuid, String, Option<i64>, Option<serde_json::Value>)> = sqlx::query_as(
@@ -192,16 +189,16 @@ pub async fn announce(
     .fetch_all(pool)
     .await?;
     let mut announced = 0;
+    let mut received = Vec::new();
     for (order_id, external_id, seq, body) in current {
         if let (Some(seq), Some(body)) = (seq, body) {
             if let Some(report) = report_of(order_id, body) {
-                host.publish_committed(&report, seq);
+                committed.push((seq, report));
                 announced += 1;
             }
         } else {
             // Accepted, never taken in: it stands where the receipt left it.
-            // `QueuedHost` never fails a report.
-            let _ = host.report_status(&OrderStatusReport::new(
+            received.push(OrderStatusReport::new(
                 external_id,
                 order_id,
                 HostOrderState::Received,
@@ -209,6 +206,21 @@ pub async fn announce(
             ));
             announced += 1;
         }
+    }
+    // Stable: an undelivered event goes before the same event announced.
+    committed.sort_by_key(|(seq, _)| *seq);
+    for (seq, report) in &committed {
+        host.publish_committed(report, *seq);
+    }
+    for report in &received {
+        // `QueuedHost` never fails a report.
+        let _ = host.report_status(report);
+    }
+    if !delivered.is_empty() {
+        sqlx::query("UPDATE ledger.order_events SET upstream_sent_at = now() WHERE seq = ANY($1)")
+            .bind(&delivered)
+            .execute(pool)
+            .await?;
     }
     Ok((delivered.len(), announced))
 }

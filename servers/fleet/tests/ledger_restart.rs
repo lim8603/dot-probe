@@ -654,3 +654,60 @@ async fn a_ledger_reached_late_restores_before_intake_opens() {
     .await;
     drop(handle);
 }
+
+/// Announcing goes out in `seq` order, whatever order the orders arrived in: a
+/// stream already open skips any `seq` at or below the highest it holds, so an
+/// order received earlier whose latest status committed later must not go
+/// first (review 2026-09-26-001 R1).
+#[tokio::test]
+async fn announcing_goes_out_in_ledger_order() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let (first, second) = (external_id(), external_id());
+    let (first_id, second_id) = (Uuid::new_v4(), Uuid::new_v4());
+    for (external, order_id) in [(&first, first_id), (&second, second_id)] {
+        ledger
+            .record_order(
+                &HostOrder::new(external, "A", "B", "tote").with_order_id(order_id),
+                "simulator",
+                "order_simulator",
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    // The later order's status commits first, the earlier order's after; one
+    // more of the later order's is left undelivered, last of all.
+    let mut seqs = Vec::new();
+    for (external, order_id, sent) in [
+        (&second, second_id, true),
+        (&first, first_id, true),
+        (&second, second_id, false),
+    ] {
+        let report = OrderStatusReport::new(external, order_id, HostOrderState::Processing, 0);
+        let (seq,): (i64,) = sqlx::query_as(
+            "INSERT INTO ledger.order_events (order_id, sim_time_ms, kind, body, upstream_sent_at) \
+             VALUES ($1, 0, 'OrderStatus', $2, CASE WHEN $3 THEN now() END) RETURNING seq",
+        )
+        .bind(order_id)
+        .bind(serde_json::to_value(&report).unwrap())
+        .bind(sent)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        seqs.push(seq);
+    }
+
+    let mut host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let mut rx = host.subscribe_status();
+    let (republished, announced) = ledger_restore::announce(&ledger, &mut host).await.unwrap();
+    assert_eq!((republished, announced), (1, 2));
+    let mut heard = Vec::new();
+    while let Ok(published) = rx.try_recv() {
+        heard.push(published.seq.unwrap());
+    }
+    assert_eq!(heard, [seqs[1], seqs[2], seqs[2]], "in ledger order");
+}
