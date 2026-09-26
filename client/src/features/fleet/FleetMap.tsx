@@ -55,6 +55,7 @@ import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
+import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot } from './fleetTypes';
 
 export interface FleetMapProps {
@@ -69,6 +70,10 @@ export interface FleetMapProps {
   /** Full state of the selected robot; the popup also shows battery and connection. */
   selectedRobot: Robot | null;
   /** Highest-grade active alarm on the selected robot; the popup's reason line. */
+  /** The held mission locking the selected robot, if any (TASK-169). */
+  selectedRobotHeld?: HeldMission | null;
+  /** Opens the held list in the operations panel. */
+  onOpenHeld?: () => void;
   selectedRobotAlarm?: AlarmLive | null;
   /** Zone id to occupancy; zones absent from the frame stay empty. */
   zoneStates?: Record<string, ZoneOccupancy>;
@@ -205,6 +210,8 @@ export default function FleetMap({
   selectedRobotId,
   selectedRobot,
   selectedRobotAlarm = null,
+  selectedRobotHeld = null,
+  onOpenHeld,
   zoneStates,
   equipmentStates,
   onSelectRobot,
@@ -724,6 +731,8 @@ export default function FleetMap({
               zoneLabel={zoneLabel}
               poseKnown={selectedMarker !== null}
               alarm={selectedRobotAlarm}
+              held={selectedRobotHeld}
+              onOpenHeld={onOpenHeld}
               onClose={() => onSelectRobot(null)}
               onStartSeeding={onStartSeeding}
               onClearSeed={onClearSeed}

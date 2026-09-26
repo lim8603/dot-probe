@@ -168,6 +168,8 @@
     "kpiUnit": "orders",
     "kpiOldest": "oldest {{min}} min",
     "kpiNone": "None",
+    "lock": "Payload hold",
+    "view": "View held order",
     "openInPanel": "Open in panel"
   },
   "status": {

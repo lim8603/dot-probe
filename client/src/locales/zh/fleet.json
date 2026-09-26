@@ -168,6 +168,8 @@
     "kpiUnit": "件",
     "kpiOldest": "最久 {{min}} 分钟",
     "kpiNone": "无",
+    "lock": "搬运物锁定",
+    "view": "查看异常等待订单",
     "openInPanel": "在运营面板中打开"
   },
   "status": {

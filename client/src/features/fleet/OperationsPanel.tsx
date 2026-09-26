@@ -21,6 +21,7 @@ import {
   DoneAll as MarkReadIcon,
   History as HistoryIcon,
   Info as InfoIcon,
+  Inventory2 as PackageIcon,
   ListAlt as OrderIcon,
   MoreHoriz as MoreIcon,
   SmartToy as RobotIcon,
@@ -211,6 +212,7 @@ export default function OperationsPanel({
   const isRoster = filter === 'robot';
   // Held missions stand like active alarms: a list of what is on now, not a timeline.
   const isHeld = filter === 'order' && statusFilter === 'held' && held !== null;
+  const heldRobots = useMemo(() => new Set((held ?? []).map((row) => row.robot_id)), [held]);
 
   // Material for one-line timeline messages: "who" resolves through the roster's serial.
   const robotName = useMemo(() => {
@@ -576,6 +578,11 @@ export default function OperationsPanel({
             robots={robots}
             selectedRobotId={selectedRobotId}
             onSelectRobot={onSelectRobot}
+            heldRobots={heldRobots}
+            onOpenHeld={() => {
+              onFilterChange('order');
+              onStatusFilterToggle('held');
+            }}
           />
         ) : isHeld ? (
           <HeldList
@@ -1027,10 +1034,15 @@ function RobotRoster({
   robots,
   selectedRobotId,
   onSelectRobot,
+  heldRobots,
+  onOpenHeld,
 }: {
   robots: Robot[];
   selectedRobotId: string | null;
   onSelectRobot: (robotId: string | null) => void;
+  /** Robots locked by a held mission (TASK-169). */
+  heldRobots: Set<string>;
+  onOpenHeld: () => void;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
@@ -1103,6 +1115,38 @@ function RobotRoster({
                   {robot.serialNumber ?? robot.robotId.slice(0, 8)}
                 </Typography>
                 {mark && <ModeTag mark={mark} color={markColor} />}
+                {heldRobots.has(robot.robotId) && (
+                  <Tooltip title={t('held.view')}>
+                    <Box
+                      component="span"
+                      role="button"
+                      data-roster-held
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenHeld();
+                      }}
+                      sx={{
+                        flex: 'none',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 0.375,
+                        px: 0.625,
+                        height: 17,
+                        borderRadius: 0.75,
+                        fontSize: fs.badge,
+                        fontWeight: 700,
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                        color: 'warning.dark',
+                        border: '1px solid',
+                        borderColor: 'warning.main',
+                      }}
+                    >
+                      <PackageIcon sx={{ fontSize: 11 }} />
+                      {t('held.lock')}
+                    </Box>
+                  </Tooltip>
+                )}
               </Stack>
               <Typography noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                 {runStateLabel(robot)}

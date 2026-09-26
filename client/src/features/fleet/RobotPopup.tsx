@@ -2,7 +2,9 @@ import { Box, Button, IconButton, Paper, Stack, Tooltip, Typography } from '@mui
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   BatteryStd as BatteryIcon,
+  ChevronRight as ChevronIcon,
   Close as CloseIcon,
+  Inventory2 as PackageIcon,
   Map as ZoneIcon,
   MyLocation as SeedIcon,
   Wifi as WifiIcon,
@@ -11,6 +13,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import type { AlarmLive, Robot } from './fleetTypes';
+import type { HeldMission } from './heldApi';
 import OverrideSwitch from './OverrideSwitch';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
@@ -31,6 +34,9 @@ export interface RobotPopupProps {
   poseKnown?: boolean;
   /** The robot's highest-grade active alarm; when present, a reason line is shown. */
   alarm?: AlarmLive | null;
+  /** The held mission locking this robot (TASK-169); a row leads to it. */
+  held?: HeldMission | null;
+  onOpenHeld?: () => void;
   onClose: () => void;
   /**
    * Starts setting the initial pose; the button is hidden when omitted (the caller decides RBAC).
@@ -73,6 +79,8 @@ export default function RobotPopup({
   zoneLabel,
   poseKnown = true,
   alarm = null,
+  held = null,
+  onOpenHeld,
   onClose,
   onStartSeeding,
   onClearSeed,
@@ -266,6 +274,38 @@ export default function RobotPopup({
             {poseKnown ? (zoneLabel ?? '—') : t('popup.poseUnknown')}
           </Typography>
         </Stack>
+        {/* Locked by a held mission: the robot takes no other work until a person acts on it there. */}
+        {held && (
+          <Tooltip title={onOpenHeld ? t('held.view') : ''}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              data-popup-held={held.mission_id}
+              role={onOpenHeld ? 'button' : undefined}
+              onClick={onOpenHeld}
+              sx={{
+                px: 1,
+                py: 0.75,
+                mx: -0.25,
+                borderRadius: 1.5,
+                cursor: onOpenHeld ? 'pointer' : 'default',
+                border: 1,
+                borderColor: 'warning.main',
+                bgcolor: alpha(theme.palette.warning.main, theme.palette.mode === 'dark' ? 0.12 : 0.07),
+              }}
+            >
+              <PackageIcon sx={{ fontSize: 15, color: 'warning.dark', flex: 'none' }} />
+              <Typography sx={{ fontSize: fs.caption, fontWeight: 700, color: 'warning.dark', flex: 'none' }}>
+                {t('held.lock')}
+              </Typography>
+              <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 600, ml: 'auto' }}>
+                {held.external_id}
+              </Typography>
+              {onOpenHeld && <ChevronIcon sx={{ fontSize: 14, color: 'probe.textFaint', flex: 'none' }} />}
+            </Stack>
+          </Tooltip>
+        )}
         <Stack direction="row" alignItems="center" spacing={1}>
           {offline ? (
             <WifiOffIcon sx={{ fontSize: 15, color: 'error.main' }} />

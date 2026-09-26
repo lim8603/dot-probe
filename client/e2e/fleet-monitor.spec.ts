@@ -1503,3 +1503,29 @@ test('held missions - settling elsewhere needs the place and sends it', async ({
     { path: `/missions/${HELD_ROWS[1].mission_id}/settle`, body: { outcome: 'elsewhere', place: 'P-7' } },
   ]);
 });
+
+test('held missions - a locked robot says so in the roster and its popup, and both lead to the list', async ({ page }) => {
+  await mockHeld(page, structuredClone(HELD_ROWS));
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  await page.locator('[data-chip="robot"]').click();
+  const roster = page.getByRole('listbox', { name: ko.filter.robot });
+  const locked = roster.getByRole('option', { name: /E2E-AMR-001/ });
+  await expect(locked.locator('[data-roster-held]')).toHaveText(ko.held.lock);
+
+  // Selecting the robot opens its map popup, which names the held order.
+  await locked.click();
+  const popupRow = page.locator(`[data-popup-held="${HELD_ROWS[0].mission_id}"]`);
+  await expect(popupRow).toContainText(HELD_ROWS[0].external_id);
+  await page.screenshot({ path: 'test-results/held-lock-map.png' });
+
+  await popupRow.click();
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.locator('[data-held]')).toHaveCount(3);
+
+  // The roster chip leads to the same list.
+  await page.locator('[data-chip="robot"]').click();
+  await roster.locator('[data-roster-held]').first().click();
+  await expect(opsPanel.locator('[data-held]')).toHaveCount(3);
+});

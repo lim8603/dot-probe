@@ -88,7 +88,11 @@ export default function KpiStrip({
       base.push(throughputCell(throughput, theme, t));
     }
     if (!rewindAt && held) {
-      base.push(heldCell(held, theme, t, onOpenHeld));
+      // Waiting on a person, it leads the strip, where a narrow window never clips it; at zero it
+      // stays quietly at the end.
+      const cell = heldCell(held, theme, t, onOpenHeld);
+      if (cell.hot) base.unshift(cell);
+      else base.push(cell);
     }
     return base;
   }, [kpi, throughput, rewindAt, held, onOpenHeld, theme, t]);

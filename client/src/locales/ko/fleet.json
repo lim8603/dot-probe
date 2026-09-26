@@ -168,6 +168,8 @@
     "kpiUnit": "건",
     "kpiOldest": "가장 오래 {{min}}분",
     "kpiNone": "없음",
+    "lock": "운반물 잠금",
+    "view": "예외 대기 주문 보기",
     "openInPanel": "운영 패널에서 열기"
   },
   "status": {

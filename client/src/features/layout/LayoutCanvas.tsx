@@ -155,6 +155,11 @@ export interface RobotMarker {
    * vocabulary as the five overlay kinds.
    */
   inService?: boolean;
+  /**
+   * The robot may carry the payload of a held mission and takes no other work until a person
+   * resumes or settles it (TASK-169). Drawn as a corner badge; the popup says it in words.
+   */
+  payloadHold?: boolean;
 }
 
 /**
@@ -454,6 +459,30 @@ function robotDiscSrc(
     `</svg>`;
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   discSrcCache.set(key, src);
+  return src;
+}
+
+/** Glyph of `package` (`Inventory2Outlined`), the payload icon. */
+const PACKAGE_PATHS = [
+  'M20 2H4c-1 0-2 .9-2 2v3.01c0 .72.43 1.34 1 1.69V20c0 1.1 1.1 2 2 2h14c.9 0 2-.9 2-2V8.7c.57-.35 1-.97 1-1.69V4c0-1.1-1-2-2-2m-1 18H5V9h14zm1-13H4V4h16z',
+  'M9 12h6v2H9z',
+];
+const PAYLOAD_BADGE_GRID = 30;
+const payloadBadgeCache = new Map<string, string>();
+
+/** Payload-hold corner badge: the `package` glyph on a warning square with the marker's edge colour. */
+function payloadBadgeSrc(fill: string, edge: string): string {
+  const key = `${fill}|${edge}`;
+  const cached = payloadBadgeCache.get(key);
+  if (cached) return cached;
+  const g = PAYLOAD_BADGE_GRID;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${g}" height="${g}" viewBox="0 0 ${g} ${g}">` +
+    `<rect x="1.5" y="1.5" width="${g - 3}" height="${g - 3}" rx="8" fill="${fill}" stroke="${edge}" stroke-width="3"/>` +
+    `<g transform="translate(6 6) scale(0.75)">${PACKAGE_PATHS.map((d) => `<path d="${d}" fill="#fff"/>`).join('')}</g>` +
+    `</svg>`;
+  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  payloadBadgeCache.set(key, src);
   return src;
 }
 
@@ -1143,7 +1172,7 @@ export default function LayoutCanvas({
         discSize / 2,
         offDuty,
       );
-      return [
+      const styles = [
         new Style({
           // The grid was rasterised at 2×, so one grid unit = one CSS px.
           image: new Icon({ src: discSrc, scale: 0.5, declutterMode: 'obstacle' }),
@@ -1164,6 +1193,21 @@ export default function LayoutCanvas({
           }),
         }),
       ];
+      if (marker.payloadHold) {
+        styles.push(
+          new Style({
+            image: new Icon({
+              src: payloadBadgeSrc(theme.palette.warning.main, dark ? '#1e1e1e' : '#fff'),
+              // 15 px on screen, at the disc's upper-right edge.
+              scale: 0.5,
+              displacement: [discSize / 2, discSize / 2],
+              declutterMode: 'none',
+            }),
+            zIndex: 1,
+          }),
+        );
+      }
+      return styles;
     });
     layer.changed();
     // `offLabel`: when the locale changes, the label word of disabled robots must be redrawn.

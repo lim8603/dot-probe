@@ -64,7 +64,7 @@ import {
   type HeldMission,
   type SettleOutcome,
 } from './heldApi';
-import { oldestHeldMinutes } from './heldText';
+import { hasRobot, oldestHeldMinutes } from './heldText';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
@@ -502,6 +502,14 @@ export default function FleetView() {
   }, [rewind.mode, dispatch]);
 
   // Map markers: only robots with a displayed pose (source !== 'unknown' narrows to 'live' | 'seed').
+  // Held missions are current state, not recorded for rewind: live only. Their robots are locked,
+  // which the roster, the popup and the map all read from this one map.
+  const liveHeld = frame || !live ? null : held;
+  const heldByRobot = useMemo(
+    () => new Map((liveHeld ?? []).filter(hasRobot).map((row) => [row.robot_id, row])),
+    [liveHeld],
+  );
+
   const markers = useMemo<RobotMarker[]>(
     () =>
       displayRobots.flatMap((robot) => {
@@ -520,10 +528,11 @@ export default function FleetView() {
             // Effective value carried by the frame (ADR-068). `undefined` is a rewind segment recorded
             // before this field existed and reads as enabled.
             inService: robot.enabled !== false,
+            payloadHold: heldByRobot.has(robot.robotId),
           },
         ];
       }),
-    [displayRobots],
+    [displayRobots, heldByRobot],
   );
 
   // Full state for the popup; markers carry only what drawing needs, so they lack battery and mode.
@@ -724,8 +733,6 @@ export default function FleetView() {
     dispatch(statusFilterToggled('held'));
     if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
   }, [dispatch, opsPanelCollapsed]);
-  // Live only: the list is current state, not recorded for rewind.
-  const liveHeld = frame || !live ? null : held;
   const heldSummary = useMemo(
     () => (liveHeld === null ? null : { count: liveHeld.length, oldestMin: oldestHeldMinutes(liveHeld, stripNowMs) }),
     [liveHeld, stripNowMs],
@@ -861,6 +868,8 @@ export default function FleetView() {
             selectedRobotId={selectedRobotId}
             selectedRobot={selectedRobot}
             selectedRobotAlarm={selectedRobotAlarm}
+            selectedRobotHeld={selectedRobot ? (heldByRobot.get(selectedRobot.robotId) ?? null) : null}
+            onOpenHeld={openHeld}
             zoneStates={zoneStates}
             equipmentStates={equipmentStates}
             onSelectRobot={handleSelectRobot}
