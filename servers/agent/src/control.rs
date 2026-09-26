@@ -524,7 +524,7 @@ impl AgentControlService for AgentControl {
                 }
                 Err(e) => {
                     tracing::warn!(%release_id, error = %e, "agent: install failed");
-                    install::report_failure(&tx, &e.to_string()).await;
+                    install::report_failure(&tx, &e).await;
                 }
             }
         });
@@ -679,7 +679,7 @@ impl AgentControlService for AgentControl {
                 }
                 Err(e) => {
                     tracing::error!(%package, error = %e, "agent: rollback failed");
-                    install::report_failure(&tx, &e.to_string()).await;
+                    install::report_failure(&tx, &e).await;
                 }
             }
         });

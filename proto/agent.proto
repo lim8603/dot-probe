@@ -267,6 +267,12 @@ message InstallProgress {
   probe.common.MessageEnvelope envelope = 1;
   InstallState state = 2;
   string message = 3;
+  // On an `INSTALL_FAILED` frame that is a safety refusal: the same three
+  // fields as `ControlAck`. Empty otherwise, and `message` is what the
+  // operator reads.
+  string reason_code = 4;
+  map<string, string> reason_params = 5;
+  uint32 retry_after_secs = 6;
 }
 
 enum InstallState {

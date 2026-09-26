@@ -35,7 +35,7 @@ use probe_proto::agent as pb;
 
 use crate::manifest::{CurrentInstall, InstallSite, Manifest, ManifestError, safe_entry_path};
 use crate::peers::client::PeerClient;
-use crate::peers::safety::{PeerAnswer, SafetyDecision, SafetyIntent, decide};
+use crate::peers::safety::{PeerAnswer, ReasonCode, SafetyDecision, SafetyIntent, decide};
 use crate::store::{ReleaseStore, StagedRelease, StoreError};
 use crate::supervise::{ManagedEntry, SuperviseError, Supervisor};
 use crate::trust::{self, TrustError, TrustedKeys};
@@ -56,6 +56,8 @@ pub enum InstallError {
         reason: String,
         /// Seconds until asking again.
         retry_after_secs: u32,
+        /// The refusal as a code and values, when the running software gave one.
+        code: Option<ReasonCode>,
     },
     /// The manifest cannot be followed.
     #[error(transparent)]
@@ -153,12 +155,14 @@ pub fn admit(known: bool, basis: SafetyBasis) -> Result<(), InstallError> {
                      machine it does not know yet — a person has to click (ADR-046 §3)"
                 .to_owned(),
             retry_after_secs: 0,
+            code: None,
         }),
         (false, SafetyBasis::Unstated) => Err(InstallError::Held {
             reason: "first install on this host and the command does not say who made the safety \
                      — set safety_basis"
                 .to_owned(),
             retry_after_secs: 0,
+            code: None,
         }),
     }
 }
@@ -420,10 +424,11 @@ async fn ask_before_replacing(peer: &PeerClient, package: &str) -> Result<(), In
         SafetyDecision::Hold {
             reason,
             retry_after_secs,
-            ..
+            code,
         } => Err(InstallError::Held {
             reason,
             retry_after_secs,
+            code,
         }),
         SafetyDecision::Proceed => Ok(()),
     }
@@ -475,14 +480,38 @@ async fn report(progress: &ProgressSink, state: pb::InstallState, message: &str)
             envelope: None,
             state: state as i32,
             message: message.to_owned(),
+            ..Default::default()
         }))
         .await;
 }
 
 /// Sends a failure as the last frame of the stream. Ending with a `Status` would lose how
-/// far the install got.
-pub async fn report_failure(progress: &ProgressSink, reason: &str) {
-    report(progress, pb::InstallState::InstallFailed, reason).await;
+/// far the install got. A safety hold also carries its retry hint and, when the software gave
+/// one, its code and values.
+pub async fn report_failure(progress: &ProgressSink, error: &InstallError) {
+    let _ = progress.send(Ok(failure_frame(error))).await;
+}
+
+fn failure_frame(error: &InstallError) -> pb::InstallProgress {
+    let mut frame = pb::InstallProgress {
+        envelope: None,
+        state: pb::InstallState::InstallFailed as i32,
+        message: error.to_string(),
+        ..Default::default()
+    };
+    if let InstallError::Held {
+        retry_after_secs,
+        code,
+        ..
+    } = error
+    {
+        frame.retry_after_secs = *retry_after_secs;
+        if let Some(code) = code {
+            frame.reason_code.clone_from(&code.code);
+            frame.reason_params = code.params.clone().into_iter().collect();
+        }
+    }
+    frame
 }
 
 async fn read_artifact(
@@ -787,6 +816,34 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// A hold the software gave a code for reaches the stream with it and its retry hint.
+    #[test]
+    fn a_coded_hold_carries_its_code_in_the_failure_frame() {
+        let frame = failure_frame(&InstallError::Held {
+            reason: "2 mission(s) under way".to_owned(),
+            retry_after_secs: 30,
+            code: Some(ReasonCode {
+                code: "fleet_busy".to_owned(),
+                params: [("missions".to_owned(), "2".to_owned())].into(),
+            }),
+        });
+        assert_eq!(frame.state, pb::InstallState::InstallFailed as i32);
+        assert!(
+            frame.message.contains("2 mission(s) under way"),
+            "{}",
+            frame.message
+        );
+        assert_eq!(frame.reason_code, "fleet_busy");
+        assert_eq!(
+            frame.reason_params.get("missions").map(String::as_str),
+            Some("2")
+        );
+        assert_eq!(frame.retry_after_secs, 30);
+
+        let plain = failure_frame(&InstallError::Unpack("bad zip".to_owned()));
+        assert!(plain.reason_code.is_empty() && plain.retry_after_secs == 0);
+    }
 
     /// Where a declared absence and not-reached part ways.
     #[test]

@@ -41,7 +41,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, Refusal};
 use crate::page::json_with_etag;
 
 /// Connect timeout for the agent control surface. A person is waiting on a button, so this is
@@ -367,12 +367,12 @@ async fn resolve_artifact(pool: &sqlx::PgPool, body: &InstallRequest, os: &str) 
 
 /// Reads a stream to its end. Failure is reported in the last frame.
 ///
-/// Both phases fail in the same shape, so the caller supplies only how to pull a reason out of a
-/// frame.
+/// Both phases fail in the same shape, so the caller supplies only how to read a failure out of
+/// a frame.
 async fn drain<T>(
     mut stream: tonic::Streaming<T>,
     phase: &str,
-    fail: impl Fn(&T) -> Option<String>,
+    fail: impl Fn(&T) -> Option<ApiError>,
 ) -> ApiResult<()> {
     loop {
         let next = stream.message().await.map_err(|e| {
@@ -383,8 +383,8 @@ async fn drain<T>(
             ))
         })?;
         let Some(frame) = next else { return Ok(()) };
-        if let Some(reason) = fail(&frame) {
-            return Err(ApiError::Conflict(format!("{phase} failed: {reason}")));
+        if let Some(error) = fail(&frame) {
+            return Err(error);
         }
     }
 }
@@ -430,7 +430,8 @@ pub(crate) async fn stage_and_install(
         })?
         .into_inner();
     drain(staging, "staging", |p: &pb::TransferProgress| {
-        (!p.error_message.is_empty()).then(|| p.error_message.clone())
+        (!p.error_message.is_empty())
+            .then(|| ApiError::Conflict(format!("staging failed: {}", p.error_message)))
     })
     .await?;
 
@@ -453,18 +454,33 @@ pub(crate) async fn stage_and_install(
             ))
         })?
         .into_inner();
-    drain(installing, "installing", |p: &pb::InstallProgress| {
-        (p.state == pb::InstallState::InstallFailed as i32).then(|| {
-            if p.message.is_empty() {
-                "the agent did not say why".to_owned()
-            } else {
-                p.message.clone()
-            }
-        })
-    })
-    .await?;
+    drain(installing, "installing", install_failure).await?;
 
     Ok(())
+}
+
+/// The error a failed install frame stands for. A safety refusal the software gave a code for
+/// answers 409 with that code, so the console can word it; any other failure is the agent's
+/// sentence.
+fn install_failure(p: &pb::InstallProgress) -> Option<ApiError> {
+    if p.state != pb::InstallState::InstallFailed as i32 {
+        return None;
+    }
+    let message = if p.message.is_empty() {
+        "installing failed: the agent did not say why".to_owned()
+    } else {
+        format!("installing failed: {}", p.message)
+    };
+    Some(if p.reason_code.is_empty() {
+        ApiError::Conflict(message)
+    } else {
+        ApiError::Refused(Box::new(Refusal {
+            message,
+            code: p.reason_code.clone(),
+            params: p.reason_params.clone().into_iter().collect(),
+            retry_after_secs: p.retry_after_secs,
+        }))
+    })
 }
 
 /// Remote operation routes.
@@ -565,7 +581,7 @@ async fn control_one(
     if !ack.accepted {
         // The agent knows why it refused (busy, safety condition unmet). Pass it through; rewording
         // it would lose what the operator has to wait for.
-        return Err(ApiError::Refused(Box::new(crate::error::Refusal {
+        return Err(ApiError::Refused(Box::new(Refusal {
             message: if ack.error_message.is_empty() {
                 "the software refused the request".to_owned()
             } else {
@@ -728,4 +744,52 @@ async fn install_one(
     // refreshes the host's existing rows.
     observe(&state.pool, &target).await?;
     current(&state, target.instance_id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(message: &str, code: &str) -> pb::InstallProgress {
+        pb::InstallProgress {
+            state: pb::InstallState::InstallFailed as i32,
+            message: message.to_owned(),
+            reason_code: code.to_owned(),
+            reason_params: [("missions".to_owned(), "2".to_owned())].into(),
+            retry_after_secs: 30,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_coded_install_hold_answers_as_a_refusal_with_its_code() {
+        let Some(ApiError::Refused(refusal)) = install_failure(&failed("held: busy", "fleet_busy"))
+        else {
+            panic!("a coded hold must be a refusal");
+        };
+        assert_eq!(refusal.code, "fleet_busy");
+        assert_eq!(
+            refusal.params.get("missions").map(String::as_str),
+            Some("2")
+        );
+        assert_eq!(refusal.retry_after_secs, 30);
+        assert!(
+            refusal.message.contains("held: busy"),
+            "{}",
+            refusal.message
+        );
+    }
+
+    #[test]
+    fn other_install_frames_keep_the_sentence_or_pass() {
+        assert!(matches!(
+            install_failure(&failed("unpacking the release: bad zip", "")),
+            Some(ApiError::Conflict(m)) if m.contains("bad zip")
+        ));
+        let progress = pb::InstallProgress {
+            state: pb::InstallState::InstallExtracting as i32,
+            ..Default::default()
+        };
+        assert!(install_failure(&progress).is_none());
+    }
 }
