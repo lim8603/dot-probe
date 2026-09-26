@@ -298,6 +298,91 @@ Solution 은 이미 전체 에이전트를 관리한다(TASK-194 · 에이전트
 | 서비스 상태 기록 | `BeginService` · 정지 상태 변화 · 월드 설치 때 `note_service` — R3 인계 요청이 이 값을 싣는다 |
 | 적재물 기한 앵커(TASK-194 T0 남은 것) | 벽시계 앵커를 DB `now()` 기준으로 — 다른 호스트로 승격해도 호스트 시계 차이가 기한에 들어가지 않게 |
 
+## 15. R4 코드 설계 (#219 · Master 승인 대기)
+
+**실사 (#219)** — Fleet `serve.rs` 에 신호 처리가 없고 `serve()` 는 gRPC · HTTP 를 `select!` 로 끝까지 돌린다. `ledger.end_run` 은 있지만 부르는 곳이 없다. outbox 는 채널을 닫고 비울 수단이 없다. 에이전트 `supervise.stop` 은 강제 종료뿐이고(`control.rs` Stop · Restart, `install.rs` 세 곳이 같은 함수), 하위 축은 order-sim 만 구현한다(루프백 평문 21091). Windows 에서 `CTRL_SHUTDOWN_EVENT` 는 서비스만 받으므로, 에이전트의 자식 프로세스인 Fleet 은 OS 종료 때 신호를 받지 못한다 — D6 의 RPC 경로가 Windows 의 실제 정지 경로다.
+
+```mermaid
+sequenceDiagram
+  participant S as Solution 콘솔
+  participant A as 에이전트
+  participant F as Fleet
+  participant L as 원장
+  S->>A: Control(STOP · RESTART) 또는 설치 중 옛 버전 정지
+  A->>F: QuerySafety(intent)
+  F-->>A: safe · reason (미션 수행 중이면 거부 — 결정 Q1)
+  A->>F: RequestStop(grace_secs) — 선택 RPC
+  alt 구현함 · accepted
+    F-->>A: accepted
+    F->>F: 종료 시퀀스(아래)
+    F->>L: end_run(clean = true)
+    F-->>A: 프로세스 종료
+    A->>A: grace 안에 끝났으면 그대로 · 넘으면 강제 종료
+  else UNIMPLEMENTED · 거부 · 무응답
+    A->>F: 강제 종료(지금과 같다)
+  end
+```
+
+**Fleet 종료 시퀀스 — 입구 둘, 몸통 하나**
+
+| 순서 | 무엇 | 코드 자리 |
+|---|---|---|
+| 입구 | OS 신호(Ctrl-C · Unix SIGTERM/SIGINT · Windows Ctrl-Break/Close) 또는 `RequestStop` → 같은 트리거 하나 | `bin/serve.rs` `shutdown_signal()` · 하위 축 서비스 |
+| ① | 단계 = `stopping` — 접수 닫음(gRPC `UNAVAILABLE` · `POST /orders` 503, R2 관문 재사용) · `GET /status` 는 계속 답함 | `BootPhase::Stopping` |
+| ② | 관제 루프에 `Shutdown` — 진행 중 틱을 마치고 새 할당 없이 마지막 스냅샷을 outbox 에 넘긴 뒤 outbox 를 닫는다. 로봇에는 명령하지 않는다(D4) | `ServerCommand::Shutdown(oneshot)` |
+| ③ | outbox 작성자가 남은 것을 커밋하고 끝날 때까지 기다린다 | `ledger_outbox` 작성자 `JoinHandle` |
+| ④ | 녹화 구간 · 타임라인 색인 닫기(있으면) | recorder · index 핸들 |
+| ⑤ | `end_run(epoch)` — `stopped_at` · `clean = true` | `ledger.rs` |
+| ⑥ | 리스너 닫고 종료(tonic `serve_with_shutdown` · axum `with_graceful_shutdown`) | `serve.rs` `serve()` |
+| 기한 | ①~⑥ 전체를 단조 시계로 잰다. `RequestStop` 의 `grace_secs` 가 있으면 그보다 2 s 짧게, 없으면 `FLEET_SHUTDOWN_DEADLINE_SECS`(기본 20). 넘으면 그대로 끝낸다 → `stopped_at` 이 비어 다음 부팅이 비정상 종료로 본다 | — |
+
+- Redis 복사(`ledger_stream`)는 기다리지 않는다 — 복구 원천이 아니고(§1) 다음 부팅의 작성자가 이어 복사한다.
+
+**Fleet 하위 축 (`ManagedSoftwareService`)** — 루프백 평문 `FLEET_PEER_ADDR`(기본 `127.0.0.1:21062`, ADR-057 대역 · order-sim 선례).
+
+| RPC | Fleet 의 답 |
+|---|---|
+| `QuerySafety` | 결정 Q1 |
+| `Alive` | `ready` = 단계가 인계 대기 이상(②) · `detail` = 단계 이름 · `stopping` 이면 `ready = false` |
+| `PushHostHealth` | 받는다 · 메모리 90 % · 디스크 5 % 경고 로그(order-sim 과 같은 문턱) · 마지막 수신 시각을 남긴다(PROP-003 「Fleet 생존 관측」의 재료) |
+| `RequestStop`(신설 · 선택) | 받으면 종료 시퀀스 시작 · `accepted = true` 를 곧바로 답한다 |
+
+**에이전트** — `supervise.stop` 을 「정상 정지 요청 → grace 안에 끝나기를 기다림 → 넘으면 강제 종료」로 바꾼다. 하위 축이 없거나(`peer_port = 0`) `UNIMPLEMENTED` · 거부 · 무응답이면 지금처럼 곧바로 강제 종료한다. Stop · Restart · 설치 세 곳이 모두 이 함수를 탄다. grace 는 매니페스트 데이터 `stop_grace_secs`(기본 30 · ADR-048 「나머지는 데이터」). 이전 에이전트가 띄운 프로세스(핸들 없이 pid 만 앎)는 pid 존재를 폴링해 기다린다.
+
+**계약 변경 (`managed_sw.proto` · ADR-048 Am.1)** — 필수 셋 + **선택 하나**.
+
+```proto
+// Optional. "Stop the way you stop cleanly, then exit." Answer at once; the
+// agent waits up to grace_secs for your process to exit and kills it after
+// that. Not implementing it is an answer: UNIMPLEMENTED means an immediate
+// kill, as before.
+rpc RequestStop(StopRequest) returns (StopAck);
+
+message StopRequest {
+  string request_id = 1;
+  string package_name = 2;
+  Intent intent = 3;
+  uint32 grace_secs = 4;
+}
+message StopAck {
+  string request_id = 1;
+  bool accepted = 2;   // false = kill me now
+  string detail = 3;
+}
+```
+
+- 옛 계약으로 만든 타사 SW 는 tonic 이 알아서 `UNIMPLEMENTED` 를 돌려주므로 바뀌는 것이 없다. order-sim 은 구현하지 않고 둔다 — 「선택 RPC 를 빼도 된다」의 실물 증거가 된다.
+
+**결정 (Master)**
+
+| # | 질문 | 권고 |
+|---|---|---|
+| Q1 | Fleet 의 `QuerySafety` — 언제 「지금 멈춰도 된다」인가 | **미션을 수행 중인 로봇이 있으면 거부**(「진행 중 미션 N건 — 솔루션을 먼저 정지하세요」 · 재시도 30 s). 한가하거나 예외 대기뿐이면 허용. 주문은 원장이 지키지만 멈추면 로봇이 받은 경로 끝에서 서고 교통 예약이 사라진다. 정상 경로는 PROP-003 정지 순서(솔루션 정지 → Released → Fleet 정지)이고, 급하면 developer 의 강제 종료가 이미 있다 |
+| Q2 | 계약 변경 모양 | 위 `RequestStop` + 매니페스트 `stop_grace_secs` · ADR-048 Am.1 로 기록 |
+| Q3 | Windows 서비스 래퍼(Fleet 을 서비스로 등록해 OS 종료 신호를 받기) | **R13(정전 · UPS)로 미룬다** — 지금 배포 형상은 에이전트의 자식 프로세스이고, 그 경로는 `RequestStop` 이 덮는다 |
+
+**게이트** — Fleet: 루프 `Shutdown` 이 outbox 를 비우고 끝남 · `stopping` 에서 접수 거절 · `RequestStop` → `fleet_runs.clean = true` · 기한 초과 시 `clean = false` 남음. 에이전트: 가짜 하위 축(구현 / `UNIMPLEMENTED` / 무응답) 셋에서 정상 종료 · 강제 종료 갈림(`tests/lower_axis.rs`). 드릴: 로컬 스택에서 `RequestStop` 으로 멈춘 뒤 재기동 → 비정상 종료 알람 없음 · kill 뒤 재기동 → 알람 있음. fmt · clippy · 전 스위트(`PROBE_REQUIRE_DB=1`).
+
 ## 7. 결정 (Master)
 
 | # | 결정 | 권고 |
