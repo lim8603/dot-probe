@@ -1574,10 +1574,12 @@ impl FleetCore {
 
     /// Put the reserved world in place if nothing runs on the current one and no
     /// idle robot must first be moved onto the new network. Returns whether it did.
+    /// With no current world nothing runs on one, so it goes in at once: work
+    /// brought back by a restart waits on the world, not the other way round.
     pub fn try_swap_world(&mut self, inputs: &[RobotInput]) -> bool {
         if self.reserved_world.is_none()
-            || !self.swap_blockers().is_empty()
-            || self.needs_parking(inputs)
+            || (self.world.is_some()
+                && (!self.swap_blockers().is_empty() || self.needs_parking(inputs)))
         {
             return false;
         }
@@ -8334,6 +8336,25 @@ mod tests {
         assert_eq!(core2.held(), &before);
         assert!(core2.unclaimed.is_none(), "not work to reclaim");
         assert!(!takes_new_work(&mut core2, carrier));
+    }
+
+    /// A fleet that restarted without a world takes the world it is handed at
+    /// once, although restored work is under way: that work has no world to
+    /// finish on, so waiting for it would refuse every new order meanwhile.
+    #[test]
+    fn a_restarted_fleet_without_a_world_takes_one_at_once() {
+        let (core1, _host, carrier, _delivery) = transport_past_the_pickup();
+        let mut core2 = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(line_world().0)),
+            Box::new(BasicTrafficManager::new()),
+        );
+        core2.restore(through_the_ledger(&core1, &[]));
+        assert!(!core2.swap_blockers().missions.is_empty());
+        let (graph, zones) = line_world();
+        core2.reserve_world(parts_of(graph, zones));
+        core2.begin_tick(&[input(carrier, 10.0, 0.0, true)]);
+        assert!(!core2.world_reserved(), "installed at once");
     }
 
     /// The ledger's rows bring back the order, its missions and a lossy robot's
