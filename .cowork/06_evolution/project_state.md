@@ -80,7 +80,7 @@
 
 > 다음 세션이 바로 시작할 수 있도록 1~3개 우선 행동만 남긴다.
 
-**▶ 다음 (#218 마감 · 스케줄 확정)** = ② **TASK-193 R4 종료 시퀀스**(D6 확정: Fleet 이 Ctrl-C · SIGTERM · Windows 서비스 정지로 종료 시퀀스 = 접수 닫기 · outbox 비우기 · `end_run` · 기한 / 에이전트는 `managed_sw.proto` 에 선택 RPC 「정상 정지 요청」 → `UNIMPLEMENTED` 면 강제 종료 · Fleet 이 하위 축 `QuerySafety` · `Alive`(준비됨 = ② 이상) · `PushHostHealth` 구현 · 외부 업체 계약 = ADR-048 개정 판단) → **R12** 같은 호스트 재기동 · 반복 죽음 감지(에이전트) → ③ PROP-002 D1~D3(번갈아) ④ TASK-195 P1~P4 ⑤ TASK-169 나머지(S5 = 디자인 요청 29 회신 뒤 · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
+**▶ 다음 (#218 마감 · 스케줄 확정)** = ② **TASK-193 R4 종료 시퀀스**(D6 확정: Fleet 이 Ctrl-C · SIGTERM · Windows 서비스 정지로 종료 시퀀스 = 접수 닫기 · outbox 비우기 · `end_run` · 기한 / 에이전트는 `managed_sw.proto` 에 선택 RPC 「정상 정지 요청」 → `UNIMPLEMENTED` 면 강제 종료 · Fleet 이 하위 축 `QuerySafety` · `Alive`(준비됨 = ② 이상) · `PushHostHealth` 구현 · 외부 업체 계약 = ADR-048 개정 판단) → **R12** 같은 호스트 재기동 · 반복 죽음 감지(에이전트) → ③ PROP-002 D1~D3(번갈아) ④ TASK-195 P1~P4 ⑤ TASK-169 나머지(**S4b 조작 입구 = 미션**(#219) → S5 콘솔(디자인 요청 29 회신 반입 `777ef5d2`) · `policy_json` · 「다시 운반」) ⑥ TASK-194 T1~T4 ⑦ TASK-193 이중화(R7 · R10 · R11 · R13 · R14 · R8 드릴 = `fleet-backup` 도커 + 에이전트) ⑧ TASK-195 P5~P7(Master 실물 PC 뒤) · 뒤 = TASK-191 · 192 · PROP-002 D4/D6 · PROP-003 정지 순서 둘째 조각(R4 · R12 와 한 길) · PROP-004 = MS-014(트리거 = 첫 현장 파일럿).
 
 상시 —
 💬 **비교 · 배포 · 관제 규칙은 묶어서 나중에 = B60** (Master #198) — 기본 기능이 어느 정도 완료되면 한 번에 재검토한다.
@@ -219,6 +219,8 @@
 ---
 
 ## 최근 승인된 결정
+
+**#219 (2026-09-26)**: **예외 대기 = 주문(집계) + 미션(개별) 두 층 · 조작 입구 = 미션 · 결합 그룹으로 번지는 범위는 `CouplingConstraint`**(군집 = 단체줄넘기 — 그룹 전체 · 릴레이 · 독립 = 그 미션만) — Master 모델 · TASK-169 설계 §2-b · S4b.
 
 **#218 (2026-09-26)**: **`StreamOrderStatus` 에 원장 `seq` 싣기 = Master 승인**(→ S0-g · `after_seq` 재개) · **순서 = TASK-169 먼저, PROP-003 둘째 조각은 그 뒤**(Master 위임 → AI 판단: 주문 유실과 무관 · 탈출구 있음 · 전제가 B44 · B46 · B87 과 한 뿌리). · **재시작 = 부팅 시퀀스 하나 · 종료 시퀀스 하나**(TASK-193 D1~D5 · 인계는 Fleet 이 Solution 에 청함 · 종료 때 로봇에 명령 안 함 · 인계 기한 30 s · 현장 구성은 기한 뒤에도 진행 안 함) · **이중화**(H1 active-standby · H2 자동 전환 옵션 기본 off · H3 비동기 복제 금지 · H4 다수결 리스 · 잃으면 멈춤(이중화 구성만) · DB 배치 a/b · W1 감시자 = Solution + 에이전트 · W2 뒤처진 동안만 보류 · W3 옛 활성은 대기로만) · **시간 동기화 = 에이전트 담당 · 허용 오차는 Solution 설정 · 에이전트는 기본 구성** · **ADR-078 주행 서버 Linux + PREEMPT_RT**(할당 · 잠금 제한 · EtherCAT > CANopen > CAN · RT 기본값은 RT 타겟에서만 자동) · **D6 정지 경로 = OS 신호 + 에이전트의 선택 정상 정지 RPC**.
 
