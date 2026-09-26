@@ -150,15 +150,21 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
             result
         };
 
+        let result = if result.rows_affected() == 0 {
+            add_reported_install(pool, frame, managed).await?
+        } else {
+            result
+        };
+
         if result.rows_affected() == 0 {
-            // Reported something the ledger does not have. Do not create it — that would
-            // make discovery registration and the approval gate meaningless. Do not drop
-            // it silently either: it signals that an operator has something to approve.
+            // Not a signed catalog build for this host's OS, or another build of a family
+            // the host already has a row for. Left out, but not silently: someone has a
+            // release to publish or a row to look at.
             tracing::info!(
                 host = %frame.host_name,
                 package = %managed.package_name,
                 version = %managed.version,
-                "agent reports software that is not in the ledger — approval pending?"
+                "agent reports software that is not in the ledger and is no catalog build for this host"
             );
         }
         applied += result.rows_affected();
@@ -187,6 +193,57 @@ pub async fn apply_frame(pool: &PgPool, frame: &pb::HealthReport) -> Result<u64,
     }
 
     Ok(applied)
+}
+
+/// Adds the row for software an approved agent runs that the ledger lacks — an install
+/// from the console, or one a person made at the site.
+///
+/// What the agent runs is the ledger's truth. The approval gate is for hosts (ADR-047):
+/// only an agent already in the ledger adds rows, and only for a catalog build of the
+/// reported family and version for the agent's own OS, so nothing unsigned gets a row. A
+/// family the host already has a row for is not added twice. The row takes its host from the
+/// agent row, inherits its organization, and keeps the restart option the agent runs with.
+async fn add_reported_install(
+    pool: &PgPool,
+    frame: &pb::HealthReport,
+    managed: &pb::ManagedSoftware,
+) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO sw_instances
+            (artifact_id, host_name, host_address, host_kind, robot_instance_id, equipment_id,
+             agent_instance_id, source, state, installed_at, last_seen_at, restart_policy)
+         SELECT a.id, ag.host_name, ag.host_address, ag.host_kind, ag.robot_instance_id,
+                ag.equipment_id, ag.id, 'Discovered', $1, now(), now(), $5
+           FROM sw_instances ag
+           JOIN sw_release_artifacts agent_build ON agent_build.id = ag.artifact_id
+           JOIN sw_packages p ON p.name = $3
+           JOIN sw_releases r ON r.package_id = p.id AND r.version = $4
+           JOIN sw_release_artifacts a ON a.release_id = r.id AND a.os = agent_build.os
+          WHERE ag.agent_id = $2
+            AND NOT EXISTS (
+                SELECT 1
+                  FROM sw_instances si
+                  JOIN sw_release_artifacts sa ON sa.id = si.artifact_id
+                  JOIN sw_releases sr ON sr.id = sa.release_id
+                 WHERE si.agent_instance_id = ag.id AND sr.package_id = p.id)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(state_label(managed.state))
+    .bind(&frame.agent_id)
+    .bind(&managed.package_name)
+    .bind(&managed.version)
+    .bind(restart_policy_label(managed.restart_policy))
+    .execute(pool)
+    .await
+}
+
+/// The ledger value of a restart option on the wire; an unstated one is the default.
+fn restart_policy_label(raw: i32) -> &'static str {
+    match pb::RestartPolicy::try_from(raw) {
+        Ok(pb::RestartPolicy::RestartOff) => "off",
+        Ok(pb::RestartPolicy::RestartOnFailureRollback) => "on_failure_rollback",
+        _ => "on_failure",
+    }
 }
 
 /// Whether the fingerprint in the ledger disagrees with the machine this frame

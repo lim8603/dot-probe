@@ -417,3 +417,110 @@ async fn an_agent_holding_another_restart_option_is_a_drift() {
             .is_empty()
     );
 }
+
+/// Software an approved agent runs that the ledger lacks gets its row under that agent: the
+/// catalog build for the agent's OS, the agent's host, an inherited organization and the
+/// option the agent runs with. A second frame adds nothing more, and software that is no
+/// catalog build stays out.
+#[tokio::test]
+async fn software_an_approved_agent_runs_gets_its_row() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (agent_key, host, _, _, _, _) = two_versions(&fx).await;
+    let family = name("order-sim");
+    let build = seed_artifact(&fx, &family, "3.1.0").await;
+    let report = frame(
+        &agent_key,
+        &host,
+        vec![
+            pb::ManagedSoftware {
+                package_name: family.clone(),
+                version: "3.1.0".to_owned(),
+                state: pb::SoftwareState::SoftwareRunning as i32,
+                restart_policy: pb::RestartPolicy::RestartOff as i32,
+                ..Default::default()
+            },
+            pb::ManagedSoftware {
+                package_name: name("not-in-catalog"),
+                version: "0.0.1".to_owned(),
+                state: pb::SoftwareState::SoftwareRunning as i32,
+                ..Default::default()
+            },
+        ],
+    );
+
+    apply_frame(&fx.pool, &report).await.unwrap();
+    apply_frame(&fx.pool, &report).await.unwrap();
+
+    let rows: Vec<(uuid::Uuid, String, String, String, bool)> = sqlx::query_as(
+        "SELECT i.artifact_id, i.host_name, i.state, i.restart_policy,
+                i.agent_instance_id = ag.id AND i.organization_id IS NULL
+           FROM sw_instances i
+           JOIN sw_instances ag ON ag.agent_id = $1
+          WHERE i.agent_instance_id = ag.id AND i.artifact_id = $2",
+    )
+    .bind(&agent_key)
+    .bind(build)
+    .fetch_all(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(
+            build,
+            host.clone(),
+            "Running".to_owned(),
+            "off".to_owned(),
+            true
+        )]
+    );
+
+    let outsiders: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sw_instances i
+           JOIN sw_instances ag ON ag.id = i.agent_instance_id
+          WHERE ag.agent_id = $1",
+    )
+    .bind(&agent_key)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        outsiders, 2,
+        "the fleet row and the added one, nothing for the unknown family"
+    );
+}
+
+/// A host no person approved adds nothing, however valid the build it reports.
+#[tokio::test]
+async fn an_unapproved_agent_adds_no_rows() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let family = name("order-sim");
+    let build = seed_artifact(&fx, &family, "3.1.0").await;
+    let stranger = format!("agent-{}", uuid::Uuid::new_v4().simple());
+    apply_frame(
+        &fx.pool,
+        &frame(
+            &stranger,
+            &name("host"),
+            vec![pb::ManagedSoftware {
+                package_name: family,
+                version: "3.1.0".to_owned(),
+                state: pb::SoftwareState::SoftwareRunning as i32,
+                ..Default::default()
+            }],
+        ),
+    )
+    .await
+    .unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM sw_instances WHERE artifact_id = $1")
+        .bind(build)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+}
