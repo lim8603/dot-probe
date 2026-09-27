@@ -761,6 +761,41 @@ sequenceDiagram
 - **드릴** `r11b_failover.py` — R11a 의 DB 둘(동기 복제 · 호스트에 게시) + R10b-2 의 관제 둘 + Solution: ① A 활성 · 목록을 관제가 켬 → 감시자 `synchronous` ② DB-B 를 죽임 → A 가 리스 안에 목록을 비움 · A 의 DB 쓰기가 돌아옴 · 감시자 `behind` · 알람 ③ DB-B 복귀 → A 가 목록을 켬 · `synchronous` · 알람 내림 ④ 응답받은 쓰기 N 건 뒤 관제 A 를 죽임 → B 가 청해 DB-B 를 승격 · 응답받은 쓰기 N/N · B 는 대기가 없어 `behind` · 알람.
 
 - **R11b 결과(#226)** — `00e1072b` `replication.rs`(`SyncGuard` · `decide` · `spawn_protection_alarms`) · 갱신이 한 표에 닿으면 맞춤(`PairKeeping` 에 가드) · 승격 직후 마이그레이션 전 `release_if_alone` · 관제 알람 내리기(`ClearFleetAlarm` · `AlarmCleared` 출처 `fleet`) · `fleet_standby_lost` 콘솔 문구 3 언어 · 지킴이 전용 연결. **곁가지 결함(R10b-1 부터)**: 갱신 한 번 안에 DB 질의(대기 상태 읽기 · 맞추기)가 들어 있어 DB 가 느리면 감시자가 허락해도 가드를 넘겨 리스를 잃었다 → 두 질의에 갱신 주기 절반의 예산(넘기면 대기 = `Unknown` · 맞추기는 다음 갱신). 테스트 = 답하지 않는 DB 로 세 리스 길이(옛 코드 `Unconfirmed` 실패 확인). 드릴 `e45bc67d` `r11b_failover.py` 17/17: A 가 목록을 켬(`*` · `fleet_b:sync`) → DB-B 죽음 → A 가 비움 · 쓰기 계속 · 감시자 `behind` → DB-B 복귀 0.6 s 에 다시 동기 → 응답받은 쓰기 20 건 뒤 관제 A 죽음 → **B 가 4.6 s 에 승격** · 20/20 · 설치가 B 에 켜 둔 목록을 마이그레이션 전에 비움. 변이(`release_if_alone` 끔) = 4d · 4e 실패 — 이 드릴의 마이그레이션은 쓸 것이 없어 B 가 멈추지는 않았지만, 새 버전 마이그레이션이면 지킴이가 돌기 전이라 승격한 채 멈춘다. 〔함정〕 드릴 DB 주소 `localhost` = Windows 가 `::1` 부터 시도해 새 연결마다 약 2 s(127.0.0.1 에만 게시) — 이 지연이 위 결함을 드러냈다. 남은 한계 = 「보호 없음」은 타임라인 알람이고 활성 알람 패널에는 서지 않는다(R6 콘솔).
+**R11c 설계(#227)** — 옛 주 DB 복귀(D-4). 실사: ① 옛 주 DB 는 전환 뒤에도 **쓸 수 있는 주 DB** 로 남아 있다(관제 A 는 대기로 서고 감시자 · 박동이 막으므로 쓰지 않는다 — 보호는 되지만 짝은 대기 없는 단독이다) ② `pg_promote()` 는 **타임라인 번호를 올린다** — 새 주 DB 의 타임라인이 옛 주 DB 보다 크다 ③ 에이전트에는 DB 개념이 없고(관리 대상 = 매니페스트의 프로세스), Solution 에는 알람 저장소가 없다(알람은 관제 타임라인) ④ 호스트 설정은 Solution 이 쥐고 에이전트에 내린다(시간 역할 ADR-080 선례 · 「설정은 Solution 서버에」).
+
+```mermaid
+sequenceDiagram
+  participant S as Solution<br/>(짝 행 · DB 역할)
+  participant GA as 에이전트 A<br/>(옛 주 호스트)
+  participant DA as DB A — 주 · 타임라인 1
+  participant DB as DB B — 주 · 타임라인 2
+  participant FB as 관제 B (활성)
+  S->>GA: SetDatabaseRole(내 DB · 상대 DB 주소 · 제어 방식) — 한 번, 에이전트가 저장
+  loop 주기(5 s) — Solution 이 없어도 돈다
+    GA->>DA: 복구 중? · 타임라인
+    GA->>DB: 복구 중? · 타임라인
+    Note over GA: 둘 다 주 DB 이고 상대 타임라인 > 내 것<br/>= 내가 옛 주 DB
+  end
+  GA->>DA: 멈춤
+  GA->>DA: pg_rewind(원천 = DB B) · 실패하면 pg_basebackup
+  GA->>DA: standby.signal · primary_conninfo = DB B → 시작
+  DA-->>DB: 스트리밍 복제로 붙음
+  GA->>DB: 복귀 기록 한 행(방식 · 갈라진 위치 · 버린 바이트)
+  FB->>DB: 갱신마다 새 복귀 기록을 읽음
+  FB-->>FB: 알람 fleet_db_rejoined · SyncGuard 가 동기 목록을 켬
+```
+
+| # | 무엇 | 권고 |
+|---|---|---|
+| C1 | **누가 알아채나** | **에이전트가 DB 사실만으로** — 두 DB 가 모두 주 DB(`pg_is_in_recovery() = false`)이고 상대의 타임라인(`pg_walfile_name(pg_current_wal_lsn())` 앞 8자리 — 승격 직후에도 맞다)이 **더 크면** 내 DB 가 옛 주 DB 다. 관제 · 하위 축(ADR-048 외부 계약)을 거치지 않는다. 타임라인이 같으면(둘 다 승격 = 진짜 분할) 손대지 않고 사람에게(아래 C4 알람). 상대에 닿지 않으면 아무것도 하지 않는다 |
+| C2 | **설정 자리** | **Solution 짝 행**에 호스트마다 DB 주소(관리 계정)를 두고, 짝 호스트의 에이전트에 `SetDatabaseRole` 로 내린다(시간 역할과 같은 모양 · 에이전트는 저장해 두고 Solution 이 없어도 판정) — 복귀는 전환 뒤, Solution 이 없을 수도 있는 때에 일어난다 |
+| C3 | **DB 를 멈추고 켜는 법** | 기본 = 호스트의 PostgreSQL 서비스(Windows 서비스 이름 · systemd 유닛)와 `pg_ctl` · `pg_rewind` · `pg_basebackup`(설치의 bin 경로) · **덮어쓰기** = 명령 넷(`stop` · `start` · `rewind` · `basebackup`)을 역할에 직접 적을 수 있다(드릴의 도커 · 현장의 다른 설치) |
+| C4 | **버린 범위 기록 · 알람** | 에이전트가 되감기 **전에** 옛 주 DB 의 끝 위치를 읽고, `pg_rewind` 출력의 갈라진 위치와 함께 **새 주 DB 원장**에 한 행(`ledger.db_rejoins` — 호스트 · 방식 · 갈라진 위치 · 버린 바이트 · 시각)을 쓴다. 활성 관제가 갱신 때 새 행을 보면 알람 `fleet_db_rejoined`(버린 바이트 > 0 이면 경고 — 응답 전 쓰기가 버려졌다). 원장에 두는 까닭 = 복제되어 다음 전환 뒤에도 남고, 알람을 올리는 관제가 이미 읽는 곳이다. 되감기 · 다시 받기가 모두 실패하거나 C1 의 분할이면 에이전트가 같은 표에 `failed` 행을 남기려 하고, 못 남기면 로그 · 건강 보고 상세로 |
+| C5 | **안전** | 되감기는 옛 주 DB 의 쓰기를 버린다. 판정 근거는 C1 의 타임라인뿐이고, 그 상태가 되려면 감시자와 대기가 모두 활성 A 의 침묵에 동의해 B 를 승격했어야 한다(A 는 이미 가드로 멈췄다). 추가 조건: 판정을 **연속 두 주기** 같게 본 뒤에만 멈춘다(승격 직후 흔들림) |
+| C6 | **드릴** | R11b 드릴 뒤에 이어 붙인다: ⑤ DB-A 가 옛 주 DB 로 남은 것을 확인 → 에이전트 A 기동(드릴용 역할 = 도커 명령 덮어쓰기) → 되감기로 B 의 대기가 됨 · 복귀 기록 · 알람 · 동기 목록 켜짐 → ⑥ 관제 A 재기동(대기) · 쓰기 N 건 → 관제 B 를 죽임 → **A 가 다시 승격** · 전환 전후 `order_events.seq` 가 이어지고 응답받은 쓰기 유실 0 |
+
+- 범위 밖: 짝 관리 화면(R6) · 설치가 복제를 처음 세우는 것(D-1 · R9) · 로봇 쪽.
+
 - **설치 설정(R9)** — `wal_log_hints = on` 은 **설정 파일에**(`-c` 만 주면 `pg_rewind` 의 단독 모드 복구가 끈 채로 기록해 되감기를 거절) · `wal_keep_size`(옛 주 DB 가 공통 체크포인트까지의 WAL 을 재활용하면 되감기 불가 → 다시 받기) · `pg_basebackup --checkpoint=fast`(기본값은 체크포인트를 기다려 17 MB 에 35 s) · 복제 접속 `pg_hba` 줄 · 동기 목록은 대기가 붙은 **뒤에** 켠다(처음부터 켜면 이미지 초기화 쓰기가 멈춘다).
 
 ## 7. 결정 (Master)
