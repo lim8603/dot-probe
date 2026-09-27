@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#225)** — 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #225 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b Done · R15 ◐ · 다음 = R11c(§20) → R17 설명서 또는 R9 배포 문서 · R5 드릴 · R6 콘솔 |
+| 상태 | **In Progress (#227)** — 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
@@ -689,7 +689,7 @@ flowchart LR
 | R10b-1 | 감시자 — 짝 표 · 리스 행 · `Renew` / `Claim` · 관제 클라이언트(박동 없이 감시자 표만으로 먼저) | Solution 스위트 · 두 프로세스 |
 | R10b-2 | 관제 ↔ 관제 박동(망 둘) · V2 · V3 다수결 | 단위 · 두 프로세스 |
 | R11b ✅ #226 | 승격(D-2) · 대기를 잃음(D-3) · 뒤처짐 보고(V4) — §20 결과 | 단위 5 · 통합 1 · 드릴 `r11b_failover.py` 17/17 |
-| R11c | 복귀(D-4) — 에이전트 | 드릴(전환 전후 `seq` 연속 · 유실 0) |
+| R11c ✅ #227 | 복귀(D-4) — 에이전트 · Solution 역할 내리기 · 관제 알람 — §20 결과 | 단위 10 · 통합 5 · 드릴 `r11c_rejoin.py` 30/30 |
 
 **결정할 것 (Master)**
 
@@ -795,6 +795,9 @@ sequenceDiagram
 | C6 | **드릴** | R11b 드릴 뒤에 이어 붙인다: ⑤ DB-A 가 옛 주 DB 로 남은 것을 확인 → 에이전트 A 기동(드릴용 역할 = 도커 명령 덮어쓰기) → 되감기로 B 의 대기가 됨 · 복귀 기록 · 알람 · 동기 목록 켜짐 → ⑥ 관제 A 재기동(대기) · 쓰기 N 건 → 관제 B 를 죽임 → **A 가 다시 승격** · 전환 전후 `order_events.seq` 가 이어지고 응답받은 쓰기 유실 0 |
 
 - 범위 밖: 짝 관리 화면(R6) · 설치가 복제를 처음 세우는 것(D-1 · R9) · 로봇 쪽.
+- **결정(Master #227 「승인」)** — C1~C6 권고 그대로. 저장소는 SQLite 없이 JSON 한 장(Master 질문 「에이전트에 sqlite?」 → 역할은 문서 한 장 · 이력은 원장) · 대신 에이전트 상태 파일 전부를 원자적 쓰기로(`f5501589` — 제자리 덮어쓰기라 정전 때 관리 목록 · 신원이 잘릴 수 있었다).
+- **R11c 결과(#227)** — `83a082a4` 에이전트(`dbrole` 판정 · 두 번 확인 · LSN · `pg_rewind` 출력 · 명령 기본값 + 덮어쓰기 · 역할 저장 / `dbwatch` 5 s 확인 · 멈춤 → 되감기 → 안 되면 다시 받기(기본 명령이면 옛 파일을 옆으로 옮기고 실패하면 되돌림) → 시작 · 새 주 DB 에 기록 · 실패는 한 번 기록하고 역할이 다시 올 때까지 멈춤 · 분할은 상대 DB 에 `failed`) · proto `SetDatabaseRole` · `3c90edb8` 관제(`0007_db_rejoins` · 갱신 경로 밖 5 s 태스크 · 알람을 보낸 뒤 `alarmed_at` · `fleet_db_rejoined` + `variant=failed` 3 언어) · `453d9fc2` Solution(`0089` 호스트마다 DB · `PUT /fleet-pairs/{id}/databases` · 단건 GET · 비밀번호 가림 · 분마다 재시도 — 서브에이전트). 테스트: 에이전트 단위 7 · 입구 1 · 관제 통합 1(표시 호출을 빼는 변이로 실패 확인) · Solution 통합 3 · 단위 3(방향 변이로 실패 확인). **드릴 `b066fdc2` `r11c_rejoin.py` 30/30** — R11b 17 단계 뒤: 옛 주 DB 에 응답받지 못할 쓰기(동기 목록이 사라진 대기를 기다림) → 에이전트 A 가 역할을 받고 두 확인(10 s) 뒤 **1.6 s 에 되감기** · 버린 WAL 12,440 바이트 기록 · 관제 B 알람 · B 가 목록을 켜 동기 · 감시자 `synchronous` → 관제 A 재기동(대기) · 관제 B 죽음 → **A 가 5.4 s 에 다시 승격** · `seqs` 30/30 이 쓴 순서대로 한 번씩(seq 1..76 — 승격마다 시퀀스가 앞서 기록된 만큼 건너뜀) · 첫 전환의 응답받은 쓰기 20/20 · 응답받지 못한 쓰기는 어디에도 없음. 드릴의 DB 는 컨테이너라 멈춤은 `docker stop --signal SIGINT`(PostgreSQL 빠른 종료 — 기본 SIGTERM 은 사라진 대기를 기다리는 세션이 끝나기를 기다린다).
+- 남은 한계 — DB 비밀번호가 Solution 원장에 평문 JSONB(응답에서만 가림 · 현장은 `.pgpass` 를 권장할지 R9) · 짝을 지워도 에이전트에 종료 역할을 보내지 않음(지우기 전에 `PUT {}`) · 되감기 쪽 자동 전환에서 버린 바이트에는 커밋 아닌 WAL(체크포인트 등)도 섞인다 · 드릴에 에이전트 B · 다시 받기 경로는 없다(되감기가 성공).
 
 - **설치 설정(R9)** — `wal_log_hints = on` 은 **설정 파일에**(`-c` 만 주면 `pg_rewind` 의 단독 모드 복구가 끈 채로 기록해 되감기를 거절) · `wal_keep_size`(옛 주 DB 가 공통 체크포인트까지의 WAL 을 재활용하면 되감기 불가 → 다시 받기) · `pg_basebackup --checkpoint=fast`(기본값은 체크포인트를 기다려 17 MB 에 35 s) · 복제 접속 `pg_hba` 줄 · 동기 목록은 대기가 붙은 **뒤에** 켠다(처음부터 켜면 이미지 초기화 쓰기가 멈춘다).
 
@@ -849,7 +852,7 @@ D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 �
 | R10b-1 ✅ #225 | 감시자 리스(Solution `FleetWitnessService` · 짝 표 · 관제 `FLEET_HA_DB=replicated` · 승격 D-2) — §20 결과 | Solution 단위 · 통합 · authz · 관제 감시자 테스트 |
 | R10b-2 ✅ #226 | 관제 ↔ 관제 박동(망 둘) · 다수결 V2 · V3 · 대기 쪽 W2 확인 — §20 결과 | 단위 5 · 통합 2 · 드릴 `r10b_votes.py` 13/13 |
 | R11a ✅ #225 | 동기 복제 드릴 환경 — DB 둘 · 수동 승격 · 대기 멈춤 · 되감기 복귀 실측(§20 결과) | `r11_replication.py` 16/16 |
-| R11b ✅ #226 · R11c | 승격 · 대기를 잃음 · 뒤처짐 보고(관제) ✅ · 옛 주 DB 자동 복귀(에이전트) — §20 | 두 DB 드릴 `r11b_failover.py` 17/17 · R11c = 전환 전후 `seq` 연속 · 유실 0 |
+| R11b ✅ #226 · R11c ✅ #227 | 승격 · 대기를 잃음 · 뒤처짐 보고(관제) ✅ · 옛 주 DB 자동 복귀(에이전트) ✅ — §20 | 두 DB 드릴 `r11b_failover.py` 17/17 · `r11c_rejoin.py` 30/30(되돌아 전환 · `seq` 순서 · 유실 0) |
 | R12 ✅ | 같은 호스트 재기동 먼저(창 안 N 번) · 반복 죽음 감지와 격리 — **Done(#219)** §16 결과 | 죽는 항목을 넣은 드릴 |
 | R13 | 정전 — UPS 신호 → OS 종료 → 종료 시퀀스가 Windows 서비스 종료 시간 안에 끝남 · 두 대 동시 부팅 | 드릴 |
 | R15 ◐ #223 | 버전이 다른 짝 — **Done(`d071256c`)**: K1 대기는 마이그레이션 없이 원장에 닿고(`Ledger::reach` · 아무도 마이그레이션하지 않은 원장만 예외) 리스를 얻은 뒤 마이그레이션 · K2 모르는 마이그레이션 무시(`ignore_missing`) + 규칙(coding_convention 「관제 원장 마이그레이션」) · K3 `0006_ledger_compat`(`min_reader`) · 대기가 못 읽으면 리스를 잡지 않고 `standby_incompatible`(`GET /status` · 하위 축 `Alive` ready=false) · K4 읽지 못한 주문 알람 `fleet_unreadable_orders` · K6 `fleet_version_switched`(콘솔 문구 3 언어). **#224 `3e9474ea`**: K4 뒤쪽 = `GET /orders/unreadable`(미완료 주문을 행마다 복원처럼 읽어 못 읽는 것 — 읽는 버전이면 비어 있다) · `POST /orders/{id}/settle-unreadable`(예외 대기 정리와 같은 본문 · 전달 = 완료 `settled_by_person` · 그 밖 = 실패 새 사유 `unreadable_record` · proto `END_REASON_UNREADABLE_RECORD` · 원장 기록기로 보고 + 조치 → 상위에 감) · 콘솔 자리 = 디자인 요청 33. **남음**: K5 업데이트 순서 안내(R9 배포 문서 · 콘솔) · 짝 관리 화면(업그레이드 중 · 확정 · 되돌리기 — R6 디자인 요청) · R8 드릴 「B 만 새 버전」 | 원장 스위트(`ledger_versions` 3 · 새 버전이 마이그레이션한 원장에 옛 코드는 `VersionMissing` 실패 확인 · 호환 검사 변이 확인) |

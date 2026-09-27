@@ -61,9 +61,10 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #227 | 2026-09-27 | 리뷰 004 처리(짝의 리스 길이는 하나 · 감시자 입구 mTLS · 주석 흔적) · TASK-193 R11c 옛 주 DB 자동 복귀(에이전트 타임라인 판정 · 되감기 · Solution DB 역할 · `fleet_db_rejoined` · 드릴 30/30) · 에이전트 상태 파일 원자적 쓰기 · REQ-016 | — (본문 = project_state 최근 3) | session_2026-09-27_005.md |
 | #226 | 2026-09-27 | 디자인 반입(요청 33 · 32 맞춤 · 🧭 열셋) · 리뷰 003 처리(읽지 못한 주문 이중 정리 · 주석 · `serve` 없는 빌드) · TASK-193 R10b-2 관제 간 박동(드릴 13/13) · R11b 동기 목록 맞추기 · 전환 드릴 17/17 · 「DB 느리면 리스 잃음」 결함 · REQ-014 · 015 · B90 관제 짝 여럿 · R17 설명서(Master) | — (본문 = project_state 최근 3) | session_2026-09-27_004.md |
 | #225 | 2026-09-27 | TASK-193 R10 설계(§19 · R10a 지금 / R10b 감시자 리스는 R11 과 함께 · Master 승인) · R10a 멈춤 울타리(루프 박동 · 종료 코드 4) · 클라이언트 주소 둘(Solution · order-sim · 로봇 · 콘솔) · 드릴 `--builtin` 30/30 + 루프 멈춤 단계 · ADR-081 #225 개정(D8) | — (본문 = project_state 최근 3) | session_2026-09-27_003
-| #224 | 2026-09-27 | 리뷰 002 실결함 셋(승인 순서 · Solution 역할 인증서 `solution-client.crt` · 대기 표면 먼저 바인드) · TASK-193 R16 전환 알람 `fleet_failover`(드릴 23/23) · R15 K4 읽지 못한 주문 정리 API(`unreadable_record`) · 문자열 줄 이음 복구 · 디자인 요청 33 · REQ-013 | — (본문 = project_state 최근 3) | session_2026-09-27_002.md |
+| #224 | 2026-09-27 | 리뷰 002 실결함 셋(승인 순서 · Solution 역할 인증서 `solution-client.crt` · 대기 표면 먼저 바인드) · TASK-193 R16 전환 알람 `fleet_failover`(드릴 23/23) · R15 K4 읽지 못한 주문 정리 API(`unreadable_record`) · 문자열 줄 이음 복구 · 디자인 요청 33 · REQ-013 | [#227 하베스트 이관분](#227-하베스트-이관분) | session_2026-09-27_002.md |
 | #223 | 2026-09-27 | 리뷰 요청 REQ-008 ~ 012 · TASK-193 R8 이중화 드릴(대기 하위 축 · `respawn_exit_codes` ADR-048 Am.4 · 발견 소켓 상속) · 리뷰 기준점 규칙 · 리뷰 001 실결함 넷(리스 단조 시계 · 시간 동기화 성공 판정 · 예외 대기 조치 커밋 뒤 응답 · 소속 토큰) · 버전이 다른 짝 정책(ADR-077 Am.1) · R15 대부분 | [#226 하베스트 이관분](#226-하베스트-이관분) | session_2026-09-27_001.md |
 | #222 | 2026-09-26 | 오늘 업무일지 · 링크드인 요약(대화) · 디자인 회신 31 · 32 반입(계약 둘 · 29 · 30 · 🧭 둘 archive `arc-69`~`72`) · TASK-193 R7 원장 활성 리스 · ⓪ 대기 · 리스 상실 = 종료 · 드릴 둘 · ADR-081(부팅 · 종료 · 이중화 · ADR-077 개정) | `## #225 하베스트 이관분` | session_2026-09-26_005.md |
 | #221 | 2026-09-26 | TASK-195 P3 · P4 + REQ-007 리뷰 실결함 4 · ADR-079 Am.1 · TASK-169 백엔드 전부(S4b~S6 · 현장 옵션 · 다시 운반 · 원장 집계) · TASK-194 T1 · T3(ADR-080) · 에이전트 등록 ADR-047 Am.2 · Docker 티어 둘 | `#224 하베스트 이관분` | session_2026-09-26_004.md |
@@ -5101,3 +5102,19 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### AI 핸드오프 메모 — #223
 
 - **#223 (2026-09-27)** — REQ-008 ~ 012 · TASK-193 R8 Done · 리뷰 001 실결함 넷(`64dbc051` · `463425fa` · `f7b8d270` · `72f3e455`) · R15 ◐(`d071256c`) · ADR-077 Am.1 · ADR-047 Am.2 개정 · ADR-081 D7 개정. 모두 커밋 · 푸시(`[skip ci]`). **다음 = TASK-193 R16 전환 알람**(`fleet_failover` — 되찾기가 끝난 시점 · 직전 · 새 호스트 · 공백 시간 · 되찾은 주문 · 예외 대기로 간 주문 · 같은 호스트도) → **R15 나머지**(읽지 못한 주문을 예외 대기에 세워 사람이 정리 · 미션 없는 예외 대기 항목이 필요) · R10 자동 전환. R15 의 K5 업데이트 순서 안내 = R9 배포 문서 · 짝 관리 화면 = R6 디자인 요청 · 「B 만 새 버전」 드릴 = R8 드릴 확장(새 마이그레이션을 가진 두 번째 빌드가 필요). 리뷰 클론 대기 = REQ-011(기준점 `6709e2ea`) · REQ-012(`72f3e455`). 드릴 = `python deploy/drills/r8_redundancy.py`.
+
+## #227 하베스트 이관분
+
+> project_state 최근 3 세션 규칙(R1)으로 #227 에 옮긴 #224 원문.
+
+### 핵심 필드 「상태」 칸 — #224 · #223 · #222 · #219 게이트
+
+**#224(2026-09-27)**: fleet 533 · order-sim 66 · agent 147 · Solution 등록 · 발견 · 시간 역할 11(`PROBE_REQUIRE_DB=1`) · `probe-tls` 17 · fmt · clippy(fleet · agent · solution · order-sim · tls · host-interface) `-D warnings` · 워크스페이스 `cargo check --all-features` · tsc · eslint · vitest 379 · R8 드릴 23/23 / **#223(2026-09-27)**: fleet + agent 658 · agent 139(`PROBE_REQUIRE_DB=1`) · fmt · clippy fleet · agent `-D warnings` · R8 드릴 22/22(Windows + `fleet-redundancy` 컨테이너) / **#222(2026-09-26)**: fleet 519(`PROBE_REQUIRE_DB=1`) · clippy fleet `-D warnings` · tsc · eslint · vitest 379 · R7 드릴 둘(두 프로세스 · DB 정지) / **#219**: fmt · clippy `-D warnings` · fleet 494 · Solution 385(`PROBE_REQUIRE_DB=1`) · agent 123 · order-sim 66 · tsc · eslint · vitest 376 · e2e 134(L2 때) · `cargo deny` licenses · bans · sources ok · 로컬 스택 드릴(R4 · R12)
+
+### 현재 작업 스트림 — #224
+
+- **#224** — 리뷰 002(GPT-6 · REQ-011/012) 실결함 셋: R1 `cdd5bcc9`(승인 = 검사 → 트랜잭션 행 삽입 → 등록 → 토큰) · R2 `4c81c63e`(Master 「인증서에 역할 표시」 — `solution-client.crt` URI SAN `urn:probe:role:solution` · 에이전트는 mTLS 에서 그 인증서의 `Enroll` 만 · 로컬 `deploy/certs` 재발급) · R3 `31fe25d7`(대기 표면 · 하위 축 먼저 바인드) · **TASK-193 R16** `d8a6f2cd` · `8b9a6cb6`(`fleet_failover` · `Serving` 에 처음 닿을 때 · 공백은 박동 주기만큼 길 수 있다 · 드릴 3e') · **R15 K4** `3e9474ea`(`GET /orders/unreadable` · `POST /orders/{id}/settle-unreadable` · 사유 `unreadable_record` · proto 12) · 곁가지 `9a32f8d3`(셸이 뭉갠 문자열 줄 이음) · 디자인 요청 33 · REQ-013. 〔함정〕 heredoc · `python -c` 로 넘긴 소스의 `\` 가 바뀐다 → Write 로 스크립트 · raw 문자열은 백슬래시로 끝날 수 없다 · 대체 문자열에 앵커 끝 줄을 빠뜨리면 함수 머리가 사라진다(컴파일이 잡음).
+
+### AI 핸드오프 메모 — #224
+
+- **#224 (2026-09-27)** — 리뷰 002 처리(실결함 3 · 옛 코드 실패 확인 R1 · R2) · TASK-193 R16 Done · R15 K4 뒷부분 Done · 모두 커밋(`[skip ci]` · 푸시 전). **다음 = TASK-193 R10 자동 전환**(Solution 감시자 리스 · 하트비트 망 둘) 또는 R5 드릴 · R9 배포 문서(K5 업데이트 순서 포함). 리뷰 클론 대기 = REQ-013(기준점 `3e9474ea`). 디자인 회신 대기 = 33(읽지 못한 주문 자리). **로컬 `deploy/certs` 는 `solution-client.crt` 가 필요하다**(`probe-cert-issue --reissue`) — 없으면 로컬 스택이 기동을 멈춘다.
