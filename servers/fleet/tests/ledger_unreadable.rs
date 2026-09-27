@@ -1,6 +1,6 @@
-//! Unfinished orders this fleet cannot read (TASK-193 K4): the ledger keeps a
-//! record another fleet version wrote, nobody drives it, and a person settles
-//! it over HTTP — the order ends in the ledger, the act is recorded and the
+//! Unfinished orders this fleet cannot read: the ledger keeps a record
+//! another fleet version wrote, nobody drives it, and a person settles it
+//! over HTTP — the order ends in the ledger, the act is recorded and the
 //! upstream is told.
 //!
 //! ```bash
@@ -159,6 +159,46 @@ async fn ended(pool: &PgPool, id: Uuid) -> (String, Option<String>, Option<Strin
     .unwrap()
 }
 
+/// Two people settle the unreadable order `id` at once: one wins, the other
+/// is told it is no longer one to settle, and the ledger keeps the winner's
+/// ending with one settle act.
+async fn settle_twice_at_once(port: u16, token: &str, pool: &PgPool, id: Uuid) {
+    let path = format!("/orders/{id}/settle-unreadable");
+    let (first, second) = tokio::join!(
+        call(
+            port,
+            "POST",
+            &path,
+            r#"{"outcome":"delivered"}"#,
+            Some(token)
+        ),
+        call(
+            port,
+            "POST",
+            &path,
+            r#"{"outcome":"returned_to_origin"}"#,
+            Some(token)
+        ),
+    );
+    let mut statuses = [first.0, second.0];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 404], "{first:?} {second:?}");
+    let winner = if first.0 == 200 {
+        ("completed", "settled_by_person", "destination")
+    } else {
+        ("failed", "unreadable_record", "origin")
+    };
+    assert_eq!(
+        ended(pool, id).await,
+        (
+            winner.0.into(),
+            Some(winner.1.into()),
+            Some(winner.2.into()),
+            1
+        )
+    );
+}
+
 /// A fleet on `ledger` with a running tick loop and its HTTP surface;
 /// returns the port and the upstream it reports to.
 async fn serve_fleet(ledger: &Ledger) -> (u16, QueuedHost) {
@@ -202,6 +242,7 @@ async fn a_person_settles_an_order_the_fleet_cannot_read() {
     };
     let (returned, returned_ext) = unreadable_row(&pool).await;
     let (delivered, delivered_ext) = unreadable_row(&pool).await;
+    let (raced, _) = unreadable_row(&pool).await;
 
     let (port, host) = serve_fleet(&ledger).await;
     let token = token();
@@ -290,6 +331,8 @@ async fn a_person_settles_an_order_the_fleet_cannot_read() {
             1
         )
     );
+
+    settle_twice_at_once(port, &token, &pool, raced).await;
 
     let (status, body) = call(port, "GET", "/orders/unreadable", "", Some(&token)).await;
     assert_eq!((status, body.as_str()), (200, "[]"));

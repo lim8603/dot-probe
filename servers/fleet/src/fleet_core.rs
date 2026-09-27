@@ -806,6 +806,9 @@ pub struct FleetCore {
     /// Held missions a person sent on to another place, under way again until
     /// they arrive and their order ends there.
     redirects: BTreeMap<MissionId, Redirect>,
+    /// Unreadable orders a person already settled: the ledger still lists one
+    /// until its ending commits, so a second settle must be refused here.
+    settled_unreadable: HashSet<Uuid>,
     /// Why each failed task failed, noted when the failure lands and read when
     /// its mission ends.
     failure_causes: HashMap<Uuid, EndReason>,
@@ -972,6 +975,7 @@ impl FleetCore {
             mission_robot: HashMap::new(),
             held: BTreeMap::new(),
             redirects: BTreeMap::new(),
+            settled_unreadable: HashSet::new(),
             failure_causes: HashMap::new(),
             failed_unstarted: HashSet::new(),
             endings: HashMap::new(),
@@ -5129,12 +5133,13 @@ impl FleetCore {
     }
 
     /// Settle by hand an unfinished order the ledger kept but this fleet could
-    /// not read, so it never drove it (TASK-193 K4): delivered completes it,
-    /// anything else fails it as [`HostEndReason::UnreadableRecord`], and the
-    /// upstream is told. Returns where the payload is.
+    /// not read, so it never drove it: delivered completes it, anything else
+    /// fails it as [`HostEndReason::UnreadableRecord`], and the upstream is
+    /// told. Returns where the payload is.
     ///
     /// # Errors
-    /// [`HoldError::NotHeld`] when the core holds the order: it was read.
+    /// [`HoldError::NotHeld`] when the core holds the order (it was read) or a
+    /// person already settled it.
     pub fn settle_unreadable(
         &mut self,
         order_id: Uuid,
@@ -5146,6 +5151,7 @@ impl FleetCore {
             .records()
             .iter()
             .any(|r| r.order().id().as_uuid() == order_id)
+            || !self.settled_unreadable.insert(order_id)
         {
             return Err(HoldError::NotHeld);
         }
