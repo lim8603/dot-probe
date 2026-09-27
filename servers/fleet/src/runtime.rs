@@ -320,8 +320,10 @@ pub struct FleetRuntime {
     /// Set while the boot waits for its solution's handover.
     handover: Option<HandoverWait>,
     /// A failover to raise once the robots' reclaim is over.
+    #[cfg(feature = "serve")]
     failover: Option<crate::ledger::Failover>,
     /// The beat the fleet loop keeps for the lease holder, in a redundant pair.
+    #[cfg(feature = "serve")]
     loop_beat: Option<crate::lease::LoopBeat>,
     /// Set once the shutdown sequence has begun.
     closing: bool,
@@ -552,7 +554,9 @@ impl FleetRuntime {
             stop: None,
             serving: None,
             handover: None,
+            #[cfg(feature = "serve")]
             failover: None,
+            #[cfg(feature = "serve")]
             loop_beat: None,
             closing: false,
             world_hash: None,
@@ -1148,6 +1152,7 @@ impl FleetRuntime {
     /// The boot sequence's watches: a failover to raise once this run serves,
     /// and the handover deadline.
     fn watch_boot(&mut self) {
+        #[cfg(feature = "serve")]
         self.raise_failover_once_served();
         let Some(wait) = &mut self.handover else {
             return;
@@ -1175,10 +1180,12 @@ impl FleetRuntime {
 
     /// Raise `failover` once this run serves: after the handover and the
     /// robots' reclaim, when the orders no robot reclaimed are known.
+    #[cfg(feature = "serve")]
     pub fn expect_failover(&mut self, failover: crate::ledger::Failover) {
         self.failover = Some(failover);
     }
 
+    #[cfg(feature = "serve")]
     fn raise_failover_once_served(&mut self) {
         if self.failover.is_none() || self.run_state().phase != crate::wire::BootPhase::Serving {
             return;
@@ -1470,11 +1477,13 @@ impl FleetRuntime {
     }
 
     /// Have the fleet loop keep `beat` for the lease holder.
+    #[cfg(feature = "serve")]
     pub fn set_loop_beat(&mut self, beat: crate::lease::LoopBeat) {
         self.loop_beat = Some(beat);
     }
 
     /// The beat the fleet loop is to keep, taken once by the loop.
+    #[cfg(feature = "serve")]
     pub fn take_loop_beat(&mut self) -> Option<crate::lease::LoopBeat> {
         self.loop_beat.take()
     }
@@ -1925,6 +1934,7 @@ mod tests {
     /// A failover is raised once the run serves — not while it waits for its
     /// handover, when nothing is known yet of the orders no robot reclaims —
     /// and only once.
+    #[cfg(feature = "serve")]
     #[tokio::test]
     async fn a_failover_is_raised_once_the_run_serves() {
         let failovers = |rt: &mut FleetRuntime| {
