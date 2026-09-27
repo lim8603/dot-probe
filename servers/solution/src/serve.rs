@@ -267,6 +267,10 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     // Dedicated client CA — same as the agent surface: require client certs
     // via PROBE_TLS_AGENT_CLIENT_CA without forcing mTLS on the HTTP API.
     let transport = probe_tls::server_transport_with_client_ca(probe_tls::ENV_AGENT_CLIENT_CA)?;
+    // The witness decides which fleet of a pair is active: over TLS it is served
+    // only to client certificates, or a caller without one could hold a pair's
+    // lease and keep both fleets standing by.
+    let mut witnessed = true;
     let mut builder = tonic::transport::Server::builder();
     if let probe_tls::ServerTransport::Tls(material) = &transport {
         let identity = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
@@ -280,20 +284,29 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
                  client certificates.",
                 probe_tls::ENV_AGENT_CLIENT_CA
             );
+            tracing::error!(
+                "the fleet pair witness is not served: it needs {} over TLS — the fleets of a \
+                 replicated pair stay standing by until it is set",
+                probe_tls::ENV_AGENT_CLIENT_CA
+            );
+            witnessed = false;
         }
         builder = builder.tls_config(tls)?;
     }
     tracing::info!(
         url = %format_args!("{}://{addr}", transport.http_scheme()),
+        witness = witnessed,
         "fleet-signal surface (RobotReadyForUpdate, fleet pair witness) listening"
     );
 
-    let witness = crate::fleet_witness::FleetWitness::new(pool.clone());
+    let witness = witnessed.then(|| {
+        FleetWitnessServiceServer::new(crate::fleet_witness::FleetWitness::new(pool.clone()))
+    });
     let signal = crate::fleet_signal::FleetSignal::new(pool);
     tokio::spawn(async move {
         if let Err(e) = builder
             .add_service(FleetSignalServiceServer::new(signal))
-            .add_service(FleetWitnessServiceServer::new(witness))
+            .add_optional_service(witness)
             .serve(socket)
             .await
         {
