@@ -59,6 +59,41 @@ service FleetWitnessService {
   rpc ReleaseLease(ReleaseLeaseRequest) returns (LeaseAnswer);
 }
 
+// ── Fleet → Fleet: the beat between a replicated pair ────────────────────
+//
+// The active fleet beats the other one every renewal, over each network the
+// pair shares. The standby gives the active its vote while it hears the beat,
+// and does not claim the lease until the beat has been silent for a lease
+// length; the active keeps running on this vote while the witness does not
+// answer. Served by both fleets (the standby from its boot's standby stage) on
+// `FLEET_PAIR_ADDR`, with the fleet's client certificates.
+service FleetPairService {
+  // Refused `unknown_pair` for another pair, and `active` by a fleet that
+  // holds the lease itself.
+  rpc Beat(BeatRequest) returns (BeatAnswer);
+}
+
+message BeatRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+  string host = 4;
+  // The fencing generation the beating fleet holds the lease at.
+  uint64 generation = 5;
+  // How its replication to the answering fleet's host stands: a standby told
+  // it fell behind does not claim the lease on its own.
+  StandbyDb standby_db = 6;
+}
+
+message BeatAnswer {
+  probe.common.MessageEnvelope envelope = 1;
+  bool granted = 2;
+  // The answering fleet's host, for the log.
+  string host = 3;
+  // Why it was refused: `unknown_pair` or `active`.
+  string reason = 4;
+}
+
 // How the holder's replication to the other host stands.
 enum StandbyDb {
   STANDBY_DB_UNKNOWN = 0;

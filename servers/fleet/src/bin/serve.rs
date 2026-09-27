@@ -62,6 +62,7 @@ use probe_fleet_server::lease::{self, HaMode, LeaseLost, LeaseTerms, LoopBeat};
 use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
+use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
 use probe_fleet_server::runtime::{FleetRuntime, RunState};
 use probe_fleet_server::serve::{
     ConduitConnector, FleetServerHandle, ServerCommand, serve, spawn_fleet_loop,
@@ -1021,6 +1022,13 @@ async fn stand_by(
         })),
     };
     let transport = probe_tls::server_transport()?;
+    let (votes, peers) = match witness {
+        Some(witness) => {
+            let (votes, peers) = spawn_pair_surface(witness, terms, &transport)?;
+            (Some(votes), peers)
+        }
+        None => (None, None),
+    };
     let standby = watch::channel(RunState {
         phase: BootPhase::Standby,
         ..RunState::default()
@@ -1048,12 +1056,15 @@ async fn stand_by(
         ledger::describe_url(&url)
     );
     let (ledger, held) = tokio::select! {
-        taken = take_lease(&url, epoch, terms, &standby.0, witness) => taken,
+        taken = take_lease(&url, epoch, terms, &standby.0, witness, votes.as_ref()) => taken,
         _ = shutdown.requested() => {
             println!("fleet: standby stopped on request — it held no lease");
             std::process::exit(0);
         }
     };
+    if let Some(votes) = &votes {
+        votes.set_active();
+    }
     // The full surfaces bind the same addresses next.
     status.abort();
     lower_axis.abort();
@@ -1066,13 +1077,36 @@ async fn stand_by(
         terms.ttl.as_secs(),
         terms.renew_every.as_secs()
     );
-    let keeper = ledger.clone();
+    let beat = spawn_lease_keeper(ledger.clone(), epoch, held, terms, witness, peers);
+    Ok((Some((ledger, beat)), shutdown))
+}
+
+/// Keep `held` for run `epoch` in the background — at `witness` with `peers`
+/// for a replicated pair, in `keeper` otherwise — renewed only while the loop
+/// beats, and exit the moment it is lost. Returns the beat the loop must keep.
+fn spawn_lease_keeper(
+    keeper: Ledger,
+    epoch: Uuid,
+    held: lease::HeldLease,
+    terms: LeaseTerms,
+    witness: Option<&'static Witness>,
+    peers: Option<Peers>,
+) -> LoopBeat {
     let beat = LoopBeat::default();
     let watched = beat.clone();
     tokio::spawn(async move {
         let lost = match witness {
             Some(witness) => {
-                witness::keep_witness_lease(witness, &keeper, epoch, held, terms, &watched).await
+                witness::keep_witness_lease(
+                    witness,
+                    peers.as_ref(),
+                    &keeper,
+                    epoch,
+                    held,
+                    terms,
+                    &watched,
+                )
+                .await
             }
             None => lease::keep_lease(&keeper, epoch, held, terms, &watched).await,
         };
@@ -1086,7 +1120,7 @@ async fn stand_by(
             EXIT_LEASE_LOST
         });
     });
-    Ok((Some((ledger, beat)), shutdown))
+    beat
 }
 
 /// Reach the ledger at `url` without migrating it, wait there until this run
@@ -1100,10 +1134,11 @@ async fn take_lease(
     terms: LeaseTerms,
     status: &watch::Sender<RunState>,
     witness: Option<&Witness>,
+    votes: Option<&PairVotes>,
 ) -> (Ledger, lease::HeldLease) {
     let ledger = connect_until_reached(url).await;
     let held = if let Some(witness) = witness {
-        let held = take_from_witness(&ledger, witness, epoch, terms, status).await;
+        let held = take_from_witness(&ledger, witness, epoch, terms, status, votes).await;
         match ledger.promote_if_standby().await {
             Ok(true) => println!("fleet: promoted this host's ledger database to primary"),
             Ok(false) => {}
@@ -1158,21 +1193,32 @@ async fn take_lease(
 }
 
 /// Wait at `witness` for the lease, asking only while this build can read the
-/// ledger it would run on: a newer active fleet may have migrated the primary,
-/// and the migration streams here.
+/// ledger it would run on — a newer active fleet may have migrated the primary,
+/// and the migration streams here — and, with `votes`, only once the other
+/// fleet has been silent for a lease and did not last call this host's
+/// database behind.
 async fn take_from_witness(
     ledger: &Ledger,
     witness: &Witness,
     epoch: Uuid,
     terms: LeaseTerms,
     status: &watch::Sender<RunState>,
+    votes: Option<&PairVotes>,
 ) -> lease::HeldLease {
+    let mut said = None;
     witness::wait_for_witness_lease(
         witness,
         epoch,
         terms,
-        || async move {
-            match ledger.compat().await {
+        move || {
+            let standing = votes.map(|v| v.standing(tokio::time::Instant::now(), terms.ttl));
+            if standing != said {
+                tell_standing(standing.as_ref());
+                said.clone_from(&standing);
+            }
+            let quiet = standing.is_none_or(|s| s == pair::Standing::Quiet);
+            async move {
+                let readable = match ledger.compat().await {
             Ok(ledger::Compat::Readable) => {
                 status.send_if_modified(|s| {
                     let changed = s.phase != BootPhase::Standby;
@@ -1196,6 +1242,8 @@ async fn take_from_witness(
                 false
             }
             Err(_) => false,
+            };
+                readable && quiet
             }
         },
         |reason, detail| match reason {
@@ -1632,6 +1680,98 @@ fn peer_addr() -> Result<std::net::SocketAddr, String> {
         ));
     }
     Ok(addr)
+}
+
+/// What the standby hears from the other fleet of its pair, said once per change.
+fn tell_standing(standing: Option<&pair::Standing>) {
+    match standing {
+        Some(pair::Standing::HearsActive { host }) => {
+            println!("fleet: standby — hears the active fleet on {host}; it has this fleet's vote");
+        }
+        Some(pair::Standing::Behind { host }) => eprintln!(
+            "fleet: STANDBY CANNOT TAKE OVER ON ITS OWN — the active fleet on {host} last called \
+             this host's database behind, so a failover could lose commits; a person promotes it"
+        ),
+        Some(pair::Standing::Quiet) => {
+            println!(
+                "fleet: standby — the other fleet has been silent for a lease; asking the witness"
+            );
+        }
+        Some(pair::Standing::Listening) | None => {}
+    }
+}
+
+/// A replicated pair's beat surface (`FLEET_PAIR_ADDR`): open from the standby
+/// stage and kept after this run takes the lease, when it refuses the other
+/// fleet's beat. Returns the votes it hears and the other fleet to beat
+/// (`FLEET_PAIR_PEERS`) — without one the witness alone keeps the lease, and
+/// the active fleet stops whenever Solution does not answer.
+fn spawn_pair_surface(
+    witness: &Witness,
+    terms: LeaseTerms,
+    transport: &probe_tls::ServerTransport,
+) -> Result<(PairVotes, Option<Peers>), String> {
+    let addr = bind_addr(
+        pair::ENV_PAIR_ADDR,
+        std::env::var(pair::ENV_PAIR_ADDR).ok().as_deref(),
+        pair::DEFAULT_PAIR_ADDR,
+    )?;
+    let mut builder = tonic::transport::Server::builder();
+    if let probe_tls::ServerTransport::Tls(material) = transport {
+        let Some(ca) = &material.client_ca_pem else {
+            return Err(format!(
+                "{} `{addr}` takes the other fleet's vote, so it must require client \
+                 certificates — set {}",
+                pair::ENV_PAIR_ADDR,
+                probe_tls::ENV_CLIENT_CA
+            ));
+        };
+        let tls = tonic::transport::ServerTlsConfig::new()
+            .identity(tonic::transport::Identity::from_pem(
+                &material.cert_pem,
+                &material.key_pem,
+            ))
+            .client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
+        builder = builder
+            .tls_config(tls)
+            .map_err(|e| format!("{}: {e}", pair::ENV_PAIR_ADDR))?;
+    }
+    let incoming = tonic::transport::server::TcpIncoming::bind(addr)
+        .map_err(|e| format!("fleet: the pair's beat cannot bind {addr}: {e}"))?
+        .with_nodelay(Some(true));
+    let host = ledger::host_name();
+    let votes = PairVotes::new(witness.pair_id(), host.clone());
+    let service = PairService(votes.clone());
+    tokio::spawn(async move {
+        let served = builder
+            .add_service(
+                probe_proto::fleetsignal::fleet_pair_service_server::FleetPairServiceServer::new(
+                    service,
+                ),
+            )
+            .serve_with_incoming(incoming)
+            .await;
+        if let Err(e) = served {
+            tracing::error!("fleet: the pair's beat on {addr} stopped: {e}");
+        }
+    });
+    let addrs = Peers::addrs_from_env_value(std::env::var(pair::ENV_PAIR_PEERS).ok().as_deref());
+    let scheme = transport.http_scheme();
+    let peers = if addrs.is_empty() {
+        eprintln!(
+            "fleet: {} is not set — the witness alone keeps the lease, and the active fleet \
+             stops whenever Solution does not answer",
+            pair::ENV_PAIR_PEERS
+        );
+        None
+    } else {
+        println!(
+            "fleet: pair beat on {scheme}://{addr}; beats the other fleet at {}",
+            addrs.join(", ")
+        );
+        Some(Peers::new(addrs, witness.pair_id(), host, terms.ttl))
+    };
+    Ok((votes, peers))
 }
 
 /// The agent's lower axis (ADR-048): safety, health, `Alive` and the optional

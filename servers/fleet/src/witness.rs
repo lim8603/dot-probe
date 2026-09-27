@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::lease::{HeldLease, LeaseLost, LeaseTerms, LoopBeat};
 use crate::ledger::Ledger;
+use crate::pair::Peers;
 
 /// `FLEET_HA_DB`: whether the pair shares one ledger database or keeps two.
 pub const ENV_HA_DB: &str = "FLEET_HA_DB";
@@ -85,6 +86,12 @@ impl Witness {
             .await
             .map_err(|e| format!("witness at {} is unreachable: {e}", self.addr))?;
         Ok(FleetWitnessServiceClient::new(channel))
+    }
+
+    /// The pair this witness holds the lease of.
+    #[must_use]
+    pub fn pair_id(&self) -> Uuid {
+        self.pair_id
     }
 
     fn ttl_ms(&self) -> u32 {
@@ -195,23 +202,45 @@ where
 }
 
 /// Keep run `epoch`'s lease at the witness, reporting how `ledger`'s synchronous
-/// standby stands with every renewal. See [`crate::lease::hold_lease`].
+/// standby stands with every renewal, and beat `peers` — the other fleet — with
+/// the same report at the same time: while the witness does not answer, the
+/// other fleet's vote keeps the lease ([`crate::pair::vote`]). See
+/// [`crate::lease::hold_lease`].
 pub async fn keep_witness_lease(
     witness: &Witness,
+    peers: Option<&Peers>,
     ledger: &Ledger,
     epoch: Uuid,
     lease: HeldLease,
     terms: LeaseTerms,
     beat: &LoopBeat,
 ) -> LeaseLost {
+    let generation = lease.generation;
     crate::lease::hold_lease(
         || async move {
             let standby = standby_db(ledger).await;
-            let answer = witness.renew(epoch, standby).await?;
-            if !answer.granted {
-                tracing::error!(reason = %answer.reason, "active lease: the witness refused the renewal");
+            let renewed = async {
+                let answer = witness.renew(epoch, standby).await?;
+                if !answer.granted {
+                    tracing::error!(reason = %answer.reason, "active lease: the witness refused the renewal");
+                }
+                Ok(answer.granted)
+            };
+            let (renewed, beaten) = match peers {
+                Some(peers) => {
+                    let (renewed, beaten) =
+                        tokio::join!(renewed, peers.beat(epoch, generation, standby));
+                    (renewed, Some(beaten))
+                }
+                None => (renewed.await, None),
+            };
+            if let (Err(e), Some(Ok(true))) = (&renewed, &beaten) {
+                tracing::warn!("active lease: the witness did not answer ({e}); kept on the other fleet's vote");
             }
-            Ok(answer.granted)
+            if let (Err(_), Some(Ok(false))) = (&renewed, &beaten) {
+                tracing::error!("active lease: the other fleet holds the lease");
+            }
+            crate::pair::vote(renewed, beaten)
         },
         lease,
         terms,

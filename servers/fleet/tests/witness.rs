@@ -2,7 +2,8 @@
 //! ADR-081 D9): a fleet claims only while it can read the ledger, waits out
 //! refusals, reports its standby database with every renewal, hears a refused
 //! renewal as the lease taken and gives the lease up in time when the witness
-//! stops answering.
+//! stops answering — unless the other fleet of the pair still gives it its vote
+//! over the pair's beat (`FleetPairService`, served here for real).
 //!
 //! The witness here is a stand-in that answers as told; Solution's own suite
 //! proves the rules. The ledger is real, gated like `ledger_schema.rs`:
@@ -18,8 +19,10 @@ use std::time::Duration;
 
 use probe_fleet_server::lease::{LeaseLost, LeaseTerms, LoopBeat};
 use probe_fleet_server::ledger::Ledger;
+use probe_fleet_server::pair::{PairService, PairVotes, Peers, Standing};
 use probe_fleet_server::witness::{self, Witness};
 use probe_proto::fleetsignal as pb;
+use probe_proto::fleetsignal::fleet_pair_service_server::FleetPairServiceServer;
 use probe_proto::fleetsignal::fleet_witness_service_server::{
     FleetWitnessService, FleetWitnessServiceServer,
 };
@@ -95,14 +98,18 @@ impl FleetWitnessService for StandIn {
     }
 }
 
-/// Serves `stand_in` on a free port; the handle stops it.
-async fn serve(stand_in: StandIn) -> (String, tokio::task::JoinHandle<()>) {
+fn free_addr() -> String {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
-    let addr = format!("127.0.0.1:{port}");
+    format!("127.0.0.1:{port}")
+}
+
+/// Serves `stand_in` on a free port; the handle stops it.
+async fn serve(stand_in: StandIn) -> (String, tokio::task::JoinHandle<()>) {
+    let addr = free_addr();
     let socket = addr.parse().unwrap();
     let server = tokio::spawn(async move {
         let _ = tonic::transport::Server::builder()
@@ -110,13 +117,31 @@ async fn serve(stand_in: StandIn) -> (String, tokio::task::JoinHandle<()>) {
             .serve(socket)
             .await;
     });
+    wait_until_open(&addr).await;
+    (addr, server)
+}
+
+/// Serves the other fleet's beat over `votes` on a free port; the handle stops it.
+async fn serve_pair(votes: PairVotes) -> (String, tokio::task::JoinHandle<()>) {
+    let addr = free_addr();
+    let socket = addr.parse().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = tonic::transport::Server::builder()
+            .add_service(FleetPairServiceServer::new(PairService(votes)))
+            .serve(socket)
+            .await;
+    });
+    wait_until_open(&addr).await;
+    (addr, server)
+}
+
+async fn wait_until_open(addr: &str) {
     for _ in 0..50 {
-        if tokio::net::TcpStream::connect(&addr).await.is_ok() {
+        if tokio::net::TcpStream::connect(addr).await.is_ok() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    (addr, server)
 }
 
 fn terms() -> LeaseTerms {
@@ -190,6 +215,7 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
         tokio::spawn(async move {
             witness::keep_witness_lease(
                 &witness,
+                None,
                 &ledger,
                 Uuid::new_v4(),
                 lease,
@@ -223,6 +249,7 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
         tokio::spawn(async move {
             witness::keep_witness_lease(
                 &witness,
+                None,
                 &ledger,
                 Uuid::new_v4(),
                 lease,
@@ -245,4 +272,122 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
         "gave up {:?} after the cut",
         cut.elapsed()
     );
+}
+
+/// The active fleet of a replicated pair and the other fleet's votes: the
+/// active beats the other fleet with every renewal.
+struct Pair {
+    witness: Witness,
+    peers: Peers,
+    votes: PairVotes,
+    other: tokio::task::JoinHandle<()>,
+}
+
+async fn a_pair(witness_addr: String) -> Pair {
+    let pair_id = Uuid::new_v4();
+    let votes = PairVotes::new(pair_id, "other".to_owned());
+    let (addr, other) = serve_pair(votes.clone()).await;
+    Pair {
+        witness: Witness::new(witness_addr, pair_id, "this".to_owned(), terms().ttl),
+        // Two networks to the same fleet: one of them is down.
+        peers: Peers::new(
+            vec![free_addr(), addr],
+            pair_id,
+            "this".to_owned(),
+            terms().ttl,
+        ),
+        votes,
+        other,
+    }
+}
+
+fn keep(pair: &Pair, ledger: &Ledger) -> tokio::task::JoinHandle<LeaseLost> {
+    let (witness, peers, ledger) = (pair.witness.clone(), pair.peers.clone(), ledger.clone());
+    tokio::spawn(async move {
+        witness::keep_witness_lease(
+            &witness,
+            Some(&peers),
+            &ledger,
+            Uuid::new_v4(),
+            probe_fleet_server::lease::HeldLease {
+                generation: 7,
+                valid_until: terms().valid_until(Instant::now()),
+            },
+            terms(),
+            &LoopBeat::default(),
+        )
+        .await
+    })
+}
+
+#[tokio::test]
+async fn the_other_fleets_vote_keeps_the_lease_while_the_witness_is_down() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let ledger = Ledger::connect(&url).await.expect("ledger");
+    // Nobody listens where the witness should be.
+    let pair = a_pair(free_addr()).await;
+    let keeper = keep(&pair, &ledger);
+
+    tokio::time::sleep(terms().ttl * 3).await;
+    assert!(!keeper.is_finished(), "kept on the other fleet's vote");
+    assert_eq!(
+        pair.votes.standing(Instant::now(), terms().ttl),
+        Standing::HearsActive {
+            host: "this".to_owned()
+        },
+        "the other fleet hears the beat, so it does not claim"
+    );
+
+    // The other fleet goes too: neither vote, so it stops within the guard.
+    pair.other.abort();
+    let cut = Instant::now();
+    let lost = tokio::time::timeout(terms().ttl * 2, keeper)
+        .await
+        .expect("gives up within the guard")
+        .unwrap();
+    assert_eq!(lost, LeaseLost::Unconfirmed);
+    assert!(
+        cut.elapsed() < terms().ttl,
+        "gave up {:?} after the cut",
+        cut.elapsed()
+    );
+
+    // The last beat called the other host's database behind (this test
+    // database has no standby): once silent, the other fleet still does not claim.
+    tokio::time::sleep(terms().ttl).await;
+    assert_eq!(
+        pair.votes.standing(Instant::now(), terms().ttl),
+        Standing::Behind {
+            host: "this".to_owned()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_fleet_that_holds_the_lease_or_a_refusing_witness_stops_the_active() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let ledger = Ledger::connect(&url).await.expect("ledger");
+
+    // The witness is down and the other fleet holds the lease itself.
+    let pair = a_pair(free_addr()).await;
+    pair.votes.set_active();
+    let lost = tokio::time::timeout(terms().ttl, keep(&pair, &ledger))
+        .await
+        .expect("heard within a renewal")
+        .unwrap();
+    assert_eq!(lost, LeaseLost::Taken);
+
+    // The witness refuses: its answer decides, whatever the other fleet votes.
+    let stand_in = StandIn::default();
+    let (witness_addr, _server) = serve(stand_in).await;
+    let pair = a_pair(witness_addr).await;
+    let lost = tokio::time::timeout(terms().ttl, keep(&pair, &ledger))
+        .await
+        .expect("heard within a renewal")
+        .unwrap();
+    assert_eq!(lost, LeaseLost::Taken);
 }
