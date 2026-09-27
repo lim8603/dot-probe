@@ -241,9 +241,11 @@ impl ReleaseStore {
             path: meta_path.clone(),
             source,
         })?;
-        std::fs::write(&meta_path, body).map_err(|source| StoreError::Io {
-            path: meta_path,
-            source,
+        crate::files::write_atomic(&meta_path, body.as_bytes()).map_err(|source| {
+            StoreError::Io {
+                path: meta_path,
+                source,
+            }
         })?;
         Ok(artifact)
     }

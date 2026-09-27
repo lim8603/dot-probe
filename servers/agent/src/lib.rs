@@ -25,6 +25,7 @@
 
 pub mod discovery;
 pub mod enrollment;
+pub mod files;
 pub mod health;
 pub mod hostinfo;
 pub mod identity;

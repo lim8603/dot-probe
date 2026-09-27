@@ -83,7 +83,7 @@ fn load_or_create_id(dir: &Path) -> io::Result<Uuid> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             fs::create_dir_all(dir)?;
             let fresh = Uuid::new_v4();
-            fs::write(&path, fresh.to_string())?;
+            crate::files::write_atomic(&path, fresh.to_string().as_bytes())?;
             Ok(fresh)
         }
         Err(e) => Err(e),

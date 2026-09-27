@@ -209,10 +209,8 @@ impl Enrollment {
                 _ => Ok(()),
             },
             Some(held) => {
-                let tmp = path.with_extension("json.tmp");
                 let bytes = serde_json::to_vec_pretty(held).map_err(io::Error::other)?;
-                fs::write(&tmp, bytes)?;
-                fs::rename(&tmp, path)
+                crate::files::write_atomic(path, &bytes)
             }
         }
     }

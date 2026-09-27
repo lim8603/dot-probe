@@ -253,7 +253,8 @@ impl Registry {
             path: data_dir.to_path_buf(),
             source,
         })?;
-        std::fs::write(&path, body).map_err(|source| RegistryError::Io { path, source })
+        crate::files::write_atomic(&path, body.as_bytes())
+            .map_err(|source| RegistryError::Io { path, source })
     }
 }
 

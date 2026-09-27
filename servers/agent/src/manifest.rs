@@ -349,7 +349,8 @@ impl InstallSite {
                 path: path.clone(),
                 source,
             })?;
-        std::fs::write(&path, body).map_err(|source| ManifestError::Io { path, source })
+        crate::files::write_atomic(&path, body.as_bytes())
+            .map_err(|source| ManifestError::Io { path, source })
     }
 }
 
