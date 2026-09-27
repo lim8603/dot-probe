@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-27 (#223 마감) |
-| 참조 세션 로그 | session_2026-09-27_001.md (#223) · session_2026-09-26_005.md (#222) · session_2026-09-26_004.md (#221) |
+| 마지막 갱신일 | 2026-09-27 (#224 마감) |
+| 참조 세션 로그 | session_2026-09-27_002.md (#224) · session_2026-09-27_001.md (#223) · session_2026-09-26_005.md (#222) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081) | In Progress (#223) — R0~R4 · R7 · R8 · R12 Done · R15 ◐ | R16 전환 알람 · R15 나머지 · R10 · R11 · R13 · R14 · R5 · R6 · R9 |
+| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081) | In Progress (#224) — R0~R4 · R7 · R8 · R12 · R16 Done · R15 ◐(K1~K4 · K6) | R10 자동 전환 · R11 · R13 · R14 · R5 · R6 · R9 · R15 남음(K5 안내 · 짝 관리 화면 · 「B 만 새 버전」 드릴) |
 | PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D1 · D2 · D3 Done (#220 · #219) | D4 tracer · D6 = 이중화 때 |
 | TASK-194 | 시간 동기화 (ADR-080) | In Progress (#221) — T0 · T1 · T3 Done | T2 화면(회신 32 반입 #222 · 계약 `stale_after_ms`) · T4 실 서비스 드릴 |
 | TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress (#221) — P1~P4 Done · REQ-007 실결함 4 고침 | P5~P7 = Master 실물 PC · 제3자 알람 계약 매뉴얼 |
@@ -41,8 +41,9 @@
 
 ## 다음 시작점
 
-- **⑦ TASK-193 이중화** — ~~R7 · R8~~ ✅ · R15 ◐(#223 `d071256c`) → **R16 전환 알람**(`fleet_failover` · H6 승인) → **R15 나머지**(읽지 못한 주문의 정리 경로) → R10 자동 전환 · R11 · R13 · R14. 근거 = `tasks/TASK-193.md` §17 · §18 · ADR-081 · ADR-077 Am.1.
+- **⑦ TASK-193 이중화** — ~~R7 · R8 · R16~~ ✅ · R15 ◐(K4 정리 API #224 `3e9474ea` · 콘솔 = 디자인 요청 33) → **R10 자동 전환**(Solution 감시자 리스 · 하트비트 망 둘 · §10 · §11) · R11 · R13 · R14. 근거 = `tasks/TASK-193.md` §17 · §18 · ADR-081 · ADR-077 Am.1.
 - 리뷰 클론 대기 = REQ-011 · REQ-012 — 보고서가 오면 세션 시작 때 `review.py pull` 이 알린다.
+- 디자인 회신 대기 = **33**(읽지 못한 주문 자리 · #224) · 리뷰 클론 대기 = REQ-013(기준점 `3e9474ea`).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - 실물 PC 가 생기면: TASK-195 P5~P7 + TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴).
 - 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 · 버전 테스트는 테스트마다 따로 만든 DB(`ledger_versions.rs`).
@@ -54,7 +55,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-27_002.md](session_logs/session_2026-09-27_002.md) (#224) — 리뷰 002 실결함 셋(승인 순서 · Solution 역할 인증서 · 대기 바인드) · TASK-193 R16 전환 알람(드릴 23/23) · R15 K4 읽지 못한 주문 정리 · REQ-013 · 디자인 요청 33
 - [session_2026-09-27_001.md](session_logs/session_2026-09-27_001.md) (#223) — REQ-008 ~ 012 · TASK-193 R8 드릴 · 리뷰 기준점 규칙 · 리뷰 001 실결함 넷(리스 단조 시계 · 시간 동기화 · 조치 기록 · 소속 토큰) · 버전 정책 ADR-077 Am.1 · R15
 - [session_2026-09-26_005.md](session_logs/session_2026-09-26_005.md) (#222) — 업무일지 · 디자인 회신 31 · 32 반입 · 29 · 30 이관 · TASK-193 R7 원장 활성 리스 · 드릴 둘 · ADR-081
-- [session_2026-09-26_004.md](session_logs/session_2026-09-26_004.md) (#221) — TASK-195 P3 · P4 · REQ-007 실결함 4 · TASK-169 백엔드 전부 · TASK-194 T1 · T3 · ADR-080 · ADR-047 Am.2 등록 절차
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
