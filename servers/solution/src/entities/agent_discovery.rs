@@ -756,8 +756,12 @@ async fn enroll_or_refuse(
 ) -> ApiResult<Option<crate::enrollment::Outcome>> {
     let (server_id, server_name) = crate::entities::settings::server_identity(&state.pool).await?;
     let address = format!("{}:{}", candidate.host_address, candidate.control_port);
-    let enrolled =
-        crate::enrollment::enroll(&address, &server_id, &server_name, take_over, None).await;
+    let target = crate::enrollment::Target {
+        address: &address,
+        agent_id: &candidate.agent_id,
+        token: None,
+    };
+    let enrolled = crate::enrollment::enroll(target, &server_id, &server_name, take_over).await;
     if let Some(crate::enrollment::Outcome::HeldBy {
         server_id: holder, ..
     }) = &enrolled

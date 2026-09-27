@@ -30,7 +30,12 @@ use uuid::Uuid;
 mod common;
 use common::{Fixture, fixture, name, send};
 
+/// A round enrolls every pending row in the database, so two tests running rounds at
+/// once would enroll each other's agents twice over. They take turns.
+static ROUND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Agent {
+    id: String,
     discovery_port: u16,
     control_address: String,
     enrollment: Arc<Enrollment>,
@@ -42,7 +47,8 @@ async fn spawn_agent() -> Agent {
     let control = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control_port = control.local_addr().unwrap().port();
     let host_name = name("host");
-    let identity = AgentIdentity::new(Uuid::new_v4(), host_name.clone(), control_port);
+    let agent_id = Uuid::new_v4();
+    let identity = AgentIdentity::new(agent_id, host_name.clone(), control_port);
     let enrollment = Arc::new(Enrollment::in_memory());
 
     let registry = Registry::from_entries(Vec::new(), Path::new("test")).unwrap();
@@ -65,6 +71,7 @@ async fn spawn_agent() -> Agent {
     });
 
     Agent {
+        id: agent_id.to_string(),
         discovery_port,
         control_address: format!("127.0.0.1:{control_port}"),
         enrollment,
@@ -294,7 +301,7 @@ async fn a_row_approved_before_enrollment_is_enrolled_on_the_next_round_and_let_
             .fetch_one(&fx.pool)
             .await
             .unwrap();
-    let agent_id = Uuid::new_v4().to_string();
+    let agent_id = agent.id.clone();
     let row: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_instances (artifact_id, host_name, host_kind, agent_id, host_address)
          VALUES ($1, $2, 'Server', $3, $4) RETURNING id",
@@ -307,9 +314,11 @@ async fn a_row_approved_before_enrollment_is_enrolled_on_the_next_round_and_let_
     .await
     .unwrap();
 
+    let round = ROUND.lock().await;
     probe_solution_server::enrollment::enroll_pending(&fx.pool)
         .await
         .unwrap();
+    drop(round);
     assert_eq!(enrollment_row(&fx, &agent_id).await, (true, None));
     assert!(agent.enrollment.owner().is_some());
 
@@ -328,4 +337,42 @@ async fn a_row_approved_before_enrollment_is_enrolled_on_the_next_round_and_let_
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("deleting the row did not let the host go");
+}
+
+/// A row whose address another agent answers on now (a new DHCP lease, a reused port)
+/// enrolls nobody: the agent there is not the one approved.
+#[tokio::test]
+async fn a_round_does_not_enroll_another_agent_at_a_rows_address() {
+    let Some(fx) = fixture().await else { return };
+    let agent = spawn_agent().await;
+    let release_id = seed_release(&fx).await;
+    let artifact_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM sw_release_artifacts WHERE release_id = $1")
+            .bind(release_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let gone = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_kind, agent_id, host_address)
+         VALUES ($1, $2, 'Server', $3, $4)",
+    )
+    .bind(artifact_id)
+    .bind(name("gone-host"))
+    .bind(&gone)
+    .bind(&agent.control_address)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+
+    let round = ROUND.lock().await;
+    probe_solution_server::enrollment::enroll_pending(&fx.pool)
+        .await
+        .unwrap();
+    drop(round);
+    assert_eq!(enrollment_row(&fx, &gone).await, (false, None));
+    assert!(
+        agent.enrollment.owner().is_none(),
+        "the agent now at that address is nobody's"
+    );
 }

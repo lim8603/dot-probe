@@ -67,6 +67,7 @@ async fn enroll(agent: &AgentControl, server_id: &str, take_over: bool) -> pb::E
             server_id: server_id.to_owned(),
             server_name: format!("server {server_id}"),
             take_over,
+            agent_id: String::new(),
         }))
         .await
         .unwrap()
@@ -114,6 +115,42 @@ async fn the_owners_public_id_does_not_pass_for_the_owner() {
 }
 
 #[tokio::test]
+async fn another_agent_at_the_address_refuses_the_enrollment() {
+    let first = agent();
+    let refused = first
+        .enroll(Request::new(pb::EnrollRequest {
+            envelope: None,
+            server_id: "a".to_owned(),
+            server_name: "server a".to_owned(),
+            take_over: false,
+            agent_id: Uuid::new_v4().to_string(),
+        }))
+        .await
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition, "{refused:?}");
+    assert!(
+        enroll(&first, "b", false).await.enrolled,
+        "the refusal enrolled nobody"
+    );
+
+    let fresh = agent();
+    let me = fresh.identity().agent_id.to_string().to_uppercase();
+    let expected = fresh
+        .enroll(Request::new(pb::EnrollRequest {
+            envelope: None,
+            server_id: "b".to_owned(),
+            server_name: "server b".to_owned(),
+            take_over: false,
+            agent_id: me,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(expected.enrolled, "its own id, in any case, passes");
+}
+
+#[tokio::test]
 async fn the_owner_commands_with_the_token_it_was_handed() {
     let agent = agent();
     let token = enroll(&agent, "a", false).await.owner_token;
@@ -134,6 +171,7 @@ async fn the_owner_commands_with_the_token_it_was_handed() {
                 server_id: "a".to_owned(),
                 server_name: "server a".to_owned(),
                 take_over: false,
+                agent_id: String::new(),
             },
             &[("probe-owner-token", &token)],
         ))

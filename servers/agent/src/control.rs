@@ -595,6 +595,13 @@ impl AgentControlService for AgentControl {
         if req.server_id.is_empty() {
             return Err(Status::invalid_argument("server_id is empty"));
         }
+        let me = self.identity.agent_id.to_string();
+        if !req.agent_id.is_empty() && !req.agent_id.eq_ignore_ascii_case(&me) {
+            return Err(Status::failed_precondition(format!(
+                "this is agent {me}, not {} — the address now belongs to another host",
+                req.agent_id
+            )));
+        }
         let to = Owner {
             server_id: req.server_id,
             server_name: req.server_name,

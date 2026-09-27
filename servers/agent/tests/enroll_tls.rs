@@ -93,6 +93,7 @@ fn take_over(server_id: &str) -> pb::EnrollRequest {
         server_id: server_id.to_owned(),
         server_name: format!("server {server_id}"),
         take_over: true,
+        agent_id: String::new(),
     }
 }
 

@@ -200,6 +200,10 @@ message EnrollRequest {
   string server_id = 2;
   string server_name = 3;
   bool take_over = 4;
+  // The agent the server expects at the address it called. Another agent there refuses
+  // (FAILED_PRECONDITION): an address a host gave up — a new DHCP lease, a reused port —
+  // must not enroll whichever host answers on it now. Empty skips the check.
+  string agent_id = 5;
 }
 
 message EnrollReply {

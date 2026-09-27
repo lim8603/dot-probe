@@ -35,15 +35,28 @@ pub enum Outcome {
     },
 }
 
-/// Enrolls the agent at `address`, proving an earlier enrollment with `token`; `None` when it
-/// cannot be reached or refuses to say.
+/// Where and who to enroll: agent `agent_id` at `address`, proving an earlier enrollment
+/// with `token`.
+#[derive(Debug, Clone, Copy)]
+pub struct Target<'a> {
+    pub address: &'a str,
+    pub agent_id: &'a str,
+    pub token: Option<&'a str>,
+}
+
+/// Enrolls `target`; `None` when it cannot be reached, refuses to say, or another agent
+/// answers at its address.
 pub async fn enroll(
-    address: &str,
+    target: Target<'_>,
     server_id: &str,
     server_name: &str,
     take_over: bool,
-    token: Option<&str>,
 ) -> Option<Outcome> {
+    let Target {
+        address,
+        agent_id,
+        token,
+    } = target;
     let mut client = connect_to(address, token).await?;
     let reply = client
         .enroll(pb::EnrollRequest {
@@ -51,6 +64,7 @@ pub async fn enroll(
             server_id: server_id.to_owned(),
             server_name: server_name.to_owned(),
             take_over,
+            agent_id: agent_id.to_owned(),
         })
         .await
         .map_err(|e| tracing::warn!(%address, error = %e, "agent did not take the enrollment"))
@@ -124,8 +138,8 @@ pub async fn record(
 /// Database errors only; an agent that cannot be reached is tried again next round.
 pub async fn enroll_pending(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let (server_id, server_name) = server_identity(pool).await?;
-    let pending: Vec<(Uuid, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT id, host_name, host_address, agent_owner_token FROM sw_instances
+    let pending: Vec<(Uuid, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, host_name, host_address, agent_id, agent_owner_token FROM sw_instances
           WHERE agent_id IS NOT NULL AND host_address IS NOT NULL AND enrolled_at IS NULL",
     )
     .fetch_all(pool)
@@ -134,8 +148,13 @@ pub async fn enroll_pending(pool: &PgPool) -> Result<usize, sqlx::Error> {
     // connect timeout, and one after another they would push the next round back.
     let (server_id, server_name) = (&server_id, &server_name);
     let outcomes: Vec<_> = futures_util::stream::iter(pending)
-        .map(|(id, host, address, token)| async move {
-            let outcome = enroll(&address, server_id, server_name, false, token.as_deref()).await;
+        .map(|(id, host, address, agent_id, token)| async move {
+            let target = Target {
+                address: &address,
+                agent_id: &agent_id,
+                token: token.as_deref(),
+            };
+            let outcome = enroll(target, server_id, server_name, false).await;
             (id, host, outcome)
         })
         .buffer_unordered(PARALLEL)
