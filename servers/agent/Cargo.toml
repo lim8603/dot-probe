@@ -57,6 +57,9 @@ socket2 = { version = "0.6", optional = true }
 # carry several compression implementations. Vendors build these archives, so the
 # format choice is part of the contract.
 zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+# The ledger databases of a fleet pair: whether this host's is the old primary, and
+# the record of its rejoin on the new one (ADR-081 D9).
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres"], optional = true }
 
 [features]
 serve = [
@@ -71,6 +74,7 @@ serve = [
     "dep:tracing-subscriber",
     "dep:probe-tls",
     "dep:zip",
+    "dep:sqlx",
 ]
 
 # Local development without certificates (ADR-041). With it off, no configuration

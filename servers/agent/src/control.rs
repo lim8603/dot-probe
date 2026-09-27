@@ -69,6 +69,8 @@ pub struct AgentControl {
     enrollment: std::sync::Arc<Enrollment>,
     /// Where time settings go; refuses until the binary hands it the OS.
     time: std::sync::Arc<dyn timesvc::Backend>,
+    /// This host's ledger database role in a fleet pair, shared with its watch.
+    database: std::sync::Arc<crate::dbwatch::RoleCell>,
 }
 
 impl AgentControl {
@@ -89,7 +91,15 @@ impl AgentControl {
             host: None,
             enrollment: std::sync::Arc::new(Enrollment::in_memory()),
             time: std::sync::Arc::new(timesvc::Unset),
+            database: std::sync::Arc::new(crate::dbwatch::RoleCell::in_memory()),
         }
+    }
+
+    /// Keeps the database role in `cell`, which the database watch reads.
+    #[must_use]
+    pub fn with_database_role(mut self, cell: std::sync::Arc<crate::dbwatch::RoleCell>) -> Self {
+        self.database = cell;
+        self
     }
 
     /// Sets where time settings go ([`timesvc::Os`] in the agent binary).
@@ -654,6 +664,48 @@ impl AgentControlService for AgentControl {
             )
             .await?,
         ))
+    }
+
+    async fn set_database_role(
+        &self,
+        request: Request<pb::DatabaseRoleRequest>,
+    ) -> Result<Response<pb::DatabaseRoleReply>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
+        let req = request.into_inner();
+        let reply = |ok: bool, reason: String| {
+            Response::new(pb::DatabaseRoleReply {
+                envelope: None,
+                ok,
+                reason,
+            })
+        };
+        let role = if req.local_url.is_empty() {
+            None
+        } else {
+            let control = req.control.unwrap_or_default();
+            let role = crate::dbrole::DatabaseRole {
+                local_url: req.local_url,
+                peer_url: req.peer_url,
+                control: crate::dbrole::Control {
+                    stop: control.stop,
+                    start: control.start,
+                    rewind: control.rewind,
+                    basebackup: control.basebackup,
+                    data_dir: control.data_dir,
+                    bin_dir: control.bin_dir,
+                },
+            };
+            if let Err(reason) = role.validate() {
+                return Ok(reply(false, reason));
+            }
+            Some(role)
+        };
+        Ok(match self.database.set(role) {
+            Ok(()) => reply(true, String::new()),
+            Err(e) => reply(false, format!("cannot keep the database role: {e}")),
+        })
     }
 
     async fn resync_time(

@@ -1,0 +1,374 @@
+//! Watching this host's ledger database and rejoining it as the standby when it
+//! is the old primary. The rules are in [`crate::dbrole`]; this is the running
+//! side: the role as the server sets it, the check every few seconds, and the
+//! rejoin itself.
+//!
+//! The rejoin runs stop → rewind → start, and when the rewind fails a fresh copy
+//! instead. It is recorded on the new primary (`ledger.db_rejoins`), where the
+//! active fleet raises the alarm. A rejoin that fails is recorded once and not
+//! tried again until the role is set again: retrying every few seconds would
+//! only stop and start the database over and over.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use sqlx::Connection as _;
+
+use crate::dbrole::{self, DatabaseRole, Judgement, Rejoined, Side, Step, Streak};
+
+/// How often the two databases are read.
+pub const CHECK_EVERY: Duration = Duration::from_secs(5);
+
+/// Checks in a row a judgement must hold before the agent acts on it.
+const CONFIRMATIONS: u32 = 2;
+
+/// How long one database read may take.
+const READ_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long stopping or starting the database may take.
+const SERVICE_TIMEOUT: Duration = Duration::from_mins(2);
+
+/// How long a rewind or a fresh copy may take.
+const COPY_TIMEOUT: Duration = Duration::from_hours(1);
+
+/// The role as the server set it, kept on disk and shared with the watch.
+#[derive(Debug)]
+pub struct RoleCell {
+    data_dir: Option<PathBuf>,
+    role: RwLock<Option<DatabaseRole>>,
+    /// Set again after a failed rejoin, which lets the watch try once more.
+    generation: std::sync::atomic::AtomicU64,
+}
+
+impl RoleCell {
+    /// The role kept under `data_dir`, and where a new one is kept.
+    #[must_use]
+    pub fn on_disk(data_dir: &Path) -> Self {
+        Self {
+            role: RwLock::new(dbrole::load(data_dir)),
+            data_dir: Some(data_dir.to_path_buf()),
+            generation: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// A role that lives in memory only (tests).
+    #[must_use]
+    pub fn in_memory() -> Self {
+        Self {
+            data_dir: None,
+            role: RwLock::new(None),
+            generation: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// The role now.
+    #[must_use]
+    pub fn get(&self) -> Option<DatabaseRole> {
+        self.role
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Keeps `role` (`None` ends it) on disk first, then for the watch.
+    ///
+    /// # Errors
+    ///
+    /// The role could not be kept on disk; the one in force stays.
+    pub fn set(&self, role: Option<DatabaseRole>) -> std::io::Result<()> {
+        if let Some(dir) = &self.data_dir {
+            dbrole::save(dir, role.as_ref())?;
+        }
+        *self
+            .role
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = role;
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Ok(())
+    }
+}
+
+/// Reads one database: recovery, and on a primary its timeline and WAL end.
+async fn read_side(url: &str) -> Option<Side> {
+    let read = async {
+        let mut conn = sqlx::PgConnection::connect(url).await?;
+        let row: (bool, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT pg_is_in_recovery(),
+                    CASE WHEN pg_is_in_recovery() THEN NULL
+                         ELSE pg_walfile_name(pg_current_wal_lsn()) END,
+                    CASE WHEN pg_is_in_recovery() THEN NULL
+                         ELSE pg_current_wal_insert_lsn()::text END",
+        )
+        .fetch_one(&mut conn)
+        .await?;
+        let _ = conn.close().await;
+        Ok::<_, sqlx::Error>(row)
+    };
+    match tokio::time::timeout(READ_TIMEOUT, read).await {
+        Ok(Ok((in_recovery, walfile, end))) => Some(Side {
+            in_recovery,
+            timeline: walfile
+                .as_deref()
+                .and_then(dbrole::timeline_of_walfile)
+                .unwrap_or(0),
+            end_lsn: end.as_deref().and_then(dbrole::parse_lsn).unwrap_or(0),
+        }),
+        Ok(Err(e)) => {
+            tracing::debug!("database watch: could not read a database: {e}");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+async fn data_directory(url: &str) -> Result<String, String> {
+    let read = async {
+        let mut conn = sqlx::PgConnection::connect(url).await?;
+        let dir: String = sqlx::query_scalar("SELECT current_setting('data_directory')")
+            .fetch_one(&mut conn)
+            .await?;
+        let _ = conn.close().await;
+        Ok::<_, sqlx::Error>(dir)
+    };
+    match tokio::time::timeout(READ_TIMEOUT, read).await {
+        Ok(Ok(dir)) => Ok(dir),
+        Ok(Err(e)) => Err(format!("cannot read data_directory: {e}")),
+        Err(_) => Err("cannot read data_directory: no answer".to_owned()),
+    }
+}
+
+/// Runs `words` (program, then arguments); the output on success, the reason
+/// otherwise.
+async fn run(words: &[String], timeout: Duration) -> Result<String, String> {
+    let Some((program, args)) = words.split_first() else {
+        return Err("empty command".to_owned());
+    };
+    let mut command = tokio::process::Command::new(program);
+    command.args(args).kill_on_drop(true);
+    let out = match tokio::time::timeout(timeout, command.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(format!("{program}: {e}")),
+        Err(_) => return Err(format!("{program}: no end within {}s", timeout.as_secs())),
+    };
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if out.status.success() {
+        Ok(text)
+    } else {
+        Err(format!(
+            "{program} failed ({}): {}",
+            out.status,
+            text.trim()
+        ))
+    }
+}
+
+/// Stops, rewinds (or copies) and starts this host's database onto `role.peer_url`.
+async fn rejoin(role: &DatabaseRole, local: Side, from: u32, to: u32) -> Rejoined {
+    let mut rejoined = Rejoined {
+        how: "failed",
+        timeline_from: from,
+        timeline_to: to,
+        diverged_lsn: None,
+        old_end_lsn: (local.end_lsn > 0).then_some(local.end_lsn),
+        detail: String::new(),
+    };
+    let data_dir = if role.control.data_dir.is_empty() {
+        match data_directory(&role.local_url).await {
+            Ok(dir) => dir,
+            Err(e) => {
+                rejoined.detail = e;
+                return rejoined;
+            }
+        }
+    } else {
+        role.control.data_dir.clone()
+    };
+    let step = |step| dbrole::command(&role.control, step, &data_dir, &role.peer_url);
+
+    if let Err(e) = run(&step(Step::Stop), SERVICE_TIMEOUT).await {
+        rejoined.detail = e;
+        return rejoined;
+    }
+    match run(&step(Step::Rewind), COPY_TIMEOUT).await {
+        Ok(out) => {
+            rejoined.how = "rewind";
+            rejoined.diverged_lsn = dbrole::divergence(&out);
+            if rejoined.diverged_lsn.is_none() {
+                // "no rewind required": nothing was written past the divergence.
+                rejoined.diverged_lsn = rejoined.old_end_lsn;
+            }
+        }
+        Err(rewind) => {
+            tracing::warn!("database watch: rewind failed, taking a fresh copy: {rewind}");
+            match copy(role, &data_dir, &step(Step::Basebackup)).await {
+                Ok(()) => {
+                    rejoined.how = "basebackup";
+                    rejoined.detail = format!("the rewind failed: {rewind}");
+                }
+                Err(e) => {
+                    rejoined.detail = format!("the rewind failed: {rewind}; the copy failed: {e}");
+                }
+            }
+        }
+    }
+    if let Err(e) = run(&step(Step::Start), SERVICE_TIMEOUT).await {
+        rejoined.how = "failed";
+        rejoined.detail = if rejoined.detail.is_empty() {
+            e
+        } else {
+            format!("{}; {e}", rejoined.detail)
+        };
+    }
+    rejoined
+}
+
+/// A fresh copy of the new primary into `data_dir`. With the default command the
+/// old files are moved aside first (`pg_basebackup` wants an empty directory) and
+/// moved back when the copy fails, so the database can at least start again.
+async fn copy(role: &DatabaseRole, data_dir: &str, words: &[String]) -> Result<(), String> {
+    if !role.control.basebackup.is_empty() {
+        return run(words, COPY_TIMEOUT).await.map(drop);
+    }
+    let dir = PathBuf::from(data_dir);
+    let aside = PathBuf::from(format!("{data_dir}.before-rejoin"));
+    if aside.exists() {
+        std::fs::remove_dir_all(&aside)
+            .map_err(|e| format!("cannot clear {}: {e}", aside.display()))?;
+    }
+    std::fs::rename(&dir, &aside)
+        .map_err(|e| format!("cannot move {} aside: {e}", dir.display()))?;
+    match run(words, COPY_TIMEOUT).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            if let Err(back) = std::fs::rename(&aside, &dir) {
+                return Err(format!(
+                    "{e}; the old files stay at {}: {back}",
+                    aside.display()
+                ));
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Writes `rejoined` on the new primary, where the active fleet raises the alarm.
+async fn record(peer_url: &str, host: &str, rejoined: &Rejoined) -> Result<(), String> {
+    let write = async {
+        let mut conn = sqlx::PgConnection::connect(peer_url).await?;
+        sqlx::query(
+            "INSERT INTO ledger.db_rejoins (host, how, timeline_from, timeline_to, diverged_lsn,
+                                            old_end_lsn, discarded_bytes, detail)
+             VALUES ($1, $2, $3, $4, $5::pg_lsn, $6::pg_lsn, $7, $8)",
+        )
+        .bind(host)
+        .bind(rejoined.how)
+        .bind(i64::from(rejoined.timeline_from))
+        .bind(i64::from(rejoined.timeline_to))
+        .bind(rejoined.diverged_lsn.map(dbrole::format_lsn))
+        .bind(rejoined.old_end_lsn.map(dbrole::format_lsn))
+        .bind(
+            rejoined
+                .discarded_bytes()
+                .map(|b| i64::try_from(b).unwrap_or(i64::MAX)),
+        )
+        .bind(&rejoined.detail)
+        .execute(&mut conn)
+        .await?;
+        let _ = conn.close().await;
+        Ok::<_, sqlx::Error>(())
+    };
+    match tokio::time::timeout(READ_TIMEOUT * 2, write).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("no answer".to_owned()),
+    }
+}
+
+/// Watches the databases of `cell`'s role every [`CHECK_EVERY`] for as long as
+/// the agent runs; `host` names this host in the rejoin record.
+pub fn spawn(cell: Arc<RoleCell>, host: String) {
+    tokio::spawn(async move {
+        let mut streak = Streak::new(CONFIRMATIONS);
+        let mut gave_up: Option<u64> = None;
+        let mut said_split = false;
+        let mut tick = tokio::time::interval(CHECK_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let Some(role) = cell.get() else {
+                continue;
+            };
+            if gave_up == Some(cell.generation()) {
+                continue;
+            }
+            let (local, peer) = tokio::join!(read_side(&role.local_url), read_side(&role.peer_url));
+            match streak.observe(dbrole::judge(local, peer)) {
+                Some(Judgement::OldPrimary { from, to }) => {
+                    let Some(local) = local else { continue };
+                    tracing::warn!(
+                        from,
+                        to,
+                        "database watch: this host's database is the old primary — rejoining \
+                         it as the standby of the other host's"
+                    );
+                    let rejoined = rejoin(&role, local, from, to).await;
+                    match rejoined.how {
+                        "failed" => {
+                            tracing::error!(detail = %rejoined.detail, "database watch: the rejoin failed; a person rejoins it");
+                            gave_up = Some(cell.generation());
+                        }
+                        how => tracing::warn!(
+                            how,
+                            discarded_bytes = rejoined.discarded_bytes(),
+                            "database watch: rejoined as the standby"
+                        ),
+                    }
+                    if let Err(e) = record(&role.peer_url, &host, &rejoined).await {
+                        tracing::error!(
+                            "database watch: could not record the rejoin on the new primary: {e}"
+                        );
+                    }
+                    streak = Streak::new(CONFIRMATIONS);
+                }
+                Some(Judgement::Split { timeline }) => {
+                    if !said_split {
+                        tracing::error!(
+                            timeline,
+                            "database watch: both databases are primaries on one timeline — \
+                             both were promoted; a person decides which one keeps its writes"
+                        );
+                        // On the other host's database: each host's agent writes to the
+                        // other one, so whichever fleet is active sees it.
+                        let split = Rejoined {
+                            how: "failed",
+                            timeline_from: timeline,
+                            timeline_to: timeline,
+                            diverged_lsn: None,
+                            old_end_lsn: None,
+                            detail: format!(
+                                "both databases are primaries on timeline {timeline}: both were \
+                                 promoted, and a person decides which one keeps its writes"
+                            ),
+                        };
+                        if let Err(e) = record(&role.peer_url, &host, &split).await {
+                            tracing::error!("database watch: could not record the split: {e}");
+                        }
+                        said_split = true;
+                    }
+                }
+                _ => said_split = false,
+            }
+        }
+    });
+}
