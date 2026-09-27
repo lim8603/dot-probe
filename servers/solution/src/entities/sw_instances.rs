@@ -398,7 +398,12 @@ async fn update(
 }
 
 /// `agent_id`, `host_address` and `enrolled_at` of a deleted row.
-type Deleted = (Option<String>, Option<String>, Option<DateTime<Utc>>);
+type Deleted = (
+    Option<String>,
+    Option<String>,
+    Option<DateTime<Utc>>,
+    Option<String>,
+);
 
 async fn delete(
     State(state): State<AppState>,
@@ -413,20 +418,22 @@ async fn delete(
     let deleted: Option<Deleted> = sqlx::query_as(
         "DELETE FROM sw_instances
          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)
-         RETURNING agent_id, host_address, enrolled_at",
+         RETURNING agent_id, host_address, enrolled_at, agent_owner_token",
     )
     .bind(id)
     .bind(expected)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((agent_id, address, enrolled_at)) = deleted else {
+    let Some((agent_id, address, enrolled_at, token)) = deleted else {
         return Err(stale_or_missing(&state.pool, "sw_instances", id).await);
     };
     // An enrolled agent's row going means this server lets the host go, so another server can
     // take it without a take-over. Best effort and off the response: the row is already gone.
     if let (Some(_), Some(address), Some(_)) = (agent_id, address, enrolled_at) {
         let (server_id, _) = crate::entities::settings::server_identity(&state.pool).await?;
-        tokio::spawn(async move { crate::enrollment::leave(&address, &server_id).await });
+        tokio::spawn(async move {
+            crate::enrollment::leave(&address, &server_id, token.as_deref()).await;
+        });
     }
     Ok(StatusCode::NO_CONTENT)
 }

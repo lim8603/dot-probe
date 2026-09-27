@@ -66,6 +66,8 @@ pub(crate) struct Target {
     pub(crate) agent_host_name: String,
     /// `ip:port`, as observed at approval.
     pub(crate) agent_address: String,
+    /// The token the agent handed this server when it enrolled; every command carries it.
+    pub(crate) agent_owner_token: Option<String>,
     /// OS of the host; strictly, the OS of the build the supervisor agent runs. This one value
     /// decides which artifact an install picks.
     pub(crate) agent_os: String,
@@ -83,6 +85,7 @@ struct TargetRow {
     agent_id: Option<String>,
     agent_host_name: String,
     agent_address: Option<String>,
+    agent_owner_token: Option<String>,
     agent_os: String,
     robot_instance_id: Option<Uuid>,
     equipment_id: Option<Uuid>,
@@ -105,6 +108,7 @@ pub(crate) async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> 
                 ag.agent_id           AS agent_id,
                 ag.host_name          AS agent_host_name,
                 ag.host_address       AS agent_address,
+                ag.agent_owner_token  AS agent_owner_token,
                 aga.os                AS agent_os,
                 si.robot_instance_id  AS robot_instance_id,
                 si.equipment_id       AS equipment_id
@@ -139,6 +143,7 @@ pub(crate) async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> 
         agent_id,
         agent_host_name: row.agent_host_name,
         agent_address,
+        agent_owner_token: row.agent_owner_token,
         agent_os: row.agent_os,
         robot_instance_id: row.robot_instance_id,
         equipment_id: row.equipment_id,
@@ -146,21 +151,23 @@ pub(crate) async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> 
 }
 
 pub(crate) type ControlClient = pb::agent_control_service_client::AgentControlServiceClient<
-    tonic::service::interceptor::InterceptedService<Channel, ServerIdHeader>,
+    tonic::service::interceptor::InterceptedService<Channel, OwnerToken>,
 >;
 
-/// Puts this server's id on every call, so an agent enrolled with it takes the command and
-/// one enrolled elsewhere refuses it (ADR-047 Amendment 2).
+/// Puts the token the agent handed this server on every call, so an agent enrolled with it
+/// takes the command and one enrolled elsewhere refuses it (ADR-047 Amendment 2).
 #[derive(Clone)]
-pub(crate) struct ServerIdHeader(Option<tonic::metadata::MetadataValue<tonic::metadata::Ascii>>);
+pub(crate) struct OwnerToken(Option<tonic::metadata::MetadataValue<tonic::metadata::Ascii>>);
 
-impl tonic::service::Interceptor for ServerIdHeader {
+impl tonic::service::Interceptor for OwnerToken {
     fn call(
         &mut self,
         mut request: tonic::Request<()>,
     ) -> Result<tonic::Request<()>, tonic::Status> {
-        if let Some(id) = &self.0 {
-            request.metadata_mut().insert("probe-server-id", id.clone());
+        if let Some(token) = &self.0 {
+            request
+                .metadata_mut()
+                .insert("probe-owner-token", token.clone());
         }
         Ok(request)
     }
@@ -173,20 +180,21 @@ impl tonic::service::Interceptor for ServerIdHeader {
 /// material. The agent control surface requires a client certificate once mTLS is on, so a
 /// hard-coded `http://` here would silently break only this connection.
 pub(crate) async fn connect(target: &Target) -> Option<ControlClient> {
-    connect_to(&target.agent_address).await
+    connect_to(&target.agent_address, target.agent_owner_token.as_deref()).await
 }
 
-/// [`connect`] by address alone, for callers that walk every agent rather than one install.
-pub(crate) async fn connect_to(address: &str) -> Option<ControlClient> {
+/// [`connect`] by address and owner token, for callers that walk every agent rather than one
+/// install. `token` = `None` for calls any server may make (status, clock, enrollment).
+pub(crate) async fn connect_to(address: &str, token: Option<&str>) -> Option<ControlClient> {
     let endpoint = probe_tls::grpc::endpoint_for(address).ok()?;
     let channel = endpoint
         .connect_timeout(CONTROL_TIMEOUT)
         .connect()
         .await
         .ok()?;
-    let header = crate::entities::settings::cached_server_id().and_then(|id| id.parse().ok());
+    let header = token.and_then(|t| t.parse().ok());
     Some(ControlClient::new(
-        tonic::service::interceptor::InterceptedService::new(channel, ServerIdHeader(header)),
+        tonic::service::interceptor::InterceptedService::new(channel, OwnerToken(header)),
     ))
 }
 

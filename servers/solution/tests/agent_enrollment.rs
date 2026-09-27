@@ -168,6 +168,16 @@ async fn approval_enrolls_the_host_and_the_next_scan_shows_whose_it_is() {
         Some(ours.clone())
     );
     assert_eq!(enrollment_row(&fx, &agent_id).await, (true, None),);
+    let token: Option<String> =
+        sqlx::query_scalar("SELECT agent_owner_token FROM sw_instances WHERE agent_id = $1")
+            .bind(&agent_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert!(
+        token.is_some_and(|t| !t.is_empty()),
+        "the server keeps the token the agent handed it"
+    );
 
     let again = candidate(&fx, &agent).await;
     assert_eq!(again["owner_server_id"], ours.as_str());
@@ -186,6 +196,7 @@ async fn a_host_another_server_holds_is_refused_until_the_approver_takes_it_over
                 server_name: "the other site".to_owned(),
             },
             false,
+            None,
         )
         .unwrap();
 

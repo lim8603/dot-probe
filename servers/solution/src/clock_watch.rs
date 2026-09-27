@@ -70,7 +70,7 @@ fn unix_nanos_now() -> i64 {
 
 /// Reads one host; `None` when it cannot be reached or never answers.
 pub async fn read_host(address: &str) -> Option<Reading> {
-    let mut client = connect_to(address).await?;
+    let mut client = connect_to(address, None).await?;
     let mut best: Option<Reading> = None;
     for _ in 0..TRIES {
         let sent = unix_nanos_now();

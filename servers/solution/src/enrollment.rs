@@ -22,8 +22,12 @@ const PARALLEL: usize = 16;
 /// What an enrollment came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// Now this server's. `same_host` = the agent runs on this server's machine.
-    Enrolled { same_host: bool },
+    /// Now this server's. `same_host` = the agent runs on this server's machine; `token` =
+    /// the owner token it handed over, `None` when this server already held one.
+    Enrolled {
+        same_host: bool,
+        token: Option<String>,
+    },
     /// Another server holds the host.
     HeldBy {
         server_id: String,
@@ -31,14 +35,16 @@ pub enum Outcome {
     },
 }
 
-/// Enrolls the agent at `address`; `None` when it cannot be reached or refuses to say.
+/// Enrolls the agent at `address`, proving an earlier enrollment with `token`; `None` when it
+/// cannot be reached or refuses to say.
 pub async fn enroll(
     address: &str,
     server_id: &str,
     server_name: &str,
     take_over: bool,
+    token: Option<&str>,
 ) -> Option<Outcome> {
-    let mut client = connect_to(address).await?;
+    let mut client = connect_to(address, token).await?;
     let reply = client
         .enroll(pb::EnrollRequest {
             envelope: None,
@@ -53,6 +59,7 @@ pub async fn enroll(
     Some(if reply.enrolled {
         Outcome::Enrolled {
             same_host: reply.same_host,
+            token: Some(reply.owner_token).filter(|t| !t.is_empty()),
         }
     } else {
         Outcome::HeldBy {
@@ -72,24 +79,28 @@ pub async fn record(
     instance_id: Uuid,
     outcome: &Outcome,
 ) -> Result<bool, sqlx::Error> {
-    let (enrolled, same_host, held_by) = match outcome {
-        Outcome::Enrolled { same_host } => (true, *same_host, None),
-        Outcome::HeldBy { server_name, .. } => (false, false, Some(server_name.as_str())),
+    let (enrolled, same_host, held_by, token) = match outcome {
+        Outcome::Enrolled { same_host, token } => (true, *same_host, None, token.as_deref()),
+        Outcome::HeldBy { server_name, .. } => (false, false, Some(server_name.as_str()), None),
     };
+    // A host held elsewhere voids the token this server had.
     let changed = sqlx::query(
         "UPDATE sw_instances
-            SET enrolled_at    = CASE WHEN $2 THEN COALESCE(enrolled_at, now()) END,
-                solution_host  = $3,
-                held_by_server = $4,
-                updated_at     = now()
+            SET enrolled_at       = CASE WHEN $2 THEN COALESCE(enrolled_at, now()) END,
+                solution_host     = $3,
+                held_by_server    = $4,
+                agent_owner_token = CASE WHEN $2 THEN COALESCE($5, agent_owner_token) END,
+                updated_at        = now()
           WHERE id = $1
-            AND (enrolled_at IS NOT NULL, solution_host, held_by_server)
-                IS DISTINCT FROM ($2::boolean, $3::boolean, $4::varchar)",
+            AND (enrolled_at IS NOT NULL, solution_host, held_by_server, agent_owner_token)
+                IS DISTINCT FROM ($2::boolean, $3::boolean, $4::varchar,
+                                  CASE WHEN $2 THEN COALESCE($5, agent_owner_token) END)",
     )
     .bind(instance_id)
     .bind(enrolled)
     .bind(same_host)
     .bind(held_by)
+    .bind(token)
     .execute(pool)
     .await?
     .rows_affected();
@@ -113,8 +124,8 @@ pub async fn record(
 /// Database errors only; an agent that cannot be reached is tried again next round.
 pub async fn enroll_pending(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let (server_id, server_name) = server_identity(pool).await?;
-    let pending: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, host_name, host_address FROM sw_instances
+    let pending: Vec<(Uuid, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, host_name, host_address, agent_owner_token FROM sw_instances
           WHERE agent_id IS NOT NULL AND host_address IS NOT NULL AND enrolled_at IS NULL",
     )
     .fetch_all(pool)
@@ -123,8 +134,8 @@ pub async fn enroll_pending(pool: &PgPool) -> Result<usize, sqlx::Error> {
     // connect timeout, and one after another they would push the next round back.
     let (server_id, server_name) = (&server_id, &server_name);
     let outcomes: Vec<_> = futures_util::stream::iter(pending)
-        .map(|(id, host, address)| async move {
-            let outcome = enroll(&address, server_id, server_name, false).await;
+        .map(|(id, host, address, token)| async move {
+            let outcome = enroll(&address, server_id, server_name, false, token.as_deref()).await;
             (id, host, outcome)
         })
         .buffer_unordered(PARALLEL)
@@ -147,9 +158,10 @@ pub async fn enroll_pending(pool: &PgPool) -> Result<usize, sqlx::Error> {
     Ok(enrolled)
 }
 
-/// Lets the agent at `address` go; best effort, as the ledger row is already gone.
-pub async fn leave(address: &str, server_id: &str) {
-    let Some(mut client) = connect_to(address).await else {
+/// Lets the agent at `address` go with the owner `token`; best effort, as the ledger row is
+/// already gone.
+pub async fn leave(address: &str, server_id: &str, token: Option<&str>) {
+    let Some(mut client) = connect_to(address, token).await else {
         return;
     };
     if let Err(e) = client

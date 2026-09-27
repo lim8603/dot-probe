@@ -272,16 +272,6 @@ pub async fn clock_source(pool: &PgPool) -> Result<(String, Vec<String>), sqlx::
     Ok((source, servers))
 }
 
-/// `server.id` once read: it is minted by a migration and never changes.
-static SERVER_ID_CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// This server's id if [`server_identity`] has read it; the agent connection puts it on every
-/// call. The server reads it at start, so it is there before the first command.
-#[must_use]
-pub fn cached_server_id() -> Option<&'static str> {
-    SERVER_ID_CACHE.get().map(String::as_str)
-}
-
 /// This server's `(id, name)` as its agents know it.
 ///
 /// # Errors
@@ -300,7 +290,6 @@ pub async fn server_identity(pool: &PgPool) -> Result<(String, String), sqlx::Er
             .and_then(|(_, v)| v.as_str().map(str::to_owned))
     };
     let id = read(SERVER_ID).ok_or(sqlx::Error::RowNotFound)?;
-    let _ = SERVER_ID_CACHE.set(id.clone());
     Ok((id, read(SERVER_NAME).unwrap_or_default()))
 }
 

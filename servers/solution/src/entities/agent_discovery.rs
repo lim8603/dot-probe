@@ -745,7 +745,19 @@ async fn enroll_or_refuse(
 ) -> ApiResult<Option<crate::enrollment::Outcome>> {
     let (server_id, server_name) = crate::entities::settings::server_identity(&state.pool).await?;
     let address = format!("{}:{}", candidate.host_address, candidate.control_port);
-    let enrolled = crate::enrollment::enroll(&address, &server_id, &server_name, take_over).await;
+    let enrolled =
+        crate::enrollment::enroll(&address, &server_id, &server_name, take_over, None).await;
+    if let Some(crate::enrollment::Outcome::HeldBy {
+        server_id: holder, ..
+    }) = &enrolled
+        && *holder == server_id
+    {
+        return Err(ApiError::Conflict(
+            "this host is enrolled with this server by an earlier approval whose ledger row is \
+             gone. Approve with take_over to enroll it again."
+                .to_owned(),
+        ));
+    }
     if let Some(crate::enrollment::Outcome::HeldBy { server_name, .. }) = &enrolled {
         return Err(ApiError::Conflict(format!(
             "this host is enrolled with another server ('{server_name}'). Approve with take_over              to move it here; that server can no longer command it."

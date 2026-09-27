@@ -183,9 +183,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 /// Transport layer of the control surface (ADR-041).
 ///
-/// TLS without client certificates earns a warning: this surface accepts installs, starts
-/// and stops, so without checking who calls, anyone trusting our CA could put software on
-/// this host.
+/// TLS without client certificates is refused: this surface accepts installs, starts and
+/// stops, and the owner token it judges them by must not travel to a caller nobody checked.
+/// Plaintext stays a development build's choice (`insecure-plaintext`).
 fn control_server(
     control_addr: SocketAddr,
     discovery_port: u16,
@@ -195,15 +195,15 @@ fn control_server(
     if let probe_tls::ServerTransport::Tls(material) = &transport {
         let id = tonic::transport::Identity::from_pem(&material.cert_pem, &material.key_pem);
         let mut tls = tonic::transport::ServerTlsConfig::new().identity(id);
-        if let Some(ca) = &material.client_ca_pem {
-            tls = tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
-        } else {
-            tracing::warn!(
-                "AgentControlService is served over TLS without {} — any client trusting our CA \
-                 could install software on this host. Set it to require client certificates.",
+        let Some(ca) = &material.client_ca_pem else {
+            return Err(format!(
+                "AgentControlService over TLS needs {} so that only clients with a certificate \
+                 from the site's CA reach it",
                 probe_tls::ENV_CLIENT_CA
-            );
-        }
+            )
+            .into());
+        };
+        tls = tls.client_ca_root(tonic::transport::Certificate::from_pem(ca.clone()));
         builder = builder.tls_config(tls)?;
     }
     tracing::info!(

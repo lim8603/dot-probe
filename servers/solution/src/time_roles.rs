@@ -37,6 +37,8 @@ pub struct Host {
     pub clock_management: String,
     pub time_role: Option<serde_json::Value>,
     pub time_role_error: Option<String>,
+    /// The token the agent handed this server; its commands carry it.
+    pub owner_token: Option<String>,
 }
 
 /// The role `host` should have, or why it has none.
@@ -98,7 +100,7 @@ fn address_only(host_address: &str) -> &str {
 async fn hosts(pool: &PgPool) -> Result<Vec<Host>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, host_name, host_address, solution_host, clock_management,
-                time_role, time_role_error
+                time_role, time_role_error, agent_owner_token AS owner_token
            FROM sw_instances
           WHERE agent_id IS NOT NULL AND host_address IS NOT NULL",
     )
@@ -107,8 +109,12 @@ async fn hosts(pool: &PgPool) -> Result<Vec<Host>, sqlx::Error> {
 }
 
 /// Sends `role` and returns the agent's reply; `Err` = could not ask.
-async fn send_role(address: &str, role: &Role) -> Result<pb::TimeReply, String> {
-    let mut client = connect_to(address)
+async fn send_role(
+    address: &str,
+    token: Option<&str>,
+    role: &Role,
+) -> Result<pb::TimeReply, String> {
+    let mut client = connect_to(address, token)
         .await
         .ok_or_else(|| "the agent cannot be reached".to_owned())?;
     client
@@ -199,7 +205,7 @@ async fn push_roles_to(
 
     let replies: Vec<_> = futures_util::stream::iter(work)
         .map(|(host, role)| async move {
-            let reply = send_role(&host.host_address, &role).await;
+            let reply = send_role(&host.host_address, host.owner_token.as_deref(), &role).await;
             (host, role, reply)
         })
         .buffer_unordered(PARALLEL)
@@ -234,8 +240,8 @@ async fn push_roles_to(
 ///
 /// Database errors only.
 pub async fn read_states(pool: &PgPool) -> Result<(), sqlx::Error> {
-    let kept: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
-        "SELECT id, host_name, host_address, solution_host FROM sw_instances
+    let kept: Vec<(Uuid, String, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT id, host_name, host_address, solution_host, agent_owner_token FROM sw_instances
           WHERE agent_id IS NOT NULL AND host_address IS NOT NULL
             AND clock_management = 'solution'",
     )
@@ -243,8 +249,8 @@ pub async fn read_states(pool: &PgPool) -> Result<(), sqlx::Error> {
     .await?;
     let (source, _) = clock_source(pool).await?;
     let states: Vec<_> = futures_util::stream::iter(kept)
-        .map(|(id, host, address, server)| async move {
-            let reply = match connect_to(&address).await {
+        .map(|(id, host, address, server, token)| async move {
+            let reply = match connect_to(&address, token.as_deref()).await {
                 Some(mut c) => c
                     .get_time_status(pb::GetTimeStatusRequest { envelope: None })
                     .await
@@ -324,8 +330,9 @@ pub async fn sync_all(
             .fetch_one(pool)
             .await?;
     let roles = push_roles_to(pool, true, only).await?;
-    let addresses: Vec<(Uuid, String, bool)> = sqlx::query_as(
-        "SELECT id, host_address, solution_host FROM sw_instances WHERE id = ANY($1)",
+    let addresses: Vec<(Uuid, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT id, host_address, solution_host, agent_owner_token
+           FROM sw_instances WHERE id = ANY($1)",
     )
     .bind(roles.iter().map(|(id, _)| *id).collect::<Vec<_>>())
     .fetch_all(pool)
@@ -341,18 +348,21 @@ pub async fn sync_all(
     let ready = |server: bool| {
         addresses
             .iter()
-            .filter(move |(id, _, s)| {
+            .filter(move |(id, _, s, _)| {
                 *s == server && roles.iter().any(|(r, e)| r == id && e.is_none())
             })
             .cloned()
             .collect::<Vec<_>>()
     };
     for group in [ready(true), ready(false)] {
-        let replies: Vec<_> = futures_util::stream::iter(group)
-            .map(|(id, address, _)| async move { (id, resync(&address).await) })
-            .buffer_unordered(PARALLEL)
-            .collect()
-            .await;
+        let replies: Vec<_> =
+            futures_util::stream::iter(group)
+                .map(|(id, address, _, token)| async move {
+                    (id, resync(&address, token.as_deref()).await)
+                })
+                .buffer_unordered(PARALLEL)
+                .collect()
+                .await;
         results.extend(replies);
     }
 
@@ -382,8 +392,8 @@ pub async fn sync_all(
     run_by_id(pool, run).await?.ok_or(sqlx::Error::RowNotFound)
 }
 
-async fn resync(address: &str) -> Result<pb::TimeReply, String> {
-    let mut client = connect_to(address)
+async fn resync(address: &str, token: Option<&str>) -> Result<pb::TimeReply, String> {
+    let mut client = connect_to(address, token)
         .await
         .ok_or_else(|| "the agent cannot be reached".to_owned())?;
     client
@@ -460,6 +470,7 @@ mod tests {
             clock_management: management.to_owned(),
             time_role: None,
             time_role_error: None,
+            owner_token: None,
         }
     }
 

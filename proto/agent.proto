@@ -109,8 +109,10 @@ service AgentControlService {
 
   // Approval tells the host which server it now belongs to. A host enrolled with another
   // server refuses unless `take_over` is set; a person asked for that (ADR-047 Amendment 2).
+  // The owner enrolling again proves itself with its `probe-owner-token` metadata.
   rpc Enroll(EnrollRequest) returns (EnrollReply);
-  // The owner lets go, when its ledger row is deleted. Anyone else is refused.
+  // The owner lets go, when its ledger row is deleted: judged by its `probe-owner-token`
+  // metadata. Anyone else is refused.
   rpc Leave(LeaveRequest) returns (ControlAck);
 
   // Points the OS time service (chrony, w32time): the server's host serves and follows the
@@ -170,6 +172,10 @@ message EnrollReply {
   // The request came from this host itself: the server runs here (ADR-080 — this agent serves
   // time to the others).
   bool same_host = 5;
+  // Handed out when this enrolment made the server the owner: every command, a later
+  // enrolment and `Leave` carry it as `probe-owner-token` metadata. Empty when the owner
+  // enrolled again with its token, or when refused. The agent keeps only its hash.
+  string owner_token = 6;
 }
 
 message LeaveRequest {

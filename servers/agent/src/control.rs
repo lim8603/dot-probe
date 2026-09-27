@@ -99,20 +99,14 @@ impl AgentControl {
         self
     }
 
-    /// Refuses a command from a server other than the one this host is enrolled with. A host
-    /// enrolled with nobody takes commands from anyone.
+    /// Refuses a command that does not carry the owner's token. A host enrolled with nobody
+    /// takes commands from anyone.
     fn refusal_for<T>(&self, request: &Request<T>) -> Option<Status> {
-        let owner = self.enrollment.owner()?;
-        let caller = request
-            .metadata()
-            .get(SERVER_ID_HEADER)
-            .and_then(|v| v.to_str().ok());
-        (caller != Some(owner.server_id.as_str())).then(|| {
-            Status::permission_denied(format!(
-                "this host is enrolled with another server ('{}')",
-                owner.server_name
-            ))
-        })
+        let owner = self.enrollment.check(owner_token(request)).err()?;
+        Some(Status::permission_denied(format!(
+            "this host is enrolled with another server ('{}')",
+            owner.server_name
+        )))
     }
 
     /// Uses `enrollment` instead of an in-memory one, so it outlives a restart and the
@@ -323,7 +317,15 @@ fn accepted() -> Response<pb::ControlAck> {
 }
 
 /// Metadata key carrying the calling server's id.
-pub const SERVER_ID_HEADER: &str = "probe-server-id";
+pub const OWNER_TOKEN_HEADER: &str = "probe-owner-token";
+
+/// The owner token a request carries.
+fn owner_token<T>(request: &Request<T>) -> Option<&str> {
+    request
+        .metadata()
+        .get(OWNER_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+}
 
 /// What the time service must show after a change for the change to count.
 enum Settled {
@@ -551,6 +553,7 @@ impl AgentControlService for AgentControl {
         request: Request<pb::EnrollRequest>,
     ) -> Result<Response<pb::EnrollReply>, Status> {
         let same_host = same_host(request.remote_addr(), request.local_addr());
+        let token = owner_token(&request).map(str::to_owned);
         let req = request.into_inner();
         if req.server_id.is_empty() {
             return Err(Status::invalid_argument("server_id is empty"));
@@ -561,11 +564,11 @@ impl AgentControlService for AgentControl {
         };
         let verdict = self
             .enrollment
-            .enroll(to, req.take_over)
+            .enroll(to, req.take_over, token.as_deref())
             .map_err(|e| Status::internal(format!("cannot record the enrollment: {e}")))?;
-        let (enrolled, owner) = match verdict {
-            enrollment::Verdict::Enrolled => (true, None),
-            enrollment::Verdict::HeldBy(owner) => (false, Some(owner)),
+        let (enrolled, owner, token) = match verdict {
+            enrollment::Verdict::Enrolled { token } => (true, None, token),
+            enrollment::Verdict::HeldBy(owner) => (false, Some(owner), None),
         };
         Ok(Response::new(pb::EnrollReply {
             envelope: None,
@@ -576,6 +579,7 @@ impl AgentControlService for AgentControl {
                 .unwrap_or_default(),
             owner_server_name: owner.map(|o| o.server_name).unwrap_or_default(),
             same_host,
+            owner_token: token.unwrap_or_default(),
         }))
     }
 
@@ -585,7 +589,7 @@ impl AgentControlService for AgentControl {
     ) -> Result<Response<pb::ControlAck>, Status> {
         let left = self
             .enrollment
-            .leave(&request.into_inner().server_id)
+            .leave(owner_token(&request))
             .map_err(|e| Status::internal(format!("cannot clear the enrollment: {e}")))?;
         Ok(if left {
             accepted()
