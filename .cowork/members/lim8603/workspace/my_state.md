@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-26 (#222 마감) |
-| 참조 세션 로그 | session_2026-09-26_005.md (#222) · session_2026-09-26_004.md (#221) · session_2026-09-26_003.md (#220) |
+| 마지막 갱신일 | 2026-09-27 (#223 마감) |
+| 참조 세션 로그 | session_2026-09-27_001.md (#223) · session_2026-09-26_005.md (#222) · session_2026-09-26_004.md (#221) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081) | In Progress (#222) — R0~R4 · R7 · R12 Done | R8 이중화 드릴 · R10 · R11 · R13 · R14 · R5 · R6 |
+| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081) | In Progress (#223) — R0~R4 · R7 · R8 · R12 Done · R15 ◐ | R16 전환 알람 · R15 나머지 · R10 · R11 · R13 · R14 · R5 · R6 · R9 |
 | PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D1 · D2 · D3 Done (#220 · #219) | D4 tracer · D6 = 이중화 때 |
 | TASK-194 | 시간 동기화 (ADR-080) | In Progress (#221) — T0 · T1 · T3 Done | T2 화면(회신 32 반입 #222 · 계약 `stale_after_ms`) · T4 실 서비스 드릴 |
 | TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress (#221) — P1~P4 Done · REQ-007 실결함 4 고침 | P5~P7 = Master 실물 PC · 제3자 알람 계약 매뉴얼 |
@@ -41,10 +41,11 @@
 
 ## 다음 시작점
 
-- **⑦ TASK-193 이중화** — ~~R7~~ ✅(#222) → **R8 드릴**(`fleet-backup` 도커 + 에이전트 · 대기 노드 하위 축 `Alive` · 리스 상실 종료 코드 3 과 반복 죽음 판정) · R10 · R11 · R13 · R14 · InfluxDB = execution tier 로봇 단위(ADR-006 수정 함께). 근거 = `tasks/TASK-193.md` · ADR-081.
+- **⑦ TASK-193 이중화** — ~~R7 · R8~~ ✅ · R15 ◐(#223 `d071256c`) → **R16 전환 알람**(`fleet_failover` · H6 승인) → **R15 나머지**(읽지 못한 주문의 정리 경로) → R10 자동 전환 · R11 · R13 · R14. 근거 = `tasks/TASK-193.md` §17 · §18 · ADR-081 · ADR-077 Am.1.
+- 리뷰 클론 대기 = REQ-011 · REQ-012 — 보고서가 오면 세션 시작 때 `review.py pull` 이 알린다.
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - 실물 PC 가 생기면: TASK-195 P5~P7 + TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴).
-- 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 · 시간 역할 테스트는 격리 DB(`scratch_database`) — 서버 id 캐시가 프로세스 단위다.
+- 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 · 버전 테스트는 테스트마다 따로 만든 DB(`ledger_versions.rs`).
 
 ## 이월 항목 (개인)
 
@@ -53,7 +54,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-27_001.md](session_logs/session_2026-09-27_001.md) (#223) — REQ-008 ~ 012 · TASK-193 R8 드릴 · 리뷰 기준점 규칙 · 리뷰 001 실결함 넷(리스 단조 시계 · 시간 동기화 · 조치 기록 · 소속 토큰) · 버전 정책 ADR-077 Am.1 · R15
 - [session_2026-09-26_005.md](session_logs/session_2026-09-26_005.md) (#222) — 업무일지 · 디자인 회신 31 · 32 반입 · 29 · 30 이관 · TASK-193 R7 원장 활성 리스 · 드릴 둘 · ADR-081
 - [session_2026-09-26_004.md](session_logs/session_2026-09-26_004.md) (#221) — TASK-195 P3 · P4 · REQ-007 실결함 4 · TASK-169 백엔드 전부 · TASK-194 T1 · T3 · ADR-080 · ADR-047 Am.2 등록 절차
-- [session_2026-09-26_003.md](session_logs/session_2026-09-26_003.md) (#220) — PROP-002 D1 · TASK-195 P1 · P2 · E-Stop → 안전 스레드 · ADR-079 · P3 잠금 0 · 절대 기한 · Docker 티어 안건
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
