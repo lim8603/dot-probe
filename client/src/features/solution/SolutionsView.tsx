@@ -30,6 +30,18 @@ import { isRunning, lifecycleChip, robotCountOf, updateAvailable } from './solut
 import { formatDate } from '../../lib/dateFormat';
 import { SimulatorSelect } from './RunModeFields';
 import { useSimulatorCandidates } from './runMode';
+import FleetInstallFields from './FleetInstallFields';
+import {
+  DEFAULT_FLEET,
+  fleetBody,
+  fleetProblems,
+  fleetUsage,
+  hasProblems,
+  problemsFromRefusal,
+  useFleetChoiceData,
+  type FleetChoice,
+  type FleetProblems,
+} from './fleetChoice';
 import { useMapVersions } from './useMapVersions';
 import SolutionDetailView from './SolutionDetailView';
 import { SearchField } from '../../components/master/FilterField';
@@ -161,10 +173,32 @@ export default function SolutionsView() {
     if (!mapVersionValue && versions.length > 0) form.setValue('map_version_id', versions[0].id);
   }, [form, mapVersionValue, versions]);
 
-  const resetForm = useCallback(() => form.reset(EMPTY_FORM), [form]);
+  // The fleet choice sits beside the form: its rules read the pair records and every
+  // solution, not the form's own values.
+  const [fleet, setFleet] = useState<FleetChoice>(DEFAULT_FLEET);
+  const [fleetRefusal, setFleetRefusal] = useState<FleetProblems | null>(null);
+  const resetForm = useCallback(() => {
+    form.reset(EMPTY_FORM);
+    setFleet(DEFAULT_FLEET);
+    setFleetRefusal(null);
+  }, [form]);
   // `openEdit` is intentionally not wired: definition edits go through the detail's lifecycle
   // gate, and this form's `CreateSolution` body differs from the server's `UpdateSolution`.
   const edit = useCrudEditDialog<SolutionRow, CreateSolution>(crud, resetForm);
+  const fleetData = useFleetChoiceData(edit.dialog === 'create');
+  const usage = useMemo(
+    () => fleetUsage(fleetData.pairs, fleetData.solutions, null),
+    [fleetData.pairs, fleetData.solutions],
+  );
+  const fleetIssues = useMemo(
+    () => fleetRefusal ?? fleetProblems(fleet, usage, fleetData.installs),
+    [fleetRefusal, fleet, usage, fleetData.installs],
+  );
+  const fleetBlocked = hasProblems(fleetIssues)
+    ? fleetIssues.missing
+      ? t('solutions.fleet.missing')
+      : t('solutions.fleet.blockedCreate')
+    : undefined;
 
   const { patchFilter, refresh } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -321,16 +355,19 @@ export default function SolutionsView() {
   );
 
   const onSubmit = form.handleSubmit(async (values) => {
+    if (fleetBlocked) return;
     // `environment_profile` is not sent: the screen does not decide it, so the server default
     // (SIMULATION) stands. Promotion sets live.
-    await edit.submit({
+    const failed = await edit.submit({
       name: values.name,
       map_id: values.map_id,
       map_version_id: values.map_version_id || null,
       organization_id: values.organization_id || null,
       sim_order_sw_instance_id: values.sim_order_sw_instance_id || null,
       sim_robot_sw_instance_id: values.sim_robot_sw_instance_id || null,
+      ...fleetBody(fleet),
     });
+    if (failed) setFleetRefusal(problemsFromRefusal(fleet, failed));
   });
 
   return (
@@ -400,6 +437,7 @@ export default function SolutionsView() {
         createTitle={t('solutions.form.createTitle')}
         editTitle={t('solutions.form.createTitle')}
         onSubmit={(e) => void onSubmit(e)}
+        blockedReason={fleetBlocked}
       >
         <Controller
           name="name"
@@ -472,6 +510,17 @@ export default function SolutionsView() {
             />
           </Stack>
         </Stack>
+        <FleetInstallFields
+          value={fleet}
+          onChange={(next) => {
+            setFleet(next);
+            setFleetRefusal(null);
+          }}
+          installs={fleetData.installs}
+          usage={usage}
+          problems={fleetIssues}
+          loading={fleetData.loading}
+        />
         {/* Background and version on one row; the page help explains version pinning. */}
         <Stack direction="row" spacing={1.5} alignItems="flex-start">
         <Controller

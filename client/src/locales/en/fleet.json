@@ -45,7 +45,12 @@
     "noResults": "No results.",
     "connectedTo": "Connected to the {{name}} fleet server",
     "stopping": "Fleet server stopping · no new orders",
-    "stoppingNoOrders": "The fleet server is stopping and takes no new orders"
+    "stoppingNoOrders": "The fleet server is stopping and takes no new orders",
+    "switching": "Connecting to the {{name}} fleet…",
+    "consoleUnknown": "Could not read where the {{name}} fleet is",
+    "otherLiveAlarms": "Other lives {{n}}",
+    "otherLiveAlarmsTip": "Active alarms of the other live solutions — switch to one to see them",
+    "liveAlarms": "{{n}} active alarms"
   },
   "filter": {
     "all": "All",

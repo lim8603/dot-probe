@@ -1192,7 +1192,8 @@ test('monitor - the more menu lists only items that have an execution path', asy
   await page.goto('/fleet');
 
   const panel = page.getByRole('region', { name: ko.ops.title });
-  await panel.getByRole('button', { name: ko.control.more }).click();
+  // Exact: "load older" in the same panel also says "more".
+  await panel.getByRole('button', { name: ko.control.more, exact: true }).click();
 
   const menu = page.getByRole('menu', { name: ko.control.more });
   await expect(menu.locator('[data-menu-item="exportVisible"]')).toBeVisible();

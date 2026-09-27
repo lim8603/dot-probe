@@ -45,7 +45,12 @@
     "noResults": "검색 결과가 없습니다.",
     "connectedTo": "{{name}} 관제 서버에 연결됨",
     "stopping": "관제 서버 정지 중 · 새 주문 받지 않음",
-    "stoppingNoOrders": "관제 서버가 정지 절차 중이라 새 주문을 받지 않습니다"
+    "stoppingNoOrders": "관제 서버가 정지 절차 중이라 새 주문을 받지 않습니다",
+    "switching": "{{name}} 관제에 붙는 중…",
+    "consoleUnknown": "{{name}} 관제 주소를 읽지 못함",
+    "otherLiveAlarms": "다른 라이브 알람 {{n}}",
+    "otherLiveAlarmsTip": "보이는 라이브 밖의 활성 알람 — 라이브를 바꾸면 거기서 봅니다",
+    "liveAlarms": "활성 알람 {{n}}건"
   },
   "filter": {
     "all": "전체",

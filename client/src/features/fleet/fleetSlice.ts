@@ -210,6 +210,10 @@ export interface FleetState {
   statusFilter: string | null;
   /** Robot selected on the map. */
   selectedRobotId: string | null;
+  /** The floor (live solution id) this state belongs to; each floor may run its own fleet. */
+  shownLiveId: string | null;
+  /** Switched floors and the new fleet's first frame has not arrived yet. */
+  awaitingFirstFrame: boolean;
 }
 
 /** Operations panel filter chips: `all` plus the four server lanes (System shows only under `all`). */
@@ -242,6 +246,8 @@ const initialState: FleetState = {
   feedFilter: 'all',
   statusFilter: null,
   selectedRobotId: null,
+  shownLiveId: null,
+  awaitingFirstFrame: false,
 };
 
 const fleetSlice = createSlice({
@@ -256,6 +262,7 @@ const fleetSlice = createSlice({
       },
       reducer(state, action: PayloadAction<FleetUpdate, string, { receivedAt: number }>) {
         const { sim_time_ms, robots, events, missions } = action.payload;
+        state.awaitingFirstFrame = false;
         if (typeof sim_time_ms === 'number') state.simTimeMs = sim_time_ms;
         // Older server frames may lack it; the sim clock is the fallback.
         if (typeof action.payload.wall_time_ms === 'number' && action.payload.wall_time_ms > 0) {
@@ -385,6 +392,26 @@ const fleetSlice = createSlice({
 
     fleetReached(state, action: PayloadAction<string>) {
       state.fleetWsUrl = action.payload;
+    },
+
+    /**
+     * The monitored floor changed. Everything the previous floor's fleet sent (robots, missions,
+     * orders, alarms, timeline, pages, rewind) is dropped so none of it shows under the new floor's
+     * name; the view choices (lane, secondary filter, marker visibility) stay. Picking the same floor
+     * again keeps the state. Leaving a floor for another waits for the new fleet's first frame; the
+     * first floor of a session does not, since nothing stale is on screen.
+     */
+    liveViewChanged(state, action: PayloadAction<string>) {
+      if (state.shownLiveId === action.payload) return state;
+      return {
+        ...initialState,
+        connectionStatus: state.connectionStatus,
+        feedFilter: state.feedFilter,
+        statusFilter: state.statusFilter,
+        rewind: { ...initialRewind, showEventMarks: state.rewind.showEventMarks },
+        shownLiveId: action.payload,
+        awaitingFirstFrame: state.shownLiveId !== null,
+      };
     },
 
     feedFilterChanged(state, action: PayloadAction<FeedFilter>) {
@@ -584,6 +611,7 @@ export const {
   seedPoseCleared,
   connectionStatusChanged,
   fleetReached,
+  liveViewChanged,
   feedFilterChanged,
   statusFilterToggled,
   alarmsAcknowledged,

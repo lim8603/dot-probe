@@ -43,6 +43,8 @@ import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
 import { RunModeSegment, SimulatorSelect } from './RunModeFields';
 import { type SwInstanceRow, runModeOf, simulatorName, useSimulatorCandidates } from './runMode';
+import FleetCard from './FleetCard';
+import { fleetSummary, isChoiceRefusal, servingText, useFleetChoiceData, type fleetBody } from './fleetChoice';
 import { downloadBlob, fileNameSafe } from '../../components/master/downloadFile';
 import { originLabel } from '../../components/master/versionRows';
 import { originOf } from '../master/mapVersionJobs';
@@ -395,6 +397,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
       action: () => Promise<ApiResponse<Solution> | void>,
       successMessage: string,
       sync: 'apply' | 'reload' | 'none' = 'reload',
+      /** Shows a failure in place instead of a toast; returns whether it did. */
+      shown?: (error: unknown) => boolean,
     ): Promise<boolean> => {
       setBusy(true);
       try {
@@ -412,7 +416,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
       } catch (error) {
         if (error instanceof ApiError && error.status === 412) {
           toast(tc('crud.conflictTitle'), 'warning');
-        } else {
+        } else if (!shown?.(error)) {
           toast(error instanceof Error ? error.message : String(error), 'error');
         }
         await load();
@@ -446,6 +450,9 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   // Simulator candidates are read once and shared by two tabs. The robots tab only displays
   // the names; choosing them belongs to the composition tab with the run mode.
   const simulators = useSimulatorCandidates();
+  const fleetData = useFleetChoiceData(true);
+  /** A start refused because another solution runs on the same fleet, as a band under the header. */
+  const [servingBand, setServingBand] = useState<string | null>(null);
 
   /** Saves robot assignments through the dedicated endpoint shared by draft and live. */
   const saveAssignments = useCallback(
@@ -538,7 +545,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     );
   const startStop = running
     ? () => setStopOpen(true)
-    : () =>
+    : () => {
+        setServingBand(null);
         void act(
           () =>
             apiClient.postWithMeta<Solution>(
@@ -548,7 +556,32 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             ),
           t('detail.started'),
           'apply',
+          (error) => {
+            const text = servingText(t, error, fleetData);
+            setServingBand(text);
+            return text !== null;
+          },
         );
+      };
+
+  /**
+   * "Change fleet" (`PUT /solutions/{id}/fleet`): a refusal of the choice goes back to the dialog's
+   * fields; anything else is toasted. Reloads after a save for the active install, which only
+   * the detail read carries.
+   */
+  const saveFleet = async (body: ReturnType<typeof fleetBody>): Promise<unknown> => {
+    let refused: unknown;
+    await act(
+      () => apiClient.putWithMeta<Solution>(`/solutions/${solution.id}/fleet`, body, etag ? { ifMatch: etag } : undefined),
+      t('solutions.fleet.changed'),
+      'reload',
+      (error) => {
+        refused = error;
+        return isChoiceRefusal(error);
+      },
+    );
+    return refused;
+  };
 
   const cloneSolution = () =>
     void act(
@@ -609,6 +642,15 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   // While editing, buttons that leave the screen or write the definition separately are locked,
   // so the draft never vanishes silently.
   const editingReason = editing ? t('detail.reasons.editing') : null;
+  const fleetLocked = isRetired
+    ? t('solutions.fleet.changeBlocked.retired')
+    : stopping
+      ? t('solutions.fleet.changeBlocked.stopping')
+      : running
+        ? t('solutions.fleet.changeBlocked.running')
+        : editing
+          ? t('solutions.fleet.changeBlocked.editing')
+          : null;
   const stateKey = stateLabelKey(solution.state);
 
   return (
@@ -761,6 +803,8 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               value: t(`solutions.runMode.${runModeOf(solution.environment_profile)}`),
               testId: 'solution-run-mode-attr',
             },
+            // The fleet it runs on; the composition tab's fleet card holds the installs (ADR-082).
+            { key: 'fleet', label: t('solutions.fleet.title'), value: fleetSummary(t, solution, fleetData), testId: 'solution-fleet-attr' },
             { key: 'robots', label: t('detail.attrs.robots'), value: t('detail.attrs.robotsValue', { count: robotCountOf(solution.robot_assignments) }) },
             { key: 'updatedAt', label: t('detail.attrs.updatedAt'), value: formatDateTime(solution.updated_at) },
           ].map((attr) => (
@@ -774,6 +818,11 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             </Box>
           ))}
         </Stack>
+        {servingBand && (
+          <Alert severity="warning" onClose={() => setServingBand(null)} sx={{ mt: 1.5 }} data-testid="solution-fleet-serving">
+            {servingBand}
+          </Alert>
+        )}
         {stopping && (
           <StoppingBand
             solutionName={solution.name}
@@ -814,6 +863,14 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             busy={busy}
             simulators={simulators}
             onOpenLineage={() => setLineageOpen(true)}
+          />
+        )}
+        {tab === 'composition' && (
+          <FleetCard
+            solution={solution}
+            data={fleetData}
+            lockedReason={canWrite ? fleetLocked : undefined}
+            onSave={canWrite ? saveFleet : undefined}
           />
         )}
         {tab === 'robots' && (

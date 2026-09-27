@@ -189,6 +189,10 @@ async function openDialogLive(page: Page) {
   await page.route(/\/solutions\/[^/]+\/overlay/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(OVERLAY) }),
   );
+  // No fleet install chosen: the console's default fleet, which the socket stub answers for.
+  await page.route(/\/solutions\/[^/]+\/fleet-console/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ urls: [] }) }),
+  );
   await page.route(/\/payloads/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS) }),
   );

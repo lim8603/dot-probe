@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { type components } from '../../api/types';
-import { orgChangeBody } from './swInstanceBody';
+import { installChangeBody, orgChangeBody } from './swInstanceBody';
 
 type SwInstance = components['schemas']['SwInstance'];
 
@@ -54,5 +54,29 @@ describe('orgChangeBody', () => {
 
   it('clears the organization with null', () => {
     expect(orgChangeBody(discovered, null).organization_id).toBeNull();
+  });
+});
+
+describe('installChangeBody', () => {
+  it('sends the addresses with the row, an empty one as null (derived from the host)', () => {
+    const body = installChangeBody(discovered, 'org-a', {
+      service_url: ' http://10.0.0.110:21099 ',
+      console_url: '',
+    });
+    expect(body.service_url).toBe('http://10.0.0.110:21099');
+    expect(body.console_url).toBeNull();
+    expect(body.organization_id).toBe('org-a');
+    expect(body.host_kind).toBe('Robot');
+  });
+
+  it('leaves the addresses out when they are not edited, so the server keeps them', () => {
+    const body = installChangeBody(discovered, 'org-b', null);
+    expect('service_url' in body).toBe(false);
+    expect(body.organization_id).toBe('org-b');
+  });
+
+  it('sends no organization for a row that inherits its host agent organization', () => {
+    const inheriting = { ...discovered, organization_inherited: true, agent_instance_id: 'agent-row' };
+    expect(installChangeBody(inheriting, 'org-a', null).organization_id).toBeNull();
   });
 });

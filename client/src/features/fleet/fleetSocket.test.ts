@@ -174,6 +174,37 @@ describe('connectFleetSocket', () => {
   });
 });
 
+describe('connectFleetSocket on a floor switch', () => {
+  it('points REST calls at the new floor at once and ignores the old socket from then on', () => {
+    const floorA = 'ws://floor-a.test/ws';
+    const floorB = 'ws://floor-b.test/ws';
+    const cleanupA = connectFleetSocket(dispatch, [floorA], () => 'tok-1');
+    const socketA = latest();
+    cleanupA();
+
+    const cleanupB = connectFleetSocket(dispatch, [floorB], () => 'tok-1');
+    expect(activeFleetWsUrl()).toBe(floorB);
+    dispatch.mockClear();
+
+    // The old socket's handshake lands late, then it closes and a stray frame arrives.
+    socketA.onopen?.();
+    socketA.onclose?.({ code: 1006 });
+    socketA.onmessage?.({ data: JSON.stringify({ sim_time_ms: 1, robots: [] }) });
+    vi.advanceTimersByTime(5000);
+
+    expect(activeFleetWsUrl()).toBe(floorB);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(FakeSocket.instances.filter((s) => s.url === floorA)).toHaveLength(1);
+    cleanupB();
+  });
+
+  it('falls back to the default fleet for an empty list', () => {
+    const cleanup = connectFleetSocket(dispatch, [], () => 'tok-1');
+    expect(latest().url).toBe(activeFleetWsUrl());
+    cleanup();
+  });
+});
+
 describe('parseFleetWsUrls', () => {
   it('reads one URL or a pair, and falls back to a local fleet', () => {
     expect(parseFleetWsUrls('ws://a/ws')).toEqual(['ws://a/ws']);

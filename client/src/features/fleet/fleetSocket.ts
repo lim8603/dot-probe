@@ -22,7 +22,11 @@ export const FLEET_WS_URLS: readonly string[] = parseFleetWsUrls(import.meta.env
 
 let activeUrl = FLEET_WS_URLS[0];
 
-/** The Fleet WS URL the socket last opened; REST, rewind and history calls go to the same fleet. */
+/**
+ * The fleet REST, rewind and history calls go to: the URL the current socket opened, else the first
+ * candidate of the current connection. A closed connection never writes it, so a late `onopen` of the
+ * previous floor's socket cannot point calls back at that floor's fleet.
+ */
 export function activeFleetWsUrl(): string {
   return activeUrl;
 }
@@ -45,7 +49,8 @@ export const CLOSE_TOKEN_EXPIRED = 4401;
 /**
  * Subscribes to Fleet's WS `/ws`: parses each `FleetUpdate`, dispatches it to the store, and
  * reconnects when the socket drops (best-effort fanout, ADR-015). With two URLs, a socket that
- * closes without ever opening moves the next attempt to the other one.
+ * closes without ever opening moves the next attempt to the other one. Connecting points the REST
+ * calls at the first candidate at once; an empty list means the default fleet.
  *
  * Authentication does not end at the handshake: the server keeps the socket only until the
  * token's `exp` and then closes it with {@link CLOSE_TOKEN_EXPIRED}. Monitoring screens stay open
@@ -63,7 +68,9 @@ export function connectFleetSocket(
   urls: string | readonly string[],
   getToken: () => string | null,
 ): () => void {
-  const candidates = typeof urls === 'string' ? [urls] : urls;
+  const given = typeof urls === 'string' ? [urls] : urls;
+  const candidates = given.length > 0 ? given : FLEET_WS_URLS;
+  activeUrl = candidates[0];
   let next = 0;
   let socket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -90,6 +97,7 @@ export function connectFleetSocket(
     socket = new WebSocket(url, [WS_SUBPROTOCOL, `${BEARER_PREFIX}${token}`]);
 
     socket.onopen = () => {
+      if (closed) return;
       opened = true;
       activeUrl = url;
       dispatch(fleetReached(url));
@@ -97,6 +105,7 @@ export function connectFleetSocket(
     };
 
     socket.onmessage = (event) => {
+      if (closed) return;
       try {
         // Runtime-guarded parse (ADR-025); malformed frames are dropped silently.
         const update = parseFleetUpdate(JSON.parse(event.data as string));
@@ -107,8 +116,9 @@ export function connectFleetSocket(
     };
 
     socket.onclose = (event) => {
-      dispatch(connectionStatusChanged('disconnected'));
+      // After cleanup the next connection owns the status; this late close must not overwrite it.
       if (closed) return;
+      dispatch(connectionStatusChanged('disconnected'));
       if (!opened) next = (next + 1) % candidates.length;
       if (event.code === CLOSE_TOKEN_EXPIRED) {
         // Shares the single-flight session recovery with REST 401s to avoid token rotation races.
@@ -132,5 +142,6 @@ export function connectFleetSocket(
     closed = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
     socket?.close();
+    dispatch(connectionStatusChanged('disconnected'));
   };
 }

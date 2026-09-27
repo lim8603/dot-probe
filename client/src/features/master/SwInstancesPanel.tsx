@@ -42,7 +42,7 @@ import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
-import { orgChangeBody } from './swInstanceBody';
+import { installChangeBody, type InstallAddresses } from './swInstanceBody';
 import { useOrganizations } from './useOrganizations';
 import AgentDiscoveryPanel from './AgentDiscoveryPanel';
 import {
@@ -60,6 +60,7 @@ import {
 import type { SwPanelProps } from './softwareScope';
 import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
+import { MONO_FONT } from '../../theme/theme';
 import { formatDateTime } from '../../lib/dateFormat';
 import { errorText } from './refusalText';
 
@@ -88,6 +89,10 @@ function restartOf(instance: SwInstance): SwRestartPolicy {
 type SwPackage = components['schemas']['SwPackage'];
 type SwRelease = components['schemas']['SwRelease'];
 type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
+
+/** The ports a solution reaches an install on when it has no address override (ADR-082). */
+const DEFAULT_SERVICE_PORT = 21061;
+const DEFAULT_CONSOLE_PORT = 8081;
 
 /** Install form; "install package" and "update" open the same form differently. */
 interface InstallDraft {
@@ -132,6 +137,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   const [install, setInstall] = useState<InstallDraft | null>(null);
   const [orgEdit, setOrgEdit] = useState<string | null>(null);
   const [restartEdit, setRestartEdit] = useState<SwRestartPolicy | null>(null);
+  const [addrEdit, setAddrEdit] = useState<InstallAddresses | null>(null);
   // Force stop cannot be undone, so it asks once more before sending.
   const [confirmKill, setConfirmKill] = useState(false);
 
@@ -214,17 +220,29 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   );
 
   const state = asInstanceState(selected?.state);
-  const editing = orgEdit !== null || restartEdit !== null;
+  const editing = orgEdit !== null || restartEdit !== null || addrEdit !== null;
   const orgEditable = !!selected && !selected.organization_inherited;
   // The agent does not supervise itself, and a row tied to no agent has nobody to take the option.
   const restartEditable =
     !!selected && !selected.agent_id && !!selected.agent_instance_id;
 
-  /** Saves what the edit toggle changed; the organization and the restart option have their own endpoints. */
+  /**
+   * Saves what the edit toggle changed. The organization and the addresses go in one row PUT; the
+   * restart option has its own endpoint.
+   */
   async function saveEdits() {
     if (!selected) return;
-    if (orgEdit !== null && orgEdit !== (selected.organization_id ?? '')) {
-      await crud.update(selected.id, orgChangeBody(selected, orgEdit || null));
+    const orgChanged = orgEdit !== null && orgEdit !== (selected.organization_id ?? '');
+    const addrChanged =
+      addrEdit !== null &&
+      (addrEdit.service_url.trim() !== (selected.service_url ?? '') ||
+        addrEdit.console_url.trim() !== (selected.console_url ?? ''));
+    if (orgChanged || addrChanged) {
+      const organization = orgChanged ? orgEdit || null : (selected.organization_id ?? null);
+      await crud.update(
+        selected.id,
+        installChangeBody(selected, organization, addrChanged ? addrEdit : null),
+      );
     }
     if (restartEdit !== null && restartEdit !== restartOf(selected)) {
       await apiClient.put<SwInstance>(`/sw-instances/${selected.id}/restart-option`, {
@@ -480,6 +498,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         onCancel={() => {
                           setOrgEdit(null);
                           setRestartEdit(null);
+                          setAddrEdit(null);
                         }}
                         onSave={() => {
                           setBusy(true);
@@ -487,6 +506,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                             .then(() => {
                               setOrgEdit(null);
                               setRestartEdit(null);
+                              setAddrEdit(null);
                               refresh();
                             })
                             .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
@@ -497,11 +517,15 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     ) : undefined
                   }
                   onEdit={
-                    canOperate && (orgEditable || restartEditable)
+                    canOperate
                       ? () => {
                           // Inherited rows keep their host's organization; the server rejects it too.
                           if (orgEditable) setOrgEdit(selected.organization_id ?? '');
                           if (restartEditable) setRestartEdit(restartOf(selected));
+                          setAddrEdit({
+                            service_url: selected.service_url ?? '',
+                            console_url: selected.console_url ?? '',
+                          });
                         }
                       : undefined
                   }
@@ -582,6 +606,39 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       label: t('software.instances.installedAt'),
                       value: selected.installed_at ? formatDateTime(selected.installed_at) : null,
                     },
+                    // Where a solution reaches this install when the host's default port is not it:
+                    // the fleet or order simulator's gRPC, and the fleet's console socket (ADR-082).
+                    ...(['service_url', 'console_url'] as const).map((key) => {
+                      const fallback = `${selected.host_address ?? selected.host_name}:${
+                        key === 'service_url' ? DEFAULT_SERVICE_PORT : `${DEFAULT_CONSOLE_PORT}/ws`
+                      }`;
+                      return {
+                        label: t(`software.instances.address.${key}`),
+                        value: selected[key] ? (
+                          <Box component="span" sx={{ fontFamily: MONO_FONT }}>
+                            {selected[key]}
+                          </Box>
+                        ) : (
+                          t('software.instances.address.default', { value: fallback })
+                        ),
+                        editor:
+                          addrEdit !== null ? (
+                            <TextField
+                              fullWidth
+                              size="small"
+                              value={addrEdit[key]}
+                              placeholder={fallback}
+                              onChange={(e) => setAddrEdit({ ...addrEdit, [key]: e.target.value })}
+                              slotProps={{
+                                htmlInput: {
+                                  'data-testid': `sw-instance-${key}`,
+                                  style: { fontFamily: MONO_FONT },
+                                },
+                              }}
+                            />
+                          ) : undefined,
+                      };
+                    }),
                     { label: t('software.instances.agentVersion'), value: null, pending: true },
                   ]}
                 >

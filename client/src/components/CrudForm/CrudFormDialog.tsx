@@ -22,6 +22,8 @@ export interface CrudFormDialogProps {
   narrow?: boolean;
   /** Submit button label; empty means "Save" (while saving it is always "Saving…"). */
   submitLabel?: string;
+  /** Why submit is off now; shown in the footer in place of the caption. */
+  blockedReason?: string;
   children: ReactNode;
 }
 
@@ -44,6 +46,7 @@ export default function CrudFormDialog({
   footerCaption,
   narrow,
   submitLabel,
+  blockedReason,
   children,
 }: CrudFormDialogProps) {
   const { t } = useTranslation('common');
@@ -55,8 +58,8 @@ export default function CrudFormDialog({
       onSubmit={onSubmit}
       onClose={onClose}
       busy={saving}
-      submitDisabled={conflict}
-      footerCaption={footerCaption}
+      submitDisabled={conflict || !!blockedReason}
+      footerCaption={blockedReason ?? footerCaption}
       narrow={narrow}
       submitLabel={saving ? undefined : submitLabel}
       banner={

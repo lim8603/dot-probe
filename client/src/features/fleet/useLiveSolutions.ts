@@ -6,15 +6,36 @@
  * or draft simulations. See ADR-020.
  *
  * There is one live solution per background map (ADR-022), so the list is in effect a list of
- * floors.
+ * floors. Each floor may run its own fleet, so each entry also carries where the console reaches
+ * that fleet. See ADR-082.
  */
 import { useCallback, useEffect, useState } from 'react';
 
+import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/generated';
 import { isRunning } from '../solution/solutionMeta';
+import { FLEET_WS_URLS } from './fleetSocket';
 
 type Solution = components['schemas']['Solution'];
+type FleetConsole = components['schemas']['FleetConsole'];
+
+/**
+ * The console WS URLs of a floor's fleet from its `fleet-console` answer.
+ *
+ * An empty list means the solution chose no fleet install and runs on the console's default fleet.
+ * A failed lookup yields `null` rather than the default: on a site with a fleet per floor, the
+ * default fleet is another floor's, and showing its robots under this floor's name is worse than
+ * showing nothing.
+ */
+export function consoleUrlsOf(
+  answer: FleetConsole | null,
+  defaults: readonly string[] = FLEET_WS_URLS,
+): readonly string[] | null {
+  if (answer === null) return null;
+  const urls = answer.urls.map((url) => url.trim()).filter((url) => url.length > 0);
+  return urls.length > 0 ? urls : defaults;
+}
 
 export interface LiveSolution {
   id: string;
@@ -23,6 +44,8 @@ export interface LiveSolution {
   mapId: string;
   /** Pinned background map version; null falls back to the latest. */
   mapVersionId: string | null;
+  /** Console WS URLs of this floor's fleet, main first; null when the lookup failed. */
+  consoleUrls: readonly string[] | null;
 }
 
 export interface LiveSolutionsState {
@@ -30,6 +53,14 @@ export interface LiveSolutionsState {
   loading: boolean;
   error: string | null;
   reload: () => void;
+}
+
+/**
+ * The floor on screen: the picked one, else the first. Monitoring is the default view after login,
+ * not a place to pick every time, and a picked floor that leaves the list falls back the same way.
+ */
+export function pickLive(lives: readonly LiveSolution[], pickedId: string | null): LiveSolution | null {
+  return lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
 }
 
 /** Loads the running live solutions; `reload` refetches. */
@@ -52,10 +83,23 @@ export function useLiveSolutions(): LiveSolutionsState {
         signal,
       );
       if (signal.aborted) return;
+      const running = rows.filter((s) => isRunning(String(s.state ?? '')));
+      const consoles = await Promise.all(
+        running.map((s) =>
+          apiClient
+            .get<FleetConsole>(`/solutions/${encodeURIComponent(s.id)}/fleet-console`, { signal })
+            .catch(() => null),
+        ),
+      );
+      if (signal.aborted) return;
       setLives(
-        rows
-          .filter((s) => isRunning(String(s.state ?? '')))
-          .map((s) => ({ id: s.id, name: s.name, mapId: s.map_id, mapVersionId: s.map_version_id ?? null })),
+        running.map((s, i) => ({
+          id: s.id,
+          name: s.name,
+          mapId: s.map_id,
+          mapVersionId: s.map_version_id ?? null,
+          consoleUrls: consoleUrlsOf(consoles[i]),
+        })),
       );
       setError(null);
     } catch (err) {

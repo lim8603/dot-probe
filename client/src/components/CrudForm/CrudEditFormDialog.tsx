@@ -16,6 +16,8 @@ export interface CrudEditFormDialogProps<
   onSubmit: FormEventHandler<HTMLFormElement>;
   /** Short add dialog, 440 wide. */
   narrow?: boolean;
+  /** Why submit is off now; shown in the footer. */
+  blockedReason?: string;
   children: ReactNode;
 }
 
@@ -29,7 +31,15 @@ export interface CrudEditFormDialogProps<
 export default function CrudEditFormDialog<
   T extends { id: string; updated_at: string },
   TUpsert,
->({ edit, createTitle, editTitle, onSubmit, narrow, children }: CrudEditFormDialogProps<T, TUpsert>) {
+>({
+  edit,
+  createTitle,
+  editTitle,
+  onSubmit,
+  narrow,
+  blockedReason,
+  children,
+}: CrudEditFormDialogProps<T, TUpsert>) {
   const { t } = useTranslation('common');
 
   return (
@@ -43,6 +53,7 @@ export default function CrudEditFormDialog<
       submitLabel={edit.dialog === 'create' ? t('action.add') : undefined}
       saving={edit.saving}
       conflict={edit.conflict}
+      blockedReason={blockedReason}
       onReload={() => void edit.reloadConflicted()}
       footerCaption={
         edit.dialog === 'edit' && edit.editing

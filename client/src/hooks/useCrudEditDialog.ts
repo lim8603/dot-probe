@@ -31,8 +31,11 @@ export interface UseCrudEditDialogResult<T, TUpsert> {
   openDelete: (id: string | number) => Promise<void>;
   /** The conflict banner's reload: refills the form with the latest data and ETag. */
   reloadConflicted: () => Promise<void>;
-  /** Creates or updates by `dialog` mode; a 412 turns into `conflict`. */
-  submit: (body: TUpsert) => Promise<void>;
+  /**
+   * Creates or updates by `dialog` mode; a 412 turns into `conflict`. Resolves with the error of a
+   * failed save (already toasted), for a form that also marks the field it concerns.
+   */
+  submit: (body: TUpsert) => Promise<unknown>;
   confirmDelete: () => Promise<void>;
   closeDialog: () => void;
   closeDelete: () => void;
@@ -137,9 +140,11 @@ export function useCrudEditDialog<T extends { id: string; updated_at: string }, 
           await create(body);
         }
         setDialog('closed');
+        return undefined;
       } catch (error) {
         if (error instanceof ApiError && error.status === 412) setConflict(true);
         // Other errors are toasted by useCrudResource; the dialog stays open.
+        return error;
       } finally {
         setSaving(false);
       }

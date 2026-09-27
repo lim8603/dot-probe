@@ -45,7 +45,12 @@
     "noResults": "没有搜索结果。",
     "connectedTo": "已连接 {{name}} 管控服务器",
     "stopping": "管控服务器停止中 · 不接收新订单",
-    "stoppingNoOrders": "管控服务器正在停止，不接收新订单"
+    "stoppingNoOrders": "管控服务器正在停止，不接收新订单",
+    "switching": "正在连接 {{name}} 管控…",
+    "consoleUnknown": "无法读取 {{name}} 管控地址",
+    "otherLiveAlarms": "其他在线方案告警 {{n}}",
+    "otherLiveAlarmsTip": "其他在线解决方案的活动告警 — 切换后查看",
+    "liveAlarms": "活动告警 {{n}} 条"
   },
   "filter": {
     "all": "全部",

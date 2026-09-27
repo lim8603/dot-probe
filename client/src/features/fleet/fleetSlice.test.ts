@@ -8,6 +8,8 @@ import reducer, {
   filterTimeline,
   fleetUpdateReceived,
   filterRoster,
+  fleetReached,
+  liveViewChanged,
   matchRobot,
   poseSource,
   robotSelected,
@@ -672,5 +674,68 @@ describe('orders', () => {
     expect(orderIsAssigned(order('Received'))).toBe(false);
     // Finished orders are not asked about assignment; orderIsOpen filters them first.
     expect(orderIsAssigned(order('Completed'))).toBe(false);
+  });
+});
+
+describe('fleet slice — floor switch', () => {
+  function floorAWithState(): FleetState {
+    let state = reducer(initialState(), liveViewChanged('floor-a'));
+    state = reducer(state, fleetReached('ws://floor-a/ws'));
+    state = reducer(state, connectionStatusChanged('connected'));
+    state = reducer(state, fleetUpdateReceived({ ...update(1, 2, 0), events: [event('AlarmRaised', 'Alarm')] }));
+    state = reducer(state, robotSelected(ROBOT));
+    state = reducer(state, feedFilterChanged('robot'));
+    state = reducer(state, statusFilterToggled('Ready'));
+    state = reducer(state, opsCountsLoaded({ critical: 1, warning: 0, info: 0 }));
+    state = reducer(state, opsMorePageLoaded({ rows: [event('X', 'Order', 10)], nextCursor: 5 }));
+    state = reducer(state, rewindEventMarksToggled());
+    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 60_000 }));
+    return state;
+  }
+
+  it('the first floor of a session does not wait for a frame', () => {
+    const state = reducer(initialState(), liveViewChanged('floor-a'));
+    expect(state.shownLiveId).toBe('floor-a');
+    expect(state.awaitingFirstFrame).toBe(false);
+  });
+
+  it('drops everything the previous floor sent and keeps the view choices', () => {
+    const before = floorAWithState();
+    const state = reducer(before, liveViewChanged('floor-b'));
+
+    expect(robotsSelectors.selectAll({ fleet: state })).toEqual([]);
+    expect(state.timeline).toEqual([]);
+    expect(state.unreadAlarms).toBe(0);
+    expect(state.alarms).toEqual([]);
+    expect(state.missions).toEqual([]);
+    expect(state.orders).toEqual([]);
+    expect(state.simTimeMs).toBeNull();
+    expect(state.fleetWsUrl).toBeNull();
+    expect(state.selectedRobotId).toBeNull();
+    expect(state.opsCounts).toBeNull();
+    expect(state.opsMore.older).toEqual([]);
+    expect(state.opsMore.nextCursor).toBeNull();
+    expect(state.rewind.mode).toBe('live');
+    expect(state.rewind.windowEndMs).toBe(0);
+
+    expect(state.feedFilter).toBe('robot');
+    expect(state.statusFilter).toBe('Ready');
+    expect(state.rewind.showEventMarks).toBe(before.rewind.showEventMarks);
+    expect(state.connectionStatus).toBe('connected');
+
+    expect(state.shownLiveId).toBe('floor-b');
+    expect(state.awaitingFirstFrame).toBe(true);
+  });
+
+  it('the first frame of the new fleet ends the wait', () => {
+    let state = reducer(floorAWithState(), liveViewChanged('floor-b'));
+    state = reducer(state, fleetUpdateReceived(update(5, 5, 0)));
+    expect(state.awaitingFirstFrame).toBe(false);
+  });
+
+  it('picking the same floor again keeps its state', () => {
+    const before = floorAWithState();
+    const state = reducer(before, liveViewChanged('floor-a'));
+    expect(state).toBe(before);
   });
 });

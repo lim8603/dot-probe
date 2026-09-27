@@ -30,3 +30,29 @@ export function orgChangeBody(row: SwInstance, organizationId: string | null): U
     equipment_id: row.equipment_id ?? null,
   };
 }
+
+/** The address overrides an install is reached at; empty = derived from its host. */
+export interface InstallAddresses {
+  service_url: string;
+  console_url: string;
+}
+
+/**
+ * The `PUT /sw-instances/{id}` body that sets `row`'s organization to `organizationId` (the
+ * row's own keeps it) and, when given, its two address overrides, in one request so neither
+ * change overwrites the other. An inheriting row sends no organization: it carries none of its
+ * own. See ADR-082.
+ */
+export function installChangeBody(
+  row: SwInstance,
+  organizationId: string | null,
+  addresses: InstallAddresses | null,
+): UpsertSwInstance {
+  const body = orgChangeBody(row, row.organization_inherited ? null : organizationId);
+  if (!addresses) return body;
+  return {
+    ...body,
+    service_url: addresses.service_url.trim() || null,
+    console_url: addresses.console_url.trim() || null,
+  };
+}

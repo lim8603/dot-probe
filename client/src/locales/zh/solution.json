@@ -925,6 +925,66 @@
       "loading": "加载中…",
       "none": "没有已登记的软件安装实例"
     },
+    "fleet": {
+      "title": "调度",
+      "redundancy": "冗余",
+      "slot": "调度 {{n}}",
+      "main": "主",
+      "mainOf": "将调度 {{n}} 设为主",
+      "mainHint": "主 = 首次启动时处于活动状态的一方",
+      "default": "默认调度 — 服务器设置",
+      "choose": "请选择…",
+      "loading": "加载中…",
+      "tail": {
+        "mine": "本解决方案",
+        "pairMain": "{{solution}} 主",
+        "pairBackup": "{{solution}} 备用"
+      },
+      "role": {
+        "main": "主",
+        "backup": "备用"
+      },
+      "refusal": {
+        "fleet_in_pair_alone": "这是 {{solution}} 冗余对的{{role}}调度 — 若要单独使用，请先关闭 {{solution}} 的冗余",
+        "fleet_in_pair_alone_held": "这是冗余对 {{pair}} 的{{role}}调度 — 该对的调度仍持有租约，请先停止",
+        "fleet_in_other_pair": "该调度属于 {{solution}} 冗余对 — 不能加入其他冗余对",
+        "fleet_used_alone": "解决方案 {{solution}} 单独使用该调度 — 不能组成冗余对",
+        "fleet_same_host": "与调度 1 位于同一主机（{{host}}） — 必须位于不同主机",
+        "fleet_same_install": "与调度 1 为同一安装实例",
+        "fleet_pair_main": "该冗余对的主调度是 {{install}}",
+        "fleet_serving": "解决方案 {{solution}} 正在 {{install}} 上运行 — 请先停止该解决方案",
+        "fleet_serving_stopping": "解决方案 {{solution}} 仍在 {{install}} 上停止中 — 停止完成后再启动",
+        "fleet_serving_default": "解决方案 {{solution}} 正在默认调度上运行 — 请先停止该解决方案"
+      },
+      "missing": "冗余需要选择两个调度",
+      "blockedCreate": "请先修正调度字段再添加",
+      "blockedSave": "请先修正调度字段再保存",
+      "mode": {
+        "redundant": "冗余",
+        "single": "单独",
+        "default": "默认调度"
+      },
+      "summaryRedundant": "冗余 · 主 {{main}}",
+      "place": {
+        "main": "主",
+        "backup": "备用"
+      },
+      "columns": {
+        "place": "角色",
+        "install": "安装实例",
+        "host": "主机"
+      },
+      "active": "当前活动",
+      "noActive": "没有调度持有租约",
+      "change": "更改调度",
+      "changed": "已更改调度",
+      "changeBlocked": {
+        "running": "运行中无法更改 — 请先停止",
+        "stopping": "停止中无法更改 — 停止完成后再更改",
+        "retired": "已归档的解决方案无法更改",
+        "editing": "请先完成编辑"
+      }
+    },
     "title": "解决方案管理",
     "filterPlaceholder": "按名称搜索…",
     "filterAll": "全部",
@@ -1861,6 +1921,11 @@
       "agentVersion": "代理版本",
       "hostOs": "主机操作系统",
       "installedAt": "安装时间",
+      "address": {
+        "service_url": "服务地址",
+        "console_url": "控制台地址",
+        "default": "默认 — {{value}}"
+      },
       "restart": {
         "label": "自动重启",
         "help": "自行退出时由代理重新启动。10 分钟内超过 3 次则停止；若开启自动回滚，安装 1 小时内的新版本会回退到上一版本一次。",

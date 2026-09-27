@@ -4,6 +4,7 @@ import {
   Autocomplete,
   Box,
   Chip,
+  CircularProgress,
   Paper,
   Stack,
   TextField,
@@ -24,6 +25,7 @@ import {
   displayPose,
   feedFilterChanged,
   filterRoster,
+  liveViewChanged,
   filterTimeline,
   matchRobot,
   poseSource,
@@ -79,7 +81,8 @@ import {
   timelineFromManifest,
 } from './fleetRewind';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
-import { activeFleetWsUrl, connectFleetSocket, FLEET_WS_URLS } from './fleetSocket';
+import { connectFleetSocket, FLEET_WS_URLS } from './fleetSocket';
+import { useOtherLiveAlarms } from './liveAlarms';
 import {
   timelineBaseFrom,
   fetchTimelineSummary,
@@ -88,11 +91,21 @@ import {
   foldSeverityCounts,
   opsRowToEvent,
 } from './fleetOpsHistory';
-import { useLiveSolutions } from './useLiveSolutions';
+import { pickLive, useLiveSolutions } from './useLiveSolutions';
 import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
 import { toRobotStatus, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
+
+/** Values the operations refresh reads from one floor's fleet, tagged with that floor. */
+interface LiveOps {
+  floor: string;
+  /** Today's completions: a server aggregate over the calendar day, live only. */
+  throughput?: TimelineThroughput | null;
+  held?: HeldMission[] | null;
+  world?: WorldSwapStatus | null;
+  runPhase?: FleetRunStatus['phase'] | null;
+}
 
 const CONN_DOT: Record<ConnectionStatus, string> = {
   connected: 'success.main',
@@ -127,6 +140,8 @@ export default function FleetView() {
   const opsCounts = useAppSelector((s) => s.fleet.opsCounts);
   const opsMore = useAppSelector((s) => s.fleet.opsMore);
   const rewind = useAppSelector((s) => s.fleet.rewind);
+  const shownLiveId = useAppSelector((s) => s.fleet.shownLiveId);
+  const awaitingFirstFrame = useAppSelector((s) => s.fleet.awaitingFirstFrame);
   // Display source during rewind; null when live (the fanout as is).
   const frame = useAppSelector(rewindFrame);
 
@@ -136,11 +151,28 @@ export default function FleetView() {
   const focusKey = searchParams.get('robot');
 
   const { lives } = useLiveSolutions();
-  // The live solution the operator picked. With no pick, or when the picked one leaves the list, it
-  // falls back to the first entry: monitoring is the default view after login, not a place to pick
-  // every time. Derived, so no effect syncs it.
+  // The floor on screen is derived from the pick, so no effect syncs it.
   const [pickedId, setPickedId] = useState<string | null>(null);
-  const live = lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
+  const otherLiveAlarms = useOtherLiveAlarms(lives, pickedId);
+  const live = pickLive(lives, pickedId);
+  // The floor's fleet URLs as one dependency value; empty = its console address is unknown.
+  const consoleKey = live?.consoleUrls?.join('\n') ?? '';
+  const liveId = live?.id ?? null;
+  // The slice follows the pick one render late; until it has switched, nothing it holds is this
+  // floor's, and no floor-scoped fetch starts.
+  const liveReady = liveId !== null && shownLiveId === liveId;
+  // Covers the map and panel from the pick until the new fleet's first frame, so the previous
+  // floor's robots never show under this floor's name.
+  const switching = liveId !== null && consoleKey !== '' && (liveReady ? awaitingFirstFrame : shownLiveId !== null);
+  // Counts floor visits: a response started under an earlier visit is dropped when it lands, and the
+  // once-per-floor loads below run again on the next visit. A number rather than the floor id keeps
+  // the id out of mutable refs.
+  const visitGenRef = useRef(0);
+  useEffect(() => {
+    visitGenRef.current += 1;
+  }, [liveId]);
+  // The floor list and the "other floors" chip that opens it.
+  const [liveListOpen, setLiveListOpen] = useState(false);
 
   // "Add order" opens the order dialog; on success a one-line notice appears above the operations panel.
   const [orderOpen, setOrderOpen] = useState(false);
@@ -148,20 +180,19 @@ export default function FleetView() {
   // The rewind bar's gear opens the retention settings dialog (ADR-056).
   const [retentionOpen, setRetentionOpen] = useState(false);
 
-  // WS subscription: connect **only when there is a live solution to monitor**.
-  //
-  // The live selector decides which Fleet to monitor, but the WS address is still a fixed constant,
-  // so a live connection without a live solution would make the screen contradict itself ("no live
-  // solution running" next to "connected, 2 robots"). The contract has no per-solution Fleet address
-  // yet (a single Fleet is assumed), so for now the contradiction is avoided by not connecting when
-  // there is nothing to monitor.
+  // WS subscription: one socket, to the picked floor's fleet (ADR-082). Picking another floor closes
+  // the previous socket, drops what that fleet sent and connects to the new one; with no live
+  // solution nothing connects, and a floor whose console address could not be read stays offline
+  // rather than borrowing the default fleet, which may be another floor's.
   //
   // The token is passed as a **supplier**, not a value: the socket refreshes and reconnects on
   // expiry by itself, and a token captured at connect time would get the reconnect rejected again.
   useEffect(() => {
-    if (!live) return undefined;
-    return connectFleetSocket(dispatch, FLEET_WS_URLS, currentAuthToken);
-  }, [dispatch, live]);
+    if (!liveId) return undefined;
+    dispatch(liveViewChanged(liveId));
+    if (!consoleKey) return undefined;
+    return connectFleetSocket(dispatch, consoleKey.split('\n'), currentAuthToken);
+  }, [dispatch, liveId, consoleKey]);
 
   // The deep link target resolves against arrived frames; null until the robot shows up.
   const focusRobot = useMemo(() => matchRobot(robots, focusKey), [robots, focusKey]);
@@ -289,8 +320,9 @@ export default function FleetView() {
     return wall !== null ? localClock(wall) : rewindClock(rewind.playheadMs);
   }, [frame, toWall, rewind.playheadMs]);
 
-  // Of a redundant pair, the fleet the socket reached.
-  const fleetWsUrl = useAppSelector((s) => s.fleet.fleetWsUrl) ?? activeFleetWsUrl();
+  // Of a redundant pair, the fleet the socket reached; before it opens, the floor's main.
+  const reachedUrl = useAppSelector((s) => s.fleet.fleetWsUrl);
+  const fleetWsUrl = (liveReady ? reachedUrl : null) ?? (consoleKey.split('\n')[0] || FLEET_WS_URLS[0]);
   const rewindUrl = useMemo(() => rewindUrlFrom(fleetWsUrl), [fleetWsUrl]);
   // Window length in seconds from the manifest, used exactly as the server states it.
   const rewindSpanSecs = useRef(30);
@@ -299,29 +331,28 @@ export default function FleetView() {
     simTimeRef.current = simTimeMs;
   }, [simTimeMs]);
 
-  // Seed the timeline **once** on connect with the real recorded history. Once the first frame
+  // Seed the timeline **once per floor** with the real recorded history. Once the floor's first frame
   // sets the sim time, the recorded window reaching `max_span` back from it is loaded, so alarms from
   // before connecting also reach the counts and the rewind markers; the reducer does not raise the
   // badge. A 503 (recording not configured) or any other failure passes silently: seeding is an
   // extra, not an error path.
-  const seededRef = useRef(false);
+  const seededGenRef = useRef(-1);
   useEffect(() => {
-    if (!live) {
-      seededRef.current = false; // A different live solution seeds again on the next connection.
-      return;
-    }
-    if (seededRef.current || simTimeMs === null) return;
-    seededRef.current = true;
+    const gen = visitGenRef.current;
+    if (!liveReady || seededGenRef.current === gen || simTimeMs === null) return;
+    seededGenRef.current = gen;
     const token = currentAuthToken();
     if (!token) return;
     const atMs = simTimeMs;
     fetchRewindManifest(rewindUrl, token)
       .then((manifest) => fetchRewindWindow(rewindUrl, token, atMs, manifest.max_span_secs))
-      .then((window) => dispatch(timelineSeeded(window.events)))
+      .then((window) => {
+        if (visitGenRef.current === gen) dispatch(timelineSeeded(window.events));
+      })
       .catch(() => {
         // Recording not configured (503) and the like: skip silently.
       });
-  }, [live, simTimeMs, rewindUrl, dispatch]);
+  }, [liveReady, simTimeMs, rewindUrl, dispatch]);
 
   // Today's critical / warning / info counts come from the server aggregate (ADR-056). The window
   // is a calendar day, so nothing accumulates over the session. Fetched once on connect and every
@@ -331,22 +362,31 @@ export default function FleetView() {
   // Time-window KPI (today's completions): a server aggregate, unlike instantaneous KPIs, so the
   // strip carries it separately. Its window is the calendar day, so it is live-only (independent of
   // rewind scrubbing) and refreshes on the same 15 s cycle.
-  const [throughput, setThroughput] = useState<TimelineThroughput | null>(null);
-  // Missions held because their robot may carry the payload (TASK-169). Current state only, refreshed
-  // on the same cycle; `null` = not received (or the server has no such surface), which hides it.
-  const [held, setHeld] = useState<HeldMission[] | null>(null);
-  // A reserved world swap and what it waits on (ADR-039 Amendment 4); null = none known.
-  const [world, setWorld] = useState<WorldSwapStatus | null>(null);
-  // Where the fleet run stands: while it stops it refuses new orders.
-  const [runPhase, setRunPhase] = useState<FleetRunStatus['phase'] | null>(null);
+  //
+  // The same cycle also reads held missions (current state only; `null` = not received or no such
+  // surface, which hides it), a reserved world swap and where the fleet run stands (while it stops it
+  // refuses new orders). All of it is tagged with the floor it was read for, so another floor's values
+  // never show after a switch. See ADR-039.
+  const [liveOps, setLiveOps] = useState<LiveOps | null>(null);
+  const ops = liveOps !== null && liveOps.floor === liveId ? liveOps : null;
+  const throughput = ops?.throughput ?? null;
+  const held = ops?.held ?? null;
+  const world = ops?.world ?? null;
+  const runPhase = ops?.runPhase ?? null;
   // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
   // overwrite newer counts, so each request is numbered and only the latest is applied.
   const opsSeqRef = useRef(0);
   const refreshOpsCounts = useCallback(() => {
     const token = currentAuthToken();
-    if (!token) return;
+    // The slice's floor: equal to the pick once the switch has landed, and a stable dependency.
+    if (!token || !shownLiveId) return;
+    const floor = shownLiveId;
     const seq = ++opsSeqRef.current;
     const stale = () => seq !== opsSeqRef.current;
+    const put = (patch: Partial<Omit<LiveOps, 'floor'>>) => {
+      if (stale()) return;
+      setLiveOps((prev) => ({ ...(prev?.floor === floor ? prev : {}), ...patch, floor }));
+    };
     fetchTimelineSummary(opsBase, token)
       .then((summary) => {
         if (!stale()) dispatch(opsCountsLoaded(foldSeverityCounts(summary)));
@@ -355,38 +395,22 @@ export default function FleetView() {
         if (!stale()) dispatch(opsCountsLoaded(null));
       });
     fetchTimelineThroughput(opsBase, token)
-      .then((next) => {
-        if (!stale()) setThroughput(next);
-      })
-      .catch(() => {
-        if (!stale()) setThroughput(null);
-      });
+      .then((next) => put({ throughput: next }))
+      .catch(() => put({ throughput: null }));
     fetchHeldMissions(token)
-      .then((next) => {
-        if (!stale()) setHeld(next);
-      })
-      .catch(() => {
-        if (!stale()) setHeld(null);
-      });
+      .then((next) => put({ held: next }))
+      .catch(() => put({ held: null }));
     fetchWorldStatus(token)
-      .then((next) => {
-        if (!stale()) setWorld(next);
-      })
-      .catch(() => {
-        if (!stale()) setWorld(null);
-      });
+      .then((next) => put({ world: next }))
+      .catch(() => put({ world: null }));
     fetchFleetRunStatus(token)
-      .then((next) => {
-        if (!stale()) setRunPhase(next.phase);
-      })
-      .catch(() => {
-        if (!stale()) setRunPhase(null);
-      });
-  }, [opsBase, dispatch]);
+      .then((next) => put({ runPhase: next.phase }))
+      .catch(() => put({ runPhase: null }));
+  }, [opsBase, dispatch, shownLiveId]);
   useEffect(() => {
-    if (!live) {
-      // Bump the number to discard responses still in flight, so counts arriving after leaving live
-      // cannot overwrite the cleared value.
+    if (!liveReady) {
+      // Bump the number to discard responses still in flight, so counts arriving after leaving the
+      // floor cannot overwrite the cleared value.
       opsSeqRef.current += 1;
       dispatch(opsCountsLoaded(null));
       return undefined;
@@ -394,7 +418,7 @@ export default function FleetView() {
     refreshOpsCounts();
     const timer = setInterval(refreshOpsCounts, 15_000);
     return () => clearInterval(timer);
-  }, [live, refreshOpsCounts, dispatch]);
+  }, [liveReady, refreshOpsCounts, dispatch]);
   // A new alarm (unread count rising) triggers an immediate recount instead of waiting 15 s.
   const prevUnreadRef = useRef(0);
   useEffect(() => {
@@ -411,39 +435,40 @@ export default function FleetView() {
   }, [opsMore.nextCursor]);
   const loadMoreOps = useCallback(() => {
     const token = currentAuthToken();
-    if (!token) return;
+    if (!token || !shownLiveId) return;
+    const gen = visitGenRef.current;
     dispatch(opsMoreLoading());
     fetchTimelineList(opsBase, token, {
       cursor: opsCursorRef.current ?? undefined,
       limit: 100,
     })
-      .then((page) =>
+      .then((page) => {
+        if (visitGenRef.current !== gen) return;
         dispatch(
           opsMorePageLoaded({
             rows: page.rows.map(opsRowToEvent),
             nextCursor: page.next_cursor ?? null,
           }),
-        ),
-      )
-      .catch(() => dispatch(opsMoreFailed()));
-  }, [opsBase, dispatch]);
-  // On connect, clear the pages and pull the first one once, to get a cursor and fill the gap
-  // between the recent buffer and the server.
+        );
+      })
+      .catch(() => {
+        if (visitGenRef.current === gen) dispatch(opsMoreFailed());
+      });
+  }, [opsBase, dispatch, shownLiveId]);
+  // With no live solution the pages clear; a floor switch clears them in the slice. Each floor then
+  // pulls its first page once, to get a cursor and fill the gap between the recent buffer and the
+  // server.
   useEffect(() => {
     if (!live) {
       dispatch(opsMoreReset());
     }
   }, [live, dispatch]);
-  const opsInitRef = useRef(false);
+  const opsInitGenRef = useRef(-1);
   useEffect(() => {
-    if (!live) {
-      opsInitRef.current = false;
-      return;
-    }
-    if (opsInitRef.current) return;
-    opsInitRef.current = true;
+    if (!liveReady || opsInitGenRef.current === visitGenRef.current) return;
+    opsInitGenRef.current = visitGenRef.current;
     loadMoreOps();
-  }, [live, loadMoreOps]);
+  }, [liveReady, loadMoreOps]);
 
   /**
    * Entering rewind needs only the manifest (ADR-042); once the timeline stands, the prefetch effect
@@ -453,9 +478,11 @@ export default function FleetView() {
     (atMs?: number) => {
       const token = currentAuthToken();
       if (!token) return;
+      const gen = visitGenRef.current;
       dispatch(rewindLoadStarted());
       fetchRewindManifest(rewindUrl, token)
         .then((manifest) => {
+          if (visitGenRef.current !== gen) return;
           rewindSpanSecs.current = manifest.default_span_secs;
           // Without a sealed segment yet (before the first rotation after startup), fall back to a display
           // window of the assumed live tail retention.
@@ -467,6 +494,7 @@ export default function FleetView() {
           dispatch(rewindEntered({ fromMs: timeline.fromMs, toMs: timeline.toMs, atMs }));
         })
         .catch((error: unknown) => {
+          if (visitGenRef.current !== gen) return;
           const unavailable = error instanceof Error && error.message === 'rewind:503';
           dispatch(rewindLoadFailed(unavailable ? 'unavailable' : 'error'));
         });
@@ -505,13 +533,15 @@ export default function FleetView() {
     const token = currentAuthToken();
     if (!token) return;
     windowFetchRef.current = { key, inFlight: true };
+    const gen = visitGenRef.current;
     fetchRewindWindow(rewindUrl, token, at, rewindSpanSecs.current)
       .then((window) => {
         windowFetchRef.current.inFlight = false;
-        dispatch(rewindWindowLoaded(window));
+        if (visitGenRef.current === gen) dispatch(rewindWindowLoaded(window));
       })
       .catch((error: unknown) => {
         windowFetchRef.current.inFlight = false;
+        if (visitGenRef.current !== gen) return;
         const unavailable = error instanceof Error && error.message === 'rewind:503';
         dispatch(rewindLoadFailed(unavailable ? 'unavailable' : 'error'));
       });
@@ -765,6 +795,26 @@ export default function FleetView() {
   // The fleet server itself is stopping (not a solution): it refuses new orders, so the console says so
   // before anyone meets the 503.
   const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
+  // Connection chip: a floor switch and an unknown console address come before the socket's state.
+  const liveName = live?.name ?? '';
+  const connection = useMemo(() => {
+    if (switching) return { dot: CONN_DOT.connecting, text: t('live.switching', { name: liveName }) };
+    if (consoleKey === '') return { dot: CONN_DOT.disconnected, text: t('live.consoleUnknown', { name: liveName }) };
+    if (fleetStopping) return { dot: 'warning.main', text: t('live.stopping') };
+    if (connectionStatus === 'connected') {
+      return { dot: CONN_DOT.connected, text: t('live.connectedTo', { name: liveName }) };
+    }
+    return { dot: CONN_DOT[connectionStatus], text: t(`connection.${connectionStatus}`, { ns: 'common' }) };
+  }, [switching, consoleKey, fleetStopping, connectionStatus, liveName, t]);
+  // A floor's count in the floor list: the visible floor's from its socket frames, the others' from
+  // their fleets' `/status`; null shows nothing.
+  const visibleLiveAlarms =
+    liveReady && !switching && connectionStatus === 'connected' ? liveAlarms.length : null;
+  const liveAlarmCountOf = useCallback(
+    (id: string): number | null =>
+      id === liveId ? visibleLiveAlarms : (otherLiveAlarms.counts[id] ?? null),
+    [liveId, visibleLiveAlarms, otherLiveAlarms],
+  );
   const heldSummary = useMemo(
     () => (liveHeld === null ? null : { count: liveHeld.length, oldestMin: oldestHeldMinutes(liveHeld, stripNowMs) }),
     [liveHeld, stripNowMs],
@@ -809,12 +859,17 @@ export default function FleetView() {
         <Autocomplete
           options={lives}
           value={live}
+          open={liveListOpen}
+          onOpen={() => setLiveListOpen(true)}
+          onClose={() => setLiveListOpen(false)}
           onChange={(_, picked) => setPickedId(picked?.id ?? null)}
           getOptionLabel={(option) => option.name}
           isOptionEqualToValue={(option, value) => option.id === value.id}
           noOptionsText={t('live.noResults')}
           sx={{ width: 200, flex: 'none' }}
-          renderOption={({ key, ...optionProps }, option) => (
+          renderOption={({ key, ...optionProps }, option) => {
+            const alarms = liveAlarmCountOf(option.id);
+            return (
             <Box
               component="li"
               key={key}
@@ -824,6 +879,31 @@ export default function FleetView() {
               <Typography component="span" noWrap sx={{ fontSize: fs.bodyStrong, flex: 1 }}>
                 {option.name}
               </Typography>
+              {alarms !== null && alarms > 0 && (
+                <Box
+                  component="span"
+                  data-testid="live-alarm-count"
+                  title={t('live.liveAlarms', { n: alarms })}
+                  aria-label={t('live.liveAlarms', { n: alarms })}
+                  sx={{
+                    flex: 'none',
+                    minWidth: 18,
+                    height: 16,
+                    px: 0.625,
+                    boxSizing: 'border-box',
+                    borderRadius: '8px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: fs.badge,
+                    fontWeight: 700,
+                    bgcolor: 'error.main',
+                    color: 'error.contrastText',
+                  }}
+                >
+                  {alarms}
+                </Box>
+              )}
               <Chip
                 label={t('live.badge')}
                 color="success"
@@ -831,7 +911,8 @@ export default function FleetView() {
                 sx={{ height: 18, fontSize: fs.badge }}
               />
             </Box>
-          )}
+            );
+          }}
           renderInput={(params) => (
             <TextField
               {...params}
@@ -857,6 +938,19 @@ export default function FleetView() {
             />
           )}
         />
+        {/* The bell counts only the visible floor; the other floors' active alarms live in the floor list. */}
+        {otherLiveAlarms.total > 0 && (
+          <Chip
+            data-testid="other-live-alarms"
+            label={t('live.otherLiveAlarms', { n: otherLiveAlarms.total })}
+            title={t('live.otherLiveAlarmsTip')}
+            color="error"
+            variant="outlined"
+            size="small"
+            onClick={() => setLiveListOpen(true)}
+            sx={{ flex: 'none', fontWeight: 700, fontSize: fs.chip }}
+          />
+        )}
         {/*
          * Robot count, sim time and WS address are already in the status bar; here only connection state
          * and the rewind signal. The remaining space holds the KPI / alarm strip.
@@ -873,15 +967,11 @@ export default function FleetView() {
                   width: 7,
                   height: 7,
                   borderRadius: '50%',
-                  bgcolor: fleetStopping ? 'warning.main' : CONN_DOT[connectionStatus],
+                  bgcolor: connection.dot,
                 }}
               />
               <Typography variant="body2" color="text.secondary" noWrap data-fleet-stopping={fleetStopping || undefined}>
-                {fleetStopping
-                  ? t('live.stopping')
-                  : connectionStatus === 'connected'
-                    ? t('live.connectedTo', { name: live.name })
-                    : t(`connection.${connectionStatus}`, { ns: 'common' })}
+                {connection.text}
               </Typography>
             </Stack>
             <KpiStrip
@@ -899,7 +989,8 @@ export default function FleetView() {
       </Stack>
 
       {/* Map and operations panel */}
-      <Stack direction="row" spacing={1.5} sx={{ flex: 1, minHeight: 0 }}>
+      {/* useFlexGap: margin-based spacing would offset the floor-switch cover, which is a child too. */}
+      <Stack direction="row" spacing={1.5} useFlexGap sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
           {/* Live only: a reservation is current state, not recorded for rewind. */}
           {!frame && live && world?.reserved && (
@@ -1007,6 +1098,29 @@ export default function FleetView() {
             solutionId={live?.id ?? null}
           />
         </Paper>
+        {switching && live && (
+          <Box
+            role="status"
+            data-testid="fleet-live-switching"
+            sx={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 20,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 1.5,
+              bgcolor: 'background.default',
+              borderRadius: 1,
+            }}
+          >
+            <CircularProgress size={22} thickness={5} />
+            <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 700, color: 'text.secondary' }}>
+              {t('live.switching', { name: live.name })}
+            </Typography>
+          </Box>
+        )}
       </Stack>
 
       {seedError && (

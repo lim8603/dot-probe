@@ -925,6 +925,66 @@
       "loading": "Loading…",
       "none": "No software installations are registered"
     },
+    "fleet": {
+      "title": "Fleet",
+      "redundancy": "Redundancy",
+      "slot": "Fleet {{n}}",
+      "main": "Main",
+      "mainOf": "Make fleet {{n}} the main",
+      "mainHint": "Main = the one that is active on the first start",
+      "default": "Default fleet — server setting",
+      "choose": "Choose…",
+      "loading": "Loading…",
+      "tail": {
+        "mine": "this solution",
+        "pairMain": "{{solution}} main",
+        "pairBackup": "{{solution}} standby"
+      },
+      "role": {
+        "main": "main",
+        "backup": "standby"
+      },
+      "refusal": {
+        "fleet_in_pair_alone": "This is the {{role}} fleet of the {{solution}} redundant pair — turn off redundancy in {{solution}} first to use it alone",
+        "fleet_in_pair_alone_held": "This is the {{role}} fleet of redundant pair {{pair}} — its fleet still holds the pair's lease; stop it first",
+        "fleet_in_other_pair": "This fleet is in the {{solution}} redundant pair — it cannot join another pair",
+        "fleet_used_alone": "Solution {{solution}} runs on this fleet alone — it cannot be made into a pair",
+        "fleet_same_host": "Same host as fleet 1 ({{host}}) — the two must be on different hosts",
+        "fleet_same_install": "Same installation as fleet 1",
+        "fleet_pair_main": "The main of this pair is {{install}}",
+        "fleet_serving": "Solution {{solution}} is running on {{install}} — stop that solution first",
+        "fleet_serving_stopping": "Solution {{solution}} is still stopping on {{install}} — start once it has stopped",
+        "fleet_serving_default": "Solution {{solution}} is running on the default fleet — stop that solution first"
+      },
+      "missing": "Redundancy needs two fleets",
+      "blockedCreate": "Fix the fleet fields to add",
+      "blockedSave": "Fix the fleet fields to save",
+      "mode": {
+        "redundant": "Redundant",
+        "single": "Single",
+        "default": "Default fleet"
+      },
+      "summaryRedundant": "Redundant · main {{main}}",
+      "place": {
+        "main": "Main",
+        "backup": "Backup"
+      },
+      "columns": {
+        "place": "Role",
+        "install": "Installation",
+        "host": "Host"
+      },
+      "active": "Active now",
+      "noActive": "No fleet holds the lease",
+      "change": "Change fleet",
+      "changed": "The fleet has been changed",
+      "changeBlocked": {
+        "running": "Cannot change while running — stop it first",
+        "stopping": "Cannot change while stopping — change it once it has stopped",
+        "retired": "A retired solution cannot be changed",
+        "editing": "Finish editing first"
+      }
+    },
     "title": "Solution management",
     "filterPlaceholder": "Search by name…",
     "filterAll": "All",
@@ -1861,6 +1921,11 @@
       "agentVersion": "Agent version",
       "hostOs": "Host OS",
       "installedAt": "Installed",
+      "address": {
+        "service_url": "Service address",
+        "console_url": "Console address",
+        "default": "Default — {{value}}"
+      },
       "restart": {
         "label": "Auto restart",
         "help": "When it dies on its own the agent starts it again. Past three restarts in ten minutes it stops; with automatic rollback, a version installed within the hour goes back to the previous one once.",
