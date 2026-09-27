@@ -438,6 +438,8 @@ pub fn spawn_fleet_loop(
                 beat.beat(quiet);
             }
             tokio::time::sleep(quiet).await;
+            #[cfg(feature = "test-support")]
+            hang_if_asked().await;
 
             loop {
                 match cmd_rx.try_recv() {
@@ -605,6 +607,19 @@ pub fn spawn_fleet_loop(
         updates: upd_tx,
         conduit: None,
         status,
+    }
+}
+
+/// Drill hook: hang the fleet loop for good while the file `FLEET_TEST_STALL_FILE`
+/// names exists — a fleet whose loop stopped while the process lives on.
+#[cfg(feature = "test-support")]
+async fn hang_if_asked() {
+    let Some(path) = std::env::var_os("FLEET_TEST_STALL_FILE") else {
+        return;
+    };
+    if std::path::Path::new(&path).exists() {
+        tracing::warn!("fleet loop hangs on request ({})", path.to_string_lossy());
+        std::future::pending::<()>().await;
     }
 }
 

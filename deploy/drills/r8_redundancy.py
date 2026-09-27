@@ -12,13 +12,17 @@ use 127.0.0.1:21061 / :8081 / :1883, and the forwarder sends new connections to
 whichever fleet's GET /status is not `standby`, dropping the old ones when that
 changes.
 
+With `--builtin` (TASK-193 R10a) there is no virtual address: both fleets run
+FLEET_HA=builtin, and upstream, Solution and the robot hold both fleets' addresses
+and reach whichever answers. The forwarder then only watches who is active.
+
 Plaintext builds only (the forwarder does not terminate TLS). The drill builds them
 itself first, Windows and Linux: a `cargo test --features serve` in between leaves
 TLS-only binaries under the same names, and those refuse to start here.
 
 With the data tier up and no local stack running:
 
-    python deploy/drills/r8_redundancy.py
+    python deploy/drills/r8_redundancy.py [--builtin]
 
 Needs `grpcurl` on PATH (the agents' control surface). Logs and the report land in
 storages/r8/ (gitignored).
@@ -54,6 +58,12 @@ LEDGER_CONTAINER = "probe-timescale"
 LEDGER_DB = "probe_fleet_drill"
 ROBOT_ID = "11111111-1111-1111-1111-111111111111"
 TTL_SECS = 5
+BUILTIN = "--builtin" in sys.argv
+# Both fleets' published addresses, for the clients that hold the pair (--builtin).
+PAIR_GRPC = "http://127.0.0.1:21161,http://127.0.0.1:21261"
+PAIR_BROKERS = "127.0.0.1:1983,127.0.0.1:2083"
+# The drill hook (`test-support`): while this file exists, that fleet's loop hangs.
+STALL = {"A": RUN / "stall-a", "B": RUN / "fleet-redundancy" / "stall"}
 
 # Virtual address -> (host A port, host B port as published by the container).
 ROUTES = {21061: (21161, 21261), 8081: (8181, 8281), 1883: (1983, 2083)}
@@ -180,8 +190,9 @@ class VirtualAddress:
         self.conns: set = set()
         self.loop = asyncio.new_event_loop()
 
-    def start(self) -> None:
-        threading.Thread(target=self._serve, daemon=True).start()
+    def start(self, forward: bool = True) -> None:
+        if forward:
+            threading.Thread(target=self._serve, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _serve(self) -> None:
@@ -266,7 +277,7 @@ def fleet_env(side: str, key: str) -> dict[str, str]:
     # No boot world: the world arrives with the solution's handover, as on site.
     common = {
         "JWT_SECRET": key,
-        "FLEET_HA": "external",
+        "FLEET_HA": "builtin" if BUILTIN else "external",
         "FLEET_LEASE_TTL_SECS": str(TTL_SECS),
         "FLEET_STUB_ROBOTS": "2",
         "CONDUIT_MQTT_ROBOTS": ROBOT_ID,
@@ -281,6 +292,7 @@ def fleet_env(side: str, key: str) -> dict[str, str]:
             "FLEET_GRPC_ADDR": "127.0.0.1:21161",
             "FLEET_HTTP_ADDR": "127.0.0.1:8181",
             "CONDUIT_MQTT_LISTEN": "127.0.0.1:1983",
+            "FLEET_TEST_STALL_FILE": str(STALL["A"]),
         }
     return common | {
         "REDIS_URL": "redis://probe-redis:6379",
@@ -290,6 +302,7 @@ def fleet_env(side: str, key: str) -> dict[str, str]:
         "FLEET_GRPC_ADDR": "0.0.0.0:21061",
         "FLEET_HTTP_ADDR": "0.0.0.0:8081",
         "CONDUIT_MQTT_LISTEN": "0.0.0.0:1883",
+        "FLEET_TEST_STALL_FILE": "/drill/stall",
     }
 
 
@@ -380,7 +393,8 @@ def ledger_lease() -> str:
 
 BUILDS = [
     ["cargo", "build", "-p", "probe-fleet-server", "--features",
-     "probe-fleet-server/serve,probe-fleet-server/insecure-plaintext", "--bin", "fleet-serve",
+     "probe-fleet-server/serve,probe-fleet-server/insecure-plaintext,"
+     "probe-fleet-server/test-support", "--bin", "fleet-serve",
      "-p", "probe-solution-server", "--features", "probe-solution-server/insecure-plaintext",
      "--bin", "solution-serve", "--bin", "solution-sign-package",
      "-p", "probe-agent-server", "--features",
@@ -390,8 +404,8 @@ BUILDS = [
     ["cargo", "build", "-p", "probe-fleet-interface-conduit", "--bin", "conduit-robot"],
     ["docker", "compose", "-f", str(REPO / "deploy" / "docker-compose.execution.yml"), "run",
      "--rm", "linux-build", "cargo", "build", "--locked", "-p", "probe-fleet-server",
-     "--features", "probe-fleet-server/serve,probe-fleet-server/insecure-plaintext",
-     "--bin", "fleet-serve", "-p", "probe-agent-server", "--features",
+     "--features", "probe-fleet-server/serve,probe-fleet-server/insecure-plaintext,"
+     "probe-fleet-server/test-support", "--bin", "fleet-serve", "-p", "probe-agent-server", "--features",
      "probe-agent-server/serve,probe-agent-server/insecure-plaintext", "--bin", "agent-serve"],
 ]
 
@@ -410,6 +424,7 @@ def setup(key: str) -> None:
     build()
     for leftover in ("agent-a", "fleet-redundancy", "rewind-a"):
         shutil.rmtree(RUN / leftover, ignore_errors=True)
+    STALL["A"].unlink(missing_ok=True)
     RUN.mkdir(parents=True, exist_ok=True)
     for log in RUN.glob("*.log"):
         log.unlink()
@@ -426,7 +441,7 @@ def setup(key: str) -> None:
         "OTA_PUBLIC_KEY": ota_public_key(),
         "OTA_STORAGE_ROOT": str(RUN / "ota-storage"),
         "JWT_SECRET": key,
-        "FLEET_GRPC_URL": "http://127.0.0.1:21061",
+        "FLEET_GRPC_URL": PAIR_GRPC if BUILTIN else "http://127.0.0.1:21061",
     })
     launch_agent_a()
     subprocess.run(COMPOSE + ["up", "-d", CONTAINER], check=True, capture_output=True)
@@ -451,14 +466,16 @@ def run() -> None:
           f"B phase {phase(status.get('B'))}")
 
     vip = VirtualAddress(status)
-    vip.start()
+    vip.start(forward=not BUILTIN)
     wait("virtual address on A", lambda: vip.active == "A", 10)
+    brokers = ({"CONDUIT_BROKER_ADDRS": PAIR_BROKERS} if BUILTIN else
+               {"CONDUIT_BROKER_HOST": "127.0.0.1", "CONDUIT_BROKER_PORT": "1883"})
     launch("conduit-robot", BIN / "conduit-robot.exe", {
-        "CONDUIT_ROBOT_ID": ROBOT_ID, "CONDUIT_BROKER_HOST": "127.0.0.1",
-        "CONDUIT_BROKER_PORT": "1883", "CONDUIT_ROBOT_START_X": "14",
-        "CONDUIT_ROBOT_START_Y": "30"})
+        "CONDUIT_ROBOT_ID": ROBOT_ID, "CONDUIT_ROBOT_START_X": "14",
+        "CONDUIT_ROBOT_START_Y": "30"} | brokers)
     launch("order-sim", BIN / "order-sim-serve.exe", {
-        "JWT_SECRET": key, "FLEET_GRPC_URL": "http://127.0.0.1:21061",
+        "JWT_SECRET": key,
+        "FLEET_GRPC_URL": PAIR_GRPC if BUILTIN else "http://127.0.0.1:21061",
         "ORDER_SIM_RATE": "10", "ORDER_SIM_SEED": "42",
         "ORDER_SIM_SCHEDULE": str(REPO / "deploy" / "examples" / "demo-order-schedule.json")})
     check("1d A serves after the handover",
@@ -523,10 +540,10 @@ def run() -> None:
     check("3e' failover alarm on B", "The active fleet moved from host" in blog,
           next((line for line in blog.splitlines()
                 if "The active fleet moved from host" in line), "-"))
-    # B opens its broker only once active, so a robot connection there came over
-    # the virtual address after the switch.
-    check("3f the robot reached B through the virtual address",
-          f'client_id="robot-{ROBOT_ID}"' in blog, "robot session on B's embedded broker")
+    # B opens its broker only once active, so a robot connection there came after
+    # the switch — over the virtual address, or with --builtin from the robot's list.
+    check("3f the robot reached B", f'client_id="robot-{ROBOT_ID}"' in blog,
+          "robot session on B's embedded broker")
 
     # 4. Orders: nothing the upstream placed is lost across the switch.
     time.sleep(20)
@@ -574,8 +591,49 @@ def run() -> None:
           f"agents {states} · uncounted restarts {respawns} · active {vip.active}")
     reconcile(status, "7b")
 
+    stall_loop(status, vip)
+
     check("both active never seen", vip.both_active == 0,
           f"{vip.both_active} status polls saw two active fleets")
+
+
+def fleet_log(side: str) -> str:
+    if side == "B":
+        return container_log()
+    return re.sub(r"\x1b\[[0-9;]*m", "", (RUN / "agent-a.log").read_text(errors="replace"))
+
+
+def stall_loop(status: Status, vip: VirtualAddress) -> None:
+    """8. The active fleet's loop hangs while its process lives on (R10a): it stops
+    renewing within half a lease, exits with code 4, which its agent counts as a
+    fault, and the other fleet takes over."""
+    side = vip.active
+    if side is None:
+        check("8 an active fleet to stall", False, "none active")
+        return
+    other = "B" if side == "A" else "A"
+    stalls = fleet_log(side).count("(LoopStalled)")
+    faults = fleet_log(side).count("died on its own")
+    STALL[side].touch()
+    hung = time.monotonic()
+    note(f"fleet {side}'s loop told to hang")
+    gave_up = wait(f"fleet {side} to give up", lambda: fleet_log(side).count("(LoopStalled)")
+                   > stalls, 20, 0.2)
+    elapsed = time.monotonic() - hung
+    STALL[side].unlink(missing_ok=True)
+    check("8a the hung fleet gave its lease up", bool(gave_up) and elapsed < TTL_SECS,
+          f"{elapsed:.1f}s after the hang (half a lease = {TTL_SECS / 2:.1f}s + a renewal)")
+    took = wait(f"{other} active", lambda: handed_over(status.get(other)), 60, 0.2)
+    check("8b the other fleet took over", bool(took),
+          f"{other} after {time.monotonic() - hung:.1f}s · lease {ledger_lease()}")
+    check("8c its agent counted the exit as a fault",
+          bool(wait("a counted restart", lambda: fleet_log(side).count("died on its own")
+                    > faults, 15, 0.5)), f"agent {side}: {fleet_state(side)}")
+    check("8d the hung fleet came back as the standby",
+          bool(wait(f"{side} standby", lambda: phase(status.get(side)) == "standby", 30)),
+          f"{side} phase {phase(status.get(side))}")
+    time.sleep(20)
+    reconcile(status, "8e")
 
 
 def reconcile(status: Status, step: str) -> None:
@@ -626,7 +684,8 @@ def main() -> int:
         if not keep:
             teardown()
         report = RUN / "drill-report.md"
-        report.write_text("# R8 drill\n\n" + "\n".join(
+        title = "R8 drill (FLEET_HA=builtin, R10a)" if BUILTIN else "R8 drill"
+        report.write_text(f"# {title}\n\n" + "\n".join(
             f"- {'PASS' if ok else 'FAIL'} {step}: {detail}" for step, ok, detail in RESULTS)
             + "\n\n## Timeline\n\n```\n" + "\n".join(EVENTS) + "\n```\n", encoding="utf-8")
         print(f"report: {report}")

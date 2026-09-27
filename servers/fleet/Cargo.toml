@@ -118,6 +118,10 @@ serve = [
 # feature in servers/solution/Cargo.toml.
 insecure-plaintext = ["probe-tls/insecure-plaintext"]
 
+# Drill hooks, never in a shipped build: `FLEET_TEST_STALL_FILE` hangs the fleet
+# loop while the file it names exists (TASK-193 R10a drill).
+test-support = []
+
 [dev-dependencies]
 probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy" }
 probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar" }
