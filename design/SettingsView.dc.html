@@ -88,31 +88,34 @@ a:hover { color: #0D47A1; }
         <div style="{{ fieldCard }}">
           <div style="{{ cardHead }}">
             <span style="{{ fieldLabel }}">시간 기준</span>
+            <div style="{{ segWrap }}">
+              <sc-for list="{{ sourceSegs }}" as="sg" hint-placeholder-count="2">
+                <button style="{{ sg._style }}" onClick="{{ sg._onClick }}" disabled="{{ readOnly }}">{{ sg.label }}</button>
+              </sc-for>
+            </div>
+          </div>
+          <div style="{{ fieldCol }}">
+            <span style="{{ subLabel }}">{{ srcSubLabel }}</span>
+            <sc-if value="{{ isNtp }}" hint-placeholder-val="{{ true }}">
+              <div style="{{ ntpBox }}">
+                <sc-for list="{{ ntpRows }}" as="nr" hint-placeholder-count="2">
+                  <span style="{{ ntpChip }}" title="{{ nr.value }}"><span style="{{ ntpChipText }}">{{ nr.value }}</span><button style="{{ ntpChipX }}" onClick="{{ nr._onRemove }}" disabled="{{ readOnly }}" title="이 주소 빼기">{{ xSm }}</button></span>
+                </sc-for>
+                <sc-if value="{{ ntpMore }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ ntpMoreChip }}" title="{{ ntpMoreTip }}">{{ ntpMoreText }}</span>
+                </sc-if>
+                <input style="{{ ntpDraftInput }}" value="{{ ntpDraft }}" onChange="{{ onNtpDraft }}" onKeyDown="{{ onNtpKey }}" disabled="{{ ntpAddBlocked }}" placeholder="{{ ntpPlaceholder }}" title="주소를 적고 Enter"></input>
+              </div>
+            </sc-if>
             <sc-if value="{{ isSelf }}" hint-placeholder-val="{{ false }}">
-              <span style="{{ noRefChip }}">{{ alertSm }}외부 기준 없음</span>
+              <div style="{{ selfBox }}">{{ alertSm }}<span>외부 기준 없음</span></div>
             </sc-if>
           </div>
-          <div style="{{ segWrap }}">
-            <sc-for list="{{ sourceSegs }}" as="sg" hint-placeholder-count="2">
-              <button style="{{ sg._style }}" onClick="{{ sg._onClick }}" disabled="{{ readOnly }}">{{ sg.label }}</button>
-            </sc-for>
-          </div>
-          <sc-if value="{{ isNtp }}" hint-placeholder-val="{{ true }}">
-            <div style="{{ ntpList }}">
-              <sc-for list="{{ ntpRows }}" as="nr" hint-placeholder-count="2">
-                <div style="{{ ntpRow }}">
-                  <input style="{{ ntpInput }}" value="{{ nr.value }}" onChange="{{ nr._onChange }}" disabled="{{ readOnly }}" placeholder="예: ntp.site.local"></input>
-                  <button style="{{ iconBtn }}" onClick="{{ nr._onRemove }}" disabled="{{ readOnly }}" title="이 주소 빼기">{{ trashIcon }}</button>
-                </div>
-              </sc-for>
-              <button style="{{ addNtpBtn }}" onClick="{{ addNtp }}" disabled="{{ ntpAddBlocked }}">+ 주소 추가 ({{ ntpCountText }})</button>
-            </div>
-          </sc-if>
           <span style="{{ fieldKey }}">clock.source · clock.ntp_servers</span>
         </div>
 
         <div style="{{ fieldCard }}">
-          <span style="{{ fieldLabel }}">허용 오차</span>
+          <div style="{{ cardHead }}"><span style="{{ fieldLabel }}">허용 오차</span></div>
           <div style="{{ tolGrid }}">
             <sc-for list="{{ tolFields }}" as="tf" hint-placeholder-count="2">
               <div style="{{ fieldCol }}">
@@ -160,10 +163,10 @@ a:hover { color: #0D47A1; }
             <span style="{{ hc }}">호스트</span>
             <span style="{{ hcR }}">오차</span>
             <span style="{{ hcR }}">왕복</span>
-            <span style="{{ hc }}">시간 서비스</span>
+            <span style="{{ hcGap }}">시간 서비스</span>
             <span style="{{ hc }}">관리</span>
             <span style="{{ hcR }}">잰 때</span>
-            <span style="{{ hc }}"></span>
+            <span style="{{ hcR }}">액션</span>
           </div>
           <sc-for list="{{ hostRows }}" as="h" hint-placeholder-count="6">
             <div style="{{ h._rowStyle }}">
@@ -185,7 +188,7 @@ a:hover { color: #0D47A1; }
                 <span style="{{ subText }}">{{ h.dirText }}</span>
               </div>
               <span style="{{ numMute }}">{{ h.rttText }}</span>
-              <div style="{{ cellCol }}">
+              <div style="{{ cellColGap }}">
                 <span style="{{ h._syncStyle }}">{{ h.syncText }}</span>
                 <sc-if value="{{ h.hasRoleErr }}" hint-placeholder-val="{{ false }}">
                   <span style="{{ roleErr }}" title="{{ h.roleErr }}">{{ alertSm }}{{ h.roleErr }}</span>
@@ -415,8 +418,9 @@ class Component extends DCLogic {
     const excluded = hosts.filter(h => h.mgmt === "site_it");
     const scope = s.dlg && s.dlg.scope;
     const oneHost = scope && scope !== "all" ? hosts.find(h => h.id === scope) : null;
-    const colsGrid = "grid-template-columns:96px minmax(150px,1.3fr) 92px 60px minmax(150px,1.3fr) 118px 92px 36px;";
-    const rowBase = "display:grid; " + colsGrid + " align-items:center; gap:12px; padding:9px 14px; border-bottom:1px solid " + t.borderSoft + ";";
+    // 숫자 둘(오차 · 왕복)은 오른쪽 정렬 한 묶음 · 글자 칸과는 넓은 틈으로 가른다
+    const colsGrid = "grid-template-columns:108px minmax(180px,1.5fr) 96px 72px minmax(150px,1.1fr) 132px 72px 44px; column-gap:16px;";
+    const rowBase = "display:grid; " + colsGrid + " align-items:center; padding:10px 16px; border-bottom:1px solid " + t.borderSoft + ";";
 
     const hostRows = hosts.map(h => {
       const lv = LV[h.level];
@@ -475,7 +479,7 @@ class Component extends DCLogic {
       mainCol: "flex:1; min-width:0; min-height:0; display:flex; flex-direction:column;",
       tabs: [
         { key: "general", label: "일반" },
-        { key: "clock", label: "시계" },
+        { key: "clock", label: "시간 동기화" },
       ].map(tb => ({
         label: tb.label,
         hasBadge: tb.key === "clock" && badBadge > 0,
@@ -514,19 +518,41 @@ class Component extends DCLogic {
       fieldKey: "font-size:10.5px; font-weight:600; color:" + t.textFaint + "; font-family:" + mono + ";",
 
       clockTop: "display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; align-items:start;",
-      cardHead: "display:flex; align-items:center; justify-content:space-between; gap:8px;",
+      subLabel: "display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; color:" + t.textMute + ";",
+      srcSubLabel: isNtp ? "NTP 주소 (" + s.ntp.length + " / 8)" : "기준",
+      ntpMore: s.ntp.length > 2,
+      ntpMoreText: "+" + (s.ntp.length - 2),
+      ntpMoreTip: s.ntp.slice(2).join(", "),
+      ntpMoreChip: "flex:none; display:inline-flex; align-items:center; height:24px; padding:0 7px; border-radius:4px; font-size:12px; font-weight:700; background:" + t.chipBg + "; color:" + t.textMute + ";",
+      ntpChipText: "min-width:0; overflow:hidden; text-overflow:ellipsis;",
+      ntpBox: "display:flex; align-items:center; flex-wrap:nowrap; overflow:hidden; gap:4px; height:34px; box-sizing:border-box; padding:4px 6px; border-radius:5px; border:1px solid " + t.border + "; background:" + (readOnly ? t.chipBg : t.paper) + ";",
+      ntpChip: "flex:0 1 auto; min-width:0; max-width:140px; display:inline-flex; align-items:center; gap:2px; height:24px; padding:0 2px 0 8px; border-radius:4px; font-size:12px; font-weight:600; font-family:" + mono + "; background:" + t.chipBg + "; color:" + t.chipText + "; white-space:nowrap;",
+      ntpChipX: "flex:none; display:flex; align-items:center; justify-content:center; width:20px; height:20px; padding:0; border:none; border-radius:3px; background:transparent; color:" + t.textMute + "; cursor:" + (readOnly ? "default" : "pointer") + ";",
+      xSm: this.icon("close", 12),
+      ntpDraft: s.ntpDraft || "",
+      ntpPlaceholder: s.ntp.length >= 8 ? "" : "+ 주소",
+      ntpDraftInput: "flex:1 1 60px; min-width:60px; height:24px; padding:0 4px; border:none; outline:none; background:transparent; color:" + t.text + "; font:inherit; font-size:12px; font-family:" + mono + ";",
+      onNtpDraft: (e) => this.setState({ ntpDraft: e.target.value }),
+      onNtpKey: (e) => {
+        if (e.key !== "Enter") return;
+        const v = (s.ntpDraft || "").trim();
+        if (!v || readOnly || s.ntp.length >= 8 || s.ntp.indexOf(v) >= 0) return;
+        this.setState(p => ({ ntp: p.ntp.concat([v]), ntpDraft: "", saved: false }));
+      },
+      selfBox: "display:flex; align-items:center; gap:6px; height:34px; box-sizing:border-box; padding:0 11px; border-radius:5px; border:1px dashed " + t.warn + "; background:" + t.warnSoft + "; color:" + t.warnInk + "; font-size:12.5px; font-weight:700;",
+      cardHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px;",
       isSelf: !isNtp, isNtp: isNtp,
       alertSm: this.icon("alert-triangle", 12),
       noRefChip: "display:inline-flex; align-items:center; gap:4px; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:700; background:" + t.warnSoft + "; color:" + t.warnInk + ";",
-      segWrap: "display:flex; gap:2px; padding:2px; border-radius:7px; background:" + t.chipBg + ";",
+      segWrap: "flex:none; display:flex; gap:2px; padding:2px; border-radius:6px; background:" + t.chipBg + ";",
       sourceSegs: [{ k: "ntp", label: "외부 NTP" }, { k: "self", label: "이 서버 시계" }].map(g => ({
-        label: g.label, _style: seg(s.source === g.k),
+        label: g.label, _style: seg(s.source === g.k) + " flex:none; height:24px; padding:0 10px; font-size:12px; white-space:nowrap;",
         _onClick: () => !readOnly && this.setState({ source: g.k, saved: false }),
       })),
       ntpList: "display:flex; flex-direction:column; gap:6px;",
       ntpRow: "display:flex; align-items:center; gap:6px;",
       ntpInput: inputCss(false) + " flex:1; font-family:" + mono + ";",
-      ntpRows: s.ntp.map((v, i) => ({
+      ntpRows: s.ntp.slice(0, 2).map((v, i) => ({
         value: v,
         _onChange: (e) => { const val = e.target.value; this.setState(p => ({ ntp: p.ntp.map((x, j) => j === i ? val : x), saved: false })); },
         _onRemove: () => this.setState(p => ({ ntp: p.ntp.filter((_, j) => j !== i), saved: false })),
@@ -538,7 +564,7 @@ class Component extends DCLogic {
       addNtpBtn: "align-self:flex-start; height:28px; padding:0 4px; border:none; background:transparent; font:inherit; font-size:12.5px; font-weight:700; color:" + (readOnly || s.ntp.length >= 8 ? t.textFaint : t.primary) + "; cursor:" + (readOnly || s.ntp.length >= 8 ? "not-allowed" : "pointer") + ";",
       addNtp: () => { if (!readOnly && s.ntp.length < 8) this.setState(p => ({ ntp: p.ntp.concat([""]), saved: false })); },
 
-      tolGrid: "display:grid; grid-template-columns:1fr 1fr; gap:12px;",
+      tolGrid: "display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:start;",
       tolFields: [
         { k: "warnMs", label: "경고", lv: "warn" },
         { k: "errorMs", label: "오류", lv: "error" },
@@ -572,11 +598,13 @@ class Component extends DCLogic {
       runText: "호스트 " + syncTargets.length + "대의 답을 기다리는 중 — 모두 답하면 결과가 뜹니다",
 
       tableBox: "border:1px solid " + t.border + "; border-radius:8px; overflow-x:auto;",
-      gridHead: "display:grid; " + colsGrid + " align-items:center; gap:12px; padding:9px 14px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; min-width:900px;",
+      gridHead: "display:grid; " + colsGrid + " align-items:center; padding:10px 16px; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; min-width:960px;",
       hc: "font-size:11.5px; font-weight:700; color:" + t.textMute + ";",
+      hcGap: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; padding-left:8px;",
       hcR: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; text-align:right;",
-      hostRows: hostRows.map(r => Object.assign(r, { _rowStyle: r._rowStyle + " min-width:900px;" })),
+      hostRows: hostRows.map(r => Object.assign(r, { _rowStyle: r._rowStyle + " min-width:960px;" })),
       cellCol: "display:flex; flex-direction:column; gap:3px; min-width:0;",
+      cellColGap: "display:flex; flex-direction:column; gap:3px; min-width:0; padding-left:8px;",
       cellColR: "display:flex; flex-direction:column; align-items:flex-end; gap:3px; min-width:0;",
       nameLine: "display:flex; align-items:center; gap:6px; min-width:0;",
       hostName: "font-size:13px; font-weight:600; color:" + t.text + "; font-family:" + mono + "; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
@@ -647,7 +675,7 @@ class Component extends DCLogic {
       guideSections: [
         { title: "일괄 추가 접두어", body: "일괄 추가 다이얼로그가 열릴 때 채워질 기본값이다. 그 자리에서 고치면 그 번만 바뀐다." },
         { title: "서버 이름", body: "다른 서버의 호스트 검색에 이 서버가 보이는 이름이다." },
-        { title: "시계", body: "이 서버가 1분마다 호스트 시계를 자기 시계와 견준다. 오차 = 호스트 − 이 서버. 왕복 시간의 절반만큼은 불확실하다." },
+        { title: "시간 동기화", body: "이 서버가 1분마다 호스트 시계를 자기 시계와 견준다. 오차 = 호스트 − 이 서버. 왕복 시간의 절반만큼은 불확실하다." },
         { title: "관리 방식", body: "「현장 IT」 호스트는 재기만 하고 맞추기에서 빠진다." },
       ],
     };

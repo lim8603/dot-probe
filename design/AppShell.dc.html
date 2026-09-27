@@ -15,6 +15,7 @@
     html, body { margin: 0; }
     ::-webkit-scrollbar { width: 10px; height: 10px; }
     ::-webkit-scrollbar-thumb { background: rgba(128,128,128,.4); border-radius: 5px; }
+    @keyframes dcspin { to { transform: rotate(360deg); } }
   </style>
 </helmet>
 <div style="{{ backdrop }}">
@@ -99,7 +100,10 @@
                   <div style="{{ liveDropdownList }}">
                     <sc-for list="{{ filteredLives }}" as="lv" hint-placeholder-count="3">
                       <div style="{{ lv._rowStyle }}" onClick="{{ lv._onClick }}">
-                        <span>{{ lv.label }}</span>
+                        <span style="{{ lv._labelStyle }}">{{ lv.label }}</span>
+                        <sc-if value="{{ lv.hasAlarm }}" hint-placeholder-val="{{ false }}">
+                          <span style="{{ lv._alarmStyle }}" title="{{ lv.alarmTip }}">{{ lv.alarmN }}</span>
+                        </sc-if>
                         <span style="{{ lv._badgeStyle }}">Live</span>
                       </div>
                     </sc-for>
@@ -110,6 +114,9 @@
                 </div>
               </sc-if>
             </div>
+            <sc-if value="{{ otherFloorAlarm }}" hint-placeholder-val="{{ false }}">
+              <button style="{{ otherFloorChip }}" onClick="{{ onToggleLiveDropdown }}" title="{{ otherFloorTip }}">{{ otherFloorText }}</button>
+            </sc-if>
             <span style="{{ liveBarConn }}"><span style="{{ liveBarConnDot }}"></span><span style="{{ liveBarConnTextStyle }}">{{ liveBarConnText }}</span></span>
             <div style="{{ stripWrap }}">
               <span style="{{ stripFrameChip }}">{{ stripFrameChipIcon }}<span>{{ stripFrameChipText }}</span></span>
@@ -159,6 +166,12 @@
         <div style="{{ contentWrap }}">
           <sc-if value="{{ isControl }}" hint-placeholder-val="{{ true }}">
             <div style="{{ controlRow }}">
+              <sc-if value="{{ liveSwitching }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ switchOverlay }}">
+                  <span style="{{ switchSpinner }}"></span>
+                  <span style="{{ switchTitle }}">{{ switchText }}</span>
+                </div>
+              </sc-if>
               <div style="{{ mapCanvas }}">
                 <sc-if value="{{ layerBg }}" hint-placeholder-val="{{ true }}">
                   <div style="{{ mapGridBg }}"></div>
@@ -1251,11 +1264,11 @@ class Component extends DCLogic {
       ]},
     ];
     this.LIVES = [
-      { key: "1f", label: "1층 피킹" },
-      { key: "2f", label: "2층 반송" },
+      { key: "1f", label: "1층 피킹", alarms: 0 },
+      { key: "2f", label: "2층 반송", alarms: 1 },
       { key: "3f", label: "3층 입고" },
       { key: "4f", label: "4층 출고" },
-      { key: "b1", label: "B1 자동창고" },
+      { key: "b1", label: "B1 자동창고", alarms: 3 },
       { key: "yard", label: "야드 셔틀" },
       { key: "line2", label: "2공장 라인 A" },
     ];
@@ -1830,9 +1843,21 @@ class Component extends DCLogic {
         _style: active ? liveActive : liveBase,
         _badgeStyle: rowBadge,
         _rowStyle: active ? rowActive : rowBase,
-        _onClick: () => this.setState({ liveSel: lv.key, liveDropdownOpen: false, liveQuery: "" }),
+        // 요청 34 D — 벨은 보이는 층만 센다 · 다른 층 알람은 층 목록이 든다
+        hasAlarm: !active && (lv.alarms || 0) > 0,
+        alarmN: String(lv.alarms || 0),
+        alarmTip: T("활성 알람 " + (lv.alarms || 0) + "건", (lv.alarms || 0) + " active alarms"),
+        _labelStyle: "flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
+        _alarmStyle: "flex:none; display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:16px; padding:0 5px; box-sizing:border-box; border-radius:8px; font-size:10px; font-weight:700; background:" + t.error + "; color:" + t.onError + ";",
+        _onClick: () => {
+          if (lv.key === s.liveSel) { this.setState({ liveDropdownOpen: false, liveQuery: "" }); return; }
+          clearTimeout(this._switchT);
+          this.setState({ liveSel: lv.key, liveSwitching: lv.key, liveDropdownOpen: false, liveQuery: "" });
+          this._switchT = setTimeout(() => this.setState({ liveSwitching: null }), 1400);
+        },
       };
     });
+    const otherFloorN = this.LIVES.filter(lv => lv.key !== s.liveSel).reduce((a, lv) => a + (lv.alarms || 0), 0);
     const liveSelLabel = tx((this.LIVES.find(lv => lv.key === s.liveSel) || {}).label || "");
     const filteredLives = lives.filter(lv => lv.label.toLowerCase().indexOf(liveQuery.toLowerCase()) !== -1);
     const noLiveResults = filteredLives.length === 0;
@@ -2811,10 +2836,19 @@ class Component extends DCLogic {
       liveBarConnTextStyle: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;",
       liveBarConn: "display:inline-flex; align-items:center; gap:7px; flex:none; font-size:12.5px; color:" + t.textMute + "; white-space:nowrap;",
       // 관제 자신의 정지 절차(Stopping) = 연결 칩이 말한다 — 새 주문은 503
-      liveBarConnDot: "width:7px; height:7px; border-radius:50%; background:" + (fleetStopping ? "#F57C00" : t.success) + ";" + (fleetStopping ? " box-shadow:0 0 0 3px rgba(245,124,0,.22);" : ""),
-      liveBarConnText: fleetStopping ? T(liveSelLabel + " 관제 서버 정지 중 · 새 주문 받지 않음", liveSelLabel + " control server stopping · no new orders") : T(liveSelLabel + " 관제 서버에 연결됨", "Connected to " + liveSelLabel + " control server"),
+      liveBarConnDot: "width:7px; height:7px; border-radius:50%; background:" + (s.liveSwitching ? t.textFaint : fleetStopping ? "#F57C00" : t.success) + ";" + (fleetStopping ? " box-shadow:0 0 0 3px rgba(245,124,0,.22);" : ""),
+      liveBarConnText: s.liveSwitching ? T(liveSelLabel + " 관제에 붙는 중…", "Connecting to " + liveSelLabel + " control…") : fleetStopping ? T(liveSelLabel + " 관제 서버 정지 중 · 새 주문 받지 않음", liveSelLabel + " control server stopping · no new orders") : T(liveSelLabel + " 관제 서버에 연결됨", "Connected to " + liveSelLabel + " control server"),
 
-      controlRow: "display:flex; gap:16px; height:100%; min-height:560px; padding-top:20px;",
+      controlRow: "position:relative; display:flex; gap:16px; height:100%; min-height:560px; padding-top:20px;",
+      liveSwitching: !!s.liveSwitching,
+      switchOverlay: "position:absolute; left:0; right:0; top:20px; bottom:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; border-radius:10px; border:1px solid " + t.border + "; background:" + (dark ? "#181c1f" : "#eef1f4") + ";",
+      switchSpinner: "width:22px; height:22px; box-sizing:border-box; border-radius:50%; border:2.5px solid " + t.border + "; border-top-color:" + t.primary + "; animation:dcspin .8s linear infinite;",
+      switchTitle: "font-size:13.5px; font-weight:700; color:" + t.textMute + ";",
+      switchText: T(liveSelLabel + " 관제에 붙는 중…", "Connecting to " + liveSelLabel + " control…"),
+      otherFloorAlarm: otherFloorN > 0,
+      otherFloorText: T("다른 층 알람 " + otherFloorN, "Other floors " + otherFloorN),
+      otherFloorTip: T("보이는 층 밖의 활성 알람 — 층을 바꾸면 그 층에서 봅니다", "Active alarms outside this floor"),
+      otherFloorChip: "flex:none; display:inline-flex; align-items:center; height:24px; padding:0 9px; border-radius:12px; cursor:pointer; font:inherit; font-size:11.5px; font-weight:700; white-space:nowrap; border:1px solid " + t.error + "; background:transparent; color:" + t.errInk + ";",
       mapCanvas: "flex:1; min-width:660px; position:relative; overflow:hidden; background:" + (dark ? "#181c1f" : "#eef1f4") + "; border:1px solid " + t.border + "; border-radius:10px;",
       mapGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + (dark ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.05)") + " 1px, transparent 1px), linear-gradient(90deg, " + (dark ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.05)") + " 1px, transparent 1px); background-size:28px 28px;",
 

@@ -172,6 +172,35 @@
             </div>
             <div style="{{ dlgHelp }}">{{ simHelpText }}</div>
           </sc-if>
+          <div style="{{ fleetSec }}">
+            <div style="{{ fleetHead }}">
+              <label style="{{ dlgLabel }}">관제</label>
+              <div style="{{ fleetSwRow }}" onClick="{{ onToggleRedund }}">
+                <span style="{{ fleetSwText }}">이중화</span>
+                <span style="{{ fleetSwTrack }}"><span style="{{ fleetSwKnob }}"></span></span>
+              </div>
+            </div>
+            <sc-for list="{{ fleetSlots }}" as="fs" hint-placeholder-count="1">
+              <div style="{{ fleetSlot }}">
+                <div style="{{ fleetSlotRow }}">
+                  <span style="{{ fs._tag }}">{{ fs.tag }}</span>
+                  <select style="{{ fs._select }}" value="{{ fs.value }}" onChange="{{ fs._onChange }}">
+                    <option value="">{{ fs.emptyLabel }}</option>
+                    <sc-for list="{{ fs.options }}" as="fo" hint-placeholder-count="6">
+                      <option value="{{ fo.value }}">{{ fo.label }}</option>
+                    </sc-for>
+                  </select>
+                  <div style="{{ fs._mainWrap }}" onClick="{{ fs._onMain }}"><span style="{{ fs._radio }}"><span style="{{ fs._dot }}"></span></span>메인</div>
+                </div>
+                <sc-if value="{{ fs.hasErr }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ fleetErr }}">{{ fs.err }}</div>
+                </sc-if>
+              </div>
+            </sc-for>
+            <sc-if value="{{ fleetHasHelp }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ dlgHelp }}">{{ fleetHelp }}</div>
+            </sc-if>
+          </div>
           <div style="{{ dlgTwoCol }}">
             <div style="{{ dlgFieldGrow }}">
               <label style="{{ dlgLabel }}">핀할 배경</label>
@@ -236,7 +265,78 @@ class Component extends DCLogic {
     ];
     this.state = { lifeFilter: "all", search: "", sortDir: "asc", page: 0, notice: "", orgFilter: "all",
       addOpen: false, addName: "", addOrg: "", addMap: "1F 창고", addMapVer: "v3", addSeed: "blank", addSeedSrc: "1장 피킹",
-      addRunMode: "sim", addOrderSim: "", addRobotSim: "", guide: false };
+      addRunMode: "sim", addOrderSim: "", addRobotSim: "", guide: false,
+      fleet: { redund: false, a: "", b: "", main: "a" } };
+  }
+
+  // 관제 설치본(요청 34) — 짝 · 단독 사용 · 호스트는 서버 409 사유와 같은 규칙으로 미리 막는다
+  fleets(self) {
+    return [
+      { id: "fleet-1a", host: "host-a", ver: "3.2.0", pair: "p1", pairMain: true, used: "1층 피킹" },
+      { id: "fleet-1b", host: "host-b", ver: "3.2.0", pair: "p1", pairMain: false, used: "1층 피킹" },
+      { id: "fleet-2a", host: "host-c", ver: "3.2.0", pair: null, used: "2층 반송" },
+      { id: "fleet-3a", host: "host-d", ver: "3.2.0", pair: null, used: null },
+      { id: "fleet-3b", host: "host-d", ver: "3.1.4", pair: null, used: null },
+      { id: "fleet-4a", host: "host-e", ver: "3.2.0", pair: null, used: null },
+    ].map(f => f.used && f.used === self ? Object.assign({}, f, { used: null, pair: null, mine: true }) : f);
+  }
+  fleetLabel(f) {
+    const tail = f.mine ? " · 이 솔루션" : f.pair ? " · " + f.used + " " + (f.pairMain ? "메인" : "대기") : f.used ? " · " + f.used : "";
+    return f.id + " · " + f.host + " · v" + f.ver + tail;
+  }
+  josa(w, a, b) {
+    const c = w.charCodeAt(w.length - 1);
+    if (c >= 0xAC00 && c <= 0xD7A3) return w + ((c - 0xAC00) % 28 ? a : b);
+    return w + b;
+  }
+  fleetCheck(v) {
+    const J = (w, a, b) => this.josa(w, a, b);
+    const all = this.fleets(v.self), get = (id) => all.filter(f => f.id === id)[0] || null;
+    const a = get(v.a), b = get(v.b), r = { a: "", b: "", main: "", missing: false };
+    if (!v.redund) {
+      if (a && a.pair) r.a = J(a.id, "은", "는") + " " + a.used + " 이중화 짝의 " + (a.pairMain ? "메인" : "대기") + "입니다 — 단독으로 쓰려면 " + a.used + "의 이중화를 먼저 끄세요";
+      return r;
+    }
+    if (!a || !b) { r.missing = true; return r; }
+    if (a.id === b.id) { r.b = "관제 1과 같은 설치본입니다"; return r; }
+    if (a.host === b.host) { r.b = "관제 1과 같은 호스트(" + a.host + ")입니다 — 다른 호스트여야 합니다"; return r; }
+    [["a", a, b], ["b", b, a]].forEach(([k, x, y]) => {
+      if (x.pair && x.pair !== y.pair) r[k] = J(x.id, "은", "는") + " " + x.used + " 이중화 짝에 들어 있습니다 — 다른 짝에 넣을 수 없습니다";
+      else if (!x.pair && x.used) r[k] = J(x.id, "은", "는") + " " + J(x.used, "이", "가") + " 단독으로 씁니다 — 짝으로 묶을 수 없습니다";
+    });
+    if (!r.a && !r.b && a.pair && a.pair === b.pair) {
+      const pm = a.pairMain ? a : b, chosen = v.main === "b" ? b : a;
+      if (chosen.id !== pm.id) r.main = "이 짝의 메인은 " + pm.id + "입니다";
+    }
+    return r;
+  }
+  fleetVals(t, dark, v, set, selectCss, label) {
+    const chk = this.fleetCheck(v), all = this.fleets(v.self);
+    const slots = (v.redund ? ["a", "b"] : ["a"]).map((k, i) => {
+      const err = chk[k] || (v.main === k ? chk.main : "");
+      const isMain = v.main === k;
+      return {
+        tag: "관제 " + (i + 1), value: v[k] || "",
+        emptySel: !v[k], emptyLabel: v.redund ? "고르기…" : "기본 관제 — 서버 설정",
+        options: all.map(f => ({ value: f.id, label: this.fleetLabel(f), sel: v[k] === f.id })),
+        hasErr: !!err, err: err,
+        _tag: v.redund ? "flex:none; width:44px; font-size:12px; font-weight:700; color:" + t.textMute + ";" : "display:none;",
+        _select: selectCss + " flex:1; min-width:0; border-color:" + (err ? t.errInk : t.border) + ";",
+        _mainWrap: v.redund ? "flex:none; display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:12.5px; font-weight:700; color:" + (isMain ? t.primary : t.textMute) + ";" : "display:none;",
+        _radio: "display:flex; align-items:center; justify-content:center; width:15px; height:15px; box-sizing:border-box; border-radius:50%; border:1.5px solid " + (isMain ? t.primary : t.border) + ";",
+        _dot: isMain ? "width:7px; height:7px; border-radius:50%; background:" + t.primary + ";" : "display:none;",
+        _onChange: (e) => set({ [k]: e.target.value }),
+        _onMain: () => set({ main: k }),
+      };
+    });
+    return {
+      slots: slots,
+      bad: chk.missing || !!(chk.a || chk.b || chk.main),
+      note: chk.missing ? "이중화는 관제 둘을 골라야 합니다" : (chk.a || chk.b || chk.main) ? "관제 칸을 고쳐야 " + label + " 수 있습니다" : "",
+      help: v.redund ? "메인 = 처음 시작할 때 활성이 되는 쪽" : "",
+      track: "position:relative; display:inline-flex; width:32px; height:18px; flex:none; border-radius:9px; background:" + (v.redund ? t.primary : (dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.16)")) + ";",
+      knob: "position:absolute; top:2px; left:" + (v.redund ? "16px" : "2px") + "; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3);",
+    };
   }
 
   // 시뮬레이터 후보 = 소프트웨어 설치본(계열 · 버전)
@@ -348,7 +448,9 @@ class Component extends DCLogic {
     // 실행 모드 = 솔루션이 소유한다(ADR-070) — 시뮬레이션이면 시뮬레이터 둘이 필수, 라이브면 칸 자체가 없다
     const addIsSim = s.addRunMode !== "live";
     const simMissing = addIsSim && (!s.addOrderSim || !s.addRobotSim);
-    const addBlocked = !s.addOrg || noVersion || simMissing;
+    const fleetSet = (patch) => this.setState(p => ({ fleet: Object.assign({}, p.fleet, patch) }));
+    const fv = this.fleetVals(t, dark, s.fleet, fleetSet, "box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px;", "추가할");
+    const addBlocked = !s.addOrg || noVersion || simMissing || fv.bad;
 
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
 
@@ -451,7 +553,7 @@ class Component extends DCLogic {
       nextPage: () => hasNext && this.setState({ page: s.page + 1 }),
 
       addOpen: !!s.addOpen,
-      openAdd: () => this.setState({ addOpen: true, notice: "" }),
+      openAdd: () => this.setState({ addOpen: true, notice: "", fleet: { redund: false, a: "", b: "", main: "a" } }),
       closeAdd: () => this.setState({ addOpen: false }),
       stopClick: (e) => e.stopPropagation(),
       dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
@@ -495,6 +597,18 @@ class Component extends DCLogic {
           (s.addSeed === o.k ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
       })),
       addIsSim: addIsSim,
+
+      fleetSec: "display:flex; flex-direction:column; gap:6px;",
+      fleetHead: "display:flex; align-items:center; justify-content:space-between; gap:10px;",
+      fleetSwRow: "display:inline-flex; align-items:center; gap:8px; cursor:pointer;",
+      fleetSwText: "font-size:12px; font-weight:700; color:" + t.textMute + ";",
+      fleetSwTrack: fv.track, fleetSwKnob: fv.knob,
+      fleetSlots: fv.slots,
+      fleetSlot: "display:flex; flex-direction:column; gap:4px;",
+      fleetSlotRow: "display:flex; align-items:center; gap:10px;",
+      fleetErr: "font-size:11.5px; font-weight:600; line-height:1.5; color:" + t.errInk + ";",
+      fleetHasHelp: !!fv.help, fleetHelp: fv.help,
+      onToggleRedund: () => fleetSet({ redund: !s.fleet.redund, b: "", main: "a" }),
       dlgHelp: "font-size:11.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
       addRunModeOptions: [{ k: "sim", label: "시뮬레이션" }, { k: "live", label: "라이브" }].map(o => ({
         label: o.label,
@@ -523,6 +637,7 @@ class Component extends DCLogic {
         : simMissing ? ((!s.addOrderSim && !s.addRobotSim) ? "시뮬레이터 둘을 골라야 시작할 수 있습니다"
             : !s.addOrderSim ? "오더 시뮬레이터를 골라야 시작할 수 있습니다"
             : "로봇 시뮬레이터를 골라야 시작할 수 있습니다")
+        : fv.bad ? fv.note
         : "만들면 상세로 열립니다",
       onCreate: () => {
         if (addBlocked) return;
