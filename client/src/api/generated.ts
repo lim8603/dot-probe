@@ -1721,6 +1721,21 @@ export interface components {
             mode: string;
         };
         /**
+         * @description `PUT /solutions/{id}/fleet` body: the fleet installs the solution runs on,
+         *     both replaced. Writable on a live solution too — which machines run it is how
+         *     the site is set up, not part of the pinned definition — but not while it runs.
+         *     See ADR-082.
+         */
+        SetFleet: {
+            /**
+             * Format: uuid
+             * @description `null` turns redundancy off.
+             */
+            fleet_backup_sw_instance_id?: string | null;
+            /** Format: uuid */
+            fleet_sw_instance_id?: string | null;
+        };
+        /**
          * @description Body of `PUT /users/{id}/lock`: lock or unlock an account by hand. Either way
          *     the failed-login count restarts at zero.
          */

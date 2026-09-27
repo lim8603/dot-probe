@@ -689,3 +689,54 @@ async fn a_save_without_the_fleet_keys_keeps_the_fleet() {
     assert!(cleared["fleet_sw_instance_id"].is_null());
     assert!(pair_of(&fx, a).await.is_none(), "nothing uses the pair now");
 }
+
+/// `PUT /solutions/{id}/fleet` with `main` and `backup`.
+async fn set_fleet(
+    fx: &Fixture,
+    sol: &Value,
+    main: Uuid,
+    backup: Option<Uuid>,
+) -> (StatusCode, Value) {
+    send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{}/fleet", id_of(sol)),
+        Some(json!({
+            "fleet_sw_instance_id": main,
+            "fleet_backup_sw_instance_id": backup,
+        })),
+    )
+    .await
+}
+
+/// Which machines run a solution is site setup, not its pinned definition: a live
+/// solution takes a backup (or drops it) while stopped, never while it runs.
+#[tokio::test]
+async fn a_live_solution_changes_its_fleet_only_while_stopped() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, _) = seed_fleet(&fx, "fleet-main").await;
+    let (backup_fleet, _) = seed_fleet(&fx, "fleet-backup").await;
+    let sol = created(&fx, body(map_id, sims, Some(main_fleet), None)).await;
+    let (status, body) = start(&fx, &sol).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = set_fleet(&fx, &sol, main_fleet, Some(backup_fleet)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(message(&body).contains("stop the solution first"), "{body}");
+    stop(&fx, &sol).await;
+
+    sqlx::query("UPDATE solutions SET lifecycle = 'live' WHERE id = $1::uuid")
+        .bind(id_of(&sol))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body) = set_fleet(&fx, &sol, main_fleet, Some(backup_fleet)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["fleet_backup_sw_instance_id"], json!(backup_fleet));
+    assert!(pair_of(&fx, main_fleet).await.is_some(), "the pair is made");
+
+    let (status, body) = set_fleet(&fx, &sol, main_fleet, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(pair_of(&fx, main_fleet).await.is_none(), "redundancy off");
+}

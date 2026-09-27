@@ -292,6 +292,17 @@ fn check_simulator_profile(
     Ok(())
 }
 
+/// `PUT /solutions/{id}/fleet` body: the fleet installs the solution runs on,
+/// both replaced. Writable on a live solution too — which machines run it is how
+/// the site is set up, not part of the pinned definition — but not while it runs.
+/// See ADR-082.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetFleet {
+    pub fleet_sw_instance_id: Option<Uuid>,
+    /// `null` turns redundancy off.
+    pub fleet_backup_sw_instance_id: Option<Uuid>,
+}
+
 /// `PUT /solutions/{id}/robot-assignments` body: the one field that stays
 /// writable on a live solution (operational instance mapping, not a pinned
 /// definition).
@@ -493,6 +504,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/solutions/{id}/environment-profile", put(set_profile))
         .route("/solutions/{id}/robot-assignments", put(set_assignments))
+        .route("/solutions/{id}/fleet", put(set_fleet))
         .route("/solutions/{id}/sync-fleet", post(sync_fleet))
         .route("/solutions/{id}/sync-simulation", post(sync_simulation))
         .route("/solutions/{id}/clone", post(clone_solution))
@@ -905,6 +917,67 @@ async fn set_assignments(
         )
         .await),
     }
+}
+
+/// Set the fleet installs of a draft or live solution. Refused while it runs or
+/// stops (409): its fleet runs with the installs it started on, and the pair rules
+/// would otherwise change under a running lease.
+async fn set_fleet(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<SetFleet>,
+) -> ApiResult<Response> {
+    require_solution_write(&user)?;
+    let expected = expected_version(&headers)?;
+    crate::solution_fleets::check_shape(
+        body.fleet_sw_instance_id,
+        body.fleet_backup_sw_instance_id,
+    )?;
+    let mut tx = state.pool.begin().await?;
+    crate::solution_fleets::lock(&mut tx).await?;
+    let row = sqlx::query_as::<_, Solution>(
+        "UPDATE solutions SET
+            fleet_sw_instance_id = $2, fleet_backup_sw_instance_id = $3,
+            version = version + 1, updated_at = now()
+         WHERE id = $1 AND ($4::integer IS NULL OR version = $4)
+           AND lifecycle IN ('draft', 'live')
+           AND state NOT LIKE 'Running%' AND state <> 'Stopping'
+         RETURNING *",
+    )
+    .bind(id)
+    .bind(body.fleet_sw_instance_id)
+    .bind(body.fleet_backup_sw_instance_id)
+    .bind(expected)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        tx.rollback().await?;
+        let current = fetch(&state, id).await?;
+        if is_running(&current.state) || current.state == "Stopping" {
+            return Err(ApiError::Conflict(
+                "stop the solution first — its fleet runs with the installs it started on"
+                    .to_owned(),
+            ));
+        }
+        return Err(refusal(
+            &state,
+            id,
+            &["draft", "live"],
+            "a retired solution is read-only",
+        )
+        .await);
+    };
+    crate::solution_fleets::settle(
+        &mut tx,
+        id,
+        row.fleet_sw_instance_id,
+        row.fleet_backup_sw_instance_id,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(json_with_version_etag(row.version, row))
 }
 
 /// A robot assignment row names robot instances: `{ model_id, instances:

@@ -3401,6 +3401,27 @@
           }
         }
       },
+      "SetFleet": {
+        "type": "object",
+        "description": "`PUT /solutions/{id}/fleet` body: the fleet installs the solution runs on,\nboth replaced. Writable on a live solution too — which machines run it is how\nthe site is set up, not part of the pinned definition — but not while it runs.\nSee ADR-082.",
+        "properties": {
+          "fleet_backup_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "`null` turns redundancy off."
+          },
+          "fleet_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "SetLock": {
         "type": "object",
         "description": "Body of `PUT /users/{id}/lock`: lock or unlock an account by hand. Either way\nthe failed-login count restarts at zero.",

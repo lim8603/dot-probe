@@ -197,6 +197,7 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/solutions/{id}/robot-assignments",
         Tier::Administrator,
     ),
+    ("PUT", "/solutions/{id}/fleet", Tier::Administrator),
     ("POST", "/solutions/{id}/clone", Tier::Administrator),
     ("POST", "/solutions/{id}/start", Tier::Manager),
     ("POST", "/solutions/{id}/stop", Tier::Manager),
@@ -466,6 +467,7 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("PUT", "/solutions/{id}") => Some(json!({ "name": "authz-sweep" })),
         ("PUT", "/solutions/{id}/environment-profile") => Some(json!({ "profile": "SIMULATION" })),
         ("PUT", "/solutions/{id}/robot-assignments") => Some(json!({ "robot_assignments": [] })),
+        ("PUT", "/solutions/{id}/fleet") => Some(json!({ "fleet_sw_instance_id": null })),
         // `admin` is a reserved username (422 after the gate) — the one probe
         // whose body would otherwise be creatable.
         ("POST", "/users") => Some(json!({

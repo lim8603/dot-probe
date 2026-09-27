@@ -129,6 +129,7 @@ use crate::entities::{
         solutions::UpdateSolution,
         solutions::SetProfile,
         solutions::SetAssignments,
+        solutions::SetFleet,
         solutions::CloneSolution,
         solutions::PromoteRequest,
         solutions::PromoteOutcome,
