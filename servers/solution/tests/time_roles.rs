@@ -64,6 +64,7 @@ impl Backend for Recorder {
 }
 
 struct Agent {
+    id: String,
     address: String,
     enrollment: Arc<Enrollment>,
     time: Arc<Recorder>,
@@ -78,13 +79,14 @@ impl Agent {
 async fn spawn_agent() -> Agent {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    let id = Uuid::new_v4();
     let enrollment = Arc::new(Enrollment::in_memory());
     let time = Arc::new(Recorder::default());
     let registry = Registry::from_entries(Vec::new(), Path::new("test")).unwrap();
     let data_dir = std::env::temp_dir().join(format!("probe-time-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&data_dir).unwrap();
     let surface = AgentControl::new(
-        AgentIdentity::new(Uuid::new_v4(), "h".to_owned(), port),
+        AgentIdentity::new(id, "h".to_owned(), port),
         Supervisor::new(registry, &data_dir),
     )
     .with_enrollment(Arc::clone(&enrollment))
@@ -96,6 +98,7 @@ async fn spawn_agent() -> Agent {
             .await;
     });
     Agent {
+        id: id.to_string(),
         address: format!("127.0.0.1:{port}"),
         enrollment,
         time,
@@ -126,14 +129,15 @@ async fn artifact(pool: &PgPool) -> Uuid {
     .unwrap()
 }
 
-async fn row(pool: &PgPool, artifact: Uuid, name: &str, address: &str) -> Uuid {
+/// A ledger row for agent `agent_id` at `address`.
+async fn row(pool: &PgPool, artifact: Uuid, name: &str, agent_id: &str, address: &str) -> Uuid {
     sqlx::query_scalar(
         "INSERT INTO sw_instances (artifact_id, host_name, host_kind, agent_id, host_address)
          VALUES ($1, $2, 'Server', $3, $4) RETURNING id",
     )
     .bind(artifact)
     .bind(name)
-    .bind(Uuid::new_v4().to_string())
+    .bind(agent_id)
     .bind(address)
     .fetch_one(pool)
     .await
@@ -158,8 +162,8 @@ async fn the_server_host_serves_the_others_follow_it_and_sync_all_reaches_every_
     let pool = &db.pool;
     let (a, b) = (spawn_agent().await, spawn_agent().await);
     let art = artifact(pool).await;
-    let ra = row(pool, art, "host-a", &a.address).await;
-    let rb = row(pool, art, "host-b", &b.address).await;
+    let ra = row(pool, art, "host-a", &a.id, &a.address).await;
+    let rb = row(pool, art, "host-b", &b.id, &b.address).await;
 
     // Both enroll, both over loopback: one server host stands.
     enrollment::enroll_pending(pool).await.unwrap();
@@ -207,7 +211,14 @@ async fn the_server_host_serves_the_others_follow_it_and_sync_all_reaches_every_
         .execute(pool)
         .await
         .unwrap();
-    let site = row(pool, art, "host-site", "10.255.255.1:1").await;
+    let site = row(
+        pool,
+        art,
+        "host-site",
+        &Uuid::new_v4().to_string(),
+        "10.255.255.1:1",
+    )
+    .await;
     sqlx::query("UPDATE sw_instances SET solution_host = true, enrolled_at = now() WHERE id = $1")
         .bind(site)
         .execute(pool)
