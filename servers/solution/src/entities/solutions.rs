@@ -2247,8 +2247,11 @@ async fn switch_live(
     .bind(current.id)
     .fetch_optional(&mut **tx)
     .await?;
+    // Live has no simulators (ADR-070): the two it was simulated with are let go, so
+    // the next solution can use them.
     let promoted = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET lifecycle = 'live', environment_profile = 'LIVE',
+            sim_order_sw_instance_id = NULL, sim_robot_sw_instance_id = NULL,
             protocol_pins = $2, world_pack_hash = COALESCE($3, world_pack_hash),
             work_instruction_pins = $4, job_template_pins = $5,
             sw_release_pins = $6,

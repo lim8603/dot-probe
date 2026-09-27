@@ -498,6 +498,13 @@ async fn promote_switches_the_single_live_solution() {
     assert_eq!(outcome["promoted"], true);
     assert_eq!(outcome["solution"]["lifecycle"], "live");
     assert_eq!(outcome["solution"]["environment_profile"], "LIVE");
+    // Live has no simulators (ADR-070): the two it simulated with are let go for the
+    // next solution.
+    assert!(
+        outcome["solution"]["sim_order_sw_instance_id"].is_null()
+            && outcome["solution"]["sim_robot_sw_instance_id"].is_null(),
+        "body = {outcome}"
+    );
     assert_eq!(
         check(&outcome["gate"], "background_assembles")["status"],
         "passed"
