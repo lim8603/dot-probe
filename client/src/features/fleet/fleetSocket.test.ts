@@ -3,8 +3,11 @@ import {
   BEARER_PREFIX,
   CLOSE_TOKEN_EXPIRED,
   WS_SUBPROTOCOL,
+  activeFleetWsUrl,
   connectFleetSocket,
+  parseFleetWsUrls,
 } from './fleetSocket';
+import { fleetReached } from './fleetSlice';
 
 /**
  * Fleet WS authentication wiring. See ADR-029.
@@ -146,5 +149,36 @@ describe('connectFleetSocket', () => {
     expect(FakeSocket.instances).toHaveLength(2);
     expect(latest().protocols).toEqual([WS_SUBPROTOCOL, `${BEARER_PREFIX}tok-3`]);
     cleanup();
+  });
+
+  /** A redundant pair: only the active fleet serves `/ws` (TASK-193 R10a). */
+  it('moves to the other fleet when a socket closes without opening, and stays on one that opened', () => {
+    const pair = ['ws://fleet-a.test/ws', 'ws://fleet-b.test/ws'];
+    const cleanup = connectFleetSocket(dispatch, pair, () => 'tok-1');
+    expect(latest().url).toBe(pair[0]);
+
+    // A refuses: the standby does not serve /ws.
+    latest().onclose?.({ code: 1006 });
+    vi.advanceTimersByTime(2000);
+    expect(latest().url).toBe(pair[1]);
+
+    latest().onopen?.();
+    expect(dispatch).toHaveBeenCalledWith(fleetReached(pair[1]));
+    expect(activeFleetWsUrl()).toBe(pair[1]);
+
+    // B drops after serving (a restart, say): the next attempt tries B first.
+    latest().onclose?.({ code: 1006 });
+    vi.advanceTimersByTime(2000);
+    expect(latest().url).toBe(pair[1]);
+    cleanup();
+  });
+});
+
+describe('parseFleetWsUrls', () => {
+  it('reads one URL or a pair, and falls back to a local fleet', () => {
+    expect(parseFleetWsUrls('ws://a/ws')).toEqual(['ws://a/ws']);
+    expect(parseFleetWsUrls(' ws://a/ws , ,ws://b/ws ')).toEqual(['ws://a/ws', 'ws://b/ws']);
+    expect(parseFleetWsUrls(undefined)).toEqual(['ws://127.0.0.1:8081/ws']);
+    expect(parseFleetWsUrls('')).toEqual(['ws://127.0.0.1:8081/ws']);
   });
 });

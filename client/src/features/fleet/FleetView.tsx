@@ -79,7 +79,7 @@ import {
   timelineFromManifest,
 } from './fleetRewind';
 import RewindBar, { RewindModeOverlay } from './RewindBar';
-import { connectFleetSocket, FLEET_WS_URL } from './fleetSocket';
+import { activeFleetWsUrl, connectFleetSocket, FLEET_WS_URLS } from './fleetSocket';
 import {
   timelineBaseFrom,
   fetchTimelineSummary,
@@ -160,7 +160,7 @@ export default function FleetView() {
   // expiry by itself, and a token captured at connect time would get the reconnect rejected again.
   useEffect(() => {
     if (!live) return undefined;
-    return connectFleetSocket(dispatch, FLEET_WS_URL, currentAuthToken);
+    return connectFleetSocket(dispatch, FLEET_WS_URLS, currentAuthToken);
   }, [dispatch, live]);
 
   // The deep link target resolves against arrived frames; null until the robot shows up.
@@ -289,7 +289,9 @@ export default function FleetView() {
     return wall !== null ? localClock(wall) : rewindClock(rewind.playheadMs);
   }, [frame, toWall, rewind.playheadMs]);
 
-  const rewindUrl = useMemo(() => rewindUrlFrom(FLEET_WS_URL), []);
+  // Of a redundant pair, the fleet the socket reached.
+  const fleetWsUrl = useAppSelector((s) => s.fleet.fleetWsUrl) ?? activeFleetWsUrl();
+  const rewindUrl = useMemo(() => rewindUrlFrom(fleetWsUrl), [fleetWsUrl]);
   // Window length in seconds from the manifest, used exactly as the server states it.
   const rewindSpanSecs = useRef(30);
   const simTimeRef = useRef(simTimeMs);
@@ -325,7 +327,7 @@ export default function FleetView() {
   // is a calendar day, so nothing accumulates over the session. Fetched once on connect and every
   // 15 s; on 503 or failure `null` (the panel falls back to counting the capped timeline). "Today" is
   // wall-clock based, so it does not wait for the sim time.
-  const opsBase = useMemo(() => timelineBaseFrom(FLEET_WS_URL), []);
+  const opsBase = useMemo(() => timelineBaseFrom(fleetWsUrl), [fleetWsUrl]);
   // Time-window KPI (today's completions): a server aggregate, unlike instantaneous KPIs, so the
   // strip carries it separately. Its window is the calendar day, so it is live-only (independent of
   // rewind scrubbing) and refreshes on the same 15 s cycle.

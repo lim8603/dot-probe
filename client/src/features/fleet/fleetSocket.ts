@@ -1,13 +1,31 @@
 import { recoverSession } from '../../api/client';
 import type { AppDispatch } from '../../app/store';
-import { connectionStatusChanged, fleetUpdateReceived } from './fleetSlice';
+import { connectionStatusChanged, fleetReached, fleetUpdateReceived } from './fleetSlice';
 import { parseFleetUpdate } from './fleetTypes';
 
 const RECONNECT_DELAY_MS = 2000;
 
-/** Fleet WS URL: the env var if set, otherwise a local fleet-serve. */
-export const FLEET_WS_URL =
-  import.meta.env.VITE_FLEET_WS_URL ?? 'ws://127.0.0.1:8081/ws';
+/**
+ * Reads the Fleet WS URLs: one, or a redundant pair's two separated by commas (only the active fleet
+ * serves `/ws`, so whichever answers is the fleet — TASK-193 R10a). Blank means a local fleet-serve.
+ */
+export function parseFleetWsUrls(raw: string | undefined): string[] {
+  const urls = (raw ?? '')
+    .split(',')
+    .map((url) => url.trim())
+    .filter((url) => url.length > 0);
+  return urls.length > 0 ? urls : ['ws://127.0.0.1:8081/ws'];
+}
+
+/** Fleet WS URLs from the env var. */
+export const FLEET_WS_URLS: readonly string[] = parseFleetWsUrls(import.meta.env.VITE_FLEET_WS_URL);
+
+let activeUrl = FLEET_WS_URLS[0];
+
+/** The Fleet WS URL the socket last opened; REST, rewind and history calls go to the same fleet. */
+export function activeFleetWsUrl(): string {
+  return activeUrl;
+}
 
 /** Subprotocol the server must select (echo) in the handshake. See ADR-029. */
 export const WS_SUBPROTOCOL = 'probe.fleet.v1';
@@ -26,7 +44,8 @@ export const CLOSE_TOKEN_EXPIRED = 4401;
 
 /**
  * Subscribes to Fleet's WS `/ws`: parses each `FleetUpdate`, dispatches it to the store, and
- * reconnects when the socket drops (best-effort fanout, ADR-015).
+ * reconnects when the socket drops (best-effort fanout, ADR-015). With two URLs, a socket that
+ * closes without ever opening moves the next attempt to the other one.
  *
  * Authentication does not end at the handshake: the server keeps the socket only until the
  * token's `exp` and then closes it with {@link CLOSE_TOKEN_EXPIRED}. Monitoring screens stay open
@@ -41,9 +60,11 @@ export const CLOSE_TOKEN_EXPIRED = 4401;
  */
 export function connectFleetSocket(
   dispatch: AppDispatch,
-  url: string,
+  urls: string | readonly string[],
   getToken: () => string | null,
 ): () => void {
+  const candidates = typeof urls === 'string' ? [urls] : urls;
+  let next = 0;
   let socket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
@@ -64,9 +85,16 @@ export function connectFleetSocket(
     }
 
     dispatch(connectionStatusChanged('connecting'));
+    const url = candidates[next];
+    let opened = false;
     socket = new WebSocket(url, [WS_SUBPROTOCOL, `${BEARER_PREFIX}${token}`]);
 
-    socket.onopen = () => dispatch(connectionStatusChanged('connected'));
+    socket.onopen = () => {
+      opened = true;
+      activeUrl = url;
+      dispatch(fleetReached(url));
+      dispatch(connectionStatusChanged('connected'));
+    };
 
     socket.onmessage = (event) => {
       try {
@@ -81,6 +109,7 @@ export function connectFleetSocket(
     socket.onclose = (event) => {
       dispatch(connectionStatusChanged('disconnected'));
       if (closed) return;
+      if (!opened) next = (next + 1) % candidates.length;
       if (event.code === CLOSE_TOKEN_EXPIRED) {
         // Shares the single-flight session recovery with REST 401s to avoid token rotation races.
         void recoverSession().then((fresh) => {

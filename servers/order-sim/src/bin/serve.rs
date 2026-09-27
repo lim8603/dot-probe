@@ -25,7 +25,7 @@
 //! |-----|---------|---------|
 //! | `ORDER_SIM_SCHEDULE` | *(unset)* | Schedule file — **`dev-schedule` builds only** (ADR-070). The scenario's home is the Solution DB via `SyncSimulation`; a shipped binary refuses this variable rather than ignoring it |
 //! | `JWT_SECRET` | *(required)* | Shared HS256 secret — same value as Solution/Fleet |
-//! | `FLEET_GRPC_URL` | `http://127.0.0.1:21061` | Fleet `OrderService` endpoint |
+//! | `FLEET_GRPC_URL` | `http://127.0.0.1:21061` | Fleet `OrderService` endpoint — a redundant pair's two separated by commas; whichever answers is the fleet |
 //! | `ORDER_SIM_HTTP_ADDR` | `0.0.0.0:21071` | Where the console reads `/state` |
 //! | `ORDER_SIM_GRPC_ADDR` | `0.0.0.0:21081` | Where the Solution pushes `SyncSimulation` (ADR-043) |
 //! | `ORDER_SIM_PEER_ADDR` | `127.0.0.1:21091` | Where the host's agent asks "safe to stop?" (ADR-048 §5) — loopback and plaintext by design |
@@ -75,6 +75,10 @@ const POLL: Duration = Duration::from_millis(500);
 /// The fleet restarting is normal in development, and a subscriber that gives
 /// up on the first drop turns that into a console that silently stops updating.
 const RESUBSCRIBE_DELAY: Duration = Duration::from_secs(2);
+
+/// How long one fleet address may take to answer a connection before the next
+/// is tried.
+const FLEET_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Publications the console can scroll back through.
 const JOURNAL_CAP: usize = 200;
 /// Sim-ms window an injected withdrawal fires within, counted from publication.
@@ -547,6 +551,7 @@ fn cancel_request(external_id: &str) -> CancelOrderRequest {
 /// read as a rejected order in the reconciliation counters.
 async fn submit_one(
     client: &mut OrderServiceClient<tonic::transport::Channel>,
+    addresses: &str,
     external_id: &str,
     name: &str,
     due: &DueOrder,
@@ -584,10 +589,19 @@ async fn submit_one(
         // next period tries again, which is what a real MES does.
         Err(e) => {
             tracing::warn!("submit {external_id} failed: {e}");
+            redial(addresses, client).await;
             Outcome::Unreachable {
                 message: e.to_string(),
             }
         }
+    }
+}
+
+/// After a publication that did not reach the fleet, dial `addresses` again:
+/// the fleet the channel reached may have handed over to its pair.
+async fn redial(addresses: &str, client: &mut OrderServiceClient<tonic::transport::Channel>) {
+    if let Ok(channel) = probe_tls::grpc::connect_first(addresses, FLEET_CONNECT_TIMEOUT).await {
+        *client = OrderServiceClient::new(channel);
     }
 }
 
@@ -597,15 +611,18 @@ async fn submit_one(
 /// aiming at a row — and one path out, so the console's cancel reaches the fleet
 /// exactly as the injector's does.
 struct FleetWithdrawer {
-    client: OrderServiceClient<tonic::transport::Channel>,
+    /// `FLEET_GRPC_URL`: dialled per withdrawal, which are rare, so one always
+    /// reaches whichever fleet of a pair is active.
+    url: String,
 }
 
 #[async_trait::async_trait]
 impl probe_order_sim_server::http::OrderWithdrawer for FleetWithdrawer {
     async fn withdraw(&self, external_id: &str) -> Result<bool, String> {
-        // Cloning is the tonic idiom: the channel is shared and cheap to clone,
-        // and `cancel_order` needs `&mut`.
-        let mut client = self.client.clone();
+        let channel = probe_tls::grpc::connect_first(&self.url, FLEET_CONNECT_TIMEOUT)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+        let mut client = OrderServiceClient::new(channel);
         match client.cancel_order(cancel_request(external_id)).await {
             Ok(response) => Ok(response.into_inner().accepted),
             Err(status) => Err(status.to_string()),
@@ -861,11 +878,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Same helper the Solution server dials with, so both reach the fleet over
     // the same transport — one of them speaking plaintext while the other
     // presents a certificate is a failure that only shows up in production.
-    let channel = probe_tls::grpc::endpoint(&url)?.connect().await?;
+    let channel = probe_tls::grpc::connect_first(&url, FLEET_CONNECT_TIMEOUT).await?;
     let mut client = OrderServiceClient::new(channel);
-    let withdrawer = Arc::new(FleetWithdrawer {
-        client: client.clone(),
-    });
+    let withdrawer = Arc::new(FleetWithdrawer { url: url.clone() });
     banner(&schedules, config_source, &url, rate);
     if cancel_rate > 0.0 {
         println!(
@@ -964,6 +979,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let external_id = probe_order_sim_server::external_id(&run, published);
             let outcome = submit_one(
                 &mut client,
+                &url,
                 &external_id,
                 &name,
                 &due,
@@ -1055,7 +1071,7 @@ async fn subscribe_status(
     // Dialled per attempt rather than shared with the publisher: a reconnect has
     // to build a new connection anyway, and the same helper keeps the transport
     // decision (TLS or not) in one place (ADR-041).
-    let channel = probe_tls::grpc::endpoint(endpoint)?.connect().await?;
+    let channel = probe_tls::grpc::connect_first(endpoint, FLEET_CONNECT_TIMEOUT).await?;
     let mut client = OrderServiceClient::new(channel);
     // Empty id = every order. We are the upstream for all of them, and asking
     // per order would bring back the polling this stream replaced.

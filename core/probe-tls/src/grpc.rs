@@ -67,9 +67,56 @@ pub fn endpoint(url: &str) -> anyhow::Result<Endpoint> {
     Ok(endpoint)
 }
 
+/// Splits a list of endpoint URLs separated by commas, skipping blanks.
+fn addresses(list: &str) -> impl Iterator<Item = &str> {
+    list.split(',').map(str::trim).filter(|a| !a.is_empty())
+}
+
+/// Connects to the first of `list` that takes the connection, waiting at most
+/// `connect_timeout` on each. `list` is one endpoint URL, or a redundant fleet
+/// pair's two separated by commas: only the active fleet listens, so whichever
+/// answers is the fleet (TASK-193 R10a).
+///
+/// The channel keeps that one address. A caller that loses it connects again
+/// through here to reach the other.
+///
+/// # Errors
+/// An address is not a valid endpoint, TLS material cannot be read, the list is
+/// empty, or no address took the connection.
+pub async fn connect_first(
+    list: &str,
+    connect_timeout: std::time::Duration,
+) -> anyhow::Result<tonic::transport::Channel> {
+    let mut failures = Vec::new();
+    for url in addresses(list) {
+        match endpoint(url)?
+            .connect_timeout(connect_timeout)
+            .connect()
+            .await
+        {
+            Ok(channel) => return Ok(channel),
+            Err(e) => failures.push(format!("{url}: {e}")),
+        }
+    }
+    if failures.is_empty() {
+        bail!("no endpoint in `{list}`");
+    }
+    bail!("no endpoint took the connection ({})", failures.join("; "))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::scheme;
+    use super::{addresses, scheme};
+
+    #[test]
+    fn a_pair_is_two_addresses_and_blanks_are_skipped() {
+        assert_eq!(
+            addresses(" http://a:1 , ,http://b:1,").collect::<Vec<_>>(),
+            ["http://a:1", "http://b:1"]
+        );
+        assert_eq!(addresses("http://a:1").count(), 1);
+        assert_eq!(addresses("").count(), 0);
+    }
 
     /// Tests the decision pure: reading material would race on process-global env vars.
     #[test]

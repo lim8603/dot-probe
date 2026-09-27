@@ -99,6 +99,38 @@ fn alarm_from_env() -> Vec<pb::Alarm> {
     }
 }
 
+/// The brokers to dial: `CONDUIT_BROKER_ADDRS` (`host:port`, a redundant fleet
+/// pair's two separated by commas), else `CONDUIT_BROKER_HOST` and
+/// `CONDUIT_BROKER_PORT` (default `127.0.0.1:1883`).
+fn brokers_from_env() -> Result<Vec<(String, u16)>, String> {
+    if let Ok(list) = std::env::var("CONDUIT_BROKER_ADDRS") {
+        let brokers = list
+            .split(',')
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(|a| {
+                let (host, port) = a
+                    .rsplit_once(':')
+                    .ok_or_else(|| format!("CONDUIT_BROKER_ADDRS `{a}`: expected host:port"))?;
+                let port = port
+                    .parse()
+                    .map_err(|e| format!("CONDUIT_BROKER_ADDRS `{a}`: {e}"))?;
+                Ok((host.to_owned(), port))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if brokers.is_empty() {
+            return Err("CONDUIT_BROKER_ADDRS names no broker".to_owned());
+        }
+        return Ok(brokers);
+    }
+    let host = std::env::var("CONDUIT_BROKER_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
+    let port: u16 = std::env::var("CONDUIT_BROKER_PORT")
+        .unwrap_or_else(|_| "1883".to_owned())
+        .parse()
+        .map_err(|e| format!("CONDUIT_BROKER_PORT: {e}"))?;
+    Ok(vec![(host, port)])
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let robot_id = if let Ok(s) = std::env::var("CONDUIT_ROBOT_ID") {
@@ -111,11 +143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
         id
     };
-    let host = std::env::var("CONDUIT_BROKER_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
-    let port: u16 = std::env::var("CONDUIT_BROKER_PORT")
-        .unwrap_or_else(|_| "1883".to_owned())
-        .parse()
-        .map_err(|e| format!("CONDUIT_BROKER_PORT: {e}"))?;
+    let mut brokers = brokers_from_env()?;
 
     let (start_x, start_y, start_theta) = start_pose_from_env()?;
     let alarms = alarm_from_env();
@@ -148,7 +176,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // robot be started before the fleet (whose embedded broker only appears once
     // the fleet is up) and still be subscribed before the first dispatch.
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
+    let connected_to = loop {
         // A fresh instance per attempt: `serve` consumes it, so the dispatch
         // receiver is taken from whichever instance actually connects.
         let mut robot = MqttConduitRobot::new(robot_id)
@@ -158,11 +186,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             robot = robot.executing(t, m, c);
         }
         let mut dispatches = robot.dispatch_receiver();
-        let served = match &tls {
-            Some(cfg) => robot.serve_mtls(host.clone(), port, cfg.clone()).await,
-            None => robot.serve(host.clone(), port).await,
-        };
-        match served {
+        let (host, port) = brokers[0].clone();
+        match robot.serve_any(brokers.clone(), tls.clone()).await {
             Ok(()) => {
                 // Watch the dispatches this robot receives so the round trip is
                 // observable from the robot side (the full mission fidelity a
@@ -184,18 +209,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         }
                     }
                 });
-                break;
+                break format!("{host}:{port}");
             }
             Err(e) => {
                 if Instant::now() > deadline {
                     return Err(format!("broker {host}:{port} never came up: {e}").into());
                 }
                 eprintln!("broker {host}:{port} not ready ({e}); retrying in 500ms");
+                // Of a pair only the active fleet's broker answers: the next
+                // attempt starts from the other.
+                brokers.rotate_left(1);
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
-    }
-    println!("conduit-robot {robot_id} connected to broker {host}:{port} — awaiting dispatches");
+    };
+    println!("conduit-robot {robot_id} connected to broker {connected_to} — awaiting dispatches");
 
     // Keep the process alive so it stays subscribed to its command topic.
     tokio::signal::ctrl_c().await?;

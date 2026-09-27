@@ -155,6 +155,8 @@ function resetRewind(state: { rewind: RewindState }) {
 export interface FleetState {
   robots: ReturnType<typeof robotsAdapter.getInitialState>;
   connectionStatus: ConnectionStatus;
+  /** The Fleet WS URL the socket last opened — of a redundant pair, the active fleet. */
+  fleetWsUrl: string | null;
   /** `sim_time_ms` of the last FleetUpdate. */
   simTimeMs: number | null;
   /** Wall-clock time of the last FleetUpdate (epoch ms); the local-time anchor for rewind labels. */
@@ -223,6 +225,7 @@ const FILTER_CATEGORY: Record<Exclude<FeedFilter, 'all'>, EventCategory> = {
 const initialState: FleetState = {
   robots: robotsAdapter.getInitialState(),
   connectionStatus: 'disconnected',
+  fleetWsUrl: null,
   simTimeMs: null,
   wallTimeMs: null,
   latencyMs: null,
@@ -378,6 +381,10 @@ const fleetSlice = createSlice({
       state.connectionStatus = action.payload;
       // The latency of a dropped connection is not a fact; the status bar must not keep showing a stale value.
       if (action.payload !== 'connected') state.latencyMs = null;
+    },
+
+    fleetReached(state, action: PayloadAction<string>) {
+      state.fleetWsUrl = action.payload;
     },
 
     feedFilterChanged(state, action: PayloadAction<FeedFilter>) {
@@ -576,6 +583,7 @@ export const {
   seedPoseSet,
   seedPoseCleared,
   connectionStatusChanged,
+  fleetReached,
   feedFilterChanged,
   statusFilterToggled,
   alarmsAcknowledged,

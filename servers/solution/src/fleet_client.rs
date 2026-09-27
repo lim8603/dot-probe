@@ -255,18 +255,19 @@ fn footprint_mm(side: Option<i32>) -> u32 {
     side.and_then(|mm| u32::try_from(mm).ok()).unwrap_or(0)
 }
 
-/// Dial the fleet, with a bounded wait.
-async fn connect(endpoint: &str) -> Result<FleetServiceClient<tonic::transport::Channel>, String> {
-    // `probe_tls::grpc::endpoint` decides TLS from the environment, so the
-    // Solution and order-sim clients cannot drift into speaking differently to
-    // the same fleet (ADR-041). With mTLS configured, this is where the
-    // Solution presents the service identity the fleet checks.
-    let channel = probe_tls::grpc::endpoint(endpoint)
-        .map_err(|e| format!("{FLEET_GRPC_URL} `{endpoint}`: {e:#}"))?
-        .connect_timeout(FLEET_CONNECT_TIMEOUT)
-        .connect()
+/// Dial the fleet, with a bounded wait per address.
+///
+/// `addresses` is `FLEET_GRPC_URL`: one address, or a redundant pair's two
+/// separated by commas (TASK-193 R10a). Only the active fleet listens, so the
+/// first address that takes the connection is the fleet.
+async fn connect(addresses: &str) -> Result<FleetServiceClient<tonic::transport::Channel>, String> {
+    // `probe_tls::grpc` decides TLS from the environment, so the Solution and
+    // order-sim clients cannot drift into speaking differently to the same fleet
+    // (ADR-041). With mTLS configured, this is where the Solution presents the
+    // service identity the fleet checks.
+    let channel = probe_tls::grpc::connect_first(addresses, FLEET_CONNECT_TIMEOUT)
         .await
-        .map_err(|e| format!("fleet at {endpoint} is unreachable: {e}"))?;
+        .map_err(|e| format!("fleet is unreachable ({FLEET_GRPC_URL}): {e:#}"))?;
     Ok(FleetServiceClient::new(channel))
 }
 

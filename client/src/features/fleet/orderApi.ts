@@ -1,5 +1,5 @@
 import { recoverSession } from '../../api/client';
-import { FLEET_WS_URL } from './fleetSocket';
+import { activeFleetWsUrl } from './fleetSocket';
 
 /**
  * Order submission from the console to Fleet.
@@ -15,9 +15,9 @@ import { FLEET_WS_URL } from './fleetSocket';
  * Derives the Fleet REST base from the WS URL (`ws://host/ws` becomes `http://host`).
  *
  * One env var (`VITE_FLEET_WS_URL`) sets the scheme for ws, rewind and orders, so a `wss`
- * deployment posts over `https` automatically.
+ * deployment posts over `https` automatically. The default is the fleet the socket last reached.
  */
-export function fleetHttpBase(wsUrl: string = FLEET_WS_URL): string {
+export function fleetHttpBase(wsUrl: string = activeFleetWsUrl()): string {
   return wsUrl.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/ws$/, '');
 }
 

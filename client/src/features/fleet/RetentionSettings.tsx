@@ -29,7 +29,7 @@ const DEFAULT_HOURS = 24;
 export interface RetentionSettingsProps {
   open: boolean;
   onClose: () => void;
-  /** Fleet HTTP base (`timelineBaseFrom(FLEET_WS_URL)`); null reports the server as unreachable. */
+  /** Fleet HTTP base (`timelineBaseFrom` of the active fleet); null reports the server as unreachable. */
   base: string | null;
   /** Name of the live solution being configured, shown in the scope line. */
   solutionName?: string | null;

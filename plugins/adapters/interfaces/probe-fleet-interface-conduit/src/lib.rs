@@ -870,6 +870,22 @@ pub struct MqttConduitRobot {
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
 }
 
+/// A robot's MQTT options for one broker, over mTLS when `tls` is given.
+fn robot_mqtt_options(
+    robot_id: Uuid,
+    (host, port): &(String, u16),
+    tls: Option<&Arc<rustls::ClientConfig>>,
+) -> MqttOptions {
+    let mut opts = MqttOptions::new(format!("robot-{robot_id}"), host.clone(), *port);
+    opts.set_keep_alive(std::time::Duration::from_secs(5));
+    if let Some(tls) = tls {
+        opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
+            Arc::clone(tls),
+        )));
+    }
+    opts
+}
+
 impl MqttConduitRobot {
     /// A fresh idle robot that accepts dispatches.
     #[must_use]
@@ -949,7 +965,7 @@ impl MqttConduitRobot {
     /// Returns [`AdapterError::NotConnected`] if the broker is unreachable or the
     /// subscription fails.
     pub async fn serve(self, broker_host: String, broker_port: u16) -> Result<(), AdapterError> {
-        self.serve_inner(broker_host, broker_port, None).await
+        self.serve_any(vec![(broker_host, broker_port)], None).await
     }
 
     /// Connect to the broker over mTLS with `tls`, presenting this robot's client
@@ -966,22 +982,31 @@ impl MqttConduitRobot {
         broker_port: u16,
         tls: Arc<rustls::ClientConfig>,
     ) -> Result<(), AdapterError> {
-        self.serve_inner(broker_host, broker_port, Some(tls)).await
+        self.serve_any(vec![(broker_host, broker_port)], Some(tls))
+            .await
     }
 
-    async fn serve_inner(
+    /// Like [`serve`](Self::serve), over mTLS when `tls` is given, to the first
+    /// of `brokers` (a redundant fleet pair's two, TASK-193 W4). Only the active
+    /// fleet opens its broker, so when the connection drops the robot dials the
+    /// next broker in turn until one takes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if `brokers` is empty, the first
+    /// broker is unreachable, the TLS handshake fails, or the subscription fails.
+    pub async fn serve_any(
         self,
-        broker_host: String,
-        broker_port: u16,
+        brokers: Vec<(String, u16)>,
         tls: Option<Arc<rustls::ClientConfig>>,
     ) -> Result<(), AdapterError> {
-        let mut opts =
-            MqttOptions::new(format!("robot-{}", self.robot_id), broker_host, broker_port);
-        opts.set_keep_alive(std::time::Duration::from_secs(5));
-        if let Some(tls) = tls {
-            opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(tls)));
-        }
-        let (client, mut eventloop) = AsyncClient::new(opts, 32);
+        let robot_id = self.robot_id;
+        let options =
+            move |broker: &(String, u16)| robot_mqtt_options(robot_id, broker, tls.as_ref());
+        let first = brokers
+            .first()
+            .ok_or_else(|| AdapterError::NotConnected("no broker address".to_owned()))?;
+        let (client, mut eventloop) = AsyncClient::new(options(first), 32);
 
         let cmd_topic = cmd_topic(self.robot_id);
         let state_topic = state_topic(self.robot_id);
@@ -999,8 +1024,6 @@ impl MqttConduitRobot {
                 break;
             }
         }
-
-        let robot_id = self.robot_id;
 
         // Report the initial state so the fleet registers this robot. An idle robot
         // maps to a localized, available report (`from_pb_state` maps an empty
@@ -1036,6 +1059,7 @@ impl MqttConduitRobot {
         let reject_reason = self.reject_reason;
         let dispatch_seen = self.dispatch_seen;
         tokio::spawn(async move {
+            let mut next = 1 % brokers.len();
             loop {
                 match eventloop.poll().await {
                     Ok(Event::Incoming(Packet::ConnAck(_))) => {
@@ -1107,10 +1131,15 @@ impl MqttConduitRobot {
                     }
                     Ok(_) => {}
                     Err(_) => {
-                        // Broker gone — most likely the fleet restarting. Do not
-                        // exit: rumqttc reconnects on the next poll, and the ConnAck
-                        // arm re-announces us. Pause briefly to avoid a busy spin
-                        // while the broker is down.
+                        // Broker gone — the fleet restarting or handing over to its
+                        // pair. Do not exit: rumqttc reconnects on the next poll, to
+                        // the next broker when there are two, and the ConnAck arm
+                        // re-announces us. Pause briefly to avoid a busy spin while
+                        // no broker answers.
+                        if brokers.len() > 1 {
+                            eventloop.mqtt_options = options(&brokers[next]);
+                            next = (next + 1) % brokers.len();
+                        }
                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                     }
                 }
