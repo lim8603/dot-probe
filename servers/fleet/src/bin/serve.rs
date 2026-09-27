@@ -213,7 +213,7 @@ fn env_positive_f64(
 }
 
 /// A robot farther than the tolerance from the route network is off the graph and
-/// held out of assignment (ADR-039 Amendment 4).
+/// held out of assignment (ADR-039).
 fn wire_off_graph(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1301,6 +1301,14 @@ async fn take_from_witness(
                 "fleet: STANDBY CANNOT TAKE OVER ON ITS OWN — the active fleet last reported this \
                  host's database behind, so a failover could lose commits; a person promotes it"
             ),
+            "waiting_for_main" => println!(
+                "fleet: standby — the pair starts on its main host; this backup takes the first \
+                 lease only if the main stays silent"
+            ),
+            "lease_length_differs" => eprintln!(
+                "fleet: STANDBY CANNOT TAKE OVER — its FLEET_LEASE_TTL_SECS differs from the \
+                 active fleet's; the two fleets of a pair must run one lease length"
+            ),
             "unreachable" => eprintln!("fleet: standby — the witness is not reached ({detail})"),
             other => eprintln!("fleet: standby — the witness refused the lease ({other})"),
         },
@@ -1513,7 +1521,7 @@ fn init_tracing() {
 }
 
 /// Install the boot world — the same path a world delivered by `InitFleet`
-/// takes (ADR-039 Amendment 4) — and say what was wired.
+/// takes (ADR-039) — and say what was wired.
 fn wire_world(runtime: &mut FleetRuntime, model: &WorldModel) {
     runtime.install_world(world_install(model, None));
     // Ports are in the banner because nothing else would show them missing:
