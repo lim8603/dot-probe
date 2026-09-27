@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-27 (#225 마감) |
-| 참조 세션 로그 | session_2026-09-27_003.md (#225) · session_2026-09-27_002.md (#224) · session_2026-09-27_001.md (#223) |
+| 마지막 갱신일 | 2026-09-27 (#226 마감) |
+| 참조 세션 로그 | session_2026-09-27_004.md (#226) · session_2026-09-27_003.md (#225) · session_2026-09-27_002.md (#224) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081) | In Progress (#225) — R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 Done · R15 ◐(K1~K4 · K6) | R10b-2 → R11b → R11c · R9 · R13 · R14 · R5 · R6 · R15 남음(K5 안내 · 짝 관리 화면 · 「B 만 새 버전」 드릴) |
+| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081) | In Progress (#226) — R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b Done · R15 ◐(K1~K4 · K6) | R11c → B90 설계 → R9 → R17 `docs/manual/` 설명서 · R13 · R14 · R5 · R6 · R15 남음(K5 안내 · 짝 관리 화면 · 「B 만 새 버전」 드릴) |
 | PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D1 · D2 · D3 Done (#220 · #219) | D4 tracer · D6 = 이중화 때 |
 | TASK-194 | 시간 동기화 (ADR-080) | In Progress (#221) — T0 · T1 · T3 Done | T2 화면(회신 32 반입 #222 · 계약 `stale_after_ms`) · T4 실 서비스 드릴 |
 | TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress (#221) — P1~P4 Done · REQ-007 실결함 4 고침 | P5~P7 = Master 실물 PC · 제3자 알람 계약 매뉴얼 |
@@ -41,9 +41,9 @@
 
 ## 다음 시작점
 
-- **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a~~ ✅(R10a #225 = 주소 둘 · 멈춤 울타리 · `builtin` 드릴 30/30) · R15 ◐(콘솔 = 디자인 요청 33) → ~~R11a · R10b-1~~ ✅(#225) → **R10b-2**(관제 간 박동 · 다수결) → **R11b**(D-3 · 두 관제 드릴) → R11c 또는 **R9 배포 문서** · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · ADR-081 D9. 재전송은 원장이 이미 첫 수락 응답으로 답함 · 같은 번호 · 다른 내용 = `ExternalIdConflict`(ADR-034 #225 개정).
+- **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b~~ ✅(R10b-2 · R11b #226 — 박동 · 동기 목록 맞추기 · 드릴 13/13 · 17/17) · R15 ◐ → **R11c**(옛 주 DB 자동 복귀 · `seq` 연속 · 유실 0) → **B90**(관제 짝 여럿 — Solution · 콘솔 주소가 전역 하나) → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · ADR-081 D9.
 - **다음 세션 첫 작업 = 리뷰 003 처리**(`members/sage/reviews/review_2026-09-27_003.md` · REQ-013 응답 · 지적 4 · 검증 → 수정 → 처리 절) → 그다음 TASK-193 R10b-2.
-- 디자인 회신 대기 = **33**(읽지 못한 주문 자리 · #224) .
+- 디자인 회신 대기 = 없음 · 구현 몫 = 31 · 32 · 33 · 🧭 열셋(#226 반입).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - 실물 PC 가 생기면: TASK-195 P5~P7 + TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴).
 - 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 · 버전 테스트는 테스트마다 따로 만든 DB(`ledger_versions.rs`).
@@ -55,7 +55,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-27_004.md](session_logs/session_2026-09-27_004.md) (#226) — 디자인 반입 · 리뷰 003 처리 · TASK-193 R10b-2 관제 간 박동 · R11b 동기 목록 맞추기 · 전환 드릴 · B90 · R17
 - [session_2026-09-27_003.md](session_logs/session_2026-09-27_003.md) (#225) — TASK-193 R10 설계(§19 · 분할 승인) · R10a 멈춤 울타리 · 클라이언트 주소 둘(콘솔 포함) · 드릴 `--builtin` 30/30 · ADR-081 #225 개정
 - [session_2026-09-27_002.md](session_logs/session_2026-09-27_002.md) (#224) — 리뷰 002 실결함 셋(승인 순서 · Solution 역할 인증서 · 대기 바인드) · TASK-193 R16 전환 알람(드릴 23/23) · R15 K4 읽지 못한 주문 정리 · REQ-013 · 디자인 요청 33
-- [session_2026-09-27_001.md](session_logs/session_2026-09-27_001.md) (#223) — REQ-008 ~ 012 · TASK-193 R8 드릴 · 리뷰 기준점 규칙 · 리뷰 001 실결함 넷(리스 단조 시계 · 시간 동기화 · 조치 기록 · 소속 토큰) · 버전 정책 ADR-077 Am.1 · R15
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
