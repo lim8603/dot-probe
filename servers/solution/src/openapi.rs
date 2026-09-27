@@ -131,6 +131,7 @@ use crate::entities::{
         solutions::SetAssignments,
         solutions::SetFleet,
         solutions::CloneSolution,
+        solutions::FleetConsole,
         solutions::PromoteRequest,
         solutions::PromoteOutcome,
         solutions::SyncFleetOutcome,

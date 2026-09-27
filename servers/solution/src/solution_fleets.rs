@@ -25,11 +25,17 @@
 //!
 //! Saves, starts and pair removals take [`lock`] first: without it two concurrent
 //! saves could each pass a rule the other breaks.
+//!
+//! A refusal is a 409 with a code and values ([`Refusal`]): `field` says which of
+//! the two choices (`main` or `backup`) breaks the rule, so the console marks that
+//! one and words it in the operator's language.
+
+use std::collections::BTreeMap;
 
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, Refusal};
 
 /// Transaction-scoped advisory lock key shared by every write that reads these rules.
 const LOCK_KEY: i64 = 0x5052_4F42_4546_4C54;
@@ -110,6 +116,19 @@ pub async fn prune(conn: &mut PgConnection) -> ApiResult<()> {
     Ok(())
 }
 
+/// A 409 with `code`, the English `message` and `params`.
+fn refused(code: &str, message: String, params: &[(&str, String)]) -> ApiError {
+    ApiError::Refused(Box::new(Refusal {
+        message,
+        code: code.to_owned(),
+        params: params
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect::<BTreeMap<_, _>>(),
+        retry_after_secs: 0,
+    }))
+}
+
 /// The pair an install belongs to, as a refusal words it.
 #[derive(sqlx::FromRow)]
 struct Membership {
@@ -117,6 +136,8 @@ struct Membership {
     is_main: bool,
     held: bool,
     other_host: String,
+    /// A solution that names the pair, when any does.
+    solution: Option<String>,
 }
 
 impl Membership {
@@ -137,7 +158,11 @@ impl Membership {
 async fn membership(conn: &mut PgConnection, install: Uuid) -> ApiResult<Option<Membership>> {
     Ok(sqlx::query_as::<_, Membership>(
         "SELECT p.name AS pair, p.main_install_id = $1 AS is_main,
-                p.holder_epoch IS NOT NULL AS held, o.host_name AS other_host
+                p.holder_epoch IS NOT NULL AS held, o.host_name AS other_host,
+                (SELECT s.name FROM solutions s
+                  WHERE s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+                    AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+                  ORDER BY s.name LIMIT 1) AS solution
            FROM fleet_pairs p
            JOIN sw_instances o
              ON o.id = CASE WHEN p.main_install_id = $1 THEN p.backup_install_id ELSE p.main_install_id END
@@ -175,12 +200,24 @@ async fn alone(conn: &mut PgConnection, main: Uuid) -> ApiResult<()> {
             member.other_host
         )
     };
-    Err(ApiError::Conflict(format!(
-        "{host} is the redundancy {} of pair {} — {redo}, or stop using it there first{}",
-        member.role(),
-        member.pair,
-        member.lease_note()
-    )))
+    Err(refused(
+        "fleet_in_pair_alone",
+        format!(
+            "{host} is the redundancy {} of pair {} — {redo}, or stop using it there first{}",
+            member.role(),
+            member.pair,
+            member.lease_note()
+        ),
+        &[
+            ("field", "main".to_owned()),
+            ("install", main.to_string()),
+            ("host", host),
+            ("role", member.role().to_owned()),
+            ("pair", member.pair.clone()),
+            ("solution", member.solution.clone().unwrap_or_default()),
+            ("held", member.held.to_string()),
+        ],
+    ))
 }
 
 /// Finds the {main, backup} pair, or makes it when neither install is spoken for.
@@ -204,25 +241,46 @@ async fn pair_for(
         if main_install_id == main {
             return Ok(());
         }
-        return Err(ApiError::Conflict(format!(
-            "{main_host} and {backup_host} are pair {pair}, and the pair's main is \
-             {backup_host} — choose it as the main"
-        )));
+        return Err(refused(
+            "fleet_pair_main",
+            format!(
+                "{main_host} and {backup_host} are pair {pair}, and the pair's main is \
+                 {backup_host} — choose it as the main"
+            ),
+            &[
+                ("field", "main".to_owned()),
+                ("install", main_install_id.to_string()),
+                ("host", backup_host),
+                ("pair", pair),
+            ],
+        ));
     }
-    for (install, host) in [(main, &main_host), (backup, &backup_host)] {
+    for (field, install, host) in [("main", main, &main_host), ("backup", backup, &backup_host)] {
         if let Some(member) = membership(conn, install).await? {
-            return Err(ApiError::Conflict(format!(
-                "{host} is the redundancy {} of pair {} with {} — a fleet install belongs to one \
-                 pair{}",
-                member.role(),
-                member.pair,
-                member.other_host,
-                member.lease_note()
-            )));
+            return Err(refused(
+                "fleet_in_other_pair",
+                format!(
+                    "{host} is the redundancy {} of pair {} with {} — a fleet install belongs to \
+                     one pair{}",
+                    member.role(),
+                    member.pair,
+                    member.other_host,
+                    member.lease_note()
+                ),
+                &[
+                    ("field", field.to_owned()),
+                    ("install", install.to_string()),
+                    ("host", host.clone()),
+                    ("role", member.role().to_owned()),
+                    ("pair", member.pair.clone()),
+                    ("solution", member.solution.clone().unwrap_or_default()),
+                    ("held", member.held.to_string()),
+                ],
+            ));
         }
     }
-    let alone: Option<(String, String)> = sqlx::query_as(
-        "SELECT i.host_name, s.name FROM solutions s
+    let alone: Option<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT i.id, i.host_name, s.name FROM solutions s
            JOIN sw_instances i ON i.id = s.fleet_sw_instance_id
           WHERE s.id <> $1 AND s.fleet_backup_sw_instance_id IS NULL
             AND s.fleet_sw_instance_id IN ($2, $3)
@@ -234,16 +292,30 @@ async fn pair_for(
     .bind(backup)
     .fetch_optional(&mut *conn)
     .await?;
-    if let Some((host, other)) = alone {
-        return Err(ApiError::Conflict(format!(
-            "{host} is the fleet of solution {other}, which runs on it without redundancy — a \
-             pair cannot be made from it; turn redundancy on there or choose another install"
-        )));
+    if let Some((install, host, other)) = alone {
+        let field = if install == main { "main" } else { "backup" };
+        return Err(refused(
+            "fleet_used_alone",
+            format!(
+                "{host} is the fleet of solution {other}, which runs on it without redundancy — \
+                 a pair cannot be made from it; turn redundancy on there or choose another install"
+            ),
+            &[
+                ("field", field.to_owned()),
+                ("install", install.to_string()),
+                ("host", host),
+                ("solution", other),
+            ],
+        ));
     }
     if main_host == backup_host {
-        return Err(ApiError::Conflict(format!(
-            "both fleet installs are on host {main_host} — a redundant pair needs two hosts"
-        )));
+        return Err(refused(
+            "fleet_same_host",
+            format!(
+                "both fleet installs are on host {main_host} — a redundant pair needs two hosts"
+            ),
+            &[("field", "backup".to_owned()), ("host", main_host)],
+        ));
     }
     make_pair(conn, main, backup, &main_host, &backup_host).await
 }
@@ -296,10 +368,12 @@ async fn make_pair(
     )))
 }
 
-/// Why solution `solution` cannot start now: another running or stopping solution
-/// uses one of its fleet installs, or, naming none, the default fleet.
-/// `default_fleet` says whether a default fleet is configured; without one, the
-/// solutions that name no install share nothing.
+/// Why solution `solution` cannot start now, as the 409 to answer with: another
+/// running or stopping solution uses one of its fleet installs, or, naming none,
+/// the default fleet (`fleet_serving` — `install` empty for the default fleet,
+/// `stopping` when the other is still stopping). `default_fleet` says whether a
+/// default fleet is configured; without one, the solutions that name no install
+/// share nothing.
 ///
 /// # Errors
 ///
@@ -310,11 +384,11 @@ pub async fn serving_elsewhere(
     main: Option<Uuid>,
     backup: Option<Uuid>,
     default_fleet: bool,
-) -> ApiResult<Option<String>> {
-    let busy: Option<(String, String, String)> = if let Some(main) = main {
+) -> ApiResult<Option<ApiError>> {
+    let busy: Option<(Option<Uuid>, String, String, String)> = if let Some(main) = main {
         let installs: Vec<Uuid> = std::iter::once(main).chain(backup).collect();
         sqlx::query_as(
-            "SELECT i.host_name, s.name, s.state FROM solutions s
+            "SELECT i.id, i.host_name, s.name, s.state FROM solutions s
                JOIN sw_instances i
                  ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
                 AND i.id = ANY($2)
@@ -328,7 +402,7 @@ pub async fn serving_elsewhere(
         .await?
     } else if default_fleet {
         sqlx::query_as(
-            "SELECT 'the default fleet', s.name, s.state FROM solutions s
+            "SELECT NULL::uuid, 'the default fleet', s.name, s.state FROM solutions s
               WHERE s.id <> $1 AND s.fleet_sw_instance_id IS NULL
                 AND (s.state LIKE 'Running%' OR s.state = 'Stopping')
               ORDER BY s.name
@@ -340,19 +414,40 @@ pub async fn serving_elsewhere(
     } else {
         None
     };
-    Ok(busy.map(|(fleet, other, state)| {
-        let fleet = if main.is_some() {
-            format!("fleet {fleet}")
+    Ok(busy.map(|(install, host, other, state)| {
+        let fleet = if install.is_some() {
+            format!("fleet {host}")
         } else {
-            fleet
+            host.clone()
         };
-        if state == "Stopping" {
+        let stopping = state == "Stopping";
+        let message = if stopping {
             format!(
                 "{fleet} is serving solution {other} — it is still stopping; its fleet has not \
                  let it go"
             )
         } else {
             format!("{fleet} is serving solution {other}")
-        }
+        };
+        refused(
+            "fleet_serving",
+            message,
+            &[
+                (
+                    "install",
+                    install.map(|i| i.to_string()).unwrap_or_default(),
+                ),
+                (
+                    "host",
+                    if install.is_some() {
+                        host
+                    } else {
+                        String::new()
+                    },
+                ),
+                ("solution", other),
+                ("stopping", stopping.to_string()),
+            ],
+        )
     }))
 }

@@ -618,6 +618,14 @@ export interface components {
             /** Format: double */
             min_y: number;
         };
+        /** @description Where the console reaches a solution's fleet (`GET /solutions/{id}/fleet-console`). */
+        FleetConsole: {
+            /**
+             * @description WebSocket URLs, main first; with redundancy only the active fleet answers.
+             *     Empty = the solution chose no fleet install: the console's default fleet.
+             */
+            urls: string[];
+        };
         /** @description A redundant fleet pair and where its lease stands. */
         FleetPair: {
             /** @description Host B's, likewise. */

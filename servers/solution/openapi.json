@@ -1167,6 +1167,22 @@
           }
         }
       },
+      "FleetConsole": {
+        "type": "object",
+        "description": "Where the console reaches a solution's fleet (`GET /solutions/{id}/fleet-console`).",
+        "required": [
+          "urls"
+        ],
+        "properties": {
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "WebSocket URLs, main first; with redundancy only the active fleet answers.\nEmpty = the solution chose no fleet install: the console's default fleet."
+          }
+        }
+      },
       "FleetPair": {
         "type": "object",
         "description": "A redundant fleet pair and where its lease stands.",

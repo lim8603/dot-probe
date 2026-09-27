@@ -248,6 +248,59 @@ pub async fn fleet_addresses(pool: &PgPool, solution_id: Uuid) -> Result<Option<
     Ok(Some(urls.join(",")))
 }
 
+/// Fleet console port (WebSocket at `/ws`) an install is reached on unless its
+/// `console_url` says otherwise.
+const DEFAULT_FLEET_CONSOLE_PORT: u16 = 8081;
+
+/// Where the console reaches solution `solution_id`'s fleet: each install's
+/// `console_url`, else its host at the console port, main first (with redundancy
+/// only the active one answers). `wss` when this server has TLS client material:
+/// a fleet runs its console and its gRPC over TLS together. Empty for a solution
+/// that chose no install — the console's own default fleet. See ADR-082.
+///
+/// # Errors
+/// The database's message, the TLS material's, or an install with no address.
+pub async fn console_addresses(pool: &PgPool, solution_id: Uuid) -> Result<Vec<String>, String> {
+    let installs: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT i.id, i.host_address, i.console_url
+           FROM solutions s
+           JOIN sw_instances i ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+          WHERE s.id = $1
+          ORDER BY i.id = s.fleet_sw_instance_id DESC",
+    )
+    .bind(solution_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("could not read the solution's fleet installs: {e}"))?;
+    if installs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tls = probe_tls::client_material()
+        .map_err(|e| format!("TLS material: {e:#}"))?
+        .is_some();
+    installs
+        .into_iter()
+        .map(|(id, host, console)| {
+            console_url(host.as_deref(), console.as_deref(), tls)
+                .ok_or_else(|| format!("fleet install {id} has no host address or console_url"))
+        })
+        .collect()
+}
+
+/// An install's console URL: its `console_url`, else `ws(s)://` its host at the
+/// console port, `/ws`.
+fn console_url(host_address: Option<&str>, console_url: Option<&str>, tls: bool) -> Option<String> {
+    if let Some(url) = console_url.map(str::trim).filter(|u| !u.is_empty()) {
+        return Some(url.to_owned());
+    }
+    let base = install_url(host_address, None, tls, DEFAULT_FLEET_CONSOLE_PORT)?;
+    let rest = base
+        .strip_prefix("https://")
+        .map(|r| format!("wss://{r}"))
+        .or_else(|| base.strip_prefix("http://").map(|r| format!("ws://{r}")))?;
+    Some(format!("{rest}/ws"))
+}
+
 /// An install's gRPC URL: its `service_url`, else its host at `port`, `https`
 /// when this server has TLS client material.
 pub(crate) fn install_url(
@@ -901,6 +954,28 @@ pub async fn resync_running_solutions(pool: &PgPool, scope: Scope) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_console_url_is_the_installs_own_else_its_host_at_the_console_port() {
+        assert_eq!(
+            console_url(Some("10.0.0.5"), None, false).as_deref(),
+            Some("ws://10.0.0.5:8081/ws")
+        );
+        assert_eq!(
+            console_url(Some("10.0.0.5"), None, true).as_deref(),
+            Some("wss://10.0.0.5:8081/ws")
+        );
+        assert_eq!(
+            console_url(Some("fe80::1"), None, false).as_deref(),
+            Some("ws://[fe80::1]:8081/ws")
+        );
+        assert_eq!(
+            console_url(Some("10.0.0.5"), Some(" wss://floor1.local/ws "), false).as_deref(),
+            Some("wss://floor1.local/ws"),
+            "the install's own address wins"
+        );
+        assert_eq!(console_url(None, None, false), None);
+    }
 
     fn init(world: usize, robots: usize) -> InitFleetRequest {
         InitFleetRequest {

@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 mod common;
 use common::{Fixture, Opts, fixture, name, request, role_token, send};
+use probe_solution_server::error::ApiError;
 use probe_solution_server::solution_fleets::serving_elsewhere;
 
 /// One background with one published version, for the solution to pin.
@@ -90,6 +91,14 @@ fn id_of(sol: &Value) -> String {
 
 fn message(body: &Value) -> String {
     body.to_string()
+}
+
+/// `(reason_code, field)` of a refusal: the rule and the choice that breaks it.
+fn refusal(body: &Value) -> (&str, &str) {
+    (
+        body["reason_code"].as_str().unwrap_or_default(),
+        body["reason_params"]["field"].as_str().unwrap_or_default(),
+    )
 }
 
 /// Re-saves `sol` with other fleet installs; the simulators are kept.
@@ -287,6 +296,8 @@ async fn the_pair_is_refused_with_the_other_main() {
         message(&refused).contains(&format!("the pair's main is {main_host}")),
         "body = {refused}"
     );
+    assert_eq!(refusal(&refused), ("fleet_pair_main", "main"));
+    assert_eq!(refused["reason_params"]["install"], json!(first_fleet));
 }
 
 /// Rule 2: an install in a pair is refused alone, as main or backup.
@@ -308,6 +319,15 @@ async fn an_install_in_a_pair_is_refused_alone() {
     assert!(
         message(&refused).contains(&format!("{backup_host} is the redundancy backup of pair")),
         "body = {refused}"
+    );
+    assert_eq!(refusal(&refused), ("fleet_in_pair_alone", "main"));
+    assert_eq!(refused["reason_params"]["role"], "backup");
+    assert!(
+        !refused["reason_params"]["solution"]
+            .as_str()
+            .unwrap()
+            .is_empty(),
+        "the solution that runs the pair is named: {refused}"
     );
     let (status, refused) = create(&fx, body(map_id, sims, Some(first_fleet), None)).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
@@ -339,6 +359,12 @@ async fn an_install_of_another_pair_is_refused() {
             message(&refused).contains("belongs to one pair"),
             "body = {refused}"
         );
+        let field = if main == first_fleet {
+            "main"
+        } else {
+            "backup"
+        };
+        assert_eq!(refusal(&refused), ("fleet_in_other_pair", field));
     }
     let (_, refused) = create(
         &fx,
@@ -350,6 +376,32 @@ async fn an_install_of_another_pair_is_refused() {
         "body = {refused}"
     );
     assert_eq!(pairs_with(&fx, third_fleet).await, 0, "nothing was made");
+}
+
+/// Rule 2: the two installs of a pair are on two hosts.
+#[tokio::test]
+async fn two_installs_on_one_host_are_refused_as_a_pair() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (first_fleet, host) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-b").await;
+    sqlx::query("UPDATE sw_instances SET host_name = $2 WHERE id = $1")
+        .bind(second_fleet)
+        .bind(&host)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    let (status, refused) = create(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_same_host", "backup"));
+    assert_eq!(refused["reason_params"]["host"], host.as_str());
+    assert_eq!(pairs_with(&fx, first_fleet).await, 0, "nothing was made");
 }
 
 /// Rule 2: a pair is not made from an install another solution runs on alone;
@@ -374,6 +426,8 @@ async fn a_pair_is_not_made_from_an_install_another_solution_runs_alone() {
         message(&refused).contains(&format!("{main_host} is the fleet of solution")),
         "body = {refused}"
     );
+    assert_eq!(refusal(&refused), ("fleet_used_alone", "backup"));
+    assert_eq!(refused["reason_params"]["install"], json!(first_fleet));
 
     // Still two solutions on A alone: turning one on is refused for the other.
     let (status, refused) = refleet(&fx, &alone, Some(first_fleet), Some(second_fleet)).await;
@@ -517,6 +571,53 @@ async fn the_detail_names_the_install_that_holds_the_lease() {
     assert!(active().await.is_null(), "a lease let go has no holder");
 }
 
+/// Rule 5: the console reaches a solution's fleet at each install's console
+/// address, else at its host; a solution with no install gets none (the
+/// console's default fleet).
+#[tokio::test]
+async fn the_console_reaches_the_solutions_fleet_at_its_installs() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main, _) = seed_fleet(&fx, "fleet-a").await;
+    let (backup, _) = seed_fleet(&fx, "fleet-b").await;
+    sqlx::query("UPDATE sw_instances SET console_url = 'wss://floor-1a.local/ws' WHERE id = $1")
+        .bind(main)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE sw_instances SET host_address = '10.1.2.3', console_url = NULL WHERE id = $1",
+    )
+    .bind(backup)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let redundant = created(&fx, body(map_id, sims, Some(main), Some(backup))).await;
+    let default = created(&fx, body(map_id, sims, None, None)).await;
+
+    let console = |sol: Value| {
+        let app = fx.app.clone();
+        async move {
+            let (status, body) = send(
+                &app,
+                "GET",
+                &format!("/api/v1/solutions/{}/fleet-console", id_of(&sol)),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "body = {body}");
+            body["urls"].clone()
+        }
+    };
+    assert_eq!(
+        console(redundant).await,
+        json!(["wss://floor-1a.local/ws", "ws://10.1.2.3:8081/ws"]),
+        "main first"
+    );
+    assert_eq!(console(default).await, json!([]));
+}
+
 /// Deleting the last solution on a pair removes the pair.
 #[tokio::test]
 async fn deleting_the_last_solution_on_a_pair_removes_it() {
@@ -587,6 +688,9 @@ async fn a_second_solution_on_the_same_fleet_does_not_start() {
         message(&refused).contains("still stopping"),
         "body = {refused}"
     );
+    assert_eq!(refused["reason_code"], "fleet_serving");
+    assert_eq!(refused["reason_params"]["stopping"], "true");
+    assert_eq!(refused["reason_params"]["solution"], first["name"]);
 
     stop(&fx, &first).await;
     let (status, started) = start(&fx, &second).await;
@@ -634,24 +738,36 @@ async fn solutions_without_a_fleet_install_share_the_default_fleet() {
     let reason = serving_elsewhere(&mut conn, other_id, None, None, true)
         .await
         .unwrap();
+    let Some(ApiError::Refused(refusal)) = &reason else {
+        panic!("a refusal: {reason:?}");
+    };
     assert!(
-        reason
-            .as_deref()
-            .is_some_and(|r| r.starts_with("the default fleet is serving solution")),
-        "{reason:?}"
+        refusal
+            .message
+            .starts_with("the default fleet is serving solution"),
+        "{refusal:?}"
+    );
+    assert_eq!(refusal.code, "fleet_serving");
+    assert_eq!(
+        refusal.params["install"], "",
+        "the default fleet names no install"
     );
     assert_eq!(
+        refusal.params["solution"],
+        running["name"].as_str().unwrap()
+    );
+    assert!(
         serving_elsewhere(&mut conn, other_id, None, None, false)
             .await
-            .unwrap(),
-        None,
+            .unwrap()
+            .is_none(),
         "no default fleet configured"
     );
-    assert_eq!(
+    assert!(
         serving_elsewhere(&mut conn, other_id, Some(first_fleet), None, true)
             .await
-            .unwrap(),
-        None,
+            .unwrap()
+            .is_none(),
         "a solution on its own install does not share the default fleet"
     );
     sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")

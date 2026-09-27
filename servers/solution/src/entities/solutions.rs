@@ -520,6 +520,26 @@ pub fn routes() -> Router<AppState> {
             put(waive_check).delete(unwaive_check),
         )
         .route("/solutions/{id}/history", get(history))
+        .route("/solutions/{id}/fleet-console", get(fleet_console))
+}
+
+/// Where the console reaches a solution's fleet (`GET /solutions/{id}/fleet-console`).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FleetConsole {
+    /// WebSocket URLs, main first; with redundancy only the active fleet answers.
+    /// Empty = the solution chose no fleet install: the console's default fleet.
+    pub urls: Vec<String>,
+}
+
+async fn fleet_console(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<FleetConsole>> {
+    fetch(&state, id).await?;
+    let urls = crate::fleet_client::console_addresses(&state.pool, id)
+        .await
+        .map_err(ApiError::Conflict)?;
+    Ok(Json(FleetConsole { urls }))
 }
 
 async fn list(
@@ -1300,7 +1320,7 @@ async fn start(
     .await?
     {
         tx.rollback().await?;
-        return Err(ApiError::Conflict(reason));
+        return Err(reason);
     }
     let Some(row) = set_state(&mut tx, id, target, expected).await? else {
         tx.rollback().await?;
