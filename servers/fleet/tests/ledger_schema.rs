@@ -107,6 +107,7 @@ async fn migrations_create_the_ledger_tables() {
         tables,
         [
             "compat",
+            "db_rejoins",
             "fleet_lease",
             "fleet_runs",
             "order_events",

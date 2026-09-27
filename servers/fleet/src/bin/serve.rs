@@ -1953,16 +1953,27 @@ fn wire_max_live_orders(
     Ok(())
 }
 
-/// A replicated pair's active fleet raises its alarm while it runs unprotected.
-fn spawn_replication_alarms(handle: &FleetServerHandle) {
+/// A replicated pair's active fleet raises its alarms: while it runs unprotected,
+/// and for each old primary its host's agent rejoined as the standby.
+fn spawn_replication_alarms(handle: &FleetServerHandle, intake: &Intake) {
     if let Some(guard) = SYNC_GUARD.get() {
         replication::spawn_protection_alarms(
             guard.watch(),
             handle.commands.clone(),
             ledger::host_name(),
         );
+        if let Intake::Ledger(ledger) = intake {
+            replication::spawn_rejoin_alarms(
+                ledger.clone(),
+                handle.commands.clone(),
+                REJOIN_ALARM_PERIOD,
+            );
+        }
     }
 }
+
+/// How often the active fleet of a replicated pair looks for recorded rejoins.
+const REJOIN_ALARM_PERIOD: Duration = Duration::from_secs(5);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -2039,7 +2050,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(connector) = conduit {
         handle = handle.with_conduit(connector);
     }
-    spawn_replication_alarms(&handle);
+    spawn_replication_alarms(&handle, &intake);
     if let Some(late) = late_ledger {
         spawn_late_restore(late, &handle, &order_host, epoch);
     }
