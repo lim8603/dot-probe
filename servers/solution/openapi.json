@@ -4029,6 +4029,14 @@
           "environment_profile": {
             "type": "string"
           },
+          "fleet_active_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "With redundancy on, the one of the two fleet installs whose host holds the\npair's lease now — after a failover the backup, not the main. `None` with\nredundancy off or no holder. Read by `GET /solutions/{id}` only; every other\nanswer leaves it `None`. Not a column."
+          },
           "fleet_backup_sw_instance_id": {
             "type": [
               "string",

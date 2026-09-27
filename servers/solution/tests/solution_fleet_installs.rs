@@ -11,6 +11,8 @@
 //! 4. **One fleet serves one running solution**; solutions on different fleets
 //!    run together.
 //! 5. **An install's addresses** are written through the install API.
+//! 6. **The detail names the install that is active now**: the one whose host
+//!    holds the pair's lease, which after a failover is the backup.
 //!
 //! Skips without `TEST_DATABASE_URL` (the same gate as `crud.rs`).
 //!
@@ -458,6 +460,61 @@ async fn turning_redundancy_off_removes_the_pair_unless_its_lease_is_held() {
     let (status, saved) = refleet(&fx, &sol, Some(first_fleet), None).await;
     assert_eq!(status, StatusCode::OK, "body = {saved}");
     assert_eq!(pairs_with(&fx, first_fleet).await, 0);
+}
+
+/// Rule 6: the detail names the install whose host holds the lease — the backup
+/// after a failover — and none with the lease let go or redundancy off.
+#[tokio::test]
+async fn the_detail_names_the_install_that_holds_the_lease() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main, _) = seed_fleet(&fx, "fleet-a").await;
+    let (backup, _) = seed_fleet(&fx, "fleet-b").await;
+    let sol = created(&fx, body(map_id, sims, Some(main), Some(backup))).await;
+    let pair = pair_of(&fx, main).await.expect("pair").0;
+    let active = || async {
+        let (status, detail) = send(
+            &fx.app,
+            "GET",
+            &format!("/api/v1/solutions/{}", id_of(&sol)),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "body = {detail}");
+        detail["fleet_active_sw_instance_id"].clone()
+    };
+    assert!(active().await.is_null(), "no lease taken yet");
+
+    let hold = |host_column: &'static str| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query(&format!(
+                "UPDATE fleet_pairs SET holder_epoch = $2, holder_host = upper({host_column}) \
+                 WHERE id = $1"
+            ))
+            .bind(pair)
+            .bind(Uuid::new_v4())
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    hold("main_host").await;
+    assert_eq!(active().await, json!(main));
+    hold("backup_host").await;
+    assert_eq!(
+        active().await,
+        json!(backup),
+        "after a failover, the backup"
+    );
+
+    sqlx::query("UPDATE fleet_pairs SET holder_epoch = NULL WHERE id = $1")
+        .bind(pair)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    assert!(active().await.is_null(), "a lease let go has no holder");
 }
 
 /// Deleting the last solution on a pair removes the pair.

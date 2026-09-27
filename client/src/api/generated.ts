@@ -1984,6 +1984,14 @@ export interface components {
             environment_profile: string;
             /**
              * Format: uuid
+             * @description With redundancy on, the one of the two fleet installs whose host holds the
+             *     pair's lease now — after a failover the backup, not the main. `None` with
+             *     redundancy off or no holder. Read by `GET /solutions/{id}` only; every other
+             *     answer leaves it `None`. Not a column.
+             */
+            fleet_active_sw_instance_id?: string | null;
+            /**
+             * Format: uuid
              * @description The backup fleet install; `None` = redundancy off. The {main, backup} pair
              *     keeps one `fleet_pairs` row, shared by every solution that names the same two.
              */

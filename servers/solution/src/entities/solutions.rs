@@ -154,6 +154,12 @@ pub struct Solution {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
+    /// With redundancy on, the one of the two fleet installs whose host holds the
+    /// pair's lease now — after a failover the backup, not the main. `None` with
+    /// redundancy off or no holder. Read by `GET /solutions/{id}` only; every other
+    /// answer leaves it `None`. Not a column.
+    #[sqlx(skip)]
+    pub fleet_active_sw_instance_id: Option<Uuid>,
 }
 
 /// One line of the solution list (view `solution_rows`): the solution plus what
@@ -525,7 +531,8 @@ async fn list(
 }
 
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let row = fetch(&state, id).await?;
+    let mut row = fetch(&state, id).await?;
+    row.fleet_active_sw_instance_id = active_fleet_install(&state.pool, id).await?;
     // Solutions carry a `version` optimistic-lock counter; the ETag derives from
     // it (exact, monotonic) instead of the `updated_at` timestamp.
     Ok(json_with_version_etag(row.version, row))
@@ -2620,6 +2627,26 @@ async fn history(
     Ok(Json(
         audit::for_target(&state.pool, "solution", id, HISTORY_LIMIT).await?,
     ))
+}
+
+/// The fleet install of solution `id`'s redundant pair whose host holds the
+/// witness lease now. The pair is the one row both installs belong to; a lease
+/// let go or never taken is no holder.
+async fn active_fleet_install(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT i.id FROM solutions s
+           JOIN fleet_pairs p
+             ON s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+            AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+           JOIN sw_instances i
+             ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+            AND lower(i.host_name) = lower(p.holder_host)
+          WHERE s.id = $1 AND p.holder_epoch IS NOT NULL
+          LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 pub(crate) use fetch as fetch_solution;
