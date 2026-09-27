@@ -10,7 +10,7 @@
 
 use futures_util::StreamExt as _;
 use probe_proto::agent as pb;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::entities::settings::server_identity;
@@ -75,7 +75,7 @@ pub async fn enroll(
 ///
 /// Database errors only.
 pub async fn record(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     instance_id: Uuid,
     outcome: &Outcome,
 ) -> Result<bool, sqlx::Error> {
@@ -101,7 +101,7 @@ pub async fn record(
     .bind(same_host)
     .bind(held_by)
     .bind(token)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?
     .rows_affected();
     // The server runs on one machine: a newly found one (a replaced PC) takes the mark.
@@ -111,7 +111,7 @@ pub async fn record(
               WHERE solution_host AND id <> $1",
         )
         .bind(instance_id)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
     }
     Ok(changed > 0)
@@ -146,7 +146,7 @@ pub async fn enroll_pending(pool: &PgPool) -> Result<usize, sqlx::Error> {
         let Some(outcome) = outcome else {
             continue;
         };
-        let changed = record(pool, id, &outcome).await?;
+        let changed = record(&mut *pool.acquire().await?, id, &outcome).await?;
         match &outcome {
             Outcome::Enrolled { .. } => enrolled += 1,
             Outcome::HeldBy { server_name, .. } if changed => {

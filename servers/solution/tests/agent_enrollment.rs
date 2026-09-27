@@ -223,6 +223,66 @@ async fn a_host_another_server_holds_is_refused_until_the_approver_takes_it_over
     );
 }
 
+/// The agent hands its token once. An approval refused after enrolling would leave the host
+/// enrolled here with no row holding the token, and every later approval refused.
+#[tokio::test]
+async fn an_approval_that_fails_its_checks_leaves_the_agent_untouched() {
+    let Some(fx) = fixture().await else { return };
+    let agent = spawn_agent().await;
+    let other = Owner {
+        server_id: Uuid::new_v4().to_string(),
+        server_name: "the other site".to_owned(),
+    };
+    agent.enrollment.enroll(other.clone(), false, None).unwrap();
+    let agent_id = candidate(&fx, &agent).await["agent_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // A release with no build for this OS, then a kind that disagrees with its binding.
+    let no_build: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version)
+         SELECT package_id, '9.9.9' FROM sw_releases WHERE id = $1 RETURNING id",
+    )
+    .bind(seed_release(&fx).await)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    for body in [
+        json!({ "release_id": no_build, "host_kind": "Server", "take_over": true }),
+        json!({ "release_id": seed_release(&fx).await, "host_kind": "Server",
+                "robot_instance_id": Uuid::new_v4(), "take_over": true }),
+    ] {
+        let (status, reply) = send(
+            &fx.app,
+            "POST",
+            &format!("/api/v1/agent-discovery/candidates/{agent_id}/approve"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
+        assert_eq!(
+            agent.enrollment.owner(),
+            Some(other.clone()),
+            "a refused take-over leaves the host with its server"
+        );
+    }
+
+    let (status, body) = approve(&fx, &agent_id, true).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        agent.enrollment.owner().map(|o| o.server_id),
+        Some(server_id(&fx).await)
+    );
+    let token: Option<String> =
+        sqlx::query_scalar("SELECT agent_owner_token FROM sw_instances WHERE agent_id = $1")
+            .bind(&agent_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert!(token.is_some_and(|t| !t.is_empty()));
+}
+
 #[tokio::test]
 async fn a_row_approved_before_enrollment_is_enrolled_on_the_next_round_and_let_go_on_delete() {
     let Some(fx) = fixture().await else { return };

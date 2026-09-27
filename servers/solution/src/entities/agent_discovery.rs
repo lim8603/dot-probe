@@ -627,11 +627,6 @@ async fn approve(
         )));
     }
 
-    let enrolled = enroll_or_refuse(&state, &candidate, body.take_over).await?;
-
-    // Ask right after approval: nothing unobserved is recorded as `Running`.
-    let observed = observe_state(&candidate).await;
-
     // The OS build is not chosen by a person: the candidate already sent its OS in the discovery
     // answer (`AgentAnnouncement.os`). The person picks the release, and the ledger picks the build
     // for this host from it. Without one the approval is refused: recording something that cannot
@@ -657,29 +652,18 @@ async fn approve(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .unwrap_or(&candidate.host_name);
+    check_kind(&body)?;
 
-    // Kind and binding guard each other. The CHECK constraint is the last line, but rejecting here
-    // tells the approver what disagrees instead of a constraint name.
-    if let Some(kind) = &body.host_kind
-        && !crate::entities::sw_instances::HOST_KINDS.contains(&kind.as_str())
-    {
-        return Err(ApiError::Validation(format!(
-            "host_kind must be one of {}",
-            crate::entities::sw_instances::HOST_KINDS.join(" / ")
-        )));
-    }
-    let kind = body.host_kind.as_deref();
-    if body.robot_instance_id.is_some() && kind != Some("Robot") {
-        return Err(ApiError::Validation(
-            "robot_instance_id requires host_kind = Robot".to_owned(),
-        ));
-    }
-    if body.equipment_id.is_some() && kind != Some("Equipment") {
-        return Err(ApiError::Validation(
-            "equipment_id requires host_kind = Equipment".to_owned(),
-        ));
-    }
+    // Ask right before recording: nothing unobserved is recorded as `Running`.
+    let observed = observe_state(&candidate).await;
 
+    // The row, the enrollment and its token land together. Everything that can refuse the
+    // approval is checked above, before the agent is told anything: the agent hands its token
+    // once, so a refusal after enrolling would leave a host enrolled here with no row holding
+    // the token. The row goes in first so that a second approval of the same id waits on the
+    // unique index and is refused without reaching the agent; a host held elsewhere rolls it
+    // back.
+    let mut tx = state.pool.begin().await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_instances
            (artifact_id, organization_id, host_name, host_address, host_kind, agent_id,
@@ -701,12 +685,14 @@ async fn approve(
     .bind(body.robot_instance_id)
     .bind(body.equipment_id)
     .bind(observed)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
 
+    let enrolled = enroll_or_refuse(&state, &candidate, body.take_over).await?;
     if let Some(outcome) = &enrolled {
-        crate::enrollment::record(&state.pool, id, outcome).await?;
+        crate::enrollment::record(&mut tx, id, outcome).await?;
     }
+    tx.commit().await?;
 
     // Approval is the first place the fingerprint is recorded. A failure does not undo the
     // approval: the network does not reverse a person's decision (the same rule as
@@ -733,7 +719,32 @@ async fn approve(
     ))
 }
 
-/// Enrolls the candidate with this server before anything is written.
+/// Kind and binding guard each other. The CHECK constraint is the last line, but rejecting here
+/// tells the approver what disagrees instead of a constraint name.
+fn check_kind(body: &ApproveCandidate) -> ApiResult<()> {
+    if let Some(kind) = &body.host_kind
+        && !crate::entities::sw_instances::HOST_KINDS.contains(&kind.as_str())
+    {
+        return Err(ApiError::Validation(format!(
+            "host_kind must be one of {}",
+            crate::entities::sw_instances::HOST_KINDS.join(" / ")
+        )));
+    }
+    let kind = body.host_kind.as_deref();
+    if body.robot_instance_id.is_some() && kind != Some("Robot") {
+        return Err(ApiError::Validation(
+            "robot_instance_id requires host_kind = Robot".to_owned(),
+        ));
+    }
+    if body.equipment_id.is_some() && kind != Some("Equipment") {
+        return Err(ApiError::Validation(
+            "equipment_id requires host_kind = Equipment".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Enrolls the candidate with this server once its approval has passed every check.
 ///
 /// A host another server holds is refused with its name unless the approver chose to take it
 /// over. Unreachable is `None` and does not stop approval (the network does not cancel a
