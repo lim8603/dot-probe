@@ -325,23 +325,77 @@ fn accepted() -> Response<pb::ControlAck> {
 /// Metadata key carrying the calling server's id.
 pub const SERVER_ID_HEADER: &str = "probe-server-id";
 
+/// What the time service must show after a change for the change to count.
+enum Settled {
+    /// Only that its state can be read.
+    Read,
+    /// Synchronised to some source.
+    Synced,
+    /// Synchronised to one of these hosts.
+    SyncedTo(Vec<String>),
+}
+
+impl Settled {
+    /// What `role` must leave. A host that serves its own clock has no source to reach.
+    fn after(role: &timesvc::Role) -> Self {
+        match role {
+            timesvc::Role::Serve { upstream } if upstream.is_empty() => Self::Read,
+            timesvc::Role::Serve { upstream } => Self::SyncedTo(upstream.clone()),
+            timesvc::Role::Follow { server } => Self::SyncedTo(vec![server.clone()]),
+        }
+    }
+
+    /// Why `status` falls short, or `None`. `names` = the hosts with their addresses.
+    fn shortfall(&self, status: &timesvc::Status, names: &[String]) -> Option<String> {
+        match self {
+            Self::Read => None,
+            _ if !status.synced => Some(format!(
+                "the time service is not synchronised (source `{}`)",
+                status.source
+            )),
+            Self::SyncedTo(hosts) if !timesvc::is_source(&status.source, names) => Some(format!(
+                "the time service follows `{}`, not {}",
+                status.source,
+                hosts.join(", ")
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// How often the state is read while a change settles.
+const SETTLE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Runs a time-service change off the runtime threads (the tools block), then reads the
-/// service's state: `w32tm` answers 0 even when it failed, so the state is the judge.
+/// service's state until it shows `want` or the backend's settling time runs out: `w32tm`
+/// answers 0 even when it failed, so the state is the judge.
 async fn time_task(
     time: std::sync::Arc<dyn timesvc::Backend>,
     change: impl FnOnce() -> Result<(), timesvc::TimeError> + Send + 'static,
+    want: Settled,
 ) -> Result<pb::TimeReply, Status> {
     tokio::task::spawn_blocking(move || {
         let changed = change();
-        let status = time.status();
-        let (ok, reason) = match (&changed, &status) {
-            (Err(e), _) | (Ok(()), Err(e)) => (false, e.to_string()),
-            (Ok(()), Ok(_)) => (true, String::new()),
+        let names = match &want {
+            Settled::SyncedTo(hosts) => timesvc::source_names(hosts),
+            _ => Vec::new(),
+        };
+        let deadline = Instant::now() + time.settle_within();
+        let (status, shortfall) = loop {
+            let status = time.status();
+            let shortfall = match (&changed, &status) {
+                (Err(e), _) | (Ok(()), Err(e)) => Some(e.to_string()),
+                (Ok(()), Ok(s)) => want.shortfall(s, &names),
+            };
+            if shortfall.is_none() || changed.is_err() || Instant::now() >= deadline {
+                break (status, shortfall);
+            }
+            std::thread::sleep(SETTLE_POLL);
         };
         pb::TimeReply {
             envelope: None,
-            ok,
-            reason,
+            ok: shortfall.is_none(),
+            reason: shortfall.unwrap_or_default(),
             status: status.ok().map(|s| pb::TimeStatus {
                 synced: s.synced,
                 source: s.source,
@@ -559,9 +613,15 @@ impl AgentControlService for AgentControl {
         } else {
             timesvc::Role::Follow { server: req.server }
         };
+        let want = Settled::after(&role);
         let time = std::sync::Arc::clone(&self.time);
         Ok(Response::new(
-            time_task(std::sync::Arc::clone(&self.time), move || time.apply(&role)).await?,
+            time_task(
+                std::sync::Arc::clone(&self.time),
+                move || time.apply(&role),
+                want,
+            )
+            .await?,
         ))
     }
 
@@ -574,7 +634,12 @@ impl AgentControlService for AgentControl {
         }
         let time = std::sync::Arc::clone(&self.time);
         Ok(Response::new(
-            time_task(std::sync::Arc::clone(&self.time), move || time.resync()).await?,
+            time_task(
+                std::sync::Arc::clone(&self.time),
+                move || time.resync(),
+                Settled::Synced,
+            )
+            .await?,
         ))
     }
 
@@ -583,7 +648,7 @@ impl AgentControlService for AgentControl {
         _request: Request<pb::GetTimeStatusRequest>,
     ) -> Result<Response<pb::TimeReply>, Status> {
         Ok(Response::new(
-            time_task(std::sync::Arc::clone(&self.time), || Ok(())).await?,
+            time_task(std::sync::Arc::clone(&self.time), || Ok(()), Settled::Read).await?,
         ))
     }
 

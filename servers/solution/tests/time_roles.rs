@@ -28,7 +28,8 @@ use uuid::Uuid;
 
 mod common;
 
-/// Records every role and resync instead of touching the OS.
+/// Records every role and resync instead of touching the OS, and reports itself
+/// synchronised to what the last role named.
 #[derive(Default)]
 struct Recorder {
     roles: Mutex<Vec<Role>>,
@@ -45,12 +46,20 @@ impl Backend for Recorder {
         Ok(())
     }
     fn status(&self) -> Result<Status, TimeError> {
+        let source = match self.roles.lock().unwrap().last() {
+            Some(Role::Follow { server }) => server.clone(),
+            Some(Role::Serve { upstream }) => upstream.first().cloned().unwrap_or_default(),
+            None => String::new(),
+        };
         Ok(Status {
             synced: true,
-            source: "recorder".to_owned(),
+            source,
             stratum: Some(3),
             offset_ms: Some(0.5),
         })
+    }
+    fn settle_within(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
     }
 }
 
@@ -236,7 +245,10 @@ async fn the_server_host_serves_the_others_follow_it_and_sync_all_reaches_every_
             .fetch_one(pool)
             .await
             .unwrap();
-    assert_eq!((synced, source.as_deref()), (Some(true), Some("recorder")));
+    assert_eq!(
+        (synced, source.as_deref()),
+        (Some(true), Some("10.255.255.1"))
+    );
 
     // Sync all: every kept host again and resynced; the unreachable one says why.
     let run = time_roles::sync_all(pool, None, None).await.unwrap();

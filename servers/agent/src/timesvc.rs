@@ -138,7 +138,7 @@ pub fn chrony_main(text: &str, drop_in: &std::path::Path) -> Option<String> {
     (out != text).then_some(out)
 }
 
-/// Reads `chronyc -c tracking`: CSV, reference name second, stratum third, system time offset
+/// Reads `chronyc -n -c tracking`: CSV, reference address second, stratum third, system time offset
 /// (seconds) fifth, leap status last.
 #[must_use]
 pub fn chrony_status(csv: &str) -> Option<Status> {
@@ -450,6 +450,36 @@ pub trait Backend: Send + Sync {
     ///
     /// Why the state could not be read.
     fn status(&self) -> Result<Status, TimeError>;
+    /// How long a change may take to show as synchronised to its source.
+    fn settle_within(&self) -> std::time::Duration {
+        SETTLE_WITHIN
+    }
+}
+
+/// How long the OS service gets to show a change as synchronised: restarted, chrony polls
+/// its source a few times before it trusts it.
+pub const SETTLE_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Whether `source`, as the service names it, is one of `names`. w32time adds the peer's
+/// mode flags (`host,0x8`).
+#[must_use]
+pub fn is_source(source: &str, names: &[String]) -> bool {
+    let seen = source.split(',').next().unwrap_or_default().trim();
+    !seen.is_empty() && names.iter().any(|n| n.eq_ignore_ascii_case(seen))
+}
+
+/// `hosts` with every address they resolve to, for [`is_source`]: chrony names its source
+/// by address. Blocking.
+#[must_use]
+pub fn source_names(hosts: &[String]) -> Vec<String> {
+    use std::net::ToSocketAddrs as _;
+    let mut names = hosts.to_vec();
+    for host in hosts {
+        if let Ok(addresses) = (host.as_str(), 123).to_socket_addrs() {
+            names.extend(addresses.map(|a| a.ip().to_string()));
+        }
+    }
+    names
 }
 
 /// The host's own time service (chrony, w32time).
@@ -549,7 +579,10 @@ pub fn resync() -> Result<(), TimeError> {
 pub fn status() -> Result<Status, TimeError> {
     let (text, parse): (String, fn(&str) -> Option<Status>) = match std::env::consts::OS {
         "linux" => (
-            output("chronyc", &["-c".to_owned(), "tracking".to_owned()])?,
+            output(
+                "chronyc",
+                &["-n".to_owned(), "-c".to_owned(), "tracking".to_owned()],
+            )?,
             chrony_status,
         ),
         "windows" => (
