@@ -11,6 +11,7 @@ pub mod capabilities;
 pub mod equipment_kinds;
 pub mod equipment_types;
 pub mod equipments;
+pub mod fleet_pairs;
 pub mod gate_catalog;
 pub mod gate_checks;
 pub mod gate_geometry;

@@ -73,6 +73,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::settings::routes())
         // Agent host clocks (TASK-194): read-only here, the clock watch writes them.
         .merge(entities::host_clocks::routes())
+        // Redundant fleet pairs this server witnesses (TASK-193 R10b): writes
+        // Administrator and above, per handler.
+        .merge(entities::fleet_pairs::routes())
         .route_layer(middleware::from_fn(auth::require_master_write));
 
     // Simulation domain (ADR-043): reads are gated too — the whole simulation

@@ -1,0 +1,531 @@
+//! `FleetWitnessService` — this server as the third vote of a redundant fleet pair
+//! (TASK-193 R10b · ADR-081 D9).
+//!
+//! Two fleets that each keep their own ledger database hold their active lease
+//! here. Whether a holder has lapsed is judged on this server's monotonic clock
+//! only (the discipline of ADR-081 D7): a holder whose renewals stop for a lease
+//! length has lapsed. After a restart this server has seen no renewal yet, so it
+//! counts the lease length from its own start.
+//!
+//! The `fleet_pairs` row keeps what must outlive a restart: the holder, the host
+//! that held it last, the fencing generation and how the holder last reported the
+//! other host's database. A standby whose database fell behind is not promoted on
+//! its own (W2); the host that held the lease last may always take it back — its
+//! database is the primary.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use probe_proto::fleetsignal as pb;
+use probe_proto::fleetsignal::fleet_witness_service_server::FleetWitnessService;
+use sqlx::PgPool;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
+use tonic::{Request, Response, Status};
+use uuid::Uuid;
+
+/// Lease length assumed when a request names none.
+const DEFAULT_TTL: Duration = Duration::from_secs(10);
+
+/// How the holder last reported the other host's database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandbyDb {
+    Unknown,
+    Synchronous,
+    Behind,
+}
+
+impl StandbyDb {
+    /// The `fleet_pairs.standby_db` value.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Synchronous => "synchronous",
+            Self::Behind => "behind",
+        }
+    }
+
+    fn from_column(value: &str) -> Self {
+        match value {
+            "synchronous" => Self::Synchronous,
+            "behind" => Self::Behind,
+            _ => Self::Unknown,
+        }
+    }
+
+    fn from_wire(value: i32) -> Self {
+        match pb::StandbyDb::try_from(value) {
+            Ok(pb::StandbyDb::Synchronous) => Self::Synchronous,
+            Ok(pb::StandbyDb::Behind) => Self::Behind,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// A pair's lease as the `fleet_pairs` row keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairLease {
+    pub host_a: String,
+    pub host_b: String,
+    pub holder_epoch: Option<Uuid>,
+    pub holder_host: Option<String>,
+    pub generation: i64,
+    pub standby_db: StandbyDb,
+}
+
+impl PairLease {
+    fn member(&self, host: &str) -> bool {
+        host == self.host_a || host == self.host_b
+    }
+}
+
+/// The last renewal this server saw from a pair's holder, on its own clock.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    pub epoch: Uuid,
+    pub at: Instant,
+    pub ttl: Duration,
+}
+
+/// What a request comes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Granted; `taken` when the lease changes hands with it.
+    Granted { taken: bool },
+    /// Refused, with the machine token the answer carries.
+    Refused(&'static str),
+}
+
+/// Judge a claim by run `epoch` on `host` at `now`. `started` is when this server
+/// started: a holder it has not heard from since counts from then.
+#[must_use]
+pub fn judge_claim(
+    lease: &PairLease,
+    seen: Option<Seen>,
+    started: Instant,
+    now: Instant,
+    epoch: Uuid,
+    host: &str,
+    ttl: Duration,
+) -> Verdict {
+    if !lease.member(host) {
+        return Verdict::Refused("not_a_member");
+    }
+    if let Some(holder) = lease.holder_epoch {
+        if holder == epoch {
+            return Verdict::Granted { taken: false };
+        }
+        let (last, held_ttl) = match seen {
+            Some(s) if s.epoch == holder => (s.at, s.ttl),
+            _ => (started, ttl),
+        };
+        if now.saturating_duration_since(last) < ttl.max(held_ttl) {
+            return Verdict::Refused("held");
+        }
+    }
+    // Free or lapsed. The host that held it last owns the primary database; the
+    // other host may take it only from a standby the holder reported synchronous.
+    let first = lease.generation == 0;
+    let same_host = lease.holder_host.as_deref() == Some(host);
+    if first || same_host || lease.standby_db == StandbyDb::Synchronous {
+        Verdict::Granted { taken: true }
+    } else {
+        Verdict::Refused("standby_behind")
+    }
+}
+
+/// Judge a renewal by run `epoch` on `host`.
+#[must_use]
+pub fn judge_renewal(lease: &PairLease, epoch: Uuid, host: &str) -> Verdict {
+    if !lease.member(host) {
+        Verdict::Refused("not_a_member")
+    } else if lease.holder_epoch == Some(epoch) {
+        Verdict::Granted { taken: false }
+    } else {
+        Verdict::Refused("not_holder")
+    }
+}
+
+/// The witness over the `fleet_pairs` rows.
+pub struct FleetWitness {
+    pool: PgPool,
+    started: Instant,
+    /// Held across a whole request: requests are rare (a renewal per pair every
+    /// fifth of a lease), and one at a time keeps the row and the clock in step.
+    seen: Mutex<HashMap<Uuid, Seen>>,
+}
+
+impl FleetWitness {
+    #[must_use]
+    pub fn new(pool: PgPool) -> Self {
+        Self {
+            pool,
+            started: Instant::now(),
+            seen: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+/// The pair and the run a request names.
+fn ids(pair: &str, epoch: &str) -> Result<(Uuid, Uuid), &'static str> {
+    let parse = |raw: &str| Uuid::parse_str(raw.trim()).ok();
+    match (parse(pair), parse(epoch)) {
+        (Some(pair), Some(epoch)) => Ok((pair, epoch)),
+        (None, _) => Err("pair_id is not an id"),
+        (_, None) => Err("fleet_epoch is not an id"),
+    }
+}
+
+fn ttl_of(ms: u32) -> Duration {
+    if ms == 0 {
+        DEFAULT_TTL
+    } else {
+        Duration::from_millis(u64::from(ms))
+    }
+}
+
+fn internal(e: &sqlx::Error) -> Status {
+    Status::internal(format!("fleet pair lease: {e}"))
+}
+
+type Row = (String, String, Option<Uuid>, Option<String>, i64, String);
+
+async fn lock_pair(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+) -> Result<Option<PairLease>, Status> {
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT host_a, host_b, holder_epoch, holder_host, generation, standby_db
+           FROM fleet_pairs WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| internal(&e))?;
+    Ok(row.map(
+        |(host_a, host_b, holder_epoch, holder_host, generation, standby_db)| PairLease {
+            host_a,
+            host_b,
+            holder_epoch,
+            holder_host,
+            generation,
+            standby_db: StandbyDb::from_column(&standby_db),
+        },
+    ))
+}
+
+fn answer(granted: bool, lease: &PairLease, reason: &str) -> pb::LeaseAnswer {
+    pb::LeaseAnswer {
+        envelope: None,
+        granted,
+        generation: u64::try_from(lease.generation).unwrap_or(0),
+        holder_host: if lease.holder_epoch.is_some() {
+            lease.holder_host.clone().unwrap_or_default()
+        } else {
+            String::new()
+        },
+        reason: reason.to_owned(),
+    }
+}
+
+fn unknown_pair() -> pb::LeaseAnswer {
+    pb::LeaseAnswer {
+        envelope: None,
+        granted: false,
+        generation: 0,
+        holder_host: String::new(),
+        reason: "unknown_pair".to_owned(),
+    }
+}
+
+#[tonic::async_trait]
+impl FleetWitnessService for FleetWitness {
+    async fn claim_lease(
+        &self,
+        request: Request<pb::ClaimLeaseRequest>,
+    ) -> Result<Response<pb::LeaseAnswer>, Status> {
+        let req = request.into_inner();
+        let (id, epoch) = ids(&req.pair_id, &req.fleet_epoch).map_err(Status::invalid_argument)?;
+        let ttl = ttl_of(req.ttl_ms);
+        let mut seen = self.seen.lock().await;
+        let mut tx = self.pool.begin().await.map_err(|e| internal(&e))?;
+        let Some(mut lease) = lock_pair(&mut tx, id).await? else {
+            return Ok(Response::new(unknown_pair()));
+        };
+        let now = Instant::now();
+        let verdict = judge_claim(
+            &lease,
+            seen.get(&id).copied(),
+            self.started,
+            now,
+            epoch,
+            &req.host,
+            ttl,
+        );
+        let reason = match verdict {
+            Verdict::Refused(reason) => reason,
+            Verdict::Granted { taken } => {
+                if taken {
+                    lease.generation += 1;
+                    lease.holder_epoch = Some(epoch);
+                    lease.holder_host = Some(req.host.clone());
+                    lease.standby_db = StandbyDb::Unknown;
+                    sqlx::query(
+                        "UPDATE fleet_pairs SET holder_epoch = $2, holder_host = $3,
+                                generation = $4, standby_db = 'unknown', updated_at = now()
+                          WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(epoch)
+                    .bind(&req.host)
+                    .bind(lease.generation)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| internal(&e))?;
+                    tracing::warn!(pair = %id, host = %req.host, generation = lease.generation,
+                                   "fleet pair lease taken");
+                }
+                seen.insert(
+                    id,
+                    Seen {
+                        epoch,
+                        at: now,
+                        ttl,
+                    },
+                );
+                ""
+            }
+        };
+        tx.commit().await.map_err(|e| internal(&e))?;
+        Ok(Response::new(answer(reason.is_empty(), &lease, reason)))
+    }
+
+    async fn renew_lease(
+        &self,
+        request: Request<pb::RenewLeaseRequest>,
+    ) -> Result<Response<pb::LeaseAnswer>, Status> {
+        let req = request.into_inner();
+        let (id, epoch) = ids(&req.pair_id, &req.fleet_epoch).map_err(Status::invalid_argument)?;
+        let ttl = ttl_of(req.ttl_ms);
+        let standby = StandbyDb::from_wire(req.standby_db);
+        let mut seen = self.seen.lock().await;
+        let mut tx = self.pool.begin().await.map_err(|e| internal(&e))?;
+        let Some(mut lease) = lock_pair(&mut tx, id).await? else {
+            return Ok(Response::new(unknown_pair()));
+        };
+        let reason = match judge_renewal(&lease, epoch, &req.host) {
+            Verdict::Refused(reason) => reason,
+            Verdict::Granted { .. } => {
+                if lease.standby_db != standby {
+                    sqlx::query(
+                        "UPDATE fleet_pairs SET standby_db = $2, updated_at = now() WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(standby.as_str())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| internal(&e))?;
+                    tracing::info!(pair = %id, standby = standby.as_str(), "fleet pair standby database");
+                    lease.standby_db = standby;
+                }
+                seen.insert(
+                    id,
+                    Seen {
+                        epoch,
+                        at: Instant::now(),
+                        ttl,
+                    },
+                );
+                ""
+            }
+        };
+        tx.commit().await.map_err(|e| internal(&e))?;
+        Ok(Response::new(answer(reason.is_empty(), &lease, reason)))
+    }
+
+    async fn release_lease(
+        &self,
+        request: Request<pb::ReleaseLeaseRequest>,
+    ) -> Result<Response<pb::LeaseAnswer>, Status> {
+        let req = request.into_inner();
+        let (id, epoch) = ids(&req.pair_id, &req.fleet_epoch).map_err(Status::invalid_argument)?;
+        let mut seen = self.seen.lock().await;
+        let mut tx = self.pool.begin().await.map_err(|e| internal(&e))?;
+        let Some(mut lease) = lock_pair(&mut tx, id).await? else {
+            return Ok(Response::new(unknown_pair()));
+        };
+        let held = lease.holder_epoch == Some(epoch);
+        if held {
+            // The holder's host and the standby's state stay: they decide who may
+            // take it next.
+            sqlx::query(
+                "UPDATE fleet_pairs SET holder_epoch = NULL, updated_at = now() WHERE id = $1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| internal(&e))?;
+            seen.remove(&id);
+            lease.holder_epoch = None;
+        }
+        tx.commit().await.map_err(|e| internal(&e))?;
+        Ok(Response::new(answer(
+            held,
+            &lease,
+            if held { "" } else { "not_holder" },
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TTL: Duration = Duration::from_secs(5);
+
+    fn lease() -> PairLease {
+        PairLease {
+            host_a: "a".to_owned(),
+            host_b: "b".to_owned(),
+            holder_epoch: None,
+            holder_host: None,
+            generation: 0,
+            standby_db: StandbyDb::Unknown,
+        }
+    }
+
+    fn held_by_a(epoch: Uuid, standby_db: StandbyDb) -> PairLease {
+        PairLease {
+            holder_epoch: Some(epoch),
+            holder_host: Some("a".to_owned()),
+            generation: 3,
+            standby_db,
+            ..lease()
+        }
+    }
+
+    #[test]
+    fn a_fresh_pair_goes_to_the_first_member_that_asks() {
+        let now = Instant::now();
+        let claim = |host| judge_claim(&lease(), None, now, now, Uuid::new_v4(), host, TTL);
+        assert_eq!(claim("a"), Verdict::Granted { taken: true });
+        assert_eq!(claim("c"), Verdict::Refused("not_a_member"));
+    }
+
+    #[test]
+    fn a_renewing_holder_keeps_it_and_a_lapsed_one_loses_it_to_a_synchronous_standby() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let started = Instant::now();
+        let renewed = started + Duration::from_mins(1);
+        let seen = Some(Seen {
+            epoch: a,
+            at: renewed,
+            ttl: TTL,
+        });
+        let lease = held_by_a(a, StandbyDb::Synchronous);
+        let claim = |at| judge_claim(&lease, seen, started, at, b, "b", TTL);
+        assert_eq!(
+            claim(renewed + Duration::from_millis(4_999)),
+            Verdict::Refused("held")
+        );
+        assert_eq!(claim(renewed + TTL), Verdict::Granted { taken: true });
+        assert_eq!(
+            judge_claim(&lease, seen, started, renewed, a, "a", TTL),
+            Verdict::Granted { taken: false },
+            "the holder claiming again keeps it"
+        );
+    }
+
+    #[test]
+    fn a_standby_that_is_not_known_synchronous_is_not_promoted_but_the_last_holder_may_return() {
+        let (a, b, a_again) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let started = Instant::now();
+        let seen = Some(Seen {
+            epoch: a,
+            at: started,
+            ttl: TTL,
+        });
+        let lapsed = started + TTL;
+        for standby in [StandbyDb::Behind, StandbyDb::Unknown] {
+            let lease = held_by_a(a, standby);
+            assert_eq!(
+                judge_claim(&lease, seen, started, lapsed, b, "b", TTL),
+                Verdict::Refused("standby_behind"),
+                "{standby:?}"
+            );
+            assert_eq!(
+                judge_claim(&lease, seen, started, lapsed, a_again, "a", TTL),
+                Verdict::Granted { taken: true },
+                "host a owns the primary database"
+            );
+        }
+    }
+
+    #[test]
+    fn after_a_restart_the_holder_counts_from_the_witness_start() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let started = Instant::now();
+        let lease = held_by_a(a, StandbyDb::Synchronous);
+        assert_eq!(
+            judge_claim(
+                &lease,
+                None,
+                started,
+                started + Duration::from_secs(4),
+                b,
+                "b",
+                TTL
+            ),
+            Verdict::Refused("held")
+        );
+        assert_eq!(
+            judge_claim(&lease, None, started, started + TTL, b, "b", TTL),
+            Verdict::Granted { taken: true }
+        );
+    }
+
+    #[test]
+    fn a_released_lease_passes_at_once_with_the_same_rule_for_the_standby() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let now = Instant::now();
+        let released = |standby_db| PairLease {
+            holder_epoch: None,
+            ..held_by_a(a, standby_db)
+        };
+        assert_eq!(
+            judge_claim(
+                &released(StandbyDb::Synchronous),
+                None,
+                now,
+                now,
+                b,
+                "b",
+                TTL
+            ),
+            Verdict::Granted { taken: true }
+        );
+        assert_eq!(
+            judge_claim(&released(StandbyDb::Behind), None, now, now, b, "b", TTL),
+            Verdict::Refused("standby_behind")
+        );
+    }
+
+    #[test]
+    fn only_the_holder_renews() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let lease = held_by_a(a, StandbyDb::Synchronous);
+        assert_eq!(
+            judge_renewal(&lease, a, "a"),
+            Verdict::Granted { taken: false }
+        );
+        assert_eq!(
+            judge_renewal(&lease, b, "b"),
+            Verdict::Refused("not_holder")
+        );
+        assert_eq!(
+            judge_renewal(&lease, a, "c"),
+            Verdict::Refused("not_a_member")
+        );
+    }
+}

@@ -306,6 +306,12 @@ export interface components {
             /** @description `Start`, `Stop` or `Restart`. */
             verb: string;
         };
+        /** @description Body of a new pair. */
+        CreateFleetPair: {
+            host_a: string;
+            host_b: string;
+            name: string;
+        };
         /**
          * @description `POST /solutions/{id}/promotion-gates` body: a gate recorded by hand. The approver is
          *     not a field: it is always the caller.
@@ -582,6 +588,31 @@ export interface components {
             min_x: number;
             /** Format: double */
             min_y: number;
+        };
+        /** @description A redundant fleet pair and where its lease stands. */
+        FleetPair: {
+            /**
+             * Format: int64
+             * @description How many times the lease has changed hands.
+             */
+            generation: number;
+            /** @description Whether a fleet of the pair holds the lease now. */
+            held: boolean;
+            /** @description The host holding it now or, when nobody does, the one that held it last. */
+            holder_host?: string | null;
+            /** @description The two hosts, as each fleet names its own (`COMPUTERNAME` / `HOSTNAME`). */
+            host_a: string;
+            host_b: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * @description How the holder last reported the other host's database: `unknown`,
+             *     `synchronous` or `behind`. Only a synchronous standby takes over on its own.
+             */
+            standby_db: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         /**
          * @description The five groups the promotion checklist shows. See ADR-075.

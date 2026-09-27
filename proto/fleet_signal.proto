@@ -37,6 +37,73 @@ service FleetSignalService {
   rpc RequestHandover(RequestHandoverRequest) returns (RequestHandoverResponse);
 }
 
+// ── Fleet → Solution: the witness of a redundant pair ────────────────────
+//
+// Two fleets that each keep their own ledger database (TASK-193 R10b, ADR-081
+// D9) cannot hold their active lease in a ledger, so Solution holds it as the
+// third vote. It judges on its own monotonic clock only: a holder whose
+// renewals stop for a lease length has lapsed. The pair is Solution's
+// `fleet_pairs` row; a fleet names it with `pair_id` and its host.
+//
+// Same port and client certificates as `FleetSignalService`.
+service FleetWitnessService {
+  // Take the lease for run `fleet_epoch`. Granted when nobody holds it, when
+  // this run already does, or when the holder lapsed — and then, from the
+  // other host, only if the holder last reported this host's database as
+  // synchronous (a standby that fell behind is not promoted on its own).
+  rpc ClaimLease(ClaimLeaseRequest) returns (LeaseAnswer);
+  // Keep it, reporting how the other host's database stands. Refused
+  // (`not_holder`) once another run holds it.
+  rpc RenewLease(RenewLeaseRequest) returns (LeaseAnswer);
+  // Let it go on a clean stop, so the other fleet need not wait a lease out.
+  rpc ReleaseLease(ReleaseLeaseRequest) returns (LeaseAnswer);
+}
+
+// How the holder's replication to the other host stands.
+enum StandbyDb {
+  STANDBY_DB_UNKNOWN = 0;
+  // The other host's database confirms every commit (synchronous standby).
+  STANDBY_DB_SYNCHRONOUS = 1;
+  // It is missing, or catching up: a failover now could lose commits.
+  STANDBY_DB_BEHIND = 2;
+}
+
+message ClaimLeaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+  string host = 4;
+  // The lease length the pair runs on (`FLEET_LEASE_TTL_SECS`).
+  uint32 ttl_ms = 5;
+}
+
+message RenewLeaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+  string host = 4;
+  uint32 ttl_ms = 5;
+  StandbyDb standby_db = 6;
+}
+
+message ReleaseLeaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+}
+
+message LeaseAnswer {
+  probe.common.MessageEnvelope envelope = 1;
+  bool granted = 2;
+  // How many times the lease has changed hands; the fencing number.
+  uint64 generation = 3;
+  // Who holds it now, for the log; empty when nobody does.
+  string holder_host = 4;
+  // Why it was refused — a short machine token: `unknown_pair`,
+  // `not_a_member`, `held`, `standby_behind`, `not_holder`.
+  string reason = 5;
+}
+
 message RequestHandoverRequest {
   probe.common.MessageEnvelope envelope = 1;
   // The run asking, for the log.

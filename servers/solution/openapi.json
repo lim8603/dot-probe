@@ -613,6 +613,26 @@
           }
         }
       },
+      "CreateFleetPair": {
+        "type": "object",
+        "description": "Body of a new pair.",
+        "required": [
+          "name",
+          "host_a",
+          "host_b"
+        ],
+        "properties": {
+          "host_a": {
+            "type": "string"
+          },
+          "host_b": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "CreateGate": {
         "type": "object",
         "description": "`POST /solutions/{id}/promotion-gates` body: a gate recorded by hand. The approver is\nnot a field: it is always the caller.",
@@ -1090,6 +1110,60 @@
           "min_y": {
             "type": "number",
             "format": "double"
+          }
+        }
+      },
+      "FleetPair": {
+        "type": "object",
+        "description": "A redundant fleet pair and where its lease stands.",
+        "required": [
+          "id",
+          "name",
+          "host_a",
+          "host_b",
+          "held",
+          "generation",
+          "standby_db",
+          "updated_at"
+        ],
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times the lease has changed hands."
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Whether a fleet of the pair holds the lease now."
+          },
+          "holder_host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host holding it now or, when nobody does, the one that held it last."
+          },
+          "host_a": {
+            "type": "string",
+            "description": "The two hosts, as each fleet names its own (`COMPUTERNAME` / `HOSTNAME`)."
+          },
+          "host_b": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "standby_db": {
+            "type": "string",
+            "description": "How the holder last reported the other host's database: `unknown`,\n`synchronous` or `behind`. Only a synchronous standby takes over on its own."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

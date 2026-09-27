@@ -256,6 +256,7 @@ fn serve_agent_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
 /// not awaited — the same reason as the agent surface.
 fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalServiceServer;
+    use probe_proto::fleetsignal::fleet_witness_service_server::FleetWitnessServiceServer;
 
     let addr = std::env::var("SOLUTION_FLEET_GRPC_ADDR")
         .unwrap_or_else(|_| crate::fleet_signal::DEFAULT_FLEET_SIGNAL_ADDR.to_owned());
@@ -284,13 +285,15 @@ fn serve_fleet_grpc(pool: sqlx::PgPool) -> anyhow::Result<()> {
     }
     tracing::info!(
         url = %format_args!("{}://{addr}", transport.http_scheme()),
-        "fleet-signal surface (RobotReadyForUpdate) listening"
+        "fleet-signal surface (RobotReadyForUpdate, fleet pair witness) listening"
     );
 
+    let witness = crate::fleet_witness::FleetWitness::new(pool.clone());
     let signal = crate::fleet_signal::FleetSignal::new(pool);
     tokio::spawn(async move {
         if let Err(e) = builder
             .add_service(FleetSignalServiceServer::new(signal))
+            .add_service(FleetWitnessServiceServer::new(witness))
             .serve(socket)
             .await
         {
