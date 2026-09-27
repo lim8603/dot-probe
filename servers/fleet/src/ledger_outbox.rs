@@ -11,6 +11,8 @@
 //! only then publishes the reports to the queue, in the order they were made.
 //! It hands back the finished orders whose final snapshot it committed
 //! ([`OutboxHandle::take_committed`]); only those may leave the core's memory.
+//! A person's act on an order ([`OutboxHandle::act`]) commits in the same
+//! transaction as the tick that carried it out, and is confirmed only then.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -28,7 +30,7 @@ use uuid::Uuid;
 
 use crate::fleet_core::OrderLedgerRow;
 use crate::host_queue::QueuedHost;
-use crate::ledger::{EVENT_ORDER_STATUS, Ledger, snake_name};
+use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
 use crate::order::OrderSource;
 
 /// Uncommitted messages past which the writer warns (once per crossing).
@@ -47,8 +49,26 @@ enum Message {
     Report(OrderStatusReport),
     /// An order's latest snapshot.
     Row(Box<OrderLedgerRow>),
+    /// A person's act on an order.
+    Act(Box<Act>),
     /// Everything sent before this belongs to finished ticks.
     TickEnd,
+}
+
+/// A person's act on an order — resuming, sending on or settling a held one —
+/// with who did it. Not a status for the upstream, so it is written as
+/// delivered.
+pub struct Act {
+    /// The order acted on.
+    pub order_id: Uuid,
+    /// The event kind ([`crate::ledger::EVENT_PAYLOAD_RESUMED`], …).
+    pub kind: &'static str,
+    /// What was done.
+    pub body: serde_json::Value,
+    /// Who did it.
+    pub actor: Actor,
+    /// Hears once the act and the tick that carried it out are committed.
+    pub done: tokio::sync::oneshot::Sender<()>,
 }
 
 /// The host port the core reports through when the ledger is on.
@@ -121,6 +141,15 @@ impl OutboxHandle {
             ids.push(id);
         }
         ids
+    }
+
+    /// Hand over `act`, carried out since the last offer: it commits with the
+    /// next offer's rows.
+    pub fn act(&mut self, act: Act) {
+        self.backlog.fetch_add(1, Ordering::Relaxed);
+        if self.tx.send(Message::Act(Box::new(act))).is_err() {
+            tracing::warn!("order ledger writer stopped; a person's act is not recorded");
+        }
     }
 
     /// Forward the rows whose content changed since the last offer, then mark
@@ -228,11 +257,13 @@ struct Batch {
     rows: BTreeMap<Uuid, RowPatch>,
     /// Reports in the order the core made them.
     events: Vec<OrderStatusReport>,
+    /// People's acts, in the order they were carried out.
+    acts: Vec<Act>,
 }
 
 impl Batch {
     fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.events.is_empty()
+        self.rows.is_empty() && self.events.is_empty() && self.acts.is_empty()
     }
 
     fn push(&mut self, message: Message) {
@@ -270,6 +301,7 @@ impl Batch {
                 self.events.push(report);
             }
             Message::TickEnd => {}
+            Message::Act(act) => self.acts.push(*act),
             Message::Row(row) => {
                 let OrderLedgerRow {
                     order_id,
@@ -313,16 +345,40 @@ impl Batch {
             .partition(|r| r.order_id == order_id);
         part.events = mine;
         self.events = rest;
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.acts)
+            .into_iter()
+            .partition(|a| a.order_id == order_id);
+        part.acts = mine;
+        self.acts = rest;
         part
     }
 
     fn absorb(&mut self, other: Self) {
         self.rows.extend(other.rows);
         self.events.extend(other.events);
+        self.acts.extend(other.acts);
     }
 
     fn message_count(&self) -> usize {
-        self.rows.len() + self.events.len()
+        self.rows.len() + self.events.len() + self.acts.len()
+    }
+
+    /// Every order this batch touches, in row order first.
+    fn order_ids(&self) -> Vec<Uuid> {
+        let mut ids: Vec<Uuid> = self.rows.keys().copied().collect();
+        for act in &self.acts {
+            if !ids.contains(&act.order_id) {
+                ids.push(act.order_id);
+            }
+        }
+        ids
+    }
+
+    /// Tell each act's author that it is committed.
+    fn confirm_acts(&mut self) {
+        for act in self.acts.drain(..) {
+            let _ = act.done.send(());
+        }
     }
 
     /// Tell the tick which finished orders this batch wrote in their final
@@ -421,6 +477,9 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         .await?;
         seqs.push(seq);
     }
+    for act in &batch.acts {
+        crate::ledger::insert_act(&mut tx, act.order_id, act.kind, &act.body, &act.actor).await?;
+    }
     tx.commit().await?;
     Ok(seqs)
 }
@@ -460,19 +519,21 @@ async fn flush(
         Ok(seqs) => {
             publish(pool, host, batch, &seqs).await;
             batch.announce_finished(finished);
+            batch.confirm_acts();
             *batch = Batch::default();
             Ok(())
         }
         Err(sqlx::Error::Database(first)) => {
-            let ids: Vec<Uuid> = batch.rows.keys().copied().collect();
+            let ids = batch.order_ids();
             let mut failed = Batch::default();
             let mut last = None;
             for id in ids {
-                let part = batch.take_order(id);
+                let mut part = batch.take_order(id);
                 match commit(pool, &part, system).await {
                     Ok(seqs) => {
                         publish(pool, host, &part, &seqs).await;
                         part.announce_finished(finished);
+                        part.confirm_acts();
                     }
                     Err(e) => {
                         tracing::error!(

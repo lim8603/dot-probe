@@ -142,6 +142,9 @@
               }
             }
           },
+          "202": {
+            "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
+          },
           "400": {
             "description": "No place, or one the running world does not have"
           },
@@ -186,6 +189,9 @@
                 }
               }
             }
+          },
+          "202": {
+            "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token"
@@ -238,6 +244,9 @@
                 }
               }
             }
+          },
+          "202": {
+            "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
           },
           "400": {
             "description": "Unknown outcome, or `elsewhere` without a place"

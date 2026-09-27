@@ -176,6 +176,8 @@ pub enum ServerCommand {
     ResumeHeld {
         /// Held mission id.
         mission_id: Uuid,
+        /// Who acts, when this fleet keeps a ledger.
+        record: Option<ActRecord>,
         /// The robot carrying on and the mission's order, or why not.
         reply: oneshot::Sender<Result<HeldAct<Uuid>, crate::payload_hold::HoldError>>,
     },
@@ -185,6 +187,8 @@ pub enum ServerCommand {
         mission_id: Uuid,
         /// Where it goes: a port or a node.
         place: String,
+        /// Who acts, when this fleet keeps a ledger.
+        record: Option<ActRecord>,
         /// The robot carrying on and the mission's order, or why not.
         reply: oneshot::Sender<Result<HeldAct<Uuid>, crate::payload_hold::HoldError>>,
     },
@@ -201,6 +205,8 @@ pub enum ServerCommand {
         mission_id: Uuid,
         /// How it was found.
         settlement: crate::payload_hold::Settlement,
+        /// Who acts, when this fleet keeps a ledger.
+        record: Option<ActRecord>,
         /// Where the payload is now and the mission's order, or why not.
         reply: oneshot::Sender<
             Result<HeldAct<crate::payload_hold::PayloadPlace>, crate::payload_hold::HoldError>,
@@ -425,7 +431,7 @@ pub fn spawn_fleet_loop(
                         closed_reply = Some(reply);
                         break 'run;
                     }
-                    Ok(command) => apply_command(&mut runtime, command).await,
+                    Ok(command) => apply_command(&mut runtime, command, outbox.as_mut()).await,
                     Err(mpsc::error::TryRecvError::Empty) => break,
                     // Every sender is gone: nothing can reach this fleet any more.
                     Err(mpsc::error::TryRecvError::Disconnected) => break 'run,
@@ -806,8 +812,41 @@ fn mission_live(mission: &Mission) -> MissionLive {
     }
 }
 
+/// A person's act on a held mission, for the ledger: who acts, and who hears
+/// once it is committed.
+pub struct ActRecord {
+    /// Who acts.
+    pub actor: crate::ledger::Actor,
+    /// Hears once the act and the tick that carried it out are committed.
+    pub done: oneshot::Sender<()>,
+}
+
+/// Hand an act the core carried out to the ledger writer, to commit with this
+/// tick's snapshots.
+fn hand_over_act(
+    outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
+    record: Option<ActRecord>,
+    order_id: Uuid,
+    kind: &'static str,
+    body: serde_json::Value,
+) {
+    if let (Some(outbox), Some(ActRecord { actor, done })) = (outbox, record) {
+        outbox.act(crate::ledger_outbox::Act {
+            order_id,
+            kind,
+            body,
+            actor,
+            done,
+        });
+    }
+}
+
 /// The held-mission commands and the site's payload-hold options.
-async fn apply_hold_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+async fn apply_hold_command(
+    runtime: &mut FleetRuntime,
+    command: ServerCommand,
+    outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
+) {
     match command {
         ServerCommand::SetSitePolicy { policy, reply } => {
             runtime.set_site_policy(policy);
@@ -816,22 +855,66 @@ async fn apply_hold_command(runtime: &mut FleetRuntime, command: ServerCommand) 
         ServerCommand::HeldMissions { reply } => {
             let _ = reply.send(runtime.held_missions());
         }
-        ServerCommand::ResumeHeld { mission_id, reply } => {
-            let _ = reply.send(runtime.resume_held(mission_id).await);
+        ServerCommand::ResumeHeld {
+            mission_id,
+            record,
+            reply,
+        } => {
+            let done = runtime.resume_held(mission_id).await;
+            if let Ok(held) = &done {
+                hand_over_act(
+                    outbox,
+                    record,
+                    held.order,
+                    crate::ledger::EVENT_PAYLOAD_RESUMED,
+                    serde_json::json!({
+                        "mission_id": mission_id, "robot_id": held.result, "cause": held.cause
+                    }),
+                );
+            }
+            let _ = reply.send(done);
         }
         ServerCommand::RedirectHeld {
             mission_id,
             place,
+            record,
             reply,
         } => {
-            let _ = reply.send(runtime.redirect_held(mission_id, &place).await);
+            let done = runtime.redirect_held(mission_id, &place).await;
+            if let Ok(held) = &done {
+                hand_over_act(
+                    outbox,
+                    record,
+                    held.order,
+                    crate::ledger::EVENT_PAYLOAD_REDIRECTED,
+                    serde_json::json!({
+                        "mission_id": mission_id, "robot_id": held.result, "place": place,
+                        "cause": held.cause
+                    }),
+                );
+            }
+            let _ = reply.send(done);
         }
         ServerCommand::SettleHeld {
             mission_id,
             settlement,
+            record,
             reply,
         } => {
-            let _ = reply.send(runtime.settle_held(mission_id, &settlement));
+            let done = runtime.settle_held(mission_id, &settlement);
+            if let Ok(held) = &done {
+                hand_over_act(
+                    outbox,
+                    record,
+                    held.order,
+                    crate::ledger::EVENT_PAYLOAD_SETTLED,
+                    serde_json::json!({
+                        "mission_id": mission_id, "settlement": settlement, "place": held.result,
+                        "cause": held.cause
+                    }),
+                );
+            }
+            let _ = reply.send(done);
         }
         _ => {}
     }
@@ -853,7 +936,11 @@ fn apply_world_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     }
 }
 
-async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+async fn apply_command(
+    runtime: &mut FleetRuntime,
+    command: ServerCommand,
+    outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
+) {
     match command {
         // The loop takes it before it gets here: closing ends the loop.
         ServerCommand::Close { reply } => drop(reply),
@@ -917,7 +1004,9 @@ async fn apply_command(runtime: &mut FleetRuntime, command: ServerCommand) {
         | ServerCommand::ResumeHeld { .. }
         | ServerCommand::RedirectHeld { .. }
         | ServerCommand::SettleHeld { .. }
-        | ServerCommand::SetSitePolicy { .. }) => apply_hold_command(runtime, command).await,
+        | ServerCommand::SetSitePolicy { .. }) => {
+            apply_hold_command(runtime, command, outbox).await;
+        }
         ServerCommand::UnconnectedChannels { reply } => {
             let _ = reply.send(runtime.unconnected_channels());
         }
@@ -2766,24 +2855,46 @@ fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
     with_cors((status, error.to_string()).into_response())
 }
 
-/// Record who resumed or settled a held mission, beside its order's events in
-/// the ledger. Best effort: the act already happened.
-async fn record_hold_act(
+/// How long an answer to a held-mission act waits for the ledger to commit it.
+const ACT_RECORDED_WITHIN: Duration = Duration::from_secs(5);
+
+/// The ledger record of an act by `claims`, and where to hear it committed;
+/// neither when this fleet keeps no ledger.
+fn act_record(
     intake: &crate::ledger::Intake,
-    order_id: Uuid,
-    kind: &str,
-    body: serde_json::Value,
     claims: &crate::ws_auth::WsClaims,
-) {
-    let crate::ledger::Intake::Ledger(ledger) = intake.current() else {
-        return;
-    };
+) -> (Option<ActRecord>, Option<oneshot::Receiver<()>>) {
+    if !matches!(
+        intake,
+        crate::ledger::Intake::Ledger(_) | crate::ledger::Intake::Connecting(_)
+    ) {
+        return (None, None);
+    }
+    let (done, recorded) = oneshot::channel();
     let actor = crate::ledger::Actor {
         sub: claims.sub.to_string(),
         role: claims.role.clone(),
     };
-    if let Err(e) = ledger.record_act(order_id, kind, &body, &actor).await {
-        tracing::warn!("order {order_id}: {kind} not recorded in the ledger: {e}");
+    (Some(ActRecord { actor, done }), Some(recorded))
+}
+
+/// 200 once the ledger holds the act. 202 when it does not within
+/// [`ACT_RECORDED_WITHIN`]: the act is carried out and its record follows once
+/// the ledger takes it.
+async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, mission_id: Uuid) -> StatusCode {
+    let Some(recorded) = recorded else {
+        return StatusCode::OK;
+    };
+    if matches!(
+        tokio::time::timeout(ACT_RECORDED_WITHIN, recorded).await,
+        Ok(Ok(()))
+    ) {
+        StatusCode::OK
+    } else {
+        tracing::warn!(
+            "held mission {mission_id}: the act is carried out, but the ledger has not recorded              it yet"
+        );
+        StatusCode::ACCEPTED
     }
 }
 
@@ -2800,11 +2911,13 @@ async fn resume_held_handler(
         Ok(claims) => claims,
         Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
     };
+    let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
     if state
         .commands
         .send(ServerCommand::ResumeHeld {
             mission_id,
+            record,
             reply: tx,
         })
         .await
@@ -2815,26 +2928,15 @@ async fn resume_held_handler(
         );
     }
     match rx.await {
-        Ok(Ok(HeldAct {
-            result: robot,
-            order,
-            cause,
-        })) => {
-            record_hold_act(
-                &state.intake,
-                order,
-                crate::ledger::EVENT_PAYLOAD_RESUMED,
-                serde_json::json!({ "mission_id": mission_id, "robot_id": robot, "cause": cause }),
-                &claims,
-            )
-            .await;
-            with_cors(
+        Ok(Ok(HeldAct { result: robot, .. })) => with_cors(
+            (
+                recorded_status(recorded, mission_id).await,
                 axum::Json(crate::wire::HeldMissionResumed {
                     robot_id: robot.to_string(),
-                })
-                .into_response(),
+                }),
             )
-        }
+                .into_response(),
+        ),
         Ok(Err(e)) => hold_refusal(e),
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
@@ -2868,12 +2970,14 @@ async fn redirect_held_handler(
     if place.is_empty() {
         return with_cors((StatusCode::BAD_REQUEST, "name the place").into_response());
     }
+    let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
     if state
         .commands
         .send(ServerCommand::RedirectHeld {
             mission_id,
-            place: place.clone(),
+            place,
+            record,
             reply: tx,
         })
         .await
@@ -2884,28 +2988,15 @@ async fn redirect_held_handler(
         );
     }
     match rx.await {
-        Ok(Ok(HeldAct {
-            result: robot,
-            order,
-            cause,
-        })) => {
-            record_hold_act(
-                &state.intake,
-                order,
-                crate::ledger::EVENT_PAYLOAD_REDIRECTED,
-                serde_json::json!({
-                    "mission_id": mission_id, "robot_id": robot, "place": place, "cause": cause
-                }),
-                &claims,
-            )
-            .await;
-            with_cors(
+        Ok(Ok(HeldAct { result: robot, .. })) => with_cors(
+            (
+                recorded_status(recorded, mission_id).await,
                 axum::Json(crate::wire::HeldMissionResumed {
                     robot_id: robot.to_string(),
-                })
-                .into_response(),
+                }),
             )
-        }
+                .into_response(),
+        ),
         Ok(Err(e)) => hold_refusal(e),
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
@@ -2956,12 +3047,14 @@ async fn settle_held_handler(
             );
         }
     };
+    let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
     if state
         .commands
         .send(ServerCommand::SettleHeld {
             mission_id,
-            settlement: settlement.clone(),
+            settlement,
+            record,
             reply: tx,
         })
         .await
@@ -2972,28 +3065,15 @@ async fn settle_held_handler(
         );
     }
     match rx.await {
-        Ok(Ok(HeldAct {
-            result: place,
-            order,
-            cause,
-        })) => {
-            record_hold_act(
-                &state.intake,
-                order,
-                crate::ledger::EVENT_PAYLOAD_SETTLED,
-                serde_json::json!({
-                    "mission_id": mission_id, "settlement": settlement, "place": place, "cause": cause
-                }),
-                &claims,
-            )
-            .await;
-            with_cors(
+        Ok(Ok(HeldAct { result: place, .. })) => with_cors(
+            (
+                recorded_status(recorded, mission_id).await,
                 axum::Json(crate::wire::HeldMissionSettled {
                     place: (&place).into(),
-                })
-                .into_response(),
+                }),
             )
-        }
+                .into_response(),
+        ),
         Ok(Err(e)) => hold_refusal(e),
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),

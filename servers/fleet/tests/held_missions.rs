@@ -60,96 +60,31 @@ struct Known {
     robot: Uuid,
 }
 
-/// Serve the router with a stand-in tick task.
+/// Serve the router with a stand-in tick task and no ledger.
 async fn serve() -> (u16, Known) {
+    serve_with(probe_fleet_server::ledger::Intake::Volatile, true).await
+}
+
+/// Serve the router with a stand-in tick task; see [`stand_in_tick`] for `confirm`.
+async fn serve_with(intake: probe_fleet_server::ledger::Intake, confirm: bool) -> (u16, Known) {
     let known = Known {
         failed: Uuid::new_v4(),
         withdrawn: Uuid::new_v4(),
         robot: Uuid::new_v4(),
     };
-    let (failed, withdrawn, robot) = (known.failed, known.withdrawn, known.robot);
-    let order = Uuid::new_v4();
     let (updates, _) = broadcast::channel::<FleetUpdate>(16);
-    let (commands, mut rx) = tokio::sync::mpsc::channel(8);
-    tokio::spawn(async move {
-        while let Some(command) = rx.recv().await {
-            match command {
-                ServerCommand::HeldMissions { reply } => {
-                    let _ = reply.send(vec![HeldMission {
-                        mission_id: failed.to_string(),
-                        order_id: order.to_string(),
-                        external_id: "MES-1".to_owned(),
-                        robot_id: robot.to_string(),
-                        cause: "task_failed".to_owned(),
-                        judgement: "present".to_owned(),
-                        outcome: "mission_failed".to_owned(),
-                        place: (&PayloadPlace::OnRobot { robot }).into(),
-                        since_ms: 1_000,
-                        resumable: true,
-                        can_resume: true,
-                        can_redirect: true,
-                    }]);
-                }
-                ServerCommand::ResumeHeld { mission_id, reply } => {
-                    let _ = reply.send(if mission_id == failed {
-                        Ok(HeldAct {
-                            result: robot,
-                            order,
-                            cause: EndReason::TaskFailed,
-                        })
-                    } else if mission_id == withdrawn {
-                        Err(HoldError::NotResumable)
-                    } else {
-                        Err(HoldError::NotHeld)
-                    });
-                }
-                ServerCommand::RedirectHeld {
-                    mission_id,
-                    place,
-                    reply,
-                } => {
-                    let _ = reply.send(if mission_id != failed {
-                        Err(HoldError::NotHeld)
-                    } else if place == "NOWHERE" {
-                        Err(HoldError::UnknownPlace)
-                    } else if place == "PICK-LEFT" {
-                        Err(HoldError::NotRedirectable)
-                    } else {
-                        Ok(HeldAct {
-                            result: robot,
-                            order,
-                            cause: EndReason::TaskFailed,
-                        })
-                    });
-                }
-                ServerCommand::SettleHeld {
-                    mission_id,
-                    settlement,
-                    reply,
-                } => {
-                    let _ = reply.send(if mission_id == failed {
-                        Ok(HeldAct {
-                            result: match settlement {
-                                Settlement::Elsewhere { place } => PayloadPlace::Named { place },
-                                _ => PayloadPlace::Unknown,
-                            },
-                            order,
-                            cause: EndReason::TaskFailed,
-                        })
-                    } else {
-                        Err(HoldError::NotHeld)
-                    });
-                }
-                _ => {}
-            }
-        }
-    });
+    let (commands, rx) = tokio::sync::mpsc::channel(8);
+    tokio::spawn(stand_in_tick(
+        rx,
+        (known.failed, known.withdrawn, known.robot),
+        confirm,
+    ));
     let app = ws_router(
         updates,
         Arc::new(WsAuth::from_secret(SECRET)),
         ReplaySources::default(),
         commands,
-        probe_fleet_server::ledger::Intake::Volatile,
+        intake,
         probe_fleet_server::serve::RunInfo::default(),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -160,6 +95,103 @@ async fn serve() -> (u16, Known) {
         let _ = axum::serve(listener, app).await;
     });
     (port, known)
+}
+
+/// The tick task's stand-in: `failed` is held and resumable, `withdrawn` held
+/// but not; `robot` carries both. With `confirm`, its ledger confirms every
+/// resume at once; without, it holds each and never confirms.
+async fn stand_in_tick(
+    mut rx: tokio::sync::mpsc::Receiver<ServerCommand>,
+    (failed, withdrawn, robot): (Uuid, Uuid, Uuid),
+    confirm: bool,
+) {
+    let order = Uuid::new_v4();
+    let mut unconfirmed = Vec::new();
+    while let Some(command) = rx.recv().await {
+        match command {
+            ServerCommand::HeldMissions { reply } => {
+                let _ = reply.send(vec![HeldMission {
+                    mission_id: failed.to_string(),
+                    order_id: order.to_string(),
+                    external_id: "MES-1".to_owned(),
+                    robot_id: robot.to_string(),
+                    cause: "task_failed".to_owned(),
+                    judgement: "present".to_owned(),
+                    outcome: "mission_failed".to_owned(),
+                    place: (&PayloadPlace::OnRobot { robot }).into(),
+                    since_ms: 1_000,
+                    resumable: true,
+                    can_resume: true,
+                    can_redirect: true,
+                }]);
+            }
+            ServerCommand::ResumeHeld {
+                mission_id,
+                record,
+                reply,
+            } => {
+                // A ledger that never confirms still holds the act.
+                match (confirm, record) {
+                    (true, Some(record)) => {
+                        let _ = record.done.send(());
+                    }
+                    (false, Some(record)) => unconfirmed.push(record),
+                    (_, None) => {}
+                }
+                let _ = reply.send(if mission_id == failed {
+                    Ok(HeldAct {
+                        result: robot,
+                        order,
+                        cause: EndReason::TaskFailed,
+                    })
+                } else if mission_id == withdrawn {
+                    Err(HoldError::NotResumable)
+                } else {
+                    Err(HoldError::NotHeld)
+                });
+            }
+            ServerCommand::RedirectHeld {
+                mission_id,
+                place,
+                reply,
+                ..
+            } => {
+                let _ = reply.send(if mission_id != failed {
+                    Err(HoldError::NotHeld)
+                } else if place == "NOWHERE" {
+                    Err(HoldError::UnknownPlace)
+                } else if place == "PICK-LEFT" {
+                    Err(HoldError::NotRedirectable)
+                } else {
+                    Ok(HeldAct {
+                        result: robot,
+                        order,
+                        cause: EndReason::TaskFailed,
+                    })
+                });
+            }
+            ServerCommand::SettleHeld {
+                mission_id,
+                settlement,
+                reply,
+                ..
+            } => {
+                let _ = reply.send(if mission_id == failed {
+                    Ok(HeldAct {
+                        result: match settlement {
+                            Settlement::Elsewhere { place } => PayloadPlace::Named { place },
+                            _ => PayloadPlace::Unknown,
+                        },
+                        order,
+                        cause: EndReason::TaskFailed,
+                    })
+                } else {
+                    Err(HoldError::NotHeld)
+                });
+            }
+            _ => {}
+        }
+    }
 }
 
 /// One request over a raw socket; returns (status, body).
@@ -258,6 +290,27 @@ async fn resuming_answers_the_robot_or_why_not() {
     )
     .await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn with_a_ledger_an_act_is_answered_once_the_ledger_holds_it() {
+    let ledger =
+        || probe_fleet_server::ledger::Intake::Connecting(tokio::sync::watch::channel(None).1);
+    let (port, known) = serve_with(ledger(), true).await;
+    let path = format!("/missions/{}/resume", known.failed);
+    let (status, body) = call(port, "POST", &path, "", Some(&token())).await;
+    assert_eq!(status, 200, "{body}");
+
+    let (port, known) = serve_with(ledger(), false).await;
+    let path = format!("/missions/{}/resume", known.failed);
+    let asked = std::time::Instant::now();
+    let (status, body) = call(port, "POST", &path, "", Some(&token())).await;
+    assert_eq!(status, 202, "carried out, not yet written: {body}");
+    assert!(
+        asked.elapsed() >= std::time::Duration::from_secs(4),
+        "answered after {:?}, without waiting for the ledger",
+        asked.elapsed()
+    );
 }
 
 #[tokio::test]

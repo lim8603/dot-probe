@@ -857,6 +857,79 @@ async fn a_report_reaches_the_upstream_only_once_it_is_committed() {
     assert_eq!(orders_for(&pool, &ext).await[0].1, "processing");
 }
 
+/// A person's act on a held order commits with the tick that carried it out,
+/// and its author hears so only then: an act answered but never written would
+/// be gone on a restart.
+#[tokio::test]
+async fn a_persons_act_is_confirmed_only_once_it_is_committed() {
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let proxied = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+    proxy.cut();
+
+    let ext = external_id();
+    let order_id = Uuid::new_v4();
+    Ledger::from_pool(pool.clone())
+        .record_order(
+            &probe_host_interface::HostOrder::new(&ext, "A", "B", "tote").with_order_id(order_id),
+            "simulator",
+            "order_simulator",
+            None,
+        )
+        .await
+        .unwrap();
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (_port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host);
+    let (done, mut confirmed) = tokio::sync::oneshot::channel();
+    outbox.act(ledger_outbox::Act {
+        order_id,
+        kind: probe_fleet_server::ledger::EVENT_PAYLOAD_SETTLED,
+        body: serde_json::json!({ "settlement": { "outcome": "unknown" } }),
+        actor: probe_fleet_server::ledger::Actor {
+            sub: "u-7".to_owned(),
+            role: "Operator".to_owned(),
+        },
+        done,
+    });
+    // The tick that carried it out ends.
+    outbox.offer(Vec::new());
+
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(
+        confirmed.try_recv().is_err(),
+        "confirmed while the ledger held nothing of it"
+    );
+    assert_eq!(
+        events_of(&pool, order_id).await.len(),
+        1,
+        "OrderReceived only"
+    );
+
+    proxy.restore();
+    tokio::time::timeout(WAIT, &mut confirmed)
+        .await
+        .expect("confirmed once written")
+        .expect("the writer confirms");
+    let (kind, sub, role, sent): (String, Option<String>, Option<String>, bool) = sqlx::query_as(
+        "SELECT kind, actor_sub, actor_role, upstream_sent_at IS NOT NULL \
+           FROM ledger.order_events WHERE order_id = $1 ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kind, "PayloadSettled");
+    assert_eq!(sub.as_deref(), Some("u-7"));
+    assert_eq!(role.as_deref(), Some("Operator"));
+    assert!(sent, "not a status the upstream is owed");
+}
+
 /// A tick's reports and its row snapshots commit together: a report made
 /// during a tick waits for the tick's end, so a `processing` row never holds
 /// the submitted order where the fleet's record belongs.

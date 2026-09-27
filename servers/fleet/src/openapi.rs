@@ -218,6 +218,7 @@ fn held_missions_doc() {}
     params(("id" = String, Path, description = "Held mission id")),
     responses(
         (status = 200, description = "Resumed.", body = wire::HeldMissionResumed),
+        (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
         (status = 404, description = "The mission is not held"),
         (status = 409, description = "Withdrawn or overdue: settle it instead"),
@@ -236,6 +237,7 @@ fn resume_held_doc() {}
     request_body = wire::SettleHeldMission,
     responses(
         (status = 200, description = "Settled; where the payload is.", body = wire::HeldMissionSettled),
+        (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
         (status = 400, description = "Unknown outcome, or `elsewhere` without a place"),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
         (status = 404, description = "The mission is not held"),
@@ -256,6 +258,7 @@ fn settle_held_doc() {}
     request_body = wire::RedirectHeldMission,
     responses(
         (status = 200, description = "Sent on.", body = wire::HeldMissionResumed),
+        (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
         (status = 400, description = "No place, or one the running world does not have"),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
         (status = 404, description = "The mission is not held"),

@@ -274,6 +274,29 @@ fn submitted_json(order: &HostOrder) -> serde_json::Value {
     serde_json::to_value(submitted).unwrap_or_default()
 }
 
+/// Writes a person's act on an order; see [`Ledger::record_act`].
+pub(crate) async fn insert_act(
+    conn: &mut sqlx::PgConnection,
+    order_id: Uuid,
+    kind: &str,
+    body: &serde_json::Value,
+    actor: &Actor,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO ledger.order_events \
+             (order_id, kind, body, actor_sub, actor_role, upstream_sent_at) \
+         VALUES ($1, $2, $3, $4, $5, now())",
+    )
+    .bind(order_id)
+    .bind(kind)
+    .bind(body)
+    .bind(&actor.sub)
+    .bind(&actor.role)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 impl Ledger {
     /// Records a person's act on an order — resuming or settling a held one —
     /// with who did it. Not a status for the upstream, so it is written as
@@ -289,19 +312,8 @@ impl Ledger {
         body: &serde_json::Value,
         actor: &Actor,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO ledger.order_events \
-                 (order_id, kind, body, actor_sub, actor_role, upstream_sent_at) \
-             VALUES ($1, $2, $3, $4, $5, now())",
-        )
-        .bind(order_id)
-        .bind(kind)
-        .bind(body)
-        .bind(&actor.sub)
-        .bind(&actor.role)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        let mut conn = self.pool.acquire().await?;
+        insert_act(&mut conn, order_id, kind, body, actor).await
     }
 
     /// Writes a newly submitted order (`orders` row in `received` plus its

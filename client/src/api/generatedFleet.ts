@@ -1304,6 +1304,13 @@ export interface operations {
                     "application/json": components["schemas"]["HeldMissionResumed"];
                 };
             };
+            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description No place, or one the running world does not have */
             400: {
                 headers: {
@@ -1362,6 +1369,13 @@ export interface operations {
                     "application/json": components["schemas"]["HeldMissionResumed"];
                 };
             };
+            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing, invalid, or non-access bearer token */
             401: {
                 headers: {
@@ -1416,6 +1430,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HeldMissionSettled"];
                 };
+            };
+            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unknown outcome, or `elsewhere` without a place */
             400: {
