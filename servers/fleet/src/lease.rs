@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::ledger::Ledger;
+use crate::ledger::{Compat, Ledger};
 
 /// `FLEET_HA`: whether this fleet is one of a redundant pair.
 pub const ENV_HA: &str = "FLEET_HA";
@@ -135,6 +135,16 @@ pub struct HeldLease {
     pub generation: i64,
     /// Until when this run may drive robots unless it renews.
     pub valid_until: Instant,
+}
+
+/// What a standby hears while it waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandbyEvent<'a> {
+    /// Who holds the lease now; `None` when no run ever took it.
+    Holder(Option<&'a LeaseHolder>),
+    /// Whether this build can read the ledger, each time that changes. A
+    /// standby that cannot does not take the lease.
+    Compat(Compat),
 }
 
 /// Why a holder gave its lease up.
@@ -261,7 +271,9 @@ impl Ledger {
 }
 
 /// Wait in standby until run `holder` on `host` takes the lease, asking every
-/// `terms.renew_every`. `on_holder` hears who holds it each time that changes.
+/// `terms.renew_every`. `on_event` hears who holds it and whether this build
+/// can read the ledger, each time either changes. A build too old for the
+/// ledger never takes the lease (ADR-077 Amendment 1).
 ///
 /// It takes a lease no run ever took, one let go, or one whose renewal count
 /// has stood still for `terms.ttl` since this run first read it: first read
@@ -272,12 +284,21 @@ pub async fn wait_for_lease(
     holder: Uuid,
     host: &str,
     terms: LeaseTerms,
-    mut on_holder: impl FnMut(Option<&LeaseHolder>),
+    mut on_event: impl FnMut(StandbyEvent<'_>),
 ) -> HeldLease {
     let mut last_seen: Option<Option<(Uuid, bool)>> = None;
+    let mut last_compat: Option<Compat> = None;
     let mut still: Option<(i64, Instant)> = None;
     loop {
         let began = Instant::now();
+        let compat = ledger.compat().await;
+        if let Ok(compat) = compat
+            && last_compat != Some(compat)
+        {
+            on_event(StandbyEvent::Compat(compat));
+            last_compat = Some(compat);
+        }
+        let readable = matches!(compat, Ok(Compat::Readable));
         match ledger.lease_holder().await {
             Ok(current) => {
                 let read = Instant::now();
@@ -292,7 +313,7 @@ pub async fn wait_for_lease(
                         }
                     },
                 };
-                if due {
+                if due && readable {
                     let asked = Instant::now();
                     let seen = current.as_ref().map(|h| h.renewals);
                     match ledger.try_take_lease(holder, host, terms.ttl, seen).await {
@@ -308,7 +329,7 @@ pub async fn wait_for_lease(
                 }
                 let key = current.as_ref().map(|h| (h.holder, h.released));
                 if last_seen != Some(key) {
-                    on_holder(current.as_ref());
+                    on_event(StandbyEvent::Holder(current.as_ref()));
                     last_seen = Some(key);
                 }
             }

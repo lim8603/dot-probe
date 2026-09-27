@@ -1220,7 +1220,9 @@ pub const STANDBY_MESSAGE: &str = "fleet is on standby: send it to the active fl
 #[must_use]
 pub fn refusal_of(phase: crate::wire::BootPhase) -> Option<&'static str> {
     match phase {
-        crate::wire::BootPhase::Standby => Some(STANDBY_MESSAGE),
+        crate::wire::BootPhase::Standby | crate::wire::BootPhase::StandbyIncompatible => {
+            Some(STANDBY_MESSAGE)
+        }
         crate::wire::BootPhase::AwaitingHandover => Some(STARTING_MESSAGE),
         crate::wire::BootPhase::Stopping => Some(STOPPING_MESSAGE),
         crate::wire::BootPhase::Reclaiming | crate::wire::BootPhase::Serving => None,
@@ -4193,9 +4195,11 @@ pub async fn serve_standby_status(
     auth: Arc<WsAuth>,
     epoch: Uuid,
     transport: probe_tls::ServerTransport,
+    phase: watch::Receiver<crate::runtime::RunState>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    type StandbyState = (Arc<WsAuth>, Uuid, watch::Receiver<crate::runtime::RunState>);
     async fn standby_status(
-        State((auth, epoch)): State<(Arc<WsAuth>, Uuid)>,
+        State((auth, epoch, phase)): State<StandbyState>,
         headers: HeaderMap,
     ) -> AxumResponse {
         let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
@@ -4204,7 +4208,7 @@ pub async fn serve_standby_status(
         }
         with_cors(
             axum::Json(crate::wire::FleetRunStatus {
-                phase: crate::wire::BootPhase::Standby,
+                phase: phase.borrow().phase,
                 epoch: epoch.to_string(),
                 host: crate::ledger::host_name(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -4217,7 +4221,7 @@ pub async fn serve_standby_status(
 
     let app = axum::Router::new()
         .route("/status", get(standby_status).options(rewind_preflight))
-        .with_state((auth, epoch));
+        .with_state((auth, epoch, phase));
     let listener = tokio::net::TcpListener::bind(ws_addr).await?;
     match transport {
         probe_tls::ServerTransport::Tls(material) => {

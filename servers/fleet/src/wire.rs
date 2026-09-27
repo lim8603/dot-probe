@@ -1016,6 +1016,9 @@ pub enum BootPhase {
     /// One of a redundant pair waiting for the active lease: no robot, order or
     /// solution is served — only this status answers.
     Standby,
+    /// A standby too old to read the ledger: it will not take the lease, so
+    /// the pair has no working standby (ADR-077 Amendment 1).
+    StandbyIncompatible,
     /// Waiting for its solution's handover: robots report, nothing is assigned,
     /// and orders are refused `UNAVAILABLE` for the upstream to resend.
     AwaitingHandover,
@@ -1036,7 +1039,7 @@ impl BootPhase {
     pub fn takes_orders(self) -> bool {
         !matches!(
             self,
-            Self::Standby | Self::AwaitingHandover | Self::Stopping
+            Self::Standby | Self::StandbyIncompatible | Self::AwaitingHandover | Self::Stopping
         )
     }
 }

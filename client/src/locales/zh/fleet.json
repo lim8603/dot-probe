@@ -86,6 +86,8 @@
       "fleet_handover_overdue": "管控已等待方案交接超过 {{secs}} 秒 — 交接前不接收订单，也不分配任务",
       "fleet_unclean_stop": "管控未正常关闭 — 上一次运行（主机 {{host}}，开始于 {{started_at}}）未经关闭流程而结束",
       "fleet_host_switched": "管控已从主机 {{from}} 转移到主机 {{to}} — 上一次运行开始于 {{started_at}}",
+      "fleet_version_switched": "管控正在运行版本 {{to}} — 上一次运行的版本为 {{from}}",
+      "fleet_unreadable_orders": "此管控版本无法读取 {{count}} 个未完成订单，未予执行 — 请检查：{{orders}}",
       "fleet_crash_loop": "管控连续两次在短时间内崩溃 — 两次均涉及的 {{count}} 个订单已置为异常等待",
       "fleet_crash_loop_none_held": "管控连续两次在短时间内崩溃 — 没有两次均涉及的订单",
       "robot_state_mismatch": "机器人的状态报告前后矛盾 — 请确认",

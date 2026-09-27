@@ -198,7 +198,8 @@ impl ManagedSoftwareService for ManagedSurface {
 
     /// Ready from the handover wait on: the process is up and its ledger restored.
     /// Holding `ready` until serving would read a fleet waiting for a stopped
-    /// Solution as a failed install and roll it back.
+    /// Solution as a failed install and roll it back. A standby too old to read
+    /// the ledger is not ready: installed, it would never take over.
     async fn alive(
         &self,
         request: Request<pb::AliveQuery>,
@@ -210,7 +211,7 @@ impl ManagedSoftwareService for ManagedSurface {
             .unwrap_or_default();
         Ok(Response::new(pb::AliveReply {
             request_id: request.into_inner().request_id,
-            ready: phase != BootPhase::Stopping,
+            ready: !matches!(phase, BootPhase::Stopping | BootPhase::StandbyIncompatible),
             version: self.version.clone(),
             detail,
         }))
@@ -345,6 +346,7 @@ mod tests {
             (BootPhase::AwaitingHandover, true),
             (BootPhase::Serving, true),
             (BootPhase::Stopping, false),
+            (BootPhase::StandbyIncompatible, false),
         ] {
             let (surface, _) = surface(RunState {
                 phase,

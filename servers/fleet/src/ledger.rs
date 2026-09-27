@@ -18,7 +18,35 @@ use uuid::Uuid;
 /// `sqlx::migrate!` validates the directory at compile time, so a malformed
 /// migration is a build error rather than a boot failure. Its bookkeeping table
 /// `_sqlx_migrations` lands in the connection's default schema, not `ledger`.
-pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+///
+/// Migrations this build does not have are ignored: a fleet one version back
+/// runs on a ledger a newer one migrated (ADR-077 Amendment 1). Whether it can
+/// read that ledger is [`Ledger::compat`]'s question.
+pub static MIGRATOR: Migrator = {
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.ignore_missing = true;
+    migrator
+};
+
+/// The newest migration this build has: what it can read up to.
+#[must_use]
+pub fn reads_up_to() -> i64 {
+    MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0)
+}
+
+/// Whether this build can read a ledger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compat {
+    /// It can.
+    Readable,
+    /// The ledger needs a build that has migration `needs`; this one reads up to `reads`.
+    TooOld {
+        /// The migration a reader must have.
+        needs: i64,
+        /// The newest migration this build has.
+        reads: i64,
+    },
+}
 
 /// Upper bound on ledger connections.
 const MAX_CONNECTIONS: u32 = 5;
@@ -113,6 +141,62 @@ impl Ledger {
             .await?;
         MIGRATOR.run(&pool).await?;
         Ok(Self::from_pool(pool))
+    }
+
+    /// Reaches `url` without migrating: a standby must not change the schema
+    /// under the active fleet. See [`Ledger::migrate`].
+    ///
+    /// # Errors
+    ///
+    /// The database is unreachable within the acquire timeout.
+    pub async fn reach(url: &str) -> Result<Self, sqlx::Error> {
+        let pool = PgPoolOptions::new()
+            .max_connections(MAX_CONNECTIONS)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .connect(url)
+            .await?;
+        Ok(Self::from_pool(pool))
+    }
+
+    /// Applies pending migrations: done by the fleet that holds the lease, or
+    /// on a ledger nobody has migrated yet.
+    ///
+    /// # Errors
+    ///
+    /// A migration failed to apply.
+    pub async fn migrate(&self) -> Result<(), MigrateError> {
+        MIGRATOR.run(&self.pool).await
+    }
+
+    /// Whether no fleet has migrated this ledger yet: it has no lease table.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn is_blank(&self) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT to_regclass('ledger.fleet_lease') IS NULL")
+            .fetch_one(&self.pool)
+            .await
+    }
+
+    /// Whether this build can read the ledger. One from before the `compat`
+    /// table is read as readable.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn compat(&self) -> Result<Compat, sqlx::Error> {
+        let needs: Option<i64> = sqlx::query_scalar(
+            "SELECT CASE WHEN to_regclass('ledger.compat') IS NULL THEN NULL \
+                    ELSE (SELECT min_reader FROM ledger.compat WHERE id = 1) END",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        let reads = reads_up_to();
+        Ok(match needs {
+            Some(needs) if needs > reads => Compat::TooOld { needs, reads },
+            _ => Compat::Readable,
+        })
     }
 
     /// A ledger over a pool whose database is already migrated.
@@ -513,6 +597,8 @@ pub struct PreviousRun {
     pub clean: bool,
     /// The solution it served when it last noted its service.
     pub serving_solution: Option<String>,
+    /// The fleet version it ran.
+    pub version: String,
 }
 
 /// What a run notes about its service as it changes (TASK-193): the next boot
@@ -540,13 +626,14 @@ impl Ledger {
         version: &str,
     ) -> Result<Option<PreviousRun>, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let previous: Option<(Uuid, String, String, bool, Option<String>)> = sqlx::query_as(
-            "SELECT epoch, host, started_at::text, stopped_at IS NOT NULL AND clean, \
-                    serving_solution \
+        let previous: Option<(Uuid, String, String, bool, Option<String>, String)> =
+            sqlx::query_as(
+                "SELECT epoch, host, started_at::text, stopped_at IS NOT NULL AND clean, \
+                    serving_solution, version \
                FROM ledger.fleet_runs ORDER BY started_at DESC LIMIT 1",
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
+            )
+            .fetch_optional(&mut *tx)
+            .await?;
         sqlx::query("INSERT INTO ledger.fleet_runs (epoch, host, version) VALUES ($1, $2, $3)")
             .bind(epoch)
             .bind(host)
@@ -555,12 +642,13 @@ impl Ledger {
             .await?;
         tx.commit().await?;
         Ok(previous.map(
-            |(epoch, host, started_at, clean, serving_solution)| PreviousRun {
+            |(epoch, host, started_at, clean, serving_solution, version)| PreviousRun {
                 epoch,
                 host,
                 started_at,
                 clean,
                 serving_solution,
+                version,
             },
         ))
     }
@@ -739,12 +827,17 @@ pub fn unclean_stop_alarm(previous: Option<&PreviousRun>) -> Option<FleetAlarmTe
     ))
 }
 
-/// Every alarm a boot on `host` raises about the run before it.
+/// Every alarm a boot on `host` running `version` raises about the run before it.
 #[must_use]
-pub fn boot_alarms(previous: Option<&PreviousRun>, host: &str) -> Vec<FleetAlarmText> {
+pub fn boot_alarms(
+    previous: Option<&PreviousRun>,
+    host: &str,
+    version: &str,
+) -> Vec<FleetAlarmText> {
     [
         unclean_stop_alarm(previous),
         host_switch_alarm(previous, host),
+        version_switch_alarm(previous, version),
     ]
     .into_iter()
     .flatten()
@@ -771,6 +864,52 @@ pub fn host_switch_alarm(previous: Option<&PreviousRun>, host: &str) -> Option<F
     ))
 }
 
+/// The alarm a boot raises when the run before it ran another version — an
+/// update, a rollback, or the other fleet of a pair on another version took
+/// over. `None` for a first boot or the same version.
+#[must_use]
+pub fn version_switch_alarm(
+    previous: Option<&PreviousRun>,
+    version: &str,
+) -> Option<FleetAlarmText> {
+    let previous = previous.filter(|p| p.version != version)?;
+    Some((
+        VERSION_SWITCH_CODE,
+        format!(
+            "The fleet runs version {version} — the run before ran version {}",
+            previous.version
+        ),
+        crate::fleet_core::alarm_params([
+            ("from", previous.version.clone()),
+            ("to", version.to_owned()),
+        ]),
+    ))
+}
+
+/// The alarm a restore raises for the unfinished orders it could not read:
+/// they stay in the ledger untouched, and nobody drives them until a person
+/// looks. `None` when there are none.
+#[must_use]
+pub fn unreadable_orders_alarm(unreadable: &[Uuid]) -> Option<FleetAlarmText> {
+    if unreadable.is_empty() {
+        return None;
+    }
+    let shown: Vec<String> = unreadable.iter().take(5).map(Uuid::to_string).collect();
+    Some((
+        UNREADABLE_ORDERS_CODE,
+        format!(
+            "{} unfinished order(s) in the ledger could not be read by this fleet version and \
+             are not driven: {}",
+            unreadable.len(),
+            shown.join(", ")
+        ),
+        crate::fleet_core::alarm_params([
+            ("count", unreadable.len().to_string()),
+            ("orders", shown.join(", ")),
+        ]),
+    ))
+}
+
 pub use crate::fleet_core::FleetAlarmText;
 
 /// Alarm code of a run that ended without its shutdown sequence.
@@ -778,6 +917,12 @@ pub const UNCLEAN_STOP_CODE: &str = "fleet_unclean_stop";
 
 /// Alarm code of a boot on another host than the run before it.
 pub const HOST_SWITCH_CODE: &str = "fleet_host_switched";
+
+/// Alarm code of a boot on another version than the run before it.
+pub const VERSION_SWITCH_CODE: &str = "fleet_version_switched";
+
+/// Alarm code of a restore that left unfinished orders it could not read.
+pub const UNREADABLE_ORDERS_CODE: &str = "fleet_unreadable_orders";
 
 /// Alarm code of a boot that found the two runs before it dying young.
 pub const CRASH_LOOP_CODE: &str = "fleet_crash_loop";
@@ -850,6 +995,8 @@ pub fn describe_url(url: &str) -> String {
 mod tests {
     use super::{HOST_SWITCH_CODE, PreviousRun, boot_alarms, describe_url, snake_name};
 
+    const V: &str = "1.0.0";
+
     fn previous(host: &str, clean: bool) -> PreviousRun {
         PreviousRun {
             epoch: uuid::Uuid::nil(),
@@ -857,15 +1004,16 @@ mod tests {
             started_at: "2026-09-26 23:00:00+00".to_owned(),
             clean,
             serving_solution: None,
+            version: V.to_owned(),
         }
     }
 
     #[test]
     fn a_boot_on_another_host_says_the_fleet_moved() {
-        assert!(boot_alarms(None, "host-b").is_empty(), "first boot");
-        assert!(boot_alarms(Some(&previous("host-b", true)), "host-b").is_empty());
+        assert!(boot_alarms(None, "host-b", V).is_empty(), "first boot");
+        assert!(boot_alarms(Some(&previous("host-b", true)), "host-b", V).is_empty());
 
-        let alarms = boot_alarms(Some(&previous("host-a", true)), "host-b");
+        let alarms = boot_alarms(Some(&previous("host-a", true)), "host-b", V);
         let [(code, message, params)] = alarms.as_slice() else {
             panic!("one alarm for a clean stop on another host: {alarms:?}");
         };
@@ -878,11 +1026,36 @@ mod tests {
         assert_eq!(params.get("to").map(String::as_str), Some("host-b"));
 
         // A takeover after the active host died says both.
-        let codes: Vec<_> = boot_alarms(Some(&previous("host-a", false)), "host-b")
+        let codes: Vec<_> = boot_alarms(Some(&previous("host-a", false)), "host-b", V)
             .into_iter()
             .map(|(code, _, _)| code)
             .collect();
         assert_eq!(codes, [super::UNCLEAN_STOP_CODE, HOST_SWITCH_CODE]);
+    }
+
+    #[test]
+    fn a_boot_on_another_version_says_so() {
+        let alarms = boot_alarms(Some(&previous("host-a", true)), "host-a", "1.1.0");
+        let [(code, message, params)] = alarms.as_slice() else {
+            panic!("one alarm for a clean stop of another version: {alarms:?}");
+        };
+        assert_eq!(*code, super::VERSION_SWITCH_CODE);
+        assert!(
+            message.contains("1.0.0") && message.contains("1.1.0"),
+            "{message}"
+        );
+        assert_eq!(params.get("from").map(String::as_str), Some("1.0.0"));
+        assert_eq!(params.get("to").map(String::as_str), Some("1.1.0"));
+    }
+
+    #[test]
+    fn unreadable_orders_are_raised_with_their_count() {
+        assert!(super::unreadable_orders_alarm(&[]).is_none());
+        let ids: Vec<uuid::Uuid> = (0..7).map(|_| uuid::Uuid::new_v4()).collect();
+        let (code, message, params) = super::unreadable_orders_alarm(&ids).expect("raised");
+        assert_eq!(code, super::UNREADABLE_ORDERS_CODE);
+        assert!(message.contains(&ids[0].to_string()), "{message}");
+        assert_eq!(params.get("count").map(String::as_str), Some("7"));
     }
 
     #[test]

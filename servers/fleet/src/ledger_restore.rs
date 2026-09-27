@@ -396,7 +396,8 @@ pub async fn restore_then_open(
     {
         Ok(previous) => {
             ledger.spawn_beat(epoch);
-            for (code, message, params) in crate::ledger::boot_alarms(previous.as_ref(), &host_name)
+            for (code, message, params) in
+                crate::ledger::boot_alarms(previous.as_ref(), &host_name, env!("CARGO_PKG_VERSION"))
             {
                 tracing::warn!("{message}");
                 let _ = commands
@@ -410,6 +411,14 @@ pub async fn restore_then_open(
     loop {
         match restore_through(&ledger, &commands, &mut host).await {
             Ok(restored) => {
+                if let Some((code, message, params)) =
+                    crate::ledger::unreadable_orders_alarm(&restored.unreadable)
+                {
+                    tracing::warn!("{message}");
+                    let _ = commands
+                        .send(ServerCommand::FleetAlarm((code, message, params)))
+                        .await;
+                }
                 quarantine_late(&ledger, &commands, epoch).await;
                 open.send_replace(Some(ledger));
                 return Some(restored);

@@ -666,6 +666,7 @@
         "description": "Where a fleet run stands in its boot sequence. Before the\nhandover no order is taken; the process is not listening while it loads.",
         "enum": [
           "standby",
+          "standby_incompatible",
           "awaiting_handover",
           "reclaiming",
           "serving",

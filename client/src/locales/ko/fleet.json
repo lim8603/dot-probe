@@ -86,6 +86,8 @@
       "fleet_handover_overdue": "관제가 솔루션 인계를 {{secs}}초 넘게 기다리고 있습니다 — 인계 전에는 주문을 받지 않고 작업을 할당하지 않습니다",
       "fleet_unclean_stop": "관제가 정상 종료되지 않았습니다 — 직전 실행(호스트 {{host}}, 시작 {{started_at}})이 종료 절차 없이 끝났습니다",
       "fleet_host_switched": "관제가 호스트 {{from}}에서 {{to}}(으)로 옮겨 왔습니다 — 직전 실행은 {{started_at}}에 시작했습니다",
+      "fleet_version_switched": "관제가 버전 {{to}}(으)로 실행 중입니다 — 직전 실행은 버전 {{from}}이었습니다",
+      "fleet_unreadable_orders": "이 관제 버전이 읽지 못한 미완료 주문 {{count}}건은 진행하지 않습니다 — 확인 필요: {{orders}}",
       "fleet_crash_loop": "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문 {{count}}건을 예외 대기로 두었습니다",
       "fleet_crash_loop_none_held": "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문은 없습니다",
       "robot_state_mismatch": "로봇의 상태 보고가 앞뒤가 맞지 않습니다 — 확인 필요",

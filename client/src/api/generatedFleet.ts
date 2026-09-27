@@ -350,7 +350,7 @@ export interface components {
          *     handover no order is taken; the process is not listening while it loads.
          * @enum {string}
          */
-        BootPhase: "standby" | "awaiting_handover" | "reclaiming" | "serving" | "stopping";
+        BootPhase: "standby" | "standby_incompatible" | "awaiting_handover" | "reclaiming" | "serving" | "stopping";
         /** @description One charge station's live state for the console's equipment status colouring. */
         ChargerLive: {
             /**

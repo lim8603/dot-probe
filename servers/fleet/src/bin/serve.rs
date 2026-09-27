@@ -712,7 +712,11 @@ async fn restore_from_ledger(
             {
                 Ok(previous) => {
                     ledger.spawn_beat(epoch);
-                    for alarm in ledger::boot_alarms(previous.as_ref(), &host_name) {
+                    for alarm in ledger::boot_alarms(
+                        previous.as_ref(),
+                        &host_name,
+                        env!("CARGO_PKG_VERSION"),
+                    ) {
                         eprintln!("{}", alarm.1);
                         runtime.raise_fleet_alarm(alarm);
                     }
@@ -732,6 +736,10 @@ async fn restore_from_ledger(
             println!(
                 "restart recovery: {restored} (robots reclaim within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
             );
+            if let Some(alarm) = ledger::unreadable_orders_alarm(&restored.unreadable) {
+                eprintln!("{}", alarm.1);
+                runtime.raise_fleet_alarm(alarm);
+            }
             quarantine_at_boot(ledger, runtime, epoch).await;
         }
         Intake::Connecting(_) => println!(
@@ -949,19 +957,22 @@ async fn stand_by(
         "FLEET_HA=external needs FLEET_LEDGER_DATABASE_URL: the active lease lives in the ledger"
     })?;
     let transport = probe_tls::server_transport()?;
+    let standby = watch::channel(RunState {
+        phase: BootPhase::Standby,
+        ..RunState::default()
+    });
+    let phase = standby.1.clone();
     let status = tokio::spawn(async move {
-        if let Err(e) =
-            probe_fleet_server::serve::serve_standby_status(http_addr, auth, epoch, transport).await
+        if let Err(e) = probe_fleet_server::serve::serve_standby_status(
+            http_addr, auth, epoch, transport, phase,
+        )
+        .await
         {
             eprintln!("fleet: standby status on {http_addr} is not served: {e}");
         }
     });
     // The agent confirms an install and a running program through `Alive`; a
     // standby that did not answer would be rolled back or taken for hung.
-    let standby = watch::channel(RunState {
-        phase: BootPhase::Standby,
-        ..RunState::default()
-    });
     let lower_axis = spawn_lower_axis(standby.1, shutdown.clone())?;
     println!(
         "fleet: STANDBY (FLEET_HA=external) — waiting for the active lease in the ledger at {}; \
@@ -969,7 +980,7 @@ async fn stand_by(
         ledger::describe_url(&url)
     );
     let (ledger, held) = tokio::select! {
-        taken = take_lease(&url, epoch, terms) => taken,
+        taken = take_lease(&url, epoch, terms, &standby.0) => taken,
         _ = shutdown.requested() => {
             println!("fleet: standby stopped on request — it held no lease");
             std::process::exit(0);
@@ -999,8 +1010,15 @@ async fn stand_by(
     Ok((Some(ledger), shutdown))
 }
 
-/// Reach the ledger at `url` and wait there until this run holds the lease.
-async fn take_lease(url: &str, epoch: Uuid, terms: LeaseTerms) -> (Ledger, lease::HeldLease) {
+/// Reach the ledger at `url` without migrating it, wait there until this run
+/// holds the lease, then migrate: a standby never changes the schema under the
+/// active fleet. `status` shows a standby too old to read the ledger.
+async fn take_lease(
+    url: &str,
+    epoch: Uuid,
+    terms: LeaseTerms,
+    status: &watch::Sender<RunState>,
+) -> (Ledger, lease::HeldLease) {
     let ledger = connect_until_reached(url).await;
     let held =
         lease::wait_for_lease(
@@ -1008,25 +1026,56 @@ async fn take_lease(url: &str, epoch: Uuid, terms: LeaseTerms) -> (Ledger, lease
             epoch,
             &ledger::host_name(),
             terms,
-            |holder| match holder {
-                Some(h) if !h.released => println!(
+            |event| match event {
+                lease::StandbyEvent::Holder(Some(h)) if !h.released => println!(
                     "fleet: standby — host {} holds the lease (generation {})",
                     h.host, h.generation
                 ),
-                Some(h) => println!("fleet: standby — host {} let the lease go", h.host),
-                None => {}
+                lease::StandbyEvent::Holder(Some(h)) => {
+                    println!("fleet: standby — host {} let the lease go", h.host);
+                }
+                lease::StandbyEvent::Holder(None) => {}
+                lease::StandbyEvent::Compat(ledger::Compat::TooOld { needs, reads }) => {
+                    eprintln!(
+                        "fleet: STANDBY CANNOT TAKE OVER — the ledger needs a fleet with migration \
+                     {needs}, this one reads up to {reads}; install the version the active fleet \
+                     runs (standby_incompatible)"
+                    );
+                    status.send_modify(|s| s.phase = BootPhase::StandbyIncompatible);
+                }
+                lease::StandbyEvent::Compat(ledger::Compat::Readable) => {
+                    status.send_modify(|s| s.phase = BootPhase::Standby);
+                }
             },
         )
         .await;
+    if let Err(e) = ledger.migrate().await {
+        eprintln!("fleet: took the lease but could not migrate the ledger ({e}); letting it go");
+        let _ = ledger.release_lease(epoch).await;
+        std::process::exit(1);
+    }
     (ledger, held)
 }
 
-/// Connect to the ledger at `url`, retrying until it answers.
+/// Reach the ledger at `url`, retrying until it answers. A ledger nobody has
+/// migrated yet is migrated here: there is no active fleet under it.
 async fn connect_until_reached(url: &str) -> Ledger {
     let mut delay = Duration::from_secs(1);
     let mut said = false;
     loop {
-        match Ledger::connect(url).await {
+        let reached = match Ledger::reach(url).await {
+            Ok(ledger) => match ledger.is_blank().await {
+                Ok(false) => Ok(ledger),
+                Ok(true) => ledger
+                    .migrate()
+                    .await
+                    .map(|()| ledger)
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            },
+            Err(e) => Err(e.to_string()),
+        };
+        match reached {
             Ok(ledger) => return ledger,
             Err(e) => {
                 if !said {

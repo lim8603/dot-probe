@@ -105,7 +105,13 @@ async fn migrations_create_the_ledger_tables() {
     .unwrap();
     assert_eq!(
         tables,
-        ["fleet_lease", "fleet_runs", "order_events", "orders"]
+        [
+            "compat",
+            "fleet_lease",
+            "fleet_runs",
+            "order_events",
+            "orders"
+        ]
     );
 }
 
