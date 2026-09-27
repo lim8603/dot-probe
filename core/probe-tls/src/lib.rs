@@ -36,6 +36,7 @@ pub mod grpc;
 pub mod issue;
 mod listener;
 mod material;
+pub mod role;
 
 pub use expiry::{WARN_WITHIN_DAYS, days_until_expiry};
 pub use listener::{PeerAddr, TlsListener};
@@ -45,3 +46,4 @@ pub use material::{
     rustls_client_config, rustls_server_config, server_transport, server_transport_from_paths,
     server_transport_with_client_ca,
 };
+pub use role::{ROLE_SOLUTION, carries_role};

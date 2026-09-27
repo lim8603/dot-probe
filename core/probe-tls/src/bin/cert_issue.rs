@@ -7,7 +7,8 @@
 //! probe-cert-issue --out deploy/certs --host probe.site.local --reissue   # rotate
 //! ```
 //!
-//! Output: `ca.crt`, `ca.key`, `server.crt`, `server.key`, `client.crt`, `client.key`.
+//! Output: `ca.crt`, `ca.key`, `server.crt`, `server.key`, `client.crt`, `client.key`,
+//! `solution-client.crt`, `solution-client.key`.
 //!
 //! `ca.key` is not a deployment artifact. It lands next to the other five, but the
 //! installation must move it away: whoever holds it can mint any identity for the site.
@@ -156,6 +157,19 @@ fn main() -> anyhow::Result<()> {
     write_pair(&args.out, "client", &client)?;
     println!("issued client      client.crt  ({} days)", args.leaf_days);
 
+    let solution_client = new_leaf(
+        &ca_cert_pem,
+        &ca_key_pem,
+        LeafKind::SolutionClient,
+        &[],
+        args.leaf_days,
+    )?;
+    write_pair(&args.out, "solution-client", &solution_client)?;
+    println!(
+        "issued solution    solution-client.crt  ({} days)",
+        args.leaf_days
+    );
+
     let dir = args.out.display();
     println!(
         "\nServers (each process that listens):\n\
@@ -163,8 +177,12 @@ fn main() -> anyhow::Result<()> {
          \x20 PROBE_TLS_KEY={dir}/server.key\n\
          \nFleet gRPC additionally, to require client certificates (mTLS):\n\
          \x20 PROBE_TLS_CLIENT_CA={dir}/ca.crt\n\
-         \nSolution, to reach Fleet over mTLS:\n\
+         \nSolution, to reach Fleet and its agents over mTLS (agents take an\n\
+         enrollment only from this certificate):\n\
          \x20 PROBE_TLS_CA={dir}/ca.crt\n\
+         \x20 PROBE_TLS_CLIENT_CERT={dir}/solution-client.crt\n\
+         \x20 PROBE_TLS_CLIENT_KEY={dir}/solution-client.key\n\
+         \nOther callers (order-sim, robots):\n\
          \x20 PROBE_TLS_CLIENT_CERT={dir}/client.crt\n\
          \x20 PROBE_TLS_CLIENT_KEY={dir}/client.key\n\
          \nBrowsers reach the web client over https, so ca.crt must be installed\n\

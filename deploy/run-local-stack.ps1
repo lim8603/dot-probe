@@ -206,7 +206,7 @@ Ok "OTA public key: $otaPub"
 # --- TLS material -----------------------------------------------------------
 $certs = Join-Path $repo "deploy\certs"
 if (-not $Plaintext) {
-    foreach ($f in @("ca.crt","server.crt","server.key","client.crt","client.key")) {
+    foreach ($f in @("ca.crt","server.crt","server.key","client.crt","client.key","solution-client.crt","solution-client.key")) {
         if (-not (Test-Path (Join-Path $certs $f))) {
             Die "missing deploy/certs/$f — issue certs: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --host localhost --host 127.0.0.1"
         }
@@ -229,10 +229,14 @@ function Launch($label, $exe, $envMap, $log) {
 $tlsServer = @{}
 $tlsFleet  = @{}
 $tlsClient = @{}
+$tlsSolutionClient = @{}
 if (-not $Plaintext) {
     $tlsServer = @{ PROBE_TLS_CERT = "$certs\server.crt"; PROBE_TLS_KEY = "$certs\server.key" }
     $tlsFleet  = @{ PROBE_TLS_CERT = "$certs\server.crt"; PROBE_TLS_KEY = "$certs\server.key"; PROBE_TLS_CLIENT_CA = "$certs\ca.crt" }
     $tlsClient = @{ PROBE_TLS_CA = "$certs\ca.crt"; PROBE_TLS_CLIENT_CERT = "$certs\client.crt"; PROBE_TLS_CLIENT_KEY = "$certs\client.key" }
+    # The Solution's own client identity: agents take an enrollment only from a
+    # certificate that names the Solution role (ADR-047 Am.2).
+    $tlsSolutionClient = @{ PROBE_TLS_CA = "$certs\ca.crt"; PROBE_TLS_CLIENT_CERT = "$certs\solution-client.crt"; PROBE_TLS_CLIENT_KEY = "$certs\solution-client.key" }
 }
 $scheme = if ($Plaintext) { "http" } else { "https" }
 
@@ -325,9 +329,9 @@ $solEnv = @{
     JWT_SECRET     = $jwt
     # Solution -> Fleet: InitFleet on solution start, SyncFleet on master-data
     # edits, and the OTA update notice. Under mTLS the client cert below is the
-    # service identity the fleet checks.
+    # service identity the fleet and the host agents check.
     FLEET_GRPC_URL = "$scheme`://127.0.0.1:21061"
-} + $tlsServer + $tlsClient
+} + $tlsServer + $tlsSolutionClient
 if (-not $Conduit) {
     # Solution -> order-sim SyncSimulation push (ADR-043): the Solution pushes a
     # Running(Simulation) solution's active scenario to the simulator.

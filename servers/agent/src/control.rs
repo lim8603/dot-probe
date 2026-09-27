@@ -316,7 +316,7 @@ fn accepted() -> Response<pb::ControlAck> {
     })
 }
 
-/// Metadata key carrying the calling server's id.
+/// Metadata key carrying the owner token the host handed its server.
 pub const OWNER_TOKEN_HEADER: &str = "probe-owner-token";
 
 /// The owner token a request carries.
@@ -325,6 +325,30 @@ fn owner_token<T>(request: &Request<T>) -> Option<&str> {
         .metadata()
         .get(OWNER_TOKEN_HEADER)
         .and_then(|v| v.to_str().ok())
+}
+
+/// Refuses an enrollment whose caller's certificate does not name the Solution role.
+///
+/// Every site service holds a certificate from the same CA — robots and fleets too — and a
+/// take-over needs no token, so without this any of them could move the host. Over plaintext
+/// (a development build) there is no certificate to judge.
+fn enroller_refusal<T>(request: &Request<T>) -> Option<Status> {
+    use tonic::transport::server::{TcpConnectInfo, TlsConnectInfo};
+    let tls = request
+        .extensions()
+        .get::<TlsConnectInfo<TcpConnectInfo>>()?;
+    let solution = tls.peer_certs().is_some_and(|certs| {
+        certs
+            .first()
+            .is_some_and(|c| probe_tls::carries_role(c, probe_tls::ROLE_SOLUTION))
+    });
+    (!solution).then(|| {
+        Status::permission_denied(format!(
+            "only a Solution server enrolls this host: the caller's certificate does not name \
+             {}",
+            probe_tls::ROLE_SOLUTION
+        ))
+    })
 }
 
 /// What the time service must show after a change for the change to count.
@@ -552,6 +576,9 @@ impl AgentControlService for AgentControl {
         &self,
         request: Request<pb::EnrollRequest>,
     ) -> Result<Response<pb::EnrollReply>, Status> {
+        if let Some(refusal) = enroller_refusal(&request) {
+            return Err(refusal);
+        }
         let same_host = same_host(request.remote_addr(), request.local_addr());
         let token = owner_token(&request).map(str::to_owned);
         let req = request.into_inner();

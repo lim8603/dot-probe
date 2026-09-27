@@ -563,7 +563,7 @@ cargo run -p probe-tls --bin probe-cert-issue -- \
 | `PROBE_TLS_CERT` / `PROBE_TLS_KEY` | 수신하는 모든 프로세스 | 이 서버의 신원 |
 | `PROBE_TLS_CLIENT_CA` | **Fleet** | 있으면 gRPC 가 **클라이언트 인증서를 요구**한다(mTLS, B30) |
 | `PROBE_TLS_CA` | Solution · order-sim | 상대 서버를 검증할 CA |
-| `PROBE_TLS_CLIENT_CERT` / `PROBE_TLS_CLIENT_KEY` | Solution · order-sim | 우리가 제시할 서비스 신원 |
+| `PROBE_TLS_CLIENT_CERT` / `PROBE_TLS_CLIENT_KEY` | Solution · order-sim · 로봇 | 우리가 제시할 서비스 신원 — **Solution 은 `solution-client.crt`**(아래) |
 
 Fleet 의 **WebSocket** 은 클라이언트 인증서를 요구하지 않는다 — 브라우저가 닿는
 표면이고, 운영자 신원은 서브프로토콜의 액세스 토큰(ADR-029)이 진다. TLS 는 바로
@@ -587,10 +587,18 @@ cargo run -p probe-fleet-server --features serve --bin fleet-serve
 # Solution / order-sim — 자기 표면은 TLS, Fleet 에는 클라이언트 인증서를 제시
 PROBE_TLS_CERT=deploy/certs/server.crt PROBE_TLS_KEY=deploy/certs/server.key \
 PROBE_TLS_CA=deploy/certs/ca.crt \
-PROBE_TLS_CLIENT_CERT=deploy/certs/client.crt PROBE_TLS_CLIENT_KEY=deploy/certs/client.key \
+PROBE_TLS_CLIENT_CERT=deploy/certs/solution-client.crt PROBE_TLS_CLIENT_KEY=deploy/certs/solution-client.key \
 FLEET_GRPC_URL=https://127.0.0.1:21061 \
 cargo run -p probe-solution-server --bin solution-serve
 ```
+
+order-sim 은 같은 자리에 `client.crt` / `client.key` 를 준다.
+
+**Solution 의 클라이언트 인증서는 따로다.** 사이트의 서비스는 모두 같은 CA 의 인증서를
+쥐므로(관제 · 로봇 포함) CA 서명만으로는 「우리 쪽 누군가」까지만 안다. 에이전트는
+등록(`Enroll` · 가져오기 포함)을 **Solution 역할을 적은 인증서**(`solution-client.crt` —
+URI SAN `urn:probe:role:solution`)에서만 받는다(ADR-047 Am.2). 옛 발급분에는 이 파일이
+없으니 `probe-cert-issue --reissue` 로 잎사귀를 다시 발급한다.
 
 `JWT_SECRET` 은 **32바이트 이상**이어야 한다(짧으면 기동 거부). 기동 배너가
 실제 스킴을 말한다 — `fleet gRPC on https://… | WebSocket on wss://…`.
