@@ -321,13 +321,15 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         return Ok(None);
     };
 
-    let Some(robot_configs) = own_roster(pool, solution_id).await? else {
+    // An empty roster still goes: the start is what gives the fleet its world,
+    // job templates and live layer, and puts it in service.
+    let robot_configs = own_roster(pool, solution_id).await?.unwrap_or_else(|| {
         tracing::warn!(
             solution = %solution_id,
-            "solution assigns no robot instances — nothing to commission"
+            "solution assigns no robot instances — the fleet starts with none declared"
         );
-        return Ok(Some(0));
-    };
+        Vec::new()
+    });
     let declared = robot_configs.len();
     // Job templates travel in the same handoff as the roster — no new direction.
     let job_templates = job_template_configs(pool).await?;
