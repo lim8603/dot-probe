@@ -813,6 +813,44 @@
           }
         }
       },
+      "DatabaseControl": {
+        "type": "object",
+        "description": "How a host's database is stopped, started, rewound and copied.\n\nEach command is a program and its arguments; empty takes the agent's default\n(`pg_ctl`, `pg_rewind`, `pg_basebackup` from `bin_dir`). The agent fills in\n`{data_dir}`, `{peer_url}` and `{bin_dir}`.",
+        "properties": {
+          "basebackup": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bin_dir": {
+            "type": "string",
+            "description": "Empty: found on PATH."
+          },
+          "data_dir": {
+            "type": "string",
+            "description": "Empty: the database's own `data_directory`."
+          },
+          "rewind": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stop": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "DeployRequest": {
         "type": "object",
         "required": [
@@ -1124,9 +1162,19 @@
           "held",
           "generation",
           "standby_db",
+          "db_a",
+          "db_b",
           "updated_at"
         ],
         "properties": {
+          "db_a": {
+            "$ref": "#/components/schemas/PairHostDatabase",
+            "description": "Host A's ledger database and whether its agent holds the role."
+          },
+          "db_b": {
+            "$ref": "#/components/schemas/PairHostDatabase",
+            "description": "Host B's, likewise."
+          },
           "generation": {
             "type": "integer",
             "format": "int64",
@@ -1352,6 +1400,22 @@
             "format": "int64",
             "description": "`clock.warn_ms`.",
             "minimum": 0
+          }
+        }
+      },
+      "HostDatabase": {
+        "type": "object",
+        "description": "One host's ledger database, as stored in `fleet_pairs.db_a` / `db_b`.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "control": {
+            "$ref": "#/components/schemas/DatabaseControl"
+          },
+          "url": {
+            "type": "string",
+            "description": "A `postgres://` or `postgresql://` URL with an account that may run\n`pg_rewind` against it, as the other host reaches it."
           }
         }
       },
@@ -2093,6 +2157,37 @@
             "items": {
               "$ref": "#/components/schemas/InstructionStep"
             }
+          }
+        }
+      },
+      "PairHostDatabase": {
+        "type": "object",
+        "description": "One host's ledger database in a pair, as a read shows it.",
+        "required": [
+          "taken"
+        ],
+        "properties": {
+          "database": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HostDatabase",
+                "description": "The setting, the URL's password shown as `***`; `None` = not set."
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the role is not held: the agent's refusal, an unreachable agent, or a\nsetting that is missing."
+          },
+          "taken": {
+            "type": "boolean",
+            "description": "The host's agent holds the role the current settings give. False while\neither host's database is not set."
           }
         }
       },
@@ -3301,6 +3396,32 @@
             "type": [
               "string",
               "null"
+            ]
+          }
+        }
+      },
+      "SetPairDatabases": {
+        "type": "object",
+        "description": "Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.\n\nReplaces both; an omitted host is cleared, and a host whose role was taken is\ntold to stop watching once neither is set. A URL sent back as a read shows it\n(password `***`) keeps the stored password.",
+        "properties": {
+          "a": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HostDatabase"
+              }
+            ]
+          },
+          "b": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HostDatabase"
+              }
             ]
           }
         }

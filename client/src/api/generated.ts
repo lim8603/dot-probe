@@ -422,6 +422,23 @@ export interface components {
             /** @description `true` when the source drawing's Y axis points down (screen convention). */
             y_axis_down: boolean;
         };
+        /**
+         * @description How a host's database is stopped, started, rewound and copied.
+         *
+         *     Each command is a program and its arguments; empty takes the agent's default
+         *     (`pg_ctl`, `pg_rewind`, `pg_basebackup` from `bin_dir`). The agent fills in
+         *     `{data_dir}`, `{peer_url}` and `{bin_dir}`.
+         */
+        DatabaseControl: {
+            basebackup?: string[];
+            /** @description Empty: found on PATH. */
+            bin_dir?: string;
+            /** @description Empty: the database's own `data_directory`. */
+            data_dir?: string;
+            rewind?: string[];
+            start?: string[];
+            stop?: string[];
+        };
         DeployRequest: {
             /**
              * @description Which OS build to deploy. Compatibility is decided by whether a build for that OS exists,
@@ -591,6 +608,10 @@ export interface components {
         };
         /** @description A redundant fleet pair and where its lease stands. */
         FleetPair: {
+            /** @description Host A's ledger database and whether its agent holds the role. */
+            db_a: components["schemas"]["PairHostDatabase"];
+            /** @description Host B's, likewise. */
+            db_b: components["schemas"]["PairHostDatabase"];
             /**
              * Format: int64
              * @description How many times the lease has changed hands.
@@ -699,6 +720,15 @@ export interface components {
              * @description `clock.warn_ms`.
              */
             warn_ms: number;
+        };
+        /** @description One host's ledger database, as stored in `fleet_pairs.db_a` / `db_b`. */
+        HostDatabase: {
+            control?: components["schemas"]["DatabaseControl"];
+            /**
+             * @description A `postgres://` or `postgresql://` URL with an account that may run
+             *     `pg_rewind` against it, as the other host reaches it.
+             */
+            url: string;
         };
         /** @description "This candidate may be that row", with the evidence. */
         HostMatch: {
@@ -1082,6 +1112,20 @@ export interface components {
         PackDetail: {
             pack: components["schemas"]["WorkInstructionPack"];
             steps: components["schemas"]["InstructionStep"][];
+        };
+        /** @description One host's ledger database in a pair, as a read shows it. */
+        PairHostDatabase: {
+            database?: null | components["schemas"]["HostDatabase"];
+            /**
+             * @description Why the role is not held: the agent's refusal, an unreachable agent, or a
+             *     setting that is missing.
+             */
+            error?: string | null;
+            /**
+             * @description The host's agent holds the role the current settings give. False while
+             *     either host's database is not set.
+             */
+            taken: boolean;
         };
         Payload: {
             /** Format: date-time */
@@ -1670,6 +1714,17 @@ export interface components {
         SetOverride: {
             enabled: boolean;
             reason?: string | null;
+        };
+        /**
+         * @description Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.
+         *
+         *     Replaces both; an omitted host is cleared, and a host whose role was taken is
+         *     told to stop watching once neither is set. A URL sent back as a read shows it
+         *     (password `***`) keeps the stored password.
+         */
+        SetPairDatabases: {
+            a?: null | components["schemas"]["HostDatabase"];
+            b?: null | components["schemas"]["HostDatabase"];
         };
         /**
          * @description Body of `PUT /users/{id}/password`: an administrator sets a new password.

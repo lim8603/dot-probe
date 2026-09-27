@@ -89,6 +89,8 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/host-clocks/sync", Tier::Administrator),
     ("POST", "/fleet-pairs", Tier::Administrator),
     ("DELETE", "/fleet-pairs/{id}", Tier::Administrator),
+    // Tells the pair's host agents to rewind their databases: the same rung as the pair.
+    ("PUT", "/fleet-pairs/{id}/databases", Tier::Administrator),
     ("PUT", "/equipments/{id}", Tier::Administrator),
     ("DELETE", "/equipments/{id}", Tier::Administrator),
     ("POST", "/equipment-types", Tier::Administrator),
