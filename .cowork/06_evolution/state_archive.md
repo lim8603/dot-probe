@@ -61,6 +61,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #228 | 2026-09-27 | 리뷰 005 처리(실결함 5 · 리스로 승격한 타임라인만 되감기) · 디자인 반입(34 회신) · B90 M4 콘솔 · 등록 신원 확인 · 승격이 시뮬레이터를 풂 · ADR-082 D8(솔루션 = 배경 하나 · 크로스맵 = 솔루션 사이 · 배경 ≠ 층) | — (본문 = project_state 최근 3) | session_2026-09-27_006.md |
 | #227 | 2026-09-27 | 리뷰 004 처리(짝의 리스 길이는 하나 · 감시자 입구 mTLS · 주석 흔적) · TASK-193 R11c 옛 주 DB 자동 복귀(에이전트 타임라인 판정 · 되감기 · Solution DB 역할 · `fleet_db_rejoined` · 드릴 30/30) · 에이전트 상태 파일 원자적 쓰기 · REQ-016 | — (본문 = project_state 최근 3) | session_2026-09-27_005.md |
 | #226 | 2026-09-27 | 디자인 반입(요청 33 · 32 맞춤 · 🧭 열셋) · 리뷰 003 처리(읽지 못한 주문 이중 정리 · 주석 · `serve` 없는 빌드) · TASK-193 R10b-2 관제 간 박동(드릴 13/13) · R11b 동기 목록 맞추기 · 전환 드릴 17/17 · 「DB 느리면 리스 잃음」 결함 · REQ-014 · 015 · B90 관제 짝 여럿 · R17 설명서(Master) | — (본문 = project_state 최근 3) | session_2026-09-27_004.md |
 | #225 | 2026-09-27 | TASK-193 R10 설계(§19 · R10a 지금 / R10b 감시자 리스는 R11 과 함께 · Master 승인) · R10a 멈춤 울타리(루프 박동 · 종료 코드 4) · 클라이언트 주소 둘(Solution · order-sim · 로봇 · 콘솔) · 드릴 `--builtin` 30/30 + 루프 멈춤 단계 · ADR-081 #225 개정(D8) | — (본문 = project_state 최근 3) | session_2026-09-27_003
@@ -5118,3 +5119,19 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### AI 핸드오프 메모 — #224
 
 - **#224 (2026-09-27)** — 리뷰 002 처리(실결함 3 · 옛 코드 실패 확인 R1 · R2) · TASK-193 R16 Done · R15 K4 뒷부분 Done · 모두 커밋(`[skip ci]` · 푸시 전). **다음 = TASK-193 R10 자동 전환**(Solution 감시자 리스 · 하트비트 망 둘) 또는 R5 드릴 · R9 배포 문서(K5 업데이트 순서 포함). 리뷰 클론 대기 = REQ-013(기준점 `3e9474ea`). 디자인 회신 대기 = 33(읽지 못한 주문 자리). **로컬 `deploy/certs` 는 `solution-client.crt` 가 필요하다**(`probe-cert-issue --reissue`) — 없으면 로컬 스택이 기동을 멈춘다.
+
+## #228 하베스트 이관분
+
+> project_state 최근 3 세션 규칙(R1)으로 #228 에 옮긴 #225 원문.
+
+### 핵심 필드 「상태」 칸 — #225
+
+**#225(2026-09-27)**: 뒤 조각(R11a · R10b-1) = Solution 단위 204 · 감시자 통합 2 · authz 전수 · fleet 감시자 2 · 원장 리스 7 · clippy(fleet + `test-support` · solution) `-D warnings` · R11a 드릴 16/16 / 앞 조각(R10a) = fleet 535 · Solution 395(`PROBE_REQUIRE_DB=1`) · probe-tls 14 · conduit · order-sim · fmt · clippy(fleet + `test-support` · solution · order-sim · tls · conduit) `-D warnings` · tsc -b · eslint · vitest(fleet 167) · R8 드릴 `--builtin` 30/30 · `external` 30/30 · 미푸시는 `[skip ci]` 로 푸시(10/1 리셋 뒤 첫 푸시는 마커 없이)
+
+### 현재 작업 스트림 — #225
+
+- **#225** — TASK-193 §19 R10 설계(실사: 방식 a 는 원장 리스가 이미 판정 · 주소는 모두 하나 · 리스 갱신이 별도 태스크라 멈춘 관제가 자리를 쥔다 · 방식 b 몫은 하나도 없다) → Master 「승인」 = R10a 지금 · R10b 는 R11 과 함께 · 주소 둘 규칙. **R10a** `cd75a3ea`(`LoopBeat` · 박동이 리스 절반 넘게 늦으면 `LoopStalled` → 종료 코드 4 · 루프가 닫히면 감시 밖 · `builtin` 수용) · `fdb27813`(`probe_tls::grpc::connect_first` · Solution · order-sim · 로봇 `CONDUIT_BROKER_ADDRS` · **콘솔 `VITE_FLEET_WS_URL` 목록 — 실사에서 빠졌던 네 번째 클라이언트**) · `d96b674d`(드릴 `--builtin` + 8단계 루프 멈춤 · fleet `test-support` 훅) · ADR-081 #225 개정(D8) · **방식 b** §20 · D9(Master 「권고대로」) · R11a `f2e561d1`(`r11_replication.py` 16/16) · R10b-1 `5fa752dc`(Solution 감시자 · 짝 표) · `2ce0dec2`(관제 `FLEET_HA_DB=replicated` · 승격 · `hold_lease` 일반화). 〔함정〕 `docker pause` 는 커널 소켓 버퍼가 WAL 을 받아 둔다(응답 전 쓰기가 살아남음 → 네트워크 떼기로 시험) · `wal_log_hints` 는 설정 파일에(`pg_rewind` 단독 모드 복구가 `-c` 를 안 읽음) · `wal_keep_size` · `--checkpoint=fast` · `AsyncFnMut` 퓨처는 `Send` 증명 불가 → `FnMut() -> Future` · 딱 100 줄이던 `main` 이 한 줄에 clippy `too_many_lines` · 드릴 파일 작업 사본 CRLF(속성 `eol=lf`)라 앵커 불일치 · `/status` 무거운 확인 칸은 R9 로 미룸.
+
+### AI 핸드오프 메모 — #225
+
+- **#225 (2026-09-27)** — TASK-193 R10a · R11a · R10b-1 Done(`cd75a3ea` · `fdb27813` · `d96b674d` · `f2e561d1` · `5fa752dc` · `2ce0dec2` · ADR-081 #225 개정 D8 · D9) · 거절 사유 `ExternalIdConflict`(`8c278264` · ADR-034 #225 개정) · 모두 커밋 · 푸시(`[skip ci]`). **다음 = 리뷰 003 처리부터**(`members/sage/reviews/review_2026-09-27_003.md` · GPT-6 · REQ-013 응답 — 읽지 못한 주문의 동시 수동 정리가 두 번 성공하는 결함 후보 등 · 지적마다 읽기 전용 검증 → 실결함은 테스트 먼저 실패 확인 → 처리 절) → **R10b-2**(관제 ↔ 관제 박동 — 대기도 ⓪ 에서 연다 · 주소 둘 · 활성은 감시자 · 상대 중 하나만 답해도 계속 · 대기는 활성 박동이 들리면 청하지 않음) → **R11b**(D-3 동기 목록 비우기 · 뒤처짐 보고 · 두 관제 + DB 둘 드릴 = `r11_replication.py` 환경 + R8 드릴) → R11c. 응답 못 받은 주문의 재전송은 ADR-077 원장이 이미 첫 수락 응답으로 답하고 있었다(R11a 기록의 「`DuplicateOrder` 거절」은 오기 · 정정) → 같은 번호 · 다른 내용의 거절 사유만 `ExternalIdConflict` 로 개정(ADR-034 #225 · proto `rejection_reason`). 드릴 = `python deploy/drills/r8_redundancy.py [--builtin]`(8단계 = 루프 멈춤 · `test-support` 빌드를 드릴이 스스로 한다). 리뷰 클론 대기 없음(REQ-013 보고서 도착 · 미처리). 디자인 회신 대기 = 33.
