@@ -1,4 +1,4 @@
-//! A booted fleet asks Solution for its handover (TASK-193 ②), and notes its
+//! A booted fleet asks Solution for its handover, and notes its
 //! service on its run record so the next boot knows whom to ask for.
 
 use std::time::Duration;

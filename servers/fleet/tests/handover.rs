@@ -1,4 +1,4 @@
-//! A booted fleet asks Solution for its handover (TASK-193 R3), against a
+//! A booted fleet asks Solution for its handover, against a
 //! stand-in Solution on a real socket: the request carries the run's epoch and
 //! the solution its previous run served, and an answer of "nothing runs" stands
 //! the fleet released and opens its intake.

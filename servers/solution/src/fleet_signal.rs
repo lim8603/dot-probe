@@ -58,7 +58,7 @@ impl FleetSignalService for FleetSignal {
         }))
     }
 
-    /// A booted fleet asks for its handover (TASK-193): `InitFleet` goes out
+    /// A booted fleet asks for its handover: `InitFleet` goes out
     /// before the answer does. `UNAVAILABLE` when it did not get through — the
     /// fleet asks again.
     async fn request_handover(

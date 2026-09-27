@@ -32,7 +32,7 @@
 //! only, for development.
 //!
 //! `FLEET_HA=external` makes this fleet one of a redundant pair on one ledger
-//! (TASK-193): it boots into standby, serving only `GET /status`, until it takes
+//! (ADR-081): it boots into standby, serving only `GET /status`, until it takes
 //! the ledger's active lease, and it exits the moment it cannot keep that lease,
 //! so two fleets never drive robots at once. Submit an order with grpcurl on a
 //! plaintext build, e.g.:

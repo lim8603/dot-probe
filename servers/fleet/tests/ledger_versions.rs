@@ -1,5 +1,4 @@
-//! Two fleets of different versions on one ledger (TASK-193 §18 · ADR-077
-//! Amendment 1): the ledger stays readable one version back, and a fleet that
+//! Two fleets of different versions on one ledger (ADR-077): the ledger stays readable one version back, and a fleet that
 //! cannot read it says so instead of taking over.
 //!
 //! Each test gets a database of its own beside `TEST_FLEET_DATABASE_URL`, so a

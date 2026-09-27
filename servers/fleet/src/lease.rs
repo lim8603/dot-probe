@@ -1,4 +1,4 @@
-//! The active lease of a redundant pair (TASK-193 R7).
+//! The active lease of a redundant pair. See ADR-081 D7.
 //!
 //! Two fleets that share one ledger never drive robots at once: only the one
 //! holding the lease runs, and the other waits in standby. No wall clock

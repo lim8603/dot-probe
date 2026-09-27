@@ -1,4 +1,4 @@
-//! Each host told what to do for time, and "sync all" (ADR-080 · TASK-194 T3c · T3d).
+//! Each host told what to do for time, and "sync all" (ADR-080).
 //!
 //! Real agents with a recording time backend: nothing here touches this machine's clock
 //! settings. One test on a database of its own: the server id rides every agent call from a

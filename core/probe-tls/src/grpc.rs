@@ -75,7 +75,7 @@ fn addresses(list: &str) -> impl Iterator<Item = &str> {
 /// Connects to the first of `list` that takes the connection, waiting at most
 /// `connect_timeout` on each. `list` is one endpoint URL, or a redundant fleet
 /// pair's two separated by commas: only the active fleet listens, so whichever
-/// answers is the fleet (TASK-193 R10a).
+/// answers is the fleet.
 ///
 /// The channel keeps that one address. A caller that loses it connects again
 /// through here to reach the other.

@@ -151,7 +151,7 @@ describe('connectFleetSocket', () => {
     cleanup();
   });
 
-  /** A redundant pair: only the active fleet serves `/ws` (TASK-193 R10a). */
+  /** A redundant pair: only the active fleet serves `/ws`. */
   it('moves to the other fleet when a socket closes without opening, and stays on one that opened', () => {
     const pair = ['ws://fleet-a.test/ws', 'ws://fleet-b.test/ws'];
     const cleanup = connectFleetSocket(dispatch, pair, () => 'tok-1');

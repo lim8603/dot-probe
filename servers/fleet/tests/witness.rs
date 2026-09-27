@@ -1,5 +1,5 @@
-//! A replicated pair's lease at Solution, from the fleet's side (TASK-193 R10b ·
-//! ADR-081 D9): a fleet claims only while it can read the ledger, waits out
+//! A replicated pair's lease at Solution, from the fleet's side (ADR-081
+//! D9): a fleet claims only while it can read the ledger, waits out
 //! refusals, reports its standby database with every renewal, hears a refused
 //! renewal as the lease taken and gives the lease up in time when the witness
 //! stops answering — unless the other fleet of the pair still gives it its vote

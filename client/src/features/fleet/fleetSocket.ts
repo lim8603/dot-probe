@@ -7,7 +7,7 @@ const RECONNECT_DELAY_MS = 2000;
 
 /**
  * Reads the Fleet WS URLs: one, or a redundant pair's two separated by commas (only the active fleet
- * serves `/ws`, so whichever answers is the fleet — TASK-193 R10a). Blank means a local fleet-serve.
+ * serves `/ws`, so whichever answers is the fleet). Blank means a local fleet-serve.
  */
 export function parseFleetWsUrls(raw: string | undefined): string[] {
   const urls = (raw ?? '')

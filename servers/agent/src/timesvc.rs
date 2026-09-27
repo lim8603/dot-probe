@@ -1,4 +1,4 @@
-//! Pointing the OS time service where the server says (ADR-080 · TASK-194 T3b).
+//! Pointing the OS time service where the server says (ADR-080).
 //!
 //! The agent does not discipline the clock itself: chrony (Linux) and w32time (Windows) slew,
 //! step and learn the drift. The agent only writes their configuration, asks for an immediate

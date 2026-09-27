@@ -258,7 +258,7 @@ fn footprint_mm(side: Option<i32>) -> u32 {
 /// Dial the fleet, with a bounded wait per address.
 ///
 /// `addresses` is `FLEET_GRPC_URL`: one address, or a redundant pair's two
-/// separated by commas (TASK-193 R10a). Only the active fleet listens, so the
+/// separated by commas. Only the active fleet listens, so the
 /// first address that takes the connection is the fleet.
 async fn connect(addresses: &str) -> Result<FleetServiceClient<tonic::transport::Channel>, String> {
     // `probe_tls::grpc` decides TLS from the environment, so the Solution and

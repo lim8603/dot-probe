@@ -1,4 +1,4 @@
-//! The active lease of a redundant pair against a real ledger (TASK-193 R7):
+//! The active lease of a redundant pair against a real ledger:
 //! two runs on one ledger never both hold it, whatever the database's clock does.
 //!
 //! Gated like `ledger_schema.rs`: `TEST_FLEET_DATABASE_URL` (a `_test`

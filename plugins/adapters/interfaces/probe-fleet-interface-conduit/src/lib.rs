@@ -987,7 +987,7 @@ impl MqttConduitRobot {
     }
 
     /// Like [`serve`](Self::serve), over mTLS when `tls` is given, to the first
-    /// of `brokers` (a redundant fleet pair's two, TASK-193 W4). Only the active
+    /// of `brokers` (a redundant fleet pair's two). Only the active
     /// fleet opens its broker, so when the connection drops the robot dials the
     /// next broker in turn until one takes it.
     ///

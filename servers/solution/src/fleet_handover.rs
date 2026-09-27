@@ -1,4 +1,4 @@
-//! Answering a booted fleet's `RequestHandover` (TASK-193).
+//! Answering a booted fleet's `RequestHandover`.
 //!
 //! A fleet remembers no world, roster or job templates across a restart, and
 //! Solution owns them, so every boot asks for them. The fleet names the solution

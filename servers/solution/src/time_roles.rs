@@ -1,4 +1,4 @@
-//! Telling each host what to do for time, and syncing them all at once (ADR-080 · TASK-194 T3c).
+//! Telling each host what to do for time, and syncing them all at once (ADR-080).
 //!
 //! The server's own host serves NTP and follows the site NTP (`clock.source = ntp`) or its own
 //! clock (`self`); every other host the server keeps follows the server's host and nothing

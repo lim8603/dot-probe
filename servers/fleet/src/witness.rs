@@ -1,5 +1,5 @@
-//! The active lease of a pair that keeps two databases, held at Solution
-//! (TASK-193 R10b · ADR-081 D9).
+//! The active lease of a pair that keeps two databases, held at Solution.
+//! See ADR-081 D9.
 //!
 //! With `FLEET_HA_DB=replicated` each fleet writes its own ledger database, the
 //! primary streaming synchronously to the other host's. A lease row in either

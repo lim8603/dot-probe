@@ -1,4 +1,4 @@
-//! Agent host clocks against this server's (TASK-194 T1).
+//! Agent host clocks against this server's.
 //!
 //! **A real agent is served.** Solution reads its clock over the control surface,
 //! stores the reading and judges it against the tolerance setting. The agent

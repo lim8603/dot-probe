@@ -1,4 +1,4 @@
-//! `/fleet-pairs`: redundant fleet pairs this server witnesses (TASK-193 R10b · ADR-081 D9).
+//! `/fleet-pairs`: redundant fleet pairs this server witnesses. See ADR-081 D9.
 //!
 //! A pair names its two hosts; [`crate::fleet_witness`] refuses a lease to any
 //! other host. Reads are open like the other master data; creating and removing

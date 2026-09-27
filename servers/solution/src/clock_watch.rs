@@ -1,4 +1,4 @@
-//! Reads every agent host's clock against this server's (TASK-194 T1).
+//! Reads every agent host's clock against this server's.
 //!
 //! Four stamps, the NTP way: this server's send (`t1`) and receive (`t4`), the host's
 //! arrival (`t2`) and reply (`t3`). `t4` is `t1` plus the monotonic time the call took,

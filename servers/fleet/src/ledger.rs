@@ -180,7 +180,7 @@ impl Ledger {
     }
 
     /// Promote this database when it is a standby: the fleet of a replicated pair
-    /// that took the lease writes its own database (TASK-193 §20 D-2). `true`
+    /// that took the lease writes its own database (ADR-081 D9). `true`
     /// when it was promoted.
     ///
     /// # Errors
@@ -619,7 +619,7 @@ impl Ledger {
     }
 }
 
-/// The run before this one, as the ledger holds it (TASK-193).
+/// The run before this one, as the ledger holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviousRun {
     /// Its epoch.
@@ -640,7 +640,7 @@ pub struct PreviousRun {
     pub idle_ms: i64,
 }
 
-/// What a run notes about its service as it changes (TASK-193): the next boot
+/// What a run notes about its service as it changes: the next boot
 /// asks for its handover by it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServiceNote {

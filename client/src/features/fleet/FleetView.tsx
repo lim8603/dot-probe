@@ -337,7 +337,7 @@ export default function FleetView() {
   const [held, setHeld] = useState<HeldMission[] | null>(null);
   // A reserved world swap and what it waits on (ADR-039 Amendment 4); null = none known.
   const [world, setWorld] = useState<WorldSwapStatus | null>(null);
-  // Where the fleet run stands (TASK-193): while it stops it refuses new orders.
+  // Where the fleet run stands: while it stops it refuses new orders.
   const [runPhase, setRunPhase] = useState<FleetRunStatus['phase'] | null>(null);
   // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
   // overwrite newer counts, so each request is numbered and only the latest is applied.
