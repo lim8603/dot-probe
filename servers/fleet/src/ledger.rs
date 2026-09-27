@@ -205,6 +205,43 @@ impl Ledger {
         }
     }
 
+    /// Record that the fleet of run `epoch`, holding lease `generation` on `host`,
+    /// writes this database on its current timeline: the other host's agent
+    /// rewinds its own database onto this one only then (ADR-081 D9). `false`
+    /// when the ledger has no `db_promotions` table yet — migrate, then record.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn record_promotion(
+        &self,
+        host: &str,
+        epoch: Uuid,
+        generation: i64,
+    ) -> Result<bool, sqlx::Error> {
+        let present: bool =
+            sqlx::query_scalar("SELECT to_regclass('ledger.db_promotions') IS NOT NULL")
+                .fetch_one(&self.pool)
+                .await?;
+        if !present {
+            return Ok(false);
+        }
+        // The timeline as the agent reads it: the first eight hex digits of the
+        // current WAL file, which move to the new timeline the moment it is promoted.
+        sqlx::query(
+            "INSERT INTO ledger.db_promotions (timeline, host, epoch, generation)
+             VALUES (('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::bigint,
+                     $1, $2, $3)
+             ON CONFLICT (timeline) DO NOTHING",
+        )
+        .bind(host)
+        .bind(epoch)
+        .bind(generation)
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
+    }
+
     /// Whether this build can read the ledger. One from before the `compat`
     /// table is read as readable.
     ///

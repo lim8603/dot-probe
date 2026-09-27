@@ -10,8 +10,12 @@
 //!
 //! `pg_promote()` starts a new timeline, so the promoted database's timeline is
 //! past the old primary's. Both primaries and the other one's timeline ahead is
-//! the old primary's mark. Equal timelines with both primaries means both were
-//! promoted — a real split no machine should settle — and the agent only says so.
+//! the old primary's mark — but only when the fleet that took the lease did the
+//! promoting, which it records in `ledger.db_promotions`. A database promoted by
+//! anything else may be past a primary that is still written, and rewinding that
+//! one would drop commits somebody was told about; the agent only says so, as it
+//! does for equal timelines with both primaries (both were promoted — a real
+//! split no machine should settle).
 //!
 //! Rewinding drops what the old primary wrote past the divergence. With
 //! synchronous replication those are only writes nobody was told were committed,
@@ -124,6 +128,8 @@ pub struct Side {
     pub timeline: u32,
     /// Where a primary's WAL has got to; read on a primary only.
     pub end_lsn: u64,
+    /// The fleet that took the lease recorded its timeline; read on a primary only.
+    pub promoted_by_lease: bool,
 }
 
 /// What the two databases come to.
@@ -132,8 +138,17 @@ pub enum Judgement {
     /// Nothing for this host to do: a standby already, the newer primary, or a
     /// database that did not answer.
     Keep,
-    /// This database is the old primary: the other was promoted past it.
+    /// This database is the old primary: the fleet that took the lease promoted
+    /// the other past it.
     OldPrimary {
+        /// This database's timeline.
+        from: u32,
+        /// The other's.
+        to: u32,
+    },
+    /// The other was promoted past this one, but not by the fleet that took the
+    /// lease: this one may still be written.
+    Unexplained {
         /// This database's timeline.
         from: u32,
         /// The other's.
@@ -153,7 +168,11 @@ pub fn judge(local: Option<Side>, peer: Option<Side>) -> Judgement {
     match (local, peer) {
         (Some(l), Some(p)) if !l.in_recovery && !p.in_recovery => {
             match p.timeline.cmp(&l.timeline) {
-                std::cmp::Ordering::Greater => Judgement::OldPrimary {
+                std::cmp::Ordering::Greater if p.promoted_by_lease => Judgement::OldPrimary {
+                    from: l.timeline,
+                    to: p.timeline,
+                },
+                std::cmp::Ordering::Greater => Judgement::Unexplained {
                     from: l.timeline,
                     to: p.timeline,
                 },
@@ -166,6 +185,12 @@ pub fn judge(local: Option<Side>, peer: Option<Side>) -> Judgement {
         _ => Judgement::Keep,
     }
 }
+
+/// How many times longer a [`Judgement::Unexplained`] must hold than the
+/// others: the fleet records its promotion right after it, or after migrating a
+/// ledger that had no record table yet, and a legitimate failover should not
+/// read as an unexplained one in between.
+pub const UNEXPLAINED_HOLD: u32 = 12;
 
 /// Acts on a judgement only once it held for `needed` checks in a row: a
 /// database read in the moment of a promotion can look either way.
@@ -195,7 +220,11 @@ impl Streak {
             self.last = now;
             self.count = 1;
         }
-        (now != Judgement::Keep && self.count >= self.needed).then_some(now)
+        let needed = match now {
+            Judgement::Unexplained { .. } => self.needed.saturating_mul(UNEXPLAINED_HOLD),
+            _ => self.needed,
+        };
+        (now != Judgement::Keep && self.count >= needed).then_some(now)
     }
 }
 
@@ -246,6 +275,19 @@ pub struct Rejoined {
 }
 
 impl Rejoined {
+    /// Two databases left to a person: nothing was rewound, and `detail` says why.
+    #[must_use]
+    pub fn unsettled(timeline_from: u32, timeline_to: u32, detail: String) -> Self {
+        Self {
+            how: "failed",
+            timeline_from,
+            timeline_to,
+            diverged_lsn: None,
+            old_end_lsn: None,
+            detail,
+        }
+    }
+
     /// WAL the old primary had past the divergence, when both ends are known.
     #[must_use]
     pub fn discarded_bytes(&self) -> Option<u64> {
@@ -345,6 +387,7 @@ mod tests {
             in_recovery: false,
             timeline,
             end_lsn: 0,
+            promoted_by_lease: true,
         }
     }
 
@@ -353,6 +396,7 @@ mod tests {
             in_recovery: true,
             timeline: 0,
             end_lsn: 0,
+            promoted_by_lease: false,
         }
     }
 
@@ -391,6 +435,24 @@ mod tests {
             Judgement::Keep,
             "this one did not answer"
         );
+    }
+
+    #[test]
+    fn a_primary_is_rewound_only_onto_one_the_lease_promoted() {
+        let promoted_by_hand = Side {
+            promoted_by_lease: false,
+            ..primary(2)
+        };
+        assert_eq!(
+            judge(Some(primary(1)), Some(promoted_by_hand)),
+            Judgement::Unexplained { from: 1, to: 2 }
+        );
+        let mut streak = Streak::new(2);
+        let unexplained = Judgement::Unexplained { from: 1, to: 2 };
+        for _ in 1..2 * UNEXPLAINED_HOLD {
+            assert_eq!(streak.observe(unexplained), None);
+        }
+        assert_eq!(streak.observe(unexplained), Some(unexplained));
     }
 
     #[test]

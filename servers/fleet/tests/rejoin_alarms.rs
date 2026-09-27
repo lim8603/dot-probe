@@ -1,6 +1,8 @@
 //! Rejoins a host agent records in the ledger become alarms of the active fleet,
-//! once each, against a real ledger: a row is marked only after its alarm went
-//! out, so a second pass raises nothing again. See ADR-081 D9.
+//! once each, against a real ledger: a row is marked only after the fleet loop
+//! raised its alarm, so a second pass raises nothing again and a loop that ended
+//! first leaves the row to the next pass. The promotion record the other host's
+//! agent rewinds against is written once per timeline. See ADR-081 D9.
 //!
 //! Gated like `ledger_schema.rs`: `TEST_FLEET_DATABASE_URL` (a `_test` database)
 //! or skip, and `PROBE_REQUIRE_DB` turns a skip into a failure.
@@ -59,20 +61,53 @@ async fn each_recorded_rejoin_raises_one_alarm() {
     .await
     .unwrap();
 
+    let unalarmed = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM ledger.db_rejoins WHERE host = $1 AND alarmed_at IS NULL",
+        )
+        .bind(&host)
+        .fetch_one(ledger.pool())
+        .await
+        .unwrap()
+    };
+
     let (tx, mut rx) = mpsc::channel(8);
     replication::spawn_rejoin_alarms(ledger.clone(), tx, Duration::from_millis(100));
     let mut raised = Vec::new();
+    let mut dropped_once = false;
     while raised.len() < 2 {
         let command = tokio::time::timeout(Duration::from_secs(5), rx.recv())
             .await
             .expect("an alarm within the period")
             .expect("the task runs");
-        if let ServerCommand::FleetAlarm((code, _, params)) = command {
-            assert_eq!(code, DB_REJOINED_CODE);
-            if params["host"] == host {
-                raised.push(params);
-            }
+        let ServerCommand::FleetAlarm {
+            alarm: (code, _, params),
+            raised: ack,
+        } = command
+        else {
+            continue;
+        };
+        assert_eq!(code, DB_REJOINED_CODE);
+        let ack = ack.expect("a rejoin alarm asks to hear it was raised");
+        if params["host"] != host {
+            let _ = ack.send(());
+            continue;
         }
+        // Handed over but not raised yet: the row is not marked.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(unalarmed().await, 2 - i64::try_from(raised.len()).unwrap());
+        if !dropped_once {
+            // The loop ended before raising it: the row stays for the next
+            // active fleet's pass.
+            dropped_once = true;
+            drop(ack);
+            let (next, next_rx) = mpsc::channel(8);
+            replication::spawn_rejoin_alarms(ledger.clone(), next, Duration::from_millis(100));
+            rx = next_rx;
+            continue;
+        }
+        let _ = ack.send(());
+        raised.push(params);
     }
     assert_eq!(raised[0]["how"], "rewind");
     assert_eq!(raised[0]["bytes"], "256");
@@ -87,12 +122,36 @@ async fn each_recorded_rejoin_raises_one_alarm() {
             .is_err(),
         "a rejoin is alarmed once"
     );
-    let left: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM ledger.db_rejoins WHERE host = $1 AND alarmed_at IS NULL",
-    )
-    .bind(&host)
-    .fetch_one(ledger.pool())
-    .await
-    .unwrap();
-    assert_eq!(left, 0);
+    assert_eq!(unalarmed().await, 0);
+}
+
+#[tokio::test]
+async fn a_promotion_is_recorded_once_per_timeline() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let ledger = Ledger::connect(&url).await.expect("ledger");
+    assert!(
+        ledger
+            .record_promotion("promoted-a", Uuid::new_v4(), 7)
+            .await
+            .unwrap()
+    );
+    let row = || async {
+        sqlx::query_as::<_, (String, Uuid, i64)>(
+            "SELECT host, epoch, generation FROM ledger.db_promotions
+              WHERE timeline = ('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::bigint",
+        )
+        .fetch_one(ledger.pool())
+        .await
+        .expect("this timeline is recorded")
+    };
+    let first = row().await;
+    assert!(
+        ledger
+            .record_promotion("promoted-b", Uuid::new_v4(), 8)
+            .await
+            .unwrap()
+    );
+    assert_eq!(row().await, first, "the first record of a timeline stays");
 }

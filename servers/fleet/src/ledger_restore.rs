@@ -463,7 +463,10 @@ pub async fn restore_then_open(
             {
                 tracing::warn!("{message}");
                 let _ = commands
-                    .send(ServerCommand::FleetAlarm((code, message, params)))
+                    .send(ServerCommand::FleetAlarm {
+                        alarm: (code, message, params),
+                        raised: None,
+                    })
                     .await;
             }
         }
@@ -478,7 +481,10 @@ pub async fn restore_then_open(
                 {
                     tracing::warn!("{message}");
                     let _ = commands
-                        .send(ServerCommand::FleetAlarm((code, message, params)))
+                        .send(ServerCommand::FleetAlarm {
+                            alarm: (code, message, params),
+                            raised: None,
+                        })
                         .await;
                 }
                 quarantine_late(&ledger, &commands, epoch).await;
@@ -515,7 +521,10 @@ async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>
                 tracing::warn!("order ledger: the held orders were not written yet: {e}");
             }
             let _ = commands
-                .send(ServerCommand::FleetAlarm((code, message, params)))
+                .send(ServerCommand::FleetAlarm {
+                    alarm: (code, message, params),
+                    raised: None,
+                })
                 .await;
         }
         Ok(None) => {}

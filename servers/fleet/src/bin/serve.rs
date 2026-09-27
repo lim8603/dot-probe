@@ -1194,11 +1194,19 @@ async fn take_lease(
                 std::process::exit(1);
             }
         }
-        // Before the migration commits: a list naming a standby that is not there
-        // would hold it forever.
-        if let Some(guard) = SYNC_GUARD.get() {
-            guard.release_if_alone(&ledger).await;
+        // Before anything commits: a list naming a standby that is not there
+        // would hold every commit, the migration's and the record's, forever.
+        if let Some(guard) = SYNC_GUARD.get()
+            && let Err(e) = guard.release_if_alone(&ledger).await
+        {
+            eprintln!(
+                "fleet: took the lease but could not release the synchronous standby list ({e}); \
+                 letting it go"
+            );
+            let _ = witness.release(epoch).await;
+            std::process::exit(1);
         }
+        promoted_by_lease(&ledger, epoch, &held, witness, false).await;
         held
     } else {
         lease::wait_for_lease(
@@ -1238,7 +1246,43 @@ async fn take_lease(
         }
         std::process::exit(1);
     }
+    if let Some(witness) = witness {
+        promoted_by_lease(&ledger, epoch, &held, witness, true).await;
+    }
     (ledger, held)
+}
+
+/// Record in a replicated pair's database that this run's lease wrote its
+/// timeline, so the other host's agent may rewind its old primary onto it. A
+/// ledger without the table yet is recorded after the migration (`migrated`);
+/// a fleet that cannot record lets the lease go, since the other host's
+/// database would then never rejoin.
+async fn promoted_by_lease(
+    ledger: &Ledger,
+    epoch: Uuid,
+    held: &lease::HeldLease,
+    witness: &Witness,
+    migrated: bool,
+) {
+    match ledger
+        .record_promotion(&ledger::host_name(), epoch, held.generation)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) if !migrated => {}
+        Ok(false) => {
+            eprintln!("fleet: the migrated ledger has no db_promotions table; letting it go");
+            let _ = witness.release(epoch).await;
+            std::process::exit(1);
+        }
+        Err(e) => {
+            eprintln!(
+                "fleet: took the lease but could not record the promotion ({e}); letting it go"
+            );
+            let _ = witness.release(epoch).await;
+            std::process::exit(1);
+        }
+    }
 }
 
 /// Wait at `witness` for the lease, asking only while this build can read the

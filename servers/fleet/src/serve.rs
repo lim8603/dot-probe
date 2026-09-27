@@ -62,8 +62,6 @@ pub enum ServerCommand {
         /// Reply channel.
         reply: oneshot::Sender<()>,
     },
-    /// Raise an alarm about the fleet itself (a run that ended unclean, found
-    /// when the ledger answered after boot).
     /// Hold apart the orders the runs before kept dying with, found once the
     /// ledger answered after boot.
     Quarantine {
@@ -72,7 +70,14 @@ pub enum ServerCommand {
         /// Their ledger rows once held, for the caller to write before intake opens.
         reply: oneshot::Sender<Vec<crate::fleet_core::OrderLedgerRow>>,
     },
-    FleetAlarm(crate::fleet_core::FleetAlarmText),
+    /// Raise an alarm about the fleet itself.
+    FleetAlarm {
+        /// Code, message and parameters.
+        alarm: crate::fleet_core::FleetAlarmText,
+        /// Answered once the loop has raised it, for a caller that records that
+        /// it did; a closed channel means the loop ended first.
+        raised: Option<oneshot::Sender<()>>,
+    },
     /// Clear a fleet alarm whose condition is over.
     ClearFleetAlarm(&'static str),
     /// Submit a mission; replies the new mission id or an error string.
@@ -998,6 +1003,17 @@ fn apply_world_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     }
 }
 
+fn raise_fleet_alarm(
+    runtime: &mut FleetRuntime,
+    alarm: crate::fleet_core::FleetAlarmText,
+    raised: Option<oneshot::Sender<()>>,
+) {
+    runtime.raise_fleet_alarm(alarm);
+    if let Some(raised) = raised {
+        let _ = raised.send(());
+    }
+}
+
 async fn apply_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
@@ -1048,7 +1064,7 @@ async fn apply_command(
             runtime.restore(*snapshot);
             let _ = reply.send(());
         }
-        ServerCommand::FleetAlarm(alarm) => runtime.raise_fleet_alarm(alarm),
+        ServerCommand::FleetAlarm { alarm, raised } => raise_fleet_alarm(runtime, alarm, raised),
         ServerCommand::ClearFleetAlarm(code) => runtime.clear_fleet_alarm(code),
         ServerCommand::Quarantine { orders, reply } => {
             let _ = reply.send(runtime.quarantine_for_ledger(&orders));

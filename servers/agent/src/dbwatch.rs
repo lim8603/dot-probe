@@ -5,9 +5,11 @@
 //!
 //! The rejoin runs stop → rewind → start, and when the rewind fails a fresh copy
 //! instead. It is recorded on the new primary (`ledger.db_rejoins`), where the
-//! active fleet raises the alarm. A rejoin that fails is recorded once and not
-//! tried again until the role is set again: retrying every few seconds would
-//! only stop and start the database over and over.
+//! active fleet raises the alarm; a record that could not be written is tried
+//! again every check, since the database it tells about has moved on and will
+//! not be judged the same way again. A rejoin that fails is not tried again
+//! until the role is set again: retrying every few seconds would only stop and
+//! start the database over and over.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -94,31 +96,44 @@ impl RoleCell {
     }
 }
 
-/// Reads one database: recovery, and on a primary its timeline and WAL end.
+/// Reads one database: recovery, and on a primary its timeline, WAL end and
+/// whether the fleet that took the lease recorded that timeline.
 async fn read_side(url: &str) -> Option<Side> {
     let read = async {
         let mut conn = sqlx::PgConnection::connect(url).await?;
-        let row: (bool, Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT pg_is_in_recovery(),
-                    CASE WHEN pg_is_in_recovery() THEN NULL
-                         ELSE pg_walfile_name(pg_current_wal_lsn()) END,
-                    CASE WHEN pg_is_in_recovery() THEN NULL
-                         ELSE pg_current_wal_insert_lsn()::text END",
-        )
-        .fetch_one(&mut conn)
-        .await?;
+        let (in_recovery, walfile, end, recorded): (bool, Option<String>, Option<String>, bool) =
+            sqlx::query_as(
+                "SELECT pg_is_in_recovery(),
+                        CASE WHEN pg_is_in_recovery() THEN NULL
+                             ELSE pg_walfile_name(pg_current_wal_lsn()) END,
+                        CASE WHEN pg_is_in_recovery() THEN NULL
+                             ELSE pg_current_wal_insert_lsn()::text END,
+                        to_regclass('ledger.db_promotions') IS NOT NULL",
+            )
+            .fetch_one(&mut conn)
+            .await?;
+        let timeline = walfile
+            .as_deref()
+            .and_then(dbrole::timeline_of_walfile)
+            .unwrap_or(0);
+        let promoted_by_lease = !in_recovery
+            && recorded
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM ledger.db_promotions WHERE timeline = $1)",
+            )
+            .bind(i64::from(timeline))
+            .fetch_one(&mut conn)
+            .await?;
         let _ = conn.close().await;
-        Ok::<_, sqlx::Error>(row)
+        Ok::<_, sqlx::Error>(Side {
+            in_recovery,
+            timeline,
+            end_lsn: end.as_deref().and_then(dbrole::parse_lsn).unwrap_or(0),
+            promoted_by_lease,
+        })
     };
     match tokio::time::timeout(READ_TIMEOUT, read).await {
-        Ok(Ok((in_recovery, walfile, end))) => Some(Side {
-            in_recovery,
-            timeline: walfile
-                .as_deref()
-                .and_then(dbrole::timeline_of_walfile)
-                .unwrap_or(0),
-            end_lsn: end.as_deref().and_then(dbrole::parse_lsn).unwrap_or(0),
-        }),
+        Ok(Ok(side)) => Some(side),
         Ok(Err(e)) => {
             tracing::debug!("database watch: could not read a database: {e}");
             None
@@ -295,6 +310,38 @@ async fn record(peer_url: &str, host: &str, rejoined: &Rejoined) -> Result<(), S
     }
 }
 
+/// Records waiting to be written, each to the database it belongs on.
+#[derive(Debug, Default)]
+struct Unwritten {
+    records: Vec<(String, Rejoined)>,
+}
+
+impl Unwritten {
+    fn push(&mut self, url: &str, rejoined: Rejoined) {
+        self.records.push((url.to_owned(), rejoined));
+    }
+
+    /// Writes every record with `write`, keeping those that failed for the next
+    /// call.
+    async fn flush<F, Fut>(&mut self, mut write: F)
+    where
+        F: FnMut(String, Rejoined) -> Fut,
+        Fut: std::future::Future<Output = Result<(), String>>,
+    {
+        let mut left = Vec::new();
+        for (url, rejoined) in std::mem::take(&mut self.records) {
+            if let Err(e) = write(url.clone(), rejoined.clone()).await {
+                tracing::warn!(
+                    how = rejoined.how,
+                    "database watch: a rejoin record is not written yet: {e}"
+                );
+                left.push((url, rejoined));
+            }
+        }
+        self.records = left;
+    }
+}
+
 /// Watches the databases of `cell`'s role every [`CHECK_EVERY`] for as long as
 /// the agent runs; `host` names this host in the rejoin record.
 pub fn spawn(cell: Arc<RoleCell>, host: String) {
@@ -302,10 +349,18 @@ pub fn spawn(cell: Arc<RoleCell>, host: String) {
         let mut streak = Streak::new(CONFIRMATIONS);
         let mut gave_up: Option<u64> = None;
         let mut said_split = false;
+        let mut said_unexplained = false;
+        let mut unwritten = Unwritten::default();
         let mut tick = tokio::time::interval(CHECK_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
+            unwritten
+                .flush(|url, rejoined| {
+                    let host = host.clone();
+                    async move { record(&url, &host, &rejoined).await }
+                })
+                .await;
             let Some(role) = cell.get() else {
                 continue;
             };
@@ -334,12 +389,34 @@ pub fn spawn(cell: Arc<RoleCell>, host: String) {
                             "database watch: rejoined as the standby"
                         ),
                     }
-                    if let Err(e) = record(&role.peer_url, &host, &rejoined).await {
-                        tracing::error!(
-                            "database watch: could not record the rejoin on the new primary: {e}"
-                        );
-                    }
+                    unwritten.push(&role.peer_url, rejoined);
                     streak = Streak::new(CONFIRMATIONS);
+                }
+                Some(Judgement::Unexplained { from, to }) => {
+                    if !said_unexplained {
+                        tracing::error!(
+                            from,
+                            to,
+                            "database watch: the other host's database was promoted past this one \
+                             without the fleet lease — this one may still be written, so it is \
+                             kept; a person decides which one keeps its writes"
+                        );
+                        let unexplained = Rejoined::unsettled(
+                            from,
+                            to,
+                            format!(
+                                "the other host's database was promoted to timeline {to} without \
+                                 the fleet lease; this host's database on timeline {from} is kept, \
+                                 and a person decides which one keeps its writes"
+                            ),
+                        );
+                        // On both: the fleet still writing this host's database
+                        // reads it here, and a fleet taking the lease later reads it
+                        // on the other.
+                        unwritten.push(&role.local_url, unexplained.clone());
+                        unwritten.push(&role.peer_url, unexplained);
+                        said_unexplained = true;
+                    }
                 }
                 Some(Judgement::Split { timeline }) => {
                     if !said_split {
@@ -350,25 +427,74 @@ pub fn spawn(cell: Arc<RoleCell>, host: String) {
                         );
                         // On the other host's database: each host's agent writes to the
                         // other one, so whichever fleet is active sees it.
-                        let split = Rejoined {
-                            how: "failed",
-                            timeline_from: timeline,
-                            timeline_to: timeline,
-                            diverged_lsn: None,
-                            old_end_lsn: None,
-                            detail: format!(
+                        let split = Rejoined::unsettled(
+                            timeline,
+                            timeline,
+                            format!(
                                 "both databases are primaries on timeline {timeline}: both were \
                                  promoted, and a person decides which one keeps its writes"
                             ),
-                        };
-                        if let Err(e) = record(&role.peer_url, &host, &split).await {
-                            tracing::error!("database watch: could not record the split: {e}");
-                        }
+                        );
+                        unwritten.push(&role.peer_url, split);
                         said_split = true;
                     }
                 }
-                _ => said_split = false,
+                _ => {
+                    said_split = false;
+                    said_unexplained = false;
+                }
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(detail: &str) -> Rejoined {
+        Rejoined {
+            how: "failed",
+            timeline_from: 1,
+            timeline_to: 2,
+            diverged_lsn: None,
+            old_end_lsn: None,
+            detail: detail.to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_record_that_failed_is_written_on_a_later_check() {
+        let mut unwritten = Unwritten::default();
+        unwritten.push("postgres://b/db", failed("first"));
+        unwritten.push("postgres://a/db", failed("second"));
+        let written = std::sync::Mutex::new(Vec::new());
+        let refuse_b = std::sync::atomic::AtomicBool::new(true);
+        let mut write = |url: String, rejoined: Rejoined| {
+            let refused =
+                url.contains("//b/") && refuse_b.load(std::sync::atomic::Ordering::Relaxed);
+            if !refused {
+                written.lock().unwrap().push((url, rejoined.detail));
+            }
+            async move {
+                if refused {
+                    Err("no answer".to_owned())
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        unwritten.flush(&mut write).await;
+        assert_eq!(unwritten.records.len(), 1, "the refused one waits");
+        refuse_b.store(false, std::sync::atomic::Ordering::Relaxed);
+        unwritten.flush(&mut write).await;
+        assert!(unwritten.records.is_empty());
+        assert_eq!(
+            *written.lock().unwrap(),
+            [
+                ("postgres://a/db".to_owned(), "second".to_owned()),
+                ("postgres://b/db".to_owned(), "first".to_owned())
+            ]
+        );
+    }
 }

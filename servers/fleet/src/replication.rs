@@ -8,12 +8,13 @@
 //! that said so was heard by a vote, it empties the list and raises
 //! [`STANDBY_LOST_CODE`] — the standby fleet will not claim and the witness will
 //! not promote, so nothing written unprotected is lost to a failover. Once a
-//! standby streams again, it sets the list back and clears the alarm.
+//! standby streams again, it sets the list back, and clears the alarm once a
+//! renewal reads that standby synchronous.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use probe_proto::fleetsignal as pb;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::ledger::Ledger;
 use crate::serve::ServerCommand;
@@ -82,6 +83,19 @@ pub fn decide(now: &Replication, reported: pb::StandbyDb) -> Step {
     }
 }
 
+/// The protection once `step` is carried out, or `None` to leave it as it was.
+/// Setting the list does not make a standby synchronous: one whose name the list
+/// misses streams on asynchronously, so protection is claimed only once a
+/// renewal reads a synchronous standby ([`Step::Keep`]).
+#[must_use]
+pub fn protection_after(step: &Step) -> Option<Protection> {
+    match step {
+        Step::Release => Some(Protection::Unprotected),
+        Step::Keep(protection) => Some(*protection),
+        Step::Protect | Step::Misnamed => None,
+    }
+}
+
 /// Keeps the active fleet's database replication in step: see the module.
 #[derive(Debug)]
 pub struct SyncGuard {
@@ -127,38 +141,52 @@ impl SyncGuard {
         }
     }
 
-    /// Bring `ledger`'s replication in step after a vote heard `reported`.
+    /// Bring `ledger`'s replication in step after a vote heard `reported`. A
+    /// failure is logged and left to the next renewal.
     pub async fn reconcile(&self, ledger: &Ledger, reported: pb::StandbyDb) {
+        let _ = self.bring_in_step(ledger, reported).await;
+    }
+
+    /// Right after this fleet promoted its database: with no standby attached, empty
+    /// the list before anything commits — the old primary cannot stream here until it
+    /// is rewound, and the witness granting the lease is the vote that heard it.
+    ///
+    /// # Errors
+    ///
+    /// The database could not be read or its list not emptied: every commit,
+    /// the migration's included, would then wait on a standby that is not there.
+    pub async fn release_if_alone(&self, ledger: &Ledger) -> Result<(), String> {
+        self.bring_in_step(ledger, pb::StandbyDb::Behind).await
+    }
+
+    async fn bring_in_step(&self, ledger: &Ledger, reported: pb::StandbyDb) -> Result<(), String> {
         let now = match read(ledger).await {
             Ok(now) => now,
             Err(e) => {
                 tracing::debug!("replication: could not read the database's standbys: {e}");
-                return;
+                return Err(format!("could not read the database's standbys: {e}"));
             }
         };
-        match decide(&now, reported) {
-            Step::Release => match set_names(ledger, "").await {
-                Ok(()) => {
-                    tracing::error!(
-                        "replication: no standby attached — emptied synchronous_standby_names so \
-                         that commits go on; this host's database is unprotected"
-                    );
-                    self.set(Protection::Unprotected);
-                }
-                Err(e) => {
+        let step = decide(&now, reported);
+        match &step {
+            Step::Release => {
+                if let Err(e) = set_names(ledger, "").await {
                     tracing::error!("replication: could not empty synchronous_standby_names: {e}");
+                    return Err(format!("could not empty synchronous_standby_names: {e}"));
                 }
-            },
-            Step::Protect => match set_names(ledger, &self.names).await {
-                Ok(()) => {
-                    tracing::info!(names = %self.names, "replication: a standby streams — synchronous again");
-                    self.said_misnamed.store(false, Ordering::Relaxed);
-                    self.set(Protection::Protected);
-                }
-                Err(e) => {
+                tracing::error!(
+                    "replication: no standby attached — emptied synchronous_standby_names so \
+                     that commits go on; this host's database is unprotected"
+                );
+            }
+            Step::Protect => {
+                if let Err(e) = set_names(ledger, &self.names).await {
                     tracing::error!("replication: could not set synchronous_standby_names: {e}");
+                    return Err(format!("could not set synchronous_standby_names: {e}"));
                 }
-            },
+                tracing::info!(names = %self.names, "replication: a standby streams — set the synchronous list");
+                self.said_misnamed.store(false, Ordering::Relaxed);
+            }
             Step::Misnamed => {
                 if !self.said_misnamed.swap(true, Ordering::Relaxed) {
                     tracing::error!(
@@ -168,15 +196,12 @@ impl SyncGuard {
                     );
                 }
             }
-            Step::Keep(protection) => self.set(protection),
+            Step::Keep(_) => {}
         }
-    }
-
-    /// Right after this fleet promoted its database: with no standby attached, empty
-    /// the list before anything commits — the old primary cannot stream here until it
-    /// is rewound, and the witness granting the lease is the vote that heard it.
-    pub async fn release_if_alone(&self, ledger: &Ledger) {
-        self.reconcile(ledger, pb::StandbyDb::Behind).await;
+        if let Some(protection) = protection_after(&step) {
+            self.set(protection);
+        }
+        Ok(())
     }
 }
 
@@ -227,11 +252,10 @@ pub fn spawn_protection_alarms(
                 );
                 let params = crate::fleet_core::alarm_params([("host", host.clone())]);
                 raised = commands
-                    .send(ServerCommand::FleetAlarm((
-                        STANDBY_LOST_CODE,
-                        message,
-                        params,
-                    )))
+                    .send(ServerCommand::FleetAlarm {
+                        alarm: (STANDBY_LOST_CODE, message, params),
+                        raised: None,
+                    })
                     .await
                     .is_ok();
             } else if now == Protection::Protected && raised {
@@ -323,8 +347,8 @@ pub async fn mark_alarmed(ledger: &Ledger, id: i64) -> Result<(), sqlx::Error> {
 /// Raise an alarm for every rejoin the host agents record, every `period`.
 ///
 /// Apart from the lease renewal: a slow ledger delays the alarm, never the
-/// renewal. A row is marked only once its alarm reached the fleet loop, so a
-/// fleet that dies in between leaves it to the next active one.
+/// renewal. A row is marked only once the fleet loop has raised its alarm, so a
+/// fleet that dies before that leaves it to the next active one.
 pub fn spawn_rejoin_alarms(
     ledger: Ledger,
     commands: mpsc::Sender<ServerCommand>,
@@ -343,11 +367,14 @@ pub fn spawn_rejoin_alarms(
                 }
             };
             for rejoin in rejoins {
-                if commands
-                    .send(ServerCommand::FleetAlarm(rejoin.alarm()))
-                    .await
-                    .is_err()
-                {
+                let (raised, applied) = oneshot::channel();
+                let sent = commands
+                    .send(ServerCommand::FleetAlarm {
+                        alarm: rejoin.alarm(),
+                        raised: Some(raised),
+                    })
+                    .await;
+                if sent.is_err() || applied.await.is_err() {
                     return;
                 }
                 if let Err(e) = mark_alarmed(&ledger, rejoin.id).await {
@@ -429,6 +456,39 @@ mod tests {
             decide(&at("", 0, false), pb::StandbyDb::Behind),
             Step::Keep(Protection::Unprotected)
         );
+    }
+
+    #[test]
+    fn protection_is_claimed_only_once_a_standby_reads_synchronous() {
+        assert_eq!(
+            protection_after(&Step::Protect),
+            None,
+            "a set list is not a synchronous standby"
+        );
+        assert_eq!(
+            protection_after(&Step::Misnamed),
+            None,
+            "a misnamed standby leaves the alarm up"
+        );
+        assert_eq!(
+            protection_after(&Step::Keep(Protection::Protected)),
+            Some(Protection::Protected)
+        );
+        assert_eq!(
+            protection_after(&Step::Release),
+            Some(Protection::Unprotected)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_release_that_cannot_reach_the_database_says_so() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(500))
+            .connect_lazy("postgres://probe@127.0.0.1:1/nowhere")
+            .expect("a lazy pool");
+        let ledger = Ledger::from_pool(pool);
+        let guard = SyncGuard::new(DEFAULT_SYNC_NAMES.to_owned());
+        assert!(guard.release_if_alone(&ledger).await.is_err());
     }
 
     #[test]
