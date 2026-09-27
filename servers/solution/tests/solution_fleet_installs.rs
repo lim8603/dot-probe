@@ -163,15 +163,21 @@ async fn redundancy_makes_one_pair_record_that_a_clone_shares() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
-    let (b, backup_host) = seed_fleet(&fx, "fleet-b").await;
+    let (first_fleet, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, backup_host) = seed_fleet(&fx, "fleet-b").await;
 
-    let sol = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
-    assert_eq!(sol["fleet_sw_instance_id"], json!(a));
-    assert_eq!(sol["fleet_backup_sw_instance_id"], json!(b));
+    let sol = created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
+    assert_eq!(sol["fleet_sw_instance_id"], json!(first_fleet));
+    assert_eq!(sol["fleet_backup_sw_instance_id"], json!(second_fleet));
     let (pair, backup_install_id, pair_main_host, pair_backup_host, pair_name) =
-        pair_of(&fx, a).await.expect("the save made the pair");
-    assert_eq!(backup_install_id, b);
+        pair_of(&fx, first_fleet)
+            .await
+            .expect("the save made the pair");
+    assert_eq!(backup_install_id, second_fleet);
     assert_eq!(
         (pair_main_host.as_str(), pair_backup_host.as_str()),
         (main_host.as_str(), backup_host.as_str())
@@ -186,20 +192,28 @@ async fn redundancy_makes_one_pair_record_that_a_clone_shares() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {copy}");
-    assert_eq!(copy["fleet_sw_instance_id"], json!(a));
-    assert_eq!(copy["fleet_backup_sw_instance_id"], json!(b));
-    created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    assert_eq!(copy["fleet_sw_instance_id"], json!(first_fleet));
+    assert_eq!(copy["fleet_backup_sw_instance_id"], json!(second_fleet));
+    created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
     assert_eq!(
-        pairs_with(&fx, a).await,
+        pairs_with(&fx, first_fleet).await,
         1,
         "one record for the two installs"
     );
-    assert_eq!(pair_of(&fx, a).await.unwrap().0, pair, "the same record");
+    assert_eq!(
+        pair_of(&fx, first_fleet).await.unwrap().0,
+        pair,
+        "the same record"
+    );
 
     let (status, read) = send(&fx.app, "GET", &format!("/api/v1/fleet-pairs/{pair}"), None).await;
     assert_eq!(status, StatusCode::OK, "body = {read}");
-    assert_eq!(read["main_install_id"], json!(a));
-    assert_eq!(read["backup_install_id"], json!(b));
+    assert_eq!(read["main_install_id"], json!(first_fleet));
+    assert_eq!(read["backup_install_id"], json!(second_fleet));
 
     // The list rows carry the installs too.
     let (status, list) = send(
@@ -216,7 +230,7 @@ async fn redundancy_makes_one_pair_record_that_a_clone_shares() {
         .iter()
         .find(|r| r["id"] == sol["id"])
         .expect("listed");
-    assert_eq!(row["fleet_backup_sw_instance_id"], json!(b));
+    assert_eq!(row["fleet_backup_sw_instance_id"], json!(second_fleet));
 
     // A pair a solution runs on is not removed by hand.
     let (status, body) = send(
@@ -235,10 +249,14 @@ async fn a_backup_needs_a_different_main() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
-    let (status, body1) = create(&fx, body(map_id, sims, None, Some(a))).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (status, body1) = create(&fx, body(map_id, sims, None, Some(first_fleet))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body1}");
-    let (status, body2) = create(&fx, body(map_id, sims, Some(a), Some(a))).await;
+    let (status, body2) = create(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(first_fleet)),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body2}");
 }
 
@@ -249,11 +267,19 @@ async fn the_pair_is_refused_with_the_other_main() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
-    let (b, _) = seed_fleet(&fx, "fleet-b").await;
-    created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let (first_fleet, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-b").await;
+    created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
 
-    let (status, refused) = create(&fx, body(map_id, sims, Some(b), Some(a))).await;
+    let (status, refused) = create(
+        &fx,
+        body(map_id, sims, Some(second_fleet), Some(first_fleet)),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert!(
         message(&refused).contains(&format!("the pair's main is {main_host}")),
@@ -267,17 +293,21 @@ async fn an_install_in_a_pair_is_refused_alone() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
-    let (b, backup_host) = seed_fleet(&fx, "fleet-b").await;
-    created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let (first_fleet, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, backup_host) = seed_fleet(&fx, "fleet-b").await;
+    created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
 
-    let (status, refused) = create(&fx, body(map_id, sims, Some(b), None)).await;
+    let (status, refused) = create(&fx, body(map_id, sims, Some(second_fleet), None)).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert!(
         message(&refused).contains(&format!("{backup_host} is the redundancy backup of pair")),
         "body = {refused}"
     );
-    let (status, refused) = create(&fx, body(map_id, sims, Some(a), None)).await;
+    let (status, refused) = create(&fx, body(map_id, sims, Some(first_fleet), None)).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert!(
         message(&refused).contains(&format!("{main_host} is the redundancy main of pair")),
@@ -291,12 +321,16 @@ async fn an_install_of_another_pair_is_refused() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
-    let (b, backup_host) = seed_fleet(&fx, "fleet-b").await;
-    let (c, _) = seed_fleet(&fx, "fleet-c").await;
-    created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, backup_host) = seed_fleet(&fx, "fleet-b").await;
+    let (third_fleet, _) = seed_fleet(&fx, "fleet-c").await;
+    created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
 
-    for (main, backup) in [(a, c), (c, b)] {
+    for (main, backup) in [(first_fleet, third_fleet), (third_fleet, second_fleet)] {
         let (status, refused) = create(&fx, body(map_id, sims, Some(main), Some(backup))).await;
         assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
         assert!(
@@ -304,12 +338,16 @@ async fn an_install_of_another_pair_is_refused() {
             "body = {refused}"
         );
     }
-    let (_, refused) = create(&fx, body(map_id, sims, Some(c), Some(b))).await;
+    let (_, refused) = create(
+        &fx,
+        body(map_id, sims, Some(third_fleet), Some(second_fleet)),
+    )
+    .await;
     assert!(
         message(&refused).contains(&format!("{backup_host} is the redundancy backup of pair")),
         "body = {refused}"
     );
-    assert_eq!(pairs_with(&fx, c).await, 0, "nothing was made");
+    assert_eq!(pairs_with(&fx, third_fleet).await, 0, "nothing was made");
 }
 
 /// Rule 2: a pair is not made from an install another solution runs on alone;
@@ -319,12 +357,16 @@ async fn a_pair_is_not_made_from_an_install_another_solution_runs_alone() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
-    let (b, _) = seed_fleet(&fx, "fleet-b").await;
-    let alone = created(&fx, body(map_id, sims, Some(a), None)).await;
-    let other = created(&fx, body(map_id, sims, Some(a), None)).await;
+    let (first_fleet, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-b").await;
+    let alone = created(&fx, body(map_id, sims, Some(first_fleet), None)).await;
+    let other = created(&fx, body(map_id, sims, Some(first_fleet), None)).await;
 
-    let (status, refused) = create(&fx, body(map_id, sims, Some(b), Some(a))).await;
+    let (status, refused) = create(
+        &fx,
+        body(map_id, sims, Some(second_fleet), Some(first_fleet)),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert!(
         message(&refused).contains(&format!("{main_host} is the fleet of solution")),
@@ -332,7 +374,7 @@ async fn a_pair_is_not_made_from_an_install_another_solution_runs_alone() {
     );
 
     // Still two solutions on A alone: turning one on is refused for the other.
-    let (status, refused) = refleet(&fx, &alone, Some(a), Some(b)).await;
+    let (status, refused) = refleet(&fx, &alone, Some(first_fleet), Some(second_fleet)).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     // Once the other has gone, the last one turns its own redundancy on.
     let (status, body) = send(
@@ -343,9 +385,9 @@ async fn a_pair_is_not_made_from_an_install_another_solution_runs_alone() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
-    let (status, saved) = refleet(&fx, &alone, Some(a), Some(b)).await;
+    let (status, saved) = refleet(&fx, &alone, Some(first_fleet), Some(second_fleet)).await;
     assert_eq!(status, StatusCode::OK, "body = {saved}");
-    assert_eq!(pairs_with(&fx, a).await, 1);
+    assert_eq!(pairs_with(&fx, first_fleet).await, 1);
 }
 
 /// Rule 3: turning redundancy off removes a pair nobody names; a pair whose lease
@@ -355,18 +397,26 @@ async fn turning_redundancy_off_removes_the_pair_unless_its_lease_is_held() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
-    let (b, _) = seed_fleet(&fx, "fleet-b").await;
-    let sol = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-b").await;
+    let sol = created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
 
-    let (status, saved) = refleet(&fx, &sol, Some(a), None).await;
+    let (status, saved) = refleet(&fx, &sol, Some(first_fleet), None).await;
     assert_eq!(status, StatusCode::OK, "body = {saved}");
     assert!(saved["fleet_backup_sw_instance_id"].is_null());
-    assert_eq!(pairs_with(&fx, a).await, 0, "nobody names the pair");
+    assert_eq!(
+        pairs_with(&fx, first_fleet).await,
+        0,
+        "nobody names the pair"
+    );
 
-    let (status, saved) = refleet(&fx, &sol, Some(a), Some(b)).await;
+    let (status, saved) = refleet(&fx, &sol, Some(first_fleet), Some(second_fleet)).await;
     assert_eq!(status, StatusCode::OK, "body = {saved}");
-    let pair = pair_of(&fx, a).await.expect("made again").0;
+    let pair = pair_of(&fx, first_fleet).await.expect("made again").0;
     sqlx::query("UPDATE fleet_pairs SET holder_epoch = $2, holder_host = main_host WHERE id = $1")
         .bind(pair)
         .bind(Uuid::new_v4())
@@ -374,7 +424,7 @@ async fn turning_redundancy_off_removes_the_pair_unless_its_lease_is_held() {
         .await
         .unwrap();
 
-    let (status, refused) = refleet(&fx, &sol, Some(a), None).await;
+    let (status, refused) = refleet(&fx, &sol, Some(first_fleet), None).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert!(
         message(&refused).contains("its fleet still holds the pair's lease — stop it first"),
@@ -389,15 +439,15 @@ async fn turning_redundancy_off_removes_the_pair_unless_its_lease_is_held() {
     .await;
     assert_eq!(
         kept["fleet_backup_sw_instance_id"],
-        json!(b),
+        json!(second_fleet),
         "the refusal wrote nothing"
     );
 
     // Moving to another fleet leaves the held pair in place.
-    let (c, _) = seed_fleet(&fx, "fleet-c").await;
-    let (status, saved) = refleet(&fx, &sol, Some(c), None).await;
+    let (third_fleet, _) = seed_fleet(&fx, "fleet-c").await;
+    let (status, saved) = refleet(&fx, &sol, Some(third_fleet), None).await;
     assert_eq!(status, StatusCode::OK, "body = {saved}");
-    assert_eq!(pairs_with(&fx, a).await, 1, "a held pair stays");
+    assert_eq!(pairs_with(&fx, first_fleet).await, 1, "a held pair stays");
 
     // Let go: the next save removes it.
     sqlx::query("UPDATE fleet_pairs SET holder_epoch = NULL WHERE id = $1")
@@ -405,9 +455,9 @@ async fn turning_redundancy_off_removes_the_pair_unless_its_lease_is_held() {
         .execute(&fx.pool)
         .await
         .unwrap();
-    let (status, saved) = refleet(&fx, &sol, Some(a), None).await;
+    let (status, saved) = refleet(&fx, &sol, Some(first_fleet), None).await;
     assert_eq!(status, StatusCode::OK, "body = {saved}");
-    assert_eq!(pairs_with(&fx, a).await, 0);
+    assert_eq!(pairs_with(&fx, first_fleet).await, 0);
 }
 
 /// Deleting the last solution on a pair removes the pair.
@@ -416,9 +466,13 @@ async fn deleting_the_last_solution_on_a_pair_removes_it() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
-    let (b, _) = seed_fleet(&fx, "fleet-b").await;
-    let sol = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-b").await;
+    let sol = created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
     let (status, body) = send(
         &fx.app,
         "DELETE",
@@ -427,7 +481,7 @@ async fn deleting_the_last_solution_on_a_pair_removes_it() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
-    assert_eq!(pairs_with(&fx, a).await, 0);
+    assert_eq!(pairs_with(&fx, first_fleet).await, 0);
 }
 
 /// Rule 4: a second solution does not start on a fleet that serves one, by its
@@ -437,10 +491,18 @@ async fn a_second_solution_on_the_same_fleet_does_not_start() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
-    let (b, backup_host) = seed_fleet(&fx, "fleet-b").await;
-    let first = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
-    let second = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let (first_fleet, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, backup_host) = seed_fleet(&fx, "fleet-b").await;
+    let first = created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
+    let second = created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
 
     let (status, started) = start(&fx, &first).await;
     assert_eq!(status, StatusCode::OK, "body = {started}");
@@ -482,10 +544,10 @@ async fn solutions_on_different_fleets_start_together() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
-    let (c, _) = seed_fleet(&fx, "fleet-c").await;
-    let on_a = created(&fx, body(map_id, sims, Some(a), None)).await;
-    let on_c = created(&fx, body(map_id, sims, Some(c), None)).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (third_fleet, _) = seed_fleet(&fx, "fleet-c").await;
+    let on_a = created(&fx, body(map_id, sims, Some(first_fleet), None)).await;
+    let on_c = created(&fx, body(map_id, sims, Some(third_fleet), None)).await;
     for sol in [&on_a, &on_c] {
         let (status, started) = start(&fx, sol).await;
         assert_eq!(status, StatusCode::OK, "body = {started}");
@@ -502,7 +564,7 @@ async fn solutions_without_a_fleet_install_share_the_default_fleet() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
     let running = created(&fx, body(map_id, sims, None, None)).await;
     let other = created(&fx, body(map_id, sims, None, None)).await;
     sqlx::query("UPDATE solutions SET state = 'Running(Simulation)' WHERE id = $1::uuid")
@@ -529,7 +591,7 @@ async fn solutions_without_a_fleet_install_share_the_default_fleet() {
         "no default fleet configured"
     );
     assert_eq!(
-        serving_elsewhere(&mut conn, other_id, Some(a), None, true)
+        serving_elsewhere(&mut conn, other_id, Some(first_fleet), None, true)
             .await
             .unwrap(),
         None,
@@ -549,14 +611,14 @@ async fn choosing_fleet_installs_takes_the_solution_write_role() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
-    let (b, _) = seed_fleet(&fx, "fleet-b").await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-b").await;
     let manager = role_token(&fx, "fleet-manager", "Manager").await;
     let reply = request(
         &fx.app,
         "POST",
         "/api/v1/solutions",
-        Some(body(map_id, sims, Some(a), Some(b))),
+        Some(body(map_id, sims, Some(first_fleet), Some(second_fleet))),
         Opts {
             token: Some(&manager),
             ..Opts::default()
@@ -564,12 +626,12 @@ async fn choosing_fleet_installs_takes_the_solution_write_role() {
     )
     .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN, "body = {}", reply.body);
-    assert_eq!(pairs_with(&fx, a).await, 0, "nothing was made");
+    assert_eq!(pairs_with(&fx, first_fleet).await, 0, "nothing was made");
 
     let reply = request(
         &fx.app,
         "PUT",
-        &format!("/api/v1/sw-instances/{a}"),
+        &format!("/api/v1/sw-instances/{first_fleet}"),
         Some(json!({
             "artifact_id": Uuid::new_v4(),
             "host_name": "x",
@@ -590,22 +652,29 @@ async fn choosing_fleet_installs_takes_the_solution_write_role() {
 #[tokio::test]
 async fn an_install_carries_its_service_and_console_addresses() {
     let Some(fx) = fixture().await else { return };
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
-    let (_, current) = send(&fx.app, "GET", &format!("/api/v1/sw-instances/{a}"), None).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (_, current) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances/{first_fleet}"),
+        None,
+    )
+    .await;
     let base = json!({
         "artifact_id": current["artifact_id"],
         "host_name": current["host_name"],
         "host_address": current["host_address"],
     });
     let with = |extra: Value| {
-        let mut b = base.clone();
-        b.as_object_mut()
+        let mut second_fleet = base.clone();
+        second_fleet
+            .as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
-        b
+        second_fleet
     };
-    let url = format!("/api/v1/sw-instances/{a}");
-    let put = |b: Value| send(&fx.app, "PUT", &url, Some(b));
+    let url = format!("/api/v1/sw-instances/{first_fleet}");
+    let put = |second_fleet: Value| send(&fx.app, "PUT", &url, Some(second_fleet));
 
     let (status, row) = put(with(json!({
         "service_url": "https://floor1:21061",
@@ -615,7 +684,13 @@ async fn an_install_carries_its_service_and_console_addresses() {
     assert_eq!(status, StatusCode::OK, "body = {row}");
     assert_eq!(row["service_url"], "https://floor1:21061");
     assert_eq!(row["console_url"], "wss://floor1.example:8443/ws");
-    let (_, read) = send(&fx.app, "GET", &format!("/api/v1/sw-instances/{a}"), None).await;
+    let (_, read) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances/{first_fleet}"),
+        None,
+    )
+    .await;
     assert_eq!(read["service_url"], "https://floor1:21061");
     assert_eq!(read["console_url"], "wss://floor1.example:8443/ws");
 
@@ -651,9 +726,13 @@ async fn a_save_without_the_fleet_keys_keeps_the_fleet() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
-    let (a, _) = seed_fleet(&fx, "fleet-a").await;
-    let (b, _) = seed_fleet(&fx, "fleet-b").await;
-    let sol = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-b").await;
+    let sol = created(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
 
     let (status, saved) = send(
         &fx.app,
@@ -667,9 +746,9 @@ async fn a_save_without_the_fleet_keys_keeps_the_fleet() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    assert_eq!(saved["fleet_sw_instance_id"], json!(a));
-    assert_eq!(saved["fleet_backup_sw_instance_id"], json!(b));
-    assert!(pair_of(&fx, a).await.is_some(), "the pair stays");
+    assert_eq!(saved["fleet_sw_instance_id"], json!(first_fleet));
+    assert_eq!(saved["fleet_backup_sw_instance_id"], json!(second_fleet));
+    assert!(pair_of(&fx, first_fleet).await.is_some(), "the pair stays");
 
     let (status, body) = send(
         &fx.app,
@@ -692,7 +771,10 @@ async fn a_save_without_the_fleet_keys_keeps_the_fleet() {
     let (status, cleared) = refleet(&fx, &saved, None, None).await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert!(cleared["fleet_sw_instance_id"].is_null());
-    assert!(pair_of(&fx, a).await.is_none(), "nothing uses the pair now");
+    assert!(
+        pair_of(&fx, first_fleet).await.is_none(),
+        "nothing uses the pair now"
+    );
 }
 
 /// `PUT /solutions/{id}/fleet` with `main` and `backup`.
