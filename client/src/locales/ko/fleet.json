@@ -88,7 +88,7 @@
       "fleet_host_switched": "관제가 호스트 {{from}}에서 {{to}}(으)로 옮겨 왔습니다 — 직전 실행은 {{started_at}}에 시작했습니다",
       "fleet_version_switched": "관제가 버전 {{to}}(으)로 실행 중입니다 — 직전 실행은 버전 {{from}}이었습니다",
       "fleet_unreadable_orders": "이 관제 버전이 읽지 못한 미완료 주문 {{count}}건은 진행하지 않습니다 — 확인 필요: {{orders}}",
-      "fleet_failover": "활성 관제가 호스트 {{from}}에서 {{to}}(으)로 넘어왔습니다 — 활성 관제 없이 {{idle_secs}}초 · 이어받은 주문 {{taken_over}}건 · 예외 대기 {{held}}건 · 되찾지 못해 실패 {{failed}}건",
+      "fleet_failover": "활성 관제가 호스트 {{from}}에서 {{to}}(으)로 넘어왔습니다 — 활성 관제 없이 약 {{idle_secs}}초 · 이어받은 주문 {{taken_over}}건 · 예외 대기 {{held}}건 · 되찾지 못해 실패 {{failed}}건",
       "fleet_crash_loop": "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문 {{count}}건을 예외 대기로 두었습니다",
       "fleet_crash_loop_none_held": "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문은 없습니다",
       "robot_state_mismatch": "로봇의 상태 보고가 앞뒤가 맞지 않습니다 — 확인 필요",

@@ -946,7 +946,8 @@ pub struct Failover {
     pub from: String,
     /// This run's host.
     pub to: String,
-    /// See [`PreviousRun::idle_ms`].
+    /// See [`PreviousRun::idle_ms`]. After a run that died it counts from its
+    /// last beat, so it reads up to one [`RUN_BEAT`] long.
     pub idle_ms: i64,
     /// Unfinished orders this run took over from the ledger.
     pub taken_over: usize,
@@ -973,8 +974,8 @@ impl Failover {
         (
             FAILOVER_CODE,
             format!(
-                "The active fleet moved from host {} to host {} after {idle_secs} s without \
-                 one — {} order(s) taken over, {held} to exception wait, {failed} failed \
+                "The active fleet moved from host {} to host {} after about {idle_secs} s \
+                 without one —{} order(s) taken over, {held} to exception wait, {failed} failed \
                  unclaimed",
                 self.from, self.to, self.taken_over
             ),

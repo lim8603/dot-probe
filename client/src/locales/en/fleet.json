@@ -88,7 +88,7 @@
       "fleet_host_switched": "The fleet moved from host {{from}} to host {{to}} — the run before started {{started_at}}",
       "fleet_version_switched": "The fleet runs version {{to}} — the run before ran version {{from}}",
       "fleet_unreadable_orders": "{{count}} unfinished order(s) could not be read by this fleet version and are not driven — check them: {{orders}}",
-      "fleet_failover": "The active fleet moved from host {{from}} to host {{to}} after {{idle_secs}} s without one — {{taken_over}} order(s) taken over, {{held}} to exception wait, {{failed}} failed unclaimed",
+      "fleet_failover": "The active fleet moved from host {{from}} to host {{to}} after about {{idle_secs}} s without one — {{taken_over}} order(s) taken over, {{held}} to exception wait, {{failed}} failed unclaimed",
       "fleet_crash_loop": "The fleet died young twice in a row — {{count}} order(s) both runs moved are held",
       "fleet_crash_loop_none_held": "The fleet died young twice in a row — no order was under way both times",
       "robot_state_mismatch": "The robot’s state report contradicts itself — check it",
