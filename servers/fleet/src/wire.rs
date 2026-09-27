@@ -1074,6 +1074,9 @@ pub struct FleetRunStatus {
     pub serving_solution: Option<String>,
     /// The handover is past its deadline and the fleet still waits for it.
     pub handover_overdue: bool,
+    /// Alarms active now; a console on another floor counts them without a
+    /// socket of its own. A standby has none.
+    pub active_alarms: usize,
 }
 
 #[cfg(test)]

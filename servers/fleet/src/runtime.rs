@@ -405,6 +405,8 @@ pub struct RunState {
     pub under_way: usize,
     /// Robots in a fleet-managed charge cycle.
     pub charging: usize,
+    /// Standing alarms active now — the set the console's bell counts.
+    pub active_alarms: usize,
 }
 
 /// Alarm code of a fleet still waiting for its handover past the deadline.
@@ -1225,6 +1227,7 @@ impl FleetRuntime {
             world_hash: self.world_hash.clone(),
             under_way: blockers.missions.len() + blockers.parking.len(),
             charging: blockers.charging.len(),
+            active_alarms: self.active_alarms().count(),
         }
     }
 

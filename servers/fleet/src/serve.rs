@@ -2795,6 +2795,7 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
             version: env!("CARGO_PKG_VERSION").to_owned(),
             serving_solution: run.serving_solution,
             handover_overdue: run.handover_overdue,
+            active_alarms: run.active_alarms,
         })
         .into_response(),
     )
@@ -4429,6 +4430,7 @@ pub async fn serve_standby_status(
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 serving_solution: None,
                 handover_overdue: false,
+                active_alarms: 0,
             })
             .into_response(),
         )

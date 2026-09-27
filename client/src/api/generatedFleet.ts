@@ -467,6 +467,11 @@ export interface components {
         };
         /** @description `GET /status`: where this fleet run stands. */
         FleetRunStatus: {
+            /**
+             * @description Alarms active now; a console on another floor counts them without a
+             *     socket of its own. A standby has none.
+             */
+            active_alarms: number;
             /** @description This run's epoch: the run record's key and the `fleet-epoch` header. */
             epoch: string;
             /** @description The handover is past its deadline and the fleet still waits for it. */
