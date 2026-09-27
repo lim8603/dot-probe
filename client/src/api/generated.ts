@@ -308,8 +308,8 @@ export interface components {
         };
         /** @description Body of a new pair. */
         CreateFleetPair: {
-            host_a: string;
-            host_b: string;
+            backup_host: string;
+            main_host: string;
             name: string;
         };
         /**
@@ -338,6 +338,18 @@ export interface components {
         };
         CreateSolution: {
             environment_profile?: string;
+            /**
+             * Format: uuid
+             * @description Backup fleet install; omitted = redundancy off. Needs a main (422).
+             */
+            fleet_backup_sw_instance_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Fleet install (the main with redundancy on); omitted = the default fleet.
+             *     An install in a redundant pair is refused here unless chosen as that pair
+             *     (409). See ADR-082.
+             */
+            fleet_sw_instance_id?: string | null;
             job_template_ids?: unknown;
             /** Format: uuid */
             map_id: string;
@@ -608,10 +620,11 @@ export interface components {
         };
         /** @description A redundant fleet pair and where its lease stands. */
         FleetPair: {
-            /** @description Host A's ledger database and whether its agent holds the role. */
-            db_a: components["schemas"]["PairHostDatabase"];
             /** @description Host B's, likewise. */
-            db_b: components["schemas"]["PairHostDatabase"];
+            backup_db: components["schemas"]["PairHostDatabase"];
+            backup_host: string;
+            /** Format: uuid */
+            backup_install_id?: string | null;
             /**
              * Format: int64
              * @description How many times the lease has changed hands.
@@ -621,11 +634,18 @@ export interface components {
             held: boolean;
             /** @description The host holding it now or, when nobody does, the one that held it last. */
             holder_host?: string | null;
-            /** @description The two hosts, as each fleet names its own (`COMPUTERNAME` / `HOSTNAME`). */
-            host_a: string;
-            host_b: string;
             /** Format: uuid */
             id: string;
+            /** @description Host A's ledger database and whether its agent holds the role. */
+            main_db: components["schemas"]["PairHostDatabase"];
+            /** @description The two hosts, as each fleet names its own (`COMPUTERNAME` / `HOSTNAME`). */
+            main_host: string;
+            /**
+             * Format: uuid
+             * @description The fleet installs of a pair made by a solution save: A is the main, which
+             *     takes the first lease. `None` for a pair made through this API. See ADR-082.
+             */
+            main_install_id?: string | null;
             name: string;
             /**
              * @description How the holder last reported the other host's database: `unknown`,
@@ -721,7 +741,7 @@ export interface components {
              */
             warn_ms: number;
         };
-        /** @description One host's ledger database, as stored in `fleet_pairs.db_a` / `db_b`. */
+        /** @description One host's ledger database, as stored in `fleet_pairs.main_db` / `backup_db`. */
         HostDatabase: {
             control?: components["schemas"]["DatabaseControl"];
             /**
@@ -1723,8 +1743,8 @@ export interface components {
          *     (password `***`) keeps the stored password.
          */
         SetPairDatabases: {
-            a?: null | components["schemas"]["HostDatabase"];
-            b?: null | components["schemas"]["HostDatabase"];
+            backup?: null | components["schemas"]["HostDatabase"];
+            main?: null | components["schemas"]["HostDatabase"];
         };
         /**
          * @description Body of `PUT /users/{id}/password`: an administrator sets a new password.
@@ -1948,6 +1968,19 @@ export interface components {
             created_at: string;
             environment_profile: string;
             /**
+             * Format: uuid
+             * @description The backup fleet install; `None` = redundancy off. The {main, backup} pair
+             *     keeps one `fleet_pairs` row, shared by every solution that names the same two.
+             */
+            fleet_backup_sw_instance_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The fleet install this solution runs on; with redundancy on, the main, which
+             *     takes the pair's first lease. `None` = the default fleet (`FLEET_GRPC_URL`).
+             *     Chosen in every profile. See ADR-082.
+             */
+            fleet_sw_instance_id?: string | null;
+            /**
              * @description Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`.
              *     A failed check with a waiver records as `waived` and does not block promotion;
              *     a check that passes ignores its waiver. Not copied by clone: an exception is a
@@ -2150,6 +2183,11 @@ export interface components {
              * @description The OS build actually installed. Release, OS and family below derive from it.
              */
             artifact_id: string;
+            /**
+             * @description Where a browser reaches this install's console socket (`ws://` or `wss://`)
+             *     when the host address and the default port are not it. `None` = derived.
+             */
+            console_url?: string | null;
             /** Format: date-time */
             created_at: string;
             /**
@@ -2217,6 +2255,11 @@ export interface components {
             robot_instance_id?: string | null;
             /** @description People pick a robot by serial number, not by UUID. */
             robot_serial_number?: string | null;
+            /**
+             * @description Where this install's service is reached (`http://` or `https://`) when the host
+             *     address and the default port are not it. `None` = derived. See ADR-082.
+             */
+            service_url?: string | null;
             source: string;
             state: string;
             /** @description Deployment target label of the family. It does not gate installation. */
@@ -2240,6 +2283,8 @@ export interface components {
             agent_instance_id?: string | null;
             /** Format: uuid */
             artifact_id: string;
+            /** @description Console socket address override (`ws://` or `wss://`); `None` = derived. */
+            console_url?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
@@ -2266,6 +2311,8 @@ export interface components {
             restart_policy: string;
             /** Format: uuid */
             robot_instance_id?: string | null;
+            /** @description Service address override (`http://` or `https://`); `None` = derived. */
+            service_url?: string | null;
             source: string;
             state: string;
             /** Format: date-time */
@@ -2472,6 +2519,15 @@ export interface components {
             seed: number;
         };
         UpdateSolution: {
+            /** Format: uuid */
+            fleet_backup_sw_instance_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Fleet installs, with the same rules as on create. Absent keeps, `null`
+             *     clears: an editor that does not know the fields must not drop the fleet —
+             *     clearing it can remove the pair record and its database roles.
+             */
+            fleet_sw_instance_id?: string | null;
             job_template_ids?: unknown;
             /**
              * Format: uuid
@@ -2791,6 +2847,8 @@ export interface components {
              *     what a host holds is one OS build.
              */
             artifact_id: string;
+            /** @description Console socket address override, `ws://` or `wss://`; same rules. */
+            console_url?: string | null;
             /**
              * Format: uuid
              * @description The equipment this install belongs to. Cannot be set together with the robot.
@@ -2820,6 +2878,13 @@ export interface components {
              *     what will be installed.
              */
             robot_instance_id?: string | null;
+            /**
+             * @description Service address override, `http://` or `https://` (422 otherwise). Absent =
+             *     keep; `null` or empty = clear, so the address is derived from the host. Absent
+             *     keeps rather than clears so a client that does not know the field leaves it
+             *     alone. See ADR-082.
+             */
+            service_url?: string | null;
             source?: string;
             state?: string;
         };

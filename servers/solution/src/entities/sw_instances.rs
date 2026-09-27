@@ -171,6 +171,12 @@ pub struct SwInstance {
     /// What the host agent does when it dies on its own: `off`, `on_failure` or
     /// `on_failure_rollback`.
     pub restart_policy: String,
+    /// Where this install's service is reached (`http://` or `https://`) when the host
+    /// address and the default port are not it. `None` = derived. See ADR-082.
+    pub service_url: Option<String>,
+    /// Where a browser reaches this install's console socket (`ws://` or `wss://`)
+    /// when the host address and the default port are not it. `None` = derived.
+    pub console_url: Option<String>,
 }
 
 /// Base table row, returned by writes: the view is read-only, so `RETURNING *` cannot give the
@@ -202,6 +208,10 @@ pub struct SwInstanceRow {
     pub equipment_id: Option<Uuid>,
     /// What the host agent does when it dies on its own.
     pub restart_policy: String,
+    /// Service address override (`http://` or `https://`); `None` = derived.
+    pub service_url: Option<String>,
+    /// Console socket address override (`ws://` or `wss://`); `None` = derived.
+    pub console_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -232,6 +242,65 @@ pub struct UpsertSwInstance {
     pub robot_instance_id: Option<Uuid>,
     /// The equipment this install belongs to. Cannot be set together with the robot.
     pub equipment_id: Option<Uuid>,
+    /// Service address override, `http://` or `https://` (422 otherwise). Absent =
+    /// keep; `null` or empty = clear, so the address is derived from the host. Absent
+    /// keeps rather than clears so a client that does not know the field leaves it
+    /// alone. See ADR-082.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub service_url: Option<Option<String>>,
+    /// Console socket address override, `ws://` or `wss://`; same rules.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub console_url: Option<Option<String>>,
+}
+
+/// Tells an explicit `null` (`Some(None)`) from an absent key (`None`, via `default`).
+// The three states (absent, null, value) are the contract; serde has no other shape
+// for them.
+#[allow(clippy::option_option)]
+fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+/// An address override as stored: trimmed, empty = none. Refuses one without an
+/// allowed scheme and a host after it.
+fn address(field: &str, value: Option<&str>, schemes: &[&str]) -> ApiResult<Option<String>> {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let lower = value.to_ascii_lowercase();
+    if schemes
+        .iter()
+        .any(|scheme| lower.starts_with(scheme) && lower.len() > scheme.len())
+    {
+        Ok(Some(value.to_owned()))
+    } else {
+        Err(ApiError::Validation(format!(
+            "{field} must start with {}",
+            schemes.join(" or ")
+        )))
+    }
+}
+
+/// The two address overrides of `body`, validated: `None` = absent (keep).
+type Addresses = (Option<Option<String>>, Option<Option<String>>);
+
+fn addresses(body: &UpsertSwInstance) -> ApiResult<Addresses> {
+    let service = body
+        .service_url
+        .as_ref()
+        .map(|v| address("service_url", v.as_deref(), &["http://", "https://"]))
+        .transpose()?;
+    let console = body
+        .console_url
+        .as_ref()
+        .map(|v| address("console_url", v.as_deref(), &["ws://", "wss://"]))
+        .transpose()?;
+    Ok((service, console))
 }
 
 fn default_source() -> String {
@@ -331,12 +400,13 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<SwInstanceRow>)> {
     crate::auth::require_sw_install(&user)?;
     validate(&body)?;
+    let (service_url, console_url) = addresses(&body)?;
     let row = sqlx::query_as::<_, SwInstanceRow>(
         "INSERT INTO sw_instances
             (artifact_id, organization_id, host_name, host_address, host_kind,
              source, state, installed_at, last_seen_at,
-             robot_instance_id, equipment_id, agent_instance_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             robot_instance_id, equipment_id, agent_instance_id, service_url, console_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING *",
     )
     .bind(body.artifact_id)
@@ -351,6 +421,8 @@ async fn create(
     .bind(body.robot_instance_id)
     .bind(body.equipment_id)
     .bind(body.agent_instance_id)
+    .bind(service_url.flatten())
+    .bind(console_url.flatten())
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -365,12 +437,15 @@ async fn update(
 ) -> ApiResult<Response> {
     crate::auth::require_sw_install(&user)?;
     validate(&body)?;
+    let (service_url, console_url) = addresses(&body)?;
     let expected = expected_updated_at(&headers)?;
     let row = sqlx::query_as::<_, SwInstanceRow>(
         "UPDATE sw_instances SET
             artifact_id = $2, organization_id = $3, host_name = $4, host_address = $5,
             host_kind = $6, source = $7, state = $8, installed_at = $9, last_seen_at = $10,
             robot_instance_id = $11, equipment_id = $12, agent_instance_id = $14,
+            service_url = CASE WHEN $15 THEN $16 ELSE service_url END,
+            console_url = CASE WHEN $17 THEN $18 ELSE console_url END,
             updated_at = now()
          WHERE id = $1 AND ($13::timestamptz IS NULL OR updated_at = $13)
          RETURNING *",
@@ -389,6 +464,10 @@ async fn update(
     .bind(body.equipment_id)
     .bind(expected)
     .bind(body.agent_instance_id)
+    .bind(service_url.is_some())
+    .bind(service_url.flatten())
+    .bind(console_url.is_some())
+    .bind(console_url.flatten())
     .fetch_optional(&state.pool)
     .await?;
     match row {

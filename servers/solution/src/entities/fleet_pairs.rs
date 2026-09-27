@@ -4,7 +4,9 @@
 //! other host. Reads are open like the other master data; creating and removing
 //! a pair, and setting its databases, is Administrator and above, as for putting
 //! software on a host. A pair whose lease is held cannot be removed: its active
-//! fleet would lose the lease and stop.
+//! fleet would lose the lease and stop. A pair is also made when a solution is
+//! saved with redundancy on ([`crate::solution_fleets`]); such a pair names its two
+//! fleet installs and is not removed while a solution runs on it.
 //!
 //! A pair that keeps a database per host also names each host's database; the
 //! hosts' agents are sent their roles ([`crate::fleet_pair_databases`]). Reads
@@ -33,8 +35,8 @@ pub struct FleetPair {
     pub id: Uuid,
     pub name: String,
     /// The two hosts, as each fleet names its own (`COMPUTERNAME` / `HOSTNAME`).
-    pub host_a: String,
-    pub host_b: String,
+    pub main_host: String,
+    pub backup_host: String,
     /// Whether a fleet of the pair holds the lease now.
     pub held: bool,
     /// The host holding it now or, when nobody does, the one that held it last.
@@ -45,9 +47,13 @@ pub struct FleetPair {
     /// `synchronous` or `behind`. Only a synchronous standby takes over on its own.
     pub standby_db: String,
     /// Host A's ledger database and whether its agent holds the role.
-    pub db_a: PairHostDatabase,
+    pub main_db: PairHostDatabase,
     /// Host B's, likewise.
-    pub db_b: PairHostDatabase,
+    pub backup_db: PairHostDatabase,
+    /// The fleet installs of a pair made by a solution save: A is the main, which
+    /// takes the first lease. `None` for a pair made through this API. See ADR-082.
+    pub main_install_id: Option<Uuid>,
+    pub backup_install_id: Option<Uuid>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -68,8 +74,8 @@ pub struct PairHostDatabase {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateFleetPair {
     pub name: String,
-    pub host_a: String,
-    pub host_b: String,
+    pub main_host: String,
+    pub backup_host: String,
 }
 
 /// Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.
@@ -79,8 +85,8 @@ pub struct CreateFleetPair {
 /// (password `***`) keeps the stored password.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetPairDatabases {
-    pub a: Option<HostDatabase>,
-    pub b: Option<HostDatabase>,
+    pub main: Option<HostDatabase>,
+    pub backup: Option<HostDatabase>,
 }
 
 pub fn routes() -> Router<AppState> {
@@ -90,26 +96,28 @@ pub fn routes() -> Router<AppState> {
         .route("/fleet-pairs/{id}/databases", put(set_databases))
 }
 
-const COLUMNS: &str = "id, name, host_a, host_b, holder_epoch IS NOT NULL AS held, holder_host, \
-                       generation, standby_db, db_a, db_b, db_a_taken, db_b_taken, db_a_error, \
-                       db_b_error, updated_at";
+const COLUMNS: &str = "id, name, main_host, backup_host, holder_epoch IS NOT NULL AS held, holder_host, \
+                       generation, standby_db, main_db, backup_db, main_db_taken, backup_db_taken, main_db_error, \
+                       backup_db_error, main_install_id, backup_install_id, updated_at";
 
 #[derive(FromRow)]
 struct Row {
     id: Uuid,
     name: String,
-    host_a: String,
-    host_b: String,
+    main_host: String,
+    backup_host: String,
     held: bool,
     holder_host: Option<String>,
     generation: i64,
     standby_db: String,
-    db_a: Option<serde_json::Value>,
-    db_b: Option<serde_json::Value>,
-    db_a_taken: Option<serde_json::Value>,
-    db_b_taken: Option<serde_json::Value>,
-    db_a_error: Option<String>,
-    db_b_error: Option<String>,
+    main_db: Option<serde_json::Value>,
+    backup_db: Option<serde_json::Value>,
+    main_db_taken: Option<serde_json::Value>,
+    backup_db_taken: Option<serde_json::Value>,
+    main_db_error: Option<String>,
+    backup_db_error: Option<String>,
+    main_install_id: Option<Uuid>,
+    backup_install_id: Option<Uuid>,
     updated_at: DateTime<Utc>,
 }
 
@@ -123,8 +131,8 @@ fn masked(database: Option<HostDatabase>) -> Option<HostDatabase> {
 impl From<Row> for FleetPair {
     fn from(row: Row) -> Self {
         let (a, b) = (
-            parse_database(row.db_a.as_ref()),
-            parse_database(row.db_b.as_ref()),
+            parse_database(row.main_db.as_ref()),
+            parse_database(row.backup_db.as_ref()),
         );
         let taken = |own: Option<&HostDatabase>,
                      other: Option<&HostDatabase>,
@@ -136,37 +144,39 @@ impl From<Row> for FleetPair {
                     .flatten()
                     .is_some_and(|role| parse_role(taken) == Some(role))
         };
-        let db_a = PairHostDatabase {
+        let main_db = PairHostDatabase {
             taken: taken(
                 a.as_ref(),
                 b.as_ref(),
-                row.db_a_taken.as_ref(),
-                row.db_a_error.as_ref(),
+                row.main_db_taken.as_ref(),
+                row.main_db_error.as_ref(),
             ),
             database: masked(a.clone()),
-            error: row.db_a_error,
+            error: row.main_db_error,
         };
-        let db_b = PairHostDatabase {
+        let backup_db = PairHostDatabase {
             taken: taken(
                 b.as_ref(),
                 a.as_ref(),
-                row.db_b_taken.as_ref(),
-                row.db_b_error.as_ref(),
+                row.backup_db_taken.as_ref(),
+                row.backup_db_error.as_ref(),
             ),
             database: masked(b),
-            error: row.db_b_error,
+            error: row.backup_db_error,
         };
         Self {
             id: row.id,
             name: row.name,
-            host_a: row.host_a,
-            host_b: row.host_b,
+            main_host: row.main_host,
+            backup_host: row.backup_host,
             held: row.held,
             holder_host: row.holder_host,
             generation: row.generation,
             standby_db: row.standby_db,
-            db_a,
-            db_b,
+            main_db,
+            backup_db,
+            main_install_id: row.main_install_id,
+            backup_install_id: row.backup_install_id,
             updated_at: row.updated_at,
         }
     }
@@ -199,23 +209,27 @@ async fn create(
     Json(body): Json<CreateFleetPair>,
 ) -> ApiResult<(StatusCode, Json<FleetPair>)> {
     require_sw_install(&user)?;
-    let (name, host_a, host_b) = (body.name.trim(), body.host_a.trim(), body.host_b.trim());
-    if name.is_empty() || host_a.is_empty() || host_b.is_empty() {
+    let (name, main_host, backup_host) = (
+        body.name.trim(),
+        body.main_host.trim(),
+        body.backup_host.trim(),
+    );
+    if name.is_empty() || main_host.is_empty() || backup_host.is_empty() {
         return Err(ApiError::Validation(
-            "name, host_a and host_b are required".to_owned(),
+            "name, main_host and backup_host are required".to_owned(),
         ));
     }
-    if host_a == host_b {
+    if main_host == backup_host {
         return Err(ApiError::Validation(
             "a pair needs two different hosts".to_owned(),
         ));
     }
     let row = sqlx::query_as::<_, Row>(&format!(
-        "INSERT INTO fleet_pairs (name, host_a, host_b) VALUES ($1, $2, $3) RETURNING {COLUMNS}"
+        "INSERT INTO fleet_pairs (name, main_host, backup_host) VALUES ($1, $2, $3) RETURNING {COLUMNS}"
     ))
     .bind(name)
-    .bind(host_a)
-    .bind(host_b)
+    .bind(main_host)
+    .bind(backup_host)
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row.into())))
@@ -241,7 +255,7 @@ fn incoming(
     }
     if !is_postgres_url(&new.url) {
         return Err(ApiError::Validation(format!(
-            "host {host}'s database URL must start with postgres:// or postgresql://"
+            "the {host} host's database URL must start with postgres:// or postgresql://"
         )));
     }
     Ok(Some(serde_json::to_value(new).map_err(|e| {
@@ -260,21 +274,29 @@ async fn set_databases(
 ) -> ApiResult<Json<FleetPair>> {
     require_sw_install(&user)?;
     let stored: Option<(Option<serde_json::Value>, Option<serde_json::Value>)> =
-        sqlx::query_as("SELECT db_a, db_b FROM fleet_pairs WHERE id = $1")
+        sqlx::query_as("SELECT main_db, backup_db FROM fleet_pairs WHERE id = $1")
             .bind(id)
             .fetch_optional(&state.pool)
             .await?;
-    let a = incoming("A", body.a, stored.as_ref().and_then(|s| s.0.as_ref()))?;
-    let b = incoming("B", body.b, stored.as_ref().and_then(|s| s.1.as_ref()))?;
+    let main = incoming(
+        "main",
+        body.main,
+        stored.as_ref().and_then(|s| s.0.as_ref()),
+    )?;
+    let backup = incoming(
+        "backup",
+        body.backup,
+        stored.as_ref().and_then(|s| s.1.as_ref()),
+    )?;
     if stored.is_none() {
         return Err(ApiError::NotFound);
     }
     let updated = sqlx::query(
-        "UPDATE fleet_pairs SET db_a = $2, db_b = $3, updated_at = now() WHERE id = $1",
+        "UPDATE fleet_pairs SET main_db = $2, backup_db = $3, updated_at = now() WHERE id = $1",
     )
     .bind(id)
-    .bind(a)
-    .bind(b)
+    .bind(main)
+    .bind(backup)
     .execute(&state.pool)
     .await?;
     if updated.rows_affected() == 0 {
@@ -290,22 +312,42 @@ async fn remove(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     require_sw_install(&user)?;
+    let mut tx = state.pool.begin().await?;
+    crate::solution_fleets::lock(&mut tx).await?;
     let held: Option<bool> =
         sqlx::query_scalar("SELECT holder_epoch IS NOT NULL FROM fleet_pairs WHERE id = $1")
             .bind(id)
-            .fetch_optional(&state.pool)
+            .fetch_optional(&mut *tx)
             .await?;
     match held {
-        None => Err(ApiError::NotFound),
-        Some(true) => Err(ApiError::Conflict(
-            "a fleet of this pair holds the lease — stop the pair first".to_owned(),
-        )),
-        Some(false) => {
-            sqlx::query("DELETE FROM fleet_pairs WHERE id = $1 AND holder_epoch IS NULL")
-                .bind(id)
-                .execute(&state.pool)
-                .await?;
-            Ok(StatusCode::NO_CONTENT)
+        None => return Err(ApiError::NotFound),
+        Some(true) => {
+            return Err(ApiError::Conflict(
+                "a fleet of this pair holds the lease — stop the pair first".to_owned(),
+            ));
         }
+        Some(false) => {}
     }
+    // A solution save would only make the pair again.
+    let user_of_pair: Option<String> = sqlx::query_scalar(
+        "SELECT s.name FROM solutions s JOIN fleet_pairs p ON p.id = $1
+          WHERE s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+            AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+          ORDER BY s.name
+          LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(solution) = user_of_pair {
+        return Err(ApiError::Conflict(format!(
+            "solution {solution} runs on this pair — turn its redundancy off first"
+        )));
+    }
+    sqlx::query("DELETE FROM fleet_pairs WHERE id = $1 AND holder_epoch IS NULL")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }

@@ -144,6 +144,13 @@ pub struct Solution {
     /// server carries N virtual robots. Migration 0059 records why a per-robot split
     /// does not work.
     pub sim_robot_sw_instance_id: Option<Uuid>,
+    /// The fleet install this solution runs on; with redundancy on, the main, which
+    /// takes the pair's first lease. `None` = the default fleet (`FLEET_GRPC_URL`).
+    /// Chosen in every profile. See ADR-082.
+    pub fleet_sw_instance_id: Option<Uuid>,
+    /// The backup fleet install; `None` = redundancy off. The {main, backup} pair
+    /// keeps one `fleet_pairs` row, shared by every solution that names the same two.
+    pub fleet_backup_sw_instance_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
@@ -200,6 +207,12 @@ pub struct CreateSolution {
     /// simulation one; sending either with `LIVE` is refused (409). See ADR-070.
     pub sim_order_sw_instance_id: Option<Uuid>,
     pub sim_robot_sw_instance_id: Option<Uuid>,
+    /// Fleet install (the main with redundancy on); omitted = the default fleet.
+    /// An install in a redundant pair is refused here unless chosen as that pair
+    /// (409). See ADR-082.
+    pub fleet_sw_instance_id: Option<Uuid>,
+    /// Backup fleet install; omitted = redundancy off. Needs a main (422).
+    pub fleet_backup_sw_instance_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -231,6 +244,26 @@ pub struct UpdateSolution {
     /// the profile is `LIVE`.
     pub sim_order_sw_instance_id: Option<Uuid>,
     pub sim_robot_sw_instance_id: Option<Uuid>,
+    /// Fleet installs, with the same rules as on create. Absent keeps, `null`
+    /// clears: an editor that does not know the fields must not drop the fleet —
+    /// clearing it can remove the pair record and its database roles.
+    #[serde(default, deserialize_with = "present_id")]
+    #[schema(value_type = Option<Uuid>)]
+    pub fleet_sw_instance_id: Option<Option<Uuid>>,
+    #[serde(default, deserialize_with = "present_id")]
+    #[schema(value_type = Option<Uuid>)]
+    pub fleet_backup_sw_instance_id: Option<Option<Uuid>>,
+}
+
+/// Tells an explicit `null` (`Some(None)`) from an absent key (`None`, via `default`).
+// The three states (absent, null, value) are the contract; serde has no other shape
+// for them.
+#[allow(clippy::option_option)]
+fn present_id<'de, D>(deserializer: D) -> Result<Option<Option<Uuid>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Uuid>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -509,10 +542,16 @@ async fn create(
         body.sim_order_sw_instance_id,
         body.sim_robot_sw_instance_id,
     )?;
+    crate::solution_fleets::check_shape(
+        body.fleet_sw_instance_id,
+        body.fleet_backup_sw_instance_id,
+    )?;
     validate_assignments(&state, &body.robot_assignments).await?;
     if let Some(version_id) = body.map_version_id {
         check_map_version(&state, body.map_id, version_id).await?;
     }
+    let mut tx = state.pool.begin().await?;
+    crate::solution_fleets::lock(&mut tx).await?;
     // No version given pins the newest published one *now*: a draft pins from day
     // one, and there is no "follow the latest" state (ADR-020). `world_pack_hash`
     // is not written: promotion produces it (ADR-067).
@@ -521,11 +560,12 @@ async fn create(
             (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, organization_id, map_version_id,
              sim_order_sw_instance_id, sim_robot_sw_instance_id,
-             work_instruction_ids, job_template_ids, payload_ids)
+             work_instruction_ids, job_template_ids, payload_ids,
+             fleet_sw_instance_id, fleet_backup_sw_instance_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7,
                  COALESCE($8, (SELECT id FROM map_versions WHERE map_id = $2
                                 ORDER BY version_no DESC LIMIT 1)),
-                 $9, $10, $11, $12, $13)
+                 $9, $10, $11, $12, $13, $14, $15)
          RETURNING *",
     )
     .bind(&body.name)
@@ -541,8 +581,18 @@ async fn create(
     .bind(&body.work_instruction_ids)
     .bind(&body.job_template_ids)
     .bind(&body.payload_ids)
-    .fetch_one(&state.pool)
+    .bind(body.fleet_sw_instance_id)
+    .bind(body.fleet_backup_sw_instance_id)
+    .fetch_one(&mut *tx)
     .await?;
+    crate::solution_fleets::settle(
+        &mut tx,
+        row.id,
+        row.fleet_sw_instance_id,
+        row.fleet_backup_sw_instance_id,
+    )
+    .await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -734,6 +784,22 @@ async fn update(
             body.sim_robot_sw_instance_id,
         )?;
     }
+    let mut tx = state.pool.begin().await?;
+    crate::solution_fleets::lock(&mut tx).await?;
+    // A key left out keeps the stored value, so the shape is checked on the two
+    // together, before the table's own check would turn it into a server error.
+    let stored: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT fleet_sw_instance_id, fleet_backup_sw_instance_id FROM solutions WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((main, backup)) = stored {
+        crate::solution_fleets::check_shape(
+            body.fleet_sw_instance_id.unwrap_or(main),
+            body.fleet_backup_sw_instance_id.unwrap_or(backup),
+        )?;
+    }
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
@@ -741,6 +807,9 @@ async fn update(
             map_version_id = COALESCE($8, map_version_id),
             sim_order_sw_instance_id = $9, sim_robot_sw_instance_id = $10,
             work_instruction_ids = $11, job_template_ids = $12, payload_ids = $13,
+            fleet_sw_instance_id = CASE WHEN $16 THEN $14 ELSE fleet_sw_instance_id END,
+            fleet_backup_sw_instance_id =
+                CASE WHEN $17 THEN $15 ELSE fleet_backup_sw_instance_id END,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6) AND lifecycle = 'draft'
          RETURNING *",
@@ -758,12 +827,25 @@ async fn update(
     .bind(&body.work_instruction_ids)
     .bind(&body.job_template_ids)
     .bind(&body.payload_ids)
-    .fetch_optional(&state.pool)
+    .bind(body.fleet_sw_instance_id.flatten())
+    .bind(body.fleet_backup_sw_instance_id.flatten())
+    .bind(body.fleet_sw_instance_id.is_some())
+    .bind(body.fleet_backup_sw_instance_id.is_some())
+    .fetch_optional(&mut *tx)
     .await?;
-    match row {
-        Some(row) => Ok(json_with_version_etag(row.version, row)),
-        None => Err(refusal(&state, id, &["draft"], "clone it to modify (ADR-020)").await),
-    }
+    let Some(row) = row else {
+        tx.rollback().await?;
+        return Err(refusal(&state, id, &["draft"], "clone it to modify (ADR-020)").await);
+    };
+    crate::solution_fleets::settle(
+        &mut tx,
+        id,
+        row.fleet_sw_instance_id,
+        row.fleet_backup_sw_instance_id,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(json_with_version_etag(row.version, row))
 }
 
 /// Why did a lifecycle-guarded UPDATE match zero rows? A disallowed lifecycle
@@ -1033,6 +1115,7 @@ async fn delete(
         ));
     }
     let mut tx = state.pool.begin().await?;
+    crate::solution_fleets::lock(&mut tx).await?;
     sqlx::query("DELETE FROM promotion_gates WHERE solution_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -1048,6 +1131,7 @@ async fn delete(
         tx.rollback().await?;
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
+    crate::solution_fleets::prune(&mut tx).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1068,19 +1152,6 @@ async fn start(
     let current = fetch(&state, id).await?;
     if is_running(&current.state) {
         return Err(ApiError::Conflict("solution is already running".to_owned()));
-    }
-    // The fleet takes a new solution only once it has let the stopping one go.
-    // Without a fleet wired a stop never waits, so there is nothing to wait for.
-    if crate::fleet_client::fleet_wired()
-        && let Some(name) = sqlx::query_scalar::<_, String>(
-            "SELECT name FROM solutions WHERE state = 'Stopping' ORDER BY name LIMIT 1",
-        )
-        .fetch_optional(&state.pool)
-        .await?
-    {
-        return Err(ApiError::Conflict(format!(
-            "solution {name} is still stopping — its fleet has not let it go"
-        )));
     }
     if current.lifecycle == "retired" {
         return Err(ApiError::Conflict(
@@ -1126,6 +1197,30 @@ async fn start(
     // State change + its audit row commit together — a bookkeeping failure
     // must not report 500 for a transition that already happened.
     let mut tx = state.pool.begin().await?;
+    // One fleet serves one solution at a time, and takes a new one only once it
+    // has let the stopping one go. Checked under the lock so two starts on one
+    // fleet cannot both pass. Without a default fleet configured, the solutions
+    // that name no fleet install share nothing. See ADR-082.
+    crate::solution_fleets::lock(&mut tx).await?;
+    // Read again under the lock: a save may have moved the solution to another fleet.
+    let (main, backup): (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "SELECT fleet_sw_instance_id, fleet_backup_sw_instance_id FROM solutions WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(reason) = crate::solution_fleets::serving_elsewhere(
+        &mut tx,
+        id,
+        main,
+        backup,
+        crate::fleet_client::fleet_wired(),
+    )
+    .await?
+    {
+        tx.rollback().await?;
+        return Err(ApiError::Conflict(reason));
+    }
     let Some(row) = set_state(&mut tx, id, target, expected).await? else {
         tx.rollback().await?;
         return Err(transition_refusal(&state, id, expected).await);
@@ -1241,8 +1336,7 @@ async fn stop(
 
     // ① Stopping the solution is what stops the simulator (ADR-070): the
     // scenario goes back first, so no new order is published while ② the fleet
-    // drains. ③ (the robot simulator) waits for `SimulatorSwitchService`
-    // (MS-006 stage C).
+    // drains. ③ (the robot simulator) waits for `SimulatorSwitchService`.
     settle_with_fleet(&state, &user, &ip, id, simulation, immediate).await?;
     let row = fetch(&state, id).await?;
     Ok(json_with_version_etag(row.version, row))
@@ -1404,16 +1498,20 @@ async fn clone_solution(
         .name
         .unwrap_or_else(|| format!("{} (copy)", source.name));
     let mut tx = state.pool.begin().await?;
+    crate::solution_fleets::lock(&mut tx).await?;
     // The simulators are deliberately not copied (ADR-070, ADR-043): one
     // simulator instance binds to one solution, so a clone that inherited them would
     // name software already spoken for, and the copy would look ready to start when
-    // it is not. The clone names its own.
+    // it is not. The clone names its own. The fleet installs are copied: a new
+    // version of a solution runs on the same fleet and shares its pair record, and
+    // only one of them runs at a time (ADR-082).
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, map_version_id,
-             organization_id, work_instruction_ids, job_template_ids, payload_ids)
-         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9, $10)
+             organization_id, work_instruction_ids, job_template_ids, payload_ids,
+             fleet_sw_instance_id, fleet_backup_sw_instance_id)
+         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9, $10, $11, $12)
          RETURNING *",
     )
     .bind(&name)
@@ -1428,7 +1526,16 @@ async fn clone_solution(
     .bind(&source.work_instruction_ids)
     .bind(&source.job_template_ids)
     .bind(&source.payload_ids)
+    .bind(source.fleet_sw_instance_id)
+    .bind(source.fleet_backup_sw_instance_id)
     .fetch_one(&mut *tx)
+    .await?;
+    crate::solution_fleets::settle(
+        &mut tx,
+        row.id,
+        row.fleet_sw_instance_id,
+        row.fleet_backup_sw_instance_id,
+    )
     .await?;
     // The overlay is the solution's own geometry and part of the deep copy.
     // Copying it in the same transaction keeps a clone from starting life with an

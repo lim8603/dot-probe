@@ -32,6 +32,7 @@ pub mod ordersim_client;
 pub mod page;
 pub mod release_delivery;
 pub mod serve;
+pub mod solution_fleets;
 /// The fleet half of stopping a solution: `Stopping` until the fleet lets go.
 pub mod solution_stop;
 /// Signal-triggered install coordinator: consumes the Fleet→Solution
@@ -217,7 +218,7 @@ mod tests {
     /// Number of embedded migrations (`migrations/0001` onward). Bump when a
     /// migration is added. Guards against an accidentally dropped or duplicated
     /// migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 89;
+    const MIGRATION_COUNT: usize = 90;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

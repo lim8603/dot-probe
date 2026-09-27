@@ -48,7 +48,7 @@ pub struct DatabaseControl {
     pub bin_dir: String,
 }
 
-/// One host's ledger database, as stored in `fleet_pairs.db_a` / `db_b`.
+/// One host's ledger database, as stored in `fleet_pairs.main_db` / `backup_db`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct HostDatabase {
     /// A `postgres://` or `postgresql://` URL with an account that may run
@@ -136,14 +136,14 @@ pub fn mask_password(url: &str) -> String {
 struct PairRow {
     id: Uuid,
     name: String,
-    host_a: String,
-    host_b: String,
-    db_a: Option<serde_json::Value>,
-    db_b: Option<serde_json::Value>,
-    db_a_taken: Option<serde_json::Value>,
-    db_b_taken: Option<serde_json::Value>,
-    db_a_error: Option<String>,
-    db_b_error: Option<String>,
+    main_host: String,
+    backup_host: String,
+    main_db: Option<serde_json::Value>,
+    backup_db: Option<serde_json::Value>,
+    main_db_taken: Option<serde_json::Value>,
+    backup_db_taken: Option<serde_json::Value>,
+    main_db_error: Option<String>,
+    backup_db_error: Option<String>,
 }
 
 /// Reads a stored database setting; an unreadable one counts as not set.
@@ -201,18 +201,18 @@ async fn send_role(address: &str, token: Option<&str>, role: Option<&Role>) -> R
     if reply.ok { Ok(()) } else { Err(reply.reason) }
 }
 
-/// One side of a pair: `a` or `b`. Column names are built from it, never from input.
+/// One host of a pair. Column names are built from it, never from input.
 #[derive(Clone, Copy)]
 enum Side {
-    A,
-    B,
+    Main,
+    Backup,
 }
 
 impl Side {
-    fn letter(self) -> &'static str {
+    fn column_prefix(self) -> &'static str {
         match self {
-            Side::A => "a",
-            Side::B => "b",
+            Side::Main => "main",
+            Side::Backup => "backup",
         }
     }
 }
@@ -226,16 +226,16 @@ async fn record(
     side: Side,
     outcome: Result<Option<&Role>, &str>,
 ) -> Result<(), sqlx::Error> {
-    let s = side.letter();
+    let s = side.column_prefix();
     let sql = format!(
         "UPDATE fleet_pairs
-            SET db_{s}_taken = CASE WHEN $4 THEN $5 ELSE db_{s}_taken END, db_{s}_error = $6
-          WHERE id = $1 AND db_a IS NOT DISTINCT FROM $2 AND db_b IS NOT DISTINCT FROM $3"
+            SET {s}_db_taken = CASE WHEN $4 THEN $5 ELSE {s}_db_taken END, {s}_db_error = $6
+          WHERE id = $1 AND main_db IS NOT DISTINCT FROM $2 AND backup_db IS NOT DISTINCT FROM $3"
     );
     sqlx::query(&sql)
         .bind(pair.id)
-        .bind(&pair.db_a)
-        .bind(&pair.db_b)
+        .bind(&pair.main_db)
+        .bind(&pair.backup_db)
         .bind(outcome.is_ok())
         .bind(
             outcome
@@ -252,21 +252,21 @@ async fn record(
 /// Brings one host of `pair` to its role.
 async fn push_side(pool: &PgPool, pair: &PairRow, side: Side) -> Result<(), sqlx::Error> {
     let (a, b) = (
-        parse_database(pair.db_a.as_ref()),
-        parse_database(pair.db_b.as_ref()),
+        parse_database(pair.main_db.as_ref()),
+        parse_database(pair.backup_db.as_ref()),
     );
     let (host, wanted, taken, error) = match side {
-        Side::A => (
-            &pair.host_a,
+        Side::Main => (
+            &pair.main_host,
             role_for(a.as_ref(), b.as_ref()),
-            &pair.db_a_taken,
-            &pair.db_a_error,
+            &pair.main_db_taken,
+            &pair.main_db_error,
         ),
-        Side::B => (
-            &pair.host_b,
+        Side::Backup => (
+            &pair.backup_host,
             role_for(b.as_ref(), a.as_ref()),
-            &pair.db_b_taken,
-            &pair.db_b_error,
+            &pair.backup_db_taken,
+            &pair.backup_db_error,
         ),
     };
     let role = match wanted {
@@ -299,21 +299,21 @@ async fn push_side(pool: &PgPool, pair: &PairRow, side: Side) -> Result<(), sqlx
 async fn push(pool: &PgPool, only: Option<Uuid>) -> Result<(), sqlx::Error> {
     let _one_at_a_time = PUSHING.lock().await;
     let pairs: Vec<PairRow> = sqlx::query_as(
-        "SELECT id, name, host_a, host_b, db_a, db_b, db_a_taken, db_b_taken,
-                db_a_error, db_b_error
+        "SELECT id, name, main_host, backup_host, main_db, backup_db, main_db_taken, backup_db_taken,
+                main_db_error, backup_db_error
            FROM fleet_pairs
           WHERE ($1::uuid IS NULL OR id = $1)
-            AND (db_a IS NOT NULL OR db_b IS NOT NULL
-                 OR db_a_taken IS NOT NULL OR db_b_taken IS NOT NULL
-                 OR db_a_error IS NOT NULL OR db_b_error IS NOT NULL)",
+            AND (main_db IS NOT NULL OR backup_db IS NOT NULL
+                 OR main_db_taken IS NOT NULL OR backup_db_taken IS NOT NULL
+                 OR main_db_error IS NOT NULL OR backup_db_error IS NOT NULL)",
     )
     .bind(only)
     .fetch_all(pool)
     .await?;
     for pair in &pairs {
         let (a, b) = tokio::join!(
-            push_side(pool, pair, Side::A),
-            push_side(pool, pair, Side::B)
+            push_side(pool, pair, Side::Main),
+            push_side(pool, pair, Side::Backup)
         );
         a?;
         b?;

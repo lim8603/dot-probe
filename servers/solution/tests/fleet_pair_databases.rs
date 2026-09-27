@@ -217,25 +217,25 @@ async fn keep_agent(pool: &PgPool, host: &str, address: &str) {
     .unwrap();
 }
 
-async fn new_pair(app: &axum::Router, host_a: &str, host_b: &str) -> String {
+async fn new_pair(app: &axum::Router, main_host: &str, backup_host: &str) -> String {
     let (status, pair) = send(
         app,
         "POST",
         "/api/v1/fleet-pairs",
-        Some(json!({ "name": name("pair"), "host_a": host_a, "host_b": host_b })),
+        Some(json!({ "name": name("pair"), "main_host": main_host, "backup_host": backup_host })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{pair}");
     pair["id"].as_str().unwrap().to_owned()
 }
 
-const URL_A: &str = "postgres://probe:secret-a@db-a:5432/fleet";
-const URL_B: &str = "postgresql://probe:secret-b@db-b:5432/fleet";
+const MAIN_URL: &str = "postgres://probe:secret-a@db-a:5432/fleet";
+const BACKUP_URL: &str = "postgresql://probe:secret-b@db-b:5432/fleet";
 
 fn both(control_b: &Value) -> Value {
     json!({
-        "a": { "url": URL_A, "control": { "data_dir": "/data/a", "stop": ["docker", "stop", "db-a"] } },
-        "b": { "url": URL_B, "control": control_b },
+        "main": { "url": MAIN_URL, "control": { "data_dir": "/data/a", "stop": ["docker", "stop", "db-a"] } },
+        "backup": { "url": BACKUP_URL, "control": control_b },
     })
 }
 
@@ -245,12 +245,12 @@ async fn each_host_is_sent_its_own_database_as_local_and_the_other_as_peer() {
     let Some(fx) = fixture().await else {
         return; // TEST_DATABASE_URL unset — skip.
     };
-    let (host_a, host_b) = (name("db-host-a"), name("db-host-b"));
+    let (main_host, backup_host) = (name("db-host-a"), name("db-host-b"));
     let (a, b) = (spawn_agent().await, spawn_agent().await);
-    keep_agent(&fx.pool, &host_a, &a.address).await;
-    keep_agent(&fx.pool, &host_b, &b.address).await;
+    keep_agent(&fx.pool, &main_host, &a.address).await;
+    keep_agent(&fx.pool, &backup_host, &b.address).await;
     // A fleet may name its host in another case than the agent does.
-    let id = new_pair(&fx.app, &host_a.to_uppercase(), &host_b).await;
+    let id = new_pair(&fx.app, &main_host.to_uppercase(), &backup_host).await;
     let uri = format!("/api/v1/fleet-pairs/{id}/databases");
 
     let (status, pair) = send(
@@ -265,7 +265,7 @@ async fn each_host_is_sent_its_own_database_as_local_and_the_other_as_peer() {
     let ra = a.last();
     assert_eq!(
         (ra.local_url.as_str(), ra.peer_url.as_str()),
-        (URL_A, URL_B)
+        (MAIN_URL, BACKUP_URL)
     );
     let control_a = ra.control.expect("host A's control");
     assert_eq!(control_a.data_dir, "/data/a");
@@ -273,7 +273,7 @@ async fn each_host_is_sent_its_own_database_as_local_and_the_other_as_peer() {
     let rb = b.last();
     assert_eq!(
         (rb.local_url.as_str(), rb.peer_url.as_str()),
-        (URL_B, URL_A)
+        (BACKUP_URL, MAIN_URL)
     );
     assert_eq!(rb.control.expect("host B's control").data_dir, "/data/b");
 
@@ -282,12 +282,12 @@ async fn each_host_is_sent_its_own_database_as_local_and_the_other_as_peer() {
     assert_eq!(status, StatusCode::OK);
     assert!(!read.to_string().contains("secret"), "{read}");
     assert_eq!(
-        read["db_a"]["database"]["url"],
+        read["main_db"]["database"]["url"],
         "postgres://probe:***@db-a:5432/fleet"
     );
-    assert_eq!(read["db_a"]["taken"], true, "{read}");
-    assert_eq!(read["db_b"]["taken"], true, "{read}");
-    assert!(read["db_a"]["error"].is_null(), "{read}");
+    assert_eq!(read["main_db"]["taken"], true, "{read}");
+    assert_eq!(read["backup_db"]["taken"], true, "{read}");
+    assert!(read["main_db"]["error"].is_null(), "{read}");
     let (_, list) = send(&fx.app, "GET", "/api/v1/fleet-pairs", None).await;
     assert!(!list.to_string().contains("secret"), "the list masks too");
 
@@ -301,16 +301,18 @@ async fn each_host_is_sent_its_own_database_as_local_and_the_other_as_peer() {
         &fx.app,
         "PUT",
         &uri,
-        Some(json!({ "a": read["db_a"]["database"], "b": read["db_b"]["database"] })),
+        Some(
+            json!({ "main": read["main_db"]["database"], "backup": read["backup_db"]["database"] }),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let stored: Value = sqlx::query_scalar("SELECT db_a FROM fleet_pairs WHERE id = $1::uuid")
+    let stored: Value = sqlx::query_scalar("SELECT main_db FROM fleet_pairs WHERE id = $1::uuid")
         .bind(&id)
         .fetch_one(&fx.pool)
         .await
         .unwrap();
-    assert_eq!(stored["url"], URL_A);
+    assert_eq!(stored["url"], MAIN_URL);
     assert_eq!((a.sent(), b.sent()), sent, "the same role, not sent again");
 
     // A refusal stays on the pair and the role is sent again until it is taken.
@@ -322,36 +324,48 @@ async fn each_host_is_sent_its_own_database_as_local_and_the_other_as_peer() {
         Some(both(&json!({ "data_dir": "/data/b2" }))),
     )
     .await;
-    assert_eq!(refused["db_b"]["error"], "cannot keep the role on disk");
-    assert_eq!(refused["db_b"]["taken"], false);
-    assert_eq!(refused["db_a"]["taken"], true, "A's role did not change");
+    assert_eq!(
+        refused["backup_db"]["error"],
+        "cannot keep the role on disk"
+    );
+    assert_eq!(refused["backup_db"]["taken"], false);
+    assert_eq!(refused["main_db"]["taken"], true, "A's role did not change");
     b.refuse(None);
     fleet_pair_databases::push_all(&fx.pool).await.unwrap();
     assert_eq!(b.last().control.unwrap().data_dir, "/data/b2");
     let (_, retried) = send(&fx.app, "GET", &format!("/api/v1/fleet-pairs/{id}"), None).await;
-    assert!(retried["db_b"]["error"].is_null(), "{retried}");
-    assert_eq!(retried["db_b"]["taken"], true);
+    assert!(retried["backup_db"]["error"].is_null(), "{retried}");
+    assert_eq!(retried["backup_db"]["taken"], true);
 
     // One host alone: nothing sent, the reason on both.
     let before = (a.sent(), b.sent());
-    let (_, half) = send(&fx.app, "PUT", &uri, Some(json!({ "a": { "url": URL_A } }))).await;
+    let (_, half) = send(
+        &fx.app,
+        "PUT",
+        &uri,
+        Some(json!({ "main": { "url": MAIN_URL } })),
+    )
+    .await;
     assert_eq!(
         (a.sent(), b.sent()),
         before,
         "no role without the other database"
     );
     assert_eq!(
-        half["db_a"]["error"],
+        half["main_db"]["error"],
         "the other host's database is not set"
     );
-    assert_eq!(half["db_b"]["error"], "this host's database is not set");
+    assert_eq!(
+        half["backup_db"]["error"],
+        "this host's database is not set"
+    );
 
     // Neither: the agents that held a role are told to stop watching.
     let (_, cleared) = send(&fx.app, "PUT", &uri, Some(json!({}))).await;
     assert!(a.last().local_url.is_empty() && b.last().local_url.is_empty());
-    assert!(cleared["db_a"]["error"].is_null(), "{cleared}");
+    assert!(cleared["main_db"]["error"].is_null(), "{cleared}");
     let taken: Option<Value> =
-        sqlx::query_scalar("SELECT db_a_taken FROM fleet_pairs WHERE id = $1::uuid")
+        sqlx::query_scalar("SELECT main_db_taken FROM fleet_pairs WHERE id = $1::uuid")
             .bind(&id)
             .fetch_one(&fx.pool)
             .await
@@ -364,10 +378,10 @@ async fn a_host_without_a_kept_agent_is_named_in_the_error() {
     let Some(fx) = fixture().await else {
         return;
     };
-    let (host_a, host_b) = (name("lone-host-a"), name("lone-host-b"));
+    let (main_host, backup_host) = (name("lone-host-a"), name("lone-host-b"));
     let a = spawn_agent().await;
-    keep_agent(&fx.pool, &host_a, &a.address).await;
-    let id = new_pair(&fx.app, &host_a, &host_b).await;
+    keep_agent(&fx.pool, &main_host, &a.address).await;
+    let id = new_pair(&fx.app, &main_host, &backup_host).await;
     let (status, pair) = send(
         &fx.app,
         "PUT",
@@ -376,12 +390,12 @@ async fn a_host_without_a_kept_agent_is_named_in_the_error() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(pair["db_a"]["taken"], true);
+    assert_eq!(pair["main_db"]["taken"], true);
     assert!(
-        pair["db_b"]["error"]
+        pair["backup_db"]["error"]
             .as_str()
             .unwrap()
-            .contains(host_b.as_str()),
+            .contains(backup_host.as_str()),
         "{pair}"
     );
 }
@@ -398,7 +412,9 @@ async fn only_postgres_urls_and_administrators_may_set_the_databases() {
         &fx.app,
         "PUT",
         &uri,
-        Some(json!({ "a": { "url": "host=db-a dbname=fleet" }, "b": { "url": URL_B } })),
+        Some(
+            json!({ "main": { "url": "host=db-a dbname=fleet" }, "backup": { "url": BACKUP_URL } }),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -426,7 +442,7 @@ async fn only_postgres_urls_and_administrators_may_set_the_databases() {
     .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     let stored: Option<Value> =
-        sqlx::query_scalar("SELECT db_a FROM fleet_pairs WHERE id = $1::uuid")
+        sqlx::query_scalar("SELECT main_db FROM fleet_pairs WHERE id = $1::uuid")
             .bind(&id)
             .fetch_one(&fx.pool)
             .await

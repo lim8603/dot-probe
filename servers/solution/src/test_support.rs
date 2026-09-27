@@ -265,6 +265,9 @@ async fn force_delete_solution(state: &AppState, id: Uuid) -> ApiResult<bool> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // A pair made from fleet installs lives as long as a solution names it; left
+    // behind, it would hold those installs against their own forced deletion.
+    crate::solution_fleets::prune(&mut tx).await?;
     tx.commit().await?;
     Ok(result.rows_affected() > 0)
 }

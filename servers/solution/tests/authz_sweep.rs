@@ -486,7 +486,7 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("POST", "/host-clocks/sync") => Some(json!({ "instance_ids": [Uuid::new_v4()] })),
         // The same host twice: 422 after the gate, no pair made.
         ("POST", "/fleet-pairs") => {
-            Some(json!({ "name": "authz-sweep", "host_a": "authz", "host_b": "authz" }))
+            Some(json!({ "name": "authz-sweep", "main_host": "authz", "backup_host": "authz" }))
         }
         ("PUT", "/users/{id}/password") => Some(json!({ "password": "authz-sweep-pw-long" })),
         ("POST", "/robot-instances/batch") => Some(json!({

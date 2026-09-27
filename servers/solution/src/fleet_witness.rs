@@ -13,6 +13,9 @@
 //! is not promoted on its own; the host that held the lease last may always take
 //! it back — its database is the primary.
 //!
+//! A pair made from a solution's fleet installs has a main (host A): its first
+//! lease waits a while for the main before the backup may take it. See ADR-082.
+//!
 //! The two fleets of a pair must run one lease length. The active keeps running
 //! on the standby's vote for its own length, and the standby counts the active's
 //! silence on its own: a standby with a shorter length could claim while the
@@ -33,6 +36,9 @@ use uuid::Uuid;
 
 /// Lease length assumed when a request names none.
 const DEFAULT_TTL: Duration = Duration::from_secs(10);
+
+/// How many lease lengths a new pair's first lease waits for its main host.
+const MAIN_WAIT_LEASES: u32 = 3;
 
 /// How the holder last reported the other host's database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,8 +79,8 @@ impl StandbyDb {
 /// A pair's lease as the `fleet_pairs` row keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairLease {
-    pub host_a: String,
-    pub host_b: String,
+    pub main_host: String,
+    pub backup_host: String,
     pub holder_epoch: Option<Uuid>,
     pub holder_host: Option<String>,
     /// The lease length the holder took it with.
@@ -85,7 +91,7 @@ pub struct PairLease {
 
 impl PairLease {
     fn member(&self, host: &str) -> bool {
-        host == self.host_a || host == self.host_b
+        host == self.main_host || host == self.backup_host
     }
 }
 
@@ -108,7 +114,14 @@ pub enum Verdict {
 
 /// Judge a claim by run `epoch` on `host` at `now`. `started` is when this server
 /// started: a holder it has not heard from since counts from then.
+///
+/// `first_claim` is when this server first saw a claim for the pair. A fresh pair
+/// gives its first lease to its main host; the backup gets it only once the main
+/// has stayed silent for [`MAIN_WAIT_LEASES`] lease lengths since then (the main
+/// down when the pair first starts). After a restart of this server the wait
+/// starts over, which only delays the backup. See ADR-082.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn judge_claim(
     lease: &PairLease,
     seen: Option<Seen>,
@@ -117,6 +130,7 @@ pub fn judge_claim(
     epoch: Uuid,
     host: &str,
     ttl: Duration,
+    first_claim: Instant,
 ) -> Verdict {
     if !lease.member(host) {
         return Verdict::Refused("not_a_member");
@@ -143,6 +157,12 @@ pub fn judge_claim(
     // Free or lapsed. The host that held it last owns the primary database; the
     // other host may take it only from a standby the holder reported synchronous.
     let first = lease.generation == 0;
+    if first
+        && host != lease.main_host
+        && now.saturating_duration_since(first_claim) < ttl * MAIN_WAIT_LEASES
+    {
+        return Verdict::Refused("waiting_for_main");
+    }
     let same_host = lease.holder_host.as_deref() == Some(host);
     if first || same_host || lease.standby_db == StandbyDb::Synchronous {
         Verdict::Granted { taken: true }
@@ -169,7 +189,15 @@ pub struct FleetWitness {
     started: Instant,
     /// Held across a whole request: requests are rare (a renewal per pair every
     /// fifth of a lease), and one at a time keeps the row and the clock in step.
-    seen: Mutex<HashMap<Uuid, Seen>>,
+    memory: Mutex<Memory>,
+}
+
+/// What this server keeps per pair on its own clock; gone on a restart.
+#[derive(Default)]
+struct Memory {
+    seen: HashMap<Uuid, Seen>,
+    /// When a claim for the pair was first seen.
+    first_claims: HashMap<Uuid, Instant>,
 }
 
 impl FleetWitness {
@@ -178,7 +206,7 @@ impl FleetWitness {
         Self {
             pool,
             started: Instant::now(),
-            seen: Mutex::new(HashMap::new()),
+            memory: Mutex::new(Memory::default()),
         }
     }
 }
@@ -220,7 +248,7 @@ async fn lock_pair(
     id: Uuid,
 ) -> Result<Option<PairLease>, Status> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT host_a, host_b, holder_epoch, holder_host, lease_ttl_ms, generation, standby_db
+        "SELECT main_host, backup_host, holder_epoch, holder_host, lease_ttl_ms, generation, standby_db
            FROM fleet_pairs WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
@@ -228,16 +256,18 @@ async fn lock_pair(
     .await
     .map_err(|e| internal(&e))?;
     Ok(row.map(
-        |(host_a, host_b, holder_epoch, holder_host, ttl_ms, generation, standby_db)| PairLease {
-            host_a,
-            host_b,
-            holder_epoch,
-            holder_host,
-            holder_ttl: ttl_ms
-                .and_then(|ms| u64::try_from(ms).ok())
-                .map(Duration::from_millis),
-            generation,
-            standby_db: StandbyDb::from_column(&standby_db),
+        |(main_host, backup_host, holder_epoch, holder_host, ttl_ms, generation, standby_db)| {
+            PairLease {
+                main_host,
+                backup_host,
+                holder_epoch,
+                holder_host,
+                holder_ttl: ttl_ms
+                    .and_then(|ms| u64::try_from(ms).ok())
+                    .map(Duration::from_millis),
+                generation,
+                standby_db: StandbyDb::from_column(&standby_db),
+            }
         },
     ))
 }
@@ -275,20 +305,22 @@ impl FleetWitnessService for FleetWitness {
         let req = request.into_inner();
         let (id, epoch) = ids(&req.pair_id, &req.fleet_epoch).map_err(Status::invalid_argument)?;
         let ttl = ttl_of(req.ttl_ms);
-        let mut seen = self.seen.lock().await;
+        let mut memory = self.memory.lock().await;
         let mut tx = self.pool.begin().await.map_err(|e| internal(&e))?;
         let Some(mut lease) = lock_pair(&mut tx, id).await? else {
             return Ok(Response::new(unknown_pair()));
         };
         let now = Instant::now();
+        let first_claim = *memory.first_claims.entry(id).or_insert(now);
         let verdict = judge_claim(
             &lease,
-            seen.get(&id).copied(),
+            memory.seen.get(&id).copied(),
             self.started,
             now,
             epoch,
             &req.host,
             ttl,
+            first_claim,
         );
         let reason = match verdict {
             Verdict::Refused(reason) => reason,
@@ -316,7 +348,7 @@ impl FleetWitnessService for FleetWitness {
                     tracing::warn!(pair = %id, host = %req.host, generation = lease.generation,
                                    "fleet pair lease taken");
                 }
-                seen.insert(
+                memory.seen.insert(
                     id,
                     Seen {
                         epoch,
@@ -339,7 +371,7 @@ impl FleetWitnessService for FleetWitness {
         let (id, epoch) = ids(&req.pair_id, &req.fleet_epoch).map_err(Status::invalid_argument)?;
         let ttl = ttl_of(req.ttl_ms);
         let standby = StandbyDb::from_wire(req.standby_db);
-        let mut seen = self.seen.lock().await;
+        let mut memory = self.memory.lock().await;
         let mut tx = self.pool.begin().await.map_err(|e| internal(&e))?;
         let Some(mut lease) = lock_pair(&mut tx, id).await? else {
             return Ok(Response::new(unknown_pair()));
@@ -359,7 +391,7 @@ impl FleetWitnessService for FleetWitness {
                     tracing::info!(pair = %id, standby = standby.as_str(), "fleet pair standby database");
                     lease.standby_db = standby;
                 }
-                seen.insert(
+                memory.seen.insert(
                     id,
                     Seen {
                         epoch,
@@ -380,7 +412,7 @@ impl FleetWitnessService for FleetWitness {
     ) -> Result<Response<pb::LeaseAnswer>, Status> {
         let req = request.into_inner();
         let (id, epoch) = ids(&req.pair_id, &req.fleet_epoch).map_err(Status::invalid_argument)?;
-        let mut seen = self.seen.lock().await;
+        let mut memory = self.memory.lock().await;
         let mut tx = self.pool.begin().await.map_err(|e| internal(&e))?;
         let Some(mut lease) = lock_pair(&mut tx, id).await? else {
             return Ok(Response::new(unknown_pair()));
@@ -396,7 +428,7 @@ impl FleetWitnessService for FleetWitness {
             .execute(&mut *tx)
             .await
             .map_err(|e| internal(&e))?;
-            seen.remove(&id);
+            memory.seen.remove(&id);
             lease.holder_epoch = None;
         }
         tx.commit().await.map_err(|e| internal(&e))?;
@@ -416,8 +448,8 @@ mod tests {
 
     fn lease() -> PairLease {
         PairLease {
-            host_a: "a".to_owned(),
-            host_b: "b".to_owned(),
+            main_host: "a".to_owned(),
+            backup_host: "b".to_owned(),
             holder_epoch: None,
             holder_host: None,
             holder_ttl: None,
@@ -440,9 +472,57 @@ mod tests {
     #[test]
     fn a_fresh_pair_goes_to_the_first_member_that_asks() {
         let now = Instant::now();
-        let claim = |host| judge_claim(&lease(), None, now, now, Uuid::new_v4(), host, TTL);
+        let claim = |host| judge_claim(&lease(), None, now, now, Uuid::new_v4(), host, TTL, now);
         assert_eq!(claim("a"), Verdict::Granted { taken: true });
         assert_eq!(claim("c"), Verdict::Refused("not_a_member"));
+    }
+
+    #[test]
+    fn the_first_lease_waits_three_leases_for_the_main_before_the_backup_takes_it() {
+        let first_claim = Instant::now();
+        let started = first_claim - Duration::from_mins(1);
+        let preferring = lease();
+        let claim = |lease: &PairLease, host, at| {
+            judge_claim(
+                lease,
+                None,
+                started,
+                at,
+                Uuid::new_v4(),
+                host,
+                TTL,
+                first_claim,
+            )
+        };
+        assert_eq!(
+            claim(
+                &preferring,
+                "b",
+                first_claim + TTL * 3 - Duration::from_millis(1)
+            ),
+            Verdict::Refused("waiting_for_main")
+        );
+        assert_eq!(
+            claim(&preferring, "a", first_claim),
+            Verdict::Granted { taken: true },
+            "the main takes it at once"
+        );
+        assert_eq!(
+            claim(&preferring, "b", first_claim + TTL * 3),
+            Verdict::Granted { taken: true },
+            "a main silent for three leases is down"
+        );
+        let taken_before = PairLease {
+            holder_host: Some("b".to_owned()),
+            generation: 1,
+            standby_db: StandbyDb::Synchronous,
+            ..preferring.clone()
+        };
+        assert_eq!(
+            claim(&taken_before, "b", first_claim),
+            Verdict::Granted { taken: true },
+            "only the first lease waits: after a failover the backup stays"
+        );
     }
 
     #[test]
@@ -456,14 +536,14 @@ mod tests {
             ttl: TTL,
         });
         let lease = held_by_a(a, StandbyDb::Synchronous);
-        let claim = |at| judge_claim(&lease, seen, started, at, b, "b", TTL);
+        let claim = |at| judge_claim(&lease, seen, started, at, b, "b", TTL, started);
         assert_eq!(
             claim(renewed + Duration::from_millis(4_999)),
             Verdict::Refused("held")
         );
         assert_eq!(claim(renewed + TTL), Verdict::Granted { taken: true });
         assert_eq!(
-            judge_claim(&lease, seen, started, renewed, a, "a", TTL),
+            judge_claim(&lease, seen, started, renewed, a, "a", TTL, started),
             Verdict::Granted { taken: false },
             "the holder claiming again keeps it"
         );
@@ -482,12 +562,12 @@ mod tests {
         for standby in [StandbyDb::Behind, StandbyDb::Unknown] {
             let lease = held_by_a(a, standby);
             assert_eq!(
-                judge_claim(&lease, seen, started, lapsed, b, "b", TTL),
+                judge_claim(&lease, seen, started, lapsed, b, "b", TTL, started),
                 Verdict::Refused("standby_behind"),
                 "{standby:?}"
             );
             assert_eq!(
-                judge_claim(&lease, seen, started, lapsed, a_again, "a", TTL),
+                judge_claim(&lease, seen, started, lapsed, a_again, "a", TTL, started),
                 Verdict::Granted { taken: true },
                 "host a owns the primary database"
             );
@@ -507,12 +587,13 @@ mod tests {
                 started + Duration::from_secs(4),
                 b,
                 "b",
-                TTL
+                TTL,
+                started
             ),
             Verdict::Refused("held")
         );
         assert_eq!(
-            judge_claim(&lease, None, started, started + TTL, b, "b", TTL),
+            judge_claim(&lease, None, started, started + TTL, b, "b", TTL, started),
             Verdict::Granted { taken: true }
         );
     }
@@ -525,7 +606,8 @@ mod tests {
             holder_ttl: Some(TTL * 4),
             ..held_by_a(a, StandbyDb::Synchronous)
         };
-        let claim = |at, epoch, host| judge_claim(&lease, None, started, at, epoch, host, TTL);
+        let claim =
+            |at, epoch, host| judge_claim(&lease, None, started, at, epoch, host, TTL, started);
         assert_eq!(
             claim(started + TTL * 2, b, "b"),
             Verdict::Refused("held"),
@@ -553,7 +635,7 @@ mod tests {
             ..held_by_a(a, StandbyDb::Synchronous)
         };
         assert_eq!(
-            judge_claim(&released, None, now, now, Uuid::new_v4(), "b", TTL),
+            judge_claim(&released, None, now, now, Uuid::new_v4(), "b", TTL, now),
             Verdict::Granted { taken: true }
         );
     }
@@ -574,12 +656,22 @@ mod tests {
                 now,
                 b,
                 "b",
-                TTL
+                TTL,
+                now
             ),
             Verdict::Granted { taken: true }
         );
         assert_eq!(
-            judge_claim(&released(StandbyDb::Behind), None, now, now, b, "b", TTL),
+            judge_claim(
+                &released(StandbyDb::Behind),
+                None,
+                now,
+                now,
+                b,
+                "b",
+                TTL,
+                now
+            ),
             Verdict::Refused("standby_behind")
         );
     }

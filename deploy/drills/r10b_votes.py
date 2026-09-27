@@ -193,7 +193,7 @@ def run() -> None:
     start_solution(key)
     solution_sql(f"DELETE FROM fleet_pairs WHERE name = '{PAIR_NAME}'")
     pair_id = solution_sql(
-        f"INSERT INTO fleet_pairs (name, host_a, host_b) VALUES "
+        f"INSERT INTO fleet_pairs (name, main_host, backup_host) VALUES "
         f"('{PAIR_NAME}', '{HOST['A']}', '{HOST['B']}') RETURNING id").splitlines()[0]
     note(f"pair {pair_id}: {HOST['A']} + {HOST['B']}")
 

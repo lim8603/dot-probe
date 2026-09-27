@@ -111,12 +111,12 @@ async fn the_lease_passes_only_as_the_rules_say() {
     let Some(fx) = fixture().await else {
         return; // TEST_DATABASE_URL unset — skip.
     };
-    let (host_a, host_b) = (name("host-a"), name("host-b"));
+    let (main_host, backup_host) = (name("host-a"), name("host-b"));
     let (status, pair) = send(
         &fx.app,
         "POST",
         "/api/v1/fleet-pairs",
-        Some(json!({ "name": name("pair"), "host_a": host_a, "host_b": host_b })),
+        Some(json!({ "name": name("pair"), "main_host": main_host, "backup_host": backup_host })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{pair}");
@@ -131,27 +131,34 @@ async fn the_lease_passes_only_as_the_rules_say() {
     let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
 
     // The first member to ask takes a fresh pair; the other waits.
-    let first = pair.claim(a, &host_a).await;
+    let first = pair.claim(a, &main_host).await;
     assert!(first.granted, "{first:?}");
     assert_eq!(first.generation, 1);
-    assert_eq!(refused(&pair.claim(b, &host_b).await), "held");
+    assert_eq!(refused(&pair.claim(b, &backup_host).await), "held");
     assert_eq!(refused(&pair.claim(b, "stranger").await), "not_a_member");
 
     // A reports its standby behind, then falls silent: B may not take over.
-    assert!(pair.renew(a, &host_a, StandbyDb::Behind).await.granted);
+    assert!(pair.renew(a, &main_host, StandbyDb::Behind).await.granted);
     tokio::time::sleep(TTL * 2).await;
-    assert_eq!(refused(&pair.claim(b, &host_b).await), "standby_behind");
+    assert_eq!(
+        refused(&pair.claim(b, &backup_host).await),
+        "standby_behind"
+    );
 
     // Renewing, A keeps it; once it reports B synchronous and lapses, B takes it.
-    assert!(pair.renew(a, &host_a, StandbyDb::Synchronous).await.granted);
-    assert_eq!(refused(&pair.claim(b, &host_b).await), "held");
+    assert!(
+        pair.renew(a, &main_host, StandbyDb::Synchronous)
+            .await
+            .granted
+    );
+    assert_eq!(refused(&pair.claim(b, &backup_host).await), "held");
     tokio::time::sleep(TTL * 2).await;
-    let taken = pair.claim(b, &host_b).await;
+    let taken = pair.claim(b, &backup_host).await;
     assert!(taken.granted, "{taken:?}");
     assert_eq!(taken.generation, 2);
-    assert_eq!(taken.holder_host, host_b);
+    assert_eq!(taken.holder_host, backup_host);
     assert_eq!(
-        refused(&pair.renew(a, &host_a, StandbyDb::Synchronous).await),
+        refused(&pair.renew(a, &main_host, StandbyDb::Synchronous).await),
         "not_holder"
     );
 
@@ -169,10 +176,10 @@ async fn the_lease_passes_only_as_the_rules_say() {
     // B's host may, at once.
     assert!(pair.release(b).await.granted);
     assert_eq!(
-        refused(&pair.claim(Uuid::new_v4(), &host_a).await),
+        refused(&pair.claim(Uuid::new_v4(), &main_host).await),
         "standby_behind"
     );
-    let back = pair.claim(Uuid::new_v4(), &host_b).await;
+    let back = pair.claim(Uuid::new_v4(), &backup_host).await;
     assert!(back.granted, "{back:?}");
     assert_eq!(back.generation, 3);
 
@@ -189,9 +196,12 @@ async fn the_lease_passes_only_as_the_rules_say() {
         .execute(&fx.pool)
         .await
         .unwrap();
-    assert_eq!(refused(&again.claim(Uuid::new_v4(), &host_a).await), "held");
+    assert_eq!(
+        refused(&again.claim(Uuid::new_v4(), &main_host).await),
+        "held"
+    );
     tokio::time::sleep(TTL * 2).await;
-    assert!(again.claim(Uuid::new_v4(), &host_a).await.granted);
+    assert!(again.claim(Uuid::new_v4(), &main_host).await.granted);
 
     let (status, pairs) = send(&fx.app, "GET", "/api/v1/fleet-pairs", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -202,7 +212,7 @@ async fn the_lease_passes_only_as_the_rules_say() {
         .find(|p| p["id"] == id.as_str())
         .expect("the pair is listed");
     assert_eq!(row["held"], true);
-    assert_eq!(row["holder_host"], host_a.as_str());
+    assert_eq!(row["holder_host"], main_host.as_str());
     assert_eq!(row["generation"], 4);
 }
 
@@ -215,12 +225,12 @@ async fn a_restarted_witness_waits_out_the_holders_lease_length() {
     let Some(fx) = fixture().await else {
         return;
     };
-    let (host_a, host_b) = (name("host-a"), name("host-b"));
+    let (main_host, backup_host) = (name("host-a"), name("host-b"));
     let (status, pair) = send(
         &fx.app,
         "POST",
         "/api/v1/fleet-pairs",
-        Some(json!({ "name": name("pair"), "host_a": host_a, "host_b": host_b })),
+        Some(json!({ "name": name("pair"), "main_host": main_host, "backup_host": backup_host })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{pair}");
@@ -233,10 +243,10 @@ async fn a_restarted_witness_waits_out_the_holders_lease_length() {
         id: id.clone(),
     };
     let a = Uuid::new_v4();
-    assert!(before.claim_for(a, &host_a, long).await.granted);
+    assert!(before.claim_for(a, &main_host, long).await.granted);
     assert!(
         before
-            .renew(a, &host_a, StandbyDb::Synchronous)
+            .renew(a, &main_host, StandbyDb::Synchronous)
             .await
             .granted
     );
@@ -249,16 +259,16 @@ async fn a_restarted_witness_waits_out_the_holders_lease_length() {
     };
     tokio::time::sleep(TTL * 2).await;
     assert_eq!(
-        refused(&after.claim(Uuid::new_v4(), &host_b).await),
+        refused(&after.claim(Uuid::new_v4(), &backup_host).await),
         "held",
         "the holder's lease has not run out since the restart"
     );
     tokio::time::sleep(long).await;
     assert_eq!(
-        refused(&after.claim(Uuid::new_v4(), &host_b).await),
+        refused(&after.claim(Uuid::new_v4(), &backup_host).await),
         "lease_length_differs"
     );
-    let back = after.claim(Uuid::new_v4(), &host_a).await;
+    let back = after.claim(Uuid::new_v4(), &main_host).await;
     assert!(back.granted, "the holder's host takes it back: {back:?}");
 }
 
@@ -272,7 +282,7 @@ async fn a_pair_needs_two_different_hosts() {
         &fx.app,
         "POST",
         "/api/v1/fleet-pairs",
-        Some(json!({ "name": name("pair"), "host_a": host, "host_b": host })),
+        Some(json!({ "name": name("pair"), "main_host": host, "backup_host": host })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");

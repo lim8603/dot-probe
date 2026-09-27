@@ -1,0 +1,691 @@
+//! A solution names the fleet installs it runs on (ADR-082).
+//!
+//! The rules it guards:
+//!
+//! 1. **One pair record per two installs**: saving a solution with redundancy on
+//!    finds or makes the {main, backup} pair, and a clone shares it.
+//! 2. **An install in a pair is used only as that pair**, with the pair's main as
+//!    the main; an install belongs to one pair; a pair is not made from an install
+//!    another solution runs on alone.
+//! 3. **A pair nobody names goes away**, unless a fleet holds its lease.
+//! 4. **One fleet serves one running solution**; solutions on different fleets
+//!    run together.
+//! 5. **An install's addresses** are written through the install API.
+//!
+//! Skips without `TEST_DATABASE_URL` (the same gate as `crud.rs`).
+//!
+//! ```bash
+//! cargo test -p probe-solution-server --test solution_fleet_installs
+//! ```
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+mod common;
+use common::{Fixture, Opts, fixture, name, request, role_token, send};
+use probe_solution_server::solution_fleets::serving_elsewhere;
+
+/// One background with one published version, for the solution to pin.
+async fn seed_map(fx: &Fixture) -> Uuid {
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(name("fleet-map"))
+        .fetch_one(&fx.pool)
+        .await
+        .expect("seed map");
+    common::seed_map_version(&fx.pool, map_id, 1).await;
+    map_id
+}
+
+/// A fleet install and its host name.
+async fn seed_fleet(fx: &Fixture, label: &str) -> (Uuid, String) {
+    let id = common::seed_sw_instance(&fx.pool, label).await;
+    let host: String = sqlx::query_scalar("SELECT host_name FROM sw_instances WHERE id = $1")
+        .bind(id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("host name");
+    (id, host)
+}
+
+/// A simulation solution on `main` (and `backup`) with its two simulators, so it
+/// can start.
+fn body(map_id: Uuid, sims: (Uuid, Uuid), main: Option<Uuid>, backup: Option<Uuid>) -> Value {
+    json!({
+        "name": name("fleet-sol"),
+        "map_id": map_id,
+        "environment_profile": "SIMULATION",
+        "sim_order_sw_instance_id": sims.0,
+        "sim_robot_sw_instance_id": sims.1,
+        "fleet_sw_instance_id": main,
+        "fleet_backup_sw_instance_id": backup,
+    })
+}
+
+async fn create(fx: &Fixture, body: Value) -> (StatusCode, Value) {
+    send(&fx.app, "POST", "/api/v1/solutions", Some(body)).await
+}
+
+/// Creates and returns the solution, failing the test on anything but 201.
+async fn created(fx: &Fixture, body: Value) -> Value {
+    let (status, sol) = create(fx, body).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {sol}");
+    sol
+}
+
+fn id_of(sol: &Value) -> String {
+    sol["id"].as_str().unwrap().to_owned()
+}
+
+fn message(body: &Value) -> String {
+    body.to_string()
+}
+
+/// Re-saves `sol` with other fleet installs; the simulators are kept.
+async fn refleet(
+    fx: &Fixture,
+    sol: &Value,
+    main: Option<Uuid>,
+    backup: Option<Uuid>,
+) -> (StatusCode, Value) {
+    send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{}", id_of(sol)),
+        Some(json!({
+            "name": sol["name"],
+            "sim_order_sw_instance_id": sol["sim_order_sw_instance_id"],
+            "sim_robot_sw_instance_id": sol["sim_robot_sw_instance_id"],
+            "fleet_sw_instance_id": main,
+            "fleet_backup_sw_instance_id": backup,
+        })),
+    )
+    .await
+}
+
+/// `(id, backup_install_id, main_host, backup_host, name)` of the pair whose main is `main`.
+async fn pair_of(fx: &Fixture, main: Uuid) -> Option<(Uuid, Uuid, String, String, String)> {
+    sqlx::query_as(
+        "SELECT id, backup_install_id, main_host, backup_host, name
+           FROM fleet_pairs WHERE main_install_id = $1",
+    )
+    .bind(main)
+    .fetch_optional(&fx.pool)
+    .await
+    .expect("read pair")
+}
+
+async fn pairs_with(fx: &Fixture, install: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM fleet_pairs WHERE main_install_id = $1 OR backup_install_id = $1",
+    )
+    .bind(install)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("count pairs")
+}
+
+async fn start(fx: &Fixture, sol: &Value) -> (StatusCode, Value) {
+    send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{}/start", id_of(sol)),
+        None,
+    )
+    .await
+}
+
+async fn stop(fx: &Fixture, sol: &Value) {
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{}/stop", id_of(sol)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+}
+
+/// Rule 1: saving with redundancy on makes one pair record — host A is the main
+/// and takes the first lease — and a clone or another solution on the same two
+/// uses the same record.
+#[tokio::test]
+async fn redundancy_makes_one_pair_record_that_a_clone_shares() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (b, backup_host) = seed_fleet(&fx, "fleet-b").await;
+
+    let sol = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    assert_eq!(sol["fleet_sw_instance_id"], json!(a));
+    assert_eq!(sol["fleet_backup_sw_instance_id"], json!(b));
+    let (pair, backup_install_id, pair_main_host, pair_backup_host, pair_name) =
+        pair_of(&fx, a).await.expect("the save made the pair");
+    assert_eq!(backup_install_id, b);
+    assert_eq!(
+        (pair_main_host.as_str(), pair_backup_host.as_str()),
+        (main_host.as_str(), backup_host.as_str())
+    );
+    assert_eq!(pair_name, format!("{main_host}/{backup_host}"));
+
+    let (status, copy) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{}/clone", id_of(&sol)),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {copy}");
+    assert_eq!(copy["fleet_sw_instance_id"], json!(a));
+    assert_eq!(copy["fleet_backup_sw_instance_id"], json!(b));
+    created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    assert_eq!(
+        pairs_with(&fx, a).await,
+        1,
+        "one record for the two installs"
+    );
+    assert_eq!(pair_of(&fx, a).await.unwrap().0, pair, "the same record");
+
+    let (status, read) = send(&fx.app, "GET", &format!("/api/v1/fleet-pairs/{pair}"), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {read}");
+    assert_eq!(read["main_install_id"], json!(a));
+    assert_eq!(read["backup_install_id"], json!(b));
+
+    // The list rows carry the installs too.
+    let (status, list) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions?filter[map_id]={map_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {list}");
+    let row = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == sol["id"])
+        .expect("listed");
+    assert_eq!(row["fleet_backup_sw_instance_id"], json!(b));
+
+    // A pair a solution runs on is not removed by hand.
+    let (status, body) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/fleet-pairs/{pair}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+}
+
+/// A backup without a main, or the main as its own backup, is a malformed choice.
+#[tokio::test]
+async fn a_backup_needs_a_different_main() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (status, body1) = create(&fx, body(map_id, sims, None, Some(a))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body1}");
+    let (status, body2) = create(&fx, body(map_id, sims, Some(a), Some(a))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body2}");
+}
+
+/// Rule 2: the two installs of a pair chosen the other way round are refused —
+/// the main is the pair's.
+#[tokio::test]
+async fn the_pair_is_refused_with_the_other_main() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (b, _) = seed_fleet(&fx, "fleet-b").await;
+    created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+
+    let (status, refused) = create(&fx, body(map_id, sims, Some(b), Some(a))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        message(&refused).contains(&format!("the pair's main is {main_host}")),
+        "body = {refused}"
+    );
+}
+
+/// Rule 2: an install in a pair is refused alone, as main or backup.
+#[tokio::test]
+async fn an_install_in_a_pair_is_refused_alone() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (b, backup_host) = seed_fleet(&fx, "fleet-b").await;
+    created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+
+    let (status, refused) = create(&fx, body(map_id, sims, Some(b), None)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        message(&refused).contains(&format!("{backup_host} is the redundancy backup of pair")),
+        "body = {refused}"
+    );
+    let (status, refused) = create(&fx, body(map_id, sims, Some(a), None)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        message(&refused).contains(&format!("{main_host} is the redundancy main of pair")),
+        "body = {refused}"
+    );
+}
+
+/// Rule 2: an install belongs to one pair.
+#[tokio::test]
+async fn an_install_of_another_pair_is_refused() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (b, backup_host) = seed_fleet(&fx, "fleet-b").await;
+    let (c, _) = seed_fleet(&fx, "fleet-c").await;
+    created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+
+    for (main, backup) in [(a, c), (c, b)] {
+        let (status, refused) = create(&fx, body(map_id, sims, Some(main), Some(backup))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+        assert!(
+            message(&refused).contains("belongs to one pair"),
+            "body = {refused}"
+        );
+    }
+    let (_, refused) = create(&fx, body(map_id, sims, Some(c), Some(b))).await;
+    assert!(
+        message(&refused).contains(&format!("{backup_host} is the redundancy backup of pair")),
+        "body = {refused}"
+    );
+    assert_eq!(pairs_with(&fx, c).await, 0, "nothing was made");
+}
+
+/// Rule 2: a pair is not made from an install another solution runs on alone;
+/// the solution itself may turn its redundancy on.
+#[tokio::test]
+async fn a_pair_is_not_made_from_an_install_another_solution_runs_alone() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (b, _) = seed_fleet(&fx, "fleet-b").await;
+    let alone = created(&fx, body(map_id, sims, Some(a), None)).await;
+    let other = created(&fx, body(map_id, sims, Some(a), None)).await;
+
+    let (status, refused) = create(&fx, body(map_id, sims, Some(b), Some(a))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        message(&refused).contains(&format!("{main_host} is the fleet of solution")),
+        "body = {refused}"
+    );
+
+    // Still two solutions on A alone: turning one on is refused for the other.
+    let (status, refused) = refleet(&fx, &alone, Some(a), Some(b)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    // Once the other has gone, the last one turns its own redundancy on.
+    let (status, body) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/solutions/{}", id_of(&other)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
+    let (status, saved) = refleet(&fx, &alone, Some(a), Some(b)).await;
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert_eq!(pairs_with(&fx, a).await, 1);
+}
+
+/// Rule 3: turning redundancy off removes a pair nobody names; a pair whose lease
+/// is held stays, and the installs cannot be used alone until its fleet stops.
+#[tokio::test]
+async fn turning_redundancy_off_removes_the_pair_unless_its_lease_is_held() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (b, _) = seed_fleet(&fx, "fleet-b").await;
+    let sol = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+
+    let (status, saved) = refleet(&fx, &sol, Some(a), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert!(saved["fleet_backup_sw_instance_id"].is_null());
+    assert_eq!(pairs_with(&fx, a).await, 0, "nobody names the pair");
+
+    let (status, saved) = refleet(&fx, &sol, Some(a), Some(b)).await;
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    let pair = pair_of(&fx, a).await.expect("made again").0;
+    sqlx::query("UPDATE fleet_pairs SET holder_epoch = $2, holder_host = main_host WHERE id = $1")
+        .bind(pair)
+        .bind(Uuid::new_v4())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    let (status, refused) = refleet(&fx, &sol, Some(a), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        message(&refused).contains("its fleet still holds the pair's lease — stop it first"),
+        "body = {refused}"
+    );
+    let (_, kept) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{}", id_of(&sol)),
+        None,
+    )
+    .await;
+    assert_eq!(
+        kept["fleet_backup_sw_instance_id"],
+        json!(b),
+        "the refusal wrote nothing"
+    );
+
+    // Moving to another fleet leaves the held pair in place.
+    let (c, _) = seed_fleet(&fx, "fleet-c").await;
+    let (status, saved) = refleet(&fx, &sol, Some(c), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert_eq!(pairs_with(&fx, a).await, 1, "a held pair stays");
+
+    // Let go: the next save removes it.
+    sqlx::query("UPDATE fleet_pairs SET holder_epoch = NULL WHERE id = $1")
+        .bind(pair)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, saved) = refleet(&fx, &sol, Some(a), None).await;
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert_eq!(pairs_with(&fx, a).await, 0);
+}
+
+/// Deleting the last solution on a pair removes the pair.
+#[tokio::test]
+async fn deleting_the_last_solution_on_a_pair_removes_it() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (b, _) = seed_fleet(&fx, "fleet-b").await;
+    let sol = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let (status, body) = send(
+        &fx.app,
+        "DELETE",
+        &format!("/api/v1/solutions/{}", id_of(&sol)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
+    assert_eq!(pairs_with(&fx, a).await, 0);
+}
+
+/// Rule 4: a second solution does not start on a fleet that serves one, by its
+/// main or its backup, nor while the one before is still stopping.
+#[tokio::test]
+async fn a_second_solution_on_the_same_fleet_does_not_start() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, main_host) = seed_fleet(&fx, "fleet-a").await;
+    let (b, backup_host) = seed_fleet(&fx, "fleet-b").await;
+    let first = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+    let second = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+
+    let (status, started) = start(&fx, &first).await;
+    assert_eq!(status, StatusCode::OK, "body = {started}");
+    let (status, refused) = start(&fx, &second).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    let first_name = first["name"].as_str().unwrap();
+    let text = message(&refused);
+    assert!(
+        text.contains(&format!(
+            "fleet {main_host} is serving solution {first_name}"
+        )) || text.contains(&format!(
+            "fleet {backup_host} is serving solution {first_name}"
+        )),
+        "body = {refused}"
+    );
+
+    sqlx::query("UPDATE solutions SET state = 'Stopping' WHERE id = $1::uuid")
+        .bind(id_of(&first))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, refused) = start(&fx, &second).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert!(
+        message(&refused).contains("still stopping"),
+        "body = {refused}"
+    );
+
+    stop(&fx, &first).await;
+    let (status, started) = start(&fx, &second).await;
+    assert_eq!(status, StatusCode::OK, "body = {started}");
+    stop(&fx, &second).await;
+}
+
+/// Rule 4: solutions on different fleets run together; the default fleet is not
+/// shared with a solution that names a fleet install.
+#[tokio::test]
+async fn solutions_on_different_fleets_start_together() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (c, _) = seed_fleet(&fx, "fleet-c").await;
+    let on_a = created(&fx, body(map_id, sims, Some(a), None)).await;
+    let on_c = created(&fx, body(map_id, sims, Some(c), None)).await;
+    for sol in [&on_a, &on_c] {
+        let (status, started) = start(&fx, sol).await;
+        assert_eq!(status, StatusCode::OK, "body = {started}");
+    }
+    for sol in [&on_a, &on_c] {
+        stop(&fx, sol).await;
+    }
+}
+
+/// Rule 4 on the default fleet: solutions that name no install share it when it
+/// is configured, and share nothing when it is not.
+#[tokio::test]
+async fn solutions_without_a_fleet_install_share_the_default_fleet() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let running = created(&fx, body(map_id, sims, None, None)).await;
+    let other = created(&fx, body(map_id, sims, None, None)).await;
+    sqlx::query("UPDATE solutions SET state = 'Running(Simulation)' WHERE id = $1::uuid")
+        .bind(id_of(&running))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let other_id: Uuid = id_of(&other).parse().unwrap();
+    let mut conn = fx.pool.acquire().await.unwrap();
+    let reason = serving_elsewhere(&mut conn, other_id, None, None, true)
+        .await
+        .unwrap();
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("the default fleet is serving solution")),
+        "{reason:?}"
+    );
+    assert_eq!(
+        serving_elsewhere(&mut conn, other_id, None, None, false)
+            .await
+            .unwrap(),
+        None,
+        "no default fleet configured"
+    );
+    assert_eq!(
+        serving_elsewhere(&mut conn, other_id, Some(a), None, true)
+            .await
+            .unwrap(),
+        None,
+        "a solution on its own install does not share the default fleet"
+    );
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
+        .bind(id_of(&running))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+}
+
+/// Choosing fleet installs is a solution write (Administrator and above); a
+/// Manager, who may start a solution, may not.
+#[tokio::test]
+async fn choosing_fleet_installs_takes_the_solution_write_role() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (b, _) = seed_fleet(&fx, "fleet-b").await;
+    let manager = role_token(&fx, "fleet-manager", "Manager").await;
+    let reply = request(
+        &fx.app,
+        "POST",
+        "/api/v1/solutions",
+        Some(body(map_id, sims, Some(a), Some(b))),
+        Opts {
+            token: Some(&manager),
+            ..Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "body = {}", reply.body);
+    assert_eq!(pairs_with(&fx, a).await, 0, "nothing was made");
+
+    let reply = request(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/sw-instances/{a}"),
+        Some(json!({
+            "artifact_id": Uuid::new_v4(),
+            "host_name": "x",
+            "service_url": "http://x:21061",
+        })),
+        Opts {
+            token: Some(&manager),
+            ..Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "body = {}", reply.body);
+}
+
+/// Rule 5: an install's service and console addresses are written through the
+/// install API, checked for their scheme, kept when a write leaves them out and
+/// cleared by `null`.
+#[tokio::test]
+async fn an_install_carries_its_service_and_console_addresses() {
+    let Some(fx) = fixture().await else { return };
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (_, current) = send(&fx.app, "GET", &format!("/api/v1/sw-instances/{a}"), None).await;
+    let base = json!({
+        "artifact_id": current["artifact_id"],
+        "host_name": current["host_name"],
+        "host_address": current["host_address"],
+    });
+    let with = |extra: Value| {
+        let mut b = base.clone();
+        b.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        b
+    };
+    let url = format!("/api/v1/sw-instances/{a}");
+    let put = |b: Value| send(&fx.app, "PUT", &url, Some(b));
+
+    let (status, row) = put(with(json!({
+        "service_url": "https://floor1:21061",
+        "console_url": "wss://floor1.example:8443/ws",
+    })))
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert_eq!(row["service_url"], "https://floor1:21061");
+    assert_eq!(row["console_url"], "wss://floor1.example:8443/ws");
+    let (_, read) = send(&fx.app, "GET", &format!("/api/v1/sw-instances/{a}"), None).await;
+    assert_eq!(read["service_url"], "https://floor1:21061");
+    assert_eq!(read["console_url"], "wss://floor1.example:8443/ws");
+
+    let (status, row) = put(base.clone()).await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert_eq!(
+        row["service_url"], "https://floor1:21061",
+        "left out = kept"
+    );
+
+    for bad in [
+        json!({ "service_url": "ws://floor1:21061" }),
+        json!({ "service_url": "floor1:21061" }),
+        json!({ "console_url": "http://floor1:8080/ws" }),
+        json!({ "console_url": "wss://" }),
+    ] {
+        let (status, body) = put(with(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad} -> {body}");
+    }
+
+    let (status, row) = put(with(json!({ "service_url": null, "console_url": "" }))).await;
+    assert_eq!(status, StatusCode::OK, "body = {row}");
+    assert!(
+        row["service_url"].is_null() && row["console_url"].is_null(),
+        "{row}"
+    );
+}
+
+/// An editor that does not know the fleet fields must not drop the fleet: a key
+/// left out keeps it (and its pair), `null` clears it.
+#[tokio::test]
+async fn a_save_without_the_fleet_keys_keeps_the_fleet() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (a, _) = seed_fleet(&fx, "fleet-a").await;
+    let (b, _) = seed_fleet(&fx, "fleet-b").await;
+    let sol = created(&fx, body(map_id, sims, Some(a), Some(b))).await;
+
+    let (status, saved) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{}", id_of(&sol)),
+        Some(json!({
+            "name": sol["name"],
+            "sim_order_sw_instance_id": sol["sim_order_sw_instance_id"],
+            "sim_robot_sw_instance_id": sol["sim_robot_sw_instance_id"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["fleet_sw_instance_id"], json!(a));
+    assert_eq!(saved["fleet_backup_sw_instance_id"], json!(b));
+    assert!(pair_of(&fx, a).await.is_some(), "the pair stays");
+
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{}", id_of(&saved)),
+        Some(json!({
+            "name": saved["name"],
+            "sim_order_sw_instance_id": saved["sim_order_sw_instance_id"],
+            "sim_robot_sw_instance_id": saved["sim_robot_sw_instance_id"],
+            "fleet_sw_instance_id": null,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a backup kept without its main: {body}"
+    );
+
+    let (status, cleared) = refleet(&fx, &saved, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared["fleet_sw_instance_id"].is_null());
+    assert!(pair_of(&fx, a).await.is_none(), "nothing uses the pair now");
+}

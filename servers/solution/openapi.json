@@ -618,14 +618,14 @@
         "description": "Body of a new pair.",
         "required": [
           "name",
-          "host_a",
-          "host_b"
+          "main_host",
+          "backup_host"
         ],
         "properties": {
-          "host_a": {
+          "backup_host": {
             "type": "string"
           },
-          "host_b": {
+          "main_host": {
             "type": "string"
           },
           "name": {
@@ -692,6 +692,22 @@
         "properties": {
           "environment_profile": {
             "type": "string"
+          },
+          "fleet_backup_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Backup fleet install; omitted = redundancy off. Needs a main (422)."
+          },
+          "fleet_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Fleet install (the main with redundancy on); omitted = the default fleet.\nAn install in a redundant pair is refused here unless chosen as that pair\n(409). See ADR-082."
           },
           "job_template_ids": {},
           "map_id": {
@@ -1157,23 +1173,29 @@
         "required": [
           "id",
           "name",
-          "host_a",
-          "host_b",
+          "main_host",
+          "backup_host",
           "held",
           "generation",
           "standby_db",
-          "db_a",
-          "db_b",
+          "main_db",
+          "backup_db",
           "updated_at"
         ],
         "properties": {
-          "db_a": {
-            "$ref": "#/components/schemas/PairHostDatabase",
-            "description": "Host A's ledger database and whether its agent holds the role."
-          },
-          "db_b": {
+          "backup_db": {
             "$ref": "#/components/schemas/PairHostDatabase",
             "description": "Host B's, likewise."
+          },
+          "backup_host": {
+            "type": "string"
+          },
+          "backup_install_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "generation": {
             "type": "integer",
@@ -1191,16 +1213,25 @@
             ],
             "description": "The host holding it now or, when nobody does, the one that held it last."
           },
-          "host_a": {
-            "type": "string",
-            "description": "The two hosts, as each fleet names its own (`COMPUTERNAME` / `HOSTNAME`)."
-          },
-          "host_b": {
-            "type": "string"
-          },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "main_db": {
+            "$ref": "#/components/schemas/PairHostDatabase",
+            "description": "Host A's ledger database and whether its agent holds the role."
+          },
+          "main_host": {
+            "type": "string",
+            "description": "The two hosts, as each fleet names its own (`COMPUTERNAME` / `HOSTNAME`)."
+          },
+          "main_install_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The fleet installs of a pair made by a solution save: A is the main, which\ntakes the first lease. `None` for a pair made through this API. See ADR-082."
           },
           "name": {
             "type": "string"
@@ -1405,7 +1436,7 @@
       },
       "HostDatabase": {
         "type": "object",
-        "description": "One host's ledger database, as stored in `fleet_pairs.db_a` / `db_b`.",
+        "description": "One host's ledger database, as stored in `fleet_pairs.main_db` / `backup_db`.",
         "required": [
           "url"
         ],
@@ -3404,7 +3435,7 @@
         "type": "object",
         "description": "Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.\n\nReplaces both; an omitted host is cleared, and a host whose role was taken is\ntold to stop watching once neither is set. A URL sent back as a read shows it\n(password `***`) keeps the stored password.",
         "properties": {
-          "a": {
+          "backup": {
             "oneOf": [
               {
                 "type": "null"
@@ -3414,7 +3445,7 @@
               }
             ]
           },
-          "b": {
+          "main": {
             "oneOf": [
               {
                 "type": "null"
@@ -3977,6 +4008,22 @@
           "environment_profile": {
             "type": "string"
           },
+          "fleet_backup_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The backup fleet install; `None` = redundancy off. The {main, backup} pair\nkeeps one `fleet_pairs` row, shared by every solution that names the same two."
+          },
+          "fleet_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The fleet install this solution runs on; with redundancy on, the main, which\ntakes the pair's first lease. `None` = the default fleet (`FLEET_GRPC_URL`).\nChosen in every profile. See ADR-082."
+          },
           "gate_waivers": {
             "description": "Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`.\nA failed check with a waiver records as `waived` and does not block promotion;\na check that passes ignores its waiver. Not copied by clone: an exception is a\njudgment about one solution. See ADR-075."
           },
@@ -4248,6 +4295,13 @@
             "format": "uuid",
             "description": "The OS build actually installed. Release, OS and family below derive from it."
           },
+          "console_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where a browser reaches this install's console socket (`ws://` or `wss://`)\nwhen the host address and the default port are not it. `None` = derived."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -4371,6 +4425,13 @@
             ],
             "description": "People pick a robot by serial number, not by UUID."
           },
+          "service_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where this install's service is reached (`http://` or `https://`) when the host\naddress and the default port are not it. `None` = derived. See ADR-082."
+          },
           "source": {
             "type": "string"
           },
@@ -4418,6 +4479,13 @@
           "artifact_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "console_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Console socket address override (`ws://` or `wss://`); `None` = derived."
           },
           "created_at": {
             "type": "string",
@@ -4482,6 +4550,13 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "service_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Service address override (`http://` or `https://`); `None` = derived."
           },
           "source": {
             "type": "string"
@@ -4988,6 +5063,21 @@
           "name"
         ],
         "properties": {
+          "fleet_backup_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "fleet_sw_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Fleet installs, with the same rules as on create. Absent keeps, `null`\nclears: an editor that does not know the fields must not drop the fleet —\nclearing it can remove the pair record and its database roles."
+          },
           "job_template_ids": {},
           "map_version_id": {
             "type": [
@@ -5721,6 +5811,13 @@
             "format": "uuid",
             "description": "The installed build (family x version x OS). An artifact rather than a release, because\nwhat a host holds is one OS build."
           },
+          "console_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Console socket address override, `ws://` or `wss://`; same rules."
+          },
           "equipment_id": {
             "type": [
               "string",
@@ -5774,6 +5871,13 @@
             ],
             "format": "uuid",
             "description": "The robot this install belongs to. Given at install time; at approval it is not yet known\nwhat will be installed."
+          },
+          "service_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Service address override, `http://` or `https://` (422 otherwise). Absent =\nkeep; `null` or empty = clear, so the address is derived from the host. Absent\nkeeps rather than clears so a client that does not know the field leaves it\nalone. See ADR-082."
           },
           "source": {
             "type": "string"
