@@ -431,6 +431,15 @@ struct UnclaimedWork {
     missions: HashMap<MissionId, Option<Uuid>>,
 }
 
+/// Orders of restored work that no robot reclaimed within the claim window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReclaimOutcome {
+    /// Held for a person: the robot may carry the payload (exception wait).
+    pub held: usize,
+    /// Failed and reported upstream.
+    pub failed: usize,
+}
+
 /// What still runs on the current world while a swap is reserved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SwapBlockers {
@@ -728,6 +737,9 @@ pub struct FleetCore {
     reserved_world: Option<ReservedWorld>,
     /// Restored missions whose robot has not reclaimed them yet (ADR-051).
     unclaimed: Option<UnclaimedWork>,
+    /// Orders of restored work no robot reclaimed: held for a person, or failed.
+    reclaim_held: HashSet<Uuid>,
+    reclaim_failed: HashSet<Uuid>,
     /// See [`set_claim_window_ms`](Self::set_claim_window_ms).
     claim_window_ms: u64,
     /// Robots standing off the route network this tick, held out of assignment.
@@ -934,6 +946,8 @@ impl FleetCore {
             chargers: Vec::new(),
             reserved_world: None,
             unclaimed: None,
+            reclaim_held: HashSet::new(),
+            reclaim_failed: HashSet::new(),
             claim_window_ms: DEFAULT_CLAIM_WINDOW_MS,
             off_graph: HashSet::new(),
             off_graph_default_m: DEFAULT_OFF_GRAPH_TOLERANCE_M,
@@ -1179,6 +1193,7 @@ impl FleetCore {
         inputs: &[RobotInput],
     ) {
         const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted";
+        let order = self.order_of_mission(mission.as_uuid());
         if self
             .try_hold(
                 mission,
@@ -1187,11 +1202,13 @@ impl FleetCore {
             )
             .is_some()
         {
+            self.reclaim_held.extend(order);
             return;
         }
         let Some(idx) = self.missions.iter().position(|m| m.id() == mission) else {
             return;
         };
+        self.reclaim_failed.extend(order);
         let mut in_flight: Vec<Uuid> = self.missions[idx]
             .dag()
             .tasks()
@@ -1233,6 +1250,15 @@ impl FleetCore {
             self.release_mission(mission, false);
         }
         tracing::warn!(%mission, robot = ?robot, "no robot reclaimed restored work: mission failed");
+    }
+
+    /// How the restored work no robot reclaimed ended, by order, since boot.
+    #[must_use]
+    pub fn reclaim_outcome(&self) -> ReclaimOutcome {
+        ReclaimOutcome {
+            held: self.reclaim_held.len(),
+            failed: self.reclaim_failed.len(),
+        }
     }
 
     /// How far a robot may stand from the route network: `factor` times its
@@ -9294,6 +9320,29 @@ mod tests {
         assert!(
             core.swap_blockers().is_empty(),
             "nothing is left to wait on"
+        );
+    }
+
+    /// Restored work nobody reclaims ends by order: a payload a robot may be
+    /// carrying is held for a person, the rest fails.
+    #[test]
+    fn the_reclaim_outcome_counts_held_and_failed_orders() {
+        let (core1, _host, _carrier, _delivery) = transport_past_the_pickup();
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.restore(through_the_ledger(&core1, &[]));
+        tick_n(&mut core, 7, &[]);
+        assert_eq!(
+            core.reclaim_outcome(),
+            ReclaimOutcome { held: 1, failed: 0 }
+        );
+
+        let (mut core, _task) = restored_with_a_bound_mission(Uuid::new_v4());
+        assert_eq!(core.reclaim_outcome(), ReclaimOutcome::default());
+        tick_n(&mut core, 7, &[]);
+        assert_eq!(
+            core.reclaim_outcome(),
+            ReclaimOutcome { held: 0, failed: 1 }
         );
     }
 

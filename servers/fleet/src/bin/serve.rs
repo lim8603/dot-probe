@@ -703,6 +703,7 @@ async fn restore_from_ledger(
 ) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
     let claim_s = wire_claim_window(runtime)?;
     let mut last_solution = None;
+    let mut before = None;
     match intake {
         Intake::Ledger(ledger) => {
             let host_name = ledger::host_name();
@@ -720,7 +721,8 @@ async fn restore_from_ledger(
                         eprintln!("{}", alarm.1);
                         runtime.raise_fleet_alarm(alarm);
                     }
-                    last_solution = previous.and_then(|p| p.serving_solution);
+                    last_solution = previous.as_ref().and_then(|p| p.serving_solution.clone());
+                    before = previous;
                 }
                 Err(e) => eprintln!("order ledger: this run was not recorded: {e}"),
             }
@@ -739,6 +741,19 @@ async fn restore_from_ledger(
             if let Some(alarm) = ledger::unreadable_orders_alarm(&restored.unreadable) {
                 eprintln!("{}", alarm.1);
                 runtime.raise_fleet_alarm(alarm);
+            }
+            // Every run of a pair holds the lease (`stand_by` refused any other
+            // value): the run before it held it too.
+            let paired = HaMode::from_env_value(std::env::var(lease::ENV_HA).ok().as_deref())
+                .is_ok_and(|mode| mode != HaMode::Off);
+            if paired
+                && let Some(failover) = ledger::Failover::after(
+                    before.as_ref(),
+                    &host_name,
+                    restored.orders + restored.received,
+                )
+            {
+                runtime.expect_failover(failover);
             }
             quarantine_at_boot(ledger, runtime, epoch).await;
         }

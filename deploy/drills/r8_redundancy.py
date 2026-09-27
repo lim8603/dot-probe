@@ -517,8 +517,12 @@ def run() -> None:
     grpc("A", "Control", {"packageName": "fleet", "verb": "CONTROL_START"})
     wait("A standby again", lambda: phase(status.get("A")) == "standby", 30)
     blog = container_log()
-    check("3e host-switch alarm on B", "moved from host" in blog,
-          next((line for line in blog.splitlines() if "moved from host" in line), "-"))
+    check("3e host-switch alarm on B", "The fleet moved from host" in blog,
+          next((line for line in blog.splitlines() if "The fleet moved from host" in line), "-"))
+    # Raised once B serves, when the orders no robot reclaimed are known (H6).
+    check("3e' failover alarm on B", "The active fleet moved from host" in blog,
+          next((line for line in blog.splitlines()
+                if "The active fleet moved from host" in line), "-"))
     # B opens its broker only once active, so a robot connection there came over
     # the virtual address after the switch.
     check("3f the robot reached B through the virtual address",

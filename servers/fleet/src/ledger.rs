@@ -599,6 +599,10 @@ pub struct PreviousRun {
     pub serving_solution: Option<String>,
     /// The fleet version it ran.
     pub version: String,
+    /// How long no run was alive before this one began, in milliseconds: from
+    /// its stop, else its last beat, else its start — the database clock both
+    /// ends.
+    pub idle_ms: i64,
 }
 
 /// What a run notes about its service as it changes (TASK-193): the next boot
@@ -613,6 +617,9 @@ pub struct ServiceNote {
     pub world_hash: Option<String>,
 }
 
+/// [`PreviousRun`] as `begin_run` selects it.
+type PreviousRunRow = (Uuid, String, String, bool, Option<String>, String, i64);
+
 impl Ledger {
     /// Record the start of run `epoch` on `host` and return the run before it.
     ///
@@ -626,14 +633,15 @@ impl Ledger {
         version: &str,
     ) -> Result<Option<PreviousRun>, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let previous: Option<(Uuid, String, String, bool, Option<String>, String)> =
-            sqlx::query_as(
-                "SELECT epoch, host, started_at::text, stopped_at IS NOT NULL AND clean, \
-                    serving_solution, version \
+        let previous: Option<PreviousRunRow> = sqlx::query_as(
+            "SELECT epoch, host, started_at::text, stopped_at IS NOT NULL AND clean, \
+                    serving_solution, version, \
+                    (extract(epoch FROM now() - coalesce(stopped_at, last_seen_at, started_at)) \
+                        * 1000)::bigint \
                FROM ledger.fleet_runs ORDER BY started_at DESC LIMIT 1",
-            )
-            .fetch_optional(&mut *tx)
-            .await?;
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
         sqlx::query("INSERT INTO ledger.fleet_runs (epoch, host, version) VALUES ($1, $2, $3)")
             .bind(epoch)
             .bind(host)
@@ -642,13 +650,14 @@ impl Ledger {
             .await?;
         tx.commit().await?;
         Ok(previous.map(
-            |(epoch, host, started_at, clean, serving_solution, version)| PreviousRun {
+            |(epoch, host, started_at, clean, serving_solution, version, idle_ms)| PreviousRun {
                 epoch,
                 host,
                 started_at,
                 clean,
                 serving_solution,
                 version,
+                idle_ms,
             },
         ))
     }
@@ -924,6 +933,63 @@ pub const VERSION_SWITCH_CODE: &str = "fleet_version_switched";
 /// Alarm code of a restore that left unfinished orders it could not read.
 pub const UNREADABLE_ORDERS_CODE: &str = "fleet_unreadable_orders";
 
+/// Alarm code of a redundant pair's active role changing hands (TASK-193 H6).
+pub const FAILOVER_CODE: &str = "fleet_failover";
+
+/// A run of a redundant pair that took the active role from the run before it:
+/// raised as [`FAILOVER_CODE`] once the robots' reclaim is over, when it is
+/// known which orders went on and which did not. The same host taking it again
+/// is a failover too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failover {
+    /// The host the run before ran on.
+    pub from: String,
+    /// This run's host.
+    pub to: String,
+    /// See [`PreviousRun::idle_ms`].
+    pub idle_ms: i64,
+    /// Unfinished orders this run took over from the ledger.
+    pub taken_over: usize,
+}
+
+impl Failover {
+    /// `None` for a pair's first run.
+    #[must_use]
+    pub fn after(previous: Option<&PreviousRun>, host: &str, taken_over: usize) -> Option<Self> {
+        previous.map(|p| Self {
+            from: p.host.clone(),
+            to: host.to_owned(),
+            idle_ms: p.idle_ms,
+            taken_over,
+        })
+    }
+
+    /// The alarm, with the orders that went to exception wait (`held`) and
+    /// those that failed because no robot reclaimed them.
+    #[must_use]
+    pub fn alarm(&self, held: usize, failed: usize) -> FleetAlarmText {
+        #[allow(clippy::cast_precision_loss)] // milliseconds shown to a tenth of a second
+        let idle_secs = format!("{:.1}", self.idle_ms.max(0) as f64 / 1000.0);
+        (
+            FAILOVER_CODE,
+            format!(
+                "The active fleet moved from host {} to host {} after {idle_secs} s without \
+                 one — {} order(s) taken over, {held} to exception wait, {failed} failed \
+                 unclaimed",
+                self.from, self.to, self.taken_over
+            ),
+            crate::fleet_core::alarm_params([
+                ("from", self.from.clone()),
+                ("to", self.to.clone()),
+                ("idle_secs", idle_secs),
+                ("taken_over", self.taken_over.to_string()),
+                ("held", held.to_string()),
+                ("failed", failed.to_string()),
+            ]),
+        )
+    }
+}
+
 /// Alarm code of a boot that found the two runs before it dying young.
 pub const CRASH_LOOP_CODE: &str = "fleet_crash_loop";
 
@@ -1005,7 +1071,39 @@ mod tests {
             clean,
             serving_solution: None,
             version: V.to_owned(),
+            idle_ms: 4_520,
         }
+    }
+
+    #[test]
+    fn a_failover_says_both_hosts_the_gap_and_what_became_of_the_orders() {
+        assert!(
+            super::Failover::after(None, "host-b", 3).is_none(),
+            "first run"
+        );
+        let failover =
+            super::Failover::after(Some(&previous("host-a", false)), "host-b", 3).expect("raised");
+        let (code, message, params) = failover.alarm(1, 2);
+        assert_eq!(code, super::FAILOVER_CODE);
+        assert!(
+            message.contains("host-a") && message.contains("host-b") && message.contains("4.5 s"),
+            "{message}"
+        );
+        for (key, value) in [
+            ("from", "host-a"),
+            ("to", "host-b"),
+            ("idle_secs", "4.5"),
+            ("taken_over", "3"),
+            ("held", "1"),
+            ("failed", "2"),
+        ] {
+            assert_eq!(params.get(key).map(String::as_str), Some(value), "{key}");
+        }
+        let same_host = super::Failover::after(Some(&previous("host-b", true)), "host-b", 0);
+        assert!(
+            same_host.is_some(),
+            "the same host taking it again is a failover too"
+        );
     }
 
     #[test]

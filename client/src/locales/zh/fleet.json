@@ -88,6 +88,7 @@
       "fleet_host_switched": "管控已从主机 {{from}} 转移到主机 {{to}} — 上一次运行开始于 {{started_at}}",
       "fleet_version_switched": "管控正在运行版本 {{to}} — 上一次运行的版本为 {{from}}",
       "fleet_unreadable_orders": "此管控版本无法读取 {{count}} 个未完成订单，未予执行 — 请检查：{{orders}}",
+      "fleet_failover": "活动管控已从主机 {{from}} 转移到主机 {{to}} — 无活动管控 {{idle_secs}} 秒 · 接管订单 {{taken_over}} 个 · 异常等待 {{held}} 个 · 未被认领而失败 {{failed}} 个",
       "fleet_crash_loop": "管控连续两次在短时间内崩溃 — 两次均涉及的 {{count}} 个订单已置为异常等待",
       "fleet_crash_loop_none_held": "管控连续两次在短时间内崩溃 — 没有两次均涉及的订单",
       "robot_state_mismatch": "机器人的状态报告前后矛盾 — 请确认",

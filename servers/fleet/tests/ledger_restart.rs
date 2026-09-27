@@ -744,12 +744,16 @@ async fn a_run_that_ended_unclean_is_raised_on_the_next_boot() {
     assert_eq!(params.get("host").map(String::as_str), Some("host-a"));
 
     ledger.end_run(second).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let previous = ledger.begin_run(third, "host-b", "test").await.unwrap();
     assert!(
         previous
             .as_ref()
             .is_some_and(|p| p.epoch == second && p.clean)
     );
+    // No run was alive from the stop to this start.
+    let idle_ms = previous.as_ref().map_or(0, |p| p.idle_ms);
+    assert!((300..5_000).contains(&idle_ms), "{idle_ms} ms");
     assert!(probe_fleet_server::ledger::unclean_stop_alarm(previous.as_ref()).is_none());
 }
 

@@ -319,6 +319,8 @@ pub struct FleetRuntime {
     serving: Option<String>,
     /// Set while the boot waits for its solution's handover.
     handover: Option<HandoverWait>,
+    /// A failover to raise once the robots' reclaim is over (TASK-193 H6).
+    failover: Option<crate::ledger::Failover>,
     /// Set once the shutdown sequence has begun.
     closing: bool,
     /// Content hash of the world this fleet runs on (ADR-039 Amendment 4). `None`
@@ -548,6 +550,7 @@ impl FleetRuntime {
             stop: None,
             serving: None,
             handover: None,
+            failover: None,
             closing: false,
             world_hash: None,
             reserved_hash: None,
@@ -1124,7 +1127,10 @@ impl FleetRuntime {
         self.core.end_handover();
     }
 
-    fn watch_handover(&mut self) {
+    /// The boot sequence's watches: a failover to raise once this run serves,
+    /// and the handover deadline.
+    fn watch_boot(&mut self) {
+        self.raise_failover_once_served();
         let Some(wait) = &mut self.handover else {
             return;
         };
@@ -1147,6 +1153,25 @@ impl FleetRuntime {
             message,
             crate::fleet_core::alarm_params([("secs", secs.to_string())]),
         );
+    }
+
+    /// Raise `failover` once this run serves: after the handover and the
+    /// robots' reclaim, when the orders no robot reclaimed are known.
+    pub fn expect_failover(&mut self, failover: crate::ledger::Failover) {
+        self.failover = Some(failover);
+    }
+
+    fn raise_failover_once_served(&mut self) {
+        if self.failover.is_none() || self.run_state().phase != crate::wire::BootPhase::Serving {
+            return;
+        }
+        let Some(failover) = self.failover.take() else {
+            return;
+        };
+        let outcome = self.core.reclaim_outcome();
+        let (code, message, params) = failover.alarm(outcome.held, outcome.failed);
+        tracing::warn!("{message}");
+        self.core.raise_fleet_alarm(code, message, params);
     }
 
     /// Where this run stands in its boot sequence.
@@ -1657,7 +1682,7 @@ impl FleetRuntime {
             input.task_events = events_by_robot.remove(&input.robot_id).unwrap_or_default();
         }
 
-        self.watch_handover();
+        self.watch_boot();
         let decision = self.core.begin_tick(&inputs);
         self.settle_world_swap();
         for robot in &decision.resumed {
@@ -1867,6 +1892,37 @@ mod tests {
                     if alarm_code == HANDOVER_OVERDUE_CODE)
             })
             .count()
+    }
+
+    /// A failover is raised once the run serves — not while it waits for its
+    /// handover, when nothing is known yet of the orders no robot reclaims —
+    /// and only once.
+    #[tokio::test]
+    async fn a_failover_is_raised_once_the_run_serves() {
+        let failovers = |rt: &mut FleetRuntime| {
+            rt.take_events()
+                .iter()
+                .filter(|e| {
+                    matches!(e, probe_event::ProbeEvent::AlarmRaised { alarm_code, .. }
+                        if alarm_code == crate::ledger::FAILOVER_CODE)
+                })
+                .count()
+        };
+        let mut rt = runtime();
+        rt.await_handover(Duration::from_secs(30), false);
+        rt.expect_failover(crate::ledger::Failover {
+            from: "host-a".to_owned(),
+            to: "host-b".to_owned(),
+            idle_ms: 4_500,
+            taken_over: 0,
+        });
+        rt.tick().await;
+        assert_eq!(failovers(&mut rt), 0, "still waiting for the handover");
+
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        rt.tick().await;
+        rt.tick().await;
+        assert_eq!(failovers(&mut rt), 1);
     }
 
     /// A boot with a Solution waits for its handover; the solution starting
