@@ -62,7 +62,7 @@
 
 | 용어(영문) | 용어(한글) | 정의 | 비고 |
 | --- | --- | --- | --- |
-| Solution | 솔루션 | 레이아웃(World Pack) + 로봇 구성 + 관제 정책(Plugin 조합) + 소프트웨어를 묶은 실행 단위. 시뮬레이션 모드와 Live 모드로 시작 가능. 사용자가 Probe를 통해 만들고 실행하는 최상위 운영 단위. | INT-001 |
+| Solution | 솔루션 | 레이아웃(World Pack) + 로봇 구성 + 관제 정책(Plugin 조합) + 소프트웨어를 묶은 실행 단위. 시뮬레이션 모드와 Live 모드로 시작 가능. 사용자가 Probe를 통해 만들고 실행하는 최상위 운영 단위. **배경 하나에 대한 솔루션**이다(배경마다 라이브 하나). **배경 ≠ 층** — 큰 층은 배경 여럿으로 나뉘므로 라이브 · 솔루션 단위를 「층」이라 부르지 않는다(#228 Master · ADR-082 D8). | INT-001 · #228 |
 | Solution Lifecycle | 초안 · 라이브 · **보관** | 솔루션 승격 축 `draft → live ⇄ retired`. **「보관」(Master #190 확정)** = 라이브에서 내려왔으나 **삭제되지 않은** 상태 — 핀 · 참조는 살아 있다(롤백 · 재활성화 가능). 「은퇴」·「폐기」는 이 축에 쓰지 않는다(「폐기」는 개체 상태 `states.Retired` — 물리 개체의 낱말). 영문 식별자 `retired` 는 유지. 로케일 ko 초안 · 라이브 · 보관 / zh 草稿 · 在线 · 归档 / en Draft · Live · Retired | #190 |
 | World Pack | 월드 팩 | 특정 현장을 재현 가능하게 묶은 배포 단위 패키지. `manifest.json + world.ir.json + meta_mapping.json` 구성. `world_pack_hash`가 재현성의 기준. DXF/DWG는 입력일 뿐, SSOT는 IR/Pack. DXF 우선 지원, DWG는 선택적 지원. | INT-002 |
 | World Model (IR) | 월드 모델 | Probe가 사용하는 세계의 단일 진실(SSOT) 데이터 모델. Geometry / Semantic / Operational / Navigation 레이어 포함. Core, Orchestrator, Algorithm Plugin은 오직 IR만을 세계의 진실로 사용한다. | INT-002 |
@@ -85,7 +85,7 @@
 | Job Template | 작업양식 | 재사용 가능한 명명 Mission 골격. 파라미터화된 TaskDag(payload/equipment/zone 미확정 슬롯)를 저장했다가 바인딩을 채워 Mission으로 인스턴스화한다. 실행 상태를 갖지 않으며 사용은 선택(ad-hoc Mission 직접 생성도 허용). | INT-004 (#083 신규 애그리거트, ADR-021) |
 | Mission Group | 임무 그룹 | 서로 결합된 임무들의 조율 단위. CouplingConstraint(Formation=군집 실시간 동기 / Handoff=릴레이 인계 / Rendezvous=만남 동기)로 결합 성격을 규정. 멤버십은 동적(편대 재구성). 다중로봇 협업의 도메인 자리(L2). | INT-004 (#083 신규 애그리거트, ADR-021) |
 | Composite Robot | 합성 로봇 | 협동 그룹(예: 4로봇이 큰 운반물 1개를 각 축으로 협력 이송)을 상위 계층엔 **단일 논리 AGV**로 표현하는 캡슐화. 위로는 하나의 factsheet/주행지시 계약을 제시하고 내부에서 N대를 동기 조율한다. 임무 층 단순성을 유지하며 결합 복잡도를 내부에 가둔다. | INT-003, INT-004 (#083, ADR-021) |
-| Cross-Map Mission | 크로스맵 임무 | 하나의 임무가 여러 맵(층/CAD) 경계를 넘어 실행되는 형태. 임무 소유는 플릿 전역이며 맵 전환은 공유 자원(ResourceLease{Elevator})을 경유한다. 관제 "라이브"는 뷰 셀렉터(관제 연결) 축으로 임무 소유 축과 분리된다(ADR-020/#081 "CAD당 단일 라이브" 정정). | INT-002, INT-004 (#083, ADR-022) |
+| Cross-Map Mission | 크로스맵 임무 | **여러 솔루션을 넘나드는 임무**(솔루션 = 배경 하나 · #228 Master). 솔루션마다 관제가 서므로(ADR-082 D4) 실행 경로는 관제와 관제 사이의 로봇 인계(이월 B28)이고, 배경 사이의 전환은 공유 자원(ResourceLease{Elevator})을 경유한다. 관제 "라이브"는 뷰 셀렉터(관제 연결) 축으로 임무 소유 축과 분리된다(ADR-020/#081 "CAD당 단일 라이브" 정정). | INT-002, INT-004 (#083, ADR-022 · ADR-082 D8 #228) |
 | Capability | 캐퍼빌리티 | 로봇이 수행할 수 있는 기능을 선언하는 자기 기술(Self-Describing) 모델. 동적 `HashSet<CapabilityId>` + Well-Known 상수 구조. Device Provider는 커스텀 Capability 추가 가능. Probe는 Capability 기반으로 TaskAllocation을 수행한다. 보유 능력의 원천은 VDA5050 3.0 Factsheet(ADR-002 Amendment 2026-07-08). | INT-003, 개념설계 대비 변경 |
 | Factsheet | 팩트시트 | VDA5050 3.0에서 로봇이 자기 능력·사양을 선언하는 표준 메시지(typeSpecification·physicalParameters·protocolFeatures.agvActions·loadSpecification·battery·supportedZones). Probe는 이를 수집·정규화해 Capability(이산)와 Capacity(정량)의 원천으로 삼는다. "이 로봇 무엇을 할 수 있는가" 쿼리의 응답 메커니즘(factsheetRequest). | INT-003 (#083, ADR-002 Amendment) |
 | Capacity / Attribute | 용량 / 속성 | Capability의 정량 층. 슬롯 수·최대 무게·치수·환경등급·배터리·supportedZones 등 "얼마나/어떤 조건"을 표현한다. 매칭은 이산 Capability 부분집합(`⊆`) + Capacity 제약 만족(`≤/≥`)의 2단으로 수행된다. ADR-002의 `parameters` 채널에 대응. | INT-003, INT-004 (#083, ADR-002 Amendment) |
