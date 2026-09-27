@@ -1111,7 +1111,8 @@ async fn sync_fleet(
             deferred: o.deferred,
         })),
         Ok(None) => Err(ApiError::Conflict(
-            "no fleet is configured for this server (FLEET_GRPC_URL)".to_owned(),
+            "the solution chose no fleet install and no default fleet is configured \n             (FLEET_GRPC_URL)"
+                .to_owned(),
         )),
         Err(e) => Err(ApiError::Conflict(e)),
     }
@@ -1429,7 +1430,7 @@ async fn settle_with_fleet(
     immediate: bool,
 ) -> ApiResult<()> {
     use crate::solution_stop::StopAskError;
-    match crate::solution_stop::ask(id, simulation, immediate).await {
+    match crate::solution_stop::ask(&state.pool, id, simulation, immediate).await {
         Ok(None) => {
             crate::solution_stop::mark_stopped(&state.pool, id).await?;
         }

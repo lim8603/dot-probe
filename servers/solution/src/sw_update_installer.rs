@@ -188,6 +188,7 @@ async fn process(pool: &PgPool, signal: Signal) {
             // hear this leaves the robot held for a retry, which is recoverable, not a
             // reason to unwind.
             match crate::fleet_client::report_software_update_installed(
+                pool,
                 &signal.robot_serial,
                 &signal.release_id,
             )

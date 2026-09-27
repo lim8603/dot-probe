@@ -17,6 +17,8 @@
 // of the helpers, so a per-binary dead-code lint is expected noise here.
 #![allow(dead_code)]
 
+pub mod stand_in_fleet;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};

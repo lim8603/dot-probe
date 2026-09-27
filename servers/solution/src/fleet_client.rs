@@ -199,10 +199,77 @@ pub async fn own_roster(
     ))
 }
 
-/// Whether a fleet is wired (`FLEET_GRPC_URL`).
+/// Whether the default fleet is wired (`FLEET_GRPC_URL`).
 #[must_use]
 pub fn fleet_wired() -> bool {
     std::env::var(FLEET_GRPC_URL).is_ok()
+}
+
+/// Fleet gRPC port an install is reached on unless its `service_url` says otherwise.
+const DEFAULT_FLEET_GRPC_PORT: u16 = 21061;
+
+/// Where solution `solution_id`'s fleet is reached: its fleet installs, main first
+/// (with redundancy only the active one answers), or the default fleet
+/// (`FLEET_GRPC_URL`) for a solution that chose none. `Ok(None)` when neither
+/// exists: nothing to reach. See ADR-082.
+///
+/// # Errors
+/// The database's message, the TLS material's, or an install with no address.
+pub async fn fleet_addresses(pool: &PgPool, solution_id: Uuid) -> Result<Option<String>, String> {
+    let installs: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT i.id, i.host_address, i.service_url
+           FROM solutions s
+           JOIN sw_instances i ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+          WHERE s.id = $1
+          ORDER BY i.id = s.fleet_sw_instance_id DESC",
+    )
+    .bind(solution_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("could not read the solution's fleet installs: {e}"))?;
+    if installs.is_empty() {
+        return Ok(std::env::var(FLEET_GRPC_URL).ok());
+    }
+    let tls = probe_tls::client_material()
+        .map_err(|e| format!("TLS material: {e:#}"))?
+        .is_some();
+    let urls = installs
+        .into_iter()
+        .map(|(id, host, service)| {
+            install_url(
+                host.as_deref(),
+                service.as_deref(),
+                tls,
+                DEFAULT_FLEET_GRPC_PORT,
+            )
+            .ok_or_else(|| format!("fleet install {id} has no host address or service_url"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(urls.join(",")))
+}
+
+/// An install's gRPC URL: its `service_url`, else its host at `port`, `https`
+/// when this server has TLS client material.
+pub(crate) fn install_url(
+    host_address: Option<&str>,
+    service_url: Option<&str>,
+    tls: bool,
+    port: u16,
+) -> Option<String> {
+    if let Some(url) = service_url.map(str::trim).filter(|u| !u.is_empty()) {
+        return Some(url.to_owned());
+    }
+    let host = crate::time_roles::address_only(host_address?.trim());
+    if host.is_empty() {
+        return None;
+    }
+    let scheme = if tls { "https" } else { "http" };
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    Some(format!("{scheme}://{host}:{port}"))
 }
 
 /// Where a fleet's stop for a solution stands (PROP-003 D5).
@@ -218,15 +285,16 @@ pub struct StopProgress {
 /// the solution started, or with `immediate` stop at once in the fastest safe
 /// state. Asking again is safe and reports where the stop stands.
 ///
-/// `Ok(None)` when no fleet is wired (`FLEET_GRPC_URL` unset): nothing to stop.
+/// `Ok(None)` when the solution has no fleet to reach: nothing to stop.
 ///
 /// # Errors
 /// The fleet could not be reached or refused the request.
 pub async fn shutdown_fleet(
+    pool: &PgPool,
     solution_id: Uuid,
     immediate: bool,
 ) -> Result<Option<StopProgress>, String> {
-    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
         return Ok(None);
     };
     let mode = if immediate {
@@ -257,9 +325,9 @@ fn footprint_mm(side: Option<i32>) -> u32 {
 
 /// Dial the fleet, with a bounded wait per address.
 ///
-/// `addresses` is `FLEET_GRPC_URL`: one address, or a redundant pair's two
-/// separated by commas. Only the active fleet listens, so the
-/// first address that takes the connection is the fleet.
+/// `addresses` is one address, or a redundant pair's two separated by commas
+/// ([`fleet_addresses`]). Only the active fleet listens, so the first address
+/// that takes the connection is the fleet.
 async fn connect(addresses: &str) -> Result<FleetServiceClient<tonic::transport::Channel>, String> {
     // `probe_tls::grpc` decides TLS from the environment, so the Solution and
     // order-sim clients cannot drift into speaking differently to the same fleet
@@ -267,7 +335,7 @@ async fn connect(addresses: &str) -> Result<FleetServiceClient<tonic::transport:
     // service identity the fleet checks.
     let channel = probe_tls::grpc::connect_first(addresses, FLEET_CONNECT_TIMEOUT)
         .await
-        .map_err(|e| format!("fleet is unreachable ({FLEET_GRPC_URL}): {e:#}"))?;
+        .map_err(|e| format!("fleet at {addresses} is unreachable: {e:#}"))?;
     Ok(FleetServiceClient::new(channel))
 }
 
@@ -316,8 +384,11 @@ async fn own_overrides(pool: &PgPool, solution_id: Uuid) -> Result<Vec<ObjectOve
 /// that reported success while the fleet never learned its robots would be a
 /// lie, so the caller propagates this.
 pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<usize>, String> {
-    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
-        tracing::warn!("{FLEET_GRPC_URL} unset — solution started without commissioning robots");
+    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
+        tracing::warn!(
+            "the solution chose no fleet install and {FLEET_GRPC_URL} is unset — started \
+             without commissioning robots"
+        );
         return Ok(None);
     };
 
@@ -449,28 +520,62 @@ fn fits_the_fleet(request: &InitFleetRequest, limit: usize) -> Result<(), String
 /// # Errors
 /// The fleet's message when it is unreachable or the call fails.
 pub async fn report_software_update_installed(
+    pool: &PgPool,
     robot_serial: &str,
     release_id: &str,
 ) -> Result<bool, String> {
-    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+    let fleets = running_fleets(pool).await?;
+    if fleets.is_empty() {
         tracing::warn!(
             robot = %robot_serial,
-            "{FLEET_GRPC_URL} unset — a software update installed but the fleet was not told to \
-             release the robot's hold"
+            "no running solution has a fleet to reach — a software update installed but no \
+             fleet was told to release the robot's hold"
         );
         return Ok(false);
-    };
-    let response = connect(&endpoint)
-        .await?
-        .software_update_installed(SoftwareUpdateInstalledRequest {
-            envelope: None,
-            robot_serial: robot_serial.to_owned(),
-            release_id: release_id.to_owned(),
-        })
+    }
+    // Only the fleet that holds the robot has anything to release; the others
+    // answer that nothing was held.
+    let mut released = false;
+    let mut failures = Vec::new();
+    for endpoint in fleets {
+        let answer = match connect(&endpoint).await {
+            Ok(mut client) => client
+                .software_update_installed(SoftwareUpdateInstalledRequest {
+                    envelope: None,
+                    robot_serial: robot_serial.to_owned(),
+                    release_id: release_id.to_owned(),
+                })
+                .await
+                .map(tonic::Response::into_inner)
+                .map_err(|e| format!("fleet refused the completion loopback: {}", e.message())),
+            Err(e) => Err(e),
+        };
+        match answer {
+            Ok(response) => released |= response.released,
+            Err(e) => failures.push(e),
+        }
+    }
+    if !released && !failures.is_empty() {
+        return Err(failures.join("; "));
+    }
+    Ok(released)
+}
+
+/// The distinct fleets of the running solutions.
+async fn running_fleets(pool: &PgPool) -> Result<Vec<String>, String> {
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM solutions WHERE state LIKE 'Running%'")
+        .fetch_all(pool)
         .await
-        .map_err(|e| format!("fleet refused the completion loopback: {}", e.message()))?
-        .into_inner();
-    Ok(response.released)
+        .map_err(|e| format!("could not list running solutions: {e}"))?;
+    let mut fleets = Vec::new();
+    for id in ids {
+        if let Some(addresses) = fleet_addresses(pool, id).await?
+            && !fleets.contains(&addresses)
+        {
+            fleets.push(addresses);
+        }
+    }
+    Ok(fleets)
 }
 
 /// The reusable job templates the fleet expands a `JobTemplate` order into,
@@ -587,7 +692,7 @@ pub struct SyncOutcome {
 /// # Errors
 /// The fleet's message if it is unreachable or refuses the roster.
 pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<SyncOutcome>, String> {
-    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
         return Ok(None);
     };
 
@@ -634,7 +739,7 @@ pub async fn sync_overrides(
     pool: &PgPool,
     solution_id: Uuid,
 ) -> Result<Option<SyncOutcome>, String> {
-    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
         return Ok(None);
     };
 
@@ -683,7 +788,7 @@ pub async fn sync_scope(
             payloads: payload_deadline_configs(pool).await?,
         }),
     };
-    let Ok(endpoint) = std::env::var(FLEET_GRPC_URL) else {
+    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
         return Ok(None);
     };
     send_sync(&endpoint, solution_id, snapshot).await.map(Some)
@@ -759,10 +864,6 @@ pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
 /// `POST /solutions/{id}/sync-fleet`, which re-sends without stopping the
 /// solution.
 pub async fn resync_running_solutions(pool: &PgPool, scope: Scope) {
-    if std::env::var(FLEET_GRPC_URL).is_err() {
-        return;
-    }
-
     let ids: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT id FROM solutions WHERE state LIKE 'Running%' ORDER BY updated_at",
     )

@@ -61,6 +61,7 @@ pub fn runs_as_simulation(lifecycle: &str) -> bool {
 /// # Errors
 /// The step that did not go through; the fleet is not asked when ① fails.
 pub async fn ask(
+    pool: &PgPool,
     id: Uuid,
     simulation: bool,
     immediate: bool,
@@ -68,14 +69,14 @@ pub async fn ask(
     ask_in_order(
         simulation,
         || async move {
-            if let Some(o) = crate::ordersim_client::release_simulation(id).await?
+            if let Some(o) = crate::ordersim_client::release_simulation(pool, id).await?
                 && o.applied
             {
                 tracing::info!(solution = %id, "took the simulation scenario back");
             }
             Ok(())
         },
-        || crate::fleet_client::shutdown_fleet(id, immediate),
+        || crate::fleet_client::shutdown_fleet(pool, id, immediate),
     )
     .await
 }
@@ -112,7 +113,7 @@ pub async fn reconcile(pool: &PgPool) {
             }
         };
     for (id, lifecycle) in stopping {
-        match ask(id, runs_as_simulation(&lifecycle), false).await {
+        match ask(pool, id, runs_as_simulation(&lifecycle), false).await {
             Ok(None) => {
                 let _ = mark_stopped(pool, id).await;
             }

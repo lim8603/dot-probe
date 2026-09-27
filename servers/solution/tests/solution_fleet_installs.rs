@@ -41,14 +41,19 @@ async fn seed_map(fx: &Fixture) -> Uuid {
     map_id
 }
 
-/// A fleet install and its host name.
+/// A fleet install and its host name, reached at a stand-in fleet so a start
+/// can commission it.
 async fn seed_fleet(fx: &Fixture, label: &str) -> (Uuid, String) {
     let id = common::seed_sw_instance(&fx.pool, label).await;
-    let host: String = sqlx::query_scalar("SELECT host_name FROM sw_instances WHERE id = $1")
-        .bind(id)
-        .fetch_one(&fx.pool)
-        .await
-        .expect("host name");
+    let (_, url) = common::stand_in_fleet::spawn_fleet().await;
+    let host: String = sqlx::query_scalar(
+        "UPDATE sw_instances SET service_url = $2 WHERE id = $1 RETURNING host_name",
+    )
+    .bind(id)
+    .bind(url)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("host name");
     (id, host)
 }
 

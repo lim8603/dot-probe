@@ -75,10 +75,10 @@ impl FleetSignalService for FleetSignal {
                     Status::invalid_argument("last_solution_id is not a solution id")
                 })?),
             };
-        let handover = crate::fleet_handover::choose(&self.pool, last)
+        let handover = crate::fleet_handover::choose(&self.pool, &req.host, last)
             .await
             .map_err(|e| Status::internal(format!("could not read the solutions: {e}")))?;
-        tracing::info!(fleet_epoch = %req.fleet_epoch, ?last, ?handover, "a booted fleet asks for its handover");
+        tracing::info!(fleet_epoch = %req.fleet_epoch, host = %req.host, ?last, ?handover, "a booted fleet asks for its handover");
         crate::fleet_handover::hand_over(&self.pool, handover)
             .await
             .map_err(Status::unavailable)?;

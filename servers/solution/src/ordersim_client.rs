@@ -207,7 +207,7 @@ async fn connect(
     endpoint: &str,
 ) -> Result<OrderSimSyncServiceClient<tonic::transport::Channel>, String> {
     let channel = probe_tls::grpc::endpoint(endpoint)
-        .map_err(|e| format!("{ORDER_SIM_GRPC_URL} `{endpoint}`: {e:#}"))?
+        .map_err(|e| format!("order-sim `{endpoint}`: {e:#}"))?
         .connect_timeout(ORDER_SIM_CONNECT_TIMEOUT)
         .connect()
         .await
@@ -224,16 +224,42 @@ pub struct SyncSimOutcome {
     pub reservations: u32,
 }
 
+/// Where solution `solution_id`'s order simulator is reached: the `service_url`
+/// of the install it chose (`sim_order_sw_instance_id`) when one is written, or
+/// `ORDER_SIM_GRPC_URL` as before. `Ok(None)` when neither exists. Not derived
+/// from the install's host: solutions named their simulator before installs
+/// carried addresses, and they keep reaching it where they did. See ADR-082.
+async fn address(pool: &PgPool, solution_id: Uuid) -> Result<Option<String>, String> {
+    let service: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT i.service_url
+           FROM solutions s JOIN sw_instances i ON i.id = s.sim_order_sw_instance_id
+          WHERE s.id = $1",
+    )
+    .bind(solution_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("could not read the solution's order simulator: {e}"))?;
+    Ok(service
+        .flatten()
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty())
+        .or_else(|| std::env::var(ORDER_SIM_GRPC_URL).ok()))
+}
+
 /// Carry one snapshot to the simulator. `Ok(None)` = no simulator configured.
 ///
 /// The `tonic::Status` travels out intact because the two callers read it
 /// differently: a refused *start* is a problem, a refused *release* means the
 /// simulator belongs to someone else and there was nothing of ours to take back.
 async fn push(
+    pool: &PgPool,
     solution_id: Uuid,
     snapshot: Option<SimulationSnapshot>,
 ) -> Result<Option<SyncSimOutcome>, tonic::Status> {
-    let Ok(endpoint) = std::env::var(ORDER_SIM_GRPC_URL) else {
+    let Some(endpoint) = address(pool, solution_id)
+        .await
+        .map_err(tonic::Status::unavailable)?
+    else {
         return Ok(None);
     };
     let snapshot_hash = scenario_hash(snapshot.as_ref());
@@ -267,7 +293,7 @@ pub async fn sync_simulation(
     solution_id: Uuid,
 ) -> Result<Option<SyncSimOutcome>, String> {
     let snapshot = active_snapshot(pool, solution_id).await?;
-    push(solution_id, snapshot)
+    push(pool, solution_id, snapshot)
         .await
         .map_err(|e| format!("order-sim refused SyncSimulation: {}", e.message()))
 }
@@ -286,8 +312,11 @@ pub async fn sync_simulation(
 ///
 /// # Errors
 /// The simulator's message when it is unreachable or refuses for any other reason.
-pub async fn release_simulation(solution_id: Uuid) -> Result<Option<SyncSimOutcome>, String> {
-    match push(solution_id, None).await {
+pub async fn release_simulation(
+    pool: &PgPool,
+    solution_id: Uuid,
+) -> Result<Option<SyncSimOutcome>, String> {
+    match push(pool, solution_id, None).await {
         Ok(outcome) => Ok(outcome),
         Err(status) if status.code() == tonic::Code::FailedPrecondition => Ok(None),
         Err(status) => Err(format!(
@@ -307,10 +336,6 @@ pub async fn release_simulation(solution_id: Uuid) -> Result<Option<SyncSimOutco
 /// Failures are logged, never propagated — the write already committed, and
 /// recovery is the explicit `POST /solutions/{id}/sync-simulation`.
 pub async fn resync_simulation_solutions(pool: &PgPool) {
-    if std::env::var(ORDER_SIM_GRPC_URL).is_err() {
-        return;
-    }
-
     let ids: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT id FROM solutions WHERE state = 'Running(Simulation)' ORDER BY updated_at",
     )

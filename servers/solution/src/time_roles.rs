@@ -88,7 +88,7 @@ pub fn role_for(
 }
 
 /// The address part of `host:port`, brackets taken off an IPv6 literal.
-fn address_only(host_address: &str) -> &str {
+pub(crate) fn address_only(host_address: &str) -> &str {
     let host = host_address
         .rsplit_once(':')
         .filter(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok() && !h.ends_with(':'))
