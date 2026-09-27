@@ -796,6 +796,30 @@ async fn quarantine_at_boot(ledger: &Ledger, runtime: &mut FleetRuntime, epoch: 
     }
 }
 
+/// This fleet as the handover names it: its host, and `FLEET_PAIR_ID` when it
+/// is one of a pair — read in every mode, not only a replicated one. A value that
+/// is not an id is left out with an error: Solution still finds the install by
+/// its host.
+fn asker(pair_id: Option<&str>) -> probe_fleet_server::handover::Asker {
+    let pair_id = pair_id
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .and_then(|v| {
+            Uuid::parse_str(v)
+                .inspect_err(|e| {
+                    eprintln!(
+                        "fleet: {} `{v}` is not an id ({e}); left out of the handover",
+                        witness::ENV_PAIR_ID
+                    );
+                })
+                .ok()
+        });
+    probe_fleet_server::handover::Asker {
+        host: ledger::host_name(),
+        pair_id,
+    }
+}
+
 /// Ask Solution for the handover when one is wired, and note this run's
 /// service on its record as it changes.
 fn spawn_handover(
@@ -809,6 +833,7 @@ fn spawn_handover(
             addr,
             epoch,
             last_solution,
+            asker(std::env::var(witness::ENV_PAIR_ID).ok().as_deref()),
             handle.commands.clone(),
         );
     }

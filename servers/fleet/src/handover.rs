@@ -19,6 +19,16 @@ const ANSWER_TIMEOUT: Duration = Duration::from_mins(2);
 /// How often a service note that could not be written is tried again.
 const NOTE_RETRY: Duration = Duration::from_secs(5);
 
+/// The fleet that asks: Solution hands over only a solution that chose the
+/// fleet install on `host` (or its pair). See ADR-082.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asker {
+    /// This fleet's host, as its install is known to Solution.
+    pub host: String,
+    /// `FLEET_PAIR_ID`, for a fleet of a pair.
+    pub pair_id: Option<Uuid>,
+}
+
 /// Ask Solution at `addr` for the handover until it answers, 1 s doubling to
 /// 30 s between tries. `last_solution` is the solution the previous run served.
 /// A `HANDOVER_SENT` answer means `InitFleet` is already in; `HANDOVER_NONE`
@@ -27,13 +37,14 @@ pub fn spawn_request(
     addr: String,
     epoch: Uuid,
     last_solution: Option<String>,
+    asker: Asker,
     commands: mpsc::Sender<ServerCommand>,
 ) {
     tokio::spawn(async move {
         let mut delay = RETRY_MIN;
         let mut failing = false;
         loop {
-            match ask(&addr, epoch, last_solution.as_deref()).await {
+            match ask(&addr, epoch, last_solution.as_deref(), &asker).await {
                 Ok((HandoverAnswer::HandoverSent, solution)) => {
                     tracing::info!(%solution, "Solution handed the solution over");
                     return;
@@ -68,6 +79,7 @@ async fn ask(
     addr: &str,
     epoch: Uuid,
     last_solution: Option<&str>,
+    asker: &Asker,
 ) -> Result<(HandoverAnswer, String), Box<dyn std::error::Error + Send + Sync>> {
     let channel = probe_tls::grpc::endpoint_for(addr)?
         .timeout(ANSWER_TIMEOUT)
@@ -78,6 +90,8 @@ async fn ask(
             envelope: None,
             fleet_epoch: epoch.to_string(),
             last_solution_id: last_solution.unwrap_or_default().to_owned(),
+            host: asker.host.clone(),
+            pair_id: asker.pair_id.map(|p| p.to_string()).unwrap_or_default(),
         })
         .await?
         .into_inner();

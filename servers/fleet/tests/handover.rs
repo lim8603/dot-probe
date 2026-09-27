@@ -90,10 +90,15 @@ async fn nothing_to_hand_over_stands_the_fleet_released() {
     assert_eq!(status.borrow().phase, BootPhase::AwaitingHandover);
 
     let epoch = Uuid::new_v4();
+    let pair = Uuid::new_v4();
     probe_fleet_server::handover::spawn_request(
         addr.to_string(),
         epoch,
         Some("sol-before".to_owned()),
+        probe_fleet_server::handover::Asker {
+            host: "fleet-host".to_owned(),
+            pair_id: Some(pair),
+        },
         handle.commands.clone(),
     );
     tokio::time::timeout(
@@ -111,4 +116,9 @@ async fn nothing_to_hand_over_stands_the_fleet_released() {
     assert_eq!(asked.len(), 1, "an answer ends the asking");
     assert_eq!(asked[0].fleet_epoch, epoch.to_string());
     assert_eq!(asked[0].last_solution_id, "sol-before");
+    assert_eq!(
+        asked[0].host, "fleet-host",
+        "the asking fleet names its host"
+    );
+    assert_eq!(asked[0].pair_id, pair.to_string());
 }

@@ -148,6 +148,11 @@ message RequestHandoverRequest {
   // The solution the fleet's previous run served, from its run record; empty
   // when it served none or the record is out of reach.
   string last_solution_id = 3;
+  // The host the asking fleet runs on: Solution finds the fleet install there
+  // and hands over only a solution that chose it (ADR-082 D7).
+  string host = 4;
+  // The pair the fleet belongs to (`FLEET_PAIR_ID`); empty for a single fleet.
+  string pair_id = 5;
 }
 
 enum HandoverAnswer {
