@@ -141,6 +141,20 @@
       <sc-if value="{{ hasSelCells }}" hint-placeholder-val="{{ true }}">
         <div style="{{ selCellsBox }}">
           <div style="{{ attrKey }}">적재 자리 · {{ selCellsLabel }}</div>
+          <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ cellStepRow }}">
+              <sc-for list="{{ selCellSteps }}" as="cs" hint-placeholder-count="3">
+                <div style="{{ cellStepItem }}">
+                  <span style="{{ cellStepLabel }}">{{ cs.label }}</span>
+                  <div style="{{ cellStepWrap }}">
+                    <button style="{{ cellStepBtnL }}" onClick="{{ cs._onDown }}">−</button>
+                    <span style="{{ cellStepVal }}">{{ cs.value }}</span>
+                    <button style="{{ cellStepBtnR }}" onClick="{{ cs._onUp }}">+</button>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+          </sc-if>
           <div style="{{ cellLevelRow }}">
             <sc-for list="{{ selCellGrid }}" as="lv" hint-placeholder-count="1">
               <div style="{{ cellLevelBox }}">
@@ -430,6 +444,7 @@
         <div style="{{ fieldCol }}">
           <label style="{{ fieldLabel }}">로봇 종류 <span style="{{ reqStar }}">*</span></label>
           <select style="{{ fieldSelectPlain }}" onChange="{{ onNewKind }}">
+            <option value="" selected="{{ kindUnset }}">고르기…</option>
             <sc-for list="{{ kindOptions }}" as="kd" hint-placeholder-count="7">
               <option value="{{ kd.value }}" selected="{{ kd.sel }}">{{ kd.label }}</option>
             </sc-for>
@@ -521,7 +536,7 @@ class Component extends DCLogic {
       guide: props.guide === true,
       kindFilter: "all",
       newKindFamily: "이동",
-      newKind: "AMR",
+      newKind: "",
       cellRows: "2", cellCols: "3", cellLevels: "1",
       multiLoad: false,
       batteryPick: "LiFePO₄ 48V", commsPick: "Wi-Fi 6",
@@ -750,12 +765,14 @@ class Component extends DCLogic {
       _gridStyle: "display:grid; grid-template-columns:repeat(" + cellCols + ", minmax(26px, 1fr)); gap:3px;",
     }));
 
-    const selCellGrid = sel ? Array.from({ length: sel.cells[2] }).map((_, lv) => ({
-      label: (lv + 1) + "단", showLabel: sel.cells[2] > 1,
-      cells: Array.from({ length: sel.cells[0] * sel.cells[1] }).map((__, i) => ({
-        key: String.fromCharCode(65 + Math.floor(i / sel.cells[1])) + ((i % sel.cells[1]) + 1) + (sel.cells[2] > 1 ? "-L" + (lv + 1) : ""),
+    // 적재 자리 = 편집 중이면 초안 · 저장된 덮어쓰기 · 모델 값 순서
+    const selCells = sel ? ((s.editing && (s.edits || {}).cells) || (s.cellsOverride || {})[sel.id] || sel.cells) : null;
+    const selCellGrid = sel ? Array.from({ length: selCells[2] }).map((_, lv) => ({
+      label: (lv + 1) + "단", showLabel: selCells[2] > 1,
+      cells: Array.from({ length: selCells[0] * selCells[1] }).map((__, i) => ({
+        key: String.fromCharCode(65 + Math.floor(i / selCells[1])) + ((i % selCells[1]) + 1) + (selCells[2] > 1 ? "-L" + (lv + 1) : ""),
       })),
-      _gridStyle: "display:grid; grid-template-columns:repeat(" + sel.cells[1] + ", minmax(30px, max-content)); gap:3px;",
+      _gridStyle: "display:grid; grid-template-columns:repeat(" + selCells[1] + ", minmax(30px, max-content)); gap:3px;",
     })) : [];
     let attrs = [], instances = [], selInstCount = 0, instRange = "", selName = "", selSub = "", selPrefix = "";
     if (sel) {
@@ -946,7 +963,8 @@ class Component extends DCLogic {
       reachNote: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; line-height:1.6;",
       selReachLabel: sel && sel.reach ? sel.reach : "모델에 미지정",
       // 종류 = 콤보 하나에 전체 목록(#195 A 4.1) — 계열 알약 + 하위 select 2단 폐지
-      kindOptions: KIND_ALL.map(k => ({ value: k, label: k, sel: newKind === k })),
+      kindUnset: !s.newKind,
+      kindOptions: KIND_ALL.map(k => ({ value: k, label: k, sel: s.newKind === k })),
       onNewKind: (e) => {
         const k = e.target.value;
         this.setState({ newKind: k, newKindFamily: this.familyOf(k) });
@@ -984,7 +1002,19 @@ class Component extends DCLogic {
       cellCountLabel: (cellRows * cellCols * cellLevels) + "칸 · " + cellRows + "×" + cellCols + " · " + cellLevels + "단" + (cellOffCount ? " · 비활성 " + cellOffCount : ""),
       cellGrid: cellGrid,
       selCellGrid: selCellGrid, hasSelCells: selCellGrid.length > 0,
-      selCellsLabel: sel ? (sel.cells[0] * sel.cells[1] * sel.cells[2]) + "칸 · " + sel.cells[0] + "×" + sel.cells[1] + " · " + sel.cells[2] + "단" : "",
+      selCellsLabel: sel ? (selCells[0] * selCells[1] * selCells[2]) + "칸 · " + selCells[0] + "×" + selCells[1] + " · " + selCells[2] + "단" : "",
+      selCellSteps: sel ? [{ k: 0, label: "행", max: 8 }, { k: 1, label: "열", max: 8 }, { k: 2, label: "단", max: 4 }].map(d => {
+        const v = selCells[d.k];
+        const bump = (n) => { const nx = selCells.slice(); nx[d.k] = Math.max(1, Math.min(d.max, v + n)); this.setState(p => ({ edits: { ...(p.edits || {}), cells: nx } })); };
+        return { label: d.label, value: String(v), _onDown: () => bump(-1), _onUp: () => bump(1) };
+      }) : [],
+      cellStepRow: "display:flex; align-items:center; gap:14px; flex-wrap:wrap;",
+      cellStepItem: "display:flex; align-items:center; gap:7px;",
+      cellStepLabel: "font-size:12px; font-weight:700; color:" + t.textMute + ";",
+      cellStepWrap: "display:flex; align-items:center; height:30px;",
+      cellStepBtnL: "flex:none; width:28px; height:30px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; border-radius:4px 0 0 4px; background:" + t.headBg + "; color:" + t.text + "; font:inherit; font-size:15px; font-weight:700; cursor:pointer; padding:0;",
+      cellStepBtnR: "flex:none; width:28px; height:30px; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; border-left:none; border-radius:0 4px 4px 0; background:" + t.headBg + "; color:" + t.text + "; font:inherit; font-size:15px; font-weight:700; cursor:pointer; padding:0;",
+      cellStepVal: "flex:none; width:36px; height:30px; box-sizing:border-box; display:flex; align-items:center; justify-content:center; border:1px solid " + t.border + "; border-left:none; background:" + t.paper + "; color:" + t.text + "; font-size:13px; font-weight:700; font-variant-numeric:tabular-nums;",
       selCellsBox: "display:flex; flex-direction:column; gap:8px; padding:14px 20px; border-bottom:1px solid " + t.border + "; flex:none;",
       selCellChip: "display:flex; align-items:center; justify-content:center; height:24px; min-width:30px; padding:0 6px; box-sizing:border-box; border-radius:3px; font-size:11px; font-weight:700; background:" + t.paper + "; color:" + t.text + "; border:1px solid " + t.border + ";",
       // 가감은 행 · 열 · 단 단위만 — 개별 칸 삭제는 없다(ADR-066 Amendment 1)
@@ -1072,6 +1102,7 @@ class Component extends DCLogic {
       saveEdit: () => {
         const e = s.edits || {};
         if (sel && e.maker !== undefined) this.setState(p => ({ makerOverride: { ...p.makerOverride, [sel.id]: e.maker } }));
+        if (sel && e.cells) this.setState(p => ({ cellsOverride: { ...(p.cellsOverride || {}), [sel.id]: e.cells } }));
         this.setState({ editing: false });
       },
       attrSelect: "width:100%; min-width:0; box-sizing:border-box; height:32px; padding:0 9px; border-radius:4px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13.5px; cursor:pointer;",
@@ -1153,7 +1184,7 @@ class Component extends DCLogic {
       closeInstDialog: () => this.setState({ instDialog: false }),
       stopClick: (e) => e.stopPropagation(),
       showModelDialog: !!s.modelDialog,
-      openModelDialog: () => this.setState({ modelDialog: true }),
+      openModelDialog: () => this.setState({ modelDialog: true, newKind: "" }),
       closeModelDialog: () => this.setState({ modelDialog: false }),
       dlgScrim: "position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:24px; background:" + (this.props.dark ? "rgba(0,0,0,.6)" : "rgba(33,33,33,.45)") + ";",
       dlgCard: "width:420px; max-width:100%; max-height:100%; overflow:auto; display:flex; flex-direction:column; background:" + t.paper + "; border-radius:10px; box-shadow:0 12px 36px rgba(0,0,0,.3); overflow:hidden;",

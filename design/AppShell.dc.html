@@ -314,19 +314,21 @@
                 </sc-if>
 
                 <sc-if value="{{ hasSelectedRobot }}" hint-placeholder-val="{{ true }}">
-                  <div style="{{ robotPopup }}">
-                    <div style="{{ popupHead }}">
-                      <span>{{ selRobotId }}</span>
-                      <span style="{{ popupHeadRight }}">
+                  <div style="{{ robotPopup }}" data-comment-anchor="ce3484bb5c-div">
+                    <div style="{{ robotPopupHead }}">
+                      <div style="{{ robotPopupHeadTop }}">
+                        <span style="{{ robotPopupId }}">{{ selRobotId }}</span>
+                        <span style="{{ popupCloseBtn }}" onClick="{{ deselectRobot }}">{{ closeIcon }}</span>
+                      </div>
+                      <div style="{{ robotPopupChips }}">
+                        <span style="{{ selRobotChipStyle }}">{{ selRobotStatus }}</span>
                         <sc-if value="{{ selRobotHasMode }}" hint-placeholder-val="{{ false }}">
                           <span style="{{ selRobotModeTagStyle }}">{{ selRobotModeLabel }}</span>
                         </sc-if>
                         <sc-if value="{{ selRobotOff }}" hint-placeholder-val="{{ false }}">
                           <span style="{{ unavailChip }}">{{ txUnavail }}</span>
                         </sc-if>
-                        <span style="{{ selRobotChipStyle }}">{{ selRobotStatus }}</span>
-                        <span style="{{ popupCloseBtn }}" onClick="{{ deselectRobot }}">{{ closeIcon }}</span>
-                      </span>
+                      </div>
                     </div>
                     <div style="{{ popupBody }}">
                       <div style="{{ popupRow }}">
@@ -595,6 +597,34 @@
                   </sc-if>
                   <!-- 예외 대기(TASK-169) — 한 건마다 현장 확인 뒤 재개 또는 정리. 일괄 동작 없음 -->
                   <sc-if value="{{ feedIsHeld }}" hint-placeholder-val="{{ false }}">
+                    <sc-if value="{{ hasUnread }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ unreadGroup }}">
+                        <div style="{{ unreadHead }}">
+                          <span style="{{ unreadHeadIcon }}">{{ unreadIconEl }}</span>
+                          <span style="{{ unreadHeadTitle }}">{{ txUnreadTitle }}</span>
+                          <span style="{{ unreadHeadCount }}">{{ unreadCount }}</span>
+                        </div>
+                        <span style="{{ unreadGuide }}">{{ txUnreadGuide }}</span>
+                        <sc-for list="{{ unreadRows }}" as="u" hint-placeholder-count="2">
+                          <div style="{{ unreadRow }}">
+                            <div style="{{ heldTop }}">
+                              <span style="{{ heldExt }}">{{ u.ext }}</span>
+                              <span style="{{ heldRobot }}">{{ u.host }}</span>
+                              <span style="{{ heldElapsed }}">{{ u.received }}</span>
+                            </div>
+                            <div style="{{ heldGrid }}">
+                              <span style="{{ heldK }}">{{ txHeldCause }}</span>
+                              <span style="{{ heldV }}">{{ txUnreadCause }}</span>
+                              <span style="{{ heldK }}">{{ txUnreadRobotK }}</span>
+                              <span style="{{ unreadNone }}">{{ txUnreadNone }}</span>
+                            </div>
+                            <div style="{{ heldActions }}">
+                              <button style="{{ unreadSettleBtn }}" onClick="{{ u._onSettle }}">{{ txSettle }}</button>
+                            </div>
+                          </div>
+                        </sc-for>
+                      </div>
+                    </sc-if>
                     <sc-for list="{{ heldRows }}" as="h" hint-placeholder-count="2">
                       <div style="{{ h._rowStyle }}" onClick="{{ h._onSelect }}">
                         <div style="{{ heldTop }}">
@@ -769,6 +799,9 @@
             <span style="{{ ordHeadX }}" onClick="{{ closeHeldDlg }}">{{ closeIcon }}</span>
           </div>
           <div style="{{ heldDlgBody }}">
+            <sc-if value="{{ settleIsUnread }}" hint-placeholder-val="{{ false }}">
+              <div style="{{ resumeWarn }}"><span style="{{ resumeWarnIcon }}">{{ unreadIconEl }}</span><span>{{ txUnreadGuide }}</span></div>
+            </sc-if>
             <span style="{{ heldDlgLabel }}">{{ txSettleQ }}</span>
             <sc-for list="{{ settleOpts }}" as="so" hint-placeholder-count="4">
               <div style="{{ so._style }}" onClick="{{ so._onClick }}">
@@ -786,6 +819,12 @@
                   </sc-for>
                 </div>
               </div>
+            </sc-if>
+            <sc-if value="{{ settleIsUnread }}" hint-placeholder-val="{{ false }}">
+              <label style="{{ unreadCheckRow }}">
+                <input type="checkbox" checked="{{ settleChecked }}" onChange="{{ onSettleCheck }}" style="{{ unreadCheckBox }}"></input>
+                <span>{{ txUnreadCheck }}</span>
+              </label>
             </sc-if>
           </div>
           <div style="{{ ordFoot }}">
@@ -1304,6 +1343,7 @@ class Component extends DCLogic {
       { id: "al1", time: "14:52", level: "error", message: "R-033 연결 끊김 (1F-C)" },
       { id: "al6", time: "14:31", level: "error", code: "fleet_crash_loop", message: "관제 연속 재시작 · 주문 1건 예외 대기" },
       { id: "al7", time: "14:31", level: "warning", code: "fleet_unclean_stop", message: "관제 비정상 종료" },
+      { id: "al8", time: "14:30", level: "warning", code: "fleet_unreadable_orders", message: "이 관제 버전이 읽지 못한 미완료 주문 2건은 진행하지 않습니다 — 확인 필요" },
       { id: "al2", time: "14:47", level: "warning", message: "R-041 배터리 부족 (18%)" },
       { id: "al3", time: "14:20", level: "info", message: "1층 피킹 솔루션 재시작 완료" },
     ];
@@ -1326,6 +1366,7 @@ class Component extends DCLogic {
       { type: "order", time: "14:41", title: "Transport 주문 접수", sub: "미배정 · P3", orderStatus: "Created" },
       { type: "alarm", time: "14:31", title: "관제 연속 재시작", sub: "주문 1건을 예외 대기로 둠", level: "error", alarmId: "al6" },
       { type: "alarm", time: "14:31", title: "관제 비정상 종료", sub: "직전 실행이 정지 절차 없이 끝남", level: "warning", alarmId: "al7" },
+      { type: "alarm", time: "14:30", title: "읽지 못한 주문 2건", sub: "진행하지 않음 · 예외 대기에서 보기", level: "warning", alarmId: "al8", opensHeld: true },
       { type: "order", time: "14:30", title: "Move 주문 접수", sub: "배정 대기중 · P2", orderStatus: "Pending" },
       { type: "alarm", time: "14:20", title: "1층 피킹 솔루션 재시작 완료", sub: "시스템 알림", level: "info", alarmId: "al3" },
       { type: "mission", time: "14:20", title: "Pick 임무 예상완료", sub: "InProgress · P1", missionStatus: "InProgress" },
@@ -1866,6 +1907,13 @@ class Component extends DCLogic {
     const heldN = this.props.heldOrders === "none" ? 0 : this.props.heldOrders === "one" ? 1 : this.props.heldOrders === "two" ? 2 : 3;
     const held = HELD_SEED.slice(0, heldN).filter(h => !(s.heldDone || {})[h.id]);
     const heldByRobot = {}; held.forEach(h => { if (h.robot) heldByRobot[h.robot] = h; });
+    // 관제가 읽지 못한 주문(TASK-193 R15 K4) — GET /orders/unreadable · 오래된 것 먼저. 로봇 · 운반물 판정이 없다
+    const UNREAD_SEED = [
+      { id: "u-4f21", ext: "WMS-58702", host: "WMS-A", received: "13:12", unreadable: true, outcome: "mission_failed" },
+      { id: "u-8c07", ext: "MES-2210", host: "MES-1F", received: "13:40", unreadable: true, outcome: "mission_failed" },
+    ];
+    const unread = (heldN === 0 ? [] : UNREAD_SEED).filter(u => !(s.heldDone || {})[u.id]);
+    const heldTotal = held.length + unread.length;
     const CAUSE_W = { task_failed: ["태스크 실패", "Task failed"], emergency_stop: ["비상정지", "Emergency stop"], circuit_breaker: ["연속 실패 차단", "Circuit breaker"], upstream_cancel: ["상위 취소", "Upstream cancel"], deadline_exceeded: ["기한 초과", "Deadline exceeded"], restored_unclaimed: ["재시작 뒤 미회수", "Unclaimed after restart"], solution_stop: ["솔루션 즉시 정지", "Solution stopped"], operator_cancel: ["운영자 취소", "Operator cancel"], restart_suspect: ["관제 연속 재시작", "Control restart loop"] };
     const JUDGE_W = { present: ["있음", "Present"], unknown: ["모름", "Unknown"] };
     const PLACE_W = { origin: ["출발 포트", "Origin port"], on_robot: ["로봇 위", "On robot"], destination: ["도착 포트", "Destination port"], unknown: ["모름", "Unknown"] };
@@ -1897,7 +1945,11 @@ class Component extends DCLogic {
       _onSelect: h.robot ? () => selectRobotById(h.robot) : undefined,
       _rowStyle: "display:flex; flex-direction:column; gap:9px; padding:11px 12px; margin-bottom:8px; border-radius:8px; cursor:" + (h.robot ? "pointer" : "default") + "; border:1px solid " + (robotsFrame[selIdx] && robotsFrame[selIdx].id === h.robot ? t.primary : t.border) + "; background:" + t.cardBg + ";",
     }));
-    const heldDlgRec = s.heldDlg ? HELD_SEED.find(h => h.id === s.heldDlg.id) : null;
+    const heldDlgRec = s.heldDlg ? (HELD_SEED.find(h => h.id === s.heldDlg.id) || UNREAD_SEED.find(u => u.id === s.heldDlg.id)) : null;
+    const unreadRows = unread.map(u => ({
+      ext: u.ext, host: u.host, received: T(u.received + " 받음", "Received " + u.received),
+      _onSettle: () => this.setState({ heldDlg: { kind: "settle", id: u.id }, settleSel: "", settlePlace: "", settleChecked: false }),
+    }));
 
     // 로스터 행 tint 는 원복했다(#168 Master) — 운영 현황을 흐리고, 「지금 켜진 것」은 알람 탭 「활성」이 든다.
     const robotsLive = robotsFrame.map((r, i) => {
@@ -1933,8 +1985,8 @@ class Component extends DCLogic {
       label: tx(fc.label),
       _style: s.feedFilter === fc.key ? chipActive : chipBase,
       _onClick: () => this.setState({ feedFilter: fc.key, statusFilter: null }),
-      showBadge: (fc.key === "alarm" && unreadCount > 0) || (fc.key === "order" && held.length > 0),
-      badgeCount: fc.key === "order" ? held.length : unreadCount,
+      showBadge: (fc.key === "alarm" && unreadCount > 0) || (fc.key === "order" && heldTotal > 0),
+      badgeCount: fc.key === "order" ? heldTotal : unreadCount,
       _badgeStyle: fc.key === "order" ? badgeStyle.replace("background:" + t.error + "; color:" + t.onError, "background:" + heldWarn + "; color:" + t.onWarning) : badgeStyle,
     }));
 
@@ -1961,7 +2013,7 @@ class Component extends DCLogic {
       statsItems = [
         { label: T("배정됨", "Assigned"), value: this.ORDER_STATS.assigned, _color: t.success, _onClick: () => toggleStatusFilter("assigned"), _active: s.statusFilter === "assigned" },
         { label: T("미배정", "Unassigned"), value: this.ORDER_STATS.unassigned, _color: t.error, _onClick: () => toggleStatusFilter("unassigned"), _active: s.statusFilter === "unassigned" },
-        { label: T("예외 대기", "Held"), value: held.length, _color: held.length ? t.warnInk : t.textMute, _onClick: () => toggleStatusFilter("held"), _active: s.statusFilter === "held" },
+        { label: T("예외 대기", "Held"), value: heldTotal, _color: heldTotal ? t.warnInk : t.textMute, _onClick: () => toggleStatusFilter("held"), _active: s.statusFilter === "held" },
       ];
     } else if (s.feedFilter === "mission") {
       const active = this.MISSIONS.filter(m => m.status === "InProgress").length;
@@ -2018,7 +2070,7 @@ class Component extends DCLogic {
       _dotWrapStyle: "display:flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:50%; flex:none; background:" + (f.type === "alarm" ? (f.level === "error" ? t.error : f.level === "warning" ? "#F57C00" : t.primary) : t.primary) + "22; color:" + (f.type === "alarm" ? (f.level === "error" ? t.error : f.level === "warning" ? "#F57C00" : t.primary) : t.primary) + ";",
       _titleStyle: "font-size:12.5px; font-weight:" + (f.type === "alarm" && isUnread(f.alarmId) ? "700" : "600") + "; color:" + t.text + ";",
       _unreadDotStyle: unreadDotStyle,
-      _onClick: f.type === "alarm" && f.alarmId ? () => this.markAlarmRead(f.alarmId) : undefined,
+      _onClick: f.type === "alarm" && f.alarmId ? () => { this.markAlarmRead(f.alarmId); if (f.opensHeld) openHeld(); } : undefined,
     }));
 
     // control bar (contextual add / bulk actions)
@@ -2301,7 +2353,7 @@ class Component extends DCLogic {
       { label: T("정지 중", "Stalled"), value: stalledList.length, unit: T("대", ""), sub: stalledList.length ? stalledList.map(r => r.id).join(" ") + T(" · 속도 0", " · 0 m/s") : T("스톨 없음", "No stalls"), col: stalledList.length ? warn : t.textMute, icon: stalledList.length ? "alert-triangle" : null },
       { label: T("임무 진척", "Task progress"), value: mPct, unit: "%", sub: mDone + "/" + mTotal + T(" 태스크", " tasks"), col: t.secondary, bar: mPct },
       // 예외 대기 = 0 이 아니면 칸이 선다(바탕 + 아이콘 + 글자) · 누르면 운영 패널 「예외 대기」
-      { label: T("예외 대기", "Held orders"), value: held.length, unit: T("건", ""), sub: held.length ? T("가장 오래 " + Math.max.apply(null, held.map(h => h.min)) + "분", "oldest " + Math.max.apply(null, held.map(h => h.min)) + " min") : T("없음", "None"), col: held.length ? warn : t.textMute, icon: held.length ? "package" : null, hot: held.length > 0, onClick: openHeld },
+      { label: T("예외 대기", "Held orders"), value: heldTotal, unit: T("건", ""), sub: held.length ? T("가장 오래 " + Math.max.apply(null, held.map(h => h.min)) + "분", "oldest " + Math.max.apply(null, held.map(h => h.min)) + " min") : unread.length ? T("읽지 못한 기록 " + unread.length, unread.length + " unreadable") : T("없음", "None"), col: heldTotal ? warn : t.textMute, icon: heldTotal ? "package" : null, hot: heldTotal > 0, onClick: openHeld },
     ];
     const kpiCells = kpiDefs.map((k, i) => ({
       label: k.label, value: k.value, unit: k.unit, sub: k.sub,
@@ -3026,6 +3078,11 @@ class Component extends DCLogic {
       robotPopup: "position:absolute; z-index:19; left:" + popupLeft + "%; top:" + popupTop + "%; width:" + (en ? 232 : 210) + "px; border-radius:10px; overflow:hidden; box-shadow:0 10px 28px rgba(0,0,0,.3); border:1px solid " + t.border + "; background:" + t.shell + ";",
       popupHead: "display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:" + (dark ? "#242424" : "#22262b") + "; color:#fff; font-size:13px; font-weight:700;",
       popupHeadRight: "display:flex; align-items:center; gap:8px;",
+      // 로봇 팝업 머리 = 두 줄(마스터) — 이름 + 닫기 / 상태 · 모드 · 가용 칩
+      robotPopupHead: "display:flex; flex-direction:column; gap:7px; padding:10px 12px; background:" + (dark ? "#242424" : "#22262b") + "; color:#fff;",
+      robotPopupHeadTop: "display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0;",
+      robotPopupId: "min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:700;",
+      robotPopupChips: "display:flex; align-items:center; gap:6px; flex-wrap:wrap;",
       popupCloseBtn: "display:flex; align-items:center; justify-content:center; width:18px; height:18px; color:rgba(255,255,255,.7); cursor:pointer;",
       popupBody: "display:flex; flex-direction:column; gap:9px; padding:12px;",
       popupRow: "display:flex; align-items:center; gap:8px;",
@@ -3104,7 +3161,23 @@ class Component extends DCLogic {
       // ---- 예외 대기(TASK-169) ----
       feedIsHeld: feedIsHeld,
       heldRows: heldRows,
-      heldEmpty: held.length === 0,
+      heldEmpty: heldTotal === 0,
+      hasUnread: unread.length > 0, unreadRows: unreadRows, unreadCount: unread.length,
+      unreadIconEl: this.iconEl("alert-triangle", 13),
+      txUnreadTitle: T("관제가 읽지 못한 기록", "Unreadable records"),
+      txUnreadGuide: T("이 관제 버전은 이 주문을 읽지 못합니다 — 읽을 수 있는 버전으로 되돌리면 저절로 다시 돕니다. 되돌릴 수 없을 때만 정리하세요.", "This control version cannot read these orders — rolling back to a version that can resumes them automatically. Settle only if you cannot roll back."),
+      txUnreadCause: T("관제가 읽지 못한 기록", "Unreadable record"),
+      txUnreadRobotK: T("로봇 · 운반물", "Robot · payload"),
+      txUnreadNone: T("기록 없음 — 현장 확인", "No record — check on site"),
+      unreadGroup: "display:flex; flex-direction:column; gap:8px; padding:10px 10px 2px; margin-bottom:12px; border-radius:9px; border:1px dashed " + heldWarn + "; background:" + (dark ? "rgba(245,124,0,.08)" : "rgba(245,124,0,.05)") + ";",
+      unreadHead: "display:flex; align-items:center; gap:6px;",
+      unreadHeadIcon: "display:flex; flex:none; color:" + heldWarn + ";",
+      unreadHeadTitle: "font-size:12.5px; font-weight:700; color:" + t.warnInk + ";",
+      unreadHeadCount: "margin-left:auto; min-width:18px; height:18px; padding:0 5px; border-radius:9px; display:flex; align-items:center; justify-content:center; font-size:10.5px; font-weight:700; background:" + heldWarn + "; color:" + t.onWarning + ";",
+      unreadGuide: "font-size:11.5px; font-weight:500; line-height:1.5; color:" + t.textMute + "; text-wrap:pretty;",
+      unreadRow: "display:flex; flex-direction:column; gap:9px; padding:11px 12px; margin-bottom:8px; border-radius:8px; border:1px solid " + t.border + "; background:" + t.cardBg + ";",
+      unreadNone: "font-size:12px; font-weight:600; color:" + t.textFaint + ";",
+      unreadSettleBtn: "flex:none; margin-left:auto; min-width:96px; height:30px; padding:0 14px; border-radius:6px; font:inherit; font-size:12.5px; font-weight:700; white-space:nowrap; cursor:pointer; border:1px solid " + t.border + "; background:transparent; color:" + t.text + ";",
       txHeldNone: T("예외 대기 주문이 없습니다", "No held orders"),
       txHeldCause: T("원인", "Cause"), txHeldPlace: T("운반물", "Payload"),
       txSettle: T("정리", "Settle"), txResume: T("재개", "Resume"),
@@ -3140,7 +3213,13 @@ class Component extends DCLogic {
       heldCardSm: "width:400px; max-width:100%; max-height:100%; display:flex; flex-direction:column; border-radius:11px; background:" + t.shell + "; border:1px solid " + t.border + "; box-shadow:0 18px 48px rgba(0,0,0,.32); overflow:hidden;",
       heldDlgHeadText: "display:flex; flex-direction:column; gap:3px; min-width:0;",
       heldDlgSub: "font-size:12px; font-weight:600; color:" + t.textFaint + "; font-variant-numeric:tabular-nums;",
-      heldDlgSubText: heldDlgRec ? heldDlgRec.ext + " · " + (heldDlgRec.robot || T("로봇 없음", "No robot")) + " · " + W(CAUSE_W, heldDlgRec.cause) : "",
+      heldDlgSubText: heldDlgRec ? (heldDlgRec.unreadable ? heldDlgRec.ext + " · " + heldDlgRec.host + " · " + T("관제가 읽지 못한 기록", "Unreadable record") : heldDlgRec.ext + " · " + (heldDlgRec.robot || T("로봇 없음", "No robot")) + " · " + W(CAUSE_W, heldDlgRec.cause)) : "",
+      settleIsUnread: !!(heldDlgRec && heldDlgRec.unreadable),
+      settleChecked: !!s.settleChecked,
+      onSettleCheck: (e) => this.setState({ settleChecked: e.target.checked }),
+      txUnreadCheck: T("운반물이 있는 곳을 현장에서 확인했다", "I checked on site where the payload is"),
+      unreadCheckRow: "display:flex; align-items:center; gap:8px; margin-top:6px; padding:10px 12px; border-radius:7px; border:1px solid " + t.border + "; font-size:12.5px; font-weight:600; color:" + t.text + "; cursor:pointer;",
+      unreadCheckBox: "width:16px; height:16px; margin:0; flex:none; accent-color:" + t.primary + ";",
       heldDlgBody: "padding:8px 18px 16px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; overflow-x:hidden;",
       heldDlgLabel: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; margin-bottom:2px;",
       txSettleQ: T("운반물이 지금 있는 곳", "Where the payload is now"),
@@ -3177,13 +3256,13 @@ class Component extends DCLogic {
         _onClick: () => this.setState({ settlePlace: T(p.name, p.en) }),
         _style: "display:inline-flex; align-items:center; flex:none; white-space:nowrap; height:24px; padding:0 9px; border-radius:12px; font-size:11.5px; font-weight:600; cursor:pointer; color:" + t.textMute + "; border:1px solid " + t.border + ";" + ((s.settlePlace || "") === T(p.name, p.en) ? " color:" + t.primary + "; border-color:" + t.primary + ";" : ""),
       })),
-      settleSubmitTip: !s.settleSel ? T("운반물이 있는 곳을 고르세요", "Pick where the payload is") : (s.settleSel === "elsewhere" && !(s.settlePlace || "").trim()) ? T("위치를 적으세요", "Enter the location") : "",
+      settleSubmitTip: (heldDlgRec && heldDlgRec.unreadable && !s.settleChecked) && s.settleSel ? T("현장 확인 칸을 체크하세요", "Confirm the on-site check") : !s.settleSel ? T("운반물이 있는 곳을 고르세요", "Pick where the payload is") : (s.settleSel === "elsewhere" && !(s.settlePlace || "").trim()) ? T("위치를 적으세요", "Enter the location") : "",
       settleSubmitBtn: (() => {
-        const ok = !!s.settleSel && !(s.settleSel === "elsewhere" && !(s.settlePlace || "").trim());
+        const ok = !!s.settleSel && !(s.settleSel === "elsewhere" && !(s.settlePlace || "").trim()) && !(heldDlgRec && heldDlgRec.unreadable && !s.settleChecked);
         return "flex:none; height:33px; padding:0 16px; border-radius:7px; white-space:nowrap; border:none; font:inherit; font-size:13px; font-weight:700; " + (ok ? "background:" + t.primary + "; color:" + t.onPrimary + "; cursor:pointer;" : "background:" + (dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; cursor:default;");
       })(),
       submitSettle: () => {
-        if (!s.settleSel || (s.settleSel === "elsewhere" && !(s.settlePlace || "").trim()) || !heldDlgRec) return;
+        if (!s.settleSel || (s.settleSel === "elsewhere" && !(s.settlePlace || "").trim()) || !heldDlgRec || (heldDlgRec && heldDlgRec.unreadable && !s.settleChecked)) return;
         this.setState(p => ({ heldDlg: null, heldDone: { ...(p.heldDone || {}), [heldDlgRec.id]: true } }));
       },
       resumeCauseOpen: !!(heldDlgRec && !heldDlgRec.resumable),

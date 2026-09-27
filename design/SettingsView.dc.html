@@ -27,6 +27,7 @@ a:hover { color: #0D47A1; }
     </div>
   </div>
 
+  <div style="{{ splitRow }}">
   <div style="{{ tabRow }}">
     <sc-for list="{{ tabs }}" as="tb" hint-placeholder-count="2">
       <button style="{{ tb._style }}" onClick="{{ tb._onClick }}">
@@ -38,6 +39,7 @@ a:hover { color: #0D47A1; }
     </sc-for>
   </div>
 
+  <div style="{{ mainCol }}">
   <div style="{{ bodyScroll }}">
 
     <sc-if value="{{ readOnly }}" hint-placeholder-val="{{ false }}">
@@ -219,6 +221,8 @@ a:hover { color: #0D47A1; }
     <span style="{{ saveNote }}">{{ saveNoteText }}</span>
     <button style="{{ saveBtn }}" onClick="{{ onSave }}" disabled="{{ saveBlocked }}">저장</button>
   </div>
+  </div>
+  </div>
 
   <sc-if value="{{ showConfirm }}" hint-placeholder-val="{{ false }}">
     <div style="{{ scrim }}" onClick="{{ closeDlg }}"></div>
@@ -368,7 +372,7 @@ class Component extends DCLogic {
     const s = this.state;
     const dark = !!this.props.dark;
     const role = this.props.role || "administrator";
-    const readOnly = role !== "administrator";
+    const readOnly = !(role === "administrator" || role === "developer"); // 역할 전순서 developer ⊃ administrator ⊃ manager ⊃ operator
     const mono = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace";
     const inputCss = (bad, w) => "width:" + (w || "100%") + "; box-sizing:border-box; height:34px; padding:0 11px; border-radius:5px; border:1px solid " + (bad ? t.warn : t.border) + "; background:" + (readOnly ? t.headBg : t.paper) + "; color:" + (readOnly ? t.textMute : t.text) + "; font:inherit; font-size:13px; font-weight:600;";
 
@@ -445,7 +449,7 @@ class Component extends DCLogic {
       };
     });
 
-    const tabBtn = (on) => "display:inline-flex; align-items:center; gap:7px; height:40px; padding:0 4px; margin-right:18px; border:none; border-bottom:2px solid " + (on ? t.primary : "transparent") + "; background:transparent; font:inherit; font-size:13px; font-weight:" + (on ? "700" : "600") + "; color:" + (on ? t.primary : t.textMute) + "; cursor:pointer;";
+    const tabBtn = (on) => "display:flex; align-items:center; justify-content:space-between; gap:7px; width:100%; height:36px; padding:0 10px; border:none; border-radius:6px; font:inherit; font-size:13px; text-align:left; cursor:pointer; font-weight:" + (on ? "700" : "600") + "; background:" + (on ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.09)") : "transparent") + "; color:" + (on ? t.primary : t.text) + "; box-shadow:" + (on ? "inset 3px 0 0 " + t.primary : "none") + ";";
     const badBadge = nErr + nWarn;
     const seg = (on) => "flex:1; height:30px; border:none; border-radius:5px; font:inherit; font-size:12.5px; font-weight:" + (on ? "700" : "600") + "; cursor:" + (readOnly ? "default" : "pointer") + "; background:" + (on ? t.paper : "transparent") + "; color:" + (on ? t.text : t.textMute) + "; box-shadow:" + (on ? "0 1px 2px rgba(0,0,0,.12)" : "none") + ";";
     const btnGhost = "height:32px; padding:0 14px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;";
@@ -465,7 +469,10 @@ class Component extends DCLogic {
       guideBtnHover: "border-color:" + t.primary + "; color:" + t.primary + ";",
       helpIcon: this.icon("help", 14),
 
-      tabRow: "flex:none; display:flex; align-items:flex-end; padding:0 20px; border-bottom:1px solid " + t.border + ";",
+      // 설정 분류 = 왼쪽 목록(마스터) — 분류가 늘어도 한 줄이 넘치지 않는다
+      splitRow: "flex:1; min-height:0; display:flex; border-top:1px solid " + t.border + ";",
+      tabRow: "flex:none; width:188px; box-sizing:border-box; display:flex; flex-direction:column; gap:2px; padding:12px 10px; overflow-y:auto; border-right:1px solid " + t.border + "; background:" + t.headBg + ";",
+      mainCol: "flex:1; min-width:0; min-height:0; display:flex; flex-direction:column;",
       tabs: [
         { key: "general", label: "일반" },
         { key: "clock", label: "시계" },
@@ -485,7 +492,7 @@ class Component extends DCLogic {
       roIcon: "display:flex; flex:none; color:" + t.textMute + ";",
       lockIcon: this.icon("lock", 14),
       roText: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; line-height:1.5;",
-      roTextValue: "편집은 administrator 만 할 수 있습니다 — 지금 권한에서는 값만 보입니다.",
+      roTextValue: "편집은 administrator 이상만 할 수 있습니다 — 지금 권한에서는 값만 보입니다.",
 
       section: "display:flex; flex-direction:column; gap:10px;",
       sectionHead: "display:flex; align-items:center; gap:9px;",
@@ -557,7 +564,7 @@ class Component extends DCLogic {
       refreshIcon: this.icon("refresh", 14),
       syncAllLabel: s.running ? "동기화 중…" : "전체 동기화",
       syncAllBlocked: syncAllBlocked,
-      syncAllTitle: readOnly ? "administrator 만 할 수 있습니다" : "",
+      syncAllTitle: readOnly ? "administrator 이상만 할 수 있습니다" : "",
       syncAllBtn: "display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 14px; border-radius:5px; border:none; font:inherit; font-size:12.5px; font-weight:700; background:" + t.primary + "; color:" + t.onPrimary + "; cursor:" + (syncAllBlocked ? "not-allowed" : "pointer") + "; opacity:" + (syncAllBlocked ? ".5" : "1") + ";",
       openSyncAll: () => { if (!syncAllBlocked) this.setState({ dlg: { scope: "all" } }); },
       isRunning: !!s.running,

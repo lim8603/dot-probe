@@ -42,8 +42,6 @@
 <div style="{{ rowsBox }}">
     <div style="{{ gridHead }}">
       <div style="{{ headCell }}">작업양식</div>
-      <div style="{{ headCellCenter }}">스텝</div>
-      <div style="{{ headCellCenter }}">버전</div>
       <div style="{{ headCell }}">수정일</div>
       <div style="{{ headCellRight }}">액션</div>
     </div>
@@ -53,8 +51,6 @@
             <div style="{{ mNameStyle }}">{{ m.name }}</div>
             <div style="{{ mDescStyle }}">{{ m.desc }}</div>
           </div>
-          <div style="{{ mStepsStyle }}">{{ m.stepCount }}</div>
-          <div style="{{ mStepsStyle }}">{{ m.version }}</div>
           <div style="{{ mDateStyle }}">{{ m.updated }}</div>
           <div style="{{ m._delCell }}">
             <button style="{{ m._delBtn }}" onClick="{{ m._onDel }}" title="{{ m.delTip }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
@@ -463,8 +459,8 @@ class Component extends DCLogic {
     const s = this.state;
     const dark = !!this.props.dark;
 
-    const rowBase = "display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,0.45fr) minmax(0,0.45fr) minmax(0,0.75fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
-    const rowSel = "display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,0.45fr) minmax(0,0.45fr) minmax(0,0.75fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
+    const rowBase = "display:grid; grid-template-columns:minmax(0,1.7fr) minmax(0,0.8fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid transparent;";
+    const rowSel = "display:grid; grid-template-columns:minmax(0,1.7fr) minmax(0,0.8fr) 56px; align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + t.rowSelBar + "; background:" + t.rowSel + ";";
 
     const visibleTemplates0 = s.orgFilter === "all" ? this.TEMPLATES : this.TEMPLATES.filter(m => m.org === s.orgFilter);
     const tq = (s.query || "").trim().toLowerCase();
@@ -695,7 +691,7 @@ class Component extends DCLogic {
         { title: "내보내기", body: "상세에서 JSON 으로 내보낸다. 임포트와 같은 형식이라 다른 서버로 그대로 옮긴다." },
       ],
 
-      gridHead: "display:grid; position:sticky; top:0; z-index:2; grid-template-columns:minmax(0,1.5fr) minmax(0,0.45fr) minmax(0,0.45fr) minmax(0,0.75fr) 56px; gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      gridHead: "display:grid; position:sticky; top:0; z-index:2; grid-template-columns:minmax(0,1.7fr) minmax(0,0.8fr) 56px; gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
       headCell: headCell,
       headCellRight: headCell + " text-align:right;",
       headCellCenter: headCell + " text-align:center;",

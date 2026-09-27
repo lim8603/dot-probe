@@ -47,7 +47,6 @@
       <div style="{{ rowsBox }}">
       <div style="{{ listHeadRow }}">
         <div style="{{ headCell }}">이름</div>
-        <div style="{{ headCellC }}">매체</div>
         <div style="{{ headCellR }}">참조</div>
         <div style="{{ headCellR }}">버전</div>
         <div style="{{ headCellDel }}">액션</div>
@@ -63,7 +62,6 @@
               </div>
               <span style="{{ pr._metaStyle }}">{{ pr.flowLabel }} · {{ pr.org }}</span>
             </div>
-            <span style="{{ pr._mediaChip }}">{{ pr.mediaLabel }}</span>
             <span style="{{ pr._refStyle }}">{{ pr.refText }}</span>
             <span style="{{ pr._verStyle }}">{{ pr.version }}</span>
             <button style="{{ pr._delStyle }}" title="{{ pr.delTip }}" onClick="{{ pr._onDel }}">{{ trashIcon14 }}</button>
@@ -337,9 +335,10 @@
         </div>
         <div style="{{ dlgBody }}">
           <div style="{{ fieldCol }}">
-            <label style="{{ fieldLabel }}">출발 템플릿</label>
+            <label style="{{ fieldLabel }}">출발 템플릿 <span style="{{ reqStar }}">*</span></label>
             <div style="{{ selectWrap }}">
-              <select style="{{ fieldSelect }}" value="{{ newTemplate }}" onChange="{{ onNewTemplate }}">
+              <select style="{{ newTemplateSelect }}" value="{{ newTemplate }}" onChange="{{ onNewTemplate }}">
+                <option value="">고르기…</option>
                 <sc-for list="{{ templateOptions }}" as="to2" hint-placeholder-count="4">
                   <option value="{{ to2.key }}">{{ to2.label }}</option>
                 </sc-for>
@@ -354,7 +353,8 @@
           <div style="{{ fieldCol }}">
             <label style="{{ fieldLabel }}">소유 조직 <span style="{{ reqStar }}">*</span></label>
             <div style="{{ selectWrap }}">
-              <select style="{{ fieldSelect }}" value="{{ newOrg }}" onChange="{{ onNewOrg }}">
+              <select style="{{ newOrgSelect }}" value="{{ newOrg }}" onChange="{{ onNewOrg }}">
+                <option value="">고르기…</option>
                 <sc-for list="{{ orgOptions }}" as="oo" hint-placeholder-count="3">
                   <option value="{{ oo }}">{{ oo }}</option>
                 </sc-for>
@@ -383,7 +383,7 @@
         </div>
         <div style="{{ dlgFoot }}">
           <button style="{{ dlgCancel }}" onClick="{{ closeAdd }}">취소</button>
-          <button style="{{ dlgPrimary }}" onClick="{{ onCreate }}">추가</button>
+          <button style="{{ createBtn }}" onClick="{{ onCreate }}" disabled="{{ createBlocked }}">추가</button>
         </div>
       </div>
     </div>
@@ -643,7 +643,7 @@ class Component extends DCLogic {
     const mediaLabel = (m) => m === "ir" ? "IR (광)" : "RF (무선)";
 
     const q = (s.query || "").trim().toLowerCase();
-    const listCols = "grid-template-columns:minmax(0,1fr) 52px 56px 48px 56px;";
+    const listCols = "grid-template-columns:minmax(0,1fr) 56px 48px 56px;";
     const matched = this.PROTOCOLS.filter(pr => {
       const eff = this.effProto(pr.id);
       return (!q || eff.name.toLowerCase().indexOf(q) !== -1)
@@ -696,7 +696,7 @@ class Component extends DCLogic {
       protoCount: String(this.PROTOCOLS.length),
       addBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:7px 14px; font:inherit; font-size:13px; font-weight:700; cursor:pointer;",
       plusGlyph: "font-size:15px; line-height:1;",
-      openAdd: () => this.setState({ addOpen: true, newTemplate: "transfer", newName: "", newMedia: "rf" }),
+      openAdd: () => this.setState({ addOpen: true, newTemplate: "", newOrg: "", newName: "", newMedia: "rf" }),
       closeAdd: () => this.setState({ addOpen: false }),
       stopClick: (e) => e.stopPropagation(),
 
@@ -1029,7 +1029,11 @@ class Component extends DCLogic {
       selectChevron: "position:absolute; right:9px; top:50%; transform:translateY(-50%); pointer-events:none; color:" + t.textMute + "; display:flex;",
       chevronIconEl: this.icon("chevron", 14),
       templateOptions: Object.keys(this.PRESETS).map(k => ({ key: k, label: this.PRESETS[k].label })),
-      newTemplate: s.newTemplate || "transfer",
+      newTemplate: s.newTemplate || "",
+      newTemplateSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px 0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (s.newTemplate ? t.text : t.textFaint) + "; font:inherit; font-size:13px; appearance:none;",
+      newOrgSelect: "width:100%; box-sizing:border-box; height:34px; padding:0 28px 0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + (s.newOrg ? t.text : t.textFaint) + "; font:inherit; font-size:13px; appearance:none;",
+      createBlocked: !s.newTemplate || !s.newOrg || !(s.newName || "").trim(),
+      createBtn: "flex:none; white-space:nowrap; border:none; border-radius:5px; padding:7px 16px; font:inherit; font-size:13px; font-weight:700; " + ((!s.newTemplate || !s.newOrg || !(s.newName || "").trim()) ? "background:" + (dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)") + "; color:" + t.textFaint + "; cursor:not-allowed;" : "background:" + t.primary + "; color:" + t.onPrimary + "; cursor:pointer;"),
       onNewTemplate: (e) => this.setState({ newTemplate: e.target.value }),
       newName: s.newName || "",
       onNewName: (e) => this.setState({ newName: e.target.value }),
@@ -1038,7 +1042,7 @@ class Component extends DCLogic {
         return { label: m.label, _style: "padding:5px 12px; text-align:center; font-size:12px; font-weight:700; border-radius:5px; cursor:pointer; " + (on ? "background:" + (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") + "; color:" + t.primary + ";" : "color:" + t.textMute + ";"), _onClick: () => this.setState({ newMedia: m.key }) };
       }),
       orgOptions: this.ORGS,
-      newOrg: s.newOrg || this.ORGS[0],
+      newOrg: s.newOrg || "",
       onNewOrg: (e) => this.setState({ newOrg: e.target.value }),
       newLevelOptions: [{ key: false, label: "Active High" }, { key: true, label: "Active Low" }].map(l => {
         const on = !!s.newLow === l.key;
@@ -1048,6 +1052,7 @@ class Component extends DCLogic {
       dlgHint: "font-size:11px; font-weight:600; color:" + t.textFaint + "; line-height:1.5;",
       dlgFootNote: "flex:1; min-width:0; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; font-weight:600; color:" + t.textFaint + ";",
       onCreate: () => {
+        if (!s.newTemplate || !s.newOrg || !(s.newName || "").trim()) return;
         const nid = "p_new" + this._nextSeq();
         const pr = this.fromPreset(s.newTemplate || "transfer", s.newName || "새 규약", { id: nid, org: s.newOrg || this.ORGS[0], medium: s.newMedia || "rf", low: !!s.newLow });
         this.PROTOCOLS.push(pr);

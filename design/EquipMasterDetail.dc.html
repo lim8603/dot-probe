@@ -470,7 +470,8 @@
           <div style="{{ fieldCol }}">
             <label style="{{ fieldLabel }}">종류 <span style="{{ reqStar }}">*</span></label>
             <div style="{{ selectWrap }}">
-              <select style="{{ fieldSelect }}" value="{{ newTypeKind }}" onChange="{{ onNewTypeKind }}">
+              <select style="{{ newTypeKindSelect }}" value="{{ newTypeKind }}" onChange="{{ onNewTypeKind }}">
+                <option value="">고르기…</option>
                 <sc-for list="{{ typeKindOptions }}" as="tk" hint-placeholder-count="9">
                   <option value="{{ tk }}">{{ tk }}</option>
                 </sc-for>
@@ -1131,12 +1132,13 @@ class Component extends DCLogic {
       countBadge: "display:inline-flex; align-items:center; height:19px; padding:0 8px; border-radius:10px; font-size:11.5px; font-weight:700; white-space:nowrap; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.10)") + "; color:" + t.primary + ";",
       addTypeBtn: "flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; background:" + t.primary + "; color:" + t.onPrimary + "; border:none; border-radius:5px; padding:6px 11px; font:inherit; font-size:12px; font-weight:700; cursor:pointer;",
       typeAddOpen: !!s.typeAddOpen,
-      openAddType: () => this.setState({ typeAddOpen: true }),
+      openAddType: () => this.setState({ typeAddOpen: true, newTypeKind: "" }),
       closeAddType: () => this.setState({ typeAddOpen: false }),
       typeKindOptions: ["충전기", "컨베이어", "도어", "셔터", "교환소", "엘리베이터", "워크스테이션", "도크", "스토커"],
       newTypeName: s.newTypeName || "",
       onNewTypeName: (e) => this.setState({ newTypeName: e.target.value }),
-      newTypeKind: s.newTypeKind || "충전기",
+      newTypeKind: s.newTypeKind || "",
+      newTypeKindSelect: ("width:100%; box-sizing:border-box; height:32px; padding:0 28px 0 11px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; appearance:none; -webkit-appearance:none; cursor:pointer; outline:none;") + " color:" + (s.newTypeKind ? t.text : t.textFaint) + ";",
       onNewTypeKind: (e) => this.setState({ newTypeKind: e.target.value }),
       newTypeMaker: s.newTypeMaker || "",
       onNewTypeMakerSelect: (v) => this.setState({ newTypeMaker: v || "" }),

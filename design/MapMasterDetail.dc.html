@@ -246,14 +246,6 @@
           <div style="{{ dlgTitle }}">배경 추가</div>
         </div>
         <div style="{{ dlgBody }}">
-          <div style="{{ fieldColD }}">
-            <label style="{{ fieldLabelD }}">원본</label>
-            <div style="{{ srcSeg }}">
-              <sc-for list="{{ srcOptions }}" as="so" hint-placeholder-count="2">
-                <div style="{{ so._style }}" onClick="{{ so._onClick }}">{{ so.label }}</div>
-              </sc-for>
-            </div>
-          </div>
           <div style="{{ dlgRowD }}">
             <div style="{{ fieldColGrowD }}">
               <label style="{{ fieldLabelD }}">이름 <span style="{{ reqStarD }}">필수</span></label>
@@ -276,15 +268,16 @@
             <label style="{{ fieldLabelD }}">배경 설명</label>
             <input style="{{ fieldInputD }}" value="{{ addDesc }}" onChange="{{ onAddDesc }}" placeholder="이 배경이 어디인지 — 예: 3공장 3층 자동화 창고"></input>
           </div>
-          <sc-if value="{{ srcIsFile }}" hint-placeholder-val="{{ true }}">
-            <div style="{{ fieldColD }}">
-              <label style="{{ fieldLabelD }}">원본 파일 <span style="{{ reqStarD }}">필수</span></label>
-              <div style="{{ fileRow }}">
-                <span style="{{ fileNameStyle }}">{{ addFileName }}</span>
-                <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
-              </div>
+          <div style="{{ fieldColD }}">
+            <label style="{{ fieldLabelD }}">원본 파일</label>
+            <div style="{{ fileRow }}">
+              <span style="{{ fileNameStyle }}">{{ addFileName }}</span>
+              <sc-if value="{{ srcIsFile }}" hint-placeholder-val="{{ false }}">
+                <button style="{{ fileClearBtn }}" onClick="{{ onClearFile }}" title="파일 빼기">✕</button>
+              </sc-if>
+              <button style="{{ filePickBtn }}" onClick="{{ onPickFile }}">{{ uploadIcon }}파일 선택</button>
             </div>
-          </sc-if>
+          </div>
           <div style="{{ fieldColD }}">
             <div style="{{ sizeLabelRow }}">
               <label style="{{ fieldLabelD }}">크기</label>
@@ -388,7 +381,7 @@ class Component extends DCLogic {
       tab: "compose", revertOpen: false, revertVer: "", revertFrom: "", revertNote: "",
       bgPage: 0,
       guide: props.guide === true,
-      addSrc: "file", addDesc: "", addFile: "", sizeW: "", sizeH: "",
+      addDesc: "", addFile: "", sizeW: "", sizeH: "",
       sortKey: "name",
       sortDir: "asc",
       notice: "",
@@ -598,19 +591,15 @@ class Component extends DCLogic {
       refEmptyBox: "flex:1; display:flex; align-items:center; justify-content:center; padding:26px 12px; text-align:center; font-size:12.5px; font-weight:600; color:" + t.textFaint + ";",
       refRows: refRows,
       refEmpty: !!sel && refRows.length === 0,
-      srcOptions: [{ k: "blank", label: "빈 것에서 시작" }, { k: "file", label: "파일에서 가져오기" }].map(o => ({
-        label: o.label,
-        _onClick: () => this.setState({ addSrc: o.k }),
-        _style: "flex:1; text-align:center; padding:7px 12px; border-radius:5px; font-size:12.5px; font-weight:700; cursor:pointer; border:1px solid " +
-          ((s.addSrc || "file") === o.k ? t.primary : t.border) + "; color:" + ((s.addSrc || "file") === o.k ? t.primary : t.textMute) + "; background:" + ((s.addSrc || "file") === o.k ? (dark ? "rgba(66,165,245,0.14)" : "rgba(21,101,192,0.08)") : "transparent") + ";",
-      })),
-      srcSeg: "display:flex; align-items:center; gap:8px;",
-      srcIsFile: (s.addSrc || "file") === "file",
-      srcIsBlank: (s.addSrc || "file") === "blank",
+      // 원본 = 파일 칸 하나(마스터) — 고르면 가져오기 · 분석값으로 크기 잠김, 비우면 빈 배경 · 크기 직접 입력
+      srcIsFile: !!s.addFile,
+      srcIsBlank: !s.addFile,
+      onClearFile: () => this.setState({ addFile: "", sizeW: "", sizeH: "" }),
+      fileClearBtn: "flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border:none; border-radius:5px; background:transparent; color:" + t.textMute + "; font:inherit; font-size:13px; cursor:pointer;",
       addDesc: s.addDesc || "", onAddDesc: (e) => this.setState({ addDesc: e.target.value }),
       // 문구가 왼쪽 · 버튼이 오른쪽(#195 A 3.1) — 작업지시서 · 작업양식 파일 행도 같은 배치
       fileRow: "display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0;",
-      filePickBtn: "flex:none; display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:5px; padding:7px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
+      filePickBtn: "flex:none; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; background:transparent; color:" + t.primary + "; border:1px solid " + (dark ? "rgba(66,165,245,.5)" : "rgba(21,101,192,.5)") + "; border-radius:5px; padding:7px 13px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer;",
       onPickFile: () => this.setState({ addFile: "floor3-2026-09.dwg", sizeW: "48.0", sizeH: "31.5" }),
       addFileName: s.addFile || "선택된 파일이 없습니다",
       fileNameStyle: "flex:1; min-width:0; font-size:12.5px; font-weight:600; color:" + (s.addFile ? t.text : t.textFaint) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" + (s.addFile ? "" : " font-style:italic;"),
@@ -618,11 +607,11 @@ class Component extends DCLogic {
       lockTag: "display:inline-flex; align-items:center; height:18px; padding:0 7px; border-radius:9px; font-size:10.5px; font-weight:700; background:" + t.chipBg + "; color:" + t.chipText + ";",
       sizeW: s.sizeW || "", onSizeW: (e) => this.setState({ sizeW: e.target.value.replace(/[^0-9.]/g, "") }),
       sizeH: s.sizeH || "", onSizeH: (e) => this.setState({ sizeH: e.target.value.replace(/[^0-9.]/g, "") }),
-      sizeInputStyle: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 9px; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + ((s.addSrc || "file") === "file" ? t.headBg : t.paper) + "; color:" + ((s.addSrc || "file") === "file" ? t.textMute : t.text) + "; font:inherit; font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
+      sizeInputStyle: "width:100%; min-width:0; box-sizing:border-box; height:34px; padding:0 9px; border-radius:0; border:1px solid " + t.border + "; border-left:none; border-right:none; background:" + (s.addFile ? t.headBg : t.paper) + "; color:" + (s.addFile ? t.textMute : t.text) + "; font:inherit; font-size:13.5px; text-align:right; font-variant-numeric:tabular-nums; outline:none;",
       addFootNote: "",
-      addPrimaryLabel: (s.addSrc || "file") === "file" ? "다음" : "추가",
+      addPrimaryLabel: s.addFile ? "다음" : "추가",
       onAddNext: () => {
-        if ((s.addSrc || "file") === "file") { this.setState({ addOpen: false, importOpen: true }); return; }
+        if (s.addFile) { this.setState({ addOpen: false, importOpen: true }); return; }
         this.setState({ addOpen: false, notice: "빈 배경이 v1 로 만들어졌습니다." });
       },
       guideWrap: "position:relative; display:flex; align-items:center; flex:none;",
@@ -737,7 +726,7 @@ class Component extends DCLogic {
       doPublish: () => this.setState({ publishOpen: false, notice: "새 버전이 발행되었습니다 — 핀한 솔루션은 「업데이트 가능」으로 표시됩니다." }),
 
       addOpen: !!s.addOpen,
-      openAdd: () => this.setState({ addOpen: true, notice: "" }),
+      openAdd: () => this.setState({ addOpen: true, notice: "", addFile: "", sizeW: "", sizeH: "" }),
       closeAdd: () => this.setState({ addOpen: false }),
       addOrgOptions: [{ value: "", label: "미지정" }].concat(this.activeOrgs ? this.activeOrgs().map(o => ({ value: o, label: o })) : []),
 

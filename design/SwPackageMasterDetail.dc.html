@@ -185,7 +185,6 @@
         <div style="{{ rowsBox }}">
         <div style="{{ relGridHead }}">
           <div style="{{ headCell }}">패키지 · 버전</div>
-          <div style="{{ headCell }}">OS</div>
           <div style="{{ headCellCenter2 }}">서명</div>
           <div style="{{ headCell }}">등록</div>
           <div style="{{ headCellRight }}">액션</div>
@@ -195,11 +194,6 @@
               <div>
                 <div style="{{ monoNameStyle }}">{{ r.pkgName }}</div>
                 <div style="{{ verLineStyle }}">{{ r.ver }}</div>
-              </div>
-              <div style="{{ osCell }}">
-                <sc-for list="{{ r.osList }}" as="o" hint-placeholder-count="3">
-                  <span style="{{ o._style }}" title="{{ o.label }}">{{ o.glyph }}</span>
-                </sc-for>
               </div>
               <div style="{{ sigCell }}"><span style="{{ r._sigStyle }}" title="{{ r.sigTip }}">{{ r._sigIcon }}</span></div>
               <div style="{{ cellMuteStyle }}">{{ r.date }}</div>
@@ -1179,7 +1173,7 @@ class Component extends DCLogic {
     const rowTrash = (off) => "justify-self:end; flex:none; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box; border-radius:4px; border:1px solid " + (off ? t.border : "rgba(211,47,47,.45)") + "; background:transparent; color:" + (off ? t.textFaint : "#D32F2F") + "; cursor:" + (off ? "default" : "pointer") + ";";
     const gridCols = {
       pkg: "grid-template-columns:minmax(0,1.7fr) 52px minmax(88px,0.9fr) minmax(0,0.6fr) 56px;",
-      rel: "grid-template-columns:minmax(0,1.5fr) minmax(0,0.8fr) 44px 108px 56px;",
+      rel: "grid-template-columns:minmax(0,1fr) 44px 108px 56px;",
       inst: "grid-template-columns:minmax(0,1.35fr) minmax(0,0.95fr) minmax(0,1fr) 44px 108px;",
     };
     const foundCols = "grid-template-columns:minmax(0,1.7fr) minmax(0,0.7fr) minmax(0,0.7fr);";
