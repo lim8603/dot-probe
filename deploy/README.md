@@ -182,8 +182,8 @@ Fleet applies them itself on boot — there is no separate migrate step.
 
 An order is accepted only once its `ledger.orders` row and `OrderReceived`
 event are committed; resending the same order under the same external id gets
-the same receipt, a different order under a live external id is refused
-(`DUPLICATE_ORDER: …`). The tick's status reports are written as
+the same receipt, a different order under a taken external id is refused
+(`EXTERNAL_ID_CONFLICT: …`, `rejection_reason` `EXTERNAL_ID_CONFLICT`). The tick's status reports are written as
 `OrderStatus` events first and reach `GetOrderStatus` / `StreamOrderStatus`
 only after the commit; while the ledger is down they are held and retried.
 
@@ -465,7 +465,7 @@ slice ②-b2.
 
 The Fleet now **judges** every order the upstream hands it and answers with one
 of seven reasons instead of dropping it into a log line: `FleetNotReady` ·
-`DuplicateOrder` · `QueueOverflow` · `DestinationUnavailable` · `NoRoute` ·
+`ExternalIdConflict` · `QueueOverflow` · `DestinationUnavailable` · `NoRoute` ·
 `NoCapableRobot` · `PositionUnknown`. They arrive on the status report, so a
 refused order shows up in the 대조 view's 거부 row and in the 사유별 분포 bars.
 

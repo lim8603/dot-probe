@@ -154,7 +154,7 @@ function snapshot() {
       orphaned: 1,
       by_reason: {
         fleet_not_ready: 0,
-        duplicate_order: 0,
+        external_id_conflict: 0,
         queue_overflow: 0,
         destination_unavailable: 2,
         no_route: 1,

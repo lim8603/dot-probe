@@ -135,8 +135,8 @@ impl Runtime {
     /// Apply one control instruction.
     ///
     /// `reset` does not touch the external id counter — that lives in the publish loop
-    /// and keeps counting, because ids the fleet has already seen come back as
-    /// `DuplicateOrder`.
+    /// and keeps counting, because an id the fleet has already taken comes back
+    /// refused as `ExternalIdConflict` when the new order differs.
     fn control(&mut self, control: Control) -> ControlOutcome {
         match control {
             // Starting is the solution's job (ADR-070). This bar pauses and resumes a running
@@ -663,7 +663,11 @@ fn progress(state: i32) -> Option<OrderProgress> {
 fn rejection_reason(raw: i32) -> Option<RejectionReason> {
     match ProtoRejectionReason::try_from(raw).ok()? {
         ProtoRejectionReason::RejectionFleetNotReady => Some(RejectionReason::FleetNotReady),
-        ProtoRejectionReason::RejectionDuplicateOrder => Some(RejectionReason::DuplicateOrder),
+        // An older fleet names the same refusal `DUPLICATE_ORDER`.
+        ProtoRejectionReason::RejectionExternalIdConflict
+        | ProtoRejectionReason::RejectionDuplicateOrder => {
+            Some(RejectionReason::ExternalIdConflict)
+        }
         ProtoRejectionReason::RejectionQueueOverflow => Some(RejectionReason::QueueOverflow),
         ProtoRejectionReason::RejectionDestinationUnavailable => {
             Some(RejectionReason::DestinationUnavailable)

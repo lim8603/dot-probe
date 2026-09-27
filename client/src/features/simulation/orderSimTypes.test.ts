@@ -50,7 +50,7 @@ function tally(over: Partial<Tally> = {}): Tally {
     orphaned: 0,
     by_reason: {
       fleet_not_ready: 0,
-      duplicate_order: 0,
+      external_id_conflict: 0,
       queue_overflow: 0,
       destination_unavailable: 0,
       no_route: 0,
@@ -121,7 +121,7 @@ describe('rejection distribution by reason', () => {
         rejected: 6,
         by_reason: {
           fleet_not_ready: 0,
-          duplicate_order: 1,
+          external_id_conflict: 1,
           queue_overflow: 0,
           destination_unavailable: 2,
           no_route: 3,
@@ -133,7 +133,7 @@ describe('rejection distribution by reason', () => {
     expect(bars).toEqual([
       ['no_route', 3],
       ['destination_unavailable', 2],
-      ['duplicate_order', 1],
+      ['external_id_conflict', 1],
     ]);
   });
 

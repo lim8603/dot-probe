@@ -327,8 +327,10 @@ impl HostOrderState {
 pub enum HostRejectionReason {
     /// No world or no robots — nothing could be judged.
     FleetNotReady,
-    /// An order with this `external_id` is already held.
-    DuplicateOrder,
+    /// The `external_id` already names an order the fleet took, with different
+    /// content. Reports stored under the old name still read.
+    #[serde(alias = "DuplicateOrder")]
+    ExternalIdConflict,
     /// Too many live orders already.
     QueueOverflow,
     /// The order names a place the world does not have.
@@ -663,6 +665,13 @@ pub trait HostInterfacePort: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_duplicate_order_reads_as_an_external_id_conflict() {
+        let old: HostRejectionReason =
+            serde_json::from_str("\"DuplicateOrder\"").expect("old name");
+        assert_eq!(old, HostRejectionReason::ExternalIdConflict);
+    }
 
     #[test]
     fn order_builder_defaults_to_lowest_priority() {

@@ -59,6 +59,9 @@ enum OrderState {
 enum RejectionReason {
   REJECTION_UNSPECIFIED = 0;
   REJECTION_FLEET_NOT_READY = 1;
+  // No longer sent: a resend of an order the fleet took gets its first receipt again,
+  // and a different order under a taken id is EXTERNAL_ID_CONFLICT. Kept so a refusal
+  // from an older fleet still decodes.
   REJECTION_DUPLICATE_ORDER = 2;
   REJECTION_QUEUE_OVERFLOW = 3;
   REJECTION_DESTINATION_UNAVAILABLE = 4;
@@ -76,6 +79,10 @@ enum RejectionReason {
   // (`service_point`) in the world, or none reachable from it. The fleet does not start
   // an update without knowing where to park the robot.
   REJECTION_NO_SERVICE_POINT = 11;
+  // The external id already names an order the fleet took, with different content: the
+  // upstream reused an id. Only this submission is refused; the taken order goes on. A
+  // resend of the same order is not refused: it gets the first receipt again.
+  REJECTION_EXTERNAL_ID_CONFLICT = 12;
 }
 
 // What the order wants.
@@ -227,6 +234,10 @@ message SubmitOrderResponse {
   bool success = 2;
   string order_id = 3;
   string error_message = 4;
+  // Why `success` is false when the fleet refused the submission itself
+  // (EXTERNAL_ID_CONFLICT); UNSPECIFIED otherwise. Refusals the fleet judges later
+  // arrive as REJECTED on the status stream.
+  RejectionReason rejection_reason = 5;
 }
 
 message GetOrderStatusRequest {

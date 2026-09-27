@@ -302,7 +302,8 @@ pub enum Admission {
     /// The same order is already held under this id: answer as the first time
     /// and hand nothing on.
     Resubmitted(Uuid),
-    /// The external id already names a different live order. Only this
+    /// The external id already names an order with different content, held in
+    /// any state but `rejected` until retention frees the id. Only this
     /// submission is refused; the held order is untouched.
     Conflict,
 }
@@ -430,7 +431,8 @@ impl Ledger {
     /// `OrderReceived` event, one transaction) under the id `order` carries, or
     /// a fresh one when it carries none.
     ///
-    /// A live order under the same `(host_system, external_id)` makes this a
+    /// An order held under the same `(host_system, external_id)`, in any state
+    /// but `rejected`, makes this a
     /// resubmission: identical content answers with the held id, different
     /// content is a [`Admission::Conflict`]. Nothing is written in either case.
     ///

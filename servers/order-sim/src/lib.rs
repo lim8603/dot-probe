@@ -215,7 +215,7 @@ impl ScheduleSet {
     ///
     /// The external id counter is deliberately not part of this: it lives in the runner,
     /// and continuing it keeps a reset from replaying ids the fleet has already seen
-    /// (the fleet would answer `DuplicateOrder`).
+    /// (the fleet would answer `ExternalIdConflict`).
     pub fn reset(&mut self, seed: u64) {
         let mut rng = probe_clock::SeededRng::new(seed);
         self.slots = self
@@ -593,8 +593,8 @@ impl OrderProgress {
 pub enum RejectionReason {
     /// No world or no robots.
     FleetNotReady,
-    /// We already sent an order under this identifier.
-    DuplicateOrder,
+    /// The fleet already took a different order under this identifier.
+    ExternalIdConflict,
     /// The fleet is holding as many live orders as it will.
     QueueOverflow,
     /// The order names a place the fleet's world does not have.
@@ -709,8 +709,8 @@ pub struct Tally {
 pub struct RejectionTally {
     /// No world or no robots.
     pub fleet_not_ready: u64,
-    /// Identifier already taken.
-    pub duplicate_order: u64,
+    /// Identifier already taken by a different order.
+    pub external_id_conflict: u64,
     /// Fleet at its live-order limit.
     pub queue_overflow: u64,
     /// A place the world does not have.
@@ -728,7 +728,7 @@ impl RejectionTally {
     fn record(&mut self, reason: RejectionReason) {
         let slot = match reason {
             RejectionReason::FleetNotReady => &mut self.fleet_not_ready,
-            RejectionReason::DuplicateOrder => &mut self.duplicate_order,
+            RejectionReason::ExternalIdConflict => &mut self.external_id_conflict,
             RejectionReason::QueueOverflow => &mut self.queue_overflow,
             RejectionReason::DestinationUnavailable => &mut self.destination_unavailable,
             RejectionReason::NoRoute => &mut self.no_route,
@@ -743,7 +743,7 @@ impl RejectionTally {
     #[must_use]
     pub const fn total(&self) -> u64 {
         self.fleet_not_ready
-            + self.duplicate_order
+            + self.external_id_conflict
             + self.queue_overflow
             + self.destination_unavailable
             + self.no_route

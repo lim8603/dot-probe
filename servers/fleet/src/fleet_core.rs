@@ -2605,9 +2605,12 @@ impl FleetCore {
             return Err(RejectionReason::FleetNotReady);
         };
         // A refused order was never taken, so re-issuing its id is the
-        // upstream's valid next move — only orders we took count as duplicates.
+        // upstream's valid next move — only orders we took count. With a ledger
+        // the intake answers a taken id before the tick (a resend of the same
+        // order gets its first receipt); this covers volatile intake, which keeps
+        // no content to compare.
         if self.orders.holds(&order.external_id) {
-            return Err(RejectionReason::DuplicateOrder);
+            return Err(RejectionReason::ExternalIdConflict);
         }
         if self.orders.live_count() >= self.max_live_orders {
             return Err(RejectionReason::QueueOverflow);
@@ -8895,7 +8898,10 @@ mod tests {
             "MES-D", "M", "B", "pallet",
         ));
         core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
-        assert_eq!(refusal(&host, "MES-D"), HostRejectionReason::DuplicateOrder);
+        assert_eq!(
+            refusal(&host, "MES-D"),
+            HostRejectionReason::ExternalIdConflict
+        );
 
         // Now the same id after a refusal: the second row is refused, and a
         // third submission of it must be judged on its merits, not as a copy.
@@ -8905,7 +8911,7 @@ mod tests {
         core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
         assert_eq!(
             refusal(&host, "MES-D"),
-            HostRejectionReason::DuplicateOrder,
+            HostRejectionReason::ExternalIdConflict,
             "the first one is still live, so this is still a duplicate"
         );
 

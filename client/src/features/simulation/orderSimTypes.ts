@@ -74,7 +74,7 @@ export type OrderProgress =
  */
 export type RejectionReason =
   | 'fleet_not_ready'
-  | 'duplicate_order'
+  | 'external_id_conflict'
   | 'queue_overflow'
   | 'destination_unavailable'
   | 'no_route'
@@ -89,7 +89,7 @@ export const REJECTION_REASONS: readonly RejectionReason[] = [
   'position_unknown',
   'queue_overflow',
   'fleet_not_ready',
-  'duplicate_order',
+  'external_id_conflict',
 ] as const;
 
 export interface ScheduleView {

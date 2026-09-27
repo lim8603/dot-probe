@@ -112,8 +112,10 @@ pub enum OrderState {
 pub enum RejectionReason {
     /// No world or no robots — nothing can be judged, let alone carried.
     FleetNotReady,
-    /// An order with this upstream identifier is already held.
-    DuplicateOrder,
+    /// The upstream identifier already names an order the fleet took, with
+    /// different content.
+    #[serde(alias = "DuplicateOrder")]
+    ExternalIdConflict,
     /// Too many live orders already.
     QueueOverflow,
     /// The order names a place the world does not have (either endpoint).
@@ -146,7 +148,7 @@ impl RejectionReason {
     pub fn name(self) -> &'static str {
         match self {
             Self::FleetNotReady => "FleetNotReady",
-            Self::DuplicateOrder => "DuplicateOrder",
+            Self::ExternalIdConflict => "ExternalIdConflict",
             Self::QueueOverflow => "QueueOverflow",
             Self::DestinationUnavailable => "DestinationUnavailable",
             Self::NoRoute => "NoRoute",
@@ -197,7 +199,7 @@ impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
     fn from(reason: RejectionReason) -> Self {
         match reason {
             RejectionReason::FleetNotReady => Self::FleetNotReady,
-            RejectionReason::DuplicateOrder => Self::DuplicateOrder,
+            RejectionReason::ExternalIdConflict => Self::ExternalIdConflict,
             RejectionReason::QueueOverflow => Self::QueueOverflow,
             RejectionReason::DestinationUnavailable => Self::DestinationUnavailable,
             RejectionReason::NoRoute => Self::NoRoute,

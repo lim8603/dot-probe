@@ -23,7 +23,7 @@ use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::ledger_outbox;
 use probe_fleet_server::serve::{
-    DUPLICATE_ORDER_MESSAGE, FleetServerHandle, OrderGrpc, ReplaySources, spawn_fleet_loop,
+    EXTERNAL_ID_CONFLICT_MESSAGE, FleetServerHandle, OrderGrpc, ReplaySources, spawn_fleet_loop,
     ws_router,
 };
 use probe_fleet_server::ws_auth::WsAuth;
@@ -31,7 +31,9 @@ use probe_fleet_server::{FleetRuntime, RobotSession};
 use probe_host_interface::{HostInterfacePort, HostOrderState, HostSystem, OrderStatusReport};
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_server::OrderService;
-use probe_proto::order::{OrderKind, SubmitOrderRequest, SubmitOrderResponse};
+use probe_proto::order::{
+    OrderKind, RejectionReason as ProtoRejectionReason, SubmitOrderRequest, SubmitOrderResponse,
+};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -322,9 +324,35 @@ async fn the_same_resubmission_gets_the_same_receipt_and_writes_nothing() {
     assert_eq!(host.counts(), (1, 1), "the resubmission is not handed on");
 }
 
+/// A receipt lost to a restart or a failover: the next run reads the same
+/// ledger and answers the resend as it answered the first time.
+#[tokio::test]
+async fn a_resend_after_a_restart_gets_the_first_receipt() {
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let ext = external_id();
+    let run = |host: &QueuedHost| {
+        OrderGrpc::new(
+            host.clone(),
+            Intake::Ledger(Ledger::from_pool(pool.clone())),
+        )
+    };
+    let before = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let first = submit(&run(&before), transport(&ext, "B")).await;
+    assert!(first.success, "{}", first.error_message);
+
+    let after = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let again = submit(&run(&after), transport(&ext, "B")).await;
+    assert!(again.success, "{}", again.error_message);
+    assert_eq!(again.order_id, first.order_id);
+    assert_eq!(after.counts(), (0, 0), "the next run hands nothing on");
+    assert_eq!(orders_for(&pool, &ext).await.len(), 1);
+}
+
 /// A different order under a live external id is refused on its own; the held
 /// order keeps its status. Before the ledger the duplicate reached the tick,
-/// whose `Rejected(DuplicateOrder)` report overwrote the held order's status.
+/// whose refusal report overwrote the held order's status.
 #[tokio::test]
 async fn a_different_order_under_a_live_id_is_refused_and_the_held_one_keeps_its_status() {
     let Some((_, pool)) = ledger().await else {
@@ -343,7 +371,11 @@ async fn a_different_order_under_a_live_id_is_refused_and_the_held_one_keeps_its
 
     let refused = submit(&fleet.grpc, transport(&ext, "M")).await;
     assert!(!refused.success);
-    assert_eq!(refused.error_message, DUPLICATE_ORDER_MESSAGE);
+    assert_eq!(refused.error_message, EXTERNAL_ID_CONFLICT_MESSAGE);
+    assert_eq!(
+        refused.rejection_reason,
+        ProtoRejectionReason::RejectionExternalIdConflict as i32
+    );
 
     // Give the tick every chance to report on the duplicate, had it got there.
     tokio::time::sleep(Duration::from_millis(600)).await;

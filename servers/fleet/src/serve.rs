@@ -1263,10 +1263,11 @@ impl OrderGrpc {
     }
 }
 
-/// `SubmitOrderResponse.error_message` when the external id already names a
-/// different live order. Stable: upstreams match on the prefix.
-pub const DUPLICATE_ORDER_MESSAGE: &str =
-    "DUPLICATE_ORDER: external id already names a different live order";
+/// `SubmitOrderResponse.error_message` when the external id already names an
+/// order this fleet took, with different content (`rejection_reason` =
+/// `EXTERNAL_ID_CONFLICT`). Stable: upstreams match on the prefix.
+pub const EXTERNAL_ID_CONFLICT_MESSAGE: &str =
+    "EXTERNAL_ID_CONFLICT: the external id already names an order with different content";
 
 /// The `UNAVAILABLE` message for an order that arrives before the handover.
 pub const STARTING_MESSAGE: &str = "fleet is starting: waiting for its solution's handover";
@@ -1596,7 +1597,9 @@ impl OrderService for OrderGrpc {
                             envelope: None,
                             success: false,
                             order_id: String::new(),
-                            error_message: DUPLICATE_ORDER_MESSAGE.to_owned(),
+                            error_message: EXTERNAL_ID_CONFLICT_MESSAGE.to_owned(),
+                            rejection_reason: ProtoRejectionReason::RejectionExternalIdConflict
+                                as i32,
                         }));
                     }
                 }
@@ -1610,6 +1613,7 @@ impl OrderService for OrderGrpc {
             // on it, and the upstream journals its orders under it.
             order_id: external_id,
             error_message: String::new(),
+            rejection_reason: ProtoRejectionReason::RejectionUnspecified as i32,
         }))
     }
 
@@ -1814,7 +1818,7 @@ fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReas
     use probe_host_interface::HostRejectionReason as R;
     let r = match reason {
         Some(R::FleetNotReady) => ProtoRejectionReason::RejectionFleetNotReady,
-        Some(R::DuplicateOrder) => ProtoRejectionReason::RejectionDuplicateOrder,
+        Some(R::ExternalIdConflict) => ProtoRejectionReason::RejectionExternalIdConflict,
         Some(R::QueueOverflow) => ProtoRejectionReason::RejectionQueueOverflow,
         Some(R::DestinationUnavailable) => ProtoRejectionReason::RejectionDestinationUnavailable,
         Some(R::NoRoute) => ProtoRejectionReason::RejectionNoRoute,
@@ -3586,7 +3590,7 @@ async fn record_console_order(
             order_id: None,
             mission_count: None,
             rejection: Some(
-                crate::order::RejectionReason::DuplicateOrder
+                crate::order::RejectionReason::ExternalIdConflict
                     .name()
                     .to_owned(),
             ),

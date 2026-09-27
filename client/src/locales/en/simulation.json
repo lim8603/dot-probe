@@ -102,7 +102,7 @@
     "position_unknown": "Position unknown",
     "queue_overflow": "Queue overflow",
     "fleet_not_ready": "Fleet not ready",
-    "duplicate_order": "Duplicate order"
+    "external_id_conflict": "External ID conflict"
   },
   "empty": {
     "noSimulator": {

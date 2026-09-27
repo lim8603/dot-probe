@@ -102,7 +102,7 @@
     "position_unknown": "位置未知",
     "queue_overflow": "队列超限",
     "fleet_not_ready": "管控未就绪",
-    "duplicate_order": "重复订单"
+    "external_id_conflict": "外部编号冲突"
   },
   "empty": {
     "noSimulator": {

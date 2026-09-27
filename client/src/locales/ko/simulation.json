@@ -102,7 +102,7 @@
     "position_unknown": "위치 미상",
     "queue_overflow": "대기열 초과",
     "fleet_not_ready": "관제 미준비",
-    "duplicate_order": "중복 주문"
+    "external_id_conflict": "주문 번호 충돌"
   },
   "empty": {
     "noSimulator": {
