@@ -10,6 +10,7 @@
 Accepted
 **수용 시점 (2026-09-25 #217)** — 「큐에 넣음 = 수용」은 「원장에 적음 = 수용」으로 좁혀진다 → [ADR-077](ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) ②.
 **`CancelKind` 정정 철회 (2026-09-25 #217 · ADR-035 Amendment 1)** — ADR-035 승인 3 의 `CancelKind::Unknown` 은 추가하지 않는다. `CancelKind` 는 「할당 전 / 뒤」 단계만 말하고(`InFlight` = 로봇이 할당됨 · 운반물을 싣고 있다는 뜻이 아니다), 끝난 까닭은 `EndReason`, 운반물 위치는 `payload_location` 이 따로 말한다.
+**거절 사유 개정 (2026-09-27 #225 · Master 승인)** — `DuplicateOrder` 는 더 보내지 않는다. 같은 `external_id` 로 **같은 내용**이 다시 오면 거절이 아니라 첫 수락과 같은 응답이다 — 응답을 못 받은 상위의 재전송이고, [ADR-077](ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) 원장이 재시작 · 전환 뒤에도 그렇게 판정한다(이미 그렇게 동작하고 있었다). **다른 내용**이면 `ExternalIdConflict`(상위가 번호를 다시 썼다): 원장이 있으면 틱 앞의 접수 단계에서 `SubmitOrderResponse.rejection_reason = EXTERNAL_ID_CONFLICT` 와 `EXTERNAL_ID_CONFLICT: …` 문구로 답하고, 이미 받은 주문은 그대로 간다. proto 값 2(`REJECTION_DUPLICATE_ORDER`)는 옛 관제의 거절을 읽도록 번호만 남고, 원장에 저장된 옛 이름은 별칭으로 읽힌다.
 
 ## 날짜
 2026-08-01
@@ -122,7 +123,7 @@ Received ──▶ Processing ──▶ Completed / PartiallyCompleted / Failed
 | 판정 순서 | 사유 | 근거 |
 |---|---|---|
 | 1 | `FleetNotReady` | 월드도 로봇도 없으면 **나머지를 물어볼 수 없다** |
-| 2 | `DuplicateOrder` | 요청 자체의 성질. 세계를 보기 전에 답이 난다 |
+| 2 | `ExternalIdConflict`(#225 — 옛 `DuplicateOrder`) | 요청 자체의 성질(같은 번호 · 다른 내용). 세계를 보기 전에 답이 난다 — 원장이 있으면 틱 앞의 접수 단계에서 |
 | 3 | `QueueOverflow` | 부하 가드는 비싼 검사 앞에 선다 |
 | 4 | `DestinationUnavailable` | 출발지·목적지 중 하나라도 월드에 없다 |
 | 5 | `NoRoute` | 양 끝은 있는데 잇는 길이 없다 |
@@ -137,7 +138,7 @@ Received ──▶ Processing ──▶ Completed / PartiallyCompleted / Failed
 `CancelKind` 의 경계는 **`mission_robot` 바인딩 유무**다(위 ⚠ 참조). 어느 쪽이든 **그 오더의 미션은 전부 취소한다** — 배차 전 미션을 남겨 두면 취소된 오더의 일이 큐에 그대로 서 있다. 다른 것은 로봇에게 나가는 `CancelTask` 인터럽트뿐이고, 그것은 취소된 태스크에 로봇이 붙어 있을 때만 생긴다.
 
 **⑤ 주입 경계 — 상위에 남는 것은 취소뿐이다.**
-오더 시뮬레이터는 **취소를 보낼 수 있고 거부를 만들 수는 없다.** 거부 5종(목적지 사용 불가 · 경로 없음 · 능력 없음 · 위치 미상 · 플릿 미준비)은 세계·로봇 조작으로 만든다(B21). 나머지 2종(대기열 초과 · 중복 오더)은 **상위가 그냥 그렇게 발행하면** 자연히 나온다 — 그것이 "거부를 지시하는 것이 아니라 거부당할 짓을 하는 것"의 정확한 의미다.
+오더 시뮬레이터는 **취소를 보낼 수 있고 거부를 만들 수는 없다.** 거부 5종(목적지 사용 불가 · 경로 없음 · 능력 없음 · 위치 미상 · 플릿 미준비)은 세계·로봇 조작으로 만든다(B21). 나머지 2종(대기열 초과 · 주문 번호 충돌)은 **상위가 그냥 그렇게 발행하면** 자연히 나온다 — 그것이 "거부를 지시하는 것이 아니라 거부당할 짓을 하는 것"의 정확한 의미다.
 
 **⑥ 사유별 분포는 상위의 누적 카운터에서 센다.**
 order-sim `Tally` 에 사유별 칸을 두고 상태 보고로 채운다. 이벤트 링·표시 링 어느 쪽도 세지 않는다(KB #49).
