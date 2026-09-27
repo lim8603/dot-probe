@@ -1,12 +1,13 @@
 //! The active lease of a redundant pair (TASK-193 R7).
 //!
 //! Two fleets that share one ledger never drive robots at once: only the one
-//! holding an unexpired lease runs, and the other waits in standby. Expiry is
-//! judged by the ledger database's clock alone. The holder guards itself with
-//! its own monotonic clock: when it has not renewed within the lease's length
-//! less a margin since its last renewal began, it stops before the lease can
-//! lapse in the database — so the standby, which takes the lease only once it
-//! has lapsed there, never overlaps it.
+//! holding the lease runs, and the other waits in standby. No wall clock
+//! decides: each side measures on its own monotonic clock. The holder stops when
+//! it has not renewed within the lease's length less a margin since its last
+//! renewal began. The standby takes the lease only after the ledger's renewal
+//! count has stood still for a whole lease length since it first read it, and
+//! only if the count is still the one it read — so it never overlaps a holder
+//! that is still renewing, whatever the database's clock does.
 //!
 //! Off in a single fleet (`FLEET_HA` unset or `off`): there the fleet keeps
 //! driving robots without its ledger (ADR-077).
@@ -64,7 +65,8 @@ impl HaMode {
 /// How long a lease lasts and how its holder keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LeaseTerms {
-    /// Length of the lease from each renewal, as the database counts it.
+    /// Length of the lease from each renewal: how long a standby waits on a
+    /// renewal count that stands still.
     pub ttl: Duration,
     /// How often the holder renews, and how often the standby asks.
     pub renew_every: Duration,
@@ -120,8 +122,10 @@ pub struct LeaseHolder {
     pub host: String,
     /// How many holders the lease has passed to.
     pub generation: i64,
-    /// Whether it has lapsed, by the database's clock.
-    pub expired: bool,
+    /// How many times the lease has been taken or renewed.
+    pub renewals: i64,
+    /// Whether its holder let it go, so it passes at once.
+    pub released: bool,
 }
 
 /// A lease this run holds.
@@ -143,43 +147,58 @@ pub enum LeaseLost {
 }
 
 impl Ledger {
-    /// Take the lease for run `holder` on `host` when it is free or has lapsed,
-    /// or renew it when `holder` already has it. Returns the generation, or
-    /// `None` when another run holds it.
+    /// Take the lease for run `holder` on `host`. With `seen = None` only when
+    /// no run ever took it; with `seen = Some(n)` only when its renewal count is
+    /// still `n`, so a renewal since then keeps it with its holder. Returns the
+    /// generation, or `None` when it was not taken.
     ///
     /// # Errors
     ///
     /// Any database error.
-    pub async fn try_acquire_lease(
+    pub async fn try_take_lease(
         &self,
         holder: Uuid,
         host: &str,
         ttl: Duration,
+        seen: Option<i64>,
     ) -> Result<Option<i64>, sqlx::Error> {
-        // Two contenders: the second waits on the row lock and re-reads the
-        // row the first wrote, which has not lapsed, so it updates nothing.
+        let Some(seen) = seen else {
+            return sqlx::query_scalar(
+                "INSERT INTO ledger.fleet_lease (id, holder, host, generation, expires_at) \
+                 VALUES (1, $1, $2, 1, now() + $3 * interval '1 second') \
+                 ON CONFLICT (id) DO NOTHING \
+                 RETURNING generation",
+            )
+            .bind(holder)
+            .bind(host)
+            .bind(ttl.as_secs_f64())
+            .fetch_optional(self.pool())
+            .await;
+        };
+        // Two contenders that read the same count: the second waits on the row
+        // lock and re-reads the count the first moved on, so it updates nothing.
         sqlx::query_scalar(
-            "INSERT INTO ledger.fleet_lease AS l (id, holder, host, generation, expires_at) \
-             VALUES (1, $1, $2, 1, now() + $3 * interval '1 second') \
-             ON CONFLICT (id) DO UPDATE \
-                SET holder = EXCLUDED.holder, \
-                    host = EXCLUDED.host, \
-                    generation = l.generation + (l.holder <> EXCLUDED.holder)::int, \
-                    acquired_at = CASE WHEN l.holder = EXCLUDED.holder \
-                                       THEN l.acquired_at ELSE now() END, \
-                    expires_at = EXCLUDED.expires_at \
-              WHERE l.expires_at <= now() OR l.holder = EXCLUDED.holder \
+            "UPDATE ledger.fleet_lease \
+                SET generation = generation + (holder <> $1)::int, \
+                    acquired_at = CASE WHEN holder = $1 THEN acquired_at ELSE now() END, \
+                    holder = $1, \
+                    host = $2, \
+                    renewals = renewals + 1, \
+                    released = false, \
+                    expires_at = now() + $3 * interval '1 second' \
+              WHERE id = 1 AND renewals = $4 \
              RETURNING generation",
         )
         .bind(holder)
         .bind(host)
         .bind(ttl.as_secs_f64())
+        .bind(seen)
         .fetch_optional(self.pool())
         .await
     }
 
-    /// Extend `holder`'s lease by `ttl` from now. `false` when the lease is not
-    /// `holder`'s or has lapsed: a lapsed lease is never taken back by renewal.
+    /// Renew `holder`'s lease. `false` when the lease is not `holder`'s or it
+    /// let the lease go.
     ///
     /// # Errors
     ///
@@ -187,8 +206,9 @@ impl Ledger {
     pub async fn renew_lease(&self, holder: Uuid, ttl: Duration) -> Result<bool, sqlx::Error> {
         let renewed = sqlx::query(
             "UPDATE ledger.fleet_lease \
-                SET expires_at = now() + $2 * interval '1 second' \
-              WHERE id = 1 AND holder = $1 AND expires_at > now()",
+                SET expires_at = now() + $2 * interval '1 second', \
+                    renewals = renewals + 1 \
+              WHERE id = 1 AND holder = $1 AND NOT released",
         )
         .bind(holder)
         .bind(ttl.as_secs_f64())
@@ -198,15 +218,17 @@ impl Ledger {
         Ok(renewed > 0)
     }
 
-    /// Let `holder`'s lease lapse now, so the standby need not wait out its
-    /// length. Nothing when the lease is not `holder`'s.
+    /// Let `holder`'s lease go, so the standby need not wait out its length.
+    /// Nothing when the lease is not `holder`'s.
     ///
     /// # Errors
     ///
     /// Any database error.
     pub async fn release_lease(&self, holder: Uuid) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "UPDATE ledger.fleet_lease SET expires_at = now() WHERE id = 1 AND holder = $1",
+            "UPDATE ledger.fleet_lease \
+                SET expires_at = now(), renewals = renewals + 1, released = true \
+              WHERE id = 1 AND holder = $1",
         )
         .bind(holder)
         .execute(self.pool())
@@ -220,23 +242,31 @@ impl Ledger {
     ///
     /// Any database error.
     pub async fn lease_holder(&self) -> Result<Option<LeaseHolder>, sqlx::Error> {
-        let row: Option<(Uuid, String, i64, bool)> = sqlx::query_as(
-            "SELECT holder, host, generation, expires_at <= now() \
+        let row: Option<(Uuid, String, i64, i64, bool)> = sqlx::query_as(
+            "SELECT holder, host, generation, renewals, released \
                FROM ledger.fleet_lease WHERE id = 1",
         )
         .fetch_optional(self.pool())
         .await?;
-        Ok(row.map(|(holder, host, generation, expired)| LeaseHolder {
-            holder,
-            host,
-            generation,
-            expired,
-        }))
+        Ok(row.map(
+            |(holder, host, generation, renewals, released)| LeaseHolder {
+                holder,
+                host,
+                generation,
+                renewals,
+                released,
+            },
+        ))
     }
 }
 
 /// Wait in standby until run `holder` on `host` takes the lease, asking every
 /// `terms.renew_every`. `on_holder` hears who holds it each time that changes.
+///
+/// It takes a lease no run ever took, one let go, or one whose renewal count
+/// has stood still for `terms.ttl` since this run first read it: first read
+/// after the renewal that wrote it, so the holder's guard, which ran from that
+/// renewal's start, has run out by then.
 pub async fn wait_for_lease(
     ledger: &Ledger,
     holder: Uuid,
@@ -245,22 +275,41 @@ pub async fn wait_for_lease(
     mut on_holder: impl FnMut(Option<&LeaseHolder>),
 ) -> HeldLease {
     let mut last_seen: Option<Option<(Uuid, bool)>> = None;
+    let mut still: Option<(i64, Instant)> = None;
     loop {
         let began = Instant::now();
-        match ledger.try_acquire_lease(holder, host, terms.ttl).await {
-            Ok(Some(generation)) => {
-                return HeldLease {
-                    generation,
-                    valid_until: terms.valid_until(began),
+        match ledger.lease_holder().await {
+            Ok(current) => {
+                let read = Instant::now();
+                let due = match &current {
+                    None => true,
+                    Some(h) if h.released || h.holder == holder => true,
+                    Some(h) => match still {
+                        Some((n, since)) if n == h.renewals => read >= since + terms.ttl,
+                        _ => {
+                            still = Some((h.renewals, read));
+                            false
+                        }
+                    },
                 };
-            }
-            Ok(None) => {
-                if let Ok(current) = ledger.lease_holder().await {
-                    let key = current.as_ref().map(|h| (h.holder, h.expired));
-                    if last_seen != Some(key) {
-                        on_holder(current.as_ref());
-                        last_seen = Some(key);
+                if due {
+                    let asked = Instant::now();
+                    let seen = current.as_ref().map(|h| h.renewals);
+                    match ledger.try_take_lease(holder, host, terms.ttl, seen).await {
+                        Ok(Some(generation)) => {
+                            return HeldLease {
+                                generation,
+                                valid_until: terms.valid_until(asked),
+                            };
+                        }
+                        Ok(None) => still = None,
+                        Err(e) => tracing::debug!("active lease: the ledger did not answer: {e}"),
                     }
+                }
+                let key = current.as_ref().map(|h| (h.holder, h.released));
+                if last_seen != Some(key) {
+                    on_holder(current.as_ref());
+                    last_seen = Some(key);
                 }
             }
             Err(e) => tracing::debug!("active lease: the ledger did not answer: {e}"),

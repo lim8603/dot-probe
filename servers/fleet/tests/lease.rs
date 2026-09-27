@@ -1,5 +1,5 @@
 //! The active lease of a redundant pair against a real ledger (TASK-193 R7):
-//! two runs on one ledger never both hold it.
+//! two runs on one ledger never both hold it, whatever the database's clock does.
 //!
 //! Gated like `ledger_schema.rs`: `TEST_FLEET_DATABASE_URL` (a `_test`
 //! database) or skip, and `PROBE_REQUIRE_DB` turns a skip into a failure. The
@@ -53,8 +53,12 @@ async fn clean_ledger() -> Option<Ledger> {
 
 const LONG: Duration = Duration::from_secs(30);
 
+async fn renewals(ledger: &Ledger) -> i64 {
+    ledger.lease_holder().await.unwrap().expect("held").renewals
+}
+
 #[tokio::test]
-async fn one_run_holds_the_lease_until_it_lapses_or_is_released() {
+async fn one_run_holds_the_lease_until_it_is_released_or_taken_on_a_count_it_read() {
     let _serial = SERIAL.lock().await;
     let Some(ledger) = clean_ledger().await else {
         return;
@@ -63,34 +67,56 @@ async fn one_run_holds_the_lease_until_it_lapses_or_is_released() {
 
     assert_eq!(ledger.lease_holder().await.unwrap(), None);
     assert_eq!(
-        ledger.try_acquire_lease(a, "host-a", LONG).await.unwrap(),
+        ledger
+            .try_take_lease(a, "host-a", LONG, None)
+            .await
+            .unwrap(),
         Some(1)
     );
     assert_eq!(
-        ledger.try_acquire_lease(b, "host-b", LONG).await.unwrap(),
+        ledger
+            .try_take_lease(b, "host-b", LONG, None)
+            .await
+            .unwrap(),
         None,
-        "held by a"
+        "someone took it already"
     );
+    let read = renewals(&ledger).await;
     assert!(ledger.renew_lease(a, LONG).await.unwrap());
     assert!(!ledger.renew_lease(b, LONG).await.unwrap(), "not b's");
     assert_eq!(
-        ledger.try_acquire_lease(a, "host-a", LONG).await.unwrap(),
+        ledger
+            .try_take_lease(b, "host-b", LONG, Some(read))
+            .await
+            .unwrap(),
+        None,
+        "a renewed after b read the count"
+    );
+    let read = renewals(&ledger).await;
+    assert_eq!(
+        ledger
+            .try_take_lease(a, "host-a", LONG, Some(read))
+            .await
+            .unwrap(),
         Some(1),
-        "the holder asking again keeps its generation"
+        "the holder taking it again keeps its generation"
     );
 
     ledger.release_lease(b).await.unwrap();
-    assert_eq!(
-        ledger.try_acquire_lease(b, "host-b", LONG).await.unwrap(),
-        None,
+    assert!(
+        !ledger.lease_holder().await.unwrap().expect("held").released,
         "b cannot release a's lease"
     );
 
     ledger.release_lease(a).await.unwrap();
+    let let_go = ledger.lease_holder().await.unwrap().expect("held");
+    assert!(let_go.released);
     assert_eq!(
-        ledger.try_acquire_lease(b, "host-b", LONG).await.unwrap(),
-        Some(2),
-        "released, it passes at once"
+        ledger
+            .try_take_lease(b, "host-b", LONG, Some(let_go.renewals))
+            .await
+            .unwrap(),
+        Some(2)
     );
     let holder = ledger.lease_holder().await.unwrap().expect("held");
     assert_eq!(
@@ -98,44 +124,11 @@ async fn one_run_holds_the_lease_until_it_lapses_or_is_released() {
             holder.holder,
             holder.host.as_str(),
             holder.generation,
-            holder.expired
+            holder.released
         ),
         (b, "host-b", 2, false)
     );
     assert!(!ledger.renew_lease(a, LONG).await.unwrap(), "a let it go");
-}
-
-#[tokio::test]
-async fn a_lapsed_lease_passes_on_and_is_never_renewed_back() {
-    let _serial = SERIAL.lock().await;
-    let Some(ledger) = clean_ledger().await else {
-        return;
-    };
-    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-    let short = Duration::from_millis(300);
-
-    assert_eq!(
-        ledger.try_acquire_lease(a, "host-a", short).await.unwrap(),
-        Some(1)
-    );
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(
-        ledger.lease_holder().await.unwrap().expect("row").expired,
-        "lapsed by the database's clock"
-    );
-    assert!(
-        !ledger.renew_lease(a, LONG).await.unwrap(),
-        "a holder that let its lease lapse cannot take it back by renewing"
-    );
-    assert_eq!(
-        ledger.try_acquire_lease(b, "host-b", LONG).await.unwrap(),
-        Some(2)
-    );
-    assert_eq!(
-        ledger.try_acquire_lease(a, "host-a", LONG).await.unwrap(),
-        None,
-        "and a waits now"
-    );
 }
 
 #[tokio::test]
@@ -144,17 +137,18 @@ async fn of_runs_asking_at_once_exactly_one_takes_the_lease() {
     let Some(ledger) = clean_ledger().await else {
         return;
     };
+    ledger
+        .try_take_lease(Uuid::new_v4(), "host-x", LONG, None)
+        .await
+        .unwrap();
     for round in 0..10 {
-        sqlx::query("UPDATE ledger.fleet_lease SET expires_at = now()")
-            .execute(ledger.pool())
-            .await
-            .unwrap();
+        let read = renewals(&ledger).await;
         let asks: Vec<_> = (0..4)
             .map(|i| {
                 let ledger = ledger.clone();
                 tokio::spawn(async move {
                     ledger
-                        .try_acquire_lease(Uuid::new_v4(), &format!("host-{i}"), LONG)
+                        .try_take_lease(Uuid::new_v4(), &format!("host-{i}"), LONG, Some(read))
                         .await
                         .unwrap()
                 })
@@ -184,6 +178,35 @@ async fn take(ledger: &Ledger, holder: Uuid, terms: LeaseTerms) -> HeldLease {
 }
 
 #[tokio::test]
+async fn a_standby_takes_a_lease_no_one_renews_only_after_a_whole_lease_length() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let terms = quick_terms();
+    take(&ledger, a, terms).await;
+
+    let waited = Instant::now();
+    let held = tokio::time::timeout(
+        Duration::from_secs(5),
+        lease::wait_for_lease(&ledger, b, "host-b", terms, |_| {}),
+    )
+    .await
+    .expect("taken once no one renews");
+    assert!(
+        waited.elapsed() >= terms.ttl,
+        "taken after {:?}, sooner than the lease's length",
+        waited.elapsed()
+    );
+    assert_eq!(held.generation, 2);
+    assert!(
+        !ledger.renew_lease(a, terms.ttl).await.unwrap(),
+        "a holder that stopped renewing cannot take it back by renewing"
+    );
+}
+
+#[tokio::test]
 async fn a_holder_keeps_its_lease_while_it_renews_and_hears_when_it_is_taken() {
     let _serial = SERIAL.lock().await;
     let Some(ledger) = clean_ledger().await else {
@@ -201,8 +224,8 @@ async fn a_holder_keeps_its_lease_while_it_renews_and_hears_when_it_is_taken() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(!keeper.is_finished(), "renewing, it keeps the lease");
     assert_eq!(
-        ledger.try_acquire_lease(b, "host-b", LONG).await.unwrap(),
-        None
+        ledger.lease_holder().await.unwrap().expect("held").holder,
+        a
     );
 
     // Taken from it (as a partition that outlasted the lease would leave it).
@@ -216,6 +239,47 @@ async fn a_holder_keeps_its_lease_while_it_renews_and_hears_when_it_is_taken() {
         .expect("heard within a renewal")
         .unwrap();
     assert_eq!(lost, LeaseLost::Taken);
+}
+
+#[tokio::test]
+async fn a_ledger_clock_that_jumps_ahead_does_not_hand_a_renewed_lease_to_the_standby() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let terms = quick_terms();
+    let held = take(&ledger, a, terms).await;
+    let keeper = {
+        let ledger = ledger.clone();
+        tokio::spawn(async move { lease::keep_lease(&ledger, a, held, terms).await })
+    };
+    // Between renewals the database's clock reads an hour ahead of the expiry
+    // the last renewal wrote.
+    let jumps = {
+        let ledger = ledger.clone();
+        tokio::spawn(async move {
+            loop {
+                sqlx::query("UPDATE ledger.fleet_lease SET expires_at = now() - interval '1 hour'")
+                    .execute(ledger.pool())
+                    .await
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+    };
+    let standby = tokio::time::timeout(
+        Duration::from_secs(3),
+        lease::wait_for_lease(&ledger, b, "host-b", terms, |_| {}),
+    )
+    .await;
+    jumps.abort();
+    assert!(
+        standby.is_err(),
+        "the holder renewed throughout, yet the standby took the lease"
+    );
+    assert!(!keeper.is_finished(), "and the holder still holds it");
+    keeper.abort();
 }
 
 #[tokio::test]
@@ -245,17 +309,13 @@ async fn a_holder_whose_ledger_stops_answering_gives_up_before_the_lease_lapses(
     assert_eq!(lost, LeaseLost::Unconfirmed);
 
     // The standby takes it only after the holder has given up.
-    let taken = loop {
-        if shared
-            .try_acquire_lease(b, "host-b", LONG)
-            .await
-            .unwrap()
-            .is_some()
-        {
-            break Instant::now();
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        lease::wait_for_lease(&shared, b, "host-b", terms, |_| {}),
+    )
+    .await
+    .expect("taken once no one renews");
+    let taken = Instant::now();
     assert!(
         gave_up < taken,
         "the holder gave up {:?} after the cut, the standby took over {:?} after it",

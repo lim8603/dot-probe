@@ -1009,11 +1009,11 @@ async fn take_lease(url: &str, epoch: Uuid, terms: LeaseTerms) -> (Ledger, lease
             &ledger::host_name(),
             terms,
             |holder| match holder {
-                Some(h) if !h.expired => println!(
+                Some(h) if !h.released => println!(
                     "fleet: standby — host {} holds the lease (generation {})",
                     h.host, h.generation
                 ),
-                Some(h) => println!("fleet: standby — the lease of host {} has lapsed", h.host),
+                Some(h) => println!("fleet: standby — host {} let the lease go", h.host),
                 None => {}
             },
         )
