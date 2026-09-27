@@ -141,7 +141,8 @@
       "restored_unclaimed": "재시작 뒤 미회수",
       "solution_stop": "솔루션 즉시 정지",
       "operator_cancel": "운영자 취소",
-      "restart_suspect": "관제 연속 재시작"
+      "restart_suspect": "관제 연속 재시작",
+      "unreadable_record": "관제가 읽지 못한 기록"
     },
     "places": {
       "origin": "출발 포트",

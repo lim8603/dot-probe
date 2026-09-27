@@ -1133,6 +1133,7 @@ fn end_reason(raw: i32) -> Option<EndReason> {
         ProtoEndReason::WorldSwap => EndReason::WorldSwap,
         ProtoEndReason::SettledByPerson => EndReason::SettledByPerson,
         ProtoEndReason::RestartSuspect => EndReason::RestartSuspect,
+        ProtoEndReason::UnreadableRecord => EndReason::UnreadableRecord,
         ProtoEndReason::Unspecified => return None,
     })
 }

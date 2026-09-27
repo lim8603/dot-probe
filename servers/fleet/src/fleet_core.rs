@@ -27,7 +27,9 @@ use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, Interrupt,
     ReportedAlarm, RobotFaultState, RobotTaskEvent, TaskSpec, capability,
 };
-use probe_host_interface::{HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport};
+use probe_host_interface::{
+    HostEndReason, HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport,
+};
 use probe_orchestration::{
     Allocation, AllocationContext, ExecutionPlan, PlanError, PlanRequest, PlannerPort, RobotView,
     SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort, ZoneOccupancy,
@@ -5120,6 +5122,49 @@ impl FleetCore {
         }
         self.endings.remove(&order_id);
         tracing::info!(%order_id, ?place, "held order settled");
+        Ok(place)
+    }
+
+    /// Settle by hand an unfinished order the ledger kept but this fleet could
+    /// not read, so it never drove it (TASK-193 K4): delivered completes it,
+    /// anything else fails it as [`HostEndReason::UnreadableRecord`], and the
+    /// upstream is told. Returns where the payload is.
+    ///
+    /// # Errors
+    /// [`HoldError::NotHeld`] when the core holds the order: it was read.
+    pub fn settle_unreadable(
+        &mut self,
+        order_id: Uuid,
+        external_id: &str,
+        settlement: &Settlement,
+    ) -> Result<PayloadPlace, HoldError> {
+        if self
+            .orders
+            .records()
+            .iter()
+            .any(|r| r.order().id().as_uuid() == order_id)
+        {
+            return Err(HoldError::NotHeld);
+        }
+        let place = match settlement {
+            Settlement::Delivered => PayloadPlace::Destination { target: None },
+            Settlement::ReturnedToOrigin => PayloadPlace::Origin { target: None },
+            Settlement::Elsewhere { place } => PayloadPlace::Named {
+                place: place.clone(),
+            },
+            Settlement::Unknown => PayloadPlace::Unknown,
+        };
+        let (state, reason) = if *settlement == Settlement::Delivered {
+            (HostOrderState::Completed, HostEndReason::SettledByPerson)
+        } else {
+            (HostOrderState::Failed, HostEndReason::UnreadableRecord)
+        };
+        let mut report =
+            OrderStatusReport::new(external_id, order_id, state, self.clock.sim_time_ms());
+        report.detail = Some("settled by a person: the fleet could not read its record".into());
+        report.end_reason = Some(reason);
+        report.payload_location = Some(place.clone().into());
+        self.send_report(&report);
         Ok(place)
     }
 

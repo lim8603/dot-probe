@@ -127,6 +127,9 @@ enum EndReason {
   END_REASON_SETTLED_BY_PERSON = 10;
   // Held after the fleet runs before kept dying while it was under way.
   END_REASON_RESTART_SUSPECT = 11;
+  // The fleet could not read its record after a restart (another fleet version
+  // wrote it), so nobody drove it, and a person settled it by hand.
+  END_REASON_UNREADABLE_RECORD = 12;
 }
 
 enum PayloadPlace {

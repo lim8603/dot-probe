@@ -212,6 +212,21 @@ pub enum ServerCommand {
             Result<HeldAct<crate::payload_hold::PayloadPlace>, crate::payload_hold::HoldError>,
         >,
     },
+    /// Settle by hand an order the ledger kept but this fleet cannot read.
+    SettleUnreadable {
+        /// Its order id.
+        order_id: Uuid,
+        /// The upstream's id, from the ledger.
+        external_id: String,
+        /// How it was found.
+        settlement: crate::payload_hold::Settlement,
+        /// Who acts.
+        record: Option<ActRecord>,
+        /// Where the payload is now, or why not.
+        reply: oneshot::Sender<
+            Result<crate::payload_hold::PayloadPlace, crate::payload_hold::HoldError>,
+        >,
+    },
     /// Drop a reserved world swap; replies the hash that was reserved, if any.
     WithdrawWorld {
         /// Reply channel.
@@ -916,6 +931,28 @@ async fn apply_hold_command(
             }
             let _ = reply.send(done);
         }
+        ServerCommand::SettleUnreadable {
+            order_id,
+            external_id,
+            settlement,
+            record,
+            reply,
+        } => {
+            let done = runtime.settle_unreadable(order_id, &external_id, &settlement);
+            if let Ok(place) = &done {
+                hand_over_act(
+                    outbox,
+                    record,
+                    order_id,
+                    crate::ledger::EVENT_PAYLOAD_SETTLED,
+                    serde_json::json!({
+                        "order_id": order_id, "settlement": settlement, "place": place,
+                        "cause": "unreadable_record"
+                    }),
+                );
+            }
+            let _ = reply.send(done);
+        }
         _ => {}
     }
 }
@@ -1004,6 +1041,7 @@ async fn apply_command(
         | ServerCommand::ResumeHeld { .. }
         | ServerCommand::RedirectHeld { .. }
         | ServerCommand::SettleHeld { .. }
+        | ServerCommand::SettleUnreadable { .. }
         | ServerCommand::SetSitePolicy { .. }) => {
             apply_hold_command(runtime, command, outbox).await;
         }
@@ -1794,6 +1832,7 @@ fn proto_end_reason(reason: Option<probe_host_interface::HostEndReason>) -> i32 
         Some(R::WorldSwap) => ProtoEndReason::WorldSwap,
         Some(R::SettledByPerson) => ProtoEndReason::SettledByPerson,
         Some(R::RestartSuspect) => ProtoEndReason::RestartSuspect,
+        Some(R::UnreadableRecord) => ProtoEndReason::UnreadableRecord,
         _ => ProtoEndReason::Unspecified,
     };
     r as i32
@@ -2666,6 +2705,14 @@ pub fn ws_router(
             "/missions/{id}/redirect",
             post(redirect_held_handler).options(orders_preflight),
         )
+        .route(
+            "/orders/unreadable",
+            get(unreadable_orders_handler).options(world_preflight),
+        )
+        .route(
+            "/orders/{id}/settle-unreadable",
+            post(settle_unreadable_handler).options(orders_preflight),
+        )
         .route("/world", get(world_get_handler).options(world_preflight))
         .route(
             "/world/withdraw",
@@ -2880,10 +2927,10 @@ fn act_record(
     (Some(ActRecord { actor, done }), Some(recorded))
 }
 
-/// 200 once the ledger holds the act. 202 when it does not within
-/// [`ACT_RECORDED_WITHIN`]: the act is carried out and its record follows once
-/// the ledger takes it.
-async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, mission_id: Uuid) -> StatusCode {
+/// 200 once the ledger holds the act on `id` (a mission or an order). 202
+/// when it does not within [`ACT_RECORDED_WITHIN`]: the act is carried out and
+/// its record follows once the ledger takes it.
+async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, id: Uuid) -> StatusCode {
     let Some(recorded) = recorded else {
         return StatusCode::OK;
     };
@@ -2893,10 +2940,7 @@ async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, mission_id: Uu
     ) {
         StatusCode::OK
     } else {
-        tracing::warn!(
-            "held mission {mission_id}: the act is carried out, but the ledger has not recorded \
-             it yet"
-        );
+        tracing::warn!("{id}: the act is carried out, but the ledger has not recorded it yet");
         StatusCode::ACCEPTED
     }
 }
@@ -3018,37 +3062,14 @@ async fn settle_held_handler(
         axum::extract::rejection::JsonRejection,
     >,
 ) -> AxumResponse {
-    use crate::payload_hold::Settlement;
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
         Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
     };
-    let axum::Json(body) = match body {
-        Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
-    };
-    let settlement = match (body.outcome.as_str(), body.place.as_deref().map(str::trim)) {
-        ("delivered", _) => Settlement::Delivered,
-        ("returned_to_origin", _) => Settlement::ReturnedToOrigin,
-        ("elsewhere", Some(place)) if !place.is_empty() => Settlement::Elsewhere {
-            place: place.to_owned(),
-        },
-        ("elsewhere", _) => {
-            return with_cors(
-                (StatusCode::BAD_REQUEST, "`elsewhere` names the place").into_response(),
-            );
-        }
-        ("unknown", _) => Settlement::Unknown,
-        (other, _) => {
-            return with_cors(
-                (
-                    StatusCode::BAD_REQUEST,
-                    format!("unknown outcome `{other}`"),
-                )
-                    .into_response(),
-            );
-        }
+    let settlement = match settlement_of(body) {
+        Ok(settlement) => settlement,
+        Err(refusal) => return refusal,
     };
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
@@ -3078,6 +3099,151 @@ async fn settle_held_handler(
                 .into_response(),
         ),
         Ok(Err(e)) => hold_refusal(e),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// How a person found the payload, from a settle body; a 400 when the body
+/// does not say.
+fn settlement_of(
+    body: Result<
+        axum::Json<crate::wire::SettleHeldMission>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> Result<crate::payload_hold::Settlement, AxumResponse> {
+    use crate::payload_hold::Settlement;
+    let axum::Json(body) =
+        body.map_err(|e| with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()))?;
+    match (body.outcome.as_str(), body.place.as_deref().map(str::trim)) {
+        ("delivered", _) => Ok(Settlement::Delivered),
+        ("returned_to_origin", _) => Ok(Settlement::ReturnedToOrigin),
+        ("elsewhere", Some(place)) if !place.is_empty() => Ok(Settlement::Elsewhere {
+            place: place.to_owned(),
+        }),
+        ("elsewhere", _) => Err(with_cors(
+            (StatusCode::BAD_REQUEST, "`elsewhere` names the place").into_response(),
+        )),
+        ("unknown", _) => Ok(Settlement::Unknown),
+        (other, _) => Err(with_cors(
+            (
+                StatusCode::BAD_REQUEST,
+                format!("unknown outcome `{other}`"),
+            )
+                .into_response(),
+        )),
+    }
+}
+
+/// `GET /orders/unreadable` — unfinished orders the ledger holds whose record
+/// this fleet version cannot read, so nobody drives them (TASK-193 K4). Any
+/// access token. Empty without a ledger.
+async fn unreadable_orders_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    let crate::ledger::Intake::Ledger(ledger) = state.intake.current() else {
+        return with_cors(axum::Json(Vec::<crate::wire::UnreadableOrder>::new()).into_response());
+    };
+    match crate::ledger_restore::unreadable(&ledger).await {
+        Ok(orders) => with_cors(
+            axum::Json(
+                orders
+                    .into_iter()
+                    .map(|o| crate::wire::UnreadableOrder {
+                        order_id: o.order_id.to_string(),
+                        external_id: o.external_id,
+                        host_system: o.host_system,
+                        received_at: o.received_at,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .into_response(),
+        ),
+        Err(e) => {
+            tracing::warn!("/orders/unreadable query failed: {e}");
+            with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response())
+        }
+    }
+}
+
+/// `POST /orders/{id}/settle-unreadable` — a person says where the payload of
+/// an order this fleet cannot read went; the order ends and the upstream is
+/// told (TASK-193 K4). Any access token.
+async fn settle_unreadable_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(order_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::SettleHeldMission>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    let settlement = match settlement_of(body) {
+        Ok(settlement) => settlement,
+        Err(refusal) => return refusal,
+    };
+    let not_unreadable = || {
+        with_cors(
+            (
+                StatusCode::NOT_FOUND,
+                "not an unfinished order this fleet cannot read",
+            )
+                .into_response(),
+        )
+    };
+    let crate::ledger::Intake::Ledger(ledger) = state.intake.current() else {
+        return not_unreadable();
+    };
+    let external_id = match crate::ledger_restore::unreadable(&ledger).await {
+        Ok(orders) => match orders.into_iter().find(|o| o.order_id == order_id) {
+            Some(order) => order.external_id,
+            None => return not_unreadable(),
+        },
+        Err(e) => {
+            tracing::warn!("/orders/{order_id}/settle-unreadable query failed: {e}");
+            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+        }
+    };
+    let (record, recorded) = act_record(&state.intake, &claims);
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::SettleUnreadable {
+            order_id,
+            external_id,
+            settlement,
+            record,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Ok(place)) => with_cors(
+            (
+                recorded_status(recorded, order_id).await,
+                axum::Json(crate::wire::HeldMissionSettled {
+                    place: (&place).into(),
+                }),
+            )
+                .into_response(),
+        ),
+        Ok(Err(_)) => not_unreadable(),
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
         ),

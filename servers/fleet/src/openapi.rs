@@ -269,6 +269,41 @@ fn settle_held_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn redirect_held_doc() {}
 
+/// `GET /orders/unreadable` — unfinished orders the ledger holds whose record
+/// this fleet version cannot read, so nobody drives them (TASK-193 K4). Any
+/// access token.
+#[utoipa::path(
+    get,
+    path = "/orders/unreadable",
+    responses(
+        (status = 200, description = "Oldest first; empty without a ledger.", body = [wire::UnreadableOrder]),
+        (status = 401, description = "Missing, invalid, or non-access bearer token")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn unreadable_orders_doc() {}
+
+/// `POST /orders/{id}/settle-unreadable` — a person says where the payload of
+/// an order this fleet cannot read went; `delivered` completes it, anything
+/// else fails it as `unreadable_record`, and the upstream is told (TASK-193
+/// K4). Any access token.
+#[utoipa::path(
+    post,
+    path = "/orders/{id}/settle-unreadable",
+    params(("id" = String, Path, description = "Order id from `/orders/unreadable`")),
+    request_body = wire::SettleHeldMission,
+    responses(
+        (status = 200, description = "Settled; where the payload is.", body = wire::HeldMissionSettled),
+        (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
+        (status = 400, description = "Unknown outcome, or `elsewhere` without a place"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 404, description = "Not an unfinished order this fleet cannot read"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn settle_unreadable_doc() {}
+
 /// `GET /orders/endings` — how orders ended over the last `days` (final state
 /// × end reason × cancel stage × payload place) and people's acts on held
 /// orders by what held them, from the order ledger (TASK-169). Any access token.
@@ -322,6 +357,8 @@ fn status_doc() {}
         settle_held_doc,
         redirect_held_doc,
         order_endings_doc,
+        unreadable_orders_doc,
+        settle_unreadable_doc,
         status_doc
     ),
     components(schemas(
@@ -355,6 +392,7 @@ fn status_doc() {}
         wire::HeldActCount,
         wire::HeldMissionSettled,
         wire::HeldMissionResumed,
+        wire::UnreadableOrder,
         wire::BootPhase,
         wire::FleetRunStatus
     ))
@@ -401,6 +439,7 @@ mod tests {
             "HeldActCount",
             "HeldMissionSettled",
             "HeldMissionResumed",
+            "UnreadableOrder",
             "BootPhase",
             "FleetRunStatus",
         ] {
@@ -428,6 +467,8 @@ mod tests {
             "/missions/{id}/settle",
             "/missions/{id}/redirect",
             "/orders/endings",
+            "/orders/unreadable",
+            "/orders/{id}/settle-unreadable",
             "/status",
         ] {
             assert!(doc.paths.paths.contains_key(path), "{path} missing");

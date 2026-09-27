@@ -301,6 +301,86 @@
         }
       }
     },
+    "/orders/unreadable": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /orders/unreadable` — unfinished orders the ledger holds whose record\nthis fleet version cannot read, so nobody drives them (TASK-193 K4). Any\naccess token.",
+        "operationId": "unreadable_orders_doc",
+        "responses": {
+          "200": {
+            "description": "Oldest first; empty without a ledger.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UnreadableOrder"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          }
+        }
+      }
+    },
+    "/orders/{id}/settle-unreadable": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /orders/{id}/settle-unreadable` — a person says where the payload of\nan order this fleet cannot read went; `delivered` completes it, anything\nelse fails it as `unreadable_record`, and the upstream is told (TASK-193\nK4). Any access token.",
+        "operationId": "settle_unreadable_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Order id from `/orders/unreadable`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleHeldMission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Settled; where the payload is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldMissionSettled"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
+          },
+          "400": {
+            "description": "Unknown outcome, or `elsewhere` without a place"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "404": {
+            "description": "Not an unfinished order this fleet cannot read"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
+          }
+        }
+      }
+    },
     "/rewind/manifest": {
       "get": {
         "tags": [],
@@ -1822,6 +1902,34 @@
             "format": "int64",
             "description": "Window end (Unix epoch ms) — the next day's midnight (exclusive).",
             "minimum": 0
+          }
+        }
+      },
+      "UnreadableOrder": {
+        "type": "object",
+        "description": "`GET /orders/unreadable` row: an unfinished order the ledger holds whose\nrecord this fleet version cannot read, so nobody drives it (TASK-193 K4).\n`POST /orders/{id}/settle-unreadable` ends it the way a person found it.",
+        "required": [
+          "order_id",
+          "external_id",
+          "host_system",
+          "received_at"
+        ],
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "The upstream's id."
+          },
+          "host_system": {
+            "type": "string",
+            "description": "Who the order came from."
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Probe order id — the id `/orders/{id}/settle-unreadable` takes."
+          },
+          "received_at": {
+            "type": "string",
+            "description": "When it was received."
           }
         }
       },

@@ -141,7 +141,8 @@
       "restored_unclaimed": "Unclaimed after restart",
       "solution_stop": "Solution stopped",
       "operator_cancel": "Operator cancel",
-      "restart_suspect": "Control restart loop"
+      "restart_suspect": "Control restart loop",
+      "unreadable_record": "Record the fleet could not read"
     },
     "places": {
       "origin": "Origin port",

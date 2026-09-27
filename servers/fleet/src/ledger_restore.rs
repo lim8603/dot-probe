@@ -125,6 +125,68 @@ pub async fn load(ledger: &Ledger) -> Result<(FleetPersistSnapshot, Vec<Uuid>), 
     )))
 }
 
+/// An unfinished order the ledger holds whose record this fleet cannot read:
+/// another fleet version wrote it, and nobody drives it (TASK-193 K4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableOrder {
+    /// Probe order id.
+    pub order_id: Uuid,
+    /// Who the order came from, as stored.
+    pub host_system: String,
+    /// The upstream's id.
+    pub external_id: String,
+    /// When it was received, as the database wrote it.
+    pub received_at: String,
+}
+
+/// The unfinished orders whose record this fleet cannot read, oldest first.
+/// Judged row by row as a restore reads them, so a fleet version that can read
+/// them finds none.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn unreadable(ledger: &Ledger) -> Result<Vec<UnreadableOrder>, sqlx::Error> {
+    type Row = (
+        Uuid,
+        String,
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+        String,
+        String,
+        String,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT order_id, source, record, missions, bindings, host_system, external_id, \
+                received_at::text \
+           FROM ledger.orders WHERE finished_at IS NULL ORDER BY received_at, order_id",
+    )
+    .fetch_all(ledger.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(
+            |(order_id, source, record, missions, bindings, host_system, external_id, at)| {
+                let stored = StoredOrder {
+                    order_id,
+                    source: parse_source(&source),
+                    record,
+                    missions,
+                    bindings,
+                };
+                let (_, unread) = FleetPersistSnapshot::from_stored([stored]);
+                (!unread.is_empty()).then_some(UnreadableOrder {
+                    order_id,
+                    host_system,
+                    external_id,
+                    received_at: at,
+                })
+            },
+        )
+        .collect())
+}
+
 /// A report stored as an event body, or `None` (logged) if it does not parse.
 fn report_of(order_id: Uuid, body: serde_json::Value) -> Option<OrderStatusReport> {
     serde_json::from_value(body)

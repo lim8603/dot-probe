@@ -913,6 +913,21 @@ pub struct SettleHeldMission {
     pub place: Option<String>,
 }
 
+/// `GET /orders/unreadable` row: an unfinished order the ledger holds whose
+/// record this fleet version cannot read, so nobody drives it (TASK-193 K4).
+/// `POST /orders/{id}/settle-unreadable` ends it the way a person found it.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct UnreadableOrder {
+    /// Probe order id — the id `/orders/{id}/settle-unreadable` takes.
+    pub order_id: String,
+    /// The upstream's id.
+    pub external_id: String,
+    /// Who the order came from.
+    pub host_system: String,
+    /// When it was received.
+    pub received_at: String,
+}
+
 /// `POST /missions/{id}/settle` response.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct HeldMissionSettled {

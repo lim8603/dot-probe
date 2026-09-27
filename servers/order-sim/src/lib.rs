@@ -446,6 +446,8 @@ pub enum EndReason {
     SettledByPerson,
     /// Held after the fleet runs before kept dying while it was under way.
     RestartSuspect,
+    /// The fleet could not read its record, and a person settled it by hand.
+    UnreadableRecord,
 }
 
 /// Where a finished order's payload is, as the fleet reports it.

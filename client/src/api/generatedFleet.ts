@@ -133,6 +133,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orders/unreadable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /orders/unreadable` — unfinished orders the ledger holds whose record
+         *     this fleet version cannot read, so nobody drives them (TASK-193 K4). Any
+         *     access token.
+         */
+        get: operations["unreadable_orders_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{id}/settle-unreadable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /orders/{id}/settle-unreadable` — a person says where the payload of
+         *     an order this fleet cannot read went; `delivered` completes it, anything
+         *     else fails it as `unreadable_record`, and the upstream is told (TASK-193
+         *     K4). Any access token.
+         */
+        post: operations["settle_unreadable_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rewind/manifest": {
         parameters: {
             query?: never;
@@ -1104,6 +1147,21 @@ export interface components {
             window_to_ms: number;
         };
         /**
+         * @description `GET /orders/unreadable` row: an unfinished order the ledger holds whose
+         *     record this fleet version cannot read, so nobody drives it (TASK-193 K4).
+         *     `POST /orders/{id}/settle-unreadable` ends it the way a person found it.
+         */
+        UnreadableOrder: {
+            /** @description The upstream's id. */
+            external_id: string;
+            /** @description Who the order came from. */
+            host_system: string;
+            /** @description Probe order id — the id `/orders/{id}/settle-unreadable` takes. */
+            order_id: string;
+            /** @description When it was received. */
+            received_at: string;
+        };
+        /**
          * @description `GET /world` response (also the body a successful withdrawal echoes): the
          *     world the fleet runs on and the one reserved to replace it (ADR-039
          *     Amendment 4). While a swap is reserved no new work starts, so this is what
@@ -1497,6 +1555,95 @@ export interface operations {
                 content?: never;
             };
             /** @description The order ledger is off or not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unreadable_orders_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first; empty without a ledger. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadableOrder"][];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    settle_unreadable_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Order id from `/orders/unreadable` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleHeldMission"];
+            };
+        };
+        responses: {
+            /** @description Settled; where the payload is. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldMissionSettled"];
+                };
+            };
+            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown outcome, or `elsewhere` without a place */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not an unfinished order this fleet cannot read */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -404,6 +404,9 @@ pub enum HostEndReason {
     /// A person settled it after it was held: the payload was taken to its
     /// destination by hand.
     SettledByPerson,
+    /// The fleet could not read its record after a restart (another fleet
+    /// version wrote it), so nobody drove it, and a person settled it by hand.
+    UnreadableRecord,
 }
 
 /// Where a finished order's payload is (TASK-169 design §3-b).

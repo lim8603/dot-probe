@@ -919,6 +919,21 @@ impl FleetRuntime {
         self.core.restore(snapshot);
     }
 
+    /// Settle by hand an order the ledger kept but this fleet could not read.
+    /// See [`FleetCore::settle_unreadable`](crate::fleet_core::FleetCore::settle_unreadable).
+    ///
+    /// # Errors
+    /// See [`FleetCore::settle_unreadable`](crate::fleet_core::FleetCore::settle_unreadable).
+    pub fn settle_unreadable(
+        &mut self,
+        order_id: Uuid,
+        external_id: &str,
+        settlement: &crate::payload_hold::Settlement,
+    ) -> Result<crate::payload_hold::PayloadPlace, crate::payload_hold::HoldError> {
+        self.core
+            .settle_unreadable(order_id, external_id, settlement)
+    }
+
     /// What a graceful stop does with work that has not started. See
     /// [`FleetCore::set_unstarted_on_stop`](crate::fleet_core::FleetCore::set_unstarted_on_stop).
     pub fn set_unstarted_on_stop(&mut self, policy: UnstartedOnStop) {

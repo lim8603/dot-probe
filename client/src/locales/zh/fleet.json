@@ -141,7 +141,8 @@
       "restored_unclaimed": "重启后未取回",
       "solution_stop": "解决方案立即停止",
       "operator_cancel": "操作员取消",
-      "restart_suspect": "调度连续重启"
+      "restart_suspect": "调度连续重启",
+      "unreadable_record": "管控无法读取的记录"
     },
     "places": {
       "origin": "出发端口",
