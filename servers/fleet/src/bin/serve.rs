@@ -962,18 +962,22 @@ async fn stand_by(
         ..RunState::default()
     });
     let phase = standby.1.clone();
-    let status = tokio::spawn(async move {
-        if let Err(e) = probe_fleet_server::serve::serve_standby_status(
-            http_addr, auth, epoch, transport, phase,
-        )
+    // Both surfaces bind before the wait begins: a standby that cannot answer
+    // them would wait unwatched while the agent took it for dead.
+    let listener = tokio::net::TcpListener::bind(http_addr)
         .await
+        .map_err(|e| format!("fleet: standby status cannot bind {http_addr}: {e}"))?;
+    let status = tokio::spawn(async move {
+        if let Err(e) =
+            probe_fleet_server::serve::serve_standby_status(listener, auth, epoch, transport, phase)
+                .await
         {
             eprintln!("fleet: standby status on {http_addr} is not served: {e}");
         }
     });
     // The agent confirms an install and a running program through `Alive`; a
     // standby that did not answer would be rolled back or taken for hung.
-    let lower_axis = spawn_lower_axis(standby.1, shutdown.clone())?;
+    let lower_axis = spawn_lower_axis(peer_addr()?, standby.1, shutdown.clone())?;
     println!(
         "fleet: STANDBY (FLEET_HA=external) — waiting for the active lease in the ledger at {}; \
          only GET /status and the agent's lower axis answer",
@@ -1463,12 +1467,9 @@ async fn os_stop_signal() {
     }
 }
 
-/// The agent's lower axis (ADR-048): safety, health, `Alive` and the optional
-/// graceful stop. Loopback only — it has no authentication and can stop the fleet.
-fn spawn_lower_axis(
-    status: watch::Receiver<RunState>,
-    shutdown: ShutdownRequest,
-) -> Result<tokio::task::JoinHandle<()>, String> {
+/// `FLEET_PEER_ADDR`: loopback only — the agent's lower axis has no
+/// authentication and can stop the fleet.
+fn peer_addr() -> Result<std::net::SocketAddr, String> {
     let addr = bind_addr(
         "FLEET_PEER_ADDR",
         std::env::var("FLEET_PEER_ADDR").ok().as_deref(),
@@ -1480,6 +1481,21 @@ fn spawn_lower_axis(
              no authentication and can stop the fleet"
         ));
     }
+    Ok(addr)
+}
+
+/// The agent's lower axis (ADR-048): safety, health, `Alive` and the optional
+/// graceful stop. Bound before it returns: the agent judges installs and hangs
+/// by `Alive`, so an address already taken stops the start instead of leaving
+/// the fleet unanswerable.
+fn spawn_lower_axis(
+    addr: std::net::SocketAddr,
+    status: watch::Receiver<RunState>,
+    shutdown: ShutdownRequest,
+) -> Result<tokio::task::JoinHandle<()>, String> {
+    let incoming = tonic::transport::server::TcpIncoming::bind(addr)
+        .map_err(|e| format!("fleet: the agent's lower axis cannot bind {addr}: {e}"))?
+        .with_nodelay(Some(true));
     let package = std::env::var("FLEET_PACKAGE_NAME")
         .ok()
         .map(|v| v.trim().to_owned())
@@ -1492,7 +1508,7 @@ fn spawn_lower_axis(
             .add_service(
                 probe_proto::managedsw::managed_software_service_server::ManagedSoftwareServiceServer::new(surface),
             )
-            .serve(addr)
+            .serve_with_incoming(incoming)
             .await;
         if let Err(e) = served {
             tracing::error!("fleet: the agent's lower axis on {addr} stopped: {e}");
@@ -1586,7 +1602,11 @@ fn wire_shutdown(
         DEFAULT_SHUTDOWN_DEADLINE_SECS,
         "seconds",
     )?;
-    drop(spawn_lower_axis(handle.status.clone(), shutdown.clone())?);
+    drop(spawn_lower_axis(
+        peer_addr()?,
+        handle.status.clone(),
+        shutdown.clone(),
+    )?);
     Ok(spawn_shutdown_sequence(
         shutdown,
         handle.clone(),
@@ -1765,6 +1785,21 @@ mod tests {
     fn an_unspecified_bind_is_dialed_on_loopback_of_its_family() {
         assert_eq!(dial("0.0.0.0:1883"), "127.0.0.1:1883".parse().unwrap());
         assert_eq!(dial("[::]:1883"), "[::1]:1883".parse().unwrap());
+    }
+
+    /// The agent judges installs and hangs by the lower axis's `Alive`: a
+    /// fleet that could not bind it must not start as if it had.
+    #[tokio::test]
+    async fn a_lower_axis_address_already_taken_stops_the_start() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = taken.local_addr().expect("local address");
+        let err = super::spawn_lower_axis(
+            addr,
+            tokio::sync::watch::channel(super::RunState::default()).1,
+            super::ShutdownRequest::default(),
+        )
+        .expect_err("the address is taken");
+        assert!(err.contains(&addr.to_string()), "{err}");
     }
 
     mod reject_retired_persist_path {

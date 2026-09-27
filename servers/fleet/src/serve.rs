@@ -4186,12 +4186,14 @@ pub async fn serve(
 /// The standby of a redundant pair answers `GET /status` with `standby` on the
 /// fleet's HTTP address, and nothing else, until the caller drops this future
 /// on taking the lease. Same TLS rule and bearer check as the full surface.
+/// The caller binds `listener`, so that an address already taken stops the
+/// start.
 ///
 /// # Errors
 ///
-/// The address cannot be bound, or the TLS material does not load.
+/// The TLS material does not load.
 pub async fn serve_standby_status(
-    ws_addr: SocketAddr,
+    listener: tokio::net::TcpListener,
     auth: Arc<WsAuth>,
     epoch: Uuid,
     transport: probe_tls::ServerTransport,
@@ -4222,7 +4224,6 @@ pub async fn serve_standby_status(
     let app = axum::Router::new()
         .route("/status", get(standby_status).options(rewind_preflight))
         .with_state((auth, epoch, phase));
-    let listener = tokio::net::TcpListener::bind(ws_addr).await?;
     match transport {
         probe_tls::ServerTransport::Tls(material) => {
             let config = probe_tls::rustls_server_config(&probe_tls::ServerTlsMaterial {
