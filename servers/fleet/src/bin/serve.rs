@@ -63,6 +63,7 @@ use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
+use probe_fleet_server::replication::{self, SyncGuard};
 use probe_fleet_server::runtime::{FleetRuntime, RunState};
 use probe_fleet_server::serve::{
     ConduitConnector, FleetServerHandle, ServerCommand, serve, spawn_fleet_loop,
@@ -951,6 +952,10 @@ const EXIT_LOOP_STALLED: i32 = 4;
 /// set once this run stands by: the shutdown sequence lets the lease go there.
 static WITNESS: std::sync::OnceLock<Witness> = std::sync::OnceLock::new();
 
+/// A replicated pair's replication guard (`FLEET_SYNC_STANDBY_NAMES`): the lease
+/// keeper drives it, and the fleet loop raises its alarm once it runs.
+static SYNC_GUARD: std::sync::OnceLock<SyncGuard> = std::sync::OnceLock::new();
+
 /// The witness of a replicated pair: `FLEET_PAIR_ID` at Solution's fleet-signal
 /// surface (`FLEET_SOLUTION_SIGNAL_ADDR`).
 fn witness_from_env(terms: LeaseTerms) -> Result<Witness, String> {
@@ -1024,6 +1029,11 @@ async fn stand_by(
     let transport = probe_tls::server_transport()?;
     let (votes, peers) = match witness {
         Some(witness) => {
+            SYNC_GUARD.get_or_init(|| {
+                SyncGuard::from_env_value(
+                    std::env::var(replication::ENV_SYNC_NAMES).ok().as_deref(),
+                )
+            });
             let (votes, peers) = spawn_pair_surface(witness, terms, &transport)?;
             (Some(votes), peers)
         }
@@ -1077,7 +1087,13 @@ async fn stand_by(
         terms.ttl.as_secs(),
         terms.renew_every.as_secs()
     );
-    let beat = spawn_lease_keeper(ledger.clone(), epoch, held, terms, witness, peers);
+    // Its own connections: with the standby lost, commits hold the ledger's pool
+    // until the keeper lets them go, and a renewal waiting on that pool would
+    // outlast the guard.
+    let keeper = Ledger::reach(&url)
+        .await
+        .map_err(|e| format!("fleet: the lease keeper cannot reach the ledger: {e}"))?;
+    let beat = spawn_lease_keeper(keeper, epoch, held, terms, witness, peers);
     Ok((Some((ledger, beat)), shutdown))
 }
 
@@ -1098,8 +1114,11 @@ fn spawn_lease_keeper(
         let lost = match witness {
             Some(witness) => {
                 witness::keep_witness_lease(
-                    witness,
-                    peers.as_ref(),
+                    witness::PairKeeping {
+                        witness,
+                        peers: peers.as_ref(),
+                        guard: SYNC_GUARD.get(),
+                    },
                     &keeper,
                     epoch,
                     held,
@@ -1149,6 +1168,11 @@ async fn take_lease(
                 let _ = witness.release(epoch).await;
                 std::process::exit(1);
             }
+        }
+        // Before the migration commits: a list naming a standby that is not there
+        // would hold it forever.
+        if let Some(guard) = SYNC_GUARD.get() {
+            guard.release_if_alone(&ledger).await;
         }
         held
     } else {
@@ -1911,6 +1935,35 @@ fn wire_shutdown(
     ))
 }
 
+/// Intake guard sized to the site (ADR-043): the default fits the demo, but at
+/// 300 robots a fixed 200 is a guard smaller than the fleet it guards, and
+/// ordinary load would be refused as `QueueOverflow`. It is in the banner for the
+/// same reason ports are: a mis-sized guard is invisible until the upstream starts
+/// hearing refusals.
+fn wire_max_live_orders(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let max_live_orders = env_positive_u64(
+        "FLEET_MAX_LIVE_ORDERS",
+        probe_fleet_server::DEFAULT_MAX_LIVE_ORDERS as u64,
+        "orders",
+    )?;
+    runtime.set_max_live_orders(usize::try_from(max_live_orders).unwrap_or(usize::MAX));
+    println!("order intake: up to {max_live_orders} live orders (FLEET_MAX_LIVE_ORDERS)");
+    Ok(())
+}
+
+/// A replicated pair's active fleet raises its alarm while it runs unprotected.
+fn spawn_replication_alarms(handle: &FleetServerHandle) {
+    if let Some(guard) = SYNC_GUARD.get() {
+        replication::spawn_protection_alarms(
+            guard.watch(),
+            handle.commands.clone(),
+            ledger::host_name(),
+        );
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_tracing();
@@ -1957,18 +2010,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let last_solution = restore_from_ledger(&mut runtime, &intake, &order_host, epoch).await?;
     spawn_retention_sweep(&intake, &order_host);
 
-    // Intake guard sized to the site (ADR-043): the default fits the demo, but at
-    // 300 robots a fixed 200 is a guard smaller than the fleet it guards, and
-    // ordinary load would be refused as `QueueOverflow`. It is in the banner for the
-    // same reason ports are: a mis-sized guard is invisible until the upstream starts
-    // hearing refusals.
-    let max_live_orders = env_positive_u64(
-        "FLEET_MAX_LIVE_ORDERS",
-        probe_fleet_server::DEFAULT_MAX_LIVE_ORDERS as u64,
-        "orders",
-    )?;
-    runtime.set_max_live_orders(usize::try_from(max_live_orders).unwrap_or(usize::MAX));
-    println!("order intake: up to {max_live_orders} live orders (FLEET_MAX_LIVE_ORDERS)");
+    wire_max_live_orders(&mut runtime)?;
 
     wire_off_graph(&mut runtime)?;
     wire_stop_policy(&mut runtime)?;
@@ -1997,6 +2039,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(connector) = conduit {
         handle = handle.with_conduit(connector);
     }
+    spawn_replication_alarms(&handle);
     if let Some(late) = late_ledger {
         spawn_late_restore(late, &handle, &order_host, epoch);
     }

@@ -3009,6 +3009,17 @@ impl FleetCore {
         });
     }
 
+    /// Clear a fleet alarm (source `fleet`) raised by [`Self::raise_fleet_alarm`]
+    /// whose condition is over.
+    pub fn clear_fleet_alarm(&mut self, code: &str) {
+        let envelope = self.envelope();
+        self.append(ProbeEvent::AlarmCleared {
+            envelope,
+            source: "fleet".to_owned(),
+            alarm_code: code.to_owned(),
+        });
+    }
+
     /// Raise an operator alarm for an order that failed or overran its deadline.
     ///
     /// Emitted as an `AlarmRaised` event **alongside** the order's `OrderFailed`

@@ -919,6 +919,11 @@ impl FleetRuntime {
         self.core.raise_fleet_alarm(code, message, params);
     }
 
+    /// See [`FleetCore::clear_fleet_alarm`](crate::fleet_core::FleetCore::clear_fleet_alarm).
+    pub fn clear_fleet_alarm(&mut self, code: &str) {
+        self.core.clear_fleet_alarm(code);
+    }
+
     /// Bring back the work in progress a restart read from the order ledger
     /// (ADR-051, ADR-077 ⑧). See
     /// [`FleetCore::restore`](crate::fleet_core::FleetCore::restore).

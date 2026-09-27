@@ -73,6 +73,8 @@ pub enum ServerCommand {
         reply: oneshot::Sender<Vec<crate::fleet_core::OrderLedgerRow>>,
     },
     FleetAlarm(crate::fleet_core::FleetAlarmText),
+    /// Clear a fleet alarm whose condition is over.
+    ClearFleetAlarm(&'static str),
     /// Submit a mission; replies the new mission id or an error string.
     SubmitMission {
         /// The parsed mission.
@@ -1047,6 +1049,7 @@ async fn apply_command(
             let _ = reply.send(());
         }
         ServerCommand::FleetAlarm(alarm) => runtime.raise_fleet_alarm(alarm),
+        ServerCommand::ClearFleetAlarm(code) => runtime.clear_fleet_alarm(code),
         ServerCommand::Quarantine { orders, reply } => {
             let _ = reply.send(runtime.quarantine_for_ledger(&orders));
         }

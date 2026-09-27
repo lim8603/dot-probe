@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::lease::{HeldLease, LeaseLost, LeaseTerms, LoopBeat};
 use crate::ledger::Ledger;
 use crate::pair::Peers;
+use crate::replication::SyncGuard;
 
 /// `FLEET_HA_DB`: whether the pair shares one ledger database or keeps two.
 pub const ENV_HA_DB: &str = "FLEET_HA_DB";
@@ -201,24 +202,44 @@ where
     }
 }
 
+/// What keeps a replicated pair's lease with the active fleet: the witness, the
+/// other fleet's vote when one is named, and the replication guard.
+#[derive(Clone, Copy, Debug)]
+pub struct PairKeeping<'a> {
+    pub witness: &'a Witness,
+    pub peers: Option<&'a Peers>,
+    pub guard: Option<&'a SyncGuard>,
+}
+
 /// Keep run `epoch`'s lease at the witness, reporting how `ledger`'s synchronous
 /// standby stands with every renewal, and beat `peers` — the other fleet — with
 /// the same report at the same time: while the witness does not answer, the
-/// other fleet's vote keeps the lease ([`crate::pair::vote`]). See
+/// other fleet's vote keeps the lease ([`crate::pair::vote`]). Once a vote heard
+/// the report, `guard` brings the database's replication in step with it. See
 /// [`crate::lease::hold_lease`].
 pub async fn keep_witness_lease(
-    witness: &Witness,
-    peers: Option<&Peers>,
+    pair: PairKeeping<'_>,
     ledger: &Ledger,
     epoch: Uuid,
     lease: HeldLease,
     terms: LeaseTerms,
     beat: &LoopBeat,
 ) -> LeaseLost {
+    let PairKeeping {
+        witness,
+        peers,
+        guard,
+    } = pair;
     let generation = lease.generation;
+    // The database only informs a renewal: a slow one reports the standby unknown
+    // and leaves the replication for the next renewal, rather than letting the
+    // renewal outlast the guard while the witness grants it.
+    let budget = terms.renew_every / 2;
     crate::lease::hold_lease(
         || async move {
-            let standby = standby_db(ledger).await;
+            let standby = tokio::time::timeout(budget, standby_db(ledger))
+                .await
+                .unwrap_or(pb::StandbyDb::Unknown);
             let renewed = async {
                 let answer = witness.renew(epoch, standby).await?;
                 if !answer.granted {
@@ -240,7 +261,15 @@ pub async fn keep_witness_lease(
             if let (Err(_), Some(Ok(false))) = (&renewed, &beaten) {
                 tracing::error!("active lease: the other fleet holds the lease");
             }
-            crate::pair::vote(renewed, beaten)
+            let voted = crate::pair::vote(renewed, beaten);
+            if let (Some(guard), Ok(true)) = (guard, &voted)
+                && tokio::time::timeout(budget, guard.reconcile(ledger, standby))
+                    .await
+                    .is_err()
+            {
+                tracing::warn!("replication: the database did not answer in time; next renewal");
+            }
+            voted
         },
         lease,
         terms,

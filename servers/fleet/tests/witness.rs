@@ -214,8 +214,11 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
         let (witness, ledger, lease) = (witness.clone(), ledger.clone(), held());
         tokio::spawn(async move {
             witness::keep_witness_lease(
-                &witness,
-                None,
+                witness::PairKeeping {
+                    witness: &witness,
+                    peers: None,
+                    guard: None,
+                },
                 &ledger,
                 Uuid::new_v4(),
                 lease,
@@ -248,8 +251,11 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
         let (witness, ledger, lease) = (witness.clone(), ledger.clone(), held());
         tokio::spawn(async move {
             witness::keep_witness_lease(
-                &witness,
-                None,
+                witness::PairKeeping {
+                    witness: &witness,
+                    peers: None,
+                    guard: None,
+                },
                 &ledger,
                 Uuid::new_v4(),
                 lease,
@@ -305,8 +311,11 @@ fn keep(pair: &Pair, ledger: &Ledger) -> tokio::task::JoinHandle<LeaseLost> {
     let (witness, peers, ledger) = (pair.witness.clone(), pair.peers.clone(), ledger.clone());
     tokio::spawn(async move {
         witness::keep_witness_lease(
-            &witness,
-            Some(&peers),
+            witness::PairKeeping {
+                witness: &witness,
+                peers: Some(&peers),
+                guard: None,
+            },
             &ledger,
             Uuid::new_v4(),
             probe_fleet_server::lease::HeldLease {
@@ -390,4 +399,62 @@ async fn a_fleet_that_holds_the_lease_or_a_refusing_witness_stops_the_active() {
         .expect("heard within a renewal")
         .unwrap();
     assert_eq!(lost, LeaseLost::Taken);
+}
+
+/// A database that takes connections and never answers.
+async fn silent_database() -> Ledger {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_secs(30))
+        .connect_lazy(&format!("postgresql://probe:probe@127.0.0.1:{port}/silent"))
+        .unwrap();
+    Ledger::from_pool(pool)
+}
+
+#[tokio::test]
+async fn a_slow_database_does_not_cost_the_lease() {
+    let stand_in = StandIn(Arc::new(Mutex::new(Script {
+        grant_renewals: true,
+        ..Script::default()
+    })));
+    let (addr, _server) = serve(stand_in.clone()).await;
+    let witness = Witness::new(addr, Uuid::new_v4(), "this".to_owned(), terms().ttl);
+    let ledger = silent_database().await;
+    let guard = probe_fleet_server::replication::SyncGuard::from_env_value(None);
+    let keeper = tokio::spawn(async move {
+        witness::keep_witness_lease(
+            witness::PairKeeping {
+                witness: &witness,
+                peers: None,
+                guard: Some(&guard),
+            },
+            &ledger,
+            Uuid::new_v4(),
+            probe_fleet_server::lease::HeldLease {
+                generation: 7,
+                valid_until: terms().valid_until(Instant::now()),
+            },
+            terms(),
+            &LoopBeat::default(),
+        )
+        .await
+    });
+    tokio::time::sleep(terms().ttl * 3).await;
+    assert!(
+        !keeper.is_finished(),
+        "the witness granted every renewal: {:?}",
+        keeper.await
+    );
+    let reports = stand_in.0.lock().unwrap().standby_reports.clone();
+    assert!(
+        reports.iter().all(|r| *r == pb::StandbyDb::Unknown as i32),
+        "an unread standby is unknown: {reports:?}"
+    );
 }
