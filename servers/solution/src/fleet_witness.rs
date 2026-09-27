@@ -1,5 +1,5 @@
-//! `FleetWitnessService` — this server as the third vote of a redundant fleet pair
-//! (TASK-193 R10b · ADR-081 D9).
+//! `FleetWitnessService` — this server as the third vote of a redundant fleet pair.
+//! See ADR-081 D9.
 //!
 //! Two fleets that each keep their own ledger database hold their active lease
 //! here. Whether a holder has lapsed is judged on this server's monotonic clock
@@ -8,10 +8,17 @@
 //! counts the lease length from its own start.
 //!
 //! The `fleet_pairs` row keeps what must outlive a restart: the holder, the host
-//! that held it last, the fencing generation and how the holder last reported the
-//! other host's database. A standby whose database fell behind is not promoted on
-//! its own (W2); the host that held the lease last may always take it back — its
-//! database is the primary.
+//! that held it last, its lease length, the fencing generation and how the holder
+//! last reported the other host's database. A standby whose database fell behind
+//! is not promoted on its own; the host that held the lease last may always take
+//! it back — its database is the primary.
+//!
+//! The two fleets of a pair must run one lease length. The active keeps running
+//! on the standby's vote for its own length, and the standby counts the active's
+//! silence on its own: a standby with a shorter length could claim while the
+//! active still runs. A lapse is therefore waited for the longest length known,
+//! and a lapsed holder's lease is not given to the other host when their lengths
+//! differ.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -70,6 +77,8 @@ pub struct PairLease {
     pub host_b: String,
     pub holder_epoch: Option<Uuid>,
     pub holder_host: Option<String>,
+    /// The lease length the holder took it with.
+    pub holder_ttl: Option<Duration>,
     pub generation: i64,
     pub standby_db: StandbyDb,
 }
@@ -116,12 +125,19 @@ pub fn judge_claim(
         if holder == epoch {
             return Verdict::Granted { taken: false };
         }
-        let (last, held_ttl) = match seen {
+        let (last, seen_ttl) = match seen {
             Some(s) if s.epoch == holder => (s.at, s.ttl),
-            _ => (started, ttl),
+            _ => (started, Duration::ZERO),
         };
+        let held_ttl = lease.holder_ttl.unwrap_or(ttl).max(seen_ttl);
         if now.saturating_duration_since(last) < ttl.max(held_ttl) {
             return Verdict::Refused("held");
+        }
+        // The other host gave the lapsed holder its vote for the holder's length
+        // and counted its silence on its own: they must be the same.
+        let other_host = lease.holder_host.as_deref() != Some(host);
+        if other_host && lease.holder_ttl.is_some_and(|held| held != ttl) {
+            return Verdict::Refused("lease_length_differs");
         }
     }
     // Free or lapsed. The host that held it last owns the primary database; the
@@ -189,14 +205,22 @@ fn internal(e: &sqlx::Error) -> Status {
     Status::internal(format!("fleet pair lease: {e}"))
 }
 
-type Row = (String, String, Option<Uuid>, Option<String>, i64, String);
+type Row = (
+    String,
+    String,
+    Option<Uuid>,
+    Option<String>,
+    Option<i32>,
+    i64,
+    String,
+);
 
 async fn lock_pair(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
 ) -> Result<Option<PairLease>, Status> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT host_a, host_b, holder_epoch, holder_host, generation, standby_db
+        "SELECT host_a, host_b, holder_epoch, holder_host, lease_ttl_ms, generation, standby_db
            FROM fleet_pairs WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
@@ -204,11 +228,14 @@ async fn lock_pair(
     .await
     .map_err(|e| internal(&e))?;
     Ok(row.map(
-        |(host_a, host_b, holder_epoch, holder_host, generation, standby_db)| PairLease {
+        |(host_a, host_b, holder_epoch, holder_host, ttl_ms, generation, standby_db)| PairLease {
             host_a,
             host_b,
             holder_epoch,
             holder_host,
+            holder_ttl: ttl_ms
+                .and_then(|ms| u64::try_from(ms).ok())
+                .map(Duration::from_millis),
             generation,
             standby_db: StandbyDb::from_column(&standby_db),
         },
@@ -270,16 +297,19 @@ impl FleetWitnessService for FleetWitness {
                     lease.generation += 1;
                     lease.holder_epoch = Some(epoch);
                     lease.holder_host = Some(req.host.clone());
+                    lease.holder_ttl = Some(ttl);
                     lease.standby_db = StandbyDb::Unknown;
                     sqlx::query(
                         "UPDATE fleet_pairs SET holder_epoch = $2, holder_host = $3,
-                                generation = $4, standby_db = 'unknown', updated_at = now()
+                                generation = $4, lease_ttl_ms = $5, standby_db = 'unknown',
+                                updated_at = now()
                           WHERE id = $1",
                     )
                     .bind(id)
                     .bind(epoch)
                     .bind(&req.host)
                     .bind(lease.generation)
+                    .bind(i32::try_from(ttl.as_millis()).unwrap_or(i32::MAX))
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| internal(&e))?;
@@ -390,6 +420,7 @@ mod tests {
             host_b: "b".to_owned(),
             holder_epoch: None,
             holder_host: None,
+            holder_ttl: None,
             generation: 0,
             standby_db: StandbyDb::Unknown,
         }
@@ -399,6 +430,7 @@ mod tests {
         PairLease {
             holder_epoch: Some(epoch),
             holder_host: Some("a".to_owned()),
+            holder_ttl: Some(TTL),
             generation: 3,
             standby_db,
             ..lease()
@@ -481,6 +513,47 @@ mod tests {
         );
         assert_eq!(
             judge_claim(&lease, None, started, started + TTL, b, "b", TTL),
+            Verdict::Granted { taken: true }
+        );
+    }
+
+    #[test]
+    fn after_a_restart_the_holders_longer_lease_is_waited_whatever_the_claim_says() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let started = Instant::now();
+        let lease = PairLease {
+            holder_ttl: Some(TTL * 4),
+            ..held_by_a(a, StandbyDb::Synchronous)
+        };
+        let claim = |at, epoch, host| judge_claim(&lease, None, started, at, epoch, host, TTL);
+        assert_eq!(
+            claim(started + TTL * 2, b, "b"),
+            Verdict::Refused("held"),
+            "the claimant's shorter lease is not the holder's"
+        );
+        assert_eq!(
+            claim(started + TTL * 4, b, "b"),
+            Verdict::Refused("lease_length_differs"),
+            "the other host counted its silence on a shorter lease"
+        );
+        assert_eq!(
+            claim(started + TTL * 4, Uuid::new_v4(), "a"),
+            Verdict::Granted { taken: true },
+            "the holder's own host takes it back"
+        );
+    }
+
+    #[test]
+    fn a_lease_length_that_differs_does_not_block_a_released_lease() {
+        let a = Uuid::new_v4();
+        let now = Instant::now();
+        let released = PairLease {
+            holder_epoch: None,
+            holder_ttl: Some(TTL * 4),
+            ..held_by_a(a, StandbyDb::Synchronous)
+        };
+        assert_eq!(
+            judge_claim(&released, None, now, now, Uuid::new_v4(), "b", TTL),
             Verdict::Granted { taken: true }
         );
     }

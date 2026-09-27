@@ -5,7 +5,9 @@
 //! witness, over each network the pair shares. A standby that hears the beat
 //! gives the active its vote and does not claim the lease; it claims only once
 //! the beat has been silent for a lease length, and never when the last beat
-//! said its database was not a synchronous standby. The active keeps running on
+//! said its database was not a synchronous standby. The active runs on that
+//! vote for its own lease length, which the beat carries: the silence waited
+//! for is the longer of the two lengths. The active keeps running on
 //! the standby's vote while the witness does not answer, and stops when neither
 //! answers — the witness's answer, when it comes, decides.
 
@@ -34,6 +36,7 @@ pub const DEFAULT_PAIR_ADDR: &str = "0.0.0.0:21063";
 struct Heard {
     at: Instant,
     host: String,
+    ttl: Duration,
     standby_db: pb::StandbyDb,
 }
 
@@ -86,16 +89,17 @@ impl PairVotes {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// How this fleet stands at `now` on leases of `ttl`.
+    /// How this fleet stands at `now` on leases of `ttl`. A beat counts for the
+    /// longer of `ttl` and the lease the active beat with.
     #[must_use]
     pub fn standing(&self, now: Instant, ttl: Duration) -> Standing {
         let state = self.state();
-        let recent = |at: Instant| now.saturating_duration_since(at) < ttl;
+        let recent = |at: Instant, ttl: Duration| now.saturating_duration_since(at) < ttl;
         match &state.heard {
-            Some(h) if recent(h.at) => Standing::HearsActive {
+            Some(h) if recent(h.at, ttl.max(h.ttl)) => Standing::HearsActive {
                 host: h.host.clone(),
             },
-            None if recent(state.since) => Standing::Listening,
+            None if recent(state.since, ttl) => Standing::Listening,
             Some(h) if h.standby_db != pb::StandbyDb::Synchronous => Standing::Behind {
                 host: h.host.clone(),
             },
@@ -127,6 +131,7 @@ impl PairVotes {
         state.heard = Some(Heard {
             at: now,
             host: beat.host.clone(),
+            ttl: Duration::from_millis(u64::from(beat.ttl_ms)),
             standby_db: pb::StandbyDb::try_from(beat.standby_db).unwrap_or_default(),
         });
         pb::BeatAnswer {
@@ -160,6 +165,7 @@ pub struct Peers {
     addrs: Vec<String>,
     pair_id: Uuid,
     host: String,
+    ttl: Duration,
     wait: Duration,
 }
 
@@ -172,6 +178,7 @@ impl Peers {
             addrs,
             pair_id,
             host,
+            ttl,
             // An answer later than a renewal period is as good as none.
             wait: ttl / 5,
         }
@@ -223,6 +230,7 @@ impl Peers {
             host: self.host.clone(),
             generation: u64::try_from(generation).unwrap_or_default(),
             standby_db: standby.into(),
+            ttl_ms: u32::try_from(self.ttl.as_millis()).unwrap_or(u32::MAX),
         };
         let mut asked: FuturesUnordered<_> = self
             .addrs
@@ -280,6 +288,7 @@ mod tests {
             host: "host-a".to_owned(),
             generation: 3,
             standby_db: standby.into(),
+            ttl_ms: u32::try_from(TTL.as_millis()).unwrap(),
         }
     }
 
@@ -302,6 +311,27 @@ mod tests {
         };
         assert_eq!(votes.standing(at(21), TTL), hears);
         assert_eq!(votes.standing(at(22), TTL), Standing::Quiet);
+    }
+
+    #[test]
+    fn a_standby_waits_out_the_actives_longer_lease() {
+        let pair = Uuid::new_v4();
+        let votes = PairVotes::new(pair, "host-b".to_owned());
+        let t0 = Instant::now();
+        let long = pb::BeatRequest {
+            ttl_ms: u32::try_from((TTL * 4).as_millis()).unwrap(),
+            ..beat(pair, pb::StandbyDb::Synchronous)
+        };
+        assert!(votes.answer(&long, t0).granted);
+        let hears = Standing::HearsActive {
+            host: "host-a".to_owned(),
+        };
+        assert_eq!(
+            votes.standing(t0 + TTL * 2, TTL),
+            hears,
+            "the active still runs on this vote"
+        );
+        assert_eq!(votes.standing(t0 + TTL * 4, TTL), Standing::Quiet);
     }
 
     #[test]

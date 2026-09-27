@@ -1,4 +1,4 @@
-//! The witness of a redundant fleet pair end to end (TASK-193 R10b · ADR-081 D9).
+//! The witness of a redundant fleet pair end to end. See ADR-081 D9.
 //!
 //! **A real service on a free port, called by a real client**, over a pair made
 //! through the REST API. The lease passes between the two hosts only as the
@@ -56,13 +56,17 @@ struct Pair {
 
 impl Pair {
     async fn claim(&mut self, epoch: Uuid, host: &str) -> LeaseAnswer {
+        self.claim_for(epoch, host, TTL).await
+    }
+
+    async fn claim_for(&mut self, epoch: Uuid, host: &str, ttl: Duration) -> LeaseAnswer {
         self.client
             .claim_lease(ClaimLeaseRequest {
                 envelope: None,
                 pair_id: self.id.clone(),
                 fleet_epoch: epoch.to_string(),
                 host: host.to_owned(),
-                ttl_ms: u32::try_from(TTL.as_millis()).unwrap(),
+                ttl_ms: u32::try_from(ttl.as_millis()).unwrap(),
             })
             .await
             .expect("claim")
@@ -200,6 +204,62 @@ async fn the_lease_passes_only_as_the_rules_say() {
     assert_eq!(row["held"], true);
     assert_eq!(row["holder_host"], host_a.as_str());
     assert_eq!(row["generation"], 4);
+}
+
+/// A restarted witness has only the claimant's word for the lease length. The
+/// holder's is kept on the pair: a shorter claim waits it out, and the other
+/// host, which counted the holder's silence on its own shorter lease, is not
+/// given it at all.
+#[tokio::test]
+async fn a_restarted_witness_waits_out_the_holders_lease_length() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (host_a, host_b) = (name("host-a"), name("host-b"));
+    let (status, pair) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/fleet-pairs",
+        Some(json!({ "name": name("pair"), "host_a": host_a, "host_b": host_b })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{pair}");
+    let id = pair["id"].as_str().unwrap().to_owned();
+    let long = TTL * 5;
+    let mut before = Pair {
+        client: FleetWitnessServiceClient::connect(spawn_witness(fx.pool.clone()).await)
+            .await
+            .expect("connect to the witness"),
+        id: id.clone(),
+    };
+    let a = Uuid::new_v4();
+    assert!(before.claim_for(a, &host_a, long).await.granted);
+    assert!(
+        before
+            .renew(a, &host_a, StandbyDb::Synchronous)
+            .await
+            .granted
+    );
+
+    let mut after = Pair {
+        client: FleetWitnessServiceClient::connect(spawn_witness(fx.pool.clone()).await)
+            .await
+            .expect("connect to the restarted witness"),
+        id,
+    };
+    tokio::time::sleep(TTL * 2).await;
+    assert_eq!(
+        refused(&after.claim(Uuid::new_v4(), &host_b).await),
+        "held",
+        "the holder's lease has not run out since the restart"
+    );
+    tokio::time::sleep(long).await;
+    assert_eq!(
+        refused(&after.claim(Uuid::new_v4(), &host_b).await),
+        "lease_length_differs"
+    );
+    let back = after.claim(Uuid::new_v4(), &host_a).await;
+    assert!(back.granted, "the holder's host takes it back: {back:?}");
 }
 
 #[tokio::test]

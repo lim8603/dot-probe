@@ -29,7 +29,7 @@ service FleetSignalService {
   // solution from `Stopping` to `Stopped`.
   rpc FleetReleased(FleetReleasedRequest) returns (FleetReleasedResponse);
 
-  // The fleet has booted and asks for its handover (TASK-193): a fleet
+  // The fleet has booted and asks for its handover: a fleet
   // remembers no world, roster or job templates across a restart, and Solution
   // owns them. Solution sends `InitFleet` (and `ShutdownFleet` again for a
   // solution that was stopping) before it answers, so an answer of
@@ -39,8 +39,7 @@ service FleetSignalService {
 
 // ── Fleet → Solution: the witness of a redundant pair ────────────────────
 //
-// Two fleets that each keep their own ledger database (TASK-193 R10b, ADR-081
-// D9) cannot hold their active lease in a ledger, so Solution holds it as the
+// Two fleets that each keep their own ledger database (ADR-081 D9) cannot hold their active lease in a ledger, so Solution holds it as the
 // third vote. It judges on its own monotonic clock only: a holder whose
 // renewals stop for a lease length has lapsed. The pair is Solution's
 // `fleet_pairs` row; a fleet names it with `pair_id` and its host.
@@ -83,6 +82,9 @@ message BeatRequest {
   // How its replication to the answering fleet's host stands: a standby told
   // it fell behind does not claim the lease on its own.
   StandbyDb standby_db = 6;
+  // The beating fleet's lease length: it runs on this vote for that long, so
+  // the answering fleet waits at least that long of silence before it claims.
+  uint32 ttl_ms = 7;
 }
 
 message BeatAnswer {
