@@ -968,7 +968,7 @@ pub const VERSION_SWITCH_CODE: &str = "fleet_version_switched";
 /// Alarm code of a restore that left unfinished orders it could not read.
 pub const UNREADABLE_ORDERS_CODE: &str = "fleet_unreadable_orders";
 
-/// Alarm code of a redundant pair's active role changing hands (TASK-193 H6).
+/// Alarm code of a redundant pair's active role changing hands.
 pub const FAILOVER_CODE: &str = "fleet_failover";
 
 /// A run of a redundant pair that took the active role from the run before it:

@@ -126,7 +126,7 @@ pub async fn load(ledger: &Ledger) -> Result<(FleetPersistSnapshot, Vec<Uuid>), 
 }
 
 /// An unfinished order the ledger holds whose record this fleet cannot read:
-/// another fleet version wrote it, and nobody drives it (TASK-193 K4).
+/// another fleet version wrote it, and nobody drives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadableOrder {
     /// Probe order id.

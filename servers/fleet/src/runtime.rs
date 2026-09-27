@@ -319,7 +319,7 @@ pub struct FleetRuntime {
     serving: Option<String>,
     /// Set while the boot waits for its solution's handover.
     handover: Option<HandoverWait>,
-    /// A failover to raise once the robots' reclaim is over (TASK-193 H6).
+    /// A failover to raise once the robots' reclaim is over.
     failover: Option<crate::ledger::Failover>,
     /// The beat the fleet loop keeps for the lease holder, in a redundant pair.
     loop_beat: Option<crate::lease::LoopBeat>,

@@ -304,7 +304,7 @@
     "/orders/unreadable": {
       "get": {
         "tags": [],
-        "summary": "`GET /orders/unreadable` — unfinished orders the ledger holds whose record\nthis fleet version cannot read, so nobody drives them (TASK-193 K4). Any\naccess token.",
+        "summary": "`GET /orders/unreadable` — unfinished orders the ledger holds whose record\nthis fleet version cannot read, so nobody drives them. Any\naccess token.",
         "operationId": "unreadable_orders_doc",
         "responses": {
           "200": {
@@ -329,7 +329,7 @@
     "/orders/{id}/settle-unreadable": {
       "post": {
         "tags": [],
-        "summary": "`POST /orders/{id}/settle-unreadable` — a person says where the payload of\nan order this fleet cannot read went; `delivered` completes it, anything\nelse fails it as `unreadable_record`, and the upstream is told (TASK-193\nK4). Any access token.",
+        "summary": "`POST /orders/{id}/settle-unreadable` — a person says where the payload of\nan order this fleet cannot read went; `delivered` completes it, anything\nelse fails it as `unreadable_record`, and the upstream is told. Any\naccess token.",
         "operationId": "settle_unreadable_doc",
         "parameters": [
           {
@@ -1907,7 +1907,7 @@
       },
       "UnreadableOrder": {
         "type": "object",
-        "description": "`GET /orders/unreadable` row: an unfinished order the ledger holds whose\nrecord this fleet version cannot read, so nobody drives it (TASK-193 K4).\n`POST /orders/{id}/settle-unreadable` ends it the way a person found it.",
+        "description": "`GET /orders/unreadable` row: an unfinished order the ledger holds whose\nrecord this fleet version cannot read, so nobody drives it.\n`POST /orders/{id}/settle-unreadable` ends it the way a person found it.",
         "required": [
           "order_id",
           "external_id",

@@ -1,4 +1,4 @@
-//! Only a Solution server's certificate enrolls a host over mutual TLS (ADR-047 Amendment 2).
+//! Only a Solution server's certificate enrolls a host over mutual TLS. See ADR-047.
 //!
 //! Every site service holds a certificate from the site's CA, and a take-over needs no token,
 //! so the CA signature alone would let a robot or a fleet move a host to a server of its

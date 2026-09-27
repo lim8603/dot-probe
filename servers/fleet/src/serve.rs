@@ -3164,7 +3164,7 @@ fn settlement_of(
 }
 
 /// `GET /orders/unreadable` — unfinished orders the ledger holds whose record
-/// this fleet version cannot read, so nobody drives them (TASK-193 K4). Any
+/// this fleet version cannot read, so nobody drives them. Any
 /// access token. Empty without a ledger.
 async fn unreadable_orders_handler(
     State(state): State<WsState>,
@@ -3201,7 +3201,7 @@ async fn unreadable_orders_handler(
 
 /// `POST /orders/{id}/settle-unreadable` — a person says where the payload of
 /// an order this fleet cannot read went; the order ends and the upstream is
-/// told (TASK-193 K4). Any access token.
+/// told. Any access token.
 async fn settle_unreadable_handler(
     State(state): State<WsState>,
     axum::extract::Path(order_id): axum::extract::Path<Uuid>,

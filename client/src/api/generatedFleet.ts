@@ -142,7 +142,7 @@ export interface paths {
         };
         /**
          * `GET /orders/unreadable` — unfinished orders the ledger holds whose record
-         *     this fleet version cannot read, so nobody drives them (TASK-193 K4). Any
+         *     this fleet version cannot read, so nobody drives them. Any
          *     access token.
          */
         get: operations["unreadable_orders_doc"];
@@ -166,8 +166,8 @@ export interface paths {
         /**
          * `POST /orders/{id}/settle-unreadable` — a person says where the payload of
          *     an order this fleet cannot read went; `delivered` completes it, anything
-         *     else fails it as `unreadable_record`, and the upstream is told (TASK-193
-         *     K4). Any access token.
+         *     else fails it as `unreadable_record`, and the upstream is told. Any
+         *     access token.
          */
         post: operations["settle_unreadable_doc"];
         delete?: never;
@@ -1148,7 +1148,7 @@ export interface components {
         };
         /**
          * @description `GET /orders/unreadable` row: an unfinished order the ledger holds whose
-         *     record this fleet version cannot read, so nobody drives it (TASK-193 K4).
+         *     record this fleet version cannot read, so nobody drives it.
          *     `POST /orders/{id}/settle-unreadable` ends it the way a person found it.
          */
         UnreadableOrder: {

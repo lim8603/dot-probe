@@ -270,7 +270,7 @@ fn settle_held_doc() {}
 fn redirect_held_doc() {}
 
 /// `GET /orders/unreadable` — unfinished orders the ledger holds whose record
-/// this fleet version cannot read, so nobody drives them (TASK-193 K4). Any
+/// this fleet version cannot read, so nobody drives them. Any
 /// access token.
 #[utoipa::path(
     get,
@@ -285,8 +285,8 @@ fn unreadable_orders_doc() {}
 
 /// `POST /orders/{id}/settle-unreadable` — a person says where the payload of
 /// an order this fleet cannot read went; `delivered` completes it, anything
-/// else fails it as `unreadable_record`, and the upstream is told (TASK-193
-/// K4). Any access token.
+/// else fails it as `unreadable_record`, and the upstream is told. Any
+/// access token.
 #[utoipa::path(
     post,
     path = "/orders/{id}/settle-unreadable",

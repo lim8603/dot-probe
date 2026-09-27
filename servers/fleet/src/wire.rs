@@ -914,7 +914,7 @@ pub struct SettleHeldMission {
 }
 
 /// `GET /orders/unreadable` row: an unfinished order the ledger holds whose
-/// record this fleet version cannot read, so nobody drives it (TASK-193 K4).
+/// record this fleet version cannot read, so nobody drives it.
 /// `POST /orders/{id}/settle-unreadable` ends it the way a person found it.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct UnreadableOrder {
