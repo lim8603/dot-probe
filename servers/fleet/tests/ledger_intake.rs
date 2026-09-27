@@ -451,7 +451,8 @@ async fn a_full_lifecycle_is_written_in_order_and_published_after_commit() {
     assert_eq!(events[2].1["state"], "Completed");
     let (state, finished, reason, place): (String, bool, Option<String>, Option<String>) =
         sqlx::query_as(
-            "SELECT state, finished_at IS NOT NULL, end_reason, payload_location->>'kind'                FROM ledger.orders WHERE order_id = $1",
+            "SELECT state, finished_at IS NOT NULL, end_reason, payload_location->>'kind' \
+             FROM ledger.orders WHERE order_id = $1",
         )
         .bind(order_id)
         .fetch_one(&pool)

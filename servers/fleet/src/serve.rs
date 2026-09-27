@@ -2894,7 +2894,8 @@ async fn recorded_status(recorded: Option<oneshot::Receiver<()>>, mission_id: Uu
         StatusCode::OK
     } else {
         tracing::warn!(
-            "held mission {mission_id}: the act is carried out, but the ledger has not recorded              it yet"
+            "held mission {mission_id}: the act is carried out, but the ledger has not recorded \
+             it yet"
         );
         StatusCode::ACCEPTED
     }

@@ -771,7 +771,8 @@ async fn enroll_or_refuse(
     }
     if let Some(crate::enrollment::Outcome::HeldBy { server_name, .. }) = &enrolled {
         return Err(ApiError::Conflict(format!(
-            "this host is enrolled with another server ('{server_name}'). Approve with take_over              to move it here; that server can no longer command it."
+            "this host is enrolled with another server ('{server_name}'). Approve with take_over \
+             to move it here; that server can no longer command it."
         )));
     }
     Ok(enrolled)

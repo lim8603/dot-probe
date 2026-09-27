@@ -511,15 +511,22 @@ impl Ledger {
     ) -> Result<(Vec<EndingCount>, Vec<ActCount>), sqlx::Error> {
         type EndingRow = (String, Option<String>, Option<String>, Option<String>, i64);
         let days = i32::try_from(days).unwrap_or(i32::MAX);
-        let endings: Vec<EndingRow> =
-            sqlx::query_as(
-                "SELECT state, end_reason, cancel_kind, payload_location->>'kind', count(*)                    FROM ledger.orders                   WHERE finished_at >= now() - make_interval(days => $1)                   GROUP BY 1, 2, 3, 4                   ORDER BY 5 DESC, 1, 2, 3, 4",
-            )
-            .bind(days)
-            .fetch_all(&self.pool)
-            .await?;
+        let endings: Vec<EndingRow> = sqlx::query_as(
+            "SELECT state, end_reason, cancel_kind, payload_location->>'kind', count(*) \
+                 FROM ledger.orders \
+                 WHERE finished_at >= now() - make_interval(days => $1) \
+                 GROUP BY 1, 2, 3, 4 \
+                 ORDER BY 5 DESC, 1, 2, 3, 4",
+        )
+        .bind(days)
+        .fetch_all(&self.pool)
+        .await?;
         let acts: Vec<(String, Option<String>, i64)> = sqlx::query_as(
-            "SELECT kind, body->>'cause', count(*)                FROM ledger.order_events               WHERE at >= now() - make_interval(days => $1) AND kind = ANY($2)               GROUP BY 1, 2               ORDER BY 3 DESC, 1, 2",
+            "SELECT kind, body->>'cause', count(*) \
+             FROM ledger.order_events \
+             WHERE at >= now() - make_interval(days => $1) AND kind = ANY($2) \
+             GROUP BY 1, 2 \
+             ORDER BY 3 DESC, 1, 2",
         )
         .bind(days)
         .bind([
