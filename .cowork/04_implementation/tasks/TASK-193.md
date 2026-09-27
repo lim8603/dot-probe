@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#225)** — 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #225 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a Done · R15 ◐ · 다음 = R11 + R10b(방식 b) 또는 R9 배포 문서 · R5 드릴 · R6 콘솔 |
+| 상태 | **In Progress (#225)** — 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #225 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 Done · R15 ◐ · 다음 = R10b-2 → R11b → R11c(§20) 또는 R9 배포 문서 · R5 드릴 · R6 콘솔 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
@@ -713,6 +713,7 @@ flowchart LR
 | M5 | 옛 주 DB 를 `pg_rewind` 로 대기로 = **2.1 s** · 응답 전 쓰기는 버려진다 | D-4 자동 복귀 |
 
 - **응답 전 쓰기는 사라진다고 보장되지 않는다** — 첫 실행에서 대기를 `docker pause` 로 멈췄더니 커널 소켓 버퍼가 WAL 을 받아 두었다가 풀릴 때 반영했고, 응답받지 못한 쓰기가 승격 뒤에 **살아남았다**. 동기 복제가 약속하는 것은 「응답받은 커밋은 남는다」까지다. → 상위가 응답을 못 받고 같은 주문을 다시 보내면 지금은 `DuplicateOrder` 로 거절된다(단일 DB 에서도 커밋 뒤 응답이 유실되면 같은 일 · ADR-034 계약 문제 → Master 질문). D-4 의 「버려지는 것은 응답 전의 쓰기뿐」은 옳고, 「응답 전의 쓰기는 버려진다」는 틀리다.
+- **R10b-1 결과(#225)** — `5fa752dc` Solution `FleetWitnessService`(`ClaimLease` · `RenewLease` · `ReleaseLease` · 신호 포트 27421) · 판정은 감시자 단조 시계뿐(재시작 뒤에는 자기 시작부터 셈) · 넘겨받는 규칙 = 비었거나 끊긴 리스는 직전 보유 호스트(주 DB) 또는 동기로 보고된 대기 호스트만 · 짝 표 `fleet_pairs` + `/fleet-pairs`(쓰기 administrator 이상 · 보유 중 삭제 409) / `2ce0dec2` 관제 `FLEET_HA_DB=replicated` · `FLEET_PAIR_ID` · 청하기 직전마다 호환 검사(K3) · 허락되면 자기 DB `pg_promote`(D-2) 뒤 마이그레이션 · 갱신 = 원장 리스와 같은 가드 · 박동(`lease::hold_lease` 일반화) + 대기 DB 상태 보고(`pg_stat_replication` · 권한 없으면 「뒤처짐」) · 정상 종료 = 감시자에도 놓기. 테스트: Solution 단위 6 · 통합 2(W2 규칙을 끄는 변이에서 실패 확인) · authz 전수 · 관제 감시자 2 · 원장 리스 7. **두 관제 전환 드릴은 R11b**(D-3 이 있어야 대기를 잃은 활성이 커밋을 계속한다).
 - **설치 설정(R9)** — `wal_log_hints = on` 은 **설정 파일에**(`-c` 만 주면 `pg_rewind` 의 단독 모드 복구가 끈 채로 기록해 되감기를 거절) · `wal_keep_size`(옛 주 DB 가 공통 체크포인트까지의 WAL 을 재활용하면 되감기 불가 → 다시 받기) · `pg_basebackup --checkpoint=fast`(기본값은 체크포인트를 기다려 17 MB 에 35 s) · 복제 접속 `pg_hba` 줄 · 동기 목록은 대기가 붙은 **뒤에** 켠다(처음부터 켜면 이미지 초기화 쓰기가 멈춘다).
 
 ## 7. 결정 (Master)
@@ -763,7 +764,8 @@ D1 · D2 · H1 · H2 · H4 는 ADR 로 올린다(재시작 · 이중화 모델 �
 | R8 ✅ #223 | 이중화 드릴 — **Done**: F1 대기 하위 축 · F2 `respawn_exit_codes`(ADR-048 Am.4) · G3 발견 소켓 상속 · 드릴 22/22(§17 결과) — 원 범위: 두 호스트(또는 두 프로세스 + 가상 주소 · **Master #218: 백업 호스트를 `fleet-backup` 도커 컨테이너로 세우고 그 안에 에이전트를 설치해 에이전트 · Fleet 이중화를 함께 시험** — 망 분리는 `docker network disconnect` 로 흉내, 방식 b 는 컨테이너마다 DB · 동기 복제. Linux 컨테이너라 Windows 서비스 정지 · UPS(R13)는 여기서 못 본다) · 메인 kill → 백업 승격 · 로봇 재접속 · 주문 집계 일치 · 네트워크 분리(메인이 DB 만 잃음) → 메인이 멈춤 | 드릴 기록 |
 | R9 | 배포 문서 — 두 호스트 설치 · 인증서 SAN · 시간 동기화(TASK-194) · 원장 DB 배치 a/b · 상용 이중화 연동(시작/정지 = 시퀀스, 감시 = `GET /status`) | 문서 |
 | R10a ✅ #225 | `builtin` 방식 a — 주소 둘(Solution · 상위 · 로봇 · 콘솔) · 멈춤 울타리(종료 코드 4) · `FLEET_HA=builtin` 수용 — §19 결과 | 원장 스위트(변이 확인) · vitest · R8 드릴 `--builtin` 30/30 + 8단계 |
-| R10b | 감시자 리스(Solution) · 다수결 H4 · 하트비트 망 둘 · 이중화 짝 모델 — **R11 과 함께**(§19 · §20: R10b-1 감시자 · R10b-2 관제 간 박동) | 두 프로세스 + 감시자 테스트 · 드릴 |
+| R10b-1 ✅ #225 | 감시자 리스(Solution `FleetWitnessService` · 짝 표 · 관제 `FLEET_HA_DB=replicated` · 승격 D-2) — §20 결과 | Solution 단위 · 통합 · authz · 관제 감시자 테스트 |
+| R10b-2 | 관제 ↔ 관제 박동(망 둘) · 다수결 V2 · V3 — §20 | 단위 · 두 프로세스 |
 | R11a ✅ #225 | 동기 복제 드릴 환경 — DB 둘 · 수동 승격 · 대기 멈춤 · 되감기 복귀 실측(§20 결과) | `r11_replication.py` 16/16 |
 | R11b · R11c | 승격 · 대기를 잃음 · 뒤처짐 보고(관제) · 옛 주 DB 자동 복귀(에이전트) — §20 | 두 DB 드릴(전환 전후 `seq` 연속 · 유실 0) |
 | R12 ✅ | 같은 호스트 재기동 먼저(창 안 N 번) · 반복 죽음 감지와 격리 — **Done(#219)** §16 결과 | 죽는 항목을 넣은 드릴 |
