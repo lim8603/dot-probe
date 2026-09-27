@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use probe_fleet_server::lease::{self, HeldLease, LeaseLost, LeaseTerms};
+use probe_fleet_server::lease::{self, HeldLease, LeaseLost, LeaseTerms, LoopBeat};
 use probe_fleet_server::ledger::Ledger;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
@@ -217,7 +217,9 @@ async fn a_holder_keeps_its_lease_while_it_renews_and_hears_when_it_is_taken() {
     let held = take(&ledger, a, terms).await;
     let keeper = {
         let ledger = ledger.clone();
-        tokio::spawn(async move { lease::keep_lease(&ledger, a, held, terms).await })
+        tokio::spawn(async move {
+            lease::keep_lease(&ledger, a, held, terms, &LoopBeat::default()).await
+        })
     };
 
     // Three lease lengths: renewal holds it the whole time.
@@ -252,7 +254,9 @@ async fn a_ledger_clock_that_jumps_ahead_does_not_hand_a_renewed_lease_to_the_st
     let held = take(&ledger, a, terms).await;
     let keeper = {
         let ledger = ledger.clone();
-        tokio::spawn(async move { lease::keep_lease(&ledger, a, held, terms).await })
+        tokio::spawn(async move {
+            lease::keep_lease(&ledger, a, held, terms, &LoopBeat::default()).await
+        })
     };
     // Between renewals the database's clock reads an hour ahead of the expiry
     // the last renewal wrote.
@@ -295,7 +299,9 @@ async fn a_holder_whose_ledger_stops_answering_gives_up_before_the_lease_lapses(
     let held = take(&own, a, terms).await;
     let keeper = {
         let own = own.clone();
-        tokio::spawn(async move { lease::keep_lease(&own, a, held, terms).await })
+        tokio::spawn(
+            async move { lease::keep_lease(&own, a, held, terms, &LoopBeat::default()).await },
+        )
     };
     tokio::time::sleep(Duration::from_millis(500)).await;
     own.pool().close().await;
@@ -322,4 +328,47 @@ async fn a_holder_whose_ledger_stops_answering_gives_up_before_the_lease_lapses(
         gave_up - cut,
         taken - cut
     );
+}
+
+#[tokio::test]
+async fn a_holder_whose_fleet_loop_stops_beating_gives_the_lease_up() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let terms = quick_terms();
+    let held = take(&ledger, a, terms).await;
+    let beat = LoopBeat::default();
+    let keeper = {
+        let (ledger, beat) = (ledger.clone(), beat.clone());
+        tokio::spawn(async move { lease::keep_lease(&ledger, a, held, terms, &beat).await })
+    };
+
+    // A loop that beats every 200 ms keeps the lease for three lease lengths.
+    for _ in 0..15 {
+        beat.beat(Duration::from_millis(200));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(!keeper.is_finished(), "beating, it keeps the lease");
+
+    // Then the loop hangs.
+    let hung = Instant::now();
+    let lost = tokio::time::timeout(Duration::from_secs(2), keeper)
+        .await
+        .expect("gives up within half a lease and a renewal")
+        .unwrap();
+    assert_eq!(lost, LeaseLost::LoopStalled);
+    assert!(
+        hung.elapsed() < terms.ttl,
+        "gave up {:?} after the hang",
+        hung.elapsed()
+    );
+
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        lease::wait_for_lease(&ledger, b, "host-b", terms, |_| {}),
+    )
+    .await
+    .expect("the standby takes the lease no one renews");
 }

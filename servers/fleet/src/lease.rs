@@ -11,7 +11,13 @@
 //!
 //! Off in a single fleet (`FLEET_HA` unset or `off`): there the fleet keeps
 //! driving robots without its ledger (ADR-077).
+//!
+//! The holder renews only while its fleet loop beats ([`LoopBeat`]): a fleet
+//! whose loop hangs would otherwise keep the lease alive and hold the pair on a
+//! fleet that drives nothing.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -39,26 +45,107 @@ pub enum HaMode {
     /// One of a pair started and stopped by the site's own failover (a
     /// commercial cluster or a person). It holds the lease while it runs.
     External,
+    /// One of a pair with no failover of the site's: both run, the lease picks
+    /// the active one, and clients hold both addresses and reach whichever
+    /// answers. Inside the fleet it behaves as [`HaMode::External`].
+    Builtin,
 }
 
 impl HaMode {
     /// Reads `FLEET_HA`: unset or `off` is [`HaMode::Off`], `external` is
-    /// [`HaMode::External`].
+    /// [`HaMode::External`], `builtin` is [`HaMode::Builtin`].
     ///
     /// # Errors
     ///
-    /// Any other value, `builtin` included until the fleet's own failover exists.
+    /// Any other value.
     pub fn from_env_value(raw: Option<&str>) -> Result<Self, String> {
         match raw.map(str::trim) {
             None | Some("") => Ok(Self::Off),
             Some(v) if v.eq_ignore_ascii_case("off") => Ok(Self::Off),
             Some(v) if v.eq_ignore_ascii_case("external") => Ok(Self::External),
-            Some(v) if v.eq_ignore_ascii_case("builtin") => Err(format!(
-                "{ENV_HA}=`{v}`: the fleet's own failover is not built yet — use `external` \
-                 with the site's failover, or `off`"
+            Some(v) if v.eq_ignore_ascii_case("builtin") => Ok(Self::Builtin),
+            Some(v) => Err(format!(
+                "{ENV_HA}=`{v}`: expected `off`, `external` or `builtin`"
             )),
-            Some(v) => Err(format!("{ENV_HA}=`{v}`: expected `off` or `external`")),
         }
+    }
+
+    /// The value as `FLEET_HA` spells it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::External => "external",
+            Self::Builtin => "builtin",
+        }
+    }
+}
+
+/// The fleet loop's sign of life, read by the lease holder.
+///
+/// The loop beats once per pass, saying how long it will now be quiet (its
+/// sleep); the loop is stalled once that quiet has run out by more than a
+/// limit. Not watched until the first beat — the boot before the loop starts
+/// has deadlines of its own — nor after [`LoopBeat::retire`], when the loop
+/// closed on purpose and the stop sequence runs without it.
+#[derive(Clone, Debug)]
+pub struct LoopBeat(Arc<BeatState>);
+
+#[derive(Debug)]
+struct BeatState {
+    origin: Instant,
+    /// Nanoseconds after `origin` by which the next beat is due, plus one;
+    /// `UNARMED` before the first beat, `RETIRED` after the loop closed.
+    due: AtomicU64,
+}
+
+const UNARMED: u64 = 0;
+const RETIRED: u64 = u64::MAX;
+
+impl Default for LoopBeat {
+    fn default() -> Self {
+        Self(Arc::new(BeatState {
+            origin: Instant::now(),
+            due: AtomicU64::new(UNARMED),
+        }))
+    }
+}
+
+impl LoopBeat {
+    /// The loop is alive and is going to be quiet for up to `quiet`.
+    pub fn beat(&self, quiet: Duration) {
+        let due = (Instant::now() + quiet).saturating_duration_since(self.0.origin);
+        let nanos = u64::try_from(due.as_nanos())
+            .unwrap_or(RETIRED - 1)
+            .saturating_add(1)
+            .min(RETIRED - 1);
+        // A retired beat stays retired: the closing loop's last pass must not
+        // arm the watch again.
+        let _ = self
+            .0
+            .due
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                (current != RETIRED).then_some(nanos)
+            });
+    }
+
+    /// The loop closed on purpose: stop watching it.
+    pub fn retire(&self) {
+        self.0.due.store(RETIRED, Ordering::Release);
+    }
+
+    /// How long past its due beat the loop is at `now`, once that exceeds
+    /// `limit`; `None` while it keeps time, before it first beats and after it
+    /// retired.
+    #[must_use]
+    pub fn stalled(&self, now: Instant, limit: Duration) -> Option<Duration> {
+        let due = self.0.due.load(Ordering::Acquire);
+        if due == UNARMED || due == RETIRED {
+            return None;
+        }
+        let due = self.0.origin + Duration::from_nanos(due - 1);
+        let late = now.saturating_duration_since(due);
+        (late > limit).then_some(late)
     }
 }
 
@@ -154,6 +241,9 @@ pub enum LeaseLost {
     Taken,
     /// The ledger did not confirm a renewal before the guard ran out.
     Unconfirmed,
+    /// The fleet loop stopped beating, so the holder stopped renewing: a fault
+    /// of this fleet, not of the ledger.
+    LoopStalled,
 }
 
 impl Ledger {
@@ -341,12 +431,14 @@ pub async fn wait_for_lease(
 
 /// Keep `lease` for run `holder`: renew it every `terms.renew_every` and
 /// return once it is lost. Returns [`LeaseLost::Unconfirmed`] as soon as the
-/// guard runs out without a confirmed renewal, whatever the ledger is doing.
+/// guard runs out without a confirmed renewal, whatever the ledger is doing,
+/// and [`LeaseLost::LoopStalled`] once `beat` is late by half the lease.
 pub async fn keep_lease(
     ledger: &Ledger,
     holder: Uuid,
     lease: HeldLease,
     terms: LeaseTerms,
+    beat: &LoopBeat,
 ) -> LeaseLost {
     let mut valid_until = lease.valid_until;
     let mut next = Instant::now() + terms.renew_every;
@@ -359,6 +451,13 @@ pub async fn keep_lease(
             return LeaseLost::Unconfirmed;
         }
         let began = Instant::now();
+        if let Some(late) = beat.stalled(began, terms.ttl / 2) {
+            tracing::error!(
+                "active lease: the fleet loop is {} ms past its beat — not renewing",
+                late.as_millis()
+            );
+            return LeaseLost::LoopStalled;
+        }
         let asked =
             tokio::time::timeout_at(valid_until, ledger.renew_lease(holder, terms.ttl)).await;
         match asked {
@@ -383,9 +482,35 @@ mod tests {
             HaMode::from_env_value(Some(" external ")),
             Ok(HaMode::External)
         );
-        let builtin = HaMode::from_env_value(Some("builtin")).expect_err("not built yet");
-        assert!(builtin.contains("not built yet"), "{builtin}");
+        assert_eq!(HaMode::from_env_value(Some("Builtin")), Ok(HaMode::Builtin));
         assert!(HaMode::from_env_value(Some("on")).is_err());
+    }
+
+    #[test]
+    fn a_loop_is_stalled_once_its_quiet_runs_out_by_the_limit() {
+        let beat = LoopBeat::default();
+        let limit = Duration::from_secs(5);
+        let at = |secs: u64| Instant::now() + Duration::from_secs(secs);
+        assert_eq!(beat.stalled(at(60), limit), None, "unarmed");
+
+        beat.beat(Duration::from_secs(20));
+        assert_eq!(
+            beat.stalled(at(24), limit),
+            None,
+            "a long sleep is not a stall"
+        );
+        let late = beat.stalled(at(27), limit).expect("stalled");
+        assert!(
+            late >= Duration::from_secs(7) && late < Duration::from_secs(8),
+            "{late:?}"
+        );
+
+        beat.beat(Duration::from_millis(200));
+        assert_eq!(beat.stalled(at(1), limit), None, "beating again");
+
+        beat.retire();
+        beat.beat(Duration::ZERO);
+        assert_eq!(beat.stalled(at(60), limit), None, "retired stays retired");
     }
 
     #[test]

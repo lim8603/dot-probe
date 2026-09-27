@@ -392,6 +392,7 @@ pub fn spawn_fleet_loop(
     if outbox.is_some() {
         runtime.retire_on_commit();
     }
+    let beat = runtime.take_loop_beat();
 
     // Decoupled publisher: own the stream in a separate task fed by a bounded
     // mpsc, so the tick loop only does a non-blocking `try_send`.
@@ -432,7 +433,11 @@ pub fn spawn_fleet_loop(
             } else {
                 MIN_WALL_SLEEP_MS.div_ceil(per_tick_ms)
             };
-            tokio::time::sleep(Duration::from_millis(per_tick_ms * ticks)).await;
+            let quiet = Duration::from_millis(per_tick_ms * ticks);
+            if let Some(beat) = &beat {
+                beat.beat(quiet);
+            }
+            tokio::time::sleep(quiet).await;
 
             loop {
                 match cmd_rx.try_recv() {
@@ -577,6 +582,9 @@ pub fn spawn_fleet_loop(
             let _ = updates.send(update);
         }
 
+        if let Some(beat) = &beat {
+            beat.retire();
+        }
         // Graceful: stop every Actor before the task ends. The runtime goes with
         // it, and so does the ledger host inside it — the writer's last sender
         // but the outbox's own.

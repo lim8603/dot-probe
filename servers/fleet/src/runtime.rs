@@ -321,6 +321,8 @@ pub struct FleetRuntime {
     handover: Option<HandoverWait>,
     /// A failover to raise once the robots' reclaim is over (TASK-193 H6).
     failover: Option<crate::ledger::Failover>,
+    /// The beat the fleet loop keeps for the lease holder, in a redundant pair.
+    loop_beat: Option<crate::lease::LoopBeat>,
     /// Set once the shutdown sequence has begun.
     closing: bool,
     /// Content hash of the world this fleet runs on (ADR-039 Amendment 4). `None`
@@ -551,6 +553,7 @@ impl FleetRuntime {
             serving: None,
             handover: None,
             failover: None,
+            loop_beat: None,
             closing: false,
             world_hash: None,
             reserved_hash: None,
@@ -1464,6 +1467,16 @@ impl FleetRuntime {
     /// See [`FleetCore::retire_on_commit`].
     pub fn retire_on_commit(&mut self) {
         self.core.retire_on_commit();
+    }
+
+    /// Have the fleet loop keep `beat` for the lease holder.
+    pub fn set_loop_beat(&mut self, beat: crate::lease::LoopBeat) {
+        self.loop_beat = Some(beat);
+    }
+
+    /// The beat the fleet loop is to keep, taken once by the loop.
+    pub fn take_loop_beat(&mut self) -> Option<crate::lease::LoopBeat> {
+        self.loop_beat.take()
     }
 
     /// See [`FleetCore::retire_finished`].
