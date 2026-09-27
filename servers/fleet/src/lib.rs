@@ -70,6 +70,8 @@ pub mod template;
 #[cfg(feature = "serve")]
 pub mod timeline_index;
 pub mod wire;
+#[cfg(feature = "serve")]
+pub mod witness;
 #[cfg(any(test, feature = "serve"))]
 pub mod world_install;
 #[cfg(feature = "serve")]

@@ -429,10 +429,7 @@ pub async fn wait_for_lease(
     }
 }
 
-/// Keep `lease` for run `holder`: renew it every `terms.renew_every` and
-/// return once it is lost. Returns [`LeaseLost::Unconfirmed`] as soon as the
-/// guard runs out without a confirmed renewal, whatever the ledger is doing,
-/// and [`LeaseLost::LoopStalled`] once `beat` is late by half the lease.
+/// Keep `lease` for run `holder` in the ledger: see [`hold_lease`].
 pub async fn keep_lease(
     ledger: &Ledger,
     holder: Uuid,
@@ -440,6 +437,34 @@ pub async fn keep_lease(
     terms: LeaseTerms,
     beat: &LoopBeat,
 ) -> LeaseLost {
+    hold_lease(
+        || async move {
+            ledger
+                .renew_lease(holder, terms.ttl)
+                .await
+                .map_err(|e| e.to_string())
+        },
+        lease,
+        terms,
+        beat,
+    )
+    .await
+}
+
+/// Keep `lease` through `renew` — `Ok(true)` renewed, `Ok(false)` the lease is
+/// another run's, `Err` not confirmed — every `terms.renew_every`, and return
+/// once it is lost. Returns [`LeaseLost::Unconfirmed`] as soon as the guard runs
+/// out without a confirmed renewal, whatever the other side is doing, and
+/// [`LeaseLost::LoopStalled`] once `beat` is late by half the lease.
+pub async fn hold_lease<Renew>(
+    mut renew: impl FnMut() -> Renew,
+    lease: HeldLease,
+    terms: LeaseTerms,
+    beat: &LoopBeat,
+) -> LeaseLost
+where
+    Renew: Future<Output = Result<bool, String>>,
+{
     let mut valid_until = lease.valid_until;
     let mut next = Instant::now() + terms.renew_every;
     loop {
@@ -458,8 +483,7 @@ pub async fn keep_lease(
             );
             return LeaseLost::LoopStalled;
         }
-        let asked =
-            tokio::time::timeout_at(valid_until, ledger.renew_lease(holder, terms.ttl)).await;
+        let asked = tokio::time::timeout_at(valid_until, renew()).await;
         match asked {
             Ok(Ok(true)) => valid_until = terms.valid_until(began),
             Ok(Ok(false)) => return LeaseLost::Taken,

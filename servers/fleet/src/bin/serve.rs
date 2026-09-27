@@ -69,6 +69,7 @@ use probe_fleet_server::serve::{
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
 use probe_fleet_server::wire::BootPhase;
+use probe_fleet_server::witness::{self, HaDb, Witness};
 use probe_fleet_server::world_install::world_install;
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_fleet_server::{ledger_outbox, ledger_restore, ledger_retention, ledger_stream};
@@ -945,6 +946,31 @@ const EXIT_LEASE_LOST: i32 = 3;
 /// agent counts it towards repeated deaths, unlike [`EXIT_LEASE_LOST`].
 const EXIT_LOOP_STALLED: i32 = 4;
 
+/// The witness a replicated pair holds its lease at (`FLEET_HA_DB=replicated`),
+/// set once this run stands by: the shutdown sequence lets the lease go there.
+static WITNESS: std::sync::OnceLock<Witness> = std::sync::OnceLock::new();
+
+/// The witness of a replicated pair: `FLEET_PAIR_ID` at Solution's fleet-signal
+/// surface (`FLEET_SOLUTION_SIGNAL_ADDR`).
+fn witness_from_env(terms: LeaseTerms) -> Result<Witness, String> {
+    let pair = std::env::var(witness::ENV_PAIR_ID).map_err(|_| {
+        format!(
+            "{}=replicated needs {}",
+            witness::ENV_HA_DB,
+            witness::ENV_PAIR_ID
+        )
+    })?;
+    let pair = Uuid::parse_str(pair.trim())
+        .map_err(|e| format!("{} `{pair}`: {e}", witness::ENV_PAIR_ID))?;
+    let addr = std::env::var("FLEET_SOLUTION_SIGNAL_ADDR").map_err(|_| {
+        format!(
+            "{}=replicated needs FLEET_SOLUTION_SIGNAL_ADDR: Solution holds the pair's lease",
+            witness::ENV_HA_DB
+        )
+    })?;
+    Ok(Witness::new(addr, pair, ledger::host_name(), terms.ttl))
+}
+
 /// One of a redundant pair (`FLEET_HA=external` or `builtin`): answer
 /// `GET /status` and the agent's lower axis as the standby until this run takes
 /// the ledger's active lease, then keep the lease in the background — renewed
@@ -985,6 +1011,15 @@ async fn stand_by(
             "FLEET_HA={mode} needs FLEET_LEDGER_DATABASE_URL: the active lease lives in the ledger"
         )
     })?;
+    let witness = match HaDb::from_env_value(std::env::var(witness::ENV_HA_DB).ok().as_deref())? {
+        HaDb::Shared => None,
+        HaDb::Replicated => Some(WITNESS.get_or_init(|| {
+            witness_from_env(terms).unwrap_or_else(|e| {
+                eprintln!("fleet: {e}");
+                std::process::exit(1)
+            })
+        })),
+    };
     let transport = probe_tls::server_transport()?;
     let standby = watch::channel(RunState {
         phase: BootPhase::Standby,
@@ -1013,7 +1048,7 @@ async fn stand_by(
         ledger::describe_url(&url)
     );
     let (ledger, held) = tokio::select! {
-        taken = take_lease(&url, epoch, terms, &standby.0) => taken,
+        taken = take_lease(&url, epoch, terms, &standby.0, witness) => taken,
         _ = shutdown.requested() => {
             println!("fleet: standby stopped on request — it held no lease");
             std::process::exit(0);
@@ -1035,7 +1070,12 @@ async fn stand_by(
     let beat = LoopBeat::default();
     let watched = beat.clone();
     tokio::spawn(async move {
-        let lost = lease::keep_lease(&keeper, epoch, held, terms, &watched).await;
+        let lost = match witness {
+            Some(witness) => {
+                witness::keep_witness_lease(witness, &keeper, epoch, held, terms, &watched).await
+            }
+            None => lease::keep_lease(&keeper, epoch, held, terms, &watched).await,
+        };
         eprintln!(
             "fleet: LOST THE ACTIVE LEASE ({lost:?}) — exiting so that this fleet stops driving \
              robots; started again, it comes back as the standby"
@@ -1050,16 +1090,33 @@ async fn stand_by(
 }
 
 /// Reach the ledger at `url` without migrating it, wait there until this run
-/// holds the lease, then migrate: a standby never changes the schema under the
-/// active fleet. `status` shows a standby too old to read the ledger.
+/// holds the lease — in the ledger, or at `witness` for a replicated pair — then
+/// migrate: a standby never changes the schema under the active fleet. `status`
+/// shows a standby too old to read the ledger. A replicated pair's fleet
+/// promotes its own database first.
 async fn take_lease(
     url: &str,
     epoch: Uuid,
     terms: LeaseTerms,
     status: &watch::Sender<RunState>,
+    witness: Option<&Witness>,
 ) -> (Ledger, lease::HeldLease) {
     let ledger = connect_until_reached(url).await;
-    let held =
+    let held = if let Some(witness) = witness {
+        let held = take_from_witness(&ledger, witness, epoch, terms, status).await;
+        match ledger.promote_if_standby().await {
+            Ok(true) => println!("fleet: promoted this host's ledger database to primary"),
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!(
+                    "fleet: took the lease but could not promote the ledger ({e}); letting it go"
+                );
+                let _ = witness.release(epoch).await;
+                std::process::exit(1);
+            }
+        }
+        held
+    } else {
         lease::wait_for_lease(
             &ledger,
             epoch,
@@ -1087,13 +1144,71 @@ async fn take_lease(
                 }
             },
         )
-        .await;
+        .await
+    };
     if let Err(e) = ledger.migrate().await {
         eprintln!("fleet: took the lease but could not migrate the ledger ({e}); letting it go");
         let _ = ledger.release_lease(epoch).await;
+        if let Some(witness) = witness {
+            let _ = witness.release(epoch).await;
+        }
         std::process::exit(1);
     }
     (ledger, held)
+}
+
+/// Wait at `witness` for the lease, asking only while this build can read the
+/// ledger it would run on: a newer active fleet may have migrated the primary,
+/// and the migration streams here.
+async fn take_from_witness(
+    ledger: &Ledger,
+    witness: &Witness,
+    epoch: Uuid,
+    terms: LeaseTerms,
+    status: &watch::Sender<RunState>,
+) -> lease::HeldLease {
+    witness::wait_for_witness_lease(
+        witness,
+        epoch,
+        terms,
+        || async move {
+            match ledger.compat().await {
+            Ok(ledger::Compat::Readable) => {
+                status.send_if_modified(|s| {
+                    let changed = s.phase != BootPhase::Standby;
+                    s.phase = BootPhase::Standby;
+                    changed
+                });
+                true
+            }
+            Ok(ledger::Compat::TooOld { needs, reads }) => {
+                if status.send_if_modified(|s| {
+                    let changed = s.phase != BootPhase::StandbyIncompatible;
+                    s.phase = BootPhase::StandbyIncompatible;
+                    changed
+                }) {
+                    eprintln!(
+                        "fleet: STANDBY CANNOT TAKE OVER — the ledger needs a fleet with migration \
+                         {needs}, this one reads up to {reads}; install the version the active \
+                         fleet runs (standby_incompatible)"
+                    );
+                }
+                false
+            }
+            Err(_) => false,
+            }
+        },
+        |reason, detail| match reason {
+            "held" => println!("fleet: standby — host {detail} holds the lease"),
+            "standby_behind" => eprintln!(
+                "fleet: STANDBY CANNOT TAKE OVER ON ITS OWN — the active fleet last reported this \
+                 host's database behind, so a failover could lose commits; a person promotes it"
+            ),
+            "unreachable" => eprintln!("fleet: standby — the witness is not reached ({detail})"),
+            other => eprintln!("fleet: standby — the witness refused the lease ({other})"),
+        },
+    )
+    .await
 }
 
 /// Reach the ledger at `url`, retrying until it answers. A ledger nobody has
@@ -1584,6 +1699,11 @@ fn spawn_shutdown_sequence(
                         // single fleet holds none, so nothing changes for it.
                         if let Err(e) = ledger.release_lease(epoch).await {
                             tracing::warn!("fleet: the active lease was not released: {e}");
+                        }
+                        if let Some(witness) = WITNESS.get()
+                            && let Err(e) = witness.release(epoch).await
+                        {
+                            tracing::warn!("fleet: the witness did not take the release: {e}");
                         }
                         true
                     }

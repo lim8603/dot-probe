@@ -179,6 +179,32 @@ impl Ledger {
             .await
     }
 
+    /// Promote this database when it is a standby: the fleet of a replicated pair
+    /// that took the lease writes its own database (TASK-193 §20 D-2). `true`
+    /// when it was promoted.
+    ///
+    /// # Errors
+    ///
+    /// Any database error, or a promotion that did not finish within 60 s.
+    pub async fn promote_if_standby(&self) -> Result<bool, sqlx::Error> {
+        let standby: bool = sqlx::query_scalar("SELECT pg_is_in_recovery()")
+            .fetch_one(self.pool())
+            .await?;
+        if !standby {
+            return Ok(false);
+        }
+        let promoted: bool = sqlx::query_scalar("SELECT pg_promote(true, 60)")
+            .fetch_one(self.pool())
+            .await?;
+        if promoted {
+            Ok(true)
+        } else {
+            Err(sqlx::Error::Protocol(
+                "pg_promote did not finish within 60 s".to_owned(),
+            ))
+        }
+    }
+
     /// Whether this build can read the ledger. One from before the `compat`
     /// table is read as readable.
     ///
