@@ -61,9 +61,10 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #230 | 2026-09-28 | TASK-197 A1 게이트 = 드릴 `r11c_rejoin.py` 개편 34/34(관제 A = 에이전트 서명 설치본 · 스캔 · 승인 · `Stage` · `Install` 개체값 · 감시자 판정 → `Exec` `db-rejoin` → 실 DB 되감기) · 업데이트가 개체값을 지우던 결함 수정 | — (본문 = project_state 최근 3) | session_2026-09-28_002.md |
 | #229 | 2026-09-28 | 에이전트 = 표준 동작만 가진 도구(ADR-083 · TASK-197) · A0 `Exec` · A1 옛 주 DB 판정을 감시자로(리뷰 2026-09-28 R1 · R4 해소) · §22 라이브 관제는 배경의 것 · 라이브 = 실물 로봇(ADR-082 D9) · REQ-018 | — (본문 = project_state 최근 3) | session_2026-09-28_001.md |
 | #228 | 2026-09-27 | 리뷰 005 처리(실결함 5 · 리스로 승격한 타임라인만 되감기) · 디자인 반입(34 회신) · B90 M4 콘솔 · 등록 신원 확인 · 승격이 시뮬레이터를 풂 · ADR-082 D8(솔루션 = 배경 하나 · 크로스맵 = 솔루션 사이 · 배경 ≠ 층) | — (본문 = project_state 최근 3) | session_2026-09-27_006.md |
-| #227 | 2026-09-27 | 리뷰 004 처리(짝의 리스 길이는 하나 · 감시자 입구 mTLS · 주석 흔적) · TASK-193 R11c 옛 주 DB 자동 복귀(에이전트 타임라인 판정 · 되감기 · Solution DB 역할 · `fleet_db_rejoined` · 드릴 30/30) · 에이전트 상태 파일 원자적 쓰기 · REQ-016 | — (본문 = project_state 최근 3) | session_2026-09-27_005.md |
+| #227 | 2026-09-27 | 리뷰 004 처리(짝의 리스 길이는 하나 · 감시자 입구 mTLS · 주석 흔적) · TASK-193 R11c 옛 주 DB 자동 복귀(에이전트 타임라인 판정 · 되감기 · Solution DB 역할 · `fleet_db_rejoined` · 드릴 30/30) · 에이전트 상태 파일 원자적 쓰기 · REQ-016 | `#230 하베스트 이관분` | session_2026-09-27_005.md |
 | #226 | 2026-09-27 | 디자인 반입(요청 33 · 32 맞춤 · 🧭 열셋) · 리뷰 003 처리(읽지 못한 주문 이중 정리 · 주석 · `serve` 없는 빌드) · TASK-193 R10b-2 관제 간 박동(드릴 13/13) · R11b 동기 목록 맞추기 · 전환 드릴 17/17 · 「DB 느리면 리스 잃음」 결함 · REQ-014 · 015 · B90 관제 짝 여럿 · R17 설명서(Master) | `#229 하베스트 이관분` | session_2026-09-27_004.md |
 | #225 | 2026-09-27 | TASK-193 R10 설계(§19 · R10a 지금 / R10b 감시자 리스는 R11 과 함께 · Master 승인) · R10a 멈춤 울타리(루프 박동 · 종료 코드 4) · 클라이언트 주소 둘(Solution · order-sim · 로봇 · 콘솔) · 드릴 `--builtin` 30/30 + 루프 멈춤 단계 · ADR-081 #225 개정(D8) | — (본문 = project_state 최근 3) | session_2026-09-27_003
 | #224 | 2026-09-27 | 리뷰 002 실결함 셋(승인 순서 · Solution 역할 인증서 `solution-client.crt` · 대기 표면 먼저 바인드) · TASK-193 R16 전환 알람 `fleet_failover`(드릴 23/23) · R15 K4 읽지 못한 주문 정리 API(`unreadable_record`) · 문자열 줄 이음 복구 · 디자인 요청 33 · REQ-013 | [#227 하베스트 이관분](#227-하베스트-이관분) | session_2026-09-27_002.md |
@@ -5152,3 +5153,19 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### AI 핸드오프 메모 — #226
 
 - **#226 (2026-09-27)** — 디자인 반입 `bb9166fd` · 리뷰 003 처리(`4d8c45d8` · `49509e76` · `610e1ab9`) · TASK-193 R10b-2(`a6595005` · 드릴 `2d1dba7b`) · R11b(`00e1072b` · 드릴 `e45bc67d`) · ADR-081 D9 #226 개정 · REQ-014(기준점 `2d1dba7b`) · REQ-015(`e45bc67d`). 모두 커밋 · 푸시(`[skip ci]`). **다음 = R11c**(옛 주 DB 복귀 — 에이전트가 `pg_rewind` → 안 되면 base backup · 버린 범위 기록 · 알람 · 게이트 = 전환 전후 `seq` 연속 · 유실 0 · 드릴 = `r11b_failover.py` 뒤에 이어 붙임) → **B90 설계**(관제 짝 여럿: Solution `FLEET_GRPC_URL` · 콘솔 `VITE_FLEET_WS_URL` 이 서버 전역 하나 → 솔루션 · 짝 · 주소를 Solution 원장 관계로 — 실사 후 제안, R9 전에) → R9 배포 문서 → **R17 `docs/manual/` 이중화 설명서**(Master #226). 드릴 = `python deploy/drills/r10b_votes.py` · `python deploy/drills/r11b_failover.py`(DB URL 은 `127.0.0.1` — `localhost` 는 Windows 에서 새 연결마다 2 s). 리뷰 클론 대기 = REQ-014 · REQ-015. 디자인 회신 대기 없음 · 구현 몫 = 31 · 32 · 33 · 🧭 열셋.
+
+## #230 하베스트 이관분
+
+> project_state 최근 3 세션 규칙(R1)으로 #230 에 옮긴 #227 원문.
+
+### 핵심 필드 「상태」 칸 — #227
+
+**#227(2026-09-27)**: B90 = Solution 전 스위트 429(`PROBE_REQUIRE_DB=1` · 90 s) · 규칙 15 · 가짜 관제 둘 라우팅 1(변이 확인) · fleet clippy · 인계 테스트 · fmt · tsc(생성 타입) — e2e · r10b/r11b 드릴은 재실행 안 함 / 리뷰 004 처리 = Solution 전 스위트(`PROBE_REQUIRE_DB=1`) · fleet lib 422 · `witness` 7 · `lease` 5 / R11c = fleet 전 스위트 554 · agent 158(`serve,insecure-plaintext`) · Solution 412(서브에이전트 · 99 s) · fmt · clippy 워크스페이스(기능 없음 · `--all-features`) `-D warnings` · tsc · eslint · vitest 381 · 드릴 `r11c_rejoin.py` 30/30
+
+### 현재 작업 스트림 — #227
+
+- **#227** — 리뷰 004(GPT-6 · REQ-014) 실결함 셋: R1 `eb18ea34`(짝의 리스 길이 불일치 — 감시자 재시작 없이도 짧은 길이의 대기가 활성이 버티는 동안 청할 수 있었다 · 박동이 길이를 싣고 감시자는 `0088` 에 보유자 길이 · 다른 길이의 다른 호스트엔 끊긴 리스를 안 줌) · R2 `11ee55f8`(클라이언트 CA 없는 TLS 에선 감시자를 열지 않음) · R3 `d608f03b`(주석 흔적 27줄) · **TASK-193 R11c** 설계 C1~C6(Master 「승인」) → `f5501589` 에이전트 상태 파일 원자적 쓰기(Master 「sqlite?」 질문에서 발견) · `83a082a4` 에이전트 복귀(`SetDatabaseRole` · `dbrole` · `dbwatch`) · `3c90edb8` 관제 `0007_db_rejoins` · `fleet_db_rejoined` · `453d9fc2` Solution `0089` · `PUT /fleet-pairs/{id}/databases`(서브에이전트) · 드릴 `b066fdc2` 30/30 · REQ-016 · **B90**(실사 · 설계 · Master 방향 → ADR-082 · M3 `68d10051` · M1 `8f680b9b`(서브에이전트 + 「키 빠지면 유지」 수정 · 짝 칸 main/backup — Master) · `01faa04b` 라이브 관제 변경 · M2 `c43dabd9` · 결함 `5261cf67` 빈 명단 `InitFleet`) · 디자인 요청 34. 〔함정〕 `docker stop` 기본 SIGTERM 은 PostgreSQL 의 smart 종료라 사라진 대기를 기다리는 세션이 끝나기를 기다린다 → `--signal SIGINT` · Bash 에서 `cat > 파일` 뒤 heredoc 을 다른 명령에 주면 `cat` 이 멈춘다 · 부분 스테이징 blob 은 `sys.stdout.buffer` 로(텍스트 출력은 CRLF).
+
+### AI 핸드오프 메모 — #227
+
+- **#227 (2026-09-27)** — 리뷰 004 처리(`eb18ea34` · `11ee55f8` · `d608f03b`) · TASK-193 R11c Done(`f5501589` · `83a082a4` · `3c90edb8` · `453d9fc2` · 드릴 `b066fdc2`) · REQ-016(기준점 `b066fdc2`) · **B90 = ADR-082**(솔루션이 관제 설치본을 고르고 이중화를 켜면 백업 + 메인 · 짝 기록은 설치본 둘의 것 한 벌 · 한 관제에 Running 하나) M3 `68d10051` · M1 `8f680b9b` · `01faa04b` · M2 `c43dabd9` · 결함 `5261cf67` · 디자인 요청 34. 모두 커밋 · 푸시(`[skip ci]`). **다음 = B90 M4 콘솔**(요청 34 회신 반입 뒤 — 솔루션 다이얼로그 관제 · 이중화 · 메인 · 층 전환 · `generated.ts` 에 새 칸 있음) · **M5 드릴**(관제 둘 · 솔루션 둘 · `r10b_votes.py` · `r11b_failover.py` 는 짝 칸 이름만 바꿨고 재실행 안 함) · **e2e 재확인**(로봇 없는 솔루션도 이제 `InitFleet` 을 보냄) → R9 → R17. 테스트 DB 는 옛 0090 체크섬 때문에 다시 만들었다(개발 DB 는 89 까지 — 새 0090 이 짝 칸 이름을 바꾼다). 리뷰 클론 대기 = REQ-015 · REQ-016(B90 코드는 REQ-017 로 보낼 것). 디자인 회신 대기 = 34.
