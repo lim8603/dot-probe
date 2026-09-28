@@ -1199,6 +1199,7 @@
       "chargers_enough": "Charger count",
       "payload_handling_covered": "Payload handling covered",
       "battery_swap_enough": "Spare batteries",
+      "live_fleet": "Live fleet",
       "route_connected": "Route graph connected",
       "links_unique": "One link per node pair",
       "link_speed_positive": "Link speed > 0",
@@ -1247,6 +1248,9 @@
       },
       "battery_swap_enough": {
         "pass": "The swap stations hold enough spares for the robots' battery cycle"
+      },
+      "live_fleet": {
+        "pass": "The chosen fleet becomes this background's live fleet"
       },
       "links_unique": {
         "pass": "One link per node pair"
@@ -2356,7 +2360,10 @@
   },
   "server": {
     "gate": {
-      "job_templates_without_steps": "{{count}} job template(s) without a step the fleet can run: {{names}} — add at least one step so orders can use it"
+      "job_templates_without_steps": "{{count}} job template(s) without a step the fleet can run: {{names}} — add at least one step so orders can use it",
+      "live_fleet_inherited": "Takes fleet {{fleet}} from the live solution {{solution}}",
+      "live_fleet_default": "Runs on the default fleet (server setting)",
+      "live_fleet_reserved": "{{host}} is the live fleet of background {{background}} ({{solution}}) — choose another fleet"
     }
   }
 }

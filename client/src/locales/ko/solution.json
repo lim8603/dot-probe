@@ -1199,6 +1199,7 @@
       "chargers_enough": "충전기 수",
       "payload_handling_covered": "운반물 적재 방식 커버",
       "battery_swap_enough": "예비 배터리 수",
+      "live_fleet": "라이브 관제",
       "route_connected": "경로 그래프 연결",
       "links_unique": "노드쌍당 링크 하나",
       "link_speed_positive": "링크 속도 > 0",
@@ -1247,6 +1248,9 @@
       },
       "battery_swap_enough": {
         "pass": "교체장치의 예비 배터리가 로봇 주기에 충분합니다"
+      },
+      "live_fleet": {
+        "pass": "고른 관제가 이 배경의 라이브 관제가 됩니다"
       },
       "links_unique": {
         "pass": "같은 노드쌍에 링크가 하나씩입니다"
@@ -2356,7 +2360,10 @@
   },
   "server": {
     "gate": {
-      "job_templates_without_steps": "단계가 없는 작업양식 {{count}}개: {{names}} — 관제가 실행할 단계를 하나 이상 넣어야 이 작업양식으로 주문을 받을 수 있습니다"
+      "job_templates_without_steps": "단계가 없는 작업양식 {{count}}개: {{names}} — 관제가 실행할 단계를 하나 이상 넣어야 이 작업양식으로 주문을 받을 수 있습니다",
+      "live_fleet_inherited": "지금 라이브 {{solution}}의 관제 {{fleet}}를 물려받습니다",
+      "live_fleet_default": "기본 관제(서버 설정)에서 돕니다",
+      "live_fleet_reserved": "{{host}}는 {{background}} 배경의 라이브 관제입니다({{solution}}) — 다른 관제를 고르세요"
     }
   }
 }

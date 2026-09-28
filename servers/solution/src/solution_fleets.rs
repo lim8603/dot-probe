@@ -329,10 +329,36 @@ async fn pair_for(
 
 /// A live solution that names an install, as a refusal words it.
 #[derive(sqlx::FromRow)]
-struct LiveOwner {
-    solution: String,
-    background: String,
-    host: String,
+pub struct LiveOwner {
+    pub solution: String,
+    pub background: String,
+    /// The install's host.
+    pub host: String,
+}
+
+/// The live solution other than `solution` that names `install`, if any.
+///
+/// # Errors
+///
+/// A database error.
+pub async fn live_owner(
+    conn: &mut PgConnection,
+    solution: Option<Uuid>,
+    install: Uuid,
+) -> ApiResult<Option<LiveOwner>> {
+    Ok(sqlx::query_as::<_, LiveOwner>(
+        "SELECT s.name AS solution, m.name AS background, i.host_name AS host
+           FROM solutions s
+           JOIN maps m ON m.id = s.map_id
+           JOIN sw_instances i ON i.id = $2
+          WHERE s.lifecycle = 'live' AND s.id IS DISTINCT FROM $1
+            AND $2 IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+          LIMIT 1",
+    )
+    .bind(solution)
+    .bind(install)
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// Refuses `installs` — `(field, install)` — when a live solution other than
@@ -360,20 +386,7 @@ async fn live_reserved(
     installs: &[(&str, Uuid)],
 ) -> ApiResult<Option<ApiError>> {
     for &(field, install) in installs {
-        let owner = sqlx::query_as::<_, LiveOwner>(
-            "SELECT s.name AS solution, m.name AS background, i.host_name AS host
-               FROM solutions s
-               JOIN maps m ON m.id = s.map_id
-               JOIN sw_instances i ON i.id = $2
-              WHERE s.lifecycle = 'live' AND s.id IS DISTINCT FROM $1
-                AND $2 IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
-              LIMIT 1",
-        )
-        .bind(solution)
-        .bind(install)
-        .fetch_optional(&mut *conn)
-        .await?;
-        if let Some(owner) = owner {
+        if let Some(owner) = live_owner(conn, solution, install).await? {
             return Ok(Some(refused(
                 "fleet_live_reserved",
                 format!(
@@ -391,6 +404,31 @@ async fn live_reserved(
         }
     }
     Ok(None)
+}
+
+/// The fleet installs `solution` goes live with, under [`lock`]: those of the live
+/// solution it displaces (`displaced`), or for a first live solution its own
+/// choice, which no forced promotion makes another background's live fleet.
+///
+/// # Errors
+///
+/// `fleet_live_reserved` (409), or a database error.
+pub async fn live_fleet(
+    conn: &mut PgConnection,
+    solution: Uuid,
+    displaced: Option<(Option<Uuid>, Option<Uuid>)>,
+) -> ApiResult<(Option<Uuid>, Option<Uuid>)> {
+    if let Some(fleet) = displaced {
+        return Ok(fleet);
+    }
+    let (main, backup): (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "SELECT fleet_sw_instance_id, fleet_backup_sw_instance_id FROM solutions WHERE id = $1",
+    )
+    .bind(solution)
+    .fetch_one(&mut *conn)
+    .await?;
+    check_live_reserved(conn, Some(solution), &fields(main, backup)).await?;
+    Ok((main, backup))
 }
 
 /// `(field, install)` of a choice, as [`check_live_reserved`] reads it.

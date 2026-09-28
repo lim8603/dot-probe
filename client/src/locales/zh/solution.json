@@ -1199,6 +1199,7 @@
       "chargers_enough": "充电器数量",
       "payload_handling_covered": "载荷搬运方式覆盖",
       "battery_swap_enough": "备用电池数",
+      "live_fleet": "实机调度",
       "route_connected": "路径图连通",
       "links_unique": "每对节点一条链路",
       "link_speed_positive": "链路速度 > 0",
@@ -1247,6 +1248,9 @@
       },
       "battery_swap_enough": {
         "pass": "换电站的备用电池足以覆盖机器人的电池周期"
+      },
+      "live_fleet": {
+        "pass": "所选调度成为该背景的实机调度"
       },
       "links_unique": {
         "pass": "每对节点只有一条链路"
@@ -2356,7 +2360,10 @@
   },
   "server": {
     "gate": {
-      "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单"
+      "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
+      "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的调度 {{fleet}}",
+      "live_fleet_default": "在默认调度（服务器设置）上运行",
+      "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度"
     }
   }
 }

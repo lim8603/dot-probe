@@ -64,6 +64,7 @@ pub const ROBOTS_FIT_NODES: &str = "robots_fit_nodes";
 pub const CHARGERS_ENOUGH: &str = "chargers_enough";
 pub const PAYLOAD_HANDLING_COVERED: &str = "payload_handling_covered";
 pub const BATTERY_SWAP_ENOUGH: &str = "battery_swap_enough";
+pub const LIVE_FLEET: &str = "live_fleet";
 pub const ROUTE_CONNECTED: &str = "route_connected";
 pub const LINKS_UNIQUE: &str = "links_unique";
 pub const LINK_SPEED_POSITIVE: &str = "link_speed_positive";
@@ -87,8 +88,8 @@ pub const CONTRACT: &str = "contract";
 /// Everything the gate knows how to record, in display order.
 ///
 /// The field checks are evaluated in `gate_checks`, the geometry checks in
-/// `gate_geometry`, and `route_connected`, `background_assembles` and
-/// `pins_resolve` in `solutions::evaluate_gate`. `replay`, `benchmark` and
+/// `gate_geometry`, and `live_fleet`, `route_connected`, `background_assembles`
+/// and `pins_resolve` in `solutions::evaluate_gate`. `replay`, `benchmark` and
 /// `contract` are recorded `skipped` until the simulation engines exist.
 pub const CATALOG: &[CheckSpec] = &[
     spec_of(
@@ -116,6 +117,7 @@ pub const CATALOG: &[CheckSpec] = &[
         GateGroup::Composition,
         GateSeverity::Advisory,
     ),
+    spec_of(LIVE_FLEET, GateGroup::Composition, GateSeverity::Blocking),
     spec_of(
         ROUTE_CONNECTED,
         GateGroup::RouteGraph,
@@ -216,8 +218,24 @@ pub mod detail_codes {
     /// `names`.
     pub const JOB_TEMPLATES_WITHOUT_STEPS: &str = "gate.job_templates_without_steps";
 
+    /// A passed `live_fleet`: the promotion takes the displaced live solution's
+    /// fleet. Params: `solution`, `fleet` (its host names).
+    pub const LIVE_FLEET_INHERITED: &str = "gate.live_fleet_inherited";
+
+    /// A passed `live_fleet`: the live solution will run on the default fleet.
+    pub const LIVE_FLEET_DEFAULT: &str = "gate.live_fleet_default";
+
+    /// A failed `live_fleet`: the chosen install is another background's live
+    /// fleet. Params: `host`, `solution`, `background`.
+    pub const LIVE_FLEET_RESERVED: &str = "gate.live_fleet_reserved";
+
     /// Every code above.
-    pub const ALL: &[&str] = &[JOB_TEMPLATES_WITHOUT_STEPS];
+    pub const ALL: &[&str] = &[
+        JOB_TEMPLATES_WITHOUT_STEPS,
+        LIVE_FLEET_INHERITED,
+        LIVE_FLEET_DEFAULT,
+        LIVE_FLEET_RESERVED,
+    ];
 }
 
 /// One recorded check: one element of `promotion_gates.checks`.
@@ -270,6 +288,23 @@ impl CheckResult {
             detail_code: Some(code.to_owned()),
             detail_params: Some(params),
             ..Self::failed(key, fallback)
+        }
+    }
+
+    /// A pass that says something worth reading — what the promotion will do —
+    /// as a message code with its params and an English `fallback` (ADR-076).
+    #[must_use]
+    pub fn passed_with_code(
+        key: &'static str,
+        code: &'static str,
+        params: serde_json::Value,
+        fallback: impl Into<String>,
+    ) -> Self {
+        Self {
+            detail: Some(fallback.into()),
+            detail_code: Some(code.to_owned()),
+            detail_params: Some(params),
+            ..Self::passed(key)
         }
     }
 

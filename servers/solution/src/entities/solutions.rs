@@ -2104,10 +2104,11 @@ async fn evaluate_gate(
 )> {
     // The layout checks share one overlay read; the pin checks are independent
     // reads, so they run concurrently.
-    let (layout, sw_pins_ok, (pins, pins_ok)) = tokio::try_join!(
+    let (layout, sw_pins_ok, (pins, pins_ok), fleet) = tokio::try_join!(
         layout_checks(state, current, id),
         sw_pins_exist(state, current.sw_package_ids.as_ref()),
-        promotion_pins_for(state, current)
+        promotion_pins_for(state, current),
+        live_fleet_check(state, current)
     )?;
     let LayoutVerdict {
         route,
@@ -2127,6 +2128,7 @@ async fn evaluate_gate(
         )
     };
     checks.extend([
+        fleet,
         route,
         assembly,
         pins_check,
@@ -2139,6 +2141,75 @@ async fn evaluate_gate(
     // failure's detail stays on record next to the reason.
     gate_catalog::apply_waivers(&mut checks, &waivers_of(current));
     Ok((checks, assembled, pins))
+}
+
+/// `live_fleet`: the fleet the promotion leaves this background's live solution on.
+/// A new version takes the displaced live solution's fleet; a first live solution
+/// keeps its draft's choice, which must not be another background's live fleet,
+/// and without one runs on the default fleet. See ADR-082.
+async fn live_fleet_check(state: &AppState, current: &Solution) -> ApiResult<CheckResult> {
+    let displaced: Option<(String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT name, fleet_sw_instance_id, fleet_backup_sw_instance_id FROM solutions
+          WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2",
+    )
+    .bind(current.map_id)
+    .bind(current.id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (main, backup) = displaced.as_ref().map_or(
+        (
+            current.fleet_sw_instance_id,
+            current.fleet_backup_sw_instance_id,
+        ),
+        |(_, main, backup)| (*main, *backup),
+    );
+    if main.is_none() {
+        return Ok(CheckResult::passed_with_code(
+            gate_catalog::LIVE_FLEET,
+            gate_catalog::detail_codes::LIVE_FLEET_DEFAULT,
+            serde_json::json!({}),
+            "the live solution runs on the default fleet",
+        ));
+    }
+    let mut conn = state.pool.acquire().await?;
+    if let Some((solution, ..)) = displaced {
+        let hosts: Vec<String> = sqlx::query_scalar(
+            "SELECT host_name FROM sw_instances WHERE id = ANY($1)
+              ORDER BY id = $2 DESC",
+        )
+        .bind(main.into_iter().chain(backup).collect::<Vec<_>>())
+        .bind(main)
+        .fetch_all(&mut *conn)
+        .await?;
+        let fleet = hosts.join(" / ");
+        return Ok(CheckResult::passed_with_code(
+            gate_catalog::LIVE_FLEET,
+            gate_catalog::detail_codes::LIVE_FLEET_INHERITED,
+            serde_json::json!({ "solution": solution, "fleet": fleet }),
+            format!("takes fleet {fleet} from the live solution {solution}"),
+        ));
+    }
+    for install in main.into_iter().chain(backup) {
+        if let Some(owner) =
+            crate::solution_fleets::live_owner(&mut conn, Some(current.id), install).await?
+        {
+            return Ok(CheckResult::failed_with_code(
+                gate_catalog::LIVE_FLEET,
+                gate_catalog::detail_codes::LIVE_FLEET_RESERVED,
+                serde_json::json!({
+                    "host": owner.host,
+                    "solution": owner.solution,
+                    "background": owner.background,
+                }),
+                format!(
+                    "{} is the live fleet of background {} (solution {}) — choose another fleet \
+                     install",
+                    owner.host, owner.background, owner.solution
+                ),
+            ));
+        }
+    }
+    Ok(CheckResult::passed(gate_catalog::LIVE_FLEET))
 }
 
 /// Promote: evaluate the gate catalogue server-side, persist the gate record,
@@ -2279,7 +2350,12 @@ async fn switch_live(
     .fetch_optional(&mut **tx)
     .await?;
     let displaced = displaced_row.map(|(id, ..)| id);
-    let inherited = displaced_row.map(|(_, main, backup)| (main, backup));
+    let (main, backup) = crate::solution_fleets::live_fleet(
+        tx,
+        current.id,
+        displaced_row.map(|(_, main, backup)| (main, backup)),
+    )
+    .await?;
     // Live has no simulators (ADR-070): the two it was simulated with are let go, so
     // the next solution can use them.
     let promoted = sqlx::query_as::<_, Solution>(
@@ -2288,8 +2364,7 @@ async fn switch_live(
             protocol_pins = $2, world_pack_hash = COALESCE($3, world_pack_hash),
             work_instruction_pins = $4, job_template_pins = $5,
             sw_release_pins = $6,
-            fleet_sw_instance_id = CASE WHEN $7 THEN $8 ELSE fleet_sw_instance_id END,
-            fleet_backup_sw_instance_id = CASE WHEN $7 THEN $9 ELSE fleet_backup_sw_instance_id END,
+            fleet_sw_instance_id = $7, fleet_backup_sw_instance_id = $8,
             version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING *",
@@ -2300,18 +2375,11 @@ async fn switch_live(
     .bind(&pins.work_instruction)
     .bind(&pins.job_template)
     .bind(&pins.sw_release)
-    .bind(inherited.is_some())
-    .bind(inherited.and_then(|(main, _)| main))
-    .bind(inherited.and_then(|(_, backup)| backup))
+    .bind(main)
+    .bind(backup)
     .fetch_one(&mut **tx)
     .await?;
-    crate::solution_fleets::settle(
-        tx,
-        promoted.id,
-        promoted.fleet_sw_instance_id,
-        promoted.fleet_backup_sw_instance_id,
-    )
-    .await?;
+    crate::solution_fleets::settle(tx, promoted.id, main, backup).await?;
     // The operational overrides follow the site, not the solution row
     // (ADR-068): a repair that is not finished is still not finished under the new
     // design, so the incoming live solution inherits what the outgoing one had
@@ -2344,7 +2412,7 @@ async fn switch_live(
             "fleet": {
                 "main": promoted.fleet_sw_instance_id,
                 "backup": promoted.fleet_backup_sw_instance_id,
-                "inherited": inherited.is_some(),
+                "inherited": displaced.is_some(),
             },
         }),
         ip.0.as_deref(),

@@ -1201,3 +1201,92 @@ async fn a_live_solution_cannot_take_another_backgrounds_live_fleet() {
     assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
     assert_eq!(refusal(&refused), ("fleet_live_reserved", "backup"));
 }
+
+/// `POST /solutions/{id}/promote`, forced or not, as the server answers it.
+async fn try_promote(fx: &Fixture, sol: &Value, force: bool) -> (StatusCode, Value) {
+    let body = if force {
+        json!({ "force_approved": true, "force_reason": "fleet rules under test" })
+    } else {
+        json!({})
+    };
+    send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{}/promote", id_of(sol)),
+        Some(body),
+    )
+    .await
+}
+
+/// The `live_fleet` check of a promotion outcome.
+fn live_fleet(outcome: &Value) -> Value {
+    outcome["gate"]["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .find(|c| c["key"] == "live_fleet")
+        .cloned()
+        .unwrap_or_else(|| panic!("no live_fleet check: {outcome}"))
+}
+
+/// Rule 7 at the gate: `live_fleet` says which fleet a promotion leaves the
+/// background on — the displaced live solution's, the draft's own choice for a
+/// first live solution, or the default fleet — and fails a first live solution
+/// whose draft names another background's live fleet, which no force gets past.
+#[tokio::test]
+async fn the_gate_names_the_fleet_a_promotion_leaves_live() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let other_map = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, main_host) = seed_fleet(&fx, "fleet-main").await;
+    let (sim_fleet, _) = seed_fleet(&fx, "fleet-sim").await;
+
+    let first = created(&fx, body(map_id, sims, Some(main_fleet), None)).await;
+    let (status, outcome) = try_promote(&fx, &first, false).await;
+    assert_eq!(status, StatusCode::OK, "{outcome}");
+    let check = live_fleet(&outcome);
+    assert_eq!(check["status"], "passed", "{check}");
+    assert!(check.get("detail_code").is_none(), "{check}");
+    let live = promote(&fx, &first).await;
+
+    let (_, outcome) = try_promote(&fx, &clone(&fx, &live).await, false).await;
+    let check = live_fleet(&outcome);
+    assert_eq!(check["status"], "passed", "{check}");
+    assert_eq!(check["detail_code"], "gate.live_fleet_inherited");
+    assert_eq!(check["detail_params"]["solution"], live["name"]);
+    assert_eq!(check["detail_params"]["fleet"], json!(main_host));
+
+    let on_default = created(&fx, body(other_map, sims, None, None)).await;
+    let (_, outcome) = try_promote(&fx, &on_default, false).await;
+    assert_eq!(
+        live_fleet(&outcome)["detail_code"],
+        "gate.live_fleet_default"
+    );
+
+    let on_live_fleet = created(&fx, body(other_map, sims, Some(sim_fleet), None)).await;
+    sqlx::query("UPDATE solutions SET fleet_sw_instance_id = $2 WHERE id = $1::uuid")
+        .bind(id_of(&on_live_fleet))
+        .bind(main_fleet)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, outcome) = try_promote(&fx, &on_live_fleet, false).await;
+    assert_eq!(status, StatusCode::OK, "{outcome}");
+    assert_eq!(outcome["promoted"], false);
+    let check = live_fleet(&outcome);
+    assert_eq!(check["status"], "failed", "{check}");
+    assert_eq!(check["detail_code"], "gate.live_fleet_reserved");
+    assert_eq!(check["detail_params"]["host"], json!(main_host));
+    let (status, refused) = try_promote(&fx, &on_live_fleet, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["reason_code"], "fleet_live_reserved");
+    let (_, row) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{}", id_of(&on_live_fleet)),
+        None,
+    )
+    .await;
+    assert_eq!(row["lifecycle"], "draft");
+}

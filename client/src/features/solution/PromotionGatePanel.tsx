@@ -333,7 +333,8 @@ export default function PromotionGatePanel({
     const statusWord = t(`gate.status.${status}`);
     switch (status) {
       case 'passed':
-        return t(`gate.results.${row.key}.pass`, { defaultValue: statusWord });
+        // A pass may say what the promotion will do, such as which fleet it runs on.
+        return detail ?? t(`gate.results.${row.key}.pass`, { defaultValue: statusWord });
       case 'waived':
         // Both the failure detail and the waiver reason: what was overlooked is the record.
         return [detail, waiver_reason ? t('gate.waiverReason', { reason: waiver_reason }) : null]
