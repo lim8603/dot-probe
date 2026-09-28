@@ -67,6 +67,7 @@ impl Pair {
                 fleet_epoch: epoch.to_string(),
                 host: host.to_owned(),
                 ttl_ms: u32::try_from(ttl.as_millis()).unwrap(),
+                own_db: None,
             })
             .await
             .expect("claim")
@@ -82,6 +83,8 @@ impl Pair {
                 host: host.to_owned(),
                 ttl_ms: u32::try_from(TTL.as_millis()).unwrap(),
                 standby_db: standby as i32,
+                own_db: None,
+                acked_notices: Vec::new(),
             })
             .await
             .expect("renew")

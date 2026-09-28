@@ -23,7 +23,6 @@
 
 #![deny(missing_docs)]
 
-pub mod dbrole;
 pub mod discovery;
 pub mod enrollment;
 #[cfg(feature = "serve")]
@@ -46,8 +45,6 @@ pub mod trust;
 
 #[cfg(feature = "serve")]
 pub mod control;
-#[cfg(feature = "serve")]
-pub mod dbwatch;
 #[cfg(feature = "serve")]
 pub mod mdns;
 #[cfg(feature = "serve")]

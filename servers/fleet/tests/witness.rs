@@ -51,6 +51,8 @@ struct Script {
     grant_renewals: bool,
     claims: usize,
     standby_reports: Vec<i32>,
+    /// Own-database reports a standby sent while it did not claim.
+    database_reports: usize,
 }
 
 #[derive(Clone, Default)]
@@ -67,6 +69,7 @@ fn answer(granted: bool, reason: &str) -> Response<pb::LeaseAnswer> {
         } else {
             reason.to_owned()
         },
+        notices: Vec::new(),
     })
 }
 
@@ -95,6 +98,14 @@ impl FleetWitnessService for StandIn {
         _: Request<pb::ReleaseLeaseRequest>,
     ) -> Result<Response<pb::LeaseAnswer>, Status> {
         Ok(answer(true, ""))
+    }
+
+    async fn report_database(
+        &self,
+        _: Request<pb::ReportDatabaseRequest>,
+    ) -> Result<Response<pb::LeaseAnswer>, Status> {
+        self.0.lock().unwrap().database_reports += 1;
+        Ok(answer(false, ""))
     }
 }
 
@@ -167,6 +178,7 @@ async fn a_fleet_claims_only_when_ready_and_waits_out_refusals() {
                     let ready = *ready.lock().unwrap();
                     async move { ready }
                 },
+                || async { None },
                 move |reason, _| heard.lock().unwrap().push(reason.to_owned()),
             )
             .await
@@ -174,6 +186,10 @@ async fn a_fleet_claims_only_when_ready_and_waits_out_refusals() {
     };
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(stand_in.0.lock().unwrap().claims, 0, "not ready: no claim");
+    assert!(
+        stand_in.0.lock().unwrap().database_reports > 0,
+        "not ready, it reports its own database instead"
+    );
 
     *ready.lock().unwrap() = true;
     tokio::time::sleep(Duration::from_millis(700)).await;
@@ -218,6 +234,8 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
                     witness: &witness,
                     peers: None,
                     guard: None,
+                    promoted: false,
+                    notices: None,
                 },
                 &ledger,
                 Uuid::new_v4(),
@@ -255,6 +273,8 @@ async fn the_holder_reports_its_standby_and_loses_the_lease_when_refused_or_unhe
                     witness: &witness,
                     peers: None,
                     guard: None,
+                    promoted: false,
+                    notices: None,
                 },
                 &ledger,
                 Uuid::new_v4(),
@@ -315,6 +335,8 @@ fn keep(pair: &Pair, ledger: &Ledger) -> tokio::task::JoinHandle<LeaseLost> {
                 witness: &witness,
                 peers: Some(&peers),
                 guard: None,
+                promoted: false,
+                notices: None,
             },
             &ledger,
             Uuid::new_v4(),
@@ -434,6 +456,8 @@ async fn a_slow_database_does_not_cost_the_lease() {
                 witness: &witness,
                 peers: None,
                 guard: Some(&guard),
+                promoted: false,
+                notices: None,
             },
             &ledger,
             Uuid::new_v4(),

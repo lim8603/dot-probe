@@ -119,8 +119,19 @@ pub async fn prepare(
         return Err(ExecError::Invalid("package_name is required".to_owned()));
     }
     let timeout = timeout_of(command.timeout_secs)?;
-    let relative = safe_entry_path(&command.path)?;
     let entry = entry.ok_or_else(|| ExecError::Unknown(package.to_owned()))?;
+    // An empty path is the package's own executable, so a caller need not know its name on
+    // this host's OS.
+    let relative = if command.path.trim().is_empty() {
+        entry
+            .working_dir
+            .as_deref()
+            .and_then(|dir| entry.executable.strip_prefix(dir).ok())
+            .map(Path::to_path_buf)
+            .ok_or_else(|| ExecError::Invalid("the package has no executable to run".to_owned()))?
+    } else {
+        safe_entry_path(&command.path)?
+    };
     let unverified = |reason: String| ExecError::Unverified {
         package: package.to_owned(),
         reason,
@@ -162,19 +173,19 @@ pub async fn prepare(
         .map_err(|e: TrustError| unverified(e.to_string()))?;
 
     let shipped = archive_entry(&artifact, &relative).map_err(|reason| ExecError::NotShipped {
-        path: command.path.clone(),
+        path: relative.display().to_string(),
         reason,
     })?;
     let file = version_dir.join(&relative);
     let on_disk = tokio::fs::read(&file)
         .await
         .map_err(|e| ExecError::NotShipped {
-            path: command.path.clone(),
+            path: relative.display().to_string(),
             reason: format!("cannot read {}: {e}", file.display()),
         })?;
     if trust::sha256_hex(&on_disk) != trust::sha256_hex(&shipped) {
         return Err(ExecError::NotShipped {
-            path: command.path.clone(),
+            path: relative.display().to_string(),
             reason: "the file changed after the install".to_owned(),
         });
     }

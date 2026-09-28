@@ -123,12 +123,6 @@ service AgentControlService {
   // What the OS time service says.
   rpc GetTimeStatus(GetTimeStatusRequest) returns (TimeReply);
 
-  // This host's ledger database in a fleet pair that keeps a database per host. The agent
-  // keeps the role across its own restart and watches the two databases without the
-  // server: when both are primaries and the other one's timeline is past this one's, this
-  // one is the old primary and is rewound onto the other as its standby (ADR-081 D9).
-  rpc SetDatabaseRole(DatabaseRoleRequest) returns (DatabaseRoleReply);
-
   // Runs a file shipped inside an installed release and streams what it prints (ADR-083).
   // Only a file of the signed release runs: the path is relative to the installed version's
   // folder, and the file must still match the same entry of the signed artifact byte for
@@ -142,7 +136,8 @@ service AgentControlService {
 message ExecCommand {
   probe.common.MessageEnvelope envelope = 1;
   string package_name = 2;
-  // As the entry is named in the release archive, relative to the version's folder.
+  // As the entry is named in the release archive, relative to the version's folder;
+  // empty runs the package's own executable, whatever its name on the host's OS.
   // `.ps1` runs under PowerShell (`-File`) and `.sh` under `sh`; anything else runs as is.
   string path = 3;
   // Passed as separate arguments, never through a shell.
@@ -168,39 +163,6 @@ message ExecEnd {
   bool truncated = 3;
   // Why the run did not complete normally; empty when it did.
   string error = 4;
-}
-
-message DatabaseRoleRequest {
-  probe.common.MessageEnvelope envelope = 1;
-  // This host's database, as the other host reaches it (a PostgreSQL URL). Empty ends the
-  // role: the agent stops watching.
-  string local_url = 2;
-  // The other host's database, reachable from here: the source of a rewind and the
-  // primary this one streams from afterwards.
-  string peer_url = 3;
-  DatabaseControl control = 4;
-}
-
-// How this host's database is stopped, started, rewound and copied. Each command is a
-// program and its arguments; empty takes the default (`pg_ctl`, `pg_rewind`,
-// `pg_basebackup` from `bin_dir`). `{data_dir}`, `{peer_url}` and `{bin_dir}` are filled
-// in. A rewind or copy must leave the database a standby of `peer_url` when it starts.
-message DatabaseControl {
-  repeated string stop = 1;
-  repeated string start = 2;
-  repeated string rewind = 3;
-  repeated string basebackup = 4;
-  // Empty: the database's own `data_directory`.
-  string data_dir = 5;
-  // Empty: found on PATH.
-  string bin_dir = 6;
-}
-
-// `ok` false carries the reason (the role could not be kept on disk, a URL is not one).
-message DatabaseRoleReply {
-  probe.common.MessageEnvelope envelope = 1;
-  bool ok = 2;
-  string reason = 3;
 }
 
 message TimeRoleRequest {

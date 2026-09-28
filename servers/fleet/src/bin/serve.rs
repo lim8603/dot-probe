@@ -981,6 +981,14 @@ static WITNESS: std::sync::OnceLock<Witness> = std::sync::OnceLock::new();
 /// keeper drives it, and the fleet loop raises its alarm once it runs.
 static SYNC_GUARD: std::sync::OnceLock<SyncGuard> = std::sync::OnceLock::new();
 
+/// Where a replicated pair's active fleet takes the witness's notices from its
+/// renewals to the fleet loop's alarms and back.
+static NOTICES: std::sync::OnceLock<witness::NoticeDesk> = std::sync::OnceLock::new();
+
+/// Whether this run promoted its database when it took a replicated pair's lease;
+/// every renewal says so, and the witness settles the lease on the first.
+static PROMOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The witness of a replicated pair: `FLEET_PAIR_ID` at Solution's fleet-signal
 /// surface (`FLEET_SOLUTION_SIGNAL_ADDR`).
 fn witness_from_env(terms: LeaseTerms) -> Result<Witness, String> {
@@ -1143,6 +1151,8 @@ fn spawn_lease_keeper(
                         witness,
                         peers: peers.as_ref(),
                         guard: SYNC_GUARD.get(),
+                        promoted: PROMOTED.load(std::sync::atomic::Ordering::Acquire),
+                        notices: Some(NOTICES.get_or_init(witness::NoticeDesk::default)),
                     },
                     &keeper,
                     epoch,
@@ -1184,7 +1194,10 @@ async fn take_lease(
     let held = if let Some(witness) = witness {
         let held = take_from_witness(&ledger, witness, epoch, terms, status, votes).await;
         match ledger.promote_if_standby().await {
-            Ok(true) => println!("fleet: promoted this host's ledger database to primary"),
+            Ok(true) => {
+                PROMOTED.store(true, std::sync::atomic::Ordering::Release);
+                println!("fleet: promoted this host's ledger database to primary");
+            }
             Ok(false) => {}
             Err(e) => {
                 eprintln!(
@@ -1206,7 +1219,6 @@ async fn take_lease(
             let _ = witness.release(epoch).await;
             std::process::exit(1);
         }
-        promoted_by_lease(&ledger, epoch, &held, witness, false).await;
         held
     } else {
         lease::wait_for_lease(
@@ -1246,43 +1258,7 @@ async fn take_lease(
         }
         std::process::exit(1);
     }
-    if let Some(witness) = witness {
-        promoted_by_lease(&ledger, epoch, &held, witness, true).await;
-    }
     (ledger, held)
-}
-
-/// Record in a replicated pair's database that this run's lease wrote its
-/// timeline, so the other host's agent may rewind its old primary onto it. A
-/// ledger without the table yet is recorded after the migration (`migrated`);
-/// a fleet that cannot record lets the lease go, since the other host's
-/// database would then never rejoin.
-async fn promoted_by_lease(
-    ledger: &Ledger,
-    epoch: Uuid,
-    held: &lease::HeldLease,
-    witness: &Witness,
-    migrated: bool,
-) {
-    match ledger
-        .record_promotion(&ledger::host_name(), epoch, held.generation)
-        .await
-    {
-        Ok(true) => {}
-        Ok(false) if !migrated => {}
-        Ok(false) => {
-            eprintln!("fleet: the migrated ledger has no db_promotions table; letting it go");
-            let _ = witness.release(epoch).await;
-            std::process::exit(1);
-        }
-        Err(e) => {
-            eprintln!(
-                "fleet: took the lease but could not record the promotion ({e}); letting it go"
-            );
-            let _ = witness.release(epoch).await;
-            std::process::exit(1);
-        }
-    }
 }
 
 /// Wait at `witness` for the lease, asking only while this build can read the
@@ -1339,6 +1315,7 @@ async fn take_from_witness(
                 readable && quiet
             }
         },
+        || witness::own_db(ledger, false),
         |reason, detail| match reason {
             "held" => println!("fleet: standby — host {detail} holds the lease"),
             "standby_behind" => eprintln!(
@@ -2031,26 +2008,19 @@ fn wire_max_live_orders(
 }
 
 /// A replicated pair's active fleet raises its alarms: while it runs unprotected,
-/// and for each old primary its host's agent rejoined as the standby.
-fn spawn_replication_alarms(handle: &FleetServerHandle, intake: &Intake) {
+/// and for what the witness records about the pair's databases.
+fn spawn_replication_alarms(handle: &FleetServerHandle) {
     if let Some(guard) = SYNC_GUARD.get() {
         replication::spawn_protection_alarms(
             guard.watch(),
             handle.commands.clone(),
             ledger::host_name(),
         );
-        if let Intake::Ledger(ledger) = intake {
-            replication::spawn_rejoin_alarms(
-                ledger.clone(),
-                handle.commands.clone(),
-                REJOIN_ALARM_PERIOD,
-            );
-        }
+    }
+    if let Some(desk) = NOTICES.get() {
+        replication::spawn_notice_alarms(desk, handle.commands.clone());
     }
 }
-
-/// How often the active fleet of a replicated pair looks for recorded rejoins.
-const REJOIN_ALARM_PERIOD: Duration = Duration::from_secs(5);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -2132,7 +2102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(connector) = conduit {
         handle = handle.with_conduit(connector);
     }
-    spawn_replication_alarms(&handle, &intake);
+    spawn_replication_alarms(&handle);
     if let Some(late) = late_ledger {
         spawn_late_restore(late, &handle, &order_host, epoch);
     }

@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::ledger::Ledger;
 use crate::serve::ServerCommand;
+use crate::witness::NoticeDesk;
 
 /// `FLEET_SYNC_STANDBY_NAMES`: the `synchronous_standby_names` the active
 /// fleet sets while a standby streams.
@@ -271,119 +272,49 @@ pub fn spawn_protection_alarms(
     });
 }
 
-/// Alarm code of an old primary that rejoined as the active fleet's standby.
+/// Alarm code of the pair's database events: an old primary that rejoined as the
+/// standby, or a database state a person must settle.
 pub const DB_REJOINED_CODE: &str = "fleet_db_rejoined";
 
-/// An old primary's rejoin as its host's agent recorded it in `ledger.db_rejoins`.
-#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
-pub struct Rejoin {
-    pub id: i64,
-    pub host: String,
-    /// `rewind`, `basebackup` or `failed`.
-    pub how: String,
-    /// WAL the old primary had past the divergence, dropped by the rejoin.
-    pub discarded_bytes: Option<i64>,
-    pub detail: String,
+/// The alarm a witness notice raises, or `None` for a code this build does not know.
+#[must_use]
+pub fn notice_alarm(notice: &pb::PairNotice) -> Option<crate::fleet_core::FleetAlarmText> {
+    let code = match notice.code.as_str() {
+        DB_REJOINED_CODE => DB_REJOINED_CODE,
+        _ => return None,
+    };
+    let params = notice
+        .params
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    Some((code, notice.message.clone(), params))
 }
 
-impl Rejoin {
-    /// The alarm this rejoin raises: its message and parameters.
-    #[must_use]
-    pub fn alarm(&self) -> crate::fleet_core::FleetAlarmText {
-        let bytes = self.discarded_bytes.unwrap_or(0);
-        let message = match self.how.as_str() {
-            "failed" => format!(
-                "The database on host {} could not rejoin the pair as a standby — the pair \
-                 runs unprotected until a person rejoins it: {}",
-                self.host, self.detail
-            ),
-            how => format!(
-                "The old primary database on host {} rejoined the pair as a standby ({how}); \
-                 {bytes} byte(s) of its WAL past the failover were dropped — only writes no \
-                 one was told were committed",
-                self.host
-            ),
-        };
-        let mut params = crate::fleet_core::alarm_params([
-            ("host", self.host.clone()),
-            ("how", self.how.clone()),
-            ("bytes", bytes.to_string()),
-            ("detail", self.detail.clone()),
-        ]);
-        if self.how == "failed" {
-            params.insert("variant".to_owned(), "failed".to_owned());
-        }
-        (DB_REJOINED_CODE, message, params)
-    }
-}
-
-/// Rejoins not alarmed yet, oldest first.
-///
-/// # Errors
-///
-/// The ledger could not be read.
-pub async fn unalarmed_rejoins(ledger: &Ledger) -> Result<Vec<Rejoin>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, host, how, discarded_bytes, detail FROM ledger.db_rejoins
-          WHERE alarmed_at IS NULL ORDER BY id",
-    )
-    .fetch_all(ledger.pool())
-    .await
-}
-
-/// Marks rejoin `id` alarmed.
-///
-/// # Errors
-///
-/// The ledger could not be written.
-pub async fn mark_alarmed(ledger: &Ledger, id: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE ledger.db_rejoins SET alarmed_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(ledger.pool())
-        .await?;
-    Ok(())
-}
-
-/// Raise an alarm for every rejoin the host agents record, every `period`.
-///
-/// Apart from the lease renewal: a slow ledger delays the alarm, never the
-/// renewal. A row is marked only once the fleet loop has raised its alarm, so a
-/// fleet that dies before that leaves it to the next active one.
-pub fn spawn_rejoin_alarms(
-    ledger: Ledger,
-    commands: mpsc::Sender<ServerCommand>,
-    period: std::time::Duration,
-) {
+/// Raise each notice the witness sends with the renewals ([`NoticeDesk`]) as an alarm,
+/// and mark it raised once the fleet loop has, for the next renewal to acknowledge.
+pub fn spawn_notice_alarms(desk: &'static NoticeDesk, commands: mpsc::Sender<ServerCommand>) {
+    let Some(mut notices) = desk.take_receiver() else {
+        return;
+    };
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(period);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tick.tick().await;
-            let rejoins = match unalarmed_rejoins(&ledger).await {
-                Ok(rejoins) => rejoins,
-                Err(e) => {
-                    tracing::debug!("replication: could not read the recorded rejoins: {e}");
-                    continue;
-                }
+        while let Some(notice) = notices.recv().await {
+            let Some(alarm) = notice_alarm(&notice) else {
+                tracing::warn!(code = %notice.code, "replication: a witness notice of an unknown kind");
+                desk.raised(notice.id);
+                continue;
             };
-            for rejoin in rejoins {
-                let (raised, applied) = oneshot::channel();
-                let sent = commands
-                    .send(ServerCommand::FleetAlarm {
-                        alarm: rejoin.alarm(),
-                        raised: Some(raised),
-                    })
-                    .await;
-                if sent.is_err() || applied.await.is_err() {
-                    return;
-                }
-                if let Err(e) = mark_alarmed(&ledger, rejoin.id).await {
-                    tracing::warn!(
-                        id = rejoin.id,
-                        "replication: could not mark a rejoin alarmed: {e}"
-                    );
-                }
+            let (raised, applied) = oneshot::channel();
+            let sent = commands
+                .send(ServerCommand::FleetAlarm {
+                    alarm,
+                    raised: Some(raised),
+                })
+                .await;
+            if sent.is_err() || applied.await.is_err() {
+                return;
             }
+            desk.raised(notice.id);
         }
     });
 }

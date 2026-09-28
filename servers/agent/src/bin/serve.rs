@@ -43,16 +43,6 @@ fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
         .unwrap_or(fallback)
 }
 
-/// The ledger database role kept under `data_dir`, watched from now on. See ADR-081 D9.
-fn database_watch(
-    data_dir: &std::path::Path,
-    host: &str,
-) -> std::sync::Arc<probe_agent_server::dbwatch::RoleCell> {
-    let cell = std::sync::Arc::new(probe_agent_server::dbwatch::RoleCell::on_disk(data_dir));
-    probe_agent_server::dbwatch::spawn(std::sync::Arc::clone(&cell), host.to_owned());
-    cell
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // `fmt::init()` defaults to ERROR, which hides both the startup banner and warnings. Set
@@ -160,12 +150,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // release calls refuse with a reason and the rest stands: blocking startup over missing
     // keys would cost a freshly placed host its discovery and health, which are exactly the
     // paths needed to fix it.
-    let database_role = database_watch(&data_dir, &identity.host_name);
     let mut control_surface = AgentControl::new(identity, supervisor)
         .with_host_indicators(host_indicators.clone())
         .with_enrollment(enrollment)
-        .with_time_backend(std::sync::Arc::new(probe_agent_server::timesvc::Os))
-        .with_database_role(database_role);
+        .with_time_backend(std::sync::Arc::new(probe_agent_server::timesvc::Os));
     if let Some(context) = stage_context(&data_dir, &endpoint) {
         control_surface = control_surface.with_stage(context);
     }

@@ -16,6 +16,14 @@
 //! A pair made from a solution's fleet installs has a main (host A): its first
 //! lease waits a while for the main before the backup may take it. See ADR-082.
 //!
+//! The witness also settles the pair's databases, because it knows whom it gave the
+//! lease to. The holder reports whether it promoted its standby with the lease; a host
+//! that does not hold it reports its own database while it stands by. A primary behind
+//! the holder's timeline is the old primary, and the witness has its host's agent rejoin
+//! it ([`crate::fleet_rejoin`]); a database state it cannot place — the holder's promoted
+//! by something else, or another primary it cannot put behind the holder's — is left to a
+//! person and recorded for the active fleet to raise. See ADR-083.
+//!
 //! The two fleets of a pair must run one lease length. The active keeps running
 //! on the standby's vote for its own length, and the standby counts the active's
 //! silence on its own: a standby with a shorter length could claim while the
@@ -87,6 +95,7 @@ pub struct PairLease {
     pub holder_ttl: Option<Duration>,
     pub generation: i64,
     pub standby_db: StandbyDb,
+    pub lease_db: LeaseDb,
 }
 
 impl PairLease {
@@ -94,6 +103,99 @@ impl PairLease {
         host == self.main_host || host == self.backup_host
     }
 }
+
+/// How the holder's database came to be the primary it writes under its lease.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaseDb {
+    /// Not reported since the lease changed hands. `retaken` when the host that held it
+    /// last took it again, or for the pair's first lease: that primary is its own.
+    Pending { retaken: bool },
+    /// Promoted by this lease, or the holder's own primary taken back.
+    Explained { timeline: u32 },
+    /// Already a primary the holder had not held: promoted by something else. Nothing is
+    /// rewound onto it automatically.
+    Unexplained { timeline: u32 },
+}
+
+impl LeaseDb {
+    /// The `fleet_pairs.lease_db` and `lease_timeline` values.
+    #[must_use]
+    pub fn columns(self) -> (&'static str, Option<i64>) {
+        match self {
+            Self::Pending { retaken: false } => ("pending", None),
+            Self::Pending { retaken: true } => ("pending_retaken", None),
+            Self::Explained { timeline } => ("explained", Some(i64::from(timeline))),
+            Self::Unexplained { timeline } => ("unexplained", Some(i64::from(timeline))),
+        }
+    }
+
+    fn from_columns(value: &str, timeline: Option<i64>) -> Self {
+        let timeline = timeline.and_then(|t| u32::try_from(t).ok()).unwrap_or(0);
+        match value {
+            "explained" => Self::Explained { timeline },
+            "unexplained" => Self::Unexplained { timeline },
+            "pending_retaken" => Self::Pending { retaken: true },
+            _ => Self::Pending { retaken: false },
+        }
+    }
+}
+
+/// A reported primary's timeline; `None` for a standby, an unknown role or an unread
+/// timeline.
+fn primary_timeline(own: Option<&pb::OwnDb>) -> Option<u32> {
+    let own = own?;
+    (pb::DbRole::try_from(own.role) == Ok(pb::DbRole::Primary) && own.timeline > 0)
+        .then_some(own.timeline)
+}
+
+/// What the holder's report of its own database makes of a pending lease.
+#[must_use]
+pub fn settle_lease_db(state: LeaseDb, own: Option<&pb::OwnDb>) -> LeaseDb {
+    let LeaseDb::Pending { retaken } = state else {
+        return state;
+    };
+    match primary_timeline(own) {
+        Some(timeline) if retaken || own.is_some_and(|o| o.promoted) => {
+            LeaseDb::Explained { timeline }
+        }
+        Some(timeline) => LeaseDb::Unexplained { timeline },
+        None => state,
+    }
+}
+
+/// What a host that does not hold the lease has, by its own report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtherDb {
+    /// A standby, not read, or the holder has not said which timeline it writes on yet.
+    Fine,
+    /// A primary behind the holder's timeline: the old primary, to be rejoined.
+    OldPrimary { from: u32, to: u32 },
+    /// A primary the witness cannot place behind the holder's: a person decides which
+    /// database keeps its writes.
+    Diverged { timeline: u32 },
+}
+
+/// Judge the report `own` of a host that does not hold the lease, against the holder's
+/// database `state`.
+#[must_use]
+pub fn judge_other(state: LeaseDb, own: Option<&pb::OwnDb>) -> OtherDb {
+    let Some(from) = primary_timeline(own) else {
+        return OtherDb::Fine;
+    };
+    match state {
+        LeaseDb::Pending { .. } => OtherDb::Fine,
+        LeaseDb::Explained { timeline } if from < timeline => {
+            OtherDb::OldPrimary { from, to: timeline }
+        }
+        LeaseDb::Explained { .. } | LeaseDb::Unexplained { .. } => {
+            OtherDb::Diverged { timeline: from }
+        }
+    }
+}
+
+/// Reports in a row a judgement of another host's database must hold before the witness
+/// acts: a database read in the moment of a promotion can look either way.
+pub const CONFIRMATIONS: u32 = 2;
 
 /// The last renewal this server saw from a pair's holder, on its own clock.
 #[derive(Clone, Copy, Debug)]
@@ -198,6 +300,9 @@ struct Memory {
     seen: HashMap<Uuid, Seen>,
     /// When a claim for the pair was first seen.
     first_claims: HashMap<Uuid, Instant>,
+    /// The last judgement of each other host's database and how many reports in a row
+    /// it held, keyed by pair and lower-case host.
+    others: HashMap<(Uuid, String), (OtherDb, u32)>,
 }
 
 impl FleetWitness {
@@ -241,6 +346,8 @@ type Row = (
     Option<i32>,
     i64,
     String,
+    String,
+    Option<i64>,
 );
 
 async fn lock_pair(
@@ -248,7 +355,8 @@ async fn lock_pair(
     id: Uuid,
 ) -> Result<Option<PairLease>, Status> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT main_host, backup_host, holder_epoch, holder_host, lease_ttl_ms, generation, standby_db
+        "SELECT main_host, backup_host, holder_epoch, holder_host, lease_ttl_ms, generation,
+                standby_db, lease_db, lease_timeline
            FROM fleet_pairs WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
@@ -256,7 +364,17 @@ async fn lock_pair(
     .await
     .map_err(|e| internal(&e))?;
     Ok(row.map(
-        |(main_host, backup_host, holder_epoch, holder_host, ttl_ms, generation, standby_db)| {
+        |(
+            main_host,
+            backup_host,
+            holder_epoch,
+            holder_host,
+            ttl_ms,
+            generation,
+            standby_db,
+            lease_db,
+            lease_timeline,
+        )| {
             PairLease {
                 main_host,
                 backup_host,
@@ -267,10 +385,116 @@ async fn lock_pair(
                     .map(Duration::from_millis),
                 generation,
                 standby_db: StandbyDb::from_column(&standby_db),
+                lease_db: LeaseDb::from_columns(&lease_db, lease_timeline),
             }
         },
     ))
 }
+
+/// Records an event of `kind` for `host` under the lease's generation; `None` when one is
+/// already recorded (one of each kind per host per generation). `finished` events are
+/// ready for the active fleet to raise.
+#[allow(clippy::too_many_arguments)]
+async fn record_event(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pair: Uuid,
+    generation: i64,
+    host: &str,
+    kind: &str,
+    how: &str,
+    timelines: (Option<u32>, Option<u32>),
+    detail: &str,
+) -> Result<Option<i64>, Status> {
+    sqlx::query_scalar(
+        "INSERT INTO fleet_pair_events
+            (pair_id, generation, host, kind, how, timeline_from, timeline_to, detail, finished_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $5 = 'running' THEN NULL ELSE now() END)
+         ON CONFLICT (pair_id, generation, host, kind) DO NOTHING
+         RETURNING id",
+    )
+    .bind(pair)
+    .bind(generation)
+    .bind(host)
+    .bind(kind)
+    .bind(how)
+    .bind(timelines.0.map(i64::from))
+    .bind(timelines.1.map(i64::from))
+    .bind(detail)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| internal(&e))
+}
+
+#[derive(sqlx::FromRow)]
+struct EventNotice {
+    id: i64,
+    host: String,
+    kind: String,
+    how: String,
+    discarded_bytes: Option<i64>,
+    detail: String,
+}
+
+/// The finished events of `pair` the active fleet has not acknowledged, as alarms.
+async fn notices(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pair: Uuid,
+) -> Result<Vec<pb::PairNotice>, Status> {
+    let rows: Vec<EventNotice> = sqlx::query_as(
+        "SELECT id, host, kind, how, discarded_bytes, detail FROM fleet_pair_events
+          WHERE pair_id = $1 AND notified_at IS NULL AND finished_at IS NOT NULL AND how <> 'none'
+          ORDER BY id",
+    )
+    .bind(pair)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| internal(&e))?;
+    Ok(rows.into_iter().map(notice_of).collect())
+}
+
+/// The alarm an event raises. The fleet raises it as given; the console words it from the
+/// code and parameters.
+fn notice_of(event: EventNotice) -> pb::PairNotice {
+    let bytes = event.discarded_bytes.unwrap_or(0);
+    let message = match (event.kind.as_str(), event.how.as_str()) {
+        ("rejoin", "failed") => format!(
+            "The database on host {} could not rejoin the pair as a standby — the pair runs \
+             unprotected until a person rejoins it: {}",
+            event.host, event.detail
+        ),
+        ("rejoin", how) => format!(
+            "The old primary database on host {} rejoined the pair as a standby ({how}); \
+             {bytes} byte(s) of its WAL past the failover were dropped — only writes no one \
+             was told were committed",
+            event.host
+        ),
+        _ => format!(
+            "The databases of the pair need a person on host {}: {}",
+            event.host, event.detail
+        ),
+    };
+    let mut params: std::collections::HashMap<String, String> = [
+        ("host", event.host),
+        ("how", event.how.clone()),
+        ("bytes", bytes.to_string()),
+        ("detail", event.detail),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    if event.how == "failed" {
+        params.insert("variant".to_owned(), "failed".to_owned());
+    }
+    pb::PairNotice {
+        id: event.id,
+        code: DB_REJOINED_CODE.to_owned(),
+        params,
+        message,
+    }
+}
+
+/// Alarm code of the pair's database events.
+pub const DB_REJOINED_CODE: &str = "fleet_db_rejoined";
 
 fn answer(granted: bool, lease: &PairLease, reason: &str) -> pb::LeaseAnswer {
     pb::LeaseAnswer {
@@ -283,6 +507,7 @@ fn answer(granted: bool, lease: &PairLease, reason: &str) -> pb::LeaseAnswer {
             String::new()
         },
         reason: reason.to_owned(),
+        notices: Vec::new(),
     }
 }
 
@@ -293,6 +518,92 @@ fn unknown_pair() -> pb::LeaseAnswer {
         generation: 0,
         holder_host: String::new(),
         reason: "unknown_pair".to_owned(),
+        notices: Vec::new(),
+    }
+}
+
+impl FleetWitness {
+    /// Judges the report `own` of `host`, which does not hold the lease, and records what it
+    /// comes to. The id of a rejoin to start once the transaction commits.
+    async fn observe_other(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        memory: &mut Memory,
+        pair: Uuid,
+        lease: &PairLease,
+        host: &str,
+        own: Option<&pb::OwnDb>,
+    ) -> Result<Option<i64>, Status> {
+        let judged = judge_other(lease.lease_db, own);
+        let key = (pair, host.to_lowercase());
+        let held = match memory.others.get(&key) {
+            Some((last, count)) if *last == judged => count.saturating_add(1),
+            _ => 1,
+        };
+        memory.others.insert(key, (judged, held));
+        if held < CONFIRMATIONS {
+            return Ok(None);
+        }
+        match judged {
+            OtherDb::Fine => Ok(None),
+            OtherDb::OldPrimary { from, to } => {
+                if crate::fleet_rejoin::paused(pair, host) {
+                    return Ok(None);
+                }
+                let started = record_event(
+                    tx,
+                    pair,
+                    lease.generation,
+                    host,
+                    "rejoin",
+                    "running",
+                    (Some(from), Some(to)),
+                    "",
+                )
+                .await?;
+                if started.is_some() {
+                    tracing::warn!(pair = %pair, host, from, to,
+                                   "fleet pair: the host's database is the old primary — having its agent rejoin it");
+                }
+                Ok(started)
+            }
+            OtherDb::Diverged { timeline } => {
+                let detail = match lease.lease_db {
+                    LeaseDb::Unexplained { timeline: holder } => format!(
+                        "its database is a primary on timeline {timeline} and the lease holder's \
+                         on timeline {holder} was promoted by something other than the lease; a \
+                         person decides which one keeps its writes"
+                    ),
+                    _ => format!(
+                        "its database is a primary on timeline {timeline}, not behind the lease \
+                         holder's; a person decides which one keeps its writes"
+                    ),
+                };
+                if record_event(
+                    tx,
+                    pair,
+                    lease.generation,
+                    host,
+                    "diverged",
+                    "failed",
+                    (
+                        Some(timeline),
+                        lease
+                            .lease_db
+                            .columns()
+                            .1
+                            .and_then(|t| u32::try_from(t).ok()),
+                    ),
+                    &detail,
+                )
+                .await?
+                .is_some()
+                {
+                    tracing::error!(pair = %pair, host, "fleet pair: {detail}");
+                }
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -322,10 +633,31 @@ impl FleetWitnessService for FleetWitness {
             ttl,
             first_claim,
         );
+        let mut rejoin = None;
         let reason = match verdict {
-            Verdict::Refused(reason) => reason,
+            Verdict::Refused(reason) => {
+                if reason != "not_a_member" && lease.holder_epoch.is_some() {
+                    rejoin = self
+                        .observe_other(
+                            &mut tx,
+                            &mut memory,
+                            id,
+                            &lease,
+                            &req.host,
+                            req.own_db.as_ref(),
+                        )
+                        .await?;
+                }
+                reason
+            }
             Verdict::Granted { taken } => {
                 if taken {
+                    let retaken = lease.generation == 0
+                        || lease
+                            .holder_host
+                            .as_deref()
+                            .is_some_and(|h| h.eq_ignore_ascii_case(&req.host));
+                    lease.lease_db = LeaseDb::Pending { retaken };
                     lease.generation += 1;
                     lease.holder_epoch = Some(epoch);
                     lease.holder_host = Some(req.host.clone());
@@ -334,7 +666,7 @@ impl FleetWitnessService for FleetWitness {
                     sqlx::query(
                         "UPDATE fleet_pairs SET holder_epoch = $2, holder_host = $3,
                                 generation = $4, lease_ttl_ms = $5, standby_db = 'unknown',
-                                updated_at = now()
+                                lease_db = $6, lease_timeline = NULL, updated_at = now()
                           WHERE id = $1",
                     )
                     .bind(id)
@@ -342,6 +674,7 @@ impl FleetWitnessService for FleetWitness {
                     .bind(&req.host)
                     .bind(lease.generation)
                     .bind(i32::try_from(ttl.as_millis()).unwrap_or(i32::MAX))
+                    .bind(lease.lease_db.columns().0)
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| internal(&e))?;
@@ -360,6 +693,9 @@ impl FleetWitnessService for FleetWitness {
             }
         };
         tx.commit().await.map_err(|e| internal(&e))?;
+        if let Some(event) = rejoin {
+            crate::fleet_rejoin::spawn(self.pool.clone(), event);
+        }
         Ok(Response::new(answer(reason.is_empty(), &lease, reason)))
     }
 
@@ -391,6 +727,51 @@ impl FleetWitnessService for FleetWitness {
                     tracing::info!(pair = %id, standby = standby.as_str(), "fleet pair standby database");
                     lease.standby_db = standby;
                 }
+                let settled = settle_lease_db(lease.lease_db, req.own_db.as_ref());
+                if settled != lease.lease_db {
+                    let (value, timeline) = settled.columns();
+                    sqlx::query(
+                        "UPDATE fleet_pairs SET lease_db = $2, lease_timeline = $3, updated_at = now()
+                          WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(value)
+                    .bind(timeline)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| internal(&e))?;
+                    if let LeaseDb::Unexplained { timeline } = settled {
+                        let detail = format!(
+                            "the lease holder's database was already a primary on timeline \
+                             {timeline} when it took the lease — promoted by something other \
+                             than the lease; no old primary is rewound onto it automatically"
+                        );
+                        tracing::error!(pair = %id, host = %req.host, "fleet pair: {detail}");
+                        record_event(
+                            &mut tx,
+                            id,
+                            lease.generation,
+                            &req.host,
+                            "unexplained",
+                            "failed",
+                            (None, Some(timeline)),
+                            &detail,
+                        )
+                        .await?;
+                    }
+                    lease.lease_db = settled;
+                }
+                if !req.acked_notices.is_empty() {
+                    sqlx::query(
+                        "UPDATE fleet_pair_events SET notified_at = now()
+                          WHERE pair_id = $1 AND id = ANY($2) AND notified_at IS NULL",
+                    )
+                    .bind(id)
+                    .bind(&req.acked_notices)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| internal(&e))?;
+                }
                 memory.seen.insert(
                     id,
                     Seen {
@@ -402,8 +783,15 @@ impl FleetWitnessService for FleetWitness {
                 ""
             }
         };
+        let pending = if reason.is_empty() {
+            notices(&mut tx, id).await?
+        } else {
+            Vec::new()
+        };
         tx.commit().await.map_err(|e| internal(&e))?;
-        Ok(Response::new(answer(reason.is_empty(), &lease, reason)))
+        let mut answered = answer(reason.is_empty(), &lease, reason);
+        answered.notices = pending;
+        Ok(Response::new(answered))
     }
 
     async fn release_lease(
@@ -438,6 +826,40 @@ impl FleetWitnessService for FleetWitness {
             if held { "" } else { "not_holder" },
         )))
     }
+
+    async fn report_database(
+        &self,
+        request: Request<pb::ReportDatabaseRequest>,
+    ) -> Result<Response<pb::LeaseAnswer>, Status> {
+        let req = request.into_inner();
+        let (id, epoch) = ids(&req.pair_id, &req.fleet_epoch).map_err(Status::invalid_argument)?;
+        let mut memory = self.memory.lock().await;
+        let mut tx = self.pool.begin().await.map_err(|e| internal(&e))?;
+        let Some(lease) = lock_pair(&mut tx, id).await? else {
+            return Ok(Response::new(unknown_pair()));
+        };
+        if !lease.member(&req.host) {
+            return Ok(Response::new(answer(false, &lease, "not_a_member")));
+        }
+        let rejoin = if lease.holder_epoch.is_some() && lease.holder_epoch != Some(epoch) {
+            self.observe_other(
+                &mut tx,
+                &mut memory,
+                id,
+                &lease,
+                &req.host,
+                req.own_db.as_ref(),
+            )
+            .await?
+        } else {
+            None
+        };
+        tx.commit().await.map_err(|e| internal(&e))?;
+        if let Some(event) = rejoin {
+            crate::fleet_rejoin::spawn(self.pool.clone(), event);
+        }
+        Ok(Response::new(answer(false, &lease, "")))
+    }
 }
 
 #[cfg(test)]
@@ -455,6 +877,7 @@ mod tests {
             holder_ttl: None,
             generation: 0,
             standby_db: StandbyDb::Unknown,
+            lease_db: LeaseDb::Pending { retaken: true },
         }
     }
 
@@ -692,5 +1115,77 @@ mod tests {
             judge_renewal(&lease, a, "c"),
             Verdict::Refused("not_a_member")
         );
+    }
+
+    fn own(role: pb::DbRole, timeline: u32, promoted: bool) -> pb::OwnDb {
+        pb::OwnDb {
+            role: role as i32,
+            timeline,
+            promoted,
+        }
+    }
+
+    #[test]
+    fn a_lease_is_explained_by_its_own_promotion_or_by_taking_back_its_own_primary() {
+        let promoted = own(pb::DbRole::Primary, 2, true);
+        let already = own(pb::DbRole::Primary, 2, false);
+        let standby = own(pb::DbRole::Standby, 0, false);
+        let fresh = LeaseDb::Pending { retaken: false };
+        assert_eq!(
+            settle_lease_db(fresh, Some(&promoted)),
+            LeaseDb::Explained { timeline: 2 }
+        );
+        assert_eq!(
+            settle_lease_db(LeaseDb::Pending { retaken: true }, Some(&already)),
+            LeaseDb::Explained { timeline: 2 },
+            "the host that held it last took back its own primary"
+        );
+        assert_eq!(
+            settle_lease_db(fresh, Some(&already)),
+            LeaseDb::Unexplained { timeline: 2 },
+            "a primary it did not hold and did not promote"
+        );
+        assert_eq!(
+            settle_lease_db(fresh, Some(&standby)),
+            fresh,
+            "not promoted yet"
+        );
+        assert_eq!(settle_lease_db(fresh, None), fresh);
+        let settled = LeaseDb::Explained { timeline: 2 };
+        assert_eq!(
+            settle_lease_db(settled, Some(&already)),
+            settled,
+            "only a pending lease is settled"
+        );
+    }
+
+    #[test]
+    fn only_a_primary_behind_an_explained_lease_is_the_old_one() {
+        let explained = LeaseDb::Explained { timeline: 2 };
+        let behind = own(pb::DbRole::Primary, 1, false);
+        assert_eq!(
+            judge_other(explained, Some(&behind)),
+            OtherDb::OldPrimary { from: 1, to: 2 }
+        );
+        assert_eq!(
+            judge_other(explained, Some(&own(pb::DbRole::Primary, 2, false))),
+            OtherDb::Diverged { timeline: 2 },
+            "both primaries on one timeline"
+        );
+        assert_eq!(
+            judge_other(LeaseDb::Unexplained { timeline: 2 }, Some(&behind)),
+            OtherDb::Diverged { timeline: 1 },
+            "never rewound onto a database promoted by something else"
+        );
+        assert_eq!(
+            judge_other(LeaseDb::Pending { retaken: false }, Some(&behind)),
+            OtherDb::Fine,
+            "the holder has not said which timeline it writes on"
+        );
+        assert_eq!(
+            judge_other(explained, Some(&own(pb::DbRole::Standby, 0, false))),
+            OtherDb::Fine
+        );
+        assert_eq!(judge_other(explained, None), OtherDb::Fine);
     }
 }

@@ -434,23 +434,6 @@ export interface components {
             /** @description `true` when the source drawing's Y axis points down (screen convention). */
             y_axis_down: boolean;
         };
-        /**
-         * @description How a host's database is stopped, started, rewound and copied.
-         *
-         *     Each command is a program and its arguments; empty takes the agent's default
-         *     (`pg_ctl`, `pg_rewind`, `pg_basebackup` from `bin_dir`). The agent fills in
-         *     `{data_dir}`, `{peer_url}` and `{bin_dir}`.
-         */
-        DatabaseControl: {
-            basebackup?: string[];
-            /** @description Empty: found on PATH. */
-            bin_dir?: string;
-            /** @description Empty: the database's own `data_directory`. */
-            data_dir?: string;
-            rewind?: string[];
-            start?: string[];
-            stop?: string[];
-        };
         DeployRequest: {
             /**
              * @description Which OS build to deploy. Compatibility is decided by whether a build for that OS exists,
@@ -628,8 +611,7 @@ export interface components {
         };
         /** @description A redundant fleet pair and where its lease stands. */
         FleetPair: {
-            /** @description Host B's, likewise. */
-            backup_db: components["schemas"]["PairHostDatabase"];
+            backup_db?: null | components["schemas"]["HostDatabase"];
             backup_host: string;
             /** Format: uuid */
             backup_install_id?: string | null;
@@ -644,8 +626,7 @@ export interface components {
             holder_host?: string | null;
             /** Format: uuid */
             id: string;
-            /** @description Host A's ledger database and whether its agent holds the role. */
-            main_db: components["schemas"]["PairHostDatabase"];
+            main_db?: null | components["schemas"]["HostDatabase"];
             /** @description The two hosts, as each fleet names its own (`COMPUTERNAME` / `HOSTNAME`). */
             main_host: string;
             /**
@@ -751,7 +732,6 @@ export interface components {
         };
         /** @description One host's ledger database, as stored in `fleet_pairs.main_db` / `backup_db`. */
         HostDatabase: {
-            control?: components["schemas"]["DatabaseControl"];
             /**
              * @description A `postgres://` or `postgresql://` URL with an account that may run
              *     `pg_rewind` against it, as the other host reaches it.
@@ -1140,20 +1120,6 @@ export interface components {
         PackDetail: {
             pack: components["schemas"]["WorkInstructionPack"];
             steps: components["schemas"]["InstructionStep"][];
-        };
-        /** @description One host's ledger database in a pair, as a read shows it. */
-        PairHostDatabase: {
-            database?: null | components["schemas"]["HostDatabase"];
-            /**
-             * @description Why the role is not held: the agent's refusal, an unreachable agent, or a
-             *     setting that is missing.
-             */
-            error?: string | null;
-            /**
-             * @description The host's agent holds the role the current settings give. False while
-             *     either host's database is not set.
-             */
-            taken: boolean;
         };
         Payload: {
             /** Format: date-time */
@@ -1761,8 +1727,7 @@ export interface components {
         /**
          * @description Body of `PUT /fleet-pairs/{id}/databases`: each host's ledger database.
          *
-         *     Replaces both; an omitted host is cleared, and a host whose role was taken is
-         *     told to stop watching once neither is set. A URL sent back as a read shows it
+         *     Replaces both; an omitted host is cleared. A URL sent back as a read shows it
          *     (password `***`) keeps the stored password.
          */
         SetPairDatabases: {

@@ -8,7 +8,15 @@
 //! as the ledger lease ([`crate::lease::hold_lease`]) and reports with each
 //! renewal whether the other host's database is a synchronous standby — Solution
 //! promotes a standby on its own only when it was.
+//!
+//! Each fleet also reports its own database: the holder whether it promoted it with the
+//! lease, a standby that does not claim every renewal period. From these the witness
+//! judges an old primary and has its host's agent rejoin it; what it records comes back
+//! with the holder's renewals as notices the fleet raises as alarms and acknowledges
+//! ([`NoticeDesk`]). See ADR-083.
 
+use std::collections::HashSet;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use probe_proto::fleetsignal as pb;
@@ -104,7 +112,11 @@ impl Witness {
     /// # Errors
     ///
     /// The witness did not answer.
-    pub async fn claim(&self, epoch: Uuid) -> Result<pb::LeaseAnswer, String> {
+    pub async fn claim(
+        &self,
+        epoch: Uuid,
+        own_db: Option<pb::OwnDb>,
+    ) -> Result<pb::LeaseAnswer, String> {
         self.client()
             .await?
             .claim_lease(pb::ClaimLeaseRequest {
@@ -113,13 +125,15 @@ impl Witness {
                 fleet_epoch: epoch.to_string(),
                 host: self.host.clone(),
                 ttl_ms: self.ttl_ms(),
+                own_db,
             })
             .await
             .map(tonic::Response::into_inner)
             .map_err(|e| e.message().to_owned())
     }
 
-    /// Renew run `epoch`'s lease, reporting the other host's database.
+    /// Renew run `epoch`'s lease, reporting the other host's database and its own, and
+    /// acknowledging the notices raised since the last renewal.
     ///
     /// # Errors
     ///
@@ -128,6 +142,8 @@ impl Witness {
         &self,
         epoch: Uuid,
         standby: pb::StandbyDb,
+        own_db: Option<pb::OwnDb>,
+        acked_notices: Vec<i64>,
     ) -> Result<pb::LeaseAnswer, String> {
         self.client()
             .await?
@@ -138,9 +154,31 @@ impl Witness {
                 host: self.host.clone(),
                 ttl_ms: self.ttl_ms(),
                 standby_db: standby.into(),
+                own_db,
+                acked_notices,
             })
             .await
             .map(tonic::Response::into_inner)
+            .map_err(|e| e.message().to_owned())
+    }
+
+    /// Report this host's database while standing by without claiming.
+    ///
+    /// # Errors
+    ///
+    /// The witness did not answer.
+    pub async fn report(&self, epoch: Uuid, own_db: Option<pb::OwnDb>) -> Result<(), String> {
+        self.client()
+            .await?
+            .report_database(pb::ReportDatabaseRequest {
+                envelope: None,
+                pair_id: self.pair_id.to_string(),
+                fleet_epoch: epoch.to_string(),
+                host: self.host.clone(),
+                own_db,
+            })
+            .await
+            .map(drop)
             .map_err(|e| e.message().to_owned())
     }
 
@@ -166,25 +204,32 @@ impl Witness {
 /// Wait until the witness grants run `epoch` the lease, asking only while
 /// `ready` says this fleet can take over (it reads the ledger it would run on).
 /// `on_refusal` hears each new reason it is refused for, and `unreachable` while
-/// the witness does not answer, with the holder or the error.
-pub async fn wait_for_witness_lease<Ready>(
+/// the witness does not answer, with the holder or the error. Every period this
+/// fleet's own database (`own_db`) goes with the claim, or, while not ready, in a
+/// report: that is how the witness learns this host holds an old primary.
+pub async fn wait_for_witness_lease<Ready, Own>(
     witness: &Witness,
     epoch: Uuid,
     terms: LeaseTerms,
     mut ready: impl FnMut() -> Ready,
+    mut own_db: impl FnMut() -> Own,
     mut on_refusal: impl FnMut(&str, &str),
 ) -> HeldLease
 where
     Ready: Future<Output = bool>,
+    Own: Future<Output = Option<pb::OwnDb>>,
 {
     let mut said = String::new();
     loop {
         let asked = Instant::now();
         if !ready().await {
+            if let Err(e) = witness.report(epoch, own_db().await).await {
+                tracing::debug!("standby: could not report this host's database: {e}");
+            }
             tokio::time::sleep_until(asked + terms.renew_every).await;
             continue;
         }
-        let (reason, detail) = match witness.claim(epoch).await {
+        let (reason, detail) = match witness.claim(epoch, own_db().await).await {
             Ok(answer) if answer.granted => {
                 return HeldLease {
                     generation: i64::try_from(answer.generation).unwrap_or(i64::MAX),
@@ -203,12 +248,96 @@ where
 }
 
 /// What keeps a replicated pair's lease with the active fleet: the witness, the
-/// other fleet's vote when one is named, and the replication guard.
+/// other fleet's vote when one is named, and the replication guard; whether this
+/// run promoted its database when it took the lease; and where the witness's
+/// notices go.
 #[derive(Clone, Copy, Debug)]
 pub struct PairKeeping<'a> {
     pub witness: &'a Witness,
     pub peers: Option<&'a Peers>,
     pub guard: Option<&'a SyncGuard>,
+    pub promoted: bool,
+    pub notices: Option<&'a NoticeDesk>,
+}
+
+/// The witness's notices on their way to the fleet loop and back as acknowledgements.
+///
+/// A notice is handed on once, and acknowledged only after the loop raised its alarm
+/// and a renewal carrying the acknowledgement was answered. A fleet that dies in
+/// between leaves the notice to the witness, which sends it to the next holder.
+#[derive(Debug)]
+pub struct NoticeDesk {
+    sender: tokio::sync::mpsc::UnboundedSender<pb::PairNotice>,
+    receiver: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<pb::PairNotice>>>,
+    handed_on: Mutex<HashSet<i64>>,
+    raised: Mutex<Vec<i64>>,
+}
+
+impl Default for NoticeDesk {
+    fn default() -> Self {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        Self {
+            sender,
+            receiver: Mutex::new(Some(receiver)),
+            handed_on: Mutex::new(HashSet::new()),
+            raised: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl NoticeDesk {
+    /// The notices handed on, for the one task that raises them.
+    pub fn take_receiver(&self) -> Option<tokio::sync::mpsc::UnboundedReceiver<pb::PairNotice>> {
+        self.receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    /// Hands on each notice not handed on yet.
+    pub fn hand_on(&self, notices: Vec<pb::PairNotice>) {
+        let mut handed_on = self
+            .handed_on
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for notice in notices {
+            if handed_on.insert(notice.id) {
+                let _ = self.sender.send(notice);
+            }
+        }
+    }
+
+    /// Notice `id` was raised.
+    pub fn raised(&self, id: i64) {
+        self.raised
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(id);
+    }
+
+    /// The raised notices a renewal acknowledges.
+    #[must_use]
+    pub fn to_acknowledge(&self) -> Vec<i64> {
+        self.raised
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The witness heard `acked`: forget them.
+    pub fn acknowledged(&self, acked: &[i64]) {
+        self.raised
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|id| !acked.contains(id));
+        let mut handed_on = self
+            .handed_on
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for id in acked {
+            handed_on.remove(id);
+        }
+    }
 }
 
 /// Keep run `epoch`'s lease at the witness, reporting how `ledger`'s synchronous
@@ -229,6 +358,8 @@ pub async fn keep_witness_lease(
         witness,
         peers,
         guard,
+        promoted,
+        notices,
     } = pair;
     let generation = lease.generation;
     // The database only informs a renewal: a slow one reports the standby unknown
@@ -237,13 +368,24 @@ pub async fn keep_witness_lease(
     let budget = terms.renew_every / 2;
     crate::lease::hold_lease(
         || async move {
-            let standby = tokio::time::timeout(budget, standby_db(ledger))
-                .await
-                .unwrap_or(pb::StandbyDb::Unknown);
+            let (standby, own) = tokio::time::timeout(
+                budget,
+                async { tokio::join!(standby_db(ledger), own_db(ledger, promoted)) },
+            )
+            .await
+            .unwrap_or((pb::StandbyDb::Unknown, None));
             let renewed = async {
-                let answer = witness.renew(epoch, standby).await?;
+                let acked = notices.map(NoticeDesk::to_acknowledge).unwrap_or_default();
+                let answer = witness.renew(epoch, standby, own, acked.clone()).await?;
                 if !answer.granted {
                     tracing::error!(reason = %answer.reason, "active lease: the witness refused the renewal");
+                }
+                // Only a granted renewal was heard as the holder's acknowledgement.
+                if let Some(desk) = notices
+                    && answer.granted
+                {
+                    desk.acknowledged(&acked);
+                    desk.hand_on(answer.notices);
                 }
                 Ok(answer.granted)
             };
@@ -299,9 +441,68 @@ pub async fn standby_db(ledger: &Ledger) -> pb::StandbyDb {
     }
 }
 
+/// This fleet's own database: primary or standby and, on a primary, the timeline it
+/// writes on. `None` when the database did not say.
+pub async fn own_db(ledger: &Ledger, promoted: bool) -> Option<pb::OwnDb> {
+    let read: Result<(bool, Option<String>), sqlx::Error> = sqlx::query_as(
+        "SELECT pg_is_in_recovery(),
+                CASE WHEN pg_is_in_recovery() THEN NULL
+                     ELSE pg_walfile_name(pg_current_wal_lsn()) END",
+    )
+    .fetch_one(ledger.pool())
+    .await;
+    match read {
+        Ok((true, _)) => Some(pb::OwnDb {
+            role: pb::DbRole::Standby.into(),
+            timeline: 0,
+            promoted: false,
+        }),
+        Ok((false, walfile)) => Some(pb::OwnDb {
+            role: pb::DbRole::Primary.into(),
+            timeline: walfile
+                .as_deref()
+                .and_then(crate::rejoin::timeline_of_walfile)
+                .unwrap_or(0),
+            promoted,
+        }),
+        Err(e) => {
+            tracing::debug!("could not read this host's database role: {e}");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn notice(id: i64) -> pb::PairNotice {
+        pb::PairNotice {
+            id,
+            code: "fleet_db_rejoined".to_owned(),
+            ..pb::PairNotice::default()
+        }
+    }
+
+    #[test]
+    fn a_notice_is_handed_on_once_and_acknowledged_only_once_raised() {
+        let desk = NoticeDesk::default();
+        let mut receiver = desk.take_receiver().unwrap();
+        assert!(desk.take_receiver().is_none(), "one raising task");
+        desk.hand_on(vec![notice(1), notice(2)]);
+        desk.hand_on(vec![notice(1), notice(2)]);
+        assert_eq!(receiver.try_recv().unwrap().id, 1);
+        assert_eq!(receiver.try_recv().unwrap().id, 2);
+        assert!(
+            receiver.try_recv().is_err(),
+            "sent again, not handed on again"
+        );
+        assert!(desk.to_acknowledge().is_empty(), "not raised yet");
+        desk.raised(1);
+        assert_eq!(desk.to_acknowledge(), [1]);
+        desk.acknowledged(&[1]);
+        assert!(desk.to_acknowledge().is_empty());
+    }
 
     #[test]
     fn a_pair_shares_its_ledger_unless_asked() {

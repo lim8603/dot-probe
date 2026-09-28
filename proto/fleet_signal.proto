@@ -56,6 +56,47 @@ service FleetWitnessService {
   rpc RenewLease(RenewLeaseRequest) returns (LeaseAnswer);
   // Let it go on a clean stop, so the other fleet need not wait a lease out.
   rpc ReleaseLease(ReleaseLeaseRequest) returns (LeaseAnswer);
+  // A standby that does not claim (it hears the active's beat) reports its own
+  // database every renewal period. This is how the witness learns that a host
+  // coming back holds the old primary, and has its agent rejoin it (ADR-081 D9).
+  // The answer names the holder; nothing is granted.
+  rpc ReportDatabase(ReportDatabaseRequest) returns (LeaseAnswer);
+}
+
+// A fleet's own ledger database, as it reads it.
+message OwnDb {
+  DbRole role = 1;
+  // The timeline a primary writes on; 0 on a standby or when unread.
+  uint32 timeline = 2;
+  // This run promoted it when it took the lease. Only the holder's first
+  // renewals carry it.
+  bool promoted = 3;
+}
+
+enum DbRole {
+  DB_ROLE_UNKNOWN = 0;
+  DB_ROLE_PRIMARY = 1;
+  DB_ROLE_STANDBY = 2;
+}
+
+message ReportDatabaseRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  string pair_id = 2;
+  string fleet_epoch = 3;
+  string host = 4;
+  OwnDb own_db = 5;
+}
+
+// Something the witness recorded about the pair that the active fleet raises as
+// an alarm: an old primary's rejoin, or a database state a person must settle.
+// The fleet names it back in `acked_notices` once raised.
+message PairNotice {
+  int64 id = 1;
+  // The alarm code, `fleet_db_rejoined`.
+  string code = 2;
+  map<string, string> params = 3;
+  // The alarm's sentence, for a console that does not know the code.
+  string message = 4;
 }
 
 // ── Fleet → Fleet: the beat between a replicated pair ────────────────────
@@ -112,6 +153,7 @@ message ClaimLeaseRequest {
   string host = 4;
   // The lease length the pair runs on (`FLEET_LEASE_TTL_SECS`).
   uint32 ttl_ms = 5;
+  OwnDb own_db = 6;
 }
 
 message RenewLeaseRequest {
@@ -121,6 +163,9 @@ message RenewLeaseRequest {
   string host = 4;
   uint32 ttl_ms = 5;
   StandbyDb standby_db = 6;
+  OwnDb own_db = 7;
+  // Notices the fleet raised since its last renewal.
+  repeated int64 acked_notices = 8;
 }
 
 message ReleaseLeaseRequest {
@@ -139,6 +184,8 @@ message LeaseAnswer {
   // Why it was refused — a short machine token: `unknown_pair`,
   // `not_a_member`, `held`, `standby_behind`, `not_holder`.
   string reason = 5;
+  // To a granted renewal: what the holder raises as alarms and acknowledges.
+  repeated PairNotice notices = 6;
 }
 
 message RequestHandoverRequest {

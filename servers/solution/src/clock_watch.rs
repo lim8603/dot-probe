@@ -178,8 +178,7 @@ pub async fn measure_all(pool: &PgPool) -> Result<usize, sqlx::Error> {
 
 /// The worker: every [`MEASURE_INTERVAL`], enroll the agents not enrolled yet
 /// ([`crate::enrollment`]), bring each host to its time role and read its time service
-/// ([`crate::time_roles`]), send the fleet pair hosts the database roles they have not taken
-/// ([`crate::fleet_pair_databases`]), then read every host's clock.
+/// ([`crate::time_roles`]), then read every host's clock.
 pub async fn run(pool: PgPool) {
     let mut ticker = tokio::time::interval(MEASURE_INTERVAL);
     loop {
@@ -189,9 +188,6 @@ pub async fn run(pool: PgPool) {
         }
         if let Err(e) = crate::time_roles::push_roles(&pool, false).await {
             tracing::warn!(error = %e, "cannot send the hosts their time roles");
-        }
-        if let Err(e) = crate::fleet_pair_databases::push_all(&pool).await {
-            tracing::warn!(error = %e, "cannot send the fleet pair hosts their database roles");
         }
         if let Err(e) = crate::time_roles::read_states(&pool).await {
             tracing::warn!(error = %e, "cannot read the hosts' time services");
