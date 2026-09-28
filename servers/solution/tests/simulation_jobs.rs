@@ -3,7 +3,8 @@
 //! Through the router on a real database: job CRUD with `ETag`, the single-active
 //! invariant, reservation order (part of publication determinism, BR-004), the
 //! 422s mapped from the order-sim rules, the role gate that covers reads too, the
-//! audit rows, and the CASCADE on solution delete.
+//! audit rows, the CASCADE on solution delete, and the scenarios of a solution
+//! gone live: kept, read-only, and taken along by its clone.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -503,4 +504,159 @@ async fn deleting_the_solution_cascades_the_scenarios() {
             .await
             .expect("count reservations");
     assert_eq!((jobs, reservations), (0, 0), "cascade took both tiers");
+}
+
+/// A promoted solution with one active scenario of two reservations: `(solution id,
+/// the job, the reservation ids)`.
+async fn live_solution_with_a_scenario(fx: &Fixture) -> (String, Value, Vec<String>) {
+    let solution_id = seed_solution(fx).await;
+    let job = seed_job(fx, &solution_id).await;
+    let job_id = job["id"].as_str().expect("id").to_owned();
+    let mut reservations = Vec::new();
+    for n in ["first", "second"] {
+        let (status, body) = send(
+            &fx.app,
+            "POST",
+            &format!("/api/v1/simulation-jobs/{job_id}/reservations"),
+            Some(json!({
+                "name": n, "origin": "port-1", "destination": "port-4",
+                "payload_type": "pallet", "period_secs": 600
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "body = {body}");
+        reservations.push(body["id"].as_str().expect("id").to_owned());
+    }
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/simulation-jobs/{job_id}/activate"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{solution_id}/promote"),
+        Some(json!({ "force_approved": true, "force_reason": "scenario rules under test" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true, "body = {outcome}");
+    (solution_id, job, reservations)
+}
+
+/// A solution's only scenario and its reservation names in order.
+async fn only_scenario(fx: &Fixture, solution_id: &str) -> (Value, Vec<String>) {
+    let (status, jobs) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/simulation-jobs?filter[solution_id]={solution_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {jobs}");
+    let jobs = jobs["items"].as_array().expect("items").clone();
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    let (_, rows) = send(
+        &fx.app,
+        "GET",
+        &format!(
+            "/api/v1/simulation-jobs/{}/reservations",
+            jobs[0]["id"].as_str().expect("id")
+        ),
+        None,
+    )
+    .await;
+    let names = rows
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|r| r["name"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    (jobs[0].clone(), names)
+}
+
+/// A live solution runs real robots and carries no simulation settings (ADR-082):
+/// its scenarios stay on record but refuse every change, and a clone — the next
+/// draft — takes them along, active flag and reservation order included.
+#[tokio::test]
+async fn a_live_solutions_scenarios_are_kept_read_only_and_follow_its_clone() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (solution_id, job, reservations) = live_solution_with_a_scenario(&fx).await;
+    let job_id = job["id"].as_str().expect("id");
+    let reservation = json!({
+        "name": "third", "origin": "port-1", "destination": "port-4",
+        "payload_type": "pallet", "period_secs": 600
+    });
+    let job_body = json!({ "name": "renamed", "rate": 1.0, "seed": 1, "cancel_rate": 0.0 });
+    let refused = [
+        (
+            "POST",
+            "/api/v1/simulation-jobs".to_owned(),
+            Some(json!({ "solution_id": solution_id, "name": "more" })),
+        ),
+        (
+            "PUT",
+            format!("/api/v1/simulation-jobs/{job_id}"),
+            Some(job_body),
+        ),
+        (
+            "POST",
+            format!("/api/v1/simulation-jobs/{job_id}/deactivate"),
+            None,
+        ),
+        (
+            "POST",
+            format!("/api/v1/simulation-jobs/{job_id}/activate"),
+            None,
+        ),
+        (
+            "POST",
+            format!("/api/v1/simulation-jobs/{job_id}/reservations"),
+            Some(reservation.clone()),
+        ),
+        (
+            "PUT",
+            format!("/api/v1/simulation-reservations/{}", reservations[0]),
+            Some(reservation),
+        ),
+        (
+            "DELETE",
+            format!("/api/v1/simulation-reservations/{}", reservations[0]),
+            None,
+        ),
+        ("DELETE", format!("/api/v1/simulation-jobs/{job_id}"), None),
+    ];
+    for (method, path, body) in refused {
+        let (status, answer) = send(&fx.app, method, &path, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{method} {path}: {answer}");
+        assert_eq!(
+            answer["reason_code"], "simulation_not_draft",
+            "{method} {path}: {answer}"
+        );
+    }
+    let (kept, names) = only_scenario(&fx, &solution_id).await;
+    assert_eq!(
+        (kept["id"].as_str(), names.len()),
+        (Some(job_id), 2),
+        "the rows stay"
+    );
+
+    let (status, copy) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{solution_id}/clone"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {copy}");
+    let (copied, names) = only_scenario(&fx, copy["id"].as_str().expect("id")).await;
+    assert_eq!(copied["name"], job["name"]);
+    assert_eq!(copied["active"], true);
+    assert_eq!(names, ["first", "second"]);
 }

@@ -16,6 +16,11 @@
 //! surface has one grade for reading and control. That is why these routes are
 //! mounted outside the `require_master_write` group, whose reads are open.
 //!
+//! Only a draft's scenarios change. A live solution runs real robots and carries no
+//! simulation settings, and a retired one is read-only, so their scenarios refuse
+//! every change (`simulation_not_draft`) and stay on record: a clone takes them to
+//! the next draft ([`copy_to`]). See ADR-082.
+//!
 //! Every mutation calls `resync_simulation_solutions` after commit. The hash no-op
 //! stands in for an impact analysis, so editing an inactive scenario costs one cheap
 //! round trip, and live solutions are excluded by that function's
@@ -38,7 +43,7 @@ use uuid::Uuid;
 use super::{audit, empty_array};
 use crate::app::AppState;
 use crate::auth::{AuthUser, ClientIp};
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, Refusal};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
@@ -250,6 +255,97 @@ fn validate_reservation(body: &UpsertSimulationReservation) -> ApiResult<()> {
     Ok(())
 }
 
+/// What a scenario change names, to find the solution it belongs to.
+#[derive(Clone, Copy)]
+enum Owner {
+    Solution(Uuid),
+    Job(Uuid),
+    Reservation(Uuid),
+}
+
+/// Refuses a change to the scenarios of a solution that is not a draft (409
+/// `simulation_not_draft`). An owner that does not exist passes: the change then
+/// answers 404 as it did.
+async fn require_draft(pool: &sqlx::PgPool, owner: Owner) -> ApiResult<()> {
+    let (sql, id) = match owner {
+        Owner::Solution(id) => ("SELECT lifecycle, name FROM solutions WHERE id = $1", id),
+        Owner::Job(id) => (
+            "SELECT s.lifecycle, s.name FROM simulation_jobs j
+               JOIN solutions s ON s.id = j.solution_id WHERE j.id = $1",
+            id,
+        ),
+        Owner::Reservation(id) => (
+            "SELECT s.lifecycle, s.name FROM simulation_reservations r
+               JOIN simulation_jobs j ON j.id = r.job_id
+               JOIN solutions s ON s.id = j.solution_id WHERE r.id = $1",
+            id,
+        ),
+    };
+    let solution: Option<(String, String)> =
+        sqlx::query_as(sql).bind(id).fetch_optional(pool).await?;
+    match solution {
+        Some((lifecycle, name)) if lifecycle != "draft" => {
+            Err(ApiError::Refused(Box::new(Refusal {
+                message: format!(
+                    "solution {name} is {lifecycle} — its simulation scenarios are kept as they \
+                     are; clone it to change them in the next draft"
+                ),
+                code: "simulation_not_draft".to_owned(),
+                params: [
+                    ("solution".to_owned(), name),
+                    ("lifecycle".to_owned(), lifecycle),
+                ]
+                .into(),
+                retry_after_secs: 0,
+            })))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Copies solution `from`'s scenarios — each job with its active flag and run
+/// settings, and its reservations in order — to solution `to`, in the caller's
+/// transaction. Returns how many jobs were copied.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) async fn copy_to(
+    conn: &mut sqlx::PgConnection,
+    from: Uuid,
+    to: Uuid,
+) -> ApiResult<usize> {
+    let jobs: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM simulation_jobs WHERE solution_id = $1")
+            .bind(from)
+            .fetch_all(&mut *conn)
+            .await?;
+    for job in &jobs {
+        let copy: Uuid = sqlx::query_scalar(
+            "INSERT INTO simulation_jobs (solution_id, name, active, rate, seed, cancel_rate)
+             SELECT $2, name, active, rate, seed, cancel_rate FROM simulation_jobs WHERE id = $1
+             RETURNING id",
+        )
+        .bind(job)
+        .bind(to)
+        .fetch_one(&mut *conn)
+        .await?;
+        sqlx::query(
+            "INSERT INTO simulation_reservations
+                (job_id, name, origin, destination, payload_type, period_secs, jitter_secs,
+                 priority, limit_count, paused, extra_json, steps, position)
+             SELECT $2, name, origin, destination, payload_type, period_secs, jitter_secs,
+                    priority, limit_count, paused, extra_json, steps, position
+               FROM simulation_reservations WHERE job_id = $1",
+        )
+        .bind(job)
+        .bind(copy)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(jobs.len())
+}
+
 /// `/simulation-jobs` and `/simulation-reservations` routes.
 ///
 /// Mounted **outside** the `require_master_write` group: that middleware lets GET
@@ -301,6 +397,7 @@ async fn create(
     Json(body): Json<CreateSimulationJob>,
 ) -> ApiResult<(StatusCode, Json<SimulationJob>)> {
     validate_job(&body.name, body.rate, body.seed, body.cancel_rate)?;
+    require_draft(&state.pool, Owner::Solution(body.solution_id)).await?;
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, SimulationJob>(
         "INSERT INTO simulation_jobs (solution_id, name, rate, seed, cancel_rate)
@@ -339,6 +436,7 @@ async fn update(
 ) -> ApiResult<Response> {
     validate_job(&body.name, body.rate, body.seed, body.cancel_rate)?;
     let expected = expected_version(&headers)?;
+    require_draft(&state.pool, Owner::Job(id)).await?;
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, SimulationJob>(
         "UPDATE simulation_jobs SET
@@ -382,6 +480,7 @@ async fn delete(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_version(&headers)?;
+    require_draft(&state.pool, Owner::Job(id)).await?;
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, SimulationJob>(
         "DELETE FROM simulation_jobs
@@ -424,6 +523,7 @@ async fn activate(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let expected = expected_version(&headers)?;
+    require_draft(&state.pool, Owner::Job(id)).await?;
     let current = fetch_job(&state, id).await?;
     if current.active {
         return Ok(json_with_version_etag(current.version, current));
@@ -475,6 +575,7 @@ async fn deactivate(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let expected = expected_version(&headers)?;
+    require_draft(&state.pool, Owner::Job(id)).await?;
     let current = fetch_job(&state, id).await?;
     if !current.active {
         return Ok(json_with_version_etag(current.version, current));
@@ -534,6 +635,7 @@ async fn create_reservation(
     Json(body): Json<UpsertSimulationReservation>,
 ) -> ApiResult<(StatusCode, Json<SimulationReservation>)> {
     validate_reservation(&body)?;
+    require_draft(&state.pool, Owner::Job(job_id)).await?;
     fetch_job(&state, job_id).await?;
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, SimulationReservation>(
@@ -585,6 +687,7 @@ async fn update_reservation(
 ) -> ApiResult<Response> {
     validate_reservation(&body)?;
     let expected = expected_version(&headers)?;
+    require_draft(&state.pool, Owner::Reservation(id)).await?;
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, SimulationReservation>(
         "UPDATE simulation_reservations SET
@@ -639,6 +742,7 @@ async fn delete_reservation(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_version(&headers)?;
+    require_draft(&state.pool, Owner::Reservation(id)).await?;
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, SimulationReservation>(
         "DELETE FROM simulation_reservations

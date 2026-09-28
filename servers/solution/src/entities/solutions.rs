@@ -1621,7 +1621,8 @@ async fn set_profile(
 /// master-data declarations, organization, overlay) and starts the copy as a fresh
 /// `SIMULATION` draft. Pins, waivers and the world pack are **not** copied: they
 /// are promotion outputs or judgments about the source (ADR-067). Nor are the
-/// simulators and the fleet installs: the copy chooses its own.
+/// simulators and the fleet installs: the copy chooses its own. The simulation
+/// scenarios are copied — a live solution keeps them for its next draft (ADR-082).
 async fn clone_solution(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1674,13 +1675,18 @@ async fn clone_solution(
     .bind(source.id)
     .execute(&mut *tx)
     .await?;
+    let scenarios = super::simulation_jobs::copy_to(&mut tx, source.id, row.id).await?;
     audit::record(
         &mut *tx,
         user.user_id,
         "solution.clone",
         "solution",
         row.id,
-        serde_json::json!({ "source_id": source.id, "source_name": source.name }),
+        serde_json::json!({
+            "source_id": source.id,
+            "source_name": source.name,
+            "scenarios_copied": scenarios,
+        }),
         ip.0.as_deref(),
     )
     .await?;
