@@ -251,11 +251,12 @@ async fn reclaim(pool: &PgPool) {
     // Order: installs, then releases (artifacts go by CASCADE). Packages are taken
     // by `PLAIN_OWNED_TABLES`.
     for sql in [
+        // Host names compare without case, so a test may store the suite's in another case.
         // A pair made from the suite's fleet installs holds them (RESTRICT).
         "DELETE FROM fleet_pairs WHERE main_install_id IN
-           (SELECT id FROM sw_instances WHERE host_name LIKE $1)
-           OR backup_install_id IN (SELECT id FROM sw_instances WHERE host_name LIKE $1)",
-        "DELETE FROM sw_instances WHERE host_name LIKE $1",
+           (SELECT id FROM sw_instances WHERE host_name ILIKE $1)
+           OR backup_install_id IN (SELECT id FROM sw_instances WHERE host_name ILIKE $1)",
+        "DELETE FROM sw_instances WHERE host_name ILIKE $1",
         "DELETE FROM sw_releases WHERE package_id IN
            (SELECT id FROM sw_packages WHERE name LIKE $1)",
     ] {
@@ -281,10 +282,10 @@ async fn reclaim(pool: &PgPool) {
 /// The suite's solutions: by name, and any naming the suite's simulators or fleet
 /// installs — one a panicked test left behind would otherwise hold those installs.
 const SUITE_SOLUTIONS: &str = "SELECT id FROM solutions WHERE name LIKE $1 \
-    OR sim_order_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name LIKE $1) \
-    OR sim_robot_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name LIKE $1) \
-    OR fleet_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name LIKE $1) \
-    OR fleet_backup_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name LIKE $1)";
+    OR sim_order_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name ILIKE $1) \
+    OR sim_robot_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name ILIKE $1) \
+    OR fleet_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name ILIKE $1) \
+    OR fleet_backup_sw_instance_id IN (SELECT id FROM sw_instances WHERE host_name ILIKE $1)";
 
 // --- fixtures ---------------------------------------------------------------
 
