@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#227)** — 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔 |
+| 상태 | **In Progress (#231)** — §22 N1~N4 Done(콘솔 L11 = 디자인 요청 35 · e2e G2 · M5 남음) · 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |

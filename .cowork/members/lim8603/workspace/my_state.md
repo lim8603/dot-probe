@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-09-28 (#230 마감) |
-| 참조 세션 로그 | session_2026-09-28_002.md (#230) · session_2026-09-28_001.md (#229) · session_2026-09-27_006.md (#228) |
+| 마지막 갱신일 | 2026-09-28 (#231 마감) |
+| 참조 세션 로그 | session_2026-09-28_003.md (#231) · session_2026-09-28_002.md (#230) · session_2026-09-28_001.md (#229) |
 
 ---
 
@@ -23,7 +23,7 @@
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
 | TASK-197 | 에이전트 = 수행자 · 표준 동작 · 얼림 (ADR-083) | In Progress (#230) — A0 `Exec` · A1 옛 주 DB 판정 → 감시자 Done(드릴 34/34 #230) | TASK-193 §22 · M5 · R9 뒤 A2 · A2-w · A3(T4 전) · A4 · A5 |
-| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081 · ADR-082) | In Progress (#228) — R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c Done · B90 M1~M4 Done · R15 ◐(K1~K4 · K6) | §22 구현(승인 #229 · ADR-082 D9 · N1~N4 · 콘솔 · 리뷰 2026-09-28 R2 · R3) · 관제 모니터 스펙 G2 정합 · M5 드릴 → R9 → R17 `docs/manual/` 설명서 · R13 · R14 · R5 · R6 · R15 남음(K5 안내 · 짝 관리 화면 · 「B 만 새 버전」 드릴) |
+| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081 · ADR-082) | In Progress (#231) — R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c Done · B90 M1~M4 Done · §22 N1~N4 Done · R15 ◐(K1~K4 · K6) | §22 콘솔 L11(디자인 요청 35 회신 뒤) · 관제 모니터 스펙 G2 정합 · M5 드릴 → R9 → R17 `docs/manual/` 설명서 · R13 · R14 · R5 · R6 · R15 남음(K5 안내 · 짝 관리 화면 · 「B 만 새 버전」 드릴) |
 | PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D1 · D2 · D3 Done (#220 · #219) | D4 tracer · D6 = 이중화 때 |
 | TASK-194 | 시간 동기화 (ADR-080) | In Progress (#221) — T0 · T1 · T3 Done | T2 화면(회신 32 반입 #222 · 계약 `stale_after_ms`) · T4 실 서비스 드릴 |
 | TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress (#221) — P1~P4 Done · REQ-007 실결함 4 고침 | P5~P7 = Master 실물 PC · 제3자 알람 계약 매뉴얼 |
@@ -43,7 +43,7 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션 첫 작업 = TASK-193 §22 구현**(N1~N4 · 콘솔 · 리뷰 2026-09-28 R2 · R3 — TASK-197 A1 드릴은 #230 에 34/34) → 관제 모니터 e2e 스펙 G2 정합 → 관제 화면 주석의 floor 낱말 정리 → M5 드릴. 리뷰 대기 = REQ-018.
+- **다음 세션 첫 작업 = 디자인 요청 35 회신 반입 → TASK-193 §22 콘솔 L11**(회신 전이면 관제 모니터 e2e 스펙 G2 정합 먼저) → 관제 화면 주석의 floor 낱말 정리 → M5 드릴 → R9 → R17 → TASK-198 파일 채널 설계. 리뷰 대기 = REQ-018 · §22 코드는 다음 리뷰 요청 대상. `design-context.md` 요청 35 는 커밋하지 않은 채(디자인이 로컬을 읽는다).
 - 디자인 회신 대기 없음 · 구현 몫 = 31 · 32 · 33 · 🧭 열셋 · 🧭 가상 주문(#228 반입).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - 실물 PC 가 생기면: TASK-195 P5~P7 + TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴).
@@ -56,7 +56,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-09-28_003.md](session_logs/session_2026-09-28_003.md) (#231) — TASK-193 §22 N1~N4(라이브 관제는 배경의 것 · 게이트 `live_fleet` · 호스트 대소문자 · 설치본 id 인계 · 라이브 시나리오 읽기 전용) · 디자인 요청 35 · TASK-198 등록 · PROP-008 기각
 - [session_2026-09-28_002.md](session_logs/session_2026-09-28_002.md) (#230) — TASK-197 A1 게이트 = 드릴 `r11c_rejoin.py` 새 경로 34/34 · 업데이트가 개체값을 지우던 결함 수정
 - [session_2026-09-28_001.md](session_logs/session_2026-09-28_001.md) (#229) — 에이전트 = 표준 동작만 가진 도구(ADR-083 · TASK-197) · A0 `Exec` · A1 옛 주 DB 판정을 감시자로(리뷰 R1 · R4 해소) · §22 승인(ADR-082 D9 · 라이브 = 실물 로봇) · REQ-018
-- [session_2026-09-27_006.md](session_logs/session_2026-09-27_006.md) (#228) — 리뷰 005 처리(실결함 5 · 리스로 승격한 타임라인만 되감기) · 디자인 반입(34 회신) · B90 M4 콘솔 · 등록 신원 확인 · 승격이 시뮬레이터를 풂 · ADR-082 D8
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
