@@ -1,6 +1,6 @@
 //! `AgentControlService`: the surface Solution calls.
 //!
-//! Serves `GetStatus`, `GetHostInfo`, `Control`, `Stage`, `Install` and `Rollback`.
+//! Serves `GetStatus`, `GetHostInfo`, `Control`, `Stage`, `Install`, `Rollback` and `Exec`.
 //!
 //! # This file joins the two axes
 //!
@@ -20,6 +20,7 @@ use probe_proto::agent::agent_control_service_server::AgentControlService;
 use tonic::{Request, Response, Status};
 
 use crate::enrollment::{self, Enrollment, Owner};
+use crate::exec;
 use crate::identity::AgentIdentity;
 use crate::install;
 use crate::net::announcement_to_proto;
@@ -71,6 +72,48 @@ pub struct AgentControl {
     time: std::sync::Arc<dyn timesvc::Backend>,
     /// This host's ledger database role in a fleet pair, shared with its watch.
     database: std::sync::Arc<crate::dbwatch::RoleCell>,
+    /// Packages an install, rollback or run is working on.
+    busy: Busy,
+}
+
+/// Packages being worked on, one piece of work each.
+///
+/// An install replaces the version folder a run executes from, and a run may be what the
+/// install is about to stop, so they never overlap on one package.
+#[derive(Debug, Clone, Default)]
+struct Busy(std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, &'static str>>>);
+
+/// Frees its package when dropped.
+struct BusyGuard {
+    busy: Busy,
+    package: String,
+}
+
+impl Busy {
+    fn claim(&self, package: &str, work: &'static str) -> Result<BusyGuard, String> {
+        let mut held = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(other) = held.get(package) {
+            return Err(format!("`{package}` is busy with {other}"));
+        }
+        held.insert(package.to_owned(), work);
+        Ok(BusyGuard {
+            busy: self.clone(),
+            package: package.to_owned(),
+        })
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.busy
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.package);
+    }
 }
 
 impl AgentControl {
@@ -92,6 +135,7 @@ impl AgentControl {
             enrollment: std::sync::Arc::new(Enrollment::in_memory()),
             time: std::sync::Arc::new(timesvc::Unset),
             database: std::sync::Arc::new(crate::dbwatch::RoleCell::in_memory()),
+            busy: Busy::default(),
         }
     }
 
@@ -853,10 +897,21 @@ impl AgentControlService for AgentControl {
             ));
         };
 
+        // The package is known once the release is staged; an unknown release fails inside
+        // the install with its own reason.
+        let guard = match context.store.staged(command.release_id.trim()) {
+            Ok(Some(staged)) => Some(
+                self.busy
+                    .claim(&staged.package_name, "an install")
+                    .map_err(Status::failed_precondition)?,
+            ),
+            _ => None,
+        };
         let (tx, rx) = tokio::sync::mpsc::channel(8);
         let supervisor = std::sync::Arc::clone(&self.supervisor);
         let peers = std::sync::Arc::clone(&self.peers);
         tokio::spawn(async move {
+            let _guard = guard;
             let release_id = command.release_id.trim().to_owned();
             let outcome = install::run(
                 &context.store,
@@ -1026,6 +1081,10 @@ impl AgentControlService for AgentControl {
                 "`{package}` is not in this host's managed registry"
             )));
         }
+        let guard = self
+            .busy
+            .claim(&package, "a rollback")
+            .map_err(Status::failed_precondition)?;
         if let SafetyDecision::Hold { reason, .. } = self.ask(&package, SafetyIntent::Update).await
         {
             return Err(Status::failed_precondition(format!(
@@ -1037,6 +1096,7 @@ impl AgentControlService for AgentControl {
         let supervisor = std::sync::Arc::clone(&self.supervisor);
         let peers = std::sync::Arc::clone(&self.peers);
         tokio::spawn(async move {
+            let _guard = guard;
             match install::roll_back_to_previous(&supervisor, &context.install_root, &package, &tx)
                 .await
             {
@@ -1049,6 +1109,52 @@ impl AgentControlService for AgentControl {
                     install::report_failure(&tx, &e).await;
                 }
             }
+        });
+
+        Ok(Response::new(Box::pin(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        )))
+    }
+
+    type ExecStream = ProgressStream<pb::ExecOutput>;
+
+    /// Runs a file of an installed release (ADR-083). Every refusal comes before the stream;
+    /// once the stream is open the file is running.
+    async fn exec(
+        &self,
+        request: Request<pb::ExecCommand>,
+    ) -> Result<Response<Self::ExecStream>, Status> {
+        if let Some(refusal) = self.refusal_for(&request) {
+            return Err(refusal);
+        }
+        let command = request.into_inner();
+        let Some(context) = self.stage.clone() else {
+            return Err(Status::failed_precondition(
+                "this agent has no release store or trusted key configured — set OTA_PUBLIC_KEY",
+            ));
+        };
+        let package = command.package_name.trim().to_owned();
+        let guard = self
+            .busy
+            .claim(&package, "a run")
+            .map_err(Status::failed_precondition)?;
+        let entry = self.supervisor.registry().get(&package).cloned();
+        let prepared = exec::prepare(&context.store, &context.keys, entry.as_ref(), &command)
+            .await
+            .map_err(|e| match e {
+                exec::ExecError::Invalid(_) => Status::invalid_argument(e.to_string()),
+                exec::ExecError::Unknown(_) => Status::not_found(e.to_string()),
+                exec::ExecError::Io(_) => Status::internal(e.to_string()),
+                exec::ExecError::Unverified { .. } | exec::ExecError::NotShipped { .. } => {
+                    Status::failed_precondition(e.to_string())
+                }
+            })?;
+
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        tokio::spawn(async move {
+            let _guard = guard;
+            tracing::info!(%package, path = %command.path, "agent: running a file of the release");
+            exec::run(prepared, &tx).await;
         });
 
         Ok(Response::new(Box::pin(

@@ -45,6 +45,7 @@ impl AgentControlService for FakeAgent {
     type StageStream = Progress<pb::TransferProgress>;
     type InstallStream = Progress<pb::InstallProgress>;
     type RollbackStream = Progress<pb::InstallProgress>;
+    type ExecStream = Progress<pb::ExecOutput>;
 
     async fn set_database_role(
         &self,
@@ -93,6 +94,12 @@ impl AgentControlService for FakeAgent {
         &self,
         _: Request<pb::RollbackCommand>,
     ) -> Result<Response<Self::RollbackStream>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn exec(
+        &self,
+        _: Request<pb::ExecCommand>,
+    ) -> Result<Response<Self::ExecStream>, Status> {
         Err(Status::unimplemented("fake"))
     }
     async fn configure(

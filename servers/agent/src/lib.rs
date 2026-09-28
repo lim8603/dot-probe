@@ -26,6 +26,8 @@
 pub mod dbrole;
 pub mod discovery;
 pub mod enrollment;
+#[cfg(feature = "serve")]
+pub mod exec;
 pub mod files;
 pub mod health;
 pub mod hostinfo;

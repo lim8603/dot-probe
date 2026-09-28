@@ -128,6 +128,46 @@ service AgentControlService {
   // server: when both are primaries and the other one's timeline is past this one's, this
   // one is the old primary and is rewound onto the other as its standby (ADR-081 D9).
   rpc SetDatabaseRole(DatabaseRoleRequest) returns (DatabaseRoleReply);
+
+  // Runs a file shipped inside an installed release and streams what it prints (ADR-083).
+  // Only a file of the signed release runs: the path is relative to the installed version's
+  // folder, and the file must still match the same entry of the signed artifact byte for
+  // byte. Nothing is handed to a shell. The caller decides what to run and reads the result;
+  // the agent only runs it. Refused before the stream opens when the package is unknown,
+  // busy (install, rollback or another run) or the file does not verify. Once started, a
+  // run finishes even if the caller goes away, unless it outlives its time limit.
+  rpc Exec(ExecCommand) returns (stream ExecOutput);
+}
+
+message ExecCommand {
+  probe.common.MessageEnvelope envelope = 1;
+  string package_name = 2;
+  // As the entry is named in the release archive, relative to the version's folder.
+  // `.ps1` runs under PowerShell (`-File`) and `.sh` under `sh`; anything else runs as is.
+  string path = 3;
+  // Passed as separate arguments, never through a shell.
+  repeated string args = 4;
+  // 0 takes the default (10 minutes); at most 86400. Past it the whole process tree is
+  // killed.
+  uint32 timeout_secs = 5;
+}
+
+// Output in arrival order. The last frame carries `end`.
+message ExecOutput {
+  probe.common.MessageEnvelope envelope = 1;
+  bytes stdout = 2;
+  bytes stderr = 3;
+  ExecEnd end = 4;
+}
+
+message ExecEnd {
+  // Absent when the program did not end on its own (timed out, or could not be waited on).
+  optional int32 exit_code = 1;
+  bool timed_out = 2;
+  // Output past the cap (1 MiB across both streams) was dropped.
+  bool truncated = 3;
+  // Why the run did not complete normally; empty when it did.
+  string error = 4;
 }
 
 message DatabaseRoleRequest {
