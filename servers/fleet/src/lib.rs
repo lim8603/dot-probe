@@ -56,6 +56,8 @@ pub mod persist;
 #[cfg(feature = "serve")]
 pub mod recorder;
 #[cfg(feature = "serve")]
+pub mod rejoin;
+#[cfg(feature = "serve")]
 pub mod replay;
 #[cfg(feature = "serve")]
 pub mod replication;

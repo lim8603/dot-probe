@@ -2055,6 +2055,11 @@ const REJOIN_ALARM_PERIOD: Duration = Duration::from_secs(5);
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_tracing();
+    // A host task the witness has this host's agent run; it never serves.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("db-rejoin") {
+        std::process::exit(probe_fleet_server::rejoin::cli(&args).await);
+    }
     reject_retired_persist_path(std::env::var("FLEET_PERSIST_PATH").ok().as_deref())?;
 
     // Resolved before anything is spawned: an unauthenticated fanout must not be
