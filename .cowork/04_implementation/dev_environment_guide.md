@@ -162,6 +162,8 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 
 ### 3-2. 게이트 (전부 그린이면 재현 완료)
 
+**한 번에 = `python .cowork/tools/gates.py`**(#231) — 아래 명령을 꼬리표까지 그대로 돌리고 게이트마다 따로 판정한다(종료 코드 · 통과 · 실패 · 바이너리 수 · 로그 = `target/gates/`). `--only fmt,client` · `--skip rust` · `--list`. 새 테스트의 판별력은 **`python .cowork/tools/mutate.py <명세.json>`** — 한 줄 앵커를 틀리게 바꾸고 테스트가 잡는지(잡힘 · 살아남음 · 깨짐) 본 뒤 원본을 바이트 그대로 되돌린다(명세 모양 = 파일 머리).
+
 ⚠ **아래 명령의 꼬리표를 빼면 초록이 거짓말을 한다.** 셋 다 실측 이력이 있다(#146):
 
 | 빼면 | 무슨 일이 나나 |
