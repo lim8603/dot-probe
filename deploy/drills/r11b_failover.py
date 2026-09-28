@@ -280,6 +280,19 @@ def start_solution(key: str) -> None:
         raise RuntimeError("Solution did not open its fleet-signal port")
 
 
+# The log each side's fleet prints to, and how it is started and killed. R11c runs fleet A
+# under its host's agent instead, so these are the drill's seams.
+FLEET_LOG = {"A": "fleet-a", "B": "fleet-b"}
+
+
+def start_fleet(side: str, key: str, pair_id: str) -> None:
+    launch(FLEET_LOG[side], BIN / "fleet-serve.exe", fleet_env(side, key, pair_id))
+
+
+def kill_fleet(side: str) -> None:
+    stop(FLEET_LOG[side])
+
+
 def write_in_background(node: str, tag: str) -> subprocess.Popen:
     return subprocess.Popen(["docker", "exec", NODES[node], "psql", "-U", "probe", "-d", DB,
                              "-tAc", f"INSERT INTO drill(tag) VALUES ('{tag}')"],
@@ -303,22 +316,22 @@ def run() -> None:
     note(f"pair {pair_id}: {HOST['A']} + {HOST['B']}")
 
     # 1. A takes the lease and makes B's database synchronous itself.
-    launch("fleet-a", BIN / "fleet-serve.exe", fleet_env("A", key, pair_id))
-    check("1a A takes the lease", bool(wait(lambda: saw("fleet-a", "fleet: ACTIVE"), 60)),
+    start_fleet("A", key, pair_id)
+    check("1a A takes the lease", bool(wait(lambda: saw(FLEET_LOG["A"], "fleet: ACTIVE"), 60)),
           "A: ACTIVE")
     sync = wait(lambda: f"{APP['B']}:sync" in replication("A"), 30)
     check("1b A makes B's database synchronous", bool(sync),
           f"list {names('A')!r} · {replication('A')}")
-    launch("fleet-b", BIN / "fleet-serve.exe", fleet_env("B", key, pair_id))
+    start_fleet("B", key, pair_id)
     check("1c B stands by and hears A",
-          bool(wait(lambda: saw("fleet-b", f"hears the active fleet on {HOST['A']}"), 60)),
+          bool(wait(lambda: saw(FLEET_LOG["B"], f"hears the active fleet on {HOST['A']}"), 60)),
           "B: hears the active fleet")
     check("1d the witness hears synchronous",
           bool(wait(lambda: witness_standby(pair_id) == "synchronous", 15)),
           f"standby_db = {witness_standby(pair_id)}")
 
     # 2. B's database dies: A's commits wait until A empties the list.
-    at = mark("fleet-a")
+    at = mark(FLEET_LOG["A"])
     docker("kill", NODES["B"])
     lost = time.monotonic()
     note("B's database killed")
@@ -329,11 +342,11 @@ def run() -> None:
           bool(done) and writer.returncode == 0 and took < TTL_SECS + 5 + 2,
           f"returned {took:.1f}s after the kill")
     check("2b A emptied the list", names("A") == "" and saw(
-        "fleet-a", "emptied synchronous_standby_names", at), f"list {names('A')!r}")
+        FLEET_LOG["A"], "emptied synchronous_standby_names", at), f"list {names('A')!r}")
     check("2c the witness hears behind",
           bool(wait(lambda: witness_standby(pair_id) == "behind", 10)),
           f"standby_db = {witness_standby(pair_id)}")
-    check("2d B stays standby", not saw("fleet-b", "fleet: ACTIVE"), "no ACTIVE line in B")
+    check("2d B stays standby", not saw(FLEET_LOG["B"], "fleet: ACTIVE"), "no ACTIVE line in B")
 
     # 3. B's database comes back: A makes it synchronous again.
     docker("start", NODES["B"])
@@ -357,19 +370,19 @@ def run() -> None:
     for tag in acked:
         sql("A", f"INSERT INTO drill(tag) VALUES ('{tag}')")
     time.sleep(TTL_SECS / 5 * 2)  # a beat or two telling B it is synchronous
-    at = mark("fleet-b")
-    stop("fleet-a")
+    at = mark(FLEET_LOG["B"])
+    kill_fleet("A")
     killed = time.monotonic()
-    took_over = wait(lambda: saw("fleet-b", "fleet: ACTIVE", at), TTL_SECS * 4)
+    took_over = wait(lambda: saw(FLEET_LOG["B"], "fleet: ACTIVE", at), TTL_SECS * 4)
     check("4a B takes over", bool(took_over), f"{time.monotonic() - killed:.1f}s after the kill")
-    check("4b B promoted its database", saw("fleet-b", "promoted this host's ledger", at)
+    check("4b B promoted its database", saw(FLEET_LOG["B"], "promoted this host's ledger", at)
           and try_sql("B", "SELECT pg_is_in_recovery()") == "f", "B's database is primary")
     have = rows("B")
     check("4c every commit A acknowledged is on B", set(acked) <= have,
           f"{len(set(acked) & have)}/{len(acked)}")
     check("4d the list B's database had was released", names("B") == "",
           f"list {names('B')!r}")
-    after = log("fleet-b")[at:]
+    after = log(FLEET_LOG["B"])[at:]
     released, active = after.find("emptied synchronous_standby_names"), after.find("fleet: ACTIVE")
     check("4e B released the list before its migration", 0 <= released < active,
           "emptied, then migrated and ACTIVE")
