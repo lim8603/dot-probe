@@ -3,7 +3,9 @@
 //! The rules it guards:
 //!
 //! 1. **One pair record per two installs**: saving a solution with redundancy on
-//!    finds or makes the {main, backup} pair, and a clone shares it.
+//!    finds or makes the {main, backup} pair, and another solution on the same two
+//!    shares it. A clone names no fleet: it chooses its own, as it does its
+//!    simulators.
 //! 2. **An install in a pair is used only as that pair**, with the pair's main as
 //!    the main; an install belongs to one pair; a pair is not made from an install
 //!    another solution runs on alone.
@@ -13,6 +15,9 @@
 //! 5. **An install's addresses** are written through the install API.
 //! 6. **The detail names the install that is active now**: the one whose host
 //!    holds the pair's lease, which after a failover is the backup.
+//! 7. **The live fleet belongs to the background**: no other solution chooses or
+//!    starts on a live solution's installs, a promotion takes the fleet of the
+//!    live solution it displaces, and a retired solution's installs bind nothing.
 //!
 //! Skips without `TEST_DATABASE_URL` (the same gate as `crud.rs`).
 //!
@@ -155,6 +160,45 @@ async fn start(fx: &Fixture, sol: &Value) -> (StatusCode, Value) {
     .await
 }
 
+/// `POST /solutions/{id}/clone`, failing the test on anything but 201.
+async fn clone(fx: &Fixture, sol: &Value) -> Value {
+    let (status, copy) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{}/clone", id_of(sol)),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {copy}");
+    copy
+}
+
+/// Promotes `sol` past the gate by force — these tests are about its fleet, not its
+/// drawing — and returns the promoted solution.
+async fn promote(fx: &Fixture, sol: &Value) -> Value {
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{}/promote", id_of(sol)),
+        Some(json!({ "force_approved": true, "force_reason": "fleet rules under test" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true, "body = {outcome}");
+    outcome["solution"].clone()
+}
+
+/// `(main, backup)` a solution names now.
+async fn fleet_of(fx: &Fixture, sol: &Value) -> (Option<Uuid>, Option<Uuid>) {
+    sqlx::query_as(
+        "SELECT fleet_sw_instance_id, fleet_backup_sw_instance_id FROM solutions WHERE id = $1::uuid",
+    )
+    .bind(id_of(sol))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("read fleet")
+}
+
 async fn stop(fx: &Fixture, sol: &Value) {
     let (status, body) = send(
         &fx.app,
@@ -167,10 +211,10 @@ async fn stop(fx: &Fixture, sol: &Value) {
 }
 
 /// Rule 1: saving with redundancy on makes one pair record — host A is the main
-/// and takes the first lease — and a clone or another solution on the same two
-/// uses the same record.
+/// and takes the first lease — and another solution on the same two uses the same
+/// record. A clone names no fleet.
 #[tokio::test]
-async fn redundancy_makes_one_pair_record_that_a_clone_shares() {
+async fn redundancy_makes_one_pair_record_that_another_solution_shares() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
@@ -195,16 +239,11 @@ async fn redundancy_makes_one_pair_record_that_a_clone_shares() {
     );
     assert_eq!(pair_name, format!("{main_host}/{backup_host}"));
 
-    let (status, copy) = send(
-        &fx.app,
-        "POST",
-        &format!("/api/v1/solutions/{}/clone", id_of(&sol)),
-        Some(json!({})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "body = {copy}");
-    assert_eq!(copy["fleet_sw_instance_id"], json!(first_fleet));
-    assert_eq!(copy["fleet_backup_sw_instance_id"], json!(second_fleet));
+    let copy = clone(&fx, &sol).await;
+    assert!(
+        copy["fleet_sw_instance_id"].is_null() && copy["fleet_backup_sw_instance_id"].is_null(),
+        "a clone chooses its own fleet: {copy}"
+    );
     created(
         &fx,
         body(map_id, sims, Some(first_fleet), Some(second_fleet)),
@@ -999,4 +1038,166 @@ async fn a_live_solution_changes_its_fleet_only_while_stopped() {
     let (status, body) = set_fleet(&fx, &sol, main_fleet, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(pair_of(&fx, main_fleet).await.is_none(), "redundancy off");
+}
+
+/// Rule 7: a live solution's installs are the background's live fleet. Its first
+/// promotion keeps the fleet its draft chose; after that no draft — on this
+/// background or another — chooses or starts on either install, even while the
+/// live solution is stopped: a simulation there would run where real robots
+/// connect.
+#[tokio::test]
+async fn a_draft_cannot_choose_or_start_on_a_live_fleet() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let other_map = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, main_host) = seed_fleet(&fx, "fleet-main").await;
+    let (backup_fleet, backup_host) = seed_fleet(&fx, "fleet-backup").await;
+    let (sim_fleet, _) = seed_fleet(&fx, "fleet-sim").await;
+    let live = created(
+        &fx,
+        body(map_id, sims, Some(main_fleet), Some(backup_fleet)),
+    )
+    .await;
+    let live = promote(&fx, &live).await;
+    assert_eq!(
+        fleet_of(&fx, &live).await,
+        (Some(main_fleet), Some(backup_fleet)),
+        "the first live solution keeps its draft's fleet"
+    );
+
+    let (status, refused) = create(&fx, body(other_map, sims, Some(main_fleet), None)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_live_reserved", "main"));
+    assert_eq!(refused["reason_params"]["host"], json!(main_host));
+    assert_eq!(refused["reason_params"]["solution"], live["name"]);
+    let (status, refused) =
+        create(&fx, body(map_id, sims, Some(sim_fleet), Some(backup_fleet))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_live_reserved", "backup"));
+    assert_eq!(refused["reason_params"]["host"], json!(backup_host));
+
+    let draft = created(&fx, body(map_id, sims, Some(sim_fleet), None)).await;
+    let (status, refused) = refleet(&fx, &draft, Some(main_fleet), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_live_reserved", "main"));
+    let (status, refused) = set_fleet(&fx, &draft, main_fleet, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_live_reserved", "main"));
+
+    // A draft that names it from before the rule does not start on it.
+    sqlx::query("UPDATE solutions SET fleet_sw_instance_id = $2 WHERE id = $1::uuid")
+        .bind(id_of(&draft))
+        .bind(backup_fleet)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, refused) = start(&fx, &draft).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refused["reason_code"], "fleet_live_reserved");
+}
+
+/// Rule 7: promoting a new version takes the fleet of the live solution it
+/// displaces, so the new version runs where the old one did and the pair record —
+/// lease, generation, standby database — carries over. The install the draft
+/// simulated on is let go, and the retired solution's installs bind nothing: the
+/// new live solution turns its redundancy off and on again.
+#[tokio::test]
+async fn promotion_takes_the_displaced_live_fleet() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, _) = seed_fleet(&fx, "fleet-main").await;
+    let (backup_fleet, _) = seed_fleet(&fx, "fleet-backup").await;
+    let (sim_fleet, _) = seed_fleet(&fx, "fleet-sim").await;
+    let live = created(
+        &fx,
+        body(map_id, sims, Some(main_fleet), Some(backup_fleet)),
+    )
+    .await;
+    let live = promote(&fx, &live).await;
+    let (pair, ..) = pair_of(&fx, main_fleet).await.expect("the pair");
+
+    let draft = clone(&fx, &live).await;
+    let (status, saved) = refleet(&fx, &draft, Some(sim_fleet), None).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let promoted = promote(&fx, &draft).await;
+    assert_eq!(promoted["fleet_sw_instance_id"], json!(main_fleet));
+    assert_eq!(promoted["fleet_backup_sw_instance_id"], json!(backup_fleet));
+    assert_eq!(
+        pair_of(&fx, main_fleet).await.expect("the pair").0,
+        pair,
+        "the same pair record"
+    );
+    let (_, retired) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{}", id_of(&live)),
+        None,
+    )
+    .await;
+    assert_eq!(retired["lifecycle"], "retired");
+
+    // The install the draft simulated on is free for the next draft.
+    let (status, next) = create(&fx, body(map_id, sims, Some(sim_fleet), None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{next}");
+
+    let (status, saved) = set_fleet(&fx, &promoted, main_fleet, None).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(
+        pair_of(&fx, main_fleet).await.is_none(),
+        "the retired solution does not keep the pair"
+    );
+    let (status, saved) = set_fleet(&fx, &promoted, main_fleet, Some(backup_fleet)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+}
+
+/// Rule 7: restoring a retired solution is a promotion like any other — it takes
+/// the fleet the live solution runs on now, not the one on its own record.
+#[tokio::test]
+async fn restoring_a_retired_solution_takes_the_live_fleet() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, _) = seed_fleet(&fx, "fleet-main").await;
+    let (backup_fleet, _) = seed_fleet(&fx, "fleet-backup").await;
+    let first = created(&fx, body(map_id, sims, Some(main_fleet), None)).await;
+    let first = promote(&fx, &first).await;
+    let second = promote(&fx, &clone(&fx, &first).await).await;
+    assert_eq!(fleet_of(&fx, &second).await, (Some(main_fleet), None));
+    let (status, saved) = set_fleet(&fx, &second, main_fleet, Some(backup_fleet)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let restored = promote(&fx, &first).await;
+    assert_eq!(restored["fleet_sw_instance_id"], json!(main_fleet));
+    assert_eq!(restored["fleet_backup_sw_instance_id"], json!(backup_fleet));
+}
+
+/// Rule 7 on a live solution changing its fleet: another background's live fleet
+/// is not one to take, by the main or the backup.
+#[tokio::test]
+async fn a_live_solution_cannot_take_another_backgrounds_live_fleet() {
+    let Some(fx) = fixture().await else { return };
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-first").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-second").await;
+    let first_map = seed_map(&fx).await;
+    let second_map = seed_map(&fx).await;
+    promote(
+        &fx,
+        &created(&fx, body(first_map, sims, Some(first_fleet), None)).await,
+    )
+    .await;
+    let second = promote(
+        &fx,
+        &created(&fx, body(second_map, sims, Some(second_fleet), None)).await,
+    )
+    .await;
+
+    let (status, refused) = set_fleet(&fx, &second, first_fleet, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_live_reserved", "main"));
+    let (status, refused) = set_fleet(&fx, &second, second_fleet, Some(first_fleet)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_live_reserved", "backup"));
 }

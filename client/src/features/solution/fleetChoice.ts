@@ -76,15 +76,27 @@ export interface PairMembership {
   mine: boolean;
 }
 
+/** A live solution whose installs are its background's live fleet. */
+export interface LiveOwner {
+  solution: string;
+  background: string;
+}
+
 /** Who uses each install, from the pair records and the solution list. */
 export interface FleetUsage {
   pairOf: Map<string, PairMembership>;
   /** Installs another solution runs on without redundancy, with that solution's name. */
   aloneBy: Map<string, string>;
+  /** Installs another live solution names: no other solution may choose them. */
+  liveBy: Map<string, LiveOwner>;
 }
 
-/** Indexes who uses which install. `self` is the solution being edited (none when creating). */
-export function fleetUsage(pairs: FleetPair[], solutions: SolutionRow[], self: string | null): FleetUsage {
+/**
+ * Indexes who uses which install. `self` is the solution being edited (none when creating). A
+ * retired solution's installs stay on its record and bind nothing, as on the server.
+ */
+export function fleetUsage(pairs: FleetPair[], everyone: SolutionRow[], self: string | null): FleetUsage {
+  const solutions = everyone.filter((s) => s.lifecycle !== 'retired');
   const pairOf = new Map<string, PairMembership>();
   for (const pair of pairs) {
     const main = pair.main_install_id;
@@ -108,7 +120,14 @@ export function fleetUsage(pairs: FleetPair[], solutions: SolutionRow[], self: s
     if (s.id === self || !install || s.fleet_backup_sw_instance_id) continue;
     if (!aloneBy.has(install)) aloneBy.set(install, s.name);
   }
-  return { pairOf, aloneBy };
+  const liveBy = new Map<string, LiveOwner>();
+  for (const s of solutions) {
+    if (s.id === self || s.lifecycle !== 'live') continue;
+    for (const install of [s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id]) {
+      if (install) liveBy.set(install, { solution: s.name, background: s.map_name });
+    }
+  }
+  return { pairOf, aloneBy, liveBy };
 }
 
 /**
@@ -148,6 +167,17 @@ export function fleetProblems(
 ): FleetProblems {
   const problems: FleetProblems = { missing: false };
   const { first, second } = choice;
+  const chosen: [FleetSlot, string][] = choice.redundant
+    ? [
+        ['first', first],
+        ['second', second],
+      ]
+    : [['first', first]];
+  for (const [slot, install] of chosen) {
+    const owner = install ? usage.liveBy.get(install) : undefined;
+    if (owner) problems[slot] = { code: 'fleet_live_reserved', params: { ...owner } };
+  }
+  if (problems.first || problems.second) return problems;
   if (!choice.redundant) {
     const member = first ? usage.pairOf.get(first) : undefined;
     if (member && !member.mine) {
@@ -268,13 +298,19 @@ export function isChoiceRefusal(error: unknown): boolean {
 }
 
 /**
- * The sentence for a start refused because another solution runs on the same fleet
- * (`fleet_serving`); `null` for any other error.
+ * The sentence for a start refused over its fleet: another solution runs on it (`fleet_serving`),
+ * or it is another background's live fleet (`fleet_live_reserved`); `null` for any other error.
  */
 export function servingText(t: SolutionT, error: unknown, data: Pick<FleetChoiceData, 'installs'>): string | null {
   const problem = (error as { problem?: Record<string, unknown> } | null)?.problem;
+  const params = (problem?.reason_params ?? {}) as Record<string, string>;
+  if (problem?.reason_code === 'fleet_live_reserved') {
+    return t('solutions.fleet.refusal.fleet_live_reserved', {
+      solution: params.solution ?? '',
+      background: params.background ?? '',
+    });
+  }
   if (problem?.reason_code !== 'fleet_serving') return null;
-  const params = (problem.reason_params ?? {}) as Record<string, string>;
   const values = { solution: params.solution ?? '', install: params.install ? installLabel(params.install, data) : '' };
   if (params.stopping === 'true') return t('solutions.fleet.refusal.fleet_serving_stopping', values);
   if (!params.install) return t('solutions.fleet.refusal.fleet_serving_default', values);

@@ -591,6 +591,15 @@ async fn create(
     }
     let mut tx = state.pool.begin().await?;
     crate::solution_fleets::lock(&mut tx).await?;
+    crate::solution_fleets::check_live_reserved(
+        &mut tx,
+        None,
+        &crate::solution_fleets::fields(
+            body.fleet_sw_instance_id,
+            body.fleet_backup_sw_instance_id,
+        ),
+    )
+    .await?;
     // No version given pins the newest published one *now*: a draft pins from day
     // one, and there is no "follow the latest" state (ADR-020). `world_pack_hash`
     // is not written: promotion produces it (ADR-067).
@@ -838,6 +847,21 @@ async fn update(
             body.fleet_sw_instance_id.unwrap_or(main),
             body.fleet_backup_sw_instance_id.unwrap_or(backup),
         )?;
+        // Only a changed choice is judged again: a draft that named an install before
+        // it went live still saves its other fields, and its start refuses the install.
+        let changed: Vec<(&str, Uuid)> = [
+            ("main", body.fleet_sw_instance_id, main),
+            ("backup", body.fleet_backup_sw_instance_id, backup),
+        ]
+        .into_iter()
+        .filter_map(|(field, chosen, stored)| {
+            chosen
+                .flatten()
+                .filter(|c| Some(*c) != stored)
+                .map(|c| (field, c))
+        })
+        .collect();
+        crate::solution_fleets::check_live_reserved(&mut tx, Some(id), &changed).await?;
     }
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
@@ -948,7 +972,9 @@ async fn set_assignments(
 
 /// Set the fleet installs of a draft or live solution. Refused while it runs or
 /// stops (409): its fleet runs with the installs it started on, and the pair rules
-/// would otherwise change under a running lease.
+/// would otherwise change under a running lease. Another live solution's installs
+/// are refused too (`fleet_live_reserved`): for a live solution this is how its
+/// machines are replaced or its redundancy turned on and off.
 async fn set_fleet(
     State(state): State<AppState>,
     user: AuthUser,
@@ -964,6 +990,15 @@ async fn set_fleet(
     )?;
     let mut tx = state.pool.begin().await?;
     crate::solution_fleets::lock(&mut tx).await?;
+    crate::solution_fleets::check_live_reserved(
+        &mut tx,
+        Some(id),
+        &crate::solution_fleets::fields(
+            body.fleet_sw_instance_id,
+            body.fleet_backup_sw_instance_id,
+        ),
+    )
+    .await?;
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             fleet_sw_instance_id = $2, fleet_backup_sw_instance_id = $3,
@@ -1310,7 +1345,7 @@ async fn start(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    if let Some(reason) = crate::solution_fleets::serving_elsewhere(
+    if let Some(reason) = crate::solution_fleets::start_refusal(
         &mut tx,
         id,
         main,
@@ -1585,7 +1620,8 @@ async fn set_profile(
 /// version), deep-copies the owned definition (assignments, policy, SW package and
 /// master-data declarations, organization, overlay) and starts the copy as a fresh
 /// `SIMULATION` draft. Pins, waivers and the world pack are **not** copied: they
-/// are promotion outputs or judgments about the source (ADR-067).
+/// are promotion outputs or judgments about the source (ADR-067). Nor are the
+/// simulators and the fleet installs: the copy chooses its own.
 async fn clone_solution(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1599,20 +1635,18 @@ async fn clone_solution(
         .name
         .unwrap_or_else(|| format!("{} (copy)", source.name));
     let mut tx = state.pool.begin().await?;
-    crate::solution_fleets::lock(&mut tx).await?;
     // The simulators are deliberately not copied (ADR-070, ADR-043): one
     // simulator instance binds to one solution, so a clone that inherited them would
     // name software already spoken for, and the copy would look ready to start when
-    // it is not. The clone names its own. The fleet installs are copied: a new
-    // version of a solution runs on the same fleet and shares its pair record, and
-    // only one of them runs at a time (ADR-082).
+    // it is not. The fleet installs are not copied either: the copy of a live
+    // solution would simulate on the live fleet. A new version still runs where the
+    // old one did — its promotion takes the displaced solution's fleet (ADR-082).
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, map_version_id,
-             organization_id, work_instruction_ids, job_template_ids, payload_ids,
-             fleet_sw_instance_id, fleet_backup_sw_instance_id)
-         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9, $10, $11, $12)
+             organization_id, work_instruction_ids, job_template_ids, payload_ids)
+         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9, $10)
          RETURNING *",
     )
     .bind(&name)
@@ -1627,16 +1661,7 @@ async fn clone_solution(
     .bind(&source.work_instruction_ids)
     .bind(&source.job_template_ids)
     .bind(&source.payload_ids)
-    .bind(source.fleet_sw_instance_id)
-    .bind(source.fleet_backup_sw_instance_id)
     .fetch_one(&mut *tx)
-    .await?;
-    crate::solution_fleets::settle(
-        &mut tx,
-        row.id,
-        row.fleet_sw_instance_id,
-        row.fleet_backup_sw_instance_id,
-    )
     .await?;
     // The overlay is the solution's own geometry and part of the deep copy.
     // Copying it in the same transaction keeps a clone from starting life with an
@@ -2211,6 +2236,11 @@ async fn promote(
 /// The live switch (ADR-020): retire the map's current live solution (if
 /// any), then set `current` live. Runs inside the caller's transaction; the
 /// partial unique index backstops races.
+///
+/// The live fleet belongs to the background, so `current` takes the fleet installs
+/// of the solution it displaces and drops the ones it simulated on; the pair record
+/// hangs on the installs, and its lease, generation and standby database carry
+/// over. A first live solution keeps the installs its draft chose. See ADR-082.
 async fn switch_live(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user: &AuthUser,
@@ -2238,15 +2268,18 @@ async fn switch_live(
             "the current live solution is running — stop it before switching live".to_owned(),
         ));
     }
-    let displaced: Option<Uuid> = sqlx::query_scalar(
+    crate::solution_fleets::lock(tx).await?;
+    let displaced_row: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "UPDATE solutions SET lifecycle = 'retired', version = version + 1, updated_at = now()
          WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2
-         RETURNING id",
+         RETURNING id, fleet_sw_instance_id, fleet_backup_sw_instance_id",
     )
     .bind(current.map_id)
     .bind(current.id)
     .fetch_optional(&mut **tx)
     .await?;
+    let displaced = displaced_row.map(|(id, ..)| id);
+    let inherited = displaced_row.map(|(_, main, backup)| (main, backup));
     // Live has no simulators (ADR-070): the two it was simulated with are let go, so
     // the next solution can use them.
     let promoted = sqlx::query_as::<_, Solution>(
@@ -2255,6 +2288,8 @@ async fn switch_live(
             protocol_pins = $2, world_pack_hash = COALESCE($3, world_pack_hash),
             work_instruction_pins = $4, job_template_pins = $5,
             sw_release_pins = $6,
+            fleet_sw_instance_id = CASE WHEN $7 THEN $8 ELSE fleet_sw_instance_id END,
+            fleet_backup_sw_instance_id = CASE WHEN $7 THEN $9 ELSE fleet_backup_sw_instance_id END,
             version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING *",
@@ -2265,7 +2300,17 @@ async fn switch_live(
     .bind(&pins.work_instruction)
     .bind(&pins.job_template)
     .bind(&pins.sw_release)
+    .bind(inherited.is_some())
+    .bind(inherited.and_then(|(main, _)| main))
+    .bind(inherited.and_then(|(_, backup)| backup))
     .fetch_one(&mut **tx)
+    .await?;
+    crate::solution_fleets::settle(
+        tx,
+        promoted.id,
+        promoted.fleet_sw_instance_id,
+        promoted.fleet_backup_sw_instance_id,
+    )
     .await?;
     // The operational overrides follow the site, not the solution row
     // (ADR-068): a repair that is not finished is still not finished under the new
@@ -2296,6 +2341,11 @@ async fn switch_live(
             // "what happened to the off I set?" has an answer too.
             "overrides_carried": carried.kept,
             "overrides_dropped": carried.dropped,
+            "fleet": {
+                "main": promoted.fleet_sw_instance_id,
+                "backup": promoted.fleet_backup_sw_instance_id,
+                "inherited": inherited.is_some(),
+            },
         }),
         ip.0.as_deref(),
     )

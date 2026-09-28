@@ -116,6 +116,25 @@ describe('fleetProblems', () => {
       params: { install: 'a1' },
     });
   });
+
+  it("refuses another live solution's installs, but not the live solution's own", () => {
+    const live = { ...solution('s3', '3F live', 'd1'), lifecycle: 'live', map_name: '3F' } as SolutionRow;
+    const withLive = fleetUsage(pairs, [...solutions, live], null);
+    expect(fleetProblems({ ...DEFAULT_FLEET, first: 'd1' }, withLive, installs).first).toEqual({
+      code: 'fleet_live_reserved',
+      params: { solution: '3F live', background: '3F' },
+    });
+    expect(fleetProblems(redundant('c1', 'd1'), withLive, installs).second?.code).toBe('fleet_live_reserved');
+    const own = fleetUsage(pairs, [...solutions, live], 's3');
+    expect(hasProblems(fleetProblems({ ...DEFAULT_FLEET, first: 'd1' }, own, installs))).toBe(false);
+  });
+
+  it("does not count a retired solution's installs", () => {
+    const retired = { ...solution('s4', 'old 2F', 'd1'), lifecycle: 'retired' } as SolutionRow;
+    const withRetired = fleetUsage([], [retired], null);
+    expect(withRetired.aloneBy.has('d1')).toBe(false);
+    expect(hasProblems(fleetProblems(redundant('d1', 'c1'), withRetired, installs))).toBe(false);
+  });
 });
 
 describe('problemsFromRefusal', () => {

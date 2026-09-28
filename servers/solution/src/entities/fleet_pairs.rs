@@ -274,7 +274,8 @@ async fn remove(
     // A solution save would only make the pair again.
     let user_of_pair: Option<String> = sqlx::query_scalar(
         "SELECT s.name FROM solutions s JOIN fleet_pairs p ON p.id = $1
-          WHERE s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+          WHERE s.lifecycle <> 'retired'
+            AND s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
             AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id)
           ORDER BY s.name
           LIMIT 1",

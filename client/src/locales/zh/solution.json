@@ -938,7 +938,8 @@
       "tail": {
         "mine": "本解决方案",
         "pairMain": "{{solution}} 主",
-        "pairBackup": "{{solution}} 备用"
+        "pairBackup": "{{solution}} 备用",
+        "live": "{{solution}} 实机"
       },
       "role": {
         "main": "主",
@@ -954,7 +955,8 @@
         "fleet_pair_main": "该冗余对的主调度是 {{install}}",
         "fleet_serving": "解决方案 {{solution}} 正在 {{install}} 上运行 — 请先停止该解决方案",
         "fleet_serving_stopping": "解决方案 {{solution}} 仍在 {{install}} 上停止中 — 停止完成后再启动",
-        "fleet_serving_default": "解决方案 {{solution}} 正在默认调度上运行 — 请先停止该解决方案"
+        "fleet_serving_default": "解决方案 {{solution}} 正在默认调度上运行 — 请先停止该解决方案",
+        "fleet_live_reserved": "背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度"
       },
       "missing": "冗余需要选择两个调度",
       "blockedCreate": "请先修正调度字段再添加",
@@ -1152,7 +1154,8 @@
         "solution.stop": "停止",
         "solution.promote": "晋级（切换 Live）",
         "solution.retire": "解除 Live（被切换）",
-        "solution.clone": "复制创建"
+        "solution.clone": "复制创建",
+        "solution.fleet_released": "释放调度（实机调度）"
       }
     },
     "repin": {

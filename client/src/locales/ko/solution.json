@@ -938,7 +938,8 @@
       "tail": {
         "mine": "이 솔루션",
         "pairMain": "{{solution}} 메인",
-        "pairBackup": "{{solution}} 대기"
+        "pairBackup": "{{solution}} 대기",
+        "live": "{{solution}} 라이브"
       },
       "role": {
         "main": "메인",
@@ -954,7 +955,8 @@
         "fleet_pair_main": "이 짝의 메인은 {{install}}입니다",
         "fleet_serving": "{{install}}에서 {{solution}} 솔루션이 돌고 있습니다 — 그 솔루션을 먼저 정지하세요",
         "fleet_serving_stopping": "{{install}}에서 {{solution}} 솔루션이 아직 정지하는 중입니다 — 정지가 끝나면 시작하세요",
-        "fleet_serving_default": "기본 관제에서 {{solution}} 솔루션이 돌고 있습니다 — 그 솔루션을 먼저 정지하세요"
+        "fleet_serving_default": "기본 관제에서 {{solution}} 솔루션이 돌고 있습니다 — 그 솔루션을 먼저 정지하세요",
+        "fleet_live_reserved": "{{background}} 배경의 라이브 관제입니다({{solution}}) — 다른 관제를 고르세요"
       },
       "missing": "이중화는 관제 둘을 골라야 합니다",
       "blockedCreate": "관제 칸을 고쳐야 추가할 수 있습니다",
@@ -1152,7 +1154,8 @@
         "solution.stop": "정지",
         "solution.promote": "승격 (라이브 전환)",
         "solution.retire": "라이브 해제 (전환됨)",
-        "solution.clone": "복사 생성"
+        "solution.clone": "복사 생성",
+        "solution.fleet_released": "관제 풀림 (라이브 관제)"
       }
     },
     "repin": {

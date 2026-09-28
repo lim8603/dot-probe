@@ -13,10 +13,15 @@
 //!   main. A standby fleet is not idle: it votes for the active and its database is
 //!   the active's synchronous standby, so running another solution on it alone
 //!   would leave the live pair unprotected;
-//! - a pair is not made from an install another solution runs on alone.
+//! - a pair is not made from an install another solution runs on alone;
+//! - a live solution's installs are its background's live fleet: no other solution
+//!   chooses them ([`check_live_reserved`]). A draft simulates on another fleet, or
+//!   a simulation would run where real robots connect; a promotion takes the fleet
+//!   of the live solution it displaces instead of choosing.
 //!
-//! A pair made from installs that no solution names any more is removed, unless a
-//! fleet still holds its lease.
+//! A retired solution's installs stay on its record and bind nothing. A pair made
+//! from installs that no other solution names any more is removed, unless a fleet
+//! still holds its lease.
 //!
 //! One fleet serves one solution at a time, so a start is refused while another
 //! running or stopping solution uses the same install. Solutions that name no
@@ -96,8 +101,8 @@ pub async fn settle(
     }
 }
 
-/// Removes pairs made from installs that no solution names as a pair, unless a
-/// fleet holds the lease. Pairs made through the pair API are left alone.
+/// Removes pairs made from installs that no draft or live solution names as a pair,
+/// unless a fleet holds the lease. Pairs made through the pair API are left alone.
 ///
 /// # Errors
 ///
@@ -108,7 +113,8 @@ pub async fn prune(conn: &mut PgConnection) -> ApiResult<()> {
           WHERE p.main_install_id IS NOT NULL AND p.holder_epoch IS NULL
             AND NOT EXISTS (
                 SELECT 1 FROM solutions s
-                 WHERE s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+                 WHERE s.lifecycle <> 'retired'
+                   AND s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
                    AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id))",
     )
     .execute(conn)
@@ -160,7 +166,8 @@ async fn membership(conn: &mut PgConnection, install: Uuid) -> ApiResult<Option<
         "SELECT p.name AS pair, p.main_install_id = $1 AS is_main,
                 p.holder_epoch IS NOT NULL AS held, o.host_name AS other_host,
                 (SELECT s.name FROM solutions s
-                  WHERE s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
+                  WHERE s.lifecycle <> 'retired'
+                    AND s.fleet_sw_instance_id IN (p.main_install_id, p.backup_install_id)
                     AND s.fleet_backup_sw_instance_id IN (p.main_install_id, p.backup_install_id)
                   ORDER BY s.name LIMIT 1) AS solution
            FROM fleet_pairs p
@@ -282,7 +289,7 @@ async fn pair_for(
     let alone: Option<(Uuid, String, String)> = sqlx::query_as(
         "SELECT i.id, i.host_name, s.name FROM solutions s
            JOIN sw_instances i ON i.id = s.fleet_sw_instance_id
-          WHERE s.id <> $1 AND s.fleet_backup_sw_instance_id IS NULL
+          WHERE s.id <> $1 AND s.lifecycle <> 'retired' AND s.fleet_backup_sw_instance_id IS NULL
             AND s.fleet_sw_instance_id IN ($2, $3)
           ORDER BY s.name
           LIMIT 1",
@@ -318,6 +325,81 @@ async fn pair_for(
         ));
     }
     make_pair(conn, main, backup, &main_host, &backup_host).await
+}
+
+/// A live solution that names an install, as a refusal words it.
+#[derive(sqlx::FromRow)]
+struct LiveOwner {
+    solution: String,
+    background: String,
+    host: String,
+}
+
+/// Refuses `installs` — `(field, install)` — when a live solution other than
+/// `solution` names one: that install is the live fleet of its background. `field`
+/// is `main` or `backup`, as the refusal's `field` says.
+///
+/// # Errors
+///
+/// `fleet_live_reserved` (409), or a database error.
+pub async fn check_live_reserved(
+    conn: &mut PgConnection,
+    solution: Option<Uuid>,
+    installs: &[(&str, Uuid)],
+) -> ApiResult<()> {
+    match live_reserved(conn, solution, installs).await? {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
+/// The `fleet_live_reserved` refusal [`check_live_reserved`] answers with, if any.
+async fn live_reserved(
+    conn: &mut PgConnection,
+    solution: Option<Uuid>,
+    installs: &[(&str, Uuid)],
+) -> ApiResult<Option<ApiError>> {
+    for &(field, install) in installs {
+        let owner = sqlx::query_as::<_, LiveOwner>(
+            "SELECT s.name AS solution, m.name AS background, i.host_name AS host
+               FROM solutions s
+               JOIN maps m ON m.id = s.map_id
+               JOIN sw_instances i ON i.id = $2
+              WHERE s.lifecycle = 'live' AND s.id IS DISTINCT FROM $1
+                AND $2 IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+              LIMIT 1",
+        )
+        .bind(solution)
+        .bind(install)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(owner) = owner {
+            return Ok(Some(refused(
+                "fleet_live_reserved",
+                format!(
+                    "{} is the live fleet of background {} (solution {}) — choose another                      fleet install",
+                    owner.host, owner.background, owner.solution
+                ),
+                &[
+                    ("field", field.to_owned()),
+                    ("install", install.to_string()),
+                    ("host", owner.host),
+                    ("solution", owner.solution),
+                    ("background", owner.background),
+                ],
+            )));
+        }
+    }
+    Ok(None)
+}
+
+/// `(field, install)` of a choice, as [`check_live_reserved`] reads it.
+#[must_use]
+pub fn fields(main: Option<Uuid>, backup: Option<Uuid>) -> Vec<(&'static str, Uuid)> {
+    main.map(|m| ("main", m))
+        .into_iter()
+        .chain(backup.map(|b| ("backup", b)))
+        .collect()
 }
 
 fn truncated(text: &str, max: usize) -> String {
@@ -366,6 +448,26 @@ async fn make_pair(
     Err(ApiError::Conflict(format!(
         "cannot name a pair for {main_host} and {backup_host} — rename one of the pairs so named"
     )))
+}
+
+/// Why solution `solution` cannot start on its fleet now, as the 409 to answer
+/// with: one of its installs is another solution's live fleet — a draft that named
+/// it before it went live does not simulate there — or [`serving_elsewhere`].
+///
+/// # Errors
+///
+/// A database error.
+pub async fn start_refusal(
+    conn: &mut PgConnection,
+    solution: Uuid,
+    main: Option<Uuid>,
+    backup: Option<Uuid>,
+    default_fleet: bool,
+) -> ApiResult<Option<ApiError>> {
+    if let Some(reserved) = live_reserved(conn, Some(solution), &fields(main, backup)).await? {
+        return Ok(Some(reserved));
+    }
+    serving_elsewhere(conn, solution, main, backup, default_fleet).await
 }
 
 /// Why solution `solution` cannot start now, as the 409 to answer with: another

@@ -48,6 +48,8 @@ export default function FleetInstallFields({
     return row ? simulatorLabel(row) : id.slice(0, 8);
   };
   const tail = (id: string) => {
+    const owner = usage.liveBy.get(id);
+    if (owner) return t('solutions.fleet.tail.live', { solution: owner.solution });
     const member = usage.pairOf.get(id);
     if (member?.mine) return t('solutions.fleet.tail.mine');
     if (member) {

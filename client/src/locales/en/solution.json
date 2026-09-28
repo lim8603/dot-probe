@@ -938,7 +938,8 @@
       "tail": {
         "mine": "this solution",
         "pairMain": "{{solution}} main",
-        "pairBackup": "{{solution}} standby"
+        "pairBackup": "{{solution}} standby",
+        "live": "{{solution}} live"
       },
       "role": {
         "main": "main",
@@ -954,7 +955,8 @@
         "fleet_pair_main": "The main of this pair is {{install}}",
         "fleet_serving": "Solution {{solution}} is running on {{install}} — stop that solution first",
         "fleet_serving_stopping": "Solution {{solution}} is still stopping on {{install}} — start once it has stopped",
-        "fleet_serving_default": "Solution {{solution}} is running on the default fleet — stop that solution first"
+        "fleet_serving_default": "Solution {{solution}} is running on the default fleet — stop that solution first",
+        "fleet_live_reserved": "The live fleet of background {{background}} ({{solution}}) — choose another fleet"
       },
       "missing": "Redundancy needs two fleets",
       "blockedCreate": "Fix the fleet fields to add",
@@ -1152,7 +1154,8 @@
         "solution.stop": "Stopped",
         "solution.promote": "Promoted (live switch)",
         "solution.retire": "Retired (switched out)",
-        "solution.clone": "Cloned"
+        "solution.clone": "Cloned",
+        "solution.fleet_released": "Fleet released (live fleet)"
       }
     },
     "repin": {
