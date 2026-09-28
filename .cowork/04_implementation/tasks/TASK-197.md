@@ -160,6 +160,13 @@ sequenceDiagram
 
 순서 = A0 → A1 → (TASK-193 §22 · M5 · R9 로 복귀) → A2 · A2-w → A3(T4 전) → A4 → A5.
 
+## 6-b. A1 진행 (#229)
+
+- **A1-1 ✅** `161ea173` — `fleet-serve db-rejoin --local <url> --peer <url>`(에이전트 `dbrole` · `dbwatch` 의 멈춤 → 되감기 → 다시 받기 → 시작을 판정 없이 옮김) · 마지막 줄 = 결과 JSON · 실패만 종료 코드 1 · 이미 대기면 `none`. **DB 명령(docker · systemd 등)은 인자가 아니라 관제 설치본의 환경 변수**(`FLEET_DB_STOP` · `START` · `REWIND` · `BASEBACKUP` JSON 배열 · `FLEET_DB_DATA_DIR` · `FLEET_DB_BIN_DIR`) — 인자로 받으면 서명된 관제 바이너리가 임의 명령 통로가 되어 ADR-083 D2 가 무너진다. 테스트가 결과 JSON 을 읽는 쪽 결함(빈 칸 생략 ↔ 필수 칸)을 잡았다.
+- **A1-2 설계(구현 중)** — 대기 관제는 활성의 박동이 들리는 동안 감시자에게 청하지 않으므로(R10b-2) 옛 주 DB 사실을 실어 보낼 호출이 없다 → `FleetWitnessService.ReportDatabase`(대기 루프가 갱신 주기마다) · `ClaimLease` · `RenewLease` 에 `own_db {역할 · 타임라인 · 이번 리스로 승격했나}` · 감시자는 보유자의 리스 타임라인을 짝 기록에 남기고(직접 승격 = 정상 · 직전 보유자의 재취득 = 정상 · 그 밖 = 설명 없는 승격) 보고가 두 번 연속 「보유자 아님 · 주 DB · 타임라인이 작음」이면 그 호스트 에이전트에 `Exec`(관제 설치본 · 경로 비움 = 설치본 자신의 실행 파일 · `db-rejoin --local --peer`).
+- **A1-3 설계** — 결과는 Solution 짝 기록(새 표) · 알람은 `LeaseAnswer` 알림 → 활성 관제가 `fleet_db_rejoined` 를 올리고 다음 갱신에 확인. `Exec` 경로 비움 = 설치본의 실행 파일(Solution 이 OS 별 파일 이름을 몰라도 된다).
+- **A1-4 예정** — 에이전트 `SetDatabaseRole` · `dbrole` · `dbwatch` · `sqlx` 제거 · Solution 역할 밀어주기 제거 · 짝 DB 칸의 명령(`control`) 제거(URL 만 남김) · 관제 원장 `db_promotions` · `db_rejoins` 제거 마이그레이션 · 드릴 `r11c_rejoin.py` = 관제를 에이전트가 서명 릴리즈로 설치한 뒤에만 `Exec` 가 돈다(드릴 개편 필요).
+
 ## 7. 결정 (Master)
 
 - **#229 Master 「승인」** — 전체 방향 · §3 표준 동작(Master 개정: 선언 동작 대신 표준화) · §4 · §5 M-a · M-b · M-c · I-w · §6 순서 → ADR-083 · ADR-048 Am.5 · ADR-080 · ADR-081 D9 #229 개정.
