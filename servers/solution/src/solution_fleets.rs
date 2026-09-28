@@ -315,7 +315,7 @@ async fn pair_for(
             ],
         ));
     }
-    if main_host == backup_host {
+    if main_host.eq_ignore_ascii_case(&backup_host) {
         return Err(refused(
             "fleet_same_host",
             format!(

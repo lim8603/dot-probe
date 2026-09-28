@@ -99,8 +99,16 @@ pub struct PairLease {
 }
 
 impl PairLease {
+    /// Host names compare without case, as everywhere else a host is matched.
     fn member(&self, host: &str) -> bool {
-        host == self.main_host || host == self.backup_host
+        host.eq_ignore_ascii_case(&self.main_host) || host.eq_ignore_ascii_case(&self.backup_host)
+    }
+
+    /// Whether `host` held the lease last.
+    fn held_last_by(&self, host: &str) -> bool {
+        self.holder_host
+            .as_deref()
+            .is_some_and(|h| h.eq_ignore_ascii_case(host))
     }
 }
 
@@ -251,7 +259,7 @@ pub fn judge_claim(
         }
         // The other host gave the lapsed holder its vote for the holder's length
         // and counted its silence on its own: they must be the same.
-        let other_host = lease.holder_host.as_deref() != Some(host);
+        let other_host = !lease.held_last_by(host);
         if other_host && lease.holder_ttl.is_some_and(|held| held != ttl) {
             return Verdict::Refused("lease_length_differs");
         }
@@ -260,12 +268,12 @@ pub fn judge_claim(
     // other host may take it only from a standby the holder reported synchronous.
     let first = lease.generation == 0;
     if first
-        && host != lease.main_host
+        && !host.eq_ignore_ascii_case(&lease.main_host)
         && now.saturating_duration_since(first_claim) < ttl * MAIN_WAIT_LEASES
     {
         return Verdict::Refused("waiting_for_main");
     }
-    let same_host = lease.holder_host.as_deref() == Some(host);
+    let same_host = lease.held_last_by(host);
     if first || same_host || lease.standby_db == StandbyDb::Synchronous {
         Verdict::Granted { taken: true }
     } else {
@@ -652,11 +660,7 @@ impl FleetWitnessService for FleetWitness {
             }
             Verdict::Granted { taken } => {
                 if taken {
-                    let retaken = lease.generation == 0
-                        || lease
-                            .holder_host
-                            .as_deref()
-                            .is_some_and(|h| h.eq_ignore_ascii_case(&req.host));
+                    let retaken = lease.generation == 0 || lease.held_last_by(&req.host);
                     lease.lease_db = LeaseDb::Pending { retaken };
                     lease.generation += 1;
                     lease.holder_epoch = Some(epoch);
@@ -898,6 +902,27 @@ mod tests {
         let claim = |host| judge_claim(&lease(), None, now, now, Uuid::new_v4(), host, TTL, now);
         assert_eq!(claim("a"), Verdict::Granted { taken: true });
         assert_eq!(claim("c"), Verdict::Refused("not_a_member"));
+    }
+
+    /// A host name is compared without case, as the console and the pair's table
+    /// compare it: `A` is the pair's main `a`, and the holder `a` retaking as `A` is
+    /// the same host.
+    #[test]
+    fn a_host_is_the_same_host_in_any_case() {
+        let now = Instant::now();
+        let claim = |lease: &PairLease, host| {
+            judge_claim(lease, None, now, now, Uuid::new_v4(), host, TTL, now)
+        };
+        assert_eq!(claim(&lease(), "A"), Verdict::Granted { taken: true });
+        let lapsed = PairLease {
+            holder_epoch: None,
+            ..held_by_a(Uuid::new_v4(), StandbyDb::Behind)
+        };
+        assert_eq!(
+            claim(&lapsed, "A"),
+            Verdict::Granted { taken: true },
+            "the host that held it last takes it back whatever the standby's state"
+        );
     }
 
     #[test]

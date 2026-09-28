@@ -681,6 +681,54 @@ async fn deleting_the_last_solution_on_a_pair_removes_it() {
     assert_eq!(pairs_with(&fx, first_fleet).await, 0);
 }
 
+/// Rule 2 on host names: they compare without case, so `HOST-X` and `host-x` are
+/// one PC and cannot be a pair — through a solution save, the pair API or the
+/// table itself.
+#[tokio::test]
+async fn host_names_that_differ_only_in_case_are_one_host() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (first_fleet, host) = seed_fleet(&fx, "fleet-case").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-case-2").await;
+    sqlx::query("UPDATE sw_instances SET host_name = upper($2) WHERE id = $1")
+        .bind(second_fleet)
+        .bind(&host)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    let (status, refused) = create(
+        &fx,
+        body(map_id, sims, Some(first_fleet), Some(second_fleet)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_same_host", "backup"));
+
+    let (status, refused) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/fleet-pairs",
+        Some(json!({
+            "name": name("case-pair"),
+            "main_host": host,
+            "backup_host": host.to_uppercase(),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {refused}");
+
+    let inserted = sqlx::query(
+        "INSERT INTO fleet_pairs (name, main_host, backup_host) VALUES ($1, $2, upper($2))",
+    )
+    .bind(name("case-pair"))
+    .bind(&host)
+    .execute(&fx.pool)
+    .await;
+    assert!(inserted.is_err(), "the table refuses one host twice");
+}
+
 /// Rule 4: a second solution does not start on a fleet that serves one, by its
 /// main or its backup, nor while the one before is still stopping.
 #[tokio::test]

@@ -165,7 +165,7 @@ async fn create(
             "name, main_host and backup_host are required".to_owned(),
         ));
     }
-    if main_host == backup_host {
+    if main_host.eq_ignore_ascii_case(backup_host) {
         return Err(ApiError::Validation(
             "a pair needs two different hosts".to_owned(),
         ));
