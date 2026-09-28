@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#229 Master 「승인」)** — ADR-083 |
+| 상태 | **In Progress (#229) — A0 · A1 Done(드릴 개편 남음)** — ADR-083 · Master 「승인」 |
 | 담당 | Forge + Sage |
 | Milestone | MS-008 · MS-005 |
 | Intent | INT-006 · INT-008 |
