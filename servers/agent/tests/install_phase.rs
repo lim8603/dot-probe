@@ -530,6 +530,49 @@ async fn a_requested_rollback_returns_to_the_previous_version() {
     let _ = host.supervisor.stop(PACKAGE).await;
 }
 
+/// An update that carries no instance values keeps the host's: they are facts of the host,
+/// not of the version, and Solution's updates send none. Without them this helper would not
+/// know its port, never answer, and the update would be rolled back.
+#[tokio::test]
+async fn an_update_without_instance_values_keeps_the_hosts() {
+    let host = host("keep-values");
+    let port = free_port().await;
+    for (version, values) in [("1.0.0", true), ("2.0.0", false)] {
+        let release_id = stage(&host.store, version, &release_zip(port));
+        let mut command = command(&release_id, pb::SafetyBasis::HumanAtSite, port);
+        if !values {
+            command.instance_config.clear();
+        }
+        let (tx, drain) = sink();
+        install::run(
+            &host.store,
+            &trusted(),
+            &host.supervisor,
+            &host.install_root,
+            &BTreeMap::new(),
+            &command,
+            &tx,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("install {version}: {e}"));
+        drop(tx);
+        let _ = drain.await;
+    }
+    let entry = host
+        .supervisor
+        .registry()
+        .get(PACKAGE)
+        .cloned()
+        .expect("entry");
+    assert_eq!(entry.version, "2.0.0");
+    assert_eq!(
+        entry.env.get(PORT_ENV).map(String::as_str),
+        Some(port.to_string().as_str())
+    );
+
+    let _ = host.supervisor.stop(PACKAGE).await;
+}
+
 /// Installing the version that is already current is refused before anything is unpacked:
 /// unpacking would wipe the running version's folder and leave nothing to roll back to.
 #[tokio::test]

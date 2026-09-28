@@ -255,11 +255,17 @@ pub async fn run(
     // The rollback material is taken now: the ledger's old line is overwritten below.
     let previous_entry = supervisor.registry().get(&package).cloned();
     report(progress, pb::InstallState::InstallStarting, "starting").await;
+    // Instance values are facts of the host, not of the version: a command that carries none
+    // keeps the ones the host already has.
+    let instance_config = match &previous_entry {
+        Some(previous) if command.instance_config.is_empty() => previous.env.clone(),
+        _ => command.instance_config.clone().into_iter().collect(),
+    };
     let entry = crate::manifest::to_entry(
         &package,
         &staged.version,
         &manifest,
-        &command.instance_config.clone().into_iter().collect(),
+        &instance_config,
         &site,
     )?;
     if let Err(e) = take_over(supervisor, entry.clone(), known).await {

@@ -379,7 +379,8 @@ message InstallCommand {
   // Outside the signature: putting them in the manifest would need one signature per
   // host and break the one-release-one-signature premise. The authenticated channel
   // (mTLS plus Administrator) protects them instead, and the agent records the values it
-  // actually applied in its ledger.
+  // actually applied in its ledger. Empty on an update keeps the values the host already
+  // has; a non-empty map replaces them whole.
   map<string, string> instance_config = 4;
   // Who established the safety for this install.
   SafetyBasis safety_basis = 5;

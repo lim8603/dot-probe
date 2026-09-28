@@ -312,7 +312,7 @@ async fn drive(pool: &PgPool, signal: &Signal) -> Result<(), String> {
     };
 
     // The safety basis is **the Fleet's** (it parked and holds the robot). No
-    // per-instance values are sent — those are set by the first install at the site.
+    // per-instance values are sent: the host keeps the ones its first install set.
     sw_operations::stage_and_install(
         &mut client,
         artifact_id,
