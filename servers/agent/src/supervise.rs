@@ -82,7 +82,15 @@ pub struct ManagedEntry {
     /// (ADR-048 Am.4).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub respawn_exit_codes: Vec<i32>,
+    /// This install's id on Solution's ledger, sent with `Configure`. The program gets it as
+    /// [`SW_INSTANCE_ID_ENV`], so it can name its install to Solution without its host name,
+    /// which changes and is shared by every install on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sw_instance_id: Option<String>,
 }
+
+/// The variable a managed program reads its install's ledger id from.
+pub const SW_INSTANCE_ID_ENV: &str = "PROBE_SW_INSTANCE_ID";
 
 /// Grace for a graceful stop when the manifest names none.
 pub const DEFAULT_STOP_GRACE_SECS: u32 = 30;
@@ -92,6 +100,17 @@ fn loopback() -> String {
 }
 
 impl ManagedEntry {
+    /// The environment the program starts with: the instance values, and the install's
+    /// ledger id once Solution has sent it.
+    #[must_use]
+    pub fn launch_env(&self) -> BTreeMap<String, String> {
+        let mut env = self.env.clone();
+        if let Some(id) = &self.sw_instance_id {
+            env.insert(SW_INSTANCE_ID_ENV.to_owned(), id.clone());
+        }
+        env
+    }
+
     /// Seconds a graceful stop may take before the kill.
     #[must_use]
     pub fn stop_grace_secs(&self) -> u32 {
@@ -479,7 +498,9 @@ impl Supervisor {
         failed
     }
 
-    /// Sets a program's restart option and writes the ledger.
+    /// Sets what Solution owns about a program — its restart option, its install's ledger id,
+    /// each only when given — and writes the ledger. The id reaches the program at its next
+    /// start.
     ///
     /// # Errors
     ///
@@ -488,19 +509,26 @@ impl Supervisor {
     pub fn configure(
         &self,
         package_name: &str,
-        restart: RestartPolicy,
+        restart: Option<RestartPolicy>,
+        sw_instance_id: Option<&str>,
     ) -> Result<(), SuperviseError> {
         let mut entry = self
             .registry()
             .get(package_name)
             .cloned()
             .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
-        if entry.restart == restart {
+        let before = (entry.restart, entry.sw_instance_id.clone());
+        if let Some(restart) = restart {
+            entry.restart = restart;
+        }
+        if let Some(id) = sw_instance_id {
+            entry.sw_instance_id = Some(id.to_owned());
+        }
+        if (entry.restart, entry.sw_instance_id.clone()) == before {
             return Ok(());
         }
-        entry.restart = restart;
         if let Err(e) = self.register(entry) {
-            tracing::warn!(%package_name, error = %e, "agent: the restart option was not written");
+            tracing::warn!(%package_name, error = %e, "agent: the options were not written");
         }
         Ok(())
     }
@@ -597,7 +625,7 @@ impl Supervisor {
 
         let mut command = tokio::process::Command::new(&entry.executable);
         command.args(&entry.args);
-        command.envs(&entry.env);
+        command.envs(entry.launch_env());
         if let Some(dir) = &entry.working_dir {
             command.current_dir(dir);
         }
@@ -892,6 +920,7 @@ mod tests {
             restart: RestartPolicy::default(),
             env: BTreeMap::new(),
             respawn_exit_codes: Vec::new(),
+            sw_instance_id: None,
         }
     }
 

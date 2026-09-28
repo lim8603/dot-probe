@@ -226,7 +226,8 @@ impl AgentControl {
         // lower axis. `probe` collects the entries still `Unreachable` that this
         // agent once launched (a persisted pid), so the OS process-list scan runs
         // once, only on the rare recovery path, not every frame.
-        let mut rows: Vec<(String, String, SoftwareState, RestartPolicy)> = Vec::new();
+        let mut rows: Vec<(String, String, SoftwareState, RestartPolicy, Option<String>)> =
+            Vec::new();
         let mut probe: Vec<(usize, u32, String)> = Vec::new();
         for entry in self.supervisor.registry().entries() {
             let mut state = self.supervisor.tracked_state(&entry.package_name).await;
@@ -259,6 +260,7 @@ impl AgentControl {
                 entry.version.clone(),
                 state,
                 entry.restart,
+                entry.sw_instance_id.clone(),
             ));
         }
 
@@ -286,8 +288,9 @@ impl AgentControl {
 
         rows.into_iter()
             .map(
-                |(package_name, version, state, restart)| pb::ManagedSoftware {
+                |(package_name, version, state, restart, sw_instance_id)| pb::ManagedSoftware {
                     restart_policy: policy_to_proto(restart) as i32,
+                    sw_instance_id: sw_instance_id.unwrap_or_default(),
                     // Staged but not yet installed. A field separate from the installed version, so a
                     // reader of the ledger can tell *received but not installed yet*.
                     staged_version: self
@@ -988,12 +991,14 @@ impl AgentControlService for AgentControl {
         if package.is_empty() {
             return Err(Status::invalid_argument("package_name is required"));
         }
-        let Some(restart) = policy_from_proto(command.restart_policy) else {
+        let restart = policy_from_proto(command.restart_policy);
+        let id = Some(command.sw_instance_id.trim()).filter(|id| !id.is_empty());
+        if restart.is_none() && id.is_none() {
             return Ok(accepted());
-        };
-        match self.supervisor.configure(&package, restart) {
+        }
+        match self.supervisor.configure(&package, restart, id) {
             Ok(()) => {
-                tracing::info!(%package, ?restart, "agent: restart option set");
+                tracing::info!(%package, ?restart, sw_instance_id = ?id, "agent: options set");
                 Ok(accepted())
             }
             Err(e) => Err(Status::not_found(e.to_string())),

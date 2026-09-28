@@ -75,10 +75,23 @@ impl FleetSignalService for FleetSignal {
                     Status::invalid_argument("last_solution_id is not a solution id")
                 })?),
             };
-        let handover = crate::fleet_handover::choose(&self.pool, &req.host, last)
+        let install = match req.sw_instance_id.trim() {
+            "" => None,
+            id => Some(
+                uuid::Uuid::parse_str(id)
+                    .map_err(|_| Status::invalid_argument("sw_instance_id is not an install id"))?,
+            ),
+        };
+        let handover = crate::fleet_handover::choose(&self.pool, &req.host, install, last)
             .await
-            .map_err(|e| Status::internal(format!("could not read the solutions: {e}")))?;
-        tracing::info!(fleet_epoch = %req.fleet_epoch, host = %req.host, ?last, ?handover, "a booted fleet asks for its handover");
+            .map_err(|e| match e {
+                crate::fleet_handover::ChooseError::Ambiguous { .. } => {
+                    tracing::warn!(host = %req.host, error = %e, "a booted fleet cannot be told apart from the others on its host");
+                    Status::failed_precondition(e.to_string())
+                }
+                crate::fleet_handover::ChooseError::Database(_) => Status::internal(e.to_string()),
+            })?;
+        tracing::info!(fleet_epoch = %req.fleet_epoch, host = %req.host, ?install, ?last, ?handover, "a booted fleet asks for its handover");
         crate::fleet_handover::hand_over(&self.pool, handover)
             .await
             .map_err(Status::unavailable)?;

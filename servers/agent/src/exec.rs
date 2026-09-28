@@ -195,7 +195,7 @@ pub async fn prepare(
         program,
         args,
         working_dir: version_dir,
-        env: entry.env.clone(),
+        env: entry.launch_env(),
         timeout,
     })
 }

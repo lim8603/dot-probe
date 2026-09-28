@@ -98,9 +98,10 @@ service AgentControlService {
   rpc Control(ControlCommand) returns (ControlAck);
   rpc Rollback(RollbackCommand) returns (stream InstallProgress);
 
-  // The operator's options for one managed program. Solution owns them and
-  // sends them when they change, after an install and when the agent reconnects; the
-  // agent keeps them in its ledger so they survive its own restart.
+  // What Solution owns about one managed program: the operator's options and the
+  // install's ledger id. Solution sends them when they change, after an install and
+  // when the agent reports another value; the agent keeps them in its ledger so they
+  // survive its own restart.
   rpc Configure(ConfigureCommand) returns (ControlAck);
 
   // The host's wall clock, stamped on arrival and on reply. Solution keeps the send and
@@ -305,6 +306,9 @@ message ManagedSoftware {
   string staged_version = 4;
   // The restart option the agent holds, so Solution sees a drift and sends it again.
   RestartPolicy restart_policy = 5;
+  // The ledger id the agent holds for this install (`ConfigureCommand.sw_instance_id`);
+  // empty when none was sent. Solution sends it again when it differs.
+  string sw_instance_id = 6;
 }
 
 enum SoftwareState {
@@ -471,7 +475,12 @@ message ControlAck {
 message ConfigureCommand {
   probe.common.MessageEnvelope envelope = 1;
   string package_name = 2;
+  // Unspecified keeps the option the agent holds.
   RestartPolicy restart_policy = 3;
+  // This install's id on Solution's ledger. The agent starts the program with it as
+  // `PROBE_SW_INSTANCE_ID`, so the program names its install without relying on the
+  // host name. Empty keeps the one the agent holds.
+  string sw_instance_id = 4;
 }
 
 message RollbackCommand {

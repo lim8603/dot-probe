@@ -27,6 +27,9 @@ pub struct Asker {
     pub host: String,
     /// `FLEET_PAIR_ID`, for a fleet of a pair.
     pub pair_id: Option<Uuid>,
+    /// `PROBE_SW_INSTANCE_ID`: this fleet's install on Solution's ledger, which the host
+    /// agent passes once Solution has sent it. Solution finds the install by it first.
+    pub sw_instance_id: Option<Uuid>,
 }
 
 /// Ask Solution at `addr` for the handover until it answers, 1 s doubling to
@@ -92,6 +95,10 @@ async fn ask(
             last_solution_id: last_solution.unwrap_or_default().to_owned(),
             host: asker.host.clone(),
             pair_id: asker.pair_id.map(|p| p.to_string()).unwrap_or_default(),
+            sw_instance_id: asker
+                .sw_instance_id
+                .map(|i| i.to_string())
+                .unwrap_or_default(),
         })
         .await?
         .into_inner();

@@ -439,6 +439,7 @@ pub fn to_entry(
         stop_grace_secs: manifest.stop_grace_secs,
         restart: crate::supervise::RestartPolicy::default(),
         respawn_exit_codes: manifest.respawn_exit_codes.clone(),
+        sw_instance_id: None,
     })
 }
 

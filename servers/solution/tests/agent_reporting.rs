@@ -15,7 +15,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_proto::agent as pb;
-use probe_solution_server::agent_reporting::{apply_frame, fingerprint_is_stale, restart_drift};
+use probe_solution_server::agent_reporting::{apply_frame, fingerprint_is_stale, option_drift};
 
 mod common;
 use common::{Fixture, fixture, name};
@@ -375,8 +375,9 @@ async fn a_version_the_agent_moved_to_and_a_crash_loop_land_on_the_row() {
     assert_eq!(state, "CrashLoop");
 }
 
-/// The ledger owns the restart option; an agent holding another is found so it can be sent
-/// again. An unstated option on the wire is no drift.
+/// The ledger owns the restart option and the install's id; an agent holding another option,
+/// or not this id, is found so they can be sent again. An unstated option on the wire is no
+/// drift.
 #[tokio::test]
 async fn an_agent_holding_another_restart_option_is_a_drift() {
     let Some(fx) = fixture().await else {
@@ -384,7 +385,7 @@ async fn an_agent_holding_another_restart_option_is_a_drift() {
         return;
     };
     let (agent_key, host, family, row, _, _) = two_versions(&fx).await;
-    let holding = |policy: pb::RestartPolicy| {
+    let holding_id = |policy: pb::RestartPolicy, id: String| {
         frame(
             &agent_key,
             &host,
@@ -393,28 +394,40 @@ async fn an_agent_holding_another_restart_option_is_a_drift() {
                 version: "2.0.0".to_owned(),
                 state: pb::SoftwareState::SoftwareRunning as i32,
                 restart_policy: policy as i32,
+                sw_instance_id: id,
                 ..Default::default()
             }],
         )
     };
+    let holding = |policy: pb::RestartPolicy| holding_id(policy, row.to_string());
 
     assert_eq!(
-        restart_drift(&fx.pool, &holding(pb::RestartPolicy::RestartOff))
+        option_drift(&fx.pool, &holding(pb::RestartPolicy::RestartOff))
             .await
             .unwrap(),
         vec![(row, "on_failure".to_owned())]
     );
     assert!(
-        restart_drift(&fx.pool, &holding(pb::RestartPolicy::RestartOnFailure))
+        option_drift(&fx.pool, &holding(pb::RestartPolicy::RestartOnFailure))
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
-        restart_drift(&fx.pool, &holding(pb::RestartPolicy::Unspecified))
+        option_drift(&fx.pool, &holding(pb::RestartPolicy::Unspecified))
             .await
             .unwrap()
             .is_empty()
+    );
+    assert_eq!(
+        option_drift(
+            &fx.pool,
+            &holding_id(pb::RestartPolicy::RestartOnFailure, String::new())
+        )
+        .await
+        .unwrap(),
+        vec![(row, "on_failure".to_owned())],
+        "an agent without the install's id"
     );
 }
 

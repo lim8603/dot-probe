@@ -61,6 +61,7 @@ fn entry(package: &str, live_ms: u64, code: i32, restart: RestartPolicy) -> Mana
         stop_grace_secs: None,
         restart,
         respawn_exit_codes: Vec::new(),
+        sw_instance_id: None,
     }
 }
 
@@ -279,6 +280,7 @@ async fn configure_sets_the_option_and_an_unstated_one_keeps_it() {
             envelope: None,
             package_name: "p".to_owned(),
             restart_policy: policy as i32,
+            sw_instance_id: String::new(),
         })
     };
     assert!(
@@ -302,9 +304,48 @@ async fn configure_sets_the_option_and_an_unstated_one_keeps_it() {
             envelope: None,
             package_name: "nope".to_owned(),
             restart_policy: pb::RestartPolicy::RestartOff as i32,
+            sw_instance_id: String::new(),
         }))
         .await;
     assert_eq!(unknown.unwrap_err().code(), tonic::Code::NotFound);
+}
+
+/// Solution's ledger id for the install: kept by the agent, reported back so a drift is
+/// seen, handed to the program at its start, and left alone by a command without one.
+#[tokio::test]
+async fn configure_sets_the_ledger_id_and_an_empty_one_keeps_it() {
+    let agent = agent(entry("p", 60_000, 1, RestartPolicy::OnFailure));
+    let configure = |policy: pb::RestartPolicy, id: &str| {
+        Request::new(pb::ConfigureCommand {
+            envelope: None,
+            package_name: "p".to_owned(),
+            restart_policy: policy as i32,
+            sw_instance_id: id.to_owned(),
+        })
+    };
+    agent
+        .configure(configure(pb::RestartPolicy::Unspecified, "3fc175f8"))
+        .await
+        .unwrap();
+    agent
+        .configure(configure(pb::RestartPolicy::RestartOff, ""))
+        .await
+        .unwrap();
+    let held = agent.supervisor().registry().get("p").unwrap().clone();
+    assert_eq!(held.sw_instance_id.as_deref(), Some("3fc175f8"));
+    assert_eq!(held.restart, RestartPolicy::Off);
+    assert_eq!(
+        held.launch_env()
+            .get("PROBE_SW_INSTANCE_ID")
+            .map(String::as_str),
+        Some("3fc175f8")
+    );
+    let status = agent
+        .get_status(Request::new(pb::GetStatusRequest::default()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(status.managed[0].sw_instance_id, "3fc175f8");
 }
 
 #[tokio::test]

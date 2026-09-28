@@ -200,6 +200,10 @@ message RequestHandoverRequest {
   string host = 4;
   // The pair the fleet belongs to (`FLEET_PAIR_ID`); empty for a single fleet.
   string pair_id = 5;
+  // The fleet's install on Solution's ledger (`PROBE_SW_INSTANCE_ID`, which the host
+  // agent passes it). Solution finds the install by it first: the host name changes,
+  // and every install on the host shares it. Empty before Solution has sent the id.
+  string sw_instance_id = 6;
 }
 
 enum HandoverAnswer {

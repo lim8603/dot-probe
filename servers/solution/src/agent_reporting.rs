@@ -328,13 +328,14 @@ impl AgentReportingService for AgentReporting {
     }
 }
 
-/// Installs on this host whose restart option differs from what the agent reports it holds:
-/// `(install id, the ledger's option)`. An unstated option on the wire is no drift.
+/// Installs on this host where the agent reports holding another restart option, or not
+/// this install's id: `(install id, the ledger's option)`. An unstated option on the wire is no
+/// drift; a missing id is.
 ///
 /// # Errors
 ///
 /// Any database error.
-pub async fn restart_drift(
+pub async fn option_drift(
     pool: &PgPool,
     frame: &pb::HealthReport,
 ) -> Result<Vec<(uuid::Uuid, String)>, sqlx::Error> {
@@ -353,39 +354,66 @@ pub async fn restart_drift(
     Ok(rows
         .into_iter()
         .filter_map(|(id, package, ledger)| {
-            let reported = frame
-                .managed
-                .iter()
-                .find(|m| m.package_name == package)?
-                .restart_policy;
-            (reported != pb::RestartPolicy::Unspecified as i32
-                && reported
-                    != crate::entities::sw_operations::restart_policy_to_proto(&ledger) as i32)
-                .then_some((id, ledger))
+            let reported = frame.managed.iter().find(|m| m.package_name == package)?;
+            let restart = reported.restart_policy != pb::RestartPolicy::Unspecified as i32
+                && reported.restart_policy
+                    != crate::entities::sw_operations::restart_policy_to_proto(&ledger) as i32;
+            let other_id = !reported
+                .sw_instance_id
+                .eq_ignore_ascii_case(&id.to_string());
+            (restart || other_id).then_some((id, ledger))
         })
         .collect())
 }
 
-/// Sends the ledger's restart option again where the agent holds another — after an install,
-/// an agent restart or a change it missed. Off the report stream: a slow agent must not hold
-/// the frames up.
+/// Least time between two resends to one install: an agent too old to keep the id reports it
+/// missing on every frame.
+const RESEND_EVERY: std::time::Duration = std::time::Duration::from_mins(1);
+
+/// When each install's options were last sent again.
+static RESENT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<uuid::Uuid, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Whether install `id` is due a resend now, noting it as sent when it is.
+fn resend_due(id: uuid::Uuid) -> bool {
+    let now = std::time::Instant::now();
+    let mut sent = RESENT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if sent
+        .get(&id)
+        .is_some_and(|at| now.duration_since(*at) < RESEND_EVERY)
+    {
+        return false;
+    }
+    sent.insert(id, now);
+    true
+}
+
+/// Sends the ledger's options again where the agent holds others — after an install, an agent
+/// restart or a change it missed. Off the report stream: a slow agent must not hold the frames
+/// up.
 fn resend_drifted_options(pool: &PgPool, frame: &pb::HealthReport) {
     let pool = pool.clone();
     let frame = frame.clone();
     tokio::spawn(async move {
-        let drift = match restart_drift(&pool, &frame).await {
+        let drift = match option_drift(&pool, &frame).await {
             Ok(drift) => drift,
             Err(e) => {
-                tracing::warn!(error = %e, "restart option drift not checked");
+                tracing::warn!(error = %e, "install option drift not checked");
                 return;
             }
         };
         for (id, policy) in drift {
+            if !resend_due(id) {
+                continue;
+            }
             let Ok(target) = crate::entities::sw_operations::resolve(&pool, id).await else {
                 continue;
             };
-            let sent = crate::entities::sw_operations::send_restart_option(&target, &policy).await;
-            tracing::info!(instance = %id, %policy, sent, "restart option sent again to the host agent");
+            let sent = crate::entities::sw_operations::send_options(&target, &policy).await;
+            tracing::info!(instance = %id, %policy, sent, "install options sent again to the host agent");
         }
     });
 }

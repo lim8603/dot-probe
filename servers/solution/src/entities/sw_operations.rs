@@ -288,8 +288,10 @@ pub(crate) fn restart_policy_to_proto(raw: &str) -> pb::RestartPolicy {
     }
 }
 
-/// Sends an install's restart option to its host agent; false when the agent did not take it.
-pub(crate) async fn send_restart_option(target: &Target, restart_policy: &str) -> bool {
+/// Sends what the ledger owns about an install to its host agent — the restart option and the
+/// install's id, which the agent hands the program at its start; false when the agent did not
+/// take it.
+pub(crate) async fn send_options(target: &Target, restart_policy: &str) -> bool {
     let Some(mut client) = connect(target).await else {
         return false;
     };
@@ -298,6 +300,7 @@ pub(crate) async fn send_restart_option(target: &Target, restart_policy: &str) -
             envelope: None,
             package_name: target.package_name.clone(),
             restart_policy: restart_policy_to_proto(restart_policy) as i32,
+            sw_instance_id: target.instance_id.to_string(),
         })
         .await
         .is_ok_and(|ack| ack.into_inner().accepted)
@@ -336,7 +339,7 @@ async fn set_restart_option(
         .bind(id)
         .execute(&state.pool)
         .await?;
-    if !send_restart_option(&target, &body.restart_policy).await {
+    if !send_options(&target, &body.restart_policy).await {
         tracing::warn!(instance = %id, "restart option saved; the host agent gets it on its next report");
     }
     current(&state, id).await

@@ -91,6 +91,7 @@ async fn nothing_to_hand_over_stands_the_fleet_released() {
 
     let epoch = Uuid::new_v4();
     let pair = Uuid::new_v4();
+    let install = Uuid::new_v4();
     probe_fleet_server::handover::spawn_request(
         addr.to_string(),
         epoch,
@@ -98,6 +99,7 @@ async fn nothing_to_hand_over_stands_the_fleet_released() {
         probe_fleet_server::handover::Asker {
             host: "fleet-host".to_owned(),
             pair_id: Some(pair),
+            sw_instance_id: Some(install),
         },
         handle.commands.clone(),
     );
@@ -121,4 +123,5 @@ async fn nothing_to_hand_over_stands_the_fleet_released() {
         "the asking fleet names its host"
     );
     assert_eq!(asked[0].pair_id, pair.to_string());
+    assert_eq!(asked[0].sw_instance_id, install.to_string());
 }

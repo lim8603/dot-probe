@@ -468,10 +468,12 @@ pub fn may_roll_back_on_its_own(
     pointer.version == current.version && pointer.previous_version.is_some() && recent
 }
 
-/// The restart option is the operator's, not the release's: a new version keeps it.
+/// The restart option and the install's ledger id are Solution's, not the release's: a new
+/// version keeps them.
 fn keep_operator_options(entry: &mut ManagedEntry, previous: Option<&ManagedEntry>) {
     if let Some(previous) = previous {
         entry.restart = previous.restart;
+        entry.sw_instance_id.clone_from(&previous.sw_instance_id);
     }
 }
 
@@ -981,8 +983,20 @@ mod tests {
             stop_grace_secs: None,
             restart: crate::supervise::RestartPolicy::OnFailureRollback,
             respawn_exit_codes: Vec::new(),
+            sw_instance_id: None,
         };
         (root, entry)
+    }
+
+    #[test]
+    fn a_new_version_keeps_what_solution_sent() {
+        let (_, mut previous) = installed(chrono::Utc::now(), None);
+        previous.restart = crate::supervise::RestartPolicy::Off;
+        previous.sw_instance_id = Some("3fc175f8".to_owned());
+        let (_, mut entry) = installed(chrono::Utc::now(), None);
+        keep_operator_options(&mut entry, Some(&previous));
+        assert_eq!(entry.restart, crate::supervise::RestartPolicy::Off);
+        assert_eq!(entry.sw_instance_id.as_deref(), Some("3fc175f8"));
     }
 
     #[test]

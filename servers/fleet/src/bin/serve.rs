@@ -796,27 +796,35 @@ async fn quarantine_at_boot(ledger: &Ledger, runtime: &mut FleetRuntime, epoch: 
     }
 }
 
-/// This fleet as the handover names it: its host, and `FLEET_PAIR_ID` when it
-/// is one of a pair — read in every mode, not only a replicated one. A value that
-/// is not an id is left out with an error: Solution still finds the install by
-/// its host.
-fn asker(pair_id: Option<&str>) -> probe_fleet_server::handover::Asker {
-    let pair_id = pair_id
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .and_then(|v| {
-            Uuid::parse_str(v)
-                .inspect_err(|e| {
-                    eprintln!(
-                        "fleet: {} `{v}` is not an id ({e}); left out of the handover",
-                        witness::ENV_PAIR_ID
-                    );
-                })
-                .ok()
-        });
+/// The host agent passes a managed program its install's ledger id in this variable.
+const ENV_SW_INSTANCE_ID: &str = "PROBE_SW_INSTANCE_ID";
+
+/// This fleet as the handover names it: its host, its install's id when the host
+/// agent passed one, and `FLEET_PAIR_ID` when it is one of a pair — read in every
+/// mode, not only a replicated one. A value that is not an id is left out with an
+/// error: Solution still finds the install by its host.
+fn asker(
+    pair_id: Option<&str>,
+    sw_instance_id: Option<&str>,
+) -> probe_fleet_server::handover::Asker {
+    let id = |value: Option<&str>, name: &str| {
+        value
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .and_then(|v| {
+                Uuid::parse_str(v)
+                    .inspect_err(|e| {
+                        eprintln!(
+                            "fleet: {name} `{v}` is not an id ({e}); left out of the handover"
+                        );
+                    })
+                    .ok()
+            })
+    };
     probe_fleet_server::handover::Asker {
         host: ledger::host_name(),
-        pair_id,
+        pair_id: id(pair_id, witness::ENV_PAIR_ID),
+        sw_instance_id: id(sw_instance_id, ENV_SW_INSTANCE_ID),
     }
 }
 
@@ -833,7 +841,10 @@ fn spawn_handover(
             addr,
             epoch,
             last_solution,
-            asker(std::env::var(witness::ENV_PAIR_ID).ok().as_deref()),
+            asker(
+                std::env::var(witness::ENV_PAIR_ID).ok().as_deref(),
+                std::env::var(ENV_SW_INSTANCE_ID).ok().as_deref(),
+            ),
             handle.commands.clone(),
         );
     }
@@ -2164,6 +2175,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_handover_names_the_install_the_agent_passed() {
+        let id = uuid::Uuid::new_v4();
+        let named = super::asker(None, Some(&format!(" {id} ")));
+        assert_eq!(named.sw_instance_id, Some(id));
+        assert_eq!(named.pair_id, None);
+        assert_eq!(super::asker(None, Some("not-an-id")).sw_instance_id, None);
+        assert_eq!(super::asker(None, None).sw_instance_id, None);
+    }
+
     use super::broker_dial_addr;
     use std::net::SocketAddr;
 

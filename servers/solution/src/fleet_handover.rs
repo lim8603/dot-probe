@@ -1,11 +1,14 @@
 //! Answering a booted fleet's `RequestHandover`.
 //!
 //! A fleet remembers no world, roster or job templates across a restart, and
-//! Solution owns them, so every boot asks for them. The fleet names its host and
-//! the solution its previous run served; only a solution that chose a fleet
-//! install on that host is handed over — or, when none did, one that chose no
-//! install and runs on the default fleet. Solution's own state decides what that
-//! solution gets. See ADR-082.
+//! Solution owns them, so every boot asks for them. The fleet names its install
+//! (when the host agent has passed it the id), its host and the solution its
+//! previous run served; only a solution that chose that install is handed over.
+//! Without the id the install is found by host: a solution that chose a fleet
+//! install on that host — refused when solutions use more than one install there,
+//! since the host alone cannot say which fleet is asking — or, when none did, one
+//! that chose no install and runs on the default fleet. Solution's own state
+//! decides what that solution gets. See ADR-082.
 
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -36,44 +39,90 @@ pub fn decide(last: Option<(Uuid, &str)>, latest_running: Option<Uuid>) -> Hando
     }
 }
 
-/// The solutions a fleet on `host` may be handed: those with a fleet install on
-/// that host, or — when none has one there, or the fleet names no host — those
-/// that chose no install (the default fleet). A condition on `solutions s`.
-const THIS_FLEET: &str = "(CASE WHEN EXISTS (
-        SELECT 1 FROM solutions o JOIN sw_instances i
-            ON i.id IN (o.fleet_sw_instance_id, o.fleet_backup_sw_instance_id)
-         WHERE $1 <> '' AND lower(i.host_name) = lower($1))
-     THEN EXISTS (
-        SELECT 1 FROM sw_instances i
-         WHERE i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
-           AND lower(i.host_name) = lower($1))
-     ELSE s.fleet_sw_instance_id IS NULL END)";
+/// The solutions the asking fleet may be handed, as a condition on `solutions s`
+/// with the host at `$1` and the install id at `install` (NULL when the fleet
+/// named none): those that chose that install; without one, those with a fleet
+/// install on that host, or — when none has one there, or the fleet names no
+/// host — those that chose no install (the default fleet).
+fn this_fleet(install: &str) -> String {
+    format!(
+        "(CASE WHEN {install}::uuid IS NOT NULL
+               THEN {install} IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+          WHEN EXISTS (
+            SELECT 1 FROM solutions o JOIN sw_instances i
+                ON i.id IN (o.fleet_sw_instance_id, o.fleet_backup_sw_instance_id)
+             WHERE $1 <> '' AND lower(i.host_name) = lower($1))
+          THEN EXISTS (
+            SELECT 1 FROM sw_instances i
+             WHERE i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+               AND lower(i.host_name) = lower($1))
+          ELSE s.fleet_sw_instance_id IS NULL END)"
+    )
+}
 
-/// Read what [`decide`] needs for the fleet on `host` and decide.
+/// Why no handover could be chosen.
+#[derive(Debug, thiserror::Error)]
+pub enum ChooseError {
+    /// The fleet named no install, and draft or live solutions use `installs` fleet
+    /// installs on its host: the host alone does not say which one is asking.
+    #[error(
+        "host {host} has {installs} fleet installs in use — the fleet must name its install \
+         (PROBE_SW_INSTANCE_ID, which its host agent passes once Solution has sent it)"
+    )]
+    Ambiguous { host: String, installs: i64 },
+    #[error("could not read the solutions: {0}")]
+    Database(#[from] sqlx::Error),
+}
+
+/// Read what [`decide`] needs for the fleet that names `install` (or, without it,
+/// runs on `host`) and decide.
 ///
 /// # Errors
-/// The database's.
+/// [`ChooseError::Ambiguous`], or the database's.
 pub async fn choose(
     pool: &PgPool,
     host: &str,
+    install: Option<Uuid>,
     last: Option<Uuid>,
-) -> Result<Handover, sqlx::Error> {
+) -> Result<Handover, ChooseError> {
+    let host = host.trim();
+    if install.is_none() && !host.is_empty() {
+        let installs: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT i.id) FROM solutions s
+               JOIN sw_instances i
+                 ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+              WHERE s.lifecycle <> 'retired' AND lower(i.host_name) = lower($1)",
+        )
+        .bind(host)
+        .fetch_one(pool)
+        .await?;
+        if installs > 1 {
+            return Err(ChooseError::Ambiguous {
+                host: host.to_owned(),
+                installs,
+            });
+        }
+    }
     let last_state: Option<(Uuid, String)> = match last {
         Some(id) => sqlx::query_scalar::<_, String>(&format!(
-            "SELECT s.state FROM solutions s WHERE s.id = $2 AND {THIS_FLEET}"
+            "SELECT s.state FROM solutions s WHERE s.id = $2 AND {}",
+            this_fleet("$3")
         ))
-        .bind(host.trim())
+        .bind(host)
         .bind(id)
+        .bind(install)
         .fetch_optional(pool)
         .await?
         .map(|state| (id, state)),
         None => None,
     };
     let latest_running: Option<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT s.id FROM solutions s WHERE s.state LIKE 'Running%' AND {THIS_FLEET}
-          ORDER BY s.updated_at DESC LIMIT 1"
+        "SELECT s.id FROM solutions s WHERE s.state LIKE 'Running%' AND {}
+          ORDER BY s.updated_at DESC LIMIT 1",
+        this_fleet("$2")
     ))
-    .bind(host.trim())
+    .bind(host)
+    .bind(install)
     .fetch_optional(pool)
     .await?;
     Ok(decide(

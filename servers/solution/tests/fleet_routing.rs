@@ -110,7 +110,7 @@ async fn each_solution_reaches_the_fleet_it_chose() {
 
     // A booted fleet names its host: it is handed the solution that chose it.
     let second_uuid = Uuid::parse_str(&second_id).unwrap();
-    let handover = choose(&fx.pool, &second_host, None).await.unwrap();
+    let handover = choose(&fx.pool, &second_host, None, None).await.unwrap();
     assert_eq!(handover, Handover::Serve(second_uuid));
     let before = first_floor.heard().len();
     hand_over(&fx.pool, handover).await.unwrap();
@@ -142,9 +142,68 @@ async fn each_solution_reaches_the_fleet_it_chose() {
         second_floor.heard()
     );
     assert_eq!(
-        choose(&fx.pool, &first_host, None).await.unwrap(),
+        choose(&fx.pool, &first_host, None, None).await.unwrap(),
         Handover::Nothing,
         "the first floor's solution stopped: its fleet stands released"
     );
+    act(&fx, &second, "stop").await;
+}
+
+/// Two fleet installs on one host, told apart by port only: a fleet that names its
+/// install is handed that install's solution; one that names none is refused
+/// rather than handed the other fleet's solution.
+#[tokio::test]
+async fn a_fleet_on_a_shared_host_is_known_by_its_install() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let (_first_floor, first_url) = spawn_fleet().await;
+    let (second_floor, second_url) = spawn_fleet().await;
+    let (first_install, host) = fleet_install(&fx, &first_url).await;
+    let (second_install, _) = fleet_install(&fx, &second_url).await;
+    sqlx::query("UPDATE sw_instances SET host_name = $2 WHERE id = $1")
+        .bind(second_install)
+        .bind(&host)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let first = solution_on(&fx, first_install).await;
+    let second = solution_on(&fx, second_install).await;
+    act(&fx, &first, "start").await;
+    act(&fx, &second, "start").await;
+    let (first_id, second_id) = (
+        Uuid::parse_str(first["id"].as_str().unwrap()).unwrap(),
+        Uuid::parse_str(second["id"].as_str().unwrap()).unwrap(),
+    );
+
+    assert_eq!(
+        choose(&fx.pool, &host, Some(first_install), None)
+            .await
+            .unwrap(),
+        Handover::Serve(first_id)
+    );
+    assert_eq!(
+        choose(&fx.pool, &host, Some(second_install), Some(second_id))
+            .await
+            .unwrap(),
+        Handover::Serve(second_id)
+    );
+    let refused = choose(&fx.pool, &host, None, None).await;
+    assert!(
+        matches!(
+            refused,
+            Err(probe_solution_server::fleet_handover::ChooseError::Ambiguous { installs: 2, .. })
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        second_floor
+            .heard()
+            .iter()
+            .all(|h| !h.ends_with(&first_id.to_string())),
+        "{:?}",
+        second_floor.heard()
+    );
+    act(&fx, &first, "stop").await;
     act(&fx, &second, "stop").await;
 }
