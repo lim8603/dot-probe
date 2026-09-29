@@ -1644,6 +1644,11 @@ impl FleetRuntime {
         self.core.submit_order(order, external_id)
     }
 
+    /// Remember `tasks` as ended work: a robot still on one is told to stop.
+    pub fn note_ended_tasks(&mut self, tasks: impl IntoIterator<Item = Uuid>) {
+        self.core.note_ended_tasks(tasks);
+    }
+
     /// Every order the core holds, shaped for the ledger (ADR-077).
     #[must_use]
     pub fn order_ledger_rows(&self) -> Vec<crate::fleet_core::OrderLedgerRow> {

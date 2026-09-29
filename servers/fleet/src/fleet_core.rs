@@ -368,6 +368,18 @@ mod order_alarm {
 /// the robot and the report agrees with itself again. See ADR-055.
 const MISMATCH_CODE: &str = "robot_state_mismatch";
 
+/// A robot reports a task the fleet cannot let it go on with: one it does not
+/// hold (`unknown`), one pinned to another robot (`taken`), or one that ended and
+/// the robot keeps after being told to stop (`ended_kept`). See ADR-051.
+const TASK_MISMATCH_CODE: &str = "robot_task_mismatch";
+
+/// Ended tasks remembered after their work leaves memory.
+const ENDED_TASK_RETENTION: usize = 4096;
+
+/// How long a robot may still report a task it was told to stop before it is
+/// for a person (sim ms).
+pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
+
 /// A robot stands farther from the route network than its tolerance, so the
 /// fleet cannot route it and holds it out of assignment. The control plane
 /// judges this, not the robot; it clears on its own once the robot's reported
@@ -854,6 +866,12 @@ pub struct FleetCore {
     /// Reads the wall clock (Unix ms). Only exposure deadlines use it, to keep
     /// their wall instant across a restart; the decisions run on the sim clock.
     wall_clock: fn() -> u64,
+    /// Tasks of work that ended and left memory, oldest first (at most
+    /// [`ENDED_TASK_RETENTION`]): a robot still on one is told to stop rather
+    /// than taken for a stranger. The ledger seeds it at a restore.
+    ended_tasks: (std::collections::VecDeque<Uuid>, HashSet<Uuid>),
+    /// When (sim ms) each robot was told to stop an ended task it reported.
+    ended_stops: HashMap<(Uuid, Uuid), u64>,
     /// Standing active-alarm store — the robot fault axis. See ADR-054.
     ///
     /// Each tick reconciles every robot's reported alarm set into it, so it always
@@ -991,6 +1009,8 @@ impl FleetCore {
             retirement: Retirement::ByCount,
             recent: std::collections::VecDeque::new(),
             wall_clock: system_wall_ms,
+            ended_tasks: (std::collections::VecDeque::new(), HashSet::new()),
+            ended_stops: HashMap::new(),
             alarms: AlarmManager::new(),
         }
     }
@@ -2144,6 +2164,24 @@ impl FleetCore {
                 let task = task.id().as_uuid();
                 self.task_robot.remove(&task);
                 self.signaled_holds.remove(&task);
+                self.note_ended_tasks([task]);
+            }
+        }
+    }
+
+    /// Remember `tasks` as ended work, so a robot still reporting one is told
+    /// to stop. The oldest are forgotten past [`ENDED_TASK_RETENTION`].
+    pub fn note_ended_tasks(&mut self, tasks: impl IntoIterator<Item = Uuid>) {
+        let (order, set) = &mut self.ended_tasks;
+        for task in tasks {
+            if !set.insert(task) {
+                continue;
+            }
+            order.push_back(task);
+            if order.len() > ENDED_TASK_RETENTION
+                && let Some(old) = order.pop_front()
+            {
+                set.remove(&old);
             }
         }
     }
@@ -3587,7 +3625,7 @@ impl FleetCore {
             };
         }
 
-        self.reconcile_reports(inputs);
+        let report_stops = self.reconcile_reports(inputs);
 
         // Fold each robot's reported alarm set into the standing `AlarmManager`,
         // then check each report against the alarms⟺fault invariant (ADR-055).
@@ -3633,6 +3671,7 @@ impl FleetCore {
 
         // Per-hop traffic gating for robots already moving along a route.
         let mut interrupts = self.gate_traffic(inputs);
+        interrupts.extend(report_stops);
         interrupts.extend(cancel_interrupts);
         interrupts.extend(deadline_interrupts);
 
@@ -4374,8 +4413,10 @@ impl FleetCore {
     /// only on the state stream (conduit) this is also the normal completion
     /// path; for one that sends task events the list is empty and this is inert.
     /// Restored work no robot reclaims fails once the claim window closes.
-    fn reconcile_reports(&mut self, inputs: &[RobotInput]) {
+    fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut stops = Vec::new();
         for input in inputs {
+            stops.extend(self.judge_reported_task(input.robot_id, input.reported_task));
             self.reconcile_mission_progress(
                 input.robot_id,
                 input.reported_task,
@@ -4384,6 +4425,93 @@ impl FleetCore {
             );
         }
         self.settle_unclaimed_work(inputs);
+        stops
+    }
+
+    /// Compare the task `robot_id` reports it is on with what the fleet holds,
+    /// the other half of taking a robot's report back (ADR-051). The same live
+    /// task, or none: nothing to do. Work that ended: the robot is told to stop,
+    /// once, and one that keeps it past [`ENDED_TASK_GRACE_MS`] is for a person.
+    /// A task the fleet does not hold, or one pinned to another robot: a
+    /// person's (`robot_task_mismatch`); the robot stays out of assignment while
+    /// it reports a task.
+    fn judge_reported_task(
+        &mut self,
+        robot_id: Uuid,
+        executing: Option<Uuid>,
+    ) -> Option<InterruptIntent> {
+        let now_ms = self.clock.sim_time_ms();
+        let source = robot_id.to_string();
+        self.ended_stops
+            .retain(|(robot, task), _| *robot != robot_id || Some(*task) == executing);
+        let variant = executing.and_then(|task| {
+            let task_id = TaskId::from_uuid(task);
+            let live = self.missions.iter().find_map(|m| {
+                m.dag()
+                    .task(task_id)
+                    .map(|t| !t.state().is_terminal() && !m.state().is_terminal())
+            });
+            match live {
+                Some(true) => match self.task_robot.get(&task) {
+                    Some(holder) if *holder != robot_id => Some("taken"),
+                    _ => None,
+                },
+                Some(false) => Some("ended"),
+                None if self.ended_tasks.1.contains(&task) => Some("ended"),
+                None => Some("unknown"),
+            }
+        });
+        let (variant, stop) = match (variant, executing) {
+            (Some("ended"), Some(task)) => match self.ended_stops.get(&(robot_id, task)) {
+                None => {
+                    self.ended_stops.insert((robot_id, task), now_ms);
+                    let stop = InterruptIntent {
+                        robot_id,
+                        interrupt: Interrupt::CancelTask { task_id: task },
+                    };
+                    (None, Some(stop))
+                }
+                Some(told) if now_ms.saturating_sub(*told) > ENDED_TASK_GRACE_MS => {
+                    (Some("ended_kept"), None)
+                }
+                Some(_) => (None, None),
+            },
+            (variant, _) => (variant, None),
+        };
+        let transition = match variant {
+            None => self
+                .alarms
+                .clear(&AlarmCode::new(TASK_MISMATCH_CODE), &source, now_ms),
+            Some(variant) => {
+                let detail = match variant {
+                    "taken" => "The robot reports a task another robot holds — check both",
+                    "ended_kept" => {
+                        "The robot keeps a task that ended after being told to stop — check it"
+                    }
+                    _ => "The robot reports a task the fleet does not hold — check it",
+                };
+                let task = executing.map(|t| t.to_string()).unwrap_or_default();
+                self.alarms.raise(
+                    Alarm::new(
+                        TASK_MISMATCH_CODE,
+                        AlarmGrade::Danger,
+                        detail,
+                        &source,
+                        now_ms,
+                    )
+                    .with_recovery(AlarmRecovery::Manual)
+                    .with_origin(AlarmOrigin::Control)
+                    .with_params(alarm_params([
+                        ("variant", variant.to_owned()),
+                        ("task", task),
+                    ])),
+                )
+            }
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+        stop
     }
 
     /// Reconstruct a robot's mission **execution progress** from its recovery
@@ -4424,8 +4552,16 @@ impl FleetCore {
     ) -> bool {
         let mut changed = false;
 
-        // Tasks the robot finished during the outage: advance the frontier.
+        // Tasks the robot finished during the outage: advance the frontier. One
+        // pinned to another robot is not this robot's to finish.
         for &task_uuid in completed {
+            if self
+                .task_robot
+                .get(&task_uuid)
+                .is_some_and(|holder| *holder != robot_id)
+            {
+                continue;
+            }
             if let Some(task) = self.find_task_mut(task_uuid)
                 && !task.state().is_terminal()
             {
@@ -4436,9 +4572,14 @@ impl FleetCore {
         }
 
         // The task the robot is on now: pin it and mark it in-progress so it is
-        // not re-offered. Only for a task the fleet still holds.
+        // not re-offered. Only for a task the fleet still holds and no other
+        // robot is pinned to.
         if let Some(task_uuid) = executing
             && self.mission_of_task(task_uuid).is_some()
+            && self
+                .task_robot
+                .get(&task_uuid)
+                .is_none_or(|holder| *holder == robot_id)
         {
             if self.reconcile_binding(task_uuid, robot_id) {
                 changed = true;
@@ -5913,6 +6054,113 @@ mod tests {
                 .active_alarms()
                 .any(|a| a.code.as_str() == MISMATCH_CODE),
             "the mismatch clears once the report agrees with itself"
+        );
+    }
+
+    fn task_mismatch(core: &FleetCore, robot: Uuid) -> Option<String> {
+        core.active_alarms()
+            .find(|a| a.code.as_str() == "robot_task_mismatch" && a.source == robot.to_string())
+            .map(|a| a.params.get("variant").cloned().unwrap_or_default())
+    }
+
+    fn stop_sent(decision: &TickDecision, robot: Uuid, task: Uuid) -> bool {
+        decision
+            .interrupts
+            .iter()
+            .any(|i| i.robot_id == robot && i.interrupt == Interrupt::CancelTask { task_id: task })
+    }
+
+    /// A robot reporting work the fleet does not hold is for a person: it is not
+    /// taken over and not ignored in silence (ADR-051). The alarm clears once the
+    /// robot no longer reports it.
+    #[test]
+    fn a_robot_on_work_the_fleet_does_not_hold_raises_an_alarm() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let mut on_it = input(robot, 0.0, 0.0, false);
+        on_it.reported_task = Some(Uuid::new_v4());
+        core.begin_tick(&[on_it]);
+        assert_eq!(task_mismatch(&core, robot).as_deref(), Some("unknown"));
+
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(task_mismatch(&core, robot), None);
+    }
+
+    /// A robot still on work that ended is told to stop, once; one that keeps
+    /// reporting it past the grace is for a person (ADR-051).
+    #[test]
+    fn a_robot_still_on_ended_work_is_told_to_stop_then_a_person() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let ended = Uuid::new_v4();
+        core.note_ended_tasks([ended]);
+        let mut on_it = input(robot, 0.0, 0.0, false);
+        on_it.reported_task = Some(ended);
+
+        let first = core.begin_tick(std::slice::from_ref(&on_it));
+        assert!(stop_sent(&first, robot, ended), "the robot is told to stop");
+        assert_eq!(task_mismatch(&core, robot), None);
+        let again = core.begin_tick(std::slice::from_ref(&on_it));
+        assert!(
+            !stop_sent(&again, robot, ended),
+            "told once, not every tick"
+        );
+
+        let ticks = ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS + 1;
+        for _ in 0..ticks {
+            core.begin_tick(std::slice::from_ref(&on_it));
+        }
+        assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
+    }
+
+    /// Work that ended is still known once it leaves memory: a robot reporting
+    /// it later is told to stop, not taken for a stranger.
+    #[test]
+    fn ended_work_is_remembered_after_it_leaves_memory() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        let mission_uuid = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+        core.cancel_mission(mission_uuid).unwrap();
+        core.retire_finished(&[]);
+        assert_eq!(core.robot_of_task(task), None);
+
+        let robot = Uuid::new_v4();
+        let mut on_it = input(robot, 0.0, 0.0, false);
+        on_it.reported_task = Some(task);
+        let decision = core.begin_tick(&[on_it]);
+        assert!(stop_sent(&decision, robot, task));
+        assert_eq!(task_mismatch(&core, robot), None);
+    }
+
+    /// A task pinned to one robot is not taken over by another that reports it,
+    /// nor completed by it: two robots on one task is for a person.
+    #[test]
+    fn a_task_another_robot_holds_is_neither_taken_nor_completed() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let (holder, other) = (Uuid::new_v4(), Uuid::new_v4());
+        assert!(core.reconcile_binding(task, holder));
+
+        let mut claims = input(other, 0.0, 0.0, false);
+        claims.reported_task = Some(task);
+        core.begin_tick(&[claims]);
+        assert_eq!(core.robot_of_task(task), Some(holder));
+        assert_ne!(
+            core.find_task_mut(task).map(|t| t.state()),
+            Some(TaskState::InProgress),
+            "another robot's report does not start the holder's task"
+        );
+        assert_eq!(task_mismatch(&core, other).as_deref(), Some("taken"));
+
+        let mut finishes = input(other, 0.0, 0.0, true);
+        finishes.reported_completed = vec![task];
+        core.begin_tick(&[finishes]);
+        assert_eq!(
+            core.robot_of_task(task),
+            Some(holder),
+            "a completion reported by another robot does not finish the holder's task"
         );
     }
 

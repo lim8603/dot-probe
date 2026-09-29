@@ -1060,6 +1060,7 @@ async fn a_withdrawal_acknowledged_before_a_restart_is_carried_out_after_it() {
     use probe_host_interface::HostInterfacePort as _;
     use probe_proto::order::CancelOrderRequest;
 
+    let _serial = SERIAL.lock().await;
     let Some((_, pool)) = clean_ledger().await else {
         return;
     };
@@ -1104,4 +1105,31 @@ async fn a_withdrawal_acknowledged_before_a_restart_is_carried_out_after_it() {
     let asked = host_b.clone().poll_cancellations().unwrap();
     rt_b.shutdown().await;
     assert_eq!(asked, [waiting]);
+}
+
+/// The tasks of recently finished orders come back at a restore, so a robot still
+/// on one is told to stop rather than taken for a stranger.
+#[tokio::test]
+async fn the_tasks_of_recently_finished_orders_are_read_back() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let task = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO ledger.orders \
+             (order_id, host_system, external_id, source, state, record, missions, finished_at) \
+         VALUES ($1, 'simulator', $2, 'order_simulator', 'cancelled', '{}', $3, now())",
+    )
+    .bind(Uuid::new_v4())
+    .bind(external_id())
+    .bind(serde_json::json!([{ "id": Uuid::new_v4(), "dag": { "tasks": [{ "id": task }] } }]))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ended = Ledger::from_pool(pool)
+        .recently_ended_tasks(Duration::from_hours(1), 4096)
+        .await
+        .unwrap();
+    assert!(ended.contains(&task), "{ended:?}");
 }

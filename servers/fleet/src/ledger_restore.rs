@@ -398,6 +398,13 @@ fn counted(snapshot: &FleetPersistSnapshot, unreadable: Vec<Uuid>) -> Restored {
     }
 }
 
+/// How far back the tasks of finished orders are remembered at a restore: a
+/// robot that was cut off longer than this is taken for a stranger (an alarm).
+const ENDED_TASK_WINDOW: Duration = Duration::from_hours(24);
+
+/// At most this many of them.
+const ENDED_TASK_SEED: i64 = 4096;
+
 /// Restore into `runtime` before its tick loop starts, then tell `host`.
 ///
 /// # Errors
@@ -411,6 +418,11 @@ pub async fn restore_at_boot(
     let (snapshot, unreadable) = load(ledger).await?;
     let mut restored = counted(&snapshot, unreadable);
     runtime.restore(snapshot);
+    runtime.note_ended_tasks(
+        ledger
+            .recently_ended_tasks(ENDED_TASK_WINDOW, ENDED_TASK_SEED)
+            .await?,
+    );
     for external_id in ledger
         .pending_withdrawals(&snake_name(&host.system()))
         .await?

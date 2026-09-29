@@ -102,6 +102,10 @@
       "robot_state_mismatch": "로봇의 상태 보고가 앞뒤가 맞지 않습니다 — 확인 필요",
       "robot_state_mismatch_alarms_without_fault": "로봇이 이상 없음(fault=None)을 보고하면서 활성 알람을 함께 올렸습니다 — 확인 필요",
       "robot_state_mismatch_fault_without_alarms": "로봇이 이상(fault)을 보고하면서 활성 알람이 비어 있습니다 — 확인 필요",
+      "robot_task_mismatch": "로봇이 관제와 다른 작업을 보고합니다 — 확인 필요",
+      "robot_task_mismatch_unknown": "로봇이 관제가 모르는 작업을 하고 있다고 보고합니다 — 확인 필요",
+      "robot_task_mismatch_taken": "로봇이 다른 로봇에 배정된 작업을 하고 있다고 보고합니다 — 두 로봇 확인 필요",
+      "robot_task_mismatch_ended_kept": "끝난 작업을 멈추라고 지시했는데도 로봇이 계속 보고합니다 — 확인 필요",
       "off_graph": "경로망에서 {{distance}} m 떨어져 있습니다(허용 {{tolerance}} m · 가장 가까운 노드 {{nearest}}) — 경로망 안으로 옮기거나 위치를 다시 잡으세요"
     }
   },

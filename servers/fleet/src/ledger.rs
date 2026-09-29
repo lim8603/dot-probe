@@ -263,6 +263,33 @@ impl Ledger {
         .await
     }
 
+    /// The tasks of orders that finished within `within`, newest first, at most
+    /// `limit`: work a robot may still be on after a restart, to be told to
+    /// stop rather than taken for a stranger.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn recently_ended_tasks(
+        &self,
+        within: std::time::Duration,
+        limit: i64,
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT t->>'id' FROM ledger.orders o \
+                    CROSS JOIN LATERAL jsonb_array_elements(o.missions) m \
+                    CROSS JOIN LATERAL jsonb_array_elements(m->'dag'->'tasks') t \
+              WHERE o.finished_at > now() - make_interval(secs => $1) \
+              ORDER BY o.finished_at DESC \
+              LIMIT $2",
+        )
+        .bind(within.as_secs_f64())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ids.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+
     /// Whether this build can read the ledger. One from before the `compat`
     /// table is read as readable.
     ///
