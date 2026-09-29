@@ -205,6 +205,64 @@ impl Ledger {
         }
     }
 
+    /// Record that the upstream asked to withdraw its order `external_id` from
+    /// `host_system`, before the request is acknowledged: one answered before a
+    /// restart still stands after it (see [`Self::pending_withdrawals`]).
+    /// `false` when no unfinished order has that id, so there is nothing to
+    /// withdraw.
+    ///
+    /// # Errors
+    ///
+    /// Any database error; the caller answers "unavailable".
+    pub async fn record_withdrawal(
+        &self,
+        host_system: &str,
+        external_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let recorded: Option<(i64,)> = sqlx::query_as(
+            "INSERT INTO ledger.order_events (order_id, kind, body, upstream_sent_at) \
+             SELECT order_id, $3, jsonb_build_object('external_id', external_id), now() \
+               FROM ledger.orders \
+              WHERE host_system = $1 AND external_id = $2 \
+                AND finished_at IS NULL AND state <> 'rejected' \
+             RETURNING seq",
+        )
+        .bind(host_system)
+        .bind(external_id)
+        .bind(EVENT_CANCEL_REQUESTED)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(recorded.is_some())
+    }
+
+    /// The upstream ids of `host_system`'s unfinished orders whose withdrawal
+    /// was asked for and not carried out: no status after the request ends the
+    /// order as the upstream's cancel. A withdrawal a tick carried out is not
+    /// asked again — for an order it put on hold that would end the hold a
+    /// person is to settle.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn pending_withdrawals(&self, host_system: &str) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT o.external_id FROM ledger.orders o \
+              WHERE o.host_system = $1 AND o.finished_at IS NULL \
+                AND EXISTS (SELECT 1 FROM ledger.order_events c \
+                             WHERE c.order_id = o.order_id AND c.kind = $2 \
+                               AND NOT EXISTS (SELECT 1 FROM ledger.order_events s \
+                                                WHERE s.order_id = o.order_id AND s.kind = $3 \
+                                                  AND s.seq > c.seq \
+                                                  AND s.body->>'end_reason' = 'UpstreamCancel')) \
+              ORDER BY o.received_at, o.order_id",
+        )
+        .bind(host_system)
+        .bind(EVENT_CANCEL_REQUESTED)
+        .bind(EVENT_ORDER_STATUS)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// Whether this build can read the ledger. One from before the `compat`
     /// table is read as readable.
     ///
@@ -347,6 +405,11 @@ pub struct Actor {
 pub const EVENT_ORDER_STATUS: &str = "OrderStatus";
 /// `OrderReceived` event kind: the order as submitted.
 pub const EVENT_ORDER_RECEIVED: &str = "OrderReceived";
+
+/// `CancelRequested` event kind: the upstream asked to withdraw the order.
+/// Written before the request is acknowledged, as delivered: it is not a
+/// status for the upstream.
+pub const EVENT_CANCEL_REQUESTED: &str = "CancelRequested";
 
 /// A person resumed a held order (TASK-169): the event carries who.
 pub const EVENT_PAYLOAD_RESUMED: &str = "PayloadResumed";

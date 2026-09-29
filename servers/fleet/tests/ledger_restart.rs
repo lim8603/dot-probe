@@ -1050,3 +1050,58 @@ async fn saved_snapshots_carry_the_holds_a_boot_put_on() {
             .unwrap();
     assert_eq!(stored, bindings);
 }
+
+/// A withdrawal the fleet acknowledged is in the ledger: a fleet that stops before
+/// a tick carries it out leaves it to the next one, which withdraws the order. One
+/// a tick already carried out is not asked again, so an order it put on hold stays
+/// for a person.
+#[tokio::test]
+async fn a_withdrawal_acknowledged_before_a_restart_is_carried_out_after_it() {
+    use probe_host_interface::HostInterfacePort as _;
+    use probe_proto::order::CancelOrderRequest;
+
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let host_a = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc_a = OrderGrpc::new(host_a.clone(), Intake::Ledger(ledger.clone()));
+    let (waiting, carried_out) = (external_id(), external_id());
+    for ext in [&waiting, &carried_out] {
+        let receipt = grpc_a
+            .submit_order(Request::new(transport(ext, "B")))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(receipt.success, "{}", receipt.error_message);
+        let answer = grpc_a
+            .cancel_order(Request::new(CancelOrderRequest {
+                envelope: None,
+                external_id: ext.clone(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(answer.accepted);
+    }
+    // A tick of fleet A carried out the second withdrawal and reported it.
+    sqlx::query(
+        "INSERT INTO ledger.order_events (order_id, kind, body, upstream_sent_at) \
+         SELECT order_id, 'OrderStatus', jsonb_build_object('end_reason', 'UpstreamCancel'), now() \
+           FROM ledger.orders WHERE external_id = $1",
+    )
+    .bind(&carried_out)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Fleet A stops before a tick of its own; fleet B boots from the ledger.
+    let mut host_b = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let mut rt_b = runtime(1.0);
+    ledger_restore::restore_at_boot(&ledger, &mut rt_b, &mut host_b)
+        .await
+        .unwrap();
+    let asked = host_b.clone().poll_cancellations().unwrap();
+    rt_b.shutdown().await;
+    assert_eq!(asked, [waiting]);
+}

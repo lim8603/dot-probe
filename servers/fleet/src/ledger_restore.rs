@@ -411,6 +411,12 @@ pub async fn restore_at_boot(
     let (snapshot, unreadable) = load(ledger).await?;
     let mut restored = counted(&snapshot, unreadable);
     runtime.restore(snapshot);
+    for external_id in ledger
+        .pending_withdrawals(&snake_name(&host.system()))
+        .await?
+    {
+        host.cancel(external_id);
+    }
     (restored.republished, restored.announced) = announce(ledger, host).await?;
     Ok(restored)
 }
