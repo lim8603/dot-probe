@@ -14,7 +14,8 @@
 판정:
   잡힘   = 테스트가 실패했고 실패한 테스트 이름이 있다
   살아남음 = 테스트가 통과했다 → 테스트가 그 규칙을 가르지 못한다
-  깨짐   = 결과 줄이 없다(컴파일 실패 등) → 변이가 잘못 쓰였다
+  깨짐   = 결과 줄이 없다(컴파일 실패 등) · 테스트가 하나도 돌지 않았다(필터 · 기능 플래그)
+           → 변이나 명령이 잘못 쓰였다
 원본은 바이트 그대로 되돌린다. 돌리는 동안 `<file>.mutate-orig` 에 원본을 두고, 끝나면
 지운다 — 그 파일이 남아 있으면 앞 실행이 중간에 죽은 것이니 먼저 되돌리라고 멈춘다.
 
@@ -32,7 +33,7 @@ import re
 import subprocess
 import sys
 
-RESULT = re.compile(r"^test result: \w+\. \d+ passed; (\d+) failed")
+RESULT = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed")
 FAILED = re.compile(r"^test (\S+) \.\.\. FAILED")
 
 
@@ -58,6 +59,8 @@ def verdict(code, text):
         return "깨짐", names
     if code != 0 and names:
         return "잡힘", names
+    if code == 0 and not any(int(m.group(1)) or int(m.group(2)) for m in results):
+        return "깨짐", ["테스트가 하나도 돌지 않았다 — 필터 · 기능 플래그를 확인"]
     if code == 0:
         return "살아남음", names
     return "깨짐", names
