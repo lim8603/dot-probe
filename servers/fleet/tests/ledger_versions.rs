@@ -84,6 +84,32 @@ async fn a_fleet_runs_on_a_ledger_a_newer_version_migrated() {
     );
 }
 
+/// The previous version still runs these statements against a ledger this build migrated:
+/// its standby records the promotion when it takes the lease and gives the lease up when it
+/// cannot, and its active fleet raises alarms from the rejoin rows. A table this build no
+/// longer uses stays until a version that no reader needs has shipped.
+#[tokio::test]
+async fn the_previous_versions_statements_still_run_on_a_ledger_this_build_migrated() {
+    let Some(scratch) = Scratch::new().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&scratch.url).await.unwrap();
+    let mut failures = Vec::new();
+    for statement in [
+        "INSERT INTO ledger.db_promotions (timeline, host, epoch, generation)          VALUES (('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::bigint,                  'host-a', gen_random_uuid(), 1)          ON CONFLICT (timeline) DO NOTHING",
+        "INSERT INTO ledger.db_rejoins (host, how, timeline_from, timeline_to, discarded_bytes)          VALUES ('host-b', 'rewind', 1, 2, 0)",
+        "SELECT id, host, how, discarded_bytes, detail FROM ledger.db_rejoins          WHERE alarmed_at IS NULL ORDER BY id",
+        "UPDATE ledger.db_rejoins SET alarmed_at = now() WHERE id = 1",
+    ] {
+        if let Err(e) = sqlx::query(statement).execute(ledger.pool()).await {
+            failures.push(format!("{statement}: {e}"));
+        }
+    }
+    ledger.pool().close().await;
+    scratch.drop_now().await;
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// Terms short enough for a test: the lease lasts one second.
 fn quick_terms() -> probe_fleet_server::lease::LeaseTerms {
     probe_fleet_server::lease::LeaseTerms::for_ttl(std::time::Duration::from_secs(1))
