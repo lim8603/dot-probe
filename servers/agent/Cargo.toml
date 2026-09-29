@@ -57,6 +57,14 @@ socket2 = { version = "0.6", optional = true }
 # carry several compression implementations. Vendors build these archives, so the
 # format choice is part of the contract.
 zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+# A run and everything it starts in one job object (Windows) or process group, so the tree
+# can be killed even after a process in the middle of it has ended: `taskkill /T` follows
+# parent links and misses the orphans. Without `kill-on-drop`, closing the job leaves them.
+process-wrap = { version = "10", default-features = false, features = [
+    "tokio1",
+    "job-object",
+    "process-group",
+], optional = true }
 
 [features]
 serve = [
@@ -71,6 +79,7 @@ serve = [
     "dep:tracing-subscriber",
     "dep:probe-tls",
     "dep:zip",
+    "dep:process-wrap",
 ]
 
 # Local development without certificates (ADR-041). With it off, no configuration

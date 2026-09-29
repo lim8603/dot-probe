@@ -291,6 +291,8 @@ async fn run(
         .map(str::to_owned)
         .collect(),
         timeout_secs: EXEC_TIMEOUT_SECS,
+        // The rejoin starts the database again as its last step; that must outlive it.
+        descendants: pb::ExecDescendants::Keep as i32,
     };
     let mut stream = client
         .exec(command)

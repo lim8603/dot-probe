@@ -17,6 +17,11 @@
 //!
 //! A run is delegated work: once started it goes on when the caller disconnects, and only
 //! its time limit stops it, taking the whole process tree down.
+//!
+//! The file and everything it starts share one job object (Windows) or process group, so the
+//! tree can be killed even after a process in the middle of it has ended. What the file
+//! started is left running when the file ends, unless the command asks for it to end too
+//! ([`pb::ExecDescendants`]).
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -107,6 +112,8 @@ pub struct Prepared {
     pub env: BTreeMap<String, String>,
     /// How long it may run.
     pub timeout: Duration,
+    /// Whether the processes the file started are killed once the file has ended.
+    pub end_descendants: bool,
 }
 
 /// Checks `command` against the installed version of its package and the signed release it
@@ -204,6 +211,7 @@ pub async fn prepare(
         working_dir: version_dir,
         env: entry.launch_env(),
         timeout,
+        end_descendants: command.descendants == pb::ExecDescendants::End as i32,
     })
 }
 
@@ -291,9 +299,11 @@ pub async fn run(prepared: Prepared, sink: &OutputSink) {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Its own process group, so a timeout can take the whole tree down.
+    let mut command = process_wrap::tokio::CommandWrap::from(command);
+    #[cfg(windows)]
+    command.wrap(process_wrap::tokio::JobObject);
     #[cfg(unix)]
-    command.process_group(0);
+    command.wrap(process_wrap::tokio::ProcessGroup::leader());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -310,7 +320,7 @@ pub async fn run(prepared: Prepared, sink: &OutputSink) {
     let budget = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(OUTPUT_CAP));
     let truncated = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let pumps = [
-        child.stdout.take().map(|out| {
+        child.stdout().take().map(|out| {
             tokio::spawn(pump(
                 out,
                 sink.clone(),
@@ -319,7 +329,7 @@ pub async fn run(prepared: Prepared, sink: &OutputSink) {
                 truncated.clone(),
             ))
         }),
-        child.stderr.take().map(|err| {
+        child.stderr().take().map(|err| {
             tokio::spawn(pump(
                 err,
                 sink.clone(),
@@ -331,11 +341,17 @@ pub async fn run(prepared: Prepared, sink: &OutputSink) {
     ];
 
     let mut end = pb::ExecEnd::default();
-    match tokio::time::timeout(prepared.timeout, child.wait()).await {
-        Ok(Ok(status)) => end.exit_code = status.code(),
+    // The started process alone: the wrapper's own wait also waits for everything it started.
+    match tokio::time::timeout(prepared.timeout, child.inner_mut().wait()).await {
+        Ok(Ok(status)) => {
+            end.exit_code = status.code();
+            if prepared.end_descendants {
+                end_the_rest(child.as_mut());
+            }
+        }
         Ok(Err(e)) => end.error = format!("could not wait for it: {e}"),
         Err(_) => {
-            kill_tree(&mut child).await;
+            kill_tree(child.as_mut()).await;
             end.timed_out = true;
             end.error = format!(
                 "no end within {}s — the process tree was killed",
@@ -418,27 +434,18 @@ fn end_frame(end: pb::ExecEnd) -> pb::ExecOutput {
 }
 
 /// Kills `child` and everything it started.
-async fn kill_tree(child: &mut tokio::process::Child) {
-    if let Some(pid) = child.id() {
-        #[cfg(windows)]
-        let tree = tokio::process::Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-        #[cfg(unix)]
-        let tree = tokio::process::Command::new("kill")
-            .args(["-KILL", "--", &format!("-{pid}")])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-        if let Err(e) = tree {
-            tracing::warn!(pid, "exec: could not kill the process tree: {e}");
-        }
+async fn kill_tree(child: &mut dyn process_wrap::tokio::ChildWrapper) {
+    if let Err(e) = child.start_kill() {
+        tracing::warn!("exec: could not kill the process tree: {e}");
     }
-    let _ = child.kill().await;
+    let _ = child.inner_mut().wait().await;
+}
+
+/// Kills what the ended `child` started. A group already empty is no error.
+fn end_the_rest(child: &mut dyn process_wrap::tokio::ChildWrapper) {
+    if let Err(e) = child.start_kill() {
+        tracing::debug!("exec: nothing left to end: {e}");
+    }
 }
 
 #[cfg(test)]

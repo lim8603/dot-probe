@@ -175,7 +175,44 @@ fn command(path: &str, args: &[&str], timeout_secs: u32) -> pb::ExecCommand {
         path: path.to_owned(),
         args: args.iter().map(|s| (*s).to_owned()).collect(),
         timeout_secs,
+        descendants: pb::ExecDescendants::Unspecified as i32,
     }
+}
+
+/// The lingering copy's pid, from what the `orphan` helper printed.
+fn orphan_pid(out: &str) -> Option<String> {
+    out.lines()
+        .find_map(|line| line.trim().strip_prefix(ORPHAN_PID))
+        .map(str::to_owned)
+}
+
+fn alive(pid: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let listed = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .expect("tasklist");
+        String::from_utf8_lossy(&listed.stdout).contains(pid)
+    }
+    #[cfg(unix)]
+    {
+        std::process::Command::new("kill")
+            .args(["-0", pid])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+fn kill(pid: &str) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", pid])
+        .output();
+    #[cfg(unix)]
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", pid])
+        .output();
 }
 
 async fn prepare(host: &Host, command: &pb::ExecCommand) -> Result<exec::Prepared, ExecError> {
@@ -331,19 +368,10 @@ async fn a_run_ends_with_its_file_even_if_a_descendant_holds_the_output() {
     let elapsed = started.elapsed();
     let (out, _, end) = finished.expect("the run must end without waiting for the descendant");
 
-    if let Some(pid) = out
-        .lines()
-        .find_map(|line| line.trim().strip_prefix(ORPHAN_PID))
-    {
-        #[cfg(windows)]
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/PID", pid])
-            .output();
-        #[cfg(unix)]
-        let _ = std::process::Command::new("kill")
-            .args(["-KILL", pid])
-            .output();
-    }
+    let pid = orphan_pid(&out).expect("the helper printed the lingering copy's pid");
+    let kept = alive(&pid);
+    kill(&pid);
+    assert!(kept, "by default what the file started goes on running");
     assert_eq!(end.exit_code, Some(0), "{end:?}");
     assert!(!end.timed_out, "{end:?}");
     assert!(end.error.contains("held open"), "{end:?}");
@@ -351,4 +379,33 @@ async fn a_run_ends_with_its_file_even_if_a_descendant_holds_the_output() {
         elapsed < Duration::from_secs(20),
         "the run waited for the descendant: {elapsed:?}"
     );
+}
+
+/// A run that asks for it leaves nothing behind: what the file started ends with it.
+#[tokio::test]
+async fn a_run_asking_to_end_what_it_started_leaves_nothing_behind() {
+    let host = installed("orphan-end", "orphan").await;
+    let mut asked = command(
+        &runner_name(),
+        &["--ignored", "--exact", "exec_helper", "--nocapture"],
+        60,
+    );
+    asked.descendants = pb::ExecDescendants::End as i32;
+    let prepared = prepare(&host, &asked).await.expect("prepare");
+    let finished = tokio::time::timeout(Duration::from_secs(30), run(prepared)).await;
+    let (out, _, end) = finished.expect("the run must end");
+
+    let pid = orphan_pid(&out).expect("the helper printed the lingering copy's pid");
+    let mut gone = false;
+    for _ in 0..50 {
+        if !alive(&pid) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    kill(&pid);
+    assert!(gone, "what the file started must have ended with it");
+    assert_eq!(end.exit_code, Some(0), "{end:?}");
+    assert!(end.error.is_empty(), "{end:?}");
 }

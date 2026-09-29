@@ -146,6 +146,18 @@ message ExecCommand {
   // 0 takes the default (10 minutes); at most 86400. Past it the whole process tree is
   // killed.
   uint32 timeout_secs = 5;
+  // What happens to the processes the file started once the file itself has ended.
+  ExecDescendants descendants = 6;
+}
+
+// Unspecified keeps them: a file whose job is to start something, a database for one,
+// must leave it running.
+enum ExecDescendants {
+  EXEC_DESCENDANTS_UNSPECIFIED = 0;
+  // They go on running; the agent stops reading their output.
+  EXEC_DESCENDANTS_KEEP = 1;
+  // They are killed with the file's end, so a run leaves nothing behind.
+  EXEC_DESCENDANTS_END = 2;
 }
 
 // Output in arrival order. The last frame carries `end`.
