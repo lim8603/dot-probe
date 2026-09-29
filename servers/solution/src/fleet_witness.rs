@@ -460,6 +460,29 @@ async fn notices(
     Ok(rows.into_iter().map(notice_of).collect())
 }
 
+/// The rejoins of `pair` still `running` that no task of this process carries out, and whose
+/// host is not paused. See [`crate::fleet_rejoin::resume`].
+async fn unfinished(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pair: Uuid,
+) -> Result<Vec<i64>, Status> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, host FROM fleet_pair_events
+          WHERE pair_id = $1 AND kind = 'rejoin' AND how = 'running'",
+    )
+    .bind(pair)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| internal(&e))?;
+    Ok(rows
+        .into_iter()
+        .filter(|(id, host)| {
+            !crate::fleet_rejoin::carried(*id) && !crate::fleet_rejoin::paused(pair, host)
+        })
+        .map(|(id, _)| id)
+        .collect())
+}
+
 /// The alarm an event raises. The fleet raises it as given; the console words it from the
 /// code and parameters.
 fn notice_of(event: EventNotice) -> pb::PairNotice {
@@ -542,6 +565,11 @@ impl FleetWitness {
         host: &str,
         own: Option<&pb::OwnDb>,
     ) -> Result<Option<i64>, Status> {
+        // The holder's host writes the lease's primary; a run there that is not the holder
+        // is a restart or a report that names the wrong host, never an old primary.
+        if lease.held_last_by(host) {
+            return Ok(None);
+        }
         let judged = judge_other(lease.lease_db, own);
         let key = (pair, host.to_lowercase());
         let held = match memory.others.get(&key) {
@@ -787,12 +815,15 @@ impl FleetWitnessService for FleetWitness {
                 ""
             }
         };
-        let pending = if reason.is_empty() {
-            notices(&mut tx, id).await?
+        let (pending, unfinished) = if reason.is_empty() {
+            (notices(&mut tx, id).await?, unfinished(&mut tx, id).await?)
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         tx.commit().await.map_err(|e| internal(&e))?;
+        for event in unfinished {
+            crate::fleet_rejoin::resume(self.pool.clone(), event);
+        }
         let mut answered = answer(reason.is_empty(), &lease, reason);
         answered.notices = pending;
         Ok(Response::new(answered))

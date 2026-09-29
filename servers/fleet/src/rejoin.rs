@@ -21,6 +21,12 @@
 //! the rejoin failed. A database already in recovery is left alone: the command is safe to
 //! repeat.
 //!
+//! Before stopping anything the command checks the two databases itself: this one must be
+//! the primary on the timeline the witness judged (`--from`) and the other a primary ahead
+//! of it. The witness judges from what the fleets report, and a report can be wrong or
+//! forged; what the databases say now cannot, so a wrong judgement stops here instead of
+//! dropping a primary's commits.
+//!
 //! Rewinding drops what the old primary wrote past the divergence. With synchronous
 //! replication those are only writes nobody was told were committed; the outcome says how
 //! much was dropped.
@@ -248,6 +254,10 @@ struct Local {
 }
 
 async fn read_local(url: &str) -> Result<Local, String> {
+    read_database(url, "this host's database").await
+}
+
+async fn read_database(url: &str, which: &str) -> Result<Local, String> {
     let read = async {
         let mut conn = sqlx::PgConnection::connect(url).await?;
         let (in_recovery, walfile, end, data_directory): (
@@ -278,8 +288,8 @@ async fn read_local(url: &str) -> Result<Local, String> {
     };
     match tokio::time::timeout(READ_TIMEOUT, read).await {
         Ok(Ok(local)) => Ok(local),
-        Ok(Err(e)) => Err(format!("cannot read this host's database: {e}")),
-        Err(_) => Err("this host's database did not answer".to_owned()),
+        Ok(Err(e)) => Err(format!("cannot read {which}: {e}")),
+        Err(_) => Err(format!("{which} did not answer")),
     }
 }
 
@@ -341,8 +351,32 @@ async fn copy(commands: &Commands, data_dir: &str, words: &[String]) -> Result<(
     }
 }
 
-/// Rejoins the database at `local_url` as the standby of the one at `peer_url`.
-pub async fn rejoin(local_url: &str, peer_url: &str, commands: &Commands) -> Rejoined {
+/// Whether this host's database `local` is the old primary on timeline `from` and `peer` the
+/// primary it follows; the reason to leave it alone otherwise.
+fn may_rejoin(from: u32, local: &Local, peer: &Local) -> Result<(), String> {
+    if local.timeline != from {
+        return Err(format!(
+            "this host's database is a primary on timeline {}, not the old primary on timeline              {from} the witness judged — left alone",
+            local.timeline
+        ));
+    }
+    if peer.in_recovery {
+        return Err(
+            "the other database is a standby, not a primary to follow — left alone".to_owned(),
+        );
+    }
+    if peer.timeline <= local.timeline {
+        return Err(format!(
+            "the other database is on timeline {}, not ahead of this one on {} — left alone",
+            peer.timeline, local.timeline
+        ));
+    }
+    Ok(())
+}
+
+/// Rejoins the database at `local_url`, the old primary on timeline `from`, as the standby
+/// of the one at `peer_url`.
+pub async fn rejoin(local_url: &str, peer_url: &str, from: u32, commands: &Commands) -> Rejoined {
     let local = match read_local(local_url).await {
         Ok(local) => local,
         Err(e) => return Rejoined::failed(0, e),
@@ -353,6 +387,13 @@ pub async fn rejoin(local_url: &str, peer_url: &str, commands: &Commands) -> Rej
             detail: "already a standby".to_owned(),
             ..Rejoined::default()
         };
+    }
+    let checked = match read_database(peer_url, "the other database").await {
+        Ok(peer) => may_rejoin(from, &local, &peer),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = checked {
+        return Rejoined::failed(local.timeline, e);
     }
     let data_dir = if commands.data_dir.is_empty() {
         local.data_directory.clone()
@@ -401,8 +442,8 @@ pub async fn rejoin(local_url: &str, peer_url: &str, commands: &Commands) -> Rej
     outcome
 }
 
-/// `fleet-serve db-rejoin --local <url> --peer <url>`: runs [`rejoin`], prints the outcome
-/// as the last line and returns the exit code.
+/// `fleet-serve db-rejoin --local <url> --peer <url> --from <timeline>`: runs [`rejoin`],
+/// prints the outcome as the last line and returns the exit code.
 pub async fn cli(args: &[String]) -> i32 {
     let value = |flag: &str| {
         args.iter()
@@ -412,13 +453,16 @@ pub async fn cli(args: &[String]) -> i32 {
             .unwrap_or_default()
     };
     let (local, peer) = (value("--local"), value("--peer"));
-    let outcome = if local.is_empty() || peer.is_empty() {
-        Rejoined::failed(0, "usage: db-rejoin --local <url> --peer <url>".to_owned())
-    } else {
-        match Commands::from_env() {
-            Ok(commands) => rejoin(&local, &peer, &commands).await,
+    let from = value("--from").parse::<u32>().ok().filter(|t| *t > 0);
+    let outcome = match from {
+        Some(from) if !local.is_empty() && !peer.is_empty() => match Commands::from_env() {
+            Ok(commands) => rejoin(&local, &peer, from, &commands).await,
             Err(e) => Rejoined::failed(0, e),
-        }
+        },
+        _ => Rejoined::failed(
+            0,
+            "usage: db-rejoin --local <url> --peer <url> --from <timeline>".to_owned(),
+        ),
     };
     println!(
         "{}",
@@ -480,6 +524,27 @@ mod tests {
             command(&commands, Step::Start, "a", ""),
             ["docker", "start", "db-a"]
         );
+    }
+
+    fn db(in_recovery: bool, timeline: u32) -> Local {
+        Local {
+            in_recovery,
+            timeline,
+            end_lsn: None,
+            data_directory: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_the_judged_old_primary_behind_a_primary_is_rejoined() {
+        assert_eq!(may_rejoin(1, &db(false, 1), &db(false, 2)), Ok(()));
+        // A report that named the wrong database or the wrong timeline.
+        let wrong = may_rejoin(1, &db(false, 2), &db(false, 3)).unwrap_err();
+        assert!(wrong.contains("timeline 2"), "{wrong}");
+        // Nothing ahead to follow: the lease holder's own primary, or two equal histories.
+        assert!(may_rejoin(2, &db(false, 2), &db(true, 0)).is_err());
+        assert!(may_rejoin(2, &db(false, 2), &db(false, 2)).is_err());
+        assert!(may_rejoin(2, &db(false, 2), &db(false, 1)).is_err());
     }
 
     #[test]

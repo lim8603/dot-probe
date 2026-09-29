@@ -40,13 +40,18 @@ type Progress<T> = Pin<Box<dyn tokio_stream::Stream<Item = Result<T, Status>> + 
 /// Short, so a lapse takes a moment.
 const TTL: Duration = Duration::from_millis(400);
 
+/// Where no agent listens.
+const NO_AGENT: &str = "127.0.0.1:1";
+
 /// What the fake agent prints for a rejoin.
 const OUTCOME: &str = r#"{"how":"rewind","timeline":1,"discarded_bytes":256}"#;
 
-/// An agent that answers `Exec` with [`OUTCOME`] and records each command.
+/// An agent that answers `Exec` with [`OUTCOME`], or the line set in `outcome`, and records
+/// each command.
 #[derive(Clone, Default)]
 struct FakeAgent {
     runs: Arc<Mutex<Vec<agent_pb::ExecCommand>>>,
+    outcome: Arc<Mutex<Option<&'static str>>>,
 }
 
 #[tonic::async_trait]
@@ -61,9 +66,10 @@ impl AgentControlService for FakeAgent {
         request: Request<agent_pb::ExecCommand>,
     ) -> Result<Response<Self::ExecStream>, Status> {
         self.runs.lock().unwrap().push(request.into_inner());
+        let outcome = self.outcome.lock().unwrap().unwrap_or(OUTCOME);
         let frames = vec![
             Ok(agent_pb::ExecOutput {
-                stdout: format!("rewinding\n{OUTCOME}\n").into_bytes(),
+                stdout: format!("rewinding\n{outcome}\n").into_bytes(),
                 ..Default::default()
             }),
             Ok(agent_pb::ExecOutput {
@@ -296,10 +302,10 @@ impl Pair {
     }
 }
 
-/// A pair of two fleet installs; main's agent is `agent`.
-async fn pair(pool: &PgPool, agent: &str) -> (Pair, String) {
+/// A pair of two fleet installs; main's agent is `agent`, backup's `backup_agent`.
+async fn pair(pool: &PgPool, agent: &str, backup_agent: &str) -> (Pair, String) {
     let (main_install, main, package) = fleet_install(pool, agent).await;
-    let (backup_install, backup, _) = fleet_install(pool, "127.0.0.1:1").await;
+    let (backup_install, backup, _) = fleet_install(pool, backup_agent).await;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO fleet_pairs (name, main_host, backup_host, main_install_id, backup_install_id,
                                   main_db, backup_db)
@@ -352,7 +358,7 @@ async fn an_old_primary_is_rejoined_by_its_agent_and_the_active_fleet_raises_it(
         return; // TEST_DATABASE_URL unset — skip.
     };
     let (agent, address) = spawn_agent().await;
-    let (mut pair, package) = pair(&fx.pool, &address).await;
+    let (mut pair, package) = pair(&fx.pool, &address, NO_AGENT).await;
     let b = pair.fail_over(true).await;
     let main = pair.main.clone();
     let backup = pair.backup.clone();
@@ -384,7 +390,9 @@ async fn an_old_primary_is_rejoined_by_its_agent_and_the_active_fleet_raises_it(
             "--local",
             "postgres://a/ledger",
             "--peer",
-            "postgres://b/ledger"
+            "postgres://b/ledger",
+            "--from",
+            "1"
         ]
     );
 
@@ -424,7 +432,7 @@ async fn nothing_is_rewound_onto_a_primary_the_lease_did_not_promote() {
         return; // TEST_DATABASE_URL unset — skip.
     };
     let (agent, address) = spawn_agent().await;
-    let (mut pair, _) = pair(&fx.pool, &address).await;
+    let (mut pair, _) = pair(&fx.pool, &address, NO_AGENT).await;
     let b = pair.fail_over(false).await;
     let main = pair.main.clone();
     let backup = pair.backup.clone();
@@ -462,7 +470,7 @@ async fn a_returning_primary_waits_for_the_holders_report() {
         return; // TEST_DATABASE_URL unset — skip.
     };
     let (agent, address) = spawn_agent().await;
-    let (mut pair, _) = pair(&fx.pool, &address).await;
+    let (mut pair, _) = pair(&fx.pool, &address, NO_AGENT).await;
     let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
     let main = pair.main.clone();
     let backup = pair.backup.clone();
@@ -481,5 +489,93 @@ async fn a_returning_primary_waits_for_the_holders_report() {
             .await;
     }
     assert!(agent.runs.lock().unwrap().is_empty());
+    assert!(events(&fx.pool, &pair.id).await.is_empty());
+}
+
+/// Records a `running` rejoin of `host` under the pair's current lease, as a task cut off
+/// before it wrote the outcome leaves it.
+async fn cut_off_rejoin(pool: &PgPool, pair: &str, host: &str) {
+    sqlx::query(
+        "INSERT INTO fleet_pair_events (pair_id, generation, host, kind, how, timeline_from, timeline_to)
+         SELECT id, generation, $2, 'rejoin', 'running', 1, 2 FROM fleet_pairs WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(pair).unwrap())
+    .bind(host)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A rejoin whose task ended before it wrote the outcome, as when this server stops, is
+/// carried out again from the holder's renewals instead of staying `running` for good.
+#[tokio::test]
+async fn a_rejoin_cut_off_before_its_outcome_is_carried_out_again() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let (agent, address) = spawn_agent().await;
+    let (mut pair, _) = pair(&fx.pool, &address, NO_AGENT).await;
+    let b = pair.fail_over(true).await;
+    let main = pair.main.clone();
+    let backup = pair.backup.clone();
+    cut_off_rejoin(&fx.pool, &pair.id, &main).await;
+
+    pair.renew(b, &backup, own(pb::DbRole::Primary, 2, true), vec![])
+        .await;
+    assert_eq!(
+        events(&fx.pool, &pair.id).await,
+        [("rejoin".to_owned(), "rewind".to_owned())]
+    );
+    let runs = agent.runs.lock().unwrap().clone();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].args[5..], ["--from", "1"]);
+}
+
+/// A picked-up rejoin that finds a standby finished unheard: what it dropped is not known,
+/// so a person is told rather than nothing.
+#[tokio::test]
+async fn a_picked_up_rejoin_that_finds_a_standby_tells_a_person() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let (agent, address) = spawn_agent().await;
+    *agent.outcome.lock().unwrap() = Some(r#"{"how":"none","detail":"already a standby"}"#);
+    let (mut pair, _) = pair(&fx.pool, &address, NO_AGENT).await;
+    let b = pair.fail_over(true).await;
+    let main = pair.main.clone();
+    let backup = pair.backup.clone();
+    cut_off_rejoin(&fx.pool, &pair.id, &main).await;
+
+    pair.renew(b, &backup, own(pb::DbRole::Primary, 2, true), vec![])
+        .await;
+    assert_eq!(
+        events(&fx.pool, &pair.id).await,
+        [("rejoin".to_owned(), "failed".to_owned())]
+    );
+    let answer = pair
+        .renew(b, &backup, own(pb::DbRole::Primary, 2, true), vec![])
+        .await;
+    assert_eq!(answer.notices.len(), 1, "{answer:?}");
+    assert_eq!(answer.notices[0].params["variant"], "failed");
+}
+
+/// A report that names the lease holder's host is never taken for an old primary: the
+/// holder's database is the one everything follows, whatever run the report claims.
+#[tokio::test]
+async fn a_report_naming_the_holders_host_never_rejoins_its_database() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let (agent, address) = spawn_agent().await;
+    let (mut pair, _) = pair(&fx.pool, NO_AGENT, &address).await;
+    pair.fail_over(true).await;
+    let backup = pair.backup.clone();
+
+    let stranger = Uuid::new_v4();
+    for _ in 0..3 {
+        pair.report(stranger, &backup, own(pb::DbRole::Primary, 1, false))
+            .await;
+    }
+    assert!(agent.runs.lock().unwrap().is_empty(), "never rejoined");
     assert!(events(&fx.pool, &pair.id).await.is_empty());
 }
