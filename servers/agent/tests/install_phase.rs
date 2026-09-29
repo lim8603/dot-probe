@@ -648,3 +648,41 @@ async fn reinstalling_the_current_version_is_refused_and_leaves_it_running() {
 
     let _ = host.supervisor.stop(PACKAGE).await;
 }
+
+/// An install of a release this host has not staged is refused before anything starts, so an
+/// install never runs without holding its package against a concurrent run or rollback.
+#[tokio::test]
+async fn an_install_of_a_release_that_is_not_staged_is_refused_up_front() {
+    use probe_agent_server::control::{AgentControl, StageContext};
+    use probe_agent_server::identity::AgentIdentity;
+    use probe_proto::agent::agent_control_service_server::AgentControlService as _;
+
+    let dir = temp("unstaged");
+    let agent = AgentControl::new(
+        AgentIdentity::new(Uuid::new_v4(), "h".to_owned(), 0),
+        Supervisor::new(Registry::default(), &dir),
+    )
+    .with_stage(StageContext {
+        store: ReleaseStore::new(&dir),
+        keys: trusted(),
+        delivery_endpoint: String::new(),
+        install_root: dir.join("apps"),
+    });
+    let release_id = Uuid::new_v4().to_string();
+    let Err(status) = agent
+        .install(tonic::Request::new(command(
+            &release_id,
+            pb::SafetyBasis::HumanAtSite,
+            0,
+        )))
+        .await
+    else {
+        panic!("an unstaged release must be refused before the install stream opens");
+    };
+    assert_eq!(status.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        status.message().contains(&release_id),
+        "{}",
+        status.message()
+    );
+}

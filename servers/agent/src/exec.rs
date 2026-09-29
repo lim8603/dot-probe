@@ -42,6 +42,13 @@ pub const MAX_TIMEOUT: Duration = Duration::from_hours(24);
 /// on a full pipe.
 pub const OUTPUT_CAP: usize = 1 << 20;
 
+/// How long output is still read after the started process has ended.
+///
+/// A process it started can inherit the output pipes and keep them open for as long as it
+/// lives. Waiting for that would hold the end frame and the package's busy mark with it, so
+/// reading stops after this and the end frame says so.
+pub const OUTPUT_GRACE: Duration = Duration::from_secs(2);
+
 /// Where the frames of one run go.
 pub type OutputSink = tokio::sync::mpsc::Sender<Result<pb::ExecOutput, tonic::Status>>;
 
@@ -336,8 +343,25 @@ pub async fn run(prepared: Prepared, sink: &OutputSink) {
             );
         }
     }
-    for pump in pumps.into_iter().flatten() {
-        let _ = pump.await;
+    let deadline = tokio::time::Instant::now() + OUTPUT_GRACE;
+    let mut held_open = false;
+    for mut pump in pumps.into_iter().flatten() {
+        if tokio::time::timeout_at(deadline, &mut pump).await.is_err() {
+            pump.abort();
+            held_open = true;
+        }
+    }
+    if held_open {
+        let note = format!(
+            "output was still held open {}s after the end, by a process it started — \
+             stopped reading",
+            OUTPUT_GRACE.as_secs()
+        );
+        end.error = if end.error.is_empty() {
+            note
+        } else {
+            format!("{}; {note}", end.error)
+        };
     }
     end.truncated = truncated.load(std::sync::atomic::Ordering::Acquire);
     let _ = sink.send(Ok(end_frame(end))).await;

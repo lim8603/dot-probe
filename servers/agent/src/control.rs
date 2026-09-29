@@ -848,16 +848,23 @@ impl AgentControlService for AgentControl {
             ));
         };
 
-        // The package is known once the release is staged; an unknown release fails inside
-        // the install with its own reason.
-        let guard = match context.store.staged(command.release_id.trim()) {
-            Ok(Some(staged)) => Some(
-                self.busy
-                    .claim(&staged.package_name, "an install")
-                    .map_err(Status::failed_precondition)?,
-            ),
-            _ => None,
+        // Refused here rather than inside the install: only a staged release names its
+        // package, and an install that started without holding that package could overlap a
+        // run or rollback of it once a concurrent Stage commits.
+        let release_id = command.release_id.trim();
+        let staged = match context.store.staged(release_id) {
+            Ok(Some(staged)) => staged,
+            Ok(None) => {
+                return Err(Status::failed_precondition(
+                    install::InstallError::NotStaged(release_id.to_owned()).to_string(),
+                ));
+            }
+            Err(e) => return Err(Status::internal(e.to_string())),
         };
+        let guard = self
+            .busy
+            .claim(&staged.package_name, "an install")
+            .map_err(Status::failed_precondition)?;
         let (tx, rx) = tokio::sync::mpsc::channel(8);
         let supervisor = std::sync::Arc::clone(&self.supervisor);
         let peers = std::sync::Arc::clone(&self.peers);

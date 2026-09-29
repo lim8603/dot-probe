@@ -31,6 +31,8 @@ const MODE_ENV: &str = "PROBE_AGENT_EXEC_TEST_MODE";
 const PRINT_EXIT: i32 = 7;
 /// Marker the `print` helper writes, split across both streams.
 const MARKER: &str = "exec-fixture-says-hello";
+/// Line prefix the `orphan` helper prints the lingering copy's pid after.
+const ORPHAN_PID: &str = "orphan-pid=";
 
 /// Stand-in for the installed program: it lingers so the install sees it start.
 #[test]
@@ -50,6 +52,16 @@ fn exec_helper() {
             std::process::exit(PRINT_EXIT);
         }
         Ok("sleep") => std::thread::sleep(Duration::from_mins(1)),
+        // Leaves a sleeping copy behind that inherits both output streams, then ends.
+        Ok("orphan") => {
+            let left = std::process::Command::new(std::env::current_exe().expect("self"))
+                .args(["--ignored", "--exact", "exec_helper"])
+                .env(MODE_ENV, "sleep")
+                .spawn()
+                .expect("spawn the lingering copy");
+            println!("{ORPHAN_PID}{}", left.id());
+            std::process::exit(0);
+        }
         _ => {}
     }
 }
@@ -296,5 +308,47 @@ async fn a_run_past_its_limit_is_killed() {
         started.elapsed() < Duration::from_secs(30),
         "the kill did not end the run: {:?}",
         started.elapsed()
+    );
+}
+
+/// A run ends when its file ends, even if something it started still holds the output open;
+/// otherwise the caller waits and the package stays busy for as long as that descendant lives.
+#[tokio::test]
+async fn a_run_ends_with_its_file_even_if_a_descendant_holds_the_output() {
+    let host = installed("orphan", "orphan").await;
+    let prepared = prepare(
+        &host,
+        &command(
+            &runner_name(),
+            &["--ignored", "--exact", "exec_helper", "--nocapture"],
+            60,
+        ),
+    )
+    .await
+    .expect("prepare");
+    let started = Instant::now();
+    let finished = tokio::time::timeout(Duration::from_secs(30), run(prepared)).await;
+    let elapsed = started.elapsed();
+    let (out, _, end) = finished.expect("the run must end without waiting for the descendant");
+
+    if let Some(pid) = out
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(ORPHAN_PID))
+    {
+        #[cfg(windows)]
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", pid])
+            .output();
+        #[cfg(unix)]
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", pid])
+            .output();
+    }
+    assert_eq!(end.exit_code, Some(0), "{end:?}");
+    assert!(!end.timed_out, "{end:?}");
+    assert!(end.error.contains("held open"), "{end:?}");
+    assert!(
+        elapsed < Duration::from_secs(20),
+        "the run waited for the descendant: {elapsed:?}"
     );
 }
