@@ -483,9 +483,9 @@ pub fn spawn_fleet_loop(
                 continue;
             }
 
-            let mut report = runtime.tick().await;
+            let mut report = runtime.tick_gated(outbox.as_mut()).await;
             for _ in 1..ticks {
-                report = runtime.tick().await;
+                report = runtime.tick_gated(outbox.as_mut()).await;
             }
             if let Some(outbox) = &mut outbox {
                 outbox.offer(runtime.order_ledger_rows());

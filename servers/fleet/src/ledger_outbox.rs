@@ -13,8 +13,12 @@
 //! ([`OutboxHandle::take_committed`]); only those may leave the core's memory.
 //! A person's act on an order ([`OutboxHandle::act`]) commits in the same
 //! transaction as the tick that carried it out, and is confirmed only then.
+//!
+//! The writer also says how far it has got ([`Committed`]): a robot command
+//! waits for that ([`OutboxHandle::settle`]), so nothing is sent to a robot that
+//! the ledger does not hold yet (ADR-077 Amendment 2).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -51,8 +55,19 @@ enum Message {
     Row(Box<OrderLedgerRow>),
     /// A person's act on an order.
     Act(Box<Act>),
-    /// Everything sent before this belongs to finished ticks.
-    TickEnd,
+    /// Everything sent before this belongs to finished ticks, this one the
+    /// numbered tick.
+    TickEnd(u64),
+}
+
+/// How far the writer has got.
+#[derive(Clone, Debug, Default)]
+pub struct Committed {
+    /// Every tick up to this one is in the ledger, `held` aside.
+    pub tick: u64,
+    /// Orders whose rows the ledger refuses (a statement error with the
+    /// database up); their rows are not in it.
+    pub held: Arc<HashSet<Uuid>>,
 }
 
 /// A person's act on an order — resuming, sending on or settling a held one —
@@ -119,6 +134,10 @@ pub struct OutboxHandle {
     sent: HashMap<Uuid, u64>,
     /// Finished orders whose final snapshot the writer committed.
     committed: mpsc::UnboundedReceiver<Uuid>,
+    /// Ticks ended so far.
+    ticks: u64,
+    /// How far the writer has got.
+    marks: watch::Receiver<Committed>,
 }
 
 impl OutboxHandle {
@@ -154,8 +173,8 @@ impl OutboxHandle {
 
     /// Forward the rows whose content changed since the last offer, then mark
     /// the tick's end: what was reported and offered up to here may commit.
-    /// Orders no longer offered are forgotten.
-    pub fn offer(&mut self, rows: Vec<OrderLedgerRow>) {
+    /// Orders no longer offered are forgotten. Returns the tick's number.
+    pub fn offer(&mut self, rows: Vec<OrderLedgerRow>) -> u64 {
         let mut seen = HashMap::with_capacity(rows.len());
         for row in rows {
             let digest = digest(&row);
@@ -166,11 +185,38 @@ impl OutboxHandle {
             self.backlog.fetch_add(1, Ordering::Relaxed);
             if self.tx.send(Message::Row(Box::new(row))).is_err() {
                 tracing::warn!("order ledger writer stopped; order snapshots are not recorded");
-                return;
+                return self.ticks;
             }
         }
         self.sent = seen;
-        let _ = self.tx.send(Message::TickEnd);
+        self.ticks += 1;
+        let _ = self.tx.send(Message::TickEnd(self.ticks));
+        self.ticks
+    }
+
+    /// [`offer`](Self::offer) `rows`, then wait up to `within` for the ledger
+    /// to hold them. `None` when it did not in time; otherwise the orders it
+    /// refuses to write, whose rows are not in it.
+    pub async fn settle(
+        &mut self,
+        rows: Vec<OrderLedgerRow>,
+        within: Duration,
+    ) -> Option<Arc<HashSet<Uuid>>> {
+        let tick = self.offer(rows);
+        match tokio::time::timeout(within, self.marks.wait_for(|c| c.tick >= tick)).await {
+            Ok(Ok(committed)) => Some(Arc::clone(&committed.held)),
+            _ => None,
+        }
+    }
+}
+
+impl crate::runtime::DispatchGate for OutboxHandle {
+    fn settle(
+        &mut self,
+        rows: Vec<OrderLedgerRow>,
+        within: Duration,
+    ) -> impl std::future::Future<Output = Option<Arc<HashSet<Uuid>>>> + Send {
+        OutboxHandle::settle(self, rows, within)
     }
 }
 
@@ -214,12 +260,21 @@ pub fn spawn_when_connected(
 ) -> (LedgerHost, OutboxHandle) {
     let (tx, rx) = mpsc::unbounded_channel();
     let (committed_tx, committed) = mpsc::unbounded_channel();
+    let (marks_tx, marks) = watch::channel(Committed::default());
     let backlog = Arc::new(AtomicUsize::new(0));
     let writer_host = host.clone();
     let writer_backlog = Arc::clone(&backlog);
     tokio::spawn(async move {
         if let Some(pool) = connected(ledger).await {
-            run_writer(pool, writer_host, rx, writer_backlog, committed_tx).await;
+            run_writer(
+                pool,
+                writer_host,
+                rx,
+                writer_backlog,
+                committed_tx,
+                marks_tx,
+            )
+            .await;
         }
     });
     (
@@ -233,6 +288,8 @@ pub fn spawn_when_connected(
             backlog,
             sent: HashMap::new(),
             committed,
+            ticks: 0,
+            marks,
         },
     )
 }
@@ -300,7 +357,7 @@ impl Batch {
                 }
                 self.events.push(report);
             }
-            Message::TickEnd => {}
+            Message::TickEnd(_) => {}
             Message::Act(act) => self.acts.push(*act),
             Message::Row(row) => {
                 let OrderLedgerRow {
@@ -555,22 +612,40 @@ async fn flush(
     }
 }
 
+/// Say that every tick up to `tick` is in the ledger, `held` aside.
+fn mark(marks: &watch::Sender<Committed>, tick: u64, held: HashSet<Uuid>) {
+    marks.send_if_modified(|committed| {
+        if tick < committed.tick || (tick == committed.tick && *committed.held == held) {
+            return false;
+        }
+        *committed = Committed {
+            tick,
+            held: Arc::new(held),
+        };
+        true
+    });
+}
+
 async fn run_writer(
     pool: PgPool,
     host: QueuedHost,
     mut rx: mpsc::UnboundedReceiver<Message>,
     backlog: Arc<AtomicUsize>,
     finished: mpsc::UnboundedSender<Uuid>,
+    marks: watch::Sender<Committed>,
 ) {
     let system = host.system();
     // Whole ticks, waiting to commit; and what arrived since the last tick end.
     let mut batch = Batch::default();
     let mut open: Vec<Message> = Vec::new();
-    let mut take = |message: Message, batch: &mut Batch| match message {
-        Message::TickEnd => {
+    // The last tick whose messages are in `batch` or already written.
+    let mut ended = 0_u64;
+    let mut take = |message: Message, batch: &mut Batch, ended: &mut u64| match message {
+        Message::TickEnd(tick) => {
             for message in open.drain(..) {
                 batch.push(message);
             }
+            *ended = tick;
         }
         message => {
             backlog.fetch_sub(1, Ordering::Relaxed);
@@ -582,13 +657,15 @@ async fn run_writer(
     let mut backlogged = false;
     loop {
         while batch.is_empty() {
+            // Nothing waits to be written: every ended tick is in.
+            mark(&marks, ended, HashSet::new());
             match rx.recv().await {
-                Some(message) => take(message, &mut batch),
+                Some(message) => take(message, &mut batch, &mut ended),
                 None => return,
             }
         }
         while let Ok(message) = rx.try_recv() {
-            take(message, &mut batch);
+            take(message, &mut batch, &mut ended);
         }
 
         let held = backlog.load(Ordering::Relaxed) + batch.message_count();
@@ -599,6 +676,7 @@ async fn run_writer(
 
         match flush(&pool, &host, &mut batch, system, &finished).await {
             Ok(()) => {
+                mark(&marks, ended, HashSet::new());
                 if stalled {
                     tracing::info!("order ledger: writing again; held reports published");
                 }
@@ -606,6 +684,11 @@ async fn run_writer(
                 backoff = MIN_BACKOFF;
             }
             Err(e) => {
+                // With the database up, what is left are the orders it refuses;
+                // the rest of the ended ticks is in and must not wait on them.
+                if matches!(e, sqlx::Error::Database(_)) {
+                    mark(&marks, ended, batch.order_ids().into_iter().collect());
+                }
                 if !stalled {
                     tracing::warn!(
                         "order ledger: write failed, holding {} reports and retrying — \

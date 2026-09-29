@@ -55,6 +55,37 @@ pub const DEFAULT_POLL_DT_MS: u64 = 40;
 /// treating the task as not-accepted-this-tick.
 pub const DEFAULT_ACK_TIMEOUT_MS: u64 = 50;
 
+/// How long a tick waits for the ledger to hold what its robot commands carry
+/// out. A ledger that commits in time costs a few ms; one that does not holds
+/// the commands back to a later tick instead of stalling the loop.
+pub const DISPATCH_COMMIT_WAIT: Duration = Duration::from_millis(250);
+
+/// What a tick waits on before it sends robot commands: the ledger holding the
+/// tick's decision (ADR-077 Amendment 2).
+pub trait DispatchGate: Send {
+    /// Hand over `rows` and wait up to `within` for them to be durable. `None`
+    /// when they were not in time; otherwise the orders whose rows are refused
+    /// for good, which stay out.
+    fn settle(
+        &mut self,
+        rows: Vec<crate::fleet_core::OrderLedgerRow>,
+        within: Duration,
+    ) -> impl std::future::Future<Output = Option<Arc<std::collections::HashSet<Uuid>>>> + Send;
+}
+
+/// The gate of a fleet without a ledger: there is none to wait on.
+enum NoGate {}
+
+impl DispatchGate for NoGate {
+    async fn settle(
+        &mut self,
+        _: Vec<crate::fleet_core::OrderLedgerRow>,
+        _: Duration,
+    ) -> Option<Arc<std::collections::HashSet<Uuid>>> {
+        match *self {}
+    }
+}
+
 const COMMAND_BUFFER: usize = 32;
 const EVENTS_BUFFER: usize = 1024;
 const SAFETY_BUFFER: usize = 256;
@@ -286,6 +317,9 @@ pub struct FleetRuntime {
     threshold: u32,
     poll_dt_ms: u64,
     ack_timeout_ms: u64,
+    /// Whether the last gated tick held its robot commands back, so the change
+    /// is logged once rather than every tick.
+    dispatch_held: bool,
     /// Capabilities master data declared, by serial number (ADR-038).
     ///
     /// Overrides what the adapter reports: the operator's declaration is the
@@ -549,6 +583,7 @@ impl FleetRuntime {
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
+            dispatch_held: false,
             declared_capabilities: HashMap::new(),
             declared_sizes: HashMap::new(),
             rosters: HashMap::new(),
@@ -1712,6 +1747,17 @@ impl FleetRuntime {
     /// let the core decide, dispatch the decided tasks to their Actors (awaiting
     /// each ack), confirm the accepted ones, and complete finished missions.
     pub async fn tick(&mut self) -> TickReport {
+        self.tick_gated::<NoGate>(None).await
+    }
+
+    /// [`tick`](Self::tick) with the ledger in front of the robots: a task of
+    /// an order is sent only once `ledger` holds the tick's decision. A fleet
+    /// that dies after sending then leaves no robot on work its successor does
+    /// not know (ADR-077 Amendment 2). What is held back is not confirmed, so
+    /// the core offers it again on a later tick. Traffic interrupts and the
+    /// fleet's own tasks (charging, parking) do not wait: they carry out no
+    /// order.
+    pub async fn tick_gated<G: DispatchGate>(&mut self, ledger: Option<&mut G>) -> TickReport {
         // Drain task events accumulated since the last tick, grouped per robot.
         let mut events_by_robot: HashMap<Uuid, Vec<RobotTaskEvent>> = HashMap::new();
         while let Ok((robot_id, event)) = self.events_rx.try_recv() {
@@ -1747,37 +1793,14 @@ impl FleetRuntime {
         // Robots whose command channel stayed full this tick. Their Actor is wedged,
         // so nothing more is sent to them until the next tick: one wedged Actor must
         // not hold up every other robot's commands.
-        let mut wedged: Vec<Uuid> = Vec::new();
+        let mut wedged = self.deliver_traffic(&decision.interrupts).await;
 
-        // Deliver per-hop traffic-gating interrupts (Pause/Resume), bounded like
-        // `interrupt_robot`.
-        for intent in &decision.interrupts {
-            if wedged.contains(&intent.robot_id) {
+        let held = self.held_back(ledger, &decision.dispatches).await;
+        let mut dispatched = 0;
+        for (intent, held) in decision.dispatches.iter().zip(held) {
+            if held {
                 continue;
             }
-            let command_tx = self
-                .handles
-                .iter()
-                .find(|h| h.robot_id == intent.robot_id)
-                .map(|h| h.command_tx.clone());
-            if let Some(command_tx) = command_tx
-                && let Err(mpsc::error::SendTimeoutError::Timeout(_)) = command_tx
-                    .send_timeout(
-                        Command::Interrupt(intent.interrupt.clone()),
-                        INTERRUPT_SEND_TIMEOUT,
-                    )
-                    .await
-            {
-                tracing::warn!(
-                    robot = %intent.robot_id, interrupt = ?intent.interrupt,
-                    "traffic interrupt not delivered: the robot's command channel is full",
-                );
-                wedged.push(intent.robot_id);
-            }
-        }
-
-        let mut dispatched = 0;
-        for intent in &decision.dispatches {
             // Clone the sender out so we don't hold a borrow of `self.handles`
             // across the `self.core` mutation below.
             let command_tx = self
@@ -1840,6 +1863,79 @@ impl FleetRuntime {
             dispatched,
             missions_completed,
         }
+    }
+
+    /// Deliver per-hop traffic-gating interrupts (Pause/Resume), bounded like
+    /// `interrupt_robot`. Returns the robots whose command channel stayed full.
+    async fn deliver_traffic(
+        &mut self,
+        interrupts: &[crate::fleet_core::InterruptIntent],
+    ) -> Vec<Uuid> {
+        let mut wedged: Vec<Uuid> = Vec::new();
+        for intent in interrupts {
+            if wedged.contains(&intent.robot_id) {
+                continue;
+            }
+            let command_tx = self
+                .handles
+                .iter()
+                .find(|h| h.robot_id == intent.robot_id)
+                .map(|h| h.command_tx.clone());
+            if let Some(command_tx) = command_tx
+                && let Err(mpsc::error::SendTimeoutError::Timeout(_)) = command_tx
+                    .send_timeout(
+                        Command::Interrupt(intent.interrupt.clone()),
+                        INTERRUPT_SEND_TIMEOUT,
+                    )
+                    .await
+            {
+                tracing::warn!(
+                    robot = %intent.robot_id, interrupt = ?intent.interrupt,
+                    "traffic interrupt not delivered: the robot's command channel is full",
+                );
+                wedged.push(intent.robot_id);
+            }
+        }
+        wedged
+    }
+
+    /// Which of `dispatches` wait for a later tick because `ledger` does not
+    /// hold their order yet. Tasks of no order never wait.
+    async fn held_back<G: DispatchGate>(
+        &mut self,
+        ledger: Option<&mut G>,
+        dispatches: &[crate::fleet_core::DispatchIntent],
+    ) -> Vec<bool> {
+        let settled = match ledger {
+            Some(ledger) if !dispatches.is_empty() => Some(
+                ledger
+                    .settle(self.order_ledger_rows(), DISPATCH_COMMIT_WAIT)
+                    .await,
+            ),
+            _ => None,
+        };
+        let held: Vec<bool> = dispatches
+            .iter()
+            .map(
+                |intent| match (&settled, self.core.order_of_task(intent.task_uuid)) {
+                    (Some(None), Some(_)) => true,
+                    (Some(Some(refused)), Some(order)) => refused.contains(&order),
+                    _ => false,
+                },
+            )
+            .collect();
+        let holding = held.contains(&true);
+        if holding != self.dispatch_held {
+            if holding {
+                tracing::warn!(
+                    "robot commands held back: the ledger does not hold the orders they carry out yet"
+                );
+            } else {
+                tracing::info!("robot commands flow again: the ledger holds their orders");
+            }
+            self.dispatch_held = holding;
+        }
+        held
     }
 
     /// Drive the tick at 5 Hz for `n` ticks, returning the final report.

@@ -1276,3 +1276,64 @@ async fn intake_opens_once_a_ledger_unreachable_at_boot_answers() {
     })
     .await;
 }
+
+/// A robot is sent a task of an order only once the ledger holds it: a fleet that
+/// died right after sending would otherwise leave the robot on work its successor
+/// never hears of (ADR-077 Amendment 2). While the ledger is away nothing is sent;
+/// once it answers the task goes out, and the ledger has it.
+#[tokio::test]
+async fn a_task_reaches_a_robot_only_once_the_ledger_holds_it() {
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let proxied = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+    proxy.cut();
+
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
+    let mut rt = runtime(true);
+    rt.set_host(Box::new(port));
+    // The robot reports first: an order taken before that finds no robot for it.
+    for _ in 0..5 {
+        rt.tick_gated(Some(&mut outbox)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let ext = external_id();
+    host.submit(probe_host_interface::HostOrder::new(&ext, "A", "B", "tote"));
+
+    for _ in 0..10 {
+        let report = rt.tick_gated(Some(&mut outbox)).await;
+        assert_eq!(
+            report.dispatched, 0,
+            "nothing reaches a robot while the ledger is away"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    proxy.restore();
+    let mut sent = 0;
+    for _ in 0..100 {
+        sent += rt.tick_gated(Some(&mut outbox)).await.dispatched;
+        if sent > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(sent > 0, "the task goes out once the ledger answers");
+    let missions: serde_json::Value =
+        sqlx::query_scalar("SELECT missions FROM ledger.orders WHERE external_id = $1")
+            .bind(&ext)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        missions.as_array().is_some_and(|m| !m.is_empty()),
+        "the ledger holds the mission the robot was sent: {missions}"
+    );
+    rt.shutdown().await;
+}

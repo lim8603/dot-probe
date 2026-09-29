@@ -4916,6 +4916,13 @@ impl FleetCore {
             .collect()
     }
 
+    /// The order `task` belongs to; `None` for a task the fleet made itself
+    /// (charging, parking) or does not hold.
+    #[must_use]
+    pub fn order_of_task(&self, task: Uuid) -> Option<Uuid> {
+        self.order_of_mission(self.mission_of_task(task)?.as_uuid())
+    }
+
     /// The order `mission` belongs to.
     #[must_use]
     pub fn order_of_mission(&self, mission: Uuid) -> Option<Uuid> {
