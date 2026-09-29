@@ -89,6 +89,7 @@
               <button style="{{ liveDropdownBtn }}" onClick="{{ onToggleLiveDropdown }}">
                 <span style="{{ liveDropdownBtnDot }}"></span>
                 <span style="{{ liveDropdownBtnLabel }}">{{ liveSelLabel }}</span>
+                <span style="{{ liveSelBadgeStyle }}">{{ liveSelBadge }}</span>
                 <span style="{{ liveDropdownChevron }}">{{ chevronIconEl }}</span>
               </button>
               <sc-if value="{{ liveOpen }}" hint-placeholder-val="{{ false }}">
@@ -98,15 +99,30 @@
                     <input style="{{ liveSearchInput }}" placeholder="{{ txLiveSearchPh }}" value="{{ liveQuery }}" onChange="{{ onLiveSearchChange }}"></input>
                   </div>
                   <div style="{{ liveDropdownList }}">
-                    <sc-for list="{{ filteredLives }}" as="lv" hint-placeholder-count="3">
-                      <div style="{{ lv._rowStyle }}" onClick="{{ lv._onClick }}">
-                        <span style="{{ lv._labelStyle }}">{{ lv.label }}</span>
-                        <sc-if value="{{ lv.hasAlarm }}" hint-placeholder-val="{{ false }}">
-                          <span style="{{ lv._alarmStyle }}" title="{{ lv.alarmTip }}">{{ lv.alarmN }}</span>
-                        </sc-if>
-                        <span style="{{ lv._badgeStyle }}">Live</span>
-                      </div>
-                    </sc-for>
+                    <sc-if value="{{ hasLiveGroupLive }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ liveGroupHead }}">{{ txGroupLive }}</div>
+                      <sc-for list="{{ liveGroupLive }}" as="lv" hint-placeholder-count="3">
+                        <div style="{{ lv._rowStyle }}" onClick="{{ lv._onClick }}">
+                          <span style="{{ lv._labelStyle }}">{{ lv.label }}</span>
+                          <sc-if value="{{ lv.hasAlarm }}" hint-placeholder-val="{{ false }}">
+                            <span style="{{ lv._alarmStyle }}" title="{{ lv.alarmTip }}">{{ lv.alarmN }}</span>
+                          </sc-if>
+                          <span style="{{ lv._badgeStyle }}">{{ lv.badge }}</span>
+                        </div>
+                      </sc-for>
+                    </sc-if>
+                    <sc-if value="{{ hasLiveGroupSim }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ liveGroupHeadSim }}">{{ txGroupSim }}</div>
+                      <sc-for list="{{ liveGroupSim }}" as="lv" hint-placeholder-count="2">
+                        <div style="{{ lv._rowStyle }}" onClick="{{ lv._onClick }}">
+                          <span style="{{ lv._labelStyle }}">{{ lv.label }}</span>
+                          <sc-if value="{{ lv.hasAlarm }}" hint-placeholder-val="{{ false }}">
+                            <span style="{{ lv._alarmStyle }}" title="{{ lv.alarmTip }}">{{ lv.alarmN }}</span>
+                          </sc-if>
+                          <span style="{{ lv._badgeStyle }}">{{ lv.badge }}</span>
+                        </div>
+                      </sc-for>
+                    </sc-if>
                     <sc-if value="{{ noLiveResults }}" hint-placeholder-val="{{ false }}">
                       <div style="{{ liveDropdownEmpty }}">{{ txNoResults }}</div>
                     </sc-if>
@@ -1266,11 +1282,11 @@ class Component extends DCLogic {
     this.LIVES = [
       { key: "1f", label: "1층 피킹", alarms: 0 },
       { key: "2f", label: "2층 반송", alarms: 1 },
-      { key: "3f", label: "3층 입고" },
       { key: "4f", label: "4층 출고" },
       { key: "b1", label: "B1 자동창고", alarms: 3 },
-      { key: "yard", label: "야드 셔틀" },
-      { key: "line2", label: "2공장 라인 A" },
+      { key: "3f", label: "3층 입고", sim: true },
+      { key: "yard", label: "야드 셔틀 (검증중)", sim: true, alarms: 2 },
+      { key: "line2", label: "2공장 라인 A (후보)", sim: true },
     ];
     // mode = 운영 모드(물리 열쇠, 읽기 전용). 활동(status)·이상과 독립인 축이라 칸을 따로 든다.
     // 「자동」은 기본값이라 화면에 표식을 세우지 않는다 — 표식이 서는 것은 사람 손에 있다는 뜻이다.
@@ -1836,14 +1852,18 @@ class Component extends DCLogic {
     const rowBase = "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; border-radius:6px; cursor:pointer; font-size:13px; color:" + t.text + ";";
     const rowActive = "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; border-radius:6px; cursor:pointer; font-size:13px; font-weight:700; color:" + t.primary + "; background:" + (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.08)") + ";";
     const rowBadge = "display:inline-flex; align-items:center; height:16px; padding:0 6px; border-radius:8px; font-size:10px; font-weight:700; background:" + (dark ? "rgba(46,125,50,.28)" : "rgba(46,125,50,.12)") + "; color:" + t.success + ";";
-    const lives = this.LIVES.map(lv => {
+    // 35 A · C — 실행 중 솔루션 = 라이브 · 시뮬레이션 두 묶음(라이브 먼저 · 묶음 안은 이름순) · 칩은 솔루션 목록과 같은 모양
+    const lifeBadge = (sim, h) => "flex:none; display:inline-flex; align-items:center; gap:4px; height:" + h + "px; box-sizing:border-box; padding:0 7px; border-radius:" + (h / 2) + "px; font-size:10.5px; font-weight:700; white-space:nowrap; " +
+      (sim ? "border:1.5px solid " + t.primary + "; background:transparent; color:" + t.primary + ";" : "border:1.5px solid transparent; background:" + t.success + "; color:" + (dark ? "#121212" : "#fff") + ";");
+    const lives = this.LIVES.slice().sort((a, b) => (a.sim ? 1 : 0) - (b.sim ? 1 : 0) || tx(a.label).localeCompare(tx(b.label))).map(lv => {
       const active = lv.key === s.liveSel;
       return {
-        label: tx(lv.label),
+        label: tx(lv.label), sim: !!lv.sim,
+        badge: lv.sim ? T("시뮬레이션", "Simulation") : T("라이브", "Live"),
         _style: active ? liveActive : liveBase,
-        _badgeStyle: rowBadge,
+        _badgeStyle: lifeBadge(!!lv.sim, 18),
         _rowStyle: active ? rowActive : rowBase,
-        // 요청 34 D — 벨은 보이는 층만 센다 · 다른 층 알람은 층 목록이 든다
+        // 요청 34 D — 벨은 보이는 솔루션만 센다 · 다른 솔루션 알람은 선택기가 든다(#228 낱말 정정)
         hasAlarm: !active && (lv.alarms || 0) > 0,
         alarmN: String(lv.alarms || 0),
         alarmTip: T("활성 알람 " + (lv.alarms || 0) + "건", (lv.alarms || 0) + " active alarms"),
@@ -1858,9 +1878,11 @@ class Component extends DCLogic {
       };
     });
     const otherFloorN = this.LIVES.filter(lv => lv.key !== s.liveSel).reduce((a, lv) => a + (lv.alarms || 0), 0);
-    const liveSelLabel = tx((this.LIVES.find(lv => lv.key === s.liveSel) || {}).label || "");
+    const liveSelObj = this.LIVES.find(lv => lv.key === s.liveSel) || {};
+    const liveSelLabel = tx(liveSelObj.label || "");
     const filteredLives = lives.filter(lv => lv.label.toLowerCase().indexOf(liveQuery.toLowerCase()) !== -1);
     const noLiveResults = filteredLives.length === 0;
+    const liveGroupLive = filteredLives.filter(lv => !lv.sim), liveGroupSim = filteredLives.filter(lv => lv.sim);
 
     // robot list (control view)
     // 어떤 채움이든 그 위 글자는 짝 토큰이 정한다 — 채움을 변수로 고르는 자리용
@@ -2824,12 +2846,20 @@ class Component extends DCLogic {
       onCloseLiveDropdown: () => this.setState({ liveDropdownOpen: false, liveQuery: "" }),
       onLiveSearchChange: (e) => this.setState({ liveQuery: e.target.value }),
       liveDropdownBackdrop: "position:fixed; inset:0; z-index:15; background:transparent;",
-      liveDropdownPopover: "position:absolute; top:calc(100% + 6px); left:0; z-index:20; width:260px; max-height:320px; display:flex; flex-direction:column; background:" + t.shell + "; border:1px solid " + t.border + "; border-radius:9px; box-shadow:0 10px 28px rgba(0,0,0,.22); overflow:hidden;",
+      liveDropdownPopover: "position:absolute; top:calc(100% + 6px); left:0; z-index:20; width:300px; max-height:320px; display:flex; flex-direction:column; background:" + t.shell + "; border:1px solid " + t.border + "; border-radius:9px; box-shadow:0 10px 28px rgba(0,0,0,.22); overflow:hidden;",
       liveSearchWrap: "flex:none; padding:8px; border-bottom:1px solid " + t.border + ";",
       liveSearchInput: "width:100%; height:30px; padding:0 9px; border-radius:6px; border:1px solid " + t.border + "; background:" + (dark ? "#141414" : "#f5f5f5") + "; color:" + t.text + "; font:inherit; font-size:13px; outline:none; box-sizing:border-box;",
       liveDropdownList: "flex:1; overflow-y:auto; padding:4px;",
       liveDropdownEmpty: "padding:16px 10px; text-align:center; font-size:12.5px; color:" + t.textFaint + ";",
       filteredLives: filteredLives,
+      liveGroupLive: liveGroupLive, liveGroupSim: liveGroupSim,
+      hasLiveGroupLive: liveGroupLive.length > 0, hasLiveGroupSim: liveGroupSim.length > 0,
+      liveGroupHead: "padding:6px 10px 4px; font-size:10.5px; font-weight:700; letter-spacing:.03em; color:" + t.textFaint + ";",
+      liveGroupHeadSim: "margin-top:4px; padding:8px 10px 4px; border-top:1px solid " + t.border + "; font-size:10.5px; font-weight:700; letter-spacing:.03em; color:" + t.textFaint + ";",
+      txGroupLive: T("라이브 · 실물 로봇", "Live · physical robots"),
+      txGroupSim: T("시뮬레이션", "Simulation"),
+      liveSelBadge: liveSelObj.sim ? T("시뮬레이션", "Simulation") : T("라이브", "Live"),
+      liveSelBadgeStyle: lifeBadge(!!liveSelObj.sim, 20),
       noLiveResults: noLiveResults,
       liveSelLabel: liveSelLabel,
       lives: lives,
@@ -2846,8 +2876,8 @@ class Component extends DCLogic {
       switchTitle: "font-size:13.5px; font-weight:700; color:" + t.textMute + ";",
       switchText: T(liveSelLabel + " 관제에 붙는 중…", "Connecting to " + liveSelLabel + " control…"),
       otherFloorAlarm: otherFloorN > 0,
-      otherFloorText: T("다른 층 알람 " + otherFloorN, "Other floors " + otherFloorN),
-      otherFloorTip: T("보이는 층 밖의 활성 알람 — 층을 바꾸면 그 층에서 봅니다", "Active alarms outside this floor"),
+      otherFloorText: T("다른 솔루션 알람 " + otherFloorN, "Other solutions " + otherFloorN),
+      otherFloorTip: T("다른 실행 중 솔루션의 활성 알람 — 바꾸면 그 솔루션에서 봅니다", "Active alarms in other running solutions"),
       otherFloorChip: "flex:none; display:inline-flex; align-items:center; height:24px; padding:0 9px; border-radius:12px; cursor:pointer; font:inherit; font-size:11.5px; font-weight:700; white-space:nowrap; border:1px solid " + t.error + "; background:transparent; color:" + t.errInk + ";",
       mapCanvas: "flex:1; min-width:660px; position:relative; overflow:hidden; background:" + (dark ? "#181c1f" : "#eef1f4") + "; border:1px solid " + t.border + "; border-radius:10px;",
       mapGridBg: "position:absolute; inset:0; background-image:linear-gradient(" + (dark ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.05)") + " 1px, transparent 1px), linear-gradient(90deg, " + (dark ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.05)") + " 1px, transparent 1px); background-size:28px 28px;",
@@ -2913,7 +2943,7 @@ class Component extends DCLogic {
       })),
       modeBadge: "display:inline-flex; align-items:center; gap:6px; height:25px; padding:0 10px; border-radius:13px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; box-sizing:border-box; color:" + (isLive ? t.success : "#fff") + "; background:" + (isLive ? (dark ? "rgba(46,125,50,.16)" : "rgba(46,125,50,.09)") : rwAccent) + "; border:1px solid " + (isLive ? t.success : rwAccent) + ";",
       modeBadgeIconEl: this.iconEl(isLive ? "live" : "history", 13),
-      modeBadgeText: isLive ? T("라이브 · 최신 프레임", "Live · latest frame") : (T("되감기 — ", "Rewind — ") + clock(playT) + " · " + (rw.mode === "playing" ? rw.speed + T("× 재생", "× playing") : T("일시정지", "paused"))),
+      modeBadgeText: isLive ? T("실시간 · 최신 프레임", "Real-time · latest frame") : (T("되감기 — ", "Rewind — ") + clock(playT) + " · " + (rw.mode === "playing" ? rw.speed + T("× 재생", "× playing") : T("일시정지", "paused"))),
       rewindSpacer: "flex:1;",
       showBackToLive: !isLive,
       backToLiveStyle: "display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 13px; border-radius:7px; border:none; cursor:pointer; font-size:12.5px; font-weight:700; white-space:nowrap; color:" + t.onPrimary + "; background:" + t.primary + "; box-shadow:0 1px 4px rgba(0,0,0,.18);",
@@ -2941,7 +2971,7 @@ class Component extends DCLogic {
       trackPlayed: "position:absolute; left:0; width:" + (playRatio * 100).toFixed(2) + "%; height:6px; border-radius:3px; background:" + (isLive ? (dark ? "rgba(46,125,50,.42)" : "rgba(46,125,50,.28)") : rwAccent) + ";",
       trackHeld: isLive ? "display:none;" : "position:absolute; left:" + (playRatio * 100).toFixed(2) + "%; right:0; height:6px; border-radius:3px; box-sizing:border-box; border:1px dashed rgba(245,124,0,.55); background:repeating-linear-gradient(45deg, rgba(245,124,0,.3) 0 3px, transparent 3px 7px);",
       heldLabel: isLive ? "display:none;" : "position:absolute; left:" + (playRatio * 100 + (100 - playRatio * 100) / 2).toFixed(2) + "%; top:-2px; transform:translate(-50%,-100%); font-size:9.5px; font-weight:700; white-space:nowrap; padding:1px 5px; border-radius:6px; color:" + rwAccent + "; background:" + (dark ? "rgba(245,124,0,.14)" : "rgba(245,124,0,.1)") + ";",
-      heldLabelText: T("라이브 프레임 보류 " + Math.round(WIN - playT) + "초", "Live frames held " + Math.round(WIN - playT) + "s"),
+      heldLabelText: T("실시간 프레임 보류 " + Math.round(WIN - playT) + "초", "Real-time frames held " + Math.round(WIN - playT) + "s"),
       eventTicks: this.REWIND_EVENTS.map((ev, i) => ({
         showTip: s.tipEvent === i,
         tipTitle: tx(ev.kind) + " · " + ev.robot,
@@ -2961,7 +2991,7 @@ class Component extends DCLogic {
       rewindFrameOverlay: "position:absolute; inset:0; z-index:15; pointer-events:none; border-radius:10px; border:2px solid " + rwAccent + "; box-shadow:inset 0 0 0 1px " + (dark ? "rgba(245,124,0,.25)" : "rgba(245,124,0,.18)") + ";",
       rewindTopPill: "position:absolute; z-index:17; top:14px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:8px; padding:6px 12px; border-radius:9px; white-space:nowrap; color:" + t.onWarning + "; background:" + rwAccent + "; box-shadow:0 4px 14px rgba(0,0,0,.24);",
       rewindTopPillIcon: this.iconEl("history", 15),
-      rewindTopPillText: T("되감기 " + clock(playT) + " — 라이브 아님", "Rewind " + clock(playT) + " — not live"),
+      rewindTopPillText: T("되감기 " + clock(playT) + " — 실시간 아님", "Rewind " + clock(playT) + " — not real-time"),
       rewindTopPillSub: "font-size:10.5px; font-weight:600; opacity:.85; padding-left:8px; border-left:1px solid rgba(0,0,0,.28);",
       rewindTopPillTextStyle: "font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums;",
 
@@ -3434,7 +3464,7 @@ class Component extends DCLogic {
       ttFit: T("화면 맞춤", "Fit to view"),
       ttLayers: T("표시 옵션", "Display options"),
       ttSearch: T("검색", "Search"),
-      txLiveSolution: T("라이브 솔루션", "Live solution"),
+      txLiveSolution: T("실행 중 솔루션", "Running solution"),
       txLiveSearchPh: T("솔루션 검색…", "Search solutions…"),
       txNoResults: T("검색 결과가 없습니다.", "No matching solutions."),
       txRecentAlarms: T("최근 알람", "Recent alarms"),
@@ -3445,8 +3475,8 @@ class Component extends DCLogic {
       txDest: T("목적지", "Dest"),
       txConn: T("연결", "Link"),
       txViewDetail: T("상세 보기", "View details"),
-      txHoldingFrames: T("라이브 프레임 보류 중", "Live frames on hold"),
-      txBackToLive: T("라이브 복귀", "Back to live"),
+      txHoldingFrames: T("실시간 프레임 보류 중", "Real-time frames on hold"),
+      txBackToLive: T("실시간 복귀", "Back to real-time"),
       txPanelTitle: T("운영 현황", "Operations"),
       txMoreHint: T("항목 확정 전 · 자리만 예약", "Items TBD · placeholder"),
       txDenyTitle: T("접근 권한이 없습니다", "You don\u2019t have access"),

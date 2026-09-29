@@ -187,7 +187,7 @@
                   <select style="{{ fs._select }}" value="{{ fs.value }}" onChange="{{ fs._onChange }}">
                     <option value="">{{ fs.emptyLabel }}</option>
                     <sc-for list="{{ fs.options }}" as="fo" hint-placeholder-count="6">
-                      <option value="{{ fo.value }}">{{ fo.label }}</option>
+                      <option value="{{ fo.value }}" disabled="{{ fo.dis }}">{{ fo.label }}</option>
                     </sc-for>
                   </select>
                   <div style="{{ fs._mainWrap }}" onClick="{{ fs._onMain }}"><span style="{{ fs._radio }}"><span style="{{ fs._dot }}"></span></span>메인</div>
@@ -235,6 +235,11 @@
                   <option value="{{ ss.value }}" selected="{{ ss.sel }}">{{ ss.label }}</option>
                 </sc-for>
               </select>
+              <div style="{{ cloneBox }}">
+                <sc-for list="{{ cloneRows }}" as="cr" hint-placeholder-count="2">
+                  <div style="{{ cloneRow }}"><span style="{{ cr._k }}">{{ cr.k }}</span><span style="{{ cr._v }}">{{ cr.v }}</span></div>
+                </sc-for>
+              </div>
             </div>
           </sc-if>
         </div>
@@ -264,7 +269,7 @@ class Component extends DCLogic {
       { name: "구 피킹 라인 v1", org: "물류사업부", life: "retired", mapRef: "1F 창고 @ v1", outdated: false, robotCount: 0, gate: "pass" },
     ];
     this.state = { lifeFilter: "all", search: "", sortDir: "asc", page: 0, notice: "", orgFilter: "all",
-      addOpen: false, addName: "", addOrg: "", addMap: "1F 창고", addMapVer: "v3", addSeed: "blank", addSeedSrc: "1장 피킹",
+      addOpen: false, addName: "", addOrg: "", addMap: "1F 창고", addMapVer: "v3", addSeed: "blank", addSeedSrc: "1층 피킹",
       addRunMode: "sim", addOrderSim: "", addRobotSim: "", guide: false,
       fleet: { redund: false, a: "", b: "", main: "a" } };
   }
@@ -272,16 +277,17 @@ class Component extends DCLogic {
   // 관제 설치본(요청 34) — 짝 · 단독 사용 · 호스트는 서버 409 사유와 같은 규칙으로 미리 막는다
   fleets(self) {
     return [
-      { id: "fleet-1a", host: "host-a", ver: "3.2.0", pair: "p1", pairMain: true, used: "1층 피킹" },
-      { id: "fleet-1b", host: "host-b", ver: "3.2.0", pair: "p1", pairMain: false, used: "1층 피킹" },
-      { id: "fleet-2a", host: "host-c", ver: "3.2.0", pair: null, used: "2층 반송" },
+      { id: "fleet-1a", host: "host-a", ver: "3.2.0", pair: "p1", pairMain: true, used: "1층 피킹", live: true },
+      { id: "fleet-1b", host: "host-b", ver: "3.2.0", pair: "p1", pairMain: false, used: "1층 피킹", live: true },
+      { id: "fleet-2a", host: "host-c", ver: "3.2.0", pair: null, used: "2층 반송", live: true },
       { id: "fleet-3a", host: "host-d", ver: "3.2.0", pair: null, used: null },
       { id: "fleet-3b", host: "host-d", ver: "3.1.4", pair: null, used: null },
       { id: "fleet-4a", host: "host-e", ver: "3.2.0", pair: null, used: null },
     ].map(f => f.used && f.used === self ? Object.assign({}, f, { used: null, pair: null, mine: true }) : f);
   }
   fleetLabel(f) {
-    const tail = f.mine ? " · 이 솔루션" : f.pair ? " · " + f.used + " " + (f.pairMain ? "메인" : "대기") : f.used ? " · " + f.used : "";
+    const u = f.used ? f.used + (f.live ? " 라이브" : "") : "";
+    const tail = f.mine ? " · 이 솔루션" : f.pair ? " · " + u + " " + (f.pairMain ? "메인" : "대기") : u ? " · " + u : "";
     return f.id + " · " + f.host + " · v" + f.ver + tail;
   }
   josa(w, a, b) {
@@ -318,7 +324,7 @@ class Component extends DCLogic {
       return {
         tag: "관제 " + (i + 1), value: v[k] || "",
         emptySel: !v[k], emptyLabel: v.redund ? "고르기…" : "기본 관제 — 서버 설정",
-        options: all.map(f => ({ value: f.id, label: this.fleetLabel(f), sel: v[k] === f.id })),
+        options: all.map(f => ({ value: f.id, label: this.fleetLabel(f), sel: v[k] === f.id, dis: !!(v.draft && f.live && !f.mine) })),
         hasErr: !!err, err: err,
         _tag: v.redund ? "flex:none; width:44px; font-size:12px; font-weight:700; color:" + t.textMute + ";" : "display:none;",
         _select: selectCss + " flex:1; min-width:0; border-color:" + (err ? t.errInk : t.border) + ";",
@@ -333,7 +339,7 @@ class Component extends DCLogic {
       slots: slots,
       bad: chk.missing || !!(chk.a || chk.b || chk.main),
       note: chk.missing ? "이중화는 관제 둘을 골라야 합니다" : (chk.a || chk.b || chk.main) ? "관제 칸을 고쳐야 " + label + " 수 있습니다" : "",
-      help: v.redund ? "메인 = 처음 시작할 때 활성이 되는 쪽" : "",
+      help: [v.redund ? "메인 = 처음 시작할 때 활성이 되는 쪽" : "", v.draft && all.some(f => f.live && !f.mine) ? "흐린 줄 = 라이브 관제 — 초안은 쓸 수 없습니다" : ""].filter(Boolean).join(" · "),
       track: "position:relative; display:inline-flex; width:32px; height:18px; flex:none; border-radius:9px; background:" + (v.redund ? t.primary : (dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.16)")) + ";",
       knob: "position:absolute; top:2px; left:" + (v.redund ? "16px" : "2px") + "; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3);",
     };
@@ -383,9 +389,10 @@ class Component extends DCLogic {
   }
 
   lifeChip(life, t, dark) {
-    if (life === "live") return { label: "Live", bg: "#2E7D32", color: "#fff", dot: "#8BC34A" };
-    if (life === "retired") return { label: "Retired", bg: dark ? "#242424" : "#f0f0f0", color: t.textFaint, dot: t.textFaint };
-    return { label: "Draft", bg: dark ? "#333" : "#e0e0e0", color: dark ? "#ddd" : "rgba(0,0,0,.75)", dot: dark ? "#888" : "#9e9e9e" };
+    // 35 A — 수명 주기 칩 하나가 라이브(실물 로봇) · 시뮬레이션(초안) · 보관을 든다. 목록 · 상세 · 관제 선택기 같은 모양
+    if (life === "live") return { label: "라이브", bg: dark ? "#66BB6A" : "#2E7D32", color: dark ? "#121212" : "#fff", dot: dark ? "#121212" : "#C5E1A5", border: "transparent" };
+    if (life === "retired") return { label: "보관", bg: t.chipBg, color: t.textMute, dot: t.textFaint, border: "transparent" };
+    return { label: "시뮬레이션", bg: "transparent", color: t.primary, dot: t.primary, border: t.primary };
   }
 
   gateChip(gate, t, dark) {
@@ -399,7 +406,7 @@ class Component extends DCLogic {
     const s = this.state;
     const dark = !!this.props.dark;
 
-    const filterDefs = [{ key: "all", label: "전체" }, { key: "draft", label: "Draft" }, { key: "live", label: "Live" }, { key: "retired", label: "Retired" }];
+    const filterDefs = [{ key: "all", label: "전체" }, { key: "live", label: "라이브" }, { key: "draft", label: "시뮬레이션" }, { key: "retired", label: "보관" }];
     const chipBase = "padding:6px 14px; font-size:12.5px; font-weight:600; border-radius:14px; cursor:pointer; border:1px solid " + t.border + "; color:" + t.textMute + "; white-space:nowrap; flex:none;";
     const chipOn = "padding:6px 14px; font-size:12.5px; font-weight:600; border-radius:14px; cursor:pointer; border:1px solid " + t.primary + "; background:" + (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") + "; color:" + t.primary + "; white-space:nowrap; flex:none;"
     const lifeFilters = filterDefs.map(fd => ({ label: fd.label, _style: s.lifeFilter === fd.key ? chipOn : chipBase, _onClick: () => this.setState({ lifeFilter: fd.key, page: 0 }) }));
@@ -435,10 +442,10 @@ class Component extends DCLogic {
         _row: "display:flex; align-items:center; gap:10px; padding:11px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; background:" + (on ? (dark ? "rgba(66,165,245,.14)" : "rgba(21,101,192,.08)") : "transparent") + "; border-left:3px solid " + (on ? t.primary : "transparent") + ";",
         _nameStyle: "font-size:13.5px; font-weight:700; color:" + (on ? t.primary : t.text) + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
         _metaStyle: "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
-        _lifeStyle: "flex:none; display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 9px; border-radius:10px; font-size:11px; font-weight:700; background:" + lc.bg + "; color:" + lc.color + ";",
+        _lifeStyle: "flex:none; display:inline-flex; align-items:center; gap:5px; height:20px; box-sizing:border-box; padding:0 9px; border-radius:10px; font-size:11px; font-weight:700; border:1.5px solid " + lc.border + "; background:" + lc.bg + "; color:" + lc.color + ";",
         _lifeDot: "width:6px; height:6px; border-radius:50%; background:" + lc.dot + ";",
         _onSelect: () => this.setState({ selId: sol.name, notice: "" }),
-        _onCopy: (e) => { if (e) e.stopPropagation(); this.setState({ notice: "\"" + sol.name + "\"의 복제본이 생성되었습니다 · 배경 핀 유지, 오버레이·규칙·트래픽 복사." }); },
+        _onCopy: (e) => { if (e) e.stopPropagation(); this.setState({ addOpen: true, addSeed: "copy", addSeedSrc: sol.name, notice: "", fleet: { redund: false, a: "", b: "", main: "a" } }); },
       };
     });
 
@@ -449,7 +456,7 @@ class Component extends DCLogic {
     const addIsSim = s.addRunMode !== "live";
     const simMissing = addIsSim && (!s.addOrderSim || !s.addRobotSim);
     const fleetSet = (patch) => this.setState(p => ({ fleet: Object.assign({}, p.fleet, patch) }));
-    const fv = this.fleetVals(t, dark, s.fleet, fleetSet, "box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px;", "추가할");
+    const fv = this.fleetVals(t, dark, Object.assign({ draft: true }, s.fleet), fleetSet, "box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px;", "추가할");
     const addBlocked = !s.addOrg || noVersion || simMissing || fv.bad;
 
     const headCell = "font-size:11.5px; font-weight:600; color:" + t.textFaint + "; letter-spacing:.03em;";
@@ -501,7 +508,7 @@ class Component extends DCLogic {
       guideSecTitle: "font-size:11.5px; font-weight:700; color:" + t.textMute + "; letter-spacing:.03em;",
       guideSecBody: "font-size:13px; color:" + t.textMute + "; line-height:1.7;",
       guideSections: [
-        { title: "라이프사이클", body: "초안에서 만들고 게이트를 통과하면 라이브가 된다. 라이브를 멈추면 보관된다." },
+        { title: "라이브 · 시뮬레이션 · 보관", body: "라이브는 실물 로봇을 제어한다. 새 솔루션은 시뮬레이션으로 시작하고 승격 게이트를 통과하면 라이브가 된다. 라이브를 멈추면 보관된다." },
         { title: "추가", body: "배경과 발행 버전을 골라 초안으로 시작한다. 복제는 원본의 구성을 가져온다." },
       ],
       hdr: "display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid " + t.border + ";",
@@ -618,9 +625,7 @@ class Component extends DCLogic {
           (s.addRunMode === o.k ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
       })),
       // 복제는 시뮬레이터를 물려받지 않는다(#197 구현 답 1) — 그 순간의 사유를 그 자리에서 말한다
-      simHelpText: s.addSeed === "copy"
-        ? "시뮬레이터는 복제되지 않습니다 — 시뮬레이션 모드는 이 두 소프트웨어를 솔루션이 켭니다"
-        : "시뮬레이션 모드는 이 두 소프트웨어를 솔루션이 켭니다",
+      simHelpText: "시뮬레이션 모드는 이 두 소프트웨어를 솔루션이 켭니다",
       addOrderSimEmpty: !s.addOrderSim,
       addOrderSimOptions: this.simInstances("order").map(v => ({ value: v, label: v, sel: s.addOrderSim === v })),
       onAddOrderSim: (e) => this.setState({ addOrderSim: e.target.value }),
@@ -631,6 +636,17 @@ class Component extends DCLogic {
       addSeedIsCopy: s.addSeed === "copy",
       addSeedSrcOptions: this.SOLUTIONS.map(x => ({ value: x.name, label: x.name, sel: s.addSeedSrc === x.name })),
       onAddSeedSrc: (e) => this.setState({ addSeedSrc: e.target.value }),
+      cloneRows: (() => {
+        const src = this.SOLUTIONS.filter(x => x.name === s.addSeedSrc)[0];
+        const rows = [
+          { k: "따라감", v: "배경 핀 · 오버레이 · 규칙 · 시뮬레이션 시나리오" },
+          { k: "새로 고름", v: "관제 · 시뮬레이터" },
+        ];
+        if (src && src.life === "live") rows.push({ k: "쓸 수 없음", v: src.name + "의 라이브 관제", warn: true });
+        return rows.map(r => ({ k: r.k, v: r.v, _k: "flex:none; width:64px; font-size:11.5px; font-weight:700; color:" + (r.warn ? t.errInk : t.textMute) + ";", _v: "flex:1; min-width:0; font-size:12px; font-weight:600; color:" + (r.warn ? t.errInk : t.text) + ";" }));
+      })(),
+      cloneBox: "display:flex; flex-direction:column; gap:5px; padding:9px 11px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.borderSoft + ";",
+      cloneRow: "display:flex; align-items:baseline; gap:10px;",
       addBlocked: addBlocked,
       addFootNote: noVersion ? "이 배경은 발행된 버전이 없어 핀할 수 없습니다"
         : !s.addOrg ? "조직을 골라야 추가할 수 있습니다"

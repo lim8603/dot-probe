@@ -20,7 +20,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
     <div style="{{ hdrTop }}">
       <div style="{{ hdrLeft }}">
         <span style="{{ pageTitle }}">{{ solutionName }}</span>
-        <span style="{{ lifecycleBadge }}">{{ lifecycleLabel }}</span>
+        <span style="{{ lifecycleBadge }}"><span style="{{ lifecycleDot }}"></span>{{ lifecycleLabel }}</span>
         <sc-if value="{{ showExecChip }}" hint-placeholder-val="{{ false }}">
           <span style="{{ execChip }}"><span style="{{ execDot }}"></span>{{ execLabel }}</span>
         </sc-if>
@@ -58,10 +58,6 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
       <div style="{{ attrCol }}">
         <span style="{{ attrLabel }}">조직</span>
         <span style="{{ attrValue }}">{{ solutionOrg }}</span>
-      </div>
-      <div style="{{ attrCol }}">
-        <span style="{{ attrLabel }}">실행 모드</span>
-        <span style="{{ attrValue }}">{{ runModeLabel }}</span>
       </div>
       <div style="{{ attrCol }}">
         <span style="{{ attrLabel }}">관제</span>
@@ -157,6 +153,9 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
             <span style="{{ fr._host }}">{{ fr.host }}</span>
           </div>
         </sc-for>
+        <sc-if value="{{ hasFleetOrigin }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ fleetOriginRow }}"><span style="{{ mLabel }}">출처</span><span style="{{ fleetOriginText }}">{{ fleetOrigin }}</span></div>
+        </sc-if>
       </div>
     </sc-if>
 
@@ -443,7 +442,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
                   <select style="{{ fs._select }}" value="{{ fs.value }}" onChange="{{ fs._onChange }}">
                     <option value="">{{ fs.emptyLabel }}</option>
                     <sc-for list="{{ fs.options }}" as="fo" hint-placeholder-count="6">
-                      <option value="{{ fo.value }}">{{ fo.label }}</option>
+                      <option value="{{ fo.value }}" disabled="{{ fo.dis }}">{{ fo.label }}</option>
                     </sc-for>
                   </select>
                   <div style="{{ fs._mainWrap }}" onClick="{{ fs._onMain }}"><span style="{{ fs._radio }}"><span style="{{ fs._dot }}"></span></span>메인</div>
@@ -486,7 +485,7 @@ a { color: #1565C0; text-decoration: none; } a:hover { color: #0D47A1; }
   </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;,&quot;gates&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;runMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;sim&quot;,&quot;options&quot;:[&quot;sim&quot;,&quot;live&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;canPromote&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;},&quot;runState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;running&quot;,&quot;options&quot;:[&quot;running&quot;,&quot;stopping&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;draftRunning&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;administrator&quot;,&quot;options&quot;:[&quot;administrator&quot;,&quot;manager&quot;,&quot;developer&quot;,&quot;operator&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;fleet&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;default&quot;,&quot;single&quot;,&quot;redundant&quot;],&quot;default&quot;:&quot;redundant&quot;,&quot;tsType&quot;:&quot;'default' | 'single' | 'redundant'&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1000,&quot;height&quot;:760},&quot;lifecycle&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;draft&quot;,&quot;options&quot;:[&quot;draft&quot;,&quot;live&quot;,&quot;retired&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;tab&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;composition&quot;,&quot;options&quot;:[&quot;composition&quot;,&quot;robots&quot;,&quot;policies&quot;,&quot;history&quot;,&quot;gates&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;runMode&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;sim&quot;,&quot;options&quot;:[&quot;sim&quot;,&quot;live&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;canPromote&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;},&quot;runState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;running&quot;,&quot;options&quot;:[&quot;running&quot;,&quot;stopping&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;draftRunning&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;administrator&quot;,&quot;options&quot;:[&quot;administrator&quot;,&quot;manager&quot;,&quot;developer&quot;,&quot;operator&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;상태&quot;},&quot;fleet&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;default&quot;,&quot;single&quot;,&quot;redundant&quot;],&quot;default&quot;:&quot;redundant&quot;,&quot;tsType&quot;:&quot;'default' | 'single' | 'redundant'&quot;},&quot;fleetOrigin&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;inherited&quot;,&quot;first&quot;],&quot;default&quot;:&quot;inherited&quot;,&quot;tsType&quot;:&quot;'inherited' | 'first'&quot;,&quot;section&quot;:&quot;상태&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -496,16 +495,17 @@ class Component extends DCLogic {
   // 관제 설치본(요청 34) — 짝 · 단독 사용 · 호스트는 서버 409 사유와 같은 규칙으로 미리 막는다
   fleets(self) {
     return [
-      { id: "fleet-1a", host: "host-a", ver: "3.2.0", pair: "p1", pairMain: true, used: "1층 피킹" },
-      { id: "fleet-1b", host: "host-b", ver: "3.2.0", pair: "p1", pairMain: false, used: "1층 피킹" },
-      { id: "fleet-2a", host: "host-c", ver: "3.2.0", pair: null, used: "2층 반송" },
+      { id: "fleet-1a", host: "host-a", ver: "3.2.0", pair: "p1", pairMain: true, used: "1층 피킹", live: true },
+      { id: "fleet-1b", host: "host-b", ver: "3.2.0", pair: "p1", pairMain: false, used: "1층 피킹", live: true },
+      { id: "fleet-2a", host: "host-c", ver: "3.2.0", pair: null, used: "2층 반송", live: true },
       { id: "fleet-3a", host: "host-d", ver: "3.2.0", pair: null, used: null },
       { id: "fleet-3b", host: "host-d", ver: "3.1.4", pair: null, used: null },
       { id: "fleet-4a", host: "host-e", ver: "3.2.0", pair: null, used: null },
     ].map(f => f.used && f.used === self ? Object.assign({}, f, { used: null, pair: null, mine: true }) : f);
   }
   fleetLabel(f) {
-    const tail = f.mine ? " · 이 솔루션" : f.pair ? " · " + f.used + " " + (f.pairMain ? "메인" : "대기") : f.used ? " · " + f.used : "";
+    const u = f.used ? f.used + (f.live ? " 라이브" : "") : "";
+    const tail = f.mine ? " · 이 솔루션" : f.pair ? " · " + u + " " + (f.pairMain ? "메인" : "대기") : u ? " · " + u : "";
     return f.id + " · " + f.host + " · v" + f.ver + tail;
   }
   josa(w, a, b) {
@@ -542,7 +542,7 @@ class Component extends DCLogic {
       return {
         tag: "관제 " + (i + 1), value: v[k] || "",
         emptySel: !v[k], emptyLabel: v.redund ? "고르기…" : "기본 관제 — 서버 설정",
-        options: all.map(f => ({ value: f.id, label: this.fleetLabel(f), sel: v[k] === f.id })),
+        options: all.map(f => ({ value: f.id, label: this.fleetLabel(f), sel: v[k] === f.id, dis: !!(v.draft && f.live && !f.mine) })),
         hasErr: !!err, err: err,
         _tag: v.redund ? "flex:none; width:44px; font-size:12px; font-weight:700; color:" + t.textMute + ";" : "display:none;",
         _select: selectCss + " flex:1; min-width:0; border-color:" + (err ? t.errInk : t.border) + ";",
@@ -557,7 +557,7 @@ class Component extends DCLogic {
       slots: slots,
       bad: chk.missing || !!(chk.a || chk.b || chk.main),
       note: chk.missing ? "이중화는 관제 둘을 골라야 합니다" : (chk.a || chk.b || chk.main) ? "관제 칸을 고쳐야 " + label + " 수 있습니다" : "",
-      help: v.redund ? "메인 = 처음 시작할 때 활성이 되는 쪽" : "",
+      help: [v.redund ? "메인 = 처음 시작할 때 활성이 되는 쪽" : "", v.draft && all.some(f => f.live && !f.mine) ? "흐린 줄 = 라이브 관제 — 초안은 쓸 수 없습니다" : ""].filter(Boolean).join(" · "),
       track: "position:relative; display:inline-flex; width:32px; height:18px; flex:none; border-radius:9px; background:" + (v.redund ? t.primary : (dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.16)")) + ";",
       knob: "position:absolute; top:2px; left:" + (v.redund ? "16px" : "2px") + "; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.3);",
     };
@@ -635,7 +635,7 @@ class Component extends DCLogic {
     const selfName = this.props.solutionName || "1층 피킹";
     const FLEET_INIT = { default: { redund: false, a: "", b: "", main: "a" }, single: { redund: false, a: "fleet-4a", b: "", main: "a" }, redundant: { redund: true, a: "fleet-1a", b: "fleet-1b", main: "a" } };
     const fleetCur = s.fleetCur || FLEET_INIT[this.props.fleet || "redundant"];
-    const fleetDraft = s.fleetDlg ? Object.assign({ self: selfName }, s.fleetDlg) : Object.assign({ self: selfName }, fleetCur);
+    const fleetDraft = Object.assign({ self: selfName, draft: isDraft }, s.fleetDlg || fleetCur);
     const fleetSet = (patch) => this.setState(p => ({ fleetDlg: Object.assign({}, p.fleetDlg, patch) }));
     const fv = this.fleetVals(t, dark, fleetDraft, fleetSet, "box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px;", "저장할");
     const fAll = this.fleets(selfName), fGet = (id) => fAll.filter(x => x.id === id)[0] || null;
@@ -795,11 +795,20 @@ class Component extends DCLogic {
       fleetErr: "font-size:11.5px; font-weight:600; line-height:1.5; color:" + t.errInk + ";",
       fleetHasHelp: !!fv.help, fleetHelp: fv.help,
 
-      lifecycleBadge: "display:inline-flex; align-items:center; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:700; " +
-        (isDraft ? "background:transparent; border:1.5px solid " + t.textMute + "; color:" + t.textMute + ";"
-          : isLive ? "background:" + t.success + "; color:" + t.onSuccess + ";"
-          : "background:" + t.chipBg + "; color:" + t.textMute + ";"),
-      lifecycleLabel: isDraft ? "Draft" : isLive ? "Live" : "Retired",
+      // 35 A — 수명 주기 칩 하나: 라이브(실물 로봇) · 시뮬레이션(초안) · 보관. 목록 · 관제 선택기와 같은 모양
+      lifecycleBadge: "display:inline-flex; align-items:center; gap:6px; height:22px; box-sizing:border-box; padding:0 10px; border-radius:11px; font-size:12px; font-weight:700; " +
+        (isDraft ? "background:transparent; border:1.5px solid " + t.primary + "; color:" + t.primary + ";"
+          : isLive ? "border:1.5px solid transparent; background:" + t.success + "; color:" + t.onSuccess + ";"
+          : "border:1.5px solid transparent; background:" + t.chipBg + "; color:" + t.textMute + ";"),
+      lifecycleDot: "width:6px; height:6px; border-radius:50%; background:" + (isDraft ? t.primary : isLive ? (dark ? "#121212" : "#C5E1A5") : t.textFaint) + ";",
+      lifecycleLabel: isDraft ? "시뮬레이션" : isLive ? "라이브" : "보관",
+      // 35 D — 승격 결과 = 관제 카드의 출처 줄(라이브만). 알림은 사라지고, 카드는 다음에 관제를 바꾸는 사람이 본다
+      hasFleetOrigin: isLive,
+      fleetOrigin: !fMain ? "승격 · 기본 관제(서버 설정)에서 돕니다"
+        : (this.props.fleetOrigin || "inherited") === "first" ? "승격 · 첫 라이브 — 고른 관제가 이 배경의 라이브 관제가 됨 · 2026-07-15 09:12"
+        : "승격 · 구 피킹 라인 v1의 관제를 물려받음 · 2026-07-15 09:12",
+      fleetOriginRow: "display:grid; grid-template-columns:104px minmax(0,1fr); gap:12px; align-items:center; padding:9px 16px; border-top:1px solid " + t.borderSoft + ";",
+      fleetOriginText: "font-size:12.5px; font-weight:600; color:" + t.textMute + ";",
       showExecChip: isRunning || isStopping,
       execLabel: isStopping ? "Stopping" : "Running",
       execChip: "display:inline-flex; align-items:center; gap:6px; height:22px; padding:0 10px; border-radius:11px; font-size:12px; font-weight:600; background:" + (isStopping ? (dark ? "rgba(255,167,38,.14)" : "rgba(239,108,0,.08)") : (dark ? "rgba(102,187,106,.14)" : "rgba(46,125,50,.08)")) + "; color:" + (isStopping ? t.warnInk : t.success) + ";",
