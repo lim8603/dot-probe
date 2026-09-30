@@ -156,10 +156,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     // mTLS to the broker when PROBE_TLS_* certs are present (ADR-041), plaintext
-    // otherwise. The fleet's embedded broker requires client certificates when it
-    // runs mTLS (ADR-053), so a cert-configured stack must present a client
-    // identity here — `client_material` reads PROBE_TLS_CA + PROBE_TLS_CLIENT_CERT
-    // / PROBE_TLS_CLIENT_KEY.
+    // otherwise. The fleet's embedded broker takes a robot only with the
+    // certificate issued for that robot (ADR-053): its Organization names the robot,
+    // and the broker opens no topic outside `/tenants/{robot}/`. `client_material`
+    // reads PROBE_TLS_CA + PROBE_TLS_CLIENT_CERT / PROBE_TLS_CLIENT_KEY.
     let tls =
         match probe_tls::client_material().map_err(|e| format!("conduit TLS material: {e}"))? {
             Some(material) => Some(
@@ -213,7 +213,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             Err(e) => {
                 if Instant::now() > deadline {
-                    return Err(format!("broker {host}:{port} never came up: {e}").into());
+                    // The broker answers a certificate it does not take by closing
+                    // the connection, which looks the same from here as no broker.
+                    let hint = if tls.is_some() {
+                        format!(
+                            " — a broker that is up also closes on a certificate that is                              not this robot's own (probe-cert-issue --robot {robot_id})"
+                        )
+                    } else {
+                        String::new()
+                    };
+                    return Err(format!("broker {host}:{port} never came up: {e}{hint}").into());
                 }
                 eprintln!("broker {host}:{port} not ready ({e}); retrying in 500ms");
                 // Of a pair only the active fleet's broker answers: the next

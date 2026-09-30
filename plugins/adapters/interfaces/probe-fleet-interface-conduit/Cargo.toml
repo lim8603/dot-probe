@@ -34,6 +34,16 @@ rustls = { workspace = true }
 # library does not use this — it is the bin's, kept out of the adapter's surface.
 probe-tls = { path = "../../../../core/probe-tls", default-features = false }
 
+# The fleet's seat on a broker embedded in its own process (`ConduitHub`). A
+# feature because it links the broker itself, which a robot never needs.
+# `validate-tenant-prefix` is what makes that broker keep each robot's certificate
+# inside its own topics (ADR-053). It implies `verify-client-cert`, without which
+# rumqttd ignores the client CA and enforces no mTLS at all.
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"], optional = true }
+
+[features]
+embedded-broker = ["dep:rumqttd"]
+
 [build-dependencies]
 tonic-build = { workspace = true }
 
@@ -44,11 +54,10 @@ tonic-build = { workspace = true }
 [dev-dependencies]
 serde_json = { workspace = true }
 # The embeddable MQTT broker the MQTT tests stand up in-process, the way the
-# gRPC tests stand up a loopback tonic server. A real deployment embeds it in
-# the fleet; here it is test-only. `verify-client-cert` makes the broker actually
-# require and verify client certificates when a CA is configured — without it the
-# `capath` is ignored and mTLS would not be enforced (rumqttd defaults it off).
-rumqttd = { workspace = true, features = ["verify-client-cert"] }
+# gRPC tests stand up a loopback tonic server, built as a fleet builds its own.
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }
+# The tests drive the hub, so they build this crate with its broker seat.
+probe-fleet-interface-conduit = { path = ".", features = ["embedded-broker"] }
 # The mTLS tracer issues a throwaway site PKI (CA + server + client leaves) with
 # probe-tls's issuer and builds the rustls configs from it — the same material
 # path the servers use (ADR-041), exercised end to end over MQTT.

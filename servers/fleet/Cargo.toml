@@ -56,11 +56,13 @@ probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-f
 # conduit MQTT transport (ADR-052, ADR-053): the fleet adapter that reaches
 # out-of-process robots through an MQTT broker, plus the embeddable broker
 # itself. The broker runs inside Fleet, on its own thread, when
-# CONDUIT_MQTT_LISTEN is set. `verify-client-cert` keeps the mTLS posture
-# available: rumqttd turns it off by default, and without it client
-# certificates are not enforced.
-probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", optional = true }
-rumqttd = { workspace = true, features = ["verify-client-cert"], optional = true }
+# CONDUIT_MQTT_LISTEN is set, and Fleet reaches it over an in-process link
+# (`embedded-broker`). `validate-tenant-prefix` makes the broker keep each robot's
+# certificate inside its own topics; it implies `verify-client-cert`, which
+# rumqttd turns off by default and without which client certificates are not
+# enforced at all.
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", features = ["embedded-broker"], optional = true }
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"], optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 # Event streaming (ADR-003): the port seam and the Redis driver the
 # `fleet-serve` binary wires, for real-time fanout and the Live Rewind buffer.

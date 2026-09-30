@@ -2920,6 +2920,7 @@ name = "probe-fleet-interface-conduit"
 version = "0.1.0"
 dependencies = [
  "probe-fleet-interface",
+ "probe-fleet-interface-conduit",
  "probe-tls",
  "prost",
  "rumqttc",

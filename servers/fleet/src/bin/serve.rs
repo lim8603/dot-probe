@@ -54,7 +54,7 @@ use std::time::Duration;
 use probe_event_stream::EventStream;
 use probe_event_stream_redis::RedisEventStream;
 use probe_fleet_interface::{Capabilities, capability};
-use probe_fleet_interface_conduit::MqttConduitAdapter;
+use probe_fleet_interface_conduit::ConduitHub;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
@@ -407,12 +407,16 @@ fn nav_caps() -> Capabilities {
 
 /// Embedded conduit MQTT broker (ADR-053), started on its own thread when
 /// `CONDUIT_MQTT_LISTEN` names a bind address (e.g. `0.0.0.0:1883`). Returns the
-/// address the fleet's own adapters dial (see [`broker_dial_addr`]) and whether
-/// mTLS is on, or `None` when conduit MQTT is not configured. Blocks until the broker accepts
-/// connections: an adapter that dialed a not-yet-listening broker would fail its
-/// first connect.
-fn start_conduit_broker()
--> Result<Option<(std::net::SocketAddr, bool)>, Box<dyn std::error::Error + Send + Sync>> {
+/// fleet's link to it, or `None` when conduit MQTT is not configured.
+///
+/// Robots dial the listener; the fleet does not. Under mTLS the broker keeps every
+/// client that dials it inside the topics its certificate names
+/// (`/tenants/{robot}/`), and the fleet needs the topics of all its robots, so it
+/// holds an in-process link the broker leaves unconfined.
+///
+/// Blocks until the broker accepts connections, so a robot told the fleet is up
+/// finds the listener there.
+fn start_conduit_broker() -> Result<Option<ConduitHub>, Box<dyn std::error::Error + Send + Sync>> {
     use std::collections::HashMap;
     let Ok(listen) = std::env::var("CONDUIT_MQTT_LISTEN") else {
         return Ok(None);
@@ -426,8 +430,10 @@ fn start_conduit_broker()
     // the server cert and requires client certs signed by the client CA. rumqttd
     // takes file paths, and a present `capath` requires and verifies client certs
     // only because the `verify-client-cert` feature is on; without it the CA is
-    // silently ignored. Missing material stops startup, except that an
-    // insecure-plaintext build with no cert and key gets a plaintext broker.
+    // silently ignored. `validate-tenant-prefix` on top of it refuses a certificate
+    // that names no robot and any topic outside that robot's own. Missing material
+    // stops startup, except that an insecure-plaintext build with no cert and key
+    // gets a plaintext broker, which confines nobody.
     let broker_tls = broker_tls(
         probe_tls::env_path(probe_tls::ENV_CERT),
         probe_tls::env_path(probe_tls::ENV_KEY),
@@ -468,6 +474,8 @@ fn start_conduit_broker()
         ..Default::default()
     };
     let mut broker = rumqttd::Broker::new(config);
+    // Before `start`, which never returns and takes the broker with it.
+    let hub = ConduitHub::attach(&broker).map_err(|e| format!("conduit MQTT broker: {e}"))?;
     std::thread::spawn(move || {
         if let Err(e) = broker.start() {
             eprintln!("conduit MQTT broker stopped: {e}");
@@ -486,9 +494,13 @@ fn start_conduit_broker()
     }
     println!(
         "conduit MQTT broker (rumqttd) listening on {addr} (CONDUIT_MQTT_LISTEN){}",
-        if tls_on { " [mTLS]" } else { "" }
+        if tls_on {
+            " [mTLS, one certificate per robot]"
+        } else {
+            ""
+        }
     );
-    Ok(Some((dial, tls_on)))
+    Ok(Some(hub))
 }
 
 /// The broker's listener TLS, decided by the same `probe_tls` rule as the gRPC
@@ -527,12 +539,9 @@ fn broker_tls(
     }
 }
 
-/// Where the fleet's own adapters reach a broker bound to `listen`: the bound IP
-/// itself, or loopback of the same family when the bind is unspecified (`0.0.0.0`,
-/// `::`). A broker bound to one interface does not answer on loopback.
-///
-/// Under mTLS the adapter verifies the broker certificate against this IP, so the
-/// certificate's SAN must list it.
+/// Where this host reaches a broker bound to `listen`, to see that it is up: the
+/// bound IP itself, or loopback of the same family when the bind is unspecified
+/// (`0.0.0.0`, `::`). A broker bound to one interface does not answer on loopback.
 fn broker_dial_addr(listen: std::net::SocketAddr) -> std::net::SocketAddr {
     let ip = match listen.ip() {
         std::net::IpAddr::V4(v4) if v4.is_unspecified() => {
@@ -576,43 +585,13 @@ fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + S
 fn wire_conduit_robots(
     runtime: &mut FleetRuntime,
 ) -> Result<Option<ConduitConnector>, Box<dyn std::error::Error + Send + Sync>> {
-    let Some((broker, tls_on)) = start_conduit_broker()? else {
+    let Some(hub) = start_conduit_broker()? else {
         return Ok(None);
     };
-    // The fleet's own adapter dials its embedded broker as a client; under mTLS it
-    // must present a client cert too (the broker requires one, ADR-053).
-    let client_cfg = if tls_on {
-        let material = probe_tls::client_material()
-            .map_err(|e| format!("conduit broker adapter TLS: {e}"))?
-            .ok_or(
-                "conduit mTLS: the embedded broker requires client certs — set \
-                 PROBE_TLS_CA / PROBE_TLS_CLIENT_CERT / PROBE_TLS_CLIENT_KEY so the \
-                 fleet's own adapter can present one",
-            )?;
-        Some(
-            probe_tls::rustls_client_config(&material)
-                .map_err(|e| format!("conduit broker adapter TLS config: {e}"))?,
-        )
-    } else {
-        None
-    };
     let connector: ConduitConnector = Arc::new(move |robot_id| {
-        let adapter = match &client_cfg {
-            Some(cfg) => MqttConduitAdapter::connect_mtls(
-                broker.ip().to_string(),
-                broker.port(),
-                robot_id,
-                nav_caps(),
-                cfg.clone(),
-            ),
-            None => MqttConduitAdapter::connect(
-                broker.ip().to_string(),
-                broker.port(),
-                robot_id,
-                nav_caps(),
-            ),
-        }
-        .map_err(|e| format!("conduit robot {robot_id}: {e}"))?;
+        let adapter = hub
+            .adapter(robot_id, nav_caps())
+            .map_err(|e| format!("conduit robot {robot_id}: {e}"))?;
         Ok(Box::new(adapter) as Box<dyn probe_fleet_interface::FleetInterfacePort>)
     });
     for (i, robot_id) in conduit_robot_ids()?.into_iter().enumerate() {
@@ -621,7 +600,7 @@ fn wire_conduit_robots(
             RobotSession::new(adapter).with_serial_number(format!("CONDUIT-{:02}", i + 1));
         runtime.register_robot(session);
         println!(
-            "conduit robot {robot_id} (CONDUIT-{:02}) connected via broker {broker}",
+            "conduit robot {robot_id} (CONDUIT-{:02}) channel open on the embedded broker",
             i + 1
         );
     }

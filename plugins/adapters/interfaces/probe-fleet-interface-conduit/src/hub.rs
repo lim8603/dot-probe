@@ -1,0 +1,343 @@
+//! The fleet's seat on a broker embedded in its own process.
+//!
+//! A broker that keeps each robot inside the topics of its certificate
+//! (`/tenants/{robot}/`) applies that rule to every client that dials it, and the
+//! fleet has to reach the topics of all its robots. So the fleet does not dial its
+//! own broker: it holds an in-process link, which the broker leaves unconfined
+//! because it never crossed the listener. One link serves every robot, and one
+//! thread hands what arrives on it to the adapter of the robot the topic names.
+//! See ADR-053.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+
+use probe_fleet_interface::FleetInterfacePort;
+use probe_fleet_interface::error::AdapterError;
+use probe_fleet_interface::state::{RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
+use prost::Message as _;
+use rumqttd::local::{LinkRx, LinkTx};
+use rumqttd::{Broker, Notification};
+use uuid::Uuid;
+
+use crate::{
+    ack_topic, await_ack, cmd_topic, from_pb_state, pb, state_topic, tenant, to_pb_dispatch,
+};
+
+/// The client id of the fleet's link, as the broker's logs name it.
+const LINK_ID: &str = "conduit-hub";
+
+/// The fleet's in-process link to its embedded broker, shared by the adapters of
+/// every robot on it.
+#[derive(Clone)]
+pub struct ConduitHub {
+    inner: Arc<Inner>,
+}
+
+/// Lock order: `routes`, then `tx`.
+struct Inner {
+    /// The sending half of the link. The router takes what is pushed here in order,
+    /// so a subscription pushed before a dispatch is in place before the robot can
+    /// answer that dispatch.
+    tx: Mutex<LinkTx>,
+    /// Where a robot's reports go, by tenant.
+    routes: Mutex<HashMap<String, Route>>,
+}
+
+struct Route {
+    /// The adapter this route feeds. A robot connected again gets a new adapter
+    /// while the old one may still be alive; only the owner takes the route down.
+    owner: Uuid,
+    robot_id: Uuid,
+    state: mpsc::Sender<RobotStateUpdated>,
+    ack: mpsc::Sender<pb::DispatchAck>,
+}
+
+impl std::fmt::Debug for ConduitHub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConduitHub").finish_non_exhaustive()
+    }
+}
+
+impl ConduitHub {
+    /// Links to `broker` and starts handing its robots' reports to their adapters.
+    ///
+    /// Call it before [`Broker::start`]: `start` never returns, so the broker is out
+    /// of reach afterwards.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if the broker refuses the link or the
+    /// routing thread cannot start.
+    pub fn attach(broker: &Broker) -> Result<Self, AdapterError> {
+        let (tx, rx) = broker.link(LINK_ID).map_err(link_lost)?;
+        let inner = Arc::new(Inner {
+            tx: Mutex::new(tx),
+            routes: Mutex::new(HashMap::new()),
+        });
+        let routing = Arc::clone(&inner);
+        std::thread::Builder::new()
+            .name(LINK_ID.to_owned())
+            .spawn(move || route(rx, &routing))
+            .map_err(|e| AdapterError::NotConnected(format!("hub thread: {e}")))?;
+        Ok(Self { inner })
+    }
+
+    /// Opens the conduit channel to one robot: its state and ack topics are
+    /// subscribed before this returns, so the robot's retained state reaches the
+    /// adapter and no ack of a dispatch that follows can be missed.
+    ///
+    /// Like the dialing adapters, always declares
+    /// [`capability::FULL_FIDELITY_STATE`] on top of `extra_caps`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError::NotConnected`] if the broker is gone.
+    pub fn adapter(
+        &self,
+        robot_id: Uuid,
+        extra_caps: Capabilities,
+    ) -> Result<HubConduitAdapter, AdapterError> {
+        let adapter_id = Uuid::new_v4();
+        let (state_tx, state_rx) = mpsc::channel();
+        let (ack_tx, ack_rx) = mpsc::channel();
+
+        {
+            // The routes stay locked until the subscriptions are pushed, so an older
+            // adapter of the same robot going away cannot take them down in between.
+            // The route goes in first: the retained state arrives as soon as the
+            // subscription lands, and a report with no route is dropped.
+            let mut routes = self.inner.routes();
+            routes.insert(
+                tenant(robot_id),
+                Route {
+                    owner: adapter_id,
+                    robot_id,
+                    state: state_tx,
+                    ack: ack_tx,
+                },
+            );
+            let mut tx = self.inner.tx();
+            // The broker serves a retained message when a filter is first subscribed,
+            // not when a filter the link already holds is subscribed again. A robot
+            // whose channel is opened a second time would miss its last state, so the
+            // filters are dropped first.
+            for topic in [state_topic(robot_id), ack_topic(robot_id)] {
+                tx.unsubscribe(topic.clone()).map_err(link_lost)?;
+                tx.subscribe(topic).map_err(link_lost)?;
+            }
+        }
+
+        let mut capabilities = extra_caps;
+        capabilities.add(capability::FULL_FIDELITY_STATE);
+        Ok(HubConduitAdapter {
+            adapter_id,
+            robot_id,
+            capabilities,
+            hub: Arc::clone(&self.inner),
+            state_rx: Mutex::new(Some(state_rx)),
+            // Task progress rides the state stream (`executing_task`,
+            // `completed_tasks`), so this port never emits separate task events.
+            event_rx: Mutex::new(Some(mpsc::channel().1)),
+            ack_rx: Mutex::new(ack_rx),
+        })
+    }
+}
+
+impl Inner {
+    fn tx(&self) -> std::sync::MutexGuard<'_, LinkTx> {
+        self.tx.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn routes(&self) -> std::sync::MutexGuard<'_, HashMap<String, Route>> {
+        self.routes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Hands one publish to the adapter of the robot its topic names.
+    ///
+    /// The robot is taken from the topic and never from the payload: the broker tied
+    /// the topic to the sender's certificate, and nothing vouches for an id a robot
+    /// writes into its own report.
+    fn deliver(&self, topic: &[u8], payload: &[u8]) {
+        let Some((tenant, leaf)) = std::str::from_utf8(topic)
+            .ok()
+            .and_then(|t| t.strip_prefix("/tenants/"))
+            .and_then(|t| t.split_once("/conduit/"))
+        else {
+            return;
+        };
+        let routes = self.routes();
+        let Some(route) = routes.get(tenant) else {
+            return;
+        };
+        match leaf {
+            "state" => {
+                if let Ok(msg) = pb::RobotState::decode(payload) {
+                    let mut state = from_pb_state(&msg);
+                    state.robot_id = route.robot_id;
+                    let _ = route.state.send(state);
+                }
+            }
+            "ack" => {
+                if let Ok(ack) = pb::DispatchAck::decode(payload) {
+                    let _ = route.ack.send(ack);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The error of a link whose broker is gone.
+fn link_lost(e: impl std::fmt::Display) -> AdapterError {
+    AdapterError::NotConnected(format!("broker link: {e}"))
+}
+
+/// Routes what the broker forwards to the link until the broker goes away.
+fn route(mut rx: LinkRx, inner: &Inner) {
+    loop {
+        match rx.recv() {
+            Ok(Some(Notification::Forward(forward))) => {
+                inner.deliver(&forward.publish.topic, &forward.publish.payload);
+            }
+            // The router stops feeding a link whose buffer filled up until the link
+            // says it is ready again.
+            Ok(Some(Notification::Unschedule)) => {
+                if rx.ready().is_err() {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+/// A conduit robot adapter on the fleet's own embedded broker —
+/// [`FleetInterfacePort`] over the [`ConduitHub`] link instead of a dialed
+/// connection.
+pub struct HubConduitAdapter {
+    adapter_id: Uuid,
+    robot_id: Uuid,
+    capabilities: Capabilities,
+    hub: Arc<Inner>,
+    state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
+    event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
+    /// Dispatch acks the hub routes here. The `Mutex` keeps the adapter `Sync`
+    /// (an `mpsc::Receiver` is not).
+    ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
+}
+
+impl std::fmt::Debug for HubConduitAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubConduitAdapter")
+            .field("adapter_id", &self.adapter_id)
+            .field("robot_id", &self.robot_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for HubConduitAdapter {
+    fn drop(&mut self) {
+        let key = tenant(self.robot_id);
+        let mut routes = self.hub.routes();
+        if routes.get(&key).is_some_and(|r| r.owner == self.adapter_id) {
+            routes.remove(&key);
+            let mut tx = self.hub.tx();
+            let _ = tx.unsubscribe(state_topic(self.robot_id));
+            let _ = tx.unsubscribe(ack_topic(self.robot_id));
+        }
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "one-shot receiver handles behind a Mutex<Option<_>>: a poisoned lock means a thread panicked while taking or draining them, and the adapter has no consistent stream left to hand back. The trait's error type describes transport faults, not that."
+)]
+impl FleetInterfacePort for HubConduitAdapter {
+    fn adapter_id(&self) -> Uuid {
+        self.adapter_id
+    }
+
+    fn robot_id(&self) -> Uuid {
+        self.robot_id
+    }
+
+    fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
+        let payload = to_pb_dispatch(task).encode_to_vec();
+        // The link hands the publish to the router in memory; the broker delivers
+        // it at the quality of service the robot subscribed with.
+        self.hub
+            .tx()
+            .publish(cmd_topic(self.robot_id), payload)
+            .map_err(link_lost)?;
+        await_ack(&self.ack_rx.lock().expect("poisoned"), task.task_id)
+    }
+
+    fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
+        // The contract has no interrupt message yet: interrupts are acknowledged and
+        // not forwarded to the robot.
+        Ok(AdapterAck::Accepted)
+    }
+
+    fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
+        self.state_rx
+            .lock()
+            .expect("poisoned")
+            .take()
+            .expect("subscribe_state called twice (exactly-once contract)")
+    }
+
+    fn subscribe_events(&self) -> mpsc::Receiver<RobotTaskEvent> {
+        self.event_rx
+            .lock()
+            .expect("poisoned")
+            .take()
+            .expect("subscribe_events called twice (exactly-once contract)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_broker::{self, await_state, raw_client};
+    use std::time::Duration;
+
+    /// The broker stops feeding a link whose buffer filled up until the link says
+    /// it is ready again; a hub that never said so would go deaf after one burst.
+    #[test]
+    fn a_link_buffer_that_filled_up_does_not_leave_the_hub_deaf() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        let states = adapter.subscribe_state();
+
+        // Holding the routes stalls the routing thread on the first report, so the
+        // rest of the burst piles up in the link until the broker stops feeding it.
+        let stalled = hub.inner.routes();
+        let (client, _seen) = raw_client("burst", port, None);
+        for x in 0..1000_u32 {
+            let report = pb::RobotState {
+                robot_id: robot_id.to_string(),
+                x: f64::from(x),
+                ..Default::default()
+            };
+            client
+                .publish(
+                    state_topic(robot_id),
+                    rumqttc::QoS::AtLeastOnce,
+                    false,
+                    report.encode_to_vec(),
+                )
+                .unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        drop(stalled);
+
+        await_state(&states, "from the end of the burst", |s| s.x >= 999.0);
+    }
+}
