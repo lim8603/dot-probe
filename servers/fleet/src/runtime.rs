@@ -24,7 +24,7 @@
 //! robot, and an async-native push port removes the bridge entirely but changes
 //! the port contract (ADR-001/006).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -57,31 +57,39 @@ pub const DEFAULT_ACK_TIMEOUT_MS: u64 = 50;
 
 /// How long a tick waits for the ledger to hold what its robot commands carry
 /// out. A ledger that commits in time costs a few ms; one that does not holds
-/// the commands back to a later tick instead of stalling the loop.
+/// the commands back to a later tick instead of stalling the loop, and is not
+/// waited on again until it has caught up.
 pub const DISPATCH_COMMIT_WAIT: Duration = Duration::from_millis(250);
 
 /// What a tick waits on before it sends robot commands: the ledger holding the
 /// tick's decision (ADR-077 Amendment 2).
 pub trait DispatchGate: Send {
-    /// Hand over `rows` and wait up to `within` for them to be durable. `None`
-    /// when they were not in time; otherwise the orders whose rows are refused
-    /// for good, which stay out.
+    /// Whether the ledger holds everything handed over before now.
+    fn keeps_up(&self) -> bool;
+
+    /// Hand over `rows` and wait up to `within` for them to be durable.
+    /// Returns the orders whose row the ledger does not hold: not written in
+    /// time, or refused for good.
     fn settle(
         &mut self,
         rows: Vec<crate::fleet_core::OrderLedgerRow>,
         within: Duration,
-    ) -> impl std::future::Future<Output = Option<Arc<std::collections::HashSet<Uuid>>>> + Send;
+    ) -> impl std::future::Future<Output = HashSet<Uuid>> + Send;
 }
 
 /// The gate of a fleet without a ledger: there is none to wait on.
 enum NoGate {}
 
 impl DispatchGate for NoGate {
+    fn keeps_up(&self) -> bool {
+        match *self {}
+    }
+
     async fn settle(
         &mut self,
         _: Vec<crate::fleet_core::OrderLedgerRow>,
         _: Duration,
-    ) -> Option<Arc<std::collections::HashSet<Uuid>>> {
+    ) -> HashSet<Uuid> {
         match *self {}
     }
 }
@@ -1900,29 +1908,36 @@ impl FleetRuntime {
     }
 
     /// Which of `dispatches` wait for a later tick because `ledger` does not
-    /// hold their order yet. Tasks of no order never wait.
+    /// hold their order yet. Tasks of no order never wait, and a tick with
+    /// none but those does not wait on the ledger at all.
+    ///
+    /// A ledger that did not commit in time is given no second wait until it
+    /// has caught up: waiting on every tick would stretch the tick period for
+    /// as long as the ledger is away. Its held tasks go out on the tick that
+    /// finds their order written.
     async fn held_back<G: DispatchGate>(
         &mut self,
         ledger: Option<&mut G>,
         dispatches: &[crate::fleet_core::DispatchIntent],
     ) -> Vec<bool> {
-        let settled = match ledger {
-            Some(ledger) if !dispatches.is_empty() => Some(
-                ledger
-                    .settle(self.order_ledger_rows(), DISPATCH_COMMIT_WAIT)
-                    .await,
-            ),
-            _ => None,
-        };
-        let held: Vec<bool> = dispatches
+        let orders: Vec<Option<Uuid>> = dispatches
             .iter()
-            .map(
-                |intent| match (&settled, self.core.order_of_task(intent.task_uuid)) {
-                    (Some(None), Some(_)) => true,
-                    (Some(Some(refused)), Some(order)) => refused.contains(&order),
-                    _ => false,
-                },
-            )
+            .map(|intent| self.core.order_of_task(intent.task_uuid))
+            .collect();
+        let unwritten = match ledger {
+            Some(ledger) if orders.iter().any(Option::is_some) => {
+                let within = if self.dispatch_held && !ledger.keeps_up() {
+                    Duration::ZERO
+                } else {
+                    DISPATCH_COMMIT_WAIT
+                };
+                ledger.settle(self.order_ledger_rows(), within).await
+            }
+            _ => HashSet::new(),
+        };
+        let held: Vec<bool> = orders
+            .iter()
+            .map(|order| order.is_some_and(|order| unwritten.contains(&order)))
             .collect();
         let holding = held.contains(&true);
         if holding != self.dispatch_held {

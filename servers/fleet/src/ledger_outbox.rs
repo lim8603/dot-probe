@@ -125,13 +125,22 @@ impl HostInterfacePort for LedgerHost {
     }
 }
 
+/// An order's snapshot as it was last sent to the writer.
+#[derive(Clone, Copy)]
+struct Sent {
+    /// Content hash of the snapshot.
+    digest: u64,
+    /// The tick it was sent in: the ledger holds it once that tick is marked.
+    tick: u64,
+}
+
 /// The tick loop's side of the writer: offers order snapshots and forwards the
 /// ones that changed since they were last sent.
 pub struct OutboxHandle {
     tx: mpsc::UnboundedSender<Message>,
     backlog: Arc<AtomicUsize>,
-    /// Content hash of the snapshot last sent, per order.
-    sent: HashMap<Uuid, u64>,
+    /// The snapshot last sent, per order.
+    sent: HashMap<Uuid, Sent>,
     /// Finished orders whose final snapshot the writer committed.
     committed: mpsc::UnboundedReceiver<Uuid>,
     /// Ticks ended so far.
@@ -175,13 +184,15 @@ impl OutboxHandle {
     /// the tick's end: what was reported and offered up to here may commit.
     /// Orders no longer offered are forgotten. Returns the tick's number.
     pub fn offer(&mut self, rows: Vec<OrderLedgerRow>) -> u64 {
+        let tick = self.ticks + 1;
         let mut seen = HashMap::with_capacity(rows.len());
         for row in rows {
             let digest = digest(&row);
-            seen.insert(row.order_id, digest);
-            if self.sent.get(&row.order_id) == Some(&digest) {
+            if let Some(sent) = self.sent.get(&row.order_id).filter(|s| s.digest == digest) {
+                seen.insert(row.order_id, *sent);
                 continue;
             }
+            seen.insert(row.order_id, Sent { digest, tick });
             self.backlog.fetch_add(1, Ordering::Relaxed);
             if self.tx.send(Message::Row(Box::new(row))).is_err() {
                 tracing::warn!("order ledger writer stopped; order snapshots are not recorded");
@@ -189,33 +200,44 @@ impl OutboxHandle {
             }
         }
         self.sent = seen;
-        self.ticks += 1;
-        let _ = self.tx.send(Message::TickEnd(self.ticks));
-        self.ticks
+        self.ticks = tick;
+        let _ = self.tx.send(Message::TickEnd(tick));
+        tick
+    }
+
+    /// Whether the ledger holds every tick offered so far.
+    #[must_use]
+    pub fn keeps_up(&self) -> bool {
+        self.marks.borrow().tick >= self.ticks
     }
 
     /// [`offer`](Self::offer) `rows`, then wait up to `within` for the ledger
-    /// to hold them. `None` when it did not in time; otherwise the orders it
-    /// refuses to write, whose rows are not in it.
-    pub async fn settle(
-        &mut self,
-        rows: Vec<OrderLedgerRow>,
-        within: Duration,
-    ) -> Option<Arc<HashSet<Uuid>>> {
+    /// to hold them. Returns the orders among them it does not hold: those
+    /// whose snapshot changed after the last tick it wrote, and those it
+    /// refuses to write. An order whose snapshot has not changed since a
+    /// written tick is held, however far behind the writer is with the rest.
+    pub async fn settle(&mut self, rows: Vec<OrderLedgerRow>, within: Duration) -> HashSet<Uuid> {
         let tick = self.offer(rows);
-        match tokio::time::timeout(within, self.marks.wait_for(|c| c.tick >= tick)).await {
-            Ok(Ok(committed)) => Some(Arc::clone(&committed.held)),
-            _ => None,
-        }
+        let _ = tokio::time::timeout(within, self.marks.wait_for(|c| c.tick >= tick)).await;
+        let committed = self.marks.borrow();
+        self.sent
+            .iter()
+            .filter(|(order, sent)| sent.tick > committed.tick || committed.held.contains(order))
+            .map(|(order, _)| *order)
+            .collect()
     }
 }
 
 impl crate::runtime::DispatchGate for OutboxHandle {
+    fn keeps_up(&self) -> bool {
+        OutboxHandle::keeps_up(self)
+    }
+
     fn settle(
         &mut self,
         rows: Vec<OrderLedgerRow>,
         within: Duration,
-    ) -> impl std::future::Future<Output = Option<Arc<HashSet<Uuid>>>> + Send {
+    ) -> impl std::future::Future<Output = HashSet<Uuid>> + Send {
         OutboxHandle::settle(self, rows, within)
     }
 }
@@ -735,5 +757,61 @@ mod tests {
         assert!(patch.terminal);
         assert_eq!(patch.end_reason.as_deref(), Some("task_failed"));
         assert!(patch.payload_location.is_some());
+    }
+
+    /// A handle whose writer is the test: what it sends, and the marks to move.
+    fn handle() -> (
+        OutboxHandle,
+        mpsc::UnboundedReceiver<Message>,
+        watch::Sender<Committed>,
+    ) {
+        let (tx, sent) = mpsc::unbounded_channel();
+        let (_, committed) = mpsc::unbounded_channel();
+        let (marks_tx, marks) = watch::channel(Committed::default());
+        let outbox = OutboxHandle {
+            tx,
+            backlog: Arc::new(AtomicUsize::new(0)),
+            sent: HashMap::new(),
+            committed,
+            ticks: 0,
+            marks,
+        };
+        (outbox, sent, marks_tx)
+    }
+
+    fn row(order_id: Uuid, record: &str) -> OrderLedgerRow {
+        OrderLedgerRow {
+            order_id,
+            external_id: String::new(),
+            source: OrderSource::OrderSimulator,
+            state: crate::order::OrderState::Processing,
+            cancel_kind: None,
+            record: serde_json::json!(record),
+            missions: serde_json::json!([]),
+            bindings: serde_json::json!({}),
+        }
+    }
+
+    /// An order is held back while the ledger lacks its latest snapshot and no
+    /// longer: one whose snapshot is written is free even when the writer is
+    /// behind with another's, and one the ledger refuses stays out.
+    #[tokio::test]
+    async fn an_order_is_unwritten_until_its_own_snapshot_is_in() {
+        let (mut outbox, _sent, marks) = handle();
+        let (steady, changing) = (Uuid::new_v4(), Uuid::new_v4());
+        let rows = |changing_record| vec![row(steady, "a"), row(changing, changing_record)];
+
+        let unwritten = outbox.settle(rows("a"), Duration::ZERO).await;
+        assert_eq!(unwritten, HashSet::from([steady, changing]));
+        assert!(!outbox.keeps_up());
+
+        mark(&marks, 1, HashSet::new());
+        assert!(outbox.keeps_up());
+        let unwritten = outbox.settle(rows("b"), Duration::ZERO).await;
+        assert_eq!(unwritten, HashSet::from([changing]));
+
+        mark(&marks, 2, HashSet::from([steady]));
+        let unwritten = outbox.settle(rows("b"), Duration::ZERO).await;
+        assert_eq!(unwritten, HashSet::from([steady]));
     }
 }

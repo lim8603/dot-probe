@@ -1337,3 +1337,49 @@ async fn a_task_reaches_a_robot_only_once_the_ledger_holds_it() {
     );
     rt.shutdown().await;
 }
+
+/// A ledger that has fallen behind is waited on once, not on every tick: the
+/// task stays held back while the ticks after keep their period (ADR-077
+/// Amendment 2).
+#[tokio::test]
+async fn a_ledger_that_is_away_costs_the_tick_one_wait() {
+    use probe_fleet_server::runtime::DISPATCH_COMMIT_WAIT;
+
+    let Some((url, _)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let proxied = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+    proxy.cut();
+
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
+    let mut rt = runtime(true);
+    rt.set_host(Box::new(port));
+    for _ in 0..5 {
+        rt.tick_gated(Some(&mut outbox)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    host.submit(probe_host_interface::HostOrder::new(
+        external_id(),
+        "A",
+        "B",
+        "tote",
+    ));
+
+    let mut took = Vec::new();
+    for _ in 0..8 {
+        let began = std::time::Instant::now();
+        let report = rt.tick_gated(Some(&mut outbox)).await;
+        took.push(began.elapsed());
+        assert_eq!(report.dispatched, 0, "the ledger is away");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let waited = took.iter().filter(|t| **t >= DISPATCH_COMMIT_WAIT).count();
+    assert_eq!(waited, 1, "one tick waits for the ledger: {took:?}");
+    rt.shutdown().await;
+}
