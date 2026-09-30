@@ -126,6 +126,90 @@ pub fn new_leaf(
         );
     }
 
+    let sans = if kind == LeafKind::Server {
+        hosts.to_vec()
+    } else {
+        Vec::new()
+    };
+    let mut params = CertificateParams::new(sans)
+        .context("a host entry is not usable as a subject alternative name")?;
+    if kind == LeafKind::SolutionClient {
+        params.subject_alt_names.push(SanType::URI(
+            crate::ROLE_SOLUTION
+                .try_into()
+                .context("the role is not an IA5 string")?,
+        ));
+    }
+    params
+        .distinguished_name
+        .push(DnType::CommonName, kind.common_name());
+
+    sign_leaf(ca_cert_pem, ca_key_pem, params, kind.usage(), days)
+}
+
+/// The broker tenant of a robot: its UUID as 32 lowercase hex digits.
+///
+/// The conduit broker takes only alphanumeric tenant ids, so the hyphens of the usual
+/// spelling go.
+///
+/// # Errors
+/// `robot_id` is not a UUID.
+pub fn robot_tenant(robot_id: &str) -> anyhow::Result<String> {
+    let tenant: String = robot_id
+        .trim()
+        .chars()
+        .filter(|c| *c != '-')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if tenant.len() != 32 || !tenant.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("`{robot_id}` is not a robot id — expected a UUID");
+    }
+    Ok(tenant)
+}
+
+/// Issues the client certificate of one robot, naming its broker tenant as the subject
+/// Organization.
+///
+/// Every site service shares the CA, so a CA signature alone would let any robot read and
+/// write the topics of every other. The conduit broker reads the Organization of a client
+/// certificate and keeps the connection inside `/tenants/{organization}/`; a certificate
+/// without one is refused. The tenant is [`robot_tenant`] of `robot_id`.
+///
+/// # Errors
+/// `robot_id` is not a UUID, the CA PEM is malformed, or signing fails.
+pub fn new_robot_leaf(
+    ca_cert_pem: &str,
+    ca_key_pem: &str,
+    robot_id: &str,
+    days: u32,
+) -> anyhow::Result<Issued> {
+    let tenant = robot_tenant(robot_id)?;
+    let mut params = CertificateParams::new(Vec::<String>::new())
+        .context("cannot build the robot certificate parameters")?;
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "Probe Robot");
+    params
+        .distinguished_name
+        .push(DnType::OrganizationName, tenant);
+
+    sign_leaf(
+        ca_cert_pem,
+        ca_key_pem,
+        params,
+        ExtendedKeyUsagePurpose::ClientAuth,
+        days,
+    )
+}
+
+/// Signs `params` as a leaf under the CA, for one extended key usage.
+fn sign_leaf(
+    ca_cert_pem: &str,
+    ca_key_pem: &str,
+    mut params: CertificateParams,
+    usage: ExtendedKeyUsagePurpose,
+    days: u32,
+) -> anyhow::Result<Issued> {
     let ca_key = KeyPair::from_pem(ca_key_pem).context("CA key is not a valid PEM key pair")?;
     // rcgen signs with whatever key it is given; a mismatched key yields a leaf
     // no verifier accepts.
@@ -140,29 +224,11 @@ pub fn new_leaf(
     let issuer = Issuer::from_ca_cert_pem(ca_cert_pem, ca_key)
         .context("CA certificate is not a valid PEM certificate")?;
 
-    let sans = if kind == LeafKind::Server {
-        hosts.to_vec()
-    } else {
-        Vec::new()
-    };
-    let mut params = CertificateParams::new(sans)
-        .context("a host entry is not usable as a subject alternative name")?;
     let (not_before, not_after) = validity(days)?;
-    if kind == LeafKind::SolutionClient {
-        params.subject_alt_names.push(SanType::URI(
-            crate::ROLE_SOLUTION
-                .try_into()
-                .context("the role is not an IA5 string")?,
-        ));
-    }
-
-    params
-        .distinguished_name
-        .push(DnType::CommonName, kind.common_name());
     params.use_authority_key_identifier_extension = true;
     params.key_usages.push(KeyUsagePurpose::DigitalSignature);
     params.key_usages.push(KeyUsagePurpose::KeyEncipherment);
-    params.extended_key_usages.push(kind.usage());
+    params.extended_key_usages.push(usage);
     params.not_before = not_before;
     params.not_after = not_after;
 
@@ -298,6 +364,58 @@ mod tests {
         crate::rustls_server_config(&material).expect("issued material must build a server config");
 
         assert!(!client.cert_pem.is_empty());
+    }
+
+    /// The first Organization of the certificate's subject, as the broker reads it.
+    fn organization(pem: &str) -> Option<String> {
+        let (_, block) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).expect("PEM");
+        let cert = block.parse_x509().expect("X.509");
+        cert.subject()
+            .iter_organization()
+            .next()
+            .map(|org| org.as_str().expect("printable").to_owned())
+    }
+
+    #[test]
+    fn a_robot_certificate_names_its_tenant_as_the_organization() {
+        let ca = new_ca("test", 365).unwrap();
+        let robot = new_robot_leaf(
+            &ca.cert_pem,
+            &ca.key_pem,
+            "3F2A1B4C-5D6E-4F70-8A9B-0C1D2E3F4A5B",
+            30,
+        )
+        .unwrap();
+
+        assert_eq!(
+            organization(&robot.cert_pem).as_deref(),
+            Some("3f2a1b4c5d6e4f708a9b0c1d2e3f4a5b"),
+            "the tenant is the id without hyphens, in lower case"
+        );
+        verify_chain(&ca, &robot, LeafKind::Client).expect("a robot leaf is a client certificate");
+    }
+
+    #[test]
+    fn the_shared_client_certificate_names_no_tenant() {
+        let ca = new_ca("test", 365).unwrap();
+        let client = new_leaf(&ca.cert_pem, &ca.key_pem, LeafKind::Client, &[], 30).unwrap();
+        assert_eq!(organization(&client.cert_pem), None);
+    }
+
+    #[test]
+    fn a_robot_certificate_is_refused_for_an_id_that_is_not_a_uuid() {
+        let ca = new_ca("test", 365).unwrap();
+        for id in [
+            "",
+            "AMR-07",
+            "3f2a1b4c5d6e4f708a9b0c1d2e3f4a5",
+            "3f2a1b4c/5d6e4f708a9b0c1d2e3f4a5b",
+        ] {
+            let err = new_robot_leaf(&ca.cert_pem, &ca.key_pem, id, 30)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("not a robot id"), "{id:?}: {err}");
+        }
     }
 
     #[test]
