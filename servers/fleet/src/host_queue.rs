@@ -31,7 +31,7 @@ const STATUS_BUFFER: usize = 256;
 
 /// How many finished orders keep their status here.
 ///
-/// A bound on memory, sized well above [`STATUS_BUFFER`] so that a subscriber
+/// A bound on memory, sized well above the status broadcast buffer so that a subscriber
 /// which lagged by a buffer's worth still finds every order that finished in
 /// the reports it missed when it re-reads the snapshot.
 pub const FINISHED_KEPT: usize = 1024;
