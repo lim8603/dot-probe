@@ -77,7 +77,7 @@
 
 | 영역 | 기술 | 버전/사양 | 선정 근거 | 비고 |
 |------|------|----------|----------|------|
-| 기본 프로토콜 | VDA5050 over MQTT | 3.0 | 산업 표준, AGV/AMR | CON-007. **📌 현재 타입/매핑 초안만(probe-fleet-interface-vda5050) — MQTT I/O 미구현, 실기능 = TASK-142** |
+| 기본 프로토콜 | VDA5050 over MQTT | 3.0 이상 | 산업 표준, AGV/AMR | CON-007. **3.0 이상만 지원한다 — 2.x 호환 경로를 만들지 않는다(Master #233).** **📌 현재 타입/매핑 초안만(probe-fleet-interface-vda5050) — MQTT I/O 미구현, 실기능 = TASK-142** |
 | 확장 프로토콜 | ROS2 | | 선택적 지원 | Protocol Adapter로 추가 |
 | 커스텀 프로토콜 | Custom Adapter | | 벤더별 커스텀 | Protocol Adapter로 추가 |
 
