@@ -490,6 +490,13 @@ probe/v3/fleet-b/HD-AMR-0051/connection
 - serialNumber → robotId(UUID) 매핑은 시스템 내부 DB에서 관리
 - manufacturer, serialNumber는 VDA5050 메시지 헤더에도 포함되어 메시지 수준 식별 가능
 
+> **#233 (ADR-053 Amendment 1) 과의 접점 — 전송 구현(TASK-142) 때 이 절을 개정한다.** 관제의 내장 브로커는
+> 로봇이 쓰는 모든 토픽의 **맨 앞**이 `/tenants/{로봇 id}/` 이기를 요구한다(로봇 id = 인증서의 Organization ·
+> rumqttd 는 고치지 않는다). 위 구조 앞에 그 접두가 붙는 형태(`/tenants/{로봇 id}/probe/v3/{fleetId}/{serialNumber}/{topic}`)
+> 가 된다. 이 절이 정해진 뒤로 브로커가 관제마다 하나가 되었으므로(ADR-053) `fleetId` 자리의 원래 목적
+> (한 브로커 안의 관제 구분)은 브로커 경계가 이미 맡고 있다 — 자리를 남길지는 TASK-142 에서 정한다.
+> 모든 로봇이 함께 구독하는 `broadcast/worldSync` 는 로봇마다 제 테넌트 아래로 관제가 나눠 발행하는 형태가 된다.
+
 ### 4.2 토픽 목록
 
 #### VDA5050 표준 토픽 (8종)
