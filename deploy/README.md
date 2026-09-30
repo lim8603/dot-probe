@@ -107,9 +107,18 @@ powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Al
 ```
 
 `-Conduit` runs the broker over **mTLS** by default (ADR-053): the embedded broker
-requires client certificates, and the fleet's adapter and the `conduit-robot` each
-present one (`deploy/certs`). Pass `-Plaintext` for the cert-free loop. The fleet
-assigns a task to the
+requires a client certificate and keeps each robot to the topics of the robot its
+certificate names (`/tenants/<robot id>/…`). The `conduit-robot` presents its own
+certificate, `deploy/certs/robot-<id>.crt` — the shared `client.crt` names no robot
+and is refused. Issue it once under the existing CA:
+
+```powershell
+cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot 11111111-1111-1111-1111-111111111111
+```
+
+The fleet presents nothing: it reaches its own broker in-process, not through the
+listener. Pass `-Plaintext` for the cert-free loop, where the broker confines
+nobody. The fleet assigns a task to the
 robot; it acks accept and reports the task as executing (cmd/ack/state topics) —
 watch `storages/local-stack/conduit-robot.log`. The minimal robot does **not**
 drive tasks to completion, which is why conduit mode does not run order-sim
@@ -122,10 +131,12 @@ Fleet WS; run the console against this fleet (`cd client; npm run dev`, log in
 (slice C). The fixed demo robot starts at a world node (14, 30) so its first
 route plans.
 
-To point the robots at a broker outside the fleet, or run more than one robot,
-drive the binaries directly with `CONDUIT_MQTT_LISTEN` / `CONDUIT_MQTT_ROBOTS`
-(fleet) and `CONDUIT_ROBOT_ID` / `CONDUIT_BROKER_HOST` / `CONDUIT_BROKER_PORT`
-(each `conduit-robot`); broker placement is config-switchable (ADR-053).
+To run more than one robot, drive the binaries directly with
+`CONDUIT_MQTT_LISTEN` / `CONDUIT_MQTT_ROBOTS` (fleet) and `CONDUIT_ROBOT_ID` /
+`CONDUIT_BROKER_HOST` / `CONDUIT_BROKER_PORT` (each `conduit-robot`), and give each
+robot its own certificate (`probe-cert-issue --robot <id>`, repeatable). A robot
+that reaches for another robot's topic is disconnected by the broker, and the
+fleet log names the client and the topic.
 
 > **Ephemeral-port note (ADR-057, F1 resolved #173):** every listener this stack
 > binds now sits below **every OS's** dynamic range — Linux `32768–60999`,
@@ -563,7 +574,7 @@ cargo run -p probe-tls --bin probe-cert-issue -- \
 | `PROBE_TLS_CERT` / `PROBE_TLS_KEY` | 수신하는 모든 프로세스 | 이 서버의 신원 |
 | `PROBE_TLS_CLIENT_CA` | **Fleet** | 있으면 gRPC 가 **클라이언트 인증서를 요구**한다(mTLS, B30) |
 | `PROBE_TLS_CA` | Solution · order-sim | 상대 서버를 검증할 CA |
-| `PROBE_TLS_CLIENT_CERT` / `PROBE_TLS_CLIENT_KEY` | Solution · order-sim · 로봇 | 우리가 제시할 서비스 신원 — **Solution 은 `solution-client.crt`**(아래) |
+| `PROBE_TLS_CLIENT_CERT` / `PROBE_TLS_CLIENT_KEY` | Solution · order-sim · 로봇 | 우리가 제시할 서비스 신원 — **Solution 은 `solution-client.crt`** · **로봇은 저마다 `robot-<id>.crt`**(아래) |
 
 Fleet 의 **WebSocket** 은 클라이언트 인증서를 요구하지 않는다 — 브라우저가 닿는
 표면이고, 운영자 신원은 서브프로토콜의 액세스 토큰(ADR-029)이 진다. TLS 는 바로
@@ -599,6 +610,21 @@ order-sim 은 같은 자리에 `client.crt` / `client.key` 를 준다.
 등록(`Enroll` · 가져오기 포함)을 **Solution 역할을 적은 인증서**(`solution-client.crt` —
 URI SAN `urn:probe:role:solution`)에서만 받는다(ADR-047 Am.2). 옛 발급분에는 이 파일이
 없으니 `probe-cert-issue --reissue` 로 잎사귀를 다시 발급한다.
+
+**로봇의 인증서도 로봇마다 따로다.** 관제의 conduit 브로커는 접속한 인증서의
+Organization 을 읽어 그 로봇의 토픽(`/tenants/<로봇 id>/…`)만 열어 준다(ADR-053).
+남의 토픽을 구독하거나 남의 상태를 발행하면 브로커가 그 연결을 끊고, 로봇 이름이
+없는 공용 `client.crt` 는 접속부터 거절된다. 로봇을 들일 때마다 그 로봇의 인증서를
+발급한다 — 이미 CA 가 있는 폴더에 `--robot` 만 주면 다른 인증서는 건드리지 않는다:
+
+```bash
+probe-cert-issue --out deploy/certs --robot <로봇 UUID>     # robot-<하이픈 없는 id>.crt / .key
+```
+
+로봇은 `PROBE_TLS_CA` 와 자기 `robot-<id>.crt` / `.key` 를 `PROBE_TLS_CLIENT_CERT` /
+`PROBE_TLS_CLIENT_KEY` 로 받는다. 관제는 자기 브로커에 프로세스 안에서 붙으므로
+브로커용 클라이언트 인증서가 필요 없다. 평문 빌드(`insecure-plaintext`)의 브로커는
+아무도 가두지 않는다 — 개발 전용이다.
 
 `JWT_SECRET` 은 **32바이트 이상**이어야 한다(짧으면 기동 거부). 기동 배너가
 실제 스킴을 말한다 — `fleet gRPC on https://… | WebSocket on wss://…`.

@@ -83,9 +83,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# -Conduit runs mTLS by default (ADR-053): the embedded broker requires client
-# certs, and the fleet's adapter and the conduit-robot each present one. Pass
-# -Conduit -Plaintext for the cert-free dev loop.
+# -Conduit runs mTLS by default (ADR-053): the embedded broker requires a client
+# cert, and keeps each robot to the topics of the robot its cert names. The
+# conduit-robot presents its own cert; the fleet reaches its broker in-process and
+# presents none. Pass -Conduit -Plaintext for the cert-free dev loop.
 if ($Alarm -and -not $Conduit) { Write-Host "-Alarm has no effect without -Conduit" -ForegroundColor Yellow }
 if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
 
@@ -93,6 +94,9 @@ if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger appl
 # CONDUIT_MQTT_ROBOTS and the crib reference it. Start pose matches a world node
 # (see deploy/README.md) so the robot's first route plans.
 $conduitRobotId = "11111111-1111-1111-1111-111111111111"
+# The robot's own certificate, as `probe-cert-issue --robot` names it: the id
+# without hyphens.
+$conduitRobotCert = "robot-" + $conduitRobotId.Replace("-", "")
 $conduitStartX  = "14"
 $conduitStartY  = "30"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -211,6 +215,13 @@ if (-not $Plaintext) {
             Die "missing deploy/certs/$f — issue certs: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --host localhost --host 127.0.0.1"
         }
     }
+    if ($Conduit) {
+        foreach ($f in @("$conduitRobotCert.crt","$conduitRobotCert.key")) {
+            if (-not (Test-Path (Join-Path $certs $f))) {
+                Die "missing deploy/certs/$f — the broker takes a robot only with its own cert. Issue it under the existing CA: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot $conduitRobotId"
+            }
+        }
+    }
 }
 
 # --- launch helper ----------------------------------------------------------
@@ -265,8 +276,7 @@ function Get-FleetEnv {
         # Fleet -> Solution update-ready signals (Solution's fleet-signal surface).
         FLEET_SOLUTION_SIGNAL_ADDR = "127.0.0.1:27421"
     } + $tlsFleet
-    # The signal surface requires a client cert (PROBE_TLS_AGENT_CLIENT_CA below),
-    # and the conduit adapter presents the same one to the broker.
+    # The signal surface requires a client cert (PROBE_TLS_AGENT_CLIENT_CA below).
     if (-not $Plaintext) { $e += $tlsClient }
     if ($Conduit) {
         # Embed the MQTT broker (ADR-053) and expect the out-of-process robot below;
@@ -389,9 +399,16 @@ if ($Conduit) {
         CONDUIT_ROBOT_START_X = $conduitStartX
         CONDUIT_ROBOT_START_Y = $conduitStartY
     }
-    # mTLS: the robot presents a client cert to the broker (serve_mtls). Empty
-    # under -Plaintext, so the robot speaks plaintext then.
-    if (-not $Plaintext) { $robotEnv += $tlsClient }
+    # mTLS: the robot presents its own cert to the broker — the shared client.crt
+    # names no robot and is refused. Nothing under -Plaintext, so the robot speaks
+    # plaintext then.
+    if (-not $Plaintext) {
+        $robotEnv += @{
+            PROBE_TLS_CA          = "$certs\ca.crt"
+            PROBE_TLS_CLIENT_CERT = "$certs\$conduitRobotCert.crt"
+            PROBE_TLS_CLIENT_KEY  = "$certs\$conduitRobotCert.key"
+        }
+    }
     if ($Alarm) { $robotEnv["CONDUIT_ROBOT_ALARM"] = "estop_activated|Emergency|E-stop latched|Manual" }
     Launch "conduit-robot" (Join-Path $repo "target\debug\conduit-robot.exe") $robotEnv (Join-Path $runtime "conduit-robot.log") | Out-Null
 } else {
