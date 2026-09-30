@@ -141,15 +141,6 @@
               </sc-for>
             </select>
           </div>
-          <div style="{{ dlgField }}">
-            <label style="{{ dlgLabel }}">실행 모드</label>
-            <div style="{{ dlgSeg }}">
-              <sc-for list="{{ addRunModeOptions }}" as="ro" hint-placeholder-count="2">
-                <div style="{{ ro._style }}" onClick="{{ ro._onClick }}">{{ ro.label }}</div>
-              </sc-for>
-            </div>
-          </div>
-          <sc-if value="{{ addIsSim }}" hint-placeholder-val="{{ true }}">
             <div style="{{ dlgTwoCol }}">
               <div style="{{ dlgFieldGrow }}">
                 <label style="{{ dlgLabel }}">오더 시뮬레이터 <span style="{{ reqMark }}">필수</span></label>
@@ -170,8 +161,6 @@
                 </select>
               </div>
             </div>
-            <div style="{{ dlgHelp }}">{{ simHelpText }}</div>
-          </sc-if>
           <div style="{{ fleetSec }}">
             <div style="{{ fleetHead }}">
               <label style="{{ dlgLabel }}">관제</label>
@@ -270,7 +259,7 @@ class Component extends DCLogic {
     ];
     this.state = { lifeFilter: "all", search: "", sortDir: "asc", page: 0, notice: "", orgFilter: "all",
       addOpen: false, addName: "", addOrg: "", addMap: "1F 창고", addMapVer: "v3", addSeed: "blank", addSeedSrc: "1층 피킹",
-      addRunMode: "sim", addOrderSim: "", addRobotSim: "", guide: false,
+      addOrderSim: "", addRobotSim: "", guide: false,
       fleet: { redund: false, a: "", b: "", main: "a" } };
   }
 
@@ -452,9 +441,8 @@ class Component extends DCLogic {
     const curMapObj = this.maps().find(m => m.name === s.addMap);
     const curMapVers = curMapObj ? curMapObj.vers : ["v1"];
     const noVersion = curMapVers.length === 0;
-    // 실행 모드 = 솔루션이 소유한다(ADR-070) — 시뮬레이션이면 시뮬레이터 둘이 필수, 라이브면 칸 자체가 없다
-    const addIsSim = s.addRunMode !== "live";
-    const simMissing = addIsSim && (!s.addOrderSim || !s.addRobotSim);
+    // 새 솔루션 = 시뮬레이션 — 라이브는 승격만이 만든다(#232)
+    const simMissing = !s.addOrderSim || !s.addRobotSim;
     const fleetSet = (patch) => this.setState(p => ({ fleet: Object.assign({}, p.fleet, patch) }));
     const fv = this.fleetVals(t, dark, Object.assign({ draft: true }, s.fleet), fleetSet, "box-sizing:border-box; height:34px; padding:0 10px; border-radius:5px; border:1px solid " + t.border + "; background:" + t.pageBg + "; color:" + t.text + "; font:inherit; font-size:13px;", "추가할");
     const addBlocked = !s.addOrg || noVersion || simMissing || fv.bad;
@@ -603,7 +591,6 @@ class Component extends DCLogic {
           (s.addSeed === o.k ? t.primary : t.border) + "; color:" + (s.addSeed === o.k ? t.primary : t.textMute) + "; background:" +
           (s.addSeed === o.k ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
       })),
-      addIsSim: addIsSim,
 
       fleetSec: "display:flex; flex-direction:column; gap:6px;",
       fleetHead: "display:flex; align-items:center; justify-content:space-between; gap:10px;",
@@ -617,15 +604,6 @@ class Component extends DCLogic {
       fleetHasHelp: !!fv.help, fleetHelp: fv.help,
       onToggleRedund: () => fleetSet({ redund: !s.fleet.redund, b: "", main: "a" }),
       dlgHelp: "font-size:11.5px; font-weight:600; line-height:1.5; color:" + t.textFaint + ";",
-      addRunModeOptions: [{ k: "sim", label: "시뮬레이션" }, { k: "live", label: "라이브" }].map(o => ({
-        label: o.label,
-        _onClick: () => this.setState({ addRunMode: o.k }),
-        _style: "flex:1; text-align:center; padding:7px 10px; border-radius:5px; font-size:12.5px; font-weight:600; cursor:pointer; border:1px solid " +
-          (s.addRunMode === o.k ? t.primary : t.border) + "; color:" + (s.addRunMode === o.k ? t.primary : t.textMute) + "; background:" +
-          (s.addRunMode === o.k ? (dark ? "rgba(66,165,245,.16)" : "rgba(21,101,192,.08)") : "transparent") + ";",
-      })),
-      // 복제는 시뮬레이터를 물려받지 않는다(#197 구현 답 1) — 그 순간의 사유를 그 자리에서 말한다
-      simHelpText: "시뮬레이션 모드는 이 두 소프트웨어를 솔루션이 켭니다",
       addOrderSimEmpty: !s.addOrderSim,
       addOrderSimOptions: this.simInstances("order").map(v => ({ value: v, label: v, sel: s.addOrderSim === v })),
       onAddOrderSim: (e) => this.setState({ addOrderSim: e.target.value }),
