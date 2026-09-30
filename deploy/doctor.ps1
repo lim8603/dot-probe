@@ -103,12 +103,14 @@ Check "playwright-chromium" ($chromium.Count -gt 0) $(if ($chromium.Count -gt 0)
 
 # --- build cache size ------------------------------------------------------
 # target/debug can grow to hundreds of GB (deps + incremental) and fill the drive.
-# `cargo sweep --time` cannot prune it: rust-analyzer refreshes every fingerprint,
-# so nothing ever looks old. Size is the only honest signal.
+# Nothing prunes it by age: rust-analyzer refreshes every fingerprint, so nothing
+# ever looks old, and a size-capped sweep ends up removing almost everything. Size is
+# the only honest signal and `cargo clean` the only honest remedy. One round of the
+# local gates leaves about 20 GB; the line sits at three times that.
 $targetDir = Join-Path $repo "target"
 if (Test-Path $targetDir) {
     $targetGb = [math]::Round(((Get-ChildItem -LiteralPath $targetDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB), 1)
-    if ($targetGb -gt 100) { Warn "target-size" "$targetGb GB - cargo sweep --maxsize 60 (then a full rebuild)" }
+    if ($targetGb -gt 60) { Warn "target-size" "$targetGb GB - cargo clean (then a full rebuild)" }
     else { Check "target-size" $true "$targetGb GB" }
 }
 
