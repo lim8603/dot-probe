@@ -69,6 +69,14 @@ pub struct FleetPersistSnapshot {
     /// Orders accepted into the ledger that no tick took in yet, with where
     /// they came from. The next tick takes them in as if just submitted.
     pub received: Vec<(OrderSource, HostOrder)>,
+    /// Upstream ids of unfinished orders whose withdrawal the fleet
+    /// acknowledged and no tick carried out (ADR-077 Amendment 2). Not read
+    /// from the order rows: whoever reads the ledger fills it in.
+    pub withdrawals: Vec<String>,
+    /// Tasks of orders that finished lately. A robot still on one is told to
+    /// stop rather than taken for a stranger (ADR-051). Filled in like
+    /// [`withdrawals`](Self::withdrawals).
+    pub ended_tasks: Vec<Uuid>,
 }
 
 /// One unfinished `ledger.orders` row as a restart reads it back.

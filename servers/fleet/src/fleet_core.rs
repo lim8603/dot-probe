@@ -858,6 +858,10 @@ pub struct FleetCore {
     /// Orders the ledger accepted before a restart that no tick took in; the
     /// next intake takes them first (ADR-077 ⑧).
     restored_intake: Vec<(OrderSource, HostOrder)>,
+    /// Withdrawals asked of an order no tick has taken in yet, by upstream id.
+    /// Each is carried out once its order is in: dropping one would let an
+    /// order the upstream was told is withdrawn run.
+    waiting_withdrawals: Vec<String>,
     /// See [`Retirement`].
     retirement: Retirement,
     /// Orders retired on commit, newest last, kept for the console's order lane
@@ -1006,6 +1010,7 @@ impl FleetCore {
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
             restored_intake: Vec::new(),
+            waiting_withdrawals: Vec::new(),
             retirement: Retirement::ByCount,
             recent: std::collections::VecDeque::new(),
             wall_clock: system_wall_ms,
@@ -1051,11 +1056,16 @@ impl FleetCore {
     /// Bring back the work in progress a restart read from the ledger (ADR-051,
     /// ADR-077 ⑧): orders the tick had taken in with their missions and pins,
     /// and orders accepted but not yet taken in, which the next tick takes in.
+    /// With them come the withdrawals acknowledged before the restart, carried
+    /// out by the next tick that holds their order, and the tasks of orders
+    /// that ended lately.
     ///
     /// Added to what the core holds rather than replacing it, so a ledger that
     /// connects after boot restores into a running fleet; an order already held
-    /// is not added twice. Restored missions under way wait for their robot to
-    /// reclaim them within the claim window.
+    /// is not added twice. A withdrawal is taken as given: one a tick already
+    /// carried out must not be handed over again, or it ends the hold that
+    /// tick may have put the order on. Restored missions under way wait for
+    /// their robot to reclaim them within the claim window.
     pub fn restore(&mut self, snapshot: FleetPersistSnapshot) {
         let FleetPersistSnapshot {
             mut orders,
@@ -1065,7 +1075,15 @@ impl FleetCore {
             holds,
             redirects,
             received,
+            withdrawals,
+            ended_tasks,
         } = snapshot;
+        self.note_ended_tasks(ended_tasks);
+        for external_id in withdrawals {
+            if !self.waiting_withdrawals.contains(&external_id) {
+                self.waiting_withdrawals.push(external_id);
+            }
+        }
         // A deadline is a sim instant of the process that wrote it; this one's
         // clock started over, so it is moved to the same wall instant.
         let now = self.clock_reading();
@@ -2171,7 +2189,7 @@ impl FleetCore {
 
     /// Remember `tasks` as ended work, so a robot still reporting one is told
     /// to stop. The oldest are forgotten past [`ENDED_TASK_RETENTION`].
-    pub fn note_ended_tasks(&mut self, tasks: impl IntoIterator<Item = Uuid>) {
+    fn note_ended_tasks(&mut self, tasks: impl IntoIterator<Item = Uuid>) {
         let (order, set) = &mut self.ended_tasks;
         for task in tasks {
             if !set.insert(task) {
@@ -2768,22 +2786,15 @@ impl FleetCore {
     /// Returns the `CancelTask` interrupts the I/O layer must deliver — a
     /// withdrawn order whose robots keep driving is not withdrawn.
     fn intake_cancellations(&mut self) -> Vec<InterruptIntent> {
-        let polled = {
-            let Some(host) = self.host.as_mut() else {
-                return Vec::new();
-            };
+        let mut asked = std::mem::take(&mut self.waiting_withdrawals);
+        if let Some(host) = self.host.as_mut() {
             match host.poll_cancellations() {
-                Ok(ids) => ids,
-                Err(e) => {
-                    tracing::warn!("cancellation poll failed: {e}");
-                    return Vec::new();
-                }
+                Ok(ids) => asked.extend(ids),
+                Err(e) => tracing::warn!("cancellation poll failed: {e}"),
             }
-        };
+        }
         let mut interrupts = Vec::new();
-        for external_id in polled {
-            // A cancellation for an order that is unknown or already finished is
-            // not an error: the upstream's view lags ours by design.
+        for external_id in asked {
             let Some((order_id, missions)) = self
                 .orders
                 .records()
@@ -2791,6 +2802,14 @@ impl FleetCore {
                 .find(|r| r.external_id() == external_id && !r.order().state().is_terminal())
                 .map(|r| (r.order().id(), r.missions().to_vec()))
             else {
+                // A cancellation for an order that is unknown or already
+                // finished is not an error: the upstream's view lags ours by
+                // design. One whose order has yet to be taken in waits for it.
+                if self.awaits_intake(&external_id)
+                    && !self.waiting_withdrawals.contains(&external_id)
+                {
+                    self.waiting_withdrawals.push(external_id);
+                }
                 continue;
             };
             interrupts.extend(self.withdraw_order(
@@ -2801,6 +2820,17 @@ impl FleetCore {
             ));
         }
         interrupts
+    }
+
+    /// Whether an order under `external_id` may still be on its way into the
+    /// core: until the handover no order is taken in, and a restored one waits
+    /// until the fleet can judge it.
+    fn awaits_intake(&self, external_id: &str) -> bool {
+        self.awaiting_handover
+            || self
+                .restored_intake
+                .iter()
+                .any(|(_, order)| order.external_id == external_id)
     }
 
     /// Hold the missions of an order ending for `cause` whose robot may carry
@@ -9866,6 +9896,89 @@ mod tests {
         let report = host.status_of("MES-HELD").expect("judged once ready");
         assert_eq!(report.order_id, minted);
         assert_eq!(report.state, HostOrderState::Processing);
+    }
+
+    /// A withdrawal acknowledged before the restart outlives the wait for the
+    /// fleet to be ready: its order is taken in and withdrawn in one tick, and
+    /// no robot is sent its work.
+    #[test]
+    fn a_restored_withdrawal_waits_for_its_order() {
+        use probe_host_interface::{HostCancelKind, HostOrder};
+
+        let (graph, zones) = line_world();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        core.restore(FleetPersistSnapshot {
+            received: vec![(
+                OrderSource::OrderSimulator,
+                HostOrder::new("MES-GONE", "M", "B", "pallet").with_order_id(Uuid::new_v4()),
+            )],
+            withdrawals: vec!["MES-GONE".to_owned()],
+            ..FleetPersistSnapshot::default()
+        });
+        let robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+
+        // No world yet: the order is not in, and its withdrawal is not dropped.
+        tick_n(&mut core, 3, std::slice::from_ref(&robot));
+        assert!(host.status_of("MES-GONE").is_none());
+
+        core.set_world(graph, zones);
+        let decision = core.begin_tick(std::slice::from_ref(&robot));
+        assert!(
+            decision.dispatches.is_empty(),
+            "no robot is sent withdrawn work"
+        );
+        let report = host.status_of("MES-GONE").expect("the end is reported");
+        assert_eq!(report.state, HostOrderState::Cancelled);
+        assert_eq!(report.cancel_kind, Some(HostCancelKind::BeforeStart));
+    }
+
+    /// A withdrawal that arrives before the handover waits as its order does:
+    /// the first tick after the handover takes the order in and withdraws it.
+    #[test]
+    fn a_withdrawal_before_the_handover_waits_for_its_order() {
+        let mut core = core_with_world();
+        core.await_handover();
+        let host = with_upstream(&mut core, "MES-EARLY");
+        host.cancel("MES-EARLY");
+        let robot = input(Uuid::new_v4(), 0.0, 0.0, true);
+
+        tick_n(&mut core, 2, std::slice::from_ref(&robot));
+        assert!(
+            host.status_of("MES-EARLY").is_none(),
+            "nothing is taken in before the handover"
+        );
+
+        core.end_handover();
+        let decision = core.begin_tick(std::slice::from_ref(&robot));
+        assert!(decision.dispatches.is_empty());
+        assert_eq!(
+            host.status_of("MES-EARLY").map(|r| r.state),
+            Some(HostOrderState::Cancelled)
+        );
+    }
+
+    /// The tasks of orders that ended before the restart come back with the
+    /// restore: a robot still on one is told to stop, not taken for a stranger.
+    #[test]
+    fn a_restore_brings_back_the_ended_tasks() {
+        let mut core = core_with_world();
+        let (robot, ended) = (Uuid::new_v4(), Uuid::new_v4());
+        core.restore(FleetPersistSnapshot {
+            ended_tasks: vec![ended],
+            ..FleetPersistSnapshot::default()
+        });
+        let mut on_it = input(robot, 0.0, 0.0, false);
+        on_it.reported_task = Some(ended);
+
+        let decision = core.begin_tick(&[on_it]);
+        assert!(stop_sent(&decision, robot, ended));
+        assert_eq!(task_mismatch(&core, robot), None);
     }
 
     /// Restoring into a running core adds to it: a mission already there keeps

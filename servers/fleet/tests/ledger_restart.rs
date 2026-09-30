@@ -22,7 +22,9 @@ use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::serve::{OrderGrpc, spawn_fleet_loop};
 use probe_fleet_server::{FleetRuntime, RobotSession, ledger_outbox, ledger_restore};
-use probe_host_interface::{HostOrder, HostOrderState, HostSystem, OrderStatusReport};
+use probe_host_interface::{
+    HostCancelKind, HostOrder, HostOrderState, HostSystem, OrderStatusReport,
+};
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_server::OrderService;
 use probe_proto::order::{GetOrderStatusRequest, OrderKind, OrderState, SubmitOrderRequest};
@@ -662,6 +664,82 @@ async fn a_ledger_reached_late_restores_before_intake_opens() {
     drop(handle);
 }
 
+/// A withdrawal the fleet acknowledged stands on the late path too: restored
+/// through the running tick loop, the order ends withdrawn and is never run.
+#[tokio::test]
+async fn a_ledger_reached_late_carries_out_an_acknowledged_withdrawal() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let withdrawn = external_id();
+    ledger
+        .record_order(
+            &HostOrder::new(&withdrawn, "A", "B", "tote").with_order_id(Uuid::new_v4()),
+            "simulator",
+            "order_simulator",
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        ledger
+            .record_withdrawal("simulator", &withdrawn)
+            .await
+            .unwrap()
+    );
+
+    let (open, gate) = watch::channel(None);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let heard = record_reports(&host);
+    let (port, outbox) = ledger_outbox::spawn_when_connected(gate, host.clone());
+    let mut rt = runtime(8.0);
+    rt.set_host(Box::new(port));
+    let handle = spawn_fleet_loop(
+        rt,
+        Duration::from_millis(50),
+        None,
+        None,
+        None,
+        Some(outbox),
+    );
+    let restored = ledger_restore::restore_then_open(
+        watch::channel(Some(ledger)).1,
+        open,
+        handle.commands.clone(),
+        host.clone(),
+        Uuid::new_v4(),
+    )
+    .await
+    .expect("restored");
+    assert_eq!(restored.received, 1, "{restored}");
+
+    wait_until("the withdrawn order to end", || {
+        host.status_of(&withdrawn)
+            .is_some_and(|r| r.state.is_final())
+    })
+    .await;
+    let states: Vec<HostOrderState> = heard
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.external_id == withdrawn)
+        .map(|r| r.state)
+        .collect();
+    assert_eq!(
+        states.last(),
+        Some(&HostOrderState::Cancelled),
+        "{states:?}"
+    );
+    assert_eq!(
+        host.status_of(&withdrawn).and_then(|r| r.cancel_kind),
+        Some(HostCancelKind::BeforeStart),
+        "no robot was sent its work"
+    );
+    drop(handle);
+}
+
 /// Announcing goes out in `seq` order, whatever order the orders arrived in: a
 /// stream already open skips any `seq` at or below the highest it holds, so an
 /// order received earlier whose latest status committed later must not go
@@ -1057,7 +1135,6 @@ async fn saved_snapshots_carry_the_holds_a_boot_put_on() {
 /// for a person.
 #[tokio::test]
 async fn a_withdrawal_acknowledged_before_a_restart_is_carried_out_after_it() {
-    use probe_host_interface::HostInterfacePort as _;
     use probe_proto::order::CancelOrderRequest;
 
     let _serial = SERIAL.lock().await;
@@ -1096,15 +1173,36 @@ async fn a_withdrawal_acknowledged_before_a_restart_is_carried_out_after_it() {
     .await
     .unwrap();
 
-    // Fleet A stops before a tick of its own; fleet B boots from the ledger.
+    // Fleet A stops before a tick of its own. What either restore path reads:
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    assert_eq!(snapshot.withdrawals, std::slice::from_ref(&waiting));
+
+    // Fleet B boots from the ledger and its first ticks carry the one out.
     let mut host_b = QueuedHost::new("order-sim", HostSystem::Simulator);
     let mut rt_b = runtime(1.0);
+    rt_b.set_host(Box::new(host_b.clone()));
     ledger_restore::restore_at_boot(&ledger, &mut rt_b, &mut host_b)
         .await
         .unwrap();
-    let asked = host_b.clone().poll_cancellations().unwrap();
+    tokio::time::timeout(WAIT, async {
+        while !host_b
+            .status_of(&waiting)
+            .is_some_and(|r| r.state.is_final())
+        {
+            rt_b.tick().await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the withdrawn order ends");
+    let state = |ext: &str| host_b.status_of(ext).map(|r| r.state);
+    assert_eq!(state(&waiting), Some(HostOrderState::Cancelled));
+    assert_eq!(
+        state(&carried_out),
+        Some(HostOrderState::Processing),
+        "a withdrawal already carried out is not asked again"
+    );
     rt_b.shutdown().await;
-    assert_eq!(asked, [waiting]);
 }
 
 /// The tasks of recently finished orders come back at a restore, so a robot still
@@ -1127,9 +1225,16 @@ async fn the_tasks_of_recently_finished_orders_are_read_back() {
     .execute(&pool)
     .await
     .unwrap();
-    let ended = Ledger::from_pool(pool)
+    let ledger = Ledger::from_pool(pool);
+    let ended = ledger
         .recently_ended_tasks(Duration::from_hours(1), 4096)
         .await
         .unwrap();
     assert!(ended.contains(&task), "{ended:?}");
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    assert!(
+        snapshot.ended_tasks.contains(&task),
+        "either restore path brings them back: {:?}",
+        snapshot.ended_tasks
+    );
 }

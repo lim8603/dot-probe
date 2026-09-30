@@ -13,6 +13,7 @@
 //! ([`status_of`]) and replays them to a stream resuming after a cursor
 //! ([`statuses_after`]).
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use probe_host_interface::{HostInterfacePort, HostOrderState, OrderStatusReport};
@@ -95,12 +96,26 @@ fn parse_source(stored: &str) -> OrderSource {
     })
 }
 
-/// Read every unfinished order and shape it for [`FleetCore::restore`](crate::FleetCore::restore).
+/// How far back the tasks of finished orders are remembered at a restore: a
+/// robot that was cut off longer than this is taken for a stranger (an alarm).
+const ENDED_TASK_WINDOW: Duration = Duration::from_hours(24);
+
+/// At most this many of them.
+const ENDED_TASK_SEED: i64 = 4096;
+
+/// Read everything a restore brings back and shape it for
+/// [`FleetCore::restore`](crate::FleetCore::restore): every unfinished order,
+/// the withdrawals `host_system` asked for that no tick carried out, and the
+/// tasks of orders that ended lately. Both restore paths read through here, so
+/// neither brings back less than the other.
 ///
 /// # Errors
 ///
 /// Any database error.
-pub async fn load(ledger: &Ledger) -> Result<(FleetPersistSnapshot, Vec<Uuid>), sqlx::Error> {
+pub async fn load(
+    ledger: &Ledger,
+    host_system: &str,
+) -> Result<(FleetPersistSnapshot, Vec<Uuid>), sqlx::Error> {
     type Row = (
         Uuid,
         String,
@@ -114,7 +129,7 @@ pub async fn load(ledger: &Ledger) -> Result<(FleetPersistSnapshot, Vec<Uuid>), 
     )
     .fetch_all(ledger.pool())
     .await?;
-    Ok(FleetPersistSnapshot::from_stored(rows.into_iter().map(
+    let (mut snapshot, unreadable) = FleetPersistSnapshot::from_stored(rows.into_iter().map(
         |(order_id, source, record, missions, bindings)| StoredOrder {
             order_id,
             source: parse_source(&source),
@@ -122,7 +137,12 @@ pub async fn load(ledger: &Ledger) -> Result<(FleetPersistSnapshot, Vec<Uuid>), 
             missions,
             bindings,
         },
-    )))
+    ));
+    snapshot.withdrawals = ledger.pending_withdrawals(host_system).await?;
+    snapshot.ended_tasks = ledger
+        .recently_ended_tasks(ENDED_TASK_WINDOW, ENDED_TASK_SEED)
+        .await?;
+    Ok((snapshot, unreadable))
 }
 
 /// An unfinished order the ledger holds whose record this fleet cannot read:
@@ -398,13 +418,6 @@ fn counted(snapshot: &FleetPersistSnapshot, unreadable: Vec<Uuid>) -> Restored {
     }
 }
 
-/// How far back the tasks of finished orders are remembered at a restore: a
-/// robot that was cut off longer than this is taken for a stranger (an alarm).
-const ENDED_TASK_WINDOW: Duration = Duration::from_hours(24);
-
-/// At most this many of them.
-const ENDED_TASK_SEED: i64 = 4096;
-
 /// Restore into `runtime` before its tick loop starts, then tell `host`.
 ///
 /// # Errors
@@ -415,30 +428,25 @@ pub async fn restore_at_boot(
     runtime: &mut FleetRuntime,
     host: &mut QueuedHost,
 ) -> Result<Restored, sqlx::Error> {
-    let (snapshot, unreadable) = load(ledger).await?;
+    let (snapshot, unreadable) = load(ledger, &snake_name(&host.system())).await?;
     let mut restored = counted(&snapshot, unreadable);
     runtime.restore(snapshot);
-    runtime.note_ended_tasks(
-        ledger
-            .recently_ended_tasks(ENDED_TASK_WINDOW, ENDED_TASK_SEED)
-            .await?,
-    );
-    for external_id in ledger
-        .pending_withdrawals(&snake_name(&host.system()))
-        .await?
-    {
-        host.cancel(external_id);
-    }
     (restored.republished, restored.announced) = announce(ledger, host).await?;
     Ok(restored)
 }
 
+/// One attempt of the late restore. `handed` holds the withdrawals an earlier
+/// attempt already gave the tick loop: a tick may have carried one out by
+/// putting the order on hold, and asking again would end that hold.
 async fn restore_through(
     ledger: &Ledger,
     commands: &mpsc::Sender<ServerCommand>,
     host: &mut QueuedHost,
+    handed: &mut HashSet<String>,
 ) -> Result<Restored, RestoreError> {
-    let (snapshot, unreadable) = load(ledger).await?;
+    let (mut snapshot, unreadable) = load(ledger, &snake_name(&host.system())).await?;
+    snapshot.withdrawals.retain(|id| !handed.contains(id));
+    let withdrawals = snapshot.withdrawals.clone();
     let mut restored = counted(&snapshot, unreadable);
     let (reply, applied) = oneshot::channel();
     commands
@@ -449,6 +457,7 @@ async fn restore_through(
         .await
         .map_err(|_| RestoreError::Stopped)?;
     applied.await.map_err(|_| RestoreError::Stopped)?;
+    handed.extend(withdrawals);
     (restored.republished, restored.announced) = announce(ledger, host).await?;
     Ok(restored)
 }
@@ -491,8 +500,9 @@ pub async fn restore_then_open(
         Err(e) => tracing::warn!("order ledger: this run was not recorded: {e}"),
     }
     let mut delay = RETRY_MIN;
+    let mut handed = HashSet::new();
     loop {
-        match restore_through(&ledger, &commands, &mut host).await {
+        match restore_through(&ledger, &commands, &mut host, &mut handed).await {
             Ok(restored) => {
                 if let Some((code, message, params)) =
                     crate::ledger::unreadable_orders_alarm(&restored.unreadable)
