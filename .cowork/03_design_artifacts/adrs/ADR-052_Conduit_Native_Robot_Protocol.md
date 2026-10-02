@@ -153,6 +153,27 @@ conduit 도 VDA5050 과 같은 층에서 본다. 로봇이 **어느 채널로 �
 | env | `CONDUIT_MQTT_ROBOTS` 는 **개발용 오버라이드**로만 남는다(serial `CONDUIT-NN`) |
 
 실측 = mTLS 로컬 스택에서 개체 하나에 `conduit` 를 선언하자 Fleet 이 그 id 로 채널을 열었고, 같은 id 로 띄운 conduit 로봇이 브로커로 붙어 작업 할당까지 받았다.
+
+## Amendment 2 — 인터럽트 · 태스크 끝 · 멈춤을 계약에 싣는다 (2026-10-02 #236, TASK-199 S1)
+
+지금까지 계약에는 관제 → 로봇 방향의 개입이 없었다. 세 어댑터는 `interrupt` 를 보내지 않고 `Accepted` 만 돌려줬고, 그래서 비상정지 방송 · 교통 Pause/Resume · 취소가 conduit 로봇에 닿지 않았다. 취소되거나 실패한 태스크를 알릴 길도 없어서, 그런 태스크는 관제의 `current_task` 를 영영 풀지 못했다(감사 H3 · 이월 B79).
+
+| 항목 | 결정 |
+|---|---|
+| 인터럽트 | `rpc Interrupt(InterruptRequest) returns (InterruptAck)` · MQTT `/tenants/{t}/conduit/interrupt` → `…/interrupt_ack`. `kind` = CANCEL_TASK · EMERGENCY_STOP · PAUSE · RESUME. 응답 짝은 `request_id`(인터럽트마다 새 uuid)로 맞춘다 |
+| 응답의 뜻 | 「로봇이 받아 실행했다」. 결과(끝난 태스크 · 멈춤)는 따로 온다. 모르는 `kind` 는 로봇이 거절한다 |
+| 전달 실패 | 2 s 안에 답이 없으면 `NotConnected`, 로봇이 거절하면 `Rejected`. **`Accepted` 를 지어내지 않는다** |
+| 태스크 끝 | `rpc StreamTaskEvents` · MQTT `…/event` 로 `TaskFailed{task_id, error}` 를 보낸다. 완료는 여전히 상태의 `completed_tasks` 로 온다. 끝은 사건이므로 retained 상태에 두지 않는다(재접속 때 다시 읽히면 중복이 된다). `error` 관례값 = `cancelled` · `emergency_stop`(포트 · stub 과 같은 낱말) |
+| 멈춤 | `RobotState.paused`. 실행 상태는 그대로 두고 표시만 한다 |
+| 순서 | 로봇은 상태 → 태스크 끝 → 응답 순으로 낸다. 관제가 응답을 받을 때 그 결과는 이미 도착해 있다 |
+
+관제 쪽 귀결:
+
+- 전달 못 한 교통 Pause/Resume 은 코어의 가장자리를 되돌려 다음 틱에 다시 나간다(`FleetCore::interrupt_undelivered`). 취소의 안전망은 재접속 대조(ADR-051 Am.2)이고, 이제 그 취소가 실제로 닿는다.
+- 관제가 보낸 취소 · 비상정지로 끝난 태스크는 차단기의 연속 실패로 세지 않는다(`RobotSession`). 그런 태스크 셋이 이어지면 멀쩡한 로봇이 일에서 빠지던 결함이 stub 에도 있었다.
+- 최소 로봇(`MqttConduitRobot` · `ConduitRobotServer` · `conduit-robot`)은 움직이지 않는다. Pause 는 `paused` 보고로, 비상정지는 `estop_activated`(Emergency · Manual) 알람과 진행 중 태스크의 끝으로 나타난다. 원격 해제 인터럽트는 포트에 없다.
+
+실측 = 허브 + MQTT 로봇 둘의 관제 드릴(`servers/fleet/tests/conduit_interrupts.rs`): 한 구역을 두고 Wait → 로봇이 `paused` 로 보고 · 미션 취소 → 로봇이 태스크를 놓고 다시 할당 가능 · 한 로봇의 비상정지 → 다른 conduit 로봇도 비상정지 · 거절된 Pause 는 다시 나감. 설계 = [TASK-199_S1_design.md](../../04_implementation/tasks/TASK-199_S1_design.md).
 ---
 
 ## Consequences (귀결)

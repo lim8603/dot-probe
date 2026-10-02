@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#232)** — Master 「H3 와 B79 를 묶어서 같이 처리(당겨서), 다른 급한 것도 당겨서 처리할 계획」 |
+| 상태 | **In Progress (#236) — S1 Done** · Master(#232) 「H3 와 B79 를 묶어서 같이 처리(당겨서), 다른 급한 것도 당겨서 처리할 계획」 |
 | 담당 | Forge + Sage (D 묶음 = 로봇 서버) |
 | Milestone | MS-005 · MS-008 (D 묶음 = MS-006 · 로봇 서버) |
 | Intent | INT-002 · INT-006 · INT-007 |
@@ -40,4 +40,4 @@ TASK-193 의 남은 일(§22 L11 콘솔 · e2e G2 · M5 드릴 · R9 · R17)과�
 
 ## 4. 진행
 
-- (비어 있음)
+- **S1 (#236)** — 설계 = [TASK-199_S1_design.md](TASK-199_S1_design.md) · ADR-052 Amendment 2. conduit 계약에 인터럽트 rpc/토픽 · 태스크 끝 사건 · `paused` 를 더했다. 세 어댑터가 실제로 보내고 답을 기다린다(거절 = `Rejected` · 2 s 무응답 = 오류). 최소 로봇 셋이 네 인터럽트를 처리한다. 관제는 전달 못 한 교통 Pause/Resume 을 다음 틱에 다시 보낸다. 곁가지: 관제가 끝낸 태스크를 차단기 실패로 세던 결함을 고쳤다(stub 에도 있었다). 드릴 = `servers/fleet/tests/conduit_interrupts.rs`(허브 + MQTT 로봇 둘 · 구역 다툼 → Pause · 취소 → 다시 할당 가능 · 비상정지 전파 · 거절된 Pause 재전송). 최소 로봇은 움직이지 않는다 — 「멈춘다」는 `paused` 보고로 확인했다(움직이는 conduit 시뮬레이터 = TASK-052).
