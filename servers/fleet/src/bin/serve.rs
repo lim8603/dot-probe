@@ -413,18 +413,13 @@ fn nav_caps() -> Capabilities {
 /// client that dials it inside the topics its certificate names
 /// (`/tenants/{robot}/`), and the fleet needs the topics of all its robots, so it
 /// holds an in-process link the broker leaves unconfined.
-///
-/// Blocks until the broker accepts connections, so a robot told the fleet is up
-/// finds the listener there.
 fn start_conduit_broker() -> Result<Option<ConduitHub>, Box<dyn std::error::Error + Send + Sync>> {
-    use std::collections::HashMap;
     let Ok(listen) = std::env::var("CONDUIT_MQTT_LISTEN") else {
         return Ok(None);
     };
     let addr: std::net::SocketAddr = listen
         .parse()
         .map_err(|e| format!("CONDUIT_MQTT_LISTEN `{listen}`: {e}"))?;
-    let dial = broker_dial_addr(addr);
 
     // mTLS from the fleet's TLS material (ADR-041, ADR-053): the broker serves with
     // the server cert and requires client certs signed by the client CA. rumqttd
@@ -440,6 +435,34 @@ fn start_conduit_broker() -> Result<Option<ConduitHub>, Box<dyn std::error::Erro
         probe_tls::env_path(probe_tls::ENV_CLIENT_CA),
     )?;
     let tls_on = broker_tls.is_some();
+    let hub = start_broker(addr, broker_tls)?;
+    println!(
+        "conduit MQTT broker (rumqttd) listening on {addr} (CONDUIT_MQTT_LISTEN){}",
+        if tls_on {
+            " [mTLS, one certificate per robot]"
+        } else {
+            ""
+        }
+    );
+    Ok(Some(hub))
+}
+
+/// Starts the rumqttd broker on `addr` on its own thread and returns the fleet's
+/// link to it.
+///
+/// Blocks until the broker accepts connections, so a robot told the fleet is up
+/// finds the listener there.
+fn start_broker(
+    addr: std::net::SocketAddr,
+    broker_tls: Option<rumqttd::TlsConfig>,
+) -> Result<ConduitHub, String> {
+    use std::collections::HashMap;
+    // rumqttd binds on a thread of its own and only logs a failed bind, and the
+    // readiness dial below would then reach whoever holds the port. Binding here
+    // first is the only way to learn the address is taken.
+    std::net::TcpListener::bind(addr)
+        .map_err(|e| format!("conduit MQTT broker cannot listen on {addr}: {e}"))?;
+    let dial = broker_dial_addr(addr);
 
     // Same v4 broker shape the conduit crate's tests stand up, but on the
     // configured listen address rather than a free port.
@@ -488,19 +511,11 @@ fn start_conduit_broker() -> Result<Option<ConduitHub>, Box<dyn std::error::Erro
             break;
         }
         if std::time::Instant::now() > deadline {
-            return Err(format!("conduit MQTT broker did not come up on {addr}").into());
+            return Err(format!("conduit MQTT broker did not come up on {addr}"));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    println!(
-        "conduit MQTT broker (rumqttd) listening on {addr} (CONDUIT_MQTT_LISTEN){}",
-        if tls_on {
-            " [mTLS, one certificate per robot]"
-        } else {
-            ""
-        }
-    );
-    Ok(Some(hub))
+    Ok(hub)
 }
 
 /// The broker's listener TLS, decided by the same `probe_tls` rule as the gRPC
@@ -2200,6 +2215,33 @@ mod tests {
         )
         .expect_err("the address is taken");
         assert!(err.contains(&addr.to_string()), "{err}");
+    }
+
+    /// Robots would dial whoever holds the port and never reach the fleet's hub.
+    #[test]
+    fn a_broker_address_already_taken_stops_the_start() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = taken.local_addr().expect("local address");
+        let Err(err) = super::start_broker(addr, None) else {
+            panic!("the address is taken");
+        };
+        assert!(err.contains(&addr.to_string()), "{err}");
+    }
+
+    /// The check that the address is free must not keep rumqttd from binding it.
+    #[test]
+    fn a_broker_on_a_free_address_comes_up() {
+        let addr = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind")
+            .local_addr()
+            .expect("local address");
+        if let Err(err) = super::start_broker(addr, None) {
+            panic!("{err}");
+        }
+        assert!(
+            std::net::TcpListener::bind(addr).is_err(),
+            "rumqttd holds the port"
+        );
     }
 
     mod reject_retired_persist_path {
