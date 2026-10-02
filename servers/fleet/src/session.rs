@@ -10,6 +10,14 @@ use uuid::Uuid;
 
 use crate::snapshot::RobotSnapshot;
 
+/// The endings the contract gives a task the fleet stopped: a cancel (withdrawn
+/// order, charge release) and an emergency stop. See ADR-052.
+const FLEET_ENDINGS: [&str; 2] = ["cancelled", "emergency_stop"];
+
+/// Ended tasks a session remembers, so a state report that was on its way before
+/// the ending cannot bring one back.
+const ENDED_MEMORY: usize = 32;
+
 /// Owns one robot's [`FleetInterfacePort`], its state and event receivers, and
 /// the latest [`RobotSnapshot`].
 ///
@@ -25,9 +33,13 @@ pub struct RobotSession {
     snapshot: RobotSnapshot,
     consecutive_failures: u32,
     /// The task the fleet itself ended with an interrupt the robot took. Its
-    /// `TaskFailed` is a withdrawal, a charge release or an emergency stop, not the
-    /// robot failing, so it does not count toward the circuit breaker.
+    /// `TaskFailed` with one of [`FLEET_ENDINGS`] is a withdrawal, a charge release
+    /// or an emergency stop, not the robot failing, so it does not count toward the
+    /// circuit breaker. Any other ending of that task is the robot's own and does.
     ended_by_fleet: Option<Uuid>,
+    /// Tasks that ended on this robot, newest last. State and endings arrive on
+    /// separate streams, so a report naming one of these is older than its end.
+    ended: std::collections::VecDeque<Uuid>,
     serial_number: Option<String>,
     /// When the adapter last delivered a report (monotonic). `None` before the first.
     last_heard: Option<Instant>,
@@ -58,6 +70,7 @@ impl RobotSession {
             snapshot: RobotSnapshot::initial(robot_id),
             consecutive_failures: 0,
             ended_by_fleet: None,
+            ended: std::collections::VecDeque::new(),
             serial_number: None,
             last_heard: None,
             link_closed: false,
@@ -138,6 +151,11 @@ impl RobotSession {
             match self.state_rx.try_recv() {
                 Ok(state) => {
                     self.snapshot.apply_state(&state);
+                    if let Some(task) = self.snapshot.current_task
+                        && self.ended.contains(&task)
+                    {
+                        self.snapshot.current_task = None;
+                    }
                     self.last_heard = Some(Instant::now());
                 }
                 Err(TryRecvError::Empty) => break,
@@ -154,15 +172,19 @@ impl RobotSession {
                 RobotTaskEvent::TaskStarted { task_id, .. } => {
                     self.snapshot.current_task = Some(*task_id);
                 }
-                RobotTaskEvent::TaskCompleted { .. } => {
+                RobotTaskEvent::TaskCompleted { task_id, .. } => {
                     self.snapshot.current_task = None;
                     self.consecutive_failures = 0;
+                    self.remember_ended(*task_id);
                 }
-                RobotTaskEvent::TaskFailed { task_id, .. } => {
+                RobotTaskEvent::TaskFailed { task_id, error, .. } => {
                     self.snapshot.current_task = None;
-                    if self.ended_by_fleet == Some(*task_id) {
+                    self.remember_ended(*task_id);
+                    let by_fleet = self.ended_by_fleet == Some(*task_id);
+                    if by_fleet {
                         self.ended_by_fleet = None;
-                    } else {
+                    }
+                    if !(by_fleet && FLEET_ENDINGS.contains(&error.as_str())) {
                         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                     }
                 }
@@ -187,8 +209,16 @@ impl RobotSession {
         let accepted = self.port.dispatch(spec)?.is_accepted();
         if accepted {
             self.snapshot.current_task = Some(spec.task_id);
+            self.ended.retain(|t| *t != spec.task_id);
         }
         Ok(accepted)
+    }
+
+    fn remember_ended(&mut self, task: Uuid) {
+        if self.ended.len() == ENDED_MEMORY {
+            self.ended.pop_front();
+        }
+        self.ended.push_back(task);
     }
 
     /// Send an interrupt (e.g. cancel) to the robot. Returns whether the robot
@@ -304,6 +334,71 @@ mod tests {
             .unwrap();
         session.reconcile();
         assert_eq!(session.snapshot().current_task, None);
+    }
+
+    /// A state report sent before the task ended can arrive after its ending,
+    /// over another stream. It must not bring the ended task back: the robot
+    /// has let it go and will never end it again.
+    #[test]
+    fn a_late_state_does_not_bring_an_ended_task_back() {
+        let (mut session, events, states) = session();
+        let robot = session.robot_id();
+        let task = Uuid::new_v4();
+        assert!(session.dispatch(&TaskSpec::new(task, "navigate")).unwrap());
+        assert!(
+            session
+                .interrupt(&Interrupt::CancelTask { task_id: task })
+                .unwrap()
+        );
+        events
+            .send(RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: task,
+                error: "cancelled".to_owned(),
+            })
+            .unwrap();
+        session.reconcile();
+
+        let mut late = RobotStateUpdated::new(
+            robot,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Navigating,
+        );
+        late.executing_task = Some(task);
+        states.send(late).unwrap();
+        states
+            .send(RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            ))
+            .unwrap();
+        session.reconcile();
+        assert_eq!(session.snapshot().current_task, None);
+
+        // The same task given again is the robot's again.
+        assert!(session.dispatch(&TaskSpec::new(task, "navigate")).unwrap());
+        assert_eq!(session.snapshot().current_task, Some(task));
+    }
+
+    /// Taking a cancel is not the fleet causing every ending of that task: a
+    /// failure of the robot's own still counts toward the breaker.
+    #[test]
+    fn taking_a_cancel_does_not_hide_a_real_failure() {
+        let (mut session, events, _states) = session();
+        for _ in 0..3 {
+            run_and_end(
+                &mut session,
+                &events,
+                Some(|task_id| Interrupt::CancelTask { task_id }),
+                "blocked",
+            );
+        }
+        assert_eq!(session.consecutive_failures(), 3);
     }
 
     /// Silence counts from the last report and only for a robot that has

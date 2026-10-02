@@ -14,7 +14,7 @@
 //! - [`FleetRuntime`](crate::runtime::FleetRuntime) — asynchronous, one tokio
 //!   actor per robot feeding the core over channels.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use probe_alarm::{
     Alarm, AlarmCode, AlarmGrade, AlarmManager, AlarmOrigin, AlarmRecovery, AlarmTransition,
@@ -812,6 +812,11 @@ pub struct FleetCore {
     routes: HashMap<Uuid, Vec<String>>,
     /// Robots currently paused by traffic gating (so we only Pause/Resume on edges).
     paused: HashSet<Uuid>,
+    /// Robots whose route ended while traffic held them. The robot still holds
+    /// that Pause and no later verdict would lift it (a next route granted at once
+    /// sends no Resume), so each is sent one on the next tick unless traffic holds
+    /// it again by then.
+    released: BTreeSet<Uuid>,
     /// The zone each robot was most recently granted entry to, so a `Grant` is
     /// recorded once per zone-entry rather than every tick it re-requests.
     last_grant: HashMap<Uuid, String>,
@@ -1007,6 +1012,7 @@ impl FleetCore {
             overrides: crate::overrides::Overrides::default(),
             routes: HashMap::new(),
             paused: HashSet::new(),
+            released: BTreeSet::new(),
             last_grant: HashMap::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
@@ -3749,6 +3755,7 @@ impl FleetCore {
 
         // Per-hop traffic gating for robots already moving along a route.
         let mut interrupts = self.gate_traffic(inputs);
+        interrupts.extend(self.release_ended_pauses());
         interrupts.extend(report_stops);
         interrupts.extend(cancel_interrupts);
         interrupts.extend(deadline_interrupts);
@@ -5647,9 +5654,10 @@ impl FleetCore {
     /// Both go out once, on the edge where the verdict changes. A lost Pause would
     /// leave the robot driving into a zone the fleet believes it is holding it out
     /// of; a lost Resume would leave it held after the zone was granted, with no
-    /// edge left to send another. A Resume lost after the robot's task resolved
-    /// has nothing to re-arm. Other interrupts are not traffic's: an ended task the
-    /// robot keeps reporting is cancelled again by the reconnect check.
+    /// edge left to send another. A Resume lost after the robot's route ended is
+    /// a release and goes out again as one. Other interrupts are not traffic's: an
+    /// ended task the robot keeps reporting is cancelled again by the reconnect
+    /// check.
     pub fn interrupt_undelivered(&mut self, robot_id: Uuid, interrupt: &Interrupt) {
         match interrupt {
             Interrupt::Pause => {
@@ -5658,14 +5666,32 @@ impl FleetCore {
             Interrupt::Resume if self.routes.contains_key(&robot_id) => {
                 self.paused.insert(robot_id);
             }
+            Interrupt::Resume => {
+                self.released.insert(robot_id);
+            }
             _ => {}
         }
+    }
+
+    /// Resumes the robots whose route ended while traffic held them, except
+    /// those this tick's traffic holds again.
+    fn release_ended_pauses(&mut self) -> Vec<InterruptIntent> {
+        std::mem::take(&mut self.released)
+            .into_iter()
+            .filter(|robot| !self.paused.contains(robot))
+            .map(|robot_id| InterruptIntent {
+                robot_id,
+                interrupt: Interrupt::Resume,
+            })
+            .collect()
     }
 
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
     fn clear_route(&mut self, robot_id: Uuid) {
         self.routes.remove(&robot_id);
-        self.paused.remove(&robot_id);
+        if self.paused.remove(&robot_id) {
+            self.released.insert(robot_id);
+        }
         self.last_grant.remove(&robot_id);
     }
 
@@ -6589,6 +6615,51 @@ mod tests {
             sole_interrupt(&core.begin_tick(&crossed)),
             (r2, Interrupt::Resume)
         );
+    }
+
+    /// A robot whose task ends while traffic holds it is let go: its next route
+    /// may be granted at once, which sends no Resume, and nothing else would
+    /// release the old Pause.
+    #[test]
+    fn a_robot_held_by_traffic_is_released_when_its_task_ends() {
+        let mut core = core_with_world();
+        let (m1, _) = nav_mission_to("B");
+        let (m2, _) = nav_mission_to("A");
+        let m2_id = m2.id().as_uuid();
+        core.submit_mission(m1).unwrap();
+        core.submit_mission(m2).unwrap();
+        let r1 = Uuid::new_v4();
+        let r2 = Uuid::new_v4();
+        let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true), input(r2, 20.0, 0.0, true)]);
+        for intent in &d1.dispatches {
+            core.confirm_dispatch(intent.task_uuid, intent.robot_id);
+        }
+        let still = [input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)];
+        let d2 = core.begin_tick(&still);
+        assert_eq!(sole_interrupt(&d2).1, Interrupt::Pause);
+        let held = sole_interrupt(&d2).0;
+        let held_mission = if held == r2 {
+            m2_id
+        } else {
+            unreachable!("r2 is the one held")
+        };
+
+        core.cancel_mission(held_mission).unwrap();
+        let resumed = core
+            .begin_tick(&still)
+            .interrupts
+            .iter()
+            .any(|i| i.robot_id == held && i.interrupt == Interrupt::Resume);
+        assert!(resumed, "the held robot was never released");
+
+        // A release the robot did not take goes out again.
+        core.interrupt_undelivered(held, &Interrupt::Resume);
+        let again = core
+            .begin_tick(&still)
+            .interrupts
+            .iter()
+            .any(|i| i.robot_id == held && i.interrupt == Interrupt::Resume);
+        assert!(again, "the lost release was not sent again");
     }
 
     /// A Resume lost after the robot's task resolved re-arms nothing: a held edge
