@@ -5,6 +5,9 @@ Each side writes only its own files, so nothing is ever merged:
   - reports   .cowork/members/sage/reviews/review_*.md      created by the review clone
   - handling  the "처리" section of a report                written by the main clone
 
+A report passes from one side to the other once: the review clone may revise it until
+the main clone writes its handling, and never after.
+
 Review clone (remote `main` = the main clone folder):
   python .cowork/tools/review.py sync
   python .cowork/tools/review.py finish --model "<model name>" [--advance [<commit>]]
@@ -88,6 +91,15 @@ def unhandled_reports(ref):
     )
 
 
+def revised_reports(theirs, ours):
+    """Reports both refs hold that `ours` has not handled yet and `theirs` has changed."""
+    return {
+        name
+        for name in set(unhandled_reports(ours)) & names_at(theirs, REVIEWS)
+        if read_at(theirs, f"{REVIEWS}/{name}") != read_at(ours, f"{REVIEWS}/{name}")
+    }
+
+
 def next_report_name(ref):
     today = datetime.date.today().isoformat()
     taken = [int(m.group(1)) for n in names_at(ref, REVIEWS) if (m := re.match(rf"review_{today}_(\d+)\.md$", n))]
@@ -98,8 +110,10 @@ def cmd_sync(args):
     if MAIN_REMOTE not in git("remote").split():
         sys.exit(f"no `{MAIN_REMOTE}` remote: run sync in the review clone")
     git("fetch", MAIN_REMOTE)
-    # A report the main clone has not pulled yet would be lost by the reset below.
-    pending = names_at(BRANCH, REVIEWS) - names_at(MAIN_REF, REVIEWS)
+    # A report or revision the main clone has not pulled yet would be lost by the reset below.
+    pending = (names_at(BRANCH, REVIEWS) - names_at(MAIN_REF, REVIEWS)) | (
+        revised_reports(BRANCH, MAIN_REF) if ref_exists(BRANCH) else set()
+    )
     if pending and not args.force:
         sys.exit(
             "not pulled by the main clone yet: " + ", ".join(sorted(pending))
@@ -124,20 +138,36 @@ def cmd_sync(args):
 
 
 def cmd_finish(args):
-    changed = git("status", "--porcelain", "--untracked-files=all").splitlines()
-    new, other = [], []
+    # The main clone may have handled a report since `sync`; only its current state tells.
+    git("fetch", MAIN_REMOTE)
+    handled_on_main = names_at(MAIN_REF, REVIEWS) - set(unhandled_reports(MAIN_REF))
+    open_reports = set(unhandled_reports("HEAD")) - handled_on_main
+    # Not through `git()`: stripping would eat the leading space of a " M" status.
+    changed = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        capture_output=True, text=True, encoding="utf-8", check=True,
+    ).stdout.splitlines()
+    new, revised, other = [], [], []
     for line in changed:
         state, path = line[:2], line[3:].strip('"')
-        if state in ("??", "A ") and path.startswith(REVIEWS + "/") and path.endswith(".md"):
+        in_reviews = path.startswith(REVIEWS + "/") and path.endswith(".md")
+        if state in ("??", "A ") and in_reviews:
             new.append(path)
+        elif state in (" M", "M ", "MM") and in_reviews and os.path.basename(path) in open_reports:
+            revised.append(path)
         else:
             other.append(line)
     if other:
-        sys.exit("only new report files may change; revert these first:\n  " + "\n  ".join(other))
-    if not new:
-        sys.exit(f"no new report under {REVIEWS}/")
-    git("add", "--", *new)
-    names = ", ".join(os.path.basename(p) for p in new)
+        sys.exit(
+            "only new reports, or reports the main clone has not handled yet, may change; "
+            "revert these first:\n  " + "\n  ".join(other)
+        )
+    if not new and not revised:
+        sys.exit(f"no new or revised report under {REVIEWS}/")
+    git("add", "--", *new, *revised)
+    names = ", ".join(
+        [os.path.basename(p) for p in new] + [f"revise {os.path.basename(p)}" for p in revised]
+    )
     git(
         "commit", "-q",
         f"--author=Sage ({args.model}) <sage@probe.invalid>",
@@ -163,13 +193,20 @@ def cmd_pull(args):
         return
     if subprocess.run(["git", "fetch", "-q", clone, BRANCH], capture_output=True).returncode != 0:
         return
-    wanted = names_at("FETCH_HEAD", REVIEWS) - names_at("HEAD", REVIEWS)
+    wanted = (names_at("FETCH_HEAD", REVIEWS) - names_at("HEAD", REVIEWS)) | revised_reports("FETCH_HEAD", "HEAD")
     imported = []
     if wanted:
         if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode != 0:
-            print(f"review pull: {len(wanted)} new report(s) waiting, but the index has staged changes")
+            print(f"review pull: {len(wanted)} report(s) waiting, but the index has staged changes")
             return
-        for commit in git("rev-list", "--reverse", "FETCH_HEAD", "--not", "HEAD", "--", REVIEWS).split():
+        # `git cherry` leaves out commits already picked (same patch, other hash), and only
+        # commits `finish` made are taken: a hand-made revert would delete a report here.
+        for line in git("cherry", "HEAD", "FETCH_HEAD").splitlines():
+            if not line.startswith("+ "):
+                continue
+            commit = line[2:]
+            if not git("log", "-1", "--format=%s", commit).startswith("docs(sage): "):
+                continue
             files = git("diff-tree", "--no-commit-id", "--name-only", "-r", commit).splitlines()
             if not files or any(not f.startswith(REVIEWS + "/") for f in files):
                 continue
