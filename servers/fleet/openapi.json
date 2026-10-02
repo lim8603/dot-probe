@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -10,6 +10,70 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/config/comms": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /config/comms` — how long a robot may stay silent before it reads as\noffline, with the accepted range. Any access token reads.",
+        "operationId": "config_comms_get_doc",
+        "responses": {
+          "200": {
+            "description": "The offline threshold and its range, in seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommsSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "`PUT /config/comms` — set the offline threshold. Administrator and above\nonly; saved to the fleet database first, then applied on the next poll.",
+        "operationId": "config_comms_put_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings (same shape as the GET).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommsSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value outside the range, or a malformed body"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "403": {
+            "description": "Authenticated but below Administrator"
+          },
+          "500": {
+            "description": "Not saved; nothing changed"
+          },
+          "503": {
+            "description": "The fleet database is configured but not reached"
+          }
+        }
+      }
+    },
     "/config/retention": {
       "get": {
         "tags": [],
@@ -776,6 +840,57 @@
           "status": {
             "type": "string",
             "description": "`ChargerStatus` discriminant name (`Available` / `Reserved` / `Charging`\n/ `Fault` / `Offline`)."
+          }
+        }
+      },
+      "CommsSettings": {
+        "type": "object",
+        "description": "`GET /config/comms` response (also what a successful `PUT` echoes): how long\na robot may stay silent before it reads as offline, with the accepted range.",
+        "required": [
+          "offline_after_secs",
+          "min_offline_after_secs",
+          "max_offline_after_secs",
+          "default_offline_after_secs"
+        ],
+        "properties": {
+          "default_offline_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value a fleet runs with when none was saved, in seconds.",
+            "minimum": 0
+          },
+          "max_offline_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Longest accepted value, in seconds.",
+            "minimum": 0
+          },
+          "min_offline_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shortest accepted value, in seconds.",
+            "minimum": 0
+          },
+          "offline_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds without a report before a robot reads as offline.",
+            "minimum": 0
+          }
+        }
+      },
+      "CommsUpdate": {
+        "type": "object",
+        "description": "`PUT /config/comms` request body.",
+        "required": [
+          "offline_after_secs"
+        ],
+        "properties": {
+          "offline_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New offline threshold in seconds, within the range the `GET` reports.",
+            "minimum": 0
           }
         }
       },

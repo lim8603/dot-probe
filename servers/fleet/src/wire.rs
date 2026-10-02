@@ -50,7 +50,8 @@ pub enum RobotStatus {
     Charging,
     /// Faulted or emergency-stopped.
     Fault,
-    /// Never reported — we are not hearing from this robot.
+    /// We are not hearing from this robot: it never reported, or it has been
+    /// quiet past the offline threshold.
     Offline,
 }
 
@@ -227,7 +228,7 @@ impl RobotLive {
 /// Low battery is not a status of its own — a robot on low battery stays Ready
 /// or Working and the battery column says the rest.
 fn roster_status(snapshot: &RobotSnapshot, charging: bool) -> RobotStatus {
-    if !snapshot.reported {
+    if !snapshot.reported || snapshot.silent {
         RobotStatus::Offline
     } else if !snapshot.fault.is_clear() {
         RobotStatus::Fault
@@ -1023,6 +1024,27 @@ pub struct RetentionUpdate {
     pub rewind_retention_hours: u64,
 }
 
+/// `GET /config/comms` response (also what a successful `PUT` echoes): how long
+/// a robot may stay silent before it reads as offline, with the accepted range.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct CommsSettings {
+    /// Seconds without a report before a robot reads as offline.
+    pub offline_after_secs: u64,
+    /// Shortest accepted value, in seconds.
+    pub min_offline_after_secs: u64,
+    /// Longest accepted value, in seconds.
+    pub max_offline_after_secs: u64,
+    /// The value a fleet runs with when none was saved, in seconds.
+    pub default_offline_after_secs: u64,
+}
+
+/// `PUT /config/comms` request body.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct CommsUpdate {
+    /// New offline threshold in seconds, within the range the `GET` reports.
+    pub offline_after_secs: u64,
+}
+
 /// Where a fleet run stands in its boot sequence. Before the
 /// handover no order is taken; the process is not listening while it loads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]
@@ -1230,6 +1252,26 @@ mod tests {
     #[test]
     fn not_communicating_wins() {
         let snap = RobotSnapshot::initial(Uuid::new_v4());
+        assert_eq!(
+            RobotLive::from_snapshot(&snap, None, false).status,
+            RobotStatus::Offline
+        );
+    }
+
+    /// A robot that reported and then fell silent is offline too, whatever its
+    /// last report said: here, working on a task.
+    #[test]
+    fn a_robot_gone_silent_is_offline() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        snap.apply_state(&RobotStateUpdated::new(
+            snap.robot_id,
+            1.0,
+            2.0,
+            0.5,
+            RobotRunState::Idle,
+        ));
+        snap.current_task = Some(Uuid::new_v4());
+        snap.silent = true;
         assert_eq!(
             RobotLive::from_snapshot(&snap, None, false).status,
             RobotStatus::Offline

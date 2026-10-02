@@ -861,6 +861,20 @@ fn spawn_retention_sweep(intake: &Intake, host: &QueuedHost) {
     }
 }
 
+/// Settings an administrator saved (offline threshold, retention) apply once
+/// the ledger is reached, so a standby that takes over runs with them.
+fn spawn_settings_restore(
+    intake: &Intake,
+    handle: &FleetServerHandle,
+    retention: Option<&std::sync::Arc<probe_fleet_server::retention_config::RetentionConfig>>,
+) {
+    probe_fleet_server::fleet_settings::spawn_restore(
+        intake,
+        std::sync::Arc::clone(&handle.comms),
+        retention.cloned(),
+    );
+}
+
 /// For a ledger reached after boot: restore through the running tick loop,
 /// then open intake and say so.
 fn spawn_late_restore(
@@ -2108,6 +2122,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         handle = handle.with_conduit(connector);
     }
     spawn_replication_alarms(&handle);
+    spawn_settings_restore(&intake, &handle, retention.as_ref());
     if let Some(late) = late_ledger {
         spawn_late_restore(late, &handle, &order_host, epoch);
     }

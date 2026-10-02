@@ -1,0 +1,152 @@
+//! Settings an administrator changes while the fleet runs, kept in the fleet's
+//! own database rather than a host-local file: a redundant pair replicates that
+//! database, so the fleet that takes over runs with the same values.
+//!
+//! The live values stay in memory ([`CommsConfig`], [`RetentionConfig`]). This
+//! module applies the saved ones once the database is reached and saves each
+//! change the console makes.
+
+use std::sync::Arc;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use crate::comms_config::CommsConfig;
+use crate::ledger::{Intake, Ledger};
+use crate::retention_config::RetentionConfig;
+
+/// Key of the offline threshold.
+pub const COMMS: &str = "comms";
+
+/// Key of the two recording retention windows.
+pub const RETENTION: &str = "retention";
+
+/// The offline threshold as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredComms {
+    /// Seconds without a report before a robot reads as offline.
+    pub offline_after_secs: u64,
+}
+
+/// The retention windows as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredRetention {
+    /// Days the ops history is kept.
+    pub ops_history_retention_days: u64,
+    /// Hours the rewind recording is kept.
+    pub rewind_retention_hours: u64,
+}
+
+/// Reads the setting under `key`. A row this build cannot read is logged and
+/// taken as absent, so the fleet keeps the value it runs with.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn load<T: DeserializeOwned>(
+    ledger: &Ledger,
+    key: &str,
+) -> Result<Option<T>, sqlx::Error> {
+    let value: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT value FROM ledger.fleet_settings WHERE key = $1")
+            .bind(key)
+            .fetch_optional(ledger.pool())
+            .await?;
+    Ok(value.and_then(|value| match serde_json::from_value(value) {
+        Ok(read) => Some(read),
+        Err(e) => {
+            tracing::warn!(key, error = %e, "fleet setting unreadable; keeping the current value");
+            None
+        }
+    }))
+}
+
+/// Writes `value` under `key`, replacing what was there.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn save<T: Serialize>(ledger: &Ledger, key: &str, value: &T) -> Result<(), sqlx::Error> {
+    let value = serde_json::to_value(value).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    sqlx::query(
+        "INSERT INTO ledger.fleet_settings (key, value) VALUES ($1, $2)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+    )
+    .bind(key)
+    .bind(value)
+    .execute(ledger.pool())
+    .await?;
+    Ok(())
+}
+
+/// Once the fleet's database is reached, applies the saved settings over what
+/// this run started with. Retention never saved before is written from this
+/// host's value (its file or env seed), so the pair shares it from then on.
+///
+/// Must be called inside a Tokio runtime. Without a ledger nothing is saved and
+/// the run keeps its defaults.
+pub fn spawn_restore(
+    intake: &Intake,
+    comms: Arc<CommsConfig>,
+    retention: Option<Arc<RetentionConfig>>,
+) {
+    let mut reached = match intake {
+        Intake::Ledger(ledger) => watch::channel(Some(ledger.clone())).1,
+        Intake::Connecting(reached) => reached.clone(),
+        Intake::Volatile | Intake::Unavailable => return,
+    };
+    tokio::spawn(async move {
+        let held = reached.borrow().clone();
+        let ledger = match held {
+            Some(ledger) => ledger,
+            None => match reached.wait_for(Option::is_some).await {
+                Ok(ready) => match ready.clone() {
+                    Some(ledger) => ledger,
+                    None => return,
+                },
+                Err(_) => return,
+            },
+        };
+        restore(&ledger, &comms, retention.as_deref()).await;
+    });
+}
+
+/// Applies the saved settings, seeding retention when it was never saved.
+pub async fn restore(ledger: &Ledger, comms: &CommsConfig, retention: Option<&RetentionConfig>) {
+    match load::<StoredComms>(ledger, COMMS).await {
+        Ok(Some(saved)) => {
+            if let Err(e) = comms.apply_secs(saved.offline_after_secs) {
+                tracing::warn!("fleet settings: saved offline threshold refused ({e})");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(
+            "fleet settings: offline threshold unread ({e}); judging by {} s",
+            comms.offline_after_secs()
+        ),
+    }
+    let Some(retention) = retention else {
+        return;
+    };
+    match load::<StoredRetention>(ledger, RETENTION).await {
+        Ok(Some(saved)) => {
+            if let Err(e) = retention.set(
+                saved.ops_history_retention_days,
+                saved.rewind_retention_hours,
+            ) {
+                tracing::warn!("fleet settings: saved retention not applied ({e})");
+            }
+        }
+        Ok(None) => {
+            let here = StoredRetention {
+                ops_history_retention_days: retention.ops_history_days(),
+                rewind_retention_hours: retention.rewind_hours(),
+            };
+            if let Err(e) = save(ledger, RETENTION, &here).await {
+                tracing::warn!("fleet settings: retention not shared with the pair ({e})");
+            }
+        }
+        Err(e) => tracing::warn!("fleet settings: retention unread ({e}); keeping this host's"),
+    }
+}

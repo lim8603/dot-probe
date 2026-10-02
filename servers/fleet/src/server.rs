@@ -173,6 +173,7 @@ impl FleetServer {
                     serial_number: session.serial_number().map(str::to_string),
                     capabilities: session.capabilities().clone(),
                     available: snapshot.is_available(),
+                    silent: snapshot.silent,
                     tripped: session.consecutive_failures() >= threshold,
                     battery: snapshot.health.battery,
                     position: (snapshot.x, snapshot.y),

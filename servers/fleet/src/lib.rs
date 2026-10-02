@@ -22,8 +22,11 @@
 //! `OrderReceived`, …) are not redefined here; they are the shared kernel's
 //! [`probe_event::ProbeEvent`], recorded by [`FleetCore`] as the tick runs.
 
+pub mod comms_config;
 pub mod error;
 pub mod fleet_core;
+#[cfg(feature = "serve")]
+pub mod fleet_settings;
 #[cfg(feature = "serve")]
 pub mod handover;
 pub mod health;

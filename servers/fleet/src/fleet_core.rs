@@ -387,6 +387,13 @@ pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
 /// it is). A `Warning`: the robot is sound, only unusable to the fleet.
 const OFF_GRAPH_CODE: &str = "off_graph";
 
+/// A robot that reported before has been quiet past the offline threshold. The
+/// fleet judges it from report age, since a robot that cannot reach us cannot
+/// raise it. The robot is held out of assignment and keeps the work it holds:
+/// handing a loaded robot's mission to another would lose where the load is.
+/// It clears on its own with the next report.
+const COMMS_LOST_CODE: &str = "robot_comms_lost";
+
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
@@ -502,6 +509,10 @@ struct ParkMove {
 /// core decides from wherever the robot's
 /// [`RobotSession`](crate::session::RobotSession) lives.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "available, silent, tripped and localized are independent facts with               different judges (the robot's report, the fleet's silence check, the               breaker, the localizer); an enum over them would enumerate their product"
+)]
 pub struct RobotInput {
     /// Robot identifier (boundary `Uuid`).
     pub robot_id: Uuid,
@@ -515,6 +526,10 @@ pub struct RobotInput {
     pub capabilities: Capabilities,
     /// Whether the robot can take new work right now (healthy + idle).
     pub available: bool,
+    /// Whether the robot reported before and has since been quiet past the
+    /// offline threshold. Such a robot is never `available`; this says why, so
+    /// the fleet can raise the comms alarm.
+    pub silent: bool,
     /// Whether the circuit breaker has tripped this robot (excluded from dispatch).
     pub tripped: bool,
     /// The robot's latest state of charge (0.0–1.0) — drives the fleet energy
@@ -3623,6 +3638,34 @@ impl FleetCore {
         }
     }
 
+    /// Raises [`COMMS_LOST_CODE`] for every silent robot and clears it for every
+    /// robot heard from again.
+    fn detect_comms_lost(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        let code = AlarmCode::new(COMMS_LOST_CODE);
+        for input in inputs {
+            let source = input.robot_id.to_string();
+            let transition = if input.silent {
+                self.alarms.raise(
+                    Alarm::new(
+                        COMMS_LOST_CODE,
+                        AlarmGrade::Warning,
+                        "no report from the robot past the offline threshold — check its power and network; its work waits for it",
+                        &source,
+                        now_ms,
+                    )
+                    .with_recovery(AlarmRecovery::Auto)
+                    .with_origin(AlarmOrigin::Control),
+                )
+            } else {
+                self.alarms.clear(&code, &source, now_ms)
+            };
+            if let Some(t) = transition {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
     /// The standing active-alarm set across the fleet — what the always-on alarm
     /// panel shows. Borrowed for the wire layer to project into
     /// `FleetUpdate.alarms`. See ADR-054.
@@ -3669,6 +3712,7 @@ impl FleetCore {
         // run on, and so does the off-graph check.
         self.try_swap_world(inputs);
         self.detect_off_graph(inputs);
+        self.detect_comms_lost(inputs);
 
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
@@ -6044,6 +6088,7 @@ mod tests {
             serial_number: None,
             capabilities: nav_caps(),
             available,
+            silent: false,
             tripped: false,
             battery: 1.0,
             position: (x, y),
@@ -6250,6 +6295,62 @@ mod tests {
         let decision = core.begin_tick(&[input(robot, 5.0, 0.5, true)]);
         assert!(off_graph_alarm(&core, robot).is_none(), "back on the graph");
         assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
+    }
+
+    fn comms_lost_alarm(core: &FleetCore, robot: Uuid) -> Option<&Alarm> {
+        core.active_alarms()
+            .find(|a| a.code.as_str() == COMMS_LOST_CODE && a.source == robot.to_string())
+    }
+
+    fn silent(robot: Uuid) -> RobotInput {
+        let mut quiet = input(robot, 5.0, 0.0, false);
+        quiet.silent = true;
+        quiet
+    }
+
+    /// A silent robot gets a standing control alarm and no work; heard from
+    /// again, the alarm clears on its own and the waiting work goes out.
+    #[test]
+    fn a_silent_robot_is_alarmed_and_held_until_it_reports_again() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+
+        let decision = core.begin_tick(&[silent(robot)]);
+        assert!(decision.dispatches.is_empty(), "no work for a silent robot");
+        let alarm = comms_lost_alarm(&core, robot).expect("a comms-lost alarm stands");
+        assert_eq!(alarm.origin, AlarmOrigin::Control);
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+
+        let decision = core.begin_tick(&[input(robot, 5.0, 0.0, true)]);
+        assert!(comms_lost_alarm(&core, robot).is_none(), "heard from again");
+        assert_eq!(decision.dispatches.len(), 1, "the waiting work goes out");
+    }
+
+    /// The robot may be carrying the load, so its mission is not handed to a
+    /// robot that is still heard from.
+    #[test]
+    fn a_robot_that_goes_silent_keeps_the_work_it_holds() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let holder = Uuid::new_v4();
+        let spare = Uuid::new_v4();
+        let decision = core.begin_tick(&[input(holder, 5.0, 0.0, true)]);
+        assert_eq!(decision.dispatches.len(), 1);
+
+        for _ in 0..3 {
+            let mut quiet = silent(holder);
+            quiet.reported_task = Some(task);
+            let decision = core.begin_tick(&[quiet, input(spare, 5.0, 0.0, true)]);
+            assert!(
+                decision.dispatches.is_empty(),
+                "the spare robot gets nothing"
+            );
+        }
+        assert_eq!(core.robot_of_task(task), Some(holder));
+        assert!(comms_lost_alarm(&core, holder).is_some());
     }
 
     /// The tolerance is 1.5 times the model's longer side; a model with no size
@@ -6807,6 +6908,7 @@ mod tests {
             serial_number: None,
             capabilities: nav_caps(),
             available,
+            silent: false,
             tripped: false,
             battery,
             position: (x, y),

@@ -63,6 +63,14 @@ pub struct RobotSnapshot {
     /// it would make one value answer both *"is it well"* and *"are we hearing from
     /// it"*, and the roster needs the second on its own.
     pub reported: bool,
+    /// Whether a robot that has reported has since been quiet past the fleet's
+    /// offline threshold, or its report channel closed.
+    ///
+    /// The fleet judges this from report age; the robot cannot report it, since
+    /// a robot that cannot reach us cannot say so. While it holds, every other
+    /// field is the last thing we heard, not the robot's present.
+    #[serde(default)]
+    pub silent: bool,
     /// The previous value of each axis, kept so consumers can read a **transition**
     /// rather than only a level.
     ///
@@ -134,6 +142,7 @@ impl RobotSnapshot {
             // this turns true, which is what the roster reads before it reads
             // anything else.
             reported: false,
+            silent: false,
             // Nothing has changed yet, so previous equals current — a consumer
             // reading an edge sees none, which is the truth before the first report.
             prev_mode: RobotModeState::Unknown,
@@ -170,6 +179,7 @@ impl RobotSnapshot {
         self.estop_release = state.estop_release;
         self.field_violation = state.field_violation;
         self.reported = true;
+        self.silent = false;
         self.health = RobotHealthSnapshot {
             grade: grade_for(state.fault, state.battery),
             battery: state.battery,
@@ -234,7 +244,9 @@ impl RobotSnapshot {
     /// drives it at them.
     ///
     /// A never-reported robot needs no separate check: its mode is
-    /// [`Unknown`](RobotModeState::Unknown), which is not automatic.
+    /// [`Unknown`](RobotModeState::Unknown), which is not automatic. A robot gone
+    /// [`silent`](Self::silent) is checked first: what we hold of it is only the
+    /// last thing it said.
     ///
     /// # ⚠ This rule is incomplete: it does not look at the load
     ///
@@ -254,7 +266,10 @@ impl RobotSnapshot {
     /// in our state type.
     #[must_use]
     pub fn is_available(&self) -> bool {
-        self.mode.is_automatic() && self.fault.is_clear() && self.current_task.is_none()
+        !self.silent
+            && self.mode.is_automatic()
+            && self.fault.is_clear()
+            && self.current_task.is_none()
     }
 }
 
@@ -291,6 +306,22 @@ mod tests {
         let mut s = state(RobotRunState::Idle, battery);
         s.mode = mode;
         s
+    }
+
+    /// What we hold of a silent robot is only the last thing it said, so it takes
+    /// no work until it reports again.
+    #[test]
+    fn a_silent_robot_is_not_available_until_its_next_report() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        assert!(snap.is_available());
+
+        snap.silent = true;
+        assert!(!snap.is_available());
+
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        assert!(!snap.silent, "a report is the robot heard from again");
+        assert!(snap.is_available());
     }
 
     /// A fleet restart clears `current_task`, and a robot already mid-task does not

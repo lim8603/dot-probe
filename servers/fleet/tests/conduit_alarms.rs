@@ -47,6 +47,7 @@ fn input_with_alarms(
         serial_number: None,
         capabilities: Capabilities::new(),
         available: true,
+        silent: false,
         tripped: false,
         battery: 1.0,
         position: (0.0, 0.0),

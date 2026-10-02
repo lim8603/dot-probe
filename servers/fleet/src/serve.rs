@@ -321,6 +321,8 @@ pub struct FleetServerHandle {
     pub conduit: Option<ConduitConnector>,
     /// Where the run stands in its boot sequence, as of the last tick.
     pub status: watch::Receiver<crate::runtime::RunState>,
+    /// The run's offline threshold, which the REST surface reads and writes.
+    pub comms: Arc<crate::comms_config::CommsConfig>,
 }
 
 /// Opens a conduit channel to one robot, addressed by its master-data id
@@ -388,6 +390,7 @@ pub fn spawn_fleet_loop(
     let (upd_tx, _) = broadcast::channel::<FleetUpdate>(UPDATE_BUFFER);
     let updates = upd_tx.clone();
     let (status_tx, status) = watch::channel(runtime.run_state());
+    let comms = runtime.comms();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
             let now = runtime.run_state();
@@ -614,6 +617,7 @@ pub fn spawn_fleet_loop(
         updates: upd_tx,
         conduit: None,
         status,
+        comms,
     }
 }
 
@@ -2688,6 +2692,8 @@ pub struct RunInfo {
     pub status: watch::Receiver<crate::runtime::RunState>,
     /// The run's epoch.
     pub epoch: Uuid,
+    /// The run's offline threshold: `/config/comms`.
+    pub comms: Arc<crate::comms_config::CommsConfig>,
 }
 
 impl Default for RunInfo {
@@ -2697,13 +2703,15 @@ impl Default for RunInfo {
         Self {
             status,
             epoch: Uuid::nil(),
+            comms: Arc::default(),
         }
     }
 }
 
 /// Build the axum router: `GET /ws` (the fanout endpoint), the replay reads
 /// `GET /rewind/manifest` and `GET /rewind/window` (ADR-042), the ops-history
-/// reads under `/timeline`, `GET`/`PUT /config/retention`, and `POST /orders`,
+/// reads under `/timeline`, `GET`/`PUT /config/retention` and `/config/comms`,
+/// and `POST /orders`,
 /// which writes each order through `intake` before the tick takes it.
 /// There is no whole-history read: a request that could haul the entire
 /// recording is not expressible in the contract.
@@ -2750,6 +2758,12 @@ pub fn ws_router(
             "/config/retention",
             get(config_retention_get_handler)
                 .put(config_retention_put_handler)
+                .options(retention_preflight),
+        )
+        .route(
+            "/config/comms",
+            get(config_comms_get_handler)
+                .put(config_comms_put_handler)
                 .options(retention_preflight),
         )
         .route(
@@ -3979,6 +3993,103 @@ fn retention_settings_body(
     }
 }
 
+/// The `/config/comms` body for the threshold the run judges by now.
+fn comms_settings_body(comms: &crate::comms_config::CommsConfig) -> crate::wire::CommsSettings {
+    use crate::comms_config::{DEFAULT_OFFLINE_AFTER, MAX_OFFLINE_AFTER, MIN_OFFLINE_AFTER};
+    crate::wire::CommsSettings {
+        offline_after_secs: comms.offline_after_secs(),
+        min_offline_after_secs: MIN_OFFLINE_AFTER.as_secs(),
+        max_offline_after_secs: MAX_OFFLINE_AFTER.as_secs(),
+        default_offline_after_secs: DEFAULT_OFFLINE_AFTER.as_secs(),
+    }
+}
+
+/// Serve `GET /config/comms` — the offline threshold and its range. Any access
+/// token reads.
+async fn config_comms_get_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/config/comms request refused: {e}");
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
+}
+
+/// Serve `PUT /config/comms` — set the offline threshold. Administrator and
+/// above only.
+///
+/// The value is saved to the fleet database before it applies, so a pair's
+/// standby takes over with it and a failed save changes nothing. A fleet whose
+/// database is configured but not reached refuses with `503` rather than apply
+/// a value it would lose; a development fleet without a ledger applies it for
+/// this run only.
+async fn config_comms_put_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<axum::Json<crate::wire::CommsUpdate>, axum::extract::rejection::JsonRejection>,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => {
+            tracing::warn!("/config/comms write refused: {e}");
+            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        }
+    };
+    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "changing the offline threshold requires Administrator",
+            )
+                .into_response(),
+        );
+    }
+    let axum::Json(update) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    if let Err(e) = crate::comms_config::check_secs(update.offline_after_secs) {
+        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+    }
+    let ledger = match state.intake.current() {
+        crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+        crate::ledger::Intake::Volatile => None,
+        crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+            return with_cors(
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the fleet database is not reached; the setting could not be kept",
+                )
+                    .into_response(),
+            );
+        }
+    };
+    if let Some(ledger) = ledger {
+        let stored = crate::fleet_settings::StoredComms {
+            offline_after_secs: update.offline_after_secs,
+        };
+        if let Err(e) =
+            crate::fleet_settings::save(&ledger, crate::fleet_settings::COMMS, &stored).await
+        {
+            tracing::error!("/config/comms could not persist: {e}");
+            return with_cors(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the offline threshold could not be saved; nothing changed",
+                )
+                    .into_response(),
+            );
+        }
+    }
+    // Checked above, so this cannot refuse.
+    let _ = state.run.comms.apply_secs(update.offline_after_secs);
+    with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
+}
+
 /// Bearer-check a `/config/retention` request and hand back the live config, or
 /// the finished refusal (401 no token, 503 recording/config disabled). Reads
 /// take any access token — the same rule as `/timeline`.
@@ -4058,11 +4169,45 @@ async fn config_retention_put_handler(
         Ok(body) => body,
         Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
     };
+    let ledger = match state.intake.current() {
+        crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+        crate::ledger::Intake::Volatile | crate::ledger::Intake::Unavailable => None,
+        crate::ledger::Intake::Connecting(_) => {
+            return with_cors(
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the fleet database is not reached; retention could not be kept",
+                )
+                    .into_response(),
+            );
+        }
+    };
     match retention.set(
         update.ops_history_retention_days,
         update.rewind_retention_hours,
     ) {
-        Ok(()) => with_cors(axum::Json(retention_settings_body(&retention)).into_response()),
+        Ok(()) => {
+            if let Some(ledger) = ledger {
+                let stored = crate::fleet_settings::StoredRetention {
+                    ops_history_retention_days: retention.ops_history_days(),
+                    rewind_retention_hours: retention.rewind_hours(),
+                };
+                if let Err(e) =
+                    crate::fleet_settings::save(&ledger, crate::fleet_settings::RETENTION, &stored)
+                        .await
+                {
+                    tracing::error!("/config/retention could not reach the fleet database: {e}");
+                    return with_cors(
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "retention applied on this host but not saved for the pair",
+                        )
+                            .into_response(),
+                    );
+                }
+            }
+            with_cors(axum::Json(retention_settings_body(&retention)).into_response())
+        }
         Err(crate::retention_config::RetentionError::Invalid(msg)) => {
             with_cors((StatusCode::BAD_REQUEST, msg).into_response())
         }
@@ -4396,6 +4541,7 @@ pub async fn serve(
         RunInfo {
             status: handle.status.clone(),
             epoch: orders.epoch,
+            comms: Arc::clone(&handle.comms),
         },
     );
 

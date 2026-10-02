@@ -166,6 +166,37 @@ fn config_retention_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_retention_put_doc() {}
 
+/// `GET /config/comms` — how long a robot may stay silent before it reads as
+/// offline, with the accepted range. Any access token reads.
+#[utoipa::path(
+    get,
+    path = "/config/comms",
+    responses(
+        (status = 200, description = "The offline threshold and its range, in seconds.", body = wire::CommsSettings),
+        (status = 401, description = "Missing, invalid, or non-access bearer token")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_comms_get_doc() {}
+
+/// `PUT /config/comms` — set the offline threshold. Administrator and above
+/// only; saved to the fleet database first, then applied on the next poll.
+#[utoipa::path(
+    put,
+    path = "/config/comms",
+    request_body = wire::CommsUpdate,
+    responses(
+        (status = 200, description = "Updated settings (same shape as the GET).", body = wire::CommsSettings),
+        (status = 400, description = "A value outside the range, or a malformed body"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "Authenticated but below Administrator"),
+        (status = 500, description = "Not saved; nothing changed"),
+        (status = 503, description = "The fleet database is configured but not reached")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_comms_put_doc() {}
+
 /// `GET /world` — the world the fleet runs on, the one reserved to replace it,
 /// and what the swap waits for (ADR-039 Amendment 4). Any access token reads.
 #[utoipa::path(
@@ -339,7 +370,7 @@ fn status_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -350,6 +381,8 @@ fn status_doc() {}
         timeline_throughput_doc,
         config_retention_get_doc,
         config_retention_put_doc,
+        config_comms_get_doc,
+        config_comms_put_doc,
         world_get_doc,
         world_withdraw_doc,
         held_missions_doc,
@@ -382,6 +415,8 @@ fn status_doc() {}
         wire::TimelineList,
         wire::RetentionSettings,
         wire::RetentionUpdate,
+        wire::CommsSettings,
+        wire::CommsUpdate,
         wire::WorldSwapStatus,
         wire::PayloadPlaceWire,
         wire::HeldMission,
@@ -429,6 +464,8 @@ mod tests {
             "TimelineList",
             "RetentionSettings",
             "RetentionUpdate",
+            "CommsSettings",
+            "CommsUpdate",
             "WorldSwapStatus",
             "PayloadPlaceWire",
             "HeldMission",
@@ -460,6 +497,7 @@ mod tests {
             "/timeline/list",
             "/timeline/throughput",
             "/config/retention",
+            "/config/comms",
             "/world",
             "/world/withdraw",
             "/missions/held",

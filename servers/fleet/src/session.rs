@@ -1,6 +1,7 @@
 //! Robot Session: the server-side owner of one robot's interface. See ADR-015.
 
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
     AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotTaskEvent, TaskSpec,
@@ -28,6 +29,10 @@ pub struct RobotSession {
     /// robot failing, so it does not count toward the circuit breaker.
     ended_by_fleet: Option<Uuid>,
     serial_number: Option<String>,
+    /// When the adapter last delivered a report (monotonic). `None` before the first.
+    last_heard: Option<Instant>,
+    /// The adapter dropped its state sender: no report will ever come again.
+    link_closed: bool,
 }
 
 impl std::fmt::Debug for RobotSession {
@@ -54,6 +59,8 @@ impl RobotSession {
             consecutive_failures: 0,
             ended_by_fleet: None,
             serial_number: None,
+            last_heard: None,
+            link_closed: false,
         }
     }
 
@@ -105,6 +112,18 @@ impl RobotSession {
         self.consecutive_failures = 0;
     }
 
+    /// Marks the snapshot silent when this robot has reported before and nothing
+    /// has come for `offline_after` since, or its report channel closed. The next
+    /// report clears it in [`reconcile`](Self::reconcile).
+    ///
+    /// `now` is monotonic and passed in so a test can step past the threshold.
+    pub fn judge_silence(&mut self, now: Instant, offline_after: Duration) {
+        let quiet = self
+            .last_heard
+            .is_some_and(|heard| now.saturating_duration_since(heard) >= offline_after);
+        self.snapshot.silent = self.snapshot.reported && (self.link_closed || quiet);
+    }
+
     /// Reconcile stage: drain all pending state updates and task events, folding
     /// the state into the snapshot and returning the task events for the core to
     /// apply to its missions.
@@ -115,8 +134,18 @@ impl RobotSession {
     /// the snapshot ([`RobotSnapshot::current_task`],
     /// [`RobotSnapshot::reported_completed`]) and the core applies it each tick.
     pub fn reconcile(&mut self) -> Vec<RobotTaskEvent> {
-        while let Ok(state) = self.state_rx.try_recv() {
-            self.snapshot.apply_state(&state);
+        loop {
+            match self.state_rx.try_recv() {
+                Ok(state) => {
+                    self.snapshot.apply_state(&state);
+                    self.last_heard = Some(Instant::now());
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.link_closed = true;
+                    break;
+                }
+            }
         }
 
         let mut events = Vec::new();
@@ -275,6 +304,62 @@ mod tests {
             .unwrap();
         session.reconcile();
         assert_eq!(session.snapshot().current_task, None);
+    }
+
+    /// Silence counts from the last report and only for a robot that has
+    /// reported: one never heard from is unheard, not lost.
+    #[test]
+    fn a_robot_quiet_past_the_threshold_reads_silent_until_it_reports() {
+        let (mut session, _events, states) = session();
+        let threshold = Duration::from_secs(10);
+        let robot = session.robot_id();
+        let idle = || {
+            RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            )
+        };
+
+        session.judge_silence(Instant::now() + threshold * 2, threshold);
+        assert!(!session.snapshot().silent, "never heard is not silent");
+
+        states.send(idle()).unwrap();
+        session.reconcile();
+        let heard = Instant::now();
+        session.judge_silence(heard + threshold / 2, threshold);
+        assert!(!session.snapshot().silent, "within the threshold");
+        session.judge_silence(heard + threshold, threshold);
+        assert!(session.snapshot().silent, "quiet for the whole threshold");
+
+        states.send(idle()).unwrap();
+        session.reconcile();
+        assert!(!session.snapshot().silent, "the next report clears it");
+        session.judge_silence(Instant::now(), threshold);
+        assert!(!session.snapshot().silent);
+    }
+
+    /// An adapter that dropped its sender will never report again; waiting out
+    /// the threshold would only keep assigning work to a robot we cannot hear.
+    #[test]
+    fn a_closed_report_channel_reads_silent_at_once() {
+        let (mut session, _events, states) = session();
+        let robot = session.robot_id();
+        states
+            .send(RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            ))
+            .unwrap();
+        drop(states);
+        session.reconcile();
+        session.judge_silence(Instant::now(), Duration::from_secs(10));
+        assert!(session.snapshot().silent);
     }
 
     /// Withdrawn orders, charge releases and emergency stops end tasks the robot

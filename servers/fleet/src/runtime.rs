@@ -26,7 +26,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -39,6 +39,7 @@ use probe_fleet_interface::capability::{self, Channel};
 use probe_fleet_interface::{Capabilities, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec};
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
+use crate::comms_config::CommsConfig;
 use crate::fleet_core::{
     FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
 };
@@ -184,9 +185,16 @@ impl RobotActorHandle {
     }
 
     /// The latest report this Actor published.
+    ///
+    /// A robot whose Actor has ended reads as silent: the report holds only the
+    /// last thing it said, and nothing will update it again.
     #[must_use]
     pub fn latest_report(&self) -> RobotReport {
-        self.report_rx.borrow().clone()
+        let mut report = self.report_rx.borrow().clone();
+        if self.join.is_finished() && report.snapshot.reported {
+            report.snapshot.silent = true;
+        }
+        report
     }
 }
 
@@ -197,6 +205,27 @@ impl std::fmt::Debug for RobotActorHandle {
             .finish_non_exhaustive()
     }
 }
+
+/// Sends a cancel to a robot's Actor, saying so when it did not get there. A
+/// robot left on the task keeps reporting it, and the core asks it to stop
+/// again from that report.
+async fn send_cancel(robot: Uuid, command_tx: &mpsc::Sender<Command>, task: Uuid) {
+    if command_tx
+        .send_timeout(
+            Command::Interrupt(Interrupt::CancelTask { task_id: task }),
+            INTERRUPT_SEND_TIMEOUT,
+        )
+        .await
+        .is_err()
+    {
+        tracing::warn!(%robot, %task, "cancel not delivered: the robot's actor did not take it");
+    }
+}
+
+/// Panicking steps in a row after which an Actor stops. Its robot then reads as
+/// silent, so the fleet takes it offline and raises the comms alarm instead of
+/// reading a frozen report as the robot's present.
+const ACTOR_PANIC_LIMIT: u32 = 3;
 
 /// One robot's Actor: owns the [`RobotSession`] and bridges its synchronous
 /// port to the async tick over channels.
@@ -211,6 +240,9 @@ struct RobotActor {
     /// Fleet-wide Fast Path interrupts (e.g. emergency stop) — bypasses the tick.
     estop_rx: broadcast::Receiver<Interrupt>,
     poll_dt_ms: u64,
+    comms: Arc<CommsConfig>,
+    /// Steps that panicked since the last poll that did not.
+    panics: u32,
     /// Last observed fault, for rising-edge detection.
     ///
     /// Watches the fault axis, not the mode: an emergency stop is an abnormality
@@ -224,14 +256,23 @@ impl RobotActor {
         poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tokio::select! {
-                _ = poll.tick() => self.poll_once(),
+                _ = poll.tick() => {
+                    if self.guarded("poll", Self::poll_once).is_some() {
+                        self.panics = 0;
+                    }
+                }
                 cmd = self.command_rx.recv() => match cmd {
                     Some(Command::Dispatch { spec, ack }) => {
-                        let accepted = self.session.dispatch(&spec).unwrap_or(false);
+                        let accepted = self
+                            .guarded("dispatch", |actor| actor.session.dispatch(&spec).unwrap_or(false))
+                            .unwrap_or(false);
                         let _ = ack.send(accepted);
                     }
                     Some(Command::Interrupt(interrupt)) => {
-                        if !self.interrupt(&interrupt) {
+                        let taken = self
+                            .guarded("interrupt", |actor| actor.interrupt(&interrupt))
+                            .unwrap_or(false);
+                        if !taken {
                             let robot_id = self.session.robot_id();
                             let _ = self.undelivered_tx.try_send((robot_id, interrupt));
                         }
@@ -243,7 +284,7 @@ impl RobotActor {
                 // not waiting for this Actor's poll or the 5 Hz tick.
                 estop = self.estop_rx.recv() => match estop {
                     Ok(interrupt) => {
-                        self.interrupt(&interrupt);
+                        self.guarded("emergency stop", |actor| actor.interrupt(&interrupt));
                         // The robot is now estopped *because of* this broadcast;
                         // latch last_fault so poll_once doesn't re-report it as a
                         // fresh safety event (which would re-broadcast in a loop).
@@ -252,13 +293,36 @@ impl RobotActor {
                     // Fail-safe: if we lagged past the safety bus, assume the worst and hand
                     // this robot's adapter an emergency stop rather than fail open.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        self.interrupt(&Interrupt::EmergencyStop);
+                        self.guarded("emergency stop", |actor| {
+                            actor.interrupt(&Interrupt::EmergencyStop)
+                        });
                         self.last_fault = RobotFaultState::EmergencyStop;
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
             }
+            if self.panics >= ACTOR_PANIC_LIMIT {
+                tracing::error!(
+                    robot = %self.session.robot_id(),
+                    "robot actor stopped after {ACTOR_PANIC_LIMIT} panics in a row; the robot reads as offline",
+                );
+                break;
+            }
         }
+    }
+
+    /// Runs one synchronous step, catching a panic so one fault in a robot's
+    /// adapter does not take its Actor down. Returns `None` when it panicked.
+    fn guarded<R>(&mut self, step: &str, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        if outcome.is_err() {
+            self.panics += 1;
+            tracing::error!(
+                robot = %self.session.robot_id(), step, panics = self.panics,
+                "robot actor step panicked",
+            );
+        }
+        outcome.ok()
     }
 
     /// Sends `interrupt` and returns whether the robot took it, logging when it
@@ -284,6 +348,8 @@ impl RobotActor {
     fn poll_once(&mut self) {
         self.session.advance(self.poll_dt_ms);
         let events = self.session.reconcile();
+        self.session
+            .judge_silence(Instant::now(), self.comms.offline_after());
         let robot_id = self.session.robot_id();
 
         // Fast Path: emit on the rising edge into emergency stop so we don't
@@ -350,6 +416,9 @@ pub struct FleetRuntime {
     threshold: u32,
     poll_dt_ms: u64,
     ack_timeout_ms: u64,
+    /// How long a robot may stay silent before it reads as offline, shared with
+    /// every Actor so a change applies on their next poll.
+    comms: Arc<CommsConfig>,
     /// Whether the last gated tick held its robot commands back, so the change
     /// is logged once rather than every tick.
     dispatch_held: bool,
@@ -619,6 +688,7 @@ impl FleetRuntime {
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
+            comms: Arc::new(CommsConfig::default()),
             dispatch_held: false,
             declared_capabilities: HashMap::new(),
             declared_sizes: HashMap::new(),
@@ -1128,9 +1198,13 @@ impl FleetRuntime {
         else {
             return;
         };
-        let _ = command_tx
+        if command_tx
             .send_timeout(Command::ResetBreaker, INTERRUPT_SEND_TIMEOUT)
-            .await;
+            .await
+            .is_err()
+        {
+            tracing::warn!(%robot, "circuit breaker not cleared: the robot's actor did not take the command");
+        }
     }
 
     /// Stop for solution `owner`: take nothing new, end or hold
@@ -1369,16 +1443,11 @@ impl FleetRuntime {
                 self.handles
                     .iter()
                     .find(|h| h.robot_id == robot)
-                    .map(|h| (h.command_tx.clone(), task))
+                    .map(|h| (robot, h.command_tx.clone(), task))
             })
             .collect();
-        for (command_tx, task) in sends {
-            let _ = command_tx
-                .send_timeout(
-                    Command::Interrupt(Interrupt::CancelTask { task_id: task }),
-                    INTERRUPT_SEND_TIMEOUT,
-                )
-                .await;
+        for (robot, command_tx, task) in sends {
+            send_cancel(robot, &command_tx, task).await;
         }
     }
 
@@ -1453,6 +1522,8 @@ impl FleetRuntime {
             command_rx,
             estop_rx: self.estop_tx.subscribe(),
             poll_dt_ms: self.poll_dt_ms,
+            comms: Arc::clone(&self.comms),
+            panics: 0,
             last_fault: RobotFaultState::None,
         };
         let join = tokio::spawn(actor.run());
@@ -1467,6 +1538,12 @@ impl FleetRuntime {
             join,
         });
         robot_id
+    }
+
+    /// The live offline threshold every Actor reads; the REST surface writes it.
+    #[must_use]
+    pub fn comms(&self) -> Arc<CommsConfig> {
+        Arc::clone(&self.comms)
     }
 
     /// Number of registered robots.
@@ -1713,12 +1790,13 @@ impl FleetRuntime {
         self.handles
             .iter()
             .map(|handle| {
-                let report = handle.report_rx.borrow().clone();
+                let report = handle.latest_report();
                 RobotInput {
                     robot_id: handle.robot_id,
                     serial_number: handle.serial_number().map(str::to_string),
                     capabilities: handle.capabilities.clone(),
                     available: report.snapshot.is_available(),
+                    silent: report.snapshot.silent,
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.health.battery,
                     position: (report.snapshot.x, report.snapshot.y),
@@ -1769,12 +1847,7 @@ impl FleetRuntime {
                 .find(|h| h.robot_id == robot)
                 .map(|h| h.command_tx.clone());
             if let Some(command_tx) = command_tx {
-                let _ = command_tx
-                    .send_timeout(
-                        Command::Interrupt(Interrupt::CancelTask { task_id: task }),
-                        INTERRUPT_SEND_TIMEOUT,
-                    )
-                    .await;
+                send_cancel(robot, &command_tx, task).await;
             }
         }
         Ok(())
@@ -1884,7 +1957,13 @@ impl FleetRuntime {
                     wedged.push(intent.robot_id);
                     continue;
                 }
-                Err(mpsc::error::TrySendError::Closed(_)) => continue,
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    tracing::warn!(
+                        task = %intent.task_uuid, robot = %intent.robot_id,
+                        "dispatch not sent: the robot's actor has stopped",
+                    );
+                    continue;
+                }
             }
 
             let timeout = Duration::from_millis(self.ack_timeout_ms);
@@ -1907,33 +1986,52 @@ impl FleetRuntime {
 
     /// Deliver per-hop traffic-gating interrupts (Pause/Resume), bounded like
     /// `interrupt_robot`. Returns the robots whose command channel stayed full.
+    ///
+    /// The core has already moved the robot's traffic edge when it decided an
+    /// interrupt, so one that never reaches the Actor is handed back the way a
+    /// refusal is: the next tick re-arms the edge and decides it again.
     async fn deliver_traffic(
         &mut self,
         interrupts: &[crate::fleet_core::InterruptIntent],
     ) -> Vec<Uuid> {
         let mut wedged: Vec<Uuid> = Vec::new();
         for intent in interrupts {
-            if wedged.contains(&intent.robot_id) {
-                continue;
-            }
             let command_tx = self
                 .handles
                 .iter()
                 .find(|h| h.robot_id == intent.robot_id)
                 .map(|h| h.command_tx.clone());
-            if let Some(command_tx) = command_tx
-                && let Err(mpsc::error::SendTimeoutError::Timeout(_)) = command_tx
+            let Some(command_tx) = command_tx else {
+                continue;
+            };
+            let sent = if wedged.contains(&intent.robot_id) {
+                Err("the robot's command channel is full")
+            } else {
+                match command_tx
                     .send_timeout(
                         Command::Interrupt(intent.interrupt.clone()),
                         INTERRUPT_SEND_TIMEOUT,
                     )
                     .await
-            {
+                {
+                    Ok(()) => Ok(()),
+                    Err(mpsc::error::SendTimeoutError::Timeout(_)) => {
+                        wedged.push(intent.robot_id);
+                        Err("the robot's command channel is full")
+                    }
+                    Err(mpsc::error::SendTimeoutError::Closed(_)) => {
+                        Err("the robot's actor has stopped")
+                    }
+                }
+            };
+            if let Err(why) = sent {
                 tracing::warn!(
                     robot = %intent.robot_id, interrupt = ?intent.interrupt,
-                    "traffic interrupt not delivered: the robot's command channel is full",
+                    "traffic interrupt not delivered ({why}); decided again next tick",
                 );
-                wedged.push(intent.robot_id);
+                let _ = self
+                    .undelivered_tx
+                    .try_send((intent.robot_id, intent.interrupt.clone()));
             }
         }
         wedged
@@ -2222,6 +2320,7 @@ mod tests {
             serial_number: None,
             capabilities: nav_caps(),
             available: true,
+            silent: false,
             tripped: false,
             battery: 1.0,
             // On the demo world's `N-WH-N`: a robot off the graph gets no work.
@@ -2303,6 +2402,7 @@ mod tests {
             serial_number: None,
             capabilities: nav_caps(),
             available: true,
+            silent: false,
             tripped: false,
             battery: 1.0,
             position: (14.0, 30.0),
@@ -2936,6 +3036,170 @@ mod tests {
         }
 
         drop(release_tx);
+    }
+
+    /// The core moved the robot's traffic edge when it decided a Pause, so a
+    /// Pause that never got into the Actor's queue comes back for the next tick
+    /// to decide again, whether the queue was full or the Actor gone.
+    #[tokio::test]
+    async fn a_traffic_interrupt_that_never_reaches_the_actor_is_handed_back() {
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+            StubAdapterConfig::new(robot_id, nav_caps(), 7),
+        ))));
+        let pause = crate::fleet_core::InterruptIntent {
+            robot_id,
+            interrupt: Interrupt::Pause,
+        };
+
+        let (full_tx, _full_rx) = mpsc::channel(1);
+        full_tx.try_send(Command::ResetBreaker).unwrap();
+        runtime.handles[0].command_tx = full_tx;
+        assert_eq!(
+            runtime.deliver_traffic(std::slice::from_ref(&pause)).await,
+            vec![robot_id]
+        );
+        assert!(matches!(
+            runtime.undelivered_rx.try_recv(),
+            Ok((robot, Interrupt::Pause)) if robot == robot_id
+        ));
+
+        let (closed_tx, closed_rx) = mpsc::channel(1);
+        drop(closed_rx);
+        runtime.handles[0].command_tx = closed_tx;
+        assert!(runtime.deliver_traffic(&[pause]).await.is_empty());
+        assert!(matches!(
+            runtime.undelivered_rx.try_recv(),
+            Ok((robot, Interrupt::Pause)) if robot == robot_id
+        ));
+    }
+
+    /// A port that reports once, then panics on the calls the test arms.
+    struct PanickingPort {
+        robot_id: Uuid,
+        caps: Capabilities,
+        state_rx:
+            Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
+        event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
+        _state_tx: std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
+        _event_tx: std::sync::mpsc::Sender<RobotTaskEvent>,
+        /// Panic in every `advance` after the first.
+        panic_on_poll: bool,
+        advanced: bool,
+    }
+
+    impl PanickingPort {
+        fn new(robot_id: Uuid, panic_on_poll: bool) -> Self {
+            let (state_tx, state_rx) = std::sync::mpsc::channel();
+            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            state_tx
+                .send(probe_fleet_interface::RobotStateUpdated::new(
+                    robot_id,
+                    0.0,
+                    0.0,
+                    0.0,
+                    probe_fleet_interface::RobotRunState::Idle,
+                ))
+                .unwrap();
+            Self {
+                robot_id,
+                caps: nav_caps(),
+                state_rx: Mutex::new(Some(state_rx)),
+                event_rx: Mutex::new(Some(event_rx)),
+                _state_tx: state_tx,
+                _event_tx: event_tx,
+                panic_on_poll,
+                advanced: false,
+            }
+        }
+    }
+
+    impl FleetInterfacePort for PanickingPort {
+        fn adapter_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn robot_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn capabilities(&self) -> &Capabilities {
+            &self.caps
+        }
+        fn dispatch(
+            &mut self,
+            _task: &TaskSpec,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            panic!("the adapter failed mid-dispatch");
+        }
+        fn interrupt(
+            &mut self,
+            _interrupt: &Interrupt,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn advance(&mut self, _dt_ms: u64) {
+            let first = !std::mem::replace(&mut self.advanced, true);
+            assert!(first || !self.panic_on_poll, "the adapter failed mid-poll");
+        }
+        fn subscribe_state(
+            &self,
+        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+            self.state_rx.lock().unwrap().take().unwrap()
+        }
+        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+            self.event_rx.lock().unwrap().take().unwrap()
+        }
+    }
+
+    /// One fault in a robot's adapter costs that dispatch, not the robot's
+    /// Actor: it answers "not taken" and keeps polling.
+    #[tokio::test]
+    async fn an_actor_outlives_one_panic_in_its_adapter() {
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(PanickingPort::new(
+            robot_id, false,
+        ))));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+
+        let report = runtime.tick().await;
+        assert_eq!(report.dispatched, 0, "the panicking dispatch is not taken");
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        assert!(
+            !runtime.handles[0].join.is_finished(),
+            "the actor carries on"
+        );
+        assert!(!runtime.handles[0].latest_report().snapshot.silent);
+        runtime.shutdown().await;
+    }
+
+    /// An adapter that panics on every poll stops its Actor. The robot then
+    /// reads as silent at once: offline and out of assignment, not frozen on
+    /// its last report.
+    #[tokio::test]
+    async fn an_actor_that_keeps_panicking_stops_and_its_robot_reads_offline() {
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(PanickingPort::new(
+            robot_id, true,
+        ))));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !runtime.handles[0].join.is_finished() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the actor never stopped"
+            );
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS)).await;
+        }
+        let report = runtime.handles[0].latest_report();
+        assert!(report.snapshot.reported);
+        assert!(report.snapshot.silent);
+        let inputs = runtime.robot_states();
+        assert!(inputs[0].silent);
+        assert!(!inputs[0].available);
     }
 
     #[tokio::test]
