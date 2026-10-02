@@ -73,11 +73,11 @@ Copilot는 기록이 필요한 작업(결정 · 파일 변경 · 미완료 사�
 리포가 비공개라 CI 는 계정의 **GitHub Free 월 2,000분**을 쓴다(청구 환산 = Linux 1× · Windows 2× · macOS 10× · 잡마다 분 단위
 올림). 초과하면 요금이 아니라 **실행 차단**이므로 판단 기준은 가용성이다: *지금 태우면 정작 필요할 때 못 도는가.*
 
-- **풀런 한 번 ≈ 288 환산분**(2026-09-20 실측: macOS 12분 × 10 · Windows 64분 × 2(그중 캐시 업로드 11분) · ubuntu 28 · solution-db 8). 줄일 자리는 ① macOS 레그 ② Windows 캐시 단계 순.
-- **지금(9월 잔여)** — 모든 푸시에 `[skip ci]`. 로컬 게이트(fmt · clippy `-D warnings` · 전 스위트 `PROBE_REQUIRE_DB=1` · tsc · eslint · vitest · e2e)가 CI 대신이다. **리셋(10/1) 뒤 첫 푸시는 마커 없이** 태우고, 그때 `.github/` 미검증 변경(`solution-db` 잡 · `PROBE_TEST_MDNS`)을 확인한다.
-- **여유가 있을 때 돌린다** — TASK·슬라이스 완료의 마지막 푸시 · 크로스 OS 위험(경로 · 개행 · 시간 · 프로세스 · 파일시스템) · `Cargo.lock` · `rust-toolchain.toml` · `.github/` 변경 · CI 의 마지막 판정이 red 이거나 오래됐을 때. 태울 때는 Master 에게 잔여분과 예상 소모를 먼저 말한다.
+- **풀런 한 번 ≈ 180~240 환산분**(2026-10-02 실측 셋: Windows 24~44분 × 2 · macOS 9~16분 × 10 · ubuntu 15~26 · solution-db 8~10 · 09-20 은 288). 줄일 자리는 ① macOS 레그 ② Windows 캐시 단계 순.
+- **정기 = 2주마다 한 번**(Master #235 — 다음은 10/16 무렵). 그 사이 코드 푸시는 `[skip ci]` 이고 로컬 게이트(fmt · clippy `-D warnings` · 전 스위트 `PROBE_REQUIRE_DB=1` · tsc · eslint · vitest · e2e)가 CI 대신이다. 정기 실행 = 그날의 코드 푸시를 마커 없이, 코드 푸시가 없으면 `gh workflow run ci.yml --ref develop`.
+- **정기를 기다리지 않는다** — 크로스 OS 위험(경로 · 개행 · 시간 · 프로세스 · 파일시스템) · `Cargo.lock` · `rust-toolchain.toml` · `.github/` 변경 · CI 의 마지막 판정이 red 이거나 오래됐을 때. 태울 때는 Master 에게 잔여분과 예상 소모를 먼저 말한다.
 - **스킵한다** — 문서 · 기록만 바꾼 푸시(마커는 늘 붙인다 — `paths-ignore` 는 `ci.yml` 에만 있고 `security.yml` 에는 없다) · 직전 코드 푸시가 이미 통과했고 코드가 안 바뀐 경우 · 잔여분이 바닥인데 릴리즈 · 크로스 OS 검증이 예정된 경우.
-- 마커는 **head 커밋만** 본다(코드 커밋 뒤 문서 커밋을 얹으면 앞의 코드까지 스킵된다) · 그 푸시의 **모든 워크플로**를 끈다(Security 포함 — push 실행은 보고일 뿐이고 차단 게이트는 수동 dispatch 라 성립 · ADR-040). 깜빡하면 CI 가 도는 방향이 맞다.
+- 마커는 **head 커밋만** 본다(코드 커밋 뒤 문서 커밋을 얹으면 앞의 코드까지 스킵된다) · 그 푸시의 **모든 워크플로**를 끈다(Security 포함 — push 실행은 보고일 뿐이고 차단 게이트는 수동 dispatch 라 성립 · ADR-040). 깜빡하면 CI 가 도는 방향이 맞다. **본문에 적은 마커 문자열도 먹는다** — 태울 커밋에는 설명으로도 쓰지 않는다(#235 에 CI 가 안 돌았다).
 - 연속 푸시는 앞 실행을 `concurrency` 로 취소한다 — 슬라이스 푸시는 세션 끝에 **한 번**. 푸시 뒤 `gh run list` 로 결론까지 본다. 푸시 없이 검증만 = `gh workflow run ci.yml --ref develop`. `gh run rerun` 은 옛 커밋으로 돈다.
 - 실측 이력(8월 표 · 8/5 차단 · 9월 소진 경위)은 `knowledge_base.md` 인사이트 12.
 
