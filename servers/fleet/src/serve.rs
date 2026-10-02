@@ -1801,12 +1801,15 @@ impl OrderService for OrderGrpc {
         // Queued, not judged: whether that order is still cancellable is
         // decided by the tick that acts on it, and answered through the status
         // report. Judging here would read a world one tick stale (ADR-034).
-        // Written before acknowledged, like an order (ADR-077).
-        match self.intake.current() {
+        // Written before acknowledged, like an order (ADR-077). An order is
+        // written before it is acknowledged too, so one the ledger has no
+        // unfinished row for is not on its way into the core either: queuing
+        // its withdrawal would only leave it waiting there for nothing.
+        let open = match self.intake.current() {
             crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
                 return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
             }
-            crate::ledger::Intake::Volatile => {}
+            crate::ledger::Intake::Volatile => true,
             crate::ledger::Intake::Ledger(ledger) => {
                 let system = probe_host_interface::HostInterfacePort::system(&self.host);
                 ledger
@@ -1818,10 +1821,12 @@ impl OrderService for OrderGrpc {
                             req.external_id
                         );
                         Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
-                    })?;
+                    })?
             }
+        };
+        if open {
+            self.host.cancel(req.external_id);
         }
-        self.host.cancel(req.external_id);
         Ok(Response::new(CancelOrderResponse {
             envelope: None,
             accepted: true,

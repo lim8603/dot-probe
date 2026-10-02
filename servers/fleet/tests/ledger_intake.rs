@@ -425,6 +425,42 @@ async fn an_order_the_tick_refused_frees_its_external_id() {
     drop(fleet.handle);
 }
 
+/// A withdrawal of an order the ledger has no unfinished row for is answered,
+/// but not queued: before the handover a queued one would wait in the core
+/// for an order that is never coming. One of an accepted order is queued.
+#[tokio::test]
+async fn a_withdrawal_of_no_order_is_answered_and_not_queued() {
+    use probe_proto::order::CancelOrderRequest;
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc = OrderGrpc::new(
+        host.clone(),
+        Intake::Ledger(Ledger::from_pool(pool.clone())),
+    );
+    let cancel = |external_id: String| {
+        grpc.cancel_order(Request::new(CancelOrderRequest {
+            envelope: None,
+            external_id,
+        }))
+    };
+
+    let answer = cancel(external_id()).await.unwrap().into_inner();
+    assert!(
+        answer.accepted,
+        "an unknown id is not an error to the upstream"
+    );
+    let mut queue = host.clone();
+    assert!(queue.poll_cancellations().unwrap().is_empty());
+
+    let ext = external_id();
+    let receipt = submit(&grpc, transport(&ext, "B")).await;
+    assert!(receipt.success, "{}", receipt.error_message);
+    cancel(ext.clone()).await.unwrap();
+    assert_eq!(queue.poll_cancellations().unwrap(), vec![ext]);
+}
+
 #[tokio::test]
 async fn without_a_ledger_an_order_is_refused_and_nothing_is_queued() {
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
