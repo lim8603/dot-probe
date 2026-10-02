@@ -615,7 +615,10 @@ URI SAN `urn:probe:role:solution`)에서만 받는다(ADR-047 Am.2). 옛 발급�
 Organization 을 읽어 그 로봇의 토픽(`/tenants/<로봇 id>/…`)만 열어 준다(ADR-053).
 남의 토픽을 구독하거나 남의 상태를 발행하면 브로커가 그 연결을 끊고, 로봇 이름이
 없는 공용 `client.crt` 는 접속부터 거절된다. 로봇을 들일 때마다 그 로봇의 인증서를
-발급한다 — 이미 CA 가 있는 폴더에 `--robot` 만 주면 다른 인증서는 건드리지 않는다:
+발급한다 — 이미 CA 가 있는 폴더에 `--robot` 만 주면 다른 인증서는 건드리지 않는다.
+보관해 둔 `ca.key` 를 그 폴더에 잠시 되돌려 놓고 발급한 뒤 다시 옮긴다. 키가 없으면
+발급기는 아무것도 쓰지 않고 멈춘다(`ca.crt` 만 있는 폴더에 새 CA 를 만들면 그 CA 를
+믿던 모든 기계가 끊긴다):
 
 ```bash
 probe-cert-issue --out deploy/certs --robot <로봇 UUID>     # robot-<하이픈 없는 id>.crt / .key

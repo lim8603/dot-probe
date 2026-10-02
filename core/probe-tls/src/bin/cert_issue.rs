@@ -113,6 +113,27 @@ fn holds_ca(dir: &Path) -> bool {
     dir.join("ca.crt").exists() && dir.join("ca.key").exists()
 }
 
+/// Fails when `dir` holds one of `ca.crt` and `ca.key` but not the other.
+///
+/// A running site holds `ca.crt` without `ca.key`, since the installation moves the
+/// key away. Issuing there would mint a new CA over the one every machine trusts, so
+/// half a CA stops the run before anything is written.
+fn refuse_half_a_ca(dir: &Path) -> anyhow::Result<()> {
+    match (dir.join("ca.crt").exists(), dir.join("ca.key").exists()) {
+        (true, false) => bail!(
+            "{} holds ca.crt but not ca.key. Put the site's ca.key back next to it to \
+             issue under that CA; nothing was written.",
+            dir.display()
+        ),
+        (false, true) => bail!(
+            "{} holds ca.key but not ca.crt. Restore ca.crt, or choose a different \
+             --out; nothing was written.",
+            dir.display()
+        ),
+        _ => Ok(()),
+    }
+}
+
 fn issue_robots(args: &Args, ca_cert_pem: &str, ca_key_pem: &str) -> anyhow::Result<()> {
     for tenant in &args.robots {
         let stem = format!("robot-{tenant}");
@@ -143,6 +164,7 @@ fn main() -> anyhow::Result<()> {
 
     let ca_cert_path = args.out.join("ca.crt");
     let ca_key_path = args.out.join("ca.key");
+    refuse_half_a_ca(&args.out)?;
     let ca_exists = holds_ca(&args.out);
 
     // Adding a robot to a running site must not rotate the certificates the servers

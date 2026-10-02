@@ -61,7 +61,7 @@ ADR-052 가 L0 를 교체 가능한 어댑터축으로 두고, §D6 이 프로�
 RSK-015(한 관제 안 로봇 대 로봇)를 닫는다.
 
 - **로봇마다 인증서 하나.** 주체의 Organization = 로봇 id(하이픈 없는 32자 · 브로커가 영숫자만 받는다).
-  발급 = `probe-cert-issue --robot <UUID>`(CA 가 있는 폴더에 단독으로 주면 그 로봇 것만 더한다). 자동
+  발급 = `probe-cert-issue --robot <UUID>`(CA 와 그 키가 있는 폴더에 단독으로 주면 그 로봇 것만 더한다 · `ca.crt` 와 `ca.key` 중 하나만 있으면 아무것도 쓰지 않고 멈춘다). 자동
   배포(ZTP)는 ADR-058 이 확정될 때 얹는다 — 신원을 인증서에 적는 일은 발급 주체와 무관하다.
 - **브로커가 집행한다.** rumqttd 0.20 의 `validate-tenant-prefix`: Organization 없는 인증서(공용
   `client.crt`)는 접속 거절 · 발행 · 구독 · 유언의 토픽이 `/tenants/{로봇}/` 로 시작하지 않으면 그 연결을
