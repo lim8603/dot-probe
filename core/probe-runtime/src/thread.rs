@@ -575,11 +575,16 @@ mod tests {
             })
         };
 
-        // 200k reads is enough to hit the publish window many times over on any
-        // runner; separate stores per field lose this within a few thousand.
+        // 200k reads is enough to hit the publish window many times over once the
+        // writer runs; separate stores per field lose this within a few thousand.
+        // A loaded runner may start the writer late, so reading goes on until
+        // both cycles are seen, for up to ten seconds.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut seen_calm = 0_u32;
         let mut seen_alarmed = 0_u32;
-        for _ in 0..200_000 {
+        while seen_calm + seen_alarmed < 200_000
+            || ((seen_calm == 0 || seen_alarmed == 0) && std::time::Instant::now() < deadline)
+        {
             let snap = reader.snapshot();
             assert!(
                 snap == calm || snap == alarmed,
