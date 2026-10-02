@@ -1,0 +1,284 @@
+# 실시간 타겟 PC 구축 가이드 (RT Target PC Guide)
+
+> **목표: 주행 서버의 주 타겟(Linux + PREEMPT_RT · [ADR-078](../03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md))이 되는 실물 PC 를, 이 문서만으로 같은 상태로 다시 꾸민다.** (TASK-195 P5 · 2026-10-03 신설)
+>
+> Windows 개발 머신의 재현 절차는 [`dev_environment_guide.md`](dev_environment_guide.md) 에 있다. 이 문서는 그 머신에서 원격으로 붙어 쓰는 **실시간 타겟 PC 한 대**를 다룬다. 이 PC 의 역할은 셋이다 — ① PREEMPT_RT 커널 위에서 주행 서버를 빌드 · 실행 · 디버깅 ② 지연 게이트(ADR-078 ④ · TASK-195 P6)를 재는 자리 ③ x86-64 기준선(ADR-078 R2).
+>
+> 각 절의 상태: **✅ 완료** · **⏳ 진행 중** · **📋 예정**. 예정 절은 할 일만 적고, 실행한 뒤 실측값과 함께 채운다.
+
+---
+
+## 0. 기준 스냅샷
+
+2026-10-03 실측.
+
+| 항목 | 값 |
+|---|---|
+| 호스트 이름 | `lim8603-K12` |
+| 계정 | `lim8603`(설치 때 만든 관리자 · `sudo` 그룹) |
+| 주소 | `192.168.0.137` — 지금은 Wi-Fi 의 DHCP 할당. 유선 전환 · 주소 고정은 §2-6 |
+| OS | Ubuntu 26.04.1 LTS (Resolute Raccoon) |
+| 설치 직후 커널 | `7.0.0-38-generic` — `PREEMPT_DYNAMIC`, 실시간 아님 |
+| 목표 커널 | `7.0.0-38-realtime` — 패키지 `linux-image-realtime` |
+
+### 0-1. 하드웨어
+
+| 부품 | 사양 | 비고 |
+|---|---|---|
+| CPU | AMD Ryzen 7 H 255 w/ Radeon 780M | Zen 4 · 8코어 16스레드 · 최대 4.97 GHz · L2 1 MiB × 8 · L3 16 MiB 하나 · NUMA 1 |
+| 메모리 | DDR5-5600 32 GB × 2 = 64 GB | OS 에 보이는 것은 55 GiB — 내장 GPU 가 BIOS 에서 예약한 몫으로 추정(§5) |
+| 메인 디스크 | Crucial T500 1 TB (NVMe PCIe 4.0) · `nvme1n1` | OS · 저장소 |
+| 서브 디스크 A | HP EX950 512 GB · `nvme0n1` | 빌드 산출물(`cargo` `target/`) → `/data/build` |
+| 서브 디스크 B | HP EX950 512 GB · `nvme2n1` | 로봇 PC 역할의 SQLite · InfluxDB 데이터 → `/data/db` |
+| 그래픽 | 내장 Radeon 780M | 별도 GPU 없음 |
+| 유선 LAN × 2 | Realtek RTL8125 2.5GbE · 드라이버 `r8169` · `eno1`(MAC `84:47:09:a4:3e:db`) · `enp4s0`(MAC `84:47:09:a4:3e:df`) | 하나는 개발망, 하나는 EtherCAT 전용으로 남긴다(§2-6) |
+| 무선 | MediaTek MT7922 (Wi-Fi 6E) · `wlp3s0` · 드라이버 `mt7921e` | 설치 직후 이것으로 연결되어 있었다 |
+
+디스크를 나누는 이유: 지연을 재는 동안 빌드 I/O · DB I/O 가 OS 디스크와 섞이지 않게 한다(Master 승인 2026-10-03). `nvmeN` 번호는 부팅마다 바뀔 수 있으므로 **설정에는 언제나 UUID** 를 쓴다(§3 스크립트가 그렇게 한다).
+
+### 0-2. CPU 토폴로지
+
+`lscpu -e` 기준. 물리 코어 하나에 논리 CPU 둘(SMT)이고, **CPU n 과 n+8 이 같은 물리 코어**다.
+
+| 물리 코어 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| 논리 CPU | 0, 8 | 1, 9 | 2, 10 | 3, 11 | 4, 12 | 5, 13 | 6, 14 | 7, 15 |
+
+실시간 코어를 격리할 때는 형제 둘을 함께 격리하거나 SMT 를 끈다 — 형제는 캐시와 실행 유닛을 나눠 써서 한쪽 부하가 다른 쪽 지터가 된다(§6 에서 실측으로 고른다).
+
+### 0-3. 설치 직후의 실시간 관련 상태
+
+| 항목 | 설치 직후 | 의미 |
+|---|---|---|
+| `/sys/kernel/realtime` | 없음 | 실시간 커널이 아니다. `probe-runtime` 의 `realtime.mode = auto` 는 여기서 실시간 기본값을 켜지 않는다 |
+| 클럭 드라이버 · 정책 | `amd-pstate-epp` · `powersave` | 부하에 따라 클럭이 크게 오르내린다 — 지터 원인 |
+| idle 상태 | POLL · C1(1 µs) · C2(18 µs) · C3(**350 µs**) | 깊은 C-state 에서 깨어나는 시간이 그대로 지연이 된다 |
+| `ulimit -r` (rtprio) | 0 | 일반 사용자는 `SCHED_FIFO` 를 못 건다 |
+| `ulimit -l` (memlock) | 8 MiB | `mlockall` 이 실패한다 |
+| 부트 인자 | `quiet splash crashkernel=…` | 격리 설정 없음 |
+
+---
+
+## 1. OS 설치 ✅
+
+Master 가 직접 했다.
+
+1. Ubuntu 26.04 데스크톱을 메인 디스크(1 TB)에 설치 — 루트 ext4 하나 + EFI 1 GB, 스왑은 파일(`/swap.img` 8 GB).
+2. 서브 디스크 둘은 ext4 로 포맷만 하고 마운트하지 않았다(마운트는 §3 스크립트).
+3. 드라이버 업데이트 · 한글 입력 · 로캘(`ko_KR`) 설정.
+
+> 로캘이 한국어라서 명령 출력이 한국어로 나온다. 스크립트 · 문서에서 출력을 grep 할 때는 `LANG=C` 를 붙인다(예: `LANG=C apt-cache policy …` — 붙이지 않으면 `Candidate` 가 `후보` 로 나온다).
+
+---
+
+## 2. 원격 접속 ✅
+
+모든 작업은 Windows 개발 머신에서 SSH 로 한다. AI 세션도 같은 경로로 붙는다.
+
+### 2-1. PC 쪽
+
+```bash
+sudo apt install -y openssh-server
+hostname -I; whoami        # 주소와 계정 확인
+```
+
+### 2-2. Windows 쪽 — 키 만들기
+
+이 PC 전용 키를 따로 만든다. AI 세션이 비대화식으로 쓰므로 패스프레이즈는 걸지 않는다.
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_rtpc -N "" -C "probe-dev@windows->rtpc"
+```
+
+### 2-3. 공개키 보내기 — 처음 한 번은 비밀번호로
+
+PC 화면에서 키를 손으로 타이핑할 필요는 없다. 처음 설치한 `openssh-server` 는 비밀번호 로그인을 허용하므로, 비밀번호로 한 번 접속하면서 공개키를 파일째 보낸다.
+
+**Git Bash 에서 보낸다**(권장):
+
+```bash
+cat ~/.ssh/id_ed25519_rtpc.pub | ssh lim8603@192.168.0.137 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
+```
+
+> ⚠ **함정 — PowerShell 파이프는 키를 망가뜨린다.** `Get-Content … | ssh …` 로 보내면 PowerShell 이 줄 앞에 UTF-8 BOM 을 붙이고(실측에서 두 번) 줄 끝에 CR 을 붙인다. sshd 는 그 줄을 키로 읽지 못해 `Permission denied (publickey,password)` 로 거절한다. 확인 = PC 에서 `cat -A ~/.ssh/authorized_keys` — 줄이 `M-oM-;M-?` 로 시작하거나 `^M$` 로 끝나면 이 경우다. 고치기(PowerShell 에서 · `` `$ `` 는 PowerShell 이 `$` 를 변수로 읽지 않게 하는 표기):
+>
+> ```powershell
+> ssh lim8603@192.168.0.137 "sed -i -e 's/^\(\xEF\xBB\xBF\)*//' -e 's/\r`$//' ~/.ssh/authorized_keys; cat -A ~/.ssh/authorized_keys"
+> ```
+
+### 2-4. Windows 쪽 — 접속 이름 등록
+
+`~/.ssh/config`(= `C:\Users\<user>\.ssh\config` — Git Bash 와 PowerShell 의 `ssh` 가 같은 파일을 읽는다):
+
+```
+Host rtpc
+    HostName 192.168.0.137
+    User lim8603
+    IdentityFile ~/.ssh/id_ed25519_rtpc
+    IdentitiesOnly yes
+    ServerAliveInterval 30
+```
+
+확인: `ssh -o BatchMode=yes rtpc 'echo OK'` 가 비밀번호를 묻지 않고 `OK` 를 찍으면 된다.
+
+### 2-5. `sudo`
+
+`sudo` 비밀번호는 Master 만 입력한다(AI 세션은 비밀번호를 다루지 않는다). 그래서 루트 작업은 **스크립트 파일로 묶어 저장소에 두고**, Master 가 Windows 에서 한 번에 실행한다 — `ssh -t` 의 `-t` 가 비밀번호 프롬프트를 띄운다.
+
+```powershell
+ssh -t rtpc "sudo bash ~/<스크립트>.sh <인자>"
+```
+
+### 2-6. 네트워크 — 유선 · 주소 고정 📋
+
+설치 직후에는 **Wi-Fi** 로 붙어 있었다(유선 두 포트 모두 케이블 없음). 실시간 타겟으로 쓰려면 바꾼다.
+
+- **유선으로 옮긴다.** 무선은 드라이버 IRQ · 전원 절약 · 재전송이 지연 측정에 섞이고, 원격 빌드 · 디버깅 연결도 끊기기 쉽다. 측정 중에는 무선을 끈다.
+- **포트 역할을 나눈다.** `eno1` = 개발망(SSH · 저장소 동기화 · 관제와 통신) · `enp4s0` = **EtherCAT 전용**(ADR-078 ⑥ · TASK-195 P7 — 버스 마스터는 NIC 하나를 통째로 쓴다). 개발망 케이블은 `eno1` 에 꽂는다. 어느 물리 포트가 `eno1` 인지는 케이블을 꽂고 `ip -br link` 에서 `UP` 으로 바뀌는 쪽으로 확인한다.
+- **주소를 고정한다 — 공유기의 DHCP 예약으로.** 공유기 관리 화면에서 `eno1` 의 MAC(`84:47:09:a4:3e:db`)에 주소 하나를 예약한다. PC 설정은 DHCP 그대로 두므로, PC 를 다른 망으로 옮겨도 설정을 되돌릴 필요가 없다. 공유기를 만질 수 없는 망에서만 PC 쪽 고정(NetworkManager `ipv4.method manual`)을 쓴다.
+- 주소가 정해지면 Windows 쪽 `~/.ssh/config` 의 `HostName` 과 §0 표를 고친다.
+
+> 이름(`<호스트>.local` · mDNS)으로 붙는 방법은 이 망에서 안 된다 — Windows 가 `lim8603-k12.local` 을 공인 주소(통신사 DNS 응답)로 풀었다. 주소로 붙는다.
+
+---
+
+## 3. 1단계 루트 설정 ⏳
+
+스크립트 = [`deploy/rt-target/setup-1-root.sh`](../../deploy/rt-target/setup-1-root.sh). 여러 번 실행해도 결과가 같다(이미 한 것은 건너뛴다).
+
+```bash
+# Windows Git Bash — 스크립트를 PC 홈으로 복사
+scp deploy/rt-target/setup-1-root.sh rtpc:~/
+```
+
+```powershell
+# 인자 = 빌드용 파티션 · DB 용 파티션 (lsblk 로 확인한 서브 디스크)
+ssh -t rtpc "sudo bash ~/setup-1-root.sh /dev/nvme0n1p1 /dev/nvme2n1p1"
+```
+
+| 단계 | 하는 일 |
+|---|---|
+| 1 | 서브 디스크를 UUID 로 `/etc/fstab` 에 등록(`noatime` · `nofail`) → `/data/build` · `/data/db` 마운트 → 소유자를 실행한 사용자로. 기존 파일은 지우지 않고 목록만 찍는다 |
+| 2 | 설치 — RT 커널(`linux-image-realtime` · `linux-headers-realtime` · `linux-tools-realtime`) · 측정 도구(`rt-tests`(`cyclictest`) · `stress-ng` · `trace-cmd` · `perf`) · 빌드 도구(`build-essential` · `pkg-config` · `protobuf-compiler` · `git` · `curl` · `gdb` · `lldb`) |
+| 3 | `realtime` 그룹을 만들고 사용자를 넣는다 → `/etc/security/limits.d/99-realtime.conf` 로 그 그룹에 `rtprio 95` · `memlock unlimited` |
+| 4 | GRUB 메뉴 항목을 찍는다 — 재부팅 전에 RT 커널이 기본 항목인지 본다 |
+
+- RT 커널은 **Ubuntu Pro 없이 기본 저장소(main)** 에 있다. 판도 generic 과 같이 따라간다(설치 시점 둘 다 7.0.0-38). `linux-image-realtime` 은 메타 패키지라 `apt upgrade` 가 RT 커널을 함께 올린다.
+- `rtprio` 95 = `probe-runtime` 의 실시간 스레드 우선순위(안전 80 · 장치 I/O 75 · 제어 70 — TASK-195 P2)보다 위, 커널의 최상위(99) 아래.
+- 그룹 · 한도는 **다시 로그인해야** 먹는다(재부팅이 그 일을 한다).
+- 부트 인자는 이 단계에서 건드리지 않는다 — 튜닝하지 않은 RT 커널의 기준선을 먼저 재야 튜닝의 효과를 숫자로 볼 수 있다.
+
+---
+
+## 4. 재부팅과 RT 커널 확인 📋
+
+```bash
+sudo reboot
+# 다시 붙어서
+ssh rtpc 'uname -v; cat /sys/kernel/realtime; ulimit -r; ulimit -l; id -nG; findmnt /data/build /data/db'
+```
+
+기대값: `uname -v` 에 `PREEMPT_RT` · `/sys/kernel/realtime` = `1` · `ulimit -r` = 95 · `ulimit -l` = `unlimited` · 그룹에 `realtime` · 두 디스크 마운트.
+
+RT 커널이 기본으로 뜨지 않으면 → GRUB 기본 항목을 RT 로 지정한다(이때 방법과 결과를 이 절에 적는다).
+
+---
+
+## 5. 기준선 측정 — 튜닝 전 📋
+
+TASK-195 P6 의 출발점. 실행 뒤 결과 표를 여기에 남긴다.
+
+- 무부하 · 부하(`stress-ng` 로 CPU · 메모리 · I/O) 두 조건에서 `cyclictest` — 모든 CPU · `SCHED_FIFO` 95 · 주기 1 ms · 충분한 시간.
+- 기록: CPU 별 최소 · 평균 · 최대 · 히스토그램에서 99.9 % 지점.
+- 판정 기준: ADR-078 R4 권고(주기의 5 % — 안전 10 ms 주기에 500 µs · 제어 20 ms 주기에 1 ms)를 시작점으로 실측과 비교.
+
+---
+
+## 6. 실시간 튜닝 📋
+
+기준선과 비교하며 한 가지씩 바꾸고 다시 잰다.
+
+| 대상 | 후보 | 메모 |
+|---|---|---|
+| BIOS | Global C-state 제어 · CPPC · 터보(Core Performance Boost) · SMT · 내장 GPU UMA 크기 | 미니 PC BIOS 는 메뉴를 숨기는 경우가 많다 — 있는 항목부터 기록 |
+| 부트 인자 | `isolcpus` · `nohz_full` · `rcu_nocbs` · `irqaffinity` · `processor.max_cstate` 계열 | 격리 코어 후보 = 물리 코어 6 · 7(논리 6 · 14 · 7 · 15) — §0-2 |
+| 클럭 | `performance` 정책 · EPP | 격리 코어만 고정할지 전체를 고정할지 |
+| IRQ | `irqbalance` 를 격리 코어에서 빼기 | NVMe · 네트워크 IRQ 위치 |
+
+`probe-runtime` 은 실시간 스레드의 CPU 기본값을 커널 격리 CPU(`isolcpus`)에서 가져온다(TASK-195 P2).
+
+---
+
+## 7. 소스 배치와 동기화 📋
+
+| 무엇 | 어디 |
+|---|---|
+| 소스 (작업 사본) | `~/src/dot-probe` — 메인 디스크 |
+| 빌드 산출물 | `/data/build/target` — `CARGO_TARGET_DIR` 로 지정 |
+| 로봇 PC 데이터 (SQLite · InfluxDB) | `/data/db` 아래 |
+| Rust 도구 | `~/.cargo` · `~/.rustup` — rustup 이 `rust-toolchain.toml` 의 판을 설치 |
+
+### 7-1. 동기화 — 권고 (Master 확인 대기)
+
+**편집은 Windows 한 곳에서만 한다. PC 의 작업 사본은 받아서 빌드 · 실행 · 측정만 한다.** 코드는 Windows → PC 한 방향으로만 흐른다.
+
+**Windows 저장소에서 PC 로 SSH 를 통해 직접 `git push` 한다**(GitHub 을 거치지 않는다).
+
+| 이유 | 설명 |
+|---|---|
+| 아직 GitHub 에 올리지 않은 커밋도 시험할 수 있다 | 슬라이스 푸시는 세션 끝에 한 번(CLAUDE.md §CI 실행 정책) — 그 사이 실시간 드릴을 돌리려면 GitHub 을 거치지 않는 길이 필요하다 |
+| CI 분을 쓰지 않는다 | PC 로 미는 것은 GitHub 푸시가 아니다 |
+| PC 에 GitHub 자격 증명이 없어도 된다 | 비공개 저장소 접근 키를 PC 에 둘 필요가 없다 |
+
+PC 쪽 준비(한 번):
+
+```bash
+mkdir -p ~/src/dot-probe && cd ~/src/dot-probe
+git init -b develop
+git config receive.denyCurrentBranch updateInstead   # 받은 커밋으로 작업 사본을 바로 갱신
+```
+
+Windows 쪽(한 번):
+
+```bash
+git remote add rtpc rtpc:src/dot-probe
+```
+
+평소:
+
+```bash
+git push rtpc develop            # 커밋된 것
+```
+
+- `updateInstead` 는 PC 작업 사본이 깨끗할 때만 갱신한다 — PC 에서 파일을 고치지 않는다는 규칙이 이것을 지킨다. 실험으로 고쳤다면 `git -C ~/src/dot-probe checkout -- .` 로 되돌린 뒤 다시 민다.
+- 커밋하지 않은 변경을 시험해야 할 때는 임시 커밋 객체를 별도 브랜치로 민다: `git push rtpc $(git stash create):refs/heads/rt-wip` → PC 에서 `git checkout --detach rt-wip`. 끝나면 `git checkout develop`.
+- 원격 디버깅(VSCode Remote-SSH)으로 PC 의 작업 사본을 열어도 **중단점 · 실행만** 하고 편집하지 않는다.
+
+---
+
+## 8. 개발 도구 📋
+
+- rustup → 저장소 첫 `cargo` 실행이 `rust-toolchain.toml`(1.96.0 + rustfmt + clippy)을 설치.
+- `CARGO_TARGET_DIR=/data/build/target` 을 `~/.profile` 에.
+- 원격 디버깅: VSCode Remote-SSH + CodeLLDB(또는 gdb).
+- 설치 뒤 게이트: `cargo test -p probe-runtime` · 실시간 드릴(`--ignored` — `deploy/README.md` §Execution tier 와 같은 명령)이 **RT 커널 위에서** 실시간 기본값을 켠 채 통과.
+
+---
+
+## 9. 함정 모음
+
+| 증상 | 원인 | 해결 |
+|---|---|---|
+| 키를 등록했는데 `Permission denied (publickey,password)` | PowerShell 파이프가 BOM · CR 을 붙였다 | §2-3 |
+| 명령 출력을 grep 했는데 안 걸린다 | 로캘이 한국어라 출력 낱말이 한국어 | `LANG=C` |
+| 서브 디스크 장치 이름이 바뀌었다 | NVMe 열거 순서는 부팅마다 다를 수 있다 | 설정은 UUID 로 |
+| `ssh <호스트>.local` 이 엉뚱한 곳으로 간다 | 통신사 DNS 가 `.local` 질의에 공인 주소를 돌려준다 | 주소로 붙는다(§2-6) |
+
+---
+
+## 관련 문서
+
+- [ADR-078](../03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md) — 주 타겟 · 실시간 규율 · 이 PC 를 마련한 결정(R6)
+- [TASK-195](tasks/TASK-195.md) — P5(이 문서) · P6(지연 드릴)
+- [`dev_environment_guide.md`](dev_environment_guide.md) — Windows 개발 머신
+- `deploy/README.md` §Execution tier — Docker 안의 Linux 빌드 · 드릴(비 RT 커널)

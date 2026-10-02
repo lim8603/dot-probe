@@ -228,5 +228,6 @@ npm run e2e
 ## 관련 문서
 
 - `deploy/README.md` — 인프라 정책 원문 · 테스트 데이터 위생 · 데모 월드 기동
+- `04_implementation/rt_target_pc_guide.md` — 실시간 타겟 PC(Linux + PREEMPT_RT) 구축 · 이 머신에서 SSH 로 붙어 쓴다
 - `04_implementation/coding_convention.md` — 코드/커밋 규칙, 바이너리 명명(`<서버>-<동사>`)
 - `06_evolution/project_state.md` §환경 메모 — 세션별 최신 운영 메모(이 문서보다 최신일 수 있음)
