@@ -20,7 +20,7 @@ uuid = { workspace = true }
 tonic = { workspace = true }
 prost = { workspace = true }
 tokio = { workspace = true }
-tokio-stream = { workspace = true, features = ["net", "sync"] }
+tokio-stream = { workspace = true, features = ["net", "sync", "time"] }
 # The production transport is protobuf over MQTT (ADR-052 §D6). The pb messages
 # tonic-build generates are prost types, so the same wire contract rides MQTT —
 # only the transport swaps.

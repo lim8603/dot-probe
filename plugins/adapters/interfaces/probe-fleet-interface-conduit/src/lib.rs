@@ -47,6 +47,12 @@ pub mod pb {
 
 use pb::conduit_client::ConduitClient;
 
+/// How often a conduit robot repeats its state while nothing changes.
+///
+/// The fleet tells a lost robot from an idle one by this beat alone, so its
+/// offline threshold stays a few beats above it.
+pub const STATE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(1);
+
 #[cfg(feature = "embedded-broker")]
 mod hub;
 #[cfg(feature = "embedded-broker")]
@@ -389,7 +395,7 @@ impl FleetInterfacePort for ConduitAdapter {
 // ── Loopback robot (the conduit robot for the tracer) ────────────────────
 
 use tokio::sync::watch;
-use tokio_stream::wrappers::WatchStream;
+use tokio_stream::wrappers::{IntervalStream, WatchStream};
 
 /// A minimal conduit robot — a tonic server for the tracer and demos.
 ///
@@ -631,10 +637,16 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let progress = self.progress.clone();
         let alarms = self.alarms.clone();
         let paused = self.paused.clone();
-        // Emit a RobotState every time the executing task changes (and once now).
-        // Each emission reads the recovery frontier (mission + completed tasks) set by
-        // `report_recovery`; a plain dispatch leaves it empty.
-        let stream = WatchStream::new(self.subscribe.clone()).map(move |executing| {
+        // Emit a RobotState every time the executing task changes (and once now),
+        // and again every heartbeat while it does not. Each emission reads the
+        // recovery frontier (mission + completed tasks) set by `report_recovery`; a
+        // plain dispatch leaves it empty.
+        let current = self.subscribe.clone();
+        let first_beat = tokio::time::Instant::now() + STATE_HEARTBEAT;
+        let beats = IntervalStream::new(tokio::time::interval_at(first_beat, STATE_HEARTBEAT))
+            .map(move |_| *current.borrow());
+        let changes = WatchStream::new(self.subscribe.clone());
+        let stream = changes.merge(beats).map(move |executing| {
             let (mission, completed) = progress.lock().map_or((None, Vec::new()), |p| p.clone());
             let alarms = alarms.lock().map(|a| a.clone()).unwrap_or_default();
             Ok(pb::RobotState {
@@ -669,6 +681,7 @@ use tokio_stream::StreamExt as _;
 // the robot mirrors it. protobuf is the payload (prost-encoded `pb` messages), so
 // the wire contract is identical across both transports.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use prost::Message as _;
@@ -1223,6 +1236,8 @@ pub struct MqttConduitRobot {
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
     /// How many interrupts this robot has received, taken or refused.
     interrupts_seen: watch::Sender<u32>,
+    /// Shared with [`radio_shadow`](Self::radio_shadow).
+    muted: Arc<AtomicBool>,
 }
 
 /// A robot's MQTT options for one broker, over mTLS when `tls` is given.
@@ -1256,7 +1271,17 @@ impl MqttConduitRobot {
             dispatch_seen,
             dispatch_rx,
             interrupts_seen: watch::channel(0).0,
+            muted: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// A switch that puts the robot in a radio shadow: while it is on, the robot
+    /// neither hears nor sends anything, heartbeat included, yet its broker
+    /// connection stays open. That is the loss the fleet must judge from report
+    /// age alone; turning it off brings the heartbeat back.
+    #[must_use]
+    pub fn radio_shadow(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.muted)
     }
 
     /// Seed the execution frontier this robot holds on connect (ADR-051 D2): the
@@ -1399,7 +1424,7 @@ impl MqttConduitRobot {
             }
         }
 
-        let reactor = Reactor {
+        let reactor = Arc::new(Reactor {
             client: client.clone(),
             robot_id,
             pose: self.start_pose,
@@ -1414,7 +1439,8 @@ impl MqttConduitRobot {
             interrupt_refusal: self.interrupt_refusal,
             dispatch_seen: self.dispatch_seen,
             interrupts_seen: self.interrupts_seen,
-        };
+            muted: self.muted,
+        });
         // Report the initial state so the fleet registers this robot. An idle robot
         // maps to a localized, available report (`from_pb_state` maps an empty
         // `executing_task` to a localized idle report); the scheduler only allocates to
@@ -1423,6 +1449,16 @@ impl MqttConduitRobot {
         // instead, so a fleet that restarted under it recovers the binding from this
         // report (ADR-051 D2).
         reactor.announce().await;
+
+        let beating = Arc::clone(&reactor);
+        tokio::spawn(async move {
+            let first = tokio::time::Instant::now() + STATE_HEARTBEAT;
+            let mut beat = tokio::time::interval_at(first, STATE_HEARTBEAT);
+            loop {
+                beat.tick().await;
+                beating.beat();
+            }
+        });
 
         let cmd_topic = cmd_topic(robot_id);
         let interrupt_topic = interrupt_topic(robot_id);
@@ -1481,6 +1517,7 @@ struct Reactor {
     interrupt_refusal: Option<String>,
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     interrupts_seen: watch::Sender<u32>,
+    muted: Arc<AtomicBool>,
 }
 
 impl Reactor {
@@ -1488,7 +1525,14 @@ impl Reactor {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn in_shadow(&self) -> bool {
+        self.muted.load(Ordering::Relaxed)
+    }
+
     async fn publish(&self, topic: String, retain: bool, payload: Vec<u8>) {
+        if self.in_shadow() {
+            return;
+        }
         let _ = self
             .client
             .publish(topic, QoS::AtLeastOnce, retain, payload)
@@ -1504,8 +1548,27 @@ impl Reactor {
             .await;
     }
 
+    /// Repeats the current state, retained like every report. It does not wait
+    /// on a full request queue: a beat that cannot go out now is the next one's
+    /// job, and waiting would only pile up stale copies behind a dead link.
+    fn beat(&self) {
+        if self.in_shadow() {
+            return;
+        }
+        let report = self.live().report(self.robot_id, self.pose);
+        let _ = self.client.try_publish(
+            state_topic(self.robot_id),
+            QoS::AtLeastOnce,
+            true,
+            report.encode_to_vec(),
+        );
+    }
+
     /// Records a dispatch, answers it, and on accept takes the task up.
     async fn on_dispatch(&self, payload: &[u8]) {
+        if self.in_shadow() {
+            return;
+        }
         let Ok(req) = pb::DispatchRequest::decode(payload) else {
             return;
         };
@@ -1540,6 +1603,9 @@ impl Reactor {
     /// State, then the ending, then the reply: the fleet holds the outcome by the
     /// time it learns the interrupt was taken.
     async fn on_interrupt(&self, payload: &[u8]) {
+        if self.in_shadow() {
+            return;
+        }
         let Ok(req) = pb::InterruptRequest::decode(payload) else {
             return;
         };

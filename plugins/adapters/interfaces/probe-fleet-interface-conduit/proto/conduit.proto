@@ -16,7 +16,10 @@ service Conduit {
   // Fleet -> Robot: assign a task within its mission.
   rpc Dispatch(DispatchRequest) returns (DispatchAck);
 
-  // Robot -> Fleet: the robot's live execution state.
+  // Robot -> Fleet: the robot's live execution state, sent on every change and
+  // again at least once a second while nothing changes (the MQTT state topic
+  // likewise). The fleet tells a lost robot from an idle one by this beat: a
+  // robot silent past the fleet's offline threshold reads as offline.
   rpc StreamState(StateSubscribe) returns (stream RobotState);
 
   // Fleet -> Robot: intervene mid-task (cancel, emergency stop, pause, resume).
