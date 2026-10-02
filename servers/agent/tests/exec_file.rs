@@ -195,10 +195,11 @@ fn alive(pid: &str) -> bool {
             .expect("tasklist");
         String::from_utf8_lossy(&listed.stdout).contains(pid)
     }
+    // Through `sh`: `kill` is a shell builtin, and a slim image has no `/bin/kill`.
     #[cfg(unix)]
     {
-        std::process::Command::new("kill")
-            .args(["-0", pid])
+        std::process::Command::new("sh")
+            .args(["-c", "kill -0 \"$1\"", "sh", pid])
             .status()
             .is_ok_and(|s| s.success())
     }
@@ -210,8 +211,8 @@ fn kill(pid: &str) {
         .args(["/F", "/PID", pid])
         .output();
     #[cfg(unix)]
-    let _ = std::process::Command::new("kill")
-        .args(["-KILL", pid])
+    let _ = std::process::Command::new("sh")
+        .args(["-c", "kill -KILL \"$1\"", "sh", pid])
         .output();
 }
 
