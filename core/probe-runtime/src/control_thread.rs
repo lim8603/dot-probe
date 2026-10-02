@@ -1022,7 +1022,6 @@ mod tests {
         handle.join().unwrap();
     }
 
-    /// The last fault the runtime reported, draining the event channel.
     /// Polls `check` until it holds, for up to two seconds.
     ///
     /// The safety and control threads run every 10 and 20 ms, but a loaded CI
@@ -1040,6 +1039,7 @@ mod tests {
         }
     }
 
+    /// The last fault the runtime reported, draining the event channel.
     fn last_fault(
         handle: &mut ControlThreadHandle,
         last: probe_robot::RobotFaultState,
