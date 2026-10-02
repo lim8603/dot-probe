@@ -1023,6 +1023,23 @@ mod tests {
     }
 
     /// The last fault the runtime reported, draining the event channel.
+    /// Polls `check` until it holds, for up to two seconds.
+    ///
+    /// The safety and control threads run every 10 and 20 ms, but a loaded CI
+    /// runner can starve them far past a fixed wait.
+    fn eventually(mut check: impl FnMut() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if check() {
+                return true;
+            }
+            if std::time::Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     fn last_fault(
         handle: &mut ControlThreadHandle,
         last: probe_robot::RobotFaultState,
@@ -1061,25 +1078,36 @@ mod tests {
         );
         send(&mut handle, ControlCommand::Initialize);
         send(&mut handle, ControlCommand::EmergencyStop);
-        std::thread::sleep(std::time::Duration::from_millis(100));
 
-        assert!(safety.inputs().is_estop_requested());
-        assert_eq!(safety.health_snapshot().grade, Some(AlarmGrade::Emergency));
-        let fault = last_fault(&mut handle, RobotFaultState::None);
-        assert_eq!(fault, RobotFaultState::EmergencyStop);
-        let alarms = *handle
-            .link
-            .as_mut()
-            .expect("link")
-            .alarms
-            .latest()
-            .expect("published every tick");
-        assert!(alarms.contains(probe_robot::alarm::codes::ESTOP_REQUESTED));
+        assert!(eventually(|| safety.inputs().is_estop_requested()));
+        assert!(eventually(|| {
+            safety.health_snapshot().grade == Some(AlarmGrade::Emergency)
+        }));
+        let mut fault = RobotFaultState::None;
+        assert!(eventually(|| {
+            fault = last_fault(&mut handle, fault);
+            fault == RobotFaultState::EmergencyStop
+        }));
+        // The request reaches the alarms only after a safety cycle and then a
+        // control cycle.
+        assert!(eventually(|| {
+            handle
+                .link
+                .as_mut()
+                .expect("link")
+                .alarms
+                .latest()
+                .is_some_and(|a| a.contains(probe_robot::alarm::codes::ESTOP_REQUESTED))
+        }));
 
         send(
             &mut handle,
             ControlCommand::ClearEmergencyStop { through: None },
         );
+        assert!(eventually(|| {
+            fault = last_fault(&mut handle, fault);
+            fault == RobotFaultState::None
+        }));
         // Several control and safety cycles: long enough for a stale full
         // stop to latch the E-Stop again if anything allowed it.
         std::thread::sleep(std::time::Duration::from_millis(200));
