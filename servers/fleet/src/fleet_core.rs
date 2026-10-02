@@ -4443,9 +4443,9 @@ impl FleetCore {
     /// missed (tasks the robot finished while the fleet was down). Gap-fill and
     /// forward-only, so a stale report cannot move a pinned task or un-complete
     /// one; a report of a mission the fleet no longer holds is skipped (the
-    /// upstream-resubmit aggregate problem). For a robot that reports progress
-    /// only on the state stream (conduit) this is also the normal completion
-    /// path; for one that sends task events the list is empty and this is inert.
+    /// upstream-resubmit aggregate problem). For a robot that reports completion
+    /// on the state stream (conduit) this is also the normal completion path; for
+    /// one that sends task events the list is empty and this is inert.
     /// Restored work no robot reclaims fails once the claim window closes.
     fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut stops = Vec::new();
@@ -5597,6 +5597,27 @@ impl FleetCore {
         allocations
     }
 
+    /// Re-arms the traffic edge of a Pause or Resume the robot did not take, so
+    /// the next tick's same verdict sends it again.
+    ///
+    /// Both go out once, on the edge where the verdict changes. A lost Pause would
+    /// leave the robot driving into a zone the fleet believes it is holding it out
+    /// of; a lost Resume would leave it held after the zone was granted, with no
+    /// edge left to send another. A Resume lost after the robot's task resolved
+    /// has nothing to re-arm. Other interrupts are not traffic's: an ended task the
+    /// robot keeps reporting is cancelled again by the reconnect check.
+    pub fn interrupt_undelivered(&mut self, robot_id: Uuid, interrupt: &Interrupt) {
+        match interrupt {
+            Interrupt::Pause => {
+                self.paused.remove(&robot_id);
+            }
+            Interrupt::Resume if self.routes.contains_key(&robot_id) => {
+                self.paused.insert(robot_id);
+            }
+            _ => {}
+        }
+    }
+
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
     fn clear_route(&mut self, robot_id: Uuid) {
         self.routes.remove(&robot_id);
@@ -6407,6 +6428,76 @@ mod tests {
         assert_eq!(d2.interrupts[0].robot_id, r2);
         assert!(matches!(d2.interrupts[0].interrupt, Interrupt::Pause));
         assert!(event_names(&core).contains(&"ZoneEntryGranted"));
+    }
+
+    /// Two robots routed into ZM from opposite ends, after the tick that held the
+    /// second back. Returns the core, the robot let through and the robot held.
+    fn contended() -> (FleetCore, Uuid, Uuid) {
+        let mut core = core_with_world();
+        let (m1, _) = nav_mission_to("B");
+        let (m2, _) = nav_mission_to("A");
+        core.submit_mission(m1).unwrap();
+        core.submit_mission(m2).unwrap();
+        let r1 = Uuid::new_v4();
+        let r2 = Uuid::new_v4();
+        let d1 = core.begin_tick(&[input(r1, 0.0, 0.0, true), input(r2, 20.0, 0.0, true)]);
+        for intent in &d1.dispatches {
+            core.confirm_dispatch(intent.task_uuid, intent.robot_id);
+        }
+        let d2 = core.begin_tick(&[input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)]);
+        assert_eq!(d2.interrupts.len(), 1);
+        (core, r1, r2)
+    }
+
+    fn sole_interrupt(decision: &TickDecision) -> (Uuid, Interrupt) {
+        assert_eq!(decision.interrupts.len(), 1, "{:?}", decision.interrupts);
+        let intent = &decision.interrupts[0];
+        (intent.robot_id, intent.interrupt.clone())
+    }
+
+    /// Pause goes out once, on the edge. One the robot did not take is sent again
+    /// on the next tick, or the robot drives on into the zone it was held out of.
+    #[test]
+    fn an_undelivered_pause_is_sent_again() {
+        let (mut core, r1, r2) = contended();
+        let still = [input(r1, 0.0, 0.0, false), input(r2, 20.0, 0.0, false)];
+        assert!(core.begin_tick(&still).interrupts.is_empty());
+
+        core.interrupt_undelivered(r2, &Interrupt::Pause);
+        assert_eq!(
+            sole_interrupt(&core.begin_tick(&still)),
+            (r2, Interrupt::Pause)
+        );
+    }
+
+    /// The same for the Resume that releases a robot once its zone is free: lost,
+    /// it would leave the robot held with no edge left to release it.
+    #[test]
+    fn an_undelivered_resume_is_sent_again() {
+        let (mut core, r1, r2) = contended();
+        // r1 has crossed to B and asks for nothing more; ZM is free for r2.
+        let crossed = [input(r1, 20.0, 0.0, false), input(r2, 20.0, 0.0, false)];
+        assert_eq!(
+            sole_interrupt(&core.begin_tick(&crossed)),
+            (r2, Interrupt::Resume)
+        );
+        assert!(core.begin_tick(&crossed).interrupts.is_empty());
+
+        core.interrupt_undelivered(r2, &Interrupt::Resume);
+        assert_eq!(
+            sole_interrupt(&core.begin_tick(&crossed)),
+            (r2, Interrupt::Resume)
+        );
+    }
+
+    /// A Resume lost after the robot's task resolved re-arms nothing: a held edge
+    /// left behind would swallow the Pause of the robot's next route.
+    #[test]
+    fn an_undelivered_resume_after_the_route_ended_arms_nothing() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        core.interrupt_undelivered(robot, &Interrupt::Resume);
+        assert!(!core.paused.contains(&robot));
     }
 
     #[test]

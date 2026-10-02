@@ -135,8 +135,10 @@ impl FleetServer {
     pub fn cancel_mission(&mut self, mission_uuid: Uuid) -> Result<(), crate::FleetDomainError> {
         for (robot, task) in self.core.cancel_mission(mission_uuid)? {
             if let Some(session) = self.supervisor.session_mut(robot) {
-                let _ = session
-                    .interrupt(&probe_fleet_interface::Interrupt::CancelTask { task_id: task });
+                let cancel = probe_fleet_interface::Interrupt::CancelTask { task_id: task };
+                if !matches!(session.interrupt(&cancel), Ok(true)) {
+                    tracing::warn!(%robot, %task, "cancel not carried out by the robot");
+                }
             }
         }
         Ok(())
@@ -189,8 +191,15 @@ impl FleetServer {
         let decision = self.core.begin_tick(&inputs);
 
         for intent in &decision.interrupts {
-            if let Some(session) = self.supervisor.session_mut(intent.robot_id) {
-                let _ = session.interrupt(&intent.interrupt);
+            if let Some(session) = self.supervisor.session_mut(intent.robot_id)
+                && !matches!(session.interrupt(&intent.interrupt), Ok(true))
+            {
+                tracing::warn!(
+                    robot = %intent.robot_id, interrupt = ?intent.interrupt,
+                    "interrupt not carried out by the robot",
+                );
+                self.core
+                    .interrupt_undelivered(intent.robot_id, &intent.interrupt);
             }
         }
 

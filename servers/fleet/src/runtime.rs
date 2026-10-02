@@ -204,6 +204,8 @@ struct RobotActor {
     session: RobotSession,
     report_tx: watch::Sender<RobotReport>,
     events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
+    /// Interrupts the robot did not take, handed back to the tick.
+    undelivered_tx: mpsc::Sender<(Uuid, Interrupt)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     command_rx: mpsc::Receiver<Command>,
     /// Fleet-wide Fast Path interrupts (e.g. emergency stop) — bypasses the tick.
@@ -229,7 +231,10 @@ impl RobotActor {
                         let _ = ack.send(accepted);
                     }
                     Some(Command::Interrupt(interrupt)) => {
-                        let _ = self.session.interrupt(&interrupt);
+                        if !self.interrupt(&interrupt) {
+                            let robot_id = self.session.robot_id();
+                            let _ = self.undelivered_tx.try_send((robot_id, interrupt));
+                        }
                     }
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
                     Some(Command::Shutdown) | None => break,
@@ -238,7 +243,7 @@ impl RobotActor {
                 // not waiting for this Actor's poll or the 5 Hz tick.
                 estop = self.estop_rx.recv() => match estop {
                     Ok(interrupt) => {
-                        let _ = self.session.interrupt(&interrupt);
+                        self.interrupt(&interrupt);
                         // The robot is now estopped *because of* this broadcast;
                         // latch last_fault so poll_once doesn't re-report it as a
                         // fresh safety event (which would re-broadcast in a loop).
@@ -247,11 +252,29 @@ impl RobotActor {
                     // Fail-safe: if we lagged past the safety bus, assume the worst and hand
                     // this robot's adapter an emergency stop rather than fail open.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let _ = self.session.interrupt(&Interrupt::EmergencyStop);
+                        self.interrupt(&Interrupt::EmergencyStop);
                         self.last_fault = RobotFaultState::EmergencyStop;
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
+            }
+        }
+    }
+
+    /// Sends `interrupt` and returns whether the robot took it, logging when it
+    /// did not: a refusal or a robot that did not answer means it was not carried
+    /// out.
+    fn interrupt(&mut self, interrupt: &Interrupt) -> bool {
+        let robot = self.session.robot_id();
+        match self.session.interrupt(interrupt) {
+            Ok(true) => true,
+            Ok(false) => {
+                tracing::warn!(%robot, ?interrupt, "the robot refused the interrupt");
+                false
+            }
+            Err(e) => {
+                tracing::warn!(%robot, ?interrupt, error = %e, "interrupt not delivered");
+                false
             }
         }
     }
@@ -317,6 +340,8 @@ pub struct FleetRuntime {
     handles: Vec<RobotActorHandle>,
     events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
     events_rx: mpsc::Receiver<(Uuid, RobotTaskEvent)>,
+    undelivered_tx: mpsc::Sender<(Uuid, Interrupt)>,
+    undelivered_rx: mpsc::Receiver<(Uuid, Interrupt)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     safety_log: Arc<Mutex<Vec<SafetyEvent>>>,
     /// Fleet-wide Fast Path interrupt bus — Actors subscribe, the Fast Path
@@ -571,6 +596,7 @@ impl FleetRuntime {
         traffic: Box<dyn TrafficPort>,
     ) -> Self {
         let (events_tx, events_rx) = mpsc::channel(EVENTS_BUFFER);
+        let (undelivered_tx, undelivered_rx) = mpsc::channel(EVENTS_BUFFER);
         let (safety_tx, safety_rx) = mpsc::channel(SAFETY_BUFFER);
         let safety_log = Arc::new(Mutex::new(Vec::new()));
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
@@ -585,6 +611,8 @@ impl FleetRuntime {
             handles: Vec::new(),
             events_tx,
             events_rx,
+            undelivered_tx,
+            undelivered_rx,
             safety_tx,
             safety_log,
             estop_tx,
@@ -1420,6 +1448,7 @@ impl FleetRuntime {
             session,
             report_tx,
             events_tx: self.events_tx.clone(),
+            undelivered_tx: self.undelivered_tx.clone(),
             safety_tx: self.safety_tx.clone(),
             command_rx,
             estop_rx: self.estop_tx.subscribe(),
@@ -1780,6 +1809,9 @@ impl FleetRuntime {
         for input in &mut inputs {
             input.task_events = events_by_robot.remove(&input.robot_id).unwrap_or_default();
         }
+        while let Ok((robot, interrupt)) = self.undelivered_rx.try_recv() {
+            self.core.interrupt_undelivered(robot, &interrupt);
+        }
 
         self.watch_boot();
         let decision = self.core.begin_tick(&inputs);
@@ -1981,9 +2013,9 @@ impl FleetRuntime {
 /// bypassing the 5 Hz tick (fail-safe). Each Actor hands it to its adapter's
 /// `interrupt`.
 ///
-/// ⚠ Whether a robot actually stops is up to its adapter. The in-process stub
-/// applies it; the conduit adapter acknowledges interrupts without forwarding
-/// them to the robot, so a conduit robot keeps running.
+/// ⚠ Whether a robot actually stops is up to the robot taking the interrupt. One
+/// that refuses it or does not answer is logged as not delivered and keeps doing
+/// whatever it was doing.
 ///
 /// The whole fleet is stopped, not only the affected zone (ADR-015 §11
 /// describes the finer isolation policy), and the event is kept in the

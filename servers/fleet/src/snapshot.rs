@@ -187,11 +187,10 @@ impl RobotSnapshot {
             self.current_task = Some(task);
         }
         // Clearing is the `TaskCompleted`/`TaskFailed` events' job
-        // (`RobotSession::reconcile`), but a robot that reports progress only on the
-        // state stream (conduit) never sends them: it says a task is done by listing
-        // it here. Without this the robot is never offered work again. That stream
-        // carries no failure or cancellation, so a task that ends that way is not
-        // released here.
+        // (`RobotSession::reconcile`), but a robot that reports completion on the
+        // state stream (conduit) never sends `TaskCompleted`: it says a task is done
+        // by listing it here. Without this the robot is never offered work again. A
+        // task that ends otherwise still arrives as a `TaskFailed` event.
         if let Some(task) = self.current_task
             && state.completed_tasks.contains(&task)
         {
