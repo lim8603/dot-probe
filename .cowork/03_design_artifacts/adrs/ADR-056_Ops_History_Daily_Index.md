@@ -88,6 +88,15 @@ recorder 가 이벤트 배치를 **한 쓰기 경로에서 두 싱크**로 흘�
 - S1 서버 집계 엔드포인트 · S2 클라 배선 · S3 보존·프루닝 잡 · **S4 설정 페이지**(보존 기간/경계).
 - 인덱스 파일 vs 테이블 배치 상세(같은 파일 별 테이블 vs 별 파일)는 S1.
 
+## Amendment — 보존 설정은 관제 DB 에 둔다 (2026-10-03 #237, TASK-199 S2)
+
+보존 설정은 녹화 디렉터리의 `retention_config.json` 에 있었다. 이중화 짝에서는 호스트마다 파일이 따로라, 백업이 넘겨받으면 백업 호스트의 값으로 바뀌었다.
+
+- 관제가 운영 중 바꾸는 설정은 관제 DB 의 `ledger.fleet_settings`(키 하나 = 한 행 · JSON)에 둔다. 짝이 DB 를 동기 복제하므로 넘겨받은 관제도 같은 값으로 돈다. 첫 키 = 보존(`retention`) · Offline 판정 시간(`comms`, ADR-052 Amendment 3).
+- 원장에 닿으면 저장된 값을 덮어 적용한다. 보존 값이 아직 저장된 적 없으면 이 호스트의 값(파일 또는 환경 변수 씨앗)을 저장해 그때부터 짝이 같이 쓴다.
+- 파일은 원장이 없는 구성(개발 · `FLEET_LEDGER` 없음)의 저장소로 남는다. 원장이 설정돼 있지만 아직 닿지 않았으면 `PUT` 은 `503` 이다 — 잃을 값을 받지 않는다.
+- 새 표는 추가만 하므로 `ledger.compat` 의 `min_reader` 는 그대로다. 한 버전 뒤 대기 관제는 표를 읽지 않고 기본값 · 파일 값으로 돈다.
+
 ## 관련 문서
 - [TASK-172](../../04_implementation/tasks/TASK-172.md) · ADR-051(FleetPersist SQLite 선례) · ADR-042(Live Rewind 녹화·재생) · ADR-050(오더 알람=이벤트) · #169 접속 시드
 - `servers/fleet/src/recorder.rs`·`replay.rs`·`persist.rs` · `ports/probe-event-stream` · 메모리 `monitoring-timeline-axis-raw-data`

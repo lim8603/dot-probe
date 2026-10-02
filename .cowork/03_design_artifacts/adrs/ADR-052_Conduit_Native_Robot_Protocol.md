@@ -174,6 +174,23 @@ conduit 도 VDA5050 과 같은 층에서 본다. 로봇이 **어느 채널로 �
 - 최소 로봇(`MqttConduitRobot` · `ConduitRobotServer` · `conduit-robot`)은 움직이지 않는다. Pause 는 `paused` 보고로, 비상정지는 `estop_activated`(Emergency · Manual) 알람과 진행 중 태스크의 끝으로 나타난다. 원격 해제 인터럽트는 포트에 없다.
 
 실측 = 허브 + MQTT 로봇 둘의 관제 드릴(`servers/fleet/tests/conduit_interrupts.rs`): 한 구역을 두고 Wait → 로봇이 `paused` 로 보고 · 미션 취소 → 로봇이 태스크를 놓고 다시 할당 가능 · 한 로봇의 비상정지 → 다른 conduit 로봇도 비상정지 · 거절된 Pause 는 다시 나감. 설계 = [TASK-199_S1_design.md](../../04_implementation/tasks/TASK-199_S1_design.md).
+
+## Amendment 3 — 상태 박동과 Offline 판정 (2026-10-03 #237, TASK-199 S2)
+
+conduit 로봇은 상태가 **바뀔 때만** 보냈다(retained). 할 일 없이 서 있는 로봇은 아무것도 보내지 않으므로, 관제는 「서 있는 로봇」과 「끊긴 로봇」을 가를 수 없었다. 허브는 접속 끊김을 알리지 않고, 관제에는 마지막 보고 시각도 없었다. 한 번 보고한 로봇은 끊겨도 Ready 로 남아 작업을 계속 받았다(감사 H9).
+
+| 항목 | 결정 |
+|---|---|
+| 박동 | 로봇은 바뀔 때에 더해 **1 s 마다** 상태를 다시 보낸다(`STATE_HEARTBEAT` · gRPC `StreamState` · MQTT 상태 토픽 같음). 박동은 버퍼가 차면 건너뛴다(밀린 사본을 쌓지 않는다) |
+| 판정 | 관제는 로봇 액터가 실제로 보고를 받은 때를 단조 시계로 적고, **판정 시간(기본 10 s)** 동안 아무것도 오지 않으면 그 로봇을 `silent` 로 읽는다. 보고 채널이 닫히면 곧바로 `silent`. 한 번도 보고하지 않은 로봇은 `silent` 가 아니다(원래의 Offline) |
+| 귀결 | `silent` = 명단 `Offline` · 할당 제외 · Control 알람 `robot_comms_lost`(Warning · Auto). **든 작업은 그 로봇에 둔다** — 짐을 든 로봇의 미션을 다른 로봇에 주면 짐의 행방을 잃는다. 다음 보고가 오면 풀리고 알람이 내려간다 |
+| 비상정지가 아니다 | 끊김은 함대 비상정지 경로(`safety_tx`)로 보내지 않는다. 그 경로는 종류와 무관하게 함대 전체를 세운다. 통신이 끊긴 로봇의 정지는 로봇 자신의 몫이다 |
+| 판정 시간 | 현장 네트워크의 성질이라 관제 설정으로 둔다(Master #237): 관제 뷰 기어 「관제 설정」 · `GET/PUT /config/comms` · 3~300 s(하한 = 박동 세 번) · 관제 DB 에 저장해 짝이 같은 값으로 넘겨받는다(ADR-056 Amendment) |
+| 액터 | 액터의 동기 단계(폴 · 디스패치 · 인터럽트)는 panic 을 잡아 그 단계만 잃는다. 세 번 이어지면 액터를 멈추고, 멈춘 액터의 로봇은 곧바로 `silent` 로 읽는다. 런타임은 어댑터를 다시 만들 방법을 갖지 않으므로 「그 로봇만 재시작」(ADR-015 §4)은 이 모양으로 성립한다 |
+| 전달 못 한 명령 | 액터 큐에 넣지 못한 교통 인터럽트(큐가 참 · 액터가 멈춤)도 거절과 같은 길로 되돌려 다음 틱에 다시 판단한다. 디스패치는 확정되지 않아 다음 틱에 다시 나가고, 취소는 로봇이 끝난 태스크를 계속 보고할 때 다시 나간다. 어느 경우도 조용히 버리지 않고 경고를 남긴다 |
+
+실측 = 허브 + MQTT 로봇 드릴(`servers/fleet/tests/conduit_comms_lost.rs`): 서 있는 로봇은 판정 시간을 넘겨도 Online · 연결은 연 채 침묵하는 로봇(`MqttConduitRobot::radio_shadow`)은 판정 시간 뒤 Offline · 알람 · 들고 있던 태스크를 예비 로봇에 주지 않음 · 침묵을 풀면 복귀 · 알람 해제. 설계 = [TASK-199_S2_design.md](../../04_implementation/tasks/TASK-199_S2_design.md).
+
 ---
 
 ## Consequences (귀결)
