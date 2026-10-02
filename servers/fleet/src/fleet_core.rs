@@ -2793,6 +2793,10 @@ impl FleetCore {
                 Err(e) => tracing::warn!("cancellation poll failed: {e}"),
             }
         }
+        // A second withdrawal of a carried order settles its hold, so the same
+        // one arriving twice in a tick (restored and sent again) must count once.
+        let mut once = HashSet::new();
+        asked.retain(|external_id| once.insert(external_id.clone()));
         let mut interrupts = Vec::new();
         for external_id in asked {
             let Some((order_id, missions)) = self
@@ -7355,6 +7359,30 @@ mod tests {
             host.status_of("MES-H").map(|r| r.state),
             Some(HostOrderState::Cancelled)
         );
+    }
+
+    /// The same withdrawal from two sources in one tick — restored from the
+    /// ledger and sent again by the upstream — is one withdrawal: it holds the
+    /// carried order, it does not hold and settle it at once.
+    #[test]
+    fn a_withdrawal_restored_and_sent_again_holds_the_order_once() {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        report(
+            &mut core,
+            carrier,
+            vec![RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id: delivery,
+            }],
+        );
+        core.restore(FleetPersistSnapshot {
+            withdrawals: vec!["MES-H".to_owned()],
+            ..FleetPersistSnapshot::default()
+        });
+        host.cancel("MES-H");
+        report(&mut core, carrier, Vec::new());
+        assert_eq!(core.held().len(), 1);
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Processing);
     }
 
     /// A held mission does not hold a world swap or a solution stop back.
