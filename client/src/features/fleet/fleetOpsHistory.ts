@@ -1,12 +1,4 @@
-import type {
-  FleetEvent,
-  RetentionSettings,
-  RetentionUpdate,
-  TimelineList,
-  TimelineRow,
-  TimelineSummary,
-  TimelineThroughput,
-} from './fleetTypes';
+import type { CommsSettings, CommsUpdate, FleetEvent, RetentionSettings, RetentionUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
 
 /**
  * Operations panel day history, the server source of the critical/warning/info counts and the
@@ -157,6 +149,44 @@ export async function putRetention(
     throw new Error(`retention:${response.status}`);
   }
   return (await response.json()) as RetentionSettings;
+}
+
+/**
+ * `GET /config/comms`: how long a robot may stay silent before it reads as offline, with the
+ * accepted range.
+ *
+ * @throws On a non-2xx status.
+ */
+export async function getComms(base: string, token: string): Promise<CommsSettings> {
+  const response = await fetch(`${base}/config/comms`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`comms:${response.status}`);
+  }
+  return (await response.json()) as CommsSettings;
+}
+
+/**
+ * `PUT /config/comms`: saves the offline threshold (Administrator and above). The fleet saves it
+ * to its database first, then applies it without a restart. Returns the updated settings.
+ *
+ * @throws With the status code on failure (403 = not permitted, 400 = out of range,
+ *   503 = the fleet database is not reached, 500 = save failed).
+ */
+export async function putComms(base: string, token: string, body: CommsUpdate): Promise<CommsSettings> {
+  const response = await fetch(`${base}/config/comms`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`comms:${response.status}`);
+  }
+  return (await response.json()) as CommsSettings;
 }
 
 /** Today's alarm counts folded into critical, warning and info, as the chips show them. */

@@ -19,7 +19,7 @@ import type { EquipmentLiveState, RobotMarker, ZoneOccupancy } from '../layout/L
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
 import OrderDialog from './OrderDialog';
-import RetentionSettings from './RetentionSettings';
+import FleetSettings from './FleetSettings';
 import {
   alarmsAcknowledged,
   displayPose,
@@ -1145,7 +1145,7 @@ export default function FleetView() {
         solutionId={live?.id ?? null}
         onSubmitted={(notice) => setOrderNotice(notice)}
       />
-      <RetentionSettings
+      <FleetSettings
         open={retentionOpen}
         onClose={() => setRetentionOpen(false)}
         base={opsBase}

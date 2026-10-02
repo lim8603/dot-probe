@@ -106,7 +106,8 @@
       "robot_task_mismatch_unknown": "机器人报告正在执行调度不知道的任务 — 请确认",
       "robot_task_mismatch_taken": "机器人报告正在执行分配给其他机器人的任务 — 请确认两台机器人",
       "robot_task_mismatch_ended_kept": "已指示停止已结束的任务，机器人仍在报告 — 请确认",
-      "off_graph": "距路径网络 {{distance}} m（允许 {{tolerance}} m，最近节点 {{nearest}}）— 请将其移入路径网络或重新定位"
+      "off_graph": "距路径网络 {{distance}} m（允许 {{tolerance}} m，最近节点 {{nearest}}）— 请将其移入路径网络或重新定位",
+      "robot_comms_lost": "机器人的报告已中断 — 请检查其电源和网络。其持有的作业保留到机器人恢复"
     }
   },
   "stats": {
@@ -492,11 +493,11 @@
       "network": "提交失败。{{detail}}"
     }
   },
-  "retention": {
-    "open": "保留设置",
-    "title": "保留设置",
+  "fleetSettings": {
+    "open": "管控设置",
+    "title": "管控设置",
     "subtitle": "保存后立即生效，无需重启。",
-    "readOnlyBody": "修改保留期限需要管理员及以上权限；当前权限只能查看。",
+    "readOnlyBody": "修改这些设置需要管理员及以上权限；当前权限只能查看。",
     "unavailable": "该管控视图未开启录制，无法提供保留设置。",
     "unreachable": "无法连接管控服务器。",
     "loading": "加载中…",
@@ -515,9 +516,17 @@
       "note": "回放可回溯的时长",
       "meta": "生效 {{applied}} 小时 · 默认 24 小时 · 最少 1 小时"
     },
+    "comms": {
+      "label": "通信中断判定",
+      "axis": "机器人报告",
+      "note": "机器人在这段时间内没有报告即变为 Offline 并发出报警。其持有的作业保留到机器人恢复",
+      "meta": "当前值 {{applied}} 秒 · 默认 {{default}} 秒 · {{min}}~{{max}} 秒",
+      "invalid": "必须为 {{min}} 到 {{max}} 之间的整数。"
+    },
     "unit": {
       "days": "天",
-      "hours": "小时"
+      "hours": "小时",
+      "seconds": "秒"
     },
     "decrease": "减 1",
     "increase": "加 1",

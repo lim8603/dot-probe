@@ -450,6 +450,7 @@
       "solution_forceStop": "强制停止软件",
       "fleet_override": "关闭/开启调度对象",
       "fleet_configRetention": "调度保留设置",
+      "fleet_configComms": "调度通信中断判定设置",
       "fleet_withdrawWorld": "撤回世界替换预约",
       "solution_confirmStop": "无调度确认的停止确认",
       "settings_write": "更改全局设置",

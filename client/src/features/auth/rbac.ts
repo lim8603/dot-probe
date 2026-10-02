@@ -55,6 +55,11 @@ export type Permission =
    */
   | 'fleet:configRetention'
   /**
+   * Changing how long a robot may stay silent before the fleet reads it as offline. Administrator
+   * and above, matching the fleet server's `role_at_least_administrator`. Every role reads it.
+   */
+  | 'fleet:configComms'
+  /**
    * Withdrawing a world swap the fleet has reserved, so it keeps the current world. Administrator
    * and above, matching the fleet server's `role_at_least_administrator`. Everyone sees what the swap
    * waits on. See ADR-039 Amendment 4.
@@ -106,6 +111,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'solution:promote': 'administrator',
   'simulation:read': 'administrator',
   'fleet:configRetention': 'administrator',
+  'fleet:configComms': 'administrator',
   'fleet:withdrawWorld': 'administrator',
   'solution:confirmStop': 'administrator',
   'settings:write': 'administrator',

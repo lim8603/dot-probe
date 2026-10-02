@@ -4,6 +4,30 @@
  */
 
 export interface paths {
+    "/config/comms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /config/comms` — how long a robot may stay silent before it reads as
+         *     offline, with the accepted range. Any access token reads.
+         */
+        get: operations["config_comms_get_doc"];
+        /**
+         * `PUT /config/comms` — set the offline threshold. Administrator and above
+         *     only; saved to the fleet database first, then applied on the next poll.
+         */
+        put: operations["config_comms_put_doc"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/retention": {
         parameters: {
             query?: never;
@@ -411,6 +435,40 @@ export interface components {
              *     / `Fault` / `Offline`).
              */
             status: string;
+        };
+        /**
+         * @description `GET /config/comms` response (also what a successful `PUT` echoes): how long
+         *     a robot may stay silent before it reads as offline, with the accepted range.
+         */
+        CommsSettings: {
+            /**
+             * Format: int64
+             * @description The value a fleet runs with when none was saved, in seconds.
+             */
+            default_offline_after_secs: number;
+            /**
+             * Format: int64
+             * @description Longest accepted value, in seconds.
+             */
+            max_offline_after_secs: number;
+            /**
+             * Format: int64
+             * @description Shortest accepted value, in seconds.
+             */
+            min_offline_after_secs: number;
+            /**
+             * Format: int64
+             * @description Seconds without a report before a robot reads as offline.
+             */
+            offline_after_secs: number;
+        };
+        /** @description `PUT /config/comms` request body. */
+        CommsUpdate: {
+            /**
+             * Format: int64
+             * @description New offline threshold in seconds, within the range the `GET` reports.
+             */
+            offline_after_secs: number;
         };
         /**
          * @description Which timeline lane an event belongs to — the console's filter chips
@@ -1215,6 +1273,92 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    config_comms_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The offline threshold and its range, in seconds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommsSettings"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_comms_put_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated settings (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommsSettings"];
+                };
+            };
+            /** @description A value outside the range, or a malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not saved; nothing changed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet database is configured but not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     config_retention_get_doc: {
         parameters: {
             query?: never;

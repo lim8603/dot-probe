@@ -106,7 +106,8 @@
       "robot_task_mismatch_unknown": "The robot reports a task the fleet does not hold — check it",
       "robot_task_mismatch_taken": "The robot reports a task assigned to another robot — check both",
       "robot_task_mismatch_ended_kept": "The robot keeps reporting a task that ended after being told to stop — check it",
-      "off_graph": "{{distance}} m off the route network (allowed {{tolerance}} m, nearest node {{nearest}}) — move it onto the network or localize it again"
+      "off_graph": "{{distance}} m off the route network (allowed {{tolerance}} m, nearest node {{nearest}}) — move it onto the network or localize it again",
+      "robot_comms_lost": "No report from the robot — check its power and network. Its work waits until it is back"
     }
   },
   "stats": {
@@ -492,11 +493,11 @@
       "network": "Submit failed. {{detail}}"
     }
   },
-  "retention": {
-    "open": "Retention settings",
-    "title": "Retention settings",
+  "fleetSettings": {
+    "open": "Control settings",
+    "title": "Control settings",
     "subtitle": "Saved values take effect immediately, no restart.",
-    "readOnlyBody": "Editing retention requires Administrator or above; values are visible but locked.",
+    "readOnlyBody": "Editing these settings requires Administrator or above; values are visible but locked.",
     "unavailable": "Recording is off for this control view, so there are no retention settings.",
     "unreachable": "Cannot reach the control server.",
     "loading": "Loading…",
@@ -515,9 +516,17 @@
       "note": "How far back rewind can go",
       "meta": "In effect {{applied}}h · default 24h · min 1h"
     },
+    "comms": {
+      "label": "Offline threshold",
+      "axis": "Robot reports",
+      "note": "A robot with no report for this long turns Offline and raises an alarm. Its work waits until it is back",
+      "meta": "Applied {{applied}} s · default {{default}} s · {{min}}–{{max}} s",
+      "invalid": "Must be a whole number from {{min}} to {{max}}."
+    },
     "unit": {
       "days": "days",
-      "hours": "hours"
+      "hours": "hours",
+      "seconds": "s"
     },
     "decrease": "Decrease by 1",
     "increase": "Increase by 1",

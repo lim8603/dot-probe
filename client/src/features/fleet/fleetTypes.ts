@@ -85,6 +85,14 @@ export type TimelineRow = components['schemas']['TimelineRow'];
 export type RetentionSettings = components['schemas']['RetentionSettings'];
 /** `PUT /config/retention` request body: both retention values, each at least 1. */
 export type RetentionUpdate = components['schemas']['RetentionUpdate'];
+/**
+ * How long a robot may stay silent before it reads as offline, with the accepted range.
+ *
+ * The `GET /config/comms` response; `PUT` returns the same shape.
+ */
+export type CommsSettings = components['schemas']['CommsSettings'];
+/** `PUT /config/comms` request body: the new threshold in seconds. */
+export type CommsUpdate = components['schemas']['CommsUpdate'];
 
 /**
  * Robot entity of the fleet slice.

@@ -543,10 +543,10 @@ export default function RewindBar({
          * retention belong with the rewind range.
          */}
         {onOpenSettings && (
-          <Tooltip title={t('retention.open')}>
+          <Tooltip title={t('fleetSettings.open')}>
             <ButtonBase
-              aria-label={t('retention.open')}
-              data-retention-settings
+              aria-label={t('fleetSettings.open')}
+              data-fleet-settings
               onClick={onOpenSettings}
               sx={{
                 width: 30,

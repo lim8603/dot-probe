@@ -1255,72 +1255,131 @@ test('monitor order tab - assigned/unassigned count the real contract and the `*
   await expect(ops.locator('[data-stat="order"]')).toContainText('3');
 });
 
-test('monitor view - rewind bar gear -> retention settings save round trip', async ({ page }) => {
+/** Answers a cross-origin settings preflight: Authorization + Content-Type need PUT allowed. */
+const SETTINGS_PREFLIGHT = {
+  status: 204,
+  headers: {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-methods': 'GET, PUT, OPTIONS',
+  },
+};
+
+/** A JSON reply the console may read cross-origin. */
+function settingsReply(body: unknown, status = 200) {
+  return {
+    status,
+    headers: { 'access-control-allow-origin': '*' },
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+  };
+}
+
+const COMMS = {
+  offline_after_secs: 10,
+  min_offline_after_secs: 3,
+  max_offline_after_secs: 300,
+  default_offline_after_secs: 10,
+};
+
+test('monitor view - rewind bar gear -> fleet settings save round trip', async ({ page }) => {
   await mockFleetSocket(page, frame());
 
-  // Intercepts Fleet `/config/retention`: GET returns the two current values, PUT echoes the update.
-  // Authorization + Content-Type trigger a preflight, so OPTIONS allows PUT.
-  let putBody: Record<string, number> | null = null;
+  // Intercepts Fleet `/config/retention` and `/config/comms`: GET returns the current values, PUT
+  // echoes the update.
+  let retentionPut: Record<string, number> | null = null;
+  let commsPut: Record<string, number> | null = null;
   await page.route('**/config/retention', (route) => {
     const req = route.request();
-    if (req.method() === 'OPTIONS') {
-      return route.fulfill({
-        status: 204,
-        headers: {
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'authorization, content-type',
-          'access-control-allow-methods': 'GET, PUT, OPTIONS',
-        },
-      });
-    }
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
-      putBody = req.postDataJSON() as Record<string, number>;
-      return route.fulfill({
-        status: 200,
-        headers: { 'access-control-allow-origin': '*' },
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ops_history_retention_days: putBody.ops_history_retention_days,
-          rewind_retention_hours: putBody.rewind_retention_hours,
+      retentionPut = req.postDataJSON() as Record<string, number>;
+      return route.fulfill(
+        settingsReply({
+          ops_history_retention_days: retentionPut.ops_history_retention_days,
+          rewind_retention_hours: retentionPut.rewind_retention_hours,
           boundary_kind: 'calendar-day',
           boundary_utc_offset_minutes: 540,
         }),
-      });
+      );
     }
-    return route.fulfill({
-      status: 200,
-      headers: { 'access-control-allow-origin': '*' },
-      contentType: 'application/json',
-      body: JSON.stringify({
+    return route.fulfill(
+      settingsReply({
         ops_history_retention_days: 30,
         rewind_retention_hours: 24,
         boundary_kind: 'calendar-day',
         boundary_utc_offset_minutes: 540,
       }),
-    });
+    );
+  });
+  await page.route('**/config/comms', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') {
+      commsPut = req.postDataJSON() as Record<string, number>;
+      return route.fulfill(settingsReply({ ...COMMS, offline_after_secs: commsPut.offline_after_secs }));
+    }
+    return route.fulfill(settingsReply(COMMS));
   });
 
   await page.goto('/fleet');
   await expect(page.locator('[data-rewind-bar]')).toBeVisible();
 
   // The gear at the right end of the rewind bar opens the dialog.
-  await page.locator('[data-retention-settings]').click();
-  await expect(page.getByText(ko.retention.title, { exact: true })).toBeVisible();
+  await page.locator('[data-fleet-settings]').click();
+  await expect(page.getByText(ko.fleetSettings.title, { exact: true })).toBeVisible();
 
-  // The server's current values fill both fields (30 days, 24 hours).
-  const hist = page.locator('[data-retention-field="hist"]');
-  const rec = page.locator('[data-retention-field="rec"]');
+  // The server's current values fill the fields (30 days, 24 hours, 10 seconds).
+  const hist = page.locator('[data-settings-field="hist"]');
+  const rec = page.locator('[data-settings-field="rec"]');
+  const offline = page.locator('[data-settings-field="offline"]');
   await expect(hist).toHaveValue('30');
   await expect(rec).toHaveValue('24');
+  await expect(offline).toHaveValue('10');
 
-  // Change history retention to 7 and save: the PUT carries both values and the applied chip appears.
+  // Below the range the field says so and save stays locked.
+  await offline.fill('2');
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+
+  // History to 7 days and the threshold to 20 seconds: one save sends each to its own surface.
   await hist.fill('7');
-  await page.getByRole('button', { name: ko.retention.save }).click();
-  await expect(page.locator('[data-retention-applied]')).toBeVisible();
-  expect(putBody).toEqual({ ops_history_retention_days: 7, rewind_retention_hours: 24 });
+  await offline.fill('20');
+  await page.getByRole('button', { name: ko.fleetSettings.save }).click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(retentionPut).toEqual({ ops_history_retention_days: 7, rewind_retention_hours: 24 });
+  expect(commsPut).toEqual({ offline_after_secs: 20 });
 
   // After saving the values equal the applied ones, so save locks again (no changes).
-  await expect(page.getByRole('button', { name: ko.retention.save })).toBeDisabled();
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+});
+
+test('monitor view - fleet settings without recording still set the offline threshold', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await page.route('**/config/retention', (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill(SETTINGS_PREFLIGHT)
+      : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'off' }),
+  );
+  let commsPut: Record<string, number> | null = null;
+  await page.route('**/config/comms', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') {
+      commsPut = req.postDataJSON() as Record<string, number>;
+      return route.fulfill(settingsReply({ ...COMMS, offline_after_secs: commsPut.offline_after_secs }));
+    }
+    return route.fulfill(settingsReply(COMMS));
+  });
+
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  await expect(page.locator('[data-settings-unavailable="retention"]')).toBeVisible();
+  await expect(page.locator('[data-settings-field="hist"]')).toHaveCount(0);
+
+  await page.locator('[data-settings-field="offline"]').fill('30');
+  await page.getByRole('button', { name: ko.fleetSettings.save }).click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(commsPut).toEqual({ offline_after_secs: 30 });
 });
 
 test('monitor map - toolbar search finds by name and goes to that spot', async ({ page }) => {
