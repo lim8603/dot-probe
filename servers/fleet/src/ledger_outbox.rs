@@ -147,6 +147,8 @@ pub struct OutboxHandle {
     ticks: u64,
     /// How far the writer has got.
     marks: watch::Receiver<Committed>,
+    /// The writer has stopped taking messages (said once).
+    writer_gone: bool,
 }
 
 impl OutboxHandle {
@@ -183,9 +185,14 @@ impl OutboxHandle {
     /// Forward the rows whose content changed since the last offer, then mark
     /// the tick's end: what was reported and offered up to here may commit.
     /// Orders no longer offered are forgotten. Returns the tick's number.
+    ///
+    /// A row that does not reach the writer is still taken as sent in this
+    /// tick: the writer has stopped, so the tick is never marked and the order
+    /// stays unwritten in [`settle`](Self::settle).
     pub fn offer(&mut self, rows: Vec<OrderLedgerRow>) -> u64 {
         let tick = self.ticks + 1;
         let mut seen = HashMap::with_capacity(rows.len());
+        let mut lost = false;
         for row in rows {
             let digest = digest(&row);
             if let Some(sent) = self.sent.get(&row.order_id).filter(|s| s.digest == digest) {
@@ -194,21 +201,27 @@ impl OutboxHandle {
             }
             seen.insert(row.order_id, Sent { digest, tick });
             self.backlog.fetch_add(1, Ordering::Relaxed);
-            if self.tx.send(Message::Row(Box::new(row))).is_err() {
-                tracing::warn!("order ledger writer stopped; order snapshots are not recorded");
-                return self.ticks;
-            }
+            lost |= self.tx.send(Message::Row(Box::new(row))).is_err();
         }
         self.sent = seen;
         self.ticks = tick;
-        let _ = self.tx.send(Message::TickEnd(tick));
+        lost |= self.tx.send(Message::TickEnd(tick)).is_err();
+        if lost && !self.writer_gone {
+            tracing::error!(
+                "order ledger writer stopped; order changes are not recorded and their \
+                 robot commands are held back"
+            );
+        }
+        self.writer_gone |= lost;
         tick
     }
 
-    /// Whether the ledger holds every tick offered so far.
+    /// Whether the ledger holds everything offered so far: every tick, and no
+    /// order it refuses.
     #[must_use]
     pub fn keeps_up(&self) -> bool {
-        self.marks.borrow().tick >= self.ticks
+        let committed = self.marks.borrow();
+        committed.tick >= self.ticks && committed.held.is_empty()
     }
 
     /// [`offer`](Self::offer) `rows`, then wait up to `within` for the ledger
@@ -312,6 +325,7 @@ pub fn spawn_when_connected(
             committed,
             ticks: 0,
             marks,
+            writer_gone: false,
         },
     )
 }
@@ -775,6 +789,7 @@ mod tests {
             committed,
             ticks: 0,
             marks,
+            writer_gone: false,
         };
         (outbox, sent, marks_tx)
     }
@@ -813,5 +828,41 @@ mod tests {
         mark(&marks, 2, HashSet::from([steady]));
         let unwritten = outbox.settle(rows("b"), Duration::ZERO).await;
         assert_eq!(unwritten, HashSet::from([steady]));
+    }
+
+    /// A writer that has stopped writes nothing more: a new order, and a new
+    /// snapshot of one already written, stay held; an unchanged one stays free.
+    #[tokio::test]
+    async fn a_stopped_writer_holds_every_change_after_it() {
+        let (mut outbox, receiver, marks) = handle();
+        let (steady, changing) = (Uuid::new_v4(), Uuid::new_v4());
+        outbox
+            .settle(vec![row(steady, "a"), row(changing, "a")], Duration::ZERO)
+            .await;
+        mark(&marks, 1, HashSet::new());
+        drop(receiver);
+
+        let new = Uuid::new_v4();
+        let unwritten = outbox
+            .settle(
+                vec![row(steady, "a"), row(changing, "b"), row(new, "a")],
+                Duration::ZERO,
+            )
+            .await;
+        assert_eq!(unwritten, HashSet::from([changing, new]));
+        assert!(!outbox.keeps_up());
+    }
+
+    /// An order the ledger refuses is not held: the ledger has not caught up
+    /// while it waits, so the tick is not given another wait for it.
+    #[tokio::test]
+    async fn a_refused_order_keeps_the_ledger_behind() {
+        let (mut outbox, _sent, marks) = handle();
+        let id = Uuid::new_v4();
+        outbox.settle(vec![row(id, "a")], Duration::ZERO).await;
+        mark(&marks, 1, HashSet::from([id]));
+        assert!(!outbox.keeps_up());
+        mark(&marks, 1, HashSet::new());
+        assert!(outbox.keeps_up());
     }
 }
