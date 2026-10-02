@@ -16,7 +16,7 @@
 |---|---|
 | 호스트 이름 | `lim8603-K12` |
 | 계정 | `lim8603`(설치 때 만든 관리자 · `sudo` 그룹) |
-| 주소 | `192.168.0.137` — 지금은 Wi-Fi 의 DHCP 할당. 유선 전환 · 주소 고정은 §2-6 |
+| 주소 | `192.168.0.137` — Wi-Fi 5 GHz 의 DHCP 할당(무선이 기본 · 주소 고정은 §2-6) |
 | OS | Ubuntu 26.04.1 LTS (Resolute Raccoon) |
 | 설치 직후 커널 | `7.0.0-38-generic` — `PREEMPT_DYNAMIC`, 실시간 아님 |
 | 목표 커널 | `7.0.0-38-realtime` — 패키지 `linux-image-realtime` |
@@ -31,8 +31,8 @@
 | 서브 디스크 A | HP EX950 512 GB · `nvme0n1` | 빌드 산출물(`cargo` `target/`) → `/data/build` |
 | 서브 디스크 B | HP EX950 512 GB · `nvme2n1` | 로봇 PC 역할의 SQLite · InfluxDB 데이터 → `/data/db` |
 | 그래픽 | 내장 Radeon 780M | 별도 GPU 없음 |
-| 유선 LAN × 2 | Realtek RTL8125 2.5GbE · 드라이버 `r8169` · `eno1`(MAC `84:47:09:a4:3e:db`) · `enp4s0`(MAC `84:47:09:a4:3e:df`) | 하나는 개발망, 하나는 EtherCAT 전용으로 남긴다(§2-6) |
-| 무선 | MediaTek MT7922 (Wi-Fi 6E) · `wlp3s0` · 드라이버 `mt7921e` | 설치 직후 이것으로 연결되어 있었다 |
+| 무선 | MediaTek MT7922 (Wi-Fi 6E) · `wlp3s0` · 드라이버 `mt7921e` · MAC `44:f7:9f:0d:93:1d` | **기본 연결** — 로봇과 같은 조건(§2-6) |
+| 유선 LAN × 2 | Realtek RTL8125 2.5GbE · 드라이버 `r8169` · `eno1`(MAC `84:47:09:a4:3e:db`) · `enp4s0`(MAC `84:47:09:a4:3e:df`) | `enp4s0` = EtherCAT 전용 · `eno1` = 예비(§2-6) |
 
 디스크를 나누는 이유: 지연을 재는 동안 빌드 I/O · DB I/O 가 OS 디스크와 섞이지 않게 한다(Master 승인 2026-10-03). `nvmeN` 번호는 부팅마다 바뀔 수 있으므로 **설정에는 언제나 UUID** 를 쓴다(§3 스크립트가 그렇게 한다).
 
@@ -129,14 +129,14 @@ Host rtpc
 ssh -t rtpc "sudo bash ~/<스크립트>.sh <인자>"
 ```
 
-### 2-6. 네트워크 — 유선 · 주소 고정 📋
+### 2-6. 네트워크 — 무선이 기본 · 주소 고정 📋
 
-설치 직후에는 **Wi-Fi** 로 붙어 있었다(유선 두 포트 모두 케이블 없음). 실시간 타겟으로 쓰려면 바꾼다.
+**무선(Wi-Fi 5 GHz · `wlp3s0`)이 이 PC 의 기본 연결이다 — 일부러 그렇게 둔다**(Master 2026-10-03). 고정 로봇을 빼면 로봇은 무선으로 관제와 통신하므로, 타겟 PC 도 현장과 같은 조건에서 돌린다.
 
-- **유선으로 옮긴다.** 무선은 드라이버 IRQ · 전원 절약 · 재전송이 지연 측정에 섞이고, 원격 빌드 · 디버깅 연결도 끊기기 쉽다. 측정 중에는 무선을 끈다.
-- **포트 역할을 나눈다.** `eno1` = 개발망(SSH · 저장소 동기화 · 관제와 통신) · `enp4s0` = **EtherCAT 전용**(ADR-078 ⑥ · TASK-195 P7 — 버스 마스터는 NIC 하나를 통째로 쓴다). 개발망 케이블은 `eno1` 에 꽂는다. 어느 물리 포트가 `eno1` 인지는 케이블을 꽂고 `ip -br link` 에서 `UP` 으로 바뀌는 쪽으로 확인한다.
-- **주소를 고정한다 — 공유기의 DHCP 예약으로.** 공유기 관리 화면에서 `eno1` 의 MAC(`84:47:09:a4:3e:db`)에 주소 하나를 예약한다. PC 설정은 DHCP 그대로 두므로, PC 를 다른 망으로 옮겨도 설정을 되돌릴 필요가 없다. 공유기를 만질 수 없는 망에서만 PC 쪽 고정(NetworkManager `ipv4.method manual`)을 쓴다.
-- 주소가 정해지면 Windows 쪽 `~/.ssh/config` 의 `HostName` 과 §0 표를 고친다.
+- **무선을 측정 조건에 넣는다.** 무선 드라이버의 IRQ · 전원 절약 · 재전송은 실물 로봇에도 있는 부하다. 지연 기준선(§5)은 무선이 붙은 채로 재고, 튜닝(§6)은 그 IRQ 를 실시간 코어 밖으로 옮기는 것까지 포함한다.
+- **유선 두 포트의 자리.** `enp4s0` = **EtherCAT 전용**(ADR-078 ⑥ · TASK-195 P7 — 버스 마스터는 NIC 하나를 통째로 쓴다). `eno1` = 비워 둔다 — 필요해지면(예: 무선 조건과 무관한 대용량 전송) 그때 쓴다. 어느 물리 포트가 어느 이름인지는 케이블을 꽂고 `ip -br link` 에서 `UP` 으로 바뀌는 쪽으로 확인한다.
+- **주소를 고정한다 — 공유기의 DHCP 예약으로.** 공유기 관리 화면에서 무선 MAC(`44:f7:9f:0d:93:1d`)에 지금 주소(`192.168.0.137`) 또는 새 주소를 예약한다. PC 설정은 DHCP 그대로 두므로, PC 를 다른 망으로 옮겨도 설정을 되돌릴 필요가 없다. 공유기를 만질 수 없는 망에서만 PC 쪽 고정(NetworkManager `ipv4.method manual`)을 쓴다.
+- 주소가 바뀌면 Windows 쪽 `~/.ssh/config` 의 `HostName` 과 §0 표를 고친다.
 
 > 이름(`<호스트>.local` · mDNS)으로 붙는 방법은 이 망에서 안 된다 — Windows 가 `lim8603-k12.local` 을 공인 주소(통신사 DNS 응답)로 풀었다. 주소로 붙는다.
 
@@ -203,7 +203,8 @@ TASK-195 P6 의 출발점. 실행 뒤 결과 표를 여기에 남긴다.
 | BIOS | Global C-state 제어 · CPPC · 터보(Core Performance Boost) · SMT · 내장 GPU UMA 크기 | 미니 PC BIOS 는 메뉴를 숨기는 경우가 많다 — 있는 항목부터 기록 |
 | 부트 인자 | `isolcpus` · `nohz_full` · `rcu_nocbs` · `irqaffinity` · `processor.max_cstate` 계열 | 격리 코어 후보 = 물리 코어 6 · 7(논리 6 · 14 · 7 · 15) — §0-2 |
 | 클럭 | `performance` 정책 · EPP | 격리 코어만 고정할지 전체를 고정할지 |
-| IRQ | `irqbalance` 를 격리 코어에서 빼기 | NVMe · 네트워크 IRQ 위치 |
+| IRQ | `irqbalance` 를 격리 코어에서 빼기 | NVMe · 무선(`mt7921e`) IRQ 를 격리 코어 밖으로 |
+| 무선 | 전원 절약(`iw dev wlp3s0 set power_save off` · NetworkManager `wifi.powersave`) | 지연 측정과 별개로, 관제 통신의 응답 지연 · 끊김에 영향 — 로봇 현장 설정과 같은 값을 쓴다 |
 
 `probe-runtime` 은 실시간 스레드의 CPU 기본값을 커널 격리 CPU(`isolcpus`)에서 가져온다(TASK-195 P2).
 

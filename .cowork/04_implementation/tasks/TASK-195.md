@@ -35,5 +35,5 @@
 - **REQ-007 리뷰 처리 (#221)** — 실결함 4 고침(`ccf611f9` · `139b763b`) · 처리 = `members/sage/reviews/review_2026-09-26_004.md` §처리. 이어 Master 결정으로 정지 등급 코드의 등급 낮추기 거절(ADR-079 Am.1). **후속 과제 = 제3자 알람 계약 매뉴얼**(등급 행동 · 정지 등급 규칙 · 분류 · 복구 · 카탈로그 작성 · 코드 불변)을 어떻게 쓰고 배포할지(Master #221 「빡세게 써서 배포하는 방법」).
 - **P5 진행 (2026-10-03 · 데스크탑 세션)** — 실물 PC 마련(Master · Ubuntu 26.04 · Ryzen 7 H 255 · 64 GB · NVMe 1 TB + 512 GB × 2). ADR-078 R2 의 **x86-64 기준선**. 절차 · 사양 · 실측 = **[rt_target_pc_guide.md](../rt_target_pc_guide.md)**(스크립트 `deploy/rt-target/`).
   - 됨: SSH 키 접속(`ssh rtpc`) · 설치 직후 점검(RT 커널 = Ubuntu Pro 없이 main 의 `linux-image-realtime`) · 디스크 배정(Master 승인 — `/data/build` · `/data/db`).
-  - 다음: Master 가 `setup-1-root.sh` 실행 → 재부팅 · RT 확인 → 유선 전환 · 공유기 DHCP 예약(가이드 §2-6) → 튜닝 전 기준선(P6 출발점) → 튜닝 → 소스 동기화(§7-1 권고 — Master 확인 대기) · 개발 도구.
+  - 다음: Master 가 `setup-1-root.sh` 실행 → 재부팅 · RT 확인 → 공유기 DHCP 예약(무선이 기본 — 가이드 §2-6) → 튜닝 전 기준선(P6 출발점) → 튜닝 → 소스 동기화(§7-1 권고 — Master 확인 대기) · 개발 도구.
 - **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(버스 포트 · 장치 복구 분리 · 브레이크 명령 API).
