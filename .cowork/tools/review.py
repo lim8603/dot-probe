@@ -68,7 +68,11 @@ def baseline_of(text):
 
 
 def open_requests(ref):
-    reports = " ".join(read_at(ref, f"{REVIEWS}/{name}") for name in names_at(ref, REVIEWS))
+    # Only the reviewer's part answers a request: a handling section that mentions
+    # the next request must not close it.
+    reports = " ".join(
+        read_at(ref, f"{REVIEWS}/{name}").split("\n## 처리", 1)[0] for name in names_at(ref, REVIEWS)
+    )
     found = []
     for name in sorted(names_at(ref, REQUESTS)):
         match = re.match(r"(REQ-\d+)", name)
