@@ -18,6 +18,16 @@ service Conduit {
 
   // Robot -> Fleet: the robot's live execution state.
   rpc StreamState(StateSubscribe) returns (stream RobotState);
+
+  // Fleet -> Robot: intervene mid-task (cancel, emergency stop, pause, resume).
+  // The reply says whether the robot took the interrupt, not how it ended: a task
+  // the interrupt ends arrives on StreamTaskEvents, the hold on RobotState.paused.
+  rpc Interrupt(InterruptRequest) returns (InterruptAck);
+
+  // Robot -> Fleet: tasks that ended without completing. Completion rides the
+  // state stream (`completed_tasks`); an ending is an event, not state, so it is
+  // not re-announced on reconnect.
+  rpc StreamTaskEvents(StateSubscribe) returns (stream TaskFailed);
 }
 
 message DispatchRequest {
@@ -59,6 +69,9 @@ message RobotState {
   // VDA5050 State cannot (two error levels, no recovery hint). A snapshot, not a
   // delta: the fleet reconciles this set each frame. Empty when the robot has none.
   repeated Alarm alarms = 8;
+  // Whether the robot is holding still on a Pause interrupt. The run state is kept:
+  // a paused robot is still on its task and Resume carries on from where it stopped.
+  bool paused = 9;
 }
 
 // One active alarm a robot reports (ADR-054).
@@ -67,4 +80,42 @@ message Alarm {
   string grade = 2;     // AlarmGrade name: Caution/Warning/Danger/Emergency/Critical
   string message = 3;
   string recovery = 4;  // Auto / Manual / None — what the operator must do
+}
+
+message InterruptRequest {
+  // uuid, fresh per interrupt — correlates the reply over MQTT's pub/sub (gRPC
+  // replies synchronously). Only a cancel names a task, so the task id cannot.
+  string request_id = 1;
+  InterruptKind kind = 2;
+  string task_id = 3;  // uuid — the task to cancel; empty for the other kinds
+}
+
+enum InterruptKind {
+  // A robot rejects a kind it does not know, so a newer fleet learns it was not
+  // carried out instead of assuming it was.
+  INTERRUPT_KIND_UNSPECIFIED = 0;
+  // Abandon `task_id` if the robot is executing it; the robot answers with
+  // TaskFailed{error: "cancelled"}. A task the robot is not on is already gone.
+  CANCEL_TASK = 1;
+  // Stop now and abandon any task (TaskFailed{error: "emergency_stop"}). The robot
+  // reports an Emergency-grade alarm until it is released at the vehicle.
+  EMERGENCY_STOP = 2;
+  // Hold still without leaving the task (traffic: wait for a zone).
+  PAUSE = 3;
+  // Carry on after a PAUSE.
+  RESUME = 4;
+}
+
+message InterruptAck {
+  string request_id = 1;  // the request this answers
+  bool accepted = 2;
+  string reason = 3;      // set when accepted = false
+}
+
+// A task the robot ended without completing it.
+message TaskFailed {
+  string task_id = 1;  // uuid
+  // Why. "cancelled" (a CANCEL_TASK) and "emergency_stop" (an EMERGENCY_STOP) are
+  // the fleet's own; anything else is the robot giving up on the task.
+  string error = 2;
 }

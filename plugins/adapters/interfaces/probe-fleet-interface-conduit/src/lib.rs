@@ -16,8 +16,8 @@
 //! - **MQTT + protobuf** (the production transport, ADR-052 §D6) —
 //!   [`MqttConduitAdapter`] and [`MqttConduitRobot`] both dial a broker, so the
 //!   connection direction is robot→broker and a roaming robot on a shifting IP
-//!   stays reachable. Dispatch, state and ack ride per-robot topics under
-//!   `/tenants/{robot}/`, the prefix an embedded broker
+//!   stays reachable. Dispatch, interrupts, state, task endings and their replies
+//!   ride per-robot topics under `/tenants/{robot}/`, the prefix an embedded broker
 //!   ([`rumqttd`](https://docs.rs/rumqttd)) confines each robot's certificate to.
 //!   The adapter drives its event loop on a dedicated I/O thread, so the sync port
 //!   methods enqueue and wait on a channel instead of blocking a fleet tick on a
@@ -106,7 +106,7 @@ impl ConduitAdapter {
         capabilities.add(capability::FULL_FIDELITY_STATE);
 
         let (state_tx, state_rx) = mpsc::channel();
-        // The forwarding task owns a clone of the client; `dispatch` uses the
+        // The forwarding tasks own clones of the client; `dispatch` uses the
         // original. tonic clients are cheap channel-backed clones.
         let mut stream_client = client.clone();
         let sub = pb::StateSubscribe {
@@ -124,6 +124,28 @@ impl ConduitAdapter {
             }
         });
 
+        // Task endings are events the robot does not repeat, so the subscription is
+        // in place before `connect` returns: an interrupt sent right after cannot end
+        // a task unseen. A robot that predates the stream answers `Unimplemented`
+        // and simply reports no endings.
+        let (event_tx, event_rx) = mpsc::channel();
+        let mut event_client = client.clone();
+        let sub = pb::StateSubscribe {
+            robot_id: robot_id.to_string(),
+        };
+        if let Ok(response) = runtime.block_on(event_client.stream_task_events(sub)) {
+            let mut stream = response.into_inner();
+            runtime.spawn(async move {
+                while let Ok(Some(msg)) = stream.message().await {
+                    if let Some(event) = task_failed_from_pb(robot_id, &msg)
+                        && event_tx.send(event).is_err()
+                    {
+                        break; // receiver dropped
+                    }
+                }
+            });
+        }
+
         Ok(Self {
             adapter_id: Uuid::new_v4(),
             robot_id,
@@ -131,9 +153,9 @@ impl ConduitAdapter {
             runtime,
             client,
             state_rx: Mutex::new(Some(state_rx)),
-            // Task progress rides the state stream (`executing_task`, `completed_tasks`),
-            // so this port never emits separate task events.
-            event_rx: Mutex::new(Some(mpsc::channel().1)),
+            // Completion rides the state stream (`completed_tasks`); only endings
+            // that are not completions arrive here.
+            event_rx: Mutex::new(Some(event_rx)),
         })
     }
 }
@@ -202,7 +224,78 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     if state.executing_task.is_some() {
         state.run_state = RobotRunState::Navigating;
     }
+    // A paused robot keeps its run state: it is still on the task.
+    state.paused = msg.paused;
     state
+}
+
+/// Build the wire [`pb::InterruptRequest`] for `interrupt`, tagged with a fresh
+/// `request_id` the robot's reply is matched by.
+///
+/// Returns `None` for an interrupt the conduit contract has no kind for — a variant
+/// the port gained before the wire did. The adapter refuses that one rather than
+/// claim the robot took it.
+fn to_pb_interrupt(interrupt: &Interrupt) -> Option<pb::InterruptRequest> {
+    let (kind, task_id) = match interrupt {
+        Interrupt::CancelTask { task_id } => (pb::InterruptKind::CancelTask, task_id.to_string()),
+        Interrupt::EmergencyStop => (pb::InterruptKind::EmergencyStop, String::new()),
+        Interrupt::Pause => (pb::InterruptKind::Pause, String::new()),
+        Interrupt::Resume => (pb::InterruptKind::Resume, String::new()),
+        _ => return None,
+    };
+    Some(pb::InterruptRequest {
+        request_id: Uuid::new_v4().to_string(),
+        kind: kind.into(),
+        task_id,
+    })
+}
+
+/// The answer to an interrupt the conduit contract cannot carry.
+fn not_in_contract(interrupt: &Interrupt) -> AdapterAck {
+    AdapterAck::Rejected {
+        reason: format!("conduit has no interrupt for {interrupt:?}"),
+    }
+}
+
+/// Map a robot's [`pb::TaskFailed`] to the port's task event. A task id that does
+/// not parse names nothing the fleet holds, so it maps to nothing.
+fn task_failed_from_pb(robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTaskEvent> {
+    Uuid::parse_str(&msg.task_id)
+        .ok()
+        .map(|task_id| RobotTaskEvent::TaskFailed {
+            robot_id,
+            task_id,
+            error: msg.error.clone(),
+        })
+}
+
+/// The port's acknowledgment for a robot's yes or no.
+fn ack_of(accepted: bool, reason: String) -> AdapterAck {
+    if accepted {
+        AdapterAck::Accepted
+    } else {
+        AdapterAck::Rejected { reason }
+    }
+}
+
+/// How long `interrupt` waits for the robot's reply before reporting it
+/// undelivered. Shorter than a dispatch's: an emergency stop or a traffic hold is
+/// worth more failing fast than succeeding late, and the robot's session waits on
+/// it meanwhile.
+const INTERRUPT_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The alarm code a conduit robot latches on an emergency stop from the fleet.
+const ESTOP_ALARM: &str = "estop_activated";
+
+/// The alarm a stand-in robot reports while stopped by the fleet: Emergency grade,
+/// released at the vehicle (the port has no remote release).
+fn estop_alarm() -> pb::Alarm {
+    pb::Alarm {
+        code: ESTOP_ALARM.to_owned(),
+        grade: "Emergency".to_owned(),
+        message: "emergency stop from the fleet".to_owned(),
+        recovery: "Manual".to_owned(),
+    }
 }
 
 /// Parse a conduit `Alarm` into the contract's [`ReportedAlarm`] (ADR-054).
@@ -256,17 +349,24 @@ impl FleetInterfacePort for ConduitAdapter {
             .block_on(self.client.dispatch(req))
             .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?
             .into_inner();
-        if ack.accepted {
-            Ok(AdapterAck::Accepted)
-        } else {
-            Ok(AdapterAck::Rejected { reason: ack.reason })
-        }
+        Ok(ack_of(ack.accepted, ack.reason))
     }
 
-    fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
-        // The contract has no interrupt message yet: interrupts are acknowledged and
-        // not forwarded to the robot.
-        Ok(AdapterAck::Accepted)
+    fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
+        let Some(req) = to_pb_interrupt(interrupt) else {
+            return Ok(not_in_contract(interrupt));
+        };
+        let client = &mut self.client;
+        // The timer has to be made inside the runtime it runs on.
+        let ack = self
+            .runtime
+            .block_on(async move {
+                tokio::time::timeout(INTERRUPT_ACK_TIMEOUT, client.interrupt(req)).await
+            })
+            .map_err(|_| AdapterError::NotConnected("interrupt: no reply from the robot".into()))?
+            .map_err(|e| AdapterError::NotConnected(format!("interrupt: {e}")))?
+            .into_inner();
+        Ok(ack_of(ack.accepted, ack.reason))
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
@@ -296,7 +396,8 @@ use tokio_stream::wrappers::WatchStream;
 /// It accepts a `Dispatch` and then streams `RobotState` reporting that task as
 /// its `executing_task`. That is the whole point being proven: a real gRPC hop
 /// carries the executing task, so the fleet recovers the binding from the
-/// report after a restart. Not a production robot — a loopback stand-in.
+/// report after a restart. It takes interrupts the way [`MqttConduitRobot`] does.
+/// Not a production robot — a loopback stand-in.
 pub struct ConduitRobotServer {
     robot_id: Uuid,
     executing: watch::Sender<Option<Uuid>>,
@@ -313,8 +414,14 @@ pub struct ConduitRobotServer {
     /// [`report_recovery`]: Self::report_recovery
     progress: std::sync::Arc<std::sync::Mutex<(Option<Uuid>, Vec<Uuid>)>>,
     /// The robot's current active-alarm set (ADR-054), read at each state
-    /// emission. Empty until [`report_alarms`](Self::report_alarms) fills it.
+    /// emission. Empty until [`report_alarms`](Self::report_alarms) fills it or
+    /// an emergency stop latches one.
     alarms: std::sync::Arc<std::sync::Mutex<Vec<pb::Alarm>>>,
+    /// Held still by a Pause, read at each state emission.
+    paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Tasks this robot ended without completing, fanned out to every
+    /// `StreamTaskEvents` subscriber.
+    ended: tokio::sync::broadcast::Sender<pb::TaskFailed>,
 }
 
 impl ConduitRobotServer {
@@ -331,7 +438,23 @@ impl ConduitRobotServer {
             dispatch_rx,
             progress: std::sync::Arc::new(std::sync::Mutex::new((None, Vec::new()))),
             alarms: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            paused: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            ended: tokio::sync::broadcast::channel(16).0,
         }
+    }
+
+    /// Drops `task` and reports it ended with `error`. The state stream sees the
+    /// robot idle before the ending goes out, so the fleet never reads the task as
+    /// still running after it learned it ended.
+    fn abandon(&self, task: Uuid, error: &str) {
+        if let Ok(mut p) = self.progress.lock() {
+            *p = (None, Vec::new());
+        }
+        let _ = self.executing.send(None);
+        let _ = self.ended.send(pb::TaskFailed {
+            task_id: task.to_string(),
+            error: error.to_owned(),
+        });
     }
 
     /// Report the robot's current active-alarm set (ADR-054). Drives one
@@ -422,6 +545,77 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         }))
     }
 
+    async fn interrupt(
+        &self,
+        request: tonic::Request<pb::InterruptRequest>,
+    ) -> Result<tonic::Response<pb::InterruptAck>, tonic::Status> {
+        let req = request.into_inner();
+        let executing = *self.executing.borrow();
+        let accepted = match pb::InterruptKind::try_from(req.kind) {
+            Ok(pb::InterruptKind::CancelTask) => {
+                // A task the robot is not on is already gone: nothing to end.
+                if let Some(task) = executing.filter(|t| t.to_string() == req.task_id) {
+                    self.abandon(task, "cancelled");
+                }
+                true
+            }
+            Ok(pb::InterruptKind::EmergencyStop) => {
+                if let Ok(mut a) = self.alarms.lock()
+                    && !a.iter().any(|x| x.code == ESTOP_ALARM)
+                {
+                    a.push(estop_alarm());
+                }
+                match executing {
+                    Some(task) => self.abandon(task, "emergency_stop"),
+                    None => self.executing.send_modify(|_| {}),
+                }
+                true
+            }
+            Ok(pb::InterruptKind::Pause) => {
+                self.paused
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                self.executing.send_modify(|_| {});
+                true
+            }
+            Ok(pb::InterruptKind::Resume) => {
+                self.paused
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+                self.executing.send_modify(|_| {});
+                true
+            }
+            Ok(pb::InterruptKind::Unspecified) | Err(_) => false,
+        };
+        Ok(tonic::Response::new(pb::InterruptAck {
+            request_id: req.request_id,
+            accepted,
+            reason: if accepted {
+                String::new()
+            } else {
+                "unknown interrupt kind".to_owned()
+            },
+        }))
+    }
+
+    type StreamTaskEventsStream = std::pin::Pin<
+        Box<dyn tokio_stream::Stream<Item = Result<pb::TaskFailed, tonic::Status>> + Send>,
+    >;
+
+    // `tonic::Status` is the stream item's error type the trait mandates; its
+    // size is not ours to shrink.
+    #[allow(clippy::result_large_err)]
+    async fn stream_task_events(
+        &self,
+        _request: tonic::Request<pb::StateSubscribe>,
+    ) -> Result<tonic::Response<Self::StreamTaskEventsStream>, tonic::Status> {
+        // Subscribed here, before the response goes out, so the caller is listening
+        // by the time it holds the stream. A subscriber that falls behind skips the
+        // endings it missed rather than ending the stream.
+        let stream = tokio_stream::wrappers::BroadcastStream::new(self.ended.subscribe())
+            .filter_map(Result::ok)
+            .map(Ok);
+        Ok(tonic::Response::new(Box::pin(stream)))
+    }
+
     type StreamStateStream = std::pin::Pin<
         Box<dyn tokio_stream::Stream<Item = Result<pb::RobotState, tonic::Status>> + Send>,
     >;
@@ -436,6 +630,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let robot_id = self.robot_id;
         let progress = self.progress.clone();
         let alarms = self.alarms.clone();
+        let paused = self.paused.clone();
         // Emit a RobotState every time the executing task changes (and once now).
         // Each emission reads the recovery frontier (mission + completed tasks) set by
         // `report_recovery`; a plain dispatch leaves it empty.
@@ -451,6 +646,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
                 executing_mission: mission.map(|m| m.to_string()).unwrap_or_default(),
                 completed_tasks: completed.iter().map(ToString::to_string).collect(),
                 alarms,
+                paused: paused.load(std::sync::atomic::Ordering::Relaxed),
             })
         });
         Ok(tonic::Response::new(Box::pin(stream)))
@@ -507,33 +703,69 @@ fn ack_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/ack", tenant(robot_id))
 }
 
-/// Waits for the robot's verdict on the dispatch of `task_id`.
+/// The topic the fleet sends interrupts to and the robot subscribes to.
+fn interrupt_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/interrupt", tenant(robot_id))
+}
+
+/// The topic the robot answers an interrupt on, correlated by `request_id`.
+fn interrupt_ack_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/interrupt_ack", tenant(robot_id))
+}
+
+/// The topic the robot reports a task it ended without completing on.
+fn event_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/event", tenant(robot_id))
+}
+
+/// Waits up to `timeout` for the reply `verdict` recognises, skipping replies to
+/// earlier requests.
 ///
-/// gRPC replies synchronously; over MQTT's pub/sub the verdict comes back on the ack
-/// topic, correlated by `task_id` so a straggler for an earlier dispatch is skipped.
+/// gRPC replies synchronously; over MQTT's pub/sub the robot's reply comes back on
+/// a topic of its own, matched to the request by an id. A request that timed out
+/// can still be answered later; its reply is skipped here.
+fn await_reply<T>(
+    rx: &mpsc::Receiver<T>,
+    timeout: std::time::Duration,
+    what: &str,
+    verdict: impl Fn(T) -> Option<AdapterAck>,
+) -> Result<AdapterAck, AdapterError> {
+    let deadline = std::time::Instant::now() + timeout;
+    let no_reply = || AdapterError::NotConnected(format!("{what}: no reply from the robot"));
+    loop {
+        let remaining = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .ok_or_else(no_reply)?;
+        match rx.recv_timeout(remaining) {
+            Ok(reply) => {
+                if let Some(ack) = verdict(reply) {
+                    return Ok(ack);
+                }
+            }
+            Err(_) => return Err(no_reply()),
+        }
+    }
+}
+
+/// Waits for the robot's verdict on the dispatch of `task_id`.
 fn await_ack(
     ack_rx: &mpsc::Receiver<pb::DispatchAck>,
     task_id: Uuid,
 ) -> Result<AdapterAck, AdapterError> {
     let want = task_id.to_string();
-    let deadline = std::time::Instant::now() + DISPATCH_ACK_TIMEOUT;
-    loop {
-        let no_ack = || AdapterError::NotConnected("dispatch: no ack from the robot".to_string());
-        let remaining = deadline
-            .checked_duration_since(std::time::Instant::now())
-            .ok_or_else(no_ack)?;
-        match ack_rx.recv_timeout(remaining) {
-            Ok(ack) if ack.task_id == want => {
-                return if ack.accepted {
-                    Ok(AdapterAck::Accepted)
-                } else {
-                    Ok(AdapterAck::Rejected { reason: ack.reason })
-                };
-            }
-            Ok(_) => {}
-            Err(_) => return Err(no_ack()),
-        }
-    }
+    await_reply(ack_rx, DISPATCH_ACK_TIMEOUT, "dispatch", |ack| {
+        (ack.task_id == want).then(|| ack_of(ack.accepted, ack.reason))
+    })
+}
+
+/// Waits for the robot's answer to the interrupt `request_id`.
+fn await_interrupt_ack(
+    rx: &mpsc::Receiver<pb::InterruptAck>,
+    request_id: &str,
+) -> Result<AdapterAck, AdapterError> {
+    await_reply(rx, INTERRUPT_ACK_TIMEOUT, "interrupt", |ack| {
+        (ack.request_id == request_id).then(|| ack_of(ack.accepted, ack.reason))
+    })
 }
 
 /// A conduit robot adapter over MQTT — [`FleetInterfacePort`] with the connection
@@ -561,6 +793,8 @@ pub struct MqttConduitAdapter {
     /// `Mutex` is what keeps the adapter `Sync` (an `mpsc::Receiver` is not), the
     /// same wrapping `state_rx` carries.
     ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
+    /// Interrupt replies, which `interrupt` blocks on the same way.
+    interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
     /// Dropped when the adapter drops — the I/O thread selects on it and stops,
     /// so the event loop does not linger reconnecting after the adapter is gone.
     _shutdown: tokio::sync::oneshot::Sender<()>,
@@ -574,6 +808,40 @@ const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// on the I/O thread before giving up — the fail-fast bound the handshake needs.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Where the MQTT adapter's I/O thread hands what its robot publishes.
+struct Inbound {
+    robot_id: Uuid,
+    state: mpsc::Sender<RobotStateUpdated>,
+    ack: mpsc::Sender<pb::DispatchAck>,
+    interrupt_ack: mpsc::Sender<pb::InterruptAck>,
+    event: mpsc::Sender<RobotTaskEvent>,
+}
+
+impl Inbound {
+    /// Decodes one publish on the robot's topics and passes it on. Returns `false`
+    /// once the adapter reading it is gone; a payload that does not decode is
+    /// dropped.
+    fn deliver(&self, topic: &str, payload: &[u8]) -> bool {
+        let sent = match topic.rsplit_once("/conduit/").map(|(_, leaf)| leaf) {
+            Some("state") => pb::RobotState::decode(payload)
+                .ok()
+                .map(|msg| self.state.send(from_pb_state(&msg)).is_ok()),
+            Some("ack") => pb::DispatchAck::decode(payload)
+                .ok()
+                .map(|ack| self.ack.send(ack).is_ok()),
+            Some("interrupt_ack") => pb::InterruptAck::decode(payload)
+                .ok()
+                .map(|ack| self.interrupt_ack.send(ack).is_ok()),
+            Some("event") => pb::TaskFailed::decode(payload)
+                .ok()
+                .and_then(|msg| task_failed_from_pb(self.robot_id, &msg))
+                .map(|event| self.event.send(event).is_ok()),
+            _ => None,
+        };
+        sent.unwrap_or(true)
+    }
+}
+
 impl std::fmt::Debug for MqttConduitAdapter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MqttConduitAdapter")
@@ -585,7 +853,7 @@ impl std::fmt::Debug for MqttConduitAdapter {
 
 impl MqttConduitAdapter {
     /// Connect to the broker at `broker_host:broker_port` in plaintext and
-    /// subscribe to the robot's state and ack topics. Like the gRPC adapter,
+    /// subscribe to the robot's report topics. Like the gRPC adapter,
     /// always declares [`capability::FULL_FIDELITY_STATE`] — that is what a
     /// conduit channel *is* — merging further robot abilities on top of
     /// `extra_caps`.
@@ -638,19 +906,31 @@ impl MqttConduitAdapter {
         }
         let (client, mut eventloop) = AsyncClient::new(opts, 32);
 
-        let state_topic = state_topic(robot_id);
-        let ack_topic = ack_topic(robot_id);
         // Enqueue the subscriptions now; the I/O thread's event loop sends them
         // once connected and the same loop reports the SubAck back through `ready`.
         client
-            .try_subscribe_many([
-                SubscribeFilter::new(state_topic.clone(), QoS::AtLeastOnce),
-                SubscribeFilter::new(ack_topic.clone(), QoS::AtLeastOnce),
-            ])
+            .try_subscribe_many(
+                [
+                    state_topic(robot_id),
+                    ack_topic(robot_id),
+                    interrupt_ack_topic(robot_id),
+                    event_topic(robot_id),
+                ]
+                .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce)),
+            )
             .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
 
         let (state_tx, state_rx) = mpsc::channel();
         let (ack_tx, ack_rx) = mpsc::channel();
+        let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let inbound = Inbound {
+            robot_id,
+            state: state_tx,
+            ack: ack_tx,
+            interrupt_ack: interrupt_ack_tx,
+            event: event_tx,
+        };
         // `ready` carries the handshake outcome back to `connect`: `Ok` on the
         // first SubAck (connected + subscribed), `Err` if the event loop dies
         // before that (unreachable broker, TLS rejected). `_shutdown` stops the
@@ -690,18 +970,9 @@ impl MqttConduitAdapter {
                                     ready_sent = true;
                                 }
                             }
-                            Ok(Event::Incoming(Packet::Publish(p))) if p.topic == state_topic => {
-                                if let Ok(msg) = pb::RobotState::decode(p.payload.as_ref())
-                                    && state_tx.send(from_pb_state(&msg)).is_err()
-                                {
-                                    break; // receiver dropped
-                                }
-                            }
-                            Ok(Event::Incoming(Packet::Publish(p))) if p.topic == ack_topic => {
-                                if let Ok(ack) = pb::DispatchAck::decode(p.payload.as_ref())
-                                    && ack_tx.send(ack).is_err()
-                                {
-                                    break; // receiver dropped
+                            Ok(Event::Incoming(Packet::Publish(p))) => {
+                                if !inbound.deliver(&p.topic, &p.payload) {
+                                    break; // the adapter is gone
                                 }
                             }
                             Ok(_) => {}
@@ -742,10 +1013,11 @@ impl MqttConduitAdapter {
             capabilities,
             client,
             state_rx: Mutex::new(Some(state_rx)),
-            // Task progress rides the state stream (`executing_task`, `completed_tasks`),
-            // so this port never emits separate task events.
-            event_rx: Mutex::new(Some(mpsc::channel().1)),
+            // Completion rides the state stream (`completed_tasks`); only endings
+            // that are not completions arrive here.
+            event_rx: Mutex::new(Some(event_rx)),
             ack_rx: Mutex::new(ack_rx),
+            interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
             _shutdown: shutdown_tx,
         })
     }
@@ -781,10 +1053,23 @@ impl FleetInterfacePort for MqttConduitAdapter {
         await_ack(&self.ack_rx.lock().expect("poisoned"), task.task_id)
     }
 
-    fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
-        // The contract has no interrupt message yet: interrupts are acknowledged and
-        // not forwarded to the robot.
-        Ok(AdapterAck::Accepted)
+    fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
+        let Some(req) = to_pb_interrupt(interrupt) else {
+            return Ok(not_in_contract(interrupt));
+        };
+        let request_id = req.request_id.clone();
+        self.client
+            .try_publish(
+                interrupt_topic(self.robot_id),
+                QoS::AtLeastOnce,
+                false,
+                req.encode_to_vec(),
+            )
+            .map_err(|e| AdapterError::NotConnected(format!("interrupt: {e}")))?;
+        await_interrupt_ack(
+            &self.interrupt_ack_rx.lock().expect("poisoned"),
+            &request_id,
+        )
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
@@ -835,44 +1120,91 @@ impl Frontier {
     }
 }
 
-/// Build a `RobotState` report for the MQTT robot — an idle report when the
-/// frontier is empty, an executing/recovery report otherwise. Carries the mission
-/// frontier (`executing_mission` + finished tasks, ADR-051 D2 — the fidelity a
-/// flat VDA5050 State drops), the pose, and any standing alarms (ADR-054).
-fn robot_state(
-    robot_id: Uuid,
-    pose: (f64, f64, f64),
-    frontier: &Frontier,
+/// What the MQTT robot reports and re-announces on every reconnect: its execution
+/// frontier, whether a Pause holds it, and its standing alarms.
+#[derive(Default)]
+struct Live {
+    frontier: Frontier,
+    paused: bool,
     alarms: Vec<pb::Alarm>,
-) -> pb::RobotState {
-    let (x, y, theta) = pose;
-    pb::RobotState {
-        robot_id: robot_id.to_string(),
-        x,
-        y,
-        theta,
-        executing_task: frontier.executing_task.clone(),
-        executing_mission: frontier.executing_mission.clone(),
-        completed_tasks: frontier.completed_tasks.clone(),
-        alarms,
+}
+
+impl Live {
+    /// Carries out one interrupt. Returns the task it ended, if any, or why the
+    /// robot will not take it.
+    fn interrupt(&mut self, req: &pb::InterruptRequest) -> Result<Option<pb::TaskFailed>, String> {
+        match pb::InterruptKind::try_from(req.kind) {
+            Ok(pb::InterruptKind::CancelTask) => {
+                // A task the robot is not on is already gone: nothing to end.
+                let on_it = !req.task_id.is_empty() && self.frontier.executing_task == req.task_id;
+                Ok(on_it.then(|| self.abandon("cancelled")))
+            }
+            Ok(pb::InterruptKind::EmergencyStop) => {
+                if !self.alarms.iter().any(|a| a.code == ESTOP_ALARM) {
+                    self.alarms.push(estop_alarm());
+                }
+                let busy = !self.frontier.executing_task.is_empty();
+                Ok(busy.then(|| self.abandon("emergency_stop")))
+            }
+            Ok(pb::InterruptKind::Pause) => {
+                self.paused = true;
+                Ok(None)
+            }
+            Ok(pb::InterruptKind::Resume) => {
+                self.paused = false;
+                Ok(None)
+            }
+            Ok(pb::InterruptKind::Unspecified) | Err(_) => Err("unknown interrupt kind".to_owned()),
+        }
+    }
+
+    /// Leaves the task and its mission, back to idle, and names the task ended.
+    fn abandon(&mut self, error: &str) -> pb::TaskFailed {
+        pb::TaskFailed {
+            task_id: std::mem::take(&mut self.frontier).executing_task,
+            error: error.to_owned(),
+        }
+    }
+
+    /// The `RobotState` report — idle when the frontier is empty, executing or
+    /// recovering otherwise. Carries the mission frontier (`executing_mission` +
+    /// finished tasks, ADR-051 D2 — the fidelity a flat VDA5050 State drops), the
+    /// pose, the hold and any standing alarms (ADR-054).
+    fn report(&self, robot_id: Uuid, (x, y, theta): (f64, f64, f64)) -> pb::RobotState {
+        pb::RobotState {
+            robot_id: robot_id.to_string(),
+            x,
+            y,
+            theta,
+            executing_task: self.frontier.executing_task.clone(),
+            executing_mission: self.frontier.executing_mission.clone(),
+            completed_tasks: self.frontier.completed_tasks.clone(),
+            alarms: self.alarms.clone(),
+            paused: self.paused,
+        }
     }
 }
 
 /// A minimal conduit robot over MQTT — the MQTT sibling of
 /// [`ConduitRobotServer`], used by the tests and the `conduit-robot` binary.
 ///
-/// It connects to the broker, subscribes to its command topic, and on each
-/// dispatch acks it (accept or reject) on the ack topic; on accept it also
+/// It connects to the broker, subscribes to its command and interrupt topics, and
+/// on each dispatch acks it (accept or reject) on the ack topic; on accept it also
 /// reports that task as its `executing_task` on the state topic. That is the
 /// whole point being proven over MQTT: the accept/reject reply and the
 /// full-fidelity execution state both survive the hop, so the fleet learns the
-/// verdict and recovers the binding from the report. Not a production robot — a
-/// loopback stand-in.
+/// verdict and recovers the binding from the report.
+///
+/// It never moves. A Pause shows as `paused` in its report, a cancel or an
+/// emergency stop as the task it drops (and, for the stop, a latched
+/// `estop_activated` alarm). Not a production robot — a loopback stand-in.
 pub struct MqttConduitRobot {
     robot_id: Uuid,
     /// When set, the robot rejects every dispatch with this reason instead of
     /// accepting — the tracer hook that exercises the reject path over MQTT.
     reject_reason: Option<String>,
+    /// When set, the robot refuses every interrupt with this reason.
+    interrupt_refusal: Option<String>,
     /// Pose the robot reports as its initial idle state on connect, so the fleet
     /// sees it as a localized, available robot before any task arrives.
     start_pose: (f64, f64, f64),
@@ -889,6 +1221,8 @@ pub struct MqttConduitRobot {
     start_frontier: Frontier,
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     dispatch_rx: watch::Receiver<Option<pb::DispatchRequest>>,
+    /// How many interrupts this robot has received, taken or refused.
+    interrupts_seen: watch::Sender<u32>,
 }
 
 /// A robot's MQTT options for one broker, over mTLS when `tls` is given.
@@ -915,11 +1249,13 @@ impl MqttConduitRobot {
         Self {
             robot_id,
             reject_reason: None,
+            interrupt_refusal: None,
             start_pose: (0.0, 0.0, 0.0),
             alarms: Vec::new(),
             start_frontier: Frontier::default(),
             dispatch_seen,
             dispatch_rx,
+            interrupts_seen: watch::channel(0).0,
         }
     }
 
@@ -947,6 +1283,14 @@ impl MqttConduitRobot {
         self
     }
 
+    /// Make this robot refuse every interrupt with `reason`, changing nothing —
+    /// exercises the refusal the interrupt reply carries.
+    #[must_use]
+    pub fn refusing_interrupts(mut self, reason: impl Into<String>) -> Self {
+        self.interrupt_refusal = Some(reason.into());
+        self
+    }
+
     /// Set the pose this robot reports as its initial idle state. The fleet only
     /// schedules a robot it has heard from, so a conduit robot has to report where
     /// it is on connect (matching a world node keeps the first route plannable);
@@ -960,8 +1304,8 @@ impl MqttConduitRobot {
     /// Report a standing active alarm set (ADR-054). The alarms ride the state
     /// topic — the initial idle report and every reconnect re-announce — so the
     /// fleet's `AlarmManager` raises them and they stand until this robot reports an
-    /// empty set. The set is fixed for the robot's lifetime; the gRPC loopback
-    /// robot's [`ConduitRobotServer::report_alarms`] can change it while serving.
+    /// empty set. Only an emergency stop adds to the set while serving; the gRPC
+    /// loopback robot's [`ConduitRobotServer::report_alarms`] can change it freely.
     #[must_use]
     pub fn with_alarms(mut self, alarms: Vec<pb::Alarm>) -> Self {
         self.alarms = alarms;
@@ -976,10 +1320,18 @@ impl MqttConduitRobot {
         self.dispatch_rx.clone()
     }
 
-    /// Connect to the broker in plaintext, subscribe to the command topic (driven
-    /// to `SubAck` before returning, so a dispatch that follows cannot be missed),
-    /// and spawn the react loop: each dispatch is recorded and acked (accept or
-    /// reject), and on accept answered with a state report naming it as executing.
+    /// Watch how many interrupts this robot has received, taken or refused. Take
+    /// it before [`serve`](Self::serve).
+    #[must_use]
+    pub fn interrupt_counter(&self) -> watch::Receiver<u32> {
+        self.interrupts_seen.subscribe()
+    }
+
+    /// Connect to the broker in plaintext, subscribe to the command and interrupt
+    /// topics (driven to `SubAck` before returning, so a dispatch or interrupt that
+    /// follows cannot be missed), and spawn the react loop: each dispatch is
+    /// recorded and acked (accept or reject), and on accept answered with a state
+    /// report naming it as executing; each interrupt is carried out and answered.
     ///
     /// # Errors
     ///
@@ -1029,11 +1381,12 @@ impl MqttConduitRobot {
             .ok_or_else(|| AdapterError::NotConnected("no broker address".to_owned()))?;
         let (client, mut eventloop) = AsyncClient::new(options(first), 32);
 
-        let cmd_topic = cmd_topic(self.robot_id);
-        let state_topic = state_topic(self.robot_id);
-        let ack_topic = ack_topic(self.robot_id);
+        let commands = [
+            SubscribeFilter::new(cmd_topic(robot_id), QoS::AtLeastOnce),
+            SubscribeFilter::new(interrupt_topic(robot_id), QoS::AtLeastOnce),
+        ];
         client
-            .subscribe(&cmd_topic, QoS::AtLeastOnce)
+            .subscribe_many(commands.clone())
             .await
             .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
         loop {
@@ -1046,6 +1399,22 @@ impl MqttConduitRobot {
             }
         }
 
+        let reactor = Reactor {
+            client: client.clone(),
+            robot_id,
+            pose: self.start_pose,
+            // An empty frontier for a fresh robot, seeded by `executing(..)` for a
+            // restart drill.
+            live: std::sync::Mutex::new(Live {
+                frontier: self.start_frontier,
+                paused: false,
+                alarms: self.alarms,
+            }),
+            reject_reason: self.reject_reason,
+            interrupt_refusal: self.interrupt_refusal,
+            dispatch_seen: self.dispatch_seen,
+            interrupts_seen: self.interrupts_seen,
+        };
         // Report the initial state so the fleet registers this robot. An idle robot
         // maps to a localized, available report (`from_pb_state` maps an empty
         // `executing_task` to a localized idle report); the scheduler only allocates to
@@ -1053,39 +1422,17 @@ impl MqttConduitRobot {
         // never be given a task. A robot seeded mid-flight announces its frontier
         // instead, so a fleet that restarted under it recovers the binding from this
         // report (ADR-051 D2).
-        let pose = self.start_pose;
-        let alarms = self.alarms;
-        // The robot's live execution frontier — empty for a fresh robot, seeded by
-        // `executing(..)` for a restart drill. Each accepted dispatch advances it and
-        // each reconnect re-announces it.
-        let inflight = Arc::new(std::sync::Mutex::new(self.start_frontier));
-        let initial = {
-            let f = inflight.lock().unwrap_or_else(PoisonError::into_inner);
-            robot_state(robot_id, pose, &f, alarms.clone())
-        };
-        // Retained: the robot may connect before the fleet's adapter subscribes
-        // (either can start first), and state is last-known — a new subscriber
-        // must get the latest report, not miss it. Non-retained here would lose
-        // the initial report to whichever side subscribes second, leaving the
-        // robot unheard and unschedulable.
-        let _ = client
-            .publish(
-                &state_topic,
-                QoS::AtLeastOnce,
-                true,
-                initial.encode_to_vec(),
-            )
-            .await;
+        reactor.announce().await;
 
-        let reject_reason = self.reject_reason;
-        let dispatch_seen = self.dispatch_seen;
+        let cmd_topic = cmd_topic(robot_id);
+        let interrupt_topic = interrupt_topic(robot_id);
         tokio::spawn(async move {
             let mut next = 1 % brokers.len();
             loop {
                 match eventloop.poll().await {
                     Ok(Event::Incoming(Packet::ConnAck(_))) => {
                         // (Re)connected. A fresh broker (the fleet just restarted) has
-                        // neither our command subscription nor our retained state, so
+                        // neither our command subscriptions nor our retained state, so
                         // re-subscribe and re-announce our current frontier. A robot
                         // mid-flight re-announces its true executing state (task +
                         // mission + finished legs), so the restarted fleet reconciles the
@@ -1093,62 +1440,15 @@ impl MqttConduitRobot {
                         // of re-dispatching; an idle robot re-announces idle and is
                         // taskable again ("robots stay on, restart the fleet, same
                         // result"). On the very first connect this repeats the
-                        // subscription made above, harmlessly.
-                        let _ = client.subscribe(&cmd_topic, QoS::AtLeastOnce).await;
-                        let report = {
-                            let f = inflight.lock().unwrap_or_else(PoisonError::into_inner);
-                            robot_state(robot_id, pose, &f, alarms.clone())
-                        };
-                        let _ = client
-                            .publish(&state_topic, QoS::AtLeastOnce, true, report.encode_to_vec())
-                            .await;
+                        // subscriptions made above, harmlessly.
+                        let _ = client.subscribe_many(commands.clone()).await;
+                        reactor.announce().await;
                     }
                     Ok(Event::Incoming(Packet::Publish(p))) if p.topic == cmd_topic => {
-                        let Ok(req) = pb::DispatchRequest::decode(p.payload.as_ref()) else {
-                            continue;
-                        };
-                        // Record the full dispatch (ADR-052 §4) — the mission
-                        // grouping, DAG dependencies, and verbatim source a flat
-                        // VDA5050 dispatch could not have carried.
-                        let task_id = req.task_id.clone();
-                        let mission_id = req.mission_id.clone();
-                        let _ = dispatch_seen.send(Some(req));
-
-                        // Ack the dispatch on the ack topic — the accept/reject
-                        // reply that carries back the robot's verdict. Not retained:
-                        // an ack is a one-time reply to one dispatch, not state.
-                        let ack = pb::DispatchAck {
-                            accepted: reject_reason.is_none(),
-                            reason: reject_reason.clone().unwrap_or_default(),
-                            task_id: task_id.clone(),
-                        };
-                        let _ = client
-                            .publish(&ack_topic, QoS::AtLeastOnce, false, ack.encode_to_vec())
-                            .await;
-
-                        // On accept, the robot takes the task: it advances its
-                        // frontier (within the same mission the task it was on
-                        // becomes a finished leg; a new mission resets the frontier)
-                        // and reports the new executing state — so a reconnect after
-                        // a fleet restart re-announces exactly where it is. A
-                        // rejected task is never taken up. The pose and any standing
-                        // alarm carry through so the robot neither jumps to the
-                        // origin nor drops a latched alarm mid-task.
-                        if reject_reason.is_none() {
-                            let report = {
-                                let mut f = inflight.lock().unwrap_or_else(PoisonError::into_inner);
-                                f.advance(task_id, mission_id);
-                                robot_state(robot_id, pose, &f, alarms.clone())
-                            };
-                            let _ = client
-                                .publish(
-                                    &state_topic,
-                                    QoS::AtLeastOnce,
-                                    true,
-                                    report.encode_to_vec(),
-                                )
-                                .await;
-                        }
+                        reactor.on_dispatch(&p.payload).await;
+                    }
+                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == interrupt_topic => {
+                        reactor.on_interrupt(&p.payload).await;
                     }
                     Ok(_) => {}
                     Err(_) => {
@@ -1167,6 +1467,111 @@ impl MqttConduitRobot {
             }
         });
         Ok(())
+    }
+}
+
+/// The MQTT robot's side of the conversation once connected: what it answers to a
+/// dispatch or an interrupt, and what it announces.
+struct Reactor {
+    client: AsyncClient,
+    robot_id: Uuid,
+    pose: (f64, f64, f64),
+    live: std::sync::Mutex<Live>,
+    reject_reason: Option<String>,
+    interrupt_refusal: Option<String>,
+    dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
+    interrupts_seen: watch::Sender<u32>,
+}
+
+impl Reactor {
+    fn live(&self) -> std::sync::MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn publish(&self, topic: String, retain: bool, payload: Vec<u8>) {
+        let _ = self
+            .client
+            .publish(topic, QoS::AtLeastOnce, retain, payload)
+            .await;
+    }
+
+    /// Publishes the robot's current state, retained: the robot may connect before
+    /// the fleet's adapter subscribes (either can start first), and state is
+    /// last-known — a new subscriber must get the latest report, not miss it.
+    async fn announce(&self) {
+        let report = self.live().report(self.robot_id, self.pose);
+        self.publish(state_topic(self.robot_id), true, report.encode_to_vec())
+            .await;
+    }
+
+    /// Records a dispatch, answers it, and on accept takes the task up.
+    async fn on_dispatch(&self, payload: &[u8]) {
+        let Ok(req) = pb::DispatchRequest::decode(payload) else {
+            return;
+        };
+        // Record the full dispatch (ADR-052 §4) — the mission grouping, DAG
+        // dependencies, and verbatim source a flat VDA5050 dispatch could not have
+        // carried.
+        let task_id = req.task_id.clone();
+        let mission_id = req.mission_id.clone();
+        let _ = self.dispatch_seen.send(Some(req));
+
+        // Not retained: an ack is a one-time reply to one dispatch, not state.
+        let ack = pb::DispatchAck {
+            accepted: self.reject_reason.is_none(),
+            reason: self.reject_reason.clone().unwrap_or_default(),
+            task_id: task_id.clone(),
+        };
+        self.publish(ack_topic(self.robot_id), false, ack.encode_to_vec())
+            .await;
+
+        // On accept, the robot takes the task: within the same mission the task it
+        // was on becomes a finished leg, a new mission resets the frontier, so a
+        // reconnect after a fleet restart re-announces exactly where it is. A
+        // rejected task is never taken up.
+        if self.reject_reason.is_none() {
+            self.live().frontier.advance(task_id, mission_id);
+            self.announce().await;
+        }
+    }
+
+    /// Carries out an interrupt and answers it.
+    ///
+    /// State, then the ending, then the reply: the fleet holds the outcome by the
+    /// time it learns the interrupt was taken.
+    async fn on_interrupt(&self, payload: &[u8]) {
+        let Ok(req) = pb::InterruptRequest::decode(payload) else {
+            return;
+        };
+        self.interrupts_seen.send_modify(|n| *n += 1);
+        let outcome = if let Some(reason) = &self.interrupt_refusal {
+            Err(reason.clone())
+        } else {
+            self.live().interrupt(&req)
+        };
+        let (accepted, reason) = match outcome {
+            Ok(ended) => {
+                self.announce().await;
+                if let Some(ended) = ended {
+                    // Not retained: an ending is an event, not state.
+                    self.publish(event_topic(self.robot_id), false, ended.encode_to_vec())
+                        .await;
+                }
+                (true, String::new())
+            }
+            Err(reason) => (false, reason),
+        };
+        let ack = pb::InterruptAck {
+            request_id: req.request_id,
+            accepted,
+            reason,
+        };
+        self.publish(
+            interrupt_ack_topic(self.robot_id),
+            false,
+            ack.encode_to_vec(),
+        )
+        .await;
     }
 }
 
@@ -2255,5 +2660,197 @@ mod mqtt_mtls_tracer {
         await_state(&states, "carrying the executing task over mTLS", |s| {
             s.executing_task == Some(task_id)
         });
+    }
+}
+
+#[cfg(test)]
+mod interrupt_tracer {
+    //! Interrupts reach a conduit robot and come back answered on every transport,
+    //! and a task an interrupt ends reaches the fleet as a task event.
+    use super::test_broker::{self, await_state};
+    use super::*;
+    use probe_fleet_interface::state::RobotFaultState;
+    use std::time::{Duration, Instant};
+
+    /// Waits for the next task event, failing the test after 10 s.
+    fn await_event(events: &mpsc::Receiver<RobotTaskEvent>, what: &str) -> RobotTaskEvent {
+        events
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("no task event {what} arrived"))
+    }
+
+    fn assert_failed(event: &RobotTaskEvent, task: Uuid, why: &str) {
+        match event {
+            RobotTaskEvent::TaskFailed { task_id, error, .. } => {
+                assert_eq!(*task_id, task);
+                assert_eq!(error, why);
+            }
+            other => panic!("expected the task to end with {why}, got {other:?}"),
+        }
+    }
+
+    fn dispatch(
+        adapter: &mut dyn FleetInterfacePort,
+        states: &mpsc::Receiver<RobotStateUpdated>,
+    ) -> Uuid {
+        let task = Uuid::new_v4();
+        assert_eq!(
+            adapter.dispatch(&TaskSpec::new(task, "navigate")).unwrap(),
+            AdapterAck::Accepted
+        );
+        await_state(states, "naming the dispatched task", |s| {
+            s.executing_task == Some(task)
+        });
+        task
+    }
+
+    /// The interrupt contract against one adapter whose robot takes everything:
+    /// Pause holds and Resume releases, a cancel drops the task it names, an
+    /// emergency stop drops any task and latches the stop.
+    fn exercise(adapter: &mut dyn FleetInterfacePort) {
+        let states = adapter.subscribe_state();
+        let events = adapter.subscribe_events();
+
+        assert_eq!(
+            adapter.interrupt(&Interrupt::Pause).unwrap(),
+            AdapterAck::Accepted
+        );
+        await_state(&states, "held by the pause", |s| s.paused);
+        assert_eq!(
+            adapter.interrupt(&Interrupt::Resume).unwrap(),
+            AdapterAck::Accepted
+        );
+        await_state(&states, "released by the resume", |s| !s.paused);
+
+        let task = dispatch(adapter, &states);
+        assert_eq!(
+            adapter
+                .interrupt(&Interrupt::CancelTask { task_id: task })
+                .unwrap(),
+            AdapterAck::Accepted
+        );
+        assert_failed(&await_event(&events, "for the cancel"), task, "cancelled");
+        await_state(&states, "back to idle", |s| s.executing_task.is_none());
+
+        // A task the robot is not on is already gone: taken, and nothing ends.
+        assert_eq!(
+            adapter
+                .interrupt(&Interrupt::CancelTask {
+                    task_id: Uuid::new_v4()
+                })
+                .unwrap(),
+            AdapterAck::Accepted
+        );
+        assert!(events.recv_timeout(Duration::from_millis(300)).is_err());
+
+        let task = dispatch(adapter, &states);
+        assert_eq!(
+            adapter.interrupt(&Interrupt::EmergencyStop).unwrap(),
+            AdapterAck::Accepted
+        );
+        assert_failed(
+            &await_event(&events, "for the stop"),
+            task,
+            "emergency_stop",
+        );
+        await_state(&states, "stopped", |s| {
+            s.fault == RobotFaultState::EmergencyStop && s.executing_task.is_none()
+        });
+    }
+
+    #[test]
+    fn interrupts_round_trip_over_grpc() {
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let robot_id = Uuid::new_v4();
+        let addr = boot.block_on(async {
+            ConduitRobotServer::new(robot_id)
+                .serve("127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap()
+        });
+        let mut adapter =
+            ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+                .unwrap();
+        exercise(&mut adapter);
+    }
+
+    #[test]
+    fn interrupts_round_trip_over_mqtt() {
+        let port = test_broker::start(None).0;
+        let robot_id = Uuid::new_v4();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(MqttConduitRobot::new(robot_id).serve("127.0.0.1".to_owned(), port))
+            .unwrap();
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .unwrap();
+        exercise(&mut adapter);
+    }
+
+    #[test]
+    fn interrupts_round_trip_through_the_hub() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(MqttConduitRobot::new(robot_id).serve("127.0.0.1".to_owned(), port))
+            .unwrap();
+        let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        exercise(&mut adapter);
+    }
+
+    /// A robot that will not take an interrupt says so, and the adapter does not
+    /// claim otherwise.
+    #[test]
+    fn a_refused_interrupt_comes_back_rejected() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(
+            MqttConduitRobot::new(robot_id)
+                .refusing_interrupts("held by an operator")
+                .serve("127.0.0.1".to_owned(), port),
+        )
+        .unwrap();
+        let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        assert_eq!(
+            adapter.interrupt(&Interrupt::Pause).unwrap(),
+            AdapterAck::Rejected {
+                reason: "held by an operator".to_owned()
+            }
+        );
+    }
+
+    /// An interrupt no robot answers is an error within the reply bound, not an
+    /// acknowledgment.
+    #[test]
+    fn an_interrupt_nobody_answers_is_not_delivered() {
+        let (_port, hub) = test_broker::start(None);
+        let mut adapter = hub.adapter(Uuid::new_v4(), Capabilities::new()).unwrap();
+        let started = Instant::now();
+        assert!(matches!(
+            adapter.interrupt(&Interrupt::EmergencyStop),
+            Err(AdapterError::NotConnected(_))
+        ));
+        assert!(started.elapsed() < INTERRUPT_ACK_TIMEOUT + Duration::from_secs(2));
+    }
+
+    /// A kind the robot does not know is refused, so a newer fleet learns it was
+    /// not carried out.
+    #[test]
+    fn an_unknown_interrupt_kind_is_refused() {
+        let mut live = Live::default();
+        for kind in [0, 99] {
+            let req = pb::InterruptRequest {
+                request_id: Uuid::new_v4().to_string(),
+                kind,
+                task_id: String::new(),
+            };
+            assert!(live.interrupt(&req).is_err(), "kind {kind}");
+        }
+        assert!(!live.paused);
     }
 }

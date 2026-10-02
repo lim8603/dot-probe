@@ -21,7 +21,9 @@ use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    ack_topic, await_ack, cmd_topic, from_pb_state, pb, state_topic, tenant, to_pb_dispatch,
+    ack_topic, await_ack, await_interrupt_ack, cmd_topic, event_topic, from_pb_state,
+    interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic, task_failed_from_pb,
+    tenant, to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -51,6 +53,18 @@ struct Route {
     robot_id: Uuid,
     state: mpsc::Sender<RobotStateUpdated>,
     ack: mpsc::Sender<pb::DispatchAck>,
+    interrupt_ack: mpsc::Sender<pb::InterruptAck>,
+    event: mpsc::Sender<RobotTaskEvent>,
+}
+
+/// The topics the fleet's link listens on for one robot.
+fn report_topics(robot_id: Uuid) -> [String; 4] {
+    [
+        state_topic(robot_id),
+        ack_topic(robot_id),
+        interrupt_ack_topic(robot_id),
+        event_topic(robot_id),
+    ]
 }
 
 impl std::fmt::Debug for ConduitHub {
@@ -83,9 +97,9 @@ impl ConduitHub {
         Ok(Self { inner })
     }
 
-    /// Opens the conduit channel to one robot: its state and ack topics are
-    /// subscribed before this returns, so the robot's retained state reaches the
-    /// adapter and no ack of a dispatch that follows can be missed.
+    /// Opens the conduit channel to one robot: its report topics are subscribed
+    /// before this returns, so the robot's retained state reaches the adapter and
+    /// no reply to a dispatch or interrupt that follows can be missed.
     ///
     /// Like the dialing adapters, always declares
     /// [`capability::FULL_FIDELITY_STATE`] on top of `extra_caps`.
@@ -101,6 +115,8 @@ impl ConduitHub {
         let adapter_id = Uuid::new_v4();
         let (state_tx, state_rx) = mpsc::channel();
         let (ack_tx, ack_rx) = mpsc::channel();
+        let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
 
         {
             // The routes stay locked until the subscriptions are pushed, so an older
@@ -115,6 +131,8 @@ impl ConduitHub {
                     robot_id,
                     state: state_tx,
                     ack: ack_tx,
+                    interrupt_ack: interrupt_ack_tx,
+                    event: event_tx,
                 },
             );
             let mut tx = self.inner.tx();
@@ -122,7 +140,7 @@ impl ConduitHub {
             // not when a filter the link already holds is subscribed again. A robot
             // whose channel is opened a second time would miss its last state, so the
             // filters are dropped first.
-            for topic in [state_topic(robot_id), ack_topic(robot_id)] {
+            for topic in report_topics(robot_id) {
                 tx.unsubscribe(topic.clone()).map_err(link_lost)?;
                 tx.subscribe(topic).map_err(link_lost)?;
             }
@@ -136,10 +154,11 @@ impl ConduitHub {
             capabilities,
             hub: Arc::clone(&self.inner),
             state_rx: Mutex::new(Some(state_rx)),
-            // Task progress rides the state stream (`executing_task`,
-            // `completed_tasks`), so this port never emits separate task events.
-            event_rx: Mutex::new(Some(mpsc::channel().1)),
+            // Completion rides the state stream (`completed_tasks`); only endings
+            // that are not completions arrive here.
+            event_rx: Mutex::new(Some(event_rx)),
             ack_rx: Mutex::new(ack_rx),
+            interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
         })
     }
 }
@@ -181,6 +200,19 @@ impl Inner {
             "ack" => {
                 if let Ok(ack) = pb::DispatchAck::decode(payload) {
                     let _ = route.ack.send(ack);
+                }
+            }
+            "interrupt_ack" => {
+                if let Ok(ack) = pb::InterruptAck::decode(payload) {
+                    let _ = route.interrupt_ack.send(ack);
+                }
+            }
+            "event" => {
+                if let Some(event) = pb::TaskFailed::decode(payload)
+                    .ok()
+                    .and_then(|msg| task_failed_from_pb(route.robot_id, &msg))
+                {
+                    let _ = route.event.send(event);
                 }
             }
             _ => {}
@@ -226,6 +258,8 @@ pub struct HubConduitAdapter {
     /// Dispatch acks the hub routes here. The `Mutex` keeps the adapter `Sync`
     /// (an `mpsc::Receiver` is not).
     ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
+    /// Interrupt replies the hub routes here.
+    interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
 }
 
 impl std::fmt::Debug for HubConduitAdapter {
@@ -244,8 +278,9 @@ impl Drop for HubConduitAdapter {
         if routes.get(&key).is_some_and(|r| r.owner == self.adapter_id) {
             routes.remove(&key);
             let mut tx = self.hub.tx();
-            let _ = tx.unsubscribe(state_topic(self.robot_id));
-            let _ = tx.unsubscribe(ack_topic(self.robot_id));
+            for topic in report_topics(self.robot_id) {
+                let _ = tx.unsubscribe(topic);
+            }
         }
     }
 }
@@ -278,10 +313,19 @@ impl FleetInterfacePort for HubConduitAdapter {
         await_ack(&self.ack_rx.lock().expect("poisoned"), task.task_id)
     }
 
-    fn interrupt(&mut self, _interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
-        // The contract has no interrupt message yet: interrupts are acknowledged and
-        // not forwarded to the robot.
-        Ok(AdapterAck::Accepted)
+    fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
+        let Some(req) = to_pb_interrupt(interrupt) else {
+            return Ok(not_in_contract(interrupt));
+        };
+        let request_id = req.request_id.clone();
+        self.hub
+            .tx()
+            .publish(interrupt_topic(self.robot_id), req.encode_to_vec())
+            .map_err(link_lost)?;
+        await_interrupt_ack(
+            &self.interrupt_ack_rx.lock().expect("poisoned"),
+            &request_id,
+        )
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
