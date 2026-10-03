@@ -285,6 +285,8 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
         return t('order.reject.noServicePoint');
       case 'UnknownRobot':
         return t('order.reject.unknownRobotServer');
+      case 'FleetNotReady':
+        return t('order.reject.fleetNotReady');
       default:
         return t('order.reject.refused', { reason: reason ?? '' });
     }

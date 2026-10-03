@@ -1685,3 +1685,31 @@ test('fleet stopping - the connection says so and adding an order is refused wit
   await expect(page.getByTestId('fleet-connection')).toContainText(ko.live.stopping);
   await expect(page.locator('[data-primary-action]')).toBeDisabled();
 });
+
+test('fleet database stalled - a banner says orders wait and adding an order is refused with the reason', async ({ page }) => {
+  await page.route(/:8081\/status$/, (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        epoch: 'e',
+        handover_overdue: false,
+        host: 'h',
+        phase: 'serving',
+        version: '0',
+        active_alarms: 1,
+        ledger_stalled: true,
+      }),
+    });
+  });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+
+  // Said in words with an icon, not by colour alone.
+  const banner = page.locator('[data-ledger-stalled]');
+  await expect(banner).toContainText(ko.live.ledgerStalled);
+  await expect(banner.locator('svg')).toBeVisible();
+  await expect(page.locator('[data-primary-action]')).toBeDisabled();
+});

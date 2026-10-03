@@ -15,6 +15,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { currentAuthToken } from '../../api/client';
+import { WarningAmber as WarningAmberIcon } from '../../components/icons';
 import type { EquipmentLiveState, RobotMarker, ZoneOccupancy } from '../layout/LayoutCanvas';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
@@ -105,6 +106,8 @@ interface LiveOps {
   held?: HeldMission[] | null;
   world?: WorldSwapStatus | null;
   runPhase?: FleetRunStatus['phase'] | null;
+  /** The fleet's order ledger is not taking writes; orders are refused until it clears. */
+  ledgerStalled?: boolean | null;
 }
 
 const CONN_DOT: Record<ConnectionStatus, string> = {
@@ -373,6 +376,7 @@ export default function FleetView() {
   const held = ops?.held ?? null;
   const world = ops?.world ?? null;
   const runPhase = ops?.runPhase ?? null;
+  const ledgerStalled = ops?.ledgerStalled === true;
   // Periodic and alarm-triggered refreshes may overlap; a late response to an earlier request would
   // overwrite newer counts, so each request is numbered and only the latest is applied.
   const opsSeqRef = useRef(0);
@@ -404,8 +408,8 @@ export default function FleetView() {
       .then((next) => put({ world: next }))
       .catch(() => put({ world: null }));
     fetchFleetRunStatus(token)
-      .then((next) => put({ runPhase: next.phase }))
-      .catch(() => put({ runPhase: null }));
+      .then((next) => put({ runPhase: next.phase, ledgerStalled: next.ledger_stalled }))
+      .catch(() => put({ runPhase: null, ledgerStalled: null }));
   }, [opsBase, dispatch, shownLiveId]);
   useEffect(() => {
     if (!liveReady) {
@@ -795,6 +799,8 @@ export default function FleetView() {
   // The fleet server itself is stopping (not a solution): it refuses new orders, so the console says so
   // before anyone meets the 503.
   const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
+  // The fleet's database is not taking writes: new orders are refused until it answers again.
+  const fleetLedgerStalled = Boolean(live) && !frame && connectionStatus === 'connected' && ledgerStalled;
   // Connection chip: a floor switch and an unknown console address come before the socket's state.
   const liveName = live?.name ?? '';
   const connection = useMemo(() => {
@@ -1088,7 +1094,13 @@ export default function FleetView() {
             onAcknowledge={() => dispatch(alarmsAcknowledged())}
             onClear={() => dispatch(timelineCleared())}
             onAddOrder={() => setOrderOpen(true)}
-            addOrderBlocked={fleetStopping ? t('live.stoppingNoOrders') : null}
+            addOrderBlocked={
+              fleetStopping
+                ? t('live.stoppingNoOrders')
+                : fleetLedgerStalled
+                  ? t('live.ledgerStalledNoOrders')
+                  : null
+            }
             rewindAt={playClock}
             hiddenAhead={hiddenAhead}
             toWall={toWall}
@@ -1123,6 +1135,16 @@ export default function FleetView() {
         )}
       </Stack>
 
+      {fleetLedgerStalled && (
+        <Alert
+          data-ledger-stalled
+          severity="error"
+          icon={<WarningAmberIcon fontSize="inherit" />}
+          sx={{ flexShrink: 0 }}
+        >
+          {t('live.ledgerStalled')}
+        </Alert>
+      )}
       {seedError && (
         <Alert severity="error" onClose={() => setSeedError(null)} sx={{ flexShrink: 0 }}>
           {seedError}

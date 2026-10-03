@@ -536,6 +536,11 @@ export interface components {
             handover_overdue: boolean;
             /** @description The host it runs on. */
             host: string;
+            /**
+             * @description The order ledger is not taking writes, or robot commands wait on it:
+             *     new orders are refused `FleetNotReady` until it clears.
+             */
+            ledger_stalled: boolean;
             /** @description Boot phase. */
             phase: components["schemas"]["BootPhase"];
             /** @description The solution it serves, once one has handed over. */

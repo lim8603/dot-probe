@@ -46,6 +46,8 @@
     "connectedTo": "Connected to the {{name}} fleet server",
     "stopping": "Fleet server stopping · no new orders",
     "stoppingNoOrders": "The fleet server is stopping and takes no new orders",
+    "ledgerStalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait. This clears on its own once the database answers again.",
+    "ledgerStalledNoOrders": "New orders are refused while the fleet database is not taking writes",
     "switching": "Connecting to the {{name}} fleet…",
     "consoleUnknown": "Could not read where the {{name}} fleet is",
     "otherLiveAlarms": "Other lives {{n}}",
@@ -107,7 +109,8 @@
       "robot_task_mismatch_taken": "The robot reports a task assigned to another robot — check both",
       "robot_task_mismatch_ended_kept": "The robot keeps reporting a task that ended after being told to stop — check it",
       "off_graph": "{{distance}} m off the route network (allowed {{tolerance}} m, nearest node {{nearest}}) — move it onto the network or localize it again",
-      "robot_comms_lost": "No report from the robot — check its power and network. Its work waits until it is back"
+      "robot_comms_lost": "No report from the robot — check its power and network. Its work waits until it is back",
+      "fleet_ledger_stalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait; it clears once the database answers"
     }
   },
   "stats": {
@@ -498,6 +501,7 @@
       "unknownRobot": "{{serial}} — no such robot in the fleet.",
       "unknownRobotServer": "A target is not in the fleet.",
       "noServicePoint": "A target has no reachable service point.",
+      "fleetNotReady": "The fleet cannot take orders right now — submit again shortly.",
       "refused": "The order was refused ({{reason}}).",
       "noSession": "Session expired — please sign in again.",
       "network": "Submit failed. {{detail}}"
