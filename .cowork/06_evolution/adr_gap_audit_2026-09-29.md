@@ -23,7 +23,7 @@
 | H12 | 077 ③ ⑦ 「쓰기 실패는 재시도 · 경보」 · 「DB 없으면 FleetNotReady, 헬스 · 배너」 | 백오프 재시도 · 접수 거절 | 경보가 `tracing::warn` 뿐 · 알람 코드 · `/status` · 배너 없음 · 거절이 사유 코드가 아닌 UNAVAILABLE | `ledger_outbox.rs:606-617, 668-684` · `wire.rs:1064-1079` · `serve.rs:1590-1593` | 없음 | #232 조각 1 로 틱 로그(보류 전환)만 생김 — 알람은 남음 |
 | H13 | 067 D2 「라이브의 world_pack_hash 는 항상 있다」 × 075 예외 · 강제 승격 | 조립 성공 시 팩 저장 | `route_connected` 예외 → 조립 `skipped` → 통과, `background_assembles` 예외 · 강제 승격이면 팩 없이 라이브. 첫 승격이면 hash NULL. Fleet 은 빈 월드를 받으면 돌던 월드 유지 | `solutions.rs:1749-1755, 2287-2295, 2370` · `fleet_client.rs:467-477` · `servers/fleet/src/serve.rs:2126-2136` | 없음 | |
 | H14 | 065 D1 · D5 「핀한 솔루션은 움직이지 않는다」 · 020 §4 무음 전파 없음 | 핀 기록 · 게이트 · 삭제 409 | 기동 때 작업양식 head 전송 · 작업양식 저장 즉시 라이브 Fleet 재동기화 · 작업지시서 핀 런타임 소비자 0 | `fleet_client.rs:646-659, 688-718, 830-840` · `job_templates.rs:317, 359, 393, 476` | 부분 B85(기동 경로만) | |
-| H15 | 051 범위 밖 「교통 상태는 런타임이 다시 세운다」 | 경로는 dispatch 때만 | 재시작 뒤 되찾은 주행 로봇에 route 가 없어 구역 요청 · Pause 대상이 아님 | `fleet_core.rs:4240, 4107-4113` | 없음(TASK-170 메모뿐, Done) | |
+| H15 | 051 범위 밖 「교통 상태는 런타임이 다시 세운다」 | 경로는 dispatch 때만 | 재시작 뒤 되찾은 주행 로봇에 route 가 없어 구역 요청 · Pause 대상이 아님 | `fleet_core.rs:4240, 4107-4113` | 없음(TASK-170 메모뿐, Done) | ✅ #242 TASK-199 S6 · ADR-051 Am.3 |
 
 추가로 묶음 조사에서 영향 높음으로 나온 것:
 

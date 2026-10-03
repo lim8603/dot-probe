@@ -10,7 +10,7 @@ Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 
 않고 되묻는 것**을 기본으로 하되, 되물을 로봇이 없는 큐 오더만 영속을 선택지로 둔다.
 
 ## 상태
-**Accepted (#165 · Amendment 1 — 되찾지 않은 작업 2026-09-25 #216 · Amendment 2 — 재접속 대조의 「다를 때」 가지 2026-09-29 #232)** — S0~S5 실증 완료: S3b durable 어댑터(SQLite+WAL) + S3 미션 재구성(로봇 보고 명시 진행도,
+**Accepted (#165 · Amendment 1 — 되찾지 않은 작업 2026-09-25 #216 · Amendment 2 — 재접속 대조의 「다를 때」 가지 2026-09-29 #232 · Amendment 3 — 교통 상태 재구성 2026-10-03 #242)** — S0~S5 실증 완료: S3b durable 어댑터(SQLite+WAL) + S3 미션 재구성(로봇 보고 명시 진행도,
 conduit 실 gRPC 왕복) + S5 **실 프로세스 재시작이 인플라이트 오더 12건을 복구**(order-sim→실 gRPC→Fleet admit→
 kill mid-flight→재시작 "restored 12 orders, 12 missions"). **전 mTLS+도커 3서버 드릴도 실증(#175)** — `run-local-stack.ps1`
 3프로세스(mTLS mutual=true)에서 Fleet 만 mid-flight kill→동일 store 재시작 "restored 136 orders, 140 missions", 상위
@@ -186,6 +186,21 @@ D2 는 로봇이 다시 접속해 「나 이 작업 들고 있었어」를 보�
 - 자동 취소는 conduit 로봇에도 닿는다(ADR-052 Amendment 2 · #236). 로봇이 받지 못하거나 거절하면 유예 뒤 `ended_kept` 알람이 사람에게 넘긴다.
 - ADR-077 Amendment 2(로봇 명령은 원장이 가진 뒤)와 짝이다 — 그것이 들어가 「모르는 작업」은 드물어지고, 이 표는 남은 경우(다른 관제의 로봇 · 망가진 기록 · 오래 끊겼던 로봇)의 안전망이다.
 - 구현 = `6f762c21`.
+
+## Amendment 3 — 재시작 뒤 교통 상태 재구성 (2026-10-03 #242, TASK-199 S6 · 감사 H15)
+
+「범위 밖 — 교통 상태 재시작 의미」를 닫는다. 교통 상태(`routes` · `paused`)는 메모리에만 있었고 경로는 dispatch 계획 때만 섰다. 재시작 뒤 되찾은 주행 로봇은 경로가 없어 구역을 요청하지도 Pause 대상이 되지도 않았고(다른 로봇이 같은 구역을 허가받는다), 재시작 직전에 멈춰 있던 로봇은 Grant 를 받아도 Resume 이 나가지 않았다. 설계 = [TASK-199_S6_design.md](../../04_implementation/tasks/TASK-199_S6_design.md).
+
+| 항목 | 결정 |
+|---|---|
+| 보낸 경로 | `confirm_dispatch` 가 로봇이 받아들인 경로를 `Task.route` 에 적는다 → 미션 DAG 와 함께 원장 `missions jsonb` 에 실린다(마이그레이션 없음 · 빈 경로는 쓰지 않음 · 옛 행은 빈 경로로 읽힌다) |
+| 재구성 | 틱이 `reconcile_reports` 뒤 · 교통 판정 앞에서, 로봇이 보고한 실행 태스크가 살아 있고 그 로봇에 결속되고 목표가 있는데 경로가 없으면 다시 세운다. 재시작 플래그 없이 매 틱 지키는 불변식이다 |
+| 경로 출처 | 태스크에 적힌 경로(로봇이 실제로 따르는 길 — 같은 길이의 다른 최단 경로는 다른 구역을 지날 수 있다) → 없으면 현재 위치에서 재계획 |
+| 멈춤 | 로봇이 `paused` 를 보고하면 교통이 멈춘 것으로 다시 든다(Grant → Resume). 남은 구간에 요청할 구역이 없으면 곧바로 풀어 준다. 보고는 누가 멈췄는지 말하지 않는다 — 차량에서 사람이 멈춘 VDA5050 로봇도 같이 풀리며, 재시작 없이 한 번 기다린 뒤의 Grant 와 같은 거동이다 |
+| 세우지 못함 | 재계획 실패 · 위치 없음 = 그 로봇을 Pause · 알람 `fleet_route_unavailable` · 다음 틱 재시도(구역 판정 없이 달리게 두지 않는다) |
+| 남김 | 충전 · 주차 이동(`charge_assignments` · `park_moves`)의 재시작 의미 — 미션 밖이라 재시작 뒤 `robot_task_mismatch`(`unknown`)로 읽힌다 |
+
+- 드릴 = `servers/fleet/tests/conduit_interrupts.rs` `robots_driving_through_a_fleet_restart_are_not_let_into_one_zone`(구역을 다투던 conduit 로봇 둘 · 관제 재기동 · 셋째 로봇 → 구역에 풀린 로봇 하나. 옛 코드 = 둘).
 
 ## 참조
 - **ADR-039** 플릿 데이터 정합(해시 no-op = 재동기화 공짜 · push 유지) · **ADR-038** 능력 관통(선언 vs 보고 truth 경계)
