@@ -461,7 +461,11 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     let payloads = payload_deadline_configs(pool).await?;
     // The live override layer travels in the same handoff (ADR-068). Bundling it
     // here is **restart recovery**: after the fleet restarts, equipment under
-    // repair must still come up as under repair.
+    // repair must still come up as under repair. Its generation is read first,
+    // so the rows hold every change it counts.
+    let overrides_generation = crate::override_delivery::generation(pool, solution_id)
+        .await
+        .map_err(|e| format!("could not read the live layer's generation: {e}"))?;
     let overrides = own_overrides(pool, solution_id).await?;
     let switched = overrides.len();
     // The world the solution was promoted with (ADR-039 Amendment 4). A draft has
@@ -497,6 +501,7 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         .init_fleet(request)
         .await
         .map_err(|e| format!("fleet refused InitFleet: {}", e.message()))?;
+    crate::override_delivery::record_delivered(pool, solution_id, overrides_generation).await;
 
     if switched > 0 {
         tracing::info!(
@@ -784,26 +789,47 @@ pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<Sync
 /// No content hash. The set is small enough that the fleet comparing it is the
 /// cheap check, and it answers `applied = false` when nothing moved.
 ///
+/// Every send records its result in
+/// [`override_delivery`](crate::override_delivery): an answer marks the
+/// generation it carried as delivered, a failure says why, and the worker
+/// re-sends while the fleet is behind.
+///
 /// `Ok(None)` when no fleet is configured.
 ///
 /// # Errors
-/// The fleet's message if it is unreachable or refuses the snapshot.
+/// The database's message, or the fleet's if it is unreachable or refuses the
+/// snapshot.
 pub async fn sync_overrides(
     pool: &PgPool,
     solution_id: Uuid,
 ) -> Result<Option<SyncOutcome>, String> {
+    use crate::override_delivery::{self as delivery, Failure};
+
+    // The generation before the rows: the rows then hold every change up to it.
+    let generation = delivery::generation(pool, solution_id)
+        .await
+        .map_err(|e| format!("could not read the live layer's generation: {e}"))?;
     let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
+        delivery::record_failure(pool, solution_id, Failure::NoFleet).await;
         return Ok(None);
     };
-
     let overrides = own_overrides(pool, solution_id).await?;
-    send_sync(
+    match sync_call(
         &endpoint,
         solution_id,
         Snapshot::Overrides(OverrideSet { overrides }),
     )
     .await
-    .map(Some)
+    {
+        Ok(outcome) => {
+            delivery::record_delivered(pool, solution_id, generation).await;
+            Ok(Some(outcome))
+        }
+        Err((failure, e)) => {
+            delivery::record_failure(pool, solution_id, failure).await;
+            Err(e)
+        }
+    }
 }
 
 /// Master data a running fleet holds besides its roster (ADR-039 scopes).
@@ -853,8 +879,26 @@ async fn send_sync(
     solution_id: Uuid,
     snapshot: Snapshot,
 ) -> Result<SyncOutcome, String> {
-    let response = connect(endpoint)
-        .await?
+    sync_call(endpoint, solution_id, snapshot)
+        .await
+        .map_err(|(_, e)| e)
+}
+
+/// [`send_sync`] that also says whether the fleet was out of reach or refused.
+///
+/// A call the transport gave up on (`Unavailable`, `DeadlineExceeded`) never
+/// reached the fleet's judgement, so it counts as unreachable.
+async fn sync_call(
+    endpoint: &str,
+    solution_id: Uuid,
+    snapshot: Snapshot,
+) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
+    use crate::override_delivery::Failure;
+
+    let mut client = connect(endpoint)
+        .await
+        .map_err(|e| (Failure::Unreachable, e))?;
+    let response = client
         .sync_fleet(SyncFleetRequest {
             envelope: None,
             fleet_id: solution_id.to_string(),
@@ -863,7 +907,13 @@ async fn send_sync(
             snapshot: Some(snapshot),
         })
         .await
-        .map_err(|e| format!("fleet refused SyncFleet: {}", e.message()))?
+        .map_err(|e| {
+            let failure = match e.code() {
+                tonic::Code::Unavailable | tonic::Code::DeadlineExceeded => Failure::Unreachable,
+                _ => Failure::Refused,
+            };
+            (failure, format!("fleet refused SyncFleet: {}", e.message()))
+        })?
         .into_inner();
 
     Ok(SyncOutcome {
@@ -879,11 +929,11 @@ async fn send_sync(
 /// or cleared (ADR-068).
 ///
 /// **Best-effort by design, and logged loudly when it fails.** The write already
-/// committed and the row is the record; a 500 on a saved change would be a lie,
-/// and the next `InitFleet` or override write re-sends the whole snapshot
-/// anyway. But a failure here means the console shows an object as off while
-/// robots still use it — so it is a warning with the reason in it, not a silent
-/// drop.
+/// committed and the row is the record; a 500 on a saved change would be a lie.
+/// A failure here means robots still use an object the console shows as off,
+/// so it is a warning with the reason in it, the console marks the layer as not
+/// yet with the fleet, and the delivery worker sends it again until the fleet
+/// answers.
 pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
     match sync_overrides(pool, solution_id).await {
         Ok(Some(outcome)) if outcome.applied => tracing::info!(

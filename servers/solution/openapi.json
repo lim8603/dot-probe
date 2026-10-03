@@ -2159,6 +2159,34 @@
           }
         }
       },
+      "OverrideDelivery": {
+        "type": "object",
+        "description": "Whether the fleet has this solution's live layer, as the fleet console shows it.",
+        "required": [
+          "pending"
+        ],
+        "properties": {
+          "attempted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The last send, answered or not."
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last send failed, while pending: `unreachable`, `refused` or\n`no_fleet`. `null` while no send has failed yet."
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "The solution runs and its fleet has not answered for the latest change.\nA solution that is not running has no fleet to be behind: its next start\ncarries the layer."
+          }
+        }
+      },
       "PackDetail": {
         "type": "object",
         "description": "Detail response — the pack plus its steps in ascending `sequence`.",

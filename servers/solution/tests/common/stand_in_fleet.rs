@@ -5,19 +5,44 @@ use std::sync::{Arc, Mutex};
 
 use probe_proto::fleet as pb;
 use probe_proto::fleet::fleet_service_server::{FleetService, FleetServiceServer};
+use probe_proto::fleet::sync_fleet_request::Snapshot;
 use tonic::{Request, Response, Status};
+
+/// How the stand-in answers `SyncFleet`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code, reason = "each test binary uses some of the modes")]
+pub enum Answer {
+    #[default]
+    Applies,
+    /// The transport gives up: what a fleet that is down looks like.
+    Unavailable,
+    /// The fleet answers with a refusal.
+    Refuses,
+}
 
 /// A fleet that answers every call and notes which solution it was for.
 #[derive(Clone, Default)]
-pub struct StandIn(Arc<Mutex<Vec<String>>>);
+pub struct StandIn {
+    heard: Arc<Mutex<Vec<String>>>,
+    answer: Arc<Mutex<Answer>>,
+}
 
+#[allow(dead_code, reason = "each test binary uses some of the helpers")]
 impl StandIn {
     pub fn heard(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
+        self.heard.lock().unwrap().clone()
+    }
+
+    /// Change how `SyncFleet` is answered from now on.
+    pub fn answer(&self, answer: Answer) {
+        *self.answer.lock().unwrap() = answer;
     }
 
     fn note(&self, what: &str, solution: &str) {
-        self.0.lock().unwrap().push(format!("{what} {solution}"));
+        self.heard
+            .lock()
+            .unwrap()
+            .push(format!("{what} {solution}"));
     }
 }
 
@@ -55,7 +80,29 @@ impl FleetService for StandIn {
         &self,
         request: Request<pb::SyncFleetRequest>,
     ) -> Result<Response<pb::SyncFleetResponse>, Status> {
-        self.note("sync", &request.into_inner().fleet_id);
+        match *self.answer.lock().unwrap() {
+            Answer::Applies => {}
+            Answer::Unavailable => return Err(Status::unavailable("stand-in fleet is down")),
+            Answer::Refuses => return Err(Status::failed_precondition("stand-in fleet refuses")),
+        }
+        let request = request.into_inner();
+        self.note("sync", &request.fleet_id);
+        // The live layer as `overrides {solution} kind:id=on|off,…`, so a test
+        // can tell which layer reached the fleet.
+        if let Some(Snapshot::Overrides(set)) = &request.snapshot {
+            let layer: Vec<String> = set
+                .overrides
+                .iter()
+                .map(|o| {
+                    let value = if o.enabled { "on" } else { "off" };
+                    format!("{}:{}={value}", o.kind, o.object_id)
+                })
+                .collect();
+            self.note(
+                "overrides",
+                &format!("{} {}", request.fleet_id, layer.join(",")),
+            );
+        }
         Ok(Response::new(pb::SyncFleetResponse {
             envelope: None,
             applied: true,

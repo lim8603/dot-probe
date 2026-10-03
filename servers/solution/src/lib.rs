@@ -30,6 +30,8 @@ pub mod fleet_signal;
 pub mod fleet_witness;
 pub mod openapi;
 pub mod ordersim_client;
+/// Whether the fleet has the live override layer, and the worker that re-sends it.
+pub mod override_delivery;
 pub mod page;
 pub mod release_delivery;
 pub mod serve;
@@ -219,7 +221,7 @@ mod tests {
     /// Number of embedded migrations (`migrations/0001` onward). Bump when a
     /// migration is added. Guards against an accidentally dropped or duplicated
     /// migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 93;
+    const MIGRATION_COUNT: usize = 94;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

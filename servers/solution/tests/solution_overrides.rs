@@ -3,7 +3,7 @@
 //! `enabled` is the only property that changes in real time on a live solution,
 //! and it lives in two layers: the **design value** (overlay, frozen into the
 //! world pack at promotion) and the **operational override** (attached to the
-//! live solution, applied at once). The five rules this suite guards:
+//! live solution, applied at once). The six rules this suite guards:
 //!
 //! 1. **Live only**: a draft's `enabled` is changed in the editor. Overrides are
 //!    an operating surface.
@@ -16,6 +16,8 @@
 //!    missing from the new layout points at nothing, so it is not carried, and
 //!    the promotion record keeps what was off and why (robots are the exception,
 //!    since they are not layout objects).
+//! 6. **A change the fleet missed is shown and sent again** until the fleet
+//!    answers.
 //!
 //! Skips without `TEST_DATABASE_URL` (the same gate as `crud.rs`).
 //!
@@ -410,4 +412,178 @@ async fn overrides_follow_the_site_across_a_re_promotion() {
         json!([{ "kind": "node", "object_id": "N-gone", "reason": "floor repair" }]),
         "the promotion record names what it dropped, reason included: {history}"
     );
+
+    // The incoming solution's fleet has not heard of what it took over: it is
+    // behind until its start carries the layer.
+    let behind: bool = sqlx::query_scalar(
+        "SELECT generation > delivered FROM solution_override_delivery
+          WHERE solution_id = $1::uuid",
+    )
+    .bind(&second)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("delivery row");
+    assert!(
+        behind,
+        "the carried layer waits for the start that sends it"
+    );
+}
+
+/// A live solution running on a stand-in fleet of its own.
+async fn running_on_stand_in(fx: &Fixture) -> (String, common::stand_in_fleet::StandIn) {
+    let (_, id) = seed_solution(fx, "ovr-deliver").await;
+    promote(fx, &id).await;
+    let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
+    let install = common::seed_sw_instance(&fx.pool, "ovr-fleet").await;
+    sqlx::query("UPDATE sw_instances SET service_url = $2 WHERE id = $1")
+        .bind(install)
+        .bind(&url)
+        .execute(&fx.pool)
+        .await
+        .expect("fleet install");
+    sqlx::query(
+        "UPDATE solutions SET fleet_sw_instance_id = $2, state = 'Running(Live)'
+          WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .bind(install)
+    .execute(&fx.pool)
+    .await
+    .expect("running live");
+    (id, fleet)
+}
+
+/// `GET …/overrides/delivery`.
+async fn delivery_of(fx: &Fixture, id: &str) -> Value {
+    let (status, body) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{id}/overrides/delivery"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    body
+}
+
+/// Turns `link` off; the save answers whatever the fleet does.
+async fn cut_link(fx: &Fixture, id: &str, link: &str) {
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &uri(id, "link", link),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the save does not wait on the fleet: {body}"
+    );
+}
+
+/// Rule 6: **a change the fleet missed is shown and sent again until it
+/// answers.** A save the fleet never heard of leaves robots driving a link the
+/// console draws as off, so the console must see it and nobody must have to
+/// write again for the fleet to catch up.
+#[tokio::test]
+async fn a_change_the_fleet_missed_is_shown_and_sent_again_until_it_answers() {
+    use common::stand_in_fleet::Answer;
+    use probe_solution_server::override_delivery;
+
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = running_on_stand_in(&fx).await;
+    let link = Uuid::new_v4().to_string();
+    let delivery = async || delivery_of(&fx, &id).await;
+    let heard_off = |link: &str| {
+        fleet
+            .heard()
+            .iter()
+            .filter(|h| {
+                h.starts_with(&format!("overrides {id} "))
+                    && h.contains(&format!("link:{link}=off"))
+            })
+            .count()
+    };
+
+    assert_eq!(
+        delivery().await["pending"],
+        json!(false),
+        "nothing changed yet"
+    );
+
+    // 1. The fleet is down when the link is cut: the save stands, and the
+    //    console sees the fleet is behind and why.
+    fleet.answer(Answer::Unavailable);
+    cut_link(&fx, &id, &link).await;
+    let state = delivery().await;
+    assert_eq!(state["pending"], json!(true), "{state}");
+    assert_eq!(state["failure"], json!("unreachable"), "{state}");
+    assert!(state["attempted_at"].is_string(), "{state}");
+    assert_eq!(heard_off(&link), 0);
+
+    // 2. A refusal is told apart from a fleet that is out of reach.
+    fleet.answer(Answer::Refuses);
+    override_delivery::reconcile(&fx.pool).await;
+    let state = delivery().await;
+    assert_eq!(state["pending"], json!(true), "{state}");
+    assert_eq!(state["failure"], json!("refused"), "{state}");
+
+    // 3. The fleet comes back: the next retry delivers the layer with the
+    //    link off, and nothing is behind any more.
+    fleet.answer(Answer::Applies);
+    override_delivery::reconcile(&fx.pool).await;
+    assert_eq!(heard_off(&link), 1, "{:?}", fleet.heard());
+    let state = delivery().await;
+    assert_eq!(state["pending"], json!(false), "{state}");
+    assert_eq!(state["failure"], json!(null), "{state}");
+    override_delivery::reconcile(&fx.pool).await;
+    assert_eq!(
+        heard_off(&link),
+        1,
+        "a fleet that caught up is not sent to again"
+    );
+
+    // 4. The operator's "sync fleet" carries the live layer too.
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/sync-fleet"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(heard_off(&link), 2, "{:?}", fleet.heard());
+
+    // 5. A slow answer to an older send does not undo a newer delivery.
+    let uuid = Uuid::parse_str(&id).unwrap();
+    let older = override_delivery::generation(&fx.pool, uuid).await.unwrap();
+    let (status, _) = send(&fx.app, "DELETE", &uri(&id, "link", &link), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        delivery().await["pending"],
+        json!(false),
+        "the clear was delivered"
+    );
+    override_delivery::record_delivered(&fx.pool, uuid, older).await;
+    let state = delivery().await;
+    assert_eq!(
+        state["pending"],
+        json!(false),
+        "the late answer changed nothing: {state}"
+    );
+
+    // 6. A solution that is not running has no fleet to be behind; its next
+    //    start carries the layer.
+    fleet.answer(Answer::Unavailable);
+    cut_link(&fx, &id, &link).await;
+    assert_eq!(delivery().await["pending"], json!(true));
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1")
+        .bind(uuid)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let state = delivery().await;
+    assert_eq!(state["pending"], json!(false), "{state}");
+    assert_eq!(state["failure"], json!(null), "{state}");
 }

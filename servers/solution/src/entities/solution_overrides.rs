@@ -84,6 +84,7 @@ pub struct SetOverride {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/solutions/{id}/overrides", get(list))
+        .route("/solutions/{id}/overrides/delivery", get(delivery))
         .route(
             "/solutions/{id}/overrides/{kind}/{object_id}",
             axum::routing::put(set).delete(clear),
@@ -114,6 +115,21 @@ async fn list(
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
+}
+
+/// Whether the running fleet has this solution's overrides.
+///
+/// The list above is what the Solution saved; this says whether the fleet acts
+/// on it yet. While it is behind, the console says so next to the list.
+async fn delivery(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    _user: AuthUser,
+) -> ApiResult<Json<crate::override_delivery::OverrideDelivery>> {
+    fetch_solution(&state, id).await?;
+    Ok(Json(
+        crate::override_delivery::status(&state.pool, id).await?,
+    ))
 }
 
 /// Set (or replace) one override.
@@ -171,11 +187,10 @@ async fn set(
         ip.0.as_deref(),
     )
     .await?;
+    crate::override_delivery::bump(&mut tx, id).await?;
     tx.commit().await?;
     // Notify after the commit. Whether the fleet accepts it does not decide this
-    // write, but a lost notice would leave the screen drawing the object as off while
-    // robots keep using it, the very gap this layer closes. A failure is therefore
-    // logged as a warning with its reason.
+    // write; a send it missed is retried and shown as not yet with the fleet.
     crate::fleet_client::notify_overrides_changed(&state.pool, id).await;
 
     Ok(Json(read_one(&state, id, kind, &object_id).await?))
@@ -220,6 +235,7 @@ async fn clear(
             ip.0.as_deref(),
         )
         .await?;
+        crate::override_delivery::bump(&mut tx, id).await?;
     }
     tx.commit().await?;
     // Nothing removed, nothing to notify: the live layer is unchanged.
@@ -358,6 +374,11 @@ pub(crate) async fn carry_across_promotion(
     .bind(to)
     .fetch_all(&mut **tx)
     .await?;
+    // The incoming solution's fleet has yet to hear of what it took over; its
+    // start carries the layer and marks it delivered.
+    if moved > 0 {
+        crate::override_delivery::bump(tx, to).await?;
+    }
     let kept = moved.saturating_sub(dropped.len() as u64);
     let dropped = dropped
         .into_iter()

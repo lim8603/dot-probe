@@ -1132,7 +1132,7 @@ pub struct SyncFleetOutcome {
 }
 
 /// Push this solution's master data to its fleet again: the robot roster, job
-/// templates and payload deadlines. See ADR-039.
+/// templates, payload deadlines and the live `enabled` layer. See ADR-039.
 ///
 /// Master-data saves do this on their own; this is the retry when one could not
 /// reach the fleet. Without it the only way to re-commission a running fleet is to
@@ -1163,6 +1163,12 @@ async fn sync_fleet(
         {
             others_applied |= o.applied;
         }
+    }
+    if let Some(o) = crate::fleet_client::sync_overrides(&state.pool, id)
+        .await
+        .map_err(ApiError::Conflict)?
+    {
+        others_applied |= o.applied;
     }
     match crate::fleet_client::sync_robots(&state.pool, id).await {
         Ok(Some(o)) => Ok(Json(SyncFleetOutcome {

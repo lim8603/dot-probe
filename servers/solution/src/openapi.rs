@@ -136,6 +136,7 @@ use crate::entities::{
         solutions::SyncSimulationOutcome,
         solution_overrides::SolutionOverride,
         solution_overrides::SetOverride,
+        crate::override_delivery::OverrideDelivery,
         promotion_gates::PromotionGate,
         promotion_gates::CreateGate,
         promotion_gates::CheckInput,

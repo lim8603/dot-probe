@@ -80,6 +80,7 @@ pub async fn run() -> anyhow::Result<()> {
     let installer_pool = pool.clone();
     let stop_pool = pool.clone();
     let clock_pool = pool.clone();
+    let delivery_pool = pool.clone();
     // The agent connection carries this server's id on every call; read it before any.
     crate::entities::settings::server_identity(&pool)
         .await
@@ -115,6 +116,9 @@ pub async fn run() -> anyhow::Result<()> {
 
     // Every agent host's clock against this one's, once a minute (TASK-194).
     tokio::spawn(crate::clock_watch::run(clock_pool));
+
+    // A live layer a running fleet missed: send it again until the fleet answers.
+    tokio::spawn(crate::override_delivery::run(delivery_pool));
 
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
