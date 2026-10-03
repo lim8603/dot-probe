@@ -446,6 +446,7 @@
       "robot_read": "查看机器人",
       "robot_manualControl": "手动控制机器人",
       "analysis_read": "查看分析",
+      "solution_sw_install": "在主机上安装与更新软件",
       "solution_package_register": "登记软件包与版本",
       "solution_forceStop": "强制停止软件",
       "fleet_override": "关闭/开启调度对象",

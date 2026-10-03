@@ -49,6 +49,16 @@ describe('rbac matrix', () => {
     }
   });
 
+  // Putting software on a host mirrors the server's `require_sw_install`: one rung below
+  // registering it into the catalog.
+  it('installing and updating software starts at administrator; registering it does not', () => {
+    expect(hasPermission('developer', 'solution:sw:install')).toBe(true);
+    expect(hasPermission('administrator', 'solution:sw:install')).toBe(true);
+    expect(hasPermission('manager', 'solution:sw:install')).toBe(false);
+    expect(hasPermission('operator', 'solution:sw:install')).toBe(false);
+    expect(hasPermission('administrator', 'solution:package:register')).toBe(false);
+  });
+
   it('manager operates solutions but cannot write or promote', () => {
     expect(hasPermission('manager', 'solution:operate')).toBe(true);
     expect(hasPermission('manager', 'solution:write')).toBe(false);
