@@ -65,6 +65,7 @@ ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 �
 |---|---|---|
 | 플랫폼 | Ryzen 7 H 255 · 보드(미니 PC) `lim8603-K12` · BIOS 판(§6 에서 기록) · 커널 `7.0.0-38-realtime` | A1 — 단위 = CPU + 보드 + BIOS + 커널 |
 | 실시간 코어 | 물리 코어 6 · 7 = 논리 `6-7,14-15` · 잡무 `0-5,8-13` | A2 규칙 — `rt-cpus.py 2` 의 답 (§6-1) |
+| CPU 활용 계획 | 코어 0 = H0(OS 잡무 · 인터럽트) · 1~5 = H(알고리즘 · 통신 · DB · 에이전트) · **6 = R**(안전 · 장치 I/O · 제어를 CPU 6 하나에) · **7 = B**(EtherCAT 예비) · R · B 의 형제 14 · 15 는 비움 | A5 · Master 확정 2026-10-03 · [`docs/hardwares/realtime_cpu_core_planning.md`](../../docs/hardwares/realtime_cpu_core_planning.md) §8 |
 | 부트 인자 | `isolcpus=managed_irq,domain,6-7,14-15 nohz_full=6-7,14-15 rcu_nocbs=6-7,14-15 irqaffinity=0-5,8-13` | `setup-2-isolate.sh` |
 | 메모리 | 디스크 스왑 끔 · zram 1/4 상한 4 GiB(zstd) | A3 · `setup-3-memory.sh` |
 | BIOS | (미정 — §6) | |
@@ -286,7 +287,7 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 
 규칙 검증(가짜 토폴로지 · 2026-10-03): 형제 (n, n+8) 16 CPU → `6-7,14-15` · 형제 (n, n+1) 16 CPU → `12-15` · SMT 끔 8 CPU → `6-7` — 셋 다 마지막 두 물리 코어. 격리 7 코어 요청은 「CPU 0 코어 말고 잡무 코어가 남지 않는다」로 거절.
 
-`probe-runtime` 은 실시간 스레드를 커널 격리 목록(`/sys/devices/system/cpu/isolated`) 전체에 고정한다 — 코드에는 번호가 없다. 그 목록에 형제가 함께 들어가므로, 실시간 스레드가 같은 물리 코어의 두 형제에 함께 올라가도 되는지는 격리 측정(격리 CPU 넷을 동시에 잰 값)으로 판정한다.
+`probe-runtime` 은 실시간 스레드 셋을 **실시간 주 코어(R)의 첫 스레드 = 가장 작은 격리 CPU** 하나에 고정한다 — 코드에는 번호가 없다. 이 PC 에서는 CPU 6. R 의 형제(14)와 버스 코어(7 · 15)는 비어 있다. 형제에 실시간 스레드를 함께 올려도 되는지는 격리 측정(격리 CPU 넷을 동시에 잰 값)으로 판정한다.
 
 ### 6-2. 원인 추적 · 튜닝
 

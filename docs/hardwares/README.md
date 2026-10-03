@@ -1,0 +1,19 @@
+# 하드웨어 (Hardwares)
+
+주행 서버와 로봇 PC 의 하드웨어 선택 · 구성 기준을 모아 두는 폴더.
+
+| 문서 | 내용 |
+|------|------|
+| [realtime_cpu_core_planning.md](realtime_cpu_core_planning.md) | 실시간 주행 SW 의 CPU 코어 활용 계획 — 코어 역할 · 선택 규칙 · 격리 개수(최소 · 증가 · 최대) · 코어 개수별 배정 · 시판 로봇 CPU 별 권장 배정 · 최소 CPU 요구사항(잠정) |
+
+---
+
+## 이 폴더를 읽는 법
+
+**결정은 ADR 에, 실측은 구축 가이드에, 이 폴더는 그 둘을 하드웨어 선택의 눈으로 정리한 것이다.**
+
+- 결정 = [ADR-078](../../.cowork/03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md)(주행 서버의 주 타겟 = Linux + PREEMPT_RT) Amendment 1 — 플랫폼 인증 · 코어 선택 규칙 · 로봇 메모리 정책.
+- 실측 = [실시간 타겟 PC 구축 가이드](../../.cowork/04_implementation/rt_target_pc_guide.md) — 플랫폼마다 무엇을 어떻게 쟀고 어떤 값이 나왔는가.
+- 적용 스크립트 = [`deploy/rt-target/`](../../deploy/rt-target/README.md).
+
+⚠ 코어 개수별 배정과 최소 CPU 요구사항은 **잠정**이다 — 실제 주행 서버 스레드와 알고리즘 부하를 잰 뒤 확정한다. 시판 CPU 구성은 조사 결과이므로 도입할 때 제조사 사양서로 다시 확인한다.
