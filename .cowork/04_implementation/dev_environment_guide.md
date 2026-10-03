@@ -204,6 +204,15 @@ npx tsc -b --force && npm run lint && npx vitest run
 npm run e2e
 ```
 
+**판정 요령** (`gates.py` 를 안 쓸 때도 같다)
+
+- 게이트마다 **종료 코드를 따로** 본다. 출력을 `grep` · `head` · `tail` 로 거르면 컴파일 오류 · fmt diff 가 화면에서 사라져 「결과 없음」이 초록으로 읽힌다. 여러 게이트를 한 파이프에 묶지 않는다.
+- 전 스위트 판정은 `cargo test --no-fail-fast` — 기본은 첫 실패 바이너리에서 멈춰 뒤 스위트가 안 돈 채 끝난다(합계가 줄어든 것으로만 보인다).
+- 테스트가 정말 돌았는지는 건수가 아니라 **소요 시간**(또는 `PROBE_REQUIRE_DB=1`)으로 판정한다 — 일찍 돌아온 테스트도 `passed` 로 세어진다.
+- feature 로 가린 모듈을 새로 부르는 코드를 넣었으면 **기능 없는** `cargo clippy -p <crate> --all-targets` 도 한 번 — `--all-features` 만 재면 기능 없는 빌드가 깨진 채 지나간다.
+- 긴 스위트는 한 번 돌려 출력을 파일로 받고 여러 번 읽는다(같은 스위트를 파이프만 바꿔 다시 돌리지 않는다). 수정 뒤 재검증은 영향 크레이트만(`-p`).
+- 포트를 여는 실행(서버 스위트 · 로컬 스택 · e2e · 드릴)은 Windows 방화벽 허용 창이 뜰 수 있다 — 시작 전에 알리고 묶어서 한 번에 돌린다. 창이 계속 뜨면 네트워크 프로필(`Get-NetFirewallProfile | select Name,NotifyOnListen`)을 확인한다(Public 은 따로 꺼야 한다 — 관리자).
+
 ---
 
 ## 4. 함정 모음 (전부 실측 이력 — 세션 번호는 세션 로그 참조)
@@ -222,6 +231,42 @@ npm run e2e
 | **서버만 TLS 로 올림** (#130) | 콘솔이 계속 평문 주소를 두드린다 — 화면은 뜨는데 데이터가 안 온다 | `VITE_API_PROXY_TARGET` + `VITE_FLEET_WS_URL` + `VITE_ORDER_SIM_URL` **셋 다** + vite 프로세스에 `NODE_EXTRA_CA_CERTS`(절대경로) — `deploy/README.md` §웹 클라이언트도 함께 옮겨야 한다 |
 | Redis 미기동 | `/rewind` 503 (나머지 정상) | `docker compose up -d redis` |
 | 릴리즈 빌드 `--all-features` | 테스트 뒷문이 출하 바이너리에 포함 | 기본 feature set 으로 빌드 |
+| **바이너리가 마지막 feature 빌드로 덮인다** | `cargo test -p probe-fleet-server --features serve`(평문 기능 없이) 뒤 `run-local-stack.ps1 -NoBuild -Plaintext` 가 *"PROBE_TLS_CERT … must be set"* 로 즉시 크래시. `agent-serve.exe` 도 같다 | `-Plaintext` 는 `-NoBuild` 를 빼고 다시 빌드시킨다. 드릴 · 스택 스크립트는 바이너리를 재사용하지 말고 자기 feature 로 빌드한다 |
+| 실행 중인 exe 가 `target/` 을 잠금 | 빌드가 os error 5 · 옛 바이너리가 다시 뜬다 | **kill → build → start**. 별도 `CARGO_TARGET_DIR` 을 만들지 않는다(수십 GB 곱절) · 이미 생긴 큰 빌드 디렉터리는 크기와 함께 묻고 지운다 |
+| `run-local-stack.ps1` 을 Bash 에서 부름 | 스택이 떠도 명령이 끝나지 않는다(자식이 파이프를 쥔다) | 백그라운드 + 출력 리다이렉트로 띄우고 `storages/local-stack/{fleet,solution,order-sim}.log` · `*.err.log`(관제 배너 · 알람) 로 기동 확인. `-RestartFleet` 도 `fleet.log` 로 간다. 다음 빌드 전 `-Stop` |
+| mTLS 로컬 스택 API 를 셸로 부름 | Windows curl(schannel)은 PEM 클라이언트 키를 못 읽어 exit 58 · Git Bash 가 `/solutions/…` 인자를 Windows 경로로 바꾼다(`MSYS_NO_PATHCONV=1` 은 이번엔 스크립트 경로를 깬다) | 시나리오 전체를 Python 파일 하나로(ssl + urllib · `deploy/certs/ca.crt` + `client.crt`/`.key` · 토큰 캐시) |
+| 드릴 판정이 환경에 속는다 | Docker Desktop `network disconnect` 가 **게시 포트까지** 끊는다 · Git Bash 가 `taskkill /F` 의 `/F` 를 경로로 바꿔 아무것도 안 죽인다 · 로그 문자열에 ANSI 색 코드가 끼어 있다 · 에이전트가 띄운 자식이 상속 가능 소켓을 쥔다 · URL 의 `localhost` 는 새 연결마다 약 2 s(`::1` 먼저) | 끊긴 동안은 `docker logs --timestamps` 로 판정 · `MSYS_NO_PATHCONV=1` 또는 Python `subprocess` · `\x1b\[[0-9;]*m` 을 먼저 걷는다 · 새 소켓은 `socket2` 로 상속 끔 · 드릴 URL 은 `127.0.0.1`. 단 지연이 제품 결함을 드러낼 수도 있다 — 환경 탓으로 넘기기 전에 제품이 견뎌야 하는지 묻는다 |
+| e2e 환경 | OTA 키가 다르면 `sw-packages` 성공 경로 한 건이 자동 skip · `FLEET_GRPC_URL` 을 넣으면 `fleet-monitor.spec` 의 두 번째 라이브 시작이 거절돼 60 s 타임아웃만 보인다 | `OTA_PUBLIC_KEY` = 스펙 머리의 픽스처 공개키(`client/e2e/sw-packages.spec.ts`) · `fleet-monitor.spec` 은 실 관제 없이 돈다 — 기록에 없는 env 를 넣지 않는다. 「기존 실패」를 빨간 채 두지 않는다 |
+| openapi 재생성 | `solution-openapi` · `fleet-openapi`(`--features serve`)는 **stdout** 으로 낸다 — 그냥 돌리면 파일이 안 바뀐다 · 실패한 리다이렉트는 커밋본을 빈 파일로 덮는다 | 임시 파일로 받아 exit 0 일 때만 `servers/<svc>/openapi.json` 에 복사 → `npm run gen:api[:fleet]`. 관제 REST 추가 = `wire.rs` 구조체 · 데이터층 · `serve.rs` 라우트 · `openapi.rs` 스텁 + `paths` + `schemas` · 재생성 · 테스트 두 목록(`all_wire_schemas_are_registered` · 경로 목록) |
+| client 에서 `prettier` 실행 | 설정 파일이 없어 기본값(큰따옴표)으로 전 파일 재포맷 | 포맷 게이트는 `eslint .` 하나 · 관례는 작은따옴표 · 2칸. 이미 돌렸으면 `git show HEAD:<path> > <path>` 로 원복 |
+| vitest 를 저장소 루트에서 실행 | 가짜 `node_modules` 캐시가 남는다 | 언제나 `client/` 에서 |
+| 목록 API 의 `page=1` | 첫 페이지가 비어 「데이터 없음」 오판 | 페이지는 **0-based** |
+| MUI 요소를 역할로 찾음 | `Select` 는 숨은 input 이 라벨을 받아 `getByLabel` 실패 · `Typography` 는 heading 이 아니다 | `getByRole('combobox', { name })` · 다이얼로그는 `role='dialog'` |
+| 프롭 이름 `valueOf` · `toString` | TS 가 JSX 프롭 전체를 거절(「The 'Object' type is assignable to very few other types」) | `Object.prototype` 멤버 이름을 프롭으로 쓰지 않는다 |
+| 컴포넌트 파일에서 순수 함수 export · 렌더 중 `ref.current =` | `react-refresh/only-export-components` · `react-hooks/refs` | 순수 모듈로 옮긴다 · `useEffect` 안에서 갱신 |
+| `const` 선언 순서 | `useMemo` 가 아래 `const` 를 참조하면 화면이 `ReferenceError` 로 통째 죽는데 tsc · eslint · vitest 는 전부 초록 | 훅을 옮기거나 새로 끼웠으면 브라우저(= Playwright)로 연다. `vite dev` 로그의 `ErrorBoundary caught:` |
+| Docker · DB 실행 주체 | — | VSCode 확장(대화형)에서는 AI 가 직접 기동한다. 샌드박스 셸에서만 피한다(AF_UNIX 좀비 소켓 · 오류 1920 · 재부팅만 해소) |
+| 동적 포트 범위 | Windows 49152– · Linux 32768– 에 걸린 리스너가 실기동에서만 bind 실패 | 새 리스너는 **32768 미만**(ADR-057). 테스트 픽스처 포트는 예외 |
+| CI 결과 읽기 | 같은 브랜치 연속 푸시가 앞 실행을 `cancelled` 로 만들고 `gh run watch --exit-status` 는 exit 1 | `gh run view --json conclusion,jobs` 로 cancelled 와 failure 를 가른다. 잡 하나만 새 커밋으로 = `gh workflow run ci.yml --ref develop -f only=<job>` |
+| 미푸시 세기 | `develop` 에 업스트림이 없어 `@{u}..HEAD` 가 실패 → stderr 를 세면 0 | `git log origin/develop..HEAD` |
+| `target/` 크기 재기 | Git Bash `du -sh` 가 5 분 넘게 걸린다 | Sysinternals `du64 -nobanner -q -c target`(전체 경로 · 다른 점검과 한 명령에 묶지 않는다) |
+
+---
+
+## 5. 편집 함정 (조용히 틀리는 것)
+
+| 함정 | 증상 | 대응 |
+|------|------|------|
+| 줄 번호로 치환(`sed -i '256s/…'`) | 줄이 안 맞으면 오류 없이 무동작 · 앞 편집이 줄을 밀어 엉뚱한 줄을 지운다 | 고유 앵커 문자열로 고치고 고친 줄을 다시 읽는다. 배선을 새로 만들면 호출부가 생겼는지 따로 센다(안 불리는 공개 메서드도 컴파일된다) |
+| 마크다운 표를 `perl s\|…\|…\|` 로 | 치환 구분자가 셀 구분자와 같아 다른 줄(문서 제목까지)을 덮는다 | 앵커 Edit 또는 Python `str.replace`(일치 1회 단언). 구조를 바꾼 뒤 `head -1` 과 줄 수 확인 |
+| 로케일 JSON 재직렬화 | `JSON.parse → stringify` 가 접힌 객체를 펼쳐 무관한 diff 수십 줄 | 부모 블록에 앵커한 텍스트 치환만 · `diff --stat` 확인 |
+| 로케일 블록을 파일 전체 첫 매치로 | 페이지마다 반복되는 하위 키(`versions` · `detail`)라 **앞 페이지 블록**을 덮는다 · 단독 스펙은 통과 | 페이지 블록 시작 인덱스부터 찾거나 그 블록에만 있는 이웃 키로 앵커. 로케일을 바꾼 뒤 **전체 e2e 한 번** |
+| 화면 낱말 교체 | e2e 가 문구를 하드코딩한 자리를 놓쳐 회귀가 남는다 | 같은 커밋에서 e2e 하드코딩을 함께 찾고 e2e 를 돌린다. 계약 식별자는 그대로 |
+| perl 로 한글 리터럴 | `use utf8` 없이 이중 인코딩 — 컴파일 · 단위 테스트는 모른다 | `use utf8` · 또는 Python |
+| `Cargo.toml` 은 CRLF | `\n` 앵커 정규식이 0건 치환에 exit 0 | `\r?\n` 으로 잡고 개행을 보존 |
+| Windows Python `write_text` | LF 파일이 통째 CRLF 로 바뀐다 | `read_bytes().decode()` / `write_bytes(s.encode())` 또는 `open(…, newline="")` |
+| Rust 문자열의 `\` 줄 이음을 셸 heredoc 으로 넣음 | 백슬래시 · 줄바꿈이 빠져 한 줄 + 긴 공백(컴파일 통과 · 문구만 망가짐) | Edit 또는 파일로 쓴 스크립트에서 넣는다. 커밋 전 `git diff -U0 \| grep -nE '^\+.*"[^"]*[^ ] {6,}[^ ][^"]*"'` |
+| `git ls-files '<dir>/*.md'` | `*` 가 `/` 를 건너 하위 폴더 파일까지 잡는다 | 일괄 치환 전 대상 목록을 눈으로 확인 |
 
 ---
 
