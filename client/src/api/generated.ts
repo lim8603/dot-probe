@@ -2479,7 +2479,7 @@ export interface components {
             attempted_at?: string | null;
             /**
              * Format: date-time
-             * @description When the update settled as `installed`, `failed` or `abandoned`.
+             * @description When the update settled as `installed`, `failed` or `cancelled`.
              */
             completed_at?: string | null;
             /** @description Why the install failed; set only while `failed`. */
@@ -2507,7 +2507,7 @@ export interface components {
              * @description When the Fleet signalled the robot ready.
              */
             signaled_at: string;
-            /** @description `pending`, `installing`, `installed`, `failed` or `abandoned`. */
+            /** @description `pending`, `installing`, `installed`, `failed` or `cancelled`. */
             status: string;
         };
         /** @description `PUT /payload-instances/{id}/type` body. */

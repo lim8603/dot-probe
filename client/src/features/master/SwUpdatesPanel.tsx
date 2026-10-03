@@ -27,7 +27,7 @@ const STATUS_CHIP: Record<string, Pick<ChipProps, 'color' | 'variant'>> = {
   installing: { color: 'default', variant: 'outlined' },
   installed: { color: 'success', variant: 'filled' },
   failed: { color: 'warning', variant: 'filled' },
-  abandoned: { color: 'default', variant: 'outlined' },
+  cancelled: { color: 'default', variant: 'outlined' },
 };
 
 function StatusChip({ status }: { status: string }) {
@@ -47,7 +47,7 @@ function StatusChip({ status }: { status: string }) {
  * point for a release.
  *
  * A failed install leaves the robot parked with an alarm in the fleet view; this is where a person
- * settles it: install again, or give the update up so the robot goes back to work on the version it
+ * settles it: install again, or cancel the update so the robot goes back to work on the version it
  * rolled back to. Both are Administrator and above (server `require_sw_install`). Rows are written by
  * the fleet's signal and the install worker, so there is no add or delete.
  */
@@ -59,7 +59,7 @@ export default function SwUpdatesPanel() {
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
-  const [abandoning, setAbandoning] = useState<SwUpdateSignal | null>(null);
+  const [cancelling, setCancelling] = useState<SwUpdateSignal | null>(null);
 
   const { patchFilter } = crud;
   const onSerialFilterChange = useDebouncedCallback((value: string) => {
@@ -69,7 +69,7 @@ export default function SwUpdatesPanel() {
   const releaseLabel = (row: SwUpdateSignal) =>
     row.package_name ? `${row.package_name} ${row.release_version ?? ''}`.trim() : row.release_id;
 
-  const act = (row: SwUpdateSignal, action: 'retry' | 'abandon') => {
+  const act = (row: SwUpdateSignal, action: 'retry' | 'cancel') => {
     setBusy(true);
     setNotice(null);
     apiClient
@@ -81,7 +81,7 @@ export default function SwUpdatesPanel() {
       .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
       .finally(() => {
         setBusy(false);
-        setAbandoning(null);
+        setCancelling(null);
       });
   };
 
@@ -124,7 +124,7 @@ export default function SwUpdatesPanel() {
     },
   ];
 
-  // An install in progress is neither installed again nor given up: the host agent is mid-way.
+  // An install in progress is neither installed again nor cancelled: the host agent is mid-way.
   const settleLock =
     selected?.status === 'installing'
       ? t('software.updates.installingLocked')
@@ -179,11 +179,11 @@ export default function SwUpdatesPanel() {
                         <Button
                           variant="outlined"
                           color="error"
-                          data-sw-update-abandon
+                          data-sw-update-cancel
                           disabled={busy || settleLock !== ''}
-                          onClick={() => setAbandoning(selected)}
+                          onClick={() => setCancelling(selected)}
                         >
-                          {t('software.updates.abandon')}
+                          {t('software.updates.cancel')}
                         </Button>
                       </span>
                     </Tooltip>
@@ -230,16 +230,16 @@ export default function SwUpdatesPanel() {
       />
 
       <ConfirmDeleteDialog
-        open={abandoning !== null}
-        targetName={abandoning ? `${abandoning.robot_serial} · ${releaseLabel(abandoning)}` : ''}
-        title={t('software.updates.abandonTitle')}
-        message={t('software.updates.abandonMessage', {
-          name: abandoning ? `${abandoning.robot_serial} · ${releaseLabel(abandoning)}` : '',
+        open={cancelling !== null}
+        targetName={cancelling ? `${cancelling.robot_serial} · ${releaseLabel(cancelling)}` : ''}
+        title={t('software.updates.cancelTitle')}
+        message={t('software.updates.cancelMessage', {
+          name: cancelling ? `${cancelling.robot_serial} · ${releaseLabel(cancelling)}` : '',
         })}
-        caption={t('software.updates.abandonCaption')}
-        confirmLabel={t('software.updates.abandon')}
-        onConfirm={() => abandoning && act(abandoning, 'abandon')}
-        onClose={() => setAbandoning(null)}
+        caption={t('software.updates.cancelCaption')}
+        confirmLabel={t('software.updates.cancel')}
+        onConfirm={() => cancelling && act(cancelling, 'cancel')}
+        onClose={() => setCancelling(null)}
         deleting={busy}
       />
     </>

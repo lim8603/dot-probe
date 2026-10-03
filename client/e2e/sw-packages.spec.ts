@@ -1,6 +1,6 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { DEVELOPER_PASS, DEVELOPER_USER, loginAs, rowByName } from './helpers';
+import { apiToken, DEVELOPER_PASS, DEVELOPER_USER, loginAs, rowByName } from './helpers';
 import { createRelease, createSeries, developerToken, dropSeries, serverUsesFixtureKey, signHex } from './software';
 
 /**
@@ -217,5 +217,101 @@ test('software instance: a crash loop reads as its glyph, start stands out and s
   } finally {
     if (instanceId) await request.delete(`/api/v1/test-support/sw-instances/${instanceId}`, auth);
     await dropSeries(request, seriesId);
+  }
+});
+
+/** A discovery candidate as the server lists it; only the fields a test changes are passed. */
+function discoveryCandidate(agentId: string, hostName: string, extra: Record<string, unknown> = {}) {
+  return {
+    agent_id: agentId,
+    agent_version: '1.4.0',
+    already_registered: false,
+    clone_addresses: [],
+    control_port: 47412,
+    discovered_at: '2026-10-03T09:00:00Z',
+    host_address: '10.20.4.11',
+    host_name: hostName,
+    os: 'linux',
+    owned_elsewhere: false,
+    owner_server_id: null,
+    owner_server_name: null,
+    protocol_version: 1,
+    via: ['udp'],
+    ...extra,
+  };
+}
+
+test('software discovery: a Manager reads the candidates but sees no scan, approve, register or rebind', async ({
+  browser,
+  request,
+  cleanup,
+}) => {
+  const username = 'e2e-discovery-manager';
+  const password = 'e2e-discovery-manager-pw-1';
+  cleanup.track('users', username);
+  await cleanup.reclaim();
+  const token = await apiToken(request);
+  const created = await request.post('/api/v1/users', {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { username, password, role: 'Manager' },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+
+  // Candidates come only from live agents answering a scan, so the list is intercepted. Any write
+  // the page sends (scan, host-info, approve, rebind) is recorded: a Manager must send none.
+  const writes: string[] = [];
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const page = await context.newPage();
+  try {
+    await page.route('**/api/v1/agent-discovery/**', (route: Route) => {
+      const sent = route.request();
+      if (sent.method() !== 'GET') {
+        writes.push(new URL(sent.url()).pathname);
+        return route.fulfill({ status: 403, contentType: 'application/json', body: '{}' });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          discoveryCandidate('e2e-agent-plain', 'e2e-disc-plain'),
+          discoveryCandidate('e2e-agent-held', 'e2e-disc-held', {
+            host_address: '10.20.4.12',
+            owned_elsewhere: true,
+            owner_server_name: 'e2e-other-server',
+          }),
+        ]),
+      });
+    });
+
+    await loginAs(page, username, password);
+    await page.goto('/master/sw-packages');
+    await page.getByRole('tab', { name: '설치본', exact: true }).click();
+    await page.getByRole('button', { name: '발견', exact: true }).click();
+
+    // Reading stays: the candidate list and its search.
+    await expect(page.getByRole('button', { name: /e2e-disc-plain/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /e2e-disc-held/ })).toBeVisible();
+    await expect(page.getByPlaceholder('호스트 이름 · 주소로 찾기')).toBeVisible();
+    // Scanning and manual registration are Administrator writes, so neither is offered.
+    await expect(page.getByRole('button', { name: '다시 검색' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /주소로 직접 등록/ })).toHaveCount(0);
+
+    // A candidate another server holds: the warning is read, the take-over choice is not offered.
+    await page.getByRole('button', { name: /e2e-disc-held/ }).click();
+    await expect(page.getByText('이 호스트는 다른 서버 「e2e-other-server」에 등록돼 있습니다.')).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: '이 서버로 가져온다' })).toHaveCount(0);
+
+    // A plain candidate: no bind choice, no approve form, no action buttons.
+    await page.getByRole('button', { name: /e2e-disc-plain/ }).click();
+    await expect(page.getByRole('button', { name: '새 설치본으로' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '기존 설치본에 잇기' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '설치본으로 등록' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '이 설치본에 잇기' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '주소로 등록', exact: true })).toHaveCount(0);
+    await expect(page.getByText('호스트당 한 번')).toHaveCount(0);
+
+    expect(writes).toEqual([]);
+  } finally {
+    await context.close();
   }
 });

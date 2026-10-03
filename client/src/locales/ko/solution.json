@@ -1865,7 +1865,7 @@
         "installing": "설치 중",
         "installed": "설치됨",
         "failed": "실패",
-        "abandoned": "포기"
+        "cancelled": "취소"
       },
       "attrs": {
         "failureReason": "실패 사유",
@@ -1876,16 +1876,16 @@
       "fleetHeard": "반영됨 · {{at}}",
       "fleetOwed": "관제에 보내는 중",
       "retry": "다시 설치",
-      "abandon": "업데이트 없이 풀기",
+      "cancel": "업데이트 취소",
       "retryDone": "다시 설치를 시작합니다. 결과는 이 목록에 다시 섭니다.",
-      "abandonDone": "업데이트를 포기했습니다. 관제가 로봇을 일로 돌려보냅니다.",
+      "cancelDone": "업데이트를 취소했습니다. 관제가 로봇을 일로 돌려보냅니다.",
       "retryOnlyFailed": "실패한 업데이트만 다시 설치합니다",
-      "installingLocked": "설치 중에는 다시 설치하거나 포기할 수 없습니다",
+      "installingLocked": "설치 중에는 다시 설치하거나 취소할 수 없습니다",
       "settledLocked": "이미 끝난 업데이트입니다",
-      "abandonTitle": "업데이트 없이 풀기",
-      "abandonMessage": "{{name}} 업데이트를 포기하고 로봇을 일로 돌려보냅니다.",
-      "abandonCaption": "업데이트 주문은 실패로 끝나고 되돌릴 수 없습니다. 로봇은 설치 전 버전으로 계속 운행합니다.",
-      "why": "설치가 실패하면 로봇은 서비스 지점에 선 채 관제에 알람이 섭니다. 다시 설치하거나 업데이트 없이 풀어 주세요."
+      "cancelTitle": "업데이트 취소",
+      "cancelMessage": "{{name}} 업데이트를 취소하고 로봇을 일로 돌려보냅니다.",
+      "cancelCaption": "업데이트 주문은 취소로 끝나고 되돌릴 수 없습니다. 다시 하려면 업데이트 주문을 새로 냅니다. 로봇은 설치 전 버전으로 계속 운행합니다.",
+      "why": "설치가 실패하면 로봇은 서비스 지점에 선 채 관제에 알람이 섭니다. 다시 설치하거나 업데이트를 취소하세요."
     },
     "tabs": {
       "packages": "패키지",
@@ -2081,6 +2081,17 @@
       "macs": "하드웨어 주소",
       "matchFound": "지문이 일치하는 행을 찾았습니다 — 「{{name}}」 · 같은 기계일 수 있습니다 ({{reasons}})",
       "reasonMac": "하드웨어 주소 {{count}}개",
+      "blocked": {
+        "busy": "등록이 진행 중입니다",
+        "candidate": "고른 후보가 검색에 가려졌습니다 — 검색어를 지우세요",
+        "hostName": "이름을 입력하세요",
+        "release": "설치된 agent 릴리즈를 고르세요",
+        "build": "호스트 OS 를 고르세요",
+        "robot": "로봇을 고르세요",
+        "equipment": "설비를 고르세요",
+        "takeOver": "다른 서버 소속 호스트입니다 — 「이 서버로 가져온다」를 체크하세요",
+        "rebindTarget": "이을 설치본을 고르세요"
+      },
       "reason": {
         "cpu": "CPU",
         "cores": "코어 수",

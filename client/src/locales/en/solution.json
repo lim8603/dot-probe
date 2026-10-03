@@ -1865,7 +1865,7 @@
         "installing": "Installing",
         "installed": "Installed",
         "failed": "Failed",
-        "abandoned": "Given up"
+        "cancelled": "Cancelled"
       },
       "attrs": {
         "failureReason": "Why it failed",
@@ -1876,16 +1876,16 @@
       "fleetHeard": "Told · {{at}}",
       "fleetOwed": "Sending to the fleet",
       "retry": "Install again",
-      "abandon": "Release without update",
+      "cancel": "Cancel update",
       "retryDone": "Installing again. The outcome shows in this list.",
-      "abandonDone": "Update given up. The fleet returns the robot to work.",
+      "cancelDone": "Update cancelled. The fleet returns the robot to work.",
       "retryOnlyFailed": "Only a failed update is installed again",
-      "installingLocked": "An install in progress cannot be installed again or given up",
+      "installingLocked": "An install in progress cannot be installed again or cancelled",
       "settledLocked": "This update has already ended",
-      "abandonTitle": "Release without update",
-      "abandonMessage": "Give up the update for {{name}} and return the robot to work.",
-      "abandonCaption": "The update order ends as failed and cannot be undone. The robot keeps running the version it had.",
-      "why": "When an install fails the robot stays at its service point with an alarm in the fleet view. Install again or release it without the update."
+      "cancelTitle": "Cancel update",
+      "cancelMessage": "Cancel the update for {{name}} and return the robot to work.",
+      "cancelCaption": "The update order ends as cancelled and cannot be undone. To update after all, place a new update order. The robot keeps running the version it had.",
+      "why": "When an install fails the robot stays at its service point with an alarm in the fleet view. Install again or cancel the update."
     },
     "tabs": {
       "packages": "Packages",
@@ -2081,6 +2081,17 @@
       "macs": "Hardware addresses",
       "matchFound": "The fingerprint matches “{{name}}” — this may be the same machine ({{reasons}})",
       "reasonMac": "{{count}} hardware address(es)",
+      "blocked": {
+        "busy": "Registration is in progress",
+        "candidate": "The chosen candidate is hidden by the search — clear the search",
+        "hostName": "Enter a name",
+        "release": "Choose the installed agent release",
+        "build": "Choose the host OS",
+        "robot": "Choose a robot",
+        "equipment": "Choose a piece of equipment",
+        "takeOver": "Another server holds this host — tick “Take it over to this server”",
+        "rebindTarget": "Choose the install to bind"
+      },
       "reason": {
         "cpu": "CPU",
         "cores": "core count",

@@ -1865,7 +1865,7 @@
         "installing": "安装中",
         "installed": "已安装",
         "failed": "失败",
-        "abandoned": "已放弃"
+        "cancelled": "已取消"
       },
       "attrs": {
         "failureReason": "失败原因",
@@ -1876,16 +1876,16 @@
       "fleetHeard": "已告知 · {{at}}",
       "fleetOwed": "正在发送给调度",
       "retry": "重新安装",
-      "abandon": "放弃更新并释放",
+      "cancel": "取消更新",
       "retryDone": "正在重新安装，结果会显示在此列表中。",
-      "abandonDone": "已放弃更新，调度将让机器人恢复作业。",
+      "cancelDone": "已取消更新，调度将让机器人恢复作业。",
       "retryOnlyFailed": "只能重新安装失败的更新",
-      "installingLocked": "安装中的更新不能重新安装或放弃",
+      "installingLocked": "安装中的更新不能重新安装或取消",
       "settledLocked": "此更新已经结束",
-      "abandonTitle": "放弃更新并释放",
-      "abandonMessage": "放弃 {{name}} 的更新，并让机器人恢复作业。",
-      "abandonCaption": "更新订单将以失败结束且无法撤销。机器人继续使用原有版本运行。",
-      "why": "安装失败时，机器人停在服务点，调度画面出现告警。请重新安装或不更新直接释放。"
+      "cancelTitle": "取消更新",
+      "cancelMessage": "取消 {{name}} 的更新，并让机器人恢复作业。",
+      "cancelCaption": "更新订单将以取消结束且无法撤销。如需更新，请重新下达更新订单。机器人继续使用原有版本运行。",
+      "why": "安装失败时，机器人停在服务点，调度画面出现告警。请重新安装或取消更新。"
     },
     "tabs": {
       "packages": "软件包",
@@ -2081,6 +2081,17 @@
       "macs": "硬件地址",
       "matchFound": "指纹与「{{name}}」一致 — 可能是同一台机器（{{reasons}}）",
       "reasonMac": "{{count}} 个硬件地址",
+      "blocked": {
+        "busy": "正在登记",
+        "candidate": "所选候选被搜索条件隐藏 — 请清除搜索词",
+        "hostName": "请输入名称",
+        "release": "请选择已安装的 agent 版本",
+        "build": "请选择主机操作系统",
+        "robot": "请选择机器人",
+        "equipment": "请选择设备",
+        "takeOver": "此主机属于其他服务器 — 请勾选「转移到本服务器」",
+        "rebindTarget": "请选择要接续的安装"
+      },
       "reason": {
         "cpu": "CPU",
         "cores": "核心数",

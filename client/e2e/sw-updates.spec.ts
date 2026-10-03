@@ -6,7 +6,7 @@ import { expect, test } from './fixtures';
  *
  * Rows are written only by the fleet's readiness signal and the install worker, so the list and
  * the two actions are intercepted rather than seeded. Runs in the inherited Administrator session:
- * installing again and giving up are Administrator and above (`require_sw_install`).
+ * installing again and cancelling are Administrator and above (`require_sw_install`).
  */
 
 const FAILED = {
@@ -56,7 +56,7 @@ async function openUpdatesTab(page: Page): Promise<void> {
   await expect(page.getByRole('tab', { name: '업데이트 기록', exact: true })).toHaveAttribute('aria-selected', 'true');
 }
 
-test('software updates: a failed update is installed again or released without the update', async ({ page }) => {
+test('software updates: a failed update is installed again or cancelled', async ({ page }) => {
   const posted: string[] = [];
   await interceptUpdates(page, posted);
   await openUpdatesTab(page);
@@ -67,17 +67,17 @@ test('software updates: a failed update is installed again or released without t
   await page.locator('[data-sw-update-retry]').click();
   await expect.poll(() => posted).toEqual([`${FAILED.id}/retry`]);
 
-  // Giving up cannot be undone, so it asks first.
-  await page.locator('[data-sw-update-abandon]').click();
-  await page.getByRole('dialog').getByRole('button', { name: '업데이트 없이 풀기' }).click();
-  await expect.poll(() => posted).toEqual([`${FAILED.id}/retry`, `${FAILED.id}/abandon`]);
+  // Cancelling cannot be undone, so it asks first.
+  await page.locator('[data-sw-update-cancel]').click();
+  await page.getByRole('dialog').getByRole('button', { name: '업데이트 취소' }).click();
+  await expect.poll(() => posted).toEqual([`${FAILED.id}/retry`, `${FAILED.id}/cancel`]);
 });
 
-test('software updates: an install in progress is neither installed again nor given up', async ({ page }) => {
+test('software updates: an install in progress is neither installed again nor cancelled', async ({ page }) => {
   await interceptUpdates(page, []);
   await openUpdatesTab(page);
 
   await page.getByRole('row', { name: /AMR-8/ }).click();
   await expect(page.locator('[data-sw-update-retry]')).toBeDisabled();
-  await expect(page.locator('[data-sw-update-abandon]')).toBeDisabled();
+  await expect(page.locator('[data-sw-update-cancel]')).toBeDisabled();
 });

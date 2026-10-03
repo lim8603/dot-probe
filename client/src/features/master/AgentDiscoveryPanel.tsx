@@ -11,6 +11,7 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
@@ -61,6 +62,18 @@ interface ApproveDraft {
   takeOver: boolean;
 }
 
+/** Why an approve, register or rebind button is closed: a key under `software.discovery.blocked`. */
+type BlockedReason =
+  | 'busy'
+  | 'candidate'
+  | 'hostName'
+  | 'release'
+  | 'build'
+  | 'robot'
+  | 'equipment'
+  | 'takeOver'
+  | 'rebindTarget';
+
 interface Props {
   /** List card header, the same title and segment row as the installed list (built once by the parent). */
   head: ReactNode;
@@ -87,8 +100,11 @@ interface Props {
 export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   const { t } = useTranslation('solution');
   const { organizations } = useOrganizations();
-  // Scanning is open to every role; approving, rebinding and asking a host for its hardware are
-  // Administrator and above (server `require_sw_install`).
+  // Reading the candidate list is open to every role. Scanning is a write of the master group
+  // (server `require_master_write`); approving, rebinding and asking a host for its hardware are
+  // `require_sw_install`. Both are Administrator and above, and a role without them sees neither
+  // the controls nor their entrances (frontend rule 18).
+  const canScan = usePermission('solution:write');
   const canApprove = usePermission('solution:sw:install');
 
   const [candidates, setCandidates] = useState<AgentCandidate[] | null>(null);
@@ -326,13 +342,20 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
       .finally(() => setApproving(false));
   }
 
-  const needsEntity = draft ? draft.hostKind !== 'Server' : false;
-  const canSubmit =
-    !!draft &&
-    !!draft.hostName.trim() &&
-    (draft.manual ? !!draft.artifactId : !!draft.releaseId && !!selected) &&
-    (!needsEntity || (draft.hostKind === 'Robot' ? !!draft.robotInstanceId : !!draft.equipmentId)) &&
-    (draft.manual || !selected?.owned_elsewhere || draft.takeOver);
+  // `null` when the button is open. The first missing input is named, so the tooltip says what to do next.
+  const submitBlocked = ((): BlockedReason | null => {
+    if (!draft) return null;
+    if (approving) return 'busy';
+    if (!draft.hostName.trim()) return 'hostName';
+    if (!draft.manual && !selected) return 'candidate';
+    if (!draft.releaseId) return 'release';
+    if (draft.manual && !draft.artifactId) return 'build';
+    if (draft.hostKind === 'Robot' && !draft.robotInstanceId) return 'robot';
+    if (draft.hostKind === 'Equipment' && !draft.equipmentId) return 'equipment';
+    if (!draft.manual && selected?.owned_elsewhere && !draft.takeOver) return 'takeOver';
+    return null;
+  })();
+  const rebindBlocked: BlockedReason | null = approving ? 'busy' : !rebindTo ? 'rebindTarget' : null;
 
   // Same frame as the installed list: list card on the left (segment header), detail card on the right (empty until a pick).
   return (
@@ -345,9 +368,11 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
           {head}
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <SearchField placeholder={t('software.discovery.searchPlaceholder')} onChange={setQuery} />
-              <Button variant="outlined" color="inherit" onClick={rescan} disabled={scanning}>
-                {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
-              </Button>
+              {canScan && (
+                <Button variant="outlined" color="inherit" onClick={rescan} disabled={scanning}>
+                  {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
+                </Button>
+              )}
             </Stack>
 
             {candidates === null ? (
@@ -435,30 +460,32 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
              * Broadcast does not cross subnets and some sites block multicast, so hosts with a known
              * address are registered by hand here (ADR-047).
              */}
-            <Box
-              component="button"
-              type="button"
-              onClick={openManual}
-              sx={{
-                textAlign: 'left',
-                font: 'inherit',
-                cursor: 'pointer',
-                px: 1.5,
-                py: 1.25,
-                border: '1px dashed',
-                borderColor: draft?.manual ? 'primary.main' : 'divider',
-                bgcolor: draft?.manual ? 'action.selected' : 'transparent',
-                borderRadius: 1.25,
-                flex: 'none',
-              }}
-            >
-              <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
-                + {t('software.discovery.manualTitle')}
-              </Typography>
-              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
-                {t('software.discovery.manualDescription')}
-              </Typography>
-            </Box>
+            {canApprove && (
+              <Box
+                component="button"
+                type="button"
+                onClick={openManual}
+                sx={{
+                  textAlign: 'left',
+                  font: 'inherit',
+                  cursor: 'pointer',
+                  px: 1.5,
+                  py: 1.25,
+                  border: '1px dashed',
+                  borderColor: draft?.manual ? 'primary.main' : 'divider',
+                  bgcolor: draft?.manual ? 'action.selected' : 'transparent',
+                  borderRadius: 1.25,
+                  flex: 'none',
+                }}
+              >
+                <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
+                  + {t('software.discovery.manualTitle')}
+                </Typography>
+                <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
+                  {t('software.discovery.manualDescription')}
+                </Typography>
+              </Box>
+            )}
         </Stack>
       }
       detail={
@@ -506,6 +533,16 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
               </Stack>
             ) : (
               <Stack spacing={2}>
+                {/* A role that cannot approve reads the candidate here; the form below is not shown to it. */}
+                {!canApprove && selected && (
+                  <Box>
+                    <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 600 }}>{selected.host_name}</Typography>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint', fontFamily: MONO_FONT }}>
+                      {selected.host_address} · {selected.os} · agent {selected.agent_version}
+                    </Typography>
+                  </Box>
+                )}
+
                 {error && (
                   <Alert severity="error" variant="outlined" sx={{ fontSize: fs.body }}>
                     {error}
@@ -526,15 +563,17 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
                       {t('software.discovery.ownedElsewhereBody')}
                     </Typography>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={draft.takeOver}
-                          onChange={(e) => setDraft({ ...draft, takeOver: e.target.checked })}
-                        />
-                      }
-                      label={t('software.discovery.takeOver')}
-                    />
+                    {canApprove && (
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            checked={draft.takeOver}
+                            onChange={(e) => setDraft({ ...draft, takeOver: e.target.checked })}
+                          />
+                        }
+                        label={t('software.discovery.takeOver')}
+                      />
+                    )}
                   </Stack>
                 )}
 
@@ -613,7 +652,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                  * id although it is the same machine. Approving it as new leaves the old row a dead end (forever
                  * `Unreachable`, its installations stranded, undeletable because of foreign keys).
                  */}
-                {!draft.manual && (
+                {canApprove && !draft.manual && (
                   <Box>
                     <Typography
                       sx={{
@@ -644,7 +683,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                   </Box>
                 )}
 
-                {rebindTo !== null ? (
+                {!canApprove ? null : rebindTo !== null ? (
                   <>
                     {/*
                      * Row the server matched by fingerprint, shown with its reasons: a bare score gives a person
@@ -696,9 +735,17 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         })}
                     </TextField>
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-                      <Button variant="contained" disabled={!canApprove || !rebindTo || approving} onClick={rebind}>
-                        {t(approving ? 'software.discovery.approving' : 'software.discovery.rebind')}
-                      </Button>
+                      {/* A disabled button receives no pointer events, so the span carries the tooltip. */}
+                      <Tooltip
+                        placement="top"
+                        title={rebindBlocked ? t(`software.discovery.blocked.${rebindBlocked}`) : ''}
+                      >
+                        <span>
+                          <Button variant="contained" disabled={rebindBlocked !== null} onClick={rebind}>
+                            {t(approving ? 'software.discovery.approving' : 'software.discovery.rebind')}
+                          </Button>
+                        </span>
+                      </Tooltip>
                     </Stack>
                     <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.7 }}>
                       {t('software.discovery.rebindNote')}
@@ -846,15 +893,22 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       )}
                     />
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-                      <Button variant="contained" disabled={!canApprove || !canSubmit || approving} onClick={submit}>
-                        {t(
-                          approving
-                            ? 'software.discovery.approving'
-                            : draft.manual
-                              ? 'software.discovery.registerManual'
-                              : 'software.discovery.approve',
-                        )}
-                      </Button>
+                      <Tooltip
+                        placement="top"
+                        title={submitBlocked ? t(`software.discovery.blocked.${submitBlocked}`) : ''}
+                      >
+                        <span>
+                          <Button variant="contained" disabled={submitBlocked !== null} onClick={submit}>
+                            {t(
+                              approving
+                                ? 'software.discovery.approving'
+                                : draft.manual
+                                  ? 'software.discovery.registerManual'
+                                  : 'software.discovery.approve',
+                            )}
+                          </Button>
+                        </span>
+                      </Tooltip>
                       <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                         {t('software.discovery.approveHint')}
                       </Typography>
