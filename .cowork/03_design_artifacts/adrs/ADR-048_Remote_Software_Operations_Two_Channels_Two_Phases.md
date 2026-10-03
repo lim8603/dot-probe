@@ -7,7 +7,7 @@
 SW 업데이트는 **전송(대역폭)과 설치(안전)** 두 국면으로 갈리고, **관제 주문**과 **솔루션 수동** 두 채널로 들어오며 **Solution 에서 합류**한다. 안전 조건 다섯 중 넷은 **관제만 만들 수 있고** 나머지는 **그 SW 자신만 안다**. `probe-agent` 는 심부름꾼이 아니라 **대리인**이며, 아래로 **세 개짜리 계약**을 열어 **타사 SW 도 같은 배포 체계에 올린다**.
 
 ## 상태
-**Accepted (2026-08-08 #144, Master 승인)** — ADR-046/047 의 후속. **Amendment 2 — 선택 RPC `RequestStop`(2026-09-26 #219, TASK-193 D6) · Amendment 3 — 거부 사유의 선택 칸 `reason_code`(2026-09-26 #219, TASK-196 L3) · Amendment 4 — 매니페스트 선택 칸 `respawn_exit_codes`(2026-09-27 #223, TASK-193 R8) · Amendment 5 — ADR-083 표준 동작(2026-09-28 #229).**
+**Accepted (2026-08-08 #144, Master 승인)** — ADR-046/047 의 후속. **Amendment 2 — 선택 RPC `RequestStop`(2026-09-26 #219, TASK-193 D6) · Amendment 3 — 거부 사유의 선택 칸 `reason_code`(2026-09-26 #219, TASK-196 L3) · Amendment 4 — 매니페스트 선택 칸 `respawn_exit_codes`(2026-09-27 #223, TASK-193 R8) · Amendment 5 — ADR-083 표준 동작(2026-09-28 #229) · Amendment 6 — 관제 주문 업데이트의 실패 · 포기 · 시한(2026-10-03 #242, TASK-199 S7).**
 Proposed 로 선 것은 #142, 승격은 **슬라이스 ②(#143)가 아래 축 3 RPC 를 실물로 세운 뒤**다
 (`managed_sw.proto` 신설 · `Control` 이 거부를 존중 · 헬스가 원장까지 관통).
 **§Decision 5 는 이제 도는 코드이고, 나머지(두 국면 · 두 채널 · 카나리 플래그)는 구현 전이다.**
@@ -408,3 +408,19 @@ sequenceDiagram
 - `02_project_definition/intents/INT-006.md` — SW 에이전트 · AGT-001~009 · BR-AGT-01~03. ⚠ §제약의 *"상위 통신 HTTP/WebSocket"* 은 **gRPC 로 갱신**된다(Master #142)
 - `04_implementation/task_registry.md` — TASK-064(본체) · 065 · 149 · 150
 - 세션 로그 `session_2026-08-08_001.md` (#142)
+
+## Amendment 6 — 관제 주문 업데이트의 실패 · 포기 · 시한 (2026-10-03 #242, TASK-199 S7 · 감사 H11 · Master 「사람 대기 + 알람」)
+
+§B-2 의 관제 주문 채널은 「설치됨 → hold 해제」 한 갈래만 있었다. 설치가 실패하면 Solution 은 `sw_update_signals` 에만 적고 관제에 알리지 않았고, 준비 신호와 완료 보고는 각각 한 번뿐이라 어느 하나를 잃으면 로봇은 서비스 지점에 아무도 모르게 섰다. 설계 = [TASK-199_S7_design.md](../../04_implementation/tasks/TASK-199_S7_design.md).
+
+| 항목 | 결정 |
+|---|---|
+| 실패 | 로봇을 **세워 둔 채** 알람 `sw_update_failed`(수동 · 사유)을 올리고 사람이 처리한다(Master). 에이전트는 스스로 롤백했지만(§4 BR-AGT-02) 반쯤 돈 것을 사람이 보기 전에는 로봇을 일에 넣지 않는다 |
+| 사람의 길 | 콘솔 소프트웨어 「업데이트 기록」 탭 — **다시 설치**(실패 행 → 대기) · **업데이트 없이 풀기**(실패 · 대기 행 → 포기 → 관제가 hold 태스크와 미션을 실패로 끝내 주문이 실패를 알리고 로봇이 돌아간다). 설치 중에는 둘 다 막는다. Administrator 이상 |
+| 계약 | 관제 RPC `SoftwareUpdateSettled { outcome = FAILED \| ABANDONED, reason }` — `SoftwareUpdateInstalled` 옆. 관제는 (시리얼, 릴리즈) 로 hold 를 찾고 없으면 `no_held_update` |
+| 양방향 재시도 | 관제는 결과가 올 때까지 30 s 마다 준비 신호를 다시 보낸다(실패를 들은 뒤에는 멈춘다 · 재시작 뒤 되살린 hold 는 곧바로). Solution 은 같은 (로봇, 릴리즈) 의 진행 중 행이 있으면 새 행을 만들지 않고, 결과를 관제가 답할 때까지 일꾼이 다시 보낸다(`fleet_reported_at`). 이미 알린 실패에 신호가 다시 오면 관제가 재시작으로 잊은 것이라 다시 알린다 |
+| 시한 | 준비 신호 뒤 결과 없이 시한이 지나면 알람 `sw_update_overdue`(자동 해제 · 로봇은 계속 세움). **기본 20분 · 5 ~ 240분 · 관제 설정에서 변경**(Master) — `/config/sw-update` · `ledger.fleet_settings` |
+| 권한 | SW 설치 · 업데이트(에이전트 승인 · 실패한 업데이트 처리 포함) = Administrator 이상 · 패키지 · 릴리즈 등록 = Developer 만(Master · 서버는 이미 그랬고 화면을 맞췄다 — 클라 `solution:sw:install`) |
+
+- 남김: 첫 설치(그 계열을 아직 돌지 않는 로봇)는 실패 사유로 남는다(현장 사람이 정함) · 설치 뒤 크래시 루프 롤백은 Amendment 5 그대로.
+- 알려진 한계: 실행 중으로 남은 죽은 관제가 있으면 일꾼이 틱마다 관제 하나당 연결 시한(3 s)을 기다린다 — 틱당 상한 없음.

@@ -86,7 +86,7 @@
 
 **✅ Docker 티어 분리 (#221 Master)** — data tier(`probe-data-tier`) + **execution tier**(`probe-execution-tier` · `deploy/docker-compose.execution.yml`). test tier 는 두지 않는다 — Linux 테스트 · 드릴은 execution tier 의 `linux-build`(프로필 `tools` · `run --rm`)가 맡는다. 백업 관제 + 에이전트 · 주행 서버 + 에이전트는 TASK-193 R8 · B43 때 이 파일에 서비스로 얹는다. 옛 `probe-rt-drill` 컨테이너 · `probe-rt-target` 볼륨은 Master 가 지웠다(#221).
 
-**▶ 다음 (#242 · 2026-10-03)** — **TASK-199 S6 Done**(재시작 뒤 교통 경로 재구성 · ADR-051 Am.3 · 보낸 경로 = `Task.route` 로 원장에 · 보고된 멈춤 다시 들기 · 드릴 = `conduit_interrupts.rs`). 다음 = **S7(SW 업데이트 실패 · 감사 H11)은 Master 결정 하나가 먼저** — 설치가 실패하면 로봇을 풀어 일로 돌릴지, 사람이 볼 때까지 서비스 지점에 세워 둘지. 결정 전이면 TASK-193 남은 일(§22 L11 콘솔 · e2e G2 · M5 드릴 · R9 · R17)과 번갈아. 이 조각의 코드 푸시는 `[skip ci]`(크로스 OS 위험 없음 · 정기 = 10/16 무렵). 리뷰 요청 = REQ-030(S6).
+**▶ 다음 (#242 · 2026-10-03)** — **TASK-199 S6 · S7 Done.** S6 = 재시작 뒤 교통 경로 재구성(ADR-051 Am.3 · `Task.route` 원장 · 보고된 멈춤 다시 들기). S7 = SW 업데이트 실패는 사람 대기 + 알람(ADR-048 Am.6 · `SoftwareUpdateSettled` · 「업데이트 기록」 탭 · 시한 기본 20분 관제 설정) + SW 권한 정리(설치 · 업데이트 = Administrator · 등록 = Developer · 클라 `solution:sw:install`). 다음 = **S8(승격 · 고정 집행 · 감사 H13 · H14 · H16 · H17)은 Master 결정 둘이 먼저** — ① B85: 런타임이 작업양식 핀을 따를지 ② 롤백의 뜻(옛 월드팩을 해시 대조로 되살리는가). 결정 전이면 S9(로봇 서버 안전 입력 · 결정 없음)를 당기거나 TASK-193 남은 일과 번갈아. 리뷰 요청 = REQ-030(S6) · REQ-031(S7). 코드 푸시는 `[skip ci]`(크로스 OS 위험 · 의존성 변경 없음 · 정기 = 10/16 무렵).
 
 **▶ 다음 (#241 마감 · 2026-10-03)** — **다음 세션 = TASK-199 S6 으로 바로 시작**(Master #241 마감 지시 · 결정 없음 — 재시작 뒤 이어 달리는 로봇의 route 를 다시 세워 구역 요청 · Pause 대상에 넣는다 · 감사 H15 · 근거 = [TASK-199.md](../04_implementation/tasks/TASK-199.md) §2 S6). 이 아래 #239 문단의 「먼저 CI 풀런」 · 「S5」는 끝났다(풀런 `37093715876` 여섯 잡 초록 · S5 Done). 리뷰 대기 = REQ-025 · 026 · 027 · 028 · 029. 정기 CI 다음 = 10/16 무렵(잔여 ≈ 1,196).
 

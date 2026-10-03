@@ -91,7 +91,7 @@
 ### P13. 역할은 4단계 전순서 포함관계
 
 - **Developer ⊃ Administrator ⊃ Manager ⊃ Operator.** 「dev/admin」= admin 이상 · 「dev」= dev 만. 규칙은 전부 **최소 등급**으로 쓴다(「X 전용」 예외 어휘를 두지 않는다).
-- 판정: 순서를 자료구조 하나로 세우고 비교를 한 함수로(`role_at_least` · 클라 `rbac`). 문자열 동등 비교(`role == "X"`)는 사다리를 조용히 깬다. 테스트는 모델 자체(상위는 하위 권한을 전부 포함)를 단언한다. 외부(디자인 · 문서)에서 온 역할표는 이 순서로 대조한 뒤 반입한다. 티어 실물: 기준정보 쓰기 = admin 이상 · 운영 = manager 이상 · 패키지 등록 = dev 만.
+- 판정: 순서를 자료구조 하나로 세우고 비교를 한 함수로(`role_at_least` · 클라 `rbac`). 문자열 동등 비교(`role == "X"`)는 사다리를 조용히 깬다. 테스트는 모델 자체(상위는 하위 권한을 전부 포함)를 단언한다. 외부(디자인 · 문서)에서 온 역할표는 이 순서로 대조한 뒤 반입한다. 티어 실물: 기준정보 쓰기 = admin 이상 · 운영 = manager 이상 · **SW 설치 · 업데이트(에이전트 승인 · 실패한 업데이트 처리 포함) = admin 이상**(서버 `require_sw_install` · 클라 `solution:sw:install` · 관제 SW 업데이트 주문) · 패키지 · 릴리즈 등록 = dev 만(Master #242).
 - 근거: `servers/solution/src/auth.rs` · `client/src/features/auth/rbac.test.ts` · 이월 B34(전체 권한 표).
 
 ---
