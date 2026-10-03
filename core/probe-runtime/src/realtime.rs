@@ -65,8 +65,11 @@ pub struct RealtimeConfig {
     pub safety_priority: i32,
     pub device_io_priority: i32,
     pub control_priority: i32,
-    /// CPUs the real-time threads are pinned to. Empty means the kernel's
-    /// isolated CPUs (`isolcpus`), or no pinning when none are isolated.
+    /// CPUs the real-time threads are pinned to. Empty means the real-time
+    /// core: the first thread of the first isolated physical core, which is the
+    /// lowest CPU in the kernel's isolated list (`isolcpus`). Its SMT sibling
+    /// and the later isolated cores stay free for the bus master and algorithm
+    /// threads. No pinning when nothing is isolated. See ADR-078.
     pub cpus: Vec<usize>,
 }
 
@@ -321,7 +324,7 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
     }
 
     let cpus = if config.cpus.is_empty() {
-        os.isolated_cpus()
+        realtime_core(&os.isolated_cpus())
     } else {
         config.cpus.clone()
     };
@@ -360,6 +363,20 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
         control_priority: config.control_priority,
         cpus,
     })
+}
+
+/// The CPU the real-time threads share: the lowest isolated CPU.
+///
+/// Isolated cores ordered by their lowest CPU put the real-time core first, and
+/// that core's first thread is the lowest isolated CPU whatever the firmware's
+/// sibling numbering (`n, n+8` or `n, n+1`). One CPU rather than the whole
+/// core, so its sibling stays idle.
+fn realtime_core(isolated: &[usize]) -> Vec<usize> {
+    isolated
+        .iter()
+        .min()
+        .map(|&cpu| vec![cpu])
+        .unwrap_or_default()
 }
 
 /// Largest CPU index a `cpu_set_t` holds.
@@ -690,13 +707,28 @@ mod tests {
     }
 
     #[test]
-    fn pinning_defaults_to_the_isolated_cpus_and_the_config_overrides_them() {
+    fn pinning_defaults_to_the_first_isolated_cpu_and_the_config_overrides_it() {
+        // Two isolated cores with siblings numbered n and n+8: the real-time
+        // threads share CPU 6; 14 (its sibling), 7 and 15 stay free.
         let os = Fake {
-            isolated: vec![2, 3],
+            isolated: vec![6, 7, 14, 15],
             ..Fake::rt()
         };
         let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
-        assert_eq!(plan.cpus(), [2, 3]);
+        assert_eq!(plan.cpus(), [6]);
+        assert_eq!(os.calls(), ["kernel", "lock", "probe 80 [6]"]);
+
+        // Siblings numbered n and n+1.
+        let os = Fake {
+            isolated: vec![12, 13, 14, 15],
+            ..Fake::rt()
+        };
+        assert_eq!(
+            plan_with(&config(RealtimeMode::Auto), &os)
+                .expect("auto")
+                .cpus(),
+            [12]
+        );
 
         let explicit = RealtimeConfig {
             cpus: vec![1],
