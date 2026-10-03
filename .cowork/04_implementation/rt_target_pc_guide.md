@@ -16,7 +16,7 @@
 |---|---|
 | 호스트 이름 | `lim8603-K12` |
 | 계정 | `lim8603`(설치 때 만든 관리자 · `sudo` 그룹) |
-| 주소 | `192.168.0.137` — Wi-Fi 5 GHz 의 DHCP 할당(무선이 기본 · 주소 고정은 §2-6) |
+| 주소 | **`192.168.0.137` 고정**(공유기 DHCP 예약 · Wi-Fi 5 GHz) · Windows 개발 머신 = `192.168.0.135` 고정 — §2-6 |
 | OS | Ubuntu 26.04.1 LTS (Resolute Raccoon) |
 | 설치 직후 커널 | `7.0.0-38-generic` — `PREEMPT_DYNAMIC`, 실시간 아님 |
 | 목표 커널 | `7.0.0-38-realtime` — 패키지 `linux-image-realtime` |
@@ -129,7 +129,7 @@ Host rtpc
 ssh -t rtpc "sudo bash ~/<스크립트>.sh <인자>"
 ```
 
-### 2-6. 네트워크 — 무선이 기본 · 주소 고정 📋
+### 2-6. 네트워크 — 무선이 기본 · 주소 고정 ✅
 
 **무선(Wi-Fi 5 GHz · `wlp3s0`)이 이 PC 의 기본 연결이다 — 일부러 그렇게 둔다**(Master 2026-10-03). 고정 로봇을 빼면 로봇은 무선으로 관제와 통신하므로, 타겟 PC 도 현장과 같은 조건에서 돌린다.
 
@@ -138,11 +138,13 @@ ssh -t rtpc "sudo bash ~/<스크립트>.sh <인자>"
 - **주소를 고정한다 — 공유기의 DHCP 예약으로.** 공유기 관리 화면에서 무선 MAC(`44:f7:9f:0d:93:1d`)에 지금 주소(`192.168.0.137`) 또는 새 주소를 예약한다. PC 설정은 DHCP 그대로 두므로, PC 를 다른 망으로 옮겨도 설정을 되돌릴 필요가 없다. 공유기를 만질 수 없는 망에서만 PC 쪽 고정(NetworkManager `ipv4.method manual`)을 쓴다.
 - 주소가 바뀌면 Windows 쪽 `~/.ssh/config` 의 `HostName` 과 §0 표를 고친다.
 
+**실측 (2026-10-03).** Master 가 공유기에서 두 머신의 주소를 고정했다 — 타겟 PC `192.168.0.137`(PC 쪽 NetworkManager 는 `ipv4.method auto` 그대로) · Windows 개발 머신 `192.168.0.135`. 관제 · Solution 을 Windows 에서 띄우고 타겟 PC 의 주행 서버가 붙는 구성에서 양쪽 주소가 모두 바뀌지 않는다.
+
 > 이름(`<호스트>.local` · mDNS)으로 붙는 방법은 이 망에서 안 된다 — Windows 가 `lim8603-k12.local` 을 공인 주소(통신사 DNS 응답)로 풀었다. 주소로 붙는다.
 
 ---
 
-## 3. 1단계 루트 설정 ⏳
+## 3. 1단계 루트 설정 ✅
 
 스크립트 = [`deploy/rt-target/setup-1-root.sh`](../../deploy/rt-target/setup-1-root.sh). 여러 번 실행해도 결과가 같다(이미 한 것은 건너뛴다).
 
@@ -170,7 +172,7 @@ ssh -t rtpc "sudo bash ~/setup-1-root.sh /dev/nvme0n1p1 /dev/nvme2n1p1"
 
 ---
 
-## 4. 재부팅과 RT 커널 확인 📋
+## 4. 재부팅과 RT 커널 확인 ✅
 
 ```bash
 sudo reboot
@@ -180,23 +182,70 @@ ssh rtpc 'uname -v; cat /sys/kernel/realtime; ulimit -r; ulimit -l; id -nG; find
 
 기대값: `uname -v` 에 `PREEMPT_RT` · `/sys/kernel/realtime` = `1` · `ulimit -r` = 95 · `ulimit -l` = `unlimited` · 그룹에 `realtime` · 두 디스크 마운트.
 
-RT 커널이 기본으로 뜨지 않으면 → GRUB 기본 항목을 RT 로 지정한다(이때 방법과 결과를 이 절에 적는다).
+RT 커널이 기본으로 뜨지 않으면 → GRUB 기본 항목을 RT 로 지정한다.
+
+**실측 (2026-10-03).** 기대값 모두 맞았다.
+
+| 항목 | 결과 |
+|---|---|
+| 커널 | `7.0.0-38-realtime #38.1-Ubuntu SMP PREEMPT_RT` · `/sys/kernel/realtime` = 1 |
+| 기본 부팅 항목 | GRUB 을 건드리지 않았는데 RT 커널이 떴다(`GRUB_DEFAULT=0` — 같은 판이면 `realtime` 이 `generic` 보다 앞에 정렬된다). generic 커널은 고급 메뉴에 남아 비상용이 된다 |
+| 한도 · 그룹 | `rtprio` 95 · `memlock` unlimited · `realtime` 그룹 |
+| 서브 디스크 | 둘 다 비어 있었다(`lost+found` 만) · 각 445 GB 여유. **재부팅 뒤 NVMe 번호가 바뀌었다** — 빌드 디스크가 `nvme0n1` → `nvme1n1`. UUID 로 등록했으므로 마운트는 맞다(§9) |
+| 도구 | `cyclictest` · `stress-ng` · `perf` · `trace-cmd` · `protoc` 3.21.12 · `gdb` 17.1 · `lldb` 21 |
 
 ---
 
-## 5. 기준선 측정 — 튜닝 전 📋
+## 5. 기준선 측정 — 튜닝 전 ✅
 
-TASK-195 P6 의 출발점. 실행 뒤 결과 표를 여기에 남긴다.
+TASK-195 P6 의 출발점. 스크립트 = [`deploy/rt-target/measure-latency.sh`](../../deploy/rt-target/measure-latency.sh) — 일반 사용자로 돈다(`realtime` 그룹).
 
-- 무부하 · 부하(`stress-ng` 로 CPU · 메모리 · I/O) 두 조건에서 `cyclictest` — 모든 CPU · `SCHED_FIFO` 95 · 주기 1 ms · 충분한 시간.
-- 기록: CPU 별 최소 · 평균 · 최대 · 히스토그램에서 99.9 % 지점.
-- 판정 기준: ADR-078 R4 권고(주기의 5 % — 안전 10 ms 주기에 500 µs · 제어 20 ms 주기에 1 ms)를 시작점으로 실측과 비교.
+```bash
+scp deploy/rt-target/measure-latency.sh rtpc:~/
+# 측정 중 SSH 가 끊겨도 계속 돌도록 분리해서 띄운다 — 무부하 10 분 + 부하 10 분
+ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건> 10m > ~/rt-baseline/<날짜>-<조건>.log 2>&1 < /dev/null &'
+# 끝나면 <출력 폴더>/done 이 생긴다. 요약 = idle.summary · load.summary
+```
+
+| 조건 | 내용 |
+|---|---|
+| 측정기 | `cyclictest` — 모든 논리 CPU 에 스레드 하나씩 · `SCHED_FIFO` 95 · 주기 1 ms · `mlockall` · 히스토그램 2000 µs |
+| `--laptop` | `cyclictest` 가 `/dev/cpu_dma_latency` 를 0 으로 잡지 않게 한다 — 그것을 잡으면 깊은 C-state 가 꺼져 **설정하지 않은 PC 의 실제 값이 가려진다**. 튜닝(§6)에서 C-state 를 다룰 때 이 차이를 따로 잰다 |
+| 부하 | `stress-ng` — CPU 16 · 메모리 4 × 4 GB · 디스크 쓰기 2(`/data/build`) · 소켓 2 |
+| 무선 | 연결된 채로(§2-6) |
+| 측정 중 | PC 를 쓰지 않는다 — 데스크톱 조작 · SSH 명령도 부하가 된다 |
+
+판정 기준: ADR-078 R4 권고(주기의 5 % — 안전 10 ms 주기에 500 µs · 제어 20 ms 주기에 1 ms)를 시작점으로 실측과 비교.
+
+**시험 실행 (10 초씩 · 2026-10-03).** 스크립트 확인용. 무부하 최대 30 µs · 부하 최대 40 µs · 99.9 % 는 무부하 4~12 µs · 부하 16~21 µs. 10 초는 드문 튐을 잡기에 짧다 — 판정은 아래 본 측정으로.
+
+> ⚠ 첫 본 측정은 PC 에서 Firefox 를 쓰는 중에 시작되어 버리고 다시 쟀다. **측정 전에 데스크톱 프로그램을 모두 닫는다.**
+
+**본 측정 (2026-10-03 09:26 · 무부하 10 분 + 부하 10 분 · 튜닝 전).** 원자료 = PC 의 `~/rt-baseline/2026-10-03-untuned/`(`*.hist` · `*.summary`). 각 조건 약 960 만 표본(16 CPU × 1 kHz × 600 s).
+
+| 조건 | 평균 | 99.9 % (CPU 별) | 최대 (CPU 별) | 50 µs 초과 | 1 ms 초과 |
+|---|---|---|---|---|---|
+| 무부하 | 3~6 µs | 4~9 µs | 23~55 µs | 1 표본 | 0 |
+| 부하 | 4~10 µs | 16~23 µs | **977~2095 µs** | 147 표본 | 20 표본 |
+
+- **무부하는 충분히 좋다** — 튜닝 없이 최대 55 µs. 예산(500 µs · 1 ms)의 10 분의 1 이하다.
+- **부하에서는 99.9 % 까지 좋지만 꼬리가 예산을 넘는다.** 200 µs 를 넘은 표본은 CPU 마다 약 3 개로 거의 같다 — **10 분 동안 약 세 번, 모든 CPU 가 동시에 0.5~2 ms 멈췄다**는 뜻이다. 한 코어의 문제가 아니라 시스템 전체가 멈추는 사건이다. 후보 = 펌웨어 · 하드웨어 개입(SMI 등) · 전원 · 클럭 전환 · 부하 도구 자체의 시작과 끝(대용량 메모리 매핑 · 해제). 원인은 §6 에서 추적한다.
+- 판정: 튜닝 전 상태로는 **안전 주기 예산(500 µs)을 넘는다.** §6 의 첫 일은 이 동시 정지의 원인 찾기다.
 
 ---
 
 ## 6. 실시간 튜닝 📋
 
 기준선과 비교하며 한 가지씩 바꾸고 다시 잰다.
+
+**첫 일 — 부하 중 모든 CPU 가 동시에 멈추는 사건(§5)의 원인 찾기.**
+
+| 도구 | 보는 것 |
+|---|---|
+| `hwlat` 트레이서 | 커널이 볼 수 없는 정지(펌웨어 · SMI · 하드웨어) — 여기서 잡히면 BIOS · 펌웨어 쪽 |
+| `osnoise` · `timerlat` 트레이서(`rtla`) | 커널 안에서 실시간 스레드를 막은 것(IRQ · 소프트 IRQ · 다른 스레드)과 그 순간의 스택 |
+| `cyclictest --breaktrace` | 문턱을 넘는 순간 추적을 멈춰 그 직전 사건을 남긴다 |
+| 부하 나눠 걸기 | `stress-ng` 의 CPU · 메모리 · 디스크 · 소켓을 하나씩 — 어느 부하에서 생기는지 |
 
 | 대상 | 후보 | 메모 |
 |---|---|---|
@@ -272,7 +321,7 @@ git push rtpc develop            # 커밋된 것
 |---|---|---|
 | 키를 등록했는데 `Permission denied (publickey,password)` | PowerShell 파이프가 BOM · CR 을 붙였다 | §2-3 |
 | 명령 출력을 grep 했는데 안 걸린다 | 로캘이 한국어라 출력 낱말이 한국어 | `LANG=C` |
-| 서브 디스크 장치 이름이 바뀌었다 | NVMe 열거 순서는 부팅마다 다를 수 있다 | 설정은 UUID 로 |
+| 서브 디스크 장치 이름이 바뀌었다 | NVMe 열거 순서는 부팅마다 다르다 — 첫 재부팅에서 실제로 바뀌었다(§4) | 설정은 UUID 로 · 스크립트 인자의 장치 이름은 **실행하는 그 부팅에서** `lsblk` 로 다시 본다 |
 | `ssh <호스트>.local` 이 엉뚱한 곳으로 간다 | 통신사 DNS 가 `.local` 질의에 공인 주소를 돌려준다 | 주소로 붙는다(§2-6) |
 
 ---
