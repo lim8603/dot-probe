@@ -57,6 +57,20 @@
 | `ulimit -l` (memlock) | 8 MiB | `mlockall` 이 실패한다 |
 | 부트 인자 | `quiet splash crashkernel=…` | 격리 설정 없음 |
 
+### 0-4. 플랫폼 프로필 — 인증 진행 중
+
+ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 표가 이 플랫폼에 로봇을 설치할 때 적용하는 값이 된다.
+
+| 항목 | 값 | 근거 |
+|---|---|---|
+| 플랫폼 | Ryzen 7 H 255 · 보드(미니 PC) `lim8603-K12` · BIOS 판(§6 에서 기록) · 커널 `7.0.0-38-realtime` | A1 — 단위 = CPU + 보드 + BIOS + 커널 |
+| 실시간 코어 | 물리 코어 6 · 7 = 논리 `6-7,14-15` · 잡무 `0-5,8-13` | A2 규칙 — `rt-cpus.py 2` 의 답 (§6-1) |
+| 부트 인자 | `isolcpus=managed_irq,domain,6-7,14-15 nohz_full=6-7,14-15 rcu_nocbs=6-7,14-15 irqaffinity=0-5,8-13` | `setup-2-isolate.sh` |
+| 메모리 | 디스크 스왑 끔 · zram 1/4 상한 4 GiB(zstd) | A3 · `setup-3-memory.sh` |
+| BIOS | (미정 — §6) | |
+| 형제 스레드 사용 | (격리 측정으로 판정) | A2 |
+| 판정 | (최종 측정 뒤) | 예산: 안전 500 µs · 제어 1 ms |
+
 ---
 
 ## 1. OS 설치 ✅
@@ -249,6 +263,31 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 
 기준선과 비교하며 한 가지씩 바꾸고 다시 잰다.
 
+### 6-1. 실시간 코어 선택 — 규칙과 사유 (ADR-078 Amendment 1 A2)
+
+**규칙은 모든 로봇에 같게, 번호는 기계마다 그 규칙으로 계산한다.** 구현 = [`deploy/rt-target/rt-cpus.py`](../../deploy/rt-target/rt-cpus.py) — 출력 `<격리> <잡무>`.
+
+| 기준 | 사유 | 이 PC |
+|---|---|---|
+| 물리 코어 단위(형제 함께) | 형제는 실행 유닛 · L1 · L2 를 나눠 쓴다 | n 과 n+8 이 형제 → 코어 6 = CPU 6 · 14 |
+| CPU 0 코어 제외 | 부팅 CPU 에 ACPI 등 레거시 인터럽트 · 커널 잡무 | ACPI 인터럽트(9)가 CPU 0 쪽 |
+| 뒤 번호 코어부터 N 개(기본 2) | 커널 · 도구가 앞 번호부터 채운다 · 기계마다 같은 답 | 코어 6 · 7 |
+| 번호를 손으로 적지 않는다 | 번호는 보드 펌웨어가 매긴다 — 형제 (n, n+8) · (n, n+1) · SMT 끔이 모두 있다 | `thread_siblings_list` 로 묶는다 |
+| 성능 등급(CPPC)을 쓰지 않는다 | 칩마다 공장에서 매긴 값이라 같은 모델도 순위가 다르다 · 결정성 우선 | 아래 표 |
+| 코어 종류 · 캐시 경계 | P/E · big.LITTLE · 여러 CCD · NUMA 플랫폼은 인증 때 규칙을 보강 | 8 코어가 L3 하나 — 해당 없음 |
+
+이 PC 의 CPPC 최고 성능 등급(`/sys/devices/system/cpu/cpuN/acpi_cppc/highest_perf` · 2026-10-03):
+
+| 물리 코어 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| 등급 | 196 | 202 | 214 | 208 | 220 | 232 | 226 | 232 |
+
+규칙 검증(가짜 토폴로지 · 2026-10-03): 형제 (n, n+8) 16 CPU → `6-7,14-15` · 형제 (n, n+1) 16 CPU → `12-15` · SMT 끔 8 CPU → `6-7` — 셋 다 마지막 두 물리 코어. 격리 7 코어 요청은 「CPU 0 코어 말고 잡무 코어가 남지 않는다」로 거절.
+
+`probe-runtime` 은 실시간 스레드를 커널 격리 목록(`/sys/devices/system/cpu/isolated`) 전체에 고정한다 — 코드에는 번호가 없다. 그 목록에 형제가 함께 들어가므로, 실시간 스레드가 같은 물리 코어의 두 형제에 함께 올라가도 되는지는 격리 측정(격리 CPU 넷을 동시에 잰 값)으로 판정한다.
+
+### 6-2. 원인 추적 · 튜닝
+
 **첫 일 — 부하 중 모든 CPU 가 동시에 멈추는 사건(§5)의 원인 찾기.**
 
 | 도구 | 보는 것 |
@@ -296,6 +335,28 @@ ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-ba
 | 무선 | 전원 절약(`iw dev wlp3s0 set power_save off` · NetworkManager `wifi.powersave`) | 지연 측정과 별개로, 관제 통신의 응답 지연 · 끊김에 영향 — 로봇 현장 설정과 같은 값을 쓴다 |
 
 `probe-runtime` 은 실시간 스레드의 CPU 기본값을 커널 격리 CPU(`isolcpus`)에서 가져온다(TASK-195 P2).
+
+### 6-3. 격리 적용 📋
+
+스크립트 = [`deploy/rt-target/setup-2-isolate.sh`](../../deploy/rt-target/setup-2-isolate.sh). `rt-cpus.py` 의 답으로 부트 인자를 만들어 `/etc/default/grub.d/90-probe-realtime.cfg` 에 둔다(배포판의 `/etc/default/grub` 는 건드리지 않는다) → `update-grub`.
+
+```powershell
+ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/setup-2-isolate.sh"
+ssh -t rtpc "sudo reboot"
+```
+
+| 부트 인자 | 하는 일 |
+|---|---|
+| `isolcpus=managed_irq,domain,<격리>` | 스케줄러가 다른 작업을 옮겨 오지 않는다 · 드라이버가 관리하는 인터럽트도 오지 않는다 |
+| `nohz_full=<격리>` | 작업이 하나뿐일 때 주기 틱을 끈다 |
+| `rcu_nocbs=<격리>` | RCU 콜백을 잡무 CPU 에서 처리한다 |
+| `irqaffinity=<잡무>` | 그 밖의 인터럽트 기본 배정을 잡무 CPU 로 |
+
+확인: `cat /sys/devices/system/cpu/isolated /sys/devices/system/cpu/nohz_full /proc/irq/default_smp_affinity`. 측정은 `measure-latency.sh` · `trace-latency.sh` 를 그대로 다시 돌린다 — 부하는 기본 배정이라 격리 CPU 에 올라가지 않고, 요약 표의 `iso` 열이 격리 CPU 를 `rt` 로 표시한다.
+
+### 6-4. 메모리 정책 적용 📋
+
+스크립트 = [`deploy/rt-target/setup-3-memory.sh`](../../deploy/rt-target/setup-3-memory.sh) — 재부팅 없이 적용된다. 디스크 스왑을 끄고(`/etc/fstab` 의 스왑 줄을 주석으로 · `/swap.img` 삭제) zram 을 켠다(`systemd-zram-generator` · 메모리의 1/4 · 상한 4 GiB · zstd). 격리 측정 뒤에 적용해서, 격리와 메모리 정책의 효과를 따로 본다.
 
 ---
 
