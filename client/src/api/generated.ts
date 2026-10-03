@@ -1140,11 +1140,22 @@ export interface components {
              */
             failure?: string | null;
             /**
+             * @description The fleet takes overrides now: the solution runs and its start has
+             *     finished (ADR-084). Until then a write is refused `fleet_not_ready`, and
+             *     the console disables the switch saying it waits for the fleet.
+             */
+            fleet_ready: boolean;
+            /**
              * @description The solution runs and its fleet has not answered for the latest change.
              *     A solution that is not running has no fleet to be behind: its next start
              *     carries the layer.
              */
             pending: boolean;
+            /**
+             * @description The solution runs. A solution that does not has no start to wait for,
+             *     so the console does not re-read while it is not ready.
+             */
+            running: boolean;
         };
         /** @description Detail response — the pack plus its steps in ascending `sequence`. */
         PackDetail: {

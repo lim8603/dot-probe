@@ -29,6 +29,8 @@ export interface MapObjectPopupProps {
   design: boolean;
   override?: SolutionOverride;
   canWrite: boolean;
+  /** Why the switch cannot be used, when `canWrite` is false; see `OverrideSwitch`. */
+  blockedReason?: string;
   busy?: boolean;
   onClose: () => void;
   onToggle: (enabled: boolean) => void;
@@ -45,6 +47,7 @@ export default function MapObjectPopup({
   design,
   override,
   canWrite,
+  blockedReason,
   busy = false,
   onClose,
   onToggle,
@@ -116,6 +119,7 @@ export default function MapObjectPopup({
           design={design}
           override={override}
           canWrite={canWrite}
+          blockedReason={blockedReason}
           busy={busy}
           onToggle={onToggle}
           onSetReason={onSetReason}

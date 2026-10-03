@@ -347,6 +347,7 @@
     "zoneTaxonomy": "분류: {{taxonomy}}",
     "portLevel": "{{level}}단",
     "robotNeedsSerial": "시리얼이 없는 로봇은 끄고 켤 수 없습니다.",
+    "waitingForFleet": "관제 준비를 기다리는 중입니다.",
     "unavailable": "비가용",
     "robotNote": "발행된 오더는 못 막습니다 — 새 작업 할당부터 제외됩니다.",
     "offListTitle": "지금 꺼진 것",

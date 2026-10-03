@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { apiClient } from '../../api/client';
 import type { components } from '../../api/generated';
+import { ApiError } from '../../api/types';
 
 export type SolutionOverride = components['schemas']['SolutionOverride'];
 /** Whether the running Fleet acts on the saved overrides yet. */
@@ -116,12 +117,54 @@ export function nextDeliveryRead(
 }
 
 /**
- * Whether the delivery state has to be re-read on a timer: while Fleet is behind, and while the
- * state is unknown. A layer Fleet already has changes only through a write, which re-reads on its
- * own.
+ * Whether the delivery state has to be re-read on a timer: while Fleet is behind, while the state
+ * is unknown, and while a running solution's start has not finished, so the switch comes back once
+ * Fleet has taken it. A stopped solution has no start to wait for. A layer Fleet already has
+ * changes only through a write, which re-reads on its own.
  */
 export function pollsDelivery(read: DeliveryRead): boolean {
-  return read.unknown || read.delivery?.pending === true;
+  const starting = read.delivery?.running === true && read.delivery.fleet_ready === false;
+  return read.unknown || read.delivery?.pending === true || starting;
+}
+
+/**
+ * Whether Fleet takes overrides now: the solution runs and its start has finished (ADR-084). Only
+ * an answer saying otherwise blocks; before the first answer the server is the guard.
+ */
+export function fleetReady(read: DeliveryRead): boolean {
+  return read.delivery?.fleet_ready !== false;
+}
+
+/** The server refused a write because Fleet has not taken the solution's start (ADR-084). */
+export function isFleetNotReady(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.problem?.reason_code === 'fleet_not_ready'
+  );
+}
+
+/** Folds a `fleet_not_ready` refusal in: the switch waits until a read says Fleet is ready. */
+export function withFleetNotReady(read: DeliveryRead): DeliveryRead {
+  return {
+    ...read,
+    delivery: { ...(read.delivery ?? { pending: false, running: true }), fleet_ready: false },
+  };
+}
+
+/**
+ * The `fleet` locale key saying why the override switch cannot be used, or `null`.
+ *
+ * Permission comes first: a seat that may never toggle is told so, not that Fleet is starting.
+ * Waiting for Fleet is a state, not a permission, so the switch stays visible and disabled.
+ */
+export function overrideBlockKey(
+  canOverride: boolean,
+  ready: boolean,
+): 'override.needManager' | 'override.waitingForFleet' | null {
+  if (!canOverride) return 'override.needManager';
+  if (!ready) return 'override.waitingForFleet';
+  return null;
 }
 
 /** Whether a write for this object is in flight, so only its toggle is locked. */
@@ -163,6 +206,11 @@ export interface SolutionOverridesState {
   delivery: OverrideDelivery | null;
   /** The latest delivery read failed; the screen must not read `delivery` as current. */
   deliveryUnknown: boolean;
+  /**
+   * Fleet takes overrides now (ADR-084). Until then the switch is disabled, saying it waits for
+   * Fleet, and a write the server refuses for it turns this off.
+   */
+  fleetReady: boolean;
   /** Creates or updates an override. */
   set: (kind: OverrideKind, objectId: string, enabled: boolean, reason?: string) => Promise<boolean>;
   /** Deletes the override, which is how the design value returns (there is no separate verb). */
@@ -257,6 +305,10 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
         return true;
       } catch (e) {
         setWriteError(e instanceof Error ? e.message : String(e));
+        if (isFleetNotReady(e)) {
+          setDeliveryRead(withFleetNotReady);
+          void fetchDelivery();
+        }
         return false;
       } finally {
         setPending((current) => {
@@ -306,6 +358,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
     writeError,
     delivery: deliveryRead.delivery,
     deliveryUnknown: deliveryRead.unknown,
+    fleetReady: fleetReady(deliveryRead),
     set,
     clear,
     reload: useCallback(() => fetchRows(), [fetchRows]),

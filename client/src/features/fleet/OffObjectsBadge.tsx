@@ -10,7 +10,7 @@
  */
 import { useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, Box, Divider, Paper, Popover, Stack, Typography, Button } from '@mui/material';
+import { Alert, Box, Divider, Paper, Popover, Stack, Typography, Button, Tooltip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
@@ -29,6 +29,11 @@ export interface OffObjectsBadgeProps {
   rows: readonly SolutionOverride[];
   /** Manager and above; gates each row's revert button (every role can read). */
   canWrite: boolean;
+  /**
+   * Set while Fleet has not taken the solution's start (ADR-084): the revert buttons stay visible
+   * but disabled, with this as the reason.
+   */
+  waitingReason?: string;
   /** Display name of an object, supplied by the owner of the map overlays. */
   nameOf: (kind: OverrideKind, objectId: string) => string | null;
   onRevert: (kind: OverrideKind, objectId: string) => void;
@@ -59,6 +64,7 @@ function subscribeToDom(onChange: () => void) {
 export default function OffObjectsBadge({
   rows,
   canWrite,
+  waitingReason,
   nameOf,
   onRevert,
   onPick,
@@ -229,13 +235,19 @@ export default function OffObjectsBadge({
                     {nameOf(row.kind as OverrideKind, row.object_id) ?? row.object_id}
                   </Typography>
                   {canWrite && (
-                    <Button
-                      variant="text"
-                      onClick={() => onRevert(row.kind as OverrideKind, row.object_id)}
-                      sx={{ fontSize: fs.help, px: 0.5, minWidth: 0, flex: 'none' }}
-                    >
-                      {t('override.revert')}
-                    </Button>
+                    <Tooltip title={waitingReason ?? ''} placement="top">
+                      {/* Disabled elements fire no events, so the Tooltip needs a wrapping span. */}
+                      <Box component="span" sx={{ display: 'inline-flex', flex: 'none' }}>
+                        <Button
+                          variant="text"
+                          disabled={Boolean(waitingReason)}
+                          onClick={() => onRevert(row.kind as OverrideKind, row.object_id)}
+                          sx={{ fontSize: fs.help, px: 0.5, minWidth: 0 }}
+                        >
+                          {t('override.revert')}
+                        </Button>
+                      </Box>
+                    </Tooltip>
                   )}
                 </Stack>
                 {row.reason && (

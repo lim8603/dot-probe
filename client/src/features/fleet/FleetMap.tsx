@@ -41,6 +41,7 @@ import { useMapBackground } from '../layout/useMapBackground';
 import {
   effectiveEnabled,
   isOverridePending,
+  overrideBlockKey,
   type OverrideKind,
   overrideOf,
   useSolutionOverrides,
@@ -254,6 +255,9 @@ export default function FleetMap({
   } | null>(null);
   const picked = objectPick && objectPick.solution === solutionId ? objectPick.sel : null;
   const canOverride = usePermission('fleet:override');
+  // Permission first, then Fleet having taken the start (ADR-084): a state, so the switch stays
+  // visible and says why it is disabled.
+  const overrideBlock = overrideBlockKey(canOverride, overrides.fleetReady);
 
   /**
    * Effective enabled state: **the override if present, otherwise the design value** (ADR-068).
@@ -706,7 +710,8 @@ export default function FleetMap({
               )}
               design={objectCard.design}
               override={overrideOf(overrides.map, objectCard.kind, objectCard.id)}
-              canWrite={canOverride}
+              canWrite={overrideBlock === null}
+              blockedReason={overrideBlock ? t(overrideBlock) : undefined}
               busy={isOverridePending(overrides.pending, objectCard.kind, objectCard.id)}
               onClose={() => setObjectPick(null)}
               onToggle={(next) => void overrides.set(objectCard.kind, objectCard.id, next)}
@@ -746,9 +751,13 @@ export default function FleetMap({
                   ? overrideOf(overrides.map, 'robot', selectedRobot.serialNumber)
                   : undefined
               }
-              canOverride={canOverride && Boolean(selectedRobot.serialNumber)}
+              canOverride={overrideBlock === null && Boolean(selectedRobot.serialNumber)}
               overrideBlockedReason={
-                selectedRobot.serialNumber ? undefined : t('override.robotNeedsSerial')
+                !selectedRobot.serialNumber
+                  ? t('override.robotNeedsSerial')
+                  : overrideBlock
+                    ? t(overrideBlock)
+                    : undefined
               }
               overrideBusy={
                 selectedRobot.serialNumber
@@ -781,6 +790,9 @@ export default function FleetMap({
         delivery={overrides.delivery}
         deliveryUnknown={overrides.deliveryUnknown}
         canWrite={canOverride}
+        waitingReason={
+          overrideBlock === 'override.waitingForFleet' ? t('override.waitingForFleet') : undefined
+        }
         nameOf={overrideName}
         onRevert={(kind, objectId) => void overrides.clear(kind, objectId)}
         onPick={(kind, objectId) => {

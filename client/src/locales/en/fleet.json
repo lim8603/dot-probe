@@ -347,6 +347,7 @@
     "zoneTaxonomy": "Taxonomy: {{taxonomy}}",
     "portLevel": "Level {{level}}",
     "robotNeedsSerial": "A robot with no serial number cannot be switched off.",
+    "waitingForFleet": "Waiting for Fleet to be ready.",
     "unavailable": "Unavailable",
     "robotNote": "Orders already published are not recalled — this excludes it from new assignments.",
     "offListTitle": "Switched off now",

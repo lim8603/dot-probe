@@ -7,11 +7,16 @@ import { describe, expect, it } from 'vitest';
 import ko from '../../locales/ko/fleet.json';
 import en from '../../locales/en/fleet.json';
 import zh from '../../locales/zh/fleet.json';
+import { ApiError } from '../../api/types';
 import {
   type DeliveryRead,
   deliveryReasonKey,
   effectiveEnabled,
+  fleetReady,
+  isFleetNotReady,
   isOverridePending,
+  overrideBlockKey,
+  withFleetNotReady,
   NO_DELIVERY_READ,
   nextDeliveryRead,
   type OverrideDelivery,
@@ -34,20 +39,20 @@ function row(kind: string, objectId: string, enabled: boolean): SolutionOverride
 describe('deliveryReasonKey', () => {
   it('says nothing while Fleet has the saved overrides', () => {
     expect(deliveryReasonKey(null)).toBeNull();
-    expect(deliveryReasonKey({ pending: false, failure: 'unreachable' })).toBeNull();
+    expect(deliveryReasonKey({ fleet_ready: true, running: true, pending: false, failure: 'unreachable' })).toBeNull();
   });
 
   it('names why Fleet is behind, in words the locale has', () => {
     for (const failure of ['unreachable', 'refused', 'no_fleet'] as const) {
-      const key = deliveryReasonKey({ pending: true, failure });
+      const key = deliveryReasonKey({ fleet_ready: true, running: true, pending: true, failure });
       expect(key).toBe(`override.delivery.${failure}`);
       expect(ko.override.delivery[failure]).toBeTruthy();
     }
   });
 
   it('reads a pending send with no failure, or an unknown one, as still sending', () => {
-    expect(deliveryReasonKey({ pending: true })).toBe('override.delivery.sending');
-    expect(deliveryReasonKey({ pending: true, failure: 'later_reason' })).toBe(
+    expect(deliveryReasonKey({ fleet_ready: true, running: true, pending: true })).toBe('override.delivery.sending');
+    expect(deliveryReasonKey({ fleet_ready: true, running: true, pending: true, failure: 'later_reason' })).toBe(
       'override.delivery.sending',
     );
   });
@@ -68,7 +73,7 @@ describe('delivery reads', () => {
   // One failed read in the middle of a backlog must neither look applied nor stop the re-reads,
   // or a recovered server would never be asked again.
   it('keeps warning and polling through a failed read until Fleet confirms', () => {
-    const reads = readAll([{ pending: true }, undefined, { pending: true }, { pending: false }]);
+    const reads = readAll([{ fleet_ready: true, running: true, pending: true }, undefined, { fleet_ready: true, running: true, pending: true }, { fleet_ready: true, running: true, pending: false }]);
     const warned = reads.map((r) => deliveryReasonKey(r.delivery, r.unknown) !== null);
     const polled = reads.map(pollsDelivery);
     expect(warned).toEqual([true, true, true, false]);
@@ -76,14 +81,14 @@ describe('delivery reads', () => {
   });
 
   it('reads a failed read as unknown, not as the last answer', () => {
-    const [, failed] = readAll([{ pending: true, failure: 'unreachable' }, undefined]);
+    const [, failed] = readAll([{ fleet_ready: true, running: true, pending: true, failure: 'unreachable' }, undefined]);
     expect(deliveryReasonKey(failed.delivery, failed.unknown)).toBe('override.delivery.unknown');
   });
 
   // A write is followed by a read; if that read fails, the earlier "applied" no longer covers
   // the new layer.
   it('does not trust an earlier confirmation once a read fails', () => {
-    const [, failed] = readAll([{ pending: false }, undefined]);
+    const [, failed] = readAll([{ fleet_ready: true, running: true, pending: false }, undefined]);
     expect(deliveryReasonKey(failed.delivery, failed.unknown)).not.toBeNull();
     expect(pollsDelivery(failed)).toBe(true);
   });
@@ -159,5 +164,55 @@ describe('isOverridePending', () => {
     expect(isOverridePending(pending, 'link', 'L1')).toBe(true);
     expect(isOverridePending(pending, 'link', 'L2')).toBe(false);
     expect(isOverridePending(pending, 'node', 'L1')).toBe(false);
+  });
+});
+
+// ADR-084: until Fleet has taken the solution's start the switch is disabled with a reason, the
+// state is re-read until it is ready, and the server's refusal for it reads the same way.
+describe('waiting for Fleet', () => {
+  const read = (fleet_ready: boolean, running = true): DeliveryRead => ({
+    delivery: { fleet_ready, running, pending: false },
+    unknown: false,
+  });
+
+  it('disables the switch, saying it waits for Fleet, until a read says Fleet is ready', () => {
+    expect(fleetReady(read(false))).toBe(false);
+    expect(overrideBlockKey(true, fleetReady(read(false)))).toBe('override.waitingForFleet');
+    expect(pollsDelivery(read(false))).toBe(true);
+    expect(fleetReady(read(true))).toBe(true);
+    expect(overrideBlockKey(true, fleetReady(read(true)))).toBeNull();
+    expect(pollsDelivery(read(true))).toBe(false);
+  });
+
+  it('does not re-read a stopped solution, which has no start to wait for', () => {
+    expect(fleetReady(read(false, false))).toBe(false);
+    expect(pollsDelivery(read(false, false))).toBe(false);
+    expect(pollsDelivery(read(false, true))).toBe(true);
+  });
+
+  it('names a missing permission before a fleet that is starting', () => {
+    expect(overrideBlockKey(false, false)).toBe('override.needManager');
+    expect(overrideBlockKey(false, true)).toBe('override.needManager');
+  });
+
+  it('reads the server refusing a write for it the same way', () => {
+    const refused = new ApiError(409, 'the fleet is not ready', {
+      reason_code: 'fleet_not_ready',
+      reason_params: {},
+    });
+    expect(isFleetNotReady(refused)).toBe(true);
+    expect(isFleetNotReady(new ApiError(409, 'other', { reason_code: 'fleet_busy' }))).toBe(false);
+    expect(isFleetNotReady(new Error('fleet_not_ready'))).toBe(false);
+    for (const before of [NO_DELIVERY_READ, read(true)]) {
+      const after = withFleetNotReady(before);
+      expect(fleetReady(after)).toBe(false);
+      expect(overrideBlockKey(true, fleetReady(after))).toBe('override.waitingForFleet');
+    }
+  });
+
+  it('has the waiting wording in every locale', () => {
+    for (const locale of [ko, en, zh]) {
+      expect((locale.override as Record<string, unknown>).waitingForFleet).toBeTruthy();
+    }
   });
 });

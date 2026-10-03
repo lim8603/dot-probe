@@ -347,6 +347,7 @@
     "zoneTaxonomy": "分类：{{taxonomy}}",
     "portLevel": "第 {{level}} 层",
     "robotNeedsSerial": "没有序列号的机器人无法停用。",
+    "waitingForFleet": "正在等待管控就绪。",
     "unavailable": "不可用",
     "robotNote": "已下发的订单不会撤回 —— 仅从新的任务分配中排除。",
     "offListTitle": "当前停用",
