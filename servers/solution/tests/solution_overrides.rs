@@ -18,6 +18,10 @@
 //!    since they are not layout objects).
 //! 6. **A change the fleet missed is shown and sent again** until the fleet
 //!    answers.
+//! 7. **Only while the fleet has taken the start** (ADR-084): a live solution
+//!    that is stopped, or whose start has not finished, is refused
+//!    `fleet_not_ready`; the start opens a session before its `InitFleet`, every
+//!    send carries it, and a send the fleet refuses as stale is not delivery.
 //!
 //! Skips without `TEST_DATABASE_URL` (the same gate as `crud.rs`).
 //!
@@ -71,6 +75,26 @@ fn uri(id: &str, kind: &str, object_id: &str) -> String {
     format!("/api/v1/solutions/{id}/overrides/{kind}/{object_id}")
 }
 
+/// Marks a live solution running with no fleet configured: there is nowhere to
+/// send, so its overrides are taken and its next start carries them.
+async fn run_without_fleet(fx: &Fixture, id: &str) {
+    sqlx::query("UPDATE solutions SET state = 'Running(Live)' WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&fx.pool)
+        .await
+        .expect("running");
+}
+
+/// Asserts a write was refused because the fleet has not taken the start.
+fn assert_not_ready(status: StatusCode, body: &Value) {
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(
+        body["reason_code"],
+        json!("fleet_not_ready"),
+        "body = {body}"
+    );
+}
+
 /// Rules 1 and 3: **live only, and deleting restores the design value.**
 ///
 /// A refusal on a draft must say **where the value is changed instead**: "not
@@ -96,6 +120,18 @@ async fn overrides_are_a_live_surface_and_deleting_one_restores_the_design() {
     );
 
     promote(&fx, &id).await;
+
+    // A live solution that is not running has no fleet to take the change: the
+    // write would reach whatever solution its fleet serves now (rule 7).
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &uri(&id, "node", &node),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_not_ready(status, &body);
+    run_without_fleet(&fx, &id).await;
 
     // 2. Stands on a live solution. The reason is optional; the server fills in who
     //    and when.
@@ -188,6 +224,7 @@ async fn turning_things_off_needs_a_manager() {
     let Some(fx) = fixture().await else { return };
     let (_, id) = seed_solution(&fx, "ovr-rbac").await;
     promote(&fx, &id).await;
+    run_without_fleet(&fx, &id).await;
     let link = Uuid::new_v4().to_string();
 
     let operator = role_token(&fx, "ovr-op", "Operator").await;
@@ -338,10 +375,17 @@ async fn overrides_follow_the_site_across_a_re_promotion() {
     )
     .await;
     promote(&fx, &first).await;
+    run_without_fleet(&fx, &first).await;
 
     turn_off(&fx, &first, "node", "N-keep", "repair").await;
     turn_off(&fx, &first, "node", "N-gone", "floor repair").await;
     turn_off(&fx, &first, "robot", "SN-T1", "battery swap").await;
+    // Switching live needs the current live stopped.
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
+        .bind(&first)
+        .execute(&fx.pool)
+        .await
+        .expect("stopped");
 
     // The next live on the same background is a clone. The clone copies the
     // overlay as is, so object ids survive; N-gone is removed in that draft (with its
@@ -430,8 +474,8 @@ async fn overrides_follow_the_site_across_a_re_promotion() {
     );
 }
 
-/// A live solution running on a stand-in fleet of its own.
-async fn running_on_stand_in(fx: &Fixture) -> (String, common::stand_in_fleet::StandIn) {
+/// A stopped live solution on a stand-in fleet of its own.
+async fn live_on_stand_in(fx: &Fixture) -> (String, common::stand_in_fleet::StandIn) {
     let (_, id) = seed_solution(fx, "ovr-deliver").await;
     promote(fx, &id).await;
     let (fleet, url) = common::stand_in_fleet::spawn_fleet().await;
@@ -442,16 +486,41 @@ async fn running_on_stand_in(fx: &Fixture) -> (String, common::stand_in_fleet::S
         .execute(&fx.pool)
         .await
         .expect("fleet install");
-    sqlx::query(
-        "UPDATE solutions SET fleet_sw_instance_id = $2, state = 'Running(Live)'
-          WHERE id = $1::uuid",
-    )
-    .bind(&id)
-    .bind(install)
-    .execute(&fx.pool)
-    .await
-    .expect("running live");
+    sqlx::query("UPDATE solutions SET fleet_sw_instance_id = $2 WHERE id = $1::uuid")
+        .bind(&id)
+        .bind(install)
+        .execute(&fx.pool)
+        .await
+        .expect("fleet chosen");
     (id, fleet)
+}
+
+/// A live solution running on a stand-in fleet of its own that has taken its
+/// start.
+async fn running_on_stand_in(fx: &Fixture) -> (String, common::stand_in_fleet::StandIn) {
+    let (id, fleet) = live_on_stand_in(fx).await;
+    run_without_fleet(fx, &id).await;
+    commission(fx, &id).await;
+    (id, fleet)
+}
+
+/// The start's `InitFleet`, the way a start or a booted fleet's hand-over
+/// sends it.
+async fn commission(fx: &Fixture, id: &str) {
+    probe_solution_server::fleet_client::commission_robots(&fx.pool, id.parse().unwrap())
+        .await
+        .expect("the start's InitFleet");
+}
+
+/// The solution's recorded fleet session: (session id, ready).
+async fn session_row(fx: &Fixture, id: &str) -> Option<(Option<Uuid>, bool)> {
+    sqlx::query_as(
+        "SELECT session_id, ready_at IS NOT NULL FROM fleet_sessions WHERE solution_id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_optional(&fx.pool)
+    .await
+    .expect("session row")
 }
 
 /// `GET …/overrides/delivery`.
@@ -639,4 +708,199 @@ async fn one_fleet_that_never_answers_does_not_hold_the_others_back() {
     let silent = delivery_of(&fx, &first).await;
     assert_eq!(silent["pending"], json!(true), "{silent}");
     assert_eq!(silent["failure"], json!("unreachable"), "{silent}");
+}
+
+/// Rule 7: **a live solution takes overrides only once its fleet has taken the
+/// start.** Stopped, or running before its start has finished, a write is
+/// refused `fleet_not_ready`, so it never reaches a fleet serving another
+/// solution. The start opens a session before its `InitFleet`, and every send
+/// after it, the stop included, carries that session.
+#[tokio::test]
+async fn overrides_wait_for_the_fleet_to_take_the_start() {
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = live_on_stand_in(&fx).await;
+    let link = Uuid::new_v4().to_string();
+    let put = async || {
+        send(
+            &fx.app,
+            "PUT",
+            &uri(&id, "link", &link),
+            Some(json!({ "enabled": false })),
+        )
+        .await
+    };
+
+    // Stopped: the write is refused, with no race involved.
+    let (status, body) = put().await;
+    assert_not_ready(status, &body);
+    assert_eq!(delivery_of(&fx, &id).await["fleet_ready"], json!(false));
+
+    // Running, but no start has finished: refused too, and so is a start whose
+    // InitFleet is still under way.
+    run_without_fleet(&fx, &id).await;
+    let (status, body) = put().await;
+    assert_not_ready(status, &body);
+    probe_solution_server::fleet_session::open(&fx.pool, id.parse().unwrap(), Some(Uuid::new_v4()))
+        .await
+        .unwrap();
+    let (status, body) = put().await;
+    assert_not_ready(status, &body);
+    // Nor does a retry send a layer it finds behind: the start carries it. (Its
+    // own retry, not the worker's round, which reaches the other tests'
+    // solutions as well.)
+    sqlx::query(
+        "INSERT INTO solution_override_delivery (solution_id, generation) VALUES ($1::uuid, 1)
+         ON CONFLICT (solution_id) DO UPDATE SET generation = 1",
+    )
+    .bind(&id)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let sent = probe_solution_server::fleet_client::sync_overrides(&fx.pool, id.parse().unwrap())
+        .await
+        .expect("no send, no error");
+    assert!(sent.is_none());
+    assert!(
+        fleet.heard().is_empty(),
+        "nothing was sent: {:?}",
+        fleet.heard()
+    );
+
+    // A real start: the session opens before the InitFleet, which carries it.
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/start"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "start: {body}");
+    let heard = fleet.heard();
+    let at = |what: &str| heard.iter().position(|h| *h == format!("{what} {id}"));
+    assert!(
+        at("open").is_some() && at("open") < at("init"),
+        "OpenSession, then InitFleet: {heard:?}"
+    );
+    let opened = fleet.opened();
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert_eq!(
+        fleet.sessions_of("init"),
+        opened,
+        "the start carries its session"
+    );
+    assert_eq!(
+        session_row(&fx, &id).await,
+        Some((Some(opened[0].parse().unwrap()), true)),
+        "recorded, and ready once the InitFleet finished"
+    );
+    assert_eq!(delivery_of(&fx, &id).await["fleet_ready"], json!(true));
+
+    // Taken now, and the sync carries the session.
+    let (status, body) = put().await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    // Every sync carries it; a worker round another test runs may add one.
+    let syncs = fleet.sessions_of("sync");
+    assert!(
+        !syncs.is_empty() && syncs.iter().all(|s| *s == opened[0]),
+        "{syncs:?}"
+    );
+
+    // The stop carries it as well, and a fleet that let the solution go ends it.
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/stop"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "stop: {body}");
+    assert_eq!(fleet.sessions_of("shutdown"), opened);
+    assert_eq!(
+        session_row(&fx, &id).await,
+        None,
+        "the session ended with the stop"
+    );
+    let (status, body) = put().await;
+    assert_not_ready(status, &body);
+}
+
+/// Rule 7: **a send the fleet refuses as stale is not delivery.** The fleet has
+/// moved on to another session (it restarted, or another solution took it
+/// over): the change is recorded as refused, never delivered, the session is
+/// over, and further writes wait for the next start, which carries the layer.
+#[tokio::test]
+async fn a_send_refused_as_stale_is_not_delivery_and_ends_the_session() {
+    use common::stand_in_fleet::Answer;
+
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = running_on_stand_in(&fx).await;
+    let uuid = Uuid::parse_str(&id).unwrap();
+    assert!(session_row(&fx, &id).await.is_some());
+
+    fleet.answer(Answer::Stale);
+    cut_link(&fx, &id, &Uuid::new_v4().to_string()).await;
+    let state = delivery_of(&fx, &id).await;
+    assert_eq!(state["pending"], json!(true), "not delivered: {state}");
+    assert_eq!(state["failure"], json!("refused"), "{state}");
+    assert_eq!(state["fleet_ready"], json!(false), "{state}");
+    let (generation, delivered): (i64, i64) = sqlx::query_as(
+        "SELECT generation, delivered FROM solution_override_delivery WHERE solution_id = $1",
+    )
+    .bind(uuid)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert!(delivered < generation, "{delivered} < {generation}");
+    assert_eq!(session_row(&fx, &id).await, None, "the session is over");
+
+    // Nothing more is sent in the session that ended, and writes wait.
+    let sends = fleet.sessions_of("sync").len();
+    let sent = probe_solution_server::fleet_client::sync_overrides(&fx.pool, uuid)
+        .await
+        .expect("no send, no error");
+    assert!(sent.is_none());
+    assert_eq!(
+        fleet.sessions_of("sync").len(),
+        sends,
+        "a retry waits for a start"
+    );
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &uri(&id, "link", &Uuid::new_v4().to_string()),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_not_ready(status, &body);
+
+    // The next hand-over opens a new session and carries the layer.
+    fleet.answer(Answer::Applies);
+    commission(&fx, &id).await;
+    let state = delivery_of(&fx, &id).await;
+    assert_eq!(state["pending"], json!(false), "{state}");
+    assert_eq!(state["fleet_ready"], json!(true), "{state}");
+    assert_eq!(fleet.opened().len(), 2);
+}
+
+/// A fleet older than sessions (`OpenSession` unknown) is worked with as
+/// before: the start goes without a session, and so do the syncs.
+#[tokio::test]
+async fn a_fleet_older_than_sessions_is_worked_with_as_before() {
+    use common::stand_in_fleet::Sessions;
+
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = live_on_stand_in(&fx).await;
+    fleet.sessions(Sessions::Unknown);
+    run_without_fleet(&fx, &id).await;
+    commission(&fx, &id).await;
+    assert_eq!(session_row(&fx, &id).await, Some((None, true)));
+    cut_link(&fx, &id, &Uuid::new_v4().to_string()).await;
+    assert_eq!(fleet.sessions_of("init"), vec![String::new()]);
+    assert_eq!(fleet.sessions_of("sync"), vec![String::new()]);
+    assert_eq!(delivery_of(&fx, &id).await["pending"], json!(false));
 }

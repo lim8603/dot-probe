@@ -2191,7 +2191,9 @@
         "type": "object",
         "description": "Whether the fleet has this solution's live layer, as the fleet console shows it.",
         "required": [
-          "pending"
+          "pending",
+          "fleet_ready",
+          "running"
         ],
         "properties": {
           "attempted_at": {
@@ -2209,9 +2211,17 @@
             ],
             "description": "Why the last send failed, while pending: `unreachable`, `refused` or\n`no_fleet`. `null` while no send has failed yet."
           },
+          "fleet_ready": {
+            "type": "boolean",
+            "description": "The fleet takes overrides now: the solution runs and its start has\nfinished (ADR-084). Until then a write is refused `fleet_not_ready`, and\nthe console disables the switch saying it waits for the fleet."
+          },
           "pending": {
             "type": "boolean",
             "description": "The solution runs and its fleet has not answered for the latest change.\nA solution that is not running has no fleet to be behind: its next start\ncarries the layer."
+          },
+          "running": {
+            "type": "boolean",
+            "description": "The solution runs. A solution that does not has no start to wait for,\nso the console does not re-read while it is not ready."
           }
         }
       },

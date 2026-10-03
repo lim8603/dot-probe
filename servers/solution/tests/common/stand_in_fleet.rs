@@ -18,8 +18,21 @@ pub enum Answer {
     Unavailable,
     /// The fleet answers with a refusal.
     Refuses,
+    /// The fleet refuses the session as over (ADR-084).
+    Stale,
     /// The call is taken and never answered.
     Mute,
+}
+
+/// Whether the stand-in opens service sessions (ADR-084).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code, reason = "each test binary uses some of the modes")]
+pub enum Sessions {
+    /// It opens one per `OpenSession`.
+    #[default]
+    Opens,
+    /// A fleet older than sessions: `OpenSession` is `UNIMPLEMENTED`.
+    Unknown,
 }
 
 /// How the stand-in answers a software update's outcome.
@@ -41,6 +54,9 @@ pub struct StandIn {
     answer: Arc<Mutex<Answer>>,
     updates: Arc<Mutex<Updates>>,
     tickets: Arc<Mutex<Vec<(String, String)>>>,
+    sessions: Arc<Mutex<Sessions>>,
+    opened: Arc<Mutex<Vec<String>>>,
+    carried: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -57,6 +73,35 @@ impl StandIn {
     /// Change how software-update outcomes are answered from now on.
     pub fn updates(&self, updates: Updates) {
         *self.updates.lock().unwrap() = updates;
+    }
+
+    /// Change whether the stand-in opens sessions from now on.
+    pub fn sessions(&self, sessions: Sessions) {
+        *self.sessions.lock().unwrap() = sessions;
+    }
+
+    /// The session ids opened, in order.
+    pub fn opened(&self) -> Vec<String> {
+        self.opened.lock().unwrap().clone()
+    }
+
+    /// The session ids the calls named `rpc` (`init`, `sync`, `shutdown`)
+    /// carried, in order; empty strings for calls sent without one.
+    pub fn sessions_of(&self, rpc: &str) -> Vec<String> {
+        self.carried
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(r, _)| r == rpc)
+            .map(|(_, s)| s.clone())
+            .collect()
+    }
+
+    fn carry(&self, rpc: &str, envelope: Option<&probe_proto::common::MessageEnvelope>) {
+        self.carried.lock().unwrap().push((
+            rpc.to_owned(),
+            envelope.map(|e| e.session_id.clone()).unwrap_or_default(),
+        ));
     }
 
     /// The software-update outcomes heard, as `installed <serial> <release>` or
@@ -111,11 +156,30 @@ impl StandIn {
 
 #[tonic::async_trait]
 impl FleetService for StandIn {
+    async fn open_session(
+        &self,
+        request: Request<pb::OpenSessionRequest>,
+    ) -> Result<Response<pb::OpenSessionResponse>, Status> {
+        if *self.sessions.lock().unwrap() == Sessions::Unknown {
+            return Err(Status::unimplemented(
+                "stand-in fleet is older than sessions",
+            ));
+        }
+        let session = uuid::Uuid::new_v4().to_string();
+        self.note("open", &request.into_inner().solution_id);
+        self.opened.lock().unwrap().push(session.clone());
+        Ok(Response::new(pb::OpenSessionResponse {
+            envelope: None,
+            session_id: session,
+        }))
+    }
+
     async fn init_fleet(
         &self,
         request: Request<pb::InitFleetRequest>,
     ) -> Result<Response<pb::InitFleetResponse>, Status> {
         let request = request.into_inner();
+        self.carry("init", request.envelope.as_ref());
         let id = request.solution_id;
         self.note("init", &id);
         self.note(
@@ -134,7 +198,9 @@ impl FleetService for StandIn {
         &self,
         request: Request<pb::ShutdownFleetRequest>,
     ) -> Result<Response<pb::ShutdownFleetResponse>, Status> {
-        self.note("shutdown", &request.into_inner().fleet_id);
+        let request = request.into_inner();
+        self.carry("shutdown", request.envelope.as_ref());
+        self.note("shutdown", &request.fleet_id);
         Ok(Response::new(pb::ShutdownFleetResponse {
             envelope: None,
             success: true,
@@ -153,9 +219,15 @@ impl FleetService for StandIn {
             Answer::Applies => {}
             Answer::Unavailable => return Err(Status::unavailable("stand-in fleet is down")),
             Answer::Refuses => return Err(Status::failed_precondition("stand-in fleet refuses")),
+            Answer::Stale => {
+                return Err(Status::failed_precondition(
+                    "stale_session: session is not the fleet's current session",
+                ));
+            }
             Answer::Mute => std::future::pending::<()>().await,
         }
         let request = request.into_inner();
+        self.carry("sync", request.envelope.as_ref());
         self.note("sync", &request.fleet_id);
         // The live layer as `overrides {solution} kind:id=on|off,…`, so a test
         // can tell which layer reached the fleet.

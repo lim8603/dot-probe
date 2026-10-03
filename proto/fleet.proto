@@ -9,6 +9,23 @@ import "order.proto";
 // Consumer: Solution Management Server
 
 service FleetService {
+  // Open a service session (ADR-084). The fleet issues a new session id and
+  // remembers it as its current session; a new session closes the one before.
+  // Refused FAILED_PRECONDITION while the previous solution is still stopping.
+  //
+  // Session rule: InitFleet, SyncFleet and ShutdownFleet carry the id in
+  // `envelope.session_id`, and the fleet takes only its current session's id
+  // (equal, not greater). Any other id is refused FAILED_PRECONDITION with the
+  // `stale_session` token in the message, and nothing of the request is applied:
+  // the sender records a refusal, not a delivery. A session ends with a new
+  // session, with a stop, and with a fleet restart (sessions live in memory).
+  // SyncFleet is taken only once the session's InitFleet has finished; before
+  // that it is refused with the `session_not_ready` token. The software-update
+  // outcomes are not session-checked: their hold ticket names what they close.
+  // An empty `session_id` is taken the way it was before sessions, with a
+  // warning, for one release (mixed versions).
+  rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse);
+
   // Fleet start/stop (called by Solution Server)
   rpc InitFleet(InitFleetRequest) returns (InitFleetResponse);
   rpc ShutdownFleet(ShutdownFleetRequest) returns (ShutdownFleetResponse);
@@ -110,8 +127,25 @@ enum StopMode {
   IMMEDIATE = 1;  // Stop at once in the fastest safe state
 }
 
+// ── Service session (ADR-084) ───────────────────────────────────────
+
+message OpenSessionRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The solution the session serves.
+  string solution_id = 2;
+}
+
+message OpenSessionResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // The new session's id (UUID), to carry in `envelope.session_id`.
+  string session_id = 2;
+}
+
 // ── Fleet Start/Stop ────────────────────────────────────────────────
 
+// The session's first InitFleet installs its live layer and generation whatever
+// came before; a later InitFleet in the same session is ordered by generation
+// like SyncFleet. Refused `stale_session` outside the current session.
 message InitFleetRequest {
   probe.common.MessageEnvelope envelope = 1;
   string solution_id = 2;
@@ -134,7 +168,8 @@ message InitFleetRequest {
   // still under repair. Empty = the site runs on design values.
   repeated ObjectOverride overrides = 10;
   // The sender's change count of that layer (see `OverrideSet.generation`). The
-  // hand-over installs the layer whatever came before, and the count with it.
+  // session's first hand-over installs the layer whatever came before, and the
+  // count with it.
   uint64 overrides_generation = 11;
 }
 
@@ -157,9 +192,10 @@ message ObjectOverride {
 message OverrideSet {
   repeated ObjectOverride overrides = 1;
   // The sender's change count of this solution's layer when it read these rows.
-  // Sends can arrive out of order, so the fleet keeps the layer of the highest
-  // count it has installed and answers a lower one without installing it
-  // (`applied = false`). 0 = a sender that does not count: always installed.
+  // Sends can arrive out of order, so within a session the fleet keeps the layer
+  // of the highest count it has installed and answers a lower one without
+  // installing it (`applied = false`). 0 = a sender that does not count: always
+  // installed.
   uint64 generation = 2;
 }
 
@@ -199,6 +235,10 @@ message InitFleetResponse {
   string error_message = 4;
 }
 
+// Refused `stale_session` outside the current session; the session's own stop
+// may be asked again while it drains. A stop in an earlier session of another
+// solution than the current session's lets that solution go (its roster is
+// withdrawn) and leaves the current session alone.
 message ShutdownFleetRequest {
   probe.common.MessageEnvelope envelope = 1;
   string fleet_id = 2;
@@ -271,6 +311,8 @@ message PayloadDeadlineSet {
   repeated PayloadDeadline payloads = 1;
 }
 
+// A sync outside the current session is not answered here but refused
+// (`stale_session`, or `session_not_ready` before the session's InitFleet ends).
 message SyncFleetResponse {
   probe.common.MessageEnvelope envelope = 1;
   bool applied = 2;              // false = same hash, nothing done

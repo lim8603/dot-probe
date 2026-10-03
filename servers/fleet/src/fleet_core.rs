@@ -1748,9 +1748,10 @@ impl FleetCore {
     /// Sends of the whole layer are independent calls, so an older one can arrive
     /// after a newer one; installing it would bring back what the site has since
     /// switched off while the sender records the newer layer as delivered. A
-    /// hand-over (`handover`) installs whatever it carries and sets the count: a
-    /// fresh process or another solution starts the count again. `generation` 0
-    /// is a sender that does not count, installed as it comes.
+    /// session's first hand-over (`handover`) installs whatever it carries and
+    /// sets the count: a fresh process or another solution starts the count
+    /// again (ADR-084 D4). `generation` 0 is a sender that does not count,
+    /// installed as it comes.
     pub fn set_overrides_in_order(
         &mut self,
         overrides: crate::overrides::Overrides,

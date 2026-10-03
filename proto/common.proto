@@ -11,6 +11,7 @@ message MessageEnvelope {
   string world_pack_hash = 4;  // Current World Pack SHA-256 hash
   string producer = 5;         // Originating service name
   string timestamp = 6;        // ISO 8601 UTC wall-time (logging only)
+  string session_id = 7;       // UUID — the service session the sender works in (ADR-084); empty = none
 }
 
 // ── Common Types ────────────────────────────────────────────────────

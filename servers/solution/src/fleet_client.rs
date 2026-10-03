@@ -19,10 +19,10 @@
 
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
-    ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride, OverrideSet,
-    PayloadDeadline, PayloadDeadlineSet, RobotConfig, RobotRoster, ShutdownFleetRequest,
-    SoftwareUpdateInstalledRequest, SoftwareUpdateOutcome, SoftwareUpdateSettledRequest, StopMode,
-    SyncFleetRequest, sync_fleet_request::Snapshot,
+    ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride,
+    OpenSessionRequest, OverrideSet, PayloadDeadline, PayloadDeadlineSet, RobotConfig, RobotRoster,
+    ShutdownFleetRequest, SoftwareUpdateInstalledRequest, SoftwareUpdateOutcome,
+    SoftwareUpdateSettledRequest, StopMode, SyncFleetRequest, sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
@@ -356,16 +356,33 @@ pub async fn shutdown_fleet(
     } else {
         StopMode::Graceful
     };
-    let response = connect(&endpoint)
+    // Without a session the stop still goes, the way it did before sessions: a
+    // stop must never wait on one.
+    let session = crate::fleet_session::current(pool, solution_id)
+        .await
+        .map_err(|e| format!("could not read the fleet session: {e}"))?;
+    let response = match connect(&endpoint)
         .await?
         .shutdown_fleet(ShutdownFleetRequest {
-            envelope: None,
+            envelope: Some(envelope(session)),
             fleet_id: solution_id.to_string(),
             mode: mode as i32,
         })
         .await
-        .map_err(|e| format!("fleet refused ShutdownFleet: {}", e.message()))?
-        .into_inner();
+    {
+        Ok(response) => response.into_inner(),
+        Err(e) => {
+            if is_stale(&e) {
+                crate::fleet_session::end(pool, solution_id, session).await;
+            }
+            return Err(format!("fleet refused ShutdownFleet: {}", e.message()));
+        }
+    };
+    if response.released {
+        crate::fleet_session::end_any(pool, solution_id)
+            .await
+            .map_err(|e| format!("could not end the fleet session: {e}"))?;
+    }
     Ok(Some(StopProgress {
         released: response.released,
         blocking_missions: response.blocking_missions.len(),
@@ -391,6 +408,111 @@ async fn connect(addresses: &str) -> Result<FleetServiceClient<tonic::transport:
         .await
         .map_err(|e| format!("fleet at {addresses} is unreachable: {e:#}"))?;
     Ok(FleetServiceClient::new(channel))
+}
+
+/// An envelope for a request in `session` (ADR-084), with a fresh message id.
+fn envelope(session: Option<Uuid>) -> probe_proto::common::MessageEnvelope {
+    probe_proto::common::MessageEnvelope {
+        message_id: Uuid::new_v4().to_string(),
+        producer: "solution".to_owned(),
+        session_id: session.map(|s| s.to_string()).unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
+/// The fleet's refusal token for a request outside its current session.
+const STALE_SESSION: &str = "stale_session";
+
+/// Whether the fleet refused a request because its session is over.
+fn is_stale(status: &tonic::Status) -> bool {
+    status.code() == tonic::Code::FailedPrecondition && status.message().contains(STALE_SESSION)
+}
+
+/// Open a service session with the fleet and record it, not ready yet
+/// (ADR-084). `None` when the fleet is older than sessions (`UNIMPLEMENTED`):
+/// the solution then works with it as before.
+async fn open_session(
+    client: &mut FleetServiceClient<tonic::transport::Channel>,
+    pool: &PgPool,
+    solution_id: Uuid,
+) -> Result<Option<Uuid>, String> {
+    let session = match client
+        .open_session(OpenSessionRequest {
+            envelope: Some(envelope(None)),
+            solution_id: solution_id.to_string(),
+        })
+        .await
+    {
+        Ok(response) => Some(
+            Uuid::parse_str(&response.into_inner().session_id)
+                .map_err(|e| format!("the fleet's session id is not a UUID: {e}"))?,
+        ),
+        Err(e) if e.code() == tonic::Code::Unimplemented => {
+            tracing::warn!(solution = %solution_id, "the fleet does not open sessions (older than ADR-084): working without one");
+            None
+        }
+        Err(e) => return Err(format!("fleet refused OpenSession: {}", e.message())),
+    };
+    crate::fleet_session::open(pool, solution_id, session)
+        .await
+        .map_err(|e| format!("could not record the fleet session: {e}"))?;
+    Ok(session)
+}
+
+/// Where a running solution's syncs go.
+enum SyncTarget {
+    /// No fleet is configured.
+    NoFleet,
+    /// The solution is not running, or its start has not finished: the start
+    /// carries the data.
+    NotReady,
+    /// The fleet, and the session to send in.
+    Ready {
+        endpoint: String,
+        session: Option<Uuid>,
+    },
+}
+
+async fn sync_target(pool: &PgPool, solution_id: Uuid) -> Result<SyncTarget, String> {
+    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
+        return Ok(SyncTarget::NoFleet);
+    };
+    let ready = crate::fleet_session::ready(pool, solution_id)
+        .await
+        .map_err(|e| format!("could not read the fleet session: {e}"))?;
+    if let Some(session) = ready {
+        return Ok(SyncTarget::Ready { endpoint, session });
+    }
+    tracing::debug!(solution = %solution_id, "the fleet's start has not finished: the sync is left to it");
+    Ok(SyncTarget::NotReady)
+}
+
+/// Whether the solution's fleet takes its operating changes now (ADR-084 D2):
+/// it runs, and its start has finished. A running solution with no fleet
+/// configured takes them too: there is nowhere to send, and the next start
+/// carries them.
+///
+/// # Errors
+/// The database's message, or the fleet configuration's.
+pub async fn fleet_ready(pool: &PgPool, solution_id: Uuid) -> Result<bool, String> {
+    let (running, ready): (bool, bool) = sqlx::query_as(
+        "SELECT s.state LIKE 'Running%', f.ready_at IS NOT NULL
+           FROM solutions s
+           LEFT JOIN fleet_sessions f ON f.solution_id = s.id
+          WHERE s.id = $1",
+    )
+    .bind(solution_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("could not read the solution's fleet session: {e}"))?
+    .unwrap_or((false, false));
+    if !running {
+        return Ok(false);
+    }
+    if ready {
+        return Ok(true);
+    }
+    Ok(fleet_addresses(pool, solution_id).await?.is_none())
 }
 
 /// Read this solution's live `enabled` overrides (ADR-068).
@@ -484,7 +606,7 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     // hand-over whose known option holds a value outside its vocabulary.
     let policy_json = own_policy(pool, solution_id).await?;
 
-    let request = InitFleetRequest {
+    let mut request = InitFleetRequest {
         envelope: None,
         solution_id: solution_id.to_string(),
         world_pack,
@@ -498,11 +620,20 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         overrides_generation: u64::try_from(overrides_generation).unwrap_or(0),
     };
     fits_the_fleet(&request, probe_proto::fleet::MAX_MESSAGE_BYTES)?;
-    connect(&endpoint)
-        .await?
-        .init_fleet(request)
+    // A session first (ADR-084): the start, and every sync after it, work in
+    // it, and the fleet refuses whatever an earlier session still sends.
+    let mut client = connect(&endpoint).await?;
+    let session = open_session(&mut client, pool, solution_id).await?;
+    request.envelope = Some(envelope(session));
+    if let Err(e) = client.init_fleet(request).await {
+        if is_stale(&e) {
+            crate::fleet_session::end(pool, solution_id, session).await;
+        }
+        return Err(format!("fleet refused InitFleet: {}", e.message()));
+    }
+    crate::fleet_session::mark_ready(pool, solution_id, session)
         .await
-        .map_err(|e| format!("fleet refused InitFleet: {}", e.message()))?;
+        .map_err(|e| format!("could not record the fleet session ready: {e}"))?;
     crate::override_delivery::record_delivered(pool, solution_id, overrides_generation).await;
 
     if switched > 0 {
@@ -865,38 +996,30 @@ pub struct SyncOutcome {
 /// A solution assigning no units still syncs, with an empty roster. Saying
 /// nothing would leave withdrawn declarations alive in the fleet.
 ///
-/// `Ok(None)` when no fleet is configured.
+/// `Ok(None)` when no fleet is configured, or the solution's start has not
+/// finished (the start carries the roster).
 ///
 /// # Errors
 /// The fleet's message if it is unreachable or refuses the roster.
 pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<SyncOutcome>, String> {
-    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
+    let SyncTarget::Ready { endpoint, session } = sync_target(pool, solution_id).await? else {
         return Ok(None);
     };
 
     let robots = own_roster(pool, solution_id).await?.unwrap_or_default();
     let snapshot_hash = roster_hash(&robots);
 
-    let response = connect(&endpoint)
-        .await?
-        .sync_fleet(SyncFleetRequest {
-            envelope: None,
-            fleet_id: solution_id.to_string(),
-            snapshot_hash,
-            apply_mode: ApplyMode::ApplyDrain as i32,
-            snapshot: Some(Snapshot::Robots(RobotRoster { robots })),
-        })
-        .await
-        .map_err(|e| format!("fleet refused SyncFleet: {}", e.message()))?
-        .into_inner();
-
-    Ok(Some(SyncOutcome {
-        applied: response.applied,
-        added: response.added,
-        updated: response.updated,
-        removed: response.removed,
-        deferred: response.deferred,
-    }))
+    sync_call_unbounded(
+        pool,
+        &endpoint,
+        solution_id,
+        session,
+        snapshot_hash,
+        Snapshot::Robots(RobotRoster { robots }),
+    )
+    .await
+    .map(Some)
+    .map_err(|(_, e)| e)
 }
 
 /// Push this solution's live `enabled` layer to its running fleet (ADR-068).
@@ -914,7 +1037,11 @@ pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<Sync
 /// generation it carried as delivered, a failure says why, and the worker
 /// re-sends while the fleet is behind.
 ///
-/// `Ok(None)` when no fleet is configured.
+/// Only a running solution whose start has finished is sent to: before that,
+/// the start carries the layer. A send the fleet refuses as stale ends the
+/// session and is recorded as refused, never as delivered.
+///
+/// `Ok(None)` when no fleet is configured or the start has not finished.
 ///
 /// # Errors
 /// The database's message, or the fleet's if it is unreachable or refuses the
@@ -929,14 +1056,20 @@ pub async fn sync_overrides(
     let generation = delivery::generation(pool, solution_id)
         .await
         .map_err(|e| format!("could not read the live layer's generation: {e}"))?;
-    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
-        delivery::record_failure(pool, solution_id, Failure::NoFleet).await;
-        return Ok(None);
+    let (endpoint, session) = match sync_target(pool, solution_id).await? {
+        SyncTarget::NoFleet => {
+            delivery::record_failure(pool, solution_id, Failure::NoFleet).await;
+            return Ok(None);
+        }
+        SyncTarget::NotReady => return Ok(None),
+        SyncTarget::Ready { endpoint, session } => (endpoint, session),
     };
     let overrides = own_overrides(pool, solution_id).await?;
     match sync_call(
+        pool,
         &endpoint,
         solution_id,
+        session,
         Snapshot::Overrides(OverrideSet {
             overrides,
             generation: u64::try_from(generation).unwrap_or(0),
@@ -975,7 +1108,8 @@ pub enum Scope {
 /// never move on a save. An order it already admitted keeps what it was
 /// admitted with.
 ///
-/// `Ok(None)` when no fleet is configured.
+/// `Ok(None)` when no fleet is configured, or the solution's start has not
+/// finished (the start carries the set).
 ///
 /// # Errors
 /// The database's message, or the fleet's if it is unreachable or refuses the set.
@@ -993,24 +1127,17 @@ pub async fn sync_scope(
             payloads: payload_deadline_configs(pool).await?,
         }),
     };
-    let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
+    let SyncTarget::Ready { endpoint, session } = sync_target(pool, solution_id).await? else {
         return Ok(None);
     };
-    send_sync(&endpoint, solution_id, snapshot).await.map(Some)
-}
-
-/// One unhashed `SyncFleet` call; the fleet does the comparing.
-async fn send_sync(
-    endpoint: &str,
-    solution_id: Uuid,
-    snapshot: Snapshot,
-) -> Result<SyncOutcome, String> {
-    sync_call(endpoint, solution_id, snapshot)
+    sync_call(pool, &endpoint, solution_id, session, snapshot)
         .await
+        .map(Some)
         .map_err(|(_, e)| e)
 }
 
-/// [`send_sync`] that also says whether the fleet was out of reach or refused.
+/// One unhashed `SyncFleet` call in `session`, the fleet doing the comparing,
+/// that also says whether the fleet was out of reach or refused.
 ///
 /// A call the transport gave up on (`Unavailable`, `DeadlineExceeded`) never
 /// reached the fleet's judgement, so it counts as unreachable; so does one that
@@ -1018,15 +1145,24 @@ async fn send_sync(
 /// and a fleet that takes the call but never answers would otherwise hold the
 /// caller, and the delivery worker's whole round with it, for good.
 async fn sync_call(
+    pool: &PgPool,
     endpoint: &str,
     solution_id: Uuid,
+    session: Option<Uuid>,
     snapshot: Snapshot,
 ) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
     use crate::override_delivery::Failure;
 
     tokio::time::timeout(
         SYNC_DEADLINE,
-        sync_call_unbounded(endpoint, solution_id, snapshot),
+        sync_call_unbounded(
+            pool,
+            endpoint,
+            solution_id,
+            session,
+            String::new(),
+            snapshot,
+        ),
     )
     .await
     .unwrap_or_else(|_| {
@@ -1040,9 +1176,14 @@ async fn sync_call(
 /// How long one `SyncFleet` may take, connecting included.
 pub const SYNC_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// One `SyncFleet` call in `session`, unbounded. A refusal as stale ends the
+/// session: the next start or hand-over opens another.
 async fn sync_call_unbounded(
+    pool: &PgPool,
     endpoint: &str,
     solution_id: Uuid,
+    session: Option<Uuid>,
+    snapshot_hash: String,
     snapshot: Snapshot,
 ) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
     use crate::override_delivery::Failure;
@@ -1050,23 +1191,28 @@ async fn sync_call_unbounded(
     let mut client = connect(endpoint)
         .await
         .map_err(|e| (Failure::Unreachable, e))?;
-    let response = client
+    let response = match client
         .sync_fleet(SyncFleetRequest {
-            envelope: None,
+            envelope: Some(envelope(session)),
             fleet_id: solution_id.to_string(),
-            snapshot_hash: String::new(),
+            snapshot_hash,
             apply_mode: ApplyMode::ApplyDrain as i32,
             snapshot: Some(snapshot),
         })
         .await
-        .map_err(|e| {
+    {
+        Ok(response) => response.into_inner(),
+        Err(e) => {
+            if is_stale(&e) {
+                crate::fleet_session::end(pool, solution_id, session).await;
+            }
             let failure = match e.code() {
                 tonic::Code::Unavailable | tonic::Code::DeadlineExceeded => Failure::Unreachable,
                 _ => Failure::Refused,
             };
-            (failure, format!("fleet refused SyncFleet: {}", e.message()))
-        })?
-        .into_inner();
+            return Err((failure, format!("fleet refused SyncFleet: {}", e.message())));
+        }
+    };
 
     Ok(SyncOutcome {
         applied: response.applied,

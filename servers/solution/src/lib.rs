@@ -26,6 +26,7 @@ pub mod fleet_client;
 pub mod fleet_handover;
 pub mod fleet_pair_databases;
 pub mod fleet_rejoin;
+pub mod fleet_session;
 pub mod fleet_signal;
 pub mod fleet_witness;
 pub mod openapi;
@@ -221,7 +222,7 @@ mod tests {
     /// Number of embedded migrations (`migrations/0001` onward). Bump when a
     /// migration is added. Guards against an accidentally dropped or duplicated
     /// migration file without needing a live database.
-    const MIGRATION_COUNT: usize = 96;
+    const MIGRATION_COUNT: usize = 97;
 
     #[test]
     fn migrator_has_all_schema_migrations() {

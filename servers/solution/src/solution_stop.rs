@@ -16,8 +16,8 @@ use crate::fleet_client::StopProgress;
 /// How often the worker asks the fleet about solutions still stopping.
 pub const RECONCILE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Move `id` from `Stopping` to `Stopped`. Returns whether it moved; a solution
-/// in any other state is left alone.
+/// Move `id` from `Stopping` to `Stopped`, ending its fleet session. Returns
+/// whether it moved; a solution in any other state is left alone.
 ///
 /// # Errors
 /// The database's.
@@ -32,6 +32,7 @@ pub async fn mark_stopped(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> 
     .rows_affected()
         > 0;
     if moved {
+        crate::fleet_session::end_any(pool, id).await?;
         tracing::info!(solution = %id, "the fleet let the solution go: stopped");
     }
     Ok(moved)

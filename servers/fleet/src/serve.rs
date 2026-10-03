@@ -143,7 +143,8 @@ pub enum ServerCommand {
         overrides: crate::overrides::Overrides,
         /// The sender's change count of it; 0 = not counted.
         generation: u64,
-        /// From `InitFleet`: installed whatever came before.
+        /// From `InitFleet`: installed whatever came before. In a session, only
+        /// the session's first layer is; see [`admitted`].
         handover: bool,
         /// What the snapshot changed, so the reply can say; `None` = an older
         /// send than the layer in force, not installed.
@@ -298,8 +299,32 @@ pub enum ServerCommand {
     BeginService {
         /// The solution starting.
         owner: String,
+        /// The session whose `InitFleet` this ends; its syncs are taken from here.
+        session: Option<Uuid>,
         /// `Err` names the solution still stopping.
         reply: oneshot::Sender<Result<(), String>>,
+    },
+    /// Open a service session (ADR-084), on the same terms as a start.
+    OpenSession {
+        /// The solution the session serves.
+        owner: String,
+        /// The new session's id, or why none opens.
+        reply: oneshot::Sender<Result<Uuid, String>>,
+    },
+    /// `command`, applied only if the session it names admits it; judged and
+    /// applied in one step of the loop, so no other send lands in between.
+    InSession {
+        /// The session the request names.
+        session: Uuid,
+        /// The solution the request is for.
+        owner: String,
+        /// What it needs of the session.
+        gate: crate::service_session::Gate,
+        /// The command to apply.
+        command: Box<ServerCommand>,
+        /// Answered with the refusal when the session does not admit it; the
+        /// command, and its reply channel with it, is then dropped.
+        refused: oneshot::Sender<String>,
     },
 }
 
@@ -1087,11 +1112,55 @@ fn apply_overrides_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     }
 }
 
+/// The command to apply: `command` itself, or the one an
+/// [`InSession`](ServerCommand::InSession) carries once its session admits it.
+/// `None` when refused.
+///
+/// The session's first live layer from `InitFleet` is installed whatever came
+/// before; a later `InitFleet` in the same session is ordered by generation.
+fn admitted(runtime: &mut FleetRuntime, command: ServerCommand) -> Option<ServerCommand> {
+    let ServerCommand::InSession {
+        session,
+        owner,
+        gate,
+        command,
+        refused,
+    } = command
+    else {
+        return Some(command);
+    };
+    if let Err(why) = runtime.admit_session(session, &owner, gate) {
+        // Another solution's late stop changes nothing of the current session:
+        // it lets that solution go, as a stop from a solution not served does.
+        if gate == crate::service_session::Gate::Stop
+            && runtime
+                .session_owner()
+                .is_some_and(|current| current != owner)
+            && let ServerCommand::Shutdown { owner, reply, .. } = *command
+        {
+            let _ = reply.send(runtime.let_go_previous(&owner));
+            return None;
+        }
+        let _ = refused.send(why);
+        return None;
+    }
+    let mut command = *command;
+    if let ServerCommand::SetOverrides { handover, .. } = &mut command
+        && *handover
+    {
+        *handover = runtime.claim_first_layer(session);
+    }
+    Some(command)
+}
+
 async fn apply_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
     outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
 ) {
+    let Some(command) = admitted(runtime, command) else {
+        return;
+    };
     match command {
         // The loop takes it before it gets here: closing ends the loop.
         ServerCommand::Close { reply } => drop(reply),
@@ -1181,13 +1250,36 @@ async fn apply_command(
         } => {
             let _ = reply.send(runtime.stop_for_solution(&owner, immediate).await);
         }
+        command @ (ServerCommand::ReadyForService { .. }
+        | ServerCommand::BeginService { .. }
+        | ServerCommand::OpenSession { .. }
+        | ServerCommand::InSession { .. }) => apply_service_command(runtime, command),
+        ServerCommand::NoHandover => runtime.no_handover(),
+    }
+}
+
+/// Start a solution's service and its session (ADR-084).
+fn apply_service_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+    match command {
         ServerCommand::ReadyForService { reply } => {
             let _ = reply.send(runtime.ready_for_service());
         }
-        ServerCommand::BeginService { owner, reply } => {
-            let _ = reply.send(runtime.begin_service(&owner));
+        ServerCommand::BeginService {
+            owner,
+            session,
+            reply,
+        } => {
+            let begun = runtime.begin_service(&owner);
+            if let (Ok(()), Some(session)) = (&begun, session) {
+                runtime.mark_session_ready(session);
+            }
+            let _ = reply.send(begun);
         }
-        ServerCommand::NoHandover => runtime.no_handover(),
+        ServerCommand::OpenSession { owner, reply } => {
+            let _ = reply.send(runtime.open_session(&owner));
+        }
+        // `admitted` has unwrapped it.
+        _ => {}
     }
 }
 
@@ -1258,6 +1350,8 @@ use probe_proto::fleet::{
     JobTemplateConfig,
     ListRunBundlesRequest,
     ListRunBundlesResponse,
+    OpenSessionRequest,
+    OpenSessionResponse,
     PayloadDeadline,
     RobotConfig,
     RunBundleResponse,
@@ -2053,48 +2147,77 @@ impl FleetGrpc {
         }
     }
 
+    /// Send the command `make` builds to the tick task and wait for its reply.
+    /// With `scope` the tick applies it only if the session admits it, and a
+    /// refusal is answered `FAILED_PRECONDITION` with its token.
+    async fn call<T>(
+        &self,
+        scope: Option<&SessionScope>,
+        make: impl FnOnce(oneshot::Sender<T>) -> ServerCommand,
+    ) -> Result<T, Status> {
+        let gone = || Status::unavailable("fleet loop is not running");
+        let (tx, rx) = oneshot::channel();
+        let command = make(tx);
+        let (command, refused) = match scope {
+            None => (command, None),
+            Some(scope) => {
+                let (refused_tx, refused_rx) = oneshot::channel();
+                let command = ServerCommand::InSession {
+                    session: scope.id,
+                    owner: scope.owner.clone(),
+                    gate: scope.gate,
+                    command: Box::new(command),
+                    refused: refused_tx,
+                };
+                (command, Some(refused_rx))
+            }
+        };
+        self.commands.send(command).await.map_err(|_| gone())?;
+        match rx.await {
+            Ok(reply) => Ok(reply),
+            Err(_) => match refused {
+                Some(refused) => Err(refused
+                    .await
+                    .map_or_else(|_| gone(), Status::failed_precondition)),
+                None => Err(gone()),
+            },
+        }
+    }
+
     /// The one path a roster takes into the fleet, whichever RPC carried it
     /// (ADR-039) — split them and the first snapshot quietly stops matching
     /// every later one.
     async fn sync_robots(
         &self,
+        scope: Option<&SessionScope>,
         owner: String,
         roster: Vec<crate::runtime::RobotDeclaration>,
         hash: Option<String>,
     ) -> Result<crate::runtime::RosterOutcome, Status> {
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::SyncRobots {
-                owner,
-                roster,
-                hash,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        rx.await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))
+        self.call(scope, |reply| ServerCommand::SyncRobots {
+            owner,
+            roster,
+            hash,
+            reply,
+        })
+        .await
     }
 
     /// Hand a verified world to the tick. The planner and chargers are built here,
     /// off the tick; the runtime only swaps them in.
     async fn install_world(
         &self,
+        scope: Option<&SessionScope>,
         model: &probe_world::WorldModel,
         hash: String,
     ) -> Result<(), Status> {
         let install = crate::world_install::world_install(model, Some(hash.clone()));
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::InstallWorld {
+        match self
+            .call(scope, |reply| ServerCommand::InstallWorld {
                 world: Box::new(install),
-                reply: tx,
+                reply,
             })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        match rx
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?
+            .await?
         {
             crate::runtime::WorldOutcome::Unchanged => {
                 tracing::info!(world = %hash, "InitFleet world is the one already running");
@@ -2189,18 +2312,14 @@ impl FleetGrpc {
     /// discipline [`sync_robots`](Self::sync_robots) follows.
     async fn sync_templates(
         &self,
+        scope: Option<&SessionScope>,
         templates: crate::template::TemplateRegistry,
     ) -> Result<bool, Status> {
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::SetTemplates {
-                templates,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        rx.await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))
+        self.call(scope, |reply| ServerCommand::SetTemplates {
+            templates,
+            reply,
+        })
+        .await
     }
 
     /// Deliver the live `enabled` layer to the tick task (ADR-068) — the same
@@ -2210,35 +2329,32 @@ impl FleetGrpc {
     /// installed.
     async fn sync_overrides(
         &self,
+        scope: Option<&SessionScope>,
         overrides: crate::overrides::Overrides,
         generation: u64,
         handover: bool,
     ) -> Result<Option<crate::overrides::OverrideDiff>, Status> {
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::SetOverrides {
-                overrides,
-                generation,
-                handover,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        rx.await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))
+        self.call(scope, |reply| ServerCommand::SetOverrides {
+            overrides,
+            generation,
+            handover,
+            reply,
+        })
+        .await
     }
 
     /// Answer a `SyncFleet` carrying the live layer: installed in send order, so a
     /// late, older send is answered `applied = false` without being installed.
     async fn sync_override_set(
         &self,
+        scope: Option<&SessionScope>,
         fleet_id: &str,
         set: &probe_proto::fleet::OverrideSet,
     ) -> Result<Response<SyncFleetResponse>, Status> {
         let overrides = overrides_from_wire(&set.overrides);
         let in_force = overrides.len();
         let Some(diff) = self
-            .sync_overrides(overrides, set.generation, false)
+            .sync_overrides(scope, overrides, set.generation, false)
             .await?
         else {
             tracing::info!(
@@ -2271,18 +2387,50 @@ impl FleetGrpc {
     /// one-path discipline [`sync_templates`](Self::sync_templates) follows.
     async fn sync_payload_deadlines(
         &self,
+        scope: Option<&SessionScope>,
         deadlines: crate::payload_deadlines::PayloadDeadlines,
     ) -> Result<bool, Status> {
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::SetPayloadDeadlines {
-                deadlines,
-                reply: tx,
+        self.call(scope, |reply| ServerCommand::SetPayloadDeadlines {
+            deadlines,
+            reply,
+        })
+        .await
+    }
+}
+
+/// The session a request names and what it needs of it (ADR-084).
+struct SessionScope {
+    id: Uuid,
+    owner: String,
+    gate: crate::service_session::Gate,
+}
+
+/// The session `envelope` names for `owner`'s `rpc`, as a [`SessionScope`].
+/// `None` for an empty id: a Solution older than sessions, taken as before
+/// with a warning.
+///
+/// # Errors
+/// `INVALID_ARGUMENT` when the id is not a UUID.
+fn session_scope(
+    envelope: Option<&probe_proto::common::MessageEnvelope>,
+    rpc: &str,
+    owner: &str,
+    gate: crate::service_session::Gate,
+) -> Result<Option<SessionScope>, Status> {
+    match envelope.map_or("", |e| e.session_id.trim()) {
+        "" => {
+            tracing::warn!(solution = %owner, rpc, "a request carries no session id — taken as before sessions (a Solution older than sessions)");
+            Ok(None)
+        }
+        id => Uuid::parse_str(id)
+            .map(|id| {
+                Some(SessionScope {
+                    id,
+                    owner: owner.to_owned(),
+                    gate,
+                })
             })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        rx.await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))
+            .map_err(|_| Status::invalid_argument("envelope.session_id is not a UUID")),
     }
 }
 
@@ -2551,6 +2699,34 @@ impl FleetService for FleetGrpc {
         }))
     }
 
+    /// Open a service session for a solution (ADR-084): its `InitFleet`,
+    /// `SyncFleet` and `ShutdownFleet` carry the id, and the fleet takes only its
+    /// current session's. Taken on the same terms as a start: refused while the
+    /// previous solution is still stopping.
+    async fn open_session(
+        &self,
+        request: Request<OpenSessionRequest>,
+    ) -> Result<Response<OpenSessionResponse>, Status> {
+        let owner = request.into_inner().solution_id.trim().to_owned();
+        if owner.is_empty() {
+            return Err(Status::invalid_argument(
+                "solution_id names the solution the session serves",
+            ));
+        }
+        let session = self
+            .call(None, |reply| ServerCommand::OpenSession {
+                owner: owner.clone(),
+                reply,
+            })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        tracing::info!(solution = %owner, %session, "opened a service session");
+        Ok(Response::new(OpenSessionResponse {
+            envelope: None,
+            session_id: session.to_string(),
+        }))
+    }
+
     /// Commission robots: master data's declared capabilities become what
     /// allocation matches on (ADR-038).
     ///
@@ -2586,37 +2762,43 @@ impl FleetService for FleetGrpc {
         let policy = crate::site_policy::SitePolicy::parse(&req.policy_json)
             .map_err(Status::invalid_argument)?;
 
+        // Every step below is judged against the session in the tick that applies
+        // it: a session opened meanwhile refuses the rest of this one.
+        let scope = session_scope(
+            req.envelope.as_ref(),
+            "InitFleet",
+            &req.solution_id,
+            crate::service_session::Gate::Start,
+        )?;
+        let scope = scope.as_ref();
+
         // A fleet still letting the previous solution go takes no new one.
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::ReadyForService { reply: tx })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        rx.await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?
+        self.call(scope, |reply| ServerCommand::ReadyForService { reply })
+            .await?
             .map_err(Status::failed_precondition)?;
 
         if let Some((model, hash)) = world {
-            self.install_world(&model, hash).await?;
+            self.install_world(scope, &model, hash).await?;
         }
 
         // No hash: a lifecycle event always applies. The fleet may be a fresh
         // process that remembers nothing, and Init is exactly when it must.
         let outcome = self
-            .sync_robots(req.solution_id.clone(), roster, None)
+            .sync_robots(scope, req.solution_id.clone(), roster, None)
             .await?;
         let connected = self.connect_declared_channels().await?;
-        self.sync_templates(templates).await?;
-        self.sync_payload_deadlines(payload_deadlines).await?;
-        self.sync_overrides(overrides, req.overrides_generation, true)
+        self.sync_templates(scope, templates).await?;
+        self.sync_payload_deadlines(scope, payload_deadlines)
             .await?;
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::SetSitePolicy { policy, reply: tx })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        rx.await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        // The session's first layer is installed whatever came before; a later
+        // InitFleet of the same session is ordered by generation (ADR-084 D4).
+        self.sync_overrides(scope, overrides, req.overrides_generation, true)
+            .await?;
+        self.call(scope, |reply| ServerCommand::SetSitePolicy {
+            policy,
+            reply,
+        })
+        .await?;
 
         tracing::info!(
             solution = %req.solution_id,
@@ -2628,17 +2810,14 @@ impl FleetService for FleetGrpc {
             "InitFleet declared robots, job templates, payload deadlines and the live enabled layer"
         );
         // Orders are taken again only now, so none is judged on what came before.
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::BeginService {
-                owner: req.solution_id.clone(),
-                reply: tx,
-            })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        rx.await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?
-            .map_err(Status::failed_precondition)?;
+        // The session's syncs are taken from here too.
+        self.call(scope, |reply| ServerCommand::BeginService {
+            owner: req.solution_id.clone(),
+            session: scope.map(|s| s.id),
+            reply,
+        })
+        .await?
+        .map_err(Status::failed_precondition)?;
         Ok(Response::new(InitFleetResponse {
             envelope: None,
             success: true,
@@ -2689,11 +2868,19 @@ impl FleetService for FleetGrpc {
                  so it has to say whose it is",
             ));
         }
+        let scope = session_scope(
+            req.envelope.as_ref(),
+            "SyncFleet",
+            &req.fleet_id,
+            crate::service_session::Gate::Ready,
+        )?;
+        let scope = scope.as_ref();
         match snapshot {
             ProtoSnapshot::Robots(roster) => {
                 let hash = (!req.snapshot_hash.is_empty()).then_some(req.snapshot_hash);
                 let outcome = self
                     .sync_robots(
+                        scope,
                         req.fleet_id.clone(),
                         roster_from_configs(roster.robots)?,
                         hash,
@@ -2725,7 +2912,9 @@ impl FleetService for FleetGrpc {
             // take effect at once, and it cannot recall an order already published. The
             // hash is not read either — the set is small enough that comparing it is the
             // cheap check, and an unchanged set reports `applied = false`.
-            ProtoSnapshot::Overrides(set) => self.sync_override_set(&req.fleet_id, &set).await,
+            ProtoSnapshot::Overrides(set) => {
+                self.sync_override_set(scope, &req.fleet_id, &set).await
+            }
             // The same sets `InitFleet` delivers, through the same apply path. Like
             // the live layer they are compared here rather than hashed by the caller,
             // and an admitted order keeps what it was admitted with, so nothing is
@@ -2733,14 +2922,14 @@ impl FleetService for FleetGrpc {
             ProtoSnapshot::JobTemplates(set) => {
                 let templates = templates_from_configs(set.templates)?;
                 let held = templates.len();
-                let changed = self.sync_templates(templates).await?;
+                let changed = self.sync_templates(scope, templates).await?;
                 tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet job templates");
                 Ok(Response::new(set_applied(changed)))
             }
             ProtoSnapshot::Payloads(set) => {
                 let deadlines = payloads_from_configs(set.payloads)?;
                 let held = deadlines.len();
-                let changed = self.sync_payload_deadlines(deadlines).await?;
+                let changed = self.sync_payload_deadlines(scope, deadlines).await?;
                 tracing::info!(fleet = %req.fleet_id, held, changed, "SyncFleet payload deadlines");
                 Ok(Response::new(set_applied(changed)))
             }
@@ -2762,18 +2951,19 @@ impl FleetService for FleetGrpc {
         }
         let immediate = probe_proto::fleet::StopMode::try_from(req.mode)
             == Ok(probe_proto::fleet::StopMode::Immediate);
-        let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(ServerCommand::Shutdown {
+        let scope = session_scope(
+            req.envelope.as_ref(),
+            "ShutdownFleet",
+            &req.fleet_id,
+            crate::service_session::Gate::Stop,
+        )?;
+        let outcome = self
+            .call(scope.as_ref(), |reply| ServerCommand::Shutdown {
                 owner: req.fleet_id,
                 immediate,
-                reply: tx,
+                reply,
             })
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
-        let outcome = rx
-            .await
-            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+            .await?;
         Ok(Response::new(ShutdownFleetResponse {
             envelope: None,
             success: true,
@@ -5668,6 +5858,332 @@ mod tests {
 
         // A sender that does not count is installed as it comes.
         assert!(send(Vec::new(), 0).await);
+    }
+
+    // ── The service session (ADR-084) ────────────────────────────────────────
+
+    /// Open a session for `solution`; its id.
+    async fn open_session(grpc: &FleetGrpc, solution: &str) -> String {
+        grpc.open_session(Request::new(OpenSessionRequest {
+            envelope: None,
+            solution_id: solution.to_owned(),
+        }))
+        .await
+        .expect("session opens")
+        .into_inner()
+        .session_id
+    }
+
+    fn in_session(session: &str) -> probe_proto::common::MessageEnvelope {
+        probe_proto::common::MessageEnvelope {
+            session_id: session.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    /// `solution`'s `InitFleet` in `session`, carrying `rows` counted as `generation`.
+    fn init_in(
+        solution: &str,
+        session: &str,
+        rows: Vec<(&str, &str, bool)>,
+        generation: u64,
+    ) -> InitFleetRequest {
+        let mut init = init_with_overrides(rows);
+        init.envelope = Some(in_session(session));
+        init.solution_id = solution.to_owned();
+        init.overrides_generation = generation;
+        init
+    }
+
+    /// `solution`'s override `SyncFleet` in `session`.
+    fn sync_in(
+        solution: &str,
+        session: &str,
+        rows: Vec<(&str, &str, bool)>,
+        generation: u64,
+    ) -> SyncFleetRequest {
+        let mut sync = override_sync_at(rows, generation);
+        sync.envelope = Some(in_session(session));
+        sync.fleet_id = solution.to_owned();
+        sync
+    }
+
+    fn refused_with(status: &Status, token: &str) -> bool {
+        status.code() == tonic::Code::FailedPrecondition && status.message().contains(token)
+    }
+
+    /// A late `InitFleet` of the same session is ordered by generation: it does
+    /// not bring back a link a later `SyncFleet` switched off.
+    #[tokio::test]
+    async fn a_late_init_of_the_same_session_does_not_undo_a_later_sync() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let session = open_session(&grpc, "sol-1").await;
+        let off = || vec![("link", "L1", false)];
+
+        grpc.init_fleet(Request::new(init_in("sol-1", &session, Vec::new(), 1)))
+            .await
+            .expect("init ok");
+        let newer = grpc
+            .sync_fleet(Request::new(sync_in("sol-1", &session, off(), 2)))
+            .await
+            .expect("sync ok");
+        assert!(newer.into_inner().applied, "the newer layer is installed");
+
+        grpc.init_fleet(Request::new(init_in("sol-1", &session, Vec::new(), 1)))
+            .await
+            .expect("a late init of the session is still answered");
+        let echoed = grpc
+            .sync_fleet(Request::new(sync_in("sol-1", &session, off(), 2)))
+            .await
+            .expect("sync ok");
+        assert!(
+            !echoed.into_inner().applied,
+            "the link is still off: the late init did not install its older layer"
+        );
+    }
+
+    /// After another solution's session opens, the previous session's sends are
+    /// refused `stale_session`, whatever their generation, and the new owner's
+    /// layer stands.
+    #[tokio::test]
+    async fn the_previous_sessions_sync_is_refused_and_changes_nothing() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let off = || vec![("link", "L1", false)];
+        let first = open_session(&grpc, "S1").await;
+        grpc.init_fleet(Request::new(init_in("S1", &first, Vec::new(), 100)))
+            .await
+            .expect("S1 init ok");
+        let second = open_session(&grpc, "S2").await;
+        grpc.init_fleet(Request::new(init_in("S2", &second, off(), 1)))
+            .await
+            .expect("S2 init ok");
+
+        let late = grpc
+            .sync_fleet(Request::new(sync_in("S1", &first, Vec::new(), 100)))
+            .await
+            .expect_err("the previous session is over");
+        assert!(refused_with(&late, "stale_session"), "{late:?}");
+        let same = grpc
+            .sync_fleet(Request::new(sync_in("S2", &second, off(), 1)))
+            .await
+            .expect("S2 sync ok");
+        assert!(!same.into_inner().applied, "S2's off layer still stands");
+    }
+
+    /// An `InitFleet` or `ShutdownFleet` of a session the fleet has moved on
+    /// from is refused before anything of it is applied.
+    #[tokio::test]
+    async fn the_previous_sessions_init_and_stop_are_refused() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let off = || vec![("link", "L1", false)];
+        let first = open_session(&grpc, "sol-1").await;
+        let second = open_session(&grpc, "sol-1").await;
+        grpc.init_fleet(Request::new(init_in("sol-1", &second, off(), 1)))
+            .await
+            .expect("the current session's init");
+
+        let late = grpc
+            .init_fleet(Request::new(init_in("sol-1", &first, Vec::new(), 5)))
+            .await
+            .expect_err("the previous session's init");
+        assert!(refused_with(&late, "stale_session"), "{late:?}");
+        let stop = grpc
+            .shutdown_fleet(Request::new(ShutdownFleetRequest {
+                envelope: Some(in_session(&first)),
+                fleet_id: "sol-1".to_owned(),
+                mode: 0,
+            }))
+            .await
+            .expect_err("the previous session's stop");
+        assert!(refused_with(&stop, "stale_session"), "{stop:?}");
+
+        let same = grpc
+            .sync_fleet(Request::new(sync_in("sol-1", &second, off(), 1)))
+            .await
+            .expect("the current session still serves");
+        assert!(!same.into_inner().applied, "the current layer stands");
+    }
+
+    /// `owner`'s roster of one robot, hashed `hash`, as a sync in `session`
+    /// (`None` = no session).
+    fn roster_in(owner: &str, session: Option<&str>, serial: &str, hash: &str) -> SyncFleetRequest {
+        SyncFleetRequest {
+            envelope: session.map(in_session),
+            fleet_id: owner.to_owned(),
+            snapshot_hash: hash.to_owned(),
+            apply_mode: ProtoApplyMode::ApplyDrain as i32,
+            snapshot: Some(ProtoSnapshot::Robots(RobotRoster {
+                robots: vec![RobotConfig {
+                    robot_id: String::new(),
+                    serial_number: serial.to_owned(),
+                    manufacturer: String::new(),
+                    capabilities: vec!["navigation".to_owned()],
+                    capability_params: std::collections::HashMap::new(),
+                    width_mm: 0,
+                    depth_mm: 0,
+                }],
+            })),
+        }
+    }
+
+    /// The previous solution's stop, sent in its own session after another
+    /// solution's session opened, lets it go (its roster is withdrawn) and
+    /// leaves the next solution's service, layer and roster as they are. The
+    /// same solution's stop from an earlier session is refused: it must not stop
+    /// the session that replaced it.
+    #[tokio::test]
+    async fn a_late_stop_in_the_previous_solutions_session_lets_it_go() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let off = || vec![("link", "L1", false)];
+        let applied = |request: SyncFleetRequest| {
+            let grpc = &grpc;
+            async move {
+                grpc.sync_fleet(Request::new(request))
+                    .await
+                    .expect("sync ok")
+                    .into_inner()
+                    .applied
+            }
+        };
+        let stop = |owner: &str, session: &str| ShutdownFleetRequest {
+            envelope: Some(in_session(session)),
+            fleet_id: owner.to_owned(),
+            mode: 0,
+        };
+
+        let first = open_session(&grpc, "sol-a").await;
+        grpc.init_fleet(Request::new(init_in("sol-a", &first, Vec::new(), 1)))
+            .await
+            .expect("sol-a init");
+        assert!(applied(roster_in("sol-a", Some(&first), "SIM-A", "ha")).await);
+        let second = open_session(&grpc, "sol-b").await;
+        grpc.init_fleet(Request::new(init_in("sol-b", &second, off(), 1)))
+            .await
+            .expect("sol-b init");
+        assert!(applied(roster_in("sol-b", Some(&second), "SIM-B", "hb")).await);
+
+        let late = grpc
+            .shutdown_fleet(Request::new(stop("sol-a", &first)))
+            .await
+            .expect("another solution's late stop is answered")
+            .into_inner();
+        assert!(late.released, "sol-a is let go");
+        assert!(
+            applied(roster_in("sol-a", None, "SIM-A", "ha")).await,
+            "sol-a's roster was withdrawn, so declaring it again applies"
+        );
+        assert!(
+            !applied(roster_in("sol-b", Some(&second), "SIM-B", "hb")).await,
+            "sol-b's roster stands, and its session still serves"
+        );
+        assert!(
+            !applied(sync_in("sol-b", &second, off(), 1)).await,
+            "sol-b's layer stands"
+        );
+
+        let third = open_session(&grpc, "sol-b").await;
+        let own = grpc
+            .shutdown_fleet(Request::new(stop("sol-b", &second)))
+            .await
+            .expect_err("the same solution's earlier session");
+        assert!(refused_with(&own, "stale_session"), "{own:?}");
+        grpc.init_fleet(Request::new(init_in("sol-b", &third, off(), 1)))
+            .await
+            .expect("the session that replaced it still starts");
+    }
+
+    /// A sync is taken only once its session's `InitFleet` has finished.
+    #[tokio::test]
+    async fn a_sync_before_its_sessions_init_is_refused() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let session = open_session(&grpc, "sol-1").await;
+        let early = grpc
+            .sync_fleet(Request::new(sync_in(
+                "sol-1",
+                &session,
+                vec![("link", "L1", false)],
+                1,
+            )))
+            .await
+            .expect_err("before the init");
+        assert!(refused_with(&early, "session_not_ready"), "{early:?}");
+
+        grpc.init_fleet(Request::new(init_in("sol-1", &session, Vec::new(), 1)))
+            .await
+            .expect("init ok");
+        let after = grpc
+            .sync_fleet(Request::new(sync_in(
+                "sol-1",
+                &session,
+                vec![("link", "L1", false)],
+                2,
+            )))
+            .await
+            .expect("after the init");
+        assert!(after.into_inner().applied);
+    }
+
+    /// A Solution older than sessions sends no session id: taken as before,
+    /// even while a session is open (one release of mixed versions).
+    #[tokio::test]
+    async fn a_request_without_a_session_is_taken_as_before() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let _session = open_session(&grpc, "sol-1").await;
+        grpc.init_fleet(Request::new(init_with_overrides(Vec::new())))
+            .await
+            .expect("init without a session");
+        let sync = grpc
+            .sync_fleet(Request::new(override_sync_at(
+                vec![("link", "L1", false)],
+                1,
+            )))
+            .await
+            .expect("sync without a session");
+        assert!(sync.into_inner().applied);
+    }
+
+    /// A software update's outcome is named by its hold ticket, not by a
+    /// session: it is answered with no session open and whatever session id it
+    /// carries.
+    #[tokio::test]
+    async fn a_software_update_outcome_is_not_session_checked() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let installed = |envelope| SoftwareUpdateInstalledRequest {
+            envelope,
+            robot_serial: "AMR-1".to_owned(),
+            release_id: "rel-1".to_owned(),
+        };
+        let answer = grpc
+            .software_update_installed(Request::new(installed(None)))
+            .await
+            .expect("answered with no session open");
+        assert_eq!(answer.into_inner().reason, "no_held_update");
+
+        let _current = open_session(&grpc, "sol-1").await;
+        let stale = uuid::Uuid::new_v4().to_string();
+        let answer = grpc
+            .software_update_installed(Request::new(installed(Some(in_session(&stale)))))
+            .await
+            .expect("answered whatever session it names");
+        assert_eq!(answer.into_inner().reason, "no_held_update");
+        let settled = grpc
+            .software_update_settled(Request::new(SoftwareUpdateSettledRequest {
+                envelope: Some(in_session(&stale)),
+                robot_serial: "AMR-1".to_owned(),
+                release_id: "rel-1".to_owned(),
+                outcome: SoftwareUpdateOutcome::Abandoned as i32,
+                reason: String::new(),
+            }))
+            .await
+            .expect("answered whatever session it names");
+        assert_eq!(settled.into_inner().reason, "no_held_update");
     }
 
     /// The site's policy rides the hand-over: its payload-hold options are read,

@@ -489,6 +489,9 @@ pub struct FleetRuntime {
     serving: Option<String>,
     /// Set while the boot waits for its solution's handover.
     handover: Option<HandoverWait>,
+    /// The service session Solution works in (ADR-084). In memory only: a
+    /// restart ends it.
+    sessions: crate::service_session::Sessions,
     /// A failover to raise once the robots' reclaim is over.
     #[cfg(feature = "serve")]
     failover: Option<crate::ledger::Failover>,
@@ -739,6 +742,7 @@ impl FleetRuntime {
             stop: None,
             serving: None,
             handover: None,
+            sessions: crate::service_session::Sessions::default(),
             #[cfg(feature = "serve")]
             failover: None,
             #[cfg(feature = "serve")]
@@ -1286,6 +1290,7 @@ impl FleetRuntime {
     /// later start superseded, or a stale ask for one already let go — has
     /// its roster withdrawn and is let go at once.
     pub async fn stop_for_solution(&mut self, owner: &str, immediate: bool) -> StopOutcome {
+        self.sessions.stop(owner);
         if !self.serves(owner) {
             return self.let_go(owner);
         }
@@ -1317,6 +1322,53 @@ impl FleetRuntime {
             return Err(format!("solution {owner} is still stopping"));
         }
         Ok(())
+    }
+
+    /// Open a service session for `owner` (ADR-084), closing the one before.
+    /// Taken on the same terms as a start.
+    ///
+    /// # Errors
+    /// While a stop is draining.
+    pub fn open_session(&mut self, owner: &str) -> Result<Uuid, String> {
+        self.ready_for_service()?;
+        Ok(self.sessions.open(owner))
+    }
+
+    /// Whether a request of `owner` in session `id` may act under `gate`.
+    ///
+    /// # Errors
+    /// The refusal, led by its token (`stale_session`, `session_not_ready`).
+    pub fn admit_session(
+        &self,
+        id: Uuid,
+        owner: &str,
+        gate: crate::service_session::Gate,
+    ) -> Result<(), String> {
+        self.sessions.admit(id, owner, gate)
+    }
+
+    /// The solution the current service session serves.
+    #[must_use]
+    pub fn session_owner(&self) -> Option<&str> {
+        self.sessions.owner()
+    }
+
+    /// Let go `owner`, a solution the current session does not serve, whose
+    /// late stop names an earlier session: its roster is withdrawn and the
+    /// current service is left alone.
+    pub fn let_go_previous(&mut self, owner: &str) -> StopOutcome {
+        self.let_go(owner)
+    }
+
+    /// Session `id`'s `InitFleet` has finished: its syncs are taken from here.
+    pub fn mark_session_ready(&mut self, id: Uuid) {
+        self.sessions.mark_ready(id);
+    }
+
+    /// Whether this is session `id`'s first live layer; see
+    /// [`Sessions::claim_first_layer`](crate::service_session::Sessions::claim_first_layer).
+    pub fn claim_first_layer(&mut self, id: Uuid) -> bool {
+        self.sessions.claim_first_layer(id)
     }
 
     /// Serve `owner`: the starting solution's world and master data are in

@@ -70,6 +70,7 @@ pub mod runtime;
 #[cfg(feature = "serve")]
 pub mod serve;
 pub mod server;
+pub mod service_session;
 pub mod session;
 pub mod site_policy;
 pub mod snapshot;

@@ -44,7 +44,7 @@ async fn retarget(fx: &Fixture, id: &str, target: &str) {
 }
 
 /// A draft on a background of its own that declares `templates`, running on a
-/// stand-in fleet of its own.
+/// stand-in fleet of its own that has taken its start.
 async fn running_draft(
     fx: &Fixture,
     templates: &[&str],
@@ -81,6 +81,10 @@ async fn running_draft(
     .execute(&fx.pool)
     .await
     .expect("running");
+    // Syncs go only in a session whose start has finished (ADR-084).
+    probe_solution_server::fleet_client::commission_robots(&fx.pool, id.parse().unwrap())
+        .await
+        .expect("the start's InitFleet");
     (id, fleet)
 }
 

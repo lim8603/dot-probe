@@ -127,33 +127,52 @@ pub struct OverrideDelivery {
     pub failure: Option<String>,
     /// The last send, answered or not.
     pub attempted_at: Option<DateTime<Utc>>,
+    /// The fleet takes overrides now: the solution runs and its start has
+    /// finished (ADR-084). Until then a write is refused `fleet_not_ready`, and
+    /// the console disables the switch saying it waits for the fleet.
+    pub fleet_ready: bool,
+    /// The solution runs. A solution that does not has no start to wait for,
+    /// so the console does not re-read while it is not ready.
+    pub running: bool,
 }
 
-/// The delivery state of an existing solution.
+/// The delivery state of an existing solution whose fleet is `fleet_ready`
+/// ([`fleet_client::fleet_ready`](crate::fleet_client::fleet_ready)).
 ///
 /// # Errors
 /// The database's.
-pub async fn status(pool: &PgPool, solution_id: Uuid) -> Result<OverrideDelivery, sqlx::Error> {
-    let (pending, failure, attempted_at): (bool, Option<String>, Option<DateTime<Utc>>) =
-        sqlx::query_as(
-            "SELECT coalesce(s.state LIKE 'Running%' AND d.generation > d.delivered, false),
+pub async fn status(
+    pool: &PgPool,
+    solution_id: Uuid,
+    fleet_ready: bool,
+) -> Result<OverrideDelivery, sqlx::Error> {
+    let (running, pending, failure, attempted_at): (
+        bool,
+        bool,
+        Option<String>,
+        Option<DateTime<Utc>>,
+    ) = sqlx::query_as(
+        "SELECT s.state LIKE 'Running%',
+                    coalesce(s.state LIKE 'Running%' AND d.generation > d.delivered, false),
                     d.failure, d.attempted_at
                FROM solutions s
                LEFT JOIN solution_override_delivery d ON d.solution_id = s.id
               WHERE s.id = $1",
-        )
-        .bind(solution_id)
-        .fetch_one(pool)
-        .await?;
+    )
+    .bind(solution_id)
+    .fetch_one(pool)
+    .await?;
     Ok(OverrideDelivery {
         pending,
         failure: failure.filter(|_| pending),
         attempted_at,
+        fleet_ready,
+        running,
     })
 }
 
 /// Send the layer again to every running solution whose fleet is behind. One
-/// step of the worker.
+/// step of the worker; a solution whose start has not finished is left to it.
 pub async fn reconcile(pool: &PgPool) {
     let behind: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT d.solution_id

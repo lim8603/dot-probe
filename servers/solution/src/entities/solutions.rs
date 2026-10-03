@@ -1173,6 +1173,12 @@ async fn sync_fleet(
             "a solution that is not running has no fleet to sync — start it first".to_owned(),
         ));
     }
+    if !crate::fleet_client::fleet_ready(&state.pool, id)
+        .await
+        .map_err(ApiError::Conflict)?
+    {
+        return Err(crate::entities::solution_overrides::fleet_not_ready());
+    }
     let mut others_applied = false;
     for scope in [
         crate::fleet_client::Scope::JobTemplates,
@@ -1299,6 +1305,27 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The simulators a simulation start needs and `current` does not name.
+///
+/// Starting in simulation mode *is* starting the two simulators, so a solution
+/// that names neither has nothing to start (ADR-070). Naming what is missing
+/// beats a generic refusal: the operator fixes one field, not two.
+fn missing_simulators(current: &Solution) -> Vec<&'static str> {
+    [
+        current
+            .sim_order_sw_instance_id
+            .is_none()
+            .then_some("오더 시뮬레이터"),
+        current
+            .sim_robot_sw_instance_id
+            .is_none()
+            .then_some("로봇 시뮬레이터"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Start: `Created`/`Stopped`/`Error` -> running. `Running(Live)` eligibility
 /// is the promotion axis itself: only a `live` solution runs live, and promotion
 /// (the gate) is the only way there; gate rows are audit records, not a separate
@@ -1334,22 +1361,7 @@ async fn start(
                     .to_owned(),
             ));
         }
-        // Starting in simulation mode *is* starting the two simulators, so a
-        // solution that names neither has nothing to start (ADR-070). Naming what is
-        // missing beats a generic refusal: the operator fixes one field, not two.
-        let missing: Vec<&str> = [
-            current
-                .sim_order_sw_instance_id
-                .is_none()
-                .then_some("오더 시뮬레이터"),
-            current
-                .sim_robot_sw_instance_id
-                .is_none()
-                .then_some("로봇 시뮬레이터"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let missing = missing_simulators(&current);
         if !missing.is_empty() {
             return Err(ApiError::Validation(format!(
                 "시뮬레이션 모드로 시작하려면 {} 를 솔루션에 지정해야 합니다 — \
@@ -1391,6 +1403,8 @@ async fn start(
         tx.rollback().await?;
         return Err(transition_refusal(&state, id, expected).await);
     };
+    // An earlier run's session is over; this start opens its own (ADR-084).
+    crate::fleet_session::end_any(&mut *tx, id).await?;
     audit::record(
         &mut *tx,
         user.user_id,

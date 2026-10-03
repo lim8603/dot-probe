@@ -638,6 +638,7 @@ fn envelope(correlation_id: &str) -> MessageEnvelope {
         world_pack_hash: String::new(),
         producer: PRODUCER.to_string(),
         timestamp: String::new(),
+        session_id: String::new(),
     }
 }
 

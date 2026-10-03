@@ -18,8 +18,9 @@
 //! **Six kinds**: zone, node, link, port, equipment and robot. Only `robot` has no
 //! design layer; robots reach a solution by assignment, not by layout.
 //!
-//! **Who and when**: Manager or above, live solutions only, and every write lands in
-//! `audit_log`. Each committed change is then pushed to the running Fleet.
+//! **Who and when**: Manager or above, live solutions only, while the fleet has
+//! taken the solution's start (ADR-084), and every write lands in `audit_log`.
+//! Each committed change is then pushed to the running Fleet.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -127,8 +128,11 @@ async fn delivery(
     _user: AuthUser,
 ) -> ApiResult<Json<crate::override_delivery::OverrideDelivery>> {
     fetch_solution(&state, id).await?;
+    let ready = crate::fleet_client::fleet_ready(&state.pool, id)
+        .await
+        .map_err(ApiError::Conflict)?;
     Ok(Json(
-        crate::override_delivery::status(&state.pool, id).await?,
+        crate::override_delivery::status(&state.pool, id, ready).await?,
     ))
 }
 
@@ -300,6 +304,11 @@ fn check_object_id(object_id: &str) -> ApiResult<String> {
 
 /// Overrides are an operating surface, so they exist only where operating
 /// happens. The refusal says where the value is changed instead.
+///
+/// And only while the fleet takes them (ADR-084 D2): a live solution that is
+/// stopped, or whose start has not finished, is refused `fleet_not_ready`, so
+/// a change never reaches a fleet serving another solution and is never
+/// overtaken by the start's own layer.
 async fn require_live(state: &AppState, id: Uuid) -> ApiResult<()> {
     let solution = fetch_solution(state, id).await?;
     if solution.lifecycle != "live" {
@@ -309,7 +318,26 @@ async fn require_live(state: &AppState, id: Uuid) -> ApiResult<()> {
                 .to_owned(),
         ));
     }
+    if !crate::fleet_client::fleet_ready(&state.pool, id)
+        .await
+        .map_err(ApiError::Conflict)?
+    {
+        return Err(fleet_not_ready());
+    }
     Ok(())
+}
+
+/// The refusal while the solution's fleet does not take operating changes:
+/// the solution is not running, or its start has not finished.
+pub(crate) fn fleet_not_ready() -> ApiError {
+    ApiError::Refused(Box::new(crate::error::Refusal {
+        message: "the fleet is not ready for this solution: it is not running, or its start \
+                  has not finished"
+            .to_owned(),
+        code: "fleet_not_ready".to_owned(),
+        params: std::collections::BTreeMap::new(),
+        retry_after_secs: 0,
+    }))
 }
 
 /// What a promotion did with the outgoing live's overrides.
