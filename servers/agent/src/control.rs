@@ -568,6 +568,17 @@ impl AgentControl {
         let Some(context) = self.stage.as_ref() else {
             return;
         };
+        // An install that has not yet rewritten the pointer looks like none at all; only its
+        // busy mark shows it. Going back under it would leave the install restoring from a
+        // version the rollback already replaced, so the crash loop stays for the install to end.
+        // The mark is taken before the ledger is read so the check and the rollback see one state.
+        let _guard = match self.busy.claim(package, "an automatic rollback") {
+            Ok(guard) => guard,
+            Err(why) => {
+                tracing::warn!(%package, %why, "agent: crash loop — not rolling back under other work");
+                return;
+            }
+        };
         let Some(entry) = self.supervisor.registry().get(package).cloned() else {
             return;
         };
@@ -1125,7 +1136,78 @@ impl AgentControlService for AgentControl {
 
 #[cfg(test)]
 mod tests {
-    use super::same_host;
+    use super::*;
+    use crate::manifest::{CurrentInstall, InstallSite};
+    use crate::supervise::{ManagedEntry, Registry};
+
+    /// An agent whose `fleet` 2.0.0 was installed just now over 1.9.0, both versions on disk.
+    fn freshly_updated() -> AgentControl {
+        let root = std::env::temp_dir().join(format!("probe-agent-auto-{}", uuid::Uuid::new_v4()));
+        let site = InstallSite::new(&root.join("fleet"));
+        for version in ["1.9.0", "2.0.0"] {
+            std::fs::create_dir_all(site.version_dir(version).unwrap()).unwrap();
+        }
+        site.set_current(&CurrentInstall {
+            version: "2.0.0".to_owned(),
+            release_id: String::new(),
+            installed_at: chrono::Utc::now().to_rfc3339(),
+            previous_version: Some("1.9.0".to_owned()),
+        })
+        .unwrap();
+        let version_dir = site.version_dir("2.0.0").unwrap();
+        let entry = ManagedEntry {
+            package_name: "fleet".to_owned(),
+            version: "2.0.0".to_owned(),
+            executable: version_dir.join("fleet-serve"),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+            working_dir: Some(version_dir),
+            peer_port: 0,
+            peer_host: "127.0.0.1".to_owned(),
+            peer_url: None,
+            stop_grace_secs: None,
+            restart: RestartPolicy::OnFailureRollback,
+            respawn_exit_codes: Vec::new(),
+            sw_instance_id: None,
+        };
+        let registry = Registry::from_entries(vec![entry], std::path::Path::new("test")).unwrap();
+        let identity = AgentIdentity::new(uuid::Uuid::new_v4(), "test-host".to_owned(), 47412);
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]).verifying_key();
+        AgentControl::new(identity, Supervisor::new(registry, &root)).with_stage(StageContext {
+            store: ReleaseStore::new(&root),
+            keys: TrustedKeys::parse(&hex::encode(key)).unwrap(),
+            delivery_endpoint: String::new(),
+            install_root: root,
+        })
+    }
+
+    fn managed_version(agent: &AgentControl) -> String {
+        agent
+            .supervisor
+            .registry()
+            .get("fleet")
+            .unwrap()
+            .version
+            .clone()
+    }
+
+    /// Until an install rewrites the pointer, pointer and ledger both still name the old
+    /// version, so only the package's busy mark tells the watch that an install is under way.
+    #[tokio::test]
+    async fn a_crash_loop_during_an_install_leaves_the_version_to_the_install() {
+        let agent = freshly_updated();
+        let install = agent.busy.claim("fleet", "an install").unwrap();
+        agent.roll_back_on_its_own("fleet").await;
+        assert_eq!(managed_version(&agent), "2.0.0");
+
+        drop(install);
+        agent.roll_back_on_its_own("fleet").await;
+        assert_eq!(
+            managed_version(&agent),
+            "1.9.0",
+            "with nothing else on the package the rollback goes ahead"
+        );
+    }
 
     #[test]
     fn a_call_is_from_this_host_over_loopback_or_from_the_address_it_arrived_on() {
