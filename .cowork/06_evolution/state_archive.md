@@ -63,9 +63,10 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #241 | 2026-10-03 | 리뷰 003(Step1 재검사) 실결함 3(자동 롤백 설치 잠금 · 짝의 리스 길이 0012 · 격리 저장 재시도) · TASK-199 S5 = 스텝 대상 판정 · 현장 옵션 `order_targets` · 출발 직전 보류 + `fleet_route_unavailable` · Solution 어휘 닫기(ADR-037 Am.2) · 리뷰 004(Step2) 실결함 3(리스 재취득 세탁 · 원장 대기 예산 · 인터럽트 회수) · CI 풀런 초록 · REQ-027 ~ 029 | — (본문 = project_state 최근 3) | session_2026-10-03_005.md |
 | #240 | 2026-10-03 | (Claude 데스크탑 · #237 ~ #239 와 병행) 실물 RT 타겟 PC 구축 · 측정 — PREEMPT_RT 커널 · 기준선 · 원인 추적(스왑 → NVMe) · ADR-078 Amendment 1 · `docs/hardwares/` · 실시간 스레드 = 첫 격리 CPU · 격리 적용 | — (본문 = project_state 최근 3) | session_2026-10-03_004.md |
 | #239 | 2026-10-03 | 메모리 · 지식 정리 — 메모리 92 → 12 · 전역 CLAUDE.md · `domain_principles.md` 신설 · KB 165 → 75 KB(`knowledge_base_archive.md`) · dev guide 함정 · 훅 여섯(한국어 판정 · git 가드 · 주석 스킬 · 메모리 점검) | — (본문 = project_state 최근 3) | session_2026-10-03_003.md |
-| #238 | 2026-10-03 | TASK-199 S3 = 운영 꺼짐 전달 복구(ADR-068 Am.4 — `solution_override_delivery` 세대 번호 · 0094 · 통지 · 수동 sync(이제 오버라이드 포함) · 5 s 일꾼 · `InitFleet` 이 같은 기록 · 사유 셋 · `GET …/overrides/delivery`) · 「지금 꺼진 것」 배지에 「관제 미반영」 · 대역 관제 `Answer` · H19 종결 · REQ-025 | — (본문 = project_state 최근 3) | session_2026-10-03_002.md |
+| #238 | 2026-10-03 | TASK-199 S3 = 운영 꺼짐 전달 복구(ADR-068 Am.4 — `solution_override_delivery` 세대 번호 · 0094 · 통지 · 수동 sync(이제 오버라이드 포함) · 5 s 일꾼 · `InitFleet` 이 같은 기록 · 사유 셋 · `GET …/overrides/delivery`) · 「지금 꺼진 것」 배지에 「관제 미반영」 · 대역 관제 `Answer` · H19 종결 · REQ-025 | `## #241 하베스트 이관분` | session_2026-10-03_002.md |
 | #237 | 2026-10-03 | TASK-199 S2 = 침묵한 로봇의 Offline 판정(ADR-052 Am.3 — conduit 박동 1 s · 보고 나이로 `silent` · 명단 Offline · 할당 제외 · `robot_comms_lost` · 든 작업은 그 로봇에 · 액터 panic 보호 · 큐에 못 넣은 교통 인터럽트 재무장) · 판정 시간 = 관제 설정(기본 10 s · `/config/comms` · 관제 DB `ledger.fleet_settings` · 보존도 이동 — ADR-056 Am.) · 콘솔 「관제 설정」 · 리뷰 2026-10-03 001 실결함 4 · 드릴 `conduit_comms_lost.rs` · H9 종결 · REQ-024 | `#239 하베스트 이관분` | session_2026-10-03_001.md |
 | #236 | 2026-10-02 | TASK-199 S1 = conduit 인터럽트 · 태스크 끝 · `paused`(ADR-052 Am.2 — 세 어댑터가 보내고 답을 기다림 · 최소 로봇 처리 · 전달 못 한 교통 Pause/Resume 재무장 `interrupt_undelivered`) · 차단기 곁가지 결함(`ended_by_fleet`) · 드릴 `conduit_interrupts.rs` · B79 · H3 종결 · REQ-023 | `#239 하베스트 이관분` | session_2026-10-02_002.md |
 | #235 | 2026-10-02 | 리뷰 셋 처리(2026-09-30 002 · 2026-10-02 001 · 002 — 반쪽 CA `refuse_half_a_ca` · 점유된 브로커 포트 `start_broker` · 멈춘 기록기 · 거절 주문이면 `keeps_up` 거짓 · 한 틱의 같은 취소 한 번 · 원장에 없는 주문의 취소는 큐에 안 넣음 · 밀린 문서 주석) · 리셋 뒤 CI 풀런 셋(≈ 628 환산분 · 테스트 쪽 실패 넷 수정) · `review.py` 처리 전 정정 · 요청 닫힘 판정 · CI 정기 2주(Master) · REQ-022 | `## #238 하베스트 이관분` | session_2026-10-02_001.md |
@@ -5397,3 +5398,31 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 **#237 (2026-10-03)**: **CI 풀런 = 오늘 저녁 · 밤 · S3 = 다음 세션 첫 작업**(Master 마감 지시) · **Offline 판정 시간 = 기본 10 s · 관제 설정에서 변경**(Master — 브리핑 권고 5 s 를 10 s 로) · **옵션 자리 = 관제 설정(권고 A)**(관제 DB 에 저장해 짝이 같은 값 · 재시작 없이 · 보존 설정도 같은 표로) · **화면 = 기존 관용구로 바로**(시안은 나중에 필요하면) → ADR-052 Amendment 3 · ADR-056 Amendment.
 
 **#236 (2026-10-02)**: **ADR-052 Amendment 2 — 인터럽트 · 태스크 끝 · 멈춤을 conduit 계약에 싣는다**(Master 「TASK-199 진행하자」 — S1 은 Master 결정이 필요 없는 조각) — 인터럽트 rpc/토픽 · `request_id` 짝 · 응답 = 「받아 실행했다」 · 2 s 무응답 = 오류(`Accepted` 를 지어내지 않음) · 끝 = 사건(retained 상태 아님 · `cancelled`/`emergency_stop`) · `paused` · 전달 못 한 교통 Pause/Resume 은 가장자리를 되돌려 다음 틱에 다시 · 관제가 끝낸 태스크는 차단기 실패가 아니다. 설계 = [TASK-199_S1_design.md](../04_implementation/tasks/TASK-199_S1_design.md).
+
+## #241 하베스트 이관분
+
+> project_state 최근 3 세션 규칙(R1)으로 #241 에 옮긴 #238 원문.
+
+### 핵심 필드 「상태」 칸 — #238
+
+**Green — #238(2026-10-03)**: 관제 616(`PROBE_REQUIRE_DB=1` · `--features serve,insecure-plaintext` · `--no-fail-fast` — 리뷰 처리 · S4 새 시험) · conduit 27 · order-sim 45 · e2e 145 통과 / 1 skip · S3 = Solution 454(`PROBE_REQUIRE_DB=1` · `--no-fail-fast` — 새 통합 1 · 승격 승계 단언 1) · fmt · clippy 워크스페이스(기능 없음 · 전체) `-D warnings` · tsc · eslint · vitest 413 · e2e 144 통과 / 1 skip(7.3분) · 변이 4 모두 잡힘
+
+### 한 줄 상태 — #238
+
+#238(2026-10-03): 리뷰 2026-10-03 002(REQ-024 회신) 실결함 4 처리(복원 전 이력 삭제 · 멈춘 액터 · 설정 경합 · 동기 서버) · TASK-199 S4 Done — 원장 장애가 서 있는 알람 `fleet_ledger_stalled` · `/status` · 콘솔 띠로 보이고 접수는 `FleetNotReady` 로 곧바로 거절 · H12 종결 · REQ-026. 앞서 S3 Done — 운영 꺼짐(오버라이드)이 관제에 닿을 때까지 다시 보낸다(Solution 이 세대 번호로 「관제가 받았다」를 든다 · 통지 · 수동 sync · 5 s 일꾼 · `InitFleet` 이 같은 기록) · 화면 「지금 꺼진 것」 배지에 「관제 미반영」 · H19 종결 · REQ-025. 다음 = S5
+
+### 현재 작업 스트림 — #238
+
+- **#238** — 「진행현황 확인 · 이어진 작업 바로」 → S3 실사(직접 — 감사 H19 자리 넷 확인) · 설계 그림 `TASK-199_S3_design.md` → 서버 `1c1d34b2`(0094 · `override_delivery` · 전달 경로 넷 · `GET …/delivery`) → 변이 넷(하나가 처음엔 살아남아 단계 수정) → 콘솔 `6bce9969`(배지 · 팝오버 · 로케일 셋 · e2e) → 게이트 → REQ-025 → Master 「리뷰부터 · S4」 → 리뷰 002 실결함 4(`1c5aa92d` · `2660577a` · 처리 `3ed54f11`) → S4 실사(Explore) · 설계 그림 → 서버 `57d983ae` · 콘솔 `cf105780` → REQ-026. 〔함정〕 `cat > f || true; python - <<EOF` 의 `cat` 이 표준 입력을 기다려 멈춘다 · i18n 키는 타입이 있어 `t(string)` 거절 → 키 유니온 반환형 · 마이그레이션을 더하면 `lib.rs` `MIGRATION_COUNT` 도 · 세션 도중 데스크탑 세션이 `ba821125` 등을 얹었다(새 커밋으로 이어 감) · tokio 작업 스레드를 동기 `recv` 로 막는 시험은 부하에서 멈춘다(e2e 와 나란히 20분) — 핸들을 직접 세우는 시험으로.
+
+### 다음 시작점 — #238
+
+**▶ 다음 (#238 마감 · 2026-10-03)** — **다음 세션 = TASK-199 S5 작업 대상 판정으로 바로 시작**(Master #238 마감 지시 · 결정 없음 — 상위 `steps` · 작업양식을 펼친 대상이 월드에 없으면 `DestinationUnavailable` · 경로 계획 실패면 route 없이 보내지 않고 `NoRoute` · Solution 이 빈 대상 · 모르는 동작을 조용히 바꾸지 않는다 · 근거 = 감사 H8). ⏰ **CI 풀런이 아직이다**(Master #237 「10/03 저녁 · 밤」) — 그 세션이 먼저 꺼내 잔여분(≈ 1,370)과 예상(180~240)을 말하고 `gh workflow run ci.yml --ref develop`(S2 ~ S4 · 리뷰 수정 · 데스크탑 세션의 TASK-195 P6 스크립트를 함께 검증). 리뷰 2026-10-03 002 처리 끝 · **TASK-199 S4 Done**(원장 장애 알람 · `FleetNotReady` · ADR-077 Am.3). 리뷰 대기 = REQ-024 회신 받음 · **REQ-025 · REQ-026**. 이 아래 S3 문장의 「다음 = S4」는 끝났다. **TASK-199 S3 Done**(운영 꺼짐 전달 — 세대 번호 · 5 s 재시도 · 「관제 미반영」 · ADR-068 Am.4). ⏰ **오늘(10/03) 저녁 · 밤 CI 풀런은 그대로**(Master #237) — 이제 S2 · S3 를 함께 검증한다(새 드릴의 3 s 판정 · 1 s 박동 · Solution 일꾼). 푸시는 `[skip ci]` 로 올렸으니 저녁에 `gh workflow run ci.yml --ref develop` · 태우기 전 잔여분(≈ 1,370)과 예상(180~240)을 말한다. **다음 = S4 원장 장애 알람**(결정 필요 없음) → S5 · S6 · 사이에 TASK-193 §22 L11 콘솔 · e2e G2 · M5 드릴. 리뷰 대기 = **REQ-024 · REQ-025**. 아래 #237 문단의 「S3 로 바로 시작」은 끝났다.
+
+### AI 핸드오프 메모 — #238
+
+- **#238 (2026-10-03)** — 코드 `1c1d34b2`(S3 서버) · `6bce9969`(S3 콘솔) · `1c5aa92d` · `2660577a`(리뷰 002) · `57d983ae`(S4 서버) · `cf105780`(S4 콘솔) · 기록 커밋. S4 남은 위험: 감지 최대 약 10 s(점검 5 s + acquire 5 s) · 콘솔 띠는 `/status` 15 s 주기(새 알람이 오면 곧바로) · 원장을 끝내 못 읽는 동안 보존 삭제가 멈춘다 · 이중화에서 DB 멈춤은 리스 · 단계와 겹쳐 단독 구성에서만 검증. 푸시 한 번(`[skip ci]` — 저녁 풀런이 함께 검증). **남은 위험(기록)**: 재시작한 관제가 아직 `InitFleet` 을 못 받은 동안은 「반영됨」으로 남는다(인계 전이라 운행하지 않는다는 전제) · 화면은 다른 브라우저의 쓰기로 생긴 밀림을 새로고침 전까지 모른다(목록과 같은 경계) · 일꾼은 솔루션을 직렬로 돈다 · 데스크탑 세션(TASK-195 P5/P6)이 같은 클론에 커밋한다 — 커밋 전 `git log` 재확인 · amend 금지.
+
+### 최근 승인된 결정 — #238
+
+**#238 (2026-10-03)**: Master 「리뷰 결과부터 확인하고, S4 진행하자」 → 「세션 마무리하고 다음 세션에서 S5 이어서 시작」. Master 결정 없음(S3 · S4 = 결정 필요 없는 조각 · #236 분류). S4 AI 설계 결정 = **ADR-077 Amendment 3**(원장 상태를 `Ledger` 가 들고 · 틱이 알람의 주인 · 접수 거절 `FleetNotReady` · 취소 · 상태 조회는 `UNAVAILABLE`) · 리뷰 처리 결정 = ADR-056 보강(저장된 보존 값을 알기 전에는 지우지 않는다). AI 설계 결정 = **ADR-068 Amendment 4 — 관제가 받았는지를 Solution 이 들고, 받을 때까지 다시 보낸다**(세대 번호 · 세대를 행보다 먼저 읽음 · `GREATEST` · 모든 전달 경로가 같은 기록 · 5 s 일꾼 · 사유 셋 · 「지금 꺼진 것」 배지). 설계 = [TASK-199_S3_design.md](../04_implementation/tasks/TASK-199_S3_design.md).
