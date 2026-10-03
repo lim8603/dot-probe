@@ -62,6 +62,15 @@ pub const DEFAULT_ACK_TIMEOUT_MS: u64 = 50;
 /// waited on again until it has caught up.
 pub const DISPATCH_COMMIT_WAIT: Duration = Duration::from_millis(250);
 
+/// Whether a tick may wait on the ledger before it sends robot commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommitWait {
+    /// It may wait up to [`DISPATCH_COMMIT_WAIT`].
+    Open,
+    /// A wait already ended with rows unwritten and the ledger has not caught up.
+    Spent,
+}
+
 /// What a tick waits on before it sends robot commands: the ledger holding the
 /// tick's decision (ADR-077 Amendment 2).
 pub trait DispatchGate: Send {
@@ -248,7 +257,7 @@ struct RobotActor {
     report_tx: watch::Sender<RobotReport>,
     events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
     /// Interrupts the robot did not take, handed back to the tick.
-    undelivered_tx: mpsc::Sender<(Uuid, Interrupt)>,
+    undelivered_tx: mpsc::UnboundedSender<(Uuid, Interrupt)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     command_rx: mpsc::Receiver<Command>,
     /// Fleet-wide Fast Path interrupts (e.g. emergency stop) — bypasses the tick.
@@ -288,7 +297,7 @@ impl RobotActor {
                             .unwrap_or(false);
                         if !taken {
                             let robot_id = self.session.robot_id();
-                            let _ = self.undelivered_tx.try_send((robot_id, interrupt));
+                            let _ = self.undelivered_tx.send((robot_id, interrupt));
                         }
                     }
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
@@ -421,8 +430,8 @@ pub struct FleetRuntime {
     handles: Vec<RobotActorHandle>,
     events_tx: mpsc::Sender<(Uuid, RobotTaskEvent)>,
     events_rx: mpsc::Receiver<(Uuid, RobotTaskEvent)>,
-    undelivered_tx: mpsc::Sender<(Uuid, Interrupt)>,
-    undelivered_rx: mpsc::Receiver<(Uuid, Interrupt)>,
+    undelivered_tx: mpsc::UnboundedSender<(Uuid, Interrupt)>,
+    undelivered_rx: mpsc::UnboundedReceiver<(Uuid, Interrupt)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     safety_log: Arc<Mutex<Vec<SafetyEvent>>>,
     /// Fleet-wide Fast Path interrupt bus — Actors subscribe, the Fast Path
@@ -437,6 +446,10 @@ pub struct FleetRuntime {
     /// Whether the last gated tick held its robot commands back, so the change
     /// is logged once rather than every tick.
     dispatch_held: bool,
+    /// Whether a tick may still wait on the ledger. Spent once a wait ended with
+    /// rows unwritten; open again only once the ledger has caught up, not by a tick
+    /// with nothing to send.
+    commit_wait: CommitWait,
     /// The ledger is not taking writes or robot commands wait on it: the
     /// `fleet_ledger_stalled` alarm and `/status` read this.
     ledger_stalled: bool,
@@ -685,7 +698,10 @@ impl FleetRuntime {
         traffic: Box<dyn TrafficPort>,
     ) -> Self {
         let (events_tx, events_rx) = mpsc::channel(EVENTS_BUFFER);
-        let (undelivered_tx, undelivered_rx) = mpsc::channel(EVENTS_BUFFER);
+        // Unbounded: a failure dropped here would be lost for good, since the core has
+        // already moved the robot's traffic edge. It holds no more than the interrupts
+        // that failed since the tick last drained it.
+        let (undelivered_tx, undelivered_rx) = mpsc::unbounded_channel();
         let (safety_tx, safety_rx) = mpsc::channel(SAFETY_BUFFER);
         let safety_log = Arc::new(Mutex::new(Vec::new()));
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
@@ -710,6 +726,7 @@ impl FleetRuntime {
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
             comms: Arc::new(CommsConfig::default()),
             dispatch_held: false,
+            commit_wait: CommitWait::Open,
             ledger_stalled: false,
             declared_capabilities: HashMap::new(),
             declared_sizes: HashMap::new(),
@@ -2058,7 +2075,7 @@ impl FleetRuntime {
                 );
                 let _ = self
                     .undelivered_tx
-                    .try_send((intent.robot_id, intent.interrupt.clone()));
+                    .send((intent.robot_id, intent.interrupt.clone()));
             }
         }
         wedged
@@ -2083,12 +2100,18 @@ impl FleetRuntime {
             .collect();
         let unwritten = match ledger {
             Some(ledger) if orders.iter().any(Option::is_some) => {
-                let within = if self.dispatch_held && !ledger.keeps_up() {
-                    Duration::ZERO
-                } else {
-                    DISPATCH_COMMIT_WAIT
+                if ledger.keeps_up() {
+                    self.commit_wait = CommitWait::Open;
+                }
+                let within = match self.commit_wait {
+                    CommitWait::Open => DISPATCH_COMMIT_WAIT,
+                    CommitWait::Spent => Duration::ZERO,
                 };
-                ledger.settle(self.order_ledger_rows(), within).await
+                let unwritten = ledger.settle(self.order_ledger_rows(), within).await;
+                if !unwritten.is_empty() {
+                    self.commit_wait = CommitWait::Spent;
+                }
+                unwritten
             }
             _ => HashSet::new(),
         };
@@ -3065,6 +3088,90 @@ mod tests {
         drop(release_tx);
     }
 
+    /// A ledger that never catches up: it holds back every order handed to it and
+    /// records how long each tick was let wait.
+    #[derive(Default)]
+    struct BehindGate {
+        budgets: Vec<Duration>,
+    }
+
+    impl DispatchGate for BehindGate {
+        fn keeps_up(&self) -> bool {
+            false
+        }
+
+        async fn settle(
+            &mut self,
+            rows: Vec<crate::fleet_core::OrderLedgerRow>,
+            within: Duration,
+        ) -> HashSet<Uuid> {
+            self.budgets.push(within);
+            rows.iter().map(|row| row.order_id).collect()
+        }
+    }
+
+    /// A line A—B with one robot at A and an upstream that has sent one order A → B.
+    fn runtime_with_an_order() -> FleetRuntime {
+        let node = |id: &str, x: f64| probe_world::RouteNode {
+            enabled: true,
+            id: id.to_owned(),
+            label: None,
+            position: probe_world::Pose::new(x, 0.0, 0.0),
+            constraints: vec![],
+            service_point: false,
+        };
+        let link = |id: &str, from: &str, to: &str| probe_world::RouteLink {
+            enabled: true,
+            id: id.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            speed_limit: None,
+            cost: None,
+        };
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0), node("B", 10.0)],
+            &[link("AB", "A", "B"), link("BA", "B", "A")],
+        );
+        let mut rt = FleetRuntime::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new());
+        let robot =
+            StubAdapterConfig::new(Uuid::new_v4(), nav_caps(), 7).with_position(0.0, 0.0, 0.0);
+        rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(robot))));
+        let host = crate::host_queue::QueuedHost::new(
+            "order-sim",
+            probe_host_interface::HostSystem::Simulator,
+        );
+        host.submit(probe_host_interface::HostOrder::new(
+            "MES-W", "A", "B", "tote",
+        ));
+        rt.set_host(Box::new(host));
+        rt
+    }
+
+    /// The ledger is let hold up one tick until it catches up, not once per run of
+    /// ticks with something to send: a tick that sends nothing does not reopen the wait.
+    #[tokio::test]
+    async fn a_tick_with_nothing_to_send_does_not_reopen_the_ledger_wait() {
+        let mut rt = runtime_with_an_order();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let mut gate = BehindGate::default();
+        rt.tick_gated(Some(&mut gate)).await;
+        assert_eq!(gate.budgets, [DISPATCH_COMMIT_WAIT], "the first tick waits");
+
+        rt.held_back(Some(&mut gate), &[]).await;
+        rt.tick_gated(Some(&mut gate)).await;
+        assert_eq!(
+            gate.budgets,
+            [DISPATCH_COMMIT_WAIT, Duration::ZERO],
+            "the ledger has not caught up"
+        );
+        rt.shutdown().await;
+    }
+
     /// A gate whose ledger is up or down as the test says, holding nothing.
     struct LedgerGate(bool);
 
@@ -3176,6 +3283,39 @@ mod tests {
             runtime.undelivered_rx.try_recv(),
             Ok((robot, Interrupt::Pause)) if robot == robot_id
         ));
+    }
+
+    /// However many failures wait for the next tick, a traffic interrupt that did not
+    /// reach its robot is among them: the core already moved the robot's edge and will
+    /// not decide the same command again on its own.
+    #[tokio::test]
+    async fn an_undelivered_interrupt_is_kept_however_many_wait() {
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+            StubAdapterConfig::new(robot_id, nav_caps(), 7),
+        ))));
+        let filler = Uuid::new_v4();
+        for _ in 0..EVENTS_BUFFER {
+            runtime
+                .undelivered_tx
+                .send((filler, Interrupt::Pause))
+                .unwrap();
+        }
+        let (closed_tx, closed_rx) = mpsc::channel(1);
+        drop(closed_rx);
+        runtime.handles[0].command_tx = closed_tx;
+        let pause = crate::fleet_core::InterruptIntent {
+            robot_id,
+            interrupt: Interrupt::Pause,
+        };
+        runtime.deliver_traffic(&[pause]).await;
+
+        let mut kept = false;
+        while let Ok((robot, _)) = runtime.undelivered_rx.try_recv() {
+            kept |= robot == robot_id;
+        }
+        assert!(kept, "the robot's undelivered Pause was dropped");
     }
 
     /// A port that reports once, then panics on the calls the test arms.
