@@ -10,11 +10,17 @@
  */
 import { useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, Divider, Paper, Popover, Stack, Typography, Button } from '@mui/material';
+import { Alert, Box, Divider, Paper, Popover, Stack, Typography, Button } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
-import type { OverrideKind, SolutionOverride } from './useSolutionOverrides';
+import { WarningAmber as WarningIcon } from '../../components/icons';
+import {
+  deliveryReasonKey,
+  type OverrideDelivery,
+  type OverrideKind,
+  type SolutionOverride,
+} from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 import { formatDateTime } from '../../lib/dateFormat';
 
@@ -28,6 +34,11 @@ export interface OffObjectsBadgeProps {
   onRevert: (kind: OverrideKind, objectId: string) => void;
   /** Selects the object on the map when picked from the list, pairing the two. */
   onPick?: (kind: OverrideKind, objectId: string) => void;
+  /**
+   * Whether Fleet has these overrides. While it is behind, the list is what was saved, not what
+   * robots run on, and the badge says so.
+   */
+  delivery?: OverrideDelivery | null;
 }
 
 const SLOT_SELECTOR = '[data-rewind-off-slot]';
@@ -46,6 +57,7 @@ export default function OffObjectsBadge({
   nameOf,
   onRevert,
   onPick,
+  delivery = null,
 }: OffObjectsBadgeProps) {
   const { t } = useTranslation('fleet');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -57,11 +69,13 @@ export default function OffObjectsBadge({
   // Count only disabled objects: overrides also re-enable objects disabled in the design, and those
   // rows are in `rows` too.
   const off = rows.filter((r) => !r.enabled);
+  const behindKey = deliveryReasonKey(delivery);
 
   const pill = (
     <Paper
       elevation={3}
       data-off-badge={off.length}
+      data-off-behind={behindKey ? '' : undefined}
       onClick={(e) => setAnchor(e.currentTarget)}
       role="button"
       tabIndex={0}
@@ -93,17 +107,23 @@ export default function OffObjectsBadge({
         fontWeight: 700,
         fontVariantNumeric: 'tabular-nums',
         bgcolor: 'transparent',
+        gap: 0.5,
         // Solid warning outline when something is disabled (the label carries the meaning, color
-        // assists); a quiet grey dashed outline at 0, the usual state.
-        ...(off.length > 0
-          ? { color: 'warning.main', border: '1px solid', borderColor: 'warning.main' }
-          : { color: 'text.secondary', border: '1px dashed', borderColor: 'text.disabled' }),
+        // assists); a quiet grey dashed outline at 0, the usual state. Fleet being behind outranks
+        // both, since the list then is not what robots run on.
+        ...(behindKey
+          ? { color: 'error.main', border: '1px solid', borderColor: 'error.main' }
+          : off.length > 0
+            ? { color: 'warning.main', border: '1px solid', borderColor: 'warning.main' }
+            : { color: 'text.secondary', border: '1px dashed', borderColor: 'text.disabled' }),
       }}
     >
+      {behindKey && <WarningIcon sx={{ fontSize: 14 }} />}
       <span>
         {off.length > 0
           ? t('override.offPillCount', { count: off.length })
           : t('override.offListEmpty')}
+        {behindKey && ` · ${t('override.delivery.pill')}`}
       </span>
     </Paper>
   );
@@ -126,6 +146,28 @@ export default function OffObjectsBadge({
         >
           {t('override.offListTitle')}
         </Typography>
+        {behindKey && (
+          <Alert
+            severity="error"
+            icon={<WarningIcon fontSize="inherit" />}
+            data-off-delivery
+            sx={{ mx: 1, mb: 1, py: 0.25, fontSize: fs.help }}
+          >
+            <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>
+              {t('override.delivery.title')}
+            </Typography>
+            <Typography sx={{ fontSize: fs.help }}>
+              {t(behindKey)} {t('override.delivery.retrying')}
+            </Typography>
+            {delivery?.attempted_at && (
+              <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+                {t('override.delivery.lastAttempt', {
+                  when: formatDateTime(delivery.attempted_at),
+                })}
+              </Typography>
+            )}
+          </Alert>
+        )}
         <Divider />
         {off.length === 0 ? (
           <Box sx={{ p: 1.5 }}>

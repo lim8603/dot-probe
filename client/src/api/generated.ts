@@ -1116,6 +1116,25 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description Whether the fleet has this solution's live layer, as the fleet console shows it. */
+        OverrideDelivery: {
+            /**
+             * Format: date-time
+             * @description The last send, answered or not.
+             */
+            attempted_at?: string | null;
+            /**
+             * @description Why the last send failed, while pending: `unreachable`, `refused` or
+             *     `no_fleet`. `null` while no send has failed yet.
+             */
+            failure?: string | null;
+            /**
+             * @description The solution runs and its fleet has not answered for the latest change.
+             *     A solution that is not running has no fleet to be behind: its next start
+             *     carries the layer.
+             */
+            pending: boolean;
+        };
         /** @description Detail response — the pack plus its steps in ascending `sequence`. */
         PackDetail: {
             pack: components["schemas"]["WorkInstructionPack"];

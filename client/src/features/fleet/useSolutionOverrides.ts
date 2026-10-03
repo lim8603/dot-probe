@@ -17,6 +17,11 @@ import { apiClient } from '../../api/client';
 import type { components } from '../../api/generated';
 
 export type SolutionOverride = components['schemas']['SolutionOverride'];
+/** Whether the running Fleet acts on the saved overrides yet. */
+export type OverrideDelivery = components['schemas']['OverrideDelivery'];
+
+/** How often the delivery state is re-read while Fleet is behind; the server retries as often. */
+const DELIVERY_POLL_MS = 5000;
 
 /**
  * The six object kinds an override can target. The server's CHECK constraint, the REST paths and
@@ -64,6 +69,22 @@ export function effectiveEnabled(
   return overrides.get(keyOf(kind, objectId))?.enabled ?? design;
 }
 
+/** Reasons the server gives for a send that did not reach Fleet; anything else reads as "sending". */
+const DELIVERY_FAILURES = ['unreachable', 'refused', 'no_fleet'] as const;
+type DeliveryFailure = (typeof DELIVERY_FAILURES)[number];
+
+/**
+ * The `fleet` locale key that says why Fleet is behind, or `null` when it has the saved overrides.
+ * Pending with no failure yet is a send in flight.
+ */
+export function deliveryReasonKey(
+  delivery: OverrideDelivery | null,
+): `override.delivery.${DeliveryFailure | 'sending'}` | null {
+  if (!delivery?.pending) return null;
+  const failure = DELIVERY_FAILURES.find((f) => f === delivery.failure);
+  return failure ? `override.delivery.${failure}` : 'override.delivery.sending';
+}
+
 /** Whether a write for this object is in flight, so only its toggle is locked. */
 export function isOverridePending(
   pending: ReadonlySet<string>,
@@ -96,6 +117,11 @@ export interface SolutionOverridesState {
   pending: ReadonlySet<string>;
   /** Last write failure; cleared by the next write attempt. */
   writeError: string | null;
+  /**
+   * Whether Fleet has the saved overrides. While `pending`, the map draws what was saved but robots
+   * still run on the previous layer, so the screen has to say so.
+   */
+  delivery: OverrideDelivery | null;
   /** Creates or updates an override. */
   set: (kind: OverrideKind, objectId: string, enabled: boolean, reason?: string) => Promise<boolean>;
   /** Deletes the override, which is how the design value returns (there is no separate verb). */
@@ -110,6 +136,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [writeError, setWriteError] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<OverrideDelivery | null>(null);
 
   const fetchRows = useCallback(
     async (signal?: AbortSignal) => {
@@ -141,6 +168,42 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
     return () => controller.abort();
   }, [fetchRows]);
 
+  const fetchDelivery = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!solutionId) {
+        setDelivery(null);
+        return;
+      }
+      try {
+        setDelivery(
+          await apiClient.get<OverrideDelivery>(`/solutions/${solutionId}/overrides/delivery`, {
+            signal,
+          }),
+        );
+      } catch {
+        // Unknown is not "delivered": drop the state rather than keep a stale one. A server that
+        // cannot be reached already shows through the list's own load error.
+        if (!signal?.aborted) setDelivery(null);
+      }
+    },
+    [solutionId],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchDelivery(controller.signal);
+    return () => controller.abort();
+  }, [fetchDelivery]);
+
+  // Re-read only while behind: a layer Fleet already has changes only through a write, which
+  // re-reads on its own.
+  const behind = delivery?.pending === true;
+  useEffect(() => {
+    if (!behind) return;
+    const timer = window.setInterval(() => void fetchDelivery(), DELIVERY_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [behind, fetchDelivery]);
+
   /** Wraps one write: locks only that object, then switches to the server's rows. */
   const write = useCallback(
     async (kind: OverrideKind, objectId: string, run: () => Promise<void>): Promise<boolean> => {
@@ -152,7 +215,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
         await run();
         // Reload everything; splicing one row in would mean imitating the server's who / when and
         // its ordering here.
-        await fetchRows();
+        await Promise.all([fetchRows(), fetchDelivery()]);
         return true;
       } catch (e) {
         setWriteError(e instanceof Error ? e.message : String(e));
@@ -165,7 +228,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
         });
       }
     },
-    [solutionId, fetchRows],
+    [solutionId, fetchRows, fetchDelivery],
   );
 
   const set = useCallback(
@@ -203,6 +266,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
     loadError,
     pending,
     writeError,
+    delivery,
     set,
     clear,
     reload: useCallback(() => fetchRows(), [fetchRows]),

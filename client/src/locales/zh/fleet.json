@@ -347,6 +347,16 @@
     "offListEmpty": "全部为设计值",
     "offListCount": "当前停用 {{count}}",
     "offPillCount": "已停用 {{count}} 项",
+    "delivery": {
+      "pill": "管控未生效",
+      "title": "管控尚未应用此更改",
+      "unreachable": "无法连接管控。",
+      "refused": "管控未接受。",
+      "no_fleet": "此解决方案未指定管控。",
+      "sending": "正在发送到管控。",
+      "retrying": "机器人仍按之前的设置运行。将重复发送直到管控接受。",
+      "lastAttempt": "最后尝试 {{when}}"
+    },
     "revert": "恢复"
   },
   "popup": {

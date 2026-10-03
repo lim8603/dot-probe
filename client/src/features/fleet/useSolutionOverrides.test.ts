@@ -4,7 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import ko from '../../locales/ko/fleet.json';
 import {
+  deliveryReasonKey,
   effectiveEnabled,
   isOverridePending,
   overrideOf,
@@ -21,6 +23,28 @@ function row(kind: string, objectId: string, enabled: boolean): SolutionOverride
     changed_at: '2026-09-13T00:00:00Z',
   };
 }
+
+describe('deliveryReasonKey', () => {
+  it('says nothing while Fleet has the saved overrides', () => {
+    expect(deliveryReasonKey(null)).toBeNull();
+    expect(deliveryReasonKey({ pending: false, failure: 'unreachable' })).toBeNull();
+  });
+
+  it('names why Fleet is behind, in words the locale has', () => {
+    for (const failure of ['unreachable', 'refused', 'no_fleet'] as const) {
+      const key = deliveryReasonKey({ pending: true, failure });
+      expect(key).toBe(`override.delivery.${failure}`);
+      expect(ko.override.delivery[failure]).toBeTruthy();
+    }
+  });
+
+  it('reads a pending send with no failure, or an unknown one, as still sending', () => {
+    expect(deliveryReasonKey({ pending: true })).toBe('override.delivery.sending');
+    expect(deliveryReasonKey({ pending: true, failure: 'later_reason' })).toBe(
+      'override.delivery.sending',
+    );
+  });
+});
 
 describe('effectiveEnabled', () => {
   it('an override wins over the design value', () => {

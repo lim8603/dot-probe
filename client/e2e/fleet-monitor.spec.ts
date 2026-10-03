@@ -560,6 +560,43 @@ test('monitor - the "off now" badge stays quiet normally and counts once somethi
   await expect(row).toContainText(ko.override.kind.link);
 });
 
+test('monitor - the "off now" badge says when Fleet has not applied the saved overrides yet', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  // The server's delivery state, flipped by the test: Fleet out of reach, then caught up.
+  let delivery: Record<string, unknown> = {
+    pending: true,
+    failure: 'unreachable',
+    attempted_at: '2026-10-03T00:00:00Z',
+  };
+  await page.route('**/overrides/delivery', (route) =>
+    route.fulfill({ json: delivery }),
+  );
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  // Behind is said in words on the badge, not by colour alone.
+  const badge = page.locator('[data-off-badge]');
+  await expect(badge).toHaveAttribute('data-off-behind', '');
+  await expect(badge).toContainText(ko.override.delivery.pill);
+
+  // The list names why and that it is sent again.
+  await badge.click();
+  const notice = page.locator('[data-off-delivery]');
+  await expect(notice).toContainText(ko.override.delivery.title);
+  await expect(notice).toContainText(ko.override.delivery.unreachable);
+  await page.keyboard.press('Escape');
+
+  // Fleet catches up: the badge re-reads while behind and goes quiet without a reload.
+  delivery = { pending: false, failure: null, attempted_at: '2026-10-03T00:00:05Z' };
+  await expect(badge).not.toHaveAttribute('data-off-behind', '', { timeout: 10_000 });
+  await expect(badge).not.toContainText(ko.override.delivery.pill);
+});
+
 test('monitor - selecting an object shows the "enabled" card and clearing returns to the design value', async ({
   page,
   request,

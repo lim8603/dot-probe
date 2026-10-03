@@ -778,6 +778,7 @@ export default function FleetMap({
        */}
       <OffObjectsBadge
         rows={overrides.rows}
+        delivery={overrides.delivery}
         canWrite={canOverride}
         nameOf={overrideName}
         onRevert={(kind, objectId) => void overrides.clear(kind, objectId)}

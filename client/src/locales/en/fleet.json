@@ -347,6 +347,16 @@
     "offListEmpty": "All design values",
     "offListCount": "{{count}} switched off",
     "offPillCount": "{{count}} disabled",
+    "delivery": {
+      "pill": "not yet in Fleet",
+      "title": "Fleet has not applied this yet",
+      "unreachable": "Fleet cannot be reached.",
+      "refused": "Fleet did not accept it.",
+      "no_fleet": "No Fleet is assigned to this solution.",
+      "sending": "Sending to Fleet.",
+      "retrying": "Robots still run on the previous setting. It is sent again until Fleet accepts it.",
+      "lastAttempt": "Last attempt {{when}}"
+    },
     "revert": "Revert"
   },
   "popup": {

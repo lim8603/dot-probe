@@ -347,6 +347,16 @@
     "offListEmpty": "설계값 그대로",
     "offListCount": "지금 꺼진 것 {{count}}",
     "offPillCount": "비활성화 {{count}}건",
+    "delivery": {
+      "pill": "관제 미반영",
+      "title": "관제에 아직 반영되지 않았습니다",
+      "unreachable": "관제에 연결할 수 없습니다.",
+      "refused": "관제가 받지 않았습니다.",
+      "no_fleet": "이 솔루션에 지정된 관제가 없습니다.",
+      "sending": "관제에 보내는 중입니다.",
+      "retrying": "로봇은 아직 이전 설정으로 움직입니다. 관제가 받을 때까지 다시 보냅니다.",
+      "lastAttempt": "마지막 시도 {{when}}"
+    },
     "revert": "되돌리기"
   },
   "popup": {
