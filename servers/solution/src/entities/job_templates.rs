@@ -214,6 +214,21 @@ pub(crate) async fn runtime_skeletons(
         .fetch_all(pool)
         .await;
     }
+    pinned_skeletons(pool, pins).await
+}
+
+/// The snapshots `pins` name, as `(id, name, skeleton)` ordered by id.
+///
+/// A snapshot never changes once written, so two reads of the same pins agree
+/// however the templates are edited in between. A pin that does not parse or names
+/// no snapshot is left out.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn pinned_skeletons(
+    pool: &sqlx::PgPool,
+    pins: &Value,
+) -> Result<Vec<(Uuid, String, Value)>, sqlx::Error> {
     let (ids, versions): (Vec<Uuid>, Vec<i32>) = pins
         .as_array()
         .map(|items| {

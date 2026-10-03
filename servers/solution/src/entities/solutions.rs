@@ -1912,6 +1912,7 @@ async fn field_checks(
     state: &AppState,
     current: &Solution,
     overlay: Option<&Value>,
+    job_template_pins: &Value,
 ) -> ApiResult<Vec<CheckResult>> {
     let (charger_count, swap_stations) = match overlay {
         Some(data) => (
@@ -1920,7 +1921,7 @@ async fn field_checks(
         ),
         None => (0, Vec::new()),
     };
-    let skeletons = declared_skeletons(state, current).await?;
+    let skeletons = declared_skeletons(state, job_template_pins).await?;
     let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
     let (payloads, payloads_missing) = declared_payloads(state, &current.payload_ids).await?;
     let (robots, models) = assigned_envelopes(state, &current.robot_assignments).await?;
@@ -2196,20 +2197,14 @@ async fn swap_stations(
 }
 
 /// The job templates' skeletons by name that the solution will run, whose literal
-/// step targets the gate resolves against the layout: a draft's declared heads
-/// (what promotion pins), a retired solution's pinned versions (what a rollback
-/// runs).
-async fn declared_skeletons(
-    state: &AppState,
-    current: &Solution,
-) -> ApiResult<Vec<(String, Value)>> {
-    let mut rows = super::job_templates::runtime_skeletons(
-        &state.pool,
-        &current.lifecycle,
-        &current.job_template_ids,
-        &current.job_template_pins,
-    )
-    .await?;
+/// step targets the gate resolves against the layout.
+///
+/// `pins` are the job template pins this promotion stores: a draft's heads as
+/// frozen a moment ago, a retired solution's pins. The gate reads those snapshots
+/// rather than the heads again, so a template saved while the gate runs cannot make
+/// it judge one version and pin another. See ADR-065.
+async fn declared_skeletons(state: &AppState, pins: &Value) -> ApiResult<Vec<(String, Value)>> {
+    let mut rows = super::job_templates::pinned_skeletons(&state.pool, pins).await?;
     rows.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(rows
         .into_iter()
@@ -2239,7 +2234,7 @@ async fn evaluate_gate(
         restored,
         overlay,
     } = layout;
-    let mut checks = field_checks(state, current, overlay.as_ref()).await?;
+    let mut checks = field_checks(state, current, overlay.as_ref(), &pins.job_template).await?;
     // One item asks "does every pin resolve?" across all five domains: SW
     // package, protocol, work instruction, job template and SW release.
     let pins_check = if sw_pins_ok && pins_ok {

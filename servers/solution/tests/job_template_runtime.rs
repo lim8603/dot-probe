@@ -166,3 +166,51 @@ async fn a_live_solution_runs_the_template_versions_it_pinned() {
         "the pinned version, not the head"
     );
 }
+
+/// The gate judges the template versions promotion pins, not the heads read again
+/// a moment later: a template saved while the gate runs must not let it pass one
+/// version and pin another.
+///
+/// The head's snapshot is made to drive to a node the layout lacks while the head
+/// row still drives to one it has, which is what the gate would see if the head
+/// moved between the pin read and the target check.
+#[tokio::test]
+async fn the_gate_judges_the_template_versions_it_pins() {
+    let Some(fx) = fixture().await else { return };
+    let declared = template(&fx, "N1").await;
+    let (id, _fleet) = running_draft(&fx, &[&declared]).await;
+    sqlx::query("UPDATE solutions SET state = 'Created' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    common::make_assemblable(&fx.pool, &id).await;
+    sqlx::query(
+        "UPDATE job_template_versions
+            SET mission_skeleton = '[{\"kind\":\"Primitive\",\"action\":\"move\",\"target\":\"N99\"}]'
+          WHERE template_id = $1::uuid AND version = 1",
+    )
+    .bind(&declared)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "promote: {body}");
+    let check = body["gate"]["checks"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|c| c["key"] == "instruction_targets_resolve")
+        })
+        .cloned()
+        .unwrap_or(Value::Null);
+    assert_eq!(check["status"], json!("failed"), "{body}");
+}
