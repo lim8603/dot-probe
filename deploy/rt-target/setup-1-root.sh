@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Real-time target PC, phase 1 root setup (ADR-078, TASK-195 P5).
-# Guide: .cowork/04_implementation/rt_target_pc_guide.md
+# Real-time target PC, phase 1 root setup: data disks, PREEMPT_RT kernel, tools, limits.
 #
 #   sudo bash setup-1-root.sh <build-partition> <db-partition>
 #   e.g. sudo bash setup-1-root.sh /dev/nvme0n1p1 /dev/nvme2n1p1
 #
 # Both partitions must already hold ext4. Existing files are kept and listed.
 # The kernel command line is left alone: the untuned baseline is measured first.
+# See ADR-078.
 set -euo pipefail
 
 BUILD_DEV=${1:?build partition (cargo target), e.g. /dev/nvme0n1p1}

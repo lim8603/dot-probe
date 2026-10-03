@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Find what delays real-time threads on the real-time target PC (ADR-078, TASK-195 P6).
-# Guide: .cowork/04_implementation/rt_target_pc_guide.md
+# Find what delays real-time threads on the real-time target PC.
 #
 #   sudo bash trace-latency.sh <out-dir> [duration per phase, default 10m] [stop threshold us, default 300] [phases, default 1,2,3,4]
 #
@@ -12,6 +11,7 @@
 #   3. timerlat histogram, load
 #   4. timerlat auto analysis, load: stops at the first wakeup later than the
 #      threshold and names its cause (at most one phase long)
+# See ADR-078.
 set -euo pipefail
 
 OUT=${1:?output directory}
@@ -27,6 +27,8 @@ cd "$OUT"
   echo "phases $PHASES"
   uname -rv
   cat /proc/cmdline
+  echo "isolated: $(cat /sys/devices/system/cpu/isolated)"
+  swapon --show --noheadings
   cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
   date -Is
 } >> system.txt

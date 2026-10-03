@@ -1,0 +1,41 @@
+# Real-time target PC scripts
+
+Everything that changes or measures a real-time target PC (Linux + PREEMPT_RT,
+[ADR-078](../../.cowork/03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md))
+lives here. The step-by-step guide with the measured results of each platform is
+[`rt_target_pc_guide.md`](../../.cowork/04_implementation/rt_target_pc_guide.md).
+
+## Rules
+
+- **No hand edits on a target.** A system change is a script in this folder,
+  committed before it runs. A target then holds nothing that the repository
+  cannot rebuild.
+- **Scripts are idempotent.** Running one twice leaves the machine as running it once.
+- **No CPU numbers, no device names in scripts.** Cores come from the topology
+  (`rt-cpus.py`), disks from UUIDs. The same script serves every robot of a platform.
+- **Every run leaves a record.** Measurements write to an output folder
+  (`system.txt` holds the kernel, command line, isolated CPUs and swap at that
+  moment); the guide's platform section gets the numbers.
+
+## Order
+
+| Step | Script | As | Reboot | Does |
+|---|---|---|---|---|
+| 1 | `setup-1-root.sh <build-part> <db-part>` | sudo | yes | data disks, PREEMPT_RT kernel, measuring and build tools, `realtime` group limits |
+| 2 | `measure-latency.sh <out> [10m] [idle,load]` | user | — | untuned baseline (cyclictest) |
+| 3 | `trace-latency.sh <out> [10m] [300] [1,2,3,4]` | sudo | — | hardware noise, timerlat histograms, cause of the first late wakeup |
+| 4 | `setup-2-isolate.sh [cores]` | sudo | yes | isolates the real-time cores on the kernel command line |
+| 5 | `measure-latency.sh` · `trace-latency.sh` | | — | measure again with isolation |
+| 6 | `setup-3-memory.sh` | sudo | no | disk swap off, zram swap |
+| 7 | `measure-latency.sh` · `trace-latency.sh` | | — | measure the final configuration |
+
+Run a sudo step from the development machine with `ssh -t <host> "sudo bash ~/src/dot-probe/deploy/rt-target/<script> ..."`.
+Measurements must start with no desktop programs open and nothing reaching the
+target's desktop (remote keyboard and mouse sharing included).
+
+## Helpers
+
+| File | Does |
+|---|---|
+| `rt-cpus.py [cores]` | prints `<isolated> <housekeeping>` CPU lists for the core rule |
+| `summarize-timerlat.py <hist> [isolated]` | per-CPU table from an `rtla timerlat hist` file |
