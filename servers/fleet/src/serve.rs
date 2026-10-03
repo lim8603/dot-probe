@@ -4068,6 +4068,8 @@ async fn config_comms_put_handler(
             );
         }
     };
+    // Saved and applied as one step, so a restore cannot land in between.
+    let _writes = crate::fleet_settings::write_lock().await;
     if let Some(ledger) = ledger {
         let stored = crate::fleet_settings::StoredComms {
             offline_after_secs: update.offline_after_secs,
@@ -4182,6 +4184,8 @@ async fn config_retention_put_handler(
             );
         }
     };
+    // Applied and saved as one step, so a restore cannot land in between.
+    let _writes = crate::fleet_settings::write_lock().await;
     match retention.set(
         update.ops_history_retention_days,
         update.rewind_retention_hours,

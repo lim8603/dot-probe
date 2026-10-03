@@ -10,7 +10,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "serve")]
 
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -270,5 +272,70 @@ async fn a_saved_change_is_applied_by_the_next_run() {
     assert_eq!(other_host.ops_history_days(), 7);
     assert_eq!(other_host.rewind_hours(), 6);
 
+    the_restore_waits_for_a_change_and_settles(&ledger, &dir).await;
+
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A restore runs after a change in flight, never between its save and its
+/// apply; nothing is pruned before the saved retention is known; and a seed
+/// never replaces a saved value. Expects retention 7 d / 6 h saved.
+async fn the_restore_waits_for_a_change_and_settles(ledger: &Ledger, dir: &Path) {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    let change = fleet_settings::write_lock().await;
+    let comms = Arc::new(CommsConfig::default());
+    let host = RetentionConfig::load_or_init(&dir.join("late"), 30, 24);
+    let restoring = tokio::spawn({
+        let (ledger, comms, host) = (ledger.clone(), Arc::clone(&comms), Arc::clone(&host));
+        async move { fleet_settings::restore(&ledger, &comms, Some(&host)).await }
+    });
+    fleet_settings::save(
+        ledger,
+        fleet_settings::COMMS,
+        &StoredComms {
+            offline_after_secs: 40,
+        },
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        comms.offline_after_secs(),
+        10,
+        "the restore waits for the change"
+    );
+    assert_eq!(
+        host.ops_ms_handle().load(Ordering::Relaxed),
+        u64::MAX,
+        "nothing is pruned before the saved value is known"
+    );
+
+    drop(change);
+    assert!(restoring.await.unwrap(), "retention read and settled");
+    assert_eq!(
+        comms.offline_after_secs(),
+        40,
+        "the change's value, not the older one"
+    );
+    assert_eq!(host.ops_history_days(), 7);
+    assert_eq!(host.ops_ms_handle().load(Ordering::Relaxed), 7 * DAY_MS);
+
+    let kept = fleet_settings::save_if_absent(
+        ledger,
+        fleet_settings::RETENTION,
+        &StoredRetention {
+            ops_history_retention_days: 30,
+            rewind_retention_hours: 24,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        Some(StoredRetention {
+            ops_history_retention_days: 7,
+            rewind_retention_hours: 6,
+        }),
+        "a seed never replaces a saved value"
+    );
 }

@@ -20,6 +20,10 @@
 //! shared with the recorder and index writer threads, which read it on every
 //! prune. A [`set`](RetentionConfig::set) stores the new ms and rewrites the file;
 //! the next prune uses it.
+//!
+//! The prune threads see `u64::MAX` (keep everything) until the value is
+//! **settled**: the value saved in the fleet database may be longer than this
+//! host's file, and a pruned row does not come back. See ADR-056.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -73,10 +77,14 @@ impl std::error::Error for RetentionError {}
 pub struct RetentionConfig {
     /// Where the settings persist (`<recording dir>/retention_config.json`).
     path: PathBuf,
-    /// Ops-history retention in ms — shared with the index writer thread.
-    ops_ms: Arc<AtomicU64>,
-    /// Rewind recording retention in ms — shared with the recorder thread.
-    rewind_ms: Arc<AtomicU64>,
+    /// Ops-history retention in ms, as the settings page shows it.
+    ops_ms: AtomicU64,
+    /// Rewind recording retention in ms, as the settings page shows it.
+    rewind_ms: AtomicU64,
+    /// The ops-history window the index writer thread prunes by.
+    ops_prune_ms: Arc<AtomicU64>,
+    /// The rewind window the recorder thread prunes by.
+    rewind_prune_ms: Arc<AtomicU64>,
 }
 
 impl RetentionConfig {
@@ -104,8 +112,10 @@ impl RetentionConfig {
         let hours = hours.max(1);
         let cfg = Arc::new(Self {
             path,
-            ops_ms: Arc::new(AtomicU64::new(days.saturating_mul(DAY_MS))),
-            rewind_ms: Arc::new(AtomicU64::new(hours.saturating_mul(HOUR_MS))),
+            ops_ms: AtomicU64::new(days.saturating_mul(DAY_MS)),
+            rewind_ms: AtomicU64::new(hours.saturating_mul(HOUR_MS)),
+            ops_prune_ms: Arc::new(AtomicU64::new(u64::MAX)),
+            rewind_prune_ms: Arc::new(AtomicU64::new(u64::MAX)),
         });
         // Seed the file if it was absent/unreadable, so a later read is a hit and
         // the saved settings are visible on disk. A write failure here is only a
@@ -128,21 +138,32 @@ impl RetentionConfig {
         self.rewind_ms.load(Ordering::Relaxed) / HOUR_MS
     }
 
-    /// The ms atomic the index writer thread reads on every prune.
+    /// The ms atomic the index writer thread reads on every prune; `u64::MAX`
+    /// until [`settle`](Self::settle).
     #[must_use]
     pub fn ops_ms_handle(&self) -> Arc<AtomicU64> {
-        Arc::clone(&self.ops_ms)
+        Arc::clone(&self.ops_prune_ms)
     }
 
-    /// The ms atomic the recorder thread reads each retention sweep.
+    /// The ms atomic the recorder thread reads each retention sweep; `u64::MAX`
+    /// until [`settle`](Self::settle).
     #[must_use]
     pub fn rewind_ms_handle(&self) -> Arc<AtomicU64> {
-        Arc::clone(&self.rewind_ms)
+        Arc::clone(&self.rewind_prune_ms)
+    }
+
+    /// The current values are the ones to prune by: the saved setting has been
+    /// applied, or there is no database to hold one.
+    pub fn settle(&self) {
+        self.ops_prune_ms
+            .store(self.ops_ms.load(Ordering::Relaxed), Ordering::Relaxed);
+        self.rewind_prune_ms
+            .store(self.rewind_ms.load(Ordering::Relaxed), Ordering::Relaxed);
     }
 
     /// Apply new settings: validate (both ≥ 1), update the shared ms atomics so
-    /// the next prune uses them, and rewrite the file so the change survives a
-    /// restart. On a write failure the atomics are left updated (this run honors
+    /// the next prune uses them (a set value is settled), and rewrite the file
+    /// so the change survives a restart. On a write failure the atomics are left updated (this run honors
     /// the change) but the error is returned so the caller can report it.
     ///
     /// # Errors
@@ -163,6 +184,7 @@ impl RetentionConfig {
             .store(days.saturating_mul(DAY_MS), Ordering::Relaxed);
         self.rewind_ms
             .store(hours.saturating_mul(HOUR_MS), Ordering::Relaxed);
+        self.settle();
         self.persist()
     }
 
@@ -224,6 +246,27 @@ mod tests {
         let reloaded = RetentionConfig::load_or_init(&dir, 30, 24);
         assert_eq!(reloaded.ops_history_days(), 7);
         assert_eq!(reloaded.rewind_hours(), 12);
+    }
+
+    /// A host's own value may be shorter than the one its pair saved, and a
+    /// pruned row does not come back, so nothing is pruned until the saved
+    /// value is known.
+    #[test]
+    fn nothing_is_pruned_until_the_value_is_settled() {
+        let dir = scratch("settle");
+        let cfg = RetentionConfig::load_or_init(&dir, 30, 24);
+        let (ops_ms, rewind_ms) = (cfg.ops_ms_handle(), cfg.rewind_ms_handle());
+        assert_eq!(ops_ms.load(Ordering::Relaxed), u64::MAX, "holds everything");
+        assert_eq!(rewind_ms.load(Ordering::Relaxed), u64::MAX);
+        assert_eq!(
+            cfg.ops_history_days(),
+            30,
+            "the page still shows this host's value"
+        );
+
+        cfg.settle();
+        assert_eq!(ops_ms.load(Ordering::Relaxed), 30 * DAY_MS);
+        assert_eq!(rewind_ms.load(Ordering::Relaxed), 24 * HOUR_MS);
     }
 
     #[test]

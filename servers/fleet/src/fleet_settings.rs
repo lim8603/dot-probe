@@ -7,10 +7,11 @@
 //! change the console makes.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
+use tokio::sync::{Mutex, MutexGuard, watch};
 
 use crate::comms_config::CommsConfig;
 use crate::ledger::{Intake, Ledger};
@@ -21,6 +22,19 @@ pub const COMMS: &str = "comms";
 
 /// Key of the two recording retention windows.
 pub const RETENTION: &str = "retention";
+
+/// How long a restore that could not read the database waits before trying again.
+const RESTORE_RETRY: Duration = Duration::from_secs(10);
+
+/// Serializes the restore with every console change: a restore that read the
+/// old value must not apply it over a change the console was just told was
+/// kept. One fleet runs per process, so one lock covers it.
+static WRITES: Mutex<()> = Mutex::const_new(());
+
+/// Holds off the restore and other changes while a change is saved and applied.
+pub async fn write_lock() -> MutexGuard<'static, ()> {
+    WRITES.lock().await
+}
 
 /// The offline threshold as stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,9 +94,35 @@ pub async fn save<T: Serialize>(ledger: &Ledger, key: &str, value: &T) -> Result
     Ok(())
 }
 
+/// Writes `value` under `key` unless a value is already there, and returns
+/// what is stored: when both hosts of a pair seed at once, both end up with the
+/// one that landed first.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn save_if_absent<T: Serialize + DeserializeOwned>(
+    ledger: &Ledger,
+    key: &str,
+    value: &T,
+) -> Result<Option<T>, sqlx::Error> {
+    let encoded = serde_json::to_value(value).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    sqlx::query(
+        "INSERT INTO ledger.fleet_settings (key, value) VALUES ($1, $2)
+         ON CONFLICT (key) DO NOTHING",
+    )
+    .bind(key)
+    .bind(encoded)
+    .execute(ledger.pool())
+    .await?;
+    load(ledger, key).await
+}
+
 /// Once the fleet's database is reached, applies the saved settings over what
 /// this run started with. Retention never saved before is written from this
 /// host's value (its file or env seed), so the pair shares it from then on.
+/// Until retention is known nothing is pruned; a restore that could not read it
+/// tries again.
 ///
 /// Must be called inside a Tokio runtime. Without a ledger nothing is saved and
 /// the run keeps its defaults.
@@ -94,7 +134,12 @@ pub fn spawn_restore(
     let mut reached = match intake {
         Intake::Ledger(ledger) => watch::channel(Some(ledger.clone())).1,
         Intake::Connecting(reached) => reached.clone(),
-        Intake::Volatile | Intake::Unavailable => return,
+        Intake::Volatile | Intake::Unavailable => {
+            if let Some(retention) = retention {
+                retention.settle();
+            }
+            return;
+        }
     };
     tokio::spawn(async move {
         let held = reached.borrow().clone();
@@ -108,12 +153,21 @@ pub fn spawn_restore(
                 Err(_) => return,
             },
         };
-        restore(&ledger, &comms, retention.as_deref()).await;
+        while !restore(&ledger, &comms, retention.as_deref()).await {
+            tokio::time::sleep(RESTORE_RETRY).await;
+        }
     });
 }
 
 /// Applies the saved settings, seeding retention when it was never saved.
-pub async fn restore(ledger: &Ledger, comms: &CommsConfig, retention: Option<&RetentionConfig>) {
+/// Returns whether retention is settled; `false` = it could not be read, and
+/// nothing is pruned yet.
+pub async fn restore(
+    ledger: &Ledger,
+    comms: &CommsConfig,
+    retention: Option<&RetentionConfig>,
+) -> bool {
+    let _writes = write_lock().await;
     match load::<StoredComms>(ledger, COMMS).await {
         Ok(Some(saved)) => {
             if let Err(e) = comms.apply_secs(saved.offline_after_secs) {
@@ -127,9 +181,20 @@ pub async fn restore(ledger: &Ledger, comms: &CommsConfig, retention: Option<&Re
         ),
     }
     let Some(retention) = retention else {
-        return;
+        return true;
     };
-    match load::<StoredRetention>(ledger, RETENTION).await {
+    let saved = match load::<StoredRetention>(ledger, RETENTION).await {
+        Ok(Some(saved)) => Ok(Some(saved)),
+        Ok(None) => {
+            let here = StoredRetention {
+                ops_history_retention_days: retention.ops_history_days(),
+                rewind_retention_hours: retention.rewind_hours(),
+            };
+            save_if_absent(ledger, RETENTION, &here).await
+        }
+        Err(e) => Err(e),
+    };
+    match saved {
         Ok(Some(saved)) => {
             if let Err(e) = retention.set(
                 saved.ops_history_retention_days,
@@ -138,15 +203,13 @@ pub async fn restore(ledger: &Ledger, comms: &CommsConfig, retention: Option<&Re
                 tracing::warn!("fleet settings: saved retention not applied ({e})");
             }
         }
-        Ok(None) => {
-            let here = StoredRetention {
-                ops_history_retention_days: retention.ops_history_days(),
-                rewind_retention_hours: retention.rewind_hours(),
-            };
-            if let Err(e) = save(ledger, RETENTION, &here).await {
-                tracing::warn!("fleet settings: retention not shared with the pair ({e})");
-            }
+        // Unreadable as this build stores it: this host's value stands.
+        Ok(None) => {}
+        Err(e) => {
+            tracing::warn!("fleet settings: retention unread ({e}); nothing is pruned until it is");
+            return false;
         }
-        Err(e) => tracing::warn!("fleet settings: retention unread ({e}); keeping this host's"),
     }
+    retention.settle();
+    true
 }
