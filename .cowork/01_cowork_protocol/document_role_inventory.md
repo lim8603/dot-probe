@@ -128,6 +128,7 @@
 | `03_design_artifacts/adr_registry.md` | 목록 문서 | 중간 | 승인된 결정 인덱스 |
 | `03_design_artifacts/data_model.md` | 기준 본문 | 중간 | 데이터 구조 기준 |
 | `03_design_artifacts/domain_model.md` | 기준 본문 | 중간 | 도메인 구조 기준 |
+| `03_design_artifacts/domain_principles.md` | 기준 본문 | 낮음 | 현장 사실 · 설계 판정 원칙(#239 신설 · Master 승인). 새 원칙은 Master 확정 때만 |
 | `03_design_artifacts/interface_contract.md` | 기준 본문 | 중간 | 인터페이스 계약 기준 |
 | `03_design_artifacts/tech_stack.md` | 기준 본문 | 중간 | ADR과 연결되는 기술 등록부 |
 | `03_design_artifacts/ui_spec.md` | 기준 본문 | 높음 | 고누적 후보 |

@@ -29,6 +29,8 @@
 - 대화 · 문서 한국어, 코드 · 커밋 · **주석 영문**. 주석 규칙 = `.claude/skills/code-comments/SKILL.md`(추적 흔적 · 논의 서사 금지, ADR 은 한 줄 포인터).
 - 코딩 컨벤션 = `.cowork/04_implementation/coding_convention.md`. **프런트엔드 화면 · 조각은 `frontend_ux_conventions.md`(한 줄 규칙 39)를 먼저 대조한다.**
 - 기록에 고객사 · 다른 회사 제품의 고유명을 남기지 않는다(주석 · 문서 · 커밋 메시지).
+- **도메인 원칙 = `.cowork/03_design_artifacts/domain_principles.md`** — 오더 유실 금지 · 이중화 · 단조 시계 · 무선 · RTOS 우선 · 에이전트는 수행만 · VDA5050 3.0 이상 · 역할 4단계. 설계 · 기본값 · 리뷰를 그 원칙으로 먼저 판정한다.
+- **작업 트리는 다른 세션 · 다른 모델과 함께 쓴다** — 커밋은 언제나 새 커밋(amend · rebase 금지) · 내 파일만 스테이징(`git add -A` 금지) · 커밋 직전 `git log -3` · `git status` 를 다시 본다 · 남이 만든 변경 · 되돌림은 되돌리지 말고 Master 에게 묻는다.
 
 ---
 
@@ -79,7 +81,7 @@ OpenAI Codex 또는 Cursor는 기록이 필요한 작업(결정 · 파일 변경
 - **스킵한다** — 문서 · 기록만 바꾼 푸시(마커는 늘 붙인다 — `paths-ignore` 는 `ci.yml` 에만 있고 `security.yml` 에는 없다) · 직전 코드 푸시가 이미 통과했고 코드가 안 바뀐 경우 · 잔여분이 바닥인데 릴리즈 · 크로스 OS 검증이 예정된 경우.
 - 마커는 **head 커밋만** 본다(코드 커밋 뒤 문서 커밋을 얹으면 앞의 코드까지 스킵된다) · 그 푸시의 **모든 워크플로**를 끈다(Security 포함 — push 실행은 보고일 뿐이고 차단 게이트는 수동 dispatch 라 성립 · ADR-040). 깜빡하면 CI 가 도는 방향이 맞다. **본문에 적은 마커 문자열도 먹는다** — 태울 커밋에는 설명으로도 쓰지 않는다(#235 에 CI 가 안 돌았다).
 - 연속 푸시는 앞 실행을 `concurrency` 로 취소한다 — 슬라이스 푸시는 세션 끝에 **한 번**. 푸시 뒤 `gh run list` 로 결론까지 본다. 푸시 없이 검증만 = `gh workflow run ci.yml --ref develop`. `gh run rerun` 은 옛 커밋으로 돈다.
-- 실측 이력(8월 표 · 8/5 차단 · 9월 소진 경위)은 `knowledge_base.md` 인사이트 12.
+- 실측 이력(8월 표 · 8/5 차단 · 9월 소진 경위)은 `knowledge_base_archive.md` 패턴 #12(원문).
 
 ---
 
@@ -103,4 +105,4 @@ OpenAI Codex 또는 Cursor는 기록이 필요한 작업(결정 · 파일 변경
 - **시각화 모드:** Mermaid (기본 · 그림은 채팅이 아니라 파일에)
 - **현재 Phase / 마일스톤 / 다음 행동:** `.cowork/06_evolution/project_state.md` 참조 — 이곳에 상태 복제본을 두지 않는다.
 - **로컬 검증 요령:** `dev_environment_guide.md` §3 — 통합 스위트는 `TEST_DATABASE_URL`(`probe_solution_test`) + `PROBE_REQUIRE_DB=1`(없으면 스킵이 `passed` 로 세어진다) · e2e 는 `solution-serve-test` 바이너리(`test-support,insecure-plaintext`) · `deploy/doctor.ps1` 이 환경을 점검한다.
-- **핵심 문서:** `.cowork/cowork.md` · `01_cowork_protocol/{document_role_inventory,decision_authority_matrix,communication_convention,tooling_environment_guide}.md` · `06_evolution/project_state.md` · `03_design_artifacts/{tech_stack,adr_registry}.md` · `04_implementation/{coding_convention,frontend_ux_conventions,dev_environment_guide}.md`
+- **핵심 문서:** `.cowork/cowork.md` · `01_cowork_protocol/{document_role_inventory,decision_authority_matrix,communication_convention,tooling_environment_guide}.md` · `06_evolution/project_state.md` · `03_design_artifacts/{tech_stack,adr_registry,domain_principles}.md` · `04_implementation/{coding_convention,frontend_ux_conventions,dev_environment_guide}.md`
