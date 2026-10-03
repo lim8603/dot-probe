@@ -904,3 +904,108 @@ async fn a_fleet_older_than_sessions_is_worked_with_as_before() {
     assert_eq!(fleet.sessions_of("sync"), vec![String::new()]);
     assert_eq!(delivery_of(&fx, &id).await["pending"], json!(false));
 }
+
+/// A layout saved after the gate judged it stops the switch: otherwise the pack
+/// would carry the judged drawing while the overrides were carried across against
+/// the saved one, and an off link the pack still has would be dropped.
+///
+/// The save lands between the verdict and the switch: the gate row's insert is the
+/// moment in between. An overlay save does not move the solution's version, so the
+/// solution's own guard cannot see it.
+#[tokio::test]
+async fn a_layout_saved_after_the_verdict_keeps_the_live_overrides() {
+    let Some(fx) = fixture().await else { return };
+    let (_, first) = seed_solution(&fx, "ovr-redrawn").await;
+    let node =
+        |id: &str, x: f64| json!({ "id": id, "position": { "x": x, "y": 1.0, "theta": 0.0 } });
+    let drawing = json!({
+        "zones": [],
+        "nodes": [node("N-a", 1.0), node("N-b", 2.0)],
+        "links": [{ "id": "L-1", "from": "N-a", "to": "N-b" }]
+    });
+    put_overlay(&fx, &first, drawing.clone()).await;
+    promote(&fx, &first).await;
+    run_without_fleet(&fx, &first).await;
+    turn_off(&fx, &first, "link", "L-1", "repair").await;
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
+        .bind(&first)
+        .execute(&fx.pool)
+        .await
+        .expect("stopped");
+
+    let (status, copy) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{first}/clone"),
+        Some(json!({ "name": name("ovr-redrawn-2") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {copy}");
+    let second = copy["id"].as_str().expect("id").to_owned();
+    let version = |id: String| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i32>("SELECT version FROM solutions WHERE id = $1::uuid")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("version")
+        }
+    };
+    let before = version(second.clone()).await;
+    put_overlay(&fx, &second, drawing).await;
+    assert_eq!(
+        version(second.clone()).await,
+        before,
+        "an overlay save leaves the solution's version alone"
+    );
+    common::make_assemblable(&fx.pool, &second).await;
+
+    let suffix = Uuid::new_v4().simple().to_string();
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION t_redraw_{suffix}() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN UPDATE overlays SET data = jsonb_set(data, '{{links}}', '[]'),
+                                   version = version + 1
+                WHERE solution_id = NEW.solution_id;
+         RETURN NEW; END $$;
+         CREATE TRIGGER t_redraw_{suffix} AFTER INSERT ON promotion_gates FOR EACH ROW
+           WHEN (NEW.solution_id = '{second}') EXECUTE FUNCTION t_redraw_{suffix}();"
+    ))
+    .execute(&fx.pool)
+    .await
+    .expect("trigger");
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{second}/promote"),
+        Some(json!({ "force_approved": true, "force_reason": "override suite" })),
+    )
+    .await;
+    sqlx::raw_sql(&format!(
+        "DROP TRIGGER t_redraw_{suffix} ON promotion_gates; DROP FUNCTION t_redraw_{suffix}();"
+    ))
+    .execute(&fx.pool)
+    .await
+    .expect("drop trigger");
+
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(body["reason_code"], "changed_while_promoting", "{body}");
+    let lifecycle = |id: String| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT lifecycle FROM solutions WHERE id = $1::uuid")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("lifecycle")
+        }
+    };
+    assert_eq!(lifecycle(second.clone()).await, "draft");
+    assert_eq!(lifecycle(first.clone()).await, "live");
+    let (kept, list) = overrides_of(&fx, &first).await;
+    assert_eq!(
+        kept,
+        vec![("link".to_owned(), "L-1".to_owned(), "repair".to_owned())],
+        "the off link stays with the live solution: {list}"
+    );
+}

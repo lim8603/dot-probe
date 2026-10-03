@@ -700,19 +700,21 @@ struct UnitRow {
     equipment_type: String,
 }
 
-/// The stored overlay as the gate must read it. The stored document does not
-/// carry a unit port's `enabled` (it is filled on read), so the gate assembles
-/// from the enriched copy or it would treat a switched-off port as live.
-/// See ADR-066.
-async fn enriched_overlay(state: &AppState, id: Uuid) -> ApiResult<Option<Value>> {
-    let data = sqlx::query_scalar::<_, Value>("SELECT data FROM overlays WHERE solution_id = $1")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?;
-    match data {
-        Some(mut data) => {
+/// The stored overlay as the gate must read it, with the version it was read at.
+/// The stored document does not carry a unit port's `enabled` (it is filled on
+/// read), so the gate assembles from the enriched copy or it would treat a
+/// switched-off port as live. See ADR-066.
+async fn enriched_overlay(state: &AppState, id: Uuid) -> ApiResult<Option<(Value, i32)>> {
+    let row = sqlx::query_as::<_, (Value, i32)>(
+        "SELECT data, version FROM overlays WHERE solution_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    match row {
+        Some((mut data, version)) => {
             super::overlays::enrich(&state.pool, &mut data).await?;
-            Ok(Some(data))
+            Ok(Some((data, version)))
         }
         None => Ok(None),
     }
@@ -1746,19 +1748,19 @@ const NO_ENGINE: &str = "시뮬레이션 엔진이 아직 없어 검사하지 �
 /// The layout side of the gate (`route_connected` and `background_assembles`),
 /// plus the assembled pack when everything held: the very pack promotion stores
 /// (ADR-067).
-async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiResult<LayoutVerdict> {
-    let overlay_data = enriched_overlay(state, id).await?;
+async fn layout_checks(
+    state: &AppState,
+    current: &Solution,
+    overlay_data: Option<&Value>,
+) -> ApiResult<LayoutVerdict> {
     // A saved overlay whose geometry still passes structural validation: rules
     // tightened after it was written must not let it go live.
-    let overlay_ok = overlay_data
-        .as_ref()
-        .is_some_and(|data| super::overlays::validate(data).is_ok());
+    let overlay_ok = overlay_data.is_some_and(|data| super::overlays::validate(data).is_ok());
     // The route graph actually connects. Structural validation only proves each
     // link points at a node that exists; a layout can pass it and still strand a
     // robot in a corner nothing routes back out of. Checked here rather than at save
     // time because a graph under construction is disconnected by definition.
     let route_defect = overlay_data
-        .as_ref()
         .filter(|_| overlay_ok)
         .and_then(super::overlays::route_graph_defect);
     let route = if !overlay_ok {
@@ -1779,14 +1781,14 @@ async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiRes
             assembly,
             assembled: None,
             restored: Some(restored),
-            overlay: overlay_data.filter(|_| overlay_ok),
+            overlay: overlay_data.filter(|_| overlay_ok).cloned(),
         });
     }
     // The pinned background version is published and the overlay assembles into
     // a World IR on top of it (a dry run of the very pack promotion will store,
     // ADR-067). Attempted once the overlay is structurally valid, whatever the route
     // verdict: a route defect waived for this site still needs a pack to run.
-    let (assembly, assembled) = match overlay_data.as_ref() {
+    let (assembly, assembled) = match overlay_data {
         None => (
             CheckResult::failed(
                 gate_catalog::BACKGROUND_ASSEMBLES,
@@ -1817,7 +1819,7 @@ async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiRes
         assembly,
         assembled,
         restored: None,
-        overlay: overlay_data.filter(|_| overlay_ok),
+        overlay: overlay_data.filter(|_| overlay_ok).cloned(),
     })
 }
 
@@ -2219,12 +2221,16 @@ async fn evaluate_gate(
     current: &Solution,
     id: Uuid,
 ) -> ApiResult<GateEvaluation> {
-    // The layout checks share one overlay read; the pin checks are independent
-    // reads, so they run concurrently.
+    // One overlay read feeds the layout checks and the protocol pins, and its version
+    // fences the switch: two reads could each see a different save. The pin checks
+    // are independent reads, so they run concurrently.
+    let stored = enriched_overlay(state, id).await?;
+    let overlay_version = stored.as_ref().map(|(_, version)| *version);
+    let overlay_data = stored.as_ref().map(|(data, _)| data);
     let (layout, sw_pins_ok, (pins, pins_ok), fleet) = tokio::try_join!(
-        layout_checks(state, current, id),
+        layout_checks(state, current, overlay_data),
         sw_pins_exist(state, current.sw_package_ids.as_ref()),
-        promotion_pins_for(state, current),
+        promotion_pins_for(state, current, overlay_data),
         live_fleet_check(state, current)
     )?;
     let LayoutVerdict {
@@ -2263,6 +2269,7 @@ async fn evaluate_gate(
         assembled,
         restored,
         pins,
+        overlay_version,
     })
 }
 
@@ -2274,6 +2281,8 @@ struct GateEvaluation {
     /// A rollback's recorded pack or refusal code; `None` for a draft.
     restored: Option<Result<String, &'static str>>,
     pins: PromotionPins,
+    /// The overlay version the gate judged; `None` when there was no overlay.
+    overlay_version: Option<i32>,
 }
 
 /// `live_fleet`: the fleet the promotion leaves this background's live solution on.
@@ -2392,6 +2401,7 @@ async fn promote(
         assembled,
         restored,
         pins,
+        overlay_version,
     } = evaluate_gate(&state, &current, id).await?;
 
     let checks = NewGate {
@@ -2453,12 +2463,40 @@ async fn promote(
         &world_pack_hash,
     )
     .await?;
+    refuse_a_redrawn_overlay(&mut tx, current.id, overlay_version).await?;
     tx.commit().await?;
     Ok(Json(PromoteOutcome {
         promoted: true,
         solution: promoted,
         gate,
     }))
+}
+
+/// Refuses the switch when the overlay was saved after the gate read it: the pack,
+/// the checks and the overrides carried across would each describe a different
+/// drawing. The solution's version does not move on an overlay save, so it cannot
+/// stand in for this.
+///
+/// Runs after [`switch_live`] has locked the solution row. An overlay save locks
+/// that row for share before it writes, so a save either committed before this read
+/// and shows here, or waits and then finds the solution no longer a draft.
+async fn refuse_a_redrawn_overlay(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+    judged: Option<i32>,
+) -> ApiResult<()> {
+    let now: Option<i32> =
+        sqlx::query_scalar("SELECT version FROM overlays WHERE solution_id = $1")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if now == judged {
+        return Ok(());
+    }
+    Err(promotion_refused(
+        CHANGED_WHILE_PROMOTING,
+        "the layout was saved after the gate judged it — run the promotion again".to_owned(),
+    ))
 }
 
 /// A running live solution must be stopped before it can be switched out:
@@ -2641,14 +2679,17 @@ async fn sw_pins_exist(state: &AppState, pins: Option<&Value>) -> ApiResult<bool
 /// version and the pin keeps the old one. A **retired** solution (rollback) keeps
 /// the pins it went live with; resolution then means every
 /// `{protocol_id, version}` still has its snapshot row.
-async fn protocol_pins_for(state: &AppState, current: &Solution) -> ApiResult<(Value, bool)> {
+///
+/// `overlay` must be the enriched copy: the protocol is carried by the placed
+/// instance's port and is absent from the stored document, so counting the stored
+/// copy would always pin an empty list.
+async fn protocol_pins_for(
+    state: &AppState,
+    current: &Solution,
+    overlay: Option<&Value>,
+) -> ApiResult<(Value, bool)> {
     if current.lifecycle == "draft" {
-        // Must be the enriched copy: the protocol is carried by the placed
-        // instance's port and is absent from the stored document, so counting the stored
-        // copy would always pin an empty list.
-        let overlay = enriched_overlay(state, current.id).await?;
         let ids = overlay
-            .as_ref()
             .map(super::overlays::referenced_protocol_ids)
             .unwrap_or_default();
         if ids.is_empty() {
@@ -2896,6 +2937,7 @@ struct PromotionPins {
 async fn promotion_pins_for(
     state: &AppState,
     current: &Solution,
+    overlay: Option<&Value>,
 ) -> ApiResult<(PromotionPins, bool)> {
     let (
         (protocol, protocol_ok),
@@ -2903,7 +2945,7 @@ async fn promotion_pins_for(
         (job_template, job_ok),
         (sw_release, sw_release_ok),
     ) = tokio::try_join!(
-        protocol_pins_for(state, current),
+        protocol_pins_for(state, current, overlay),
         master_pins_for(
             state,
             &current.lifecycle,

@@ -161,6 +161,12 @@ async fn upsert(
     // The SELECT over `solutions` carries the draft guard; the ON CONFLICT
     // WHERE carries the version check.
     //
+    // The guard locks the solution row for share, which orders a save against a
+    // promotion's update of that row: a save waits for a promotion in flight and
+    // then finds the solution no longer a draft, and a promotion that waited for a
+    // save sees its new version and refuses. Without the lock a save judged "draft"
+    // a moment before the switch could land on a live overlay.
+    //
     // The last clause of the SELECT is subtle: if `INSERT ... SELECT` proposes
     // **no** row, there is no conflict and `DO UPDATE` never fires. So when a row
     // already exists (EXISTS) the row is proposed regardless of the expected
@@ -173,6 +179,7 @@ async fn upsert(
           WHERE s.id = $1 AND s.lifecycle = 'draft'
             AND ($3::integer IS NULL OR $3 = 0
                  OR EXISTS (SELECT 1 FROM overlays o WHERE o.solution_id = $1))
+         FOR SHARE OF s
          ON CONFLICT (solution_id) DO UPDATE
             SET data = EXCLUDED.data,
                 version = overlays.version + 1,
