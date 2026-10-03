@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -18,36 +12,32 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Typography,
-} from "@mui/material";
-import MasterDetailLayout from "../../components/CrudTable/MasterDetailLayout";
-import { useTranslation } from "react-i18next";
-import { apiClient } from "../../api/client";
-import { fetchAllPages } from "../../api/pages";
-import { type components } from "../../api/types";
-import { OrganizationSelect } from "./OrganizationField";
-import { useOrganizations } from "./useOrganizations";
-import {
-  SW_HOST_KINDS,
-  formatFileSize,
-  type SwHostKind,
-} from "./swPackageMeta";
-import { MONO_FONT } from "../../theme/theme";
-import { SearchField } from "../../components/master/FilterField";
-import { fs } from "../../theme/tokens";
-import { usePermission } from "../auth/usePermission";
+} from '@mui/material';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
+import { useTranslation } from 'react-i18next';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
+import { type components } from '../../api/types';
+import { OrganizationSelect } from './OrganizationField';
+import { useOrganizations } from './useOrganizations';
+import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta';
+import { MONO_FONT } from '../../theme/theme';
+import { SearchField } from '../../components/master/FilterField';
+import { fs } from '../../theme/tokens';
+import { usePermission } from '../auth/usePermission';
 
-type AgentCandidate = components["schemas"]["AgentCandidate"];
-type ApproveCandidate = components["schemas"]["ApproveCandidate"];
-type RebindCandidate = components["schemas"]["RebindCandidate"];
-type SwInstance = components["schemas"]["SwInstance"];
-type CandidateHostInfo = components["schemas"]["CandidateHostInfo"];
-type CandidateHostReport = components["schemas"]["CandidateHostReport"];
-type HostMatch = components["schemas"]["HostMatch"];
-type SwRelease = components["schemas"]["SwRelease"];
-type SwReleaseDetail = components["schemas"]["SwReleaseDetail"];
-type UpsertSwInstance = components["schemas"]["UpsertSwInstance"];
-type RobotInstance = components["schemas"]["RobotInstance"];
-type Equipment = components["schemas"]["Equipment"];
+type AgentCandidate = components['schemas']['AgentCandidate'];
+type ApproveCandidate = components['schemas']['ApproveCandidate'];
+type RebindCandidate = components['schemas']['RebindCandidate'];
+type SwInstance = components['schemas']['SwInstance'];
+type CandidateHostInfo = components['schemas']['CandidateHostInfo'];
+type CandidateHostReport = components['schemas']['CandidateHostReport'];
+type HostMatch = components['schemas']['HostMatch'];
+type SwRelease = components['schemas']['SwRelease'];
+type SwReleaseDetail = components['schemas']['SwReleaseDetail'];
+type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
+type RobotInstance = components['schemas']['RobotInstance'];
+type Equipment = components['schemas']['Equipment'];
 
 /** What the approve form holds. Kind, entity and organization are decided once per host. */
 interface ApproveDraft {
@@ -95,15 +85,15 @@ interface Props {
  *   installations (ADR-030).
  */
 export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
-  const { t } = useTranslation("solution");
+  const { t } = useTranslation('solution');
   const { organizations } = useOrganizations();
   // Scanning is open to every role; approving, rebinding and asking a host for its hardware are
   // Administrator and above (server `require_sw_install`).
-  const canApprove = usePermission("solution:sw:install");
+  const canApprove = usePermission('solution:sw:install');
 
   const [candidates, setCandidates] = useState<AgentCandidate[] | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ApproveDraft | null>(null);
   const [approving, setApproving] = useState(false);
@@ -114,7 +104,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   const [robots, setRobots] = useState<RobotInstance[]>([]);
   const [equipments, setEquipments] = useState<Equipment[]>([]);
   /** Manual registration only: the OS builds of the chosen release. The ledger points at an artifact. */
-  const [builds, setBuilds] = useState<SwReleaseDetail["artifacts"]>([]);
+  const [builds, setBuilds] = useState<SwReleaseDetail['artifacts']>([]);
   /**
    * Supervisor rows in the ledger, the candidates for rebinding.
    *
@@ -143,7 +133,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   const loadCandidates = useCallback(() => {
     void apiClient
-      .get<AgentCandidate[]>("/agent-discovery/candidates")
+      .get<AgentCandidate[]>('/agent-discovery/candidates')
       .then(setCandidates)
       .catch(() => setCandidates([]));
   }, []);
@@ -151,18 +141,16 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   useEffect(() => {
     loadCandidates();
     // Choices for the approve form, each read to the end.
-    void fetchAllPages<SwRelease>("/sw-releases", { sort: "created_at:desc" })
+    void fetchAllPages<SwRelease>('/sw-releases', { sort: 'created_at:desc' })
       .then(setAgentReleases)
       .catch(() => setAgentReleases([]));
-    void fetchAllPages<RobotInstance>("/robot-instances", {
-      sort: "serial_number:asc",
-    })
+    void fetchAllPages<RobotInstance>('/robot-instances', { sort: 'serial_number:asc' })
       .then(setRobots)
       .catch(() => setRobots([]));
-    void fetchAllPages<Equipment>("/equipments", { sort: "name:asc" })
+    void fetchAllPages<Equipment>('/equipments', { sort: 'name:asc' })
       .then(setEquipments)
       .catch(() => setEquipments([]));
-    void fetchAllPages<SwInstance>("/sw-instances", { sort: "host_name:asc" })
+    void fetchAllPages<SwInstance>('/sw-instances', { sort: 'host_name:asc' })
       .then((rows) => setAgentRows(rows.filter((row) => row.agent_id)))
       .catch(() => setAgentRows([]));
   }, [loadCandidates]);
@@ -171,7 +159,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     setScanning(true);
     setError(null);
     void apiClient
-      .post<AgentCandidate[]>("/agent-discovery/scan", {})
+      .post<AgentCandidate[]>('/agent-discovery/scan', {})
       .then(setCandidates)
       .catch((e: Error) => setError(e.message))
       .finally(() => setScanning(false));
@@ -179,7 +167,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   // Drop the previous release's builds during render; clearing them in an effect would leave
   // another release's OS list open for one frame.
-  const buildsOf = draft?.manual ? draft.releaseId : "";
+  const buildsOf = draft?.manual ? draft.releaseId : '';
   const [loadedBuildsOf, setLoadedBuildsOf] = useState(buildsOf);
   if (loadedBuildsOf !== buildsOf) {
     setLoadedBuildsOf(buildsOf);
@@ -205,19 +193,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     const rows = candidates ?? [];
     const q = query.trim().toLowerCase();
     if (!q) return rows;
-    return rows.filter((c) =>
-      `${c.host_name} ${c.host_address}`.toLowerCase().includes(q),
-    );
+    return rows.filter((c) => `${c.host_name} ${c.host_address}`.toLowerCase().includes(q));
   }, [candidates, query]);
 
   const selected = shown.find((c) => c.agent_id === selectedId) ?? null;
 
   // Ask the chosen candidate for its hardware facts. Cloned candidates are skipped: it is unknown
   // which machine answered, so the reply cannot serve as a fingerprint.
-  const askedOf =
-    canApprove && selected && selected.clone_addresses.length === 0
-      ? selected.agent_id
-      : "";
+  const askedOf = canApprove && selected && selected.clone_addresses.length === 0 ? selected.agent_id : '';
   const [loadedInfoOf, setLoadedInfoOf] = useState(askedOf);
   if (loadedInfoOf !== askedOf) {
     setLoadedInfoOf(askedOf);
@@ -238,8 +221,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
         setMatches(report.matches);
         // Open the rebind side when the server suggests a match. A new row is the default, but a
         // server suggestion should be seen first.
-        if (report.matches.length > 0)
-          setRebindTo(report.matches[0].instance_id);
+        if (report.matches.length > 0) setRebindTo(report.matches[0].instance_id);
       })
       .catch((e: Error) => {
         // A failed query is not a defect (the host may have gone down after the scan) and does not
@@ -254,14 +236,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   const emptyDraft = (hostName: string, manual: boolean): ApproveDraft => ({
     hostName,
     // A name like `r-12` is guessed to be a robot; it is only a guess the person can change.
-    hostKind: /^r-?\d/i.test(hostName) ? "Robot" : "Server",
-    robotInstanceId: "",
-    equipmentId: "",
+    hostKind: /^r-?\d/i.test(hostName) ? 'Robot' : 'Server',
+    robotInstanceId: '',
+    equipmentId: '',
     organizationId: null,
-    releaseId: "",
+    releaseId: '',
     manual,
-    hostAddress: "",
-    artifactId: "",
+    hostAddress: '',
+    artifactId: '',
     takeOver: false,
   });
 
@@ -277,7 +259,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     setSelectedId(null);
     setError(null);
     setRebindTo(null);
-    setDraft(emptyDraft("", true));
+    setDraft(emptyDraft('', true));
   }
 
   /** `POST …/rebind`: this candidate is that existing ledger row. */
@@ -286,12 +268,9 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     setApproving(true);
     setError(null);
     void apiClient
-      .post(
-        `/agent-discovery/candidates/${encodeURIComponent(selected.agent_id)}/rebind`,
-        {
-          instance_id: rebindTo,
-        } satisfies RebindCandidate,
-      )
+      .post(`/agent-discovery/candidates/${encodeURIComponent(selected.agent_id)}/rebind`, {
+        instance_id: rebindTo,
+      } satisfies RebindCandidate)
       .then(() => {
         setRebindTo(null);
         finish();
@@ -311,16 +290,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     if (!draft) return;
     setApproving(true);
     setError(null);
-    const robotId =
-      draft.hostKind === "Robot" ? draft.robotInstanceId || null : null;
-    const equipmentId =
-      draft.hostKind === "Equipment" ? draft.equipmentId || null : null;
+    const robotId = draft.hostKind === 'Robot' ? draft.robotInstanceId || null : null;
+    const equipmentId = draft.hostKind === 'Equipment' ? draft.equipmentId || null : null;
 
     // Manual registration cannot use the approve path because there is no candidate. The row is
     // created directly with an empty `agent_id`, so remote operations stay closed for it (the server
     // answers 409). That is a fact of the row, not a defect.
     const request = draft.manual
-      ? apiClient.post("/sw-instances", {
+      ? apiClient.post('/sw-instances', {
           artifact_id: draft.artifactId,
           host_name: draft.hostName.trim(),
           host_address: draft.hostAddress.trim() || null,
@@ -331,7 +308,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
           equipment_id: equipmentId,
         } satisfies UpsertSwInstance)
       : apiClient.post(
-          `/agent-discovery/candidates/${encodeURIComponent(selected?.agent_id ?? "")}/approve`,
+          `/agent-discovery/candidates/${encodeURIComponent(selected?.agent_id ?? '')}/approve`,
           {
             release_id: draft.releaseId,
             organization_id: draft.organizationId,
@@ -349,205 +326,161 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
       .finally(() => setApproving(false));
   }
 
-  const needsEntity = draft ? draft.hostKind !== "Server" : false;
+  const needsEntity = draft ? draft.hostKind !== 'Server' : false;
   const canSubmit =
     !!draft &&
     !!draft.hostName.trim() &&
     (draft.manual ? !!draft.artifactId : !!draft.releaseId && !!selected) &&
-    (!needsEntity ||
-      (draft.hostKind === "Robot"
-        ? !!draft.robotInstanceId
-        : !!draft.equipmentId)) &&
+    (!needsEntity || (draft.hostKind === 'Robot' ? !!draft.robotInstanceId : !!draft.equipmentId)) &&
     (draft.manual || !selected?.owned_elsewhere || draft.takeOver);
 
   // Same frame as the installed list: list card on the left (segment header), detail card on the right (empty until a pick).
   return (
     <MasterDetailLayout
       placeholder={{
-        title: t("software.discovery.pickTitle"),
+        title: t('software.discovery.pickTitle'),
       }}
       list={
         <Stack spacing={1} sx={{ flex: 1, minHeight: 0, px: 1, py: 1 }}>
           {head}
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-            <SearchField
-              placeholder={t("software.discovery.searchPlaceholder")}
-              onChange={setQuery}
-            />
-            <Button
-              variant="outlined"
-              color="inherit"
-              onClick={rescan}
-              disabled={scanning}
-            >
-              {t(
-                scanning
-                  ? "software.discovery.scanning"
-                  : "software.discovery.rescan",
-              )}
-            </Button>
-          </Stack>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <SearchField placeholder={t('software.discovery.searchPlaceholder')} onChange={setQuery} />
+              <Button variant="outlined" color="inherit" onClick={rescan} disabled={scanning}>
+                {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
+              </Button>
+            </Stack>
 
-          {candidates === null ? (
-            <Typography variant="body2" color="text.secondary">
-              {t("swPackages.detail.familyLoading")}
-            </Typography>
-          ) : shown.length === 0 ? (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{ px: 0.5, py: 1 }}
-            >
-              {t("software.discovery.empty")}
-            </Typography>
-          ) : (
-            <Stack spacing={0.75} sx={{ overflowY: "auto", minHeight: 0 }}>
-              {shown.map((candidate) => (
-                <Box
-                  key={candidate.agent_id}
-                  component="button"
-                  type="button"
-                  onClick={() => pick(candidate)}
-                  sx={{
-                    textAlign: "left",
-                    font: "inherit",
-                    cursor: "pointer",
-                    px: 1.5,
-                    py: 1,
-                    border: "1px solid",
-                    borderColor:
-                      candidate.agent_id === selectedId
-                        ? "primary.main"
-                        : "divider",
-                    bgcolor:
-                      candidate.agent_id === selectedId
-                        ? "action.selected"
-                        : "transparent",
-                    borderRadius: 1.25,
-                  }}
-                >
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    sx={{ alignItems: "center", flexWrap: "wrap" }}
-                  >
-                    <Typography
-                      sx={{ fontSize: fs.bodyStrong, fontWeight: 600 }}
-                    >
-                      {candidate.host_name}
-                    </Typography>
-                    <Chip
-                      variant="outlined"
-                      color={
-                        candidate.already_registered ? "default" : "primary"
-                      }
-                      label={t(
-                        candidate.already_registered
-                          ? "software.discovery.registered"
-                          : "software.discovery.unregistered",
-                      )}
-                    />
-                    {/*
-                     * Which channel saw it: seen only over mDNS means broadcast is blocked, and the reverse means
-                     * multicast is blocked.
-                     */}
-                    {candidate.via.map((via) => (
-                      <Chip key={via} variant="outlined" label={via} />
-                    ))}
-                    {/* Enrolled with another server: approving needs a take-over. */}
-                    {candidate.owned_elsewhere && (
-                      <Chip
-                        color="warning"
-                        label={t("software.discovery.ownedElsewhereChip", {
-                          server: candidate.owner_server_name ?? "",
-                        })}
-                      />
-                    )}
-                    {/* The same id answered from several addresses: machines cloned from one SSD. */}
-                    {candidate.clone_addresses.length > 0 && (
-                      <Chip
-                        color="warning"
-                        label={t("software.discovery.clonedChip", {
-                          count: candidate.clone_addresses.length + 1,
-                        })}
-                      />
-                    )}
-                  </Stack>
-                  <Typography
+            {candidates === null ? (
+              <Typography variant="body2" color="text.secondary">
+                {t('swPackages.detail.familyLoading')}
+              </Typography>
+            ) : shown.length === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ px: 0.5, py: 1 }}>
+                {t('software.discovery.empty')}
+              </Typography>
+            ) : (
+              <Stack spacing={0.75} sx={{ overflowY: 'auto', minHeight: 0 }}>
+                {shown.map((candidate) => (
+                  <Box
+                    key={candidate.agent_id}
+                    component="button"
+                    type="button"
+                    onClick={() => pick(candidate)}
                     sx={{
-                      fontSize: fs.help,
-                      color: "probe.textFaint",
-                      fontFamily: MONO_FONT,
+                      textAlign: 'left',
+                      font: 'inherit',
+                      cursor: 'pointer',
+                      px: 1.5,
+                      py: 1,
+                      border: '1px solid',
+                      borderColor: candidate.agent_id === selectedId ? 'primary.main' : 'divider',
+                      bgcolor: candidate.agent_id === selectedId ? 'action.selected' : 'transparent',
+                      borderRadius: 1.25,
                     }}
                   >
-                    {candidate.host_address} · {candidate.os} · agent{" "}
-                    {candidate.agent_version}
-                  </Typography>
-                </Box>
-              ))}
-            </Stack>
-          )}
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                      <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 600 }}>
+                        {candidate.host_name}
+                      </Typography>
+                      <Chip
+                        variant="outlined"
+                        color={candidate.already_registered ? 'default' : 'primary'}
+                        label={t(
+                          candidate.already_registered
+                            ? 'software.discovery.registered'
+                            : 'software.discovery.unregistered',
+                        )}
+                      />
+                      {/*
+                       * Which channel saw it: seen only over mDNS means broadcast is blocked, and the reverse means
+                       * multicast is blocked.
+                       */}
+                      {candidate.via.map((via) => (
+                        <Chip key={via} variant="outlined" label={via} />
+                      ))}
+                      {/* Enrolled with another server: approving needs a take-over. */}
+                      {candidate.owned_elsewhere && (
+                        <Chip
+                          color="warning"
+                          label={t('software.discovery.ownedElsewhereChip', {
+                            server: candidate.owner_server_name ?? '',
+                          })}
+                        />
+                      )}
+                      {/* The same id answered from several addresses: machines cloned from one SSD. */}
+                      {candidate.clone_addresses.length > 0 && (
+                        <Chip
+                          color="warning"
+                          label={t('software.discovery.clonedChip', {
+                            count: candidate.clone_addresses.length + 1,
+                          })}
+                        />
+                      )}
+                    </Stack>
+                    <Typography
+                      sx={{
+                        fontSize: fs.help,
+                        color: 'probe.textFaint',
+                        fontFamily: MONO_FONT,
+                      }}
+                    >
+                      {candidate.host_address} · {candidate.os} · agent {candidate.agent_version}
+                    </Typography>
+                  </Box>
+                ))}
+              </Stack>
+            )}
 
-          {/*
-           * Broadcast does not cross subnets and some sites block multicast, so hosts with a known
-           * address are registered by hand here (ADR-047).
-           */}
-          <Box
-            component="button"
-            type="button"
-            onClick={openManual}
-            sx={{
-              textAlign: "left",
-              font: "inherit",
-              cursor: "pointer",
-              px: 1.5,
-              py: 1.25,
-              border: "1px dashed",
-              borderColor: draft?.manual ? "primary.main" : "divider",
-              bgcolor: draft?.manual ? "action.selected" : "transparent",
-              borderRadius: 1.25,
-              flex: "none",
-            }}
-          >
-            <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
-              + {t("software.discovery.manualTitle")}
-            </Typography>
-            <Typography sx={{ fontSize: fs.help, color: "probe.textFaint" }}>
-              {t("software.discovery.manualDescription")}
-            </Typography>
-          </Box>
+            {/*
+             * Broadcast does not cross subnets and some sites block multicast, so hosts with a known
+             * address are registered by hand here (ADR-047).
+             */}
+            <Box
+              component="button"
+              type="button"
+              onClick={openManual}
+              sx={{
+                textAlign: 'left',
+                font: 'inherit',
+                cursor: 'pointer',
+                px: 1.5,
+                py: 1.25,
+                border: '1px dashed',
+                borderColor: draft?.manual ? 'primary.main' : 'divider',
+                bgcolor: draft?.manual ? 'action.selected' : 'transparent',
+                borderRadius: 1.25,
+                flex: 'none',
+              }}
+            >
+              <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>
+                + {t('software.discovery.manualTitle')}
+              </Typography>
+              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
+                {t('software.discovery.manualDescription')}
+              </Typography>
+            </Box>
         </Stack>
       }
       detail={
         draft ? (
-          <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 2.5 }}>
+          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2.5 }}>
             {selected && selected.clone_addresses.length > 0 ? (
               // Cloned candidates never open the approve form. The server rejects them with 409 too, but
               // blocking only at the end would leave the operator unsure what went wrong, so this states the
               // diagnosis and how to fix it.
               <Stack spacing={1.5}>
-                <Alert
-                  severity="warning"
-                  variant="outlined"
-                  sx={{ fontSize: fs.body }}
-                >
-                  {t("software.discovery.clonedTitle")}
+                <Alert severity="warning" variant="outlined" sx={{ fontSize: fs.body }}>
+                  {t('software.discovery.clonedTitle')}
                 </Alert>
-                <Typography
-                  sx={{
-                    fontSize: fs.label,
-                    color: "text.secondary",
-                    lineHeight: 1.7,
-                  }}
-                >
-                  {t("software.discovery.clonedBody")}
+                <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
+                  {t('software.discovery.clonedBody')}
                 </Typography>
                 <Box
                   sx={{
                     px: 1.5,
                     py: 1,
-                    border: "1px solid",
-                    borderColor: "divider",
+                    border: '1px solid',
+                    borderColor: 'divider',
                     borderRadius: 1,
                   }}
                 >
@@ -555,41 +488,26 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     sx={{
                       fontSize: fs.help,
                       fontWeight: 600,
-                      color: "probe.textFaint",
+                      color: 'probe.textFaint',
                       mb: 0.5,
                     }}
                   >
-                    {t("software.discovery.clonedAddresses")}
+                    {t('software.discovery.clonedAddresses')}
                   </Typography>
-                  {[selected.host_address, ...selected.clone_addresses].map(
-                    (address) => (
-                      <Typography
-                        key={address}
-                        sx={{ fontSize: fs.label, fontFamily: MONO_FONT }}
-                      >
-                        {address}
-                      </Typography>
-                    ),
-                  )}
+                  {[selected.host_address, ...selected.clone_addresses].map((address) => (
+                    <Typography key={address} sx={{ fontSize: fs.label, fontFamily: MONO_FONT }}>
+                      {address}
+                    </Typography>
+                  ))}
                 </Box>
-                <Typography
-                  sx={{
-                    fontSize: fs.label,
-                    color: "text.secondary",
-                    lineHeight: 1.7,
-                  }}
-                >
-                  {t("software.discovery.clonedFix")}
+                <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
+                  {t('software.discovery.clonedFix')}
                 </Typography>
               </Stack>
             ) : (
               <Stack spacing={2}>
                 {error && (
-                  <Alert
-                    severity="error"
-                    variant="outlined"
-                    sx={{ fontSize: fs.body }}
-                  >
+                  <Alert severity="error" variant="outlined" sx={{ fontSize: fs.body }}>
                     {error}
                   </Alert>
                 )}
@@ -600,34 +518,22 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                  */}
                 {!draft.manual && selected?.owned_elsewhere && (
                   <Stack spacing={1}>
-                    <Alert
-                      severity="warning"
-                      variant="outlined"
-                      sx={{ fontSize: fs.body }}
-                    >
-                      {t("software.discovery.ownedElsewhereTitle", {
-                        server: selected.owner_server_name ?? "",
+                    <Alert severity="warning" variant="outlined" sx={{ fontSize: fs.body }}>
+                      {t('software.discovery.ownedElsewhereTitle', {
+                        server: selected.owner_server_name ?? '',
                       })}
                     </Alert>
-                    <Typography
-                      sx={{
-                        fontSize: fs.label,
-                        color: "text.secondary",
-                        lineHeight: 1.7,
-                      }}
-                    >
-                      {t("software.discovery.ownedElsewhereBody")}
+                    <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
+                      {t('software.discovery.ownedElsewhereBody')}
                     </Typography>
                     <FormControlLabel
                       control={
                         <Checkbox
                           checked={draft.takeOver}
-                          onChange={(e) =>
-                            setDraft({ ...draft, takeOver: e.target.checked })
-                          }
+                          onChange={(e) => setDraft({ ...draft, takeOver: e.target.checked })}
                         />
                       }
-                      label={t("software.discovery.takeOver")}
+                      label={t('software.discovery.takeOver')}
                     />
                   </Stack>
                 )}
@@ -638,103 +544,61 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     sx={{
                       px: 1.5,
                       py: 1.25,
-                      border: "1px solid",
-                      borderColor: "divider",
+                      border: '1px solid',
+                      borderColor: 'divider',
                       borderRadius: 1,
-                      bgcolor: "action.hover",
+                      bgcolor: 'action.hover',
                     }}
                   >
-                    <Typography
-                      sx={{
-                        fontSize: fs.help,
-                        fontWeight: 600,
-                        color: "probe.textFaint",
-                        mb: 0.75,
-                      }}
-                    >
-                      {t("software.discovery.hostInfoTitle")}
+                    <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.textFaint', mb: 0.75 }}>
+                      {t('software.discovery.hostInfoTitle')}
                     </Typography>
                     {hostInfoError ? (
-                      <Typography
-                        sx={{
-                          fontSize: fs.label,
-                          color: "text.secondary",
-                          lineHeight: 1.6,
-                        }}
-                      >
-                        {t("software.discovery.hostInfoUnavailable")}
+                      <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.6 }}>
+                        {t('software.discovery.hostInfoUnavailable')}
                       </Typography>
                     ) : (
                       hostInfo && (
                         <Box
                           sx={{
-                            display: "grid",
-                            gridTemplateColumns:
-                              "repeat(auto-fit, minmax(140px, 1fr))",
-                            gap: "10px 16px",
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                            gap: '10px 16px',
                           }}
                         >
                           {[
                             // Arch first: it is the only value that decides which build installs.
+                            [t('software.discovery.arch'), `${hostInfo.os} · ${hostInfo.arch}`],
+                            [t('software.discovery.osName'), hostInfo.os_name || hostInfo.os_version],
+                            [t('software.discovery.cpu'), hostInfo.cpu_model],
                             [
-                              t("software.discovery.arch"),
-                              `${hostInfo.os} · ${hostInfo.arch}`,
+                              t('software.discovery.cores'),
+                              t('software.discovery.coresValue', { count: hostInfo.core_count }),
                             ],
                             [
-                              t("software.discovery.osName"),
-                              hostInfo.os_name || hostInfo.os_version,
-                            ],
-                            [t("software.discovery.cpu"), hostInfo.cpu_model],
-                            [
-                              t("software.discovery.cores"),
-                              t("software.discovery.coresValue", {
-                                count: hostInfo.core_count,
-                              }),
-                            ],
-                            [
-                              t("software.discovery.memory"),
+                              t('software.discovery.memory'),
                               formatFileSize(hostInfo.memory_total_bytes),
                             ],
-                            [
-                              t("software.discovery.disk"),
-                              formatFileSize(hostInfo.disk_total_bytes),
-                            ],
+                            [t('software.discovery.disk'), formatFileSize(hostInfo.disk_total_bytes)],
                           ].map(([label, value]) => (
                             <Box key={label} sx={{ minWidth: 0 }}>
-                              <Typography
-                                sx={{
-                                  fontSize: fs.help,
-                                  color: "probe.textFaint",
-                                }}
-                              >
+                              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
                                 {label}
                               </Typography>
-                              <Typography
-                                noWrap
-                                sx={{ fontSize: fs.label, fontWeight: 500 }}
-                              >
-                                {value || "—"}
+                              <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 500 }}>
+                                {value || '—'}
                               </Typography>
                             </Box>
                           ))}
                           {hostInfo.mac_addresses.length > 0 && (
-                            <Box sx={{ gridColumn: "1 / -1", minWidth: 0 }}>
-                              <Typography
-                                sx={{
-                                  fontSize: fs.help,
-                                  color: "probe.textFaint",
-                                }}
-                              >
-                                {t("software.discovery.macs")}
+                            <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>
+                              <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
+                                {t('software.discovery.macs')}
                               </Typography>
                               <Typography
-                                sx={{
-                                  fontSize: fs.help,
-                                  fontFamily: MONO_FONT,
-                                  wordBreak: "break-all",
-                                }}
+                                sx={{ fontSize: fs.help, fontFamily: MONO_FONT, wordBreak: 'break-all' }}
                               >
-                                {hostInfo.mac_addresses.join(" · ")}
+                                {hostInfo.mac_addresses.join(' · ')}
                               </Typography>
                             </Box>
                           )}
@@ -755,26 +619,26 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       sx={{
                         fontSize: fs.label,
                         fontWeight: 600,
-                        color: "text.secondary",
+                        color: 'text.secondary',
                         mb: 0.75,
                       }}
                     >
-                      {t("software.discovery.bindMode")}
+                      {t('software.discovery.bindMode')}
                     </Typography>
                     <ToggleButtonGroup
                       exclusive
-                      value={rebindTo === null ? "new" : "rebind"}
-                      onChange={(_, next: "new" | "rebind" | null) => {
+                      value={rebindTo === null ? 'new' : 'rebind'}
+                      onChange={(_, next: 'new' | 'rebind' | null) => {
                         if (!next) return;
                         setError(null);
-                        setRebindTo(next === "new" ? null : "");
+                        setRebindTo(next === 'new' ? null : '');
                       }}
                     >
                       <ToggleButton value="new" sx={{ px: 2 }}>
-                        {t("software.discovery.bindNew")}
+                        {t('software.discovery.bindNew')}
                       </ToggleButton>
                       <ToggleButton value="rebind" sx={{ px: 2 }}>
-                        {t("software.discovery.bindExisting")}
+                        {t('software.discovery.bindExisting')}
                       </ToggleButton>
                     </ToggleButtonGroup>
                   </Box>
@@ -787,24 +651,16 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                      * nothing to judge whether to trust it.
                      */}
                     {matches.length > 0 && (
-                      <Alert
-                        severity="info"
-                        variant="outlined"
-                        sx={{ fontSize: fs.body }}
-                      >
-                        {t("software.discovery.matchFound", {
+                      <Alert severity="info" variant="outlined" sx={{ fontSize: fs.body }}>
+                        {t('software.discovery.matchFound', {
                           name: matches[0].host_name,
                           reasons: matches[0].reasons
                             .map((r) =>
-                              r.startsWith("mac:")
-                                ? t("software.discovery.reasonMac", {
-                                    count: Number(r.slice(4)),
-                                  })
-                                : t(`software.discovery.reason.${r}`, {
-                                    defaultValue: r,
-                                  }),
+                              r.startsWith('mac:')
+                                ? t('software.discovery.reasonMac', { count: Number(r.slice(4)) })
+                                : t(`software.discovery.reason.${r}`, { defaultValue: r }),
                             )
-                            .join(" · "),
+                            .join(' · '),
                         })}
                       </Alert>
                     )}
@@ -812,8 +668,8 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       select
                       fullWidth
                       required
-                      label={t("software.discovery.rebindTarget")}
-                      helperText={t("software.discovery.rebindHelp")}
+                      label={t('software.discovery.rebindTarget')}
+                      helperText={t('software.discovery.rebindHelp')}
                       value={rebindTo}
                       onChange={(e) => setRebindTo(e.target.value)}
                     >
@@ -824,51 +680,28 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         // Suggested rows first, so a 200-host site never has to scan the list by eye.
                         .sort((a, b) => {
                           const rank = (id: string) => {
-                            const at = matches.findIndex(
-                              (m) => m.instance_id === id,
-                            );
+                            const at = matches.findIndex((m) => m.instance_id === id);
                             return at === -1 ? Number.MAX_SAFE_INTEGER : at;
                           };
                           return rank(a.id) - rank(b.id);
                         })
                         .map((row) => {
-                          const match = matches.find(
-                            (m) => m.instance_id === row.id,
-                          );
+                          const match = matches.find((m) => m.instance_id === row.id);
                           return (
                             <MenuItem key={row.id} value={row.id}>
-                              {match ? "★ " : ""}
-                              {row.host_name} · {row.package_name}{" "}
-                              {row.release_version}
+                              {match ? '★ ' : ''}
+                              {row.host_name} · {row.package_name} {row.release_version}
                             </MenuItem>
                           );
                         })}
                     </TextField>
-                    <Stack
-                      direction="row"
-                      spacing={1.5}
-                      sx={{ alignItems: "center" }}
-                    >
-                      <Button
-                        variant="contained"
-                        disabled={!canApprove || !rebindTo || approving}
-                        onClick={rebind}
-                      >
-                        {t(
-                          approving
-                            ? "software.discovery.approving"
-                            : "software.discovery.rebind",
-                        )}
+                    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                      <Button variant="contained" disabled={!canApprove || !rebindTo || approving} onClick={rebind}>
+                        {t(approving ? 'software.discovery.approving' : 'software.discovery.rebind')}
                       </Button>
                     </Stack>
-                    <Typography
-                      sx={{
-                        fontSize: fs.caption,
-                        color: "probe.textFaint",
-                        lineHeight: 1.7,
-                      }}
-                    >
-                      {t("software.discovery.rebindNote")}
+                    <Typography sx={{ fontSize: fs.caption, color: 'probe.textFaint', lineHeight: 1.7 }}>
+                      {t('software.discovery.rebindNote')}
                     </Typography>
                   </>
                 ) : (
@@ -876,23 +709,19 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     <TextField
                       fullWidth
                       required
-                      label={t("software.discovery.hostName")}
-                      helperText={t("software.discovery.hostNameHelp")}
+                      label={t('software.discovery.hostName')}
+                      helperText={t('software.discovery.hostNameHelp')}
                       value={draft.hostName}
-                      onChange={(e) =>
-                        setDraft({ ...draft, hostName: e.target.value })
-                      }
+                      onChange={(e) => setDraft({ ...draft, hostName: e.target.value })}
                     />
                     {draft.manual && (
                       <TextField
                         fullWidth
-                        label={t("software.discovery.hostAddress")}
-                        helperText={t("software.discovery.hostAddressHelp")}
+                        label={t('software.discovery.hostAddress')}
+                        helperText={t('software.discovery.hostAddressHelp')}
                         placeholder="10.20.4.11:47412"
                         value={draft.hostAddress}
-                        onChange={(e) =>
-                          setDraft({ ...draft, hostAddress: e.target.value })
-                        }
+                        onChange={(e) => setDraft({ ...draft, hostAddress: e.target.value })}
                       />
                     )}
                     <Box>
@@ -900,11 +729,11 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         sx={{
                           fontSize: fs.label,
                           fontWeight: 600,
-                          color: "text.secondary",
+                          color: 'text.secondary',
                           mb: 0.75,
                         }}
                       >
-                        {t("software.instances.columns.kind")}
+                        {t('software.instances.columns.kind')}
                       </Typography>
                       <ToggleButtonGroup
                         exclusive
@@ -914,8 +743,8 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                           setDraft({
                             ...draft,
                             hostKind: next,
-                            robotInstanceId: "",
-                            equipmentId: "",
+                            robotInstanceId: '',
+                            equipmentId: '',
                           })
                         }
                       >
@@ -926,19 +755,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         ))}
                       </ToggleButtonGroup>
                     </Box>
-                    {draft.hostKind === "Robot" && (
+                    {draft.hostKind === 'Robot' && (
                       <TextField
                         select
                         fullWidth
                         required
-                        label={t("software.discovery.robot")}
+                        label={t('software.discovery.robot')}
                         value={draft.robotInstanceId}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            robotInstanceId: e.target.value,
-                          })
-                        }
+                        onChange={(e) => setDraft({ ...draft, robotInstanceId: e.target.value })}
                       >
                         {robots.map((robot) => (
                           <MenuItem key={robot.id} value={robot.id}>
@@ -947,16 +771,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         ))}
                       </TextField>
                     )}
-                    {draft.hostKind === "Equipment" && (
+                    {draft.hostKind === 'Equipment' && (
                       <TextField
                         select
                         fullWidth
                         required
-                        label={t("software.discovery.equipment")}
+                        label={t('software.discovery.equipment')}
                         value={draft.equipmentId}
-                        onChange={(e) =>
-                          setDraft({ ...draft, equipmentId: e.target.value })
-                        }
+                        onChange={(e) => setDraft({ ...draft, equipmentId: e.target.value })}
                       >
                         {equipments.map((equipment) => (
                           <MenuItem key={equipment.id} value={equipment.id}>
@@ -969,18 +791,18 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                       select
                       fullWidth
                       required
-                      label={t("software.discovery.release")}
+                      label={t('software.discovery.release')}
                       helperText={t(
                         draft.manual
-                          ? "software.discovery.releaseManualHelp"
-                          : "software.discovery.releaseHelp",
+                          ? 'software.discovery.releaseManualHelp'
+                          : 'software.discovery.releaseHelp',
                       )}
                       value={draft.releaseId}
                       onChange={(e) =>
                         setDraft({
                           ...draft,
                           releaseId: e.target.value,
-                          artifactId: "",
+                          artifactId: '',
                         })
                       }
                     >
@@ -1000,11 +822,9 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                         fullWidth
                         required
                         disabled={!draft.releaseId}
-                        label={t("software.instances.hostOs")}
+                        label={t('software.instances.hostOs')}
                         value={draft.artifactId}
-                        onChange={(e) =>
-                          setDraft({ ...draft, artifactId: e.target.value })
-                        }
+                        onChange={(e) => setDraft({ ...draft, artifactId: e.target.value })}
                       >
                         {builds.map((build) => (
                           <MenuItem key={build.id} value={build.id}>
@@ -1018,48 +838,36 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     <OrganizationSelect
                       organizations={organizations}
                       value={draft.organizationId}
-                      onChange={(value) =>
-                        setDraft({ ...draft, organizationId: value })
-                      }
+                      onChange={(value) => setDraft({ ...draft, organizationId: value })}
                       helperText={t(
                         draft.manual
-                          ? "software.discovery.organizationManualHelp"
-                          : "software.discovery.organizationHelp",
+                          ? 'software.discovery.organizationManualHelp'
+                          : 'software.discovery.organizationHelp',
                       )}
                     />
-                    <Stack
-                      direction="row"
-                      spacing={1.5}
-                      sx={{ alignItems: "center" }}
-                    >
-                      <Button
-                        variant="contained"
-                        disabled={!canApprove || !canSubmit || approving}
-                        onClick={submit}
-                      >
+                    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                      <Button variant="contained" disabled={!canApprove || !canSubmit || approving} onClick={submit}>
                         {t(
                           approving
-                            ? "software.discovery.approving"
+                            ? 'software.discovery.approving'
                             : draft.manual
-                              ? "software.discovery.registerManual"
-                              : "software.discovery.approve",
+                              ? 'software.discovery.registerManual'
+                              : 'software.discovery.approve',
                         )}
                       </Button>
-                      <Typography
-                        sx={{ fontSize: fs.help, color: "probe.textFaint" }}
-                      >
-                        {t("software.discovery.approveHint")}
+                      <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
+                        {t('software.discovery.approveHint')}
                       </Typography>
                     </Stack>
                     {draft.manual && (
                       <Typography
                         sx={{
                           fontSize: fs.caption,
-                          color: "probe.textFaint",
+                          color: 'probe.textFaint',
                           lineHeight: 1.6,
                         }}
                       >
-                        {t("software.discovery.noteManualNoAgent")}
+                        {t('software.discovery.noteManualNoAgent')}
                       </Typography>
                     )}
                   </>

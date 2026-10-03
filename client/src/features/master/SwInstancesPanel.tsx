@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Box,
@@ -16,10 +16,10 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
-} from "@mui/material";
-import type { GridColDef } from "@mui/x-data-grid";
-import { useTranslation } from "react-i18next";
-import CrudTable from "../../components/CrudTable/CrudTable";
+} from '@mui/material';
+import type { GridColDef } from '@mui/x-data-grid';
+import { useTranslation } from 'react-i18next';
+import CrudTable from '../../components/CrudTable/CrudTable';
 import {
   HelpOutline,
   Layers,
@@ -28,23 +28,23 @@ import {
   StopCircle,
   SyncProblem,
   WarningAmber,
-} from "../../components/icons";
-import { SwDrillCard } from "./swParts";
-import MasterDetailLayout from "../../components/CrudTable/MasterDetailLayout";
-import MasterDetailShell from "../../components/CrudTable/MasterDetailShell";
-import EditToggleBar from "../../components/master/EditToggleBar";
-import { useCrudResource } from "../../hooks/useCrudResource";
-import { useCrudGridModels } from "../../hooks/useCrudGridModels";
-import { useDebouncedCallback } from "../../hooks/useDebouncedCallback";
-import { useMasterDetailSelection } from "../../hooks/useMasterDetailSelection";
-import { usePermission } from "../auth/usePermission";
-import { apiClient } from "../../api/client";
-import { fetchAllPages } from "../../api/pages";
-import { type components } from "../../api/types";
-import { OrganizationFilter, OrganizationSelect } from "./OrganizationField";
-import { installChangeBody, type InstallAddresses } from "./swInstanceBody";
-import { useOrganizations } from "./useOrganizations";
-import AgentDiscoveryPanel from "./AgentDiscoveryPanel";
+} from '../../components/icons';
+import { SwDrillCard } from './swParts';
+import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
+import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
+import EditToggleBar from '../../components/master/EditToggleBar';
+import { useCrudResource } from '../../hooks/useCrudResource';
+import { useCrudGridModels } from '../../hooks/useCrudGridModels';
+import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
+import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
+import { usePermission } from '../auth/usePermission';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
+import { type components } from '../../api/types';
+import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
+import { installChangeBody, type InstallAddresses } from './swInstanceBody';
+import { useOrganizations } from './useOrganizations';
+import AgentDiscoveryPanel from './AgentDiscoveryPanel';
 import {
   SW_INSTANCE_STATES,
   SW_RESTART_POLICIES,
@@ -56,13 +56,13 @@ import {
   type SwInstanceState,
   type SwOpsGate,
   type SwRestartPolicy,
-} from "./swPackageMeta";
-import type { SwPanelProps } from "./softwareScope";
-import { FilterSelect, SearchField } from "../../components/master/FilterField";
-import { fs } from "../../theme/tokens";
-import { MONO_FONT } from "../../theme/theme";
-import { formatDateTime } from "../../lib/dateFormat";
-import { errorText } from "./refusalText";
+} from './swPackageMeta';
+import type { SwPanelProps } from './softwareScope';
+import { FilterSelect, SearchField } from '../../components/master/FilterField';
+import { fs } from '../../theme/tokens';
+import { MONO_FONT } from '../../theme/theme';
+import { formatDateTime } from '../../lib/dateFormat';
+import { errorText } from './refusalText';
 
 /**
  * The list state column speaks by shape (icon-map): circle, square, triangle, plug and question
@@ -78,19 +78,17 @@ const SW_STATE_ICON: Record<SwInstanceState, typeof PlayCircle> = {
   Unknown: HelpOutline,
 };
 
-type SwInstance = components["schemas"]["SwInstance"];
+type SwInstance = components['schemas']['SwInstance'];
 
 /** The install's restart option; an unknown value reads as the default. */
 function restartOf(instance: SwInstance): SwRestartPolicy {
-  return (SW_RESTART_POLICIES as readonly string[]).includes(
-    instance.restart_policy,
-  )
+  return (SW_RESTART_POLICIES as readonly string[]).includes(instance.restart_policy)
     ? (instance.restart_policy as SwRestartPolicy)
-    : "on_failure";
+    : 'on_failure';
 }
-type SwPackage = components["schemas"]["SwPackage"];
-type SwRelease = components["schemas"]["SwRelease"];
-type UpsertSwInstance = components["schemas"]["UpsertSwInstance"];
+type SwPackage = components['schemas']['SwPackage'];
+type SwRelease = components['schemas']['SwRelease'];
+type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
 
 /** The ports a solution reaches an install on when it has no address override (ADR-082). */
 const DEFAULT_SERVICE_PORT = 21061;
@@ -123,22 +121,19 @@ interface InstallDraft {
  * to tell which is true once they diverge. The server rejects it too.
  */
 export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
-  const { t } = useTranslation(["solution", "common"]);
+  const { t } = useTranslation(['solution', 'common']);
   // Install, start and stop change the host: Administrator and above (server `require_sw_install`).
-  const canOperate = usePermission("solution:sw:install");
+  const canOperate = usePermission('solution:sw:install');
   // Force stop is one rung higher (Developer only): it is the one operation that skips the safety query.
-  const canForceStop = usePermission("solution:forceStop");
-  const crud = useCrudResource<SwInstance, UpsertSwInstance>("sw-instances");
+  const canForceStop = usePermission('solution:forceStop');
+  const crud = useCrudResource<SwInstance, UpsertSwInstance>('sw-instances');
   const grid = useCrudGridModels(crud);
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
   const { organizations } = useOrganizations();
 
-  const [view, setView] = useState<"registered" | "discovery">("registered");
+  const [view, setView] = useState<'registered' | 'discovery'>('registered');
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{
-    tone: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [install, setInstall] = useState<InstallDraft | null>(null);
   const [orgEdit, setOrgEdit] = useState<string | null>(null);
   const [restartEdit, setRestartEdit] = useState<SwRestartPolicy | null>(null);
@@ -152,20 +147,20 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
 
   const { patchFilter, refresh } = crud;
   const onSearchChange = useDebouncedCallback((value: string) => {
-    patchFilter("host_name", value);
+    patchFilter('host_name', value);
   });
 
   // Carry the shell's scope into server filters.
   const { packageId, releaseId } = scope;
   useEffect(() => {
-    patchFilter("package_id", packageId ?? "");
+    patchFilter('package_id', packageId ?? '');
   }, [packageId, patchFilter]);
   useEffect(() => {
-    patchFilter("release_id", releaseId ?? "");
+    patchFilter('release_id', releaseId ?? '');
   }, [releaseId, patchFilter]);
 
   useEffect(() => {
-    void fetchAllPages<SwPackage>("/sw-packages", { sort: "name:asc" })
+    void fetchAllPages<SwPackage>('/sw-packages', { sort: 'name:asc' })
       .then(setPackages)
       .catch(() => setPackages([]));
   }, []);
@@ -173,7 +168,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   // Once a package is chosen, fetch only its versions. The old list is dropped during render:
   // calling setState inside the effect cascades renders and leaves another package's versions open
   // for a frame.
-  const draftPackageId = install?.packageId ?? "";
+  const draftPackageId = install?.packageId ?? '';
   const [releasesOf, setReleasesOf] = useState(draftPackageId);
   if (releasesOf !== draftPackageId) {
     setReleasesOf(draftPackageId);
@@ -182,8 +177,8 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   useEffect(() => {
     if (!draftPackageId) return undefined;
     let cancelled = false;
-    void fetchAllPages<SwRelease>("/sw-releases", {
-      sort: "created_at:desc",
+    void fetchAllPages<SwRelease>('/sw-releases', {
+      sort: 'created_at:desc',
       filters: { package_id: draftPackageId },
     })
       .then((rows) => {
@@ -215,12 +210,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
       void apiClient
         .post<SwInstance>(path, body)
         .then(() => {
-          setNotice({ tone: "success", text: successText });
+          setNotice({ tone: 'success', text: successText });
           refresh();
         })
-        .catch((e: Error) =>
-          setNotice({ tone: "error", text: errorText(t, e) }),
-        )
+        .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
         .finally(() => setBusy(false));
     },
     [refresh, t],
@@ -239,32 +232,22 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
    */
   async function saveEdits() {
     if (!selected) return;
-    const orgChanged =
-      orgEdit !== null && orgEdit !== (selected.organization_id ?? "");
+    const orgChanged = orgEdit !== null && orgEdit !== (selected.organization_id ?? '');
     const addrChanged =
       addrEdit !== null &&
-      (addrEdit.service_url.trim() !== (selected.service_url ?? "") ||
-        addrEdit.console_url.trim() !== (selected.console_url ?? ""));
+      (addrEdit.service_url.trim() !== (selected.service_url ?? '') ||
+        addrEdit.console_url.trim() !== (selected.console_url ?? ''));
     if (orgChanged || addrChanged) {
-      const organization = orgChanged
-        ? orgEdit || null
-        : (selected.organization_id ?? null);
+      const organization = orgChanged ? orgEdit || null : (selected.organization_id ?? null);
       await crud.update(
         selected.id,
-        installChangeBody(
-          selected,
-          organization,
-          addrChanged ? addrEdit : null,
-        ),
+        installChangeBody(selected, organization, addrChanged ? addrEdit : null),
       );
     }
     if (restartEdit !== null && restartEdit !== restartOf(selected)) {
-      await apiClient.put<SwInstance>(
-        `/sw-instances/${selected.id}/restart-option`,
-        {
-          restart_policy: restartEdit,
-        },
-      );
+      await apiClient.put<SwInstance>(`/sw-instances/${selected.id}/restart-option`, {
+        restart_policy: restartEdit,
+      });
     }
   }
   const gate: SwOpsGate = opsGate(state);
@@ -274,58 +257,41 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   // all), state (only `Unresponsive`, since it kills a process that runs but does not answer) and
   // binding (only host processes not bound to a robot or equipment, which need the fleet safety
   // query first). The tooltip names whichever gate closed it.
-  const machineBound = !!(
-    selected?.robot_instance_id ?? selected?.equipment_id
-  );
-  const forceStopOpen = state === "Unresponsive" && !machineBound;
+  const machineBound = !!(selected?.robot_instance_id ?? selected?.equipment_id);
+  const forceStopOpen = state === 'Unresponsive' && !machineBound;
   const forceStopReason = machineBound
-    ? "machineBound"
-    : state === "Unresponsive"
-      ? "unavailable"
-      : "forceStopState";
+    ? 'machineBound'
+    : state === 'Unresponsive'
+      ? 'unavailable'
+      : 'forceStopState';
   /** Only versions built for this host's OS; the OS alone decides installability. */
   const installableVersions = useMemo(
-    () =>
-      selected
-        ? releases.filter((r) => r.os_list.split(",").includes(selected.os))
-        : [],
+    () => (selected ? releases.filter((r) => r.os_list.split(',').includes(selected.os)) : []),
     [releases, selected],
   );
 
   const columns: GridColDef[] = useMemo(
     () => [
       {
-        field: "host_name",
-        headerName: t("software.instances.columns.host"),
+        field: 'host_name',
+        headerName: t('software.instances.columns.host'),
         flex: 1,
         minWidth: 120,
         renderCell: (params) => (
-          <Stack sx={{ justifyContent: "center", height: "100%", minWidth: 0 }}>
-            <Typography
-              noWrap
-              sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}
-            >
-              {String(
-                params.row.organization_name ??
-                  t("organizations.field.unassigned"),
-              )}
+          <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
+            <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3 }}>
+              {String(params.row.organization_name ?? t('organizations.field.unassigned'))}
             </Typography>
-            <Typography
-              aria-hidden
-              noWrap
-              sx={{ fontSize: fs.help, color: "probe.textFaint" }}
-            >
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
               {String(params.row.host_name)}
-              {params.row.host_address
-                ? ` · ${String(params.row.host_address)}`
-                : ""}
+              {params.row.host_address ? ` · ${String(params.row.host_address)}` : ''}
             </Typography>
           </Stack>
         ),
       },
       {
-        field: "host_kind",
-        headerName: t("software.instances.columns.kind"),
+        field: 'host_kind',
+        headerName: t('software.instances.columns.kind'),
         width: 76,
         sortable: false,
         renderCell: (params) => {
@@ -334,58 +300,44 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
             (params.row.robot_serial_number as string | null) ??
             (params.row.equipment_name as string | null);
           return (
-            <Stack
-              sx={{ justifyContent: "center", height: "100%", minWidth: 0 }}
-            >
+            <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
               <Typography noWrap sx={{ fontSize: fs.label }}>
-                {kind
-                  ? t(`software.hostKinds.${kind}`, { defaultValue: kind })
-                  : "—"}
+                {kind ? t(`software.hostKinds.${kind}`, { defaultValue: kind }) : '—'}
               </Typography>
               {/* Server hosts have no bound robot or equipment, so this line shows `—`. */}
-              <Typography
-                aria-hidden
-                noWrap
-                sx={{ fontSize: fs.help, color: "probe.textFaint" }}
-              >
-                {entity ?? "—"}
+              <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
+                {entity ?? '—'}
               </Typography>
             </Stack>
           );
         },
       },
       {
-        field: "package_name",
-        headerName: t("software.instances.columns.package"),
+        field: 'package_name',
+        headerName: t('software.instances.columns.package'),
         flex: 1,
         minWidth: 110,
         renderCell: (params) => (
-          <Stack sx={{ justifyContent: "center", height: "100%", minWidth: 0 }}>
+          <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
             <Typography noWrap sx={{ fontSize: fs.label }}>
               {String(params.value)}
             </Typography>
-            <Typography
-              aria-hidden
-              noWrap
-              sx={{ fontSize: fs.help, color: "probe.textFaint" }}
-            >
-              {String(params.row.release_version)} ·{" "}
-              {t(`swPackages.os.${String(params.row.os)}`, {
-                defaultValue: String(params.row.os),
-              })}
+            <Typography aria-hidden noWrap sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>
+              {String(params.row.release_version)} ·{' '}
+              {t(`swPackages.os.${String(params.row.os)}`, { defaultValue: String(params.row.os) })}
             </Typography>
           </Stack>
         ),
       },
       {
-        field: "state",
-        headerName: t("software.instances.columns.state"),
+        field: 'state',
+        headerName: t('software.instances.columns.state'),
         // Narrow column: header sort and menu buttons are removed because they overflowed into a horizontal scroll. The state filter does the filtering.
         width: 64,
         sortable: false,
         disableColumnMenu: true,
-        align: "center",
-        headerAlign: "center",
+        align: 'center',
+        headerAlign: 'center',
         renderCell: (params) => {
           const value = asInstanceState(String(params.value));
           const Icon = SW_STATE_ICON[value];
@@ -396,7 +348,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
             <Tooltip title={label}>
               <Icon
                 fontSize="small"
-                color={tone === "default" ? "action" : tone}
+                color={tone === 'default' ? 'action' : tone}
                 role="img"
                 aria-label={label}
                 aria-hidden={false}
@@ -412,9 +364,9 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   function runVerb(verb: SwControlVerb) {
     if (!selected) return;
     const accepted = {
-      Start: t("software.ops.requested.Start"),
-      Stop: t("software.ops.requested.Stop"),
-      Restart: t("software.ops.requested.Restart"),
+      Start: t('software.ops.requested.Start'),
+      Stop: t('software.ops.requested.Stop'),
+      Restart: t('software.ops.requested.Restart'),
     }[verb];
     run(`/sw-instances/${selected.id}/control`, { verb }, accepted);
   }
@@ -428,12 +380,12 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     label: string,
     open: boolean,
     onClick: () => void,
-    tone: "primary" | "inherit" = "inherit",
+    tone: 'primary' | 'inherit' = 'inherit',
   ) {
     const button = (
       <span>
         <Button
-          variant={tone === "primary" ? "contained" : "outlined"}
+          variant={tone === 'primary' ? 'contained' : 'outlined'}
           color={tone}
           disabled={!open || busy || !canOperate}
           onClick={onClick}
@@ -444,12 +396,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     );
     if (open) return <span key={op}>{button}</span>;
     return (
-      <Tooltip
-        key={op}
-        title={t(`software.opsReason.${opsReason(state, op)}`, {
-          defaultValue: "",
-        })}
-      >
+      <Tooltip key={op} title={t(`software.opsReason.${opsReason(state, op)}`, { defaultValue: '' })}>
         {button}
       </Tooltip>
     );
@@ -457,52 +404,45 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
 
   // List card header: title, count and the registered | discovered segment on the right; both views share it.
   const head = (
-    <Stack direction="row" sx={{ alignItems: "center", gap: 1, minWidth: 0 }}>
+    <Stack direction="row" sx={{ alignItems: 'center', gap: 1, minWidth: 0 }}>
       <Typography variant="h6" noWrap>
-        {t("software.instances.title")}
+        {t('software.instances.title')}
       </Typography>
-      {view === "registered" && (
-        <Chip
-          label={crud.total}
-          color="primary"
-          variant="outlined"
-          sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }}
-        />
+      {view === 'registered' && (
+        <Chip label={crud.total} color="primary" variant="outlined" sx={{ height: 20, fontSize: fs.tag, fontWeight: 700 }} />
       )}
       <ToggleButtonGroup
         exclusive
         size="small"
         value={view}
-        onChange={(_, next: "registered" | "discovery" | null) =>
-          next && setView(next)
-        }
-        sx={{ ml: "auto", flex: "none" }}
+        onChange={(_, next: 'registered' | 'discovery' | null) => next && setView(next)}
+        sx={{ ml: 'auto', flex: 'none' }}
       >
         <ToggleButton value="registered" sx={{ px: 1.5 }}>
-          {t("software.instances.viewRegistered")}
+          {t('software.instances.viewRegistered')}
         </ToggleButton>
         <ToggleButton value="discovery" sx={{ px: 1.5 }}>
-          {t("software.instances.viewDiscovery")}
+          {t('software.instances.viewDiscovery')}
         </ToggleButton>
       </ToggleButtonGroup>
     </Stack>
   );
 
   return (
-    <Stack sx={{ height: "100%", minHeight: 0 }}>
+    <Stack sx={{ height: '100%', minHeight: 0 }}>
       <Box sx={{ flex: 1, minHeight: 0 }}>
-        {view === "discovery" ? (
+        {view === 'discovery' ? (
           <AgentDiscoveryPanel
             head={head}
             onApproved={() => {
               refresh();
-              setView("registered");
+              setView('registered');
             }}
           />
         ) : (
           <MasterDetailLayout
             placeholder={{
-              title: t("software.instances.placeholderTitle"),
+              title: t('software.instances.placeholderTitle'),
             }}
             list={
               <CrudTable
@@ -517,25 +457,18 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                 selectedRowId={selectedId}
                 toolbarSlot={
                   <>
-                    <SearchField
-                      placeholder={t("software.instances.searchPlaceholder")}
-                      onChange={onSearchChange}
-                    />
+                    <SearchField placeholder={t('software.instances.searchPlaceholder')} onChange={onSearchChange} />
                     <OrganizationFilter
                       organizations={organizations}
-                      value={crud.query.filters.organization_id ?? ""}
-                      onChange={(value) =>
-                        patchFilter("organization_id", value)
-                      }
+                      value={crud.query.filters.organization_id ?? ''}
+                      onChange={(value) => patchFilter('organization_id', value)}
                     />
                     <FilterSelect
-                      label={t("software.instances.columns.state")}
-                      value={crud.query.filters.state ?? ""}
-                      onChange={(value) => patchFilter("state", value)}
+                      label={t('software.instances.columns.state')}
+                      value={crud.query.filters.state ?? ''}
+                      onChange={(value) => patchFilter('state', value)}
                     >
-                      <MenuItem value="">
-                        {t("swPackages.filter.allStates")}
-                      </MenuItem>
+                      <MenuItem value="">{t('swPackages.filter.allStates')}</MenuItem>
                       {SW_INSTANCE_STATES.map((value) => (
                         <MenuItem key={value} value={value}>
                           {t(`software.states.${value}`)}
@@ -576,12 +509,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                               setAddrEdit(null);
                               refresh();
                             })
-                            .catch((e: Error) =>
-                              setNotice({
-                                tone: "error",
-                                text: errorText(t, e),
-                              }),
-                            )
+                            .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
                             .finally(() => setBusy(false));
                         }}
                         saving={busy}
@@ -592,65 +520,50 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     canOperate
                       ? () => {
                           // Inherited rows keep their host's organization; the server rejects it too.
-                          if (orgEditable)
-                            setOrgEdit(selected.organization_id ?? "");
-                          if (restartEditable)
-                            setRestartEdit(restartOf(selected));
+                          if (orgEditable) setOrgEdit(selected.organization_id ?? '');
+                          if (restartEditable) setRestartEdit(restartOf(selected));
                           setAddrEdit({
-                            service_url: selected.service_url ?? "",
-                            console_url: selected.console_url ?? "",
+                            service_url: selected.service_url ?? '',
+                            console_url: selected.console_url ?? '',
                           });
                         }
                       : undefined
                   }
                   attributes={[
                     {
-                      label: t("organizations.field.label"),
+                      label: t('organizations.field.label'),
                       // The value slot renders inside a `<p>` in `MasterDetailShell`: a `Stack` (div) or `Typography`
                       // (p) would nest invalidly. Stack two lines with `<span>`s set to `display: block`.
                       value: selected.organization_inherited ? (
-                        <Box component="span" sx={{ display: "block" }}>
-                          {selected.organization_name ?? "—"}
+                        <Box component="span" sx={{ display: 'block' }}>
+                          {selected.organization_name ?? '—'}
                           <Box
                             component="span"
-                            sx={{
-                              display: "block",
-                              fontSize: fs.help,
-                              color: "probe.textFaint",
-                            }}
+                            sx={{ display: 'block', fontSize: fs.help, color: 'probe.textFaint' }}
                           >
-                            {t("software.instances.orgInherited")}
+                            {t('software.instances.orgInherited')}
                           </Box>
                         </Box>
                       ) : (
-                        (selected.organization_name ?? null)
+                        selected.organization_name ?? null
                       ),
                       editor:
                         orgEdit !== null ? (
                           <OrganizationSelect
                             organizations={organizations}
                             value={orgEdit || null}
-                            onChange={(value) => setOrgEdit(value ?? "")}
+                            onChange={(value) => setOrgEdit(value ?? '')}
                           />
                         ) : undefined,
                     },
-                    {
-                      label: t("software.package"),
-                      value: selected.package_name,
-                    },
+                    { label: t('software.package'), value: selected.package_name },
                     ...(restartEditable
                       ? [
                           {
-                            label: t("software.instances.restart.label"),
+                            label: t('software.instances.restart.label'),
                             value: (
-                              <Tooltip
-                                title={t("software.instances.restart.help")}
-                              >
-                                <span>
-                                  {t(
-                                    `software.instances.restart.${restartOf(selected)}`,
-                                  )}
-                                </span>
+                              <Tooltip title={t('software.instances.restart.help')}>
+                                <span>{t(`software.instances.restart.${restartOf(selected)}`)}</span>
                               </Tooltip>
                             ),
                             editor:
@@ -660,17 +573,11 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                                   fullWidth
                                   size="small"
                                   value={restartEdit}
-                                  onChange={(e) =>
-                                    setRestartEdit(
-                                      e.target.value as SwRestartPolicy,
-                                    )
-                                  }
+                                  onChange={(e) => setRestartEdit(e.target.value as SwRestartPolicy)}
                                 >
                                   {SW_RESTART_POLICIES.map((policy) => (
                                     <MenuItem key={policy} value={policy}>
-                                      {t(
-                                        `software.instances.restart.${policy}`,
-                                      )}
+                                      {t(`software.instances.restart.${policy}`)}
                                     </MenuItem>
                                   ))}
                                 </TextField>
@@ -678,42 +585,32 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           },
                         ]
                       : []),
+                    { label: t('swPackages.columns.version'), value: selected.release_version },
                     {
-                      label: t("swPackages.columns.version"),
-                      value: selected.release_version,
-                    },
-                    {
-                      label: t("software.instances.columns.kind"),
+                      label: t('software.instances.columns.kind'),
                       value: selected.host_kind
                         ? `${t(`software.hostKinds.${selected.host_kind}`, {
                             defaultValue: selected.host_kind,
                           })}${
-                            selected.robot_serial_number ||
-                            selected.equipment_name
+                            selected.robot_serial_number || selected.equipment_name
                               ? ` · ${selected.robot_serial_number ?? selected.equipment_name}`
-                              : ""
+                              : ''
                           }`
                         : null,
                     },
                     {
-                      label: t("software.instances.hostOs"),
-                      value: t(`swPackages.os.${selected.os}`, {
-                        defaultValue: selected.os,
-                      }),
+                      label: t('software.instances.hostOs'),
+                      value: t(`swPackages.os.${selected.os}`, { defaultValue: selected.os }),
                     },
                     {
-                      label: t("software.instances.installedAt"),
-                      value: selected.installed_at
-                        ? formatDateTime(selected.installed_at)
-                        : null,
+                      label: t('software.instances.installedAt'),
+                      value: selected.installed_at ? formatDateTime(selected.installed_at) : null,
                     },
                     // Where a solution reaches this install when the host's default port is not it:
                     // the fleet or order simulator's gRPC, and the fleet's console socket (ADR-082).
-                    ...(["service_url", "console_url"] as const).map((key) => {
+                    ...(['service_url', 'console_url'] as const).map((key) => {
                       const fallback = `${selected.host_address ?? selected.host_name}:${
-                        key === "service_url"
-                          ? DEFAULT_SERVICE_PORT
-                          : `${DEFAULT_CONSOLE_PORT}/ws`
+                        key === 'service_url' ? DEFAULT_SERVICE_PORT : `${DEFAULT_CONSOLE_PORT}/ws`
                       }`;
                       return {
                         label: t(`software.instances.address.${key}`),
@@ -722,9 +619,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                             {selected[key]}
                           </Box>
                         ) : (
-                          t("software.instances.address.default", {
-                            value: fallback,
-                          })
+                          t('software.instances.address.default', { value: fallback })
                         ),
                         editor:
                           addrEdit !== null ? (
@@ -733,15 +628,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                               size="small"
                               value={addrEdit[key]}
                               placeholder={fallback}
-                              onChange={(e) =>
-                                setAddrEdit({
-                                  ...addrEdit,
-                                  [key]: e.target.value,
-                                })
-                              }
+                              onChange={(e) => setAddrEdit({ ...addrEdit, [key]: e.target.value })}
                               slotProps={{
                                 htmlInput: {
-                                  "data-testid": `sw-instance-${key}`,
+                                  'data-testid': `sw-instance-${key}`,
                                   style: { fontFamily: MONO_FONT },
                                 },
                               }}
@@ -749,11 +639,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           ) : undefined,
                       };
                     }),
-                    {
-                      label: t("software.instances.agentVersion"),
-                      value: null,
-                      pending: true,
-                    },
+                    { label: t('software.instances.agentVersion'), value: null, pending: true },
                   ]}
                 >
                   {notice && (
@@ -768,74 +654,54 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                   )}
 
                   <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
-                    {t("software.instances.opsTitle")}
+                    {t('software.instances.opsTitle')}
                   </Typography>
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    sx={{ flexWrap: "wrap", gap: 1 }}
-                  >
+                  <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
                     {opButton(
-                      "observe",
-                      t("software.ops.observe"),
+                      'observe',
+                      t('software.ops.observe'),
                       gate.observe,
                       () =>
                         run(
                           `/sw-instances/${selected.id}/observe`,
                           undefined,
-                          t("software.ops.observed"),
+                          t('software.ops.observed'),
                         ),
                       // On a row nobody has observed, observing is the first step.
-                      state === "Unknown" ? "primary" : "inherit",
+                      state === 'Unknown' ? 'primary' : 'inherit',
                     )}
                     {isAgentRow &&
-                      opButton(
-                        "install",
-                        t("software.ops.install"),
-                        gate.install,
-                        () =>
-                          setInstall({
-                            lockedPackage: false,
-                            packageId: "",
-                            version: "",
-                          }),
+                      opButton('install', t('software.ops.install'), gate.install, () =>
+                        setInstall({ lockedPackage: false, packageId: '', version: '' }),
                       )}
                     {opButton(
-                      "start",
-                      t("software.ops.start"),
+                      'start',
+                      t('software.ops.start'),
                       gate.start,
-                      () => runVerb("Start"),
+                      () => runVerb('Start'),
                       // Start is the one way out of a crash loop.
-                      state === "CrashLoop" ? "primary" : "inherit",
+                      state === 'CrashLoop' ? 'primary' : 'inherit',
                     )}
                     {/* Stop is reversible; red is reserved for force stop. */}
-                    {opButton("stop", t("software.ops.stop"), gate.stop, () =>
-                      runVerb("Stop"),
-                    )}
-                    {opButton(
-                      "update",
-                      t("software.ops.update"),
-                      gate.update,
-                      () =>
-                        setInstall({
-                          lockedPackage: true,
-                          packageId: selected.package_id,
-                          version: "",
-                        }),
+                    {opButton('stop', t('software.ops.stop'), gate.stop, () => runVerb('Stop'))}
+                    {opButton('update', t('software.ops.update'), gate.update, () =>
+                      setInstall({
+                        lockedPackage: true,
+                        packageId: selected.package_id,
+                        version: '',
+                      }),
                     )}
                     {/*
-                     * Force stop is drawn for Developer only. Normal stop asks the safety query and honors a
-                     * refusal; this skips it, so it is not something to reach for in a hurry. Lower roles do not see
-                     * it at all: a disabled button would suggest it is fine to press given the permission, and it is
-                     * not. It does not use `opButton` because it is gated by role, state and binding rather than by
-                     * `SwOpsGate`.
-                     */}
+ * Force stop is drawn for Developer only. Normal stop asks the safety query and honors a
+ * refusal; this skips it, so it is not something to reach for in a hurry. Lower roles do not see
+ * it at all: a disabled button would suggest it is fine to press given the permission, and it is
+ * not. It does not use `opButton` because it is gated by role, state and binding rather than by
+ * `SwOpsGate`.
+ */}
                     {canForceStop && (
                       <Tooltip
                         title={
-                          forceStopOpen
-                            ? ""
-                            : t(`software.opsReason.${forceStopReason}`)
+                          forceStopOpen ? '' : t(`software.opsReason.${forceStopReason}`)
                         }
                       >
                         <span>
@@ -845,7 +711,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                             disabled={!forceStopOpen || busy}
                             onClick={() => setConfirmKill(true)}
                           >
-                            {t("software.ops.kill")}
+                            {t('software.ops.kill')}
                           </Button>
                         </span>
                       </Tooltip>
@@ -853,28 +719,19 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                   </Stack>
 
                   {/* Force stop confirmation: it is irreversible and skips the safety query, so show what will be killed before sending. */}
-                  <Dialog
-                    open={confirmKill}
-                    onClose={() => setConfirmKill(false)}
-                  >
-                    <DialogTitle>
-                      {t("software.ops.killConfirmTitle")}
-                    </DialogTitle>
+                  <Dialog open={confirmKill} onClose={() => setConfirmKill(false)}>
+                    <DialogTitle>{t('software.ops.killConfirmTitle')}</DialogTitle>
                     <DialogContent>
-                      <DialogContentText sx={{ whiteSpace: "pre-line" }}>
-                        {t("software.ops.killConfirmBody", {
+                      <DialogContentText sx={{ whiteSpace: 'pre-line' }}>
+                        {t('software.ops.killConfirmBody', {
                           host: selected.host_name,
                           package: selected.package_name,
                         })}
                       </DialogContentText>
                     </DialogContent>
                     <DialogActions>
-                      <Button
-                        variant="outlined"
-                        color="inherit"
-                        onClick={() => setConfirmKill(false)}
-                      >
-                        {t("common:action.cancel")}
+                      <Button variant="outlined" color="inherit" onClick={() => setConfirmKill(false)}>
+                        {t('common:action.cancel')}
                       </Button>
                       <Button
                         color="error"
@@ -884,11 +741,11 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           run(
                             `/sw-instances/${selected.id}/force-stop`,
                             {},
-                            t("software.ops.killed"),
+                            t('software.ops.killed'),
                           );
                         }}
                       >
-                        {t("software.ops.killConfirmGo")}
+                        {t('software.ops.killConfirmGo')}
                       </Button>
                     </DialogActions>
                   </Dialog>
@@ -899,28 +756,20 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                       sx={{
                         mt: 2,
                         p: 1.75,
-                        border: "1px solid",
-                        borderColor: "divider",
+                        border: '1px solid',
+                        borderColor: 'divider',
                         borderRadius: 1.25,
                       }}
                     >
-                      <Stack
-                        direction="row"
-                        spacing={1.25}
-                        sx={{ flexWrap: "wrap", gap: 1.25 }}
-                      >
+                      <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
                         <TextField
                           select
-                          label={t("software.package")}
+                          label={t('software.package')}
                           sx={{ minWidth: 190 }}
                           disabled={install.lockedPackage}
                           value={install.packageId}
                           onChange={(e) =>
-                            setInstall({
-                              ...install,
-                              packageId: e.target.value,
-                              version: "",
-                            })
+                            setInstall({ ...install, packageId: e.target.value, version: '' })
                           }
                         >
                           {packages.map((pkg) => (
@@ -931,12 +780,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         </TextField>
                         <TextField
                           select
-                          label={t("swPackages.columns.version")}
+                          label={t('swPackages.columns.version')}
                           sx={{ minWidth: 150 }}
                           value={install.version}
-                          onChange={(e) =>
-                            setInstall({ ...install, version: e.target.value })
-                          }
+                          onChange={(e) => setInstall({ ...install, version: e.target.value })}
                         >
                           {installableVersions.map((release) => (
                             <MenuItem key={release.id} value={release.version}>
@@ -946,50 +793,35 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                         </TextField>
                         <Button
                           variant="contained"
-                          disabled={
-                            !install.packageId || !install.version || busy
-                          }
+                          disabled={!install.packageId || !install.version || busy}
                           onClick={() => {
                             run(
                               `/sw-instances/${selected.id}/install`,
-                              {
-                                package_id: install.packageId,
-                                version: install.version,
-                              },
-                              t("software.ops.installed"),
+                              { package_id: install.packageId, version: install.version },
+                              t('software.ops.installed'),
                             );
                             setInstall(null);
                           }}
                         >
-                          {t("software.ops.installGo")}
+                          {t('software.ops.installGo')}
                         </Button>
-                        <Button
-                          variant="outlined"
-                          color="inherit"
-                          onClick={() => setInstall(null)}
-                        >
-                          {t("common:action.cancel")}
+                        <Button variant="outlined" color="inherit" onClick={() => setInstall(null)}>
+                          {t('common:action.cancel')}
                         </Button>
                       </Stack>
                     </Stack>
                   )}
 
                   <Typography variant="subtitle2" sx={{ mt: 2.5, mb: 1.25 }}>
-                    {t("software.instances.drillTitle")}
+                    {t('software.instances.drillTitle')}
                   </Typography>
-                  <Stack
-                    direction="row"
-                    spacing={1.25}
-                    sx={{ flexWrap: "wrap", gap: 1.25 }}
-                  >
+                  <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
                     <SwDrillCard
                       icon={Layers}
-                      label={t("software.instances.drillPackage", {
-                        name: selected.package_name,
-                      })}
-                      sub={t("software.instances.drillPackageSub")}
+                      label={t('software.instances.drillPackage', { name: selected.package_name })}
+                      sub={t('software.instances.drillPackageSub')}
                       onClick={() =>
-                        onDrill("packages", {
+                        onDrill('packages', {
                           packageId: selected.package_id,
                           packageName: selected.package_name,
                           releaseId: undefined,

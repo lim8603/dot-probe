@@ -1,4 +1,4 @@
-import { ROLE_LADDER, type Role } from "./authTypes";
+import { ROLE_LADDER, type Role } from './authTypes';
 
 /**
  * RBAC permission matrix.
@@ -8,8 +8,8 @@ import { ROLE_LADDER, type Role } from "./authTypes";
  * A statement like "administrators only" therefore means administrator and above.
  */
 export type Permission =
-  | "solution:read"
-  | "solution:write"
+  | 'solution:read'
+  | 'solution:write'
   /**
    * Putting package families and releases into the catalog. Only the top rung reaches it,
    * matching the server's `require_package_register` (`MIN_DEVELOPER`). See ADR-046.
@@ -17,7 +17,7 @@ export type Permission =
    * Something an administrator cannot do is not a second axis but a capability only the top
    * of the ladder has.
    */
-  | "solution:package:register"
+  | 'solution:package:register'
   /**
    * Putting software on a host: installing, updating, starting and stopping an install,
    * approving a discovered agent, and settling a failed update. Administrator and above,
@@ -27,7 +27,7 @@ export type Permission =
    * (`solution:package:register`): a catalog entry runs nothing, while an install changes what
    * runs in the field.
    */
-  | "solution:sw:install"
+  | 'solution:sw:install'
   /**
    * Force-killing a host process; top rung only.
    *
@@ -41,13 +41,13 @@ export type Permission =
    * bound to an instance are refused by the control plane query). It opens only for an
    * unresponsive install, and the screen explains state, role and binding in separate tooltips.
    */
-  | "solution:forceStop"
-  | "solution:operate"
+  | 'solution:forceStop'
+  | 'solution:operate'
   /** Promotion (switching to live): administrator and above, matching the server's `require_administrator`. */
-  | "solution:promote"
-  | "users:manage"
-  | "fleet:read"
-  | "fleet:manualTask"
+  | 'solution:promote'
+  | 'users:manage'
+  | 'fleet:read'
+  | 'fleet:manualTask'
   /**
    * Turning map objects off and on in the fleet view: operational overrides of zones, nodes,
    * links, ports, equipment and robots. Manager and above, matching the server's
@@ -56,47 +56,47 @@ export type Permission =
    * Reading is not gated: operators must see what is off too. This permission gates the act
    * of toggling, and a user without it sees the control disabled.
    */
-  | "fleet:override"
+  | 'fleet:override'
   /**
    * Changing the fleet retention settings: operations history and rewind recording
    * retention. Administrator and above, matching the fleet server's
    * `role_at_least_administrator`. Every role can read the values (the dialog opens); only
    * saving is gated. See ADR-056.
    */
-  | "fleet:configRetention"
+  | 'fleet:configRetention'
   /**
    * Changing how long a robot may stay silent before the fleet reads it as offline. Administrator
    * and above, matching the fleet server's `role_at_least_administrator`. Every role reads it.
    */
-  | "fleet:configComms"
+  | 'fleet:configComms'
   /**
    * Withdrawing a world swap the fleet has reserved, so it keeps the current world. Administrator
    * and above, matching the fleet server's `role_at_least_administrator`. Everyone sees what the swap
    * waits on. See ADR-039 Amendment 4.
    */
-  | "fleet:withdrawWorld"
+  | 'fleet:withdrawWorld'
   /**
    * Settling a solution's stop without its fleet's confirmation, for a fleet that will not come
    * back. Administrator and above, matching the server's `require_stop_confirm`; audited. See
    * PROP-003 D5.
    */
-  | "solution:confirmStop"
+  | 'solution:confirmStop'
   /**
    * Changing Solution server-wide settings such as the default batch-create prefix.
    * Administrator and above; the server applies the master-data write layer
    * (`require_master_write`). Every role can read them.
    */
-  | "settings:write"
-  | "robot:read"
-  | "robot:manualControl"
-  | "analysis:read"
+  | 'settings:write'
+  | 'robot:read'
+  | 'robot:manualControl'
+  | 'analysis:read'
   /**
    * Simulation section. The only section not readable by every role: its actions shake the
    * world, and a field operator has no reason to see it.
    */
-  | "simulation:read";
+  | 'simulation:read';
 
-export type ViewKey = "solution" | "fleet" | "robot" | "analysis";
+export type ViewKey = 'solution' | 'fleet' | 'robot' | 'analysis';
 
 /**
  * Minimum role per permission; this table is all of RBAC.
@@ -105,30 +105,30 @@ export type ViewKey = "solution" | "fleet" | "robot" | "analysis";
  */
 const MINIMUM_ROLE: Record<Permission, Role> = {
   // Reading: every authenticated role.
-  "solution:read": "operator",
-  "fleet:read": "operator",
-  "robot:read": "operator",
-  "analysis:read": "operator",
+  'solution:read': 'operator',
+  'fleet:read': 'operator',
+  'robot:read': 'operator',
+  'analysis:read': 'operator',
   // Field operation: the operator's job.
-  "fleet:manualTask": "operator",
-  "robot:manualControl": "operator",
+  'fleet:manualTask': 'operator',
+  'robot:manualControl': 'operator',
   // Operates but cannot change definitions.
-  "solution:operate": "manager",
-  "fleet:override": "manager",
+  'solution:operate': 'manager',
+  'fleet:override': 'manager',
   // Definition changes, granting roles, switching to live and world-shaking surfaces.
-  "solution:write": "administrator",
-  "users:manage": "administrator",
-  "solution:promote": "administrator",
-  "simulation:read": "administrator",
-  "fleet:configRetention": "administrator",
-  "fleet:configComms": "administrator",
-  "fleet:withdrawWorld": "administrator",
-  "solution:confirmStop": "administrator",
-  "solution:sw:install": "administrator",
-  "settings:write": "administrator",
+  'solution:write': 'administrator',
+  'users:manage': 'administrator',
+  'solution:promote': 'administrator',
+  'simulation:read': 'administrator',
+  'fleet:configRetention': 'administrator',
+  'fleet:configComms': 'administrator',
+  'fleet:withdrawWorld': 'administrator',
+  'solution:confirmStop': 'administrator',
+  'solution:sw:install': 'administrator',
+  'settings:write': 'administrator',
   // Top of the ladder: even administrator does not reach these.
-  "solution:package:register": "developer",
-  "solution:forceStop": "developer",
+  'solution:package:register': 'developer',
+  'solution:forceStop': 'developer',
 };
 
 function rank(role: Role): number {
@@ -136,10 +136,7 @@ function rank(role: Role): number {
 }
 
 /** Whether `role` reaches the minimum role of `permission`. */
-export function hasPermission(
-  role: Role | undefined,
-  permission: Permission,
-): boolean {
+export function hasPermission(role: Role | undefined, permission: Permission): boolean {
   return role ? rank(role) <= rank(MINIMUM_ROLE[permission]) : false;
 }
 
@@ -150,7 +147,5 @@ export function canAccessView(role: Role | undefined, view: ViewKey): boolean {
 
 /** Every permission a role has, for screens that list them. */
 export function permissionsOf(role: Role): Permission[] {
-  return (Object.keys(MINIMUM_ROLE) as Permission[]).filter((p) =>
-    hasPermission(role, p),
-  );
+  return (Object.keys(MINIMUM_ROLE) as Permission[]).filter((p) => hasPermission(role, p));
 }
