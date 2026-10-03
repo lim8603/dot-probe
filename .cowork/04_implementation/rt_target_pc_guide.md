@@ -268,8 +268,24 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 | ④ | `rtla timerlat top -a <문턱>` · 부하 | 문턱(기본 300 µs)을 넘는 첫 사건에서 멈추고 원인(IRQ · 스레드 · 스택)을 적는다 — 일찍 잡히면 일찍 끝난다 |
 
 ```powershell
-ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-baseline/<날짜>-trace [단계 길이 10m] [문턱 300]"
+ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-baseline/<날짜>-trace [단계 길이 10m] [문턱 300] [단계 1,2,3,4]"
 ```
+
+요약 파서 = [`deploy/rt-target/summarize-timerlat.py`](../../deploy/rt-target/summarize-timerlat.py). `rtla` 7.0 은 기본으로 사용자 공간 스레드를 쓰므로 표의 「깨어남」 열은 `Usr`(사용자 공간으로 돌아온 시각 — `cyclictest` 가 재는 것과 같다)다. 첫 실행은 파서가 출력 끝의 전체 합계(`ALL:`)를 CPU 값으로 읽다 멈췄다 — 고친 뒤 ③④ 만 다시 돌렸다(마지막 인자 `3,4`).
+
+**추적 결과 (2026-10-03 10:13~10:45 · 튜닝 전 · 포인터 넘기지 않음).** 원자료 = PC 의 `~/rt-baseline/2026-10-03-trace/`(`timerlat_trace.txt` 44 MB 포함).
+
+| 단계 | 결과 |
+|---|---|
+| ① 하드웨어 노이즈 · 무부하 | CPU 별 최대 단일 노이즈 8~17 µs · NMI CPU 마다 약 53 회(10 초에 한 번 — 커널 정지 감시로 보인다). **커널 밖(펌웨어 · SMI)의 ms 단위 정지는 없다** |
+| ② timerlat · 무부하 | 깨어남 99.9 % 8~11 µs · 최대 31~54 µs · IRQ 최대 10~22 µs — `cyclictest` 무부하(최대 23~55 µs)와 같은 크기. 두 도구의 숫자가 이어진다 |
+| ③ timerlat · 부하 | 깨어남 99.9 % 19~21 µs(CPU 7 만 37) · 최대 50~83 µs · **CPU 7 = 867 µs, 그중 IRQ 지연이 858 µs** |
+| ④ 원인 · 부하 | 시작 6 초 만에 CPU 14 에서 **타이머 인터럽트 자체가 1445 µs 늦었다**(IRQ 지연 100 %). 그 CPU 에서 돌던 것 = `stress-ng-vm` 이 `madvise(MADV_PAGEOUT)` → 메모리 회수 → **스왑 쓰기**(`/swap.img` — 메인 NVMe) → NVMe 드라이버의 명령 제출(`nvme_submit_cmds` → `rt_spin_unlock` 에서 인터럽트가 들어왔다). 추적에서도 직전 사건(…320168)과 다음 사건(…322387) 사이 2.2 ms 가 비어 있다 |
+
+**읽기.**
+- 한 CPU 만 수 ms 멈추던 사건(§5 Deskflow 끈 측정의 CPU 7 · 13)은 **실시간 스레드가 늦게 깨어난 것이 아니라 그 CPU 의 인터럽트가 늦게 들어온 것**이다(③ 의 IRQ 최대 ≈ 깨어남 최대).
+- 원인 경로 = 다른 프로세스가 **같은 CPU 에서** 스왑을 NVMe 로 쓰는 커널 경로. 부하 도구의 `--vm` 이 일부러 페이지를 내보내 이 경로를 탔다 — 실물에서는 메모리가 모자라 스왑이 돌 때 같은 일이 생긴다.
+- 그러므로 손댈 곳은 둘이다 — ⓐ **실시간 CPU 에 다른 프로세스를 올리지 않는다**(격리 — 이 경로가 실시간 CPU 위에서 돌 일이 없어진다) ⓑ **로봇 PC 의 스왑 정책**.
 
 | 대상 | 후보 | 메모 |
 |---|---|---|
