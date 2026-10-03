@@ -52,6 +52,7 @@ fn input_with_alarms(
         battery: 1.0,
         position: (0.0, 0.0),
         localized: true,
+        paused: false,
         task_events: Vec::new(),
         reported_task: None,
         reported_mission: None,

@@ -192,6 +192,7 @@ impl FleetServer {
                     battery: snapshot.health.battery,
                     position: (snapshot.x, snapshot.y),
                     localized: snapshot.localized,
+                    paused: snapshot.paused,
                     task_events,
                     reported_task: snapshot.current_task,
                     reported_mission: snapshot.reported_mission,

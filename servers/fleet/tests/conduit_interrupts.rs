@@ -3,7 +3,8 @@
 //! Conduit robots on the fleet's own MQTT broker, driven by the async runtime: the
 //! traffic gate's Pause reaches the robot it holds back, a cancelled mission's
 //! robot drops the task and is free for work again, one robot's emergency stop
-//! stops the others, and a Pause the robot did not take is sent again.
+//! stops the others, a Pause the robot did not take is sent again, and a fleet
+//! that restarts while its robots drive takes their traffic back.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
 // this suite failing.
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use probe_fleet_interface::state::RobotFaultState;
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot, pb};
+use probe_fleet_server::persist::FleetPersistSnapshot;
 use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
 use probe_fleet_server::snapshot::RobotSnapshot;
 use probe_fleet_server::{FleetRuntime, Mission, MissionSpec, RobotSession, Task, TaskDag};
@@ -286,4 +288,62 @@ async fn a_refused_pause_is_sent_again() {
     );
 
     rt.shutdown().await;
+}
+
+/// A fleet that restarts while its robots drive takes their traffic back: a
+/// robot sent the same way afterwards is not let into a zone a restored robot
+/// is driving into, and the robot the old fleet held stays held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn robots_driving_through_a_fleet_restart_are_not_let_into_one_zone() {
+    let (port, hub) = start_broker();
+    let mut before = runtime();
+    let (r1, r2) = (Uuid::new_v4(), Uuid::new_v4());
+    attach(&mut before, &hub, port, r1, |r| r).await;
+    attach(&mut before, &hub, port, r2, |r| r).await;
+    before.submit_mission(to_b().0).unwrap();
+    before.submit_mission(to_b().0).unwrap();
+    let contested = drive_until(&mut before, 50, |rt| {
+        snapshot(rt, r1).paused || snapshot(rt, r2).paused
+    })
+    .await;
+    assert!(contested, "the two robots never contested ZM");
+
+    // The fleet goes down; the robots keep their tasks and their Pause. The new
+    // one gets back the work in progress, not the traffic state.
+    let restored = FleetPersistSnapshot {
+        missions: before.missions().to_vec(),
+        ..FleetPersistSnapshot::default()
+    };
+    before.shutdown().await;
+    let mut after = runtime();
+    after.restore(restored);
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    for id in [r1, r2] {
+        let adapter = hub.adapter(id, caps.clone()).unwrap();
+        after.register_robot(RobotSession::new(Box::new(adapter)));
+    }
+
+    // A third robot sent the same way asks for ZM too.
+    let r3 = Uuid::new_v4();
+    attach(&mut after, &hub, port, r3, |r| r).await;
+    after.submit_mission(to_b().0).unwrap();
+    let sent = drive_until(&mut after, 50, |rt| snapshot(rt, r3).current_task.is_some()).await;
+    assert!(sent, "the third robot was never sent");
+    drive_until(&mut after, 10, |_| false).await;
+
+    let driving: Vec<Uuid> = [r1, r2, r3]
+        .into_iter()
+        .filter(|r| {
+            let s = snapshot(&after, *r);
+            s.current_task.is_some() && !s.paused
+        })
+        .collect();
+    assert_eq!(
+        driving.len(),
+        1,
+        "robots let into ZM after the restart: {driving:?}"
+    );
+
+    after.shutdown().await;
 }

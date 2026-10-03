@@ -67,7 +67,10 @@ impl TaskState {
 ///
 /// A task carries *what* to do (`task_type`, `target`, required capabilities,
 /// parameters) and its dependencies, but never *who* or *how* — robot, route,
-/// and algorithm are decided by plugins.
+/// and algorithm are decided by plugins. The one exception is
+/// [`route`](Self::route): not a decision but a record of the route the robot
+/// accepted, kept so a restarted fleet arbitrates traffic on the path the robot
+/// actually drives.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(
     clippy::struct_field_names,
@@ -81,6 +84,10 @@ pub struct Task {
     parameters: HashMap<String, Value>,
     depends_on: Vec<TaskId>,
     state: TaskState,
+    /// Route node ids the robot accepted with this task; empty until dispatched
+    /// with one. Absent from older stored tasks, which read back empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    route: Vec<String>,
 }
 
 impl Task {
@@ -95,6 +102,7 @@ impl Task {
             parameters: HashMap::new(),
             depends_on: Vec::new(),
             state: TaskState::Pending,
+            route: Vec::new(),
         }
     }
 
@@ -180,6 +188,17 @@ impl Task {
     #[must_use]
     pub fn state(&self) -> TaskState {
         self.state
+    }
+
+    /// The route node ids the robot accepted with this task, empty if none.
+    #[must_use]
+    pub fn route(&self) -> &[String] {
+        &self.route
+    }
+
+    /// Record the route the robot accepted with this task.
+    pub fn record_route(&mut self, route: Vec<String>) {
+        self.route = route;
     }
 
     /// Build the dispatch payload sent to a robot adapter. See ADR-001.
@@ -523,6 +542,25 @@ mod tests {
         task.start().unwrap();
         task.cancel().unwrap();
         assert_eq!(task.state(), TaskState::Cancelled);
+    }
+
+    /// A recorded route is stored with the task, and a task stored before routes
+    /// were recorded reads back with none.
+    #[test]
+    fn a_recorded_route_is_stored_and_an_older_task_reads_back_without_one() {
+        let mut task = Task::new("navigate").with_target("B");
+        let bare = serde_json::to_value(&task).unwrap();
+        assert!(bare.get("route").is_none(), "nothing written while empty");
+        assert!(
+            serde_json::from_value::<Task>(bare)
+                .unwrap()
+                .route()
+                .is_empty()
+        );
+
+        task.record_route(vec!["A".into(), "B".into()]);
+        let stored = serde_json::to_value(&task).unwrap();
+        assert_eq!(serde_json::from_value::<Task>(stored).unwrap(), task);
     }
 
     #[test]

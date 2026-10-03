@@ -586,6 +586,10 @@ pub struct RobotInput {
     /// nowhere the fleet can route from, which is why order admission checks it
     /// (ADR-034 `PositionUnknown`).
     pub localized: bool,
+    /// Whether the robot reports holding still on a Pause. A restarted fleet
+    /// reads it to take back the traffic holds it no longer remembers, so a
+    /// later grant resumes the robot.
+    pub paused: bool,
     /// Task events drained from the robot since the last tick.
     pub task_events: Vec<RobotTaskEvent>,
     /// The task the robot **reports** it is executing, from its state snapshot
@@ -3881,8 +3885,10 @@ impl FleetCore {
         self.fail_tripped_robots_work(inputs);
         let resumed = self.watch_holds(inputs);
 
-        // Per-hop traffic gating for robots already moving along a route.
-        let mut interrupts = self.gate_traffic(inputs);
+        // Per-hop traffic gating for robots already moving along a route, after
+        // the routes a restart lost are taken back.
+        let (mut interrupts, mut unroutable) = self.restore_routes(inputs);
+        interrupts.extend(self.gate_traffic(inputs));
         interrupts.extend(self.release_ended_pauses());
         interrupts.extend(report_stops);
         interrupts.extend(cancel_interrupts);
@@ -3922,7 +3928,9 @@ impl FleetCore {
         };
         allocations.extend(self.scheduler.allocate(&context));
 
-        let signals = self.dispatch_allocations(&allocations, inputs, &mut dispatches);
+        let signals =
+            self.dispatch_allocations(&allocations, inputs, &mut dispatches, &mut unroutable);
+        self.judge_unroutable(&unroutable);
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
@@ -4310,6 +4318,124 @@ impl FleetCore {
         }
     }
 
+    /// Takes back the traffic state a restart lost for robots still driving work
+    /// the fleet holds: the route each one accepted and the Pause it reports
+    /// holding. See ADR-051.
+    ///
+    /// A robot is routed when it reports a live task bound to it that has a
+    /// target, and the fleet holds no route for it. This is checked every tick,
+    /// not only after a restart: a bound drive must always have a route, or
+    /// traffic neither asks for its zones nor pauses it. The route recorded on
+    /// the task comes first, because it is the path the robot drives; another
+    /// route of the same length may cross other zones. A task stored without one
+    /// is routed again from where the robot stands.
+    ///
+    /// A robot that reports holding still is taken as held by traffic, so a later
+    /// grant resumes it; one with no zone left to ask for is let go at once.
+    /// The report cannot say who paused the robot: one paused at the vehicle is
+    /// resumed the same way, as it would be after any wait for a zone.
+    ///
+    /// A robot no route can be found for is paused rather than left driving past
+    /// the traffic gate, and is tried again next tick. Returns the Pauses to send
+    /// and the drives held for want of a route.
+    fn restore_routes(
+        &mut self,
+        inputs: &[RobotInput],
+    ) -> (Vec<InterruptIntent>, Vec<(Uuid, PlanError)>) {
+        let mut pauses = Vec::new();
+        let mut unroutable = Vec::new();
+        if self.world.is_none() {
+            return (pauses, unroutable);
+        }
+        for input in inputs {
+            let robot_id = input.robot_id;
+            let Some(task_uuid) = input.reported_task else {
+                continue;
+            };
+            if self.routes.contains_key(&robot_id)
+                || self.task_robot.get(&task_uuid) != Some(&robot_id)
+            {
+                continue;
+            }
+            let Some((target, recorded)) = self.driving_task(task_uuid) else {
+                continue;
+            };
+            let route = if recorded.is_empty() {
+                self.plan_from(input, task_uuid, target)
+            } else {
+                Ok(recorded)
+            };
+            match route {
+                Ok(route) => {
+                    let (x, y) = input.position;
+                    let zone_ahead = self.world.as_ref().is_some_and(|world| {
+                        world
+                            .next_hop_zone(&route, x, y, world.zone_of(x, y))
+                            .is_some()
+                    });
+                    tracing::info!(robot = %robot_id, task = %task_uuid, "route taken back for a robot driving restored work");
+                    self.routes.insert(robot_id, route);
+                    if input.paused {
+                        if zone_ahead {
+                            self.paused.insert(robot_id);
+                        } else {
+                            self.released.insert(robot_id);
+                        }
+                    }
+                }
+                Err(why) => {
+                    unroutable.push((task_uuid, why));
+                    if self.paused.insert(robot_id) {
+                        pauses.push(InterruptIntent {
+                            robot_id,
+                            interrupt: Interrupt::Pause,
+                        });
+                    }
+                }
+            }
+        }
+        (pauses, unroutable)
+    }
+
+    /// The target and recorded route of a task under way, if it moves a robot
+    /// somewhere: dispatched or started, with a target, in a mission not ended.
+    fn driving_task(&self, task_uuid: Uuid) -> Option<(String, Vec<String>)> {
+        let task_id = TaskId::from_uuid(task_uuid);
+        self.missions
+            .iter()
+            .filter(|m| !m.state().is_terminal())
+            .find_map(|m| m.dag().task(task_id))
+            .filter(|t| matches!(t.state(), TaskState::Dispatched | TaskState::InProgress))
+            .and_then(|t| Some((t.target()?.to_owned(), t.route().to_vec())))
+    }
+
+    /// A route from the node nearest where `input` stands to `target`. A robot
+    /// that is not localized stands nowhere to route from.
+    fn plan_from(
+        &mut self,
+        input: &RobotInput,
+        task_id: Uuid,
+        target: String,
+    ) -> Result<Vec<String>, PlanError> {
+        let origin = self
+            .world
+            .as_ref()
+            .filter(|_| input.localized)
+            .and_then(|w| w.nearest_node_id(input.position.0, input.position.1))
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                PlanError::UnknownNode(format!("where robot {} stands", input.robot_id))
+            })?;
+        self.planner
+            .plan(&PlanRequest {
+                task_id,
+                robot_id: input.robot_id,
+                origin,
+                destination: target,
+            })
+            .map(|plan| plan.waypoints)
+    }
+
     /// Per-hop traffic gating (ADR-015, only when a world is configured):
     /// each robot occupies the zone under its pose and requests the next zone
     /// along its route. The traffic plugin arbitrates; a `Wait`/`Deny` `Pause`s
@@ -4433,16 +4559,16 @@ impl FleetCore {
     /// Turns this tick's allocations into dispatches, each with its route, and
     /// returns the update-ready signals the dispatches raise.
     ///
-    /// A drive no route reaches is not sent: the task stays pending and is
-    /// allocated and planned again next tick.
+    /// A drive no route reaches is not sent: the task stays pending, is added to
+    /// `unroutable`, and is allocated and planned again next tick.
     fn dispatch_allocations(
         &mut self,
         allocations: &[Allocation],
         inputs: &[RobotInput],
         dispatches: &mut Vec<DispatchIntent>,
+        unroutable: &mut Vec<(Uuid, PlanError)>,
     ) -> Vec<UpdateReadySignal> {
         let mut signals = Vec::new();
-        let mut unroutable = Vec::new();
         for allocation in allocations {
             let Some(spec) = self.pending_task_spec(allocation.task_id) else {
                 continue;
@@ -4471,7 +4597,6 @@ impl FleetCore {
                 spec,
             });
         }
-        self.judge_unroutable(&unroutable);
         signals
     }
 
@@ -4605,10 +4730,19 @@ impl FleetCore {
                 return;
             }
         }
+        let planned = self.routes.get(&robot_id).cloned();
         if let Some(task) = self.find_task_mut(task_uuid)
             && task.assign().is_ok()
         {
             let _ = task.dispatch();
+            // The route held for the robot is this task's when it ends at the task's
+            // target; it is kept on the task so a restart takes back the same one.
+            if let Some(route) = planned
+                && task.target().is_some()
+                && route.last().map(String::as_str) == task.target()
+            {
+                task.record_route(route);
+            }
             self.task_robot.insert(task_uuid, robot_id);
             // First accepted dispatch binds the mission to this robot; later
             // legs follow it (`or_insert` — the binding never moves mid-mission).
@@ -6317,6 +6451,7 @@ mod tests {
             battery: 1.0,
             position: (x, y),
             localized: true,
+            paused: false,
             task_events: Vec::new(),
             reported_task: None,
             reported_mission: None,
@@ -7182,6 +7317,7 @@ mod tests {
             battery,
             position: (x, y),
             localized: true,
+            paused: false,
             task_events: events,
             reported_task: None,
             reported_mission: None,
@@ -10311,6 +10447,166 @@ mod tests {
             Some(robot),
             "the binding is restored, so the in-flight task is not orphaned"
         );
+    }
+
+    // ── Traffic after a restart (ADR-051, ADR-015) ──────────────────────────
+
+    /// A robot on the line at `x` reporting that it drives `task`.
+    fn driving(robot: Uuid, x: f64, task: Uuid) -> RobotInput {
+        let mut report = input(robot, x, 0.0, false);
+        report.reported_task = Some(task);
+        report
+    }
+
+    /// The x of a node on [`line_world`].
+    fn x_of(node: &str) -> f64 {
+        match node {
+            "A" => 0.0,
+            "M" => 10.0,
+            "B" => 20.0,
+            other => panic!("not on the line: {other}"),
+        }
+    }
+
+    /// A fleet restarted from the ledger of one that sent `robot` off from A on
+    /// an upstream order's first drive. Returns the restarted core, the task and
+    /// the route the robot was sent.
+    fn restarted_while_driving(robot: Uuid) -> (FleetCore, Uuid, Vec<String>) {
+        let mut before = core_with_world();
+        let _host = with_upstream(&mut before, "MES-DRIVE");
+        let sent = before.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let dispatch = &sent.dispatches[0];
+        let task = dispatch.task_uuid;
+        let route: Vec<String> =
+            serde_json::from_value(dispatch.spec.parameters["route"].clone()).unwrap();
+        before.confirm_dispatch(task, robot);
+        let inputs = [driving(robot, 0.0, task)];
+        before.begin_tick(&inputs);
+
+        let mut after = core_with_world();
+        after.restore(through_the_ledger(&before, &inputs));
+        assert!(
+            after.route_of(robot).is_none(),
+            "a restart forgets the route"
+        );
+        (after, task, route)
+    }
+
+    fn sent_to(decision: &TickDecision, robot: Uuid, kind: &Interrupt) -> bool {
+        decision
+            .interrupts
+            .iter()
+            .any(|i| i.robot_id == robot && &i.interrupt == kind)
+    }
+
+    /// A robot still driving after a restart asks for the zones ahead again, so
+    /// a robot sent the same way is not let into a zone it is driving into.
+    #[test]
+    fn a_robot_driving_through_a_restart_is_not_given_away_its_next_zone() {
+        let driver = Uuid::new_v4();
+        let (mut core, task, _) = restarted_while_driving(driver);
+        let (mission, _) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let other = Uuid::new_v4();
+
+        let sent = core.begin_tick(&[driving(driver, 0.0, task), input(other, 0.0, 0.0, true)]);
+        let other_task = sent
+            .dispatches
+            .iter()
+            .find(|d| d.robot_id == other)
+            .expect("the other robot is sent")
+            .task_uuid;
+        core.confirm_dispatch(other_task, other);
+        let both = core.begin_tick(&[driving(driver, 0.0, task), driving(other, 0.0, other_task)]);
+
+        assert!(core.route_of(driver).is_some(), "the route is taken back");
+        let held: Vec<Uuid> = [driver, other]
+            .into_iter()
+            .filter(|r| core.paused.contains(r))
+            .collect();
+        assert_eq!(held.len(), 1, "exactly one of the two is let into ZM");
+        assert!(sent_to(&both, held[0], &Interrupt::Pause));
+    }
+
+    /// The route taken back is the one the robot was sent, not one planned
+    /// again from where it stands now.
+    #[test]
+    fn the_route_taken_back_is_the_one_the_robot_was_sent() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = restarted_while_driving(robot);
+        assert!(route.len() > 1);
+        let last = x_of(route.last().unwrap());
+
+        core.begin_tick(&[driving(robot, last, task)]);
+
+        assert_eq!(core.route_of(robot), Some(route.as_slice()));
+    }
+
+    /// A robot the fleet held at a zone boundary before it restarted is held
+    /// again — no second Pause — and resumed once the zone is free.
+    #[test]
+    fn a_robot_held_across_a_restart_is_resumed_once_its_zone_is_free() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, _) = restarted_while_driving(robot);
+        let mut held = driving(robot, 0.0, task);
+        held.paused = true;
+        let occupant = Uuid::new_v4();
+
+        let waiting = core.begin_tick(&[held.clone(), input(occupant, 10.0, 0.0, false)]);
+        assert!(!sent_to(&waiting, robot, &Interrupt::Pause), "already held");
+        assert!(!sent_to(&waiting, robot, &Interrupt::Resume));
+
+        let free = core.begin_tick(&[held, input(occupant, 20.0, 0.0, false)]);
+        assert!(sent_to(&free, robot, &Interrupt::Resume));
+    }
+
+    /// A robot held before a restart that has no zone left to ask for is let go.
+    #[test]
+    fn a_robot_held_across_a_restart_in_its_last_zone_is_let_go() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = restarted_while_driving(robot);
+        let mut held = driving(robot, x_of(route.last().unwrap()), task);
+        held.paused = true;
+
+        let decision = core.begin_tick(&[held]);
+
+        assert!(sent_to(&decision, robot, &Interrupt::Resume));
+    }
+
+    /// A restored drive with no route recorded is routed from where its robot
+    /// stands; one no route reaches is held with an alarm rather than left
+    /// driving past the traffic gate, and goes once a route exists.
+    #[test]
+    fn a_restored_drive_no_route_reaches_is_held_until_one_does() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, _) = restarted_while_driving(robot);
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        let links = graph.links().to_vec();
+        core.set_world(RouteGraph::from_nodes_and_links(nodes, &links), zones);
+        core.find_task_mut(task).unwrap().record_route(Vec::new());
+        let alarm_up = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)
+        };
+
+        let stranded = core.begin_tick(&[driving(robot, 100.0, task)]);
+        assert!(sent_to(&stranded, robot, &Interrupt::Pause));
+        assert!(alarm_up(&core));
+
+        let mut paused = driving(robot, 0.0, task);
+        paused.paused = true;
+        let routed = core.begin_tick(&[paused]);
+        assert_eq!(
+            core.route_of(robot)
+                .and_then(<[String]>::first)
+                .map(String::as_str),
+            Some("A"),
+            "routed from where it stands"
+        );
+        assert!(!alarm_up(&core));
+        assert!(sent_to(&routed, robot, &Interrupt::Resume));
     }
 
     /// A core restored from the ledger of one whose one mission was dispatched
