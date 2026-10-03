@@ -26,6 +26,11 @@
   - **번호** = 일별 `NNN` + 전체 `#NNN`. 다른 세션과 동시에 만들 수 있으니 **만들기 직전에 폴더를 다시 보고** 다음 번호를 고른다.
 - **브랜치 = 작업마다 하나** — worktree 폴더는 그대로 두고 브랜치만 바꾼다. 작업이 끝나면 ① 메인 세션이 `git merge pulse/<작업>` 으로 develop 에 합치고(merge 커밋 · develop 은 메인 폴더에 체크아웃돼 있어 합치기는 메인 몫) ② `git branch -d pulse/<작업>`(합쳐진 것만 지워진다) ③ Pulse 가 worktree 에서 `git switch -c pulse/<다음 작업> develop`. 작업 도중 develop 의 새 내용(예: 요청한 공유 크레이트 변경)이 필요하면 `git merge develop`. 긴 수명의 브랜치 하나를 두지 않는다 — 양쪽 merge 가 되풀이되어 이력이 얽힌다.
 - **합치기**: `pulse/*` 브랜치에 새 커밋으로만(amend · rebase 금지) · develop 반영은 merge 커밋 · RT PC 동기화 = [`rt_target_pc_guide.md`](../../04_implementation/rt_target_pc_guide.md) §7-1 의 별도 브랜치 방식 — `git push rtpc pulse/<x>` → PC 에서 `git checkout --detach pulse/<x>` · 끝나면 `git checkout develop`(PC 에서 파일을 고치지 않는다).
+- **리뷰(Sage)** — 리뷰 클론은 요청과 코드를 develop 에서만 읽는다(`review.py sync` = `main/develop`). 그래서 Pulse 코드는 merge 뒤에 리뷰된다.
+  ① Pulse 는 인계(세션 로그)에 리뷰 요청 내용 — 범위(커밋) · 렌즈(가장 의심스러운 곳) · 알려진 한계 — 를 적는다. REQ 파일은 만들지 않는다.
+  ② Master 가 메인에 merge 를 요청 → ③ 메인이 merge 하고 그 내용으로 `REQ-NNN` 을 쓴다(번호 · 기준점은 메인이 한 줄로 관리 · 요청자 칸 = `Pulse` — 메인 세션 시작 때 「미처리 보고서」로 떠도 메인은 처리하지 않고 Pulse 몫으로 넘긴다).
+  ④ 보고서는 메인 세션 시작 때 develop 으로 들어온다 → ⑤ Pulse 가 다음 브랜치(develop 에서 만들어 보고서가 들어 있다)에서 지적을 검증 · 수정하고 처리 절(`> 처리 =`)을 쓴다 → 다음 merge 때 develop 으로. 지적이 공유 크레이트 · 계약에 걸리면 그 부분은 메인에 요청.
+  - worktree 의 `settings.local.json` 에는 SessionStart `review.py pull` 을 두지 않는다 — 보고서가 `pulse/*` 에 cherry-pick 되면 develop 의 처리 절과 merge 충돌이 난다.
 
 ## 배정
 
