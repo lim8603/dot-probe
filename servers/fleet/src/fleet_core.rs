@@ -427,6 +427,47 @@ const OFF_GRAPH_CODE: &str = "off_graph";
 /// It clears on its own with the next report.
 const COMMS_LOST_CODE: &str = "robot_comms_lost";
 
+/// Alarm code standing on a robot held at its service point because its software
+/// update failed. A person installs again or gives the update up.
+pub const SW_UPDATE_FAILED_CODE: &str = "sw_update_failed";
+
+/// Alarm code standing on a robot held for a software update that has gone past
+/// its time limit with no outcome from Solution.
+pub const SW_UPDATE_OVERDUE_CODE: &str = "sw_update_overdue";
+
+/// How long a held update waits for an outcome before
+/// [`SW_UPDATE_OVERDUE_CODE`] stands, unless the site sets another.
+pub const DEFAULT_SW_UPDATE_TIMEOUT_MS: u64 =
+    crate::sw_update_config::DEFAULT_TIMEOUT_MINS * 60 * 1000;
+
+/// How often (sim ms) the readiness of a held update with no outcome is signalled
+/// again. Solution takes a repeat for an update it already has as the same one.
+const SW_UPDATE_RESIGNAL_MS: u64 = 30_000;
+
+/// How a software update ended short of an install, as Solution reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    /// The install failed, for this reason. The robot stays held for a person.
+    Failed(String),
+    /// A person gave the update up. Its order fails and the robot returns.
+    Abandoned,
+}
+
+/// A software update whose robot is held at its service point, as the fleet
+/// waits on it.
+#[derive(Debug, Clone)]
+struct UpdateWatch {
+    robot: Uuid,
+    signal: UpdateReadySignal,
+    /// Fleet sim time (ms) the hold began, or the watch was taken up again after a
+    /// restart.
+    since_ms: u64,
+    /// Fleet sim time (ms) readiness was last signalled; `None` until it is.
+    signaled_ms: Option<u64>,
+    /// Why the install failed, once Solution said so.
+    failure: Option<String>,
+}
+
 /// Alarm code of an order ledger that is not taking writes. See ADR-077.
 pub const LEDGER_STALLED_CODE: &str = "fleet_ledger_stalled";
 
@@ -906,6 +947,11 @@ pub struct FleetCore {
     /// parked for an update is announced once, not every tick its hold task waits
     /// to be confirmed. Keyed on the hold task's uuid.
     signaled_holds: HashSet<Uuid>,
+    /// Software updates whose robot is held, by hold task.
+    sw_updates: BTreeMap<Uuid, UpdateWatch>,
+    /// How long (sim ms) a held update may go without an outcome before
+    /// [`SW_UPDATE_OVERDUE_CODE`] stands.
+    sw_update_timeout_ms: u64,
     /// Drives held back last tick for want of a route, so each is logged once
     /// when it starts waiting.
     unroutable: HashSet<Uuid>,
@@ -1075,6 +1121,8 @@ impl FleetCore {
             site: SitePolicy::default(),
             stop_waits_on_held: false,
             signaled_holds: HashSet::new(),
+            sw_updates: BTreeMap::new(),
+            sw_update_timeout_ms: DEFAULT_SW_UPDATE_TIMEOUT_MS,
             unroutable: HashSet::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
@@ -3928,9 +3976,10 @@ impl FleetCore {
         };
         allocations.extend(self.scheduler.allocate(&context));
 
-        let signals =
+        let mut signals =
             self.dispatch_allocations(&allocations, inputs, &mut dispatches, &mut unroutable);
         self.judge_unroutable(&unroutable);
+        signals.extend(self.watch_software_updates());
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
@@ -3963,6 +4012,286 @@ impl FleetCore {
         })
     }
 
+    /// The hold task of the software update parking `robot_serial` for
+    /// `release_id`, if one holds it now.
+    ///
+    /// The mission source records the (serial, release) the park-and-hold was for;
+    /// the hold task is the one still occupying the robot: `Dispatched` once it
+    /// arrived, `InProgress` once it reported the hold started. A robot that has
+    /// not begun holding has nothing to settle.
+    fn held_update(&self, robot_serial: &str, release_id: &str) -> Option<Uuid> {
+        self.missions.iter().find_map(|m| {
+            if m.state() != MissionState::Running {
+                return None;
+            }
+            let src = &m.spec().source;
+            let is_this = src.get("kind").and_then(|v| v.as_str()) == Some("software_update")
+                && src.get("robot").and_then(|v| v.as_str()) == Some(robot_serial)
+                && src.get("release_id").and_then(|v| v.as_str()) == Some(release_id);
+            if !is_this {
+                return None;
+            }
+            m.dag()
+                .tasks()
+                .iter()
+                .find(|t| {
+                    t.task_type() == SOFTWARE_UPDATE
+                        && matches!(t.state(), TaskState::Dispatched | TaskState::InProgress)
+                })
+                .map(|t| t.id().as_uuid())
+        })
+    }
+
+    /// Take in how a held software update ended short of an install. Matched on
+    /// (serial, release) like [`complete_software_update`](Self::complete_software_update);
+    /// `false` when nothing is held for the pair.
+    ///
+    /// A failed install keeps the robot held and raises [`SW_UPDATE_FAILED_CODE`]
+    /// for a person: the host agent rolled itself back, but what half-ran is for a
+    /// person to judge before the robot drives again. A given-up update fails its
+    /// hold task and mission, so the order reports the failure and the robot returns
+    /// to the pool. Solution repeats an outcome until the fleet answers, so a
+    /// repeat changes nothing.
+    pub fn settle_software_update(
+        &mut self,
+        robot_serial: &str,
+        release_id: &str,
+        outcome: UpdateOutcome,
+    ) -> bool {
+        let Some(hold_id) = self.held_update(robot_serial, release_id) else {
+            return false;
+        };
+        match outcome {
+            UpdateOutcome::Failed(reason) => {
+                let robot = self.task_robot.get(&hold_id).copied();
+                let now_ms = self.clock.sim_time_ms();
+                let watch = self
+                    .sw_updates
+                    .entry(hold_id)
+                    .or_insert_with(|| UpdateWatch {
+                        robot: robot.unwrap_or_default(),
+                        signal: UpdateReadySignal {
+                            robot_serial: robot_serial.to_owned(),
+                            release_id: release_id.to_owned(),
+                        },
+                        since_ms: now_ms,
+                        signaled_ms: Some(now_ms),
+                        failure: None,
+                    });
+                watch.failure = Some(reason.clone());
+                let source = watch.robot.to_string();
+                tracing::warn!(robot = %robot_serial, release = %release_id, %reason, "software update failed: the robot stays held for a person");
+                let raised = self.alarms.raise(
+                    Alarm::new(
+                        SW_UPDATE_FAILED_CODE,
+                        AlarmGrade::Warning,
+                        "the robot's software update failed and it stays at its service point — install again or give the update up in Software, update history",
+                        &source,
+                        now_ms,
+                    )
+                    .with_params(alarm_params([
+                        ("release", release_id.to_owned()),
+                        ("reason", reason),
+                    ]))
+                    .with_recovery(AlarmRecovery::Manual)
+                    .with_origin(AlarmOrigin::Control),
+                );
+                let cleared =
+                    self.alarms
+                        .clear(&AlarmCode::new(SW_UPDATE_OVERDUE_CODE), &source, now_ms);
+                for t in [raised, cleared].into_iter().flatten() {
+                    self.emit_alarm_transition(t);
+                }
+            }
+            UpdateOutcome::Abandoned => self.give_up_update(hold_id),
+        }
+        true
+    }
+
+    /// Fail a held update's hold task and its mission because a person gave the
+    /// update up; the robot returns to the pool.
+    fn give_up_update(&mut self, hold_id: Uuid) {
+        const GIVEN_UP: &str = "the software update was given up";
+        self.end_update_watch(hold_id);
+        let Some(mission) = self.mission_of_task(hold_id) else {
+            return;
+        };
+        if let Some(task) = self.find_task_mut(hold_id) {
+            task.reconcile_state(TaskState::Failed);
+        }
+        if let Some(robot) = self.task_robot.remove(&hold_id) {
+            self.clear_route(robot);
+            let envelope = self.envelope();
+            self.append(ProbeEvent::TaskFailed {
+                envelope,
+                task_id: hold_id.to_string(),
+                robot_id: robot.to_string(),
+                error: GIVEN_UP.into(),
+            });
+        }
+        self.note_ending(mission, EndReason::OperatorCancel);
+        let Some(idx) = self.missions.iter().position(|m| m.id() == mission) else {
+            return;
+        };
+        if self.missions[idx].fail().is_ok() {
+            let envelope = self.envelope();
+            self.append(ProbeEvent::MissionFailed {
+                envelope,
+                mission_id: mission.to_string(),
+                error: GIVEN_UP.into(),
+            });
+            self.release_mission(mission, false);
+        }
+        tracing::info!(%mission, "software update given up: the robot returns to the pool");
+    }
+
+    /// Stop watching a held update and lower its alarms.
+    fn end_update_watch(&mut self, hold_id: Uuid) {
+        let Some(watch) = self.sw_updates.remove(&hold_id) else {
+            return;
+        };
+        let now_ms = self.clock.sim_time_ms();
+        let source = watch.robot.to_string();
+        for code in [SW_UPDATE_FAILED_CODE, SW_UPDATE_OVERDUE_CODE] {
+            if let Some(t) = self.alarms.clear(&AlarmCode::new(code), &source, now_ms) {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
+    /// How long (sim ms) a held update may go without an outcome before
+    /// [`SW_UPDATE_OVERDUE_CODE`] stands.
+    pub fn set_sw_update_timeout_ms(&mut self, timeout_ms: u64) {
+        self.sw_update_timeout_ms = timeout_ms;
+    }
+
+    /// Keep each held update moving: signal readiness again while no outcome has
+    /// come, raise [`SW_UPDATE_OVERDUE_CODE`] past the time limit, and drop the
+    /// watches whose hold ended. Returns the readiness signals to send again.
+    ///
+    /// A hold the fleet holds with no watch, as after a restart, is taken up again
+    /// and signalled at once: Solution answers a repeat for an update it already
+    /// has by reporting that update's outcome again, so a restarted fleet learns a
+    /// failure it forgot.
+    fn watch_software_updates(&mut self) -> Vec<UpdateReadySignal> {
+        let now_ms = self.clock.sim_time_ms();
+        self.adopt_held_updates(now_ms);
+
+        let ended: Vec<Uuid> = self
+            .sw_updates
+            .keys()
+            .copied()
+            .filter(|task| {
+                !self
+                    .missions
+                    .iter()
+                    .filter(|m| !m.state().is_terminal())
+                    .any(|m| {
+                        m.dag()
+                            .task(TaskId::from_uuid(*task))
+                            .is_some_and(|t| !t.state().is_terminal())
+                    })
+            })
+            .collect();
+        for task in ended {
+            self.end_update_watch(task);
+        }
+
+        let mut resend = Vec::new();
+        let mut overdue = Vec::new();
+        for watch in self.sw_updates.values_mut() {
+            if watch.failure.is_some() {
+                continue;
+            }
+            if watch
+                .signaled_ms
+                .is_none_or(|at| now_ms.saturating_sub(at) >= SW_UPDATE_RESIGNAL_MS)
+            {
+                watch.signaled_ms = Some(now_ms);
+                resend.push(watch.signal.clone());
+            }
+            overdue.push((
+                watch.robot,
+                watch.signal.release_id.clone(),
+                now_ms.saturating_sub(watch.since_ms) >= self.sw_update_timeout_ms,
+            ));
+        }
+        self.judge_overdue_updates(overdue, now_ms);
+        resend
+    }
+
+    /// Watch the held updates the fleet holds with no watch: after a restart
+    /// the hold came back from the ledger, the watch did not.
+    fn adopt_held_updates(&mut self, now_ms: u64) {
+        let mut adopted = Vec::new();
+        for mission in self.missions.iter().filter(|m| !m.state().is_terminal()) {
+            let source = &mission.spec().source;
+            if source.get("kind").and_then(|v| v.as_str()) != Some("software_update") {
+                continue;
+            }
+            let Some(serial) = source.get("robot").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            for task in mission.dag().tasks() {
+                let task_uuid = task.id().as_uuid();
+                if task.task_type() != SOFTWARE_UPDATE
+                    || !matches!(task.state(), TaskState::Dispatched | TaskState::InProgress)
+                    || self.sw_updates.contains_key(&task_uuid)
+                {
+                    continue;
+                }
+                let (Some(robot), Some(release)) = (
+                    self.task_robot.get(&task_uuid).copied(),
+                    task.parameters().get("release_id").and_then(|v| v.as_str()),
+                ) else {
+                    continue;
+                };
+                adopted.push((
+                    task_uuid,
+                    UpdateWatch {
+                        robot,
+                        signal: UpdateReadySignal {
+                            robot_serial: serial.to_owned(),
+                            release_id: release.to_owned(),
+                        },
+                        since_ms: now_ms,
+                        signaled_ms: None,
+                        failure: None,
+                    },
+                ));
+            }
+        }
+        self.sw_updates.extend(adopted);
+    }
+
+    /// Raise [`SW_UPDATE_OVERDUE_CODE`] on each robot whose update is `late`, and
+    /// clear it on the others.
+    fn judge_overdue_updates(&mut self, updates: Vec<(Uuid, String, bool)>, now_ms: u64) {
+        for (robot, release, late) in updates {
+            let source = robot.to_string();
+            let transition = if late {
+                self.alarms.raise(
+                    Alarm::new(
+                        SW_UPDATE_OVERDUE_CODE,
+                        AlarmGrade::Warning,
+                        "the robot has waited at its service point past the update time limit with no word from Solution — check Software, update history and the host agent",
+                        &source,
+                        now_ms,
+                    )
+                    .with_params(alarm_params([("release", release)]))
+                    .with_recovery(AlarmRecovery::Auto)
+                    .with_origin(AlarmOrigin::Control),
+                )
+            } else {
+                self.alarms
+                    .clear(&AlarmCode::new(SW_UPDATE_OVERDUE_CODE), &source, now_ms)
+            };
+            if let Some(t) = transition {
+                self.emit_alarm_transition(t);
+            }
+        }
+    }
+
     /// Close the fleet's hold on a robot whose software update Solution finished
     /// installing — the reverse of the readiness signal
     /// (`update_ready_signal`). The signal handed the
@@ -3984,33 +4313,7 @@ impl FleetCore {
         robot_serial: &str,
         release_id: &str,
     ) -> Result<bool, String> {
-        // The mission source records the (serial, release) this park-and-hold
-        // was for (`software_update_mission`); the hold task is the one still
-        // occupying the robot — `Dispatched` once it arrived, `InProgress` once
-        // it reported the hold started. Match both so a robot that has not yet
-        // begun holding is simply "nothing to close", not a completion of a
-        // task that never started.
-        let hold_id = self.missions.iter().find_map(|m| {
-            if m.state() != MissionState::Running {
-                return None;
-            }
-            let src = &m.spec().source;
-            let is_this = src.get("kind").and_then(|v| v.as_str()) == Some("software_update")
-                && src.get("robot").and_then(|v| v.as_str()) == Some(robot_serial)
-                && src.get("release_id").and_then(|v| v.as_str()) == Some(release_id);
-            if !is_this {
-                return None;
-            }
-            m.dag()
-                .tasks()
-                .iter()
-                .find(|t| {
-                    t.task_type() == SOFTWARE_UPDATE
-                        && matches!(t.state(), TaskState::Dispatched | TaskState::InProgress)
-                })
-                .map(|t| t.id().as_uuid())
-        });
-        let Some(hold_id) = hold_id else {
+        let Some(hold_id) = self.held_update(robot_serial, release_id) else {
             return Ok(false);
         };
 
@@ -4030,6 +4333,7 @@ impl FleetCore {
         task.complete()
             .map_err(|e| format!("could not release the hold task: {e}"))?;
         self.task_robot.remove(&hold_id);
+        self.end_update_watch(hold_id);
         if let Some(robot) = robot {
             self.clear_route(robot);
         }
@@ -4589,6 +4893,17 @@ impl FleetCore {
                 && self.signaled_holds.insert(allocation.task_id)
                 && let Some(signal) = Self::update_ready_signal(&spec, allocation.robot_id, inputs)
             {
+                let now_ms = self.clock.sim_time_ms();
+                self.sw_updates.insert(
+                    allocation.task_id,
+                    UpdateWatch {
+                        robot: allocation.robot_id,
+                        signal: signal.clone(),
+                        since_ms: now_ms,
+                        signaled_ms: Some(now_ms),
+                        failure: None,
+                    },
+                );
                 signals.push(signal);
             }
             dispatches.push(DispatchIntent {
@@ -9560,6 +9875,192 @@ mod tests {
 
         assert!(core.held().is_empty(), "nothing to hold without a payload");
         assert_eq!(order_state(&core, "SW-FAIL"), OrderState::Failed);
+    }
+
+    /// A robot held at service point SL for release `rel-9`, its hold task
+    /// dispatched and confirmed. Returns the core, the robot, the hold task and the
+    /// ticks' readiness signals so far.
+    fn held_for_update() -> (FleetCore, Uuid, Uuid, Vec<UpdateReadySignal>) {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-HELD",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-9".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[with_serial(input(robot, 0.0, 0.0, true), "AMR-1")]);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, robot);
+        let mut arrived = input(robot, -10.0, 0.0, true);
+        arrived.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: nav_task,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: nav_task,
+            },
+        ];
+        let d2 = core.begin_tick(&[with_serial(arrived, "AMR-1")]);
+        let hold = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(hold, robot);
+        (core, robot, hold, d2.signals)
+    }
+
+    fn at_service_point(robot: Uuid) -> RobotInput {
+        with_serial(input(robot, -10.0, 0.0, false), "AMR-1")
+    }
+
+    fn alarm_on(core: &FleetCore, alarm: &str, robot: Uuid) -> bool {
+        core.active_alarms()
+            .any(|a| a.code.as_str() == alarm && a.source == robot.to_string())
+    }
+
+    /// Ticks `n` times with the robot standing at its service point, returning
+    /// every readiness signal the ticks sent.
+    fn hold_ticks(core: &mut FleetCore, robot: Uuid, n: usize) -> Vec<UpdateReadySignal> {
+        let mut signals = Vec::new();
+        for _ in 0..n {
+            signals.extend(core.begin_tick(&[at_service_point(robot)]).signals);
+            core.finish_tick();
+        }
+        signals
+    }
+
+    /// A failed install keeps the robot at its service point, out of new work,
+    /// with an alarm naming the reason; the order stays open for a person.
+    #[test]
+    fn a_failed_install_keeps_the_robot_held_with_an_alarm() {
+        let (mut core, robot, _, signals) = held_for_update();
+        assert_eq!(signals.len(), 1, "readiness was signalled");
+
+        let failed = UpdateOutcome::Failed("the host agent did not answer".to_owned());
+        assert!(core.settle_software_update("AMR-1", "rel-9", failed.clone()));
+        let alarm = core
+            .active_alarms()
+            .find(|a| a.code.as_str() == SW_UPDATE_FAILED_CODE)
+            .expect("the failure stands as an alarm");
+        assert_eq!(alarm.source, robot.to_string());
+        assert_eq!(
+            alarm.params.get("reason").map(String::as_str),
+            Some("the host agent did not answer")
+        );
+        let events = core.event_log().events().len();
+        assert!(core.settle_software_update("AMR-1", "rel-9", failed));
+        assert_eq!(
+            core.event_log().events().len(),
+            events,
+            "a repeat is the same news"
+        );
+
+        hold_ticks(&mut core, robot, 3);
+        assert_eq!(order_state(&core, "SW-HELD"), OrderState::Processing);
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Running,
+            "still held"
+        );
+    }
+
+    /// A person giving the update up fails its order, lowers the alarm and
+    /// returns the robot to the pool.
+    #[test]
+    fn a_given_up_update_fails_its_order_and_returns_the_robot() {
+        let (mut core, robot, _, _) = held_for_update();
+        core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Failed("x".to_owned()));
+
+        assert!(core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Abandoned));
+        core.finish_tick();
+
+        assert_eq!(order_state(&core, "SW-HELD"), OrderState::Failed);
+        assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
+        assert!(takes_new_work(&mut core, robot));
+        assert!(
+            !core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Abandoned),
+            "nothing is held any more"
+        );
+    }
+
+    /// Installing again after a failure releases the robot and lowers the alarm.
+    #[test]
+    fn an_install_after_a_failure_lowers_its_alarm() {
+        let (mut core, robot, _, _) = held_for_update();
+        core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Failed("x".to_owned()));
+
+        assert_eq!(core.complete_software_update("AMR-1", "rel-9"), Ok(true));
+
+        assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
+    }
+
+    /// Readiness is signalled again while no outcome has come, and no more once
+    /// the install failed: a person decides what happens next.
+    #[test]
+    fn readiness_is_signalled_again_until_an_outcome_comes() {
+        let (mut core, robot, _, _) = held_for_update();
+        let every = usize::try_from(SW_UPDATE_RESIGNAL_MS / 200).unwrap();
+
+        let again = hold_ticks(&mut core, robot, every + 1);
+        assert_eq!(
+            again,
+            vec![UpdateReadySignal {
+                robot_serial: "AMR-1".to_owned(),
+                release_id: "rel-9".to_owned(),
+            }]
+        );
+
+        core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Failed("x".to_owned()));
+        assert!(hold_ticks(&mut core, robot, every + 1).is_empty());
+    }
+
+    /// An update with no outcome past its time limit raises an alarm, keeping the
+    /// robot held; the failure that comes later takes its place.
+    #[test]
+    fn an_update_past_its_time_limit_raises_an_alarm() {
+        let (mut core, robot, _, _) = held_for_update();
+        core.set_sw_update_timeout_ms(1_000);
+
+        hold_ticks(&mut core, robot, 3);
+        assert!(!alarm_on(&core, SW_UPDATE_OVERDUE_CODE, robot));
+        hold_ticks(&mut core, robot, 3);
+        assert!(alarm_on(&core, SW_UPDATE_OVERDUE_CODE, robot));
+        assert_eq!(order_state(&core, "SW-HELD"), OrderState::Processing);
+
+        core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Failed("x".to_owned()));
+        assert!(!alarm_on(&core, SW_UPDATE_OVERDUE_CODE, robot));
+        assert!(alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
+    }
+
+    /// A fleet restarted with an update held signals its readiness again at once,
+    /// so Solution can tell it the outcome it forgot.
+    #[test]
+    fn a_restarted_fleet_signals_a_held_update_again() {
+        let (before, robot, _, _) = held_for_update();
+        let inputs = [at_service_point(robot)];
+
+        let mut after = core_with_service_points();
+        after.restore(through_the_ledger(&before, &inputs));
+        let decision = after.begin_tick(&inputs);
+
+        assert!(decision.signals.contains(&UpdateReadySignal {
+            robot_serial: "AMR-1".to_owned(),
+            release_id: "rel-9".to_owned(),
+        }));
+    }
+
+    /// An outcome for an update nothing holds settles nothing.
+    #[test]
+    fn an_outcome_for_no_held_update_settles_nothing() {
+        let (mut core, _, _, _) = held_for_update();
+        assert!(!core.settle_software_update("AMR-1", "rel-other", UpdateOutcome::Abandoned));
+        assert!(!core.settle_software_update("AMR-2", "rel-9", UpdateOutcome::Abandoned));
+        assert_eq!(order_state(&core, "SW-HELD"), OrderState::Processing);
     }
 
     /// A software-update order naming a robot the fleet does not have is refused,

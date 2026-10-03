@@ -30,6 +30,15 @@ service FleetService {
   // the same channel rather than a new one.
   rpc SoftwareUpdateInstalled(SoftwareUpdateInstalledRequest)
       returns (SoftwareUpdateInstalledResponse);
+
+  // The other ends of a software update, beside `SoftwareUpdateInstalled`: the
+  // install failed (the host agent rolled itself back), or a person gave the update
+  // up. A failed update keeps the robot held at its service point with an alarm
+  // until a person installs again or gives it up; a given-up update fails its
+  // order and returns the robot to the pool. Solution sends each until the fleet
+  // answers, so the fleet takes a repeat as the same news.
+  rpc SoftwareUpdateSettled(SoftwareUpdateSettledRequest)
+      returns (SoftwareUpdateSettledResponse);
 }
 
 // ── Software-update completion loopback ─────────────────────────────
@@ -54,6 +63,37 @@ message SoftwareUpdateInstalledResponse {
   // Set only when released = false: a short machine token, today only
   // "no_held_update".
   string reason = 3;
+}
+
+message SoftwareUpdateSettledRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The held robot, by its master-data serial, and the release: the same pair as
+  // the readiness signal and `SoftwareUpdateInstalledRequest`.
+  string robot_serial = 2;
+  string release_id = 3;
+  SoftwareUpdateOutcome outcome = 4;
+  // Why the install failed, for the person who settles it. Empty when given up.
+  string reason = 5;
+}
+
+message SoftwareUpdateSettledResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // Whether the fleet holds this robot for this release and took the outcome in.
+  // False when nothing is held for the pair: an update already settled or a
+  // stale message, which the fleet ignores rather than erroring on.
+  bool settled = 2;
+  // Set only when settled = false: "no_held_update" or "unknown_outcome".
+  string reason = 3;
+}
+
+// How a software update ended short of an install.
+enum SoftwareUpdateOutcome {
+  // A sender that sets nothing; the fleet refuses it ("unknown_outcome").
+  SOFTWARE_UPDATE_OUTCOME_UNSPECIFIED = 0;
+  // The install failed. The robot stays held for a person.
+  SOFTWARE_UPDATE_OUTCOME_FAILED = 1;
+  // A person gave the update up. The order fails and the robot returns.
+  SOFTWARE_UPDATE_OUTCOME_ABANDONED = 2;
 }
 
 // ── Enums ───────────────────────────────────────────────────────────

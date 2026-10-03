@@ -16,9 +16,13 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 use crate::comms_config::CommsConfig;
 use crate::ledger::{Intake, Ledger};
 use crate::retention_config::RetentionConfig;
+use crate::sw_update_config::SwUpdateConfig;
 
 /// Key of the offline threshold.
 pub const COMMS: &str = "comms";
+
+/// Key of the software-update time limit.
+pub const SW_UPDATE: &str = "sw_update";
 
 /// Key of the two recording retention windows.
 pub const RETENTION: &str = "retention";
@@ -41,6 +45,13 @@ pub async fn write_lock() -> MutexGuard<'static, ()> {
 pub struct StoredComms {
     /// Seconds without a report before a robot reads as offline.
     pub offline_after_secs: u64,
+}
+
+/// The software-update time limit as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredSwUpdate {
+    /// Minutes a held update may go without an outcome before its alarm.
+    pub timeout_mins: u64,
 }
 
 /// The retention windows as stored.
@@ -129,6 +140,7 @@ pub async fn save_if_absent<T: Serialize + DeserializeOwned>(
 pub fn spawn_restore(
     intake: &Intake,
     comms: Arc<CommsConfig>,
+    sw_update: Arc<SwUpdateConfig>,
     retention: Option<Arc<RetentionConfig>>,
 ) {
     let mut reached = match intake {
@@ -153,10 +165,29 @@ pub fn spawn_restore(
                 Err(_) => return,
             },
         };
+        restore_sw_update(&ledger, &sw_update).await;
         while !restore(&ledger, &comms, retention.as_deref()).await {
             tokio::time::sleep(RESTORE_RETRY).await;
         }
     });
+}
+
+/// Applies the saved software-update time limit. One that cannot be read leaves
+/// the run on the value it has: the limit only decides when an alarm stands.
+pub async fn restore_sw_update(ledger: &Ledger, sw_update: &SwUpdateConfig) {
+    let _writes = write_lock().await;
+    match load::<StoredSwUpdate>(ledger, SW_UPDATE).await {
+        Ok(Some(saved)) => {
+            if let Err(e) = sw_update.apply_mins(saved.timeout_mins) {
+                tracing::warn!("fleet settings: saved software-update time limit refused ({e})");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(
+            "fleet settings: software-update time limit unread ({e}); judging by {} min",
+            sw_update.timeout_mins()
+        ),
+    }
 }
 
 /// Applies the saved settings, seeding retention when it was never saved.

@@ -179,6 +179,39 @@ fn config_retention_put_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_comms_get_doc() {}
 
+/// `GET /config/sw-update` — how long a robot held for a software update may
+/// wait for an outcome before the fleet raises an alarm, with the accepted
+/// range. Any access token reads.
+#[utoipa::path(
+    get,
+    path = "/config/sw-update",
+    responses(
+        (status = 200, description = "The software-update time limit and its range, in minutes.", body = wire::SwUpdateSettings),
+        (status = 401, description = "Missing, invalid, or non-access bearer token")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_sw_update_get_doc() {}
+
+/// `PUT /config/sw-update` — set the software-update time limit. Administrator
+/// and above only; saved to the fleet database first, then applied on the next
+/// tick.
+#[utoipa::path(
+    put,
+    path = "/config/sw-update",
+    request_body = wire::SwUpdateSettingsUpdate,
+    responses(
+        (status = 200, description = "Updated settings (same shape as the GET).", body = wire::SwUpdateSettings),
+        (status = 400, description = "A value outside the range, or a malformed body"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "Authenticated but below Administrator"),
+        (status = 500, description = "Not saved; nothing changed"),
+        (status = 503, description = "The fleet database is configured but not reached")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_sw_update_put_doc() {}
+
 /// `PUT /config/comms` — set the offline threshold. Administrator and above
 /// only; saved to the fleet database first, then applied on the next poll.
 #[utoipa::path(
@@ -383,6 +416,8 @@ fn status_doc() {}
         config_retention_put_doc,
         config_comms_get_doc,
         config_comms_put_doc,
+        config_sw_update_get_doc,
+        config_sw_update_put_doc,
         world_get_doc,
         world_withdraw_doc,
         held_missions_doc,
@@ -417,6 +452,8 @@ fn status_doc() {}
         wire::RetentionUpdate,
         wire::CommsSettings,
         wire::CommsUpdate,
+        wire::SwUpdateSettings,
+        wire::SwUpdateSettingsUpdate,
         wire::WorldSwapStatus,
         wire::PayloadPlaceWire,
         wire::HeldMission,
@@ -466,6 +503,8 @@ mod tests {
             "RetentionUpdate",
             "CommsSettings",
             "CommsUpdate",
+            "SwUpdateSettings",
+            "SwUpdateSettingsUpdate",
             "WorldSwapStatus",
             "PayloadPlaceWire",
             "HeldMission",

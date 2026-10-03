@@ -1045,6 +1045,28 @@ pub struct CommsUpdate {
     pub offline_after_secs: u64,
 }
 
+/// `GET /config/sw-update` response (also what a successful `PUT` echoes): how
+/// long a robot held for a software update may wait for an outcome before the
+/// fleet raises an alarm, with the accepted range.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct SwUpdateSettings {
+    /// Minutes a held update may go without an outcome.
+    pub timeout_mins: u64,
+    /// Shortest accepted value, in minutes.
+    pub min_timeout_mins: u64,
+    /// Longest accepted value, in minutes.
+    pub max_timeout_mins: u64,
+    /// The value a fleet runs with when none was saved, in minutes.
+    pub default_timeout_mins: u64,
+}
+
+/// `PUT /config/sw-update` request body.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct SwUpdateSettingsUpdate {
+    /// New time limit in minutes, within the range the `GET` reports.
+    pub timeout_mins: u64,
+}
+
 /// Where a fleet run stands in its boot sequence. Before the
 /// handover no order is taken; the process is not listening while it loads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]

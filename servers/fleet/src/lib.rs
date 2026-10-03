@@ -74,6 +74,7 @@ pub mod session;
 pub mod site_policy;
 pub mod snapshot;
 pub mod supervisor;
+pub mod sw_update_config;
 pub mod task;
 pub mod template;
 #[cfg(feature = "serve")]

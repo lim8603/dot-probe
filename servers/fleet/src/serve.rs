@@ -162,6 +162,18 @@ pub enum ServerCommand {
         /// Replies whether a held update was found and released, or an error.
         reply: oneshot::Sender<Result<bool, String>>,
     },
+    /// Take in how a held software update ended short of an install. Lands from
+    /// `SoftwareUpdateSettled`.
+    SoftwareUpdateSettled {
+        /// The robot's master-data serial.
+        robot_serial: String,
+        /// The release the update was for.
+        release_id: String,
+        /// Failed (with its reason) or given up.
+        outcome: crate::fleet_core::UpdateOutcome,
+        /// Replies whether a held update was found for the pair.
+        reply: oneshot::Sender<bool>,
+    },
     /// Install a world delivered by `InitFleet` (ADR-039 Amendment 4).
     InstallWorld {
         /// The verified world, built off the tick.
@@ -323,6 +335,9 @@ pub struct FleetServerHandle {
     pub status: watch::Receiver<crate::runtime::RunState>,
     /// The run's offline threshold, which the REST surface reads and writes.
     pub comms: Arc<crate::comms_config::CommsConfig>,
+    /// The run's software-update time limit, which the REST surface reads and
+    /// writes.
+    pub sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
 }
 
 /// Opens a conduit channel to one robot, addressed by its master-data id
@@ -391,6 +406,7 @@ pub fn spawn_fleet_loop(
     let updates = upd_tx.clone();
     let (status_tx, status) = watch::channel(runtime.run_state());
     let comms = runtime.comms();
+    let sw_update = runtime.sw_update_config();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
             let now = runtime.run_state();
@@ -618,6 +634,7 @@ pub fn spawn_fleet_loop(
         conduit: None,
         status,
         comms,
+        sw_update,
     }
 }
 
@@ -991,6 +1008,28 @@ async fn apply_hold_command(
     }
 }
 
+/// How Solution says a held software update ended.
+fn apply_software_update_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+    match command {
+        ServerCommand::SoftwareUpdateInstalled {
+            robot_serial,
+            release_id,
+            reply,
+        } => {
+            let _ = reply.send(runtime.complete_software_update(&robot_serial, &release_id));
+        }
+        ServerCommand::SoftwareUpdateSettled {
+            robot_serial,
+            release_id,
+            outcome,
+            reply,
+        } => {
+            let _ = reply.send(runtime.settle_software_update(&robot_serial, &release_id, outcome));
+        }
+        _ => {}
+    }
+}
+
 /// The world commands (ADR-039 Amendment 4).
 fn apply_world_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     match command {
@@ -1073,12 +1112,9 @@ async fn apply_command(
         ServerCommand::Quarantine { orders, reply } => {
             let _ = reply.send(runtime.quarantine_for_ledger(&orders));
         }
-        ServerCommand::SoftwareUpdateInstalled {
-            robot_serial,
-            release_id,
-            reply,
-        } => {
-            let _ = reply.send(runtime.complete_software_update(&robot_serial, &release_id));
+        command @ (ServerCommand::SoftwareUpdateInstalled { .. }
+        | ServerCommand::SoftwareUpdateSettled { .. }) => {
+            apply_software_update_command(runtime, command);
         }
         command @ (ServerCommand::InstallWorld { .. }
         | ServerCommand::WorldStatus { .. }
@@ -1202,6 +1238,9 @@ use probe_proto::fleet::{
     ShutdownFleetResponse,
     SoftwareUpdateInstalledRequest,
     SoftwareUpdateInstalledResponse,
+    SoftwareUpdateOutcome,
+    SoftwareUpdateSettledRequest,
+    SoftwareUpdateSettledResponse,
     SyncFleetRequest,
     SyncFleetResponse,
 };
@@ -2366,6 +2405,52 @@ impl FleetService for FleetGrpc {
         }))
     }
 
+    async fn software_update_settled(
+        &self,
+        request: Request<SoftwareUpdateSettledRequest>,
+    ) -> Result<Response<SoftwareUpdateSettledResponse>, Status> {
+        use crate::fleet_core::UpdateOutcome;
+        let req = request.into_inner();
+        let robot_serial = req.robot_serial.trim().to_owned();
+        let release_id = req.release_id.trim().to_owned();
+        if robot_serial.is_empty() || release_id.is_empty() {
+            return Err(Status::invalid_argument(
+                "robot_serial and release_id are required",
+            ));
+        }
+        let outcome = match SoftwareUpdateOutcome::try_from(req.outcome) {
+            Ok(SoftwareUpdateOutcome::Failed) => UpdateOutcome::Failed(req.reason),
+            Ok(SoftwareUpdateOutcome::Abandoned) => UpdateOutcome::Abandoned,
+            _ => {
+                return Ok(Response::new(SoftwareUpdateSettledResponse {
+                    envelope: None,
+                    settled: false,
+                    reason: "unknown_outcome".to_owned(),
+                }));
+            }
+        };
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(ServerCommand::SoftwareUpdateSettled {
+                robot_serial,
+                release_id,
+                outcome,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| Status::unavailable("fleet loop is not running"))?;
+        let settled = rx.await.map_err(|_| Status::internal("no reply"))?;
+        Ok(Response::new(SoftwareUpdateSettledResponse {
+            envelope: None,
+            settled,
+            reason: if settled {
+                String::new()
+            } else {
+                "no_held_update".to_owned()
+            },
+        }))
+    }
+
     /// Commission robots: master data's declared capabilities become what
     /// allocation matches on (ADR-038).
     ///
@@ -2715,6 +2800,8 @@ pub struct RunInfo {
     pub epoch: Uuid,
     /// The run's offline threshold: `/config/comms`.
     pub comms: Arc<crate::comms_config::CommsConfig>,
+    /// The run's software-update time limit: `/config/sw-update`.
+    pub sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
 }
 
 impl Default for RunInfo {
@@ -2725,6 +2812,7 @@ impl Default for RunInfo {
             status,
             epoch: Uuid::nil(),
             comms: Arc::default(),
+            sw_update: Arc::default(),
         }
     }
 }
@@ -2785,6 +2873,12 @@ pub fn ws_router(
             "/config/comms",
             get(config_comms_get_handler)
                 .put(config_comms_put_handler)
+                .options(retention_preflight),
+        )
+        .route(
+            "/config/sw-update",
+            get(config_sw_update_get_handler)
+                .put(config_sw_update_put_handler)
                 .options(retention_preflight),
         )
         .route(
@@ -4131,6 +4225,104 @@ async fn config_comms_put_handler(
     with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
 }
 
+/// The `/config/sw-update` body for the limit the run judges by now.
+fn sw_update_settings_body(
+    config: &crate::sw_update_config::SwUpdateConfig,
+) -> crate::wire::SwUpdateSettings {
+    use crate::sw_update_config::{DEFAULT_TIMEOUT_MINS, MAX_TIMEOUT_MINS, MIN_TIMEOUT_MINS};
+    crate::wire::SwUpdateSettings {
+        timeout_mins: config.timeout_mins(),
+        min_timeout_mins: MIN_TIMEOUT_MINS,
+        max_timeout_mins: MAX_TIMEOUT_MINS,
+        default_timeout_mins: DEFAULT_TIMEOUT_MINS,
+    }
+}
+
+/// Serve `GET /config/sw-update` — the software-update time limit and its range.
+/// Any access token reads.
+async fn config_sw_update_get_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/config/sw-update request refused: {e}");
+        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+    }
+    with_cors(axum::Json(sw_update_settings_body(&state.run.sw_update)).into_response())
+}
+
+/// Serve `PUT /config/sw-update` — set the software-update time limit.
+/// Administrator and above only; saved before it applies, as
+/// `PUT /config/comms`.
+async fn config_sw_update_put_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::SwUpdateSettingsUpdate>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => {
+            tracing::warn!("/config/sw-update write refused: {e}");
+            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        }
+    };
+    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "changing the software-update time limit requires Administrator",
+            )
+                .into_response(),
+        );
+    }
+    let axum::Json(update) = match body {
+        Ok(body) => body,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    if let Err(e) = crate::sw_update_config::check_mins(update.timeout_mins) {
+        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+    }
+    let ledger = match state.intake.current() {
+        crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+        crate::ledger::Intake::Volatile => None,
+        crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+            return with_cors(
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the fleet database is not reached; the setting could not be kept",
+                )
+                    .into_response(),
+            );
+        }
+    };
+    let _writes = crate::fleet_settings::write_lock().await;
+    if let Some(ledger) = ledger {
+        let stored = crate::fleet_settings::StoredSwUpdate {
+            timeout_mins: update.timeout_mins,
+        };
+        if let Err(e) =
+            crate::fleet_settings::save(&ledger, crate::fleet_settings::SW_UPDATE, &stored).await
+        {
+            tracing::error!("/config/sw-update could not persist: {e}");
+            return with_cors(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the software-update time limit could not be saved; nothing changed",
+                )
+                    .into_response(),
+            );
+        }
+    }
+    // Checked above, so this cannot refuse.
+    let _ = state.run.sw_update.apply_mins(update.timeout_mins);
+    with_cors(axum::Json(sw_update_settings_body(&state.run.sw_update)).into_response())
+}
+
 /// Bearer-check a `/config/retention` request and hand back the live config, or
 /// the finished refusal (401 no token, 503 recording/config disabled). Reads
 /// take any access token — the same rule as `/timeline`.
@@ -4585,6 +4777,7 @@ pub async fn serve(
             status: handle.status.clone(),
             epoch: orders.epoch,
             comms: Arc::clone(&handle.comms),
+            sw_update: Arc::clone(&handle.sw_update),
         },
     );
 

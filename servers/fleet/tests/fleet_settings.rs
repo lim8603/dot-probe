@@ -1,5 +1,5 @@
 //! The settings an administrator changes while the fleet runs (`/config/comms`,
-//! the retention windows): saved to the fleet database before they apply, and
+//! `/config/sw-update`, the retention windows): saved to the fleet database before they apply, and
 //! applied again by the next run, which is what lets a pair's standby take over
 //! with them.
 //!
@@ -17,10 +17,11 @@ use std::time::Duration;
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use probe_fleet_server::comms_config::CommsConfig;
-use probe_fleet_server::fleet_settings::{self, StoredComms, StoredRetention};
+use probe_fleet_server::fleet_settings::{self, StoredComms, StoredRetention, StoredSwUpdate};
 use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::retention_config::RetentionConfig;
 use probe_fleet_server::serve::{ReplaySources, RunInfo, ws_router};
+use probe_fleet_server::sw_update_config::SwUpdateConfig;
 use probe_fleet_server::ws_auth::WsAuth;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -84,6 +85,18 @@ fn token(role: &str) -> String {
 
 /// Serves the REST surface over `intake` with `comms` as the run's threshold.
 async fn serve(intake: Intake, comms: Arc<CommsConfig>) -> u16 {
+    serve_run(
+        intake,
+        RunInfo {
+            comms,
+            ..RunInfo::default()
+        },
+    )
+    .await
+}
+
+/// Serves the REST surface over `intake` for `run`.
+async fn serve_run(intake: Intake, run: RunInfo) -> u16 {
     let (updates, _) = broadcast::channel(4);
     let (commands, _commands) = mpsc::channel(4);
     let app = ws_router(
@@ -92,10 +105,7 @@ async fn serve(intake: Intake, comms: Arc<CommsConfig>) -> u16 {
         ReplaySources::default(),
         commands,
         intake,
-        RunInfo {
-            comms,
-            ..RunInfo::default()
-        },
+        run,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -106,12 +116,22 @@ async fn serve(intake: Intake, comms: Arc<CommsConfig>) -> u16 {
 }
 
 async fn request(port: u16, method: &str, json: &str, bearer: Option<&str>) -> (u16, String) {
+    request_at(port, "/config/comms", method, json, bearer).await
+}
+
+async fn request_at(
+    port: u16,
+    path: &str,
+    method: &str,
+    json: &str,
+    bearer: Option<&str>,
+) -> (u16, String) {
     let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
         .unwrap();
     let auth = bearer.map_or(String::new(), |b| format!("Authorization: Bearer {b}\r\n"));
     let request = format!(
-        "{method} /config/comms HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\n{auth}\r\n{json}",
         json.len(),
     );
@@ -182,6 +202,48 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
     assert_eq!(comms.offline_after(), Duration::from_secs(20));
 }
 
+/// Anyone signed in reads the software-update time limit and its range; only an
+/// administrator changes it, and only within the range.
+#[tokio::test]
+async fn the_update_time_limit_reads_for_anyone_and_changes_for_an_administrator() {
+    let sw_update = Arc::new(SwUpdateConfig::default());
+    let port = serve_run(
+        Intake::Volatile,
+        RunInfo {
+            sw_update: Arc::clone(&sw_update),
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let at = |method, json, role: Option<&str>| {
+        let bearer = role.map(token);
+        async move { request_at(port, "/config/sw-update", method, json, bearer.as_deref()).await }
+    };
+
+    assert_eq!(at("GET", "", None).await.0, 401);
+    let (status, body) = at("GET", "", Some("Operator")).await;
+    assert_eq!(status, 200);
+    assert!(body.contains("\"timeout_mins\":20"), "{body}");
+    assert!(body.contains("\"min_timeout_mins\":5"), "{body}");
+
+    assert_eq!(
+        at("PUT", r#"{"timeout_mins":30}"#, Some("Manager")).await.0,
+        403
+    );
+    assert_eq!(
+        at("PUT", r#"{"timeout_mins":4}"#, Some("Administrator"))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(sw_update.timeout_mins(), 20, "refusals change nothing");
+
+    let (status, body) = at("PUT", r#"{"timeout_mins":30}"#, Some("Administrator")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"timeout_mins\":30"), "{body}");
+    assert_eq!(sw_update.timeout_mins(), 30);
+}
+
 /// A fleet whose database is configured but not reached cannot keep the value,
 /// so it does not take it.
 #[tokio::test]
@@ -234,6 +296,37 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         Some(StoredComms {
             offline_after_secs: 25
         })
+    );
+
+    let sw_update = Arc::new(SwUpdateConfig::default());
+    let port = serve_run(
+        Intake::Ledger(ledger.clone()),
+        RunInfo {
+            sw_update,
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let admin = token("Administrator");
+    let (status, _) = request_at(
+        port,
+        "/config/sw-update",
+        "PUT",
+        r#"{"timeout_mins":45}"#,
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let saved: Option<StoredSwUpdate> = fleet_settings::load(&ledger, fleet_settings::SW_UPDATE)
+        .await
+        .unwrap();
+    assert_eq!(saved, Some(StoredSwUpdate { timeout_mins: 45 }));
+    let next_sw_update = SwUpdateConfig::default();
+    fleet_settings::restore_sw_update(&ledger, &next_sw_update).await;
+    assert_eq!(
+        next_sw_update.timeout_mins(),
+        45,
+        "the next run waits by the saved limit"
     );
 
     let dir = std::env::temp_dir().join(format!("probe-fleet-settings-{}", Uuid::new_v4()));

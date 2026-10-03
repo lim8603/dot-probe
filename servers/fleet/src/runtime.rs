@@ -443,6 +443,9 @@ pub struct FleetRuntime {
     /// How long a robot may stay silent before it reads as offline, shared with
     /// every Actor so a change applies on their next poll.
     comms: Arc<CommsConfig>,
+    /// How long a held software update may wait for an outcome, which the REST
+    /// surface writes and every tick applies.
+    sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
     /// Whether the last gated tick held its robot commands back, so the change
     /// is logged once rather than every tick.
     dispatch_held: bool,
@@ -725,6 +728,7 @@ impl FleetRuntime {
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
             comms: Arc::new(CommsConfig::default()),
+            sw_update: Arc::default(),
             dispatch_held: false,
             commit_wait: CommitWait::Open,
             ledger_stalled: false,
@@ -1066,6 +1070,19 @@ impl FleetRuntime {
         release_id: &str,
     ) -> Result<bool, String> {
         self.core.complete_software_update(robot_serial, release_id)
+    }
+
+    /// Take in how a held software update ended short of an install — the tick
+    /// task's `SoftwareUpdateSettled` handler calls this. `false` when nothing is
+    /// held for that (serial, release).
+    pub fn settle_software_update(
+        &mut self,
+        robot_serial: &str,
+        release_id: &str,
+        outcome: crate::fleet_core::UpdateOutcome,
+    ) -> bool {
+        self.core
+            .settle_software_update(robot_serial, release_id, outcome)
     }
 
     /// Register a charge station the energy policy can reserve.
@@ -1587,6 +1604,13 @@ impl FleetRuntime {
         Arc::clone(&self.comms)
     }
 
+    /// The live software-update time limit every tick applies; the REST surface
+    /// writes it.
+    #[must_use]
+    pub fn sw_update_config(&self) -> Arc<crate::sw_update_config::SwUpdateConfig> {
+        Arc::clone(&self.sw_update)
+    }
+
     /// Number of registered robots.
     #[must_use]
     pub fn robot_count(&self) -> usize {
@@ -1929,6 +1953,8 @@ impl FleetRuntime {
         }
 
         self.watch_boot();
+        self.core
+            .set_sw_update_timeout_ms(self.sw_update.timeout_ms());
         let decision = self.core.begin_tick(&inputs);
         self.settle_world_swap();
         for robot in &decision.resumed {

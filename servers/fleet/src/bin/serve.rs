@@ -866,6 +866,7 @@ fn spawn_settings_restore(
     probe_fleet_server::fleet_settings::spawn_restore(
         intake,
         std::sync::Arc::clone(&handle.comms),
+        std::sync::Arc::clone(&handle.sw_update),
         retention.cloned(),
     );
 }

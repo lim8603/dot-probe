@@ -141,6 +141,70 @@
         }
       }
     },
+    "/config/sw-update": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /config/sw-update` — how long a robot held for a software update may\nwait for an outcome before the fleet raises an alarm, with the accepted\nrange. Any access token reads.",
+        "operationId": "config_sw_update_get_doc",
+        "responses": {
+          "200": {
+            "description": "The software-update time limit and its range, in minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwUpdateSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "`PUT /config/sw-update` — set the software-update time limit. Administrator\nand above only; saved to the fleet database first, then applied on the next\ntick.",
+        "operationId": "config_sw_update_put_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwUpdateSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings (same shape as the GET).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwUpdateSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value outside the range, or a malformed body"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "403": {
+            "description": "Authenticated but below Administrator"
+          },
+          "500": {
+            "description": "Not saved; nothing changed"
+          },
+          "503": {
+            "description": "The fleet database is configured but not reached"
+          }
+        }
+      }
+    },
     "/missions/held": {
       "get": {
         "tags": [],
@@ -1811,6 +1875,57 @@
               "null"
             ],
             "description": "Where, for `elsewhere`: a port, an equipment or free text."
+          }
+        }
+      },
+      "SwUpdateSettings": {
+        "type": "object",
+        "description": "`GET /config/sw-update` response (also what a successful `PUT` echoes): how\nlong a robot held for a software update may wait for an outcome before the\nfleet raises an alarm, with the accepted range.",
+        "required": [
+          "timeout_mins",
+          "min_timeout_mins",
+          "max_timeout_mins",
+          "default_timeout_mins"
+        ],
+        "properties": {
+          "default_timeout_mins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value a fleet runs with when none was saved, in minutes.",
+            "minimum": 0
+          },
+          "max_timeout_mins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Longest accepted value, in minutes.",
+            "minimum": 0
+          },
+          "min_timeout_mins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shortest accepted value, in minutes.",
+            "minimum": 0
+          },
+          "timeout_mins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Minutes a held update may go without an outcome.",
+            "minimum": 0
+          }
+        }
+      },
+      "SwUpdateSettingsUpdate": {
+        "type": "object",
+        "description": "`PUT /config/sw-update` request body.",
+        "required": [
+          "timeout_mins"
+        ],
+        "properties": {
+          "timeout_mins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New time limit in minutes, within the range the `GET` reports.",
+            "minimum": 0
           }
         }
       },
