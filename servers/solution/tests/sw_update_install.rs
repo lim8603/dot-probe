@@ -714,3 +714,63 @@ async fn giving_up_tells_the_fleet_and_spares_an_install_in_progress() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     stop_suite_fleets(&pool).await;
 }
+
+/// Gives a seeded signal the fleet's hold ticket.
+async fn set_ticket(pool: &PgPool, id: Uuid, ticket: Uuid) {
+    sqlx::query("UPDATE sw_update_signals SET hold_ticket = $2 WHERE id = $1")
+        .bind(id)
+        .bind(ticket)
+        .execute(pool)
+        .await
+        .expect("set the hold ticket");
+}
+
+/// Every outcome names the fleet's hold it ends: the row's ticket rides in the
+/// envelope's `correlation_id`, and a row signalled without one goes out without
+/// one, for the fleet to match on robot and release.
+#[tokio::test]
+async fn an_outcome_carries_the_hold_ticket_it_ends() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Holds).await;
+    let (robot_id, serial) = seed_robot(&pool).await;
+
+    // A failed install, told at once.
+    let failed_ticket = Uuid::new_v4();
+    let failed = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
+    set_ticket(&pool, failed, failed_ticket).await;
+    assert!(install_signal(&pool, failed).await);
+    assert!(delivery(&pool, failed).await.2, "the fleet answered");
+
+    // A row from a fleet without tickets.
+    let legacy = seed_signal(&pool, &serial, robot_id, "not-a-release-either").await;
+    assert!(install_signal(&pool, legacy).await);
+
+    // A given-up update, sent by the worker.
+    let given_up_ticket = Uuid::new_v4();
+    let given_up = seed_signal(&pool, &serial, robot_id, "rel-given-up").await;
+    set_ticket(&pool, given_up, given_up_ticket).await;
+    sqlx::query(
+        "UPDATE sw_update_signals SET status = 'abandoned', completed_at = now() WHERE id = $1",
+    )
+    .bind(given_up)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(report_outcome(&pool, given_up).await);
+
+    assert_eq!(
+        fleet.tickets_for(&serial),
+        vec![
+            failed_ticket.to_string(),
+            String::new(),
+            given_up_ticket.to_string()
+        ],
+        "{:?}",
+        heard_for(&fleet, &serial)
+    );
+    stop_suite_fleets(&pool).await;
+}

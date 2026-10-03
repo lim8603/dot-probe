@@ -1072,7 +1072,7 @@ impl FleetRuntime {
 
     /// Release the hold on a robot whose software update Solution installed —
     /// the tick task's `SoftwareUpdateInstalled` handler calls this. `Ok(false)`
-    /// when nothing was held for that (serial, release).
+    /// when nothing was held for that ticket, or (serial, release) without one.
     ///
     /// # Errors
     /// The core's message if the matched hold task could not be released.
@@ -1080,21 +1080,24 @@ impl FleetRuntime {
         &mut self,
         robot_serial: &str,
         release_id: &str,
+        ticket: Option<Uuid>,
     ) -> Result<bool, String> {
-        self.core.complete_software_update(robot_serial, release_id)
+        self.core
+            .complete_software_update(robot_serial, release_id, ticket)
     }
 
     /// Take in how a held software update ended short of an install — the tick
     /// task's `SoftwareUpdateSettled` handler calls this. `false` when nothing is
-    /// held for that (serial, release).
+    /// held for that ticket, or (serial, release) without one.
     pub fn settle_software_update(
         &mut self,
         robot_serial: &str,
         release_id: &str,
+        ticket: Option<Uuid>,
         outcome: crate::fleet_core::UpdateOutcome,
     ) -> bool {
         self.core
-            .settle_software_update(robot_serial, release_id, outcome)
+            .settle_software_update(robot_serial, release_id, ticket, outcome)
     }
 
     /// Register a charge station the energy policy can reserve.

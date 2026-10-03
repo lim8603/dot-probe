@@ -164,6 +164,8 @@ pub enum ServerCommand {
         robot_serial: String,
         /// The release that was installed.
         release_id: String,
+        /// The hold it ends; `None` from a Solution older than tickets.
+        ticket: Option<Uuid>,
         /// Replies whether a held update was found and released, or an error.
         reply: oneshot::Sender<Result<bool, String>>,
     },
@@ -174,6 +176,8 @@ pub enum ServerCommand {
         robot_serial: String,
         /// The release the update was for.
         release_id: String,
+        /// The hold it ends; `None` from a Solution older than tickets.
+        ticket: Option<Uuid>,
         /// Failed (with its reason) or given up.
         outcome: crate::fleet_core::UpdateOutcome,
         /// Replies whether a held update was found for the pair.
@@ -1019,17 +1023,25 @@ fn apply_software_update_command(runtime: &mut FleetRuntime, command: ServerComm
         ServerCommand::SoftwareUpdateInstalled {
             robot_serial,
             release_id,
+            ticket,
             reply,
         } => {
-            let _ = reply.send(runtime.complete_software_update(&robot_serial, &release_id));
+            let _ =
+                reply.send(runtime.complete_software_update(&robot_serial, &release_id, ticket));
         }
         ServerCommand::SoftwareUpdateSettled {
             robot_serial,
             release_id,
+            ticket,
             outcome,
             reply,
         } => {
-            let _ = reply.send(runtime.settle_software_update(&robot_serial, &release_id, outcome));
+            let _ = reply.send(runtime.settle_software_update(
+                &robot_serial,
+                &release_id,
+                ticket,
+                outcome,
+            ));
         }
         _ => {}
     }
@@ -2427,6 +2439,26 @@ fn payloads_from_configs(
     ))
 }
 
+/// The hold a software update's outcome names, from its envelope's
+/// `correlation_id` (ADR-084). `None` when it names none: a Solution older than
+/// tickets, matched on (serial, release) instead.
+///
+/// # Errors
+/// The parse error when the value is not a UUID.
+fn update_ticket(
+    envelope: Option<&probe_proto::common::MessageEnvelope>,
+    robot_serial: &str,
+    release_id: &str,
+) -> Result<Option<Uuid>, uuid::Error> {
+    match envelope.map_or("", |e| e.correlation_id.trim()) {
+        "" => {
+            tracing::warn!(robot = %robot_serial, release = %release_id, "a software update's outcome carries no hold ticket — matched on robot and release (a Solution older than tickets)");
+            Ok(None)
+        }
+        ticket => Uuid::parse_str(ticket).map(Some),
+    }
+}
+
 #[tonic::async_trait]
 impl FleetService for FleetGrpc {
     async fn software_update_installed(
@@ -2441,11 +2473,14 @@ impl FleetService for FleetGrpc {
                 "robot_serial and release_id are required",
             ));
         }
+        let ticket = update_ticket(req.envelope.as_ref(), &robot_serial, &release_id)
+            .map_err(|_| Status::invalid_argument("correlation_id is not a hold ticket"))?;
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::SoftwareUpdateInstalled {
                 robot_serial,
                 release_id,
+                ticket,
                 reply: tx,
             })
             .await
@@ -2480,6 +2515,8 @@ impl FleetService for FleetGrpc {
                 "robot_serial and release_id are required",
             ));
         }
+        let ticket = update_ticket(req.envelope.as_ref(), &robot_serial, &release_id)
+            .map_err(|_| Status::invalid_argument("correlation_id is not a hold ticket"))?;
         let outcome = match SoftwareUpdateOutcome::try_from(req.outcome) {
             Ok(SoftwareUpdateOutcome::Failed) => UpdateOutcome::Failed(req.reason),
             Ok(SoftwareUpdateOutcome::Abandoned) => UpdateOutcome::Abandoned,
@@ -2496,6 +2533,7 @@ impl FleetService for FleetGrpc {
             .send(ServerCommand::SoftwareUpdateSettled {
                 robot_serial,
                 release_id,
+                ticket,
                 outcome,
                 reply: tx,
             })
@@ -5263,6 +5301,27 @@ mod tests {
 
     use crate::mission::MissionSpec;
     use crate::task::{Task, TaskDag};
+
+    /// An outcome's ticket is its envelope's `correlation_id`; none is the
+    /// pre-ticket match, and a value that is not a UUID is refused.
+    #[test]
+    fn an_outcome_names_its_hold_by_the_envelope_ticket() {
+        let with = |id: &str| probe_proto::common::MessageEnvelope {
+            correlation_id: id.to_owned(),
+            ..Default::default()
+        };
+        let hold = uuid::Uuid::new_v4();
+        assert_eq!(
+            update_ticket(Some(&with(&hold.to_string())), "AMR-1", "rel-9").ok(),
+            Some(Some(hold))
+        );
+        assert_eq!(
+            update_ticket(Some(&with("")), "AMR-1", "rel-9").ok(),
+            Some(None)
+        );
+        assert_eq!(update_ticket(None, "AMR-1", "rel-9").ok(), Some(None));
+        assert!(update_ticket(Some(&with("hold-1")), "AMR-1", "rel-9").is_err());
+    }
 
     /// The declaration carries the model's longer side in metres; a model with no
     /// size (0 on the wire) declares none.

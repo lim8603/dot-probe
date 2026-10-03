@@ -121,6 +121,11 @@ impl FleetSignalService for FleetSignal {
         if release_id.is_empty() {
             return Err(Status::invalid_argument("release_id is required"));
         }
+        let ticket = hold_ticket(req.envelope.as_ref())
+            .map_err(|_| Status::invalid_argument("correlation_id is not a hold ticket"))?;
+        if ticket.is_none() {
+            tracing::warn!(robot = %serial, release = %release_id, "a readiness signal carries no hold ticket — judged by robot and release (a fleet older than tickets)");
+        }
 
         // Resolve the serial to a robot in the ledger; an unknown robot records no
         // signal (`accepted = false`). The Fleet and the Solution disagreeing on the
@@ -141,12 +146,13 @@ impl FleetSignalService for FleetSignal {
             }));
         };
 
-        let taken = take_signal(&self.pool, serial, instance_id, release_id)
+        let taken = take_signal(&self.pool, serial, instance_id, release_id, ticket)
             .await
             .map_err(|e| Status::internal(format!("could not record the readiness signal: {e}")))?;
         tracing::info!(
             robot = %serial,
             release = %release_id,
+            ?ticket,
             ?taken,
             "fleet signalled a robot ready for a software update"
         );
@@ -159,6 +165,20 @@ impl FleetSignalService for FleetSignal {
     }
 }
 
+/// The hold ticket a readiness signal carries in its envelope's `correlation_id`
+/// (ADR-084). `None` when it carries none.
+///
+/// # Errors
+/// The parse error when the value is not a UUID.
+fn hold_ticket(
+    envelope: Option<&probe_proto::common::MessageEnvelope>,
+) -> Result<Option<uuid::Uuid>, uuid::Error> {
+    match envelope.map_or("", |e| e.correlation_id.trim()) {
+        "" => Ok(None),
+        ticket => uuid::Uuid::parse_str(ticket).map(Some),
+    }
+}
+
 /// What a readiness signal did to the ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Taken {
@@ -167,23 +187,32 @@ enum Taken {
     /// The update is already in hand (waiting, installing, or its outcome still
     /// owed to the Fleet); nothing changes.
     InHand,
-    /// The Fleet forgot a failure it had answered for (it restarted): the
-    /// failure is owed again.
-    FailureOwedAgain,
+    /// The Fleet forgot an outcome it had answered for (it restarted with the
+    /// hold): the outcome is owed again.
+    OutcomeOwedAgain,
 }
+
+/// A row of the pair or ticket, as the verdict reads it.
+type Row = (uuid::Uuid, String, bool, Option<uuid::Uuid>);
 
 /// Records a readiness signal once per update.
 ///
 /// The Fleet repeats the signal until it hears the update's outcome, and again
-/// after a restart, so the same (robot, release) arrives many times for one
-/// update. The latest row of the pair decides:
+/// after a restart, always with the hold's ticket (ADR-084). A ticket is one
+/// update:
 ///
-/// - `pending` or `installing`: the install is under way.
-/// - settled with the outcome still owed to the Fleet: the worker is sending it.
-/// - `failed` and already answered for: the Fleet restarted and forgot it, so
-///   the failure is owed again; a second install is a person's call.
-/// - `installed` or `abandoned` and answered for: that update is over, so this
-///   is a new one.
+/// - no row has it: a new update, unless the pair's latest row is a ticketless
+///   one still in hand (a Fleet that signalled before it carried tickets), which
+///   takes the ticket instead.
+/// - its row is `pending`, `installing`, or settled with the outcome still owed:
+///   in hand.
+/// - its row is settled and answered for: the Fleet restarted and forgot the
+///   outcome, so it is owed again. A late repeat that crossed the outcome lands
+///   here too and costs one resend the Fleet answers with "nothing held".
+///
+/// A signal with no ticket (a Fleet older than tickets) is judged by the pair's
+/// latest row: in hand as above, a failure answered for is owed again, and an
+/// install or give-up answered for makes this a new update.
 ///
 /// A transaction-scoped advisory lock on the pair keeps two concurrent signals
 /// from both deciding "new".
@@ -192,6 +221,7 @@ async fn take_signal(
     serial: &str,
     instance_id: uuid::Uuid,
     release_id: &str,
+    ticket: Option<uuid::Uuid>,
 ) -> Result<Taken, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || ' ' || $2, 0))")
@@ -199,35 +229,71 @@ async fn take_signal(
         .bind(release_id)
         .execute(&mut *tx)
         .await?;
-    let latest: Option<(uuid::Uuid, String, bool)> = sqlx::query_as(
-        "SELECT id, status, fleet_reported_at IS NOT NULL
-           FROM sw_update_signals
-          WHERE robot_instance_id = $1 AND release_id = $2
-          ORDER BY signaled_at DESC, id DESC
-          LIMIT 1",
-    )
-    .bind(instance_id)
-    .bind(release_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let taken = match latest {
-        Some((_, status, _)) if status == "pending" || status == "installing" => Taken::InHand,
-        Some((_, _, false)) => Taken::InHand,
-        Some((id, status, true)) if status == "failed" => {
+    let ticketed: Option<Row> = match ticket {
+        Some(ticket) => {
+            sqlx::query_as(
+                "SELECT id, status, fleet_reported_at IS NOT NULL, hold_ticket
+                   FROM sw_update_signals
+                  WHERE hold_ticket = $1",
+            )
+            .bind(ticket)
+            .fetch_optional(&mut *tx)
+            .await?
+        }
+        None => None,
+    };
+    let latest: Option<Row> = match ticketed {
+        Some(row) => Some(row),
+        None => {
+            sqlx::query_as(
+                "SELECT id, status, fleet_reported_at IS NOT NULL, hold_ticket
+                   FROM sw_update_signals
+                  WHERE robot_instance_id = $1 AND release_id = $2
+                  ORDER BY signaled_at DESC, id DESC
+                  LIMIT 1",
+            )
+            .bind(instance_id)
+            .bind(release_id)
+            .fetch_optional(&mut *tx)
+            .await?
+        }
+    };
+    let row = match (ticket, latest) {
+        (Some(ticket), Some(row)) if row.3 != Some(ticket) => {
+            // Only a ticketless row of the pair can be this hold's; a row with
+            // another ticket is another hold.
+            if row.3.is_none() && !over(&row) {
+                sqlx::query("UPDATE sw_update_signals SET hold_ticket = $2 WHERE id = $1")
+                    .bind(row.0)
+                    .bind(ticket)
+                    .execute(&mut *tx)
+                    .await?;
+                Some(row)
+            } else {
+                None
+            }
+        }
+        (_, row) => row,
+    };
+    let taken = match row {
+        Some((_, status, _, _)) if status == "pending" || status == "installing" => Taken::InHand,
+        Some((_, _, false, _)) => Taken::InHand,
+        Some((id, status, true, _)) if ticket.is_some() || status == "failed" => {
             sqlx::query("UPDATE sw_update_signals SET fleet_reported_at = NULL WHERE id = $1")
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            Taken::FailureOwedAgain
+            Taken::OutcomeOwedAgain
         }
         _ => {
             sqlx::query(
-                "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id)
-                 VALUES ($1, $2, $3)",
+                "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id, hold_ticket)
+                 VALUES ($1, $2, $3, $4)",
             )
             .bind(serial)
             .bind(instance_id)
             .bind(release_id)
+            .bind(ticket)
             .execute(&mut *tx)
             .await?;
             Taken::New
@@ -235,4 +301,10 @@ async fn take_signal(
     };
     tx.commit().await?;
     Ok(taken)
+}
+
+/// Whether a ticketless row's update is over by the rule for signals without a
+/// ticket: an install or give-up the Fleet answered for.
+fn over((_, status, reported, _): &Row) -> bool {
+    *reported && (status == "installed" || status == "abandoned")
 }

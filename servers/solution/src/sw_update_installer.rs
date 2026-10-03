@@ -237,10 +237,13 @@ struct Owed {
     status: String,
     failure_reason: Option<String>,
     completed_at: Option<DateTime<Utc>>,
+    /// The fleet's hold this outcome ends; `None` on a row signalled without one.
+    hold_ticket: Option<Uuid>,
 }
 
 /// The columns and the condition every resend reads.
-const OWED: &str = "SELECT id, robot_serial, release_id, status, failure_reason, completed_at
+const OWED: &str = "SELECT id, robot_serial, release_id, status, failure_reason, completed_at,
+                           hold_ticket
                       FROM sw_update_signals
                      WHERE status IN ('installed', 'failed', 'abandoned')
                        AND fleet_reported_at IS NULL";
@@ -304,8 +307,14 @@ async fn deliver(pool: &PgPool, row: &Owed) -> bool {
         "abandoned" => UpdateOutcome::Abandoned,
         _ => return false,
     };
-    let taken = match deliver_update_outcome(pool, &row.robot_serial, &row.release_id, outcome)
-        .await
+    let taken = match deliver_update_outcome(
+        pool,
+        &row.robot_serial,
+        &row.release_id,
+        row.hold_ticket,
+        outcome,
+    )
+    .await
     {
         Ok(Some(taken)) => taken,
         Ok(None) => return false,

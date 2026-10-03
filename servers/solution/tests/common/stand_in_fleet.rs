@@ -40,6 +40,7 @@ pub struct StandIn {
     heard: Arc<Mutex<Vec<String>>>,
     answer: Arc<Mutex<Answer>>,
     updates: Arc<Mutex<Updates>>,
+    tickets: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -67,12 +68,36 @@ impl StandIn {
             .collect()
     }
 
-    /// Notes one outcome unless the fleet is [`Updates::Down`]; whether it was heard.
-    fn take_update(&self, note: String) -> bool {
+    /// The hold tickets the outcomes heard for `serial` carried, in order; empty
+    /// strings for outcomes sent without one.
+    pub fn tickets_for(&self, serial: &str) -> Vec<String> {
+        self.tickets
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(s, _)| s == serial)
+            .map(|(_, t)| t.clone())
+            .collect()
+    }
+
+    /// Notes one outcome and its ticket unless the fleet is [`Updates::Down`];
+    /// whether it was heard.
+    fn take_update(
+        &self,
+        note: String,
+        serial: &str,
+        envelope: Option<&probe_proto::common::MessageEnvelope>,
+    ) -> bool {
         if *self.updates.lock().unwrap() == Updates::Down {
             return false;
         }
         self.heard.lock().unwrap().push(note);
+        self.tickets.lock().unwrap().push((
+            serial.to_owned(),
+            envelope
+                .map(|e| e.correlation_id.clone())
+                .unwrap_or_default(),
+        ));
         true
     }
 
@@ -206,7 +231,11 @@ impl FleetService for StandIn {
         request: Request<pb::SoftwareUpdateInstalledRequest>,
     ) -> Result<Response<pb::SoftwareUpdateInstalledResponse>, Status> {
         let r = request.into_inner();
-        if !self.take_update(format!("installed {} {}", r.robot_serial, r.release_id)) {
+        if !self.take_update(
+            format!("installed {} {}", r.robot_serial, r.release_id),
+            &r.robot_serial,
+            r.envelope.as_ref(),
+        ) {
             return Err(Status::unavailable("stand-in fleet is down"));
         }
         Ok(Response::new(pb::SoftwareUpdateInstalledResponse {
@@ -230,7 +259,7 @@ impl FleetService for StandIn {
             "settled {} {} {outcome} {}",
             r.robot_serial, r.release_id, r.reason
         );
-        if !self.take_update(note) {
+        if !self.take_update(note, &r.robot_serial, r.envelope.as_ref()) {
             return Err(Status::unavailable("stand-in fleet is down"));
         }
         Ok(Response::new(pb::SoftwareUpdateSettledResponse {

@@ -1695,7 +1695,13 @@ async fn report_ready(
     let mut client = FleetSignalServiceClient::new(channel);
     let resp = client
         .robot_ready_for_update(RobotReadyForUpdateRequest {
-            envelope: None,
+            // The hold's ticket: the same on every repeat, a fresh id per send.
+            envelope: Some(probe_proto::common::MessageEnvelope {
+                message_id: Uuid::new_v4().to_string(),
+                correlation_id: signal.hold_ticket.to_string(),
+                producer: "fleet".to_owned(),
+                ..Default::default()
+            }),
             robot_serial: signal.robot_serial.clone(),
             release_id: signal.release_id.clone(),
         })

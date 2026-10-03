@@ -592,10 +592,17 @@ pub async fn report_software_update_installed(
     pool: &PgPool,
     robot_serial: &str,
     release_id: &str,
+    ticket: Option<Uuid>,
 ) -> Result<bool, String> {
-    deliver_update_outcome(pool, robot_serial, release_id, UpdateOutcome::Installed)
-        .await
-        .map(|answer| answer.unwrap_or(false))
+    deliver_update_outcome(
+        pool,
+        robot_serial,
+        release_id,
+        ticket,
+        UpdateOutcome::Installed,
+    )
+    .await
+    .map(|answer| answer.unwrap_or(false))
 }
 
 /// Tell the fleet a robot's software update ended short of an install: it
@@ -612,6 +619,7 @@ pub async fn report_software_update_settled(
     pool: &PgPool,
     robot_serial: &str,
     release_id: &str,
+    ticket: Option<Uuid>,
     outcome: SoftwareUpdateOutcome,
     reason: &str,
 ) -> Result<bool, String> {
@@ -622,12 +630,17 @@ pub async fn report_software_update_settled(
             return Err("a software-update outcome must be FAILED or ABANDONED".to_owned());
         }
     };
-    deliver_update_outcome(pool, robot_serial, release_id, outcome)
+    deliver_update_outcome(pool, robot_serial, release_id, ticket, outcome)
         .await
         .map(|answer| answer.unwrap_or(false))
 }
 
 /// Sends a software update's outcome to every running fleet.
+///
+/// `ticket` is the fleet's hold the outcome ends, carried in the envelope's
+/// `correlation_id` so the fleet settles that hold and no other of the same robot
+/// and release; `None` sends it without one, for a row a fleet signalled without
+/// a ticket. See ADR-084.
 ///
 /// Only the fleet that holds the robot has anything to settle; the others answer
 /// that nothing was held. So the outcome counts as heard once one fleet takes it
@@ -645,6 +658,7 @@ pub async fn deliver_update_outcome(
     pool: &PgPool,
     robot_serial: &str,
     release_id: &str,
+    ticket: Option<Uuid>,
     outcome: UpdateOutcome<'_>,
 ) -> Result<Option<bool>, String> {
     let fleets = running_fleets(pool).await?;
@@ -663,7 +677,7 @@ pub async fn deliver_update_outcome(
             Ok(mut client) => match outcome {
                 UpdateOutcome::Installed => client
                     .software_update_installed(SoftwareUpdateInstalledRequest {
-                        envelope: None,
+                        envelope: Some(ticket_envelope(ticket)),
                         robot_serial: robot_serial.to_owned(),
                         release_id: release_id.to_owned(),
                     })
@@ -676,7 +690,7 @@ pub async fn deliver_update_outcome(
                     };
                     client
                         .software_update_settled(SoftwareUpdateSettledRequest {
-                            envelope: None,
+                            envelope: Some(ticket_envelope(ticket)),
                             robot_serial: robot_serial.to_owned(),
                             release_id: release_id.to_owned(),
                             outcome: code.into(),
@@ -698,6 +712,16 @@ pub async fn deliver_update_outcome(
         return Err(failures.join("; "));
     }
     Ok(Some(taken))
+}
+
+/// An envelope naming `ticket`'s hold, with a fresh message id per send.
+fn ticket_envelope(ticket: Option<Uuid>) -> probe_proto::common::MessageEnvelope {
+    probe_proto::common::MessageEnvelope {
+        message_id: Uuid::new_v4().to_string(),
+        correlation_id: ticket.map(|t| t.to_string()).unwrap_or_default(),
+        producer: "solution".to_owned(),
+        ..Default::default()
+    }
 }
 
 /// The distinct fleets of the running solutions.

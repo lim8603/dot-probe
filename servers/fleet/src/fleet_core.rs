@@ -698,6 +698,11 @@ pub struct UpdateReadySignal {
     pub robot_serial: String,
     /// The release the order asked this robot to run.
     pub release_id: String,
+    /// The hold this signal is for: the hold task's id. Every repeat carries it,
+    /// a restart keeps it (the task comes back from the ledger), and Solution's
+    /// outcome names it back, so a late repeat or an old outcome is never taken
+    /// for another hold of the same robot and release. See ADR-084.
+    pub hold_ticket: Uuid,
 }
 
 /// An interrupt the core decided to send this tick (per-hop traffic gating:
@@ -4028,6 +4033,7 @@ impl FleetCore {
     /// no release id (it always should — the mission builder sets it).
     fn update_ready_signal(
         spec: &TaskSpec,
+        hold: Uuid,
         robot_id: Uuid,
         inputs: &[RobotInput],
     ) -> Option<UpdateReadySignal> {
@@ -4040,6 +4046,7 @@ impl FleetCore {
         Some(UpdateReadySignal {
             robot_serial,
             release_id,
+            hold_ticket: hold,
         })
     }
 
@@ -4050,7 +4057,17 @@ impl FleetCore {
     /// the hold task is the one still occupying the robot: `Dispatched` once it
     /// arrived, `InProgress` once it reported the hold started. A robot that has
     /// not begun holding has nothing to settle.
-    fn held_update(&self, robot_serial: &str, release_id: &str) -> Option<Uuid> {
+    ///
+    /// With a `ticket` only the hold task of that id answers, and only while its
+    /// mission still names the same serial and release: an outcome for an earlier
+    /// hold of the same pair finds nothing. Without one (a Solution older than
+    /// tickets) any hold of the pair answers. See ADR-084.
+    fn held_update(
+        &self,
+        robot_serial: &str,
+        release_id: &str,
+        ticket: Option<Uuid>,
+    ) -> Option<Uuid> {
         self.missions.iter().find_map(|m| {
             if m.state() != MissionState::Running {
                 return None;
@@ -4068,14 +4085,16 @@ impl FleetCore {
                 .find(|t| {
                     t.task_type() == SOFTWARE_UPDATE
                         && matches!(t.state(), TaskState::Dispatched | TaskState::InProgress)
+                        && ticket.is_none_or(|ticket| t.id().as_uuid() == ticket)
                 })
                 .map(|t| t.id().as_uuid())
         })
     }
 
     /// Take in how a held software update ended short of an install. Matched on
-    /// (serial, release) like [`complete_software_update`](Self::complete_software_update);
-    /// `false` when nothing is held for the pair.
+    /// the ticket, or (serial, release) without one, like
+    /// [`complete_software_update`](Self::complete_software_update); `false` when
+    /// nothing is held for it.
     ///
     /// A failed install keeps the robot held and raises [`SW_UPDATE_FAILED_CODE`]
     /// for a person: the host agent rolled itself back, but what half-ran is for a
@@ -4087,9 +4106,10 @@ impl FleetCore {
         &mut self,
         robot_serial: &str,
         release_id: &str,
+        ticket: Option<Uuid>,
         outcome: UpdateOutcome,
     ) -> bool {
-        let Some(hold_id) = self.held_update(robot_serial, release_id) else {
+        let Some(hold_id) = self.held_update(robot_serial, release_id, ticket) else {
             return false;
         };
         match outcome {
@@ -4104,6 +4124,7 @@ impl FleetCore {
                         signal: UpdateReadySignal {
                             robot_serial: robot_serial.to_owned(),
                             release_id: release_id.to_owned(),
+                            hold_ticket: hold_id,
                         },
                         since_ms: now_ms,
                         signaled_ms: Some(now_ms),
@@ -4284,6 +4305,7 @@ impl FleetCore {
                         signal: UpdateReadySignal {
                             robot_serial: serial.to_owned(),
                             release_id: release.to_owned(),
+                            hold_ticket: task_uuid,
                         },
                         since_ms: now_ms,
                         signaled_ms: None,
@@ -4330,9 +4352,10 @@ impl FleetCore {
     /// [`finish_tick`](Self::finish_tick) completes the mission and the robot
     /// returns to the dispatch pool.
     ///
-    /// Matched on (serial, release) — the same pair the signal carried, recorded
-    /// in the park-and-hold mission's source. `Ok(false)` when nothing is held
-    /// for that pair: a stale or duplicate loopback closes nothing rather than
+    /// Matched on the ticket the signal carried (the hold task's id) and the
+    /// (serial, release) recorded in the park-and-hold mission's source; on the
+    /// pair alone when the outcome carries no ticket. `Ok(false)` when nothing is
+    /// held for it: a stale or duplicate loopback closes nothing rather than
     /// completing the wrong task.
     ///
     /// # Errors
@@ -4343,8 +4366,9 @@ impl FleetCore {
         &mut self,
         robot_serial: &str,
         release_id: &str,
+        ticket: Option<Uuid>,
     ) -> Result<bool, String> {
-        let Some(hold_id) = self.held_update(robot_serial, release_id) else {
+        let Some(hold_id) = self.held_update(robot_serial, release_id, ticket) else {
             return Ok(false);
         };
 
@@ -4922,7 +4946,12 @@ impl FleetCore {
             // re-appears as pending each tick.
             if spec.task_type == SOFTWARE_UPDATE
                 && self.signaled_holds.insert(allocation.task_id)
-                && let Some(signal) = Self::update_ready_signal(&spec, allocation.robot_id, inputs)
+                && let Some(signal) = Self::update_ready_signal(
+                    &spec,
+                    allocation.task_id,
+                    allocation.robot_id,
+                    inputs,
+                )
             {
                 let now_ms = self.clock.sim_time_ms();
                 self.sw_updates.insert(
@@ -10042,7 +10071,7 @@ mod tests {
         assert_eq!(signals.len(), 1, "readiness was signalled");
 
         let failed = UpdateOutcome::Failed("the host agent did not answer".to_owned());
-        assert!(core.settle_software_update("AMR-1", "rel-9", failed.clone()));
+        assert!(core.settle_software_update("AMR-1", "rel-9", None, failed.clone()));
         let alarm = core
             .active_alarms()
             .find(|a| a.code.as_str() == SW_UPDATE_FAILED_CODE)
@@ -10053,7 +10082,7 @@ mod tests {
             Some("the host agent did not answer")
         );
         let events = core.event_log().events().len();
-        assert!(core.settle_software_update("AMR-1", "rel-9", failed));
+        assert!(core.settle_software_update("AMR-1", "rel-9", None, failed));
         assert_eq!(
             core.event_log().events().len(),
             events,
@@ -10074,16 +10103,21 @@ mod tests {
     #[test]
     fn a_given_up_update_fails_its_order_and_returns_the_robot() {
         let (mut core, robot, _, _) = held_for_update();
-        core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Failed("x".to_owned()));
+        core.settle_software_update(
+            "AMR-1",
+            "rel-9",
+            None,
+            UpdateOutcome::Failed("x".to_owned()),
+        );
 
-        assert!(core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Abandoned));
+        assert!(core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Abandoned));
         core.finish_tick();
 
         assert_eq!(order_state(&core, "SW-HELD"), OrderState::Failed);
         assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
         assert!(takes_new_work(&mut core, robot));
         assert!(
-            !core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Abandoned),
+            !core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Abandoned),
             "nothing is held any more"
         );
     }
@@ -10092,9 +10126,17 @@ mod tests {
     #[test]
     fn an_install_after_a_failure_lowers_its_alarm() {
         let (mut core, robot, _, _) = held_for_update();
-        core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Failed("x".to_owned()));
+        core.settle_software_update(
+            "AMR-1",
+            "rel-9",
+            None,
+            UpdateOutcome::Failed("x".to_owned()),
+        );
 
-        assert_eq!(core.complete_software_update("AMR-1", "rel-9"), Ok(true));
+        assert_eq!(
+            core.complete_software_update("AMR-1", "rel-9", None),
+            Ok(true)
+        );
 
         assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
     }
@@ -10103,7 +10145,7 @@ mod tests {
     /// the install failed: a person decides what happens next.
     #[test]
     fn readiness_is_signalled_again_until_an_outcome_comes() {
-        let (mut core, robot, _, _) = held_for_update();
+        let (mut core, robot, hold, _) = held_for_update();
         let every = usize::try_from(SW_UPDATE_RESIGNAL_MS / 200).unwrap();
 
         let again = hold_ticks(&mut core, robot, every + 1);
@@ -10112,10 +10154,17 @@ mod tests {
             vec![UpdateReadySignal {
                 robot_serial: "AMR-1".to_owned(),
                 release_id: "rel-9".to_owned(),
-            }]
+                hold_ticket: hold,
+            }],
+            "a repeat carries the same ticket"
         );
 
-        core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Failed("x".to_owned()));
+        core.settle_software_update(
+            "AMR-1",
+            "rel-9",
+            None,
+            UpdateOutcome::Failed("x".to_owned()),
+        );
         assert!(hold_ticks(&mut core, robot, every + 1).is_empty());
     }
 
@@ -10132,34 +10181,163 @@ mod tests {
         assert!(alarm_on(&core, SW_UPDATE_OVERDUE_CODE, robot));
         assert_eq!(order_state(&core, "SW-HELD"), OrderState::Processing);
 
-        core.settle_software_update("AMR-1", "rel-9", UpdateOutcome::Failed("x".to_owned()));
+        core.settle_software_update(
+            "AMR-1",
+            "rel-9",
+            None,
+            UpdateOutcome::Failed("x".to_owned()),
+        );
         assert!(!alarm_on(&core, SW_UPDATE_OVERDUE_CODE, robot));
         assert!(alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
     }
 
     /// A fleet restarted with an update held signals its readiness again at once,
-    /// so Solution can tell it the outcome it forgot.
+    /// with the hold's ticket from before the restart, so Solution tells it the
+    /// outcome it forgot rather than starting a new update.
     #[test]
     fn a_restarted_fleet_signals_a_held_update_again() {
-        let (before, robot, _, _) = held_for_update();
+        let (before, robot, hold, _) = held_for_update();
         let inputs = [at_service_point(robot)];
 
         let mut after = core_with_service_points();
         after.restore(through_the_ledger(&before, &inputs));
         let decision = after.begin_tick(&inputs);
 
-        assert!(decision.signals.contains(&UpdateReadySignal {
-            robot_serial: "AMR-1".to_owned(),
-            release_id: "rel-9".to_owned(),
-        }));
+        assert!(
+            decision.signals.contains(&UpdateReadySignal {
+                robot_serial: "AMR-1".to_owned(),
+                release_id: "rel-9".to_owned(),
+                hold_ticket: hold,
+            }),
+            "{:?}",
+            decision.signals
+        );
+        assert!(
+            !after.settle_software_update(
+                "AMR-1",
+                "rel-9",
+                Some(Uuid::new_v4()),
+                UpdateOutcome::Abandoned
+            ),
+            "another ticket ends nothing"
+        );
+        assert_eq!(
+            after.complete_software_update("AMR-1", "rel-9", Some(hold)),
+            Ok(true),
+            "the ticket from before the restart still names the hold"
+        );
+    }
+
+    /// Submits a `rel-9` update `order` for `robot`, drives the robot to its
+    /// service point and confirms the hold. Returns the hold task.
+    fn hold_for(
+        core: &mut FleetCore,
+        host: &crate::host_queue::QueuedHost,
+        robot: Uuid,
+        order: &str,
+    ) -> Uuid {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        host.submit(HostOrder::from_intent(
+            order,
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-9".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+        let d1 = core.begin_tick(&[with_serial(input(robot, 0.0, 0.0, true), "AMR-1")]);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, robot);
+        let mut arrived = input(robot, -10.0, 0.0, true);
+        arrived.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: nav_task,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: nav_task,
+            },
+        ];
+        let d2 = core.begin_tick(&[with_serial(arrived, "AMR-1")]);
+        let hold = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(hold, robot);
+        assert_eq!(
+            d2.signals.iter().map(|s| s.hold_ticket).collect::<Vec<_>>(),
+            vec![hold],
+            "the hold signals with its own ticket"
+        );
+        hold
+    }
+
+    /// An outcome names its hold by ticket: a late outcome for an earlier hold of
+    /// the same robot and release ends nothing, the current hold's ticket ends it,
+    /// and an outcome with no ticket (an older Solution) still finds the hold by
+    /// robot and release.
+    #[test]
+    fn a_late_outcome_for_an_earlier_hold_does_not_end_the_next() {
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let robot = Uuid::new_v4();
+
+        // T1 ends: a person gave it up.
+        let t1 = hold_for(&mut core, &host, robot, "SW-T1");
+        assert!(core.settle_software_update("AMR-1", "rel-9", Some(t1), UpdateOutcome::Abandoned));
+        core.finish_tick();
+        assert_eq!(order_state(&core, "SW-T1"), OrderState::Failed);
+
+        // T2: the same robot held again for the same release.
+        let t2 = hold_for(&mut core, &host, robot, "SW-T2");
+        assert_ne!(t1, t2);
+
+        // T1's late outcomes land in T2's time and end nothing.
+        assert!(!core.settle_software_update("AMR-1", "rel-9", Some(t1), UpdateOutcome::Abandoned));
+        assert!(!core.settle_software_update(
+            "AMR-1",
+            "rel-9",
+            Some(t1),
+            UpdateOutcome::Failed("late".to_owned())
+        ));
+        assert_eq!(
+            core.complete_software_update("AMR-1", "rel-9", Some(t1)),
+            Ok(false)
+        );
+        assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
+        core.finish_tick();
+        assert_eq!(order_state(&core, "SW-T2"), OrderState::Processing);
+
+        // T2's ticket must still agree with the robot and release.
+        assert!(!core.settle_software_update("AMR-2", "rel-9", Some(t2), UpdateOutcome::Abandoned));
+        assert_eq!(
+            core.complete_software_update("AMR-1", "rel-x", Some(t2)),
+            Ok(false)
+        );
+
+        // No ticket: matched on robot and release, as before tickets.
+        assert!(core.settle_software_update(
+            "AMR-1",
+            "rel-9",
+            None,
+            UpdateOutcome::Failed("x".to_owned())
+        ));
+        assert!(alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
+
+        // T2's own ticket ends T2.
+        assert_eq!(
+            core.complete_software_update("AMR-1", "rel-9", Some(t2)),
+            Ok(true)
+        );
+        core.finish_tick();
+        assert_eq!(order_state(&core, "SW-T2"), OrderState::Completed);
     }
 
     /// An outcome for an update nothing holds settles nothing.
     #[test]
     fn an_outcome_for_no_held_update_settles_nothing() {
         let (mut core, _, _, _) = held_for_update();
-        assert!(!core.settle_software_update("AMR-1", "rel-other", UpdateOutcome::Abandoned));
-        assert!(!core.settle_software_update("AMR-2", "rel-9", UpdateOutcome::Abandoned));
+        assert!(!core.settle_software_update("AMR-1", "rel-other", None, UpdateOutcome::Abandoned));
+        assert!(!core.settle_software_update("AMR-2", "rel-9", None, UpdateOutcome::Abandoned));
         assert_eq!(order_state(&core, "SW-HELD"), OrderState::Processing);
     }
 
@@ -10370,7 +10548,9 @@ mod tests {
             vec![UpdateReadySignal {
                 robot_serial: "AMR-1".to_owned(),
                 release_id: "rel-9".to_owned(),
-            }]
+                hold_ticket: d2.dispatches[0].task_uuid,
+            }],
+            "the ticket is the hold task's id"
         );
 
         // Tick 3: the hold task is still pending (never confirmed), so it is
@@ -10437,12 +10617,12 @@ mod tests {
 
         // A loopback for a robot/release the fleet is not holding closes nothing.
         assert_eq!(
-            core.complete_software_update("AMR-1", "wrong-release"),
+            core.complete_software_update("AMR-1", "wrong-release", None),
             Ok(false),
             "a stale release matches no held update"
         );
         assert_eq!(
-            core.complete_software_update("GHOST", "rel-9"),
+            core.complete_software_update("GHOST", "rel-9", None),
             Ok(false),
             "a robot the fleet is not holding matches nothing"
         );
@@ -10454,7 +10634,7 @@ mod tests {
 
         // The real loopback releases the hold.
         assert_eq!(
-            core.complete_software_update("AMR-1", "rel-9"),
+            core.complete_software_update("AMR-1", "rel-9", None),
             Ok(true),
             "the held update is found and released"
         );
