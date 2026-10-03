@@ -1518,7 +1518,7 @@ impl FleetCore {
                 continue;
             }
             self.note_ending(mission, EndReason::SolutionStop);
-            if let Ok(cancelled) = self.cancel_mission(mission.as_uuid()) {
+            if let Ok(cancelled) = self.withdraw_mission(mission) {
                 pairs.extend(cancelled);
             }
         }
@@ -1951,7 +1951,7 @@ impl FleetCore {
         for (mission, place) in lost {
             tracing::warn!(%mission, %place, "the new world has no such place: mission cancelled");
             self.note_ending(MissionId::from_uuid(mission), EndReason::WorldSwap);
-            let _ = self.cancel_mission(mission);
+            let _ = self.withdraw_mission(MissionId::from_uuid(mission));
         }
     }
 
@@ -3077,7 +3077,7 @@ impl FleetCore {
             if self.held.contains_key(mission) {
                 continue;
             }
-            if let Ok(pairs) = self.cancel_mission(mission.as_uuid()) {
+            if let Ok(pairs) = self.withdraw_mission(*mission) {
                 interrupts.extend(pairs.into_iter().map(to_intent));
             }
         }
@@ -3151,7 +3151,7 @@ impl FleetCore {
         // terminal, so those missions resolving cannot re-resolve it into
         // `Failed`.
         for mission_id in missions {
-            match self.cancel_mission(mission_id.as_uuid()) {
+            match self.withdraw_mission(mission_id) {
                 Ok(pairs) => {
                     interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
                         InterruptIntent {
@@ -3245,7 +3245,7 @@ impl FleetCore {
             // is already terminal, so those missions resolving cannot re-resolve
             // it (`note_mission_finished` skips terminal orders).
             for mission_id in missions {
-                match self.cancel_mission(mission_id.as_uuid()) {
+                match self.withdraw_mission(mission_id) {
                     Ok(pairs) => {
                         interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
                             InterruptIntent {
@@ -3477,9 +3477,21 @@ impl FleetCore {
     ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
         let mission_id = MissionId::from_uuid(mission_uuid);
         let interrupts = self.stop_mission(mission_id)?;
-        // A cancelled mission is terminal: release its robot binding and let the
-        // order behind it resolve (cancelling the work does not cancel the
-        // upstream's need to hear about it).
+        // A person cancelled it: when it was the order's last mission, the order
+        // ends cancelled, not failed (the upstream still hears it).
+        self.release_cancelled_mission(mission_id);
+        Ok(interrupts)
+    }
+
+    /// End a mission the fleet takes away itself (a solution stop, a world
+    /// swap, a withdrawn or expired order, the siblings of a held mission):
+    /// stopped like a cancel, but the order behind it resolves as a mission
+    /// that did not complete.
+    fn withdraw_mission(
+        &mut self,
+        mission_id: MissionId,
+    ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
+        let interrupts = self.stop_mission(mission_id)?;
         self.release_mission(mission_id, false);
         Ok(interrupts)
     }
@@ -10203,6 +10215,31 @@ mod tests {
         assert!(
             !core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Cancelled),
             "nothing is held any more"
+        );
+    }
+
+    /// A person cancelling an order's last mission from the console ends the
+    /// order cancelled: no failure events, no failure alarm.
+    #[test]
+    fn an_operator_cancel_cancels_the_order_rather_than_failing_it() {
+        let (mut core, _, _, _) = held_for_update();
+        let mission = core.missions()[0].id().as_uuid();
+        let before = core.event_log().events().len();
+
+        core.cancel_mission(mission).unwrap();
+        core.finish_tick();
+
+        assert_eq!(order_state(&core, "SW-HELD"), OrderState::Cancelled);
+        let since: Vec<&str> = event_names(&core)[before..].to_vec();
+        assert!(since.contains(&"OrderCancelled"), "{since:?}");
+        for failure in ["TaskFailed", "MissionFailed", "OrderFailed"] {
+            assert!(!since.contains(&failure), "{failure} in {since:?}");
+        }
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == order_alarm::FAILED_CODE),
+            "a cancelled order raises no failure alarm"
         );
     }
 
