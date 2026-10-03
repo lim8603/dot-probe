@@ -29,8 +29,7 @@ mkdir -p "$OUT"
 } > "$OUT/system.txt"
 
 latency() {
-  # --distance=0: without it each thread's period is 0.5 ms longer than the last.
-  taskset -c "$ONLINE" cyclictest --mlockall --smp --priority=95 --interval=1000 --distance=0 \
+  taskset -c "$ONLINE" cyclictest --mlockall --smp --priority=95 --interval=1000 \
     --histogram=2000 --histfile="$OUT/$1.hist" --duration="$DUR" --quiet --laptop \
     > "$OUT/$1.txt" 2>&1
 }
