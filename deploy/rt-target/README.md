@@ -31,11 +31,14 @@ lives here. The step-by-step guide with the measured results of each platform is
 
 Run a sudo step from the development machine with `ssh -t <host> "sudo bash ~/src/dot-probe/deploy/rt-target/<script> ..."`.
 Measurements must start with no desktop programs open and nothing reaching the
-target's desktop (remote keyboard and mouse sharing included).
+target's desktop (remote keyboard and mouse sharing included). For a quiet run,
+`sudo bash quiet-for-measure.sh` first stops the desktop, background services and
+timers until the next reboot, which is closer to a headless robot.
 
 ## Helpers
 
 | File | Does |
 |---|---|
+| `quiet-for-measure.sh` | (sudo) stops the desktop, background services and timers until the next reboot |
 | `rt-cpus.py [cores]` | prints `<isolated> <housekeeping>` CPU lists for the core rule |
 | `summarize-timerlat.py <hist> [isolated]` | per-CPU table from an `rtla timerlat hist` file |
