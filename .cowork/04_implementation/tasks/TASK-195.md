@@ -40,5 +40,6 @@
   - 됨(이어서): RT 커널 부팅 · 주소 고정(공유기 예약) · 소스 동기화(`git push rtpc` — Master 승인) · Rust 1.96 · `probe-runtime` 152 통과 + 실시간 드릴 둘 RT 커널 위 통과.
 - **P6 진행 (2026-10-03)** — 튜닝 전 기준선 · 비교 측정 · 원인 추적(가이드 §5 · §6). 결과로 **ADR-078 Amendment 1**(Master 승인): 플랫폼 인증 · 코어 선택 규칙 · 로봇 메모리 정책 · 스크립트 관리. 스크립트 = `deploy/rt-target/`(README 가 순서 · 규칙).
   - CPU 활용 계획 확정(Master — ADR-078 Am.1 A5 · `docs/hardwares/realtime_cpu_core_planning.md`): 코어 0 = H0 · 1~5 = H · 6 = R · 7 = B(예비) · 형제 비움. **R 배정을 런타임에 앞당겨 구현** — 기본 고정 = 가장 작은 격리 CPU 하나(`realtime_core` · 전에는 격리 CPU 전체). 명시 `cpus` 는 그대로 덮어쓴다.
-  - 다음: `setup-2-isolate.sh`(코어 6 · 7) → 재부팅 → 격리 측정 → `setup-3-memory.sh` → 최종 측정 → 플랫폼 프로필 · 예산 판정.
+  - 됨 (#244 · Pulse): 격리 측정(R 75 µs · B 쌍 112~124 µs · 부하 10 분) · 메모리 정책 적용 · 조용한 측정(`quiet-for-measure.sh`) · **모든 CPU 동시 정지 1~2.3 ms 의 원인 = 펌웨어 SMI 묶음**(`watch-stalls.sh` 시각 대조) · **BIOS TPM 끄자 30 분 SMI 0 · 최대 35~100 µs**. 측정 스크립트 수정(격리 CPU 누락 · 디스크 쓰기 상한 8 MB/s). 가이드 §0-4 · §6-3~§6-5.
+  - 다음: TPM 끔 확정 시험(부하 2 시간) → TPM 처리 방식 결정(BIOS 끄기 vs 리눅스 난수 발생기만 막기 — Master) → 플랫폼 프로필 판정 · 예산 확정.
 - **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(버스 포트 · 장치 복구 분리 · 브레이크 명령 API).

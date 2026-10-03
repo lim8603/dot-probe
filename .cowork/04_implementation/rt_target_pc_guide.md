@@ -63,14 +63,14 @@ ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 �
 
 | 항목 | 값 | 근거 |
 |---|---|---|
-| 플랫폼 | Ryzen 7 H 255 · 보드(미니 PC) `lim8603-K12` · BIOS 판(§6 에서 기록) · 커널 `7.0.0-38-realtime` | A1 — 단위 = CPU + 보드 + BIOS + 커널 |
+| 플랫폼 | Ryzen 7 H 255 · 보드 GMKtec NucBox K12(미니 PC) · BIOS AMI `K12 2.07`(2026-07-10) · 커널 `7.0.0-38-realtime` | A1 — 단위 = CPU + 보드 + BIOS + 커널 |
 | 실시간 코어 | 물리 코어 6 · 7 = 논리 `6-7,14-15` · 잡무 `0-5,8-13` | A2 규칙 — `rt-cpus.py 2` 의 답 (§6-1) |
 | CPU 활용 계획 | 코어 0 = H0(OS 잡무 · 인터럽트) · 1~5 = H(알고리즘 · 통신 · DB · 에이전트) · **6 = R**(안전 · 장치 I/O · 제어를 CPU 6 하나에) · **7 = B**(EtherCAT 예비) · R · B 의 형제 14 · 15 는 비움 | A5 · Master 확정 2026-10-03 · [`docs/hardwares/realtime_cpu_core_planning.md`](../../docs/hardwares/realtime_cpu_core_planning.md) §8 |
 | 부트 인자 | `isolcpus=managed_irq,domain,6-7,14-15 nohz_full=6-7,14-15 rcu_nocbs=6-7,14-15 irqaffinity=0-5,8-13` | `setup-2-isolate.sh` |
 | 메모리 | 디스크 스왑 끔 · zram 1/4 상한 4 GiB(zstd) | A3 · `setup-3-memory.sh` |
-| BIOS | (미정 — §6) | |
-| 형제 스레드 사용 | (격리 측정으로 판정) | A2 |
-| 판정 | (최종 측정 뒤) | 예산: 안전 500 µs · 제어 1 ms |
+| BIOS | Aptio `2.22.1293` · **TPM Support Disabled**(2026-10-03 — 출고 값 Enabled · §6-5) · 나머지 출고 값: Power Mode `Balance` · Fan Mode CPU/SYS `Automatic` · SMT · Core Performance Boost · SVM · IOMMU Enabled · BIOS Hot-Plug Support Enabled · Above 4G Enabled · ReBAR · SR-IOV Disabled · Wake On LAN Enabled · Secure Boot Disabled · Fast Boot Enabled. C-state · USB 레거시 항목은 노출되지 않는다 | §6-5 · 설정 화면 진입 = `sudo systemctl reboot --firmware-setup`(Fast Boot 라 `Del` 이 잘 안 먹는다) |
+| 형제 스레드 사용 | 격리 넷 동시 측정(부하 10 분): R 의 형제 14 최대 58 µs · B 쌍 7 · 15 는 112 · 124 µs — 판정은 SMI 해결 뒤 | A2 · §6-3 |
+| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **TPM 끔 = 30 분 SMI 0 · 최대 35~100 µs**(확정 시험 2 시간 📋) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
 
 ---
 
@@ -226,7 +226,7 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 |---|---|
 | 측정기 | `cyclictest` — 모든 논리 CPU 에 스레드 하나씩 · `SCHED_FIFO` 95 · 주기 1 ms · `mlockall` · 히스토그램 2000 µs |
 | `--laptop` | `cyclictest` 가 `/dev/cpu_dma_latency` 를 0 으로 잡지 않게 한다 — 그것을 잡으면 깊은 C-state 가 꺼져 **설정하지 않은 PC 의 실제 값이 가려진다**. 튜닝(§6)에서 C-state 를 다룰 때 이 차이를 따로 잰다 |
-| 부하 | `stress-ng` — CPU 16 · 메모리 4 × 4 GB · 디스크 쓰기 2(`/data/build`) · 소켓 2 |
+| 부하 | `stress-ng` — CPU 16 · 메모리 4 × 4 GB · 소켓 2 + 디스크 쓰기(`/data/build`). 디스크 쓰기는 2026-10-03 저녁까지 `stress-ng --hdd 2`(상한 없이 약 375 MB/s — 반나절에 2.5 TB) → 이후 1 초에 8 MB · `fsync`(§6-4) |
 | 무선 | 연결된 채로(§2-6) |
 | 측정 중 | PC 를 쓰지 않는다 — 데스크톱 조작 · SSH 명령도 부하가 된다 |
 
@@ -328,6 +328,7 @@ ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-ba
 - 한 CPU 만 수 ms 멈추던 사건(§5 Deskflow 끈 측정의 CPU 7 · 13)은 **실시간 스레드가 늦게 깨어난 것이 아니라 그 CPU 의 인터럽트가 늦게 들어온 것**이다(③ 의 IRQ 최대 ≈ 깨어남 최대).
 - 원인 경로 = 다른 프로세스가 **같은 CPU 에서** 스왑을 NVMe 로 쓰는 커널 경로. 부하 도구의 `--vm` 이 일부러 페이지를 내보내 이 경로를 탔다 — 실물에서는 메모리가 모자라 스왑이 돌 때 같은 일이 생긴다.
 - 그러므로 손댈 곳은 둘이다 — ⓐ **실시간 CPU 에 다른 프로세스를 올리지 않는다**(격리 — 이 경로가 실시간 CPU 위에서 돌 일이 없어진다) ⓑ **로봇 PC 의 스왑 정책**.
+- ⚠ **재해석 (같은 날 저녁 · §6-5).** ④ 의 2.2 ms 공백은 커널 밖 정지(SMI)의 모양이다 — 디스크 스왑을 없앤 뒤에도 같은 크기의 정지가 모든 CPU 에 함께 났고, 그 초에 SMI 가 들어왔다. 스왑 → NVMe 경로는 원인이 아니라 그 순간 그 CPU 에서 돌던 코드였을 가능성이 크다. 격리 · 스왑 정책은 각자의 이유(실시간 CPU 비우기 · SSD 수명 · 메모리 부족을 경보로)로 그대로 유지한다.
 
 | 대상 | 후보 | 메모 |
 |---|---|---|
@@ -357,11 +358,58 @@ ssh -t rtpc "sudo reboot"
 
 확인: `cat /sys/devices/system/cpu/isolated /sys/devices/system/cpu/nohz_full /proc/irq/default_smp_affinity`. 측정은 `measure-latency.sh` · `trace-latency.sh` 를 그대로 다시 돌린다 — 부하는 기본 배정이라 격리 CPU 에 올라가지 않고, 요약 표의 `iso` 열이 격리 CPU 를 `rt` 로 표시한다.
 
-**실측 (2026-10-03 11:50 재부팅).** `isolated` = `6-7,14-15` · `nohz_full` = `6-7,14-15` · IRQ 기본 배정 `3f3f`(CPU 0~5 · 8~13) · RT 커널 유지. 관찰: NVMe 의 CPU 별 큐 인터럽트(`nvme*q11` · `q12`)는 격리 CPU 15 에 남는다 — 드라이버가 CPU 마다 큐를 두는 구조라, 그 CPU 에서 디스크 I/O 를 내지 않으면 울리지 않는다. 격리 측정에서 확인한다(📋 다음 = 격리 측정).
+**실측 (2026-10-03 11:50 재부팅).** `isolated` = `6-7,14-15` · `nohz_full` = `6-7,14-15` · IRQ 기본 배정 `3f3f`(CPU 0~5 · 8~13) · RT 커널 유지. 관찰: NVMe 의 CPU 별 큐 인터럽트(`nvme*q11` · `q12`)는 격리 CPU 15 에 남는다 — 드라이버가 CPU 마다 큐를 두는 구조라, 그 CPU 에서 디스크 I/O 를 내지 않으면 울리지 않는다. 격리 측정에서 늘지 않았다(아래).
 
-### 6-4. 메모리 정책 적용 📋
+⚠ **격리 뒤에는 로그인 셸이 잡무 CPU 에서만 돈다**(PID 1 의 허용 CPU = `0-5,8-13`). 그래서 `cyclictest --smp` 는 격리 CPU 를 조용히 빼고 12 CPU 만 쟀다 — `measure-latency.sh` 는 이제 `taskset -c <온라인 전부>` 로 띄우고, 요약은 열을 실제 CPU 번호로 옮기며 열 수가 다르면 거절한다.
+
+**격리 측정 (2026-10-03 18:11 · 무부하 10 분 + 부하 10 분 · 데스크톱 켬 · 측정 중 접속 없음).** 원자료 = `~/rt-baseline/2026-10-03-isolated-2/`. CPU 마다 약 60 만 표본.
+
+| CPU | 역할 | 무부하 최대 | 부하 99.9 % | 부하 최대 | 부하 100 µs 초과 |
+|---|---|---|---|---|---|
+| 6 | R | 42 µs | 25 µs | 75 µs | 0 |
+| 14 | R 의 형제 | 82 µs | 21 µs | 58 µs | 0 |
+| 7 | B | 42 µs | 38 µs | 112 µs | 7 |
+| 15 | B 의 형제 | 45 µs | 50 µs | 124 µs | 20 |
+| 잡무 12 | H0 · H | 21~53 µs | 14~20 µs | 41~67 µs | 0 |
+
+- 이 10 분에는 동시 정지가 없었고, 격리 넷 모두 안전 예산의 1/4 안이었다. 튜닝 전 부하 최대 977~2095 µs · 단일 CPU 4.3 ms 와 대비.
+- 물리 코어 7(B 쌍)만 꼬리가 길다 — 무부하에 SSH 로그인을 30 초마다 넣은 5 분에서도 다시 보였다(100 µs 초과 4 · 1). 격리 CPU 의 NVMe 큐 인터럽트는 측정 전후 늘지 않았고 LOC · RES · CAL · TLB 도 넷이 비슷 — 원인 미상. B 코어를 배정할 때(P7) 다시 본다.
+- 같은 날 다른 측정(1 차 17:48 무부하 · 아래 조용한 측정의 부하 30 분)에는 모든 CPU 가 동시에 1~1.6 ms 멈추는 사건이 2~3 회씩 있었다 — 원인은 §6-5.
+
+### 6-4. 메모리 정책 적용 ✅
 
 스크립트 = [`deploy/rt-target/setup-3-memory.sh`](../../deploy/rt-target/setup-3-memory.sh) — 재부팅 없이 적용된다. 디스크 스왑을 끄고(`/etc/fstab` 의 스왑 줄을 주석으로 · `/swap.img` 삭제) zram 을 켠다(`systemd-zram-generator` · 메모리의 1/4 · 상한 4 GiB · zstd). 격리 측정 뒤에 적용해서, 격리와 메모리 정책의 효과를 따로 본다.
+
+**조용한 측정.** 측정 조건을 로봇에 가깝게 하려고 [`quiet-for-measure.sh`](../../deploy/rt-target/quiet-for-measure.sh)(sudo)로 데스크톱 · 백그라운드 서비스 · 타이머를 재부팅 전까지 멈추고 잰다 — 남는 것 = SSH · 무선 · 시간 동기화 · 로그 등 서비스 15 개. 무선 비밀번호가 시스템에 저장돼 있어야 데스크톱 없이 다시 붙는다(`nmcli` 의 `psk-flags` 0). 같은 스크립트가 측정 사용자의 perf 계수(SMI)를 허용한다.
+
+**실측 (2026-10-03 · 무부하 10 분 + 부하 30 분 · 조용한 상태 · 측정 중 접속 없음).** 원자료 = `~/rt-baseline/2026-10-03-isolated-quiet/`(적용 전) · `-memory-quiet/`(적용 뒤).
+
+| 조건 | 무부하 최대 | 부하 99.9 % | 부하 최대 | 부하 500 µs 초과 | 부하 중 SMI · 스왑 쓰기 |
+|---|---|---|---|---|---|
+| 적용 전 (디스크 스왑 8 GB) | 32~72 µs | 14~19 µs | **1.28~1.58 ms — 16 CPU 모두** | CPU 마다 2~3 | (계수 전) · 부팅 뒤 약 13.5 GB 가 디스크로 |
+| 적용 뒤 (zram 4 GiB) | 34~82 µs | 15~19 µs | **0.77~1.6 ms — 16 CPU 모두** | CPU 마다 2~3 | CPU 마다 **5** · 131 만 페이지 전부 zram |
+
+- 메모리 정책은 적용됐다(zram0 4 GiB 우선순위 100 · `/swap.img` 없음 · PSI memory full 누적 3 µs). 무부하 구간의 SMI 는 0.
+- 디스크 스왑 없이도 동시 정지가 그대로 → 스왑 → NVMe 는 원인이 아니다. 부하 중에만 들어온 SMI 가 남은 후보 → §6-5.
+- 부하 도구의 디스크 쓰기(`--hdd 2`)가 빌드 디스크에 약 375 MB/s 를 썼다 — 16:14 재부팅 뒤 `/data/build` 2,475 GB. 정지 원인과 무관해 `watch-stalls.sh` 는 기본으로 빼고(`load+disk` 로만), `measure-latency.sh` 도 쓰기량을 낮춘다(📋).
+
+### 6-5. SMI — 모든 CPU 가 함께 멈추는 원인 🔍
+
+SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈추고 SMM 에서 자기 코드를 도는 인터럽트. 커널은 그 시간을 보지도 막지도 못한다 — 격리 · 실시간 우선순위로 피할 수 없고, BIOS 설정 · 펌웨어 판으로만 줄인다(그래서 A1 의 인증 단위에 BIOS 가 들어간다). AMD 는 `ls_smi_rx`, Intel 은 `msr/smi/` 로 센다(perf · `perf_event_paranoid` ≤ 0).
+
+스크립트 = [`deploy/rt-target/watch-stalls.sh`](../../deploy/rt-target/watch-stalls.sh) — 마지막 격리 CPU 의 바쁜 루프가 문턱(기본 300 µs)을 넘는 시계 공백을 벽시계 시각과 함께 적고, SMI 를 첫 잡무 CPU 에서 1 초마다 센다(SMI 는 모든 CPU 가 받으므로 한 CPU 로 충분 · 격리 CPU 에 인터럽트를 보내지 않는다). 온도(`k10temp` — ACPI 는 펌웨어로 들어갈 수 있어 읽지 않는다) · 그 CPU 의 클럭은 10 초마다. 나머지 CPU 에 `cyclictest` 를 함께 돌린다.
+
+| 시각 (2026-10-03) | 조건 | 결과 |
+|---|---|---|
+| 20:29 · 30 분 | 부하(디스크 쓰기 포함) · `cyclictest` 없음 | 정지 0 · SMI 0 · Tctl 5 분 만에 91 °C, 이후 92~95 °C |
+| 21:11 · 30 분 | 부하(디스크 쓰기 없음) · `cyclictest` 15 CPU | **21:22:23 한 초에 SMI 5 회 · 같은 초에 정지 2297 · 929 · 1479 µs** · `cyclictest` 15 CPU 모두 최대 1.3~2.3 ms · 그때 85 °C · 4.57 GHz(최고 88 °C) · 그 밖의 초에는 SMI 0 |
+| 22:13 · 30 분 | 같은 조건 · **BIOS TPM Support Disabled**(재부팅 직후) | **SMI 0 · 정지 0 · `cyclictest` 최대 35~100 µs** · 42~88 °C · 3.50~4.67 GHz |
+
+- **원인 = SMI 묶음.** 30 분에 한 번쯤, 1 초 안에 5 회, 회당 1~2.3 ms. 온도 · 스로틀링이 아니다(95 °C 로 30 분 버틴 측정에서 SMI 0 · 사건 때 85 °C).
+- 무엇이 SMI 를 부르는지는 미정. 후보 1 = **AMD fTPM** — 켜져 있고 커널 난수 발생기가 그것을 쓴다(`/sys/class/misc/hw_random/rng_current` = `tpm-rng-0`). AMD fTPM 은 펌웨어 플래시 접근 동안 시스템이 멈추는 문제가 알려진 이력이 있다. 그 밖의 후보 = 팬 제어(EC) · 전원 관리 · USB 레거시 지원.
+- **TPM 을 끄자 SMI 가 사라졌다.** 같은 조건의 앞선 세 번(조용한 상태 · 메모리 정책 · 시각 대조)은 모두 30 분 안에 사건이 있었다. 정황 = 커널이 TPM 을 난수 발생기로 주기적으로 읽고, 이 보드에서는 fTPM 명령 처리가 SMI 를 거친다. 30 분에 한 번 꼴인 사건이라 30 분 0 회는 아직 우연일 수 있다(약 1/3) → **확정 시험 = 같은 조건 2 시간**(📋 다음).
+- 확정되면 결정할 것: TPM 을 BIOS 에서 끄기 vs BIOS 는 켜 두고 리눅스가 TPM 을 난수 발생기로 쓰지 않게 막기(보안 부팅 · 디스크 암호화에 TPM 을 쓸 여지가 남는다) — Master 결정 · 로봇 설치 스크립트로.
+- 다음 BIOS 후보(TPM 이 아니었을 때) = 팬 모드(자동 → 고정) → BIOS Hot-Plug Support → 전원 모드.
 
 ---
 
