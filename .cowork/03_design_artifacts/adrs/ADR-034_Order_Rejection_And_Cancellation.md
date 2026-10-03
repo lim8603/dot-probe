@@ -125,8 +125,8 @@ Received ──▶ Processing ──▶ Completed / PartiallyCompleted / Failed
 | 1 | `FleetNotReady` | 월드도 로봇도 없으면 **나머지를 물어볼 수 없다** |
 | 2 | `ExternalIdConflict`(#225 — 옛 `DuplicateOrder`) | 요청 자체의 성질(같은 번호 · 다른 내용). 세계를 보기 전에 답이 난다 — 원장이 있으면 틱 앞의 접수 단계에서 |
 | 3 | `QueueOverflow` | 부하 가드는 비싼 검사 앞에 선다 |
-| 4 | `DestinationUnavailable` | 출발지·목적지 중 하나라도 월드에 없다 |
-| 5 | `NoRoute` | 양 끝은 있는데 잇는 길이 없다 |
+| 4 | `DestinationUnavailable` | 출발지·목적지 중 하나라도 월드에 없다 — 스텝이 있으면 스텝의 대상마다(ADR-037 Amendment 2 · #241) |
+| 5 | `NoRoute` | 양 끝은 있는데 잇는 길이 없다 — 스텝이 있으면 이어진 대상 사이마다 |
 | 6 | `NoCapableRobot` | 능력을 갖춘 로봇이 하나도 없다 |
 | 7 | `PositionUnknown` | 로봇은 있는데 **아무도 측위되지 않았다** |
 
