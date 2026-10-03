@@ -2,7 +2,7 @@
 # Scheduling latency on the real-time target PC, idle and under load (ADR-078, TASK-195 P6).
 # Guide: .cowork/04_implementation/rt_target_pc_guide.md
 #
-#   bash measure-latency.sh <out-dir> [duration per run, default 10m]
+#   bash measure-latency.sh <out-dir> [duration per run, default 10m] [phases: idle,load (default) | idle | load]
 #
 # Runs as the normal user (needs the 'realtime' group from setup-1-root.sh).
 # --laptop keeps cyclictest from pinning /dev/cpu_dma_latency to 0, so deep
@@ -11,6 +11,7 @@ set -euo pipefail
 
 OUT=${1:?output directory}
 DUR=${2:-10m}
+PHASES=${3:-idle,load}
 mkdir -p "$OUT"
 
 {
@@ -52,18 +53,22 @@ for c in range(cpus):
 EOF
 }
 
-echo "== idle ($DUR)"
-latency idle
-summarize idle | tee "$OUT/idle.summary"
+if [[ $PHASES == *idle* ]]; then
+  echo "== idle ($DUR)"
+  latency idle
+  summarize idle | tee "$OUT/idle.summary"
+fi
 
-echo "== load ($DUR): cpu, memory, disk, sockets on every CPU"
-mkdir -p /data/build/stress
-stress-ng --cpu 16 --vm 4 --vm-bytes 4G --hdd 2 --temp-path /data/build/stress \
-  --sock 2 --timeout "$DUR" --quiet &
-STRESS=$!
-latency load
-wait "$STRESS" || true
-rm -rf /data/build/stress
-summarize load | tee "$OUT/load.summary"
+if [[ $PHASES == *load* ]]; then
+  echo "== load ($DUR): cpu, memory, disk, sockets on every CPU"
+  mkdir -p /data/build/stress
+  stress-ng --cpu 16 --vm 4 --vm-bytes 4G --hdd 2 --temp-path /data/build/stress \
+    --sock 2 --timeout "$DUR" --quiet &
+  STRESS=$!
+  latency load
+  wait "$STRESS" || true
+  rm -rf /data/build/stress
+  summarize load | tee "$OUT/load.summary"
+fi
 
 touch "$OUT/done"

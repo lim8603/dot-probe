@@ -259,7 +259,7 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 
 ---
 
-## 7. 소스 배치와 동기화 📋
+## 7. 소스 배치와 동기화 ✅
 
 | 무엇 | 어디 |
 |---|---|
@@ -268,7 +268,7 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 | 로봇 PC 데이터 (SQLite · InfluxDB) | `/data/db` 아래 |
 | Rust 도구 | `~/.cargo` · `~/.rustup` — rustup 이 `rust-toolchain.toml` 의 판을 설치 |
 
-### 7-1. 동기화 — 권고 (Master 확인 대기)
+### 7-1. 동기화 (Master 승인 2026-10-03)
 
 **편집은 Windows 한 곳에서만 한다. PC 의 작업 사본은 받아서 빌드 · 실행 · 측정만 한다.** 코드는 Windows → PC 한 방향으로만 흐른다.
 
@@ -303,15 +303,33 @@ git push rtpc develop            # 커밋된 것
 - `updateInstead` 는 PC 작업 사본이 깨끗할 때만 갱신한다 — PC 에서 파일을 고치지 않는다는 규칙이 이것을 지킨다. 실험으로 고쳤다면 `git -C ~/src/dot-probe checkout -- .` 로 되돌린 뒤 다시 민다.
 - 커밋하지 않은 변경을 시험해야 할 때는 임시 커밋 객체를 별도 브랜치로 민다: `git push rtpc $(git stash create):refs/heads/rt-wip` → PC 에서 `git checkout --detach rt-wip`. 끝나면 `git checkout develop`.
 - 원격 디버깅(VSCode Remote-SSH)으로 PC 의 작업 사본을 열어도 **중단점 · 실행만** 하고 편집하지 않는다.
+- **예외 — PC 에서 Claude Code 를 직접 켤 때**(Master: 필요하면 허용). 그 세션은 PC 의 작업 사본을 고치므로, 그동안은 PC 가 편집 자리가 된다. 이때는 PC 에서 커밋하고 Windows 로 가져온다(Windows 에서 `git fetch rtpc` → 병합). 작업 사본이 더러운 동안 Windows 의 `git push rtpc` 는 `updateInstead` 가 거절하므로 서로 덮어쓰지 않는다. GitHub 으로 직접 밀려면 PC 에 GitHub 자격 증명이 따로 필요하다.
+
+**실측 (2026-10-03).** PC 저장소 생성 → `git remote add rtpc rtpc:src/dot-probe` → `git push rtpc develop` 한 번에 작업 사본까지 갱신(`.git` 20 MB).
 
 ---
 
-## 8. 개발 도구 📋
+## 8. 개발 도구 ⏳
 
-- rustup → 저장소 첫 `cargo` 실행이 `rust-toolchain.toml`(1.96.0 + rustfmt + clippy)을 설치.
-- `CARGO_TARGET_DIR=/data/build/target` 을 `~/.profile` 에.
+- rustup — PC 에서 일반 사용자로(관리자 권한 불필요). 툴체인은 저장소의 `rust-toolchain.toml` 이 정하므로 기본 툴체인은 두지 않는다:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --no-modify-path
+```
+
+- `~/.profile` 끝에 — 빌드 산출물을 빌드 디스크로 · cargo 경로:
+
+```bash
+export CARGO_TARGET_DIR=/data/build/target
+. "$HOME/.cargo/env"
+```
+
+- 저장소에서 첫 `cargo` 실행이 1.96.0 + rustfmt + clippy 를 설치한다(실측 2026-10-03: `rustc 1.96.0`).
+- ⚠ `ssh rtpc '<명령>'` 처럼 명령을 바로 넘기면 `~/.profile` 을 읽지 않는다(로그인 셸이 아니다) — `cargo` 를 못 찾거나 산출물이 `target/` 으로 간다. **`ssh rtpc 'bash -lc "<명령>"'`** 로 부른다.
 - 원격 디버깅: VSCode Remote-SSH + CodeLLDB(또는 gdb).
 - 설치 뒤 게이트: `cargo test -p probe-runtime` · 실시간 드릴(`--ignored` — `deploy/README.md` §Execution tier 와 같은 명령)이 **RT 커널 위에서** 실시간 기본값을 켠 채 통과.
+
+**실측 (2026-10-03 · RT 커널 · 튜닝 전).** `cargo test -p probe-runtime` 152 통과 · 2 무시. 실시간 드릴(`--ignored`) 둘 다 통과 — `a_thread_takes_fifo_priority_and_pinning`(일반 사용자로 `SCHED_FIFO` + CPU 고정이 먹힌다 = §3 의 `realtime` 그룹 한도가 동작) · `ticks_do_not_drift` 100 tick × 10 ms = **1.00049 s** · 초과 0. 같은 드릴이 Docker(WSL2 커널)에서는 1.00008~1.0001 s 였다 — 이 드릴의 스레드는 일반 우선순위라 클럭 `powersave` · 깊은 C-state 에서 깨어나는 시간이 더해진 것으로 본다. 튜닝(§6) 뒤 다시 잰다.
 
 ---
 
@@ -322,6 +340,7 @@ git push rtpc develop            # 커밋된 것
 | 키를 등록했는데 `Permission denied (publickey,password)` | PowerShell 파이프가 BOM · CR 을 붙였다 | §2-3 |
 | 명령 출력을 grep 했는데 안 걸린다 | 로캘이 한국어라 출력 낱말이 한국어 | `LANG=C` |
 | 서브 디스크 장치 이름이 바뀌었다 | NVMe 열거 순서는 부팅마다 다르다 — 첫 재부팅에서 실제로 바뀌었다(§4) | 설정은 UUID 로 · 스크립트 인자의 장치 이름은 **실행하는 그 부팅에서** `lsblk` 로 다시 본다 |
+| `ssh rtpc 'cargo …'` 가 `cargo` 를 못 찾는다 · 산출물이 엉뚱한 곳에 | 명령을 바로 넘긴 SSH 는 `~/.profile` 을 읽지 않는다 | `bash -lc "…"` (§8) |
 | `ssh <호스트>.local` 이 엉뚱한 곳으로 간다 | 통신사 DNS 가 `.local` 질의에 공인 주소를 돌려준다 | 주소로 붙는다(§2-6) |
 
 ---
