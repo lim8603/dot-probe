@@ -9,7 +9,7 @@
 | 항목 | 내용 |
 |------|------|
 | 이름 | lim8603 |
-| 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage 겸임) |
+| 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
 | 마지막 갱신일 | 2026-10-03 (#242) |
 | 참조 세션 로그 | session_2026-10-03_006.md (#242) · session_2026-10-03_005.md (#241) · session_2026-10-03_004.md (#240 · 데스크탑) |
