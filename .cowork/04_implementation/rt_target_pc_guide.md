@@ -68,9 +68,9 @@ ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 �
 | CPU 활용 계획 | 코어 0 = H0(OS 잡무 · 인터럽트) · 1~5 = H(알고리즘 · 통신 · DB · 에이전트) · **6 = R**(안전 · 장치 I/O · 제어를 CPU 6 하나에) · **7 = B**(EtherCAT 예비) · R · B 의 형제 14 · 15 는 비움 | A5 · Master 확정 2026-10-03 · [`docs/hardwares/realtime_cpu_core_planning.md`](../../docs/hardwares/realtime_cpu_core_planning.md) §8 |
 | 부트 인자 | `isolcpus=managed_irq,domain,6-7,14-15 nohz_full=6-7,14-15 rcu_nocbs=6-7,14-15 irqaffinity=0-5,8-13` | `setup-2-isolate.sh` |
 | 메모리 | 디스크 스왑 끔 · zram 1/4 상한 4 GiB(zstd) | A3 · `setup-3-memory.sh` |
-| BIOS | 출고 설정 · AMD fTPM 켬(커널 난수 발생기가 `tpm-rng-0` 사용) — 끄고 시험 중 · 노출 항목은 사진으로 기록 예정 | §6-5 |
+| BIOS | Aptio `2.22.1293` · **TPM Support Disabled**(2026-10-03 — 출고 값 Enabled · §6-5) · 나머지 출고 값: Power Mode `Balance` · Fan Mode CPU/SYS `Automatic` · SMT · Core Performance Boost · SVM · IOMMU Enabled · BIOS Hot-Plug Support Enabled · Above 4G Enabled · ReBAR · SR-IOV Disabled · Wake On LAN Enabled · Secure Boot Disabled · Fast Boot Enabled. C-state · USB 레거시 항목은 노출되지 않는다 | §6-5 · 설정 화면 진입 = `sudo systemctl reboot --firmware-setup`(Fast Boot 라 `Del` 이 잘 안 먹는다) |
 | 형제 스레드 사용 | 격리 넷 동시 측정(부하 10 분): R 의 형제 14 최대 58 µs · B 쌍 7 · 15 는 112 · 124 µs — 판정은 SMI 해결 뒤 | A2 · §6-3 |
-| 판정 | **미달(출고 BIOS)** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. 그 밖의 99.9 % 는 15~19 µs | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
+| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **TPM 끔 = 30 분 SMI 0 · 최대 35~100 µs**(확정 시험 2 시간 📋) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
 
 ---
 
@@ -403,10 +403,13 @@ SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈�
 |---|---|---|
 | 20:29 · 30 분 | 부하(디스크 쓰기 포함) · `cyclictest` 없음 | 정지 0 · SMI 0 · Tctl 5 분 만에 91 °C, 이후 92~95 °C |
 | 21:11 · 30 분 | 부하(디스크 쓰기 없음) · `cyclictest` 15 CPU | **21:22:23 한 초에 SMI 5 회 · 같은 초에 정지 2297 · 929 · 1479 µs** · `cyclictest` 15 CPU 모두 최대 1.3~2.3 ms · 그때 85 °C · 4.57 GHz(최고 88 °C) · 그 밖의 초에는 SMI 0 |
+| 22:13 · 30 분 | 같은 조건 · **BIOS TPM Support Disabled**(재부팅 직후) | **SMI 0 · 정지 0 · `cyclictest` 최대 35~100 µs** · 42~88 °C · 3.50~4.67 GHz |
 
 - **원인 = SMI 묶음.** 30 분에 한 번쯤, 1 초 안에 5 회, 회당 1~2.3 ms. 온도 · 스로틀링이 아니다(95 °C 로 30 분 버틴 측정에서 SMI 0 · 사건 때 85 °C).
 - 무엇이 SMI 를 부르는지는 미정. 후보 1 = **AMD fTPM** — 켜져 있고 커널 난수 발생기가 그것을 쓴다(`/sys/class/misc/hw_random/rng_current` = `tpm-rng-0`). AMD fTPM 은 펌웨어 플래시 접근 동안 시스템이 멈추는 문제가 알려진 이력이 있다. 그 밖의 후보 = 팬 제어(EC) · 전원 관리 · USB 레거시 지원.
-- 다음: BIOS 항목을 하나씩 바꾸고 같은 30 분(디스크 쓰기 없음)으로 확인한다. 첫 항목 = fTPM 끄기(이 PC 는 디스크 암호화를 쓰지 않아 부팅에 영향 없음). SMI 가 정해진 주기로 나는지 보려면 무부하 · `cyclictest no` 로 밤새 돌린다.
+- **TPM 을 끄자 SMI 가 사라졌다.** 같은 조건의 앞선 세 번(조용한 상태 · 메모리 정책 · 시각 대조)은 모두 30 분 안에 사건이 있었다. 정황 = 커널이 TPM 을 난수 발생기로 주기적으로 읽고, 이 보드에서는 fTPM 명령 처리가 SMI 를 거친다. 30 분에 한 번 꼴인 사건이라 30 분 0 회는 아직 우연일 수 있다(약 1/3) → **확정 시험 = 같은 조건 2 시간**(📋 다음).
+- 확정되면 결정할 것: TPM 을 BIOS 에서 끄기 vs BIOS 는 켜 두고 리눅스가 TPM 을 난수 발생기로 쓰지 않게 막기(보안 부팅 · 디스크 암호화에 TPM 을 쓸 여지가 남는다) — Master 결정 · 로봇 설치 스크립트로.
+- 다음 BIOS 후보(TPM 이 아니었을 때) = 팬 모드(자동 → 고정) → BIOS Hot-Plug Support → 전원 모드.
 
 ---
 
