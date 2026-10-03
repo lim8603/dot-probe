@@ -1787,10 +1787,6 @@ struct LayoutVerdict {
     overlay: Option<Value>,
 }
 
-/// The field checks (`gate_checks`) and the geometry checks (`gate_geometry`):
-/// the roster, the chargers, the swap stations' spares, the declared payloads,
-/// the route graph's finer defects, the wait spots, the ports, the declared job
-/// templates' targets, and whether the loaded robots fit the drawing.
 /// Whether the site's `order_targets` option lets a port's label stand for the
 /// port: anything but `id`, the fleet's default being `auto`.
 fn labels_name_ports(policy: Option<&Value>) -> bool {
@@ -1800,6 +1796,10 @@ fn labels_name_ports(policy: Option<&Value>) -> bool {
         != Some("id")
 }
 
+/// The field checks (`gate_checks`) and the geometry checks (`gate_geometry`):
+/// the roster, the chargers, the swap stations' spares, the declared payloads,
+/// the route graph's finer defects, the wait spots, the ports, the declared job
+/// templates' targets, and whether the loaded robots fit the drawing.
 async fn field_checks(
     state: &AppState,
     current: &Solution,

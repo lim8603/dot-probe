@@ -18,6 +18,8 @@ pub enum Answer {
     Unavailable,
     /// The fleet answers with a refusal.
     Refuses,
+    /// The call is taken and never answered.
+    Mute,
 }
 
 /// How the stand-in answers a software update's outcome.
@@ -88,8 +90,13 @@ impl FleetService for StandIn {
         &self,
         request: Request<pb::InitFleetRequest>,
     ) -> Result<Response<pb::InitFleetResponse>, Status> {
-        let id = request.into_inner().solution_id;
+        let request = request.into_inner();
+        let id = request.solution_id;
         self.note("init", &id);
+        self.note(
+            "overrides-generation",
+            &format!("{id} {}", request.overrides_generation),
+        );
         Ok(Response::new(pb::InitFleetResponse {
             envelope: None,
             success: true,
@@ -116,10 +123,12 @@ impl FleetService for StandIn {
         &self,
         request: Request<pb::SyncFleetRequest>,
     ) -> Result<Response<pb::SyncFleetResponse>, Status> {
-        match *self.answer.lock().unwrap() {
+        let answer = *self.answer.lock().unwrap();
+        match answer {
             Answer::Applies => {}
             Answer::Unavailable => return Err(Status::unavailable("stand-in fleet is down")),
             Answer::Refuses => return Err(Status::failed_precondition("stand-in fleet refuses")),
+            Answer::Mute => std::future::pending::<()>().await,
         }
         let request = request.into_inner();
         self.note("sync", &request.fleet_id);
@@ -137,6 +146,10 @@ impl FleetService for StandIn {
             self.note(
                 "overrides",
                 &format!("{} {}", request.fleet_id, layer.join(",")),
+            );
+            self.note(
+                "overrides-generation",
+                &format!("{} {}", request.fleet_id, set.generation),
             );
         }
         Ok(Response::new(pb::SyncFleetResponse {

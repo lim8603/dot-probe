@@ -14,7 +14,7 @@
 //!
 //! An `installing` row takes neither: an install in progress is not interrupted
 //! from the console. Both actions are host installs, so they take
-//! [`require_sw_install`]. Reads stay open to every authenticated role.
+//! `require_sw_install`. Reads stay open to every authenticated role.
 
 use std::collections::HashMap;
 

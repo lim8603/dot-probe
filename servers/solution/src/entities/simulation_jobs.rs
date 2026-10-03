@@ -19,7 +19,7 @@
 //! Only a draft's scenarios change. A live solution runs real robots and carries no
 //! simulation settings, and a retired one is read-only, so their scenarios refuse
 //! every change (`simulation_not_draft`) and stay on record: a clone takes them to
-//! the next draft ([`copy_to`]). See ADR-082.
+//! the next draft (`copy_to`). See ADR-082.
 //!
 //! Every mutation calls `resync_simulation_solutions` after commit. The hash no-op
 //! stands in for an impact analysis, so editing an inactive scenario costs one cheap

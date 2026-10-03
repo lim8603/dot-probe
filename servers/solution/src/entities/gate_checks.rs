@@ -204,6 +204,10 @@ pub(crate) struct Layout<'a> {
     pub service_points: Vec<&'a str>,
     /// Polygons of enabled `wait` zones.
     pub wait_zones: Vec<Vec<[f64; 2]>>,
+    /// The whole overlay, switched-off items included: the fleet reads a step's
+    /// target against every node and port it was given, then asks whether the
+    /// one it names is on.
+    design: &'a serde_json::Map<String, Value>,
 }
 
 pub(crate) struct Link<'a> {
@@ -273,6 +277,7 @@ impl<'a> Layout<'a> {
             ports,
             service_points,
             wait_zones,
+            design: obj,
         }
     }
 }
@@ -718,29 +723,52 @@ fn rf_port_has_protocol(layout: &Layout<'_>) -> CheckResult {
     }
 }
 
-/// A declared job template must reach the fleet with at least one step it can
-/// run: steps are read the way delivery reads them (`skeleton_steps`), so a
-/// skeleton whose steps all fail to map counts as empty. The fleet does not
-/// install such a template and refuses every order naming it.
+/// A declared job template must reach the fleet as a template it installs:
+/// steps are read the way delivery reads them (`skeleton_steps`), and the fleet
+/// installs only a template with at least one step whose every step has a known
+/// kind and a target. Anything else it drops, refusing every order naming it.
+/// A template with no step is reported first; one with a step the fleet cannot
+/// run (a row saved before actions were checked, a pack with no target) next.
 fn job_templates_have_steps(skeletons: &[(String, Value)]) -> CheckResult {
-    let empty: Vec<&str> = skeletons
-        .iter()
-        .filter(|(_, skeleton)| crate::fleet_client::skeleton_steps(skeleton).is_empty())
-        .map(|(name, _)| name.as_str())
-        .collect();
-    if empty.is_empty() {
-        return CheckResult::passed(cat::JOB_TEMPLATES_HAVE_STEPS);
+    use probe_proto::order::StepKind;
+    let mut empty = Vec::new();
+    let mut unusable = Vec::new();
+    for (name, skeleton) in skeletons {
+        let steps = crate::fleet_client::skeleton_steps(skeleton);
+        if steps.is_empty() {
+            empty.push(name.as_str());
+        } else if steps
+            .iter()
+            .any(|s| s.kind == StepKind::Unspecified as i32 || s.target.is_empty())
+        {
+            unusable.push(name.as_str());
+        }
     }
-    CheckResult::failed_with_code(
-        cat::JOB_TEMPLATES_HAVE_STEPS,
-        cat::detail_codes::JOB_TEMPLATES_WITHOUT_STEPS,
-        serde_json::json!({ "count": empty.len(), "names": empty }),
-        format!(
-            "{} job template(s) without a step the fleet can run: {} — add at least one step",
-            empty.len(),
-            empty.join(", ")
-        ),
-    )
+    if !empty.is_empty() {
+        return CheckResult::failed_with_code(
+            cat::JOB_TEMPLATES_HAVE_STEPS,
+            cat::detail_codes::JOB_TEMPLATES_WITHOUT_STEPS,
+            serde_json::json!({ "count": empty.len(), "names": empty }),
+            format!(
+                "{} job template(s) without a step the fleet can run: {} — add at least one step",
+                empty.len(),
+                empty.join(", ")
+            ),
+        );
+    }
+    if !unusable.is_empty() {
+        return CheckResult::failed_with_code(
+            cat::JOB_TEMPLATES_HAVE_STEPS,
+            cat::detail_codes::JOB_TEMPLATES_UNUSABLE_STEPS,
+            serde_json::json!({ "count": unusable.len(), "names": unusable }),
+            format!(
+                "{} job template(s) with a step the fleet cannot run: {} — every step needs a                  known action and a target",
+                unusable.len(),
+                unusable.join(", ")
+            ),
+        );
+    }
+    CheckResult::passed(cat::JOB_TEMPLATES_HAVE_STEPS)
 }
 
 /// A job template step's literal `target` has to be something in this layout:
@@ -788,23 +816,49 @@ fn instruction_targets_resolve(
     }
 }
 
-impl Layout<'_> {
-    /// Whether `target` names an enabled node, or an enabled port by id or, when
-    /// `labels` is set, by the label exactly one port carries (the fleet reads a
-    /// label two ports carry as nothing).
+impl<'a> Layout<'a> {
+    /// Whether `target` names an enabled node or an enabled port, read the way
+    /// the fleet reads it (`canonical`).
     fn names(&self, target: &str, labels: bool) -> bool {
-        self.nodes.contains_key(target)
+        let place = self.canonical(target, labels);
+        self.nodes.contains_key(place)
             || self
                 .ports
                 .iter()
-                .any(|p| p.get("id").and_then(Value::as_str) == Some(target))
-            || (labels
-                && self
-                    .ports
-                    .iter()
-                    .filter(|p| p.get("label").and_then(Value::as_str) == Some(target))
-                    .count()
-                    == 1)
+                .any(|p| p.get("id").and_then(Value::as_str) == Some(place))
+    }
+
+    /// The id `target` stands for, mirroring the fleet: an id of any node or
+    /// port, switched on or not, stays as written; otherwise, when `labels` is
+    /// set, a label exactly one port carries (switched on or not) becomes that
+    /// port's id. A label two ports carry says nothing and stays as written.
+    /// A port with no contact node never reaches the fleet (`world_ir`), so it
+    /// is not counted.
+    fn canonical<'t>(&self, target: &'t str, labels: bool) -> &'t str
+    where
+        'a: 't,
+    {
+        let id_of = |item: &'a Value| item.get("id").and_then(Value::as_str);
+        let delivered_ports = || {
+            items(self.design, "ports").iter().filter(|p| {
+                p.get("node_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+            })
+        };
+        let is_id = items(self.design, "nodes")
+            .iter()
+            .chain(delivered_ports())
+            .any(|item| id_of(item) == Some(target));
+        if is_id || !labels {
+            return target;
+        }
+        let mut carrying =
+            delivered_ports().filter(|p| p.get("label").and_then(Value::as_str) == Some(target));
+        match (carrying.next(), carrying.next()) {
+            (Some(port), None) => id_of(port).unwrap_or(target),
+            _ => target,
+        }
     }
 }
 
@@ -1270,6 +1324,48 @@ mod tests {
             { "id": "P2", "label": "inbound", "node_id": "b" }
         ]);
         assert_eq!(judge(&twice, true), CheckStatus::Failed);
+        // A port switched off still carries its label: the fleet counts it.
+        twice["ports"][1]["enabled"] = json!(false);
+        assert_eq!(judge(&twice, true), CheckStatus::Failed);
+        // An id the site has, even switched off, is read as that id, not as
+        // another port's label.
+        let mut shadowed = square();
+        shadowed["ports"] = json!([
+            { "id": "P1", "label": "inbound", "node_id": "b" },
+            { "id": "inbound", "node_id": "b", "enabled": false }
+        ]);
+        assert_eq!(judge(&shadowed, true), CheckStatus::Failed);
+    }
+
+    /// A template with a step the fleet cannot run is not installed at all, so
+    /// the gate counts it with the templates that have no step.
+    #[test]
+    fn a_template_with_a_step_the_fleet_cannot_run_fails_the_gate() {
+        let judge = |skeleton: Value| {
+            let skeletons = vec![("legacy".to_owned(), skeleton)];
+            let checks = evaluate(&Inputs {
+                assignments: &roster(1),
+                overlay: Some(&square()),
+                charger_count: 1,
+                charger_ratio: 0.3,
+                skeletons: &skeletons,
+                payloads: &[],
+                payloads_missing: 0,
+                models: &[],
+                swap_stations: &[],
+                labels_name_ports: true,
+            });
+            status(&checks, cat::JOB_TEMPLATES_HAVE_STEPS)
+        };
+        let ok = json!([{ "kind": "Primitive", "action": "pick", "target": "a" }]);
+        assert_eq!(judge(ok), CheckStatus::Passed);
+        let unknown_action = json!([
+            { "kind": "Primitive", "action": "pick", "target": "a" },
+            { "kind": "Primitive", "action": "place", "target": "a" }
+        ]);
+        assert_eq!(judge(unknown_action), CheckStatus::Failed);
+        let pack_nowhere = json!([{ "kind": "PackRef", "pack_id": uuid::Uuid::nil() }]);
+        assert_eq!(judge(pack_nowhere), CheckStatus::Failed);
     }
 
     #[test]

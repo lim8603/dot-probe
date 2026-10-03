@@ -128,6 +128,10 @@ pub struct Ledger {
     retention_days: u32,
     /// Whether it takes writes now, shared by every clone.
     health: Arc<LedgerHealth>,
+    /// Set once the lease table is seen to record its holder's lease length
+    /// (`ttl_ms`); a column, once added, is never dropped, so it is not asked
+    /// again. See [`crate::lease`].
+    lease_records_ttl: Arc<AtomicBool>,
 }
 
 /// How often [`Ledger::spawn_check`] asks the database whether it answers.
@@ -354,7 +358,30 @@ impl Ledger {
             pool,
             retention_days: DEFAULT_RETENTION_DAYS,
             health: Arc::default(),
+            lease_records_ttl: Arc::default(),
         }
+    }
+
+    /// Whether the lease table has the `ttl_ms` column. A standby reaches the
+    /// ledger before it may migrate it, so the previous version's schema, without
+    /// the column, has to run the lease statements too.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub(crate) async fn lease_records_ttl(&self) -> Result<bool, sqlx::Error> {
+        if self.lease_records_ttl.load(Ordering::Relaxed) {
+            return Ok(true);
+        }
+        let has: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns               WHERE table_schema = 'ledger' AND table_name = 'fleet_lease'                 AND column_name = 'ttl_ms')",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if has {
+            self.lease_records_ttl.store(true, Ordering::Relaxed);
+        }
+        Ok(has)
     }
 
     /// Whether it takes writes now.
@@ -366,12 +393,25 @@ impl Ledger {
     /// Ask the database every [`HEALTH_CHECK`] whether it answers, so a fleet
     /// with nothing to write still learns it is gone.
     ///
+    /// Each check, borrowing a connection and the query both, must finish within
+    /// [`HEALTH_CHECK`]: the acquire timeout bounds only the borrowing, and a
+    /// database that keeps the connection open but stops answering would
+    /// otherwise hold the check, and the healthy reading, for good.
+    ///
     /// Must be called inside a Tokio runtime; runs for as long as the process.
     pub fn spawn_check(&self) {
         let ledger = self.clone();
         tokio::spawn(async move {
             loop {
-                let answer = sqlx::query("SELECT 1").execute(&ledger.pool).await;
+                let answer = match tokio::time::timeout(
+                    HEALTH_CHECK,
+                    sqlx::query("SELECT 1").execute(&ledger.pool),
+                )
+                .await
+                {
+                    Ok(answer) => answer.map(drop).map_err(|e| e.to_string()),
+                    Err(_) => Err(format!("no answer within {HEALTH_CHECK:?}")),
+                };
                 let failing = answer.is_err();
                 if failing != ledger.health.check_failing.load(Ordering::Relaxed) {
                     if let Err(e) = &answer {

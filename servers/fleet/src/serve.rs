@@ -141,8 +141,13 @@ pub enum ServerCommand {
     SetOverrides {
         /// The whole live layer, not a delta.
         overrides: crate::overrides::Overrides,
-        /// What the snapshot changed, so the reply can say.
-        reply: oneshot::Sender<crate::overrides::OverrideDiff>,
+        /// The sender's change count of it; 0 = not counted.
+        generation: u64,
+        /// From `InitFleet`: installed whatever came before.
+        handover: bool,
+        /// What the snapshot changed, so the reply can say; `None` = an older
+        /// send than the layer in force, not installed.
+        reply: oneshot::Sender<Option<crate::overrides::OverrideDiff>>,
     },
     /// Bring back what the order ledger holds unfinished, for a ledger reached
     /// after the tick loop started (ADR-077 ⑧). Intake opens after the reply.
@@ -1057,6 +1062,19 @@ fn raise_fleet_alarm(
     }
 }
 
+/// Install a live layer the tick task was handed, in send order.
+fn apply_overrides_command(runtime: &mut FleetRuntime, command: ServerCommand) {
+    if let ServerCommand::SetOverrides {
+        overrides,
+        generation,
+        handover,
+        reply,
+    } = command
+    {
+        let _ = reply.send(runtime.set_overrides_in_order(overrides, generation, handover));
+    }
+}
+
 async fn apply_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
@@ -1100,9 +1118,7 @@ async fn apply_command(
         ServerCommand::SetPayloadDeadlines { deadlines, reply } => {
             let _ = reply.send(runtime.set_payload_deadlines(deadlines));
         }
-        ServerCommand::SetOverrides { overrides, reply } => {
-            let _ = reply.send(runtime.set_overrides(overrides));
-        }
+        command @ ServerCommand::SetOverrides { .. } => apply_overrides_command(runtime, command),
         ServerCommand::Restore { snapshot, reply } => {
             runtime.restore(*snapshot);
             let _ = reply.send(());
@@ -2177,20 +2193,66 @@ impl FleetGrpc {
 
     /// Deliver the live `enabled` layer to the tick task (ADR-068) — the same
     /// one-path discipline [`sync_templates`](Self::sync_templates) follows.
+    ///
+    /// `None` = the layer in force came from a later send, and this one was not
+    /// installed.
     async fn sync_overrides(
         &self,
         overrides: crate::overrides::Overrides,
-    ) -> Result<crate::overrides::OverrideDiff, Status> {
+        generation: u64,
+        handover: bool,
+    ) -> Result<Option<crate::overrides::OverrideDiff>, Status> {
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::SetOverrides {
                 overrides,
+                generation,
+                handover,
                 reply: tx,
             })
             .await
             .map_err(|_| Status::unavailable("fleet loop is not running"))?;
         rx.await
             .map_err(|_| Status::unavailable("fleet loop is not running"))
+    }
+
+    /// Answer a `SyncFleet` carrying the live layer: installed in send order, so a
+    /// late, older send is answered `applied = false` without being installed.
+    async fn sync_override_set(
+        &self,
+        fleet_id: &str,
+        set: &probe_proto::fleet::OverrideSet,
+    ) -> Result<Response<SyncFleetResponse>, Status> {
+        let overrides = overrides_from_wire(&set.overrides);
+        let in_force = overrides.len();
+        let Some(diff) = self
+            .sync_overrides(overrides, set.generation, false)
+            .await?
+        else {
+            tracing::info!(
+                fleet = %fleet_id,
+                generation = set.generation,
+                "SyncFleet overrides: a later layer is in force; this one arrived late"
+            );
+            return Ok(Response::new(set_applied(false)));
+        };
+        tracing::info!(
+            fleet = %fleet_id,
+            in_force,
+            added = diff.added,
+            updated = diff.updated,
+            removed = diff.removed,
+            "SyncFleet overrides"
+        );
+        Ok(Response::new(SyncFleetResponse {
+            envelope: None,
+            applied: !diff.is_noop(),
+            added: u32::try_from(diff.added).unwrap_or(u32::MAX),
+            updated: u32::try_from(diff.updated).unwrap_or(u32::MAX),
+            removed: u32::try_from(diff.removed).unwrap_or(u32::MAX),
+            deferred: 0,
+            error_message: String::new(),
+        }))
     }
 
     /// Deliver the payload exposure deadlines to the tick task — the same
@@ -2508,7 +2570,8 @@ impl FleetService for FleetGrpc {
         let connected = self.connect_declared_channels().await?;
         self.sync_templates(templates).await?;
         self.sync_payload_deadlines(payload_deadlines).await?;
-        self.sync_overrides(overrides).await?;
+        self.sync_overrides(overrides, req.overrides_generation, true)
+            .await?;
         let (tx, rx) = oneshot::channel();
         self.commands
             .send(ServerCommand::SetSitePolicy { policy, reply: tx })
@@ -2624,29 +2687,7 @@ impl FleetService for FleetGrpc {
             // take effect at once, and it cannot recall an order already published. The
             // hash is not read either — the set is small enough that comparing it is the
             // cheap check, and an unchanged set reports `applied = false`.
-            ProtoSnapshot::Overrides(set) => {
-                let overrides = overrides_from_wire(&set.overrides);
-                let in_force = overrides.len();
-                let diff = self.sync_overrides(overrides).await?;
-
-                tracing::info!(
-                    fleet = %req.fleet_id,
-                    in_force,
-                    added = diff.added,
-                    updated = diff.updated,
-                    removed = diff.removed,
-                    "SyncFleet overrides"
-                );
-                Ok(Response::new(SyncFleetResponse {
-                    envelope: None,
-                    applied: !diff.is_noop(),
-                    added: u32::try_from(diff.added).unwrap_or(u32::MAX),
-                    updated: u32::try_from(diff.updated).unwrap_or(u32::MAX),
-                    removed: u32::try_from(diff.removed).unwrap_or(u32::MAX),
-                    deferred: 0,
-                    error_message: String::new(),
-                }))
-            }
+            ProtoSnapshot::Overrides(set) => self.sync_override_set(&req.fleet_id, &set).await,
             // The same sets `InitFleet` delivers, through the same apply path. Like
             // the live layer they are compared here rather than hashed by the caller,
             // and an admitted order keeps what it was admitted with, so nothing is
@@ -5449,6 +5490,11 @@ mod tests {
     // `applied = false` — proof that the first one actually took effect.
 
     fn override_sync(rows: Vec<(&str, &str, bool)>) -> SyncFleetRequest {
+        override_sync_at(rows, 0)
+    }
+
+    /// An override snapshot the sender counted as `generation`.
+    fn override_sync_at(rows: Vec<(&str, &str, bool)>, generation: u64) -> SyncFleetRequest {
         SyncFleetRequest {
             envelope: None,
             fleet_id: "sol-1".to_string(),
@@ -5465,6 +5511,7 @@ mod tests {
                         },
                     )
                     .collect(),
+                generation,
             })),
         }
     }
@@ -5490,6 +5537,7 @@ mod tests {
                     },
                 )
                 .collect(),
+            overrides_generation: 0,
         }
     }
 
@@ -5520,6 +5568,47 @@ mod tests {
             !echoed.applied,
             "InitFleet had already installed the layer, so re-sending it is free"
         );
+    }
+
+    /// Sends of the whole live layer can arrive out of order: one older than the
+    /// layer in force is answered without being installed, so a link the site
+    /// switched off is not switched back on by a late send. A hand-over starts
+    /// the count again, and a sender that does not count is always installed.
+    #[tokio::test]
+    async fn a_late_override_send_does_not_undo_a_later_one() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        grpc.init_fleet(Request::new(init_with_overrides(Vec::new())))
+            .await
+            .expect("init ok");
+        let send = |rows: Vec<(&str, &str, bool)>, generation: u64| {
+            let grpc = &grpc;
+            let request = override_sync_at(rows, generation);
+            async move {
+                grpc.sync_fleet(Request::new(request))
+                    .await
+                    .expect("sync ok")
+                    .into_inner()
+                    .applied
+            }
+        };
+        let off = || vec![("link", "L1", false)];
+
+        assert!(send(off(), 3).await, "the newer layer is installed");
+        assert!(!send(Vec::new(), 2).await, "the late, older layer is not");
+        assert!(
+            !send(off(), 3).await,
+            "the newer layer still stands, so re-sending it is free"
+        );
+
+        // A hand-over installs whatever it carries and starts the count again.
+        let mut init = init_with_overrides(Vec::new());
+        init.overrides_generation = 1;
+        grpc.init_fleet(Request::new(init)).await.expect("init ok");
+        assert!(send(off(), 2).await, "counted from the hand-over");
+
+        // A sender that does not count is installed as it comes.
+        assert!(send(Vec::new(), 0).await);
     }
 
     /// The site's policy rides the hand-over: its payload-hold options are read,

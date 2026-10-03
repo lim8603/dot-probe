@@ -113,19 +113,24 @@ pub struct UpsertJobTemplate {
     pub organization_id: Option<Uuid>,
 }
 
-/// Structural check of `mission_skeleton`: an array whose steps each carry a
-/// valid `kind`. `Primitive` needs an action from [`PRIMITIVE_ACTIONS`] and a
-/// target, `PackRef` a UUID `pack_id`. The fleet runs only those actions, so an
-/// unknown one is refused here rather than run as something else. A placeholder in a step's `target` must have a name — an empty
-/// `{}` could never be filled, so every order using it would be refused.
-///
-/// # Errors
-/// [`ApiError::Validation`] (422) on the first violation.
 /// The actions a `Primitive` step may take: the fleet's step kinds, `move` and
 /// `navigate` both meaning a drive (ADR-037).
 pub(crate) const PRIMITIVE_ACTIONS: [&str; 5] =
     ["move", "navigate", "pick", "drop", "work_instruction"];
 
+/// Structural check of `mission_skeleton`: an array whose steps each carry a
+/// valid `kind`. `Primitive` needs an action from [`PRIMITIVE_ACTIONS`] and a
+/// target, `PackRef` a UUID `pack_id`. The fleet runs only those actions, so an
+/// unknown one is refused here rather than run as something else. A placeholder
+/// in a step's `target` must have a name — an empty `{}` could never be filled,
+/// so every order using it would be refused.
+///
+/// Action and target are compared trimmed; delivery trims them the same way
+/// (`fleet_client::skeleton_steps`), so a padded value is accepted as the step
+/// the fleet receives.
+///
+/// # Errors
+/// [`ApiError::Validation`] (422) on the first violation.
 fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
     let steps = skeleton
         .as_array()
@@ -570,5 +575,18 @@ mod tests {
         assert!(validate_skeleton(&nowhere).is_err());
         let blank = json!([{ "kind": "Primitive", "action": "pick", "target": " " }]);
         assert!(validate_skeleton(&blank).is_err());
+    }
+
+    /// What the save accepts is what the fleet receives: padding around an
+    /// action or a target does not turn a valid step into one the fleet drops.
+    #[test]
+    fn a_padded_step_is_delivered_as_the_step_that_was_accepted() {
+        use probe_proto::order::StepKind;
+        let padded = json!([{ "kind": "Primitive", "action": " pick ", "target": " A " }]);
+        assert!(validate_skeleton(&padded).is_ok());
+        let steps = crate::fleet_client::skeleton_steps(&padded);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, StepKind::StepPick as i32);
+        assert_eq!(steps[0].target, "A");
     }
 }

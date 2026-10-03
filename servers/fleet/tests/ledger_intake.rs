@@ -837,10 +837,14 @@ async fn a_persons_act_on_an_order_is_written_with_who() {
     assert!(sent, "not a status the upstream is owed");
 }
 
-/// A TCP forwarder to the database that can be cut and restored.
+/// A TCP forwarder to the database that can be cut and restored, or muted:
+/// connections stay open and the database's answers are dropped.
 struct Proxy {
     addr: SocketAddr,
     down: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+    /// Mutes once a client sends this query text.
+    mute_on: Arc<Mutex<Option<&'static [u8]>>>,
     links: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
 }
 
@@ -849,25 +853,84 @@ impl Proxy {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let down = Arc::new(AtomicBool::new(false));
+        let muted = Arc::new(AtomicBool::new(false));
+        let mute_on: Arc<Mutex<Option<&'static [u8]>>> = Arc::default();
         let links = Arc::new(Mutex::new(Vec::new()));
-        let (accept_down, accept_links) = (Arc::clone(&down), Arc::clone(&links));
+        let (accept_down, accept_muted, accept_mute_on, accept_links) = (
+            Arc::clone(&down),
+            Arc::clone(&muted),
+            Arc::clone(&mute_on),
+            Arc::clone(&links),
+        );
         tokio::spawn(async move {
-            while let Ok((mut client, _)) = listener.accept().await {
+            while let Ok((client, _)) = listener.accept().await {
                 if accept_down.load(Ordering::SeqCst) {
                     continue;
                 }
                 let upstream = upstream.clone();
+                let muted = Arc::clone(&accept_muted);
+                let mute_on = Arc::clone(&accept_mute_on);
                 let link = tokio::spawn(async move {
-                    if let Ok(mut server) =
+                    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+                    let Ok(server) =
                         tokio::net::TcpStream::connect((upstream.0.as_str(), upstream.1)).await
-                    {
-                        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
-                    }
+                    else {
+                        return;
+                    };
+                    let (mut client_rx, mut client_tx) = client.into_split();
+                    let (mut server_rx, mut server_tx) = server.into_split();
+                    let asked_muted = Arc::clone(&muted);
+                    let ask = async move {
+                        let mut buf = [0u8; 8192];
+                        while let Ok(n) = client_rx.read(&mut buf).await {
+                            if n == 0 {
+                                break;
+                            }
+                            {
+                                let mut armed = mute_on.lock().unwrap();
+                                if let Some(text) = *armed
+                                    && buf[..n].windows(text.len()).any(|w| w == text)
+                                {
+                                    asked_muted.store(true, Ordering::SeqCst);
+                                    *armed = None;
+                                }
+                            }
+                            if server_tx.write_all(&buf[..n]).await.is_err() {
+                                break;
+                            }
+                        }
+                    };
+                    let answer = async move {
+                        let mut buf = [0u8; 8192];
+                        while let Ok(n) = server_rx.read(&mut buf).await {
+                            if n == 0 {
+                                break;
+                            }
+                            if !muted.load(Ordering::SeqCst)
+                                && client_tx.write_all(&buf[..n]).await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                    };
+                    tokio::join!(ask, answer);
                 });
                 accept_links.lock().unwrap().push(link);
             }
         });
-        Self { addr, down, links }
+        Self {
+            addr,
+            down,
+            muted,
+            mute_on,
+            links,
+        }
+    }
+
+    /// Once a client sends `query`, keeps every connection open but drops what
+    /// the database sends back, that query's answer included.
+    fn mute_after(&self, query: &'static [u8]) {
+        *self.mute_on.lock().unwrap() = Some(query);
     }
 
     fn cut(&self) {
@@ -879,6 +942,8 @@ impl Proxy {
 
     fn restore(&self) {
         self.down.store(false, Ordering::SeqCst);
+        self.muted.store(false, Ordering::SeqCst);
+        *self.mute_on.lock().unwrap() = None;
     }
 }
 
@@ -1444,6 +1509,55 @@ async fn a_ledger_that_is_away_costs_the_tick_one_wait() {
 /// A fleet with nothing to write still learns its database is gone: the check
 /// raises the stalled alarm, the run state says so, and intake refuses at once;
 /// all of it clears once the database answers again.
+/// A database that keeps its connections open but stops answering is noticed as
+/// promptly as one that went away: the health check has a deadline of its own,
+/// beyond the one on borrowing a connection.
+#[tokio::test]
+async fn a_connected_database_that_stops_answering_stands_as_an_alarm() {
+    let Some((url, _)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let proxied = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+    let ledger = Ledger::from_pool(proxied);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, mut outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let mut rt = runtime(true);
+    rt.set_host(Box::new(port));
+    rt.tick_gated(Some(&mut outbox)).await;
+    assert!(!rt.run_state().ledger_stalled);
+
+    proxy.mute_after(b"SELECT 1");
+    let deadline = probe_fleet_server::ledger::HEALTH_CHECK * 3;
+    let began = std::time::Instant::now();
+    while !rt.run_state().ledger_stalled {
+        assert!(
+            began.elapsed() < deadline,
+            "a connected but mute database was never noticed"
+        );
+        rt.tick_gated(Some(&mut outbox)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // The muted connections are dropped and new ones answer.
+    proxy.cut();
+    proxy.restore();
+    let began = std::time::Instant::now();
+    while rt.run_state().ledger_stalled {
+        assert!(
+            began.elapsed() < deadline,
+            "the database answered but the alarm stayed"
+        );
+        rt.tick_gated(Some(&mut outbox)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    rt.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_database_lost_while_idle_stands_as_an_alarm_until_it_answers() {
     let Some((url, _)) = ledger().await else {

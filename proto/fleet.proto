@@ -133,6 +133,9 @@ message InitFleetRequest {
   // a fresh process that remembers nothing, and equipment under repair must come back
   // still under repair. Empty = the site runs on design values.
   repeated ObjectOverride overrides = 10;
+  // The sender's change count of that layer (see `OverrideSet.generation`). The
+  // hand-over installs the layer whatever came before, and the count with it.
+  uint64 overrides_generation = 11;
 }
 
 // One row of the live layer (ADR-068). `enabled` has two layers: the design value
@@ -153,6 +156,11 @@ message ObjectOverride {
 // express "this override was removed".
 message OverrideSet {
   repeated ObjectOverride overrides = 1;
+  // The sender's change count of this solution's layer when it read these rows.
+  // Sends can arrive out of order, so the fleet keeps the layer of the highest
+  // count it has installed and answers a lower one without installing it
+  // (`applied = false`). 0 = a sender that does not count: always installed.
+  uint64 generation = 2;
 }
 
 message RobotConfig {

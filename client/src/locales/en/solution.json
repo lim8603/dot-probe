@@ -2402,6 +2402,7 @@
   "server": {
     "gate": {
       "job_templates_without_steps": "{{count}} job template(s) without a step the fleet can run: {{names}} — add at least one step so orders can use it",
+      "job_templates_unusable_steps": "{{count}} job template(s) with a step the fleet cannot run: {{names}} — every step needs a known action and a target, or the fleet does not install the template",
       "live_fleet_inherited": "Takes fleet {{fleet}} from the live solution {{solution}}",
       "live_fleet_default": "Runs on the default fleet (server setting)",
       "live_fleet_reserved": "{{host}} is the live fleet of background {{background}} ({{solution}}) — choose another fleet"

@@ -587,3 +587,55 @@ async fn a_change_the_fleet_missed_is_shown_and_sent_again_until_it_answers() {
     assert_eq!(state["pending"], json!(false), "{state}");
     assert_eq!(state["failure"], json!(null), "{state}");
 }
+
+/// Every send of the live layer says which change count it carries, so the
+/// fleet can keep a later layer when an older send arrives after it.
+#[tokio::test]
+async fn every_send_of_the_live_layer_carries_its_change_count() {
+    use probe_solution_server::override_delivery;
+
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = running_on_stand_in(&fx).await;
+    let uuid = Uuid::parse_str(&id).unwrap();
+    for _ in 0..2 {
+        cut_link(&fx, &id, &Uuid::new_v4().to_string()).await;
+        let generation = override_delivery::generation(&fx.pool, uuid).await.unwrap();
+        assert!(generation > 0);
+        let carried = format!("overrides-generation {id} {generation}");
+        assert!(
+            fleet.heard().contains(&carried),
+            "{carried} in {:?}",
+            fleet.heard()
+        );
+    }
+}
+
+/// A fleet that takes the call and never answers holds only its own send: the
+/// worker's round ends, the others' fleets catch up, and the silent one is
+/// recorded as unreachable and tried again.
+#[tokio::test]
+async fn one_fleet_that_never_answers_does_not_hold_the_others_back() {
+    use common::stand_in_fleet::Answer;
+    use probe_solution_server::{fleet_client::SYNC_DEADLINE, override_delivery};
+
+    let Some(fx) = fixture().await else { return };
+    let (first, mute) = running_on_stand_in(&fx).await;
+    let (second, other) = running_on_stand_in(&fx).await;
+    mute.answer(Answer::Unavailable);
+    other.answer(Answer::Unavailable);
+    cut_link(&fx, &first, &Uuid::new_v4().to_string()).await;
+    cut_link(&fx, &second, &Uuid::new_v4().to_string()).await;
+    assert_eq!(delivery_of(&fx, &first).await["pending"], json!(true));
+    assert_eq!(delivery_of(&fx, &second).await["pending"], json!(true));
+
+    mute.answer(Answer::Mute);
+    other.answer(Answer::Applies);
+    let round =
+        tokio::time::timeout(SYNC_DEADLINE * 3, override_delivery::reconcile(&fx.pool)).await;
+    assert!(round.is_ok(), "the round never ended");
+    let caught_up = delivery_of(&fx, &second).await;
+    assert_eq!(caught_up["pending"], json!(false), "{caught_up}");
+    let silent = delivery_of(&fx, &first).await;
+    assert_eq!(silent["pending"], json!(true), "{silent}");
+    assert_eq!(silent["failure"], json!("unreachable"), "{silent}");
+}

@@ -218,6 +218,11 @@ pub mod detail_codes {
     /// `names`.
     pub const JOB_TEMPLATES_WITHOUT_STEPS: &str = "gate.job_templates_without_steps";
 
+    /// Declared job templates with a step the fleet cannot run (an action it does
+    /// not know, or no target), which it therefore does not install. Params:
+    /// `count`, `names`.
+    pub const JOB_TEMPLATES_UNUSABLE_STEPS: &str = "gate.job_templates_unusable_steps";
+
     /// A passed `live_fleet`: the promotion takes the displaced live solution's
     /// fleet. Params: `solution`, `fleet` (its host names).
     pub const LIVE_FLEET_INHERITED: &str = "gate.live_fleet_inherited";
@@ -232,6 +237,7 @@ pub mod detail_codes {
     /// Every code above.
     pub const ALL: &[&str] = &[
         JOB_TEMPLATES_WITHOUT_STEPS,
+        JOB_TEMPLATES_UNUSABLE_STEPS,
         LIVE_FLEET_INHERITED,
         LIVE_FLEET_DEFAULT,
         LIVE_FLEET_RESERVED,

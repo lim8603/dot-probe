@@ -895,6 +895,9 @@ pub struct FleetCore {
     /// the site has switched off, which it would if the layer lived only in the
     /// thing being replaced. See ADR-068.
     overrides: crate::overrides::Overrides,
+    /// The sender's change count of [`Self::overrides`]: a `SyncFleet` carrying a
+    /// lower one arrived late and is not installed. See [`Self::set_overrides_in_order`].
+    overrides_generation: u64,
     /// Planned route (node ids) per robot with an in-flight task; drives per-hop
     /// traffic and is cleared when the task resolves.
     routes: HashMap<Uuid, Vec<String>>,
@@ -1106,6 +1109,7 @@ impl FleetCore {
             clock: SimClock::new(DeterminismLevel::FullyDeterministic, DEFAULT_TICK_DT_MS),
             world: None,
             overrides: crate::overrides::Overrides::default(),
+            overrides_generation: 0,
             routes: HashMap::new(),
             paused: HashSet::new(),
             released: BTreeSet::new(),
@@ -1731,6 +1735,32 @@ impl FleetCore {
             reserved.world.set_overrides(self.overrides.clone());
         }
         diff
+    }
+
+    /// Install the live layer the sender counted as `generation`, unless a later
+    /// one is already in force: `None` then, and nothing changes.
+    ///
+    /// Sends of the whole layer are independent calls, so an older one can arrive
+    /// after a newer one; installing it would bring back what the site has since
+    /// switched off while the sender records the newer layer as delivered. A
+    /// hand-over (`handover`) installs whatever it carries and sets the count: a
+    /// fresh process or another solution starts the count again. `generation` 0
+    /// is a sender that does not count, installed as it comes.
+    pub fn set_overrides_in_order(
+        &mut self,
+        overrides: crate::overrides::Overrides,
+        generation: u64,
+        handover: bool,
+    ) -> Option<crate::overrides::OverrideDiff> {
+        if !handover && generation != 0 && generation < self.overrides_generation {
+            return None;
+        }
+        self.overrides_generation = if handover {
+            generation
+        } else {
+            self.overrides_generation.max(generation)
+        };
+        Some(self.set_overrides(overrides))
     }
 
     /// The live layer as it stands — the console reads it to mark the objects it
@@ -3978,7 +4008,8 @@ impl FleetCore {
 
         let mut signals =
             self.dispatch_allocations(&allocations, inputs, &mut dispatches, &mut unroutable);
-        self.judge_unroutable(&unroutable);
+        let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
+        self.judge_unroutable(&unroutable, &planned);
         signals.extend(self.watch_software_updates());
 
         TickDecision {
@@ -4918,13 +4949,28 @@ impl FleetCore {
     /// Raises [`ROUTE_UNAVAILABLE_CODE`] while any drive is held back for want of
     /// a route, logging each drive once when it starts waiting, and clears it when
     /// none is.
-    fn judge_unroutable(&mut self, held: &[(Uuid, PlanError)]) {
+    ///
+    /// A drive held earlier that this tick did not plan (`planned` = the tasks
+    /// allocated this tick) has found no route either, so it keeps waiting while
+    /// it is still pending; only a planned attempt, or the task leaving pending
+    /// (dispatched, cancelled, failed), takes it off.
+    fn judge_unroutable(&mut self, held: &[(Uuid, PlanError)], planned: &HashSet<Uuid>) {
         for (task, why) in held {
             if !self.unroutable.contains(task) {
                 tracing::warn!(%task, %why, "drive held: no route reaches its target");
             }
         }
-        self.unroutable = held.iter().map(|(task, _)| *task).collect();
+        let still_waiting: Vec<Uuid> = self
+            .unroutable
+            .iter()
+            .copied()
+            .filter(|task| !planned.contains(task) && self.waits_to_start(*task))
+            .collect();
+        self.unroutable = held
+            .iter()
+            .map(|(task, _)| *task)
+            .chain(still_waiting)
+            .collect();
         let now_ms = self.clock.sim_time_ms();
         let transition = if self.unroutable.is_empty() {
             self.alarms
@@ -4946,6 +4992,20 @@ impl FleetCore {
         if let Some(t) = transition {
             self.emit_alarm_transition(t);
         }
+    }
+
+    /// Whether `task_uuid` is a pending task of a running mission: work that will
+    /// still be offered for allocation. A cancelled mission can leave its
+    /// unstarted tasks pending; they wait for nothing.
+    fn waits_to_start(&self, task_uuid: Uuid) -> bool {
+        let task_id = TaskId::from_uuid(task_uuid);
+        self.missions.iter().any(|mission| {
+            mission.state() == MissionState::Running
+                && mission
+                    .dag()
+                    .task(task_id)
+                    .is_some_and(|task| task.state() == TaskState::Pending)
+        })
     }
 
     /// Plan a route for a freshly-allocated task (when a world is configured):
@@ -9391,10 +9451,50 @@ mod tests {
         assert!(alarm_up(&core));
         assert_eq!(core.missions().len(), 1, "the order was taken");
 
+        // A tick that does not plan the drive (its robot is out of the pool) has
+        // found no route either: the alarm stands.
+        let skipped = core.begin_tick(&[input(robot, 100.0, 0.0, false)]);
+        assert!(skipped.dispatches.is_empty());
+        assert!(alarm_up(&core), "the waiting drive still has no route");
+
         let sent = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
         assert_eq!(sent.dispatches.len(), 1);
         assert!(sent.dispatches[0].spec.parameters.contains_key("route"));
         assert!(!alarm_up(&core));
+    }
+
+    /// A held drive whose order is cancelled is no longer waiting, so the alarm
+    /// it raised goes with it even though no tick planned it again.
+    #[test]
+    fn a_cancelled_drive_held_for_a_route_clears_its_alarm() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        let links = graph.links().to_vec();
+        core.set_world(RouteGraph::from_nodes_and_links(nodes, &links), zones);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-RC",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: None,
+            },
+        ));
+        let robot = Uuid::new_v4();
+        let alarm_up = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)
+        };
+
+        core.begin_tick(&[input(robot, 100.0, 0.0, true)]);
+        assert!(alarm_up(&core));
+        host.cancel("MES-RC");
+        core.begin_tick(&[input(robot, 100.0, 0.0, false)]);
+        core.begin_tick(&[input(robot, 100.0, 0.0, false)]);
+        assert!(!alarm_up(&core), "nothing waits for a route any more");
     }
 
     // ── Job template expansion ──────────────────────────────────────────────

@@ -1026,6 +1026,18 @@ impl FleetRuntime {
         self.core.set_overrides(overrides)
     }
 
+    /// [`set_overrides`](Self::set_overrides) in send order: see
+    /// [`FleetCore::set_overrides_in_order`](crate::fleet_core::FleetCore::set_overrides_in_order).
+    pub fn set_overrides_in_order(
+        &mut self,
+        overrides: crate::overrides::Overrides,
+        generation: u64,
+        handover: bool,
+    ) -> Option<crate::overrides::OverrideDiff> {
+        self.core
+            .set_overrides_in_order(overrides, generation, handover)
+    }
+
     /// The live layer as it stands (ADR-068).
     #[must_use]
     pub fn overrides(&self) -> &crate::overrides::Overrides {

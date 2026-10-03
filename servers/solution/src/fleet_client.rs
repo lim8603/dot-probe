@@ -495,6 +495,7 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
         job_templates,
         payloads,
         overrides,
+        overrides_generation: u64::try_from(overrides_generation).unwrap_or(0),
     };
     fits_the_fleet(&request, probe_proto::fleet::MAX_MESSAGE_BYTES)?;
     connect(&endpoint)
@@ -721,13 +722,13 @@ async fn running_fleets(pool: &PgPool) -> Result<Vec<String>, String> {
 ///
 /// `mission_skeleton` steps map to order steps: a `Primitive` by its VDA5050
 /// action (the same words `ordersim_client` reads), a `PackRef` to a
-/// work-instruction step. Each step's `target` — a node id or a `{placeholder}`
-/// the order fills — rides through unchanged; the Fleet substitutes the order's
-/// bindings.
+/// work-instruction step. Each step's `target` — a node id, a port or a
+/// `{placeholder}` the order fills — rides through trimmed; the Fleet
+/// substitutes the order's bindings.
 ///
-/// ⚠ The `job_templates` entity validates the skeleton's structure only, so a
-/// step's `target` is read best-effort here. The skeleton's target/placeholder
-/// shape has no formal schema yet.
+/// ⚠ A row saved before the `job_templates` entity checked actions and targets
+/// can still hold a step the fleet cannot run; the promotion gate counts such a
+/// template, and the fleet does not install it.
 async fn job_template_configs(pool: &PgPool) -> Result<Vec<JobTemplateConfig>, String> {
     let rows: Vec<(Uuid, Value)> =
         sqlx::query_as("SELECT id, mission_skeleton FROM job_templates ORDER BY id")
@@ -772,7 +773,8 @@ async fn payload_deadline_configs(pool: &PgPool) -> Result<Vec<PayloadDeadline>,
 /// Map one `mission_skeleton` JSONB array to order steps. A step whose `kind`
 /// we cannot read is skipped, not delivered as a silent `Move`; a `Primitive`
 /// whose action the fleet does not run goes as an unspecified step, which the
-/// fleet refuses the template over rather than drive somewhere.
+/// fleet refuses the template over rather than drive somewhere. Action and
+/// target are trimmed, the way the save compared them.
 pub(crate) fn skeleton_steps(skeleton: &Value) -> Vec<OrderStep> {
     let Some(steps) = skeleton.as_array() else {
         return Vec::new();
@@ -784,7 +786,7 @@ pub(crate) fn skeleton_steps(skeleton: &Value) -> Vec<OrderStep> {
             let kind = match obj.get("kind").and_then(Value::as_str)? {
                 // A pack reference is executed as a work instruction at its target.
                 "PackRef" => StepKind::StepWorkInstruction,
-                "Primitive" => match obj.get("action").and_then(Value::as_str) {
+                "Primitive" => match obj.get("action").and_then(Value::as_str).map(str::trim) {
                     Some("pick") => StepKind::StepPick,
                     Some("drop") => StepKind::StepDrop,
                     Some("work_instruction") => StepKind::StepWorkInstruction,
@@ -797,6 +799,7 @@ pub(crate) fn skeleton_steps(skeleton: &Value) -> Vec<OrderStep> {
                 .get("target")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
+                .trim()
                 .to_owned();
             Some(OrderStep {
                 kind: kind as i32,
@@ -899,7 +902,10 @@ pub async fn sync_overrides(
     match sync_call(
         &endpoint,
         solution_id,
-        Snapshot::Overrides(OverrideSet { overrides }),
+        Snapshot::Overrides(OverrideSet {
+            overrides,
+            generation: u64::try_from(generation).unwrap_or(0),
+        }),
     )
     .await
     {
@@ -969,8 +975,34 @@ async fn send_sync(
 /// [`send_sync`] that also says whether the fleet was out of reach or refused.
 ///
 /// A call the transport gave up on (`Unavailable`, `DeadlineExceeded`) never
-/// reached the fleet's judgement, so it counts as unreachable.
+/// reached the fleet's judgement, so it counts as unreachable; so does one that
+/// took longer than [`SYNC_DEADLINE`]. The channel bounds only the connecting,
+/// and a fleet that takes the call but never answers would otherwise hold the
+/// caller, and the delivery worker's whole round with it, for good.
 async fn sync_call(
+    endpoint: &str,
+    solution_id: Uuid,
+    snapshot: Snapshot,
+) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
+    use crate::override_delivery::Failure;
+
+    tokio::time::timeout(
+        SYNC_DEADLINE,
+        sync_call_unbounded(endpoint, solution_id, snapshot),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err((
+            Failure::Unreachable,
+            format!("fleet did not answer SyncFleet within {SYNC_DEADLINE:?}"),
+        ))
+    })
+}
+
+/// How long one `SyncFleet` may take, connecting included.
+pub const SYNC_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn sync_call_unbounded(
     endpoint: &str,
     solution_id: Uuid,
     snapshot: Snapshot,
@@ -1126,6 +1158,7 @@ mod tests {
             job_templates: Vec::new(),
             payloads: Vec::new(),
             overrides: Vec::new(),
+            overrides_generation: 0,
         }
     }
 

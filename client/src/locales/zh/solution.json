@@ -2402,6 +2402,7 @@
   "server": {
     "gate": {
       "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
+      "job_templates_unusable_steps": "{{count}} 个作业模板含有调度无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则调度不会安装该模板",
       "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的调度 {{fleet}}",
       "live_fleet_default": "在默认调度（服务器设置）上运行",
       "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度"

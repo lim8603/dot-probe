@@ -243,7 +243,7 @@ pub enum Verdict {
 ///
 /// `first_claim` is when this server first saw a claim for the pair. A fresh pair
 /// gives its first lease to its main host; the backup gets it only once the main
-/// has stayed silent for [`MAIN_WAIT_LEASES`] lease lengths since then (the main
+/// has stayed silent for `MAIN_WAIT_LEASES` lease lengths since then (the main
 /// down when the pair first starts). After a restart of this server the wait
 /// starts over, which only delays the backup. See ADR-082.
 #[must_use]
