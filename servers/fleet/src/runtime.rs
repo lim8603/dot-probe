@@ -132,6 +132,9 @@ pub struct RobotReport {
     pub snapshot: RobotSnapshot,
     /// Consecutive task failures since the last success.
     pub consecutive_failures: u32,
+    /// When the robot was last heard, so a reader can judge its silence even
+    /// when the Actor stopped publishing.
+    pub heard_at: Option<Instant>,
 }
 
 /// A command the tick sends to a Robot Session Actor.
@@ -163,6 +166,7 @@ pub struct RobotActorHandle {
     report_rx: watch::Receiver<RobotReport>,
     command_tx: mpsc::Sender<Command>,
     join: JoinHandle<()>,
+    comms: Arc<CommsConfig>,
 }
 
 impl RobotActorHandle {
@@ -187,11 +191,16 @@ impl RobotActorHandle {
     /// The latest report this Actor published.
     ///
     /// A robot whose Actor has ended reads as silent: the report holds only the
-    /// last thing it said, and nothing will update it again.
+    /// last thing it said, and nothing will update it again. So does one not
+    /// heard for the offline threshold, judged here because an Actor stuck in a
+    /// port call never judges again.
     #[must_use]
     pub fn latest_report(&self) -> RobotReport {
         let mut report = self.report_rx.borrow().clone();
-        if self.join.is_finished() && report.snapshot.reported {
+        let quiet = report
+            .heard_at
+            .is_some_and(|heard| heard.elapsed() >= self.comms.offline_after());
+        if report.snapshot.reported && (self.join.is_finished() || quiet) {
             report.snapshot.silent = true;
         }
         report
@@ -381,6 +390,7 @@ impl RobotActor {
         let report = RobotReport {
             snapshot: self.session.snapshot().clone(),
             consecutive_failures: self.session.consecutive_failures(),
+            heard_at: self.session.last_heard(),
         };
         let _ = self.report_tx.send(report);
     }
@@ -1509,6 +1519,7 @@ impl FleetRuntime {
         let initial = RobotReport {
             snapshot: session.snapshot().clone(),
             consecutive_failures: session.consecutive_failures(),
+            heard_at: session.last_heard(),
         };
         let (report_tx, report_rx) = watch::channel(initial);
         let (command_tx, command_rx) = mpsc::channel(COMMAND_BUFFER);
@@ -1536,6 +1547,7 @@ impl FleetRuntime {
             report_rx,
             command_tx,
             join,
+            comms: Arc::clone(&self.comms),
         });
         robot_id
     }
@@ -3034,6 +3046,56 @@ mod tests {
             let tick = tokio::time::timeout(Duration::from_secs(3), runtime.tick()).await;
             assert!(tick.is_ok(), "tick {i} stalled on a wedged Actor");
         }
+
+        drop(release_tx);
+    }
+
+    /// An Actor stuck in a port call publishes nothing more, so its last report
+    /// would read as fresh forever. Past the threshold since the robot was last
+    /// heard it reads as silent: unavailable, with the comms alarm.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_wedged_actor_reads_silent_past_the_threshold() {
+        let robot_id = Uuid::new_v4();
+        let (state_tx, state_rx) = std::sync::mpsc::channel();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        state_tx
+            .send(probe_fleet_interface::RobotStateUpdated::new(
+                robot_id,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            ))
+            .unwrap();
+        let port = WedgedPort {
+            robot_id,
+            caps: nav_caps(),
+            state_rx: Mutex::new(Some(state_rx)),
+            event_rx: Mutex::new(Some(event_rx)),
+            release: Mutex::new(release_rx),
+            _state_tx: state_tx,
+            _event_tx: event_tx,
+        };
+
+        let mut runtime = runtime();
+        runtime.comms().set_unchecked(Duration::from_secs(1));
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        // The dispatch wedges the Actor inside the port while the robot is fresh.
+        runtime.tick().await;
+        assert!(!runtime.handles[0].latest_report().snapshot.silent);
+
+        tokio::time::sleep(Duration::from_millis(1_300)).await;
+        assert!(!runtime.handles[0].join.is_finished(), "wedged, not ended");
+        assert!(runtime.handles[0].latest_report().snapshot.silent);
+        runtime.tick().await;
+        assert!(
+            runtime
+                .active_alarms()
+                .any(|a| a.code.as_str() == "robot_comms_lost")
+        );
 
         drop(release_tx);
     }

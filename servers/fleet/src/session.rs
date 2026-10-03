@@ -125,6 +125,12 @@ impl RobotSession {
         self.consecutive_failures = 0;
     }
 
+    /// When a state report last came in, on the monotonic clock.
+    #[must_use]
+    pub fn last_heard(&self) -> Option<Instant> {
+        self.last_heard
+    }
+
     /// Marks the snapshot silent when this robot has reported before and nothing
     /// has come for `offline_after` since, or its report channel closed. The next
     /// report clears it in [`reconcile`](Self::reconcile).

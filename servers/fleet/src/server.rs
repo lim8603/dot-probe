@@ -14,11 +14,15 @@
 //!
 //! [`FleetRuntime`]: crate::runtime::FleetRuntime
 
+use std::sync::Arc;
+use std::time::Instant;
+
 use uuid::Uuid;
 
 use probe_fleet_interface::TaskSpec;
 use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, TrafficContext, TrafficDecision};
 
+use crate::comms_config::CommsConfig;
 use crate::fleet_core::{FleetCore, RobotInput};
 use crate::mission::Mission;
 use crate::session::RobotSession;
@@ -30,6 +34,7 @@ pub use crate::fleet_core::{DEFAULT_TICK_DT_MS, TickReport};
 pub struct FleetServer {
     core: FleetCore,
     supervisor: RobotSupervisor,
+    comms: Arc<CommsConfig>,
 }
 
 impl std::fmt::Debug for FleetServer {
@@ -53,6 +58,7 @@ impl FleetServer {
         Self {
             core: FleetCore::new(scheduler, planner, traffic),
             supervisor: RobotSupervisor::default(),
+            comms: Arc::new(CommsConfig::default()),
         }
     }
 
@@ -105,6 +111,12 @@ impl FleetServer {
     #[must_use]
     pub fn supervisor(&self) -> &RobotSupervisor {
         &self.supervisor
+    }
+
+    /// The offline threshold the tick judges silence by.
+    #[must_use]
+    pub fn comms(&self) -> Arc<CommsConfig> {
+        Arc::clone(&self.comms)
     }
 
     /// Active missions.
@@ -161,12 +173,14 @@ impl FleetServer {
     /// Reconcile → Gather → Decide(allocate) → Dispatch → complete missions.
     pub fn tick(&mut self) -> TickReport {
         let threshold = self.supervisor.circuit_breaker_threshold();
+        let offline_after = self.comms.offline_after();
         let inputs: Vec<RobotInput> = self
             .supervisor
             .sessions_mut()
             .iter_mut()
             .map(|session| {
                 let task_events = session.reconcile();
+                session.judge_silence(Instant::now(), offline_after);
                 let snapshot = session.snapshot();
                 RobotInput {
                     robot_id: session.robot_id(),
@@ -343,6 +357,32 @@ mod tests {
         let task_uuid = task.id().as_uuid();
         let dag = TaskDag::new(vec![task]).unwrap();
         (Mission::new(MissionSpec::new("m"), dag), task_uuid)
+    }
+
+    /// A robot whose report channel closed reads as silent on the next tick,
+    /// so it takes no new work: the same rule the async runtime applies.
+    #[test]
+    fn a_closed_report_channel_reads_silent_on_the_next_tick() {
+        let robot = Uuid::new_v4();
+        let (port, handles) = scripted_port(robot, nav_caps());
+        let mut fleet = fleet();
+        fleet.register_robot(RobotSession::new(Box::new(port)));
+        handles.state_tx.send(idle_state(robot)).unwrap();
+        fleet.tick();
+        assert!(
+            fleet
+                .supervisor()
+                .session(robot)
+                .unwrap()
+                .snapshot()
+                .is_available()
+        );
+
+        drop(handles);
+        fleet.tick();
+        let snapshot = fleet.supervisor().session(robot).unwrap().snapshot();
+        assert!(snapshot.silent);
+        assert!(!snapshot.is_available());
     }
 
     #[test]
