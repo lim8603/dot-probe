@@ -57,9 +57,9 @@ struct ReservationRow {
 
 impl ReservationRow {
     /// The stored jsonb steps as the wire wants them. Unknown kinds cannot
-    /// occur — the write path validates against the closed vocabulary — but a
-    /// row predating a vocabulary change folds to `move` the same way the
-    /// simulator itself does.
+    /// occur — the write path validates against the closed vocabulary — and a
+    /// row predating a vocabulary change goes as an unspecified step, which the
+    /// fleet refuses, rather than as a drive nobody asked for.
     fn wire_steps(&self) -> Vec<OrderStep> {
         self.steps
             .as_array()
@@ -71,7 +71,8 @@ impl ReservationRow {
                             Some("pick") => StepKind::StepPick,
                             Some("drop") => StepKind::StepDrop,
                             Some("work_instruction") => StepKind::StepWorkInstruction,
-                            _ => StepKind::StepMove,
+                            Some("move") => StepKind::StepMove,
+                            _ => StepKind::Unspecified,
                         } as i32,
                         target: s
                             .get("target")

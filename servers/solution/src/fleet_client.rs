@@ -690,7 +690,9 @@ async fn payload_deadline_configs(pool: &PgPool) -> Result<Vec<PayloadDeadline>,
 }
 
 /// Map one `mission_skeleton` JSONB array to order steps. A step whose `kind`
-/// we cannot read is skipped, not delivered as a silent `Move`.
+/// we cannot read is skipped, not delivered as a silent `Move`; a `Primitive`
+/// whose action the fleet does not run goes as an unspecified step, which the
+/// fleet refuses the template over rather than drive somewhere.
 pub(crate) fn skeleton_steps(skeleton: &Value) -> Vec<OrderStep> {
     let Some(steps) = skeleton.as_array() else {
         return Vec::new();
@@ -706,8 +708,8 @@ pub(crate) fn skeleton_steps(skeleton: &Value) -> Vec<OrderStep> {
                     Some("pick") => StepKind::StepPick,
                     Some("drop") => StepKind::StepDrop,
                     Some("work_instruction") => StepKind::StepWorkInstruction,
-                    // Arriving is the step — anything else is a move to the target.
-                    _ => StepKind::StepMove,
+                    Some("move" | "navigate") => StepKind::StepMove,
+                    _ => StepKind::Unspecified,
                 },
                 _ => return None,
             };
@@ -1157,6 +1159,19 @@ mod tests {
         let steps = skeleton_steps(&skeleton);
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].target, "A");
+    }
+
+    /// An action the fleet does not run is not turned into a drive: it goes as
+    /// an unspecified step, which the fleet refuses the template over.
+    #[test]
+    fn an_unknown_action_is_not_sent_as_a_move() {
+        let skeleton = serde_json::json!([
+            { "kind": "Primitive", "action": "navigate", "target": "A" },
+            { "kind": "Primitive", "action": "place", "target": "B" },
+        ]);
+        let steps = skeleton_steps(&skeleton);
+        assert_eq!(steps[0].kind, StepKind::StepMove as i32);
+        assert_eq!(steps[1].kind, StepKind::Unspecified as i32);
     }
 
     /// The same unit assigned twice is one declaration, not two.

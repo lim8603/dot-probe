@@ -1791,6 +1791,15 @@ struct LayoutVerdict {
 /// the roster, the chargers, the swap stations' spares, the declared payloads,
 /// the route graph's finer defects, the wait spots, the ports, the declared job
 /// templates' targets, and whether the loaded robots fit the drawing.
+/// Whether the site's `order_targets` option lets a port's label stand for the
+/// port: anything but `id`, the fleet's default being `auto`.
+fn labels_name_ports(policy: Option<&Value>) -> bool {
+    policy
+        .and_then(|p| p.get("order_targets"))
+        .and_then(Value::as_str)
+        != Some("id")
+}
+
 async fn field_checks(
     state: &AppState,
     current: &Solution,
@@ -1817,6 +1826,7 @@ async fn field_checks(
         payloads_missing,
         models: &models,
         swap_stations: &swap_stations,
+        labels_name_ports: labels_name_ports(current.policy_json.as_ref()),
     });
     // The assigned models' envelopes, loaded with what the solution declares it
     // carries, against the drawing, with the pinned background's walls for lane

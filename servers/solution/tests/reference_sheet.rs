@@ -93,7 +93,7 @@ async fn seed(fx: &Fixture) -> Seed {
             "name": name("rs-milkrun"),
             "mission_skeleton": [
                 { "kind": "Primitive", "action": "pick", "target": "{from_port}" },
-                { "kind": "Primitive", "action": "place", "target": "{to_port}" },
+                { "kind": "Primitive", "action": "drop", "target": "{to_port}" },
                 { "kind": "Primitive", "action": "pick", "target": "{from_port}" }
             ]
         })),

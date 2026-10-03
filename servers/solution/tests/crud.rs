@@ -497,7 +497,7 @@ async fn job_template_lifecycle_and_skeleton_validation() {
             "name": "pick-and-place",
             "description": "Sample mission skeleton",
             "mission_skeleton": [
-                { "kind": "Primitive", "action": "navigate", "params": { "to": "A1" } },
+                { "kind": "Primitive", "action": "navigate", "target": "A1", "params": { "to": "A1" } },
                 { "kind": "PackRef", "pack_id": pack_ref }
             ]
         })),

@@ -35,6 +35,9 @@ pub(crate) struct Inputs<'a> {
     pub models: &'a [AssignedModel],
     /// Enabled swap-station placements in the overlay.
     pub swap_stations: &'a [SwapStation],
+    /// Whether an order may name a port by its label: the site's
+    /// `order_targets` option is not `id`.
+    pub labels_name_ports: bool,
 }
 
 /// One declared payload type, in metres (`payloads` row).
@@ -119,7 +122,11 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             out.push(port_reachable(&layout));
             out.push(wait_nodes_enough(&layout, robots));
             out.push(rf_port_has_protocol(&layout));
-            out.push(instruction_targets_resolve(&layout, inputs.skeletons));
+            out.push(instruction_targets_resolve(
+                &layout,
+                inputs.skeletons,
+                inputs.labels_name_ports,
+            ));
         }
     }
     out
@@ -739,7 +746,11 @@ fn job_templates_have_steps(skeletons: &[(String, Value)]) -> CheckResult {
 /// A job template step's literal `target` has to be something in this layout:
 /// a node id, a port id or a port alias. `{placeholder}` targets are filled by the
 /// order and are not judged here.
-fn instruction_targets_resolve(layout: &Layout<'_>, skeletons: &[(String, Value)]) -> CheckResult {
+fn instruction_targets_resolve(
+    layout: &Layout<'_>,
+    skeletons: &[(String, Value)],
+    labels: bool,
+) -> CheckResult {
     let mut unresolved = Vec::new();
     for (name, skeleton) in skeletons {
         let Some(steps) = skeleton.as_array() else {
@@ -753,7 +764,7 @@ fn instruction_targets_resolve(layout: &Layout<'_>, skeletons: &[(String, Value)
             if target.is_empty() || target.contains('{') {
                 continue;
             }
-            if !layout.names(target) {
+            if !layout.names(target, labels) {
                 unresolved.push(format!("「{name}」 {}단계 → {target}", i + 1));
             }
         }
@@ -764,22 +775,36 @@ fn instruction_targets_resolve(layout: &Layout<'_>, skeletons: &[(String, Value)
         CheckResult::failed(
             cat::INSTRUCTION_TARGETS_RESOLVE,
             format!(
-                "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {}개: {} — 노드 id · 포트 id · 포트 별칭 중 하나여야 합니다",
+                "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {}개: {} — {}",
                 unresolved.len(),
-                summarise(&unresolved)
+                summarise(&unresolved),
+                if labels {
+                    "노드 id · 포트 id · 포트 별칭 중 하나여야 합니다"
+                } else {
+                    "노드 id · 포트 id 중 하나여야 합니다(현장 옵션 order_targets = id)"
+                }
             ),
         )
     }
 }
 
 impl Layout<'_> {
-    /// Whether `target` names an enabled node, or an enabled port by id or alias.
-    fn names(&self, target: &str) -> bool {
+    /// Whether `target` names an enabled node, or an enabled port by id or, when
+    /// `labels` is set, by the label exactly one port carries (the fleet reads a
+    /// label two ports carry as nothing).
+    fn names(&self, target: &str, labels: bool) -> bool {
         self.nodes.contains_key(target)
-            || self.ports.iter().any(|p| {
-                p.get("id").and_then(Value::as_str) == Some(target)
-                    || p.get("label").and_then(Value::as_str) == Some(target)
-            })
+            || self
+                .ports
+                .iter()
+                .any(|p| p.get("id").and_then(Value::as_str) == Some(target))
+            || (labels
+                && self
+                    .ports
+                    .iter()
+                    .filter(|p| p.get("label").and_then(Value::as_str) == Some(target))
+                    .count()
+                    == 1)
     }
 }
 
@@ -826,6 +851,7 @@ mod tests {
             payloads_missing: 0,
             models: &[model("amr", 1)],
             swap_stations: &[station(Some(1))],
+            labels_name_ports: true,
         })
     }
 
@@ -882,6 +908,7 @@ mod tests {
             payloads_missing: 0,
             models,
             swap_stations: stations,
+            labels_name_ports: true,
         })
         .into_iter()
         .find(|c| c.key == cat::BATTERY_SWAP_ENOUGH)
@@ -947,6 +974,7 @@ mod tests {
             payloads_missing: 0,
             models,
             swap_stations: &[],
+            labels_name_ports: true,
         });
         checks
             .into_iter()
@@ -1018,6 +1046,7 @@ mod tests {
             payloads_missing: 0,
             models: &[],
             swap_stations: &[],
+            labels_name_ports: true,
         });
         assert_eq!(status(&short, cat::CHARGERS_ENOUGH), CheckStatus::Failed);
         assert!(detail(&short, cat::CHARGERS_ENOUGH).contains("1대 < 필요 2대"));
@@ -1031,6 +1060,7 @@ mod tests {
             payloads_missing: 0,
             models: &[],
             swap_stations: &[],
+            labels_name_ports: true,
         });
         assert_eq!(status(&enough, cat::CHARGERS_ENOUGH), CheckStatus::Passed);
         assert_eq!(
@@ -1197,6 +1227,7 @@ mod tests {
             payloads_missing: 0,
             models: &[],
             swap_stations: &[],
+            labels_name_ports: true,
         });
         assert_eq!(
             status(&checks, cat::INSTRUCTION_TARGETS_RESOLVE),
@@ -1205,6 +1236,40 @@ mod tests {
         let d = detail(&checks, cat::INSTRUCTION_TARGETS_RESOLVE);
         assert!(d.contains("「inbound」 4단계 → N-99"), "{d}");
         assert!(!d.contains("3단계"), "{d}");
+    }
+
+    /// A port's label stands for it only where the site lets an order use
+    /// labels, and only when one port carries it — the fleet reads it the same way.
+    #[test]
+    fn a_port_label_resolves_only_under_label_naming_and_only_when_unique() {
+        let judge = |overlay: &Value, labels: bool| {
+            let skeletons = vec![(
+                "inbound".to_owned(),
+                json!([{ "kind": "Primitive", "action": "pick", "target": "inbound" }]),
+            )];
+            let checks = evaluate(&Inputs {
+                assignments: &roster(1),
+                overlay: Some(overlay),
+                charger_count: 1,
+                charger_ratio: 0.3,
+                skeletons: &skeletons,
+                payloads: &[],
+                payloads_missing: 0,
+                models: &[],
+                swap_stations: &[],
+                labels_name_ports: labels,
+            });
+            status(&checks, cat::INSTRUCTION_TARGETS_RESOLVE)
+        };
+        let overlay = square();
+        assert_eq!(judge(&overlay, true), CheckStatus::Passed);
+        assert_eq!(judge(&overlay, false), CheckStatus::Failed);
+        let mut twice = square();
+        twice["ports"] = json!([
+            { "id": "P1", "label": "inbound", "node_id": "b" },
+            { "id": "P2", "label": "inbound", "node_id": "b" }
+        ]);
+        assert_eq!(judge(&twice, true), CheckStatus::Failed);
     }
 
     #[test]

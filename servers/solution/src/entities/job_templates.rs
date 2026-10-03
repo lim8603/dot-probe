@@ -114,12 +114,18 @@ pub struct UpsertJobTemplate {
 }
 
 /// Structural check of `mission_skeleton`: an array whose steps each carry a
-/// valid `kind`. `Primitive` needs a non-empty `action`, `PackRef` a UUID
-/// `pack_id`. A placeholder in a step's `target` must have a name — an empty
+/// valid `kind`. `Primitive` needs an action from [`PRIMITIVE_ACTIONS`] and a
+/// target, `PackRef` a UUID `pack_id`. The fleet runs only those actions, so an
+/// unknown one is refused here rather than run as something else. A placeholder in a step's `target` must have a name — an empty
 /// `{}` could never be filled, so every order using it would be refused.
 ///
 /// # Errors
 /// [`ApiError::Validation`] (422) on the first violation.
+/// The actions a `Primitive` step may take: the fleet's step kinds, `move` and
+/// `navigate` both meaning a drive (ADR-037).
+pub(crate) const PRIMITIVE_ACTIONS: [&str; 5] =
+    ["move", "navigate", "pick", "drop", "work_instruction"];
+
 fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
     let steps = skeleton
         .as_array()
@@ -131,9 +137,16 @@ fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
         match obj.get("kind").and_then(Value::as_str) {
             Some("Primitive") => {
                 let action = obj.get("action").and_then(Value::as_str).unwrap_or("");
-                if action.trim().is_empty() {
+                if !PRIMITIVE_ACTIONS.contains(&action.trim()) {
                     return Err(ApiError::Validation(format!(
-                        "step {i} (Primitive) requires a non-empty action"
+                        "step {i} (Primitive) action must be one of {}",
+                        PRIMITIVE_ACTIONS.join(" | ")
+                    )));
+                }
+                let target = obj.get("target").and_then(Value::as_str).unwrap_or("");
+                if target.trim().is_empty() {
+                    return Err(ApiError::Validation(format!(
+                        "step {i} (Primitive) requires a target"
                     )));
                 }
             }
@@ -541,5 +554,21 @@ mod tests {
             { "kind": "Primitive", "action": "pick", "target": "{station}" },
         ]);
         assert!(validate_skeleton(&skeleton).is_ok());
+    }
+
+    /// The fleet runs only its own step kinds: an action outside them, or a
+    /// step with nowhere to go, would otherwise run as something else.
+    #[test]
+    fn a_primitive_needs_a_known_action_and_a_target() {
+        for action in PRIMITIVE_ACTIONS {
+            let skeleton = json!([{ "kind": "Primitive", "action": action, "target": "N-1" }]);
+            assert!(validate_skeleton(&skeleton).is_ok(), "{action}");
+        }
+        let unknown = json!([{ "kind": "Primitive", "action": "place", "target": "N-1" }]);
+        assert!(validate_skeleton(&unknown).is_err());
+        let nowhere = json!([{ "kind": "Primitive", "action": "pick" }]);
+        assert!(validate_skeleton(&nowhere).is_err());
+        let blank = json!([{ "kind": "Primitive", "action": "pick", "target": " " }]);
+        assert!(validate_skeleton(&blank).is_err());
     }
 }
