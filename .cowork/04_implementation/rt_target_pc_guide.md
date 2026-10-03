@@ -232,6 +232,17 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 - **부하에서는 99.9 % 까지 좋지만 꼬리가 예산을 넘는다.** 200 µs 를 넘은 표본은 CPU 마다 약 3 개로 거의 같다 — **10 분 동안 약 세 번, 모든 CPU 가 동시에 0.5~2 ms 멈췄다**는 뜻이다. 한 코어의 문제가 아니라 시스템 전체가 멈추는 사건이다. 후보 = 펌웨어 · 하드웨어 개입(SMI 등) · 전원 · 클럭 전환 · 부하 도구 자체의 시작과 끝(대용량 메모리 매핑 · 해제). 원인은 §6 에서 추적한다.
 - 판정: 튜닝 전 상태로는 **안전 주기 예산(500 µs)을 넘는다.** §6 의 첫 일은 이 동시 정지의 원인 찾기다.
 
+**비교 측정 — Deskflow 를 끄고 부하만 10 분 (2026-10-03 09:56).** 첫 본 측정 동안 Windows 에서 쓰는 Deskflow(키보드 · 마우스 공유) 포인터가 이 PC 로 한두 번 넘어왔다(Master). 원자료 = `~/rt-baseline/2026-10-03-load-no-deskflow/`.
+
+| 조건 | 99.9 % (CPU 별) | 최대 (CPU 별) | 200 µs 초과 |
+|---|---|---|---|
+| 부하 · Deskflow 켬 (첫 측정) | 16~23 µs | 977~2095 µs — **16 CPU 모두** | CPU 마다 약 3 (동시) |
+| 부하 · Deskflow 끔 | 16~27 µs | 14 CPU 는 42~112 µs · **CPU 7 = 3982 µs · CPU 13 = 4289 µs** | CPU 7 에 4 · CPU 13 에 1 (따로따로) |
+
+- **모든 CPU 가 동시에 멈추는 사건은 사라졌다.** 포인터가 넘어오면 GNOME 이 커서를 다시 그리고 내장 GPU 드라이버가 움직인다 — 이 경로와 관련이 있어 보인다. 측정 한 번씩이라 단정하지는 않는다.
+- **대신 한 CPU 만 수 ms 멈추는 사건이 따로 있다**(최대 4.3 ms). 크기로는 첫 측정보다 나쁘다. 한 CPU 에서 `SCHED_FIFO` 95 를 밀어낼 수 있는 것은 그 CPU 의 `migration` 스레드(99)와 선점을 막는 커널 구간뿐이다 — 원인은 추적으로 찾는다(§6).
+- 측정 뒤 Deskflow 는 원래 환경(Wayland 세션 변수)으로 다시 띄웠다.
+
 ---
 
 ## 6. 실시간 튜닝 📋
@@ -246,6 +257,12 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 | `osnoise` · `timerlat` 트레이서(`rtla`) | 커널 안에서 실시간 스레드를 막은 것(IRQ · 소프트 IRQ · 다른 스레드)과 그 순간의 스택 |
 | `cyclictest --breaktrace` | 문턱을 넘는 순간 추적을 멈춰 그 직전 사건을 남긴다 |
 | 부하 나눠 걸기 | `stress-ng` 의 CPU · 메모리 · 디스크 · 소켓을 하나씩 — 어느 부하에서 생기는지 |
+
+추적 스크립트 = [`deploy/rt-target/trace-latency.sh`](../../deploy/rt-target/trace-latency.sh) — tracefs 를 쓰므로 `sudo` 로 돈다. ① 부하 없이 `rtla hwnoise` 5 분 ② §5 와 같은 부하를 건 채 `rtla timerlat` 자동 분석 — 문턱(기본 300 µs)을 넘는 첫 사건에서 멈추고 그 원인(IRQ · 스레드 · 스택)을 적는다. 최대 30 분.
+
+```powershell
+ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-baseline/<날짜>-trace"
+```
 
 | 대상 | 후보 | 메모 |
 |---|---|---|
