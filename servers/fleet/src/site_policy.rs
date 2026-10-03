@@ -1,7 +1,7 @@
-//! The site's options a solution sets in `InitFleet.policy_json` (TASK-169).
+//! The site's options a solution sets in `InitFleet.policy_json`.
 //!
-//! The document is the solution's policy as a whole; this reads the part the
-//! fleet acts on today, the `payload_hold` object. Keys it does not know are
+//! The document is the solution's policy as a whole; this reads the parts the
+//! fleet acts on today, the `payload_hold` object and `order_targets`. Keys it does not know are
 //! ignored and a missing key keeps its default, so other consumers can grow the
 //! document without the fleet refusing it. A known key with a value outside its
 //! vocabulary refuses the hand-over: a typo must not quietly run the site on a
@@ -34,7 +34,22 @@ pub enum HeldOnStop {
     Wait,
 }
 
-/// The site's payload-hold options.
+/// What an order may call a place by: the contract with the upstream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetNaming {
+    /// Node ids and port ids only.
+    Id,
+    /// An id first; otherwise the label of the one port that carries it.
+    ///
+    /// A label is a display name anyone editing the layout can change. Swap the
+    /// labels of two ports and an order naming one of them goes to the other
+    /// without a word, so a site wired to an MES contracts on ids.
+    #[default]
+    Auto,
+}
+
+/// The site's options the fleet acts on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct SitePolicy {
@@ -44,12 +59,18 @@ pub struct SitePolicy {
     pub exception_report: ExceptionReport,
     /// See [`HeldOnStop`].
     pub on_stop: HeldOnStop,
+    /// See [`TargetNaming`]. A top-level key of the document, not part of
+    /// `payload_hold`.
+    #[serde(skip)]
+    pub order_targets: TargetNaming,
 }
 
 #[derive(Deserialize)]
 struct Document {
     #[serde(default)]
     payload_hold: SitePolicy,
+    #[serde(default)]
+    order_targets: TargetNaming,
 }
 
 impl SitePolicy {
@@ -64,7 +85,10 @@ impl SitePolicy {
             return Ok(Self::default());
         }
         serde_json::from_str::<Document>(raw)
-            .map(|doc| doc.payload_hold)
+            .map(|doc| SitePolicy {
+                order_targets: doc.order_targets,
+                ..doc.payload_hold
+            })
             .map_err(|e| format!("policy_json: {e}"))
     }
 }
@@ -79,6 +103,7 @@ mod tests {
             min_grade: EvidenceGrade::L2,
             exception_report: ExceptionReport::Silent,
             on_stop: HeldOnStop::Inherit,
+            order_targets: TargetNaming::Auto,
         };
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
@@ -93,6 +118,7 @@ mod tests {
         let policy = SitePolicy::parse(
             r#"{
                 "planner": "astar",
+                "order_targets": "id",
                 "payload_hold": {
                     "min_grade": "L3",
                     "exception_report": "notify",
@@ -108,6 +134,7 @@ mod tests {
                 min_grade: EvidenceGrade::L3,
                 exception_report: ExceptionReport::Notify,
                 on_stop: HeldOnStop::Wait,
+                order_targets: TargetNaming::Id,
             }
         );
     }
@@ -117,6 +144,7 @@ mod tests {
         let err = SitePolicy::parse(r#"{"payload_hold": {"min_grade": "L4"}}"#).unwrap_err();
         assert!(err.contains("policy_json"), "{err}");
         assert!(SitePolicy::parse(r#"{"payload_hold": {"on_stop": "linger"}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"order_targets": "label"}"#).is_err());
         assert!(SitePolicy::parse("[1, 2]").is_err());
     }
 }

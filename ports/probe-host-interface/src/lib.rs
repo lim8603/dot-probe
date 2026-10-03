@@ -47,7 +47,8 @@ pub enum HostStepKind {
 #[non_exhaustive]
 pub struct HostOrderStep {
     pub kind: HostStepKind,
-    /// Route-node or zone id.
+    /// A route node id or a port id; under the site's `auto` naming also a
+    /// port label, which admission rewrites to the port's id.
     pub target: String,
 }
 

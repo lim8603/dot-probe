@@ -55,7 +55,7 @@ use crate::payload_hold::{
     Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
-use crate::site_policy::{ExceptionReport, HeldOnStop, SitePolicy};
+use crate::site_policy::{ExceptionReport, HeldOnStop, SitePolicy, TargetNaming};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
 
@@ -242,6 +242,39 @@ impl WorldContext {
         self.ports.node_of(place)
     }
 
+    /// The route node a robot stands on for `place`, if it can stand there now: a
+    /// node that is on, or the contact node of a usable port. `None` for anything
+    /// else — a zone, a typo, a place switched off.
+    #[must_use]
+    pub fn place_node<'a>(&'a self, place: &'a str) -> Option<&'a str> {
+        let node = self.ports.node_of(place);
+        self.graph.get_node(node).map(|_| node)
+    }
+
+    /// The name an order carries `place` by under `naming`.
+    ///
+    /// An id the site has, node or port, switched on or not, stays as written.
+    /// Under [`TargetNaming::Auto`] a label exactly one port carries becomes that
+    /// port's id; a label on two ports says nothing about which, so it stays as
+    /// written and admission refuses it like any unknown place.
+    #[must_use]
+    pub fn canonical_place<'a>(&'a self, place: &'a str, naming: TargetNaming) -> &'a str {
+        let is_id = self.design.graph.get_node(place).is_some()
+            || self.design.ports.iter().any(|p| p.id == place);
+        if is_id || naming == TargetNaming::Id {
+            return place;
+        }
+        let mut carrying = self
+            .design
+            .ports
+            .iter()
+            .filter(|p| p.label.as_deref() == Some(place));
+        match (carrying.next(), carrying.next()) {
+            (Some(port), None) => &port.id,
+            _ => place,
+        }
+    }
+
     /// The port index, for handing to [`plan_missions`].
     #[must_use]
     pub fn ports(&self) -> &PortMap {
@@ -396,6 +429,13 @@ const COMMS_LOST_CODE: &str = "robot_comms_lost";
 
 /// Alarm code of an order ledger that is not taking writes. See ADR-077.
 pub const LEDGER_STALLED_CODE: &str = "fleet_ledger_stalled";
+
+/// Alarm code standing while a drive is held back because no route reaches its
+/// target from where its robot is. Admission found a route, so the world has
+/// changed since (a node or link switched off) or the robot starts where none
+/// begins; the drive is planned again every tick rather than failed, so the
+/// order is not lost to something that may pass.
+pub const ROUTE_UNAVAILABLE_CODE: &str = "fleet_route_unavailable";
 
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
@@ -862,6 +902,9 @@ pub struct FleetCore {
     /// parked for an update is announced once, not every tick its hold task waits
     /// to be confirmed. Keyed on the hold task's uuid.
     signaled_holds: HashSet<Uuid>,
+    /// Drives held back last tick for want of a route, so each is logged once
+    /// when it starts waiting.
+    unroutable: HashSet<Uuid>,
     /// Orders accepted from the upstream system and their link to missions.
     orders: OrderManager,
     /// Job templates a `JobTemplate` order expands into.
@@ -1028,6 +1071,7 @@ impl FleetCore {
             site: SitePolicy::default(),
             stop_waits_on_held: false,
             signaled_holds: HashSet::new(),
+            unroutable: HashSet::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
             payload_deadlines: PayloadDeadlines::new(),
@@ -2406,11 +2450,15 @@ impl FleetCore {
                 }
             }
         }
-        if let Err(reason) = self.admit(&host_order, inputs) {
+        // Admission, planning and the actions all read the places by the names the
+        // site knows them by; a refusal keeps the order as the upstream wrote it.
+        let named = self.with_canonical_places(&host_order);
+        if let Err(reason) = self.admit(&named, inputs) {
             // Reject before building anything: the ledger records only the intent
             // (no steps, no pin).
             return self.reject_order(source, &host_order, reason);
         }
+        host_order = named;
         // A software update is one independent mission per robot (Order:Mission 1:N),
         // each driving its robot to the nearest service point and holding it there.
         // The general path that expands transport steps cannot build that shape, so it
@@ -2684,6 +2732,53 @@ impl FleetCore {
         self.world.is_some() && !self.stopping && !self.awaiting_handover && !inputs.is_empty()
     }
 
+    /// `order` with every place it names written by the id the site knows it by,
+    /// under the site's `order_targets` option.
+    fn with_canonical_places(&self, order: &HostOrder) -> HostOrder {
+        let mut order = order.clone();
+        let Some(world) = self.world.as_ref() else {
+            return order;
+        };
+        let naming = self.site.order_targets;
+        let name = |place: &str| world.canonical_place(place, naming).to_owned();
+        match &mut order.intent {
+            OrderIntent::Transport {
+                origin,
+                destination,
+                ..
+            } => {
+                *origin = name(origin.as_str());
+                *destination = name(destination.as_str());
+            }
+            OrderIntent::Move { destination, .. } => *destination = name(destination.as_str()),
+            _ => {}
+        }
+        for step in &mut order.steps {
+            step.target = name(step.target.as_str());
+        }
+        order
+    }
+
+    /// The places of `steps` must all be somewhere a robot can stand now, and
+    /// each must be reachable from the one before it: the order runs them in
+    /// sequence. Every place is asked before any route, the verdicts' order.
+    fn judge_step_places(
+        world: &WorldContext,
+        steps: &[probe_host_interface::HostOrderStep],
+    ) -> Result<(), RejectionReason> {
+        let nodes = steps
+            .iter()
+            .map(|step| world.place_node(&step.target))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(RejectionReason::DestinationUnavailable)?;
+        for leg in nodes.windows(2) {
+            if leg[0] != leg[1] && world.graph.shortest_path(leg[0], leg[1]).is_err() {
+                return Err(RejectionReason::NoRoute);
+            }
+        }
+        Ok(())
+    }
+
     fn admit(&self, order: &HostOrder, inputs: &[RobotInput]) -> Result<(), RejectionReason> {
         let Some(world) = self.world.as_ref().filter(|_| self.ready_to_judge(inputs)) else {
             return Err(RejectionReason::FleetNotReady);
@@ -2704,29 +2799,33 @@ impl FleetCore {
         // resolves to the contact node the robot stands on — routing stays node to
         // node either way.
         //
-        // Each kind asks something different. A transport needs both ends and a
-        // route between them, but a move has **one destination** — with no origin
-        // there is nothing to ask "no route" about (the robot starts from wherever
-        // it is now).
+        // Steps, when the order has them, are what runs — the intent's endpoints
+        // are not — so they are what is judged; a job template reaches here already
+        // expanded into steps. Without steps each kind asks something different. A
+        // transport needs both ends and a route between them, but a move has **one
+        // destination** — with no origin there is nothing to ask "no route" about
+        // (the robot starts from wherever it is now).
+        let judged_by_steps = !order.steps.is_empty();
+        if judged_by_steps {
+            Self::judge_step_places(world, &order.steps)?;
+        }
         match &order.intent {
             OrderIntent::Transport {
                 origin,
                 destination,
                 ..
-            } => {
-                let origin = world.node_of(origin);
-                let destination = world.node_of(destination);
-                if world.graph.get_node(origin).is_none()
-                    || world.graph.get_node(destination).is_none()
-                {
+            } if !judged_by_steps => {
+                let (Some(origin), Some(destination)) =
+                    (world.place_node(origin), world.place_node(destination))
+                else {
                     return Err(RejectionReason::DestinationUnavailable);
-                }
+                };
                 if world.graph.shortest_path(origin, destination).is_err() {
                     return Err(RejectionReason::NoRoute);
                 }
             }
             OrderIntent::Move { destination, robot } => {
-                if world.graph.get_node(world.node_of(destination)).is_none() {
+                if !judged_by_steps && world.place_node(destination).is_none() {
                     return Err(RejectionReason::DestinationUnavailable);
                 }
                 // A named robot that is not in the fleet is refused. Silently handing the
@@ -2745,9 +2844,7 @@ impl FleetCore {
                 // uses builds the missions, so the verdict and the build cannot disagree.
                 Self::resolve_sw_update_targets(world, robots, inputs)?;
             }
-            // A job template's destinations are not in the order (the template holds
-            // the steps), so there is nothing to ask here; that judgement is made when
-            // the template is expanded.
+            // A transport with steps and a job template were judged on their steps above.
             _ => {}
         }
         // One robot must field all of it, not one each: a mission's legs cannot
@@ -3825,30 +3922,7 @@ impl FleetCore {
         };
         allocations.extend(self.scheduler.allocate(&context));
 
-        let mut signals = Vec::new();
-        for allocation in &allocations {
-            if let Some(spec) = self.pending_task_spec(allocation.task_id) {
-                // Plan a route for the new dispatch (stores it for per-hop gating
-                // and attaches the waypoints to the dispatched spec).
-                let spec = self.plan_and_attach_route(allocation.robot_id, spec, inputs);
-                // A software-update hold task reaching dispatch means the robot has
-                // arrived at its service point and is now held — tell Solution it is
-                // ready, once. Dedup on the task id: until `confirm_dispatch` the hold task
-                // re-appears as pending each tick.
-                if spec.task_type == SOFTWARE_UPDATE
-                    && self.signaled_holds.insert(allocation.task_id)
-                    && let Some(signal) =
-                        Self::update_ready_signal(&spec, allocation.robot_id, inputs)
-                {
-                    signals.push(signal);
-                }
-                dispatches.push(DispatchIntent {
-                    robot_id: allocation.robot_id,
-                    task_uuid: allocation.task_id,
-                    spec,
-                });
-            }
-        }
+        let signals = self.dispatch_allocations(&allocations, inputs, &mut dispatches);
 
         TickDecision {
             sim_time_ms: self.clock.sim_time_ms(),
@@ -4356,6 +4430,84 @@ impl FleetCore {
         interrupts
     }
 
+    /// Turns this tick's allocations into dispatches, each with its route, and
+    /// returns the update-ready signals the dispatches raise.
+    ///
+    /// A drive no route reaches is not sent: the task stays pending and is
+    /// allocated and planned again next tick.
+    fn dispatch_allocations(
+        &mut self,
+        allocations: &[Allocation],
+        inputs: &[RobotInput],
+        dispatches: &mut Vec<DispatchIntent>,
+    ) -> Vec<UpdateReadySignal> {
+        let mut signals = Vec::new();
+        let mut unroutable = Vec::new();
+        for allocation in allocations {
+            let Some(spec) = self.pending_task_spec(allocation.task_id) else {
+                continue;
+            };
+            // The route is stored for per-hop gating and its waypoints ride on the spec.
+            let (spec, failed) = self.try_plan_route(allocation.robot_id, spec, inputs);
+            if let Some(why) = failed
+                && spec.task_type == NAVIGATE
+            {
+                unroutable.push((allocation.task_id, why));
+                continue;
+            }
+            // A software-update hold task reaching dispatch means the robot has
+            // arrived at its service point and is now held — tell Solution it is
+            // ready, once. Dedup on the task id: until `confirm_dispatch` the hold task
+            // re-appears as pending each tick.
+            if spec.task_type == SOFTWARE_UPDATE
+                && self.signaled_holds.insert(allocation.task_id)
+                && let Some(signal) = Self::update_ready_signal(&spec, allocation.robot_id, inputs)
+            {
+                signals.push(signal);
+            }
+            dispatches.push(DispatchIntent {
+                robot_id: allocation.robot_id,
+                task_uuid: allocation.task_id,
+                spec,
+            });
+        }
+        self.judge_unroutable(&unroutable);
+        signals
+    }
+
+    /// Raises [`ROUTE_UNAVAILABLE_CODE`] while any drive is held back for want of
+    /// a route, logging each drive once when it starts waiting, and clears it when
+    /// none is.
+    fn judge_unroutable(&mut self, held: &[(Uuid, PlanError)]) {
+        for (task, why) in held {
+            if !self.unroutable.contains(task) {
+                tracing::warn!(%task, %why, "drive held: no route reaches its target");
+            }
+        }
+        self.unroutable = held.iter().map(|(task, _)| *task).collect();
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if self.unroutable.is_empty() {
+            self.alarms
+                .clear(&AlarmCode::new(ROUTE_UNAVAILABLE_CODE), "fleet", now_ms)
+        } else {
+            self.alarms.raise(
+                Alarm::new(
+                    ROUTE_UNAVAILABLE_CODE,
+                    AlarmGrade::Warning,
+                    "a robot's drive has no route to its target and waits — check nodes and \
+                     links switched off since the order was taken; it clears once a route is found",
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control),
+            )
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
     /// Plan a route for a freshly-allocated task (when a world is configured):
     /// snap the robot pose to an origin node, route to the task's target node,
     /// store the waypoints for per-hop gating, and attach them to the dispatched
@@ -4364,25 +4516,38 @@ impl FleetCore {
     fn plan_and_attach_route(
         &mut self,
         robot_id: Uuid,
-        mut spec: TaskSpec,
+        spec: TaskSpec,
         inputs: &[RobotInput],
     ) -> TaskSpec {
+        self.try_plan_route(robot_id, spec, inputs).0
+    }
+
+    /// [`plan_and_attach_route`](Self::plan_and_attach_route), with the planner's
+    /// failure handed back beside the unchanged spec. Nothing to plan from (no
+    /// world, no target, a robot not reporting or not near the network) is not a
+    /// failure.
+    fn try_plan_route(
+        &mut self,
+        robot_id: Uuid,
+        mut spec: TaskSpec,
+        inputs: &[RobotInput],
+    ) -> (TaskSpec, Option<PlanError>) {
         let endpoints = {
             let Some(world) = self.world.as_ref() else {
-                return spec;
+                return (spec, None);
             };
             let Some(target) = spec.target.clone() else {
-                return spec;
+                return (spec, None);
             };
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
-                return spec;
+                return (spec, None);
             };
             world
                 .nearest_node_id(input.position.0, input.position.1)
                 .map(|origin| (origin.to_string(), target))
         };
         let Some((origin, destination)) = endpoints else {
-            return spec;
+            return (spec, None);
         };
 
         let req = PlanRequest {
@@ -4391,30 +4556,32 @@ impl FleetCore {
             origin,
             destination,
         };
-        if let Ok(plan) = self.planner.plan(&req) {
-            self.routes.insert(robot_id, plan.waypoints.clone());
-            // The node-id chain is the fleet-side truth (per-hop gating, the
-            // fanout); the coordinate chain rides along for adapters that can follow
-            // waypoints (the stub sim) — ids alone are useless to a robot that has no
-            // world to resolve them against.
-            //
-            // No world means no coordinates to resolve the id chain into — the ids
-            // above are the fleet-side truth either way, so an empty point list is the
-            // honest answer rather than a panic. Reaching this with
-            // `self.world == None` needs a planner that routed without one.
-            let points: Vec<[f64; 2]> = self.world.as_ref().map_or_else(Vec::new, |world| {
-                plan.waypoints
-                    .iter()
-                    .filter_map(|id| world.graph.get_node(id))
-                    .map(|n| [n.position.x, n.position.y])
-                    .collect()
-            });
-            spec.parameters
-                .insert("route".to_string(), serde_json::json!(plan.waypoints));
-            spec.parameters
-                .insert("route_points".to_string(), serde_json::json!(points));
-        }
-        spec
+        let plan = match self.planner.plan(&req) {
+            Ok(plan) => plan,
+            Err(why) => return (spec, Some(why)),
+        };
+        self.routes.insert(robot_id, plan.waypoints.clone());
+        // The node-id chain is the fleet-side truth (per-hop gating, the
+        // fanout); the coordinate chain rides along for adapters that can follow
+        // waypoints (the stub sim) — ids alone are useless to a robot that has no
+        // world to resolve them against.
+        //
+        // No world means no coordinates to resolve the id chain into — the ids
+        // above are the fleet-side truth either way, so an empty point list is the
+        // honest answer rather than a panic. Reaching this with
+        // `self.world == None` needs a planner that routed without one.
+        let points: Vec<[f64; 2]> = self.world.as_ref().map_or_else(Vec::new, |world| {
+            plan.waypoints
+                .iter()
+                .filter_map(|id| world.graph.get_node(id))
+                .map(|n| [n.position.x, n.position.y])
+                .collect()
+        });
+        spec.parameters
+            .insert("route".to_string(), serde_json::json!(plan.waypoints));
+        spec.parameters
+            .insert("route_points".to_string(), serde_json::json!(points));
+        (spec, None)
     }
 
     /// Confirm a dispatched task was accepted: move it `Pending → Assigned →
@@ -8524,6 +8691,259 @@ mod tests {
         // would put a phantom arrival on the operator's timeline.
         assert!(!names.contains(&"OrderReceived"));
         assert!(core.missions().is_empty());
+    }
+
+    // ── Step places (ADR-034 ③ over ADR-037 steps) ─────────────────────────
+
+    /// A port on node B, labelled for people.
+    fn labelled_port(id: &str, label: &str) -> probe_world::Port {
+        probe_world::Port {
+            enabled: true,
+            id: id.to_string(),
+            label: Some(label.to_string()),
+            node_id: "B".to_string(),
+            level: None,
+            pose: None,
+            direction: probe_world::PortDirection::default(),
+            equip_id: None,
+            direct_comm: None,
+            comm_id: None,
+            offset: None,
+            workspace: None,
+        }
+    }
+
+    /// The line world with `ports` on it.
+    fn core_with_ports(ports: &[probe_world::Port]) -> FleetCore {
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.set_world_with_ports(graph, zones, ports);
+        core
+    }
+
+    /// Hand the core's upstream one order carrying `steps`, its intent a
+    /// transport whose own ends are fine.
+    fn steps_order(
+        core: &mut FleetCore,
+        external_id: &str,
+        steps: Vec<(probe_host_interface::HostStepKind, &str)>,
+    ) -> crate::host_queue::QueuedHost {
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let mut order = probe_host_interface::HostOrder::new(external_id, "M", "B", "pallet");
+        order.steps = steps
+            .into_iter()
+            .map(|(kind, target)| probe_host_interface::HostOrderStep::new(kind, target))
+            .collect();
+        host.submit(order);
+        host
+    }
+
+    fn loader(robot_id: Uuid, x: f64) -> RobotInput {
+        let mut robot = input(robot_id, x, 0.0, true);
+        robot.capabilities.add(capability::LOAD_HANDLING);
+        robot
+    }
+
+    /// Steps are what runs, so a typo in them is refused before anything is
+    /// taken, even when the intent's own ends exist.
+    #[test]
+    fn a_step_naming_a_place_the_world_lacks_is_refused() {
+        use probe_host_interface::HostStepKind::Move;
+        let mut core = core_with_world();
+        let host = steps_order(&mut core, "MES-ST", vec![(Move, "A"), (Move, "PLATFORM-9")]);
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(
+            refusal(&host, "MES-ST"),
+            HostRejectionReason::DestinationUnavailable
+        );
+        assert!(!event_names(&core).contains(&"OrderReceived"));
+        assert!(core.missions().is_empty());
+    }
+
+    /// Steps run in sequence: two places with nothing between them is no route.
+    #[test]
+    fn steps_with_no_route_between_them_are_refused() {
+        use probe_host_interface::HostStepKind::Move;
+        let mut core = core_with_world();
+        let nodes = vec![node("M", 10.0, 0.0), node("B", 20.0, 0.0)];
+        core.set_world(RouteGraph::from_nodes_and_links(nodes, &[]), Vec::new());
+        let host = steps_order(&mut core, "MES-SN", vec![(Move, "M"), (Move, "B")]);
+
+        core.begin_tick(&[input(Uuid::new_v4(), 10.0, 0.0, true)]);
+
+        assert_eq!(refusal(&host, "MES-SN"), HostRejectionReason::NoRoute);
+    }
+
+    /// A zone is an area, not somewhere to stand: a step names a node or a port.
+    #[test]
+    fn a_zone_is_not_a_step_target() {
+        use probe_host_interface::HostStepKind::Move;
+        let mut core = core_with_world();
+        let host = steps_order(&mut core, "MES-SZ", vec![(Move, "ZB")]);
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        assert_eq!(
+            refusal(&host, "MES-SZ"),
+            HostRejectionReason::DestinationUnavailable
+        );
+    }
+
+    /// A template's literal and an order's binding are judged like any step,
+    /// once expanded.
+    #[test]
+    fn a_job_template_naming_nowhere_is_refused_by_literal_or_binding() {
+        use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, OrderIntent};
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        core.set_templates(crate::template::TemplateRegistry::from_templates([
+            (
+                "JT-TYPO".to_owned(),
+                crate::template::JobTemplate::new(vec![HostOrderStep::new(
+                    HostStepKind::Move,
+                    "PLATFORM-9",
+                )]),
+            ),
+            (
+                "JT-SLOT".to_owned(),
+                crate::template::JobTemplate::new(vec![HostOrderStep::new(
+                    HostStepKind::Move,
+                    "{waypoint}",
+                )]),
+            ),
+        ]));
+        host.submit(HostOrder::from_intent(
+            "MES-JL",
+            OrderIntent::JobTemplate {
+                template_id: "JT-TYPO".to_owned(),
+                bindings: std::collections::BTreeMap::new(),
+            },
+        ));
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert("waypoint".to_owned(), "PLATFORM-9".to_owned());
+        host.submit(HostOrder::from_intent(
+            "MES-JB",
+            OrderIntent::JobTemplate {
+                template_id: "JT-SLOT".to_owned(),
+                bindings,
+            },
+        ));
+
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, true)]);
+
+        for id in ["MES-JL", "MES-JB"] {
+            assert_eq!(
+                refusal(&host, id),
+                HostRejectionReason::DestinationUnavailable,
+                "{id}"
+            );
+        }
+        assert!(core.missions().is_empty());
+    }
+
+    /// Under `auto` naming the label of one port is that port: the drive goes to
+    /// its contact node and the act carries the port's id.
+    #[test]
+    fn a_port_label_names_its_port_under_auto_naming() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_with_ports(&[labelled_port("P-RACK", "Rack A")]);
+        let host = steps_order(&mut core, "MES-PL", vec![(Pick, "Rack A")]);
+
+        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+
+        assert!(
+            host.status_of("MES-PL")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
+        let plan: Vec<(&str, Option<&str>)> = core.missions()[0]
+            .dag()
+            .tasks()
+            .iter()
+            .map(|t| (t.task_type(), t.target()))
+            .collect();
+        assert_eq!(
+            plan,
+            vec![("navigate", Some("B")), ("pick", Some("P-RACK"))]
+        );
+    }
+
+    /// A site that contracts on ids does not read labels.
+    #[test]
+    fn a_port_label_is_refused_under_id_naming() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_with_ports(&[labelled_port("P-RACK", "Rack A")]);
+        core.set_site_policy(SitePolicy {
+            order_targets: TargetNaming::Id,
+            ..SitePolicy::default()
+        });
+        let host = steps_order(&mut core, "MES-PI", vec![(Pick, "Rack A")]);
+
+        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+
+        assert_eq!(
+            refusal(&host, "MES-PI"),
+            HostRejectionReason::DestinationUnavailable
+        );
+    }
+
+    /// A label two ports carry says nothing about which one.
+    #[test]
+    fn a_label_two_ports_carry_is_refused() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_with_ports(&[
+            labelled_port("P-RACK-1", "Rack A"),
+            labelled_port("P-RACK-2", "Rack A"),
+        ]);
+        let host = steps_order(&mut core, "MES-PA", vec![(Pick, "Rack A")]);
+
+        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+
+        assert_eq!(
+            refusal(&host, "MES-PA"),
+            HostRejectionReason::DestinationUnavailable
+        );
+    }
+
+    /// A drive no route reaches from where its robot stands is not sent; it
+    /// waits with an alarm and goes once a route exists.
+    #[test]
+    fn a_drive_with_no_route_waits_and_goes_once_one_exists() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        // An island a robot can stand on, linked to nothing.
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        let links = graph.links().to_vec();
+        core.set_world(RouteGraph::from_nodes_and_links(nodes, &links), zones);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MES-RU",
+            OrderIntent::Move {
+                destination: "B".to_owned(),
+                robot: None,
+            },
+        ));
+        let robot = Uuid::new_v4();
+        let alarm_up = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)
+        };
+
+        let held = core.begin_tick(&[input(robot, 100.0, 0.0, true)]);
+        assert!(held.dispatches.is_empty(), "sent with no route");
+        assert!(alarm_up(&core));
+        assert_eq!(core.missions().len(), 1, "the order was taken");
+
+        let sent = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        assert_eq!(sent.dispatches.len(), 1);
+        assert!(sent.dispatches[0].spec.parameters.contains_key("route"));
+        assert!(!alarm_up(&core));
     }
 
     // ── Job template expansion ──────────────────────────────────────────────

@@ -321,7 +321,8 @@ impl StepKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderStep {
     pub kind: StepKind,
-    /// Route-node or zone id.
+    /// A route node id or a port id. A port label the upstream used has been
+    /// rewritten to its port's id by admission.
     pub target: String,
 }
 
