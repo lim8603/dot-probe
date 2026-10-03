@@ -258,10 +258,17 @@ ssh rtpc 'nohup setsid bash ~/measure-latency.sh ~/rt-baseline/<날짜>-<조건>
 | `cyclictest --breaktrace` | 문턱을 넘는 순간 추적을 멈춰 그 직전 사건을 남긴다 |
 | 부하 나눠 걸기 | `stress-ng` 의 CPU · 메모리 · 디스크 · 소켓을 하나씩 — 어느 부하에서 생기는지 |
 
-추적 스크립트 = [`deploy/rt-target/trace-latency.sh`](../../deploy/rt-target/trace-latency.sh) — tracefs 를 쓰므로 `sudo` 로 돈다. ① 부하 없이 `rtla hwnoise` 5 분 ② §5 와 같은 부하를 건 채 `rtla timerlat` 자동 분석 — 문턱(기본 300 µs)을 넘는 첫 사건에서 멈추고 그 원인(IRQ · 스레드 · 스택)을 적는다. 최대 30 분.
+추적 스크립트 = [`deploy/rt-target/trace-latency.sh`](../../deploy/rt-target/trace-latency.sh) — tracefs 를 쓰므로 `sudo` 로 돈다. 단계마다 10 분(인자로 바꾼다) · 최대 40 분. ②③ 은 §5 의 `cyclictest` 측정과 **같은 조건**(주기 1 ms · `SCHED_FIFO` 95 · 모든 CPU · 같은 부하 · `cpu_dma_latency` 건드리지 않음)이라 숫자를 나란히 놓을 수 있고, 지연을 IRQ 몫과 스레드 몫으로 나눠 보여 준다(Master: 앞의 10 분 측정과 이어지게).
+
+| 단계 | 도구 · 조건 | 보는 것 |
+|---|---|---|
+| ① | `rtla hwnoise` · 무부하 | 커널이 못 보는 정지(펌웨어 · SMI · 하드웨어) |
+| ② | `rtla timerlat hist` · 무부하 | §5 무부하와 대조 |
+| ③ | `rtla timerlat hist` · 부하 | §5 부하 두 번과 대조 |
+| ④ | `rtla timerlat top -a <문턱>` · 부하 | 문턱(기본 300 µs)을 넘는 첫 사건에서 멈추고 원인(IRQ · 스레드 · 스택)을 적는다 — 일찍 잡히면 일찍 끝난다 |
 
 ```powershell
-ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-baseline/<날짜>-trace"
+ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-baseline/<날짜>-trace [단계 길이 10m] [문턱 300]"
 ```
 
 | 대상 | 후보 | 메모 |
