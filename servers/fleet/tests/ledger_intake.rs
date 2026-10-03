@@ -845,6 +845,9 @@ struct Proxy {
     muted: Arc<AtomicBool>,
     /// Mutes once a client sends this query text.
     mute_on: Arc<Mutex<Option<&'static [u8]>>>,
+    /// The mute armed by `mute_on` silences only the connection that sent the
+    /// query; the others, and new ones, keep answering.
+    mute_one: Arc<AtomicBool>,
     links: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
 }
 
@@ -855,11 +858,13 @@ impl Proxy {
         let down = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
         let mute_on: Arc<Mutex<Option<&'static [u8]>>> = Arc::default();
+        let mute_one = Arc::new(AtomicBool::new(false));
         let links = Arc::new(Mutex::new(Vec::new()));
-        let (accept_down, accept_muted, accept_mute_on, accept_links) = (
+        let (accept_down, accept_muted, accept_mute_on, accept_mute_one, accept_links) = (
             Arc::clone(&down),
             Arc::clone(&muted),
             Arc::clone(&mute_on),
+            Arc::clone(&mute_one),
             Arc::clone(&links),
         );
         tokio::spawn(async move {
@@ -870,6 +875,8 @@ impl Proxy {
                 let upstream = upstream.clone();
                 let muted = Arc::clone(&accept_muted);
                 let mute_on = Arc::clone(&accept_mute_on);
+                let mute_one = Arc::clone(&accept_mute_one);
+                let link_muted = Arc::new(AtomicBool::new(false));
                 let link = tokio::spawn(async move {
                     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
                     let Ok(server) =
@@ -880,6 +887,7 @@ impl Proxy {
                     let (mut client_rx, mut client_tx) = client.into_split();
                     let (mut server_rx, mut server_tx) = server.into_split();
                     let asked_muted = Arc::clone(&muted);
+                    let asked_link_muted = Arc::clone(&link_muted);
                     let ask = async move {
                         let mut buf = [0u8; 8192];
                         while let Ok(n) = client_rx.read(&mut buf).await {
@@ -891,7 +899,11 @@ impl Proxy {
                                 if let Some(text) = *armed
                                     && buf[..n].windows(text.len()).any(|w| w == text)
                                 {
-                                    asked_muted.store(true, Ordering::SeqCst);
+                                    if mute_one.load(Ordering::SeqCst) {
+                                        asked_link_muted.store(true, Ordering::SeqCst);
+                                    } else {
+                                        asked_muted.store(true, Ordering::SeqCst);
+                                    }
                                     *armed = None;
                                 }
                             }
@@ -907,6 +919,7 @@ impl Proxy {
                                 break;
                             }
                             if !muted.load(Ordering::SeqCst)
+                                && !link_muted.load(Ordering::SeqCst)
                                 && client_tx.write_all(&buf[..n]).await.is_err()
                             {
                                 break;
@@ -923,8 +936,16 @@ impl Proxy {
             down,
             muted,
             mute_on,
+            mute_one,
             links,
         }
+    }
+
+    /// Once a client sends `query`, keeps that one connection open but drops
+    /// what the database sends back on it; every other connection answers.
+    fn mute_one_after(&self, query: &'static [u8]) {
+        self.mute_one.store(true, Ordering::SeqCst);
+        *self.mute_on.lock().unwrap() = Some(query);
     }
 
     /// Once a client sends `query`, keeps every connection open but drops what
@@ -943,6 +964,7 @@ impl Proxy {
     fn restore(&self) {
         self.down.store(false, Ordering::SeqCst);
         self.muted.store(false, Ordering::SeqCst);
+        self.mute_one.store(false, Ordering::SeqCst);
         *self.mute_on.lock().unwrap() = None;
     }
 }
@@ -1556,6 +1578,45 @@ async fn a_connected_database_that_stops_answering_stands_as_an_alarm() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     rt.shutdown().await;
+}
+
+/// A check cut off by its deadline leaves its connection waiting on a database
+/// that never answers it; that connection is closed rather than kept, so its
+/// place in the pool is free again for connections that do get answers.
+#[tokio::test]
+async fn a_check_cut_off_by_its_deadline_gives_its_place_in_the_pool_back() {
+    let Some((url, _)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let proxied = probe_fleet_server::ledger::pool_options()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+    let ledger = Ledger::from_pool(proxied.clone());
+    sqlx::query("SELECT 2").execute(&proxied).await.unwrap();
+
+    proxy.mute_one_after(b"SELECT 1");
+    ledger.spawn_check();
+    let deadline = probe_fleet_server::ledger::HEALTH_CHECK * 3;
+    let began = std::time::Instant::now();
+    while !ledger.health().is_down() {
+        assert!(began.elapsed() < deadline, "the mute check never failed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // The muted connection is left open: only giving it up frees the place.
+    let recovered = tokio::time::timeout(deadline, async {
+        while sqlx::query("SELECT 2").execute(&proxied).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(
+        recovered.is_ok(),
+        "the connection the check gave up on still holds the pool's one place"
+    );
 }
 
 #[tokio::test]

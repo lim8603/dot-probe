@@ -137,6 +137,32 @@ pub struct Ledger {
 /// How often [`Ledger::spawn_check`] asks the database whether it answers.
 pub const HEALTH_CHECK: Duration = Duration::from_secs(5);
 
+/// The options every ledger pool is built with.
+///
+/// A connection goes back to the pool only once it answers within
+/// [`HEALTH_CHECK`]; one that does not is closed instead. A query cut off by
+/// its deadline drops a connection still waiting on the database, and the
+/// pool's own test on return waits with no deadline, which would hold that
+/// connection's place in the pool for as long as the database stays silent.
+#[must_use]
+pub fn pool_options() -> PgPoolOptions {
+    PgPoolOptions::new()
+        .max_connections(MAX_CONNECTIONS)
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .after_release(|conn, _| {
+            Box::pin(async move {
+                use sqlx::Connection as _;
+                match tokio::time::timeout(HEALTH_CHECK, conn.ping()).await {
+                    Ok(answer) => answer.map(|()| true),
+                    Err(_) => Err(sqlx::Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("no answer on return to the pool within {HEALTH_CHECK:?}"),
+                    ))),
+                }
+            })
+        })
+}
+
 /// Whether the ledger takes writes right now, shared by every clone of a
 /// [`Ledger`]: intake reads it to refuse at once rather than wait out the
 /// acquire timeout on every order, and the tick raises the alarm from it.
@@ -175,11 +201,7 @@ impl Ledger {
     /// [`LedgerError::Connect`] when the database is unreachable within the
     /// acquire timeout, [`LedgerError::Migrate`] when a migration fails.
     pub async fn connect(url: &str) -> Result<Self, LedgerError> {
-        let pool = PgPoolOptions::new()
-            .max_connections(MAX_CONNECTIONS)
-            .acquire_timeout(ACQUIRE_TIMEOUT)
-            .connect(url)
-            .await?;
+        let pool = pool_options().connect(url).await?;
         MIGRATOR.run(&pool).await?;
         Ok(Self::from_pool(pool))
     }
@@ -191,11 +213,7 @@ impl Ledger {
     ///
     /// The database is unreachable within the acquire timeout.
     pub async fn reach(url: &str) -> Result<Self, sqlx::Error> {
-        let pool = PgPoolOptions::new()
-            .max_connections(MAX_CONNECTIONS)
-            .acquire_timeout(ACQUIRE_TIMEOUT)
-            .connect(url)
-            .await?;
+        let pool = pool_options().connect(url).await?;
         Ok(Self::from_pool(pool))
     }
 
