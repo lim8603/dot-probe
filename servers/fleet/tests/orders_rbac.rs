@@ -168,8 +168,9 @@ async fn without_a_ledger_an_order_is_refused_and_not_handed_on() {
     let port = serve_orders_through(Intake::Unavailable, Arc::clone(&handed_on)).await;
     for json in [TRANSPORT, MOVE, JOB_TEMPLATE] {
         let (status, body) = post_order(port, json, "Operator").await;
-        assert_eq!(status, 503, "{json}: {body}");
-        assert!(body.contains("order ledger unavailable"), "{body}");
+        assert_eq!(status, 200, "{json}: {body}");
+        assert!(body.contains(r#""accepted":false"#), "{body}");
+        assert!(body.contains(r#""rejection":"FleetNotReady""#), "{body}");
     }
     assert_eq!(handed_on.load(Ordering::SeqCst), 0);
 }

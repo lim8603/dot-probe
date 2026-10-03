@@ -149,6 +149,8 @@ pub struct OutboxHandle {
     marks: watch::Receiver<Committed>,
     /// The writer has stopped taking messages (said once).
     writer_gone: bool,
+    /// The ledger, once reached: its health says whether it takes writes.
+    ledger: watch::Receiver<Option<Ledger>>,
 }
 
 impl OutboxHandle {
@@ -216,6 +218,16 @@ impl OutboxHandle {
         tick
     }
 
+    /// Whether the ledger is not taking writes: not reached yet, its writer
+    /// failing, or its check finding the database gone.
+    #[must_use]
+    pub fn ledger_down(&self) -> bool {
+        self.ledger
+            .borrow()
+            .as_ref()
+            .is_none_or(|ledger| ledger.health().is_down())
+    }
+
     /// Whether the ledger holds everything offered so far: every tick, and no
     /// order it refuses.
     #[must_use]
@@ -246,6 +258,10 @@ impl crate::runtime::DispatchGate for OutboxHandle {
         OutboxHandle::keeps_up(self)
     }
 
+    fn ledger_down(&self) -> bool {
+        OutboxHandle::ledger_down(self)
+    }
+
     fn settle(
         &mut self,
         rows: Vec<OrderLedgerRow>,
@@ -255,16 +271,16 @@ impl crate::runtime::DispatchGate for OutboxHandle {
     }
 }
 
-/// The pool once `ledger` holds one; `None` if it never will.
-async fn connected(mut ledger: watch::Receiver<Option<Ledger>>) -> Option<PgPool> {
+/// The ledger once `ledger` holds one; `None` if it never will.
+async fn connected(mut ledger: watch::Receiver<Option<Ledger>>) -> Option<Ledger> {
     if let Some(ready) = ledger.borrow().as_ref() {
-        return Some(ready.pool().clone());
+        return Some(ready.clone());
     }
     ledger
         .wait_for(Option::is_some)
         .await
         .ok()
-        .and_then(|ready| ready.as_ref().map(|l| l.pool().clone()))
+        .and_then(|ready| ready.clone())
 }
 
 fn digest(row: &OrderLedgerRow) -> u64 {
@@ -299,10 +315,12 @@ pub fn spawn_when_connected(
     let backlog = Arc::new(AtomicUsize::new(0));
     let writer_host = host.clone();
     let writer_backlog = Arc::clone(&backlog);
+    let held = ledger.clone();
     tokio::spawn(async move {
-        if let Some(pool) = connected(ledger).await {
+        if let Some(ledger) = connected(ledger).await {
+            ledger.spawn_check();
             run_writer(
-                pool,
+                ledger,
                 writer_host,
                 rx,
                 writer_backlog,
@@ -326,6 +344,7 @@ pub fn spawn_when_connected(
             ticks: 0,
             marks,
             writer_gone: false,
+            ledger: held,
         },
     )
 }
@@ -663,13 +682,14 @@ fn mark(marks: &watch::Sender<Committed>, tick: u64, held: HashSet<Uuid>) {
 }
 
 async fn run_writer(
-    pool: PgPool,
+    ledger: Ledger,
     host: QueuedHost,
     mut rx: mpsc::UnboundedReceiver<Message>,
     backlog: Arc<AtomicUsize>,
     finished: mpsc::UnboundedSender<Uuid>,
     marks: watch::Sender<Committed>,
 ) {
+    let pool = ledger.pool().clone();
     let system = host.system();
     // Whole ticks, waiting to commit; and what arrived since the last tick end.
     let mut batch = Batch::default();
@@ -717,6 +737,7 @@ async fn run_writer(
                     tracing::info!("order ledger: writing again; held reports published");
                 }
                 stalled = false;
+                ledger.health().writer_failing(false);
                 backoff = MIN_BACKOFF;
             }
             Err(e) => {
@@ -733,6 +754,11 @@ async fn run_writer(
                     );
                 }
                 stalled = true;
+                // A refused order is the ledger answering; only a database
+                // that cannot be reached is down.
+                ledger
+                    .health()
+                    .writer_failing(!matches!(e, sqlx::Error::Database(_)));
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(MAX_BACKOFF);
             }
@@ -790,6 +816,7 @@ mod tests {
             ticks: 0,
             marks,
             writer_gone: false,
+            ledger: watch::channel(None).1,
         };
         (outbox, sent, marks_tx)
     }

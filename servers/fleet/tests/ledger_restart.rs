@@ -621,8 +621,16 @@ async fn a_ledger_reached_late_restores_before_intake_opens() {
     let refused = grpc
         .submit_order(Request::new(transport(&external_id(), "B")))
         .await
-        .expect_err("intake is closed while the ledger is away");
-    assert_eq!(refused.code(), tonic::Code::Unavailable);
+        .expect("intake answers while the ledger is away")
+        .into_inner();
+    assert!(
+        !refused.success,
+        "intake is closed while the ledger is away"
+    );
+    assert_eq!(
+        refused.rejection_reason,
+        probe_proto::order::RejectionReason::RejectionFleetNotReady as i32
+    );
     assert_eq!(
         get_status(&grpc, &held).await.unwrap_err().code(),
         tonic::Code::Unavailable,

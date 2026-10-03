@@ -1314,8 +1314,22 @@ pub fn refusal_of(phase: crate::wire::BootPhase) -> Option<&'static str> {
     }
 }
 
-/// The `UNAVAILABLE` message when an order cannot be written to the ledger.
+/// The message when the ledger cannot take an order, a cancel or a status read:
+/// beside `FleetNotReady` on intake, an `UNAVAILABLE` status on the others.
 pub const LEDGER_UNAVAILABLE_MESSAGE: &str = "order ledger unavailable";
+
+/// The refusal of an order the ledger cannot take now (ADR-077 ⑦): a reason
+/// the upstream acts on rather than a transport error. It keeps the order and
+/// sends it again once the fleet is ready.
+fn ledger_not_ready() -> SubmitOrderResponse {
+    SubmitOrderResponse {
+        envelope: None,
+        success: false,
+        order_id: String::new(),
+        error_message: LEDGER_UNAVAILABLE_MESSAGE.to_owned(),
+        rejection_reason: ProtoRejectionReason::RejectionFleetNotReady as i32,
+    }
+}
 
 /// Map the proto priority enum onto the domain's plain ordinal.
 fn order_priority(raw: i32) -> u32 {
@@ -1593,13 +1607,17 @@ impl OrderService for OrderGrpc {
         // the ledger, and one it could not write is the upstream's to resend.
         match self.intake.current() {
             crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
-                return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
+                return Ok(Response::new(ledger_not_ready()));
             }
             crate::ledger::Intake::Volatile => self.host.submit(order),
+            // Refused at once rather than after the acquire timeout on every order.
+            crate::ledger::Intake::Ledger(ledger) if ledger.health().is_down() => {
+                return Ok(Response::new(ledger_not_ready()));
+            }
             crate::ledger::Intake::Ledger(ledger) => {
                 let system = probe_host_interface::HostInterfacePort::system(&self.host);
                 let order = order.with_order_id(Uuid::new_v4());
-                let admission = ledger
+                let admission = match ledger
                     .record_order(
                         &order,
                         &crate::ledger::snake_name(&system),
@@ -1607,10 +1625,13 @@ impl OrderService for OrderGrpc {
                         None,
                     )
                     .await
-                    .map_err(|e| {
+                {
+                    Ok(admission) => admission,
+                    Err(e) => {
                         tracing::warn!("order {external_id} not written to the ledger: {e}");
-                        Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
-                    })?;
+                        return Ok(Response::new(ledger_not_ready()));
+                    }
+                };
                 match admission {
                     crate::ledger::Admission::Recorded(_) => self.host.submit(order),
                     // Already held and handed on: the same receipt, nothing more.
@@ -2835,6 +2856,7 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
             serving_solution: run.serving_solution,
             handover_overdue: run.handover_overdue,
             active_alarms: run.active_alarms,
+            ledger_stalled: run.ledger_stalled,
         })
         .into_response(),
     )
@@ -3606,6 +3628,22 @@ fn build_console_order(
     ))
 }
 
+/// The console's refusal of an order the ledger cannot take now: the same
+/// `FleetNotReady` the gRPC intake answers, as a receipt rather than a 503.
+fn console_not_ready() -> AxumResponse {
+    axum::Json(SubmitOrderReceipt {
+        accepted: false,
+        order_id: None,
+        mission_count: None,
+        rejection: Some(
+            crate::order::RejectionReason::FleetNotReady
+                .name()
+                .to_owned(),
+        ),
+    })
+    .into_response()
+}
+
 /// Write a console order to the ledger before it is handed on (ADR-077): the
 /// order to hand on, or the finished answer when it must not be.
 async fn record_console_order(
@@ -3615,11 +3653,12 @@ async fn record_console_order(
 ) -> Result<probe_host_interface::HostOrder, AxumResponse> {
     let ledger = match intake.current() {
         crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
-            return Err(
-                (StatusCode::SERVICE_UNAVAILABLE, LEDGER_UNAVAILABLE_MESSAGE).into_response(),
-            );
+            return Err(console_not_ready());
         }
         crate::ledger::Intake::Volatile => return Ok(order),
+        crate::ledger::Intake::Ledger(ledger) if ledger.health().is_down() => {
+            return Err(console_not_ready());
+        }
         crate::ledger::Intake::Ledger(ledger) => ledger,
     };
     let order = order.with_order_id(Uuid::new_v4());
@@ -3657,7 +3696,7 @@ async fn record_console_order(
         .into_response()),
         Err(e) => {
             tracing::warn!("console order not written to the ledger: {e}");
-            Err((StatusCode::SERVICE_UNAVAILABLE, LEDGER_UNAVAILABLE_MESSAGE).into_response())
+            Err(console_not_ready())
         }
     }
 }
@@ -4606,6 +4645,7 @@ pub async fn serve_standby_status(
                 serving_solution: None,
                 handover_overdue: false,
                 active_alarms: 0,
+                ledger_stalled: false,
             })
             .into_response(),
         )

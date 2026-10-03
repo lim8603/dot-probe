@@ -1099,6 +1099,9 @@ pub struct FleetRunStatus {
     /// Alarms active now; a console on another floor counts them without a
     /// socket of its own. A standby has none.
     pub active_alarms: usize,
+    /// The order ledger is not taking writes, or robot commands wait on it:
+    /// new orders are refused `FleetNotReady` until it clears.
+    pub ledger_stalled: bool,
 }
 
 #[cfg(test)]

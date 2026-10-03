@@ -394,6 +394,9 @@ const OFF_GRAPH_CODE: &str = "off_graph";
 /// It clears on its own with the next report.
 const COMMS_LOST_CODE: &str = "robot_comms_lost";
 
+/// Alarm code of an order ledger that is not taking writes. See ADR-077.
+pub const LEDGER_STALLED_CODE: &str = "fleet_ledger_stalled";
+
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
@@ -3641,6 +3644,34 @@ impl FleetCore {
             if let Some(t) = self.alarms.raise(alarm) {
                 self.emit_alarm_transition(t);
             }
+        }
+    }
+
+    /// Raises [`LEDGER_STALLED_CODE`] while the order ledger is not taking writes
+    /// or robot commands wait on it, and clears it once they do not. The tick is
+    /// its one owner, so the writer, the check and the command gate never race
+    /// one another over it.
+    pub fn judge_ledger(&mut self, stalled: bool) {
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if stalled {
+            self.alarms.raise(
+                Alarm::new(
+                    LEDGER_STALLED_CODE,
+                    AlarmGrade::Warning,
+                    "the order ledger is not taking writes — new orders are refused and robot \
+                     commands for unwritten orders wait; it clears once the fleet database answers",
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Auto)
+                .with_origin(AlarmOrigin::Control),
+            )
+        } else {
+            self.alarms
+                .clear(&AlarmCode::new(LEDGER_STALLED_CODE), "fleet", now_ms)
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
         }
     }
 

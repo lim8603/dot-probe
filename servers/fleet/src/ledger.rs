@@ -5,6 +5,8 @@
 //! so a stopped Solution does not stop order intake. See ADR-077.
 
 use std::str::FromStr as _;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use probe_host_interface::HostOrder;
@@ -124,6 +126,41 @@ pub struct Ledger {
     pool: PgPool,
     /// Days a finished order is kept and answered for; at least 1.
     retention_days: u32,
+    /// Whether it takes writes now, shared by every clone.
+    health: Arc<LedgerHealth>,
+}
+
+/// How often [`Ledger::spawn_check`] asks the database whether it answers.
+pub const HEALTH_CHECK: Duration = Duration::from_secs(5);
+
+/// Whether the ledger takes writes right now, shared by every clone of a
+/// [`Ledger`]: intake reads it to refuse at once rather than wait out the
+/// acquire timeout on every order, and the tick raises the alarm from it.
+///
+/// Down = the order writer's last write failed, or the last check found the
+/// database not answering. Each source clears its own flag once it gets through.
+#[derive(Debug, Default)]
+pub struct LedgerHealth {
+    writer_failing: AtomicBool,
+    check_failing: AtomicBool,
+}
+
+impl LedgerHealth {
+    /// Whether the ledger is not taking writes.
+    #[must_use]
+    pub fn is_down(&self) -> bool {
+        self.writer_failing.load(Ordering::Relaxed) || self.check_failing.load(Ordering::Relaxed)
+    }
+
+    /// The order writer failed a write (`true`) or wrote again (`false`).
+    pub fn writer_failing(&self, failing: bool) {
+        self.writer_failing.store(failing, Ordering::Relaxed);
+    }
+
+    /// The last check found the database not answering (`true`) or answering.
+    pub fn check_failing(&self, failing: bool) {
+        self.check_failing.store(failing, Ordering::Relaxed);
+    }
 }
 
 impl Ledger {
@@ -316,7 +353,37 @@ impl Ledger {
         Self {
             pool,
             retention_days: DEFAULT_RETENTION_DAYS,
+            health: Arc::default(),
         }
+    }
+
+    /// Whether it takes writes now.
+    #[must_use]
+    pub fn health(&self) -> &LedgerHealth {
+        &self.health
+    }
+
+    /// Ask the database every [`HEALTH_CHECK`] whether it answers, so a fleet
+    /// with nothing to write still learns it is gone.
+    ///
+    /// Must be called inside a Tokio runtime; runs for as long as the process.
+    pub fn spawn_check(&self) {
+        let ledger = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let answer = sqlx::query("SELECT 1").execute(&ledger.pool).await;
+                let failing = answer.is_err();
+                if failing != ledger.health.check_failing.load(Ordering::Relaxed) {
+                    if let Err(e) = &answer {
+                        tracing::warn!("order ledger: the database does not answer: {e}");
+                    } else {
+                        tracing::info!("order ledger: the database answers again");
+                    }
+                }
+                ledger.health.check_failing(failing);
+                tokio::time::sleep(HEALTH_CHECK).await;
+            }
+        });
     }
 
     /// Keep finished orders for `days` (at least 1) instead of the default.

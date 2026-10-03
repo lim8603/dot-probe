@@ -1001,7 +1001,8 @@
           "host",
           "version",
           "handover_overdue",
-          "active_alarms"
+          "active_alarms",
+          "ledger_stalled"
         ],
         "properties": {
           "active_alarms": {
@@ -1020,6 +1021,10 @@
           "host": {
             "type": "string",
             "description": "The host it runs on."
+          },
+          "ledger_stalled": {
+            "type": "boolean",
+            "description": "The order ledger is not taking writes, or robot commands wait on it:\nnew orders are refused `FleetNotReady` until it clears."
           },
           "phase": {
             "$ref": "#/components/schemas/BootPhase",

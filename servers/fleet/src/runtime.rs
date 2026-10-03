@@ -68,6 +68,11 @@ pub trait DispatchGate: Send {
     /// Whether the ledger holds everything handed over before now.
     fn keeps_up(&self) -> bool;
 
+    /// Whether the ledger is not taking writes at all.
+    fn ledger_down(&self) -> bool {
+        false
+    }
+
     /// Hand over `rows` and wait up to `within` for them to be durable.
     /// Returns the orders whose row the ledger does not hold: not written in
     /// time, or refused for good.
@@ -432,6 +437,9 @@ pub struct FleetRuntime {
     /// Whether the last gated tick held its robot commands back, so the change
     /// is logged once rather than every tick.
     dispatch_held: bool,
+    /// The ledger is not taking writes or robot commands wait on it: the
+    /// `fleet_ledger_stalled` alarm and `/status` read this.
+    ledger_stalled: bool,
     /// Capabilities master data declared, by serial number (ADR-038).
     ///
     /// Overrides what the adapter reports: the operator's declaration is the
@@ -553,6 +561,8 @@ pub struct RunState {
     pub charging: usize,
     /// Standing alarms active now — the set the console's bell counts.
     pub active_alarms: usize,
+    /// The order ledger is not taking writes, or robot commands wait on it.
+    pub ledger_stalled: bool,
 }
 
 /// Alarm code of a fleet still waiting for its handover past the deadline.
@@ -700,6 +710,7 @@ impl FleetRuntime {
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
             comms: Arc::new(CommsConfig::default()),
             dispatch_held: false,
+            ledger_stalled: false,
             declared_capabilities: HashMap::new(),
             declared_sizes: HashMap::new(),
             rosters: HashMap::new(),
@@ -1383,6 +1394,7 @@ impl FleetRuntime {
             under_way: blockers.missions.len() + blockers.parking.len(),
             charging: blockers.charging.len(),
             active_alarms: self.active_alarms().count(),
+            ledger_stalled: self.ledger_stalled,
         }
     }
 
@@ -1920,7 +1932,10 @@ impl FleetRuntime {
         // not hold up every other robot's commands.
         let mut wedged = self.deliver_traffic(&decision.interrupts).await;
 
+        let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
         let held = self.held_back(ledger, &decision.dispatches).await;
+        self.ledger_stalled = ledger_down || self.dispatch_held;
+        self.core.judge_ledger(self.ledger_stalled);
         let mut dispatched = 0;
         for (intent, held) in decision.dispatches.iter().zip(held) {
             if held {
@@ -3050,54 +3065,80 @@ mod tests {
         drop(release_tx);
     }
 
-    /// An Actor stuck in a port call publishes nothing more, so its last report
-    /// would read as fresh forever. Past the threshold since the robot was last
-    /// heard it reads as silent: unavailable, with the comms alarm.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_wedged_actor_reads_silent_past_the_threshold() {
-        let robot_id = Uuid::new_v4();
-        let (state_tx, state_rx) = std::sync::mpsc::channel();
-        let (event_tx, event_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-        state_tx
-            .send(probe_fleet_interface::RobotStateUpdated::new(
-                robot_id,
-                0.0,
-                0.0,
-                0.0,
-                probe_fleet_interface::RobotRunState::Idle,
-            ))
-            .unwrap();
-        let port = WedgedPort {
-            robot_id,
-            caps: nav_caps(),
-            state_rx: Mutex::new(Some(state_rx)),
-            event_rx: Mutex::new(Some(event_rx)),
-            release: Mutex::new(release_rx),
-            _state_tx: state_tx,
-            _event_tx: event_tx,
-        };
+    /// A gate whose ledger is up or down as the test says, holding nothing.
+    struct LedgerGate(bool);
 
-        let mut runtime = runtime();
-        runtime.comms().set_unchecked(Duration::from_secs(1));
-        runtime.register_robot(RobotSession::new(Box::new(port)));
-        runtime.submit_mission(nav_mission()).unwrap();
-        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
-        // The dispatch wedges the Actor inside the port while the robot is fresh.
-        runtime.tick().await;
-        assert!(!runtime.handles[0].latest_report().snapshot.silent);
+    impl DispatchGate for LedgerGate {
+        fn keeps_up(&self) -> bool {
+            true
+        }
 
-        tokio::time::sleep(Duration::from_millis(1_300)).await;
-        assert!(!runtime.handles[0].join.is_finished(), "wedged, not ended");
-        assert!(runtime.handles[0].latest_report().snapshot.silent);
-        runtime.tick().await;
-        assert!(
+        fn ledger_down(&self) -> bool {
+            self.0
+        }
+
+        async fn settle(
+            &mut self,
+            _: Vec<crate::fleet_core::OrderLedgerRow>,
+            _: Duration,
+        ) -> HashSet<Uuid> {
+            HashSet::new()
+        }
+    }
+
+    /// A ledger not taking writes stands as the stalled alarm and in the run
+    /// state, and both clear once it answers again.
+    #[tokio::test]
+    async fn a_ledger_that_is_down_stands_as_an_alarm_until_it_answers() {
+        let stalled = |runtime: &FleetRuntime| {
             runtime
                 .active_alarms()
-                .any(|a| a.code.as_str() == "robot_comms_lost")
-        );
+                .any(|a| a.code.as_str() == crate::fleet_core::LEDGER_STALLED_CODE)
+        };
+        let mut runtime = runtime();
+        let mut gate = LedgerGate(true);
+        runtime.tick_gated(Some(&mut gate)).await;
+        assert!(runtime.run_state().ledger_stalled);
+        assert!(stalled(&runtime));
 
-        drop(release_tx);
+        gate.0 = false;
+        runtime.tick_gated(Some(&mut gate)).await;
+        assert!(!runtime.run_state().ledger_stalled);
+        assert!(!stalled(&runtime));
+    }
+
+    /// An Actor stuck in a port call publishes nothing more, so its last report
+    /// would read as fresh forever. Past the threshold since the robot was last
+    /// heard it reads as silent although the Actor still runs; within it, not.
+    #[tokio::test]
+    async fn a_report_older_than_the_threshold_reads_silent_while_the_actor_runs() {
+        let robot_id = Uuid::new_v4();
+        let mut snapshot = crate::snapshot::RobotSnapshot::initial(robot_id);
+        snapshot.reported = true;
+        let comms = Arc::new(CommsConfig::default());
+        comms.set_unchecked(Duration::from_secs(1));
+        let handle = |heard_at: Instant| RobotActorHandle {
+            robot_id,
+            serial_number: None,
+            capabilities: nav_caps(),
+            reported_capabilities: nav_caps(),
+            report_rx: watch::channel(RobotReport {
+                snapshot: snapshot.clone(),
+                consecutive_failures: 0,
+                heard_at: Some(heard_at),
+            })
+            .1,
+            command_tx: mpsc::channel(1).0,
+            join: tokio::spawn(std::future::pending()),
+            comms: Arc::clone(&comms),
+        };
+
+        let wedged = handle(Instant::now().checked_sub(Duration::from_secs(2)).unwrap());
+        assert!(!wedged.join.is_finished(), "the Actor still runs");
+        assert!(wedged.latest_report().snapshot.silent);
+
+        let fresh = handle(Instant::now());
+        assert!(!fresh.latest_report().snapshot.silent);
     }
 
     /// The core moved the robot's traffic edge when it decided a Pause, so a

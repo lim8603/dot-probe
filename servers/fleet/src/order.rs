@@ -110,7 +110,8 @@ pub enum OrderState {
 /// apart one typo at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RejectionReason {
-    /// No world or no robots — nothing can be judged, let alone carried.
+    /// The fleet cannot take orders now: no world or no robots, a stop or a
+    /// handover under way, or an order ledger that is not taking writes.
     FleetNotReady,
     /// The upstream identifier already names an order the fleet took, with
     /// different content.

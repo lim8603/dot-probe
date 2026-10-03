@@ -465,13 +465,20 @@ async fn a_withdrawal_of_no_order_is_answered_and_not_queued() {
 async fn without_a_ledger_an_order_is_refused_and_nothing_is_queued() {
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
     let grpc = OrderGrpc::new(host.clone(), Intake::Unavailable);
-    let status = grpc
-        .submit_order(Request::new(transport(&external_id(), "B")))
-        .await
-        .expect_err("refused");
-    assert_eq!(status.code(), tonic::Code::Unavailable);
-    assert_eq!(status.message(), "order ledger unavailable");
+    let receipt = submit(&grpc, transport(&external_id(), "B")).await;
+    assert_not_ready(&receipt);
     assert_eq!(host.counts(), (0, 0));
+}
+
+/// The refusal of an order the ledger cannot take: a reason the upstream acts
+/// on, not a transport error.
+fn assert_not_ready(receipt: &SubmitOrderResponse) {
+    assert!(!receipt.success);
+    assert_eq!(
+        receipt.rejection_reason,
+        ProtoRejectionReason::RejectionFleetNotReady as i32
+    );
+    assert_eq!(receipt.error_message, "order ledger unavailable");
 }
 
 #[tokio::test]
@@ -483,11 +490,31 @@ async fn an_unreachable_ledger_refuses_intake() {
         .unwrap();
     let host = QueuedHost::new("order-sim", HostSystem::Simulator);
     let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(Ledger::from_pool(pool)));
-    let status = grpc
-        .submit_order(Request::new(transport(&external_id(), "B")))
-        .await
-        .expect_err("refused");
-    assert_eq!(status.code(), tonic::Code::Unavailable);
+    let receipt = submit(&grpc, transport(&external_id(), "B")).await;
+    assert_not_ready(&receipt);
+    assert_eq!(host.counts(), (0, 0));
+}
+
+/// A ledger already known to be down refuses at once: no order waits out the
+/// acquire timeout to learn what the fleet already knows.
+#[tokio::test]
+async fn a_ledger_known_down_refuses_at_once() {
+    let pool = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_lazy("postgresql://probe:probe@127.0.0.1:1/probe_fleet_test")
+        .unwrap();
+    let ledger = Ledger::from_pool(pool);
+    ledger.health().writer_failing(true);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger));
+    let started = std::time::Instant::now();
+    let receipt = submit(&grpc, transport(&external_id(), "B")).await;
+    assert_not_ready(&receipt);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(host.counts(), (0, 0));
 }
 
@@ -1270,25 +1297,19 @@ async fn intake_opens_once_a_ledger_unreachable_at_boot_answers() {
     let grpc = OrderGrpc::new(host.clone(), Intake::Connecting(connecting));
 
     let ext = external_id();
-    let status = grpc
-        .submit_order(Request::new(transport(&ext, "B")))
-        .await
-        .expect_err("refused while the ledger is away");
-    assert_eq!(status.code(), tonic::Code::Unavailable);
+    let refused = submit(&grpc, transport(&ext, "B")).await;
+    assert_not_ready(&refused);
     assert_eq!(host.counts(), (0, 0));
 
     // Past the first background attempt (at 1 s), so a retry has failed.
     tokio::time::sleep(Duration::from_millis(1_500)).await;
-    assert!(
-        grpc.submit_order(Request::new(transport(&ext, "B")))
-            .await
-            .is_err()
-    );
+    assert_not_ready(&submit(&grpc, transport(&ext, "B")).await);
     proxy.restore();
     let accepted = tokio::time::timeout(WAIT, async {
         loop {
-            if let Ok(receipt) = grpc.submit_order(Request::new(transport(&ext, "B"))).await {
-                return receipt.into_inner();
+            let receipt = submit(&grpc, transport(&ext, "B")).await;
+            if receipt.success {
+                return receipt;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -1417,5 +1438,67 @@ async fn a_ledger_that_is_away_costs_the_tick_one_wait() {
     }
     let waited = took.iter().filter(|t| **t >= DISPATCH_COMMIT_WAIT).count();
     assert_eq!(waited, 1, "one tick waits for the ledger: {took:?}");
+    rt.shutdown().await;
+}
+
+/// A fleet with nothing to write still learns its database is gone: the check
+/// raises the stalled alarm, the run state says so, and intake refuses at once;
+/// all of it clears once the database answers again.
+#[tokio::test]
+async fn a_database_lost_while_idle_stands_as_an_alarm_until_it_answers() {
+    let Some((url, _)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let proxied = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+    let ledger = Ledger::from_pool(proxied);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, mut outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger));
+    let mut rt = runtime(true);
+    rt.set_host(Box::new(port));
+    let stalled = |rt: &FleetRuntime| {
+        rt.active_alarms()
+            .any(|a| a.code.as_str() == probe_fleet_server::fleet_core::LEDGER_STALLED_CODE)
+    };
+    rt.tick_gated(Some(&mut outbox)).await;
+    assert!(!stalled(&rt) && !rt.run_state().ledger_stalled);
+
+    proxy.cut();
+    let deadline = probe_fleet_server::ledger::HEALTH_CHECK * 3;
+    let began = std::time::Instant::now();
+    while !rt.run_state().ledger_stalled {
+        assert!(
+            began.elapsed() < deadline,
+            "the lost database was never noticed"
+        );
+        rt.tick_gated(Some(&mut outbox)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(stalled(&rt));
+    let asked = std::time::Instant::now();
+    let refused = submit(&grpc, transport(&external_id(), "B")).await;
+    assert_not_ready(&refused);
+    assert!(
+        asked.elapsed() < Duration::from_millis(400),
+        "{:?}",
+        asked.elapsed()
+    );
+
+    proxy.restore();
+    let began = std::time::Instant::now();
+    while rt.run_state().ledger_stalled {
+        assert!(
+            began.elapsed() < deadline,
+            "the database answered but the alarm stayed"
+        );
+        rt.tick_gated(Some(&mut outbox)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!stalled(&rt));
     rt.shutdown().await;
 }

@@ -325,7 +325,8 @@ impl HostOrderState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum HostRejectionReason {
-    /// No world or no robots — nothing could be judged.
+    /// The fleet cannot take orders now: no world or no robots, a stop or a
+    /// handover under way, or an order ledger that is not taking writes.
     FleetNotReady,
     /// The `external_id` already names an order the fleet took, with different
     /// content. Reports stored under the old name still read.

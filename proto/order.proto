@@ -235,8 +235,9 @@ message SubmitOrderResponse {
   string order_id = 3;
   string error_message = 4;
   // Why `success` is false when the fleet refused the submission itself
-  // (EXTERNAL_ID_CONFLICT); UNSPECIFIED otherwise. Refusals the fleet judges later
-  // arrive as REJECTED on the status stream.
+  // (FLEET_NOT_READY when the order ledger cannot take it, EXTERNAL_ID_CONFLICT);
+  // UNSPECIFIED otherwise. Refusals the fleet judges later arrive as REJECTED on
+  // the status stream.
   RejectionReason rejection_reason = 5;
 }
 
