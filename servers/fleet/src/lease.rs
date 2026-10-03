@@ -213,6 +213,9 @@ pub struct LeaseHolder {
     pub renewals: i64,
     /// Whether its holder let it go, so it passes at once.
     pub released: bool,
+    /// The lease length the holder guards by; `None` when a build that did not record it
+    /// wrote the row.
+    pub ttl: Option<Duration>,
 }
 
 /// A lease this run holds.
@@ -264,8 +267,8 @@ impl Ledger {
     ) -> Result<Option<i64>, sqlx::Error> {
         let Some(seen) = seen else {
             return sqlx::query_scalar(
-                "INSERT INTO ledger.fleet_lease (id, holder, host, generation, expires_at) \
-                 VALUES (1, $1, $2, 1, now() + $3 * interval '1 second') \
+                "INSERT INTO ledger.fleet_lease (id, holder, host, generation, expires_at, ttl_ms) \
+                 VALUES (1, $1, $2, 1, now() + $3 * interval '1 second', round($3 * 1000)) \
                  ON CONFLICT (id) DO NOTHING \
                  RETURNING generation",
             )
@@ -285,7 +288,8 @@ impl Ledger {
                     host = $2, \
                     renewals = renewals + 1, \
                     released = false, \
-                    expires_at = now() + $3 * interval '1 second' \
+                    expires_at = now() + $3 * interval '1 second', \
+                    ttl_ms = round($3 * 1000) \
               WHERE id = 1 AND renewals = $4 \
              RETURNING generation",
         )
@@ -307,7 +311,8 @@ impl Ledger {
         let renewed = sqlx::query(
             "UPDATE ledger.fleet_lease \
                 SET expires_at = now() + $2 * interval '1 second', \
-                    renewals = renewals + 1 \
+                    renewals = renewals + 1, \
+                    ttl_ms = round($2 * 1000) \
               WHERE id = 1 AND holder = $1 AND NOT released",
         )
         .bind(holder)
@@ -342,19 +347,22 @@ impl Ledger {
     ///
     /// Any database error.
     pub async fn lease_holder(&self) -> Result<Option<LeaseHolder>, sqlx::Error> {
-        let row: Option<(Uuid, String, i64, i64, bool)> = sqlx::query_as(
-            "SELECT holder, host, generation, renewals, released \
+        let row: Option<(Uuid, String, i64, i64, bool, Option<i64>)> = sqlx::query_as(
+            "SELECT holder, host, generation, renewals, released, ttl_ms \
                FROM ledger.fleet_lease WHERE id = 1",
         )
         .fetch_optional(self.pool())
         .await?;
         Ok(row.map(
-            |(holder, host, generation, renewals, released)| LeaseHolder {
+            |(holder, host, generation, renewals, released, ttl_ms)| LeaseHolder {
                 holder,
                 host,
                 generation,
                 renewals,
                 released,
+                ttl: ttl_ms
+                    .and_then(|ms| u64::try_from(ms).ok())
+                    .map(Duration::from_millis),
             },
         ))
     }
@@ -366,9 +374,10 @@ impl Ledger {
 /// ledger never takes the lease (ADR-077 Amendment 1).
 ///
 /// It takes a lease no run ever took, one let go, or one whose renewal count
-/// has stood still for `terms.ttl` since this run first read it: first read
-/// after the renewal that wrote it, so the holder's guard, which ran from that
-/// renewal's start, has run out by then.
+/// has stood still since this run first read it for the longer of `terms.ttl`
+/// and the length the holder recorded: first read after the renewal that wrote
+/// it, so the holder's guard, which ran from that renewal's start, has run out
+/// by then even when the pair's two runs were configured differently.
 pub async fn wait_for_lease(
     ledger: &Ledger,
     holder: Uuid,
@@ -396,7 +405,9 @@ pub async fn wait_for_lease(
                     None => true,
                     Some(h) if h.released || h.holder == holder => true,
                     Some(h) => match still {
-                        Some((n, since)) if n == h.renewals => read >= since + terms.ttl,
+                        Some((n, since)) if n == h.renewals => {
+                            read >= since + terms.ttl.max(h.ttl.unwrap_or_default())
+                        }
                         _ => {
                             still = Some((h.renewals, read));
                             false

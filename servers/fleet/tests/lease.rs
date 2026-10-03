@@ -330,6 +330,40 @@ async fn a_holder_whose_ledger_stops_answering_gives_up_before_the_lease_lapses(
     );
 }
 
+/// Each run reads its lease length from its own environment, so a pair can disagree; the
+/// standby must still not take over while the holder's longer guard runs.
+#[tokio::test]
+async fn a_standby_with_a_shorter_lease_waits_out_the_holders_length() {
+    let _serial = SERIAL.lock().await;
+    let Some(shared) = clean_ledger().await else {
+        return;
+    };
+    let own = Ledger::connect(&database_url().unwrap()).await.unwrap();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let long = LeaseTerms::for_ttl(Duration::from_secs(4));
+    let short = LeaseTerms::for_ttl(Duration::from_secs(1));
+    let held = take(&own, a, long).await;
+    let keeper = {
+        let own = own.clone();
+        tokio::spawn(
+            async move { lease::keep_lease(&own, a, held, long, &LoopBeat::default()).await },
+        )
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    own.pool().close().await;
+
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        lease::wait_for_lease(&shared, b, "host-b", short, |_| {}),
+    )
+    .await
+    .expect("taken once no one renews");
+    assert!(
+        keeper.is_finished(),
+        "the standby took over while the holder still counted the lease as its own"
+    );
+}
+
 #[tokio::test]
 async fn a_holder_whose_fleet_loop_stops_beating_gives_the_lease_up() {
     let _serial = SERIAL.lock().await;
