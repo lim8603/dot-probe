@@ -361,7 +361,10 @@
       "no_fleet": "此解决方案未指定管控。",
       "sending": "正在发送到管控。",
       "retrying": "机器人仍按之前的设置运行。将重复发送直到管控接受。",
-      "lastAttempt": "最后尝试 {{when}}"
+      "lastAttempt": "最后尝试 {{when}}",
+      "unknownPill": "无法确认生效",
+      "unknownTitle": "无法确认管控是否已应用",
+      "unknown": "无法读取发送状态。将持续重新读取。"
     },
     "revert": "恢复"
   },

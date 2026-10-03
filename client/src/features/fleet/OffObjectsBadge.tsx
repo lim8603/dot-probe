@@ -39,6 +39,11 @@ export interface OffObjectsBadgeProps {
    * robots run on, and the badge says so.
    */
   delivery?: OverrideDelivery | null;
+  /**
+   * The latest delivery read failed. The badge then warns that delivery cannot be confirmed
+   * instead of repeating the last answer, which may no longer hold.
+   */
+  deliveryUnknown?: boolean;
 }
 
 const SLOT_SELECTOR = '[data-rewind-off-slot]';
@@ -58,6 +63,7 @@ export default function OffObjectsBadge({
   onRevert,
   onPick,
   delivery = null,
+  deliveryUnknown = false,
 }: OffObjectsBadgeProps) {
   const { t } = useTranslation('fleet');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -69,13 +75,14 @@ export default function OffObjectsBadge({
   // Count only disabled objects: overrides also re-enable objects disabled in the design, and those
   // rows are in `rows` too.
   const off = rows.filter((r) => !r.enabled);
-  const behindKey = deliveryReasonKey(delivery);
+  const behindKey = deliveryReasonKey(delivery, deliveryUnknown);
 
   const pill = (
     <Paper
       elevation={3}
       data-off-badge={off.length}
       data-off-behind={behindKey ? '' : undefined}
+      data-off-delivery-unknown={deliveryUnknown ? '' : undefined}
       onClick={(e) => setAnchor(e.currentTarget)}
       role="button"
       tabIndex={0}
@@ -123,7 +130,8 @@ export default function OffObjectsBadge({
         {off.length > 0
           ? t('override.offPillCount', { count: off.length })
           : t('override.offListEmpty')}
-        {behindKey && ` · ${t('override.delivery.pill')}`}
+        {behindKey &&
+          ` · ${t(deliveryUnknown ? 'override.delivery.unknownPill' : 'override.delivery.pill')}`}
       </span>
     </Paper>
   );
@@ -154,12 +162,14 @@ export default function OffObjectsBadge({
             sx={{ mx: 1, mb: 1, py: 0.25, fontSize: fs.help }}
           >
             <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>
-              {t('override.delivery.title')}
+              {t(deliveryUnknown ? 'override.delivery.unknownTitle' : 'override.delivery.title')}
             </Typography>
             <Typography sx={{ fontSize: fs.help }}>
-              {t(behindKey)} {t('override.delivery.retrying')}
+              {deliveryUnknown
+                ? t(behindKey)
+                : `${t(behindKey)} ${t('override.delivery.retrying')}`}
             </Typography>
-            {delivery?.attempted_at && (
+            {!deliveryUnknown && delivery?.attempted_at && (
               <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
                 {t('override.delivery.lastAttempt', {
                   when: formatDateTime(delivery.attempted_at),

@@ -20,7 +20,10 @@ export type SolutionOverride = components['schemas']['SolutionOverride'];
 /** Whether the running Fleet acts on the saved overrides yet. */
 export type OverrideDelivery = components['schemas']['OverrideDelivery'];
 
-/** How often the delivery state is re-read while Fleet is behind; the server retries as often. */
+/**
+ * How often the delivery state is re-read while Fleet is behind or the state is unknown; the
+ * server retries as often.
+ */
 const DELIVERY_POLL_MS = 5000;
 
 /**
@@ -75,14 +78,50 @@ type DeliveryFailure = (typeof DELIVERY_FAILURES)[number];
 
 /**
  * The `fleet` locale key that says why Fleet is behind, or `null` when it has the saved overrides.
- * Pending with no failure yet is a send in flight.
+ * Pending with no failure yet is a send in flight. `unknown` (the latest read failed) outranks the
+ * last answer: a read that did not come back confirms nothing.
  */
 export function deliveryReasonKey(
   delivery: OverrideDelivery | null,
-): `override.delivery.${DeliveryFailure | 'sending'}` | null {
+  unknown = false,
+): `override.delivery.${DeliveryFailure | 'sending' | 'unknown'}` | null {
+  if (unknown) return 'override.delivery.unknown';
   if (!delivery?.pending) return null;
   const failure = DELIVERY_FAILURES.find((f) => f === delivery.failure);
   return failure ? `override.delivery.${failure}` : 'override.delivery.sending';
+}
+
+/** What the screen knows about delivery. */
+export interface DeliveryRead {
+  /** The last answer the server gave. */
+  delivery: OverrideDelivery | null;
+  /** The latest read failed, so whether Fleet has the saved overrides is not known. */
+  unknown: boolean;
+}
+
+export const NO_DELIVERY_READ: DeliveryRead = { delivery: null, unknown: false };
+
+/**
+ * Folds one delivery read into the state; `undefined` means the read failed.
+ *
+ * A failed read becomes `unknown` rather than clearing the state: clearing would read as
+ * "applied" and stop the re-reads, so a server that recovers would never be asked again while
+ * robots may still run on the previous layer. Only an answer leaves `unknown`.
+ */
+export function nextDeliveryRead(
+  prev: DeliveryRead,
+  answer: OverrideDelivery | undefined,
+): DeliveryRead {
+  return answer ? { delivery: answer, unknown: false } : { delivery: prev.delivery, unknown: true };
+}
+
+/**
+ * Whether the delivery state has to be re-read on a timer: while Fleet is behind, and while the
+ * state is unknown. A layer Fleet already has changes only through a write, which re-reads on its
+ * own.
+ */
+export function pollsDelivery(read: DeliveryRead): boolean {
+  return read.unknown || read.delivery?.pending === true;
 }
 
 /** Whether a write for this object is in flight, so only its toggle is locked. */
@@ -122,6 +161,8 @@ export interface SolutionOverridesState {
    * still run on the previous layer, so the screen has to say so.
    */
   delivery: OverrideDelivery | null;
+  /** The latest delivery read failed; the screen must not read `delivery` as current. */
+  deliveryUnknown: boolean;
   /** Creates or updates an override. */
   set: (kind: OverrideKind, objectId: string, enabled: boolean, reason?: string) => Promise<boolean>;
   /** Deletes the override, which is how the design value returns (there is no separate verb). */
@@ -136,7 +177,7 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [writeError, setWriteError] = useState<string | null>(null);
-  const [delivery, setDelivery] = useState<OverrideDelivery | null>(null);
+  const [deliveryRead, setDeliveryRead] = useState<DeliveryRead>(NO_DELIVERY_READ);
 
   const fetchRows = useCallback(
     async (signal?: AbortSignal) => {
@@ -171,20 +212,19 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
   const fetchDelivery = useCallback(
     async (signal?: AbortSignal) => {
       if (!solutionId) {
-        setDelivery(null);
+        setDeliveryRead(NO_DELIVERY_READ);
         return;
       }
+      let answer: OverrideDelivery | undefined;
       try {
-        setDelivery(
-          await apiClient.get<OverrideDelivery>(`/solutions/${solutionId}/overrides/delivery`, {
-            signal,
-          }),
+        answer = await apiClient.get<OverrideDelivery>(
+          `/solutions/${solutionId}/overrides/delivery`,
+          { signal },
         );
       } catch {
-        // Unknown is not "delivered": drop the state rather than keep a stale one. A server that
-        // cannot be reached already shows through the list's own load error.
-        if (!signal?.aborted) setDelivery(null);
+        if (signal?.aborted) return;
       }
+      setDeliveryRead((prev) => nextDeliveryRead(prev, answer));
     },
     [solutionId],
   );
@@ -195,14 +235,12 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
     return () => controller.abort();
   }, [fetchDelivery]);
 
-  // Re-read only while behind: a layer Fleet already has changes only through a write, which
-  // re-reads on its own.
-  const behind = delivery?.pending === true;
+  const polls = pollsDelivery(deliveryRead);
   useEffect(() => {
-    if (!behind) return;
+    if (!polls) return;
     const timer = window.setInterval(() => void fetchDelivery(), DELIVERY_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [behind, fetchDelivery]);
+  }, [polls, fetchDelivery]);
 
   /** Wraps one write: locks only that object, then switches to the server's rows. */
   const write = useCallback(
@@ -266,7 +304,8 @@ export function useSolutionOverrides(solutionId: string | undefined): SolutionOv
     loadError,
     pending,
     writeError,
-    delivery,
+    delivery: deliveryRead.delivery,
+    deliveryUnknown: deliveryRead.unknown,
     set,
     clear,
     reload: useCallback(() => fetchRows(), [fetchRows]),

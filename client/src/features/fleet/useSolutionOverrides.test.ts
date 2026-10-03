@@ -5,11 +5,18 @@
 import { describe, expect, it } from 'vitest';
 
 import ko from '../../locales/ko/fleet.json';
+import en from '../../locales/en/fleet.json';
+import zh from '../../locales/zh/fleet.json';
 import {
+  type DeliveryRead,
   deliveryReasonKey,
   effectiveEnabled,
   isOverridePending,
+  NO_DELIVERY_READ,
+  nextDeliveryRead,
+  type OverrideDelivery,
   overrideOf,
+  pollsDelivery,
   type SolutionOverride,
   toOverrideMap,
 } from './useSolutionOverrides';
@@ -43,6 +50,51 @@ describe('deliveryReasonKey', () => {
     expect(deliveryReasonKey({ pending: true, failure: 'later_reason' })).toBe(
       'override.delivery.sending',
     );
+  });
+});
+
+// The screen reads delivery as a sequence of answers; a failed read is `undefined`.
+function readAll(answers: readonly (OverrideDelivery | undefined)[]): DeliveryRead[] {
+  const out: DeliveryRead[] = [];
+  let read = NO_DELIVERY_READ;
+  for (const answer of answers) {
+    read = nextDeliveryRead(read, answer);
+    out.push(read);
+  }
+  return out;
+}
+
+describe('delivery reads', () => {
+  // One failed read in the middle of a backlog must neither look applied nor stop the re-reads,
+  // or a recovered server would never be asked again.
+  it('keeps warning and polling through a failed read until Fleet confirms', () => {
+    const reads = readAll([{ pending: true }, undefined, { pending: true }, { pending: false }]);
+    const warned = reads.map((r) => deliveryReasonKey(r.delivery, r.unknown) !== null);
+    const polled = reads.map(pollsDelivery);
+    expect(warned).toEqual([true, true, true, false]);
+    expect(polled).toEqual([true, true, true, false]);
+  });
+
+  it('reads a failed read as unknown, not as the last answer', () => {
+    const [, failed] = readAll([{ pending: true, failure: 'unreachable' }, undefined]);
+    expect(deliveryReasonKey(failed.delivery, failed.unknown)).toBe('override.delivery.unknown');
+  });
+
+  // A write is followed by a read; if that read fails, the earlier "applied" no longer covers
+  // the new layer.
+  it('does not trust an earlier confirmation once a read fails', () => {
+    const [, failed] = readAll([{ pending: false }, undefined]);
+    expect(deliveryReasonKey(failed.delivery, failed.unknown)).not.toBeNull();
+    expect(pollsDelivery(failed)).toBe(true);
+  });
+
+  it('has the unknown wording in every locale', () => {
+    for (const locale of [ko, en, zh]) {
+      const d = locale.override.delivery as Record<string, string>;
+      expect(d.unknown).toBeTruthy();
+      expect(d.unknownTitle).toBeTruthy();
+      expect(d.unknownPill).toBeTruthy();
+    }
   });
 });
 

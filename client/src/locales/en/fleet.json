@@ -361,7 +361,10 @@
       "no_fleet": "No Fleet is assigned to this solution.",
       "sending": "Sending to Fleet.",
       "retrying": "Robots still run on the previous setting. It is sent again until Fleet accepts it.",
-      "lastAttempt": "Last attempt {{when}}"
+      "lastAttempt": "Last attempt {{when}}",
+      "unknownPill": "Fleet status unknown",
+      "unknownTitle": "Cannot confirm Fleet has this",
+      "unknown": "The delivery state could not be read. It is read again until it answers."
     },
     "revert": "Revert"
   },

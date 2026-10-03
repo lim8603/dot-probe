@@ -572,9 +572,17 @@ test('monitor - the "off now" badge says when Fleet has not applied the saved ov
     failure: 'unreachable',
     attempted_at: '2026-10-03T00:00:00Z',
   };
-  await page.route('**/overrides/delivery', (route) =>
-    route.fulfill({ json: delivery }),
-  );
+  // One read can be made to fail, as a server that stumbles once while Fleet is behind.
+  let failNextRead = false;
+  let deliveryReads = 0;
+  await page.route('**/overrides/delivery', (route) => {
+    deliveryReads += 1;
+    if (failNextRead) {
+      failNextRead = false;
+      return route.fulfill({ status: 500, json: { error: 'internal', message: 'stumbled' } });
+    }
+    return route.fulfill({ json: delivery });
+  });
   await mockFleetSocket(page, frame());
   await page.goto('/fleet');
   await pickLive(page, live.name);
@@ -590,6 +598,18 @@ test('monitor - the "off now" badge says when Fleet has not applied the saved ov
   await expect(notice).toContainText(ko.override.delivery.title);
   await expect(notice).toContainText(ko.override.delivery.unreachable);
   await page.keyboard.press('Escape');
+
+  // A failed read never looks applied: the badge says delivery is unknown and keeps reading, and
+  // the next answer brings the reason back.
+  const readsBefore = deliveryReads;
+  failNextRead = true;
+  await expect(badge).toHaveAttribute('data-off-delivery-unknown', '', { timeout: 10_000 });
+  await expect(badge).toHaveAttribute('data-off-behind', '');
+  await expect(badge).toContainText(ko.override.delivery.unknownPill);
+  await expect(badge).not.toHaveAttribute('data-off-delivery-unknown', '', { timeout: 10_000 });
+  await expect(badge).toHaveAttribute('data-off-behind', '');
+  await expect(badge).toContainText(ko.override.delivery.pill);
+  expect(deliveryReads).toBeGreaterThanOrEqual(readsBefore + 2);
 
   // Fleet catches up: the badge re-reads while behind and goes quiet without a reload.
   delivery = { pending: false, failure: null, attempted_at: '2026-10-03T00:00:05Z' };
