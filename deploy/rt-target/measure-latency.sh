@@ -59,7 +59,7 @@ latency() {
 # Lines under the latency table: SMIs each CPU received and pages written to swap.
 counters() {
   if [[ -f $OUT/$1.smi ]]; then
-    awk -F, '$1 ~ /^CPU/ {n = $2 + 0; if (min == "" || n < min) min = n; if (n > max) max = n}
+    awk -F, '$1 ~ /^CPU/ {n = $2 + 0; if (min == "" || n < min) min = n; if (max == "" || n > max) max = n}
       END {print "smi per cpu: " (min == "" ? "?" : min "-" max)}' "$OUT/$1.smi"
   else
     echo "smi per cpu: not counted"
