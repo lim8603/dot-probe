@@ -981,6 +981,7 @@
       },
       "active": "지금 활성",
       "noActive": "리스를 쥔 관제가 없습니다",
+      "swDrift": "{{host}}의 {{package}}가 {{installed}}로 돌고 있습니다 — 승격 때 고정한 판은 {{pinned}}입니다",
       "change": "관제 바꾸기",
       "changed": "관제를 바꿨습니다",
       "changeBlocked": {
@@ -2020,6 +2021,10 @@
     "refusal": {
       "fleet_busy": "관제에서 임무 {{missions}}건이 진행 중이고 로봇 {{charging}}대가 충전 중입니다 — 솔루션을 먼저 정지하세요",
       "orders_in_flight": "처리 중인 주문이 {{count}}건 있습니다",
+      "live_needs_world_pack": "라이브에는 월드팩이 있어야 합니다 — 「배경 조립」 검사가 통과해야 하며, 예외 승인이나 강제 승인으로 대신할 수 없습니다. 라이브인 솔루션이면 복제해 다시 승격하세요",
+      "rollback_pack_missing": "되살릴 월드팩 기록이 없어 롤백할 수 없습니다 — 복제해 다시 승격하세요",
+      "rollback_pack_mismatch": "기록된 월드팩이 해시와 맞지 않아 롤백할 수 없습니다 — 복제해 다시 승격하세요",
+      "changed_while_promoting": "검사하는 사이 솔루션이 바뀌었습니다 — 승격을 다시 실행하세요",
       "retry": "({{secs}}초 뒤 다시 시도하세요)"
     },
     "discovery": {

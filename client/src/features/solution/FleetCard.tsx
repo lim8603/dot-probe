@@ -23,7 +23,9 @@ type Solution = components['schemas']['Solution'];
 
 /**
  * The fleet a solution runs on, in the composition tab: the mode, the installs with their hosts,
- * and with redundancy which one is active now (after a failover the backup, not the main).
+ * and with redundancy which one is active now (after a failover the backup, not the main). A live
+ * solution whose install runs another release than the one it pinned says so in a line under the
+ * rows (a warning in words, not only in colour).
  * "Change fleet" opens the same fields as creation; the server takes it only while the solution
  * is stopped, so the button is locked with the reason otherwise. See ADR-082.
  */
@@ -135,6 +137,17 @@ export default function FleetCard({
               {t('solutions.fleet.noActive')}
             </Typography>
           )}
+          {(solution.fleet_sw_drift ?? []).map((drift) => (
+            <Typography
+              key={`${drift.host}/${drift.package}`}
+              variant="caption"
+              color="warning.main"
+              sx={{ px: 1, pt: 0.75, display: 'block' }}
+              data-testid="solution-fleet-drift"
+            >
+              {t('solutions.fleet.swDrift', { ...drift })}
+            </Typography>
+          ))}
         </>
       )}
       {open && onSave && (

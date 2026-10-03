@@ -28,4 +28,18 @@ describe('errorText', () => {
     const unknown = new ApiError(409, 'vendor text', { reason_code: 'vendor_only', reason_params: {} });
     expect(errorText(tOf('ko'), unknown)).toBe('vendor text');
   });
+
+  it('words every promotion and start refusal in every language', () => {
+    for (const code of [
+      'live_needs_world_pack',
+      'rollback_pack_missing',
+      'rollback_pack_mismatch',
+      'changed_while_promoting',
+    ]) {
+      const error = new ApiError(409, 'server text', { reason_code: code, reason_params: {} });
+      for (const lng of ['ko', 'en', 'zh']) {
+        expect(errorText(tOf(lng), error), `${code} in ${lng}`).not.toBe('server text');
+      }
+    }
+  });
 });

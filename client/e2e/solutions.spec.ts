@@ -274,7 +274,9 @@ test('gate failure -> forced approval path (Layout Integrity)', async ({ page, r
 
   // Seed an inconsistent solution over the API: a solution on a **background with no
   // published version**. With no version to pin, gate check (a) has nothing to assemble the
-  // world IR on (ADR-067).
+  // world IR on (ADR-067), and a live solution always has a world pack: forcing cannot take
+  // it past that. The second background is published, so its solution assembles and only a
+  // composition check (no robot) fails: that one a forced approval takes live.
   const token = await apiToken(request);
   const auth = { headers: { Authorization: `Bearer ${token}` } };
   const mkMap = async (name: string) => {
@@ -283,7 +285,8 @@ test('gate failure -> forced approval path (Layout Integrity)', async ({ page, r
     return (await res.json()) as { id: string };
   };
   const mapA = await mkMap('e2e-force-a');
-  await mkMap('e2e-force-b');
+  const mapB = await mkMap('e2e-force-b');
+  await publishBackgroundVersion(request, auth, mapB.id);
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
     data: { name: solName, map_id: mapA.id },
@@ -320,6 +323,29 @@ test('gate failure -> forced approval path (Layout Integrity)', async ({ page, r
   await gate.getByRole('checkbox').check();
   await expect(forceBtn).toBeEnabled();
   await forceBtn.click();
+  // Nothing assembled: the refusal says why in the operator's words, and it stays a draft.
+  await expect(gate.getByText(/라이브에는 월드팩이 있어야 합니다/)).toBeVisible();
+  await expect(page.getByTestId('solution-lifecycle-chip')).not.toHaveText('라이브');
+
+  // On a published background the pack assembles; only the roster fails, and forcing takes it live.
+  const forcedRes = await request.post('/api/v1/solutions', {
+    ...auth,
+    data: { name: solName, map_id: mapB.id },
+  });
+  expect(forcedRes.ok(), `solution seed (${forcedRes.status()})`).toBeTruthy();
+  const forced = (await forcedRes.json()) as { id: string };
+  const forcedOverlay = await request.put(`/api/v1/solutions/${forced.id}/overlay`, {
+    ...auth,
+    data: { data: PROMOTABLE_OVERLAY },
+  });
+  expect(forcedOverlay.ok(), `overlay seed (${forcedOverlay.status()})`).toBeTruthy();
+  await page.goto(`/solutions/${forced.id}`);
+  await page.getByRole('tab', { name: '승격 게이트' }).click();
+  await gate.getByRole('button', { name: '승격 실행', exact: true }).click();
+  await expect(gate.getByText(/배정된 로봇이 없습니다/)).toBeVisible();
+  await gate.getByLabel('사유').fill('E2E 강제 승인 검증');
+  await gate.getByRole('checkbox').check();
+  await gate.getByRole('button', { name: '강제 승격 실행' }).click();
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
 
   // The verdict record stays: leaving the tab and coming back shows the last verdict with its time.
@@ -348,6 +374,8 @@ test('gate failure -> per-check waiver -> promotion (a waiver is not a pass)', a
   const mapRes = await request.post('/api/v1/maps', { ...auth, data: { name: 'e2e-waive-a' } });
   expect(mapRes.ok()).toBeTruthy();
   const map = (await mapRes.json()) as { id: string };
+  // Published, so the pack assembles; with no robot assigned the roster check is the one to waive.
+  await publishBackgroundVersion(request, auth, map.id);
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
     data: { name: solName, map_id: map.id },
@@ -359,18 +387,17 @@ test('gate failure -> per-check waiver -> promotion (a waiver is not a pass)', a
     data: { data: PROMOTABLE_OVERLAY },
   });
   expect(overlayRes.ok()).toBeTruthy();
-  await assignSeedRobot(request, auth, sol.id);
 
   await page.goto(`/solutions/${sol.id}`);
   await page.getByRole('tab', { name: '승격 게이트' }).click();
   const gate = page.getByTestId('solution-gate-panel');
   // The catalogue fills the checklist even before a verdict: group headers and checks appear.
   await expect(gate.getByTestId('gate-group-simulation')).toBeVisible();
-  await expect(gate.getByTestId('gate-check-background_assembles')).toBeVisible();
+  await expect(gate.getByTestId('gate-check-robots_assigned')).toBeVisible();
 
   await gate.getByRole('button', { name: '승격 실행', exact: true }).click();
-  const failedRow = gate.getByTestId('gate-check-background_assembles');
-  await expect(failedRow).toContainText('실패 — 핀된 배경 버전이 없습니다');
+  const failedRow = gate.getByTestId('gate-check-robots_assigned');
+  await expect(failedRow).toContainText('실패 — 배정된 로봇이 없습니다');
   // Not run is not green: the simulation checks show "not run".
   await expect(gate.getByTestId('gate-check-replay')).toContainText('미실행');
 
@@ -378,7 +405,7 @@ test('gate failure -> per-check waiver -> promotion (a waiver is not a pass)', a
   await failedRow.getByRole('button', { name: '예외 허용' }).click();
   const form = gate.getByTestId('gate-waive-form');
   await expect(form.getByRole('button', { name: '예외 기록' })).toBeDisabled();
-  await form.getByLabel('예외 사유').fill('E2E — 배경 발행 전 임시 라이브');
+  await form.getByLabel('예외 사유').fill('E2E — 로봇 반입 전 임시 라이브');
   await form.getByRole('button', { name: '예외 기록' }).click();
   await expect(failedRow).toContainText('예외 등록됨 — 다음 판정부터 적용');
   await expect(failedRow.getByRole('button', { name: '예외 해제' })).toBeVisible();
@@ -386,8 +413,8 @@ test('gate failure -> per-check waiver -> promotion (a waiver is not a pass)', a
   // Run again without forced approval: the waived row shows "waived" and the solution promotes.
   await gate.getByRole('button', { name: '승격 실행', exact: true }).click();
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
-  await expect(failedRow).toContainText('예외 사유: E2E — 배경 발행 전 임시 라이브');
-  await expect(failedRow).toContainText('핀된 배경 버전이 없습니다');
+  await expect(failedRow).toContainText('예외 사유: E2E — 로봇 반입 전 임시 라이브');
+  await expect(failedRow).toContainText('배정된 로봇이 없습니다');
   // Waivers do not change once live: the button disappears.
   await expect(failedRow.getByRole('button', { name: '예외 해제' })).toHaveCount(0);
 });
