@@ -529,6 +529,24 @@ pub async fn restore_then_open(
     }
 }
 
+/// Writes the rows of the orders a crash-loop check held apart, retrying until
+/// the ledger takes them.
+///
+/// The holds must be in the ledger before the run goes on. Until a tick writes
+/// its own snapshot they live only in memory, and once the run takes work the
+/// next boot judges a different pair of runs and may not hold the same orders
+/// again, so a hold lost here is not put back.
+pub async fn save_holds(ledger: &Ledger, rows: &[crate::fleet_core::OrderLedgerRow]) {
+    let mut delay = RETRY_MIN;
+    while let Err(e) = ledger.save_snapshots(rows).await {
+        tracing::warn!(
+            "order ledger: the held orders were not written; retrying before going on: {e}"
+        );
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(RETRY_MAX);
+    }
+}
+
 /// The late path's crash-loop check: the orders go to the loop to be held
 /// apart, and their holds are in the ledger before intake opens.
 async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>, epoch: Uuid) {
@@ -543,10 +561,8 @@ async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>
             let _ = commands
                 .send(ServerCommand::Quarantine { orders, reply })
                 .await;
-            if let Ok(rows) = rows.await
-                && let Err(e) = ledger.save_snapshots(&rows).await
-            {
-                tracing::warn!("order ledger: the held orders were not written yet: {e}");
+            if let Ok(rows) = rows.await {
+                save_holds(ledger, &rows).await;
             }
             let _ = commands
                 .send(ServerCommand::FleetAlarm {

@@ -775,12 +775,7 @@ async fn quarantine_at_boot(ledger: &Ledger, runtime: &mut FleetRuntime, epoch: 
         Ok(Some(orders)) => {
             let held = runtime.quarantine_orders(&orders);
             // Written now: the loop's first snapshot may never come if this boot dies too.
-            if let Err(e) = ledger
-                .save_snapshots(&runtime.order_ledger_rows_of(&orders))
-                .await
-            {
-                eprintln!("order ledger: the held orders were not written yet: {e}");
-            }
+            ledger_restore::save_holds(ledger, &runtime.order_ledger_rows_of(&orders)).await;
             let (code, message, params) = ledger::crash_loop_alarm(orders.len());
             eprintln!("{message} ({held} mission(s) held)");
             runtime.raise_fleet_alarm((code, message, params));

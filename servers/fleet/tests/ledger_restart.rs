@@ -1137,6 +1137,88 @@ async fn saved_snapshots_carry_the_holds_a_boot_put_on() {
     assert_eq!(stored, bindings);
 }
 
+/// The holds a boot puts on are written before the boot goes on, however long the
+/// ledger refuses them: once the run takes work, the next boot reads a different pair of
+/// runs and may not hold the same orders again.
+#[tokio::test]
+async fn holds_the_ledger_refuses_are_written_before_the_boot_goes_on() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let id = Uuid::new_v4();
+    ledger
+        .record_order(
+            &HostOrder::new(external_id(), "A", "M", "tote").with_order_id(id),
+            "simulator",
+            "order_simulator",
+            None,
+        )
+        .await
+        .unwrap();
+    let (record, missions): (serde_json::Value, serde_json::Value) =
+        sqlx::query_as("SELECT record, missions FROM ledger.orders WHERE order_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let bindings = serde_json::json!({
+        "missions": {},
+        "tasks": {},
+        "holds": { Uuid::new_v4().to_string(): { "cause": "restart_suspect" } },
+    });
+    let rows = vec![probe_fleet_server::fleet_core::OrderLedgerRow {
+        order_id: id,
+        external_id: String::new(),
+        source: probe_fleet_server::order::OrderSource::OrderSimulator,
+        state: probe_fleet_server::order::OrderState::Processing,
+        cancel_kind: None,
+        record,
+        missions,
+        bindings: bindings.clone(),
+    }];
+
+    // The candidates were read; only the write of their holds fails.
+    sqlx::raw_sql(&format!(
+        "CREATE OR REPLACE FUNCTION ledger.refuse_holds() RETURNS trigger LANGUAGE plpgsql AS \
+           $$ BEGIN RAISE EXCEPTION 'holds refused'; END $$; \
+         DROP TRIGGER IF EXISTS refuse_holds ON ledger.orders; \
+         CREATE TRIGGER refuse_holds BEFORE UPDATE ON ledger.orders FOR EACH ROW \
+           WHEN (NEW.order_id = '{id}') EXECUTE FUNCTION ledger.refuse_holds();"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let saving = {
+        let ledger = ledger.clone();
+        tokio::spawn(async move { ledger_restore::save_holds(&ledger, &rows).await })
+    };
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(
+        !saving.is_finished(),
+        "the boot went on while its holds were not in the ledger"
+    );
+
+    sqlx::raw_sql(
+        "DROP TRIGGER refuse_holds ON ledger.orders; DROP FUNCTION ledger.refuse_holds();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tokio::time::timeout(WAIT, saving)
+        .await
+        .expect("written once the ledger takes it")
+        .unwrap();
+    let stored: serde_json::Value =
+        sqlx::query_scalar("SELECT bindings FROM ledger.orders WHERE order_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, bindings);
+}
+
 /// A withdrawal the fleet acknowledged is in the ledger: a fleet that stops before
 /// a tick carries it out leaves it to the next one, which withdraws the order. One
 /// a tick already carried out is not asked again, so an order it put on hold stays
