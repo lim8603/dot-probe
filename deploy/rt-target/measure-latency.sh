@@ -10,6 +10,9 @@
 # from pinning /dev/cpu_dma_latency to 0, so deep C-states stay in play and the
 # numbers show the machine as configured. The load runs with default affinity,
 # which leaves isolated CPUs alone; the summary marks those CPUs.
+# Each run also counts SMIs (firmware stops every CPU at once, out of the kernel's
+# sight) when perf may count system-wide - quiet-for-measure.sh allows it until the
+# next reboot - and pages written to swap.
 # See ADR-078.
 set -euo pipefail
 
@@ -19,19 +22,49 @@ PHASES=${3:-idle,load}
 ONLINE=$(cat /sys/devices/system/cpu/online)
 mkdir -p "$OUT"
 
+# AMD names the SMI counter ls_smi_rx, Intel msr/smi/.
+SMI_EVENT=
+for event in ls_smi_rx msr/smi/; do
+  if perf stat -a -e "$event" -x, -- true > /dev/null 2>&1; then
+    SMI_EVENT=$event
+    break
+  fi
+done
+
 {
   uname -rv
   cat /proc/cmdline
   echo "isolated: $(cat /sys/devices/system/cpu/isolated)"
   cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
   swapon --show --noheadings
+  echo "smi event: ${SMI_EVENT:-none (perf may not count system-wide)}"
   date -Is
 } > "$OUT/system.txt"
 
 latency() {
+  local smi=
+  if [[ -n $SMI_EVENT ]]; then
+    # Counting mode, read once at the end: no interrupts on the measured CPUs.
+    perf stat -a -A -e "$SMI_EVENT" -x, -o "$OUT/$1.smi" -- sleep "$DUR" &
+    smi=$!
+  fi
+  awk '$1 == "pswpout" {print $2}' /proc/vmstat > "$OUT/$1.pswpout"
   taskset -c "$ONLINE" cyclictest --mlockall --smp --priority=95 --interval=1000 \
     --histogram=2000 --histfile="$OUT/$1.hist" --duration="$DUR" --quiet --laptop \
     > "$OUT/$1.txt" 2>&1
+  awk '$1 == "pswpout" {print $2}' /proc/vmstat >> "$OUT/$1.pswpout"
+  if [[ -n $smi ]]; then wait "$smi" || true; fi
+}
+
+# Lines under the latency table: SMIs each CPU received and pages written to swap.
+counters() {
+  if [[ -f $OUT/$1.smi ]]; then
+    awk -F, '$1 ~ /^CPU/ {n = $2 + 0; if (min == "" || n < min) min = n; if (n > max) max = n}
+      END {print "smi per cpu: " (min == "" ? "?" : min "-" max)}' "$OUT/$1.smi"
+  else
+    echo "smi per cpu: not counted"
+  fi
+  awk 'NR == 1 {a = $1} NR == 2 {print "swap pages written: " $1 - a}' "$OUT/$1.pswpout"
 }
 
 summarize() {
@@ -75,7 +108,7 @@ EOF
 if [[ $PHASES == *idle* ]]; then
   echo "== idle ($DUR)"
   latency idle
-  summarize idle | tee "$OUT/idle.summary" || true
+  { summarize idle; counters idle; } | tee "$OUT/idle.summary" || true
 fi
 
 if [[ $PHASES == *load* ]]; then
@@ -87,7 +120,7 @@ if [[ $PHASES == *load* ]]; then
   latency load
   wait "$STRESS" || true
   rm -rf /data/build/stress
-  summarize load | tee "$OUT/load.summary" || true
+  { summarize load; counters load; } | tee "$OUT/load.summary" || true
 fi
 
 touch "$OUT/done"
