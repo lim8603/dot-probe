@@ -63,9 +63,11 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #240 | 2026-10-03 | (Claude 데스크탑 · #237 ~ #239 와 병행) 실물 RT 타겟 PC 구축 · 측정 — PREEMPT_RT 커널 · 기준선 · 원인 추적(스왑 → NVMe) · ADR-078 Amendment 1 · `docs/hardwares/` · 실시간 스레드 = 첫 격리 CPU · 격리 적용 | — (본문 = project_state 최근 3) | session_2026-10-03_004.md |
+| #239 | 2026-10-03 | 메모리 · 지식 정리 — 메모리 92 → 12 · 전역 CLAUDE.md · `domain_principles.md` 신설 · KB 165 → 75 KB(`knowledge_base_archive.md`) · dev guide 함정 · 훅 여섯(한국어 판정 · git 가드 · 주석 스킬 · 메모리 점검) | — (본문 = project_state 최근 3) | session_2026-10-03_003.md |
 | #238 | 2026-10-03 | TASK-199 S3 = 운영 꺼짐 전달 복구(ADR-068 Am.4 — `solution_override_delivery` 세대 번호 · 0094 · 통지 · 수동 sync(이제 오버라이드 포함) · 5 s 일꾼 · `InitFleet` 이 같은 기록 · 사유 셋 · `GET …/overrides/delivery`) · 「지금 꺼진 것」 배지에 「관제 미반영」 · 대역 관제 `Answer` · H19 종결 · REQ-025 | — (본문 = project_state 최근 3) | session_2026-10-03_002.md |
-| #237 | 2026-10-03 | TASK-199 S2 = 침묵한 로봇의 Offline 판정(ADR-052 Am.3 — conduit 박동 1 s · 보고 나이로 `silent` · 명단 Offline · 할당 제외 · `robot_comms_lost` · 든 작업은 그 로봇에 · 액터 panic 보호 · 큐에 못 넣은 교통 인터럽트 재무장) · 판정 시간 = 관제 설정(기본 10 s · `/config/comms` · 관제 DB `ledger.fleet_settings` · 보존도 이동 — ADR-056 Am.) · 콘솔 「관제 설정」 · 리뷰 2026-10-03 001 실결함 4 · 드릴 `conduit_comms_lost.rs` · H9 종결 · REQ-024 | — (본문 = project_state 최근 3) | session_2026-10-03_001.md |
-| #236 | 2026-10-02 | TASK-199 S1 = conduit 인터럽트 · 태스크 끝 · `paused`(ADR-052 Am.2 — 세 어댑터가 보내고 답을 기다림 · 최소 로봇 처리 · 전달 못 한 교통 Pause/Resume 재무장 `interrupt_undelivered`) · 차단기 곁가지 결함(`ended_by_fleet`) · 드릴 `conduit_interrupts.rs` · B79 · H3 종결 · REQ-023 | — (본문 = project_state 최근 3) | session_2026-10-02_002.md |
+| #237 | 2026-10-03 | TASK-199 S2 = 침묵한 로봇의 Offline 판정(ADR-052 Am.3 — conduit 박동 1 s · 보고 나이로 `silent` · 명단 Offline · 할당 제외 · `robot_comms_lost` · 든 작업은 그 로봇에 · 액터 panic 보호 · 큐에 못 넣은 교통 인터럽트 재무장) · 판정 시간 = 관제 설정(기본 10 s · `/config/comms` · 관제 DB `ledger.fleet_settings` · 보존도 이동 — ADR-056 Am.) · 콘솔 「관제 설정」 · 리뷰 2026-10-03 001 실결함 4 · 드릴 `conduit_comms_lost.rs` · H9 종결 · REQ-024 | `#239 하베스트 이관분` | session_2026-10-03_001.md |
+| #236 | 2026-10-02 | TASK-199 S1 = conduit 인터럽트 · 태스크 끝 · `paused`(ADR-052 Am.2 — 세 어댑터가 보내고 답을 기다림 · 최소 로봇 처리 · 전달 못 한 교통 Pause/Resume 재무장 `interrupt_undelivered`) · 차단기 곁가지 결함(`ended_by_fleet`) · 드릴 `conduit_interrupts.rs` · B79 · H3 종결 · REQ-023 | `#239 하베스트 이관분` | session_2026-10-02_002.md |
 | #235 | 2026-10-02 | 리뷰 셋 처리(2026-09-30 002 · 2026-10-02 001 · 002 — 반쪽 CA `refuse_half_a_ca` · 점유된 브로커 포트 `start_broker` · 멈춘 기록기 · 거절 주문이면 `keeps_up` 거짓 · 한 틱의 같은 취소 한 번 · 원장에 없는 주문의 취소는 큐에 안 넣음 · 밀린 문서 주석) · 리셋 뒤 CI 풀런 셋(≈ 628 환산분 · 테스트 쪽 실패 넷 수정) · `review.py` 처리 전 정정 · 요청 닫힘 판정 · CI 정기 2주(Master) · REQ-022 | `## #238 하베스트 이관분` | session_2026-10-02_001.md |
 | #234 | 2026-09-30 | 리뷰 2026-09-30 001(REQ-019 회신) 실결함 3 처리 — 복원이 미처리 취소 · 최근 끝난 작업을 두 경로 모두 가져온다(`FleetPersistSnapshot` · `ledger_restore::load`) · 취소는 그 주문을 받아들일 때까지 기다린다(`waiting_withdrawals`) · 명령 관문은 밀린 원장을 한 번만 기다리고 주문 단위로 판정한다(ADR-077 Am.2 보강) · 디자인 회신 35 의 💬 답 판 반입 · REQ-021 · 리뷰 좌석이 보고서 반입을 되돌렸다가 되살림 · `worker-sonnet` effort high | `## #237 하베스트 이관분` | session_2026-09-30_002.md |
 | #233 | 2026-09-30 | RSK-015 해소 = TASK-200(로봇마다 인증서 · rumqttd `validate-tenant-prefix` · 토픽 `/tenants/{로봇}/conduit/…` · 관제는 프로세스 안 링크 `ConduitHub` · ADR-053 Am.1) · 교통(TASK-134 · 135)은 관제 정책 논의로 보류 · VDA5050 3.0 이상만 · rumqttd 패치 안 함 · 타사 로봇은 로봇 곁 중계 쪽 · `target/` 60 GB · REQ-020 | `#236 하베스트 이관분` | session_2026-09-30_001.md |
@@ -5361,3 +5363,37 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### 최근 승인된 결정 — #235
 
 **#235 (2026-10-02)**: **리뷰 좌석은 「처리」 절 전까지 자기 보고서를 정정할 수 있다**(Master 「동일한 보고서 수정 정도는 할 수 있게」 — `finish` = revise 커밋 · `pull` 이 처리 전 정정을 가져옴 · 손 되돌림은 오지 않음 · PROP-006 §D3) · **CI 정기 = 2주마다 한 번 · 다음 10/16 무렵**(Master — 크로스 OS 위험 · `Cargo.lock` · 툴체인 · `.github/` 변경은 정기를 기다리지 않는다 · 진입점 넷) · 세 번째 풀런 대신 `[skip ci]` 로 올리고 다음 코드 푸시에 함께 검증(Master 「권고대로」 — 그 뒤 리뷰 처리 푸시가 그 실행이 됐다).
+
+## #239 하베스트 이관분
+
+> project_state 최근 3 세션 규칙(R1)으로 #239 에 옮긴 #237 · #236 원문(병행 데스크탑 #240 이 최근 3 에 들어왔다).
+
+### 핵심 필드 「상태」 칸 — #237 · #236
+
+**#237(2026-10-03)**: 관제 610(`PROBE_REQUIRE_DB=1` · `--features serve,insecure-plaintext` · `--no-fail-fast` — 새 18: S2 15 · 리뷰 3) · conduit 27 · fmt · clippy 워크스페이스(기능 없음 · 전체) `-D warnings` · tsc · eslint · vitest 410 · e2e 143 통과 / 1 skip(7.1분) · 변이 12 모두 잡힘 · 리뷰 테스트 셋은 옛 코드 실패 확인 / **#236(2026-10-02)**: 관제 592(`PROBE_REQUIRE_DB=1` · `--features serve` · `--no-fail-fast` — 새 7: 세션 2 · 코어 3 · 드릴 2) · conduit 27(새 6 — 세 전송의 인터럽트 왕복 · 거절 · 무응답 · 모르는 kind) · fmt · clippy 워크스페이스(기능 없음 · 전체) `-D warnings` · `cargo deny` · 변이 셋 잡힘 · 차단기 테스트는 옛 코드 실패 확인
+
+### 한 줄 상태 — #237 · #236
+
+#237(2026-10-03): TASK-199 S2 Done — 침묵한 로봇이 Offline 이 된다(conduit 박동 1 s · 보고 나이 판정 · `robot_comms_lost` · 든 작업은 그 로봇에 · 액터 panic 보호) · 판정 시간 = 관제 설정(Master: 기본 10 s · 화면에서 변경 — 관제 DB 저장 · 보존 설정도 같은 표로) · 리뷰 2026-10-03 001(REQ-023 회신) 실결함 4 처리 · REQ-024. 다음 = S3. / #236(2026-10-02): TASK-199 S1 Done — conduit 계약에 인터럽트 · 태스크 끝 · `paused`(ADR-052 Am.2) · 세 어댑터가 실제로 보내고 답을 기다림 · 전달 못 한 교통 Pause/Resume 은 다음 틱에 다시 · 곁가지 실결함 = 관제가 끝낸 태스크를 차단기 실패로 세던 것 · B79 · 감사 H3 종결 · REQ-023. 다음 = S2(판정 시간은 브리핑 때 Master 에게 묻는다).
+
+### 현재 작업 스트림 — #237 · #236
+
+- **#237** — 브리핑 → Master 「기본 10초 · 옵션 · 관제 설정 UI 에서 변경」 → S2 실사(Explore) · 설계 그림 `TASK-199_S2_design.md` → Master 「관제 설정(권고 A) · 기존 관용구로」 → 박동 `7df18629` · 판정 · 설정 저장소 · 액터 보호 · 리뷰 R2 `5f7c7f2c` · 콘솔 `a56314c4` → 세션 도중 리뷰 2026-10-03 001 도착(07:26) · 데스크탑 세션의 TASK-195 P5 커밋 `4bc05efb` → R1 · R3 · R4 테스트 먼저(셋 다 옛 코드 실패) → `95e8bbed` → 게이트 · e2e → REQ-024. 〔함정〕 Windows 경로 `src/x` 와 `src\x` 가 dict 키로 갈려 같은 파일을 두 번 고친 분할 스크립트 · 스테이징해 둔 blob 이 다른 커밋에 딸려 감(커밋 전 `git diff --cached --stat`) · fmt 뒤에는 텍스트 앵커가 어긋난다 · 열리는 중인 MUI 다이얼로그를 찍으면 반투명.
+- **#236** — 브리핑 → Master 「TASK-199 는 논의 없이 진행 가능해?」(조각별 결정 필요 여부: S1 · S3 · S4 · S5 · S6 · S9 · S11 없음 · S2 판정 시간 · S7 · S8 · S10) → 「진행하자」 → S1 실사(Explore) · 설계 그림 `TASK-199_S1_design.md` → proto · 어댑터 셋 · 최소 로봇 `150308f2` · 차단기 곁가지 결함 `eb115492`(옛 코드 6 실패 먼저) · 관제 재무장 · 드릴 `76b68168` → 변이 셋 · 스위트 592 → 기록 `55dd2435` · REQ-023 `504bcaf2` → Master 「피곤 — 마무리, 내일 브리핑 때 물어봐」. 〔함정〕 gRPC 어댑터에서 `tokio::time::timeout` 을 런타임 밖에서 만들면 패닉 · gRPC 어댑터는 자기 런타임 `block_on` 이라 관제 액터 안에서 못 씀(관제 드릴 = 허브 + MQTT) · clippy 함수 길이 100 줄 → 반응 루프를 `Reactor` · 수신 분기를 `Inbound` 로.
+
+### 다음 시작점 — #237 · #236
+
+**▶ 다음 (#237 · 2026-10-03)** — **TASK-199 S2 Done**(판정 시간 = Master 「기본 10 s · 관제 설정에서 변경」 → 관제 뷰 기어 「관제 설정」 · `/config/comms` · 관제 DB `ledger.fleet_settings`). 리뷰 2026-10-03 001 처리 끝(R1 ~ R4 실결함). ⏰ **오늘(10/03) 저녁 · 밤에 CI 풀런**(Master #237 — 새 드릴의 3 s 판정 · 1 s 박동이 느린 러너에서 흔들리는지 · `gh workflow run ci.yml --ref develop` · 약 180~240 환산분 · 잔여 ≈ 1,370) — 그 세션이 먼저 꺼낸다. **다음 세션 = S3 운영 꺼짐 전달로 바로 시작**(Master #237 · 결정 필요 없음) → S4 원장 장애 알람 → S5 · S6 · 사이에 TASK-193 §22 L11 콘솔 · e2e G2 · M5 드릴. 리뷰 대기 = **REQ-024**. 아래 #236 문단의 「S2 판정 시간을 묻는다」는 끝났다.
+
+**▶ 다음 (#236 · 2026-10-02)** — ❓ **브리핑 때 Master 에게 먼저 묻는다(#236 Master 「내일 브리핑할 때 물어봐줘」)**: TASK-199 S2 의 **Offline 판정 시간**(로봇 보고가 끊긴 뒤 몇 초에 Offline + `robot_comms_lost` 알람인가) — 기본값을 근거와 함께 제안하고 확인받은 뒤 S2 착수. **TASK-199 S1 Done**: conduit 계약에 인터럽트 rpc/토픽 · 태스크 끝 사건 · `paused` · 세 어댑터가 실제로 보내고 답을 기다림(거절 = `Rejected` · 2 s 무응답 = 오류) · 최소 로봇이 네 인터럽트 처리 · 전달 못 한 교통 Pause/Resume 은 다음 틱에 다시 · 곁가지 실결함 = 관제가 끝낸 태스크를 차단기 실패로 세던 것(stub 에도). 관제 592(`PROBE_REQUIRE_DB=1` · `--features serve`) · conduit 27 · 변이 셋 잡힘. 다음 = **S2 연결 끊김**(Offline 판정 시간 기본값을 제안해 Master 확인) · 사이에 TASK-193 §22 L11 콘솔 · e2e G2 · M5 드릴. 리뷰 대기 = **REQ-023**. 아래 #235 문단의 「TASK-199 S1」 은 끝났다.
+
+### AI 핸드오프 메모 — #237 · #236
+
+- **#237 (2026-10-03)** — 코드 `7df18629`(박동) · `5f7c7f2c`(판정 · 설정 · 액터 · R2) · `a56314c4`(콘솔) · `95e8bbed`(리뷰 R1 · R3 · R4) · 기록 커밋. 세션 끝에 한 번 푸시(`[skip ci]` — 정기 CI 10/16 · 크로스 OS 위험 = 단조 시계 대기 · 3 s 드릴). **남은 위험(기록)**: 실제 로봇 서버는 아직 conduit 를 말하지 않아 박동은 계약과 최소 로봇에만 · 넘겨받은 관제는 세션을 새로 만들므로 첫 보고 전 로봇은 「보고 안 함」 Offline(침묵 알람은 아님) · 액터는 panic 뒤 반쯤 바뀐 세션으로 계속 돈다(세 번이면 멈춤) · 보존 파일은 원장 없는 구성에만 남는다 · 데스크탑 세션(TASK-195 P5)이 같은 클론에 커밋한다 — 커밋 전 `git log` 재확인.
+- **#236 (2026-10-02)** — 코드 `150308f2` · `eb115492` · `76b68168` · 기록 `55dd2435` · `504bcaf2` · 마감 커밋. 세션 끝에 한 번 푸시(`[skip ci]` — 정기 CI 10/16 · 크로스 OS 위험 = 루프백 포트 · 2 s 대기 테스트). **남은 위험(기록)**: 최소 로봇은 움직이지 않아 「멈춘다」는 `paused` 보고로만 확인 · 관제가 내려가 있던 동안 생긴 끝은 잃음(재접속 대조가 맡음) · 닿지 않는 로봇의 비상정지는 로그뿐(S2) · 계속 거절하는 로봇에는 매 틱 Pause 재전송 + 경고 로그 · `--features serve` 로 돌려 `fleet-serve.exe` 가 TLS 전용 빌드(평문 스택 전에 다시 빌드).
+
+### 최근 승인된 결정 — #237 · #236
+
+**#237 (2026-10-03)**: **CI 풀런 = 오늘 저녁 · 밤 · S3 = 다음 세션 첫 작업**(Master 마감 지시) · **Offline 판정 시간 = 기본 10 s · 관제 설정에서 변경**(Master — 브리핑 권고 5 s 를 10 s 로) · **옵션 자리 = 관제 설정(권고 A)**(관제 DB 에 저장해 짝이 같은 값 · 재시작 없이 · 보존 설정도 같은 표로) · **화면 = 기존 관용구로 바로**(시안은 나중에 필요하면) → ADR-052 Amendment 3 · ADR-056 Amendment.
+
+**#236 (2026-10-02)**: **ADR-052 Amendment 2 — 인터럽트 · 태스크 끝 · 멈춤을 conduit 계약에 싣는다**(Master 「TASK-199 진행하자」 — S1 은 Master 결정이 필요 없는 조각) — 인터럽트 rpc/토픽 · `request_id` 짝 · 응답 = 「받아 실행했다」 · 2 s 무응답 = 오류(`Accepted` 를 지어내지 않음) · 끝 = 사건(retained 상태 아님 · `cancelled`/`emergency_stop`) · `paused` · 전달 못 한 교통 Pause/Resume 은 가장자리를 되돌려 다음 틱에 다시 · 관제가 끝낸 태스크는 차단기 실패가 아니다. 설계 = [TASK-199_S1_design.md](../04_implementation/tasks/TASK-199_S1_design.md).
