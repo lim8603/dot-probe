@@ -49,10 +49,10 @@ service FleetService {
       returns (SoftwareUpdateInstalledResponse);
 
   // The other ends of a software update, beside `SoftwareUpdateInstalled`: the
-  // install failed (the host agent rolled itself back), or a person gave the update
-  // up. A failed update keeps the robot held at its service point with an alarm
-  // until a person installs again or gives it up; a given-up update fails its
-  // order and returns the robot to the pool. Solution sends each until the fleet
+  // install failed (the host agent rolled itself back), or a person cancelled the
+  // update. A failed update keeps the robot held at its service point with an alarm
+  // until a person installs again or cancels it; a cancelled update cancels its
+  // order, not fails it, and returns the robot to the pool. Solution sends each until the fleet
   // answers, so the fleet takes a repeat as the same news.
   rpc SoftwareUpdateSettled(SoftwareUpdateSettledRequest)
       returns (SoftwareUpdateSettledResponse);
@@ -89,7 +89,7 @@ message SoftwareUpdateSettledRequest {
   string robot_serial = 2;
   string release_id = 3;
   SoftwareUpdateOutcome outcome = 4;
-  // Why the install failed, for the person who settles it. Empty when given up.
+  // Why the install failed, for the person who settles it. Empty when cancelled.
   string reason = 5;
 }
 
@@ -109,8 +109,8 @@ enum SoftwareUpdateOutcome {
   SOFTWARE_UPDATE_OUTCOME_UNSPECIFIED = 0;
   // The install failed. The robot stays held for a person.
   SOFTWARE_UPDATE_OUTCOME_FAILED = 1;
-  // A person gave the update up. The order fails and the robot returns.
-  SOFTWARE_UPDATE_OUTCOME_ABANDONED = 2;
+  // A person cancelled the update. The order is cancelled and the robot returns.
+  SOFTWARE_UPDATE_OUTCOME_CANCELLED = 2;
 }
 
 // ── Enums ───────────────────────────────────────────────────────────

@@ -560,6 +560,31 @@ pub enum FleetSignal {
     },
 }
 
+impl FleetSignal {
+    /// The signals waiting to be sent, with each hold (and each stopped
+    /// solution) said once: a repeat says nothing the one it repeats did not,
+    /// so only the last of them is kept, where it stood.
+    #[must_use]
+    pub fn coalesce(waiting: Vec<Self>) -> Vec<Self> {
+        let mut said = HashSet::new();
+        let mut kept: Vec<Self> = waiting
+            .into_iter()
+            .rev()
+            .filter(|signal| said.insert(signal.subject()))
+            .collect();
+        kept.reverse();
+        kept
+    }
+
+    /// What the signal is about: the hold, or the solution.
+    fn subject(&self) -> (bool, String) {
+        match self {
+            Self::UpdateReady(signal) => (true, signal.hold_ticket.to_string()),
+            Self::Released { solution_id } => (false, solution_id.clone()),
+        }
+    }
+}
+
 /// Where a fleet run stands, as `GET /status`, the order intake and the run
 /// record read it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2281,6 +2306,37 @@ async fn fast_path_loop(
 mod tests {
     use super::*;
     use probe_fleet_interface::{Capabilities, FleetInterfacePort, capability};
+
+    fn ready(serial: &str, ticket: Uuid) -> FleetSignal {
+        FleetSignal::UpdateReady(UpdateReadySignal {
+            robot_serial: serial.to_owned(),
+            release_id: "r1".to_owned(),
+            hold_ticket: ticket,
+        })
+    }
+
+    /// Repeats of one hold queued behind a slow send go out once; other holds,
+    /// and a release, keep their order.
+    #[test]
+    fn signals_waiting_to_be_sent_say_each_hold_once() {
+        let (t1, t2) = (Uuid::new_v4(), Uuid::new_v4());
+        let released = FleetSignal::Released {
+            solution_id: "s1".to_owned(),
+        };
+        let waiting = vec![
+            ready("a", t1),
+            ready("b", t2),
+            ready("a", t1),
+            released.clone(),
+            ready("a", t1),
+            released.clone(),
+        ];
+
+        assert_eq!(
+            FleetSignal::coalesce(waiting),
+            vec![ready("b", t2), ready("a", t1), released]
+        );
+    }
     use probe_router_astar::AstarRouter;
     use probe_scheduler_greedy::GreedyScheduler;
     use probe_traffic_basic::BasicTrafficManager;

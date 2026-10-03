@@ -29,13 +29,13 @@
 //!
 //! - **Every outcome is owed to the Fleet until it answers.** The Fleet holds
 //!   the robot until it hears how the update ended, so `installed`, `failed` and
-//!   `abandoned` rows are sent again on every tick while `fleet_reported_at` is
+//!   `cancelled` rows are sent again on every tick while `fleet_reported_at` is
 //!   NULL. An unreachable Fleet costs a resend, never a robot held with nobody
 //!   told. A Fleet that answers "nothing held" has heard it too: there is nothing
 //!   left for it to settle.
 //! - **A failed install waits for a person.** The Fleet keeps the robot held with
-//!   an alarm; a person installs again (the row goes back to `pending`) or gives
-//!   the update up (`abandoned`), see [`crate::entities::sw_update_signals`].
+//!   an alarm; a person installs again (the row goes back to `pending`) or
+//!   cancels the update (`cancelled`), see [`crate::entities::sw_update_signals`].
 //! - **The agent channel** is `sw_operations::connect`: TLS and client
 //!   certificates follow the environment's `probe_tls` client material, plaintext
 //!   when none is configured.
@@ -245,7 +245,7 @@ struct Owed {
 const OWED: &str = "SELECT id, robot_serial, release_id, status, failure_reason, completed_at,
                            hold_ticket
                       FROM sw_update_signals
-                     WHERE status IN ('installed', 'failed', 'abandoned')
+                     WHERE status IN ('installed', 'failed', 'cancelled')
                        AND fleet_reported_at IS NULL";
 
 /// Sends every outcome the Fleet has not answered for, oldest first. Returns
@@ -299,12 +299,12 @@ pub async fn report_outcome(pool: &PgPool, id: Uuid) -> bool {
 ///
 /// The record is conditional on the row still being the outcome that was sent
 /// (same status, same `completed_at`): a person may have installed again or
-/// given up while the send was in flight, and that newer outcome stays owed.
+/// cancelled while the send was in flight, and that newer outcome stays owed.
 async fn deliver(pool: &PgPool, row: &Owed) -> bool {
     let outcome = match row.status.as_str() {
         "installed" => UpdateOutcome::Installed,
         "failed" => UpdateOutcome::Failed(row.failure_reason.as_deref().unwrap_or_default()),
-        "abandoned" => UpdateOutcome::Abandoned,
+        "cancelled" => UpdateOutcome::Cancelled,
         _ => return false,
     };
     let taken = match deliver_update_outcome(

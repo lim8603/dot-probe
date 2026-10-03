@@ -179,7 +179,7 @@ pub enum ServerCommand {
         release_id: String,
         /// The hold it ends; `None` from a Solution older than tickets.
         ticket: Option<Uuid>,
-        /// Failed (with its reason) or given up.
+        /// Failed (with its reason) or cancelled.
         outcome: crate::fleet_core::UpdateOutcome,
         /// Replies whether a held update was found for the pair.
         reply: oneshot::Sender<bool>,
@@ -2667,7 +2667,7 @@ impl FleetService for FleetGrpc {
             .map_err(|_| Status::invalid_argument("correlation_id is not a hold ticket"))?;
         let outcome = match SoftwareUpdateOutcome::try_from(req.outcome) {
             Ok(SoftwareUpdateOutcome::Failed) => UpdateOutcome::Failed(req.reason),
-            Ok(SoftwareUpdateOutcome::Abandoned) => UpdateOutcome::Abandoned,
+            Ok(SoftwareUpdateOutcome::Cancelled) => UpdateOutcome::Cancelled,
             _ => {
                 return Ok(Response::new(SoftwareUpdateSettledResponse {
                     envelope: None,
@@ -6178,7 +6178,7 @@ mod tests {
                 envelope: Some(in_session(&stale)),
                 robot_serial: "AMR-1".to_owned(),
                 release_id: "rel-1".to_owned(),
-                outcome: SoftwareUpdateOutcome::Abandoned as i32,
+                outcome: SoftwareUpdateOutcome::Cancelled as i32,
                 reason: String::new(),
             }))
             .await

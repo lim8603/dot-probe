@@ -9,8 +9,9 @@
 //! - **Install again** puts a `failed` row back to `pending`; the worker picks it
 //!   up as if the Fleet had just signalled. An install a restart cut off is the
 //!   same failed row and takes the same action.
-//! - **Give up** closes a `failed` or `pending` row as `abandoned`; the worker
-//!   tells the Fleet, which fails the update order and returns the robot.
+//! - **Cancel** closes a `failed` or `pending` row as `cancelled`; the worker
+//!   tells the Fleet, which cancels the update order and returns the robot.
+//!   A cancellation is final: doing the update after all is a new update order.
 //!
 //! An `installing` row takes neither: an install in progress is not interrupted
 //! from the console. Both actions are host installs, so they take
@@ -68,7 +69,7 @@ pub struct SwUpdateSignal {
     pub package_name: Option<String>,
     /// The release's version; `null` when the release id names no release.
     pub release_version: Option<String>,
-    /// `pending`, `installing`, `installed`, `failed` or `abandoned`.
+    /// `pending`, `installing`, `installed`, `failed` or `cancelled`.
     pub status: String,
     /// Why the install failed; set only while `failed`.
     pub failure_reason: Option<String>,
@@ -76,7 +77,7 @@ pub struct SwUpdateSignal {
     pub signaled_at: DateTime<Utc>,
     /// When an install last started.
     pub attempted_at: Option<DateTime<Utc>>,
-    /// When the update settled as `installed`, `failed` or `abandoned`.
+    /// When the update settled as `installed`, `failed` or `cancelled`.
     pub completed_at: Option<DateTime<Utc>>,
     /// When the Fleet answered for the outcome; `null` while it is still owed and
     /// the worker keeps sending it.
@@ -88,7 +89,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/sw-update-signals", get(list))
         .route("/sw-update-signals/{id}/retry", post(retry))
-        .route("/sw-update-signals/{id}/abandon", post(abandon))
+        .route("/sw-update-signals/{id}/cancel", post(cancel))
 }
 
 /// `GET /sw-update-signals`: the update history, newest signal first unless
@@ -129,10 +130,10 @@ async fn retry(
     .await
 }
 
-/// `POST /sw-update-signals/{id}/abandon`: gives a failed or waiting update up,
+/// `POST /sw-update-signals/{id}/cancel`: cancels a failed or waiting update,
 /// so the Fleet returns the robot without it. 409 while installing or once
 /// settled otherwise. Administrator and above.
-async fn abandon(
+async fn cancel(
     State(state): State<AppState>,
     user: AuthUser,
     ip: ClientIp,
@@ -145,11 +146,11 @@ async fn abandon(
         &ip,
         id,
         "UPDATE sw_update_signals
-            SET status = 'abandoned', completed_at = now(), fleet_reported_at = NULL
+            SET status = 'cancelled', completed_at = now(), fleet_reported_at = NULL
           WHERE id = $1 AND status IN ('failed', 'pending')
         RETURNING id",
-        "sw_update_signal.abandon",
-        "only a failed or waiting update can be given up — an install in progress is not \
+        "sw_update_signal.cancel",
+        "only a failed or waiting update can be cancelled — an install in progress is not \
          interrupted",
     )
     .await

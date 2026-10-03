@@ -4920,7 +4920,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When the update settled as `installed`, `failed` or `abandoned`."
+            "description": "When the update settled as `installed`, `failed` or `cancelled`."
           },
           "failure_reason": {
             "type": [
@@ -4974,7 +4974,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`pending`, `installing`, `installed`, `failed` or `abandoned`."
+            "description": "`pending`, `installing`, `installed`, `failed` or `cancelled`."
           }
         }
       },

@@ -47,7 +47,8 @@ use crate::order::{
     StepKind,
 };
 use crate::order_manager::{
-    ClockReading, NAVIGATE, OrderManager, OrderRecord, PortMap, SOFTWARE_UPDATE, plan_missions,
+    ClockReading, NAVIGATE, OrderManager, OrderOutcome, OrderRecord, PortMap, SOFTWARE_UPDATE,
+    plan_missions,
 };
 use crate::payload_deadlines::PayloadDeadlines;
 use crate::payload_hold::{
@@ -449,8 +450,9 @@ const SW_UPDATE_RESIGNAL_MS: u64 = 30_000;
 pub enum UpdateOutcome {
     /// The install failed, for this reason. The robot stays held for a person.
     Failed(String),
-    /// A person gave the update up. Its order fails and the robot returns.
-    Abandoned,
+    /// A person cancelled the update. Its order is cancelled, not failed, and
+    /// the robot returns.
+    Cancelled,
 }
 
 /// A software update whose robot is held at its service point, as the fleet
@@ -3474,6 +3476,21 @@ impl FleetCore {
         mission_uuid: Uuid,
     ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
         let mission_id = MissionId::from_uuid(mission_uuid);
+        let interrupts = self.stop_mission(mission_id)?;
+        // A cancelled mission is terminal: release its robot binding and let the
+        // order behind it resolve (cancelling the work does not cancel the
+        // upstream's need to hear about it).
+        self.release_mission(mission_id, false);
+        Ok(interrupts)
+    }
+
+    /// Mark a mission `Cancelled` and cancel its in-flight tasks, dropping their
+    /// robots' bindings and traffic state. Returns the `(robot, task)` pairs to
+    /// interrupt; the order behind the mission is left to the caller.
+    fn stop_mission(
+        &mut self,
+        mission_id: MissionId,
+    ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
         let idx = self
             .missions
             .iter()
@@ -3510,10 +3527,6 @@ impl FleetCore {
         for (robot, _) in &interrupts {
             self.clear_route(*robot);
         }
-        // A cancelled mission is terminal: release its robot binding and let the
-        // order behind it resolve (cancelling the work does not cancel the
-        // upstream's need to hear about it).
-        self.release_mission(mission_id, false);
         Ok(interrupts)
     }
 
@@ -4099,9 +4112,9 @@ impl FleetCore {
     ///
     /// A failed install keeps the robot held and raises [`SW_UPDATE_FAILED_CODE`]
     /// for a person: the host agent rolled itself back, but what half-ran is for a
-    /// person to judge before the robot drives again. A given-up update fails its
-    /// hold task and mission, so the order reports the failure and the robot returns
-    /// to the pool. Solution repeats an outcome until the fleet answers, so a
+    /// person to judge before the robot drives again. A cancelled update cancels
+    /// its hold task and mission the way a person cancels any mission, so the
+    /// order ends cancelled rather than failed and the robot returns to the pool. Solution repeats an outcome until the fleet answers, so a
     /// repeat changes nothing.
     pub fn settle_software_update(
         &mut self,
@@ -4138,7 +4151,7 @@ impl FleetCore {
                     Alarm::new(
                         SW_UPDATE_FAILED_CODE,
                         AlarmGrade::Warning,
-                        "the robot's software update failed and it stays at its service point — install again or give the update up in Software, update history",
+                        "the robot's software update failed and it stays at its service point — install again or cancel the update in Software, update history",
                         &source,
                         now_ms,
                     )
@@ -4156,46 +4169,25 @@ impl FleetCore {
                     self.emit_alarm_transition(t);
                 }
             }
-            UpdateOutcome::Abandoned => self.give_up_update(hold_id),
+            UpdateOutcome::Cancelled => self.cancel_update(hold_id),
         }
         true
     }
 
-    /// Fail a held update's hold task and its mission because a person gave the
-    /// update up; the robot returns to the pool.
-    fn give_up_update(&mut self, hold_id: Uuid) {
-        const GIVEN_UP: &str = "the software update was given up";
+    /// Cancel a held update's hold task and its mission because a person
+    /// cancelled the update, the same way [`cancel_mission`](Self::cancel_mission)
+    /// cancels any mission: nothing fails. The robot returns to the pool. A robot
+    /// still reporting the hold task is told to cancel it by the reconnect check.
+    fn cancel_update(&mut self, hold_id: Uuid) {
         self.end_update_watch(hold_id);
         let Some(mission) = self.mission_of_task(hold_id) else {
             return;
         };
-        if let Some(task) = self.find_task_mut(hold_id) {
-            task.reconcile_state(TaskState::Failed);
-        }
-        if let Some(robot) = self.task_robot.remove(&hold_id) {
-            self.clear_route(robot);
-            let envelope = self.envelope();
-            self.append(ProbeEvent::TaskFailed {
-                envelope,
-                task_id: hold_id.to_string(),
-                robot_id: robot.to_string(),
-                error: GIVEN_UP.into(),
-            });
-        }
-        self.note_ending(mission, EndReason::OperatorCancel);
-        let Some(idx) = self.missions.iter().position(|m| m.id() == mission) else {
+        if self.stop_mission(mission).is_err() {
             return;
-        };
-        if self.missions[idx].fail().is_ok() {
-            let envelope = self.envelope();
-            self.append(ProbeEvent::MissionFailed {
-                envelope,
-                mission_id: mission.to_string(),
-                error: GIVEN_UP.into(),
-            });
-            self.release_mission(mission, false);
         }
-        tracing::info!(%mission, "software update given up: the robot returns to the pool");
+        self.release_cancelled_mission(mission);
+        tracing::info!(%mission, "software update cancelled: the robot returns to the pool");
     }
 
     /// Stop watching a held update and lower its alarms.
@@ -4800,16 +4792,20 @@ impl FleetCore {
     /// each robot occupies the zone under its pose and requests the next zone
     /// along its route. The traffic plugin arbitrates; a `Wait`/`Deny` `Pause`s
     /// the robot at the boundary, a `Grant` `Resume`s a previously-paused one.
+    ///
+    /// A held robot whose route asks for no zone this tick has nothing left to
+    /// wait for and is resumed (ADR-051 Am.3), however it came to be held.
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
         // The guard and the borrow are the same statement, so there is no gap
         // between "we checked" and "we took it" for an edit to slip into.
-        let (occupancy, requests) = {
+        let (occupancy, requests, clear_ahead) = {
             let Some(world) = self.world.as_ref() else {
                 return Vec::new();
             };
             let mut occupancy = Vec::new();
             let mut requests = Vec::new();
+            let mut clear_ahead = Vec::new();
             for input in inputs {
                 let (x, y) = input.position;
                 let cur_zone = world.zone_of(x, y);
@@ -4819,20 +4815,24 @@ impl FleetCore {
                         robot_id: input.robot_id,
                     });
                 }
-                if let Some(route) = self.routes.get(&input.robot_id)
-                    && let Some(next_zone) = world.next_hop_zone(route, x, y, cur_zone)
-                {
-                    requests.push(ZoneRequest {
-                        robot_id: input.robot_id,
-                        zone_id: next_zone,
-                    });
+                if let Some(route) = self.routes.get(&input.robot_id) {
+                    match world.next_hop_zone(route, x, y, cur_zone) {
+                        Some(next_zone) => requests.push(ZoneRequest {
+                            robot_id: input.robot_id,
+                            zone_id: next_zone,
+                        }),
+                        None => clear_ahead.push(input.robot_id),
+                    }
                 }
             }
-            (occupancy, requests)
+            (occupancy, requests, clear_ahead)
         };
 
+        // Before the early return below: a tick with no requests at all is the
+        // one where the last held robot runs out of zones.
+        let mut interrupts = self.resume_clear_ahead(clear_ahead);
         if requests.is_empty() {
-            return Vec::new();
+            return interrupts;
         }
 
         // Phase 2 — arbitrate and turn verdicts into Pause/Resume edges + events.
@@ -4841,7 +4841,6 @@ impl FleetCore {
             occupancy,
             requests,
         });
-        let mut interrupts = Vec::new();
         let mut granted = HashSet::new();
         for decision in decisions {
             match decision {
@@ -4914,6 +4913,24 @@ impl FleetCore {
             }
         }
         interrupts
+    }
+
+    /// Resumes the held robots among `robots`, whose routes ask for no zone
+    /// this tick.
+    fn resume_clear_ahead(&mut self, robots: Vec<Uuid>) -> Vec<InterruptIntent> {
+        let mut resumes = Vec::new();
+        for robot_id in robots {
+            let nothing_to_wait_for = self.paused.remove(&robot_id);
+            if nothing_to_wait_for {
+                // The Resume goes out here; a release queued for it would be a second one.
+                self.released.remove(&robot_id);
+                resumes.push(InterruptIntent {
+                    robot_id,
+                    interrupt: Interrupt::Resume,
+                });
+            }
+        }
+        resumes
     }
 
     /// Turns this tick's allocations into dispatches, each with its route, and
@@ -5533,9 +5550,57 @@ impl FleetCore {
     /// belonged to an order, resolve that order when it was the last one.
     fn release_mission(&mut self, mission_id: MissionId, ok: bool) {
         self.mission_robot.remove(&mission_id);
-        let Some(outcome) = self.orders.note_mission_finished(mission_id, ok) else {
+        if let Some(outcome) = self.orders.note_mission_finished(mission_id, ok) {
+            self.end_order(mission_id, None, &outcome);
+        }
+    }
+
+    /// A person cancelled a mission: drop its robot binding and, if it was the
+    /// last of its order, end the order. An order whose every mission was
+    /// cancelled ends cancelled, as when the upstream withdraws it.
+    fn release_cancelled_mission(&mut self, mission_id: MissionId) {
+        let carrier = self.mission_robot.remove(&mission_id);
+        if let Some(outcome) = self.orders.note_mission_cancelled(mission_id) {
+            self.end_order(mission_id, carrier, &outcome);
+        }
+    }
+
+    /// Announce and report an order that just ended with its last mission,
+    /// `mission_id`; `carrier` is the robot that mission had, for a cancelled
+    /// order's event.
+    fn end_order(&mut self, mission_id: MissionId, carrier: Option<Uuid>, outcome: &OrderOutcome) {
+        if outcome.state == OrderState::Cancelled {
+            let kind = CancelKind::InFlight;
+            let event = ProbeEvent::OrderCancelled {
+                envelope: self.envelope(),
+                order_id: outcome.order_id.to_string(),
+                kind: kind.name().to_string(),
+                robot_id: carrier.map(|id| id.to_string()),
+            };
+            self.append(event);
+            let ending = self.endings.remove(&outcome.order_id);
+            let sim_time_ms = self.clock.sim_time_ms();
+            let mission_ids = self
+                .orders
+                .missions_of(outcome.order_id)
+                .iter()
+                .map(MissionId::as_uuid)
+                .collect();
+            let (reason, place) = ending.map_or((None, None), |e| {
+                (e.reason.map(Into::into), Some(e.place.into()))
+            });
+            self.send_report(
+                &OrderStatusReport::cancelled(
+                    &outcome.external_id,
+                    outcome.order_id.as_uuid(),
+                    kind.into(),
+                    sim_time_ms,
+                )
+                .with_missions(mission_ids)
+                .with_ending(reason, place),
+            );
             return;
-        };
+        }
         let order_id = outcome.order_id.to_string();
         let envelope = self.envelope();
         // `ProbeEvent` has no partial-completion variant. A half-done order is
@@ -10099,26 +10164,44 @@ mod tests {
         );
     }
 
-    /// A person giving the update up fails its order, lowers the alarm and
-    /// returns the robot to the pool.
+    /// A person cancelling the update cancels its hold task, mission and order
+    /// the way any cancel does: nothing fails. The alarm goes down and the robot
+    /// returns to the pool.
     #[test]
-    fn a_given_up_update_fails_its_order_and_returns_the_robot() {
-        let (mut core, robot, _, _) = held_for_update();
+    fn a_cancelled_update_cancels_its_order_and_returns_the_robot() {
+        let (mut core, robot, hold, _) = held_for_update();
         core.settle_software_update(
             "AMR-1",
             "rel-9",
             None,
             UpdateOutcome::Failed("x".to_owned()),
         );
+        let before = core.event_log().events().len();
 
-        assert!(core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Abandoned));
+        assert!(core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Cancelled));
         core.finish_tick();
 
-        assert_eq!(order_state(&core, "SW-HELD"), OrderState::Failed);
+        assert_eq!(order_state(&core, "SW-HELD"), OrderState::Cancelled);
+        assert_eq!(core.missions()[0].state(), MissionState::Cancelled);
+        assert_eq!(
+            core.find_task_mut(hold).map(|t| t.state()),
+            Some(TaskState::Cancelled)
+        );
+        let since: Vec<&str> = event_names(&core)[before..].to_vec();
+        assert!(since.contains(&"OrderCancelled"), "{since:?}");
+        for failure in ["TaskFailed", "MissionFailed", "OrderFailed"] {
+            assert!(!since.contains(&failure), "{failure} in {since:?}");
+        }
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == order_alarm::FAILED_CODE),
+            "a cancelled order raises no failure alarm"
+        );
         assert!(!alarm_on(&core, SW_UPDATE_FAILED_CODE, robot));
         assert!(takes_new_work(&mut core, robot));
         assert!(
-            !core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Abandoned),
+            !core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Cancelled),
             "nothing is held any more"
         );
     }
@@ -10218,7 +10301,7 @@ mod tests {
                 "AMR-1",
                 "rel-9",
                 Some(Uuid::new_v4()),
-                UpdateOutcome::Abandoned
+                UpdateOutcome::Cancelled
             ),
             "another ticket ends nothing"
         );
@@ -10282,18 +10365,22 @@ mod tests {
         core.set_host(Box::new(host.clone()));
         let robot = Uuid::new_v4();
 
-        // T1 ends: a person gave it up.
+        // T1 ends: a person cancelled it, and the upstream hears so.
         let t1 = hold_for(&mut core, &host, robot, "SW-T1");
-        assert!(core.settle_software_update("AMR-1", "rel-9", Some(t1), UpdateOutcome::Abandoned));
+        assert!(core.settle_software_update("AMR-1", "rel-9", Some(t1), UpdateOutcome::Cancelled));
         core.finish_tick();
-        assert_eq!(order_state(&core, "SW-T1"), OrderState::Failed);
+        assert_eq!(order_state(&core, "SW-T1"), OrderState::Cancelled);
+        assert_eq!(
+            host.status_of("SW-T1").map(|r| r.state),
+            Some(HostOrderState::Cancelled)
+        );
 
         // T2: the same robot held again for the same release.
         let t2 = hold_for(&mut core, &host, robot, "SW-T2");
         assert_ne!(t1, t2);
 
         // T1's late outcomes land in T2's time and end nothing.
-        assert!(!core.settle_software_update("AMR-1", "rel-9", Some(t1), UpdateOutcome::Abandoned));
+        assert!(!core.settle_software_update("AMR-1", "rel-9", Some(t1), UpdateOutcome::Cancelled));
         assert!(!core.settle_software_update(
             "AMR-1",
             "rel-9",
@@ -10309,7 +10396,7 @@ mod tests {
         assert_eq!(order_state(&core, "SW-T2"), OrderState::Processing);
 
         // T2's ticket must still agree with the robot and release.
-        assert!(!core.settle_software_update("AMR-2", "rel-9", Some(t2), UpdateOutcome::Abandoned));
+        assert!(!core.settle_software_update("AMR-2", "rel-9", Some(t2), UpdateOutcome::Cancelled));
         assert_eq!(
             core.complete_software_update("AMR-1", "rel-x", Some(t2)),
             Ok(false)
@@ -10337,8 +10424,8 @@ mod tests {
     #[test]
     fn an_outcome_for_no_held_update_settles_nothing() {
         let (mut core, _, _, _) = held_for_update();
-        assert!(!core.settle_software_update("AMR-1", "rel-other", None, UpdateOutcome::Abandoned));
-        assert!(!core.settle_software_update("AMR-2", "rel-9", None, UpdateOutcome::Abandoned));
+        assert!(!core.settle_software_update("AMR-1", "rel-other", None, UpdateOutcome::Cancelled));
+        assert!(!core.settle_software_update("AMR-2", "rel-9", None, UpdateOutcome::Cancelled));
         assert_eq!(order_state(&core, "SW-HELD"), OrderState::Processing);
     }
 
@@ -11389,6 +11476,74 @@ mod tests {
         );
         assert!(!alarm_up(&core));
         assert!(sent_to(&routed, robot, &Interrupt::Resume));
+    }
+
+    /// A restored drive with no route recorded, held for want of one while its
+    /// robot is not localized.
+    fn held_for_want_of_a_route(robot: Uuid) -> (FleetCore, Uuid, Vec<String>) {
+        let (mut core, task, route) = restarted_while_driving(robot);
+        core.find_task_mut(task).unwrap().record_route(Vec::new());
+        let mut lost = driving(robot, 0.0, task);
+        lost.localized = false;
+        assert!(sent_to(&core.begin_tick(&[lost]), robot, &Interrupt::Pause));
+        (core, task, route)
+    }
+
+    /// A robot held for want of a route that is routed again in its last zone
+    /// has no zone left to wait for and is resumed.
+    #[test]
+    fn a_robot_held_for_want_of_a_route_is_let_go_in_its_last_zone() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = held_for_want_of_a_route(robot);
+        let mut found = driving(robot, x_of(route.last().unwrap()), task);
+        found.paused = true;
+
+        let recovered = core.begin_tick(&[found]);
+
+        assert!(core.route_of(robot).is_some(), "routed again");
+        assert!(sent_to(&recovered, robot, &Interrupt::Resume));
+        let resumes = recovered
+            .interrupts
+            .iter()
+            .filter(|i| i.robot_id == robot && i.interrupt == Interrupt::Resume)
+            .count();
+        assert_eq!(resumes, 1, "one Resume, not one per way it was let go");
+        assert!(!core.paused.contains(&robot));
+    }
+
+    /// The robot may report it is not paused while the Pause is still on its
+    /// way; it is resumed all the same, so the Pause does not hold it for good.
+    #[test]
+    fn a_robot_routed_again_before_its_pause_lands_is_let_go() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = held_for_want_of_a_route(robot);
+        let found = driving(robot, x_of(route.last().unwrap()), task);
+
+        let recovered = core.begin_tick(&[found]);
+
+        assert!(sent_to(&recovered, robot, &Interrupt::Resume));
+        assert!(!core.paused.contains(&robot));
+    }
+
+    /// A Resume lost on its way to a robot with a route but no zone ahead is
+    /// sent again next tick.
+    #[test]
+    fn a_lost_resume_with_no_zone_ahead_is_sent_again() {
+        let robot = Uuid::new_v4();
+        let (mut core, task, route) = held_for_want_of_a_route(robot);
+        let mut found = driving(robot, x_of(route.last().unwrap()), task);
+        found.paused = true;
+        assert!(sent_to(
+            &core.begin_tick(&[found.clone()]),
+            robot,
+            &Interrupt::Resume
+        ));
+
+        core.interrupt_undelivered(robot, &Interrupt::Resume);
+        let again = core.begin_tick(&[found]);
+
+        assert!(sent_to(&again, robot, &Interrupt::Resume));
+        assert!(!core.paused.contains(&robot));
     }
 
     /// A core restored from the ledger of one whose one mission was dispatched

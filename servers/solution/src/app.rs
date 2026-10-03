@@ -63,7 +63,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::sw_instances::routes())
         .merge(entities::sw_operations::routes())
         // Software updates the fleet handed over: reads open, the retry and
-        // give-up actions Administrator and above, per handler.
+        // cancel actions Administrator and above, per handler.
         .merge(entities::sw_update_signals::routes())
         // Discovery is not a ledger write, but it is **the entrance to the ledger**,
         // so it sits in this group; approval is narrowed further by the handler's

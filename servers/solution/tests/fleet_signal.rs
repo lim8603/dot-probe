@@ -225,7 +225,7 @@ async fn a_repeated_signal_keeps_one_row_while_the_update_is_in_hand() {
     assert_eq!(rows(&pool, robot).await.len(), 1);
 
     // Settled, the outcome still on its way to the fleet: still the same update.
-    for status in ["failed", "installed", "abandoned"] {
+    for status in ["failed", "installed", "cancelled"] {
         settle(&pool, first[0].0, status, false).await;
         signal(&mut client, &serial, "rel-1").await;
         let now = rows(&pool, robot).await;
@@ -317,7 +317,7 @@ async fn ticket_of(pool: &PgPool, id: Uuid) -> Option<Uuid> {
 
 /// A repeat the fleet sent before the outcome reached it can land after the
 /// hold ended. It names the same hold, so it starts no install, after an
-/// install or a give-up alike.
+/// install or a cancellation alike.
 #[tokio::test]
 async fn a_late_repeat_for_a_settled_hold_starts_no_install() {
     let Some(fx) = fixture().await else {
@@ -327,7 +327,7 @@ async fn a_late_repeat_for_a_settled_hold_starts_no_install() {
     let (robot, serial) = seed_robot(&pool).await;
     let mut client = client(pool.clone()).await;
 
-    for (n, status) in ["abandoned", "installed"].into_iter().enumerate() {
+    for (n, status) in ["cancelled", "installed"].into_iter().enumerate() {
         let hold = Uuid::new_v4();
         signal_for(&mut client, &serial, "rel-1", hold).await;
         let row = rows(&pool, robot).await[n].0;
@@ -368,7 +368,7 @@ async fn a_new_ticket_for_the_same_release_is_a_new_update() {
         1,
         "a repeat is the same update"
     );
-    settle(&pool, rows(&pool, robot).await[0].0, "abandoned", true).await;
+    settle(&pool, rows(&pool, robot).await[0].0, "cancelled", true).await;
 
     let next = Uuid::new_v4();
     signal_for(&mut client, &serial, "rel-1", next).await;
@@ -393,7 +393,7 @@ async fn a_settled_hold_signalled_again_owes_its_outcome_again() {
     let hold = Uuid::new_v4();
     signal_for(&mut client, &serial, "rel-1", hold).await;
     let row = rows(&pool, robot).await[0].0;
-    for status in ["installed", "abandoned", "failed"] {
+    for status in ["installed", "cancelled", "failed"] {
         settle(&pool, row, status, true).await;
         signal_for(&mut client, &serial, "rel-1", hold).await;
         let now = rows(&pool, robot).await;
@@ -404,7 +404,7 @@ async fn a_settled_hold_signalled_again_owes_its_outcome_again() {
 }
 
 /// A signal without a ticket comes from a fleet older than tickets and keeps the
-/// robot-and-release rule: an install or give-up the fleet answered for is over,
+/// robot-and-release rule: an install or cancellation the fleet answered for is over,
 /// so the next signal is a new update.
 #[tokio::test]
 async fn a_signal_without_a_ticket_keeps_the_robot_and_release_rule() {
@@ -424,10 +424,10 @@ async fn a_signal_without_a_ticket_keeps_the_robot_and_release_rule() {
     assert_eq!(now.len(), 2, "an update the fleet closed is over: {now:?}");
     assert_eq!(now[1].1, "pending");
 
-    settle(&pool, now[1].0, "abandoned", true).await;
+    settle(&pool, now[1].0, "cancelled", true).await;
     signal(&mut client, &serial, "rel-1").await;
     let now = rows(&pool, robot).await;
-    assert_eq!(now.len(), 3, "a given-up update is over too: {now:?}");
+    assert_eq!(now.len(), 3, "a cancelled update is over too: {now:?}");
     assert_eq!(now[2].1, "pending");
 }
 

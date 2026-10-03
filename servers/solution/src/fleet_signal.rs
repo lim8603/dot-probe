@@ -212,7 +212,7 @@ type Row = (uuid::Uuid, String, bool, Option<uuid::Uuid>);
 ///
 /// A signal with no ticket (a Fleet older than tickets) is judged by the pair's
 /// latest row: in hand as above, a failure answered for is owed again, and an
-/// install or give-up answered for makes this a new update.
+/// install or cancellation answered for makes this a new update.
 ///
 /// A transaction-scoped advisory lock on the pair keeps two concurrent signals
 /// from both deciding "new".
@@ -304,7 +304,7 @@ async fn take_signal(
 }
 
 /// Whether a ticketless row's update is over by the rule for signals without a
-/// ticket: an install or give-up the Fleet answered for.
+/// ticket: an install or cancellation the Fleet answered for.
 fn over((_, status, reported, _): &Row) -> bool {
-    *reported && (status == "installed" || status == "abandoned")
+    *reported && (status == "installed" || status == "cancelled")
 }

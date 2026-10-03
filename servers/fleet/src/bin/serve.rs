@@ -1620,6 +1620,11 @@ const ENV_SOLUTION_SIGNAL_ADDR: &str = "FLEET_SOLUTION_SIGNAL_ADDR";
 /// Returns the sender to hand the runtime, or `None` when no Solution address is
 /// set. Best-effort: a failed report is logged, never fatal, because the direction
 /// is a report, not a gate.
+///
+/// Each report is bounded ([`SIGNAL_CALL_TIMEOUT`]), so a Solution that takes a
+/// call and never answers delays the signals behind it rather than stopping them.
+/// What queued meanwhile is sent with each hold said once
+/// ([`FleetSignal::coalesce`]).
 fn spawn_signal_forwarder()
 -> Option<tokio::sync::mpsc::UnboundedSender<probe_fleet_server::runtime::FleetSignal>> {
     use probe_fleet_server::runtime::FleetSignal;
@@ -1628,33 +1633,64 @@ fn spawn_signal_forwarder()
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let report_addr = addr.clone();
     tokio::spawn(async move {
-        while let Some(signal) = rx.recv().await {
-            match signal {
-                FleetSignal::UpdateReady(signal) => {
-                    if let Err(e) = report_ready(&report_addr, &signal).await {
-                        tracing::warn!(
-                            robot = %signal.robot_serial,
-                            error = %e,
-                            "could not report an update-ready signal to Solution"
-                        );
-                    }
-                }
-                FleetSignal::Released { solution_id } => {
-                    if let Err(e) = report_released(&report_addr, &solution_id).await {
-                        // Solution asks again while the solution is `Stopping`,
-                        // so a lost report only delays the `Stopped`.
-                        tracing::warn!(
-                            solution = %solution_id,
-                            error = %e,
-                            "could not report a released solution to Solution"
-                        );
-                    }
-                }
+        while let Some(first) = rx.recv().await {
+            let mut waiting = vec![first];
+            while let Ok(more) = rx.try_recv() {
+                waiting.push(more);
+            }
+            for signal in FleetSignal::coalesce(waiting) {
+                forward(&report_addr, signal).await;
             }
         }
     });
     println!("fleet→solution signal: reporting to {addr} (FLEET_SOLUTION_SIGNAL_ADDR)");
     Some(tx)
+}
+
+/// Report one signal to Solution, logging a failure.
+async fn forward(report_addr: &str, signal: probe_fleet_server::runtime::FleetSignal) {
+    use probe_fleet_server::runtime::FleetSignal;
+
+    match signal {
+        FleetSignal::UpdateReady(signal) => {
+            if let Err(e) = report_ready(report_addr, &signal).await {
+                tracing::warn!(
+                    robot = %signal.robot_serial,
+                    error = %e,
+                    "could not report an update-ready signal to Solution"
+                );
+            }
+        }
+        FleetSignal::Released { solution_id } => {
+            if let Err(e) = report_released(report_addr, &solution_id).await {
+                // Solution asks again while the solution is `Stopping`,
+                // so a lost report only delays the `Stopped`.
+                tracing::warn!(
+                    solution = %solution_id,
+                    error = %e,
+                    "could not report a released solution to Solution"
+                );
+            }
+        }
+    }
+}
+
+/// How long reaching Solution's signal endpoint may take.
+const SIGNAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long one signal call to Solution may take once connected.
+const SIGNAL_CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A channel to Solution's signal endpoint whose connecting and calls are both
+/// bounded.
+async fn signal_channel(
+    addr: &str,
+) -> Result<tonic::transport::Channel, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(probe_tls::grpc::endpoint_for(addr)?
+        .connect_timeout(SIGNAL_CONNECT_TIMEOUT)
+        .timeout(SIGNAL_CALL_TIMEOUT)
+        .connect()
+        .await?)
 }
 
 /// Tell Solution the fleet has let a stopping solution go.
@@ -1665,7 +1701,7 @@ async fn report_released(
     use probe_proto::fleetsignal::FleetReleasedRequest;
     use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
 
-    let channel = probe_tls::grpc::endpoint_for(addr)?.connect().await?;
+    let channel = signal_channel(addr).await?;
     let mut client = FleetSignalServiceClient::new(channel);
     let resp = client
         .fleet_released(FleetReleasedRequest {
@@ -1691,7 +1727,7 @@ async fn report_ready(
     use probe_proto::fleetsignal::RobotReadyForUpdateRequest;
     use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
 
-    let channel = probe_tls::grpc::endpoint_for(addr)?.connect().await?;
+    let channel = signal_channel(addr).await?;
     let mut client = FleetSignalServiceClient::new(channel);
     let resp = client
         .robot_ready_for_update(RobotReadyForUpdateRequest {
@@ -2186,6 +2222,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 #[cfg(test)]
 mod tests {
+    /// A Solution that takes the call and never answers holds a signal report
+    /// only as long as the call's timeout, not the forwarder for good.
+    #[tokio::test]
+    async fn a_signal_report_to_a_mute_solution_ends() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let taken = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let signal = probe_fleet_server::fleet_core::UpdateReadySignal {
+            robot_serial: "r-1".to_owned(),
+            release_id: "rel-1".to_owned(),
+            hold_ticket: uuid::Uuid::new_v4(),
+        };
+
+        let bound = super::SIGNAL_CONNECT_TIMEOUT + super::SIGNAL_CALL_TIMEOUT;
+        let ended = tokio::time::timeout(bound, super::report_ready(&addr, &signal)).await;
+
+        assert!(matches!(ended, Ok(Err(_))), "the report gives up in time");
+        taken.abort();
+    }
+
     #[test]
     fn the_handover_names_the_install_the_agent_passed() {
         let id = uuid::Uuid::new_v4();

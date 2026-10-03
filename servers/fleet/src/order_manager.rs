@@ -219,6 +219,9 @@ pub struct OrderRecord {
     finished: usize,
     #[serde(default)]
     failed: usize,
+    /// Of `finished`, the missions a person cancelled.
+    #[serde(default)]
+    cancelled: usize,
     /// Sim-time (ms) at which the payload outstays its exposure limit.
     /// Absolute, computed at intake as arrival + the payload type's maximum
     /// exposure. `None` when the payload type declares no limit — most orders —
@@ -369,6 +372,7 @@ impl OrderManager {
             missions: Vec::new(),
             finished: 0,
             failed: 0,
+            cancelled: 0,
             deadline_ms,
             deadline_wall_ms: None,
         });
@@ -531,24 +535,46 @@ impl OrderManager {
         mission_id: MissionId,
         ok: bool,
     ) -> Option<OrderOutcome> {
+        self.note_mission_ended(mission_id, |record| {
+            if !ok {
+                record.failed += 1;
+            }
+        })
+    }
+
+    /// Record that a person cancelled a linked mission. Like
+    /// [`note_mission_finished`](Self::note_mission_finished), but the mission
+    /// counts as neither done nor failed: an order whose every mission was
+    /// cancelled ends cancelled.
+    pub fn note_mission_cancelled(&mut self, mission_id: MissionId) -> Option<OrderOutcome> {
+        self.note_mission_ended(mission_id, |record| record.cancelled += 1)
+    }
+
+    fn note_mission_ended(
+        &mut self,
+        mission_id: MissionId,
+        count: impl FnOnce(&mut OrderRecord),
+    ) -> Option<OrderOutcome> {
         let record = self
             .records
             .iter_mut()
             .find(|r| !r.order.state().is_terminal() && r.missions.contains(&mission_id))?;
         record.finished += 1;
-        if !ok {
-            record.failed += 1;
-        }
+        count(record);
         if record.finished < record.missions.len() {
             return None;
         }
 
-        // All missions resolved. Every one failed → the order failed; a mix →
-        // partial. The distinction matters upstream: nothing moved vs. some of
-        // it did, and the payload of the rest is somewhere.
-        let outcome = if record.failed == 0 {
+        // All missions resolved. Every one done → completed; every one cancelled
+        // → cancelled; none done → failed; a mix → partial. The distinction
+        // matters upstream: nothing moved vs. some of it did, and the payload of
+        // the rest is somewhere.
+        let total = record.missions.len();
+        let outcome = if record.failed == 0 && record.cancelled == 0 {
             record.order.complete()
-        } else if record.failed == record.missions.len() {
+        } else if record.cancelled == total {
+            record.order.cancel(CancelKind::InFlight)
+        } else if record.failed + record.cancelled == total {
             record.order.fail()
         } else {
             record.order.partially_complete()
@@ -922,6 +948,31 @@ mod tests {
 
         let outcome = manager.note_mission_finished(m1, false).expect("resolved");
         assert_eq!(outcome.state, OrderState::Failed);
+    }
+
+    /// Missions a person cancelled are neither done nor failed: an order of
+    /// nothing but them ends cancelled, and one with work done beside them is
+    /// partly done, not complete.
+    #[test]
+    fn cancelled_missions_cancel_the_order_and_never_complete_it() {
+        let mut manager = OrderManager::new();
+        let order = order();
+        let id = order.id();
+        let (m1, m2) = (MissionId::new(), MissionId::new());
+        manager.accept(order, "MES-1", None);
+        manager.link(id, vec![m1, m2]).expect("link");
+        assert!(manager.note_mission_cancelled(m1).is_none());
+        let outcome = manager.note_mission_cancelled(m2).expect("resolved");
+        assert_eq!(outcome.state, OrderState::Cancelled);
+
+        let mut manager = OrderManager::new();
+        let order = self::order();
+        let id = order.id();
+        manager.accept(order, "MES-2", None);
+        manager.link(id, vec![m1, m2]).expect("link");
+        manager.note_mission_cancelled(m1);
+        let outcome = manager.note_mission_finished(m2, true).expect("resolved");
+        assert_eq!(outcome.state, OrderState::PartiallyCompleted);
     }
 
     #[test]

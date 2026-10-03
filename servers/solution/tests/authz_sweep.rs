@@ -91,7 +91,7 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/sw-update-signals/{id}/retry", Tier::Administrator),
     (
         "POST",
-        "/sw-update-signals/{id}/abandon",
+        "/sw-update-signals/{id}/cancel",
         Tier::Administrator,
     ),
     ("POST", "/fleet-pairs", Tier::Administrator),

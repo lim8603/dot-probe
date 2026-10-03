@@ -703,9 +703,9 @@ pub enum UpdateOutcome<'a> {
     /// The install failed, for this reason: the fleet keeps the robot held and
     /// raises an alarm for a person.
     Failed(&'a str),
-    /// A person gave the update up: the fleet fails the update order and
+    /// A person cancelled the update: the fleet cancels the update order and
     /// returns the robot.
-    Abandoned,
+    Cancelled,
 }
 
 /// Tell the fleet a robot's software update is installed, so it releases the
@@ -737,8 +737,8 @@ pub async fn report_software_update_installed(
 }
 
 /// Tell the fleet a robot's software update ended short of an install: it
-/// failed (`SOFTWARE_UPDATE_OUTCOME_FAILED`, with the reason) or a person gave
-/// it up (`SOFTWARE_UPDATE_OUTCOME_ABANDONED`).
+/// failed (`SOFTWARE_UPDATE_OUTCOME_FAILED`, with the reason) or a person
+/// cancelled it (`SOFTWARE_UPDATE_OUTCOME_CANCELLED`).
 ///
 /// `Ok(true)` = the fleet held the robot for this release and took the outcome
 /// in; `Ok(false)` = nothing was held for the pair, or no fleet is configured.
@@ -756,9 +756,9 @@ pub async fn report_software_update_settled(
 ) -> Result<bool, String> {
     let outcome = match outcome {
         SoftwareUpdateOutcome::Failed => UpdateOutcome::Failed(reason),
-        SoftwareUpdateOutcome::Abandoned => UpdateOutcome::Abandoned,
+        SoftwareUpdateOutcome::Cancelled => UpdateOutcome::Cancelled,
         SoftwareUpdateOutcome::Unspecified => {
-            return Err("a software-update outcome must be FAILED or ABANDONED".to_owned());
+            return Err("a software-update outcome must be FAILED or CANCELLED".to_owned());
         }
     };
     deliver_update_outcome(pool, robot_serial, release_id, ticket, outcome)
@@ -776,7 +776,9 @@ pub async fn report_software_update_settled(
 /// Only the fleet that holds the robot has anything to settle; the others answer
 /// that nothing was held. So the outcome counts as heard once one fleet takes it
 /// in, or once every fleet answered at all; while a fleet that might hold the
-/// robot is out of reach, it is not.
+/// robot is out of reach, it is not. A fleet that has not answered within
+/// [`SYNC_DEADLINE`] counts as out of reach, so it holds up neither the other
+/// fleets nor the next outcome or install.
 ///
 /// `Ok(Some(true))` = a fleet took the outcome in; `Ok(Some(false))` = every
 /// fleet answered and none held the pair; `Ok(None)` = no running solution has a
@@ -801,39 +803,17 @@ pub async fn deliver_update_outcome(
         );
         return Ok(None);
     }
+    // All at once: a fleet that does not answer costs one deadline, not one per
+    // fleet queued behind it.
+    let answers = futures_util::future::join_all(
+        fleets
+            .iter()
+            .map(|endpoint| send_outcome(endpoint, robot_serial, release_id, ticket, outcome)),
+    )
+    .await;
     let mut taken = false;
     let mut failures = Vec::new();
-    for endpoint in fleets {
-        let answer = match connect(&endpoint).await {
-            Ok(mut client) => match outcome {
-                UpdateOutcome::Installed => client
-                    .software_update_installed(SoftwareUpdateInstalledRequest {
-                        envelope: Some(ticket_envelope(ticket)),
-                        robot_serial: robot_serial.to_owned(),
-                        release_id: release_id.to_owned(),
-                    })
-                    .await
-                    .map(|r| r.into_inner().released),
-                UpdateOutcome::Failed(_) | UpdateOutcome::Abandoned => {
-                    let (code, reason) = match outcome {
-                        UpdateOutcome::Failed(reason) => (SoftwareUpdateOutcome::Failed, reason),
-                        _ => (SoftwareUpdateOutcome::Abandoned, ""),
-                    };
-                    client
-                        .software_update_settled(SoftwareUpdateSettledRequest {
-                            envelope: Some(ticket_envelope(ticket)),
-                            robot_serial: robot_serial.to_owned(),
-                            release_id: release_id.to_owned(),
-                            outcome: code.into(),
-                            reason: reason.to_owned(),
-                        })
-                        .await
-                        .map(|r| r.into_inner().settled)
-                }
-            }
-            .map_err(|e| format!("fleet refused the software-update outcome: {}", e.message())),
-            Err(e) => Err(e),
-        };
+    for answer in answers {
         match answer {
             Ok(took) => taken |= took,
             Err(e) => failures.push(e),
@@ -843,6 +823,53 @@ pub async fn deliver_update_outcome(
         return Err(failures.join("; "));
     }
     Ok(Some(taken))
+}
+
+/// One fleet's answer to a software update's outcome: whether it took it in.
+/// One that has not answered within [`SYNC_DEADLINE`] is an error.
+async fn send_outcome(
+    endpoint: &str,
+    robot_serial: &str,
+    release_id: &str,
+    ticket: Option<Uuid>,
+    outcome: UpdateOutcome<'_>,
+) -> Result<bool, String> {
+    within_deadline(async {
+        let mut client = connect(endpoint).await?;
+        match outcome {
+            UpdateOutcome::Installed => client
+                .software_update_installed(SoftwareUpdateInstalledRequest {
+                    envelope: Some(ticket_envelope(ticket)),
+                    robot_serial: robot_serial.to_owned(),
+                    release_id: release_id.to_owned(),
+                })
+                .await
+                .map(|r| r.into_inner().released),
+            UpdateOutcome::Failed(_) | UpdateOutcome::Cancelled => {
+                let (code, reason) = match outcome {
+                    UpdateOutcome::Failed(reason) => (SoftwareUpdateOutcome::Failed, reason),
+                    _ => (SoftwareUpdateOutcome::Cancelled, ""),
+                };
+                client
+                    .software_update_settled(SoftwareUpdateSettledRequest {
+                        envelope: Some(ticket_envelope(ticket)),
+                        robot_serial: robot_serial.to_owned(),
+                        release_id: release_id.to_owned(),
+                        outcome: code.into(),
+                        reason: reason.to_owned(),
+                    })
+                    .await
+                    .map(|r| r.into_inner().settled)
+            }
+        }
+        .map_err(|e| format!("fleet refused the software-update outcome: {}", e.message()))
+    })
+    .await
+    .unwrap_or_else(|| {
+        Err(format!(
+            "fleet at {endpoint} did not answer the software-update outcome within {SYNC_DEADLINE:?}"
+        ))
+    })
 }
 
 /// An envelope naming `ticket`'s hold, with a fresh message id per send.
@@ -1009,7 +1036,7 @@ pub async fn sync_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<Sync
     let robots = own_roster(pool, solution_id).await?.unwrap_or_default();
     let snapshot_hash = roster_hash(&robots);
 
-    sync_call_unbounded(
+    sync_call(
         pool,
         &endpoint,
         solution_id,
@@ -1070,6 +1097,7 @@ pub async fn sync_overrides(
         &endpoint,
         solution_id,
         session,
+        String::new(),
         Snapshot::Overrides(OverrideSet {
             overrides,
             generation: u64::try_from(generation).unwrap_or(0),
@@ -1130,42 +1158,46 @@ pub async fn sync_scope(
     let SyncTarget::Ready { endpoint, session } = sync_target(pool, solution_id).await? else {
         return Ok(None);
     };
-    sync_call(pool, &endpoint, solution_id, session, snapshot)
-        .await
-        .map(Some)
-        .map_err(|(_, e)| e)
+    sync_call(
+        pool,
+        &endpoint,
+        solution_id,
+        session,
+        String::new(),
+        snapshot,
+    )
+    .await
+    .map(Some)
+    .map_err(|(_, e)| e)
 }
 
-/// One unhashed `SyncFleet` call in `session`, the fleet doing the comparing,
-/// that also says whether the fleet was out of reach or refused.
+/// One `SyncFleet` call in `session`, that also says whether the fleet was out
+/// of reach or refused. An empty `snapshot_hash` leaves the comparing to the
+/// fleet.
 ///
 /// A call the transport gave up on (`Unavailable`, `DeadlineExceeded`) never
 /// reached the fleet's judgement, so it counts as unreachable; so does one that
-/// took longer than [`SYNC_DEADLINE`]. The channel bounds only the connecting,
-/// and a fleet that takes the call but never answers would otherwise hold the
-/// caller, and the delivery worker's whole round with it, for good.
+/// took longer than [`SYNC_DEADLINE`].
 async fn sync_call(
     pool: &PgPool,
     endpoint: &str,
     solution_id: Uuid,
     session: Option<Uuid>,
+    snapshot_hash: String,
     snapshot: Snapshot,
 ) -> Result<SyncOutcome, (crate::override_delivery::Failure, String)> {
     use crate::override_delivery::Failure;
 
-    tokio::time::timeout(
-        SYNC_DEADLINE,
-        sync_call_unbounded(
-            pool,
-            endpoint,
-            solution_id,
-            session,
-            String::new(),
-            snapshot,
-        ),
-    )
+    within_deadline(sync_call_unbounded(
+        pool,
+        endpoint,
+        solution_id,
+        session,
+        snapshot_hash,
+        snapshot,
+    ))
     .await
-    .unwrap_or_else(|_| {
+    .unwrap_or_else(|| {
         Err((
             Failure::Unreachable,
             format!("fleet did not answer SyncFleet within {SYNC_DEADLINE:?}"),
@@ -1173,8 +1205,19 @@ async fn sync_call(
     })
 }
 
-/// How long one `SyncFleet` may take, connecting included.
+/// How long one call to a fleet may take, connecting included: a `SyncFleet`,
+/// or a software update's outcome to one fleet.
 pub const SYNC_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `call`, one call to a fleet with its connecting, or `None` once it has taken
+/// longer than [`SYNC_DEADLINE`].
+///
+/// The channel bounds only the connecting. A fleet that takes the call but never
+/// answers would otherwise hold the caller, and whatever worker round it is part
+/// of, for good.
+async fn within_deadline<T>(call: impl std::future::Future<Output = T>) -> Option<T> {
+    tokio::time::timeout(SYNC_DEADLINE, call).await.ok()
+}
 
 /// One `SyncFleet` call in `session`, unbounded. A refusal as stale ends the
 /// session: the next start or hand-over opens another.

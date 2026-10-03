@@ -29,6 +29,7 @@ use probe_proto::agent as agent_pb;
 use probe_proto::agent::agent_control_service_server::{
     AgentControlService, AgentControlServiceServer,
 };
+use probe_solution_server::fleet_client::SYNC_DEADLINE;
 use probe_solution_server::sw_update_installer::{
     install_signal, reclaim_orphaned, report_outcome, report_unreported,
 };
@@ -510,6 +511,62 @@ async fn a_failed_install_tells_the_fleet_why() {
     stop_suite_fleets(&pool).await;
 }
 
+/// A fleet that takes an outcome and never answers holds the send only until
+/// the deadline: the outcome stays owed, and the worker goes on to the next
+/// install.
+#[tokio::test]
+async fn a_fleet_that_never_answers_an_outcome_does_not_hold_the_worker() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Mute).await;
+    let (first_robot, first_serial) = seed_robot(&pool).await;
+    let first = seed_signal(&pool, &first_serial, first_robot, "not-a-release").await;
+    let (second_robot, second_serial) = seed_robot(&pool).await;
+    let second = seed_signal(&pool, &second_serial, second_robot, "not-a-release").await;
+    // Fleets other suites left running may be unreachable and take their own
+    // connect timeouts first, so each bound starts once the outcome reached
+    // the mute fleet.
+    let reach = SYNC_DEADLINE * 6;
+    let bound = SYNC_DEADLINE + std::time::Duration::from_secs(5);
+    let install_while_mute = |id: Uuid| {
+        let pool = pool.clone();
+        let fleet = fleet.clone();
+        async move {
+            let installing = tokio::spawn({
+                let pool = pool.clone();
+                async move { install_signal(&pool, id).await }
+            });
+            tokio::time::timeout(reach, fleet.outcome_entered())
+                .await
+                .expect("the outcome reached the fleet");
+            tokio::time::timeout(bound, installing).await
+        }
+    };
+
+    let ended = install_while_mute(first).await;
+    assert!(
+        ended.is_ok(),
+        "one outcome send ends within a bound though the fleet never answers"
+    );
+    let (status, _, reported) = delivery(&pool, first).await;
+    assert_eq!(status, "failed");
+    assert!(!reported, "an outcome the fleet never answered stays owed");
+
+    let next = install_while_mute(second).await;
+    assert!(
+        matches!(next, Ok(Ok(true))),
+        "the worker goes on to the next install"
+    );
+    assert_eq!(delivery(&pool, second).await.0, "failed");
+    assert!(!delivery(&pool, second).await.2);
+
+    fleet.updates(Updates::Down);
+    stop_suite_fleets(&pool).await;
+}
+
 #[tokio::test]
 async fn an_outcome_the_fleet_missed_is_sent_by_the_next_tick() {
     let Some(fx) = fixture().await else {
@@ -645,7 +702,7 @@ async fn install_again_puts_a_failed_update_back_and_installs_it() {
 }
 
 #[tokio::test]
-async fn giving_up_tells_the_fleet_and_spares_an_install_in_progress() {
+async fn cancelling_tells_the_fleet_and_spares_an_install_in_progress() {
     let Some(fx) = fixture().await else {
         return; // TEST_DATABASE_URL unset — skip.
     };
@@ -656,13 +713,13 @@ async fn giving_up_tells_the_fleet_and_spares_an_install_in_progress() {
     let manager = role_token(&fx, "manager", "Manager").await;
     let admin = role_token(&fx, "admin", "Administrator").await;
 
-    // A waiting update is given up: closed, and the fleet hears ABANDONED.
+    // A waiting update is cancelled: closed, and the fleet hears CANCELLED.
     let waiting = seed_signal(&pool, &serial, robot_id, "rel-waiting").await;
-    let (status, _) = act(&fx, &manager, waiting, "abandon").await;
+    let (status, _) = act(&fx, &manager, waiting, "cancel").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, body) = act(&fx, &admin, waiting, "abandon").await;
+    let (status, body) = act(&fx, &admin, waiting, "cancel").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["status"], json!("abandoned"), "{body}");
+    assert_eq!(body["status"], json!("cancelled"), "{body}");
     assert!(body["completed_at"].is_string(), "{body}");
     assert_eq!(
         body["fleet_reported_at"],
@@ -672,29 +729,25 @@ async fn giving_up_tells_the_fleet_and_spares_an_install_in_progress() {
     assert!(report_outcome(&pool, waiting).await, "the worker sends it");
     assert_eq!(
         heard_for(&fleet, &serial),
-        vec![format!("settled {serial} rel-waiting ABANDONED ")]
+        vec![format!("settled {serial} rel-waiting CANCELLED ")]
     );
-    let (status, _) = act(&fx, &admin, waiting, "abandon").await;
-    assert_eq!(
-        status,
-        StatusCode::CONFLICT,
-        "an abandoned update is closed"
-    );
+    let (status, _) = act(&fx, &admin, waiting, "cancel").await;
+    assert_eq!(status, StatusCode::CONFLICT, "a cancelled update is closed");
     let (status, _) = act(&fx, &admin, waiting, "retry").await;
     assert_eq!(
         status,
         StatusCode::CONFLICT,
-        "an abandoned update is not installed again"
+        "a cancelled update is not installed again"
     );
 
-    // A failed update is given up too.
+    // A failed update can be cancelled too.
     let failed = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
     assert!(install_signal(&pool, failed).await);
-    let (status, body) = act(&fx, &admin, failed, "abandon").await;
+    let (status, body) = act(&fx, &admin, failed, "cancel").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(delivery(&pool, failed).await.0, "abandoned");
+    assert_eq!(delivery(&pool, failed).await.0, "cancelled");
 
-    // An install in progress is neither given up nor started again.
+    // An install in progress is neither cancelled nor started again.
     let installing = seed_signal(&pool, &serial, robot_id, "rel-installing").await;
     sqlx::query(
         "UPDATE sw_update_signals SET status = 'installing', attempted_at = now() WHERE id = $1",
@@ -703,16 +756,69 @@ async fn giving_up_tells_the_fleet_and_spares_an_install_in_progress() {
     .execute(&pool)
     .await
     .unwrap();
-    let (status, body) = act(&fx, &admin, installing, "abandon").await;
+    let (status, body) = act(&fx, &admin, installing, "cancel").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     let (status, _) = act(&fx, &admin, installing, "retry").await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(delivery(&pool, installing).await.0, "installing");
 
     // An unknown update is 404, after the gate.
-    let (status, _) = act(&fx, &admin, Uuid::new_v4(), "abandon").await;
+    let (status, _) = act(&fx, &admin, Uuid::new_v4(), "cancel").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     stop_suite_fleets(&pool).await;
+}
+
+/// The migration that names a person's stop `cancelled` moves the rows recorded
+/// under the old name, and the old name is no longer a status. Run in a
+/// transaction over a schema that takes the old name (and the rows other tests
+/// already wrote under the new one), then rolled back.
+#[tokio::test]
+async fn the_cancelled_migration_moves_rows_recorded_under_the_old_name() {
+    use sqlx::Executor as _;
+
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let (robot_id, serial) = seed_robot(&pool).await;
+    let mut tx = pool.begin().await.unwrap();
+    tx.execute(
+        "ALTER TABLE sw_update_signals DROP CONSTRAINT sw_update_signals_status;
+         ALTER TABLE sw_update_signals ADD CONSTRAINT sw_update_signals_status
+           CHECK (status IN ('pending', 'installing', 'installed', 'failed', 'abandoned',
+                             'cancelled'));",
+    )
+    .await
+    .unwrap();
+    let old: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id, status, completed_at)
+         VALUES ($1, $2, 'rel-old', 'abandoned', now()) RETURNING id",
+    )
+    .bind(&serial)
+    .bind(robot_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+
+    tx.execute(include_str!("../migrations/0098_sw_update_cancelled.sql"))
+        .await
+        .unwrap();
+
+    let (status, owed): (String, bool) = sqlx::query_as(
+        "SELECT status, fleet_reported_at IS NULL FROM sw_update_signals WHERE id = $1",
+    )
+    .bind(old)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(status, "cancelled");
+    assert!(owed, "the outcome is still owed to the fleet");
+    let refused = sqlx::query("UPDATE sw_update_signals SET status = 'abandoned' WHERE id = $1")
+        .bind(old)
+        .execute(&mut *tx)
+        .await;
+    assert!(refused.is_err(), "the old name is no longer a status");
+    tx.rollback().await.unwrap();
 }
 
 /// Gives a seeded signal the fleet's hold ticket.
@@ -749,25 +855,25 @@ async fn an_outcome_carries_the_hold_ticket_it_ends() {
     let legacy = seed_signal(&pool, &serial, robot_id, "not-a-release-either").await;
     assert!(install_signal(&pool, legacy).await);
 
-    // A given-up update, sent by the worker.
-    let given_up_ticket = Uuid::new_v4();
-    let given_up = seed_signal(&pool, &serial, robot_id, "rel-given-up").await;
-    set_ticket(&pool, given_up, given_up_ticket).await;
+    // A cancelled update, sent by the worker.
+    let cancelled_ticket = Uuid::new_v4();
+    let cancelled = seed_signal(&pool, &serial, robot_id, "rel-cancelled").await;
+    set_ticket(&pool, cancelled, cancelled_ticket).await;
     sqlx::query(
-        "UPDATE sw_update_signals SET status = 'abandoned', completed_at = now() WHERE id = $1",
+        "UPDATE sw_update_signals SET status = 'cancelled', completed_at = now() WHERE id = $1",
     )
-    .bind(given_up)
+    .bind(cancelled)
     .execute(&pool)
     .await
     .unwrap();
-    assert!(report_outcome(&pool, given_up).await);
+    assert!(report_outcome(&pool, cancelled).await);
 
     assert_eq!(
         fleet.tickets_for(&serial),
         vec![
             failed_ticket.to_string(),
             String::new(),
-            given_up_ticket.to_string()
+            cancelled_ticket.to_string()
         ],
         "{:?}",
         heard_for(&fleet, &serial)

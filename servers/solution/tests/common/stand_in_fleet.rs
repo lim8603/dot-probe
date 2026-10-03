@@ -45,6 +45,8 @@ pub enum Updates {
     Down,
     /// The fleet holds every robot it is told about and takes the outcome in.
     Holds,
+    /// The call is taken and never answered.
+    Mute,
 }
 
 /// A fleet that answers every call and notes which solution it was for.
@@ -57,6 +59,8 @@ pub struct StandIn {
     sessions: Arc<Mutex<Sessions>>,
     opened: Arc<Mutex<Vec<String>>>,
     carried: Arc<Mutex<Vec<(String, String)>>>,
+    /// Signalled each time an outcome reaches a [`Updates::Mute`] fleet.
+    outcome_entered: Arc<tokio::sync::Notify>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -105,7 +109,7 @@ impl StandIn {
     }
 
     /// The software-update outcomes heard, as `installed <serial> <release>` or
-    /// `settled <serial> <release> <FAILED|ABANDONED> <reason>`.
+    /// `settled <serial> <release> <FAILED|CANCELLED> <reason>`.
     pub fn outcomes(&self) -> Vec<String> {
         self.heard()
             .into_iter()
@@ -123,6 +127,20 @@ impl StandIn {
             .filter(|(s, _)| s == serial)
             .map(|(_, t)| t.clone())
             .collect()
+    }
+
+    /// Waits until an outcome has reached the fleet while it is
+    /// [`Updates::Mute`].
+    pub async fn outcome_entered(&self) {
+        self.outcome_entered.notified().await;
+    }
+
+    /// Never returns while the fleet is [`Updates::Mute`].
+    async fn mute_if_asked(&self) {
+        if *self.updates.lock().unwrap() == Updates::Mute {
+            self.outcome_entered.notify_one();
+            std::future::pending::<()>().await;
+        }
     }
 
     /// Notes one outcome and its ticket unless the fleet is [`Updates::Down`];
@@ -302,6 +320,7 @@ impl FleetService for StandIn {
         &self,
         request: Request<pb::SoftwareUpdateInstalledRequest>,
     ) -> Result<Response<pb::SoftwareUpdateInstalledResponse>, Status> {
+        self.mute_if_asked().await;
         let r = request.into_inner();
         if !self.take_update(
             format!("installed {} {}", r.robot_serial, r.release_id),
@@ -321,10 +340,11 @@ impl FleetService for StandIn {
         &self,
         request: Request<pb::SoftwareUpdateSettledRequest>,
     ) -> Result<Response<pb::SoftwareUpdateSettledResponse>, Status> {
+        self.mute_if_asked().await;
         let r = request.into_inner();
         let outcome = match r.outcome() {
             pb::SoftwareUpdateOutcome::Failed => "FAILED",
-            pb::SoftwareUpdateOutcome::Abandoned => "ABANDONED",
+            pb::SoftwareUpdateOutcome::Cancelled => "CANCELLED",
             pb::SoftwareUpdateOutcome::Unspecified => "UNSPECIFIED",
         };
         let note = format!(
