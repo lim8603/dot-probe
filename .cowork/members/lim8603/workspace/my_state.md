@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-03 (#243) |
-| 참조 세션 로그 | session_2026-10-03_007.md (#243) · session_2026-10-03_006.md (#242) · session_2026-10-03_005.md (#241) |
+| 마지막 갱신일 | 2026-10-04 (#245) |
+| 참조 세션 로그 | session_2026-10-03_009.md (#245) · session_2026-10-03_008.md (#244 · Pulse) · session_2026-10-03_007.md (#243) |
 
 ---
 
@@ -29,7 +29,7 @@
 | TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081 · ADR-082) | In Progress (#231) — R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c Done · B90 M1~M4 Done · §22 N1~N4 Done · R15 ◐(K1~K4 · K6) | §22 콘솔 L11(회신 35 반입 #232 · 계약 없음) · 관제 모니터 스펙 G2 정합 · M5 드릴 → R9 → R17 `docs/manual/` 설명서 · R13 · R14 · R5 · R6 · R15 남음(K5 안내 · 짝 관리 화면 · 「B 만 새 버전」 드릴) |
 | PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D1 · D2 · D3 Done (#220 · #219) | D4 tracer · D6 = 이중화 때 |
 | TASK-194 | 시간 동기화 (ADR-080) | In Progress (#221) — T0 · T1 · T3 Done | T2 화면(회신 32 반입 #222 · 계약 `stale_after_ms`) · T4 실 서비스 드릴 |
-| TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress — P1~P4 Done · P5 · P6 진행 · **#243 부터 Pulse 좌석**(worktree `dot-probe-rt` · `pulse/task-195`) | 격리 측정 → 메모리 정책 → 재측정 · 가이드 빈칸 → P7 · P8 · P9 — 끝나면 메인이 merge |
+| TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress — P1~P4 Done · P5 · P6 진행 · **#243 부터 Pulse 좌석**(worktree `dot-probe-rt` · `pulse/task-195`) | #244 = 격리 측정 · 메모리 정책 · SMI 원인 = TPM(정황) · merge `db81d701` · REQ-034 → TPM 끔 확정 시험(2 시간) → TPM 처리 방식(Master) → P7 · P8 · P9 — 끝나면 메인이 merge |
 | TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | In Progress (#221) — S0~S6 Done · 백엔드 전부 | 화면 둘(회신 31 반입 #222 · 계약 `redirect`) |
 | PROP-003 | 프로토콜 적합 · 배선 공백 (D1~D5 구현) | In Progress (#216) — 남은 것 = 정지 순서 둘째 조각(에이전트 우회) · 콘솔 표시 | 에이전트 하트비트 · 관제 SW 목록(Master 계획) |
 | TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | 없음 — PROP-003 뒤 |
@@ -46,7 +46,7 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#243 마감)** — 새로 시작. 후보 = TASK-199 S10(설비 규약 · 설계 — 현장 절차는 Master 에게 묻는다) · S11(우선순위) · TASK-193 남은 일(L11 → G2 → M5 → R9 → R17). Pulse 가 「끝났다」고 하면 `git merge pulse/task-195` · 상태 문서 동기화 · 리뷰 요청은 REQ(요청자 = Pulse). 리뷰 대기 = REQ-030 ~ 033.
+- **다음 세션(#245 마감)** — ① 리뷰 007(REQ-033 S8 · 지적 4) 처리 → ② 관제가 거두는 미션(솔루션 정지 · 월드 교체) = 취소 + 사유(Master #245) · conduit CANCEL_TASK 응답 확인 → ③ 푸시 + CI 한 번(Master: 리뷰 007 뒤) → ④ TASK-193(L11 → G2 + 라이브 메인 관제 필수 → 짝 설치본 id → M5 → R14 → R9 · R17) → ⑤ TASK-199 S10 설계 · S11. 결정 = TASK-193 §23 · TASK-199 §5 · session_2026-10-03_009.md. Pulse 몫(S9 + 로봇 `QuerySafety` · S10 로봇 쪽 상태기계)은 Master 가 전달.
 - 디자인 회신 대기 없음(35 의 「실행 모드」 걷은 판 반입 #234) · 구현 몫 = 31 · 32 · 33 · 34 · 35 · 🧭 열셋 · 🧭 가상 주문.
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
@@ -59,7 +59,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-03_009.md](session_logs/session_2026-10-03_009.md) (#245) — 질의응답(Q1 ~ Q9 · F1 ~ F5) · ADR-084(세션 · 티켓 · 세대) · 리뷰 006 실결함 6 · 취소 ≠ 실패 · 「포기」 → 「취소」 · Pulse merge + REQ-034 · REQ-035 · 이월 B93
+- [session_2026-10-03_008.md](session_logs/session_2026-10-03_008.md) (#244 · Pulse) — TASK-195 P6 측정 · 모든 CPU 동시 정지 = 펌웨어 SMI(TPM · 정황)
 - [session_2026-10-03_007.md](session_logs/session_2026-10-03_007.md) (#243) — 리뷰 005 실결함 10 · TASK-199 S8(승격 · 고정 집행 · ADR-020 Am. · ADR-065 Am.2) · Pulse 좌석 · worktree · 이월 B91 · B92 · REQ-032 · 033
-- [session_2026-10-03_006.md](session_logs/session_2026-10-03_006.md) (#242) — TASK-199 S6(재시작 뒤 교통 경로 · ADR-051 Am.3) · S7(SW 업데이트 실패 사람 대기 + 알람 · 시한 · 「업데이트 기록」 탭 · ADR-048 Am.6) · SW 권한 정리 · 서식 사고 원복 · REQ-030 · 031
-- [session_2026-10-03_005.md](session_logs/session_2026-10-03_005.md) (#241) — 리뷰 003 실결함 3 · TASK-199 S5(스텝 대상 판정 · `order_targets` · 출발 직전 보류 · ADR-037 Am.2) · 리뷰 004 실결함 3 · CI 풀런 초록 · REQ-027 ~ 029
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
