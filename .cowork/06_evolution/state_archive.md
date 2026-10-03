@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #242 | 2026-10-03 | TASK-199 S6 = 재시작 뒤 교통 경로 재구성(보낸 경로 `Task.route` 원장 · 보고된 멈춤 다시 들기 · 못 세우면 Pause + 알람 · ADR-051 Am.3) · S7 = SW 업데이트 실패 사람 대기 + 알람(`SoftwareUpdateSettled` · 양방향 재전송 · 시한 20분 관제 설정 · 「업데이트 기록」 탭 · ADR-048 Am.6 · Solution 쪽 서브에이전트) · SW 권한 정리(클라 `solution:sw:install`) · 서식 사고 원복 · REQ-030 · 031 | — (본문 = project_state 최근 3) | session_2026-10-03_006.md |
 | #241 | 2026-10-03 | 리뷰 003(Step1 재검사) 실결함 3(자동 롤백 설치 잠금 · 짝의 리스 길이 0012 · 격리 저장 재시도) · TASK-199 S5 = 스텝 대상 판정 · 현장 옵션 `order_targets` · 출발 직전 보류 + `fleet_route_unavailable` · Solution 어휘 닫기(ADR-037 Am.2) · 리뷰 004(Step2) 실결함 3(리스 재취득 세탁 · 원장 대기 예산 · 인터럽트 회수) · CI 풀런 초록 · REQ-027 ~ 029 | — (본문 = project_state 최근 3) | session_2026-10-03_005.md |
 | #240 | 2026-10-03 | (Claude 데스크탑 · #237 ~ #239 와 병행) 실물 RT 타겟 PC 구축 · 측정 — PREEMPT_RT 커널 · 기준선 · 원인 추적(스왑 → NVMe) · ADR-078 Amendment 1 · `docs/hardwares/` · 실시간 스레드 = 첫 격리 CPU · 격리 적용 | — (본문 = project_state 최근 3) | session_2026-10-03_004.md |
 | #239 | 2026-10-03 | 메모리 · 지식 정리 — 메모리 92 → 12 · 전역 CLAUDE.md · `domain_principles.md` 신설 · KB 165 → 75 KB(`knowledge_base_archive.md`) · dev guide 함정 · 훅 여섯(한국어 판정 · git 가드 · 주석 스킬 · 메모리 점검) | — (본문 = project_state 최근 3) | session_2026-10-03_003.md |
