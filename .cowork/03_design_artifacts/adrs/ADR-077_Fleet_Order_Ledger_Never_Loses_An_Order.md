@@ -84,6 +84,13 @@ TASK-169(예외 대기) 설계 중 이 원칙에 비춰 본 실사(#217):
   - **같은 취소는 한 틱에 한 번.** 복원된 취소와 상위가 다시 보낸 같은 취소가 한 틱에 모이면 하나로 센다 — 짐을 든 주문에 대한 두 번째 취소는 보류를 끝내는 조작이라, 둘로 세면 보류가 생기자마자 끝났다.
   - **원장에 열린 주문이 없는 취소는 받되 넣지 않는다.** 주문도 응답 전에 원장에 적히므로, 원장이 「없다」고 한 주문은 코어로 오는 중일 수도 없다 — 큐에 넣으면 인계를 기다리는 동안 끝없이 쌓였다. 응답은 그대로 수락이다(ADR-034).
 
+**Amendment 3 (#238 · TASK-199 S4 · 감사 H12) — 원장 장애는 서 있는 알람 · `/status` · 사유 코드로 보인다.** ③ 의 「경보」와 ⑦ 의 「헬스 · 배너」가 로그 한 줄뿐이었다. 기록기의 막힘은 그 태스크의 지역 변수였고, 쓸 것이 없으면 기록기가 쉬어 조용한 관제는 DB 가 죽은 것을 몰랐으며, 접수는 한 번 원장에 붙으면 DB 가 죽어도 주문마다 acquire timeout(5 s)을 기다린 뒤 전송 오류(`UNAVAILABLE`)로 거절했다.
+
+- **원장 상태는 `Ledger` 가 든다**(`LedgerHealth` · 클론끼리 공유) — 막힘 = 기록기의 마지막 쓰기 실패(DB 가 거절한 주문은 제외 — 그것은 DB 가 답한 것) ∨ 5 s 마다의 점검(`SELECT 1`) 실패. 점검은 기록기 곁에서 돈다 — 실행 박동은 늦게 닿은 원장에서는 돌지 않는다.
+- **알람 하나 · 주인 하나 = 틱.** 매 틱 `막힘 = 원장 막힘(연결 전 포함) ∨ 명령 관문 보류(Amendment 2)` 를 계산해 상태 알람 `fleet_ledger_stalled`(source `fleet` · Warning · 자동 해제 · Control)를 올리고 내린다. `RunState` · `GET /status` 에 `ledger_stalled`.
+- **접수 거절 = `FleetNotReady`.** gRPC `SubmitOrder` = `success:false` + `REJECTION_FLEET_NOT_READY`, 콘솔 `POST /orders` = `200` + `{accepted:false, rejection:"FleetNotReady"}`. 원장 미도달 · 막힘(곧바로) · 쓰기 오류 셋 모두. **취소 · 상태 조회는 `UNAVAILABLE` 그대로** — 응답에 사유 칸이 없고, 상위가 다시 보낼 전송 오류로 읽는 것이 맞다.
+- 콘솔 = `/status` 의 `ledger_stalled` 로 띠(글자 + 아이콘) · 주문 추가 막힘 사유 · 활성 알람 목록. 설계 = [TASK-199_S4_design.md](../../04_implementation/tasks/TASK-199_S4_design.md).
+
 ## 결과
 
 ### 긍정
