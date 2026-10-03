@@ -1236,6 +1236,34 @@
           }
         }
       },
+      "FleetSwDrift": {
+        "type": "object",
+        "description": "One fleet install off its pinned release (see [`Solution::fleet_sw_drift`]).",
+        "required": [
+          "host",
+          "package",
+          "pinned",
+          "installed"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The install's host name."
+          },
+          "installed": {
+            "type": "string",
+            "description": "The release version the install runs."
+          },
+          "package": {
+            "type": "string",
+            "description": "The package's name."
+          },
+          "pinned": {
+            "type": "string",
+            "description": "The release version pinned at promotion."
+          }
+        }
+      },
       "GateGroup": {
         "type": "string",
         "description": "The five groups the promotion checklist shows. See ADR-075.",
@@ -4003,7 +4031,8 @@
           "gate_waivers",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "fleet_sw_drift"
         ],
         "properties": {
           "created_at": {
@@ -4028,6 +4057,13 @@
             ],
             "format": "uuid",
             "description": "The backup fleet install; `None` = redundancy off. The {main, backup} pair\nkeeps one `fleet_pairs` row, shared by every solution that names the same two."
+          },
+          "fleet_sw_drift": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetSwDrift"
+            },
+            "description": "Fleet installs (main, backup) running another release of a package than the\none this live or retired solution pinned at promotion. A warning, not a\nblock: the live solution runs what it froze (ADR-020), and an install updated\nsince is told apart here. Read by `GET /solutions/{id}` only; every other\nanswer leaves it empty. Not a column."
           },
           "fleet_sw_instance_id": {
             "type": [

@@ -176,6 +176,7 @@ async fn clone(fx: &Fixture, sol: &Value) -> Value {
 /// Promotes `sol` past the gate by force — these tests are about its fleet, not its
 /// drawing — and returns the promoted solution.
 async fn promote(fx: &Fixture, sol: &Value) -> Value {
+    common::make_assemblable(&fx.pool, &id_of(sol)).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -1252,6 +1253,7 @@ async fn a_live_solution_cannot_take_another_backgrounds_live_fleet() {
 
 /// `POST /solutions/{id}/promote`, forced or not, as the server answers it.
 async fn try_promote(fx: &Fixture, sol: &Value, force: bool) -> (StatusCode, Value) {
+    common::make_assemblable(&fx.pool, &id_of(sol)).await;
     let body = if force {
         json!({ "force_approved": true, "force_reason": "fleet rules under test" })
     } else {
@@ -1337,4 +1339,74 @@ async fn the_gate_names_the_fleet_a_promotion_leaves_live() {
     )
     .await;
     assert_eq!(row["lifecycle"], "draft");
+}
+
+/// A live solution says when its fleet install runs another release than the one
+/// it pinned at promotion; a draft pins nothing, so it says nothing.
+#[tokio::test]
+async fn a_live_fleet_install_off_its_pinned_release_is_reported() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, host) = seed_fleet(&fx, "fleet-pinned").await;
+    let package: Uuid = sqlx::query_scalar(
+        "SELECT r.package_id FROM sw_instances i
+           JOIN sw_release_artifacts a ON a.id = i.artifact_id
+           JOIN sw_releases r ON r.id = a.release_id
+          WHERE i.id = $1",
+    )
+    .bind(main_fleet)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let mut draft = body(map_id, sims, Some(main_fleet), None);
+    draft["sw_package_ids"] = json!([package]);
+    let sol = created(&fx, draft).await;
+    let detail = |id: String| {
+        let fx = &fx;
+        async move {
+            send(&fx.app, "GET", &format!("/api/v1/solutions/{id}"), None)
+                .await
+                .1
+        }
+    };
+    assert_eq!(detail(id_of(&sol)).await["fleet_sw_drift"], json!([]));
+    let live = promote(&fx, &sol).await;
+    assert_eq!(
+        live["sw_release_pins"][0]["version"],
+        json!("1.0.0"),
+        "{live}"
+    );
+    assert_eq!(detail(id_of(&live)).await["fleet_sw_drift"], json!([]));
+
+    // The install is updated to a newer release of the same package.
+    let newer: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.1.0') RETURNING id",
+    )
+    .bind(package)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH a AS (
+           INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
+           VALUES ($1, 'linux', $2, 'sig', '/dev/null') RETURNING id)
+         UPDATE sw_instances SET artifact_id = (SELECT id FROM a) WHERE id = $3",
+    )
+    .bind(newer)
+    .bind(format!("hash-{}", Uuid::new_v4().simple()))
+    .bind(main_fleet)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let reported = detail(id_of(&live)).await["fleet_sw_drift"].clone();
+    let package_name: String = sqlx::query_scalar("SELECT name FROM sw_packages WHERE id = $1")
+        .bind(package)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        reported,
+        json!([{ "host": host, "package": package_name, "pinned": "1.0.0", "installed": "1.1.0" }])
+    );
 }

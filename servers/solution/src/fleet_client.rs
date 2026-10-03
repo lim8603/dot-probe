@@ -457,7 +457,7 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     });
     let declared = robot_configs.len();
     // Job templates travel in the same handoff as the roster — no new direction.
-    let job_templates = job_template_configs(pool).await?;
+    let job_templates = job_template_configs(pool, solution_id).await?;
     // Payload deadlines travel in the same handoff too.
     let payloads = payload_deadline_configs(pool).await?;
     // The live override layer travels in the same handoff (ADR-068). Bundling it
@@ -717,8 +717,10 @@ async fn running_fleets(pool: &PgPool) -> Result<Vec<String>, String> {
     Ok(fleets)
 }
 
-/// The reusable job templates the fleet expands a `JobTemplate` order into,
-/// delivered with the roster at `InitFleet`.
+/// The job templates the fleet expands a `JobTemplate` order into, delivered
+/// with the roster at `InitFleet`: the ones this solution runs (a draft's
+/// declared heads, a live solution's pinned versions —
+/// `job_templates::runtime_skeletons`).
 ///
 /// `mission_skeleton` steps map to order steps: a `Primitive` by its VDA5050
 /// action (the same words `ordersim_client` reads), a `PackRef` to a
@@ -729,15 +731,24 @@ async fn running_fleets(pool: &PgPool) -> Result<Vec<String>, String> {
 /// ⚠ A row saved before the `job_templates` entity checked actions and targets
 /// can still hold a step the fleet cannot run; the promotion gate counts such a
 /// template, and the fleet does not install it.
-async fn job_template_configs(pool: &PgPool) -> Result<Vec<JobTemplateConfig>, String> {
-    let rows: Vec<(Uuid, Value)> =
-        sqlx::query_as("SELECT id, mission_skeleton FROM job_templates ORDER BY id")
-            .fetch_all(pool)
+async fn job_template_configs(
+    pool: &PgPool,
+    solution_id: Uuid,
+) -> Result<Vec<JobTemplateConfig>, String> {
+    let (lifecycle, declared, pins): (String, Value, Value) = sqlx::query_as(
+        "SELECT lifecycle, job_template_ids, job_template_pins FROM solutions WHERE id = $1",
+    )
+    .bind(solution_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("could not read the solution's job templates: {e}"))?;
+    let rows =
+        crate::entities::job_templates::runtime_skeletons(pool, &lifecycle, &declared, &pins)
             .await
             .map_err(|e| format!("could not read job templates: {e}"))?;
     Ok(rows
         .into_iter()
-        .map(|(id, skeleton)| JobTemplateConfig {
+        .map(|(id, _, skeleton)| JobTemplateConfig {
             template_id: id.to_string(),
             steps: skeleton_steps(&skeleton),
         })
@@ -925,7 +936,8 @@ pub async fn sync_overrides(
 pub enum Scope {
     /// `solutions.robot_assignments` and the robots they name.
     Robots,
-    /// `job_templates`, every template's head.
+    /// The job templates the solution runs: a draft's declared heads, a live
+    /// solution's pinned versions.
     JobTemplates,
     /// `payloads.max_exposure_secs`.
     PayloadDeadlines,
@@ -933,9 +945,11 @@ pub enum Scope {
 
 /// Push one scope of this solution's master data to its running fleet.
 ///
-/// Job templates and payload deadlines are site-wide sets, sent whole like the
-/// live layer: the fleet compares and answers `applied = false` when nothing
-/// moved. An order it already admitted keeps what it was admitted with.
+/// Job templates (the solution's own) and payload deadlines (site-wide) are
+/// sent whole like the live layer: the fleet compares and answers
+/// `applied = false` when nothing moved — a live solution's pinned templates
+/// never move on a save. An order it already admitted keeps what it was
+/// admitted with.
 ///
 /// `Ok(None)` when no fleet is configured.
 ///
@@ -949,7 +963,7 @@ pub async fn sync_scope(
     let snapshot = match scope {
         Scope::Robots => return sync_robots(pool, solution_id).await,
         Scope::JobTemplates => Snapshot::JobTemplates(JobTemplateSet {
-            templates: job_template_configs(pool).await?,
+            templates: job_template_configs(pool, solution_id).await?,
         }),
         Scope::PayloadDeadlines => Snapshot::Payloads(PayloadDeadlineSet {
             payloads: payload_deadline_configs(pool).await?,

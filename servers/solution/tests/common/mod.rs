@@ -565,6 +565,46 @@ pub fn promotable_overlay() -> Value {
     })
 }
 
+/// Lets draft `solution_id` assemble a world pack, which every live solution
+/// needs even when its promotion is forced: pins a published background version
+/// (seeding one when its map has none) and stores [`promotable_overlay`] unless
+/// the test drew an overlay of its own.
+#[allow(dead_code, reason = "each test binary uses some of the helpers")]
+pub async fn make_assemblable(pool: &PgPool, solution_id: &str) {
+    let id = Uuid::parse_str(solution_id).expect("solution id");
+    let (map_id, pinned): (Uuid, Option<Uuid>) =
+        sqlx::query_as("SELECT map_id, map_version_id FROM solutions WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("solution row");
+    if pinned.is_none() {
+        let next: i32 = sqlx::query_scalar(
+            "SELECT coalesce(max(version_no), 0) + 1 FROM map_versions WHERE map_id = $1",
+        )
+        .bind(map_id)
+        .fetch_one(pool)
+        .await
+        .expect("next version");
+        let version = seed_map_version(pool, map_id, next).await;
+        sqlx::query("UPDATE solutions SET map_version_id = $2 WHERE id = $1")
+            .bind(id)
+            .bind(version)
+            .execute(pool)
+            .await
+            .expect("pin the version");
+    }
+    sqlx::query(
+        "INSERT INTO overlays (solution_id, data) VALUES ($1, $2)
+         ON CONFLICT (solution_id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(promotable_overlay())
+    .execute(pool)
+    .await
+    .expect("overlay");
+}
+
 /// The two simulators a simulation-profile solution starts (ADR-070).
 pub async fn seed_simulators(pool: &PgPool) -> (Uuid, Uuid) {
     (

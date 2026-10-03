@@ -182,6 +182,64 @@ fn validate_skeleton(skeleton: &Value) -> ApiResult<()> {
     Ok(())
 }
 
+/// The job templates a solution runs, as `(id, name, skeleton)` ordered by id.
+///
+/// A draft runs the templates it declares, at their head: what it simulates is
+/// what promotion pins. A live or retired solution runs the versions it pinned
+/// at promotion, so a template saved since does not reach it. See ADR-065.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn runtime_skeletons(
+    pool: &sqlx::PgPool,
+    lifecycle: &str,
+    declared: &Value,
+    pins: &Value,
+) -> Result<Vec<(Uuid, String, Value)>, sqlx::Error> {
+    if lifecycle == "draft" {
+        let ids: Vec<Uuid> = declared
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|s| Uuid::parse_str(s).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        return sqlx::query_as(
+            "SELECT id, name, mission_skeleton FROM job_templates WHERE id = ANY($1) ORDER BY id",
+        )
+        .bind(&ids)
+        .fetch_all(pool)
+        .await;
+    }
+    let (ids, versions): (Vec<Uuid>, Vec<i32>) = pins
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|pin| {
+                    let id = Uuid::parse_str(pin.get("template_id")?.as_str()?).ok()?;
+                    let version = i32::try_from(pin.get("version")?.as_i64()?).ok()?;
+                    Some((id, version))
+                })
+                .unzip()
+        })
+        .unwrap_or_default();
+    sqlx::query_as(
+        "SELECT v.template_id, v.name, v.mission_skeleton
+           FROM job_template_versions v
+           JOIN unnest($1::uuid[], $2::int[]) AS p(id, version)
+             ON v.template_id = p.id AND v.version = p.version
+          ORDER BY v.template_id",
+    )
+    .bind(&ids)
+    .bind(&versions)
+    .fetch_all(pool)
+    .await
+}
+
 /// Every `{…}` name in `raw` between matched braces, in order (empty names
 /// included, for validation to reject). Mirrors the fleet's `substitute` brace
 /// scan (`servers/fleet/src/template.rs`): an unmatched `{` ends the scan and

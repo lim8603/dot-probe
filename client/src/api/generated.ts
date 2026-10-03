@@ -644,6 +644,17 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description One fleet install off its pinned release (see [`Solution::fleet_sw_drift`]). */
+        FleetSwDrift: {
+            /** @description The install's host name. */
+            host: string;
+            /** @description The release version the install runs. */
+            installed: string;
+            /** @description The package's name. */
+            package: string;
+            /** @description The release version pinned at promotion. */
+            pinned: string;
+        };
         /**
          * @description The five groups the promotion checklist shows. See ADR-075.
          * @enum {string}
@@ -1988,6 +1999,14 @@ export interface components {
              *     keeps one `fleet_pairs` row, shared by every solution that names the same two.
              */
             fleet_backup_sw_instance_id?: string | null;
+            /**
+             * @description Fleet installs (main, backup) running another release of a package than the
+             *     one this live or retired solution pinned at promotion. A warning, not a
+             *     block: the live solution runs what it froze (ADR-020), and an install updated
+             *     since is told apart here. Read by `GET /solutions/{id}` only; every other
+             *     answer leaves it empty. Not a column.
+             */
+            fleet_sw_drift: components["schemas"]["FleetSwDrift"][];
             /**
              * Format: uuid
              * @description The fleet install this solution runs on; with redundancy on, the main, which

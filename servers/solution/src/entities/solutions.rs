@@ -160,6 +160,26 @@ pub struct Solution {
     /// answer leaves it `None`. Not a column.
     #[sqlx(skip)]
     pub fleet_active_sw_instance_id: Option<Uuid>,
+    /// Fleet installs (main, backup) running another release of a package than the
+    /// one this live or retired solution pinned at promotion. A warning, not a
+    /// block: the live solution runs what it froze (ADR-020), and an install updated
+    /// since is told apart here. Read by `GET /solutions/{id}` only; every other
+    /// answer leaves it empty. Not a column.
+    #[sqlx(skip)]
+    pub fleet_sw_drift: Vec<FleetSwDrift>,
+}
+
+/// One fleet install off its pinned release (see [`Solution::fleet_sw_drift`]).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct FleetSwDrift {
+    /// The install's host name.
+    pub host: String,
+    /// The package's name.
+    pub package: String,
+    /// The release version pinned at promotion.
+    pub pinned: String,
+    /// The release version the install runs.
+    pub installed: String,
 }
 
 /// One line of the solution list (view `solution_rows`): the solution plus what
@@ -553,6 +573,7 @@ async fn list(
 async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let mut row = fetch(&state, id).await?;
     row.fleet_active_sw_instance_id = active_fleet_install(&state.pool, id).await?;
+    row.fleet_sw_drift = fleet_sw_drift(&state.pool, id).await?;
     // Solutions carry a `version` optimistic-lock counter; the ETag derives from
     // it (exact, monotonic) instead of the `updated_at` timestamp.
     Ok(json_with_version_etag(row.version, row))
@@ -1300,6 +1321,9 @@ async fn start(
             "a retired solution cannot start — promote it back to live first".to_owned(),
         ));
     }
+    if current.lifecycle == "live" {
+        check_live_start(&state.pool, &current).await?;
+    }
 
     let target = if current.lifecycle == "live" {
         "Running(Live)"
@@ -1732,10 +1756,21 @@ async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiRes
     } else {
         CheckResult::passed(gate_catalog::ROUTE_CONNECTED)
     };
+    // A rollback runs the pack it ran: nothing is assembled from today's data.
+    if current.lifecycle == "retired" {
+        let (assembly, restored) = restore_check(state, current).await;
+        return Ok(LayoutVerdict {
+            route,
+            assembly,
+            assembled: None,
+            restored: Some(restored),
+            overlay: overlay_data.filter(|_| overlay_ok),
+        });
+    }
     // The pinned background version is published and the overlay assembles into
     // a World IR on top of it (a dry run of the very pack promotion will store,
-    // ADR-067). Only attempted once the two checks above hold: their detail is the
-    // more actionable one when they do not.
+    // ADR-067). Attempted once the overlay is structurally valid, whatever the route
+    // verdict: a route defect waived for this site still needs a pack to run.
     let (assembly, assembled) = match overlay_data.as_ref() {
         None => (
             CheckResult::failed(
@@ -1748,13 +1783,6 @@ async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiRes
             CheckResult::failed(
                 gate_catalog::BACKGROUND_ASSEMBLES,
                 "오버레이가 구조 검증을 통과하지 못했습니다 — 편집기에서 다시 저장해 확인하십시오",
-            ),
-            None,
-        ),
-        Some(_) if route_defect.is_some() => (
-            CheckResult::skipped(
-                gate_catalog::BACKGROUND_ASSEMBLES,
-                "경로 그래프가 이어져야 조립을 시도합니다",
             ),
             None,
         ),
@@ -1773,8 +1801,56 @@ async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiRes
         route,
         assembly,
         assembled,
+        restored: None,
         overlay: overlay_data.filter(|_| overlay_ok),
     })
+}
+
+/// A rollback's `background_assembles`: the retired solution's recorded pack still
+/// exists and reproduces its hash. `Err` carries the refusal code for promotion,
+/// which neither a waiver nor a forced approval passes. See ADR-020 and ADR-067.
+async fn restore_check(
+    state: &AppState,
+    current: &Solution,
+) -> (CheckResult, Result<String, &'static str>) {
+    let Some(hash) = current.world_pack_hash.as_deref() else {
+        return (
+            CheckResult::failed(
+                gate_catalog::BACKGROUND_ASSEMBLES,
+                "되살릴 월드팩 기록이 없습니다 — 이 솔루션은 팩 없이 라이브였습니다. 복제해 다시 승격하세요",
+            ),
+            Err(ROLLBACK_PACK_MISSING),
+        );
+    };
+    match super::world_packs::pack_for(&state.pool, hash).await {
+        Ok(_) => (
+            CheckResult::passed(gate_catalog::BACKGROUND_ASSEMBLES),
+            Ok(hash.to_owned()),
+        ),
+        Err(reason) => (
+            CheckResult::failed(
+                gate_catalog::BACKGROUND_ASSEMBLES,
+                format!("기록된 월드팩을 되살릴 수 없습니다 — {reason}"),
+            ),
+            Err(ROLLBACK_PACK_MISMATCH),
+        ),
+    }
+}
+
+/// Promotion and start refusal codes the console words (`software.refusal.<code>`).
+const LIVE_NEEDS_WORLD_PACK: &str = "live_needs_world_pack";
+const ROLLBACK_PACK_MISSING: &str = "rollback_pack_missing";
+const ROLLBACK_PACK_MISMATCH: &str = "rollback_pack_mismatch";
+const CHANGED_WHILE_PROMOTING: &str = "changed_while_promoting";
+
+/// A promotion or start refused for a reason the console words by `code`.
+fn promotion_refused(code: &str, message: String) -> ApiError {
+    ApiError::Refused(Box::new(crate::error::Refusal {
+        message,
+        code: code.to_owned(),
+        params: std::collections::BTreeMap::new(),
+        retry_after_secs: 0,
+    }))
 }
 
 /// What [`layout_checks`] found.
@@ -1782,6 +1858,8 @@ struct LayoutVerdict {
     route: CheckResult,
     assembly: CheckResult,
     assembled: Option<super::world_ir::Assembled>,
+    /// A rollback's recorded pack: its hash, or the refusal code. `None` for a draft.
+    restored: Option<Result<String, &'static str>>,
     /// The enriched overlay when it passed structural validation — the input
     /// of the field checks (`gate_checks`); `None` makes them `skipped`.
     overlay: Option<Value>,
@@ -1812,7 +1890,7 @@ async fn field_checks(
         ),
         None => (0, Vec::new()),
     };
-    let skeletons = declared_skeletons(state, &current.job_template_ids).await?;
+    let skeletons = declared_skeletons(state, current).await?;
     let charger_ratio = super::settings::charger_ratio(&state.pool).await?;
     let (payloads, payloads_missing) = declared_payloads(state, &current.payload_ids).await?;
     let (robots, models) = assigned_envelopes(state, &current.robot_assignments).await?;
@@ -2087,30 +2165,26 @@ async fn swap_stations(
     Ok(out)
 }
 
-/// The declared job templates' skeletons by name, whose literal step targets
-/// the gate resolves against the layout. Read at the head version, which is what
-/// a draft pins at promotion; a retired solution keeps its old pins, so for a
-/// rollback this judges the head rather than the pinned version.
-async fn declared_skeletons(state: &AppState, declared: &Value) -> ApiResult<Vec<(String, Value)>> {
-    let ids: Vec<Uuid> = declared
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .filter_map(|s| Uuid::parse_str(s).ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(sqlx::query_as::<_, (String, Value)>(
-        "SELECT name, mission_skeleton FROM job_templates WHERE id = ANY($1) ORDER BY name",
+/// The job templates' skeletons by name that the solution will run, whose literal
+/// step targets the gate resolves against the layout: a draft's declared heads
+/// (what promotion pins), a retired solution's pinned versions (what a rollback
+/// runs).
+async fn declared_skeletons(
+    state: &AppState,
+    current: &Solution,
+) -> ApiResult<Vec<(String, Value)>> {
+    let mut rows = super::job_templates::runtime_skeletons(
+        &state.pool,
+        &current.lifecycle,
+        &current.job_template_ids,
+        &current.job_template_pins,
     )
-    .bind(&ids)
-    .fetch_all(&state.pool)
-    .await?)
+    .await?;
+    rows.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(rows
+        .into_iter()
+        .map(|(_, name, skeleton)| (name, skeleton))
+        .collect())
 }
 
 /// Every catalogue verdict for `current` — catalogue order, the solution's
@@ -2119,11 +2193,7 @@ async fn evaluate_gate(
     state: &AppState,
     current: &Solution,
     id: Uuid,
-) -> ApiResult<(
-    Vec<CheckResult>,
-    Option<super::world_ir::Assembled>,
-    PromotionPins,
-)> {
+) -> ApiResult<GateEvaluation> {
     // The layout checks share one overlay read; the pin checks are independent
     // reads, so they run concurrently.
     let (layout, sw_pins_ok, (pins, pins_ok), fleet) = tokio::try_join!(
@@ -2136,6 +2206,7 @@ async fn evaluate_gate(
         route,
         assembly,
         assembled,
+        restored,
         overlay,
     } = layout;
     let mut checks = field_checks(state, current, overlay.as_ref()).await?;
@@ -2162,7 +2233,22 @@ async fn evaluate_gate(
     // The solution's own exceptions (ADR-075) turn a failure into `waived`; the
     // failure's detail stays on record next to the reason.
     gate_catalog::apply_waivers(&mut checks, &waivers_of(current));
-    Ok((checks, assembled, pins))
+    Ok(GateEvaluation {
+        checks,
+        assembled,
+        restored,
+        pins,
+    })
+}
+
+/// What [`evaluate_gate`] found, and what promotion stores when the gate passes.
+struct GateEvaluation {
+    checks: Vec<CheckResult>,
+    /// A draft's freshly assembled pack.
+    assembled: Option<super::world_ir::Assembled>,
+    /// A rollback's recorded pack or refusal code; `None` for a draft.
+    restored: Option<Result<String, &'static str>>,
+    pins: PromotionPins,
 }
 
 /// `live_fleet`: the fleet the promotion leaves this background's live solution on.
@@ -2276,7 +2362,12 @@ async fn promote(
         ));
     }
 
-    let (checks, assembled, pins) = evaluate_gate(&state, &current, id).await?;
+    let GateEvaluation {
+        checks,
+        assembled,
+        restored,
+        pins,
+    } = evaluate_gate(&state, &current, id).await?;
 
     let checks = NewGate {
         checks,
@@ -2300,13 +2391,32 @@ async fn promote(
         }));
     }
 
-    // Promotion writes the artifact (ADR-067). Same content = same hash = the
-    // existing row is reused (never a 409 here). A *forced* promotion whose
-    // `background_assembles` failed has nothing to store: the hash stays as it was
-    // (NULL for a first promotion) and the gate row on record says why.
-    let world_pack_hash = match &assembled {
-        Some(pack) => Some(super::world_packs::store(&mut *tx, current.map_id, pack).await?),
-        None => None,
+    // A live solution always has a world pack: the fleet keeps whatever world it
+    // had when handed none. A draft stores what it assembled (same content = same
+    // hash = the existing row is reused, ADR-067); a rollback runs the pack it ran.
+    // Neither a waiver nor a forced approval stands in for it; the attempt stays on
+    // record.
+    let world_pack_hash = match (restored, &assembled) {
+        (Some(Ok(hash)), _) => hash,
+        (Some(Err(code)), _) => {
+            tx.commit().await?;
+            return Err(promotion_refused(
+                code,
+                "the retired solution's world pack cannot be brought back — clone it and \
+                 promote the clone"
+                    .to_owned(),
+            ));
+        }
+        (None, Some(pack)) => super::world_packs::store(&mut *tx, current.map_id, pack).await?,
+        (None, None) => {
+            tx.commit().await?;
+            return Err(promotion_refused(
+                LIVE_NEEDS_WORLD_PACK,
+                "nothing assembled, so a live solution would have no world pack — \
+                 background_assembles has to pass, whatever is waived or forced"
+                    .to_owned(),
+            ));
+        }
     };
     let promoted = switch_live(
         &mut tx,
@@ -2315,7 +2425,7 @@ async fn promote(
         &current,
         &gate,
         &pins,
-        world_pack_hash.as_deref(),
+        &world_pack_hash,
     )
     .await?;
     tx.commit().await?;
@@ -2324,6 +2434,31 @@ async fn promote(
         solution: promoted,
         gate,
     }))
+}
+
+/// A running live solution must be stopped before it can be switched out:
+/// retiring it mid-run would leave a retired-but-`Running(Live)` orphan the UI can
+/// no longer stop, and two live executions on one map. An atomic runtime
+/// switchover would be the fleet's job. Locks the displaced row.
+async fn refuse_while_live_runs(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    current: &Solution,
+) -> ApiResult<()> {
+    let displaced_running: Option<String> = sqlx::query_scalar(
+        "SELECT state FROM solutions
+         WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2
+         FOR UPDATE",
+    )
+    .bind(current.map_id)
+    .bind(current.id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if displaced_running.as_deref().is_some_and(is_active) {
+        return Err(ApiError::Conflict(
+            "the current live solution is running — stop it before switching live".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// The live switch (ADR-020): retire the map's current live solution (if
@@ -2341,26 +2476,9 @@ async fn switch_live(
     current: &Solution,
     gate: &PromotionGate,
     pins: &PromotionPins,
-    world_pack_hash: Option<&str>,
+    world_pack_hash: &str,
 ) -> ApiResult<Solution> {
-    // A running live solution must be stopped before it can be switched out:
-    // retiring it mid-run would leave a retired-but-`Running(Live)` orphan the UI can
-    // no longer stop, and two live executions on one map. An atomic runtime
-    // switchover would be the fleet's job.
-    let displaced_running: Option<String> = sqlx::query_scalar(
-        "SELECT state FROM solutions
-         WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2
-         FOR UPDATE",
-    )
-    .bind(current.map_id)
-    .bind(current.id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if displaced_running.as_deref().is_some_and(is_active) {
-        return Err(ApiError::Conflict(
-            "the current live solution is running — stop it before switching live".to_owned(),
-        ));
-    }
+    refuse_while_live_runs(tx, current).await?;
     crate::solution_fleets::lock(tx).await?;
     let displaced_row: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "UPDATE solutions SET lifecycle = 'retired', version = version + 1, updated_at = now()
@@ -2380,15 +2498,17 @@ async fn switch_live(
     .await?;
     // Live has no simulators (ADR-070): the two it was simulated with are let go, so
     // the next solution can use them.
+    // Only the row the gate judged goes live: an edit since the verdict bumped the
+    // version, and that row was never judged.
     let promoted = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET lifecycle = 'live', environment_profile = 'LIVE',
             sim_order_sw_instance_id = NULL, sim_robot_sw_instance_id = NULL,
-            protocol_pins = $2, world_pack_hash = COALESCE($3, world_pack_hash),
+            protocol_pins = $2, world_pack_hash = $3,
             work_instruction_pins = $4, job_template_pins = $5,
             sw_release_pins = $6,
             fleet_sw_instance_id = $7, fleet_backup_sw_instance_id = $8,
             version = version + 1, updated_at = now()
-         WHERE id = $1
+         WHERE id = $1 AND version = $9
          RETURNING *",
     )
     .bind(current.id)
@@ -2399,8 +2519,15 @@ async fn switch_live(
     .bind(&pins.sw_release)
     .bind(main)
     .bind(backup)
-    .fetch_one(&mut **tx)
-    .await?;
+    .bind(current.version)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| {
+        promotion_refused(
+            CHANGED_WHILE_PROMOTING,
+            "the solution changed after the gate judged it — run the promotion again".to_owned(),
+        )
+    })?;
     crate::solution_fleets::settle(tx, promoted.id, main, backup).await?;
     // The operational overrides follow the site, not the solution row
     // (ADR-068): a repair that is not finished is still not finished under the new
@@ -2810,6 +2937,60 @@ async fn active_fleet_install(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Uu
     .bind(id)
     .fetch_optional(pool)
     .await
+}
+
+/// What a live start checks besides the lifecycle: a world pack on record (the
+/// fleet would keep whatever world it had without one), and, as a warning in the
+/// log, fleet installs off the release the solution pinned.
+async fn check_live_start(pool: &sqlx::PgPool, current: &Solution) -> ApiResult<()> {
+    for drift in fleet_sw_drift(pool, current.id).await? {
+        tracing::warn!(
+            solution = %current.id,
+            host = %drift.host,
+            package = %drift.package,
+            pinned = %drift.pinned,
+            installed = %drift.installed,
+            "starting live on a fleet install off the release the solution pinned"
+        );
+    }
+    if current.world_pack_hash.is_none() {
+        return Err(promotion_refused(
+            LIVE_NEEDS_WORLD_PACK,
+            "this live solution has no world pack on record, so its fleet would keep              whatever world it had — clone it and promote the clone"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// The fleet installs of a live or retired solution that run another release of
+/// a pinned package than its pin. A draft pins nothing, so it has none.
+async fn fleet_sw_drift(pool: &sqlx::PgPool, id: Uuid) -> Result<Vec<FleetSwDrift>, sqlx::Error> {
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT i.host_name, p.name, pin->>'version', r.version
+           FROM solutions s
+           JOIN sw_instances i ON i.id IN (s.fleet_sw_instance_id, s.fleet_backup_sw_instance_id)
+           JOIN sw_release_artifacts a ON a.id = i.artifact_id
+           JOIN sw_releases r ON r.id = a.release_id
+           JOIN sw_packages p ON p.id = r.package_id
+           JOIN LATERAL jsonb_array_elements(s.sw_release_pins) pin
+             ON pin->>'package_id' = r.package_id::text
+          WHERE s.id = $1 AND s.lifecycle <> 'draft'
+            AND pin->>'release_id' <> r.id::text
+          ORDER BY i.host_name, p.name",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(host, package, pinned, installed)| FleetSwDrift {
+            host,
+            package,
+            pinned,
+            installed,
+        })
+        .collect())
 }
 
 pub(crate) use fetch as fetch_solution;

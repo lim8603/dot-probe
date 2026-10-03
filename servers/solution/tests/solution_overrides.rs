@@ -55,6 +55,7 @@ async fn seed_solution(fx: &Fixture, label: &str) -> (Uuid, String) {
 
 /// Promotes past the gate to live. Overrides stand only on a live solution, so every test needs it.
 async fn promote(fx: &Fixture, id: &str) {
+    common::make_assemblable(&fx.pool, id).await;
     let (status, body) = send(
         &fx.app,
         "POST",

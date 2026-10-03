@@ -681,24 +681,27 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Force with a reason -> promoted despite the failing check. Nothing was
-    // assembled, so this is the one live shape without a pack — the gate row
-    // on record says why.
-    let (status, outcome) = send(
+    // Force with a reason still cannot make a live solution without a world pack:
+    // nothing assembled, so there is nothing for the fleet to run. The attempt
+    // stays on record.
+    let (status, body) = send(
         &fx.app,
         "POST",
         &format!("/api/v1/solutions/{id}/promote"),
         Some(json!({ "force_approved": true, "force_reason": "override for test" })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body = {outcome}");
-    assert_eq!(outcome["promoted"], true);
-    assert_eq!(outcome["gate"]["force_approved"], true);
-    assert_eq!(outcome["solution"]["lifecycle"], "live");
-    assert!(
-        outcome["solution"]["world_pack_hash"].is_null(),
-        "{outcome}"
-    );
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(body["reason_code"], "live_needs_world_pack", "{body}");
+    let (_, row) = send(&fx.app, "GET", &format!("/api/v1/solutions/{id}"), None).await;
+    assert_eq!(row["lifecycle"], "draft");
+    let recorded: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM promotion_gates WHERE solution_id = $1")
+            .bind(Uuid::parse_str(&id).unwrap())
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(recorded, 2, "both attempts are on record");
 
     sql_cleanup(&fx.pool, &[&id]).await;
     sqlx::query("DELETE FROM maps WHERE id = $1")
@@ -916,10 +919,11 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
         check(&outcome["gate"], "route_connected")["status"],
         "failed"
     );
-    // Assembly waits for a connected graph — the route detail is the actionable one.
+    // Assembly does not wait for the route verdict: a defect waived for this site
+    // still needs a pack to run.
     assert_eq!(
         check(&outcome["gate"], "background_assembles")["status"],
-        "skipped"
+        "passed"
     );
     let detail = check(&outcome["gate"], "route_connected")["detail"]
         .as_str()
@@ -1740,4 +1744,266 @@ async fn promote_estimates_spare_batteries_from_the_battery_cycle() {
         .await
         .unwrap();
     teardown_seed(&fx.pool, &hash).await;
+}
+
+/// Waiving a route defect still yields a world pack: assembly does not wait on
+/// the route check, so the live solution has something to run.
+#[tokio::test]
+async fn a_waived_route_defect_goes_live_with_a_world_pack() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol = create_solution(&fx, "SIMULATION").await;
+    let id = &sol.id;
+    let pose = |x: f64| json!({ "x": x, "y": 0.0, "theta": 0.0 });
+    let one_way = json!({
+        "zones": [
+            { "id": "z1", "name": "work-area", "taxonomy": "work",
+              "polygon": [[0.0, 0.0], [3.0, 0.0], [3.0, 1.0]] }
+        ],
+        "nodes": [
+            { "id": "n1", "position": pose(0.0) },
+            { "id": "n2", "position": pose(1.0) }
+        ],
+        "links": [ { "id": "l1", "from": "n1", "to": "n2" } ]
+    });
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/overlay"),
+        Some(json!({ "data": one_way })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{id}/gate-waivers/route_connected"),
+        Some(json!({ "reason": "one-way test spur" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true, "{outcome}");
+    assert_eq!(
+        check(&outcome["gate"], "route_connected")["status"],
+        "waived"
+    );
+    assert!(
+        outcome["solution"]["world_pack_hash"].is_string(),
+        "the live solution has a pack: {outcome}"
+    );
+
+    sql_cleanup(&fx.pool, &[id]).await;
+    teardown_seed(&fx.pool, &sol.hash).await;
+}
+
+/// A live solution with no world pack on record (written before every promotion
+/// stored one) does not start: the fleet would keep whatever world it had.
+#[tokio::test]
+async fn a_live_solution_without_a_world_pack_does_not_start() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol = create_solution(&fx, "SIMULATION").await;
+    let id = &sol.id;
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    sqlx::query("UPDATE solutions SET world_pack_hash = NULL WHERE id = $1")
+        .bind(Uuid::parse_str(id).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/start"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(body["reason_code"], "live_needs_world_pack", "{body}");
+
+    sql_cleanup(&fx.pool, &[id]).await;
+    teardown_seed(&fx.pool, &sol.hash).await;
+}
+
+/// `POST /solutions/{id}/promote` forced with a reason, as the server answers it.
+async fn force_promote(fx: &Fixture, id: &str) -> (StatusCode, serde_json::Value) {
+    send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({ "force_approved": true, "force_reason": "rollback test" })),
+    )
+    .await
+}
+
+/// A rollback brings back the world pack the retired solution ran, not one
+/// assembled from today's data; with no pack on record, or one that no longer
+/// reproduces its hash, it is refused and says which.
+#[tokio::test]
+async fn a_rollback_restores_the_world_pack_it_ran_or_is_refused() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol_a = create_solution(&fx, "SIMULATION").await;
+    let a = &sol_a.id;
+    let b = create_solution_on(&fx, &sol_a.hash, "rollback-b").await;
+    let promote = |id: String| {
+        let fx = &fx;
+        async move {
+            send(
+                &fx.app,
+                "POST",
+                &format!("/api/v1/solutions/{id}/promote"),
+                Some(json!({})),
+            )
+            .await
+        }
+    };
+    let (status, outcome) = promote(a.clone()).await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    let ran = outcome["solution"]["world_pack_hash"]
+        .as_str()
+        .expect("a pack")
+        .to_owned();
+    let (status, outcome) = promote(b.clone()).await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    let b_ran = outcome["solution"]["world_pack_hash"]
+        .as_str()
+        .expect("a pack")
+        .to_owned();
+
+    // Today's data would assemble a different pack for A.
+    sqlx::query(
+        "UPDATE overlays SET data = jsonb_set(data, '{nodes,0,position,x}', '0.25')
+          WHERE solution_id = $1",
+    )
+    .bind(Uuid::parse_str(a).unwrap())
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let (status, outcome) = promote(a.clone()).await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true, "{outcome}");
+    assert_eq!(
+        outcome["solution"]["world_pack_hash"], ran,
+        "the rollback runs the pack A ran"
+    );
+
+    // B is retired now. With no pack on record it cannot be rolled back to.
+    let b_uuid = Uuid::parse_str(&b).unwrap();
+    sqlx::query("UPDATE solutions SET world_pack_hash = NULL WHERE id = $1")
+        .bind(b_uuid)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, outcome) = promote(b.clone()).await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], false, "{outcome}");
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["status"],
+        "failed"
+    );
+    // Forcing past it does not help: there is nothing to bring back.
+    let (status, body) = force_promote(&fx, &b).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(body["reason_code"], "rollback_pack_missing", "{body}");
+
+    // Its pack on record, but the stored pack no longer reproduces the hash.
+    sqlx::query("UPDATE solutions SET world_pack_hash = $2 WHERE id = $1")
+        .bind(b_uuid)
+        .bind(&b_ran)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE world_packs SET world_ir = jsonb_set(world_ir, '{tampered}', 'true')
+          WHERE world_pack_hash = $1",
+    )
+    .bind(&b_ran)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let (status, body) = force_promote(&fx, &b).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(body["reason_code"], "rollback_pack_mismatch", "{body}");
+    let (_, row_a) = send(&fx.app, "GET", &format!("/api/v1/solutions/{a}"), None).await;
+    assert_eq!(
+        row_a["lifecycle"], "live",
+        "a refused rollback switches nothing"
+    );
+
+    sql_cleanup(&fx.pool, &[a, &b]).await;
+    for hash in [&ran, &b_ran] {
+        sqlx::query("DELETE FROM world_packs WHERE world_pack_hash = $1")
+            .bind(hash)
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+    }
+    teardown_seed(&fx.pool, &sol_a.hash).await;
+}
+
+/// The verdict and the switch are one decision: a draft that changed after the
+/// gate judged it is not switched live on that verdict.
+#[tokio::test]
+async fn a_draft_changed_after_the_verdict_is_not_switched_live() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let sol = create_solution(&fx, "SIMULATION").await;
+    let id = &sol.id;
+    let suffix = Uuid::new_v4().simple().to_string();
+    // An edit lands between the verdict and the switch: the gate row's insert is
+    // the moment in between.
+    sqlx::raw_sql(&format!(
+        "CREATE FUNCTION t_edit_{suffix}() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN UPDATE solutions SET version = version + 1 WHERE id = NEW.solution_id;
+         RETURN NEW; END $$;
+         CREATE TRIGGER t_edit_{suffix} AFTER INSERT ON promotion_gates FOR EACH ROW
+           WHEN (NEW.solution_id = '{id}') EXECUTE FUNCTION t_edit_{suffix}();"
+    ))
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    sqlx::raw_sql(&format!(
+        "DROP TRIGGER t_edit_{suffix} ON promotion_gates; DROP FUNCTION t_edit_{suffix}();"
+    ))
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(body["reason_code"], "changed_while_promoting", "{body}");
+    let (_, row) = send(&fx.app, "GET", &format!("/api/v1/solutions/{id}"), None).await;
+    assert_eq!(row["lifecycle"], "draft");
+
+    sql_cleanup(&fx.pool, &[id]).await;
+    teardown_seed(&fx.pool, &sol.hash).await;
 }

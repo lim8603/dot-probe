@@ -596,6 +596,7 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     // Forced: this fixture's solution has no overlay or robots, so the layout
     // checks fail on their own terms. What is under test is the pin, and a forced
     // promotion writes the same pins a clean one does.
+    common::make_assemblable(&fx.pool, &solution_id.to_string()).await;
     let (status, outcome) = send(
         app,
         "POST",
@@ -721,6 +722,7 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
         "a draft declares a family; promotion is what picks the release"
     );
 
+    common::make_assemblable(&fx.pool, &solution_id.to_string()).await;
     let (status, outcome) = send(
         app,
         "POST",
@@ -823,6 +825,7 @@ async fn a_repeated_declaration_is_refused_and_does_not_fail_the_gate() {
         .execute(&fx.pool)
         .await
         .unwrap();
+    common::make_assemblable(&fx.pool, &solution_id.to_string()).await;
     let (status, outcome) = send(
         app,
         "POST",
