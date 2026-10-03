@@ -333,13 +333,7 @@ fn ports_of(obj: &Map<String, Value>) -> Result<Vec<Value>, String> {
                     .to_owned(),
             );
         }
-        let mut port = pick(p, &PORT_KEYS);
-        port.insert("enabled".into(), Value::Bool(enabled));
-        match protocol_ref(p) {
-            Some(dc) => port.insert("direct_comm".into(), dc),
-            None => port.remove("direct_comm"),
-        };
-        out.push(Value::Object(port));
+        out.push(Value::Object(ir_port(p)));
     }
     if !no_address.is_empty() {
         return Err(format!(
@@ -357,6 +351,85 @@ fn ports_of(obj: &Map<String, Value>) -> Result<Vec<Value>, String> {
             summarise(&no_node)
         ))
     }
+}
+
+/// One enriched overlay port as the IR carries it: the runtime keys only, the
+/// effective `enabled`, and the protocol as a bare reference.
+fn ir_port(p: &Value) -> Map<String, Value> {
+    let mut port = pick(p, &PORT_KEYS);
+    port.insert(
+        "enabled".into(),
+        Value::Bool(super::overlays::port_enabled(p)),
+    );
+    match protocol_ref(p) {
+        Some(dc) => port.insert("direct_comm".into(), dc),
+        None => port.remove("direct_comm"),
+    };
+    port
+}
+
+/// The overlay a rollback's gate judges: `today`'s enriched overlay with its ports
+/// replaced by the ports of the recorded pack's World IR.
+///
+/// A rollback runs the recorded pack, and its ports carry the unit facts as they
+/// were at promotion (label, level, communication ID, protocol, effective
+/// `enabled`), while an enriched overlay carries today's. The IR's port keys are the
+/// overlay's own names, so the IR ports stand in as they are. Nodes, links and
+/// zones are left as stored: a retired overlay cannot be edited, so they are the
+/// pack's. See ADR-020.
+pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
+    let mut out = today.clone();
+    if let Some(obj) = out.as_object_mut() {
+        let ports = pack_ir
+            .pointer("/semantic/ports")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        obj.insert("ports".into(), ports);
+    }
+    out
+}
+
+/// Ports of the recorded pack whose runtime facts differ from `today`'s enriched
+/// overlay, each named with the keys that differ (`removed` when the unit no longer
+/// has the port), in pack order.
+///
+/// A rollback runs the pack regardless; the list tells the operator which ports
+/// the site has changed since, in case a change was physical. Compared through
+/// [`ir_port`], the very encoding the pack was assembled with, so a key the IR does
+/// not carry never reads as a difference.
+pub(crate) fn port_drift(pack_ir: &Value, today: &Value) -> Vec<String> {
+    let recorded = pack_ir
+        .pointer("/semantic/ports")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let current = today
+        .get("ports")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let mut out = Vec::new();
+    for ran in recorded {
+        let Some(id) = ran.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let name = ran.get("label").and_then(Value::as_str).unwrap_or(id);
+        let Some(now) = current
+            .iter()
+            .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
+        else {
+            out.push(format!("{name} (removed)"));
+            continue;
+        };
+        let now = ir_port(now);
+        let differs: Vec<&str> = PORT_KEYS
+            .iter()
+            .filter(|key| **key != "id" && ran.get(**key) != now.get(**key))
+            .copied()
+            .collect();
+        if !differs.is_empty() {
+            out.push(format!("{name} ({})", differs.join(", ")));
+        }
+    }
+    out
 }
 
 fn summarise(ids: &[String]) -> String {
@@ -567,5 +640,39 @@ mod tests {
         ov["links"] = json!([{ "id": "L1", "from": "N1", "to": "ghost" }]);
         let err = assemble(&background(), &ov, &[unit()]).unwrap_err();
         assert!(err.starts_with("월드 IR 조립 실패"), "{err}");
+    }
+
+    /// A rollback sees which recorded ports the site changed since, by the keys the
+    /// pack carries: a renamed label and a port the unit no longer has are listed,
+    /// a fact the IR does not carry is not.
+    #[test]
+    fn port_drift_names_what_the_site_changed_since_the_pack() {
+        let mut ran = overlay();
+        ran["ports"] = json!([
+            { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1", "label": "inbound" },
+            { "id": "pl-1-A2", "node_id": "N1", "equip_id": "pl-1", "label": "outbound" }
+        ]);
+        let ir = assemble(&background(), &ran, &[unit()]).unwrap().world_ir;
+
+        let mut today = ran.clone();
+        today["ports"][0]["protocol_name"] = json!("display only");
+        assert!(port_drift(&ir, &today).is_empty());
+
+        today["ports"][0]["label"] = json!("renamed");
+        today["ports"][0]["equipment_enabled"] = json!(false);
+        today["ports"].as_array_mut().unwrap().pop();
+        assert_eq!(
+            port_drift(&ir, &today),
+            vec![
+                "inbound (label, enabled)".to_owned(),
+                "outbound (removed)".to_owned()
+            ]
+        );
+
+        // The judged overlay carries the pack's ports, today's for nothing else.
+        let judged = as_ran_overlay(&today, &ir);
+        assert_eq!(judged["ports"][0]["label"], "inbound");
+        assert_eq!(judged["ports"].as_array().unwrap().len(), 2);
+        assert_eq!(judged["nodes"], today["nodes"]);
     }
 }

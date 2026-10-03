@@ -81,6 +81,7 @@ pub const INSTRUCTION_TARGETS_RESOLVE: &str = "instruction_targets_resolve";
 pub const JOB_TEMPLATES_HAVE_STEPS: &str = "job_templates_have_steps";
 pub const PINS_RESOLVE: &str = "pins_resolve";
 pub const BACKGROUND_ASSEMBLES: &str = "background_assembles";
+pub const RECORDED_PORTS_CURRENT: &str = "recorded_ports_current";
 pub const REPLAY: &str = "replay";
 pub const BENCHMARK: &str = "benchmark";
 pub const CONTRACT: &str = "contract";
@@ -88,8 +89,8 @@ pub const CONTRACT: &str = "contract";
 /// Everything the gate knows how to record, in display order.
 ///
 /// The field checks are evaluated in `gate_checks`, the geometry checks in
-/// `gate_geometry`, and `live_fleet`, `route_connected`, `background_assembles`
-/// and `pins_resolve` in `solutions::evaluate_gate`. `replay`, `benchmark` and
+/// `gate_geometry`, and `live_fleet`, `route_connected`, `background_assembles`,
+/// `recorded_ports_current` and `pins_resolve` in `solutions::evaluate_gate`. `replay`, `benchmark` and
 /// `contract` are recorded `skipped` until the simulation engines exist.
 pub const CATALOG: &[CheckSpec] = &[
     spec_of(
@@ -194,6 +195,11 @@ pub const CATALOG: &[CheckSpec] = &[
         GateGroup::PortsInstructions,
         GateSeverity::Blocking,
     ),
+    spec_of(
+        RECORDED_PORTS_CURRENT,
+        GateGroup::PortsInstructions,
+        GateSeverity::Advisory,
+    ),
     spec_of(REPLAY, GateGroup::Simulation, GateSeverity::Blocking),
     spec_of(BENCHMARK, GateGroup::Simulation, GateSeverity::Blocking),
     spec_of(CONTRACT, GateGroup::Simulation, GateSeverity::Blocking),
@@ -234,6 +240,14 @@ pub mod detail_codes {
     /// fleet. Params: `host`, `solution`, `background`.
     pub const LIVE_FLEET_RESERVED: &str = "gate.live_fleet_reserved";
 
+    /// A failed `recorded_ports_current`: ports of the pack a rollback brings back
+    /// whose unit facts the site has changed since. Params: `count`, `ports` (each
+    /// named with the keys that differ).
+    pub const RECORDED_PORTS_CHANGED: &str = "gate.recorded_ports_changed";
+
+    /// A skipped `recorded_ports_current`: the rollback has no pack to compare.
+    pub const RECORDED_PORTS_UNKNOWN: &str = "gate.recorded_ports_unknown";
+
     /// Every code above.
     pub const ALL: &[&str] = &[
         JOB_TEMPLATES_WITHOUT_STEPS,
@@ -241,6 +255,8 @@ pub mod detail_codes {
         LIVE_FLEET_INHERITED,
         LIVE_FLEET_DEFAULT,
         LIVE_FLEET_RESERVED,
+        RECORDED_PORTS_CHANGED,
+        RECORDED_PORTS_UNKNOWN,
     ];
 }
 
@@ -327,6 +343,22 @@ impl CheckResult {
     #[must_use]
     pub fn skipped(key: &'static str, why: impl Into<String>) -> Self {
         Self::new(known(key), CheckStatus::Skipped, Some(why.into()))
+    }
+
+    /// A skip told as a message code with its params and an English `fallback`
+    /// (ADR-076).
+    #[must_use]
+    pub fn skipped_with_code(
+        key: &'static str,
+        code: &'static str,
+        params: serde_json::Value,
+        fallback: impl Into<String>,
+    ) -> Self {
+        Self {
+            detail_code: Some(code.to_owned()),
+            detail_params: Some(params),
+            ..Self::skipped(key, fallback)
+        }
     }
 }
 

@@ -1773,15 +1773,34 @@ async fn layout_checks(
     } else {
         CheckResult::passed(gate_catalog::ROUTE_CONNECTED)
     };
-    // A rollback runs the pack it ran: nothing is assembled from today's data.
+    // A rollback runs the pack it ran: nothing is assembled from today's data, and
+    // the field checks judge the ports the pack carries, not today's unit facts.
+    // What the site changed since is shown, never blocking. See ADR-020.
     if current.lifecycle == "retired" {
-        let (assembly, restored) = restore_check(state, current).await?;
+        let (assembly, restored, ran) = restore_check(state, current).await?;
+        let today = overlay_data.filter(|_| overlay_ok);
+        let (overlay, ports_current) = match (today, ran.as_ref()) {
+            (Some(today), Some(ir)) => (
+                Some(super::world_ir::as_ran_overlay(today, ir)),
+                recorded_ports_current(&super::world_ir::port_drift(ir, today)),
+            ),
+            (today, _) => (
+                today.cloned(),
+                CheckResult::skipped_with_code(
+                    gate_catalog::RECORDED_PORTS_CURRENT,
+                    gate_catalog::detail_codes::RECORDED_PORTS_UNKNOWN,
+                    serde_json::json!({}),
+                    "no recorded pack to compare the ports with",
+                ),
+            ),
+        };
         return Ok(LayoutVerdict {
             route,
             assembly,
+            ports_current,
             assembled: None,
             restored: Some(restored),
-            overlay: overlay_data.filter(|_| overlay_ok).cloned(),
+            overlay,
         });
     }
     // The pinned background version is published and the overlay assembles into
@@ -1817,16 +1836,38 @@ async fn layout_checks(
     Ok(LayoutVerdict {
         route,
         assembly,
+        // A draft's pack is assembled from today's unit facts: nothing to differ.
+        ports_current: CheckResult::passed(gate_catalog::RECORDED_PORTS_CURRENT),
         assembled,
         restored: None,
         overlay: overlay_data.filter(|_| overlay_ok).cloned(),
     })
 }
 
+/// `recorded_ports_current` from the ports a rollback's pack carries that the site
+/// has changed since: advisory, so the operator sees which, and the rollback still
+/// runs the pack as recorded.
+fn recorded_ports_current(changed: &[String]) -> CheckResult {
+    if changed.is_empty() {
+        return CheckResult::passed(gate_catalog::RECORDED_PORTS_CURRENT);
+    }
+    let ports = changed.join("; ");
+    CheckResult::failed_with_code(
+        gate_catalog::RECORDED_PORTS_CURRENT,
+        gate_catalog::detail_codes::RECORDED_PORTS_CHANGED,
+        serde_json::json!({ "count": changed.len(), "ports": ports }),
+        format!(
+            "{} port(s) of the recorded pack changed in master data since: {ports}",
+            changed.len()
+        ),
+    )
+}
+
 /// A rollback's `background_assembles`: the retired solution's recorded pack still
 /// exists and reproduces its hash. The inner `Err` carries the refusal code for
-/// promotion, which neither a waiver nor a forced approval passes. See ADR-020 and
-/// ADR-067.
+/// promotion, which neither a waiver nor a forced approval passes. The third value
+/// is the pack's World IR, which the field checks judge a rollback by. See ADR-020
+/// and ADR-067.
 ///
 /// # Errors
 /// A database error reading the pack: it is not a verdict on the pack, so it fails
@@ -1834,7 +1875,7 @@ async fn layout_checks(
 async fn restore_check(
     state: &AppState,
     current: &Solution,
-) -> ApiResult<(CheckResult, Result<String, &'static str>)> {
+) -> ApiResult<(CheckResult, Result<String, &'static str>, Option<Value>)> {
     let Some(hash) = current.world_pack_hash.as_deref() else {
         return Ok((
             CheckResult::failed(
@@ -1842,19 +1883,25 @@ async fn restore_check(
                 "되살릴 월드팩 기록이 없습니다 — 이 솔루션은 팩 없이 라이브였습니다. 복제해 다시 승격하세요",
             ),
             Err(ROLLBACK_PACK_MISSING),
+            None,
         ));
     };
-    let Err(error) = super::world_packs::pack_for(&state.pool, hash).await else {
-        return Ok((
-            CheckResult::passed(gate_catalog::BACKGROUND_ASSEMBLES),
-            Ok(hash.to_owned()),
-        ));
+    let error = match super::world_packs::pack_for(&state.pool, hash).await {
+        Ok(pack) => {
+            return Ok((
+                CheckResult::passed(gate_catalog::BACKGROUND_ASSEMBLES),
+                Ok(hash.to_owned()),
+                serde_json::from_str(&pack.world_ir_json).ok(),
+            ));
+        }
+        Err(error) => error,
     };
     let reason = format!("기록된 월드팩을 되살릴 수 없습니다 — {error}");
     let code = rollback_refusal_code(error)?;
     Ok((
         CheckResult::failed(gate_catalog::BACKGROUND_ASSEMBLES, reason),
         Err(code),
+        None,
     ))
 }
 
@@ -1889,11 +1936,13 @@ fn promotion_refused(code: &str, message: String) -> ApiError {
 struct LayoutVerdict {
     route: CheckResult,
     assembly: CheckResult,
+    ports_current: CheckResult,
     assembled: Option<super::world_ir::Assembled>,
     /// A rollback's recorded pack: its hash, or the refusal code. `None` for a draft.
     restored: Option<Result<String, &'static str>>,
     /// The enriched overlay when it passed structural validation — the input
-    /// of the field checks (`gate_checks`); `None` makes them `skipped`.
+    /// of the field checks (`gate_checks`); `None` makes them `skipped`. A
+    /// rollback's carries the recorded pack's ports.
     overlay: Option<Value>,
 }
 
@@ -2236,6 +2285,7 @@ async fn evaluate_gate(
     let LayoutVerdict {
         route,
         assembly,
+        ports_current,
         assembled,
         restored,
         overlay,
@@ -2255,6 +2305,7 @@ async fn evaluate_gate(
         fleet,
         route,
         assembly,
+        ports_current,
         pins_check,
         CheckResult::skipped(gate_catalog::REPLAY, NO_ENGINE),
         CheckResult::skipped(gate_catalog::BENCHMARK, NO_ENGINE),

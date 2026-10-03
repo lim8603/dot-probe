@@ -1219,6 +1219,7 @@
       "instruction_targets_resolve": "作业模板目的地解析",
       "job_templates_have_steps": "作业模板有步骤",
       "background_assembles": "背景固定 · World IR 组装",
+      "recorded_ports_current": "记录的端口 = 当前设备",
       "pins_resolve": "固定解析",
       "replay": "Replay 复现",
       "benchmark": "Benchmark KPI",
@@ -1300,6 +1301,9 @@
       },
       "background_assembles": {
         "pass": "已在固定的背景版本上完成 World IR 组装"
+      },
+      "recorded_ports_current": {
+        "pass": "包中记录的端口与当前设备主数据一致"
       },
       "pins_resolve": {
         "pass": "软件、协议、作业指示、作业模板与发布的固定均可解析"
@@ -2421,7 +2425,9 @@
       "job_templates_unusable_steps": "{{count}} 个作业模板含有调度无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则调度不会安装该模板",
       "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的调度 {{fleet}}",
       "live_fleet_default": "在默认调度（服务器设置）上运行",
-      "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度"
+      "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度",
+      "recorded_ports_changed": "要恢复的包中有 {{count}} 个端口此后在设备主数据中被更改：{{ports}} — 回滚按记录的包原样运行。如果现场设备确实被移动或更换，请复制后重新绘制",
+      "recorded_ports_unknown": "没有可比较的记录包，未检查端口变化"
     }
   }
 }

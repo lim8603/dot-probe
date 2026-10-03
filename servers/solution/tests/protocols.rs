@@ -915,3 +915,194 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     delete_org(app, &org).await;
 }
+
+/// A rollback judges the ports of the pack it runs, not today's unit facts, and
+/// shows what the site changed since (ADR-020).
+///
+/// The job template drives to the port by its label. Renaming the label in master
+/// data after the solution retired leaves the recorded pack resolving it, so the
+/// rollback still promotes; the renamed port is listed by the advisory check.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn a_rollback_judges_the_ports_of_the_pack_it_runs() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let org = create_org(app).await;
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&name("rollback-ports"), &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let protocol_id = created["id"].as_str().unwrap().to_owned();
+    let (status, types) = send(
+        app,
+        "GET",
+        "/api/v1/equipment-types?filter[kind]=Conveyor&filter[is_system]=true",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {types}");
+    let type_id = types["items"][0]["id"].as_str().unwrap().to_owned();
+    let port = |label: &str| {
+        json!([ { "id": "A1", "label": label, "comm_id": "RB-A1",
+                  "direct_comm": { "protocol_id": protocol_id } } ])
+    };
+    let (status, unit) = send(
+        app,
+        "POST",
+        "/api/v1/equipments",
+        Some(json!({ "name": name("rollback-unit"), "type_id": type_id,
+                     "organization_id": org, "ports": port("inbound") })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unit}");
+    let unit_id = unit["id"].as_str().unwrap().to_owned();
+    let (status, template) = send(
+        app,
+        "POST",
+        "/api/v1/job-templates",
+        Some(json!({
+            "name": name("rollback-jt"),
+            "mission_skeleton": [{ "kind": "Primitive", "action": "move", "target": "inbound" }]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {template}");
+    let template_id = template["id"].as_str().unwrap().to_owned();
+
+    let (a, hash, map_id) = seed_solution_for(&fx, Some(&org)).await;
+    sqlx::query("UPDATE solutions SET job_template_ids = $2 WHERE id = $1")
+        .bind(Uuid::parse_str(&a).unwrap())
+        .bind(json!([template_id]))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let place = |id: String| {
+        let unit_id = unit_id.clone();
+        async move {
+            let (status, body) = send(
+                app,
+                "PUT",
+                &format!("/api/v1/solutions/{id}/overlay"),
+                Some(overlay_placing(&unit_id)),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "body = {body}");
+        }
+    };
+    let promote = |id: String| async move {
+        let (status, outcome) = send(
+            app,
+            "POST",
+            &format!("/api/v1/solutions/{id}/promote"),
+            Some(json!({})),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "body = {outcome}");
+        outcome
+    };
+    place(a.clone()).await;
+    let first = promote(a.clone()).await;
+    assert_eq!(first["promoted"], true, "gate = {}", first["gate"]);
+    let ran = first["solution"]["world_pack_hash"].clone();
+
+    // The next live on the same background retires A.
+    let (status, b) = send(
+        app,
+        "POST",
+        "/api/v1/solutions",
+        Some(json!({
+            "name": name("rollback-b"),
+            "map_id": map_id,
+            "environment_profile": "SIMULATION",
+            "organization_id": org,
+            "robot_assignments": common::seed_roster(&fx.pool).await,
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {b}");
+    let b = b["id"].as_str().unwrap().to_owned();
+    place(b.clone()).await;
+    let second = promote(b.clone()).await;
+    assert_eq!(second["promoted"], true, "gate = {}", second["gate"]);
+
+    // The site renames the port in master data.
+    let (status, renamed) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/equipments/{unit_id}"),
+        Some(json!({
+            "name": unit["name"], "type_id": type_id, "properties": unit["properties"],
+            "capabilities": unit["capabilities"], "organization_id": org,
+            "ports": port("renamed"),
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {renamed}");
+
+    let back = promote(a.clone()).await;
+    assert_eq!(back["promoted"], true, "gate = {}", back["gate"]);
+    assert_eq!(back["solution"]["world_pack_hash"], ran);
+    assert_eq!(
+        gate_check(&back["gate"], "instruction_targets_resolve")["status"],
+        "passed",
+        "the pack still names the port inbound"
+    );
+    let drift = gate_check(&back["gate"], "recorded_ports_current");
+    assert_eq!(drift["status"], "failed", "{drift}");
+    assert_eq!(drift["severity"], "advisory", "{drift}");
+    assert_eq!(
+        drift["detail_code"], "gate.recorded_ports_changed",
+        "{drift}"
+    );
+    assert_eq!(drift["detail_params"]["count"], 1, "{drift}");
+    assert_eq!(
+        drift["detail_params"]["ports"], "inbound (label)",
+        "{drift}"
+    );
+    // A draft assembles from today's facts: nothing to differ.
+    assert_eq!(
+        gate_check(&second["gate"], "recorded_ports_current")["status"],
+        "passed"
+    );
+
+    let b_id = Uuid::parse_str(&b).unwrap();
+    for sql in [
+        "DELETE FROM promotion_gates WHERE solution_id = $1",
+        "DELETE FROM audit_log WHERE target_type = 'solution' AND target_id = $1",
+        "DELETE FROM solutions WHERE id = $1",
+    ] {
+        sqlx::query(sql).bind(b_id).execute(&fx.pool).await.unwrap();
+    }
+    teardown_solution(&fx.pool, &a, &hash, map_id).await;
+    delete_unit(app, &unit_id).await;
+    sqlx::query("DELETE FROM job_templates WHERE id = $1")
+        .bind(Uuid::parse_str(&template_id).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, _) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/protocols/{protocol_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    delete_org(app, &org).await;
+}
