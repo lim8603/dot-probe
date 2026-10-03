@@ -364,7 +364,30 @@ async fn a_stored_pack_comes_back_as_the_pack_it_hashed() {
     let err = world_packs::pack_for(&fx.pool, &"0".repeat(64))
         .await
         .expect_err("no such pack");
-    assert!(err.contains("no world pack"), "{err}");
+    assert!(
+        matches!(err, world_packs::PackError::Missing { .. }),
+        "{err}"
+    );
 
     teardown(&fx.pool, map_id).await;
+}
+
+/// A pack that cannot be read is a database error, not a verdict on the pack: a
+/// rollback must not tell the operator the recorded pack is broken when the
+/// database merely did not answer.
+#[tokio::test]
+async fn an_unreadable_database_is_not_a_broken_pack() {
+    use probe_solution_server::entities::world_packs;
+
+    let unreachable = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_secs(2))
+        .connect_lazy("postgres://probe@127.0.0.1:1/none")
+        .expect("a lazy pool parses its URL");
+    let err = world_packs::pack_for(&unreachable, &"0".repeat(64))
+        .await
+        .expect_err("nothing answers on port 1");
+    assert!(
+        matches!(err, world_packs::PackError::Database { .. }),
+        "{err}"
+    );
 }

@@ -34,6 +34,7 @@ use uuid::Uuid;
 use super::audit::{self, AuditEntry};
 use super::gate_catalog::{self, CheckResult, GateWaiver};
 use super::promotion_gates::{NewGate, PromotionGate, insert_gate, require_force_reason};
+use super::world_packs::PackError;
 use super::{default_profile, empty_array, valid_profile};
 use crate::app::AppState;
 use crate::auth::{
@@ -1772,7 +1773,7 @@ async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiRes
     };
     // A rollback runs the pack it ran: nothing is assembled from today's data.
     if current.lifecycle == "retired" {
-        let (assembly, restored) = restore_check(state, current).await;
+        let (assembly, restored) = restore_check(state, current).await?;
         return Ok(LayoutVerdict {
             route,
             assembly,
@@ -1821,33 +1822,48 @@ async fn layout_checks(state: &AppState, current: &Solution, id: Uuid) -> ApiRes
 }
 
 /// A rollback's `background_assembles`: the retired solution's recorded pack still
-/// exists and reproduces its hash. `Err` carries the refusal code for promotion,
-/// which neither a waiver nor a forced approval passes. See ADR-020 and ADR-067.
+/// exists and reproduces its hash. The inner `Err` carries the refusal code for
+/// promotion, which neither a waiver nor a forced approval passes. See ADR-020 and
+/// ADR-067.
+///
+/// # Errors
+/// A database error reading the pack: it is not a verdict on the pack, so it fails
+/// the request like any other gate read instead of recording a failed check.
 async fn restore_check(
     state: &AppState,
     current: &Solution,
-) -> (CheckResult, Result<String, &'static str>) {
+) -> ApiResult<(CheckResult, Result<String, &'static str>)> {
     let Some(hash) = current.world_pack_hash.as_deref() else {
-        return (
+        return Ok((
             CheckResult::failed(
                 gate_catalog::BACKGROUND_ASSEMBLES,
                 "되살릴 월드팩 기록이 없습니다 — 이 솔루션은 팩 없이 라이브였습니다. 복제해 다시 승격하세요",
             ),
             Err(ROLLBACK_PACK_MISSING),
-        );
+        ));
     };
-    match super::world_packs::pack_for(&state.pool, hash).await {
-        Ok(_) => (
+    let Err(error) = super::world_packs::pack_for(&state.pool, hash).await else {
+        return Ok((
             CheckResult::passed(gate_catalog::BACKGROUND_ASSEMBLES),
             Ok(hash.to_owned()),
-        ),
-        Err(reason) => (
-            CheckResult::failed(
-                gate_catalog::BACKGROUND_ASSEMBLES,
-                format!("기록된 월드팩을 되살릴 수 없습니다 — {reason}"),
-            ),
-            Err(ROLLBACK_PACK_MISMATCH),
-        ),
+        ));
+    };
+    let reason = format!("기록된 월드팩을 되살릴 수 없습니다 — {error}");
+    let code = rollback_refusal_code(error)?;
+    Ok((
+        CheckResult::failed(gate_catalog::BACKGROUND_ASSEMBLES, reason),
+        Err(code),
+    ))
+}
+
+/// The refusal code for a recorded pack that cannot be run as recorded. A database
+/// error says nothing about the pack and comes back as itself. A missing row is the
+/// same "nothing to restore" as a solution that never had a pack.
+fn rollback_refusal_code(error: PackError) -> Result<&'static str, sqlx::Error> {
+    match error {
+        PackError::Database { source, .. } => Err(source),
+        PackError::Missing { .. } => Ok(ROLLBACK_PACK_MISSING),
+        PackError::Unreadable { .. } | PackError::HashMismatch { .. } => Ok(ROLLBACK_PACK_MISMATCH),
     }
 }
 
@@ -3055,5 +3071,45 @@ async fn transition_refusal(state: &AppState, id: Uuid, expected: Option<i32>) -
         ApiError::PreconditionFailed
     } else {
         stale_or_missing(&state.pool, SPEC.table, id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a pack that was read and found wanting refuses a rollback; a database
+    /// that did not answer comes back as itself.
+    #[test]
+    fn a_rollback_is_refused_only_for_what_was_checked() {
+        let hash = || "h".to_owned();
+        assert_eq!(
+            rollback_refusal_code(PackError::Missing { hash: hash() }).ok(),
+            Some(ROLLBACK_PACK_MISSING)
+        );
+        let unreadable = serde_json::from_str::<Value>("{").expect_err("not JSON");
+        assert_eq!(
+            rollback_refusal_code(PackError::Unreadable {
+                hash: hash(),
+                source: unreadable,
+            })
+            .ok(),
+            Some(ROLLBACK_PACK_MISMATCH)
+        );
+        assert_eq!(
+            rollback_refusal_code(PackError::HashMismatch {
+                hash: hash(),
+                rebuilt: "r".to_owned(),
+            })
+            .ok(),
+            Some(ROLLBACK_PACK_MISMATCH)
+        );
+        assert!(
+            rollback_refusal_code(PackError::Database {
+                hash: hash(),
+                source: sqlx::Error::PoolTimedOut,
+            })
+            .is_err()
+        );
     }
 }

@@ -595,7 +595,9 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     // none, and the fleet keeps the world it runs on.
     let (world_pack, world_pack_hash) = match promoted_world(pool, solution_id).await? {
         Some(hash) => {
-            let pack = crate::entities::world_packs::pack_for(pool, &hash).await?;
+            let pack = crate::entities::world_packs::pack_for(pool, &hash)
+                .await
+                .map_err(|e| e.to_string())?;
             let bytes = serde_json::to_vec(&pack)
                 .map_err(|e| format!("could not encode world pack {hash}: {e}"))?;
             (bytes, hash)

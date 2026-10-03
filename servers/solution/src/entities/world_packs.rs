@@ -137,30 +137,60 @@ where
 /// refusal on the fleet's.
 ///
 /// # Errors
-/// No such pack, a database error, or a stored pack that no longer reproduces
-/// its hash.
-pub async fn pack_for(pool: &sqlx::PgPool, hash: &str) -> Result<probe_world::WorldPack, String> {
+/// [`PackError`]: a database error, no such pack, or a stored pack that no longer
+/// reads or reproduces its hash.
+pub async fn pack_for(
+    pool: &sqlx::PgPool,
+    hash: &str,
+) -> Result<probe_world::WorldPack, PackError> {
     let row: Option<(Value, Value, Option<Value>)> = sqlx::query_as(
         "SELECT manifest, world_ir, meta_mapping FROM world_packs WHERE world_pack_hash = $1",
     )
     .bind(hash)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("could not read world pack {hash}: {e}"))?;
+    .map_err(|source| PackError::Database {
+        hash: hash.to_owned(),
+        source,
+    })?;
     let Some((manifest, world_ir, meta_mapping)) = row else {
-        return Err(format!("no world pack {hash}"));
+        return Err(PackError::Missing {
+            hash: hash.to_owned(),
+        });
     };
     let pack = probe_world::WorldPack {
-        manifest: serde_json::from_value(manifest)
-            .map_err(|e| format!("world pack {hash} has an unreadable manifest: {e}"))?,
+        manifest: serde_json::from_value(manifest).map_err(|source| PackError::Unreadable {
+            hash: hash.to_owned(),
+            source,
+        })?,
         world_ir_json: world_ir.to_string(),
         meta_mapping_json: meta_mapping.map(|m| m.to_string()),
     };
     let rebuilt = pack.compute_hash().0;
     if rebuilt != hash {
-        return Err(format!(
-            "world pack {hash} no longer reproduces its hash (rebuilt {rebuilt})"
-        ));
+        return Err(PackError::HashMismatch {
+            hash: hash.to_owned(),
+            rebuilt,
+        });
     }
     Ok(pack)
+}
+
+/// Why [`pack_for`] could not give back a pack.
+///
+/// A database error says nothing about the pack; the other three say the stored
+/// record cannot be run as recorded.
+#[derive(Debug, thiserror::Error)]
+pub enum PackError {
+    #[error("could not read world pack {hash}: {source}")]
+    Database { hash: String, source: sqlx::Error },
+    #[error("no world pack {hash}")]
+    Missing { hash: String },
+    #[error("world pack {hash} has an unreadable manifest: {source}")]
+    Unreadable {
+        hash: String,
+        source: serde_json::Error,
+    },
+    #[error("world pack {hash} no longer reproduces its hash (rebuilt {rebuilt})")]
+    HashMismatch { hash: String, rebuilt: String },
 }
