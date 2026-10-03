@@ -156,6 +156,22 @@ fn primary_timeline(own: Option<&pb::OwnDb>) -> Option<u32> {
         .then_some(own.timeline)
 }
 
+/// Whether `host` taking the lease vouches for the primary its database already is: the
+/// first holder, or the host that last held it while its database stood explained.
+///
+/// Taking the lease again is no evidence of how a database became primary. A promotion
+/// found unexplained, or never judged, stays for the new holder's own report to explain;
+/// otherwise a restart on the same host would clear the mark that keeps the old primary,
+/// and the writes only it holds, from being rewound.
+fn retakes_a_trusted_lease(lease: &PairLease, host: &str) -> bool {
+    lease.generation == 0
+        || (lease.held_last_by(host)
+            && matches!(
+                lease.lease_db,
+                LeaseDb::Explained { .. } | LeaseDb::Pending { retaken: true }
+            ))
+}
+
 /// What the holder's report of its own database makes of a pending lease.
 #[must_use]
 pub fn settle_lease_db(state: LeaseDb, own: Option<&pb::OwnDb>) -> LeaseDb {
@@ -688,8 +704,9 @@ impl FleetWitnessService for FleetWitness {
             }
             Verdict::Granted { taken } => {
                 if taken {
-                    let retaken = lease.generation == 0 || lease.held_last_by(&req.host);
-                    lease.lease_db = LeaseDb::Pending { retaken };
+                    lease.lease_db = LeaseDb::Pending {
+                        retaken: retakes_a_trusted_lease(&lease, &req.host),
+                    };
                     lease.generation += 1;
                     lease.holder_epoch = Some(epoch);
                     lease.holder_host = Some(req.host.clone());

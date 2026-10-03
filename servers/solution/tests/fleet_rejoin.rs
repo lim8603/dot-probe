@@ -462,6 +462,77 @@ async fn nothing_is_rewound_onto_a_primary_the_lease_did_not_promote() {
     );
 }
 
+/// Taking the lease again on the same host says nothing about how its database became
+/// primary: a promotion found unexplained stays so, and the old primary is not rewound.
+/// Only a promotion the new holder itself reports explains it.
+#[tokio::test]
+async fn retaking_the_lease_does_not_explain_an_unexplained_promotion() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let (agent, address) = spawn_agent().await;
+    let (mut pair, _) = pair(&fx.pool, &address, NO_AGENT).await;
+    let b = pair.fail_over(false).await;
+    let main = pair.main.clone();
+    let backup = pair.backup.clone();
+    pair.client
+        .release_lease(pb::ReleaseLeaseRequest {
+            envelope: None,
+            pair_id: pair.id.clone(),
+            fleet_epoch: b.to_string(),
+        })
+        .await
+        .unwrap();
+
+    let b2 = Uuid::new_v4();
+    assert!(pair.claim(b2, &backup).await.granted);
+    pair.renew(b2, &backup, own(pb::DbRole::Primary, 2, false), vec![])
+        .await;
+    let id = Uuid::parse_str(&pair.id).unwrap();
+    let pool = fx.pool.clone();
+    let lease_db = move || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT lease_db FROM fleet_pairs WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(lease_db().await, "unexplained");
+    let a2 = Uuid::new_v4();
+    for _ in 0..3 {
+        pair.report(a2, &main, own(pb::DbRole::Primary, 1, false))
+            .await;
+    }
+    assert!(
+        events(&fx.pool, &pair.id)
+            .await
+            .iter()
+            .all(|(kind, _)| kind != "rejoin")
+    );
+    assert!(agent.runs.lock().unwrap().is_empty(), "never rewound");
+
+    pair.client
+        .release_lease(pb::ReleaseLeaseRequest {
+            envelope: None,
+            pair_id: pair.id.clone(),
+            fleet_epoch: b2.to_string(),
+        })
+        .await
+        .unwrap();
+    let b3 = Uuid::new_v4();
+    assert!(pair.claim(b3, &backup).await.granted);
+    pair.renew(b3, &backup, own(pb::DbRole::Primary, 3, true), vec![])
+        .await;
+    assert_eq!(
+        lease_db().await,
+        "explained",
+        "its own promotion explains it"
+    );
+}
+
 /// Until the holder says which timeline it writes on, no other database is judged: a
 /// promotion takes a moment, and a migration after it may take longer.
 #[tokio::test]
