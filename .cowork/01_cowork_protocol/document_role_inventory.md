@@ -163,6 +163,7 @@
 | `06_evolution/knowledge_base.md` | 기준 본문 | 높음 | 실항목 15개 초과 또는 최근 3세션 편중 참조 시 분리 검토 |
 | `06_evolution/project_state.md` | 기준 본문 | 중간 | 기본 로딩 대상. 최근 완료 요약은 최대 3세션 × 한 문장+링크(R1), 상세는 이관 |
 | `06_evolution/state_archive.md` | 로그 / 아카이브 | 높음(누적) | R1 하베스트 대상. append-only, 기본 로딩 대상 아님. 압축하지 않음 |
+| `06_evolution/knowledge_base_archive.md` | 로그 / 아카이브 | 높음(고정) | #239 요약 정리 직전 `knowledge_base.md` 원문 그대로. 항목 번호가 같다(KB #N = 원문 #N). 기본 로딩 대상 아님 · 고치지 않음 |
 | `06_evolution/retrospective.md` | 기준 본문 | 중간~높음 | 완료 회고 4개 이상 또는 최근 3세션 최신 회고 편중 참조 시 분리 검토 |
 | `06_evolution/templates/session_log_template.md` | 템플릿 | 낮음 | 실제 로그는 `members/<이름>/workspace/session_logs/`에 생성 |
 
