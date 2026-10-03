@@ -85,7 +85,7 @@
 
 **✅ Docker 티어 분리 (#221 Master)** — data tier(`probe-data-tier`) + **execution tier**(`probe-execution-tier` · `deploy/docker-compose.execution.yml`). test tier 는 두지 않는다 — Linux 테스트 · 드릴은 execution tier 의 `linux-build`(프로필 `tools` · `run --rm`)가 맡는다. 백업 관제 + 에이전트 · 주행 서버 + 에이전트는 TASK-193 R8 · B43 때 이 파일에 서비스로 얹는다. 옛 `probe-rt-drill` 컨테이너 · `probe-rt-target` 볼륨은 Master 가 지웠다(#221).
 
-**▶ 다음 (#237 · 2026-10-03)** — **TASK-199 S2 Done**(판정 시간 = Master 「기본 10 s · 관제 설정에서 변경」 → 관제 뷰 기어 「관제 설정」 · `/config/comms` · 관제 DB `ledger.fleet_settings`). 리뷰 2026-10-03 001 처리 끝(R1 ~ R4 실결함). **다음 = S3 운영 꺼짐 전달**(결정 필요 없음) → S4 원장 장애 알람 → S5 · S6 · 사이에 TASK-193 §22 L11 콘솔 · e2e G2 · M5 드릴. 리뷰 대기 = **REQ-024**. 아래 #236 문단의 「S2 판정 시간을 묻는다」는 끝났다.
+**▶ 다음 (#237 · 2026-10-03)** — **TASK-199 S2 Done**(판정 시간 = Master 「기본 10 s · 관제 설정에서 변경」 → 관제 뷰 기어 「관제 설정」 · `/config/comms` · 관제 DB `ledger.fleet_settings`). 리뷰 2026-10-03 001 처리 끝(R1 ~ R4 실결함). ⏰ **오늘(10/03) 저녁 · 밤에 CI 풀런**(Master #237 — 새 드릴의 3 s 판정 · 1 s 박동이 느린 러너에서 흔들리는지 · `gh workflow run ci.yml --ref develop` · 약 180~240 환산분 · 잔여 ≈ 1,370) — 그 세션이 먼저 꺼낸다. **다음 세션 = S3 운영 꺼짐 전달로 바로 시작**(Master #237 · 결정 필요 없음) → S4 원장 장애 알람 → S5 · S6 · 사이에 TASK-193 §22 L11 콘솔 · e2e G2 · M5 드릴. 리뷰 대기 = **REQ-024**. 아래 #236 문단의 「S2 판정 시간을 묻는다」는 끝났다.
 
 **▶ 다음 (#236 · 2026-10-02)** — ❓ **브리핑 때 Master 에게 먼저 묻는다(#236 Master 「내일 브리핑할 때 물어봐줘」)**: TASK-199 S2 의 **Offline 판정 시간**(로봇 보고가 끊긴 뒤 몇 초에 Offline + `robot_comms_lost` 알람인가) — 기본값을 근거와 함께 제안하고 확인받은 뒤 S2 착수. **TASK-199 S1 Done**: conduit 계약에 인터럽트 rpc/토픽 · 태스크 끝 사건 · `paused` · 세 어댑터가 실제로 보내고 답을 기다림(거절 = `Rejected` · 2 s 무응답 = 오류) · 최소 로봇이 네 인터럽트 처리 · 전달 못 한 교통 Pause/Resume 은 다음 틱에 다시 · 곁가지 실결함 = 관제가 끝낸 태스크를 차단기 실패로 세던 것(stub 에도). 관제 592(`PROBE_REQUIRE_DB=1` · `--features serve`) · conduit 27 · 변이 셋 잡힘. 다음 = **S2 연결 끊김**(Offline 판정 시간 기본값을 제안해 Master 확인) · 사이에 TASK-193 §22 L11 콘솔 · e2e G2 · M5 드릴. 리뷰 대기 = **REQ-023**. 아래 #235 문단의 「TASK-199 S1」 은 끝났다.
 
@@ -232,7 +232,7 @@
 
 ## 최근 승인된 결정
 
-**#237 (2026-10-03)**: **Offline 판정 시간 = 기본 10 s · 관제 설정에서 변경**(Master — 브리핑 권고 5 s 를 10 s 로) · **옵션 자리 = 관제 설정(권고 A)**(관제 DB 에 저장해 짝이 같은 값 · 재시작 없이 · 보존 설정도 같은 표로) · **화면 = 기존 관용구로 바로**(시안은 나중에 필요하면) → ADR-052 Amendment 3 · ADR-056 Amendment.
+**#237 (2026-10-03)**: **CI 풀런 = 오늘 저녁 · 밤 · S3 = 다음 세션 첫 작업**(Master 마감 지시) · **Offline 판정 시간 = 기본 10 s · 관제 설정에서 변경**(Master — 브리핑 권고 5 s 를 10 s 로) · **옵션 자리 = 관제 설정(권고 A)**(관제 DB 에 저장해 짝이 같은 값 · 재시작 없이 · 보존 설정도 같은 표로) · **화면 = 기존 관용구로 바로**(시안은 나중에 필요하면) → ADR-052 Amendment 3 · ADR-056 Amendment.
 
 **#236 (2026-10-02)**: **ADR-052 Amendment 2 — 인터럽트 · 태스크 끝 · 멈춤을 conduit 계약에 싣는다**(Master 「TASK-199 진행하자」 — S1 은 Master 결정이 필요 없는 조각) — 인터럽트 rpc/토픽 · `request_id` 짝 · 응답 = 「받아 실행했다」 · 2 s 무응답 = 오류(`Accepted` 를 지어내지 않음) · 끝 = 사건(retained 상태 아님 · `cancelled`/`emergency_stop`) · `paused` · 전달 못 한 교통 Pause/Resume 은 가장자리를 되돌려 다음 틱에 다시 · 관제가 끝낸 태스크는 차단기 실패가 아니다. 설계 = [TASK-199_S1_design.md](../04_implementation/tasks/TASK-199_S1_design.md).
 
