@@ -93,6 +93,14 @@ export type RetentionUpdate = components['schemas']['RetentionUpdate'];
 export type CommsSettings = components['schemas']['CommsSettings'];
 /** `PUT /config/comms` request body: the new threshold in seconds. */
 export type CommsUpdate = components['schemas']['CommsUpdate'];
+/**
+ * How long a robot held for a software update may wait for an outcome before the fleet raises an
+ * alarm, with the accepted range. The `GET /config/sw-update` response; `PUT` returns the same
+ * shape.
+ */
+export type SwUpdateSettings = components['schemas']['SwUpdateSettings'];
+/** `PUT /config/sw-update` request body: the new limit in minutes. */
+export type SwUpdateSettingsUpdate = components['schemas']['SwUpdateSettingsUpdate'];
 
 /**
  * Robot entity of the fleet slice.

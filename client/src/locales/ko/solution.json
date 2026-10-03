@@ -452,6 +452,7 @@
       "fleet_override": "관제 객체 끄기 · 켜기",
       "fleet_configRetention": "관제 보존 설정",
       "fleet_configComms": "관제 통신 끊김 판정 설정",
+      "fleet_configSwUpdate": "관제 SW 업데이트 결과 시한 설정",
       "fleet_withdrawWorld": "월드 교체 예약 철회",
       "solution_confirmStop": "정지 확정(관제 확인 없이)",
       "settings_write": "전역 설정 변경",
@@ -1848,10 +1849,48 @@
     "title": "소프트웨어",
     "package": "패키지",
     "release": "릴리즈",
+    "updates": {
+      "title": "업데이트 기록",
+      "placeholderTitle": "업데이트를 고르세요",
+      "filterPlaceholder": "로봇 시리얼 검색",
+      "columns": {
+        "robot": "로봇",
+        "release": "릴리즈",
+        "status": "상태",
+        "signaledAt": "받은 시각"
+      },
+      "status": {
+        "pending": "대기",
+        "installing": "설치 중",
+        "installed": "설치됨",
+        "failed": "실패",
+        "abandoned": "포기"
+      },
+      "attrs": {
+        "failureReason": "실패 사유",
+        "attemptedAt": "설치 시작",
+        "completedAt": "끝난 시각",
+        "fleet": "관제 반영"
+      },
+      "fleetHeard": "반영됨 · {{at}}",
+      "fleetOwed": "관제에 보내는 중",
+      "retry": "다시 설치",
+      "abandon": "업데이트 없이 풀기",
+      "retryDone": "다시 설치를 시작합니다. 결과는 이 목록에 다시 섭니다.",
+      "abandonDone": "업데이트를 포기했습니다. 관제가 로봇을 일로 돌려보냅니다.",
+      "retryOnlyFailed": "실패한 업데이트만 다시 설치합니다",
+      "installingLocked": "설치 중에는 다시 설치하거나 포기할 수 없습니다",
+      "settledLocked": "이미 끝난 업데이트입니다",
+      "abandonTitle": "업데이트 없이 풀기",
+      "abandonMessage": "{{name}} 업데이트를 포기하고 로봇을 일로 돌려보냅니다.",
+      "abandonCaption": "업데이트 주문은 실패로 끝나고 되돌릴 수 없습니다. 로봇은 설치 전 버전으로 계속 운행합니다.",
+      "why": "설치가 실패하면 로봇은 서비스 지점에 선 채 관제에 알람이 섭니다. 다시 설치하거나 업데이트 없이 풀어 주세요."
+    },
     "tabs": {
       "packages": "패키지",
       "releases": "릴리즈",
-      "instances": "설치본"
+      "instances": "설치본",
+      "updates": "업데이트 기록"
     },
     "scope": {
       "label": "좁힘",

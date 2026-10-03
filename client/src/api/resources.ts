@@ -21,6 +21,7 @@ export const CRUD_RESOURCES = [
   'sw-instances',
   'sw-packages',
   'sw-releases',
+  'sw-update-signals',
   'users',
   'work-instructions',
 ] as const;

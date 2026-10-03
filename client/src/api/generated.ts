@@ -2437,6 +2437,49 @@ export interface components {
             package_id: string;
             version: string;
         };
+        /**
+         * @description One software update the Fleet handed over; one-to-one with the columns of the
+         *     `sw_update_signals_list` view.
+         */
+        SwUpdateSignal: {
+            /**
+             * Format: date-time
+             * @description When an install last started.
+             */
+            attempted_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the update settled as `installed`, `failed` or `abandoned`.
+             */
+            completed_at?: string | null;
+            /** @description Why the install failed; set only while `failed`. */
+            failure_reason?: string | null;
+            /**
+             * Format: date-time
+             * @description When the Fleet answered for the outcome; `null` while it is still owed and
+             *     the worker keeps sending it.
+             */
+            fleet_reported_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description The release's package; `null` when the release id names no release. */
+            package_name?: string | null;
+            /** @description The release the Fleet asked the robot to run, as the Fleet sent it. */
+            release_id: string;
+            /** @description The release's version; `null` when the release id names no release. */
+            release_version?: string | null;
+            /** Format: uuid */
+            robot_instance_id: string;
+            /** @description The serial the Fleet named the robot by. */
+            robot_serial: string;
+            /**
+             * Format: date-time
+             * @description When the Fleet signalled the robot ready.
+             */
+            signaled_at: string;
+            /** @description `pending`, `installing`, `installed`, `failed` or `abandoned`. */
+            status: string;
+        };
         /** @description `PUT /payload-instances/{id}/type` body. */
         SwapPayloadType: {
             /**

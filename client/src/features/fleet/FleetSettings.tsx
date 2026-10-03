@@ -8,6 +8,7 @@ import {
   Lock as LockIcon,
   Remove as RemoveIcon,
   Rewind as RewindIcon,
+  SystemUpdateAlt as SystemUpdateAltIcon,
   WifiOff as WifiOffIcon,
   type SvgIconComponent,
 } from '../../components/icons';
@@ -15,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 
 import { currentAuthToken } from '../../api/client';
 import { usePermission } from '../auth/usePermission';
-import { getComms, getRetention, putComms, putRetention } from './fleetOpsHistory';
+import { getComms, getRetention, getSwUpdate, putComms, putRetention, putSwUpdate } from './fleetOpsHistory';
 import { fs } from '../../theme/tokens';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { unitAdornment } from '../../components/master/withUnit';
@@ -28,7 +29,7 @@ const STEP_SX = { width: 34, height: 34, border: 1, borderColor: 'divider', bord
 const DEFAULT_DAYS = 30;
 const DEFAULT_HOURS = 24;
 
-type FieldKey = 'hist' | 'rec' | 'offline';
+type FieldKey = 'hist' | 'rec' | 'offline' | 'swUpdate';
 
 export interface FleetSettingsProps {
   open: boolean;
@@ -82,6 +83,8 @@ interface Field {
  *   24 hours). See ADR-056. A fleet with recording off has none, and says so in place.
  * - How long a robot may stay silent before it reads as offline (default 10 seconds). The fleet
  *   then raises `robot_comms_lost` and keeps the robot's work waiting for it.
+ * - How long a robot held for a software update may wait for an outcome (default 20 minutes). The
+ *   fleet then raises `sw_update_overdue`; the robot keeps waiting for a person.
  *
  * Administrators and above save; lower roles see the values locked. The header names the live
  * solution whose fleet is being changed.
@@ -92,7 +95,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const dark = theme.palette.mode === 'dark';
   const canEditRetention = usePermission('fleet:configRetention');
   const canEditComms = usePermission('fleet:configComms');
-  const canEditAny = canEditRetention || canEditComms;
+  const canEditSwUpdate = usePermission('fleet:configSwUpdate');
+  const canEditAny = canEditRetention || canEditComms || canEditSwUpdate;
 
   const [loading, setLoading] = useState(true);
   /** No connection to the fleet: nothing can be shown. */
@@ -107,6 +111,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [offline, setOffline] = useState('10');
   const [appliedOffline, setAppliedOffline] = useState(10);
   const [offlineRange, setOfflineRange] = useState({ min: 3, max: 300, def: 10 });
+  const [swUpdate, setSwUpdate] = useState('20');
+  const [appliedSwUpdate, setAppliedSwUpdate] = useState(20);
+  const [swUpdateRange, setSwUpdateRange] = useState({ min: 5, max: 240, def: 20 });
+  /** The fleet does not serve the update limit (an older fleet): its field is left out. */
+  const [swUpdateOff, setSwUpdateOff] = useState(false);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<'' | 'ok' | 'fail'>('');
   const [stamp, setStamp] = useState('');
@@ -127,7 +136,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     setUnreachable(false);
     setRetentionOff(false);
     let alive = true;
-    void Promise.allSettled([getRetention(base, token), getComms(base, token)]).then(([retention, comms]) => {
+    void Promise.allSettled([getRetention(base, token), getComms(base, token), getSwUpdate(base, token)]).then(([retention, comms, update]) => {
       if (!alive) return;
       if (comms.status === 'rejected') {
         setUnreachable(true);
@@ -142,6 +151,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         max: c.max_offline_after_secs,
         def: c.default_offline_after_secs,
       });
+      setSwUpdateOff(update.status === 'rejected');
+      if (update.status === 'fulfilled') {
+        const u = update.value;
+        setSwUpdate(String(u.timeout_mins));
+        setAppliedSwUpdate(u.timeout_mins);
+        setSwUpdateRange({ min: u.min_timeout_mins, max: u.max_timeout_mins, def: u.default_timeout_mins });
+      }
       if (retention.status === 'fulfilled') {
         const s = retention.value;
         setHist(String(s.ops_history_retention_days));
@@ -166,17 +182,20 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const histBad = !retentionOff && bad(hist, 1);
   const recBad = !retentionOff && bad(rec, 1);
   const offlineBad = bad(offline, offlineRange.min, offlineRange.max);
-  const anyBad = histBad || recBad || offlineBad;
+  const swUpdateBad = !swUpdateOff && bad(swUpdate, swUpdateRange.min, swUpdateRange.max);
+  const anyBad = histBad || recBad || offlineBad || swUpdateBad;
   const retentionDirty = !retentionOff && (num(hist) !== appliedDays || num(rec) !== appliedHours);
   const commsDirty = num(offline) !== appliedOffline;
+  const swUpdateDirty = !swUpdateOff && num(swUpdate) !== appliedSwUpdate;
   const dirtyCount =
     (!retentionOff && num(hist) !== appliedDays ? 1 : 0) +
     (!retentionOff && num(rec) !== appliedHours ? 1 : 0) +
-    (commsDirty ? 1 : 0);
+    (commsDirty ? 1 : 0) +
+    (swUpdateDirty ? 1 : 0);
   const dirty = dirtyCount > 0;
 
   const setters: Record<FieldKey, (update: (cur: string) => string) => void> = useMemo(
-    () => ({ hist: setHist, rec: setRec, offline: setOffline }),
+    () => ({ hist: setHist, rec: setRec, offline: setOffline, swUpdate: setSwUpdate }),
     [],
   );
 
@@ -215,6 +234,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setAppliedOffline(updated.offline_after_secs);
         setOffline(String(updated.offline_after_secs));
       }
+      if (swUpdateDirty && canEditSwUpdate) {
+        const updated = await putSwUpdate(base, token, { timeout_mins: num(swUpdate) });
+        setAppliedSwUpdate(updated.timeout_mins);
+        setSwUpdate(String(updated.timeout_mins));
+      }
       const now = new Date();
       const two = (n: number) => String(n).padStart(2, '0');
       setStamp(`${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`);
@@ -224,7 +248,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     } finally {
       setSaving(false);
     }
-  }, [canEditAny, canEditRetention, canEditComms, anyBad, dirty, base, retentionDirty, commsDirty, hist, rec, offline]);
+  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, anyBad, dirty, base, retentionDirty, commsDirty, swUpdateDirty, hist, rec, offline, swUpdate]);
 
   const retentionFields: Field[] = useMemo(
     () => [
@@ -284,6 +308,28 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     min: offlineRange.min,
     max: offlineRange.max,
     canEdit: canEditComms,
+  };
+
+  const swUpdateField: Field = {
+    key: 'swUpdate',
+    Icon: SystemUpdateAltIcon,
+    color: theme.palette.info.main,
+    label: t('fleetSettings.swUpdate.label'),
+    axis: t('fleetSettings.swUpdate.axis'),
+    note: t('fleetSettings.swUpdate.note'),
+    unit: t('fleetSettings.unit.minutes'),
+    value: swUpdate,
+    err: swUpdateBad,
+    meta: t('fleetSettings.swUpdate.meta', {
+      applied: appliedSwUpdate,
+      default: swUpdateRange.def,
+      min: swUpdateRange.min,
+      max: swUpdateRange.max,
+    }),
+    invalid: t('fleetSettings.swUpdate.invalid', { min: swUpdateRange.min, max: swUpdateRange.max }),
+    min: swUpdateRange.min,
+    max: swUpdateRange.max,
+    canEdit: canEditSwUpdate,
   };
 
   const card = (f: Field) => (
@@ -411,6 +457,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
           )}
 
           {card(commsField)}
+          {!swUpdateOff && card(swUpdateField)}
         </>
       )}
     </FormDialogFrame>

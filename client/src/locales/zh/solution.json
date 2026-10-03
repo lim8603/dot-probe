@@ -452,6 +452,7 @@
       "fleet_override": "关闭/开启调度对象",
       "fleet_configRetention": "调度保留设置",
       "fleet_configComms": "调度通信中断判定设置",
+      "fleet_configSwUpdate": "调度软件更新结果时限设置",
       "fleet_withdrawWorld": "撤回世界替换预约",
       "solution_confirmStop": "无调度确认的停止确认",
       "settings_write": "更改全局设置",
@@ -1848,10 +1849,48 @@
     "title": "软件",
     "package": "软件包",
     "release": "版本",
+    "updates": {
+      "title": "更新记录",
+      "placeholderTitle": "请选择一条更新",
+      "filterPlaceholder": "搜索机器人序列号",
+      "columns": {
+        "robot": "机器人",
+        "release": "版本",
+        "status": "状态",
+        "signaledAt": "接收时间"
+      },
+      "status": {
+        "pending": "等待",
+        "installing": "安装中",
+        "installed": "已安装",
+        "failed": "失败",
+        "abandoned": "已放弃"
+      },
+      "attrs": {
+        "failureReason": "失败原因",
+        "attemptedAt": "开始安装",
+        "completedAt": "结束时间",
+        "fleet": "调度已知"
+      },
+      "fleetHeard": "已告知 · {{at}}",
+      "fleetOwed": "正在发送给调度",
+      "retry": "重新安装",
+      "abandon": "放弃更新并释放",
+      "retryDone": "正在重新安装，结果会显示在此列表中。",
+      "abandonDone": "已放弃更新，调度将让机器人恢复作业。",
+      "retryOnlyFailed": "只能重新安装失败的更新",
+      "installingLocked": "安装中的更新不能重新安装或放弃",
+      "settledLocked": "此更新已经结束",
+      "abandonTitle": "放弃更新并释放",
+      "abandonMessage": "放弃 {{name}} 的更新，并让机器人恢复作业。",
+      "abandonCaption": "更新订单将以失败结束且无法撤销。机器人继续使用原有版本运行。",
+      "why": "安装失败时，机器人停在服务点，调度画面出现告警。请重新安装或不更新直接释放。"
+    },
     "tabs": {
       "packages": "软件包",
       "releases": "版本",
-      "instances": "安装"
+      "instances": "安装",
+      "updates": "更新记录"
     },
     "scope": {
       "label": "筛选",

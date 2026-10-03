@@ -1319,6 +1319,13 @@ const COMMS = {
   default_offline_after_secs: 10,
 };
 
+const SW_UPDATE = {
+  timeout_mins: 20,
+  min_timeout_mins: 5,
+  max_timeout_mins: 240,
+  default_timeout_mins: 20,
+};
+
 test('monitor view - rewind bar gear -> fleet settings save round trip', async ({ page }) => {
   await mockFleetSocket(page, frame());
 
@@ -1326,6 +1333,16 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   // echoes the update.
   let retentionPut: Record<string, number> | null = null;
   let commsPut: Record<string, number> | null = null;
+  let swUpdatePut: Record<string, number> | null = null;
+  await page.route('**/config/sw-update', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') {
+      swUpdatePut = req.postDataJSON() as Record<string, number>;
+      return route.fulfill(settingsReply({ ...SW_UPDATE, timeout_mins: swUpdatePut.timeout_mins }));
+    }
+    return route.fulfill(settingsReply(SW_UPDATE));
+  });
   await page.route('**/config/retention', (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
@@ -1370,9 +1387,11 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   const hist = page.locator('[data-settings-field="hist"]');
   const rec = page.locator('[data-settings-field="rec"]');
   const offline = page.locator('[data-settings-field="offline"]');
+  const swUpdate = page.locator('[data-settings-field="swUpdate"]');
   await expect(hist).toHaveValue('30');
   await expect(rec).toHaveValue('24');
   await expect(offline).toHaveValue('10');
+  await expect(swUpdate).toHaveValue('20');
 
   // Below the range the field says so and save stays locked.
   await offline.fill('2');
@@ -1381,10 +1400,12 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   // History to 7 days and the threshold to 20 seconds: one save sends each to its own surface.
   await hist.fill('7');
   await offline.fill('20');
+  await swUpdate.fill('45');
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
   expect(retentionPut).toEqual({ ops_history_retention_days: 7, rewind_retention_hours: 24 });
   expect(commsPut).toEqual({ offline_after_secs: 20 });
+  expect(swUpdatePut).toEqual({ timeout_mins: 45 });
 
   // After saving the values equal the applied ones, so save locks again (no changes).
   await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
@@ -1392,6 +1413,12 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
 
 test('monitor view - fleet settings without recording still set the offline threshold', async ({ page }) => {
   await mockFleetSocket(page, frame());
+  // An older fleet: it does not serve the update limit.
+  await page.route('**/config/sw-update', (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill(SETTINGS_PREFLIGHT)
+      : route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'not found' }),
+  );
   await page.route('**/config/retention', (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill(SETTINGS_PREFLIGHT)
@@ -1412,6 +1439,8 @@ test('monitor view - fleet settings without recording still set the offline thre
   await page.locator('[data-fleet-settings]').click();
   await expect(page.locator('[data-settings-unavailable="retention"]')).toBeVisible();
   await expect(page.locator('[data-settings-field="hist"]')).toHaveCount(0);
+  // A fleet that does not serve the update limit leaves its field out rather than the dialog.
+  await expect(page.locator('[data-settings-field="swUpdate"]')).toHaveCount(0);
 
   await page.locator('[data-settings-field="offline"]').fill('30');
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();

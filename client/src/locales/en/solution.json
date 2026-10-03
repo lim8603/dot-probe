@@ -452,6 +452,7 @@
       "fleet_override": "Turn fleet objects off and on",
       "fleet_configRetention": "Fleet retention settings",
       "fleet_configComms": "Fleet offline threshold",
+      "fleet_configSwUpdate": "Fleet software-update time limit",
       "fleet_withdrawWorld": "Withdraw a world swap",
       "solution_confirmStop": "Confirm a stop without the fleet",
       "settings_write": "Change global settings",
@@ -1848,10 +1849,48 @@
     "title": "Software",
     "package": "Package",
     "release": "Release",
+    "updates": {
+      "title": "Update history",
+      "placeholderTitle": "Pick an update",
+      "filterPlaceholder": "Search robot serial",
+      "columns": {
+        "robot": "Robot",
+        "release": "Release",
+        "status": "Status",
+        "signaledAt": "Received"
+      },
+      "status": {
+        "pending": "Waiting",
+        "installing": "Installing",
+        "installed": "Installed",
+        "failed": "Failed",
+        "abandoned": "Given up"
+      },
+      "attrs": {
+        "failureReason": "Why it failed",
+        "attemptedAt": "Install started",
+        "completedAt": "Ended",
+        "fleet": "Fleet told"
+      },
+      "fleetHeard": "Told · {{at}}",
+      "fleetOwed": "Sending to the fleet",
+      "retry": "Install again",
+      "abandon": "Release without update",
+      "retryDone": "Installing again. The outcome shows in this list.",
+      "abandonDone": "Update given up. The fleet returns the robot to work.",
+      "retryOnlyFailed": "Only a failed update is installed again",
+      "installingLocked": "An install in progress cannot be installed again or given up",
+      "settledLocked": "This update has already ended",
+      "abandonTitle": "Release without update",
+      "abandonMessage": "Give up the update for {{name}} and return the robot to work.",
+      "abandonCaption": "The update order ends as failed and cannot be undone. The robot keeps running the version it had.",
+      "why": "When an install fails the robot stays at its service point with an alarm in the fleet view. Install again or release it without the update."
+    },
     "tabs": {
       "packages": "Packages",
       "releases": "Releases",
-      "instances": "Installs"
+      "instances": "Installs",
+      "updates": "Updates"
     },
     "scope": {
       "label": "Scoped to",

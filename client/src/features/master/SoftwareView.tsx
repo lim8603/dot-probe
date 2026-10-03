@@ -3,19 +3,26 @@ import { Box, Button, Chip, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import PageGuide from '../../components/layout/PageGuide';
 import { apiClient, buildPageQuery } from '../../api/client';
-import { Dns, Layers, LocalOffer, type SvgIconComponent } from '../../components/icons';
+import { Dns, Layers, LocalOffer, SystemUpdateAlt, type SvgIconComponent } from '../../components/icons';
 import SwPackagesPanel from './SwPackagesPanel';
 import SwReleasesPanel from './SwReleasesPanel';
 import SwInstancesPanel from './SwInstancesPanel';
+import SwUpdatesPanel from './SwUpdatesPanel';
 import { SW_TABS, type SwScope, type SwTab } from './softwareScope';
 import { fs } from '../../theme/tokens';
 
-// Tab glyphs from icon-map: `layers`, `tag`, `server`.
-const TAB_ICON: Record<SwTab, SvgIconComponent> = { packages: Layers, releases: LocalOffer, instances: Dns };
+// Tab glyphs from icon-map: `layers`, `tag`, `server`, `update`.
+const TAB_ICON: Record<SwTab, SvgIconComponent> = {
+  packages: Layers,
+  releases: LocalOffer,
+  instances: Dns,
+  updates: SystemUpdateAlt,
+};
 const TAB_RESOURCE: Record<SwTab, string> = {
   packages: 'sw-packages',
   releases: 'sw-releases',
   instances: 'sw-instances',
+  updates: 'sw-update-signals',
 };
 
 /** Total count per tab for the badges, ignoring the scope. Recounted on every tab switch, so adds and deletes show up. */
@@ -174,6 +181,7 @@ export default function SoftwareView() {
         {tab === 'packages' && <SwPackagesPanel scope={scope} onDrill={drill} />}
         {tab === 'releases' && <SwReleasesPanel scope={scope} onDrill={drill} />}
         {tab === 'instances' && <SwInstancesPanel scope={scope} onDrill={drill} />}
+        {tab === 'updates' && <SwUpdatesPanel />}
       </Box>
     </Box>
   );

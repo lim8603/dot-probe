@@ -54,6 +54,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config/sw-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /config/sw-update` — how long a robot held for a software update may
+         *     wait for an outcome before the fleet raises an alarm, with the accepted
+         *     range. Any access token reads.
+         */
+        get: operations["config_sw_update_get_doc"];
+        /**
+         * `PUT /config/sw-update` — set the software-update time limit. Administrator
+         *     and above only; saved to the fleet database first, then applied on the next
+         *     tick.
+         */
+        put: operations["config_sw_update_put_doc"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/missions/held": {
         parameters: {
             query?: never;
@@ -1087,6 +1113,41 @@ export interface components {
             place?: string | null;
         };
         /**
+         * @description `GET /config/sw-update` response (also what a successful `PUT` echoes): how
+         *     long a robot held for a software update may wait for an outcome before the
+         *     fleet raises an alarm, with the accepted range.
+         */
+        SwUpdateSettings: {
+            /**
+             * Format: int64
+             * @description The value a fleet runs with when none was saved, in minutes.
+             */
+            default_timeout_mins: number;
+            /**
+             * Format: int64
+             * @description Longest accepted value, in minutes.
+             */
+            max_timeout_mins: number;
+            /**
+             * Format: int64
+             * @description Shortest accepted value, in minutes.
+             */
+            min_timeout_mins: number;
+            /**
+             * Format: int64
+             * @description Minutes a held update may go without an outcome.
+             */
+            timeout_mins: number;
+        };
+        /** @description `PUT /config/sw-update` request body. */
+        SwUpdateSettingsUpdate: {
+            /**
+             * Format: int64
+             * @description New time limit in minutes, within the range the `GET` reports.
+             */
+            timeout_mins: number;
+        };
+        /**
          * @description One `(category, grade)` count within a day — the summary the console's
          *     severity chips fold client-side (`Alarm` category by severity).
          */
@@ -1449,6 +1510,92 @@ export interface operations {
                 content?: never;
             };
             /** @description Recording (and thus retention config) not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_sw_update_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The software-update time limit and its range, in minutes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwUpdateSettings"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config_sw_update_put_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwUpdateSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated settings (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwUpdateSettings"];
+                };
+            };
+            /** @description A value outside the range, or a malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not saved; nothing changed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet database is configured but not reached */
             503: {
                 headers: {
                     [name: string]: unknown;

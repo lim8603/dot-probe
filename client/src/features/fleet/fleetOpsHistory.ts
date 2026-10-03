@@ -1,4 +1,4 @@
-import type { CommsSettings, CommsUpdate, FleetEvent, RetentionSettings, RetentionUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
+import type { CommsSettings, CommsUpdate, FleetEvent, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineSummary, TimelineThroughput } from './fleetTypes';
 
 /**
  * Operations panel day history, the server source of the critical/warning/info counts and the
@@ -187,6 +187,48 @@ export async function putComms(base: string, token: string, body: CommsUpdate): 
     throw new Error(`comms:${response.status}`);
   }
   return (await response.json()) as CommsSettings;
+}
+
+/**
+ * `GET /config/sw-update`: how long a robot held for a software update may wait for an outcome,
+ * with the accepted range. Any signed-in role reads it.
+ *
+ * @throws With the status code on failure (`sw-update:401`); a refused connection has none.
+ */
+export async function getSwUpdate(base: string, token: string): Promise<SwUpdateSettings> {
+  const response = await fetch(`${base}/config/sw-update`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`sw-update:${response.status}`);
+  }
+  return (await response.json()) as SwUpdateSettings;
+}
+
+/**
+ * `PUT /config/sw-update`: saves the limit (Administrator and above). The fleet saves it to its
+ * database first, then judges by it from the next tick. Returns the updated settings.
+ *
+ * @throws With the status code on failure (403 = not permitted, 400 = out of range,
+ *   503 = the fleet database is not reached).
+ */
+export async function putSwUpdate(
+  base: string,
+  token: string,
+  body: SwUpdateSettingsUpdate,
+): Promise<SwUpdateSettings> {
+  const response = await fetch(`${base}/config/sw-update`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`sw-update:${response.status}`);
+  }
+  return (await response.json()) as SwUpdateSettings;
 }
 
 /** Today's alarm counts folded into critical, warning and info, as the chips show them. */

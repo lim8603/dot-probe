@@ -128,6 +128,7 @@ export {
   // Install state "crash loop" (icon-map `sync-problem`): a loop with an exclamation, apart from
   // the triangle of "unresponsive" and the single arrow of the "observe" button.
   SyncProblemOutlined as SyncProblem,
+  SystemUpdateAltOutlined as SystemUpdateAlt,
   // Background editor segment tool (icon-map `segment`): two endpoints and the line between,
   // distinct from the node `link`.
   TimelineOutlined as Timeline,

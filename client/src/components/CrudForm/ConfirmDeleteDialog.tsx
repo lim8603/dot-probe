@@ -17,11 +17,16 @@ export interface ConfirmDeleteDialogProps {
   onConfirm: () => void;
   onClose: () => void;
   deleting?: boolean;
+  /** Title, text, caption and confirm label for another irreversible action; delete's by default. */
+  title?: string;
+  message?: string;
+  caption?: string;
+  confirmLabel?: string;
 }
 
 /**
  * Delete confirmation dialog. A caption warns that the server may refuse for referential
- * integrity (409/422).
+ * integrity (409/422). Another irreversible action reuses it with its own wording.
  */
 export default function ConfirmDeleteDialog({
   open,
@@ -29,6 +34,10 @@ export default function ConfirmDeleteDialog({
   onConfirm,
   onClose,
   deleting = false,
+  title,
+  message,
+  caption,
+  confirmLabel,
 }: ConfirmDeleteDialogProps) {
   const { t } = useTranslation('common');
 
@@ -41,11 +50,11 @@ export default function ConfirmDeleteDialog({
 
   return (
     <Dialog open={open} onClose={deleting ? undefined : onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>{t('crud.deleteTitle')}</DialogTitle>
+      <DialogTitle>{title ?? t('crud.deleteTitle')}</DialogTitle>
       <DialogContent>
-        <Typography variant="body2">{t('crud.deleteMessage', { name: shownName })}</Typography>
+        <Typography variant="body2">{message ?? t('crud.deleteMessage', { name: shownName })}</Typography>
         <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-          {t('crud.deleteCaption')}
+          {caption ?? t('crud.deleteCaption')}
         </Typography>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -59,7 +68,7 @@ export default function ConfirmDeleteDialog({
           disabled={deleting}
           startIcon={deleting ? <CircularProgress size={14} color="inherit" /> : undefined}
         >
-          {t('action.delete')}
+          {confirmLabel ?? t('action.delete')}
         </Button>
       </DialogActions>
     </Dialog>
