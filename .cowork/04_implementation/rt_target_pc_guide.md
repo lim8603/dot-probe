@@ -339,7 +339,7 @@ ssh -t rtpc "sudo bash ~/src/dot-probe/deploy/rt-target/trace-latency.sh ~/rt-ba
 
 `probe-runtime` 은 실시간 스레드의 CPU 기본값을 커널 격리 CPU(`isolcpus`)에서 가져온다(TASK-195 P2).
 
-### 6-3. 격리 적용 📋
+### 6-3. 격리 적용 ✅
 
 스크립트 = [`deploy/rt-target/setup-2-isolate.sh`](../../deploy/rt-target/setup-2-isolate.sh). `rt-cpus.py` 의 답으로 부트 인자를 만들어 `/etc/default/grub.d/90-probe-realtime.cfg` 에 둔다(배포판의 `/etc/default/grub` 는 건드리지 않는다) → `update-grub`.
 
@@ -356,6 +356,8 @@ ssh -t rtpc "sudo reboot"
 | `irqaffinity=<잡무>` | 그 밖의 인터럽트 기본 배정을 잡무 CPU 로 |
 
 확인: `cat /sys/devices/system/cpu/isolated /sys/devices/system/cpu/nohz_full /proc/irq/default_smp_affinity`. 측정은 `measure-latency.sh` · `trace-latency.sh` 를 그대로 다시 돌린다 — 부하는 기본 배정이라 격리 CPU 에 올라가지 않고, 요약 표의 `iso` 열이 격리 CPU 를 `rt` 로 표시한다.
+
+**실측 (2026-10-03 11:50 재부팅).** `isolated` = `6-7,14-15` · `nohz_full` = `6-7,14-15` · IRQ 기본 배정 `3f3f`(CPU 0~5 · 8~13) · RT 커널 유지. 관찰: NVMe 의 CPU 별 큐 인터럽트(`nvme*q11` · `q12`)는 격리 CPU 15 에 남는다 — 드라이버가 CPU 마다 큐를 두는 구조라, 그 CPU 에서 디스크 I/O 를 내지 않으면 울리지 않는다. 격리 측정에서 확인한다(📋 다음 = 격리 측정).
 
 ### 6-4. 메모리 정책 적용 📋
 
