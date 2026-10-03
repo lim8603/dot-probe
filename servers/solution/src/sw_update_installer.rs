@@ -5,7 +5,7 @@
 //! `sw_update_signals`. This module picks the signal up and **runs `Stage` +
 //! `Install` on that robot's host agent** — the same calls as the install a
 //! person triggers through [`crate::entities::sw_operations`], with a different
-//! safety basis. Once installed, it tells the Fleet to release the hold.
+//! safety basis. Once the install settles, it tells the Fleet how it ended.
 //!
 //! # Why a worker (not inline in the handler)
 //!
@@ -27,8 +27,15 @@
 //!
 //! # Deliberate boundaries
 //!
-//! - **Releasing the hold is best-effort.** A Fleet that does not hear the
-//!   report keeps the robot held for a retry; the install stays recorded.
+//! - **Every outcome is owed to the Fleet until it answers.** The Fleet holds
+//!   the robot until it hears how the update ended, so `installed`, `failed` and
+//!   `abandoned` rows are sent again on every tick while `fleet_reported_at` is
+//!   NULL. An unreachable Fleet costs a resend, never a robot held with nobody
+//!   told. A Fleet that answers "nothing held" has heard it too: there is nothing
+//!   left for it to settle.
+//! - **A failed install waits for a person.** The Fleet keeps the robot held with
+//!   an alarm; a person installs again (the row goes back to `pending`) or gives
+//!   the update up (`abandoned`), see [`crate::entities::sw_update_signals`].
 //! - **The agent channel** is `sw_operations::connect`: TLS and client
 //!   certificates follow the environment's `probe_tls` client material, plaintext
 //!   when none is configured.
@@ -39,11 +46,13 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use probe_proto::agent as pb;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::entities::sw_operations;
+use crate::fleet_client::{UpdateOutcome, deliver_update_outcome};
 
 /// How often `pending` signals are scanned. A robot parking for an update is a
 /// rare event, so there is no reason to poll tightly — the next tick picks up
@@ -67,7 +76,7 @@ struct Signal {
 /// On start it first closes the `installing` rows a restart left behind — the
 /// process driving them is gone, so they would never move again (the same reason
 /// as ADR-028 §7). After that, every tick drains `pending` **until none is left**,
-/// oldest first.
+/// oldest first, then resends the outcomes the Fleet has not answered for.
 pub async fn run(pool: PgPool) {
     match reclaim_orphaned(&pool).await {
         Ok(0) => {}
@@ -81,6 +90,7 @@ pub async fn run(pool: PgPool) {
     loop {
         ticker.tick().await;
         while install_one_pending(&pool).await {}
+        report_unreported(&pool).await;
     }
 }
 
@@ -92,8 +102,7 @@ pub async fn install_one_pending(pool: &PgPool) -> bool {
 
 /// Claims and drives **this id's** signal if it is still pending. Unlike the
 /// worker's "oldest first", it targets one signal — so a test can drive its own
-/// signal without touching the pending rows of other suites sharing the ledger,
-/// and a future "retry this signal" action has a place to hook in.
+/// signal without touching the pending rows of other suites sharing the ledger.
 pub async fn install_signal(pool: &PgPool, id: Uuid) -> bool {
     drive_claimed(pool, claim_by_id(pool, id).await).await
 }
@@ -117,8 +126,9 @@ async fn drive_claimed(pool: &PgPool, claimed: Result<Option<Signal>, sqlx::Erro
 ///
 /// A row left `installing` means the process driving it died. It is not put back
 /// to `pending` for a retry: re-running an install without knowing how far the
-/// partial one got is less safe than **letting a person look and signal again**
-/// (the same verdict as `fail_orphaned_jobs`).
+/// partial one got is less safe than **letting a person look and install again**
+/// (the same verdict as `fail_orphaned_jobs`). The failure is owed to the Fleet
+/// like any other, so it raises the alarm that brings that person.
 ///
 /// # Errors
 ///
@@ -130,7 +140,8 @@ pub async fn reclaim_orphaned(pool: &PgPool) -> Result<u64, sqlx::Error> {
         "UPDATE sw_update_signals
             SET status = 'failed',
                 failure_reason = 'interrupted by a Solution restart mid-install',
-                completed_at = now()
+                completed_at = now(),
+                fleet_reported_at = NULL
           WHERE status = 'installing'",
     )
     .execute(pool)
@@ -173,48 +184,30 @@ async fn claim_by_id(pool: &PgPool, id: Uuid) -> Result<Option<Signal>, sqlx::Er
     .await
 }
 
-/// Drives one signal and settles its outcome in the ledger.
+/// Drives one signal, settles its outcome in the ledger and tells the Fleet.
 async fn process(pool: &PgPool, signal: Signal) {
     let id = signal.id;
-    match drive(pool, &signal).await {
+    let recorded = match drive(pool, &signal).await {
         Ok(()) => {
-            if let Err(err) = mark(pool, id, "installed", None).await {
-                tracing::error!(%err, %id, "installed a robot but could not record it");
-                return;
-            }
             tracing::info!(%id, robot = %signal.robot_serial, "software update installed");
-            // Close the loop: tell the Fleet to release the hold so the robot returns to
-            // the pool. Best-effort — the install stands recorded; a Fleet that does not
-            // hear this leaves the robot held for a retry, which is recoverable, not a
-            // reason to unwind.
-            match crate::fleet_client::report_software_update_installed(
-                pool,
-                &signal.robot_serial,
-                &signal.release_id,
-            )
-            .await
-            {
-                Ok(true) => {
-                    tracing::info!(robot = %signal.robot_serial, "fleet released the hold — robot returns");
-                }
-                Ok(false) => {
-                    tracing::warn!(robot = %signal.robot_serial, "fleet had no held update to release (or no fleet is configured)");
-                }
-                Err(err) => {
-                    tracing::warn!(%err, robot = %signal.robot_serial, "could not tell the fleet the update installed — the robot stays held until a retry");
-                }
-            }
+            mark(pool, id, "installed", None).await
         }
         Err(reason) => {
             tracing::warn!(%id, robot = %signal.robot_serial, %reason, "software update failed");
-            if let Err(err) = mark(pool, id, "failed", Some(&reason)).await {
-                tracing::error!(%err, %id, "an update install failed and the failure could not be recorded");
-            }
+            mark(pool, id, "failed", Some(&reason)).await
         }
+    };
+    if let Err(err) = recorded {
+        tracing::error!(%err, %id, "an update install settled but its outcome could not be recorded");
+        return;
     }
+    // Told at once so the robot is not held a tick longer than it must be; a
+    // Fleet that does not answer now hears it from the next tick.
+    report_outcome(pool, id).await;
 }
 
-/// Records a signal's outcome — `installed` without a reason, `failed` with one.
+/// Records a signal's outcome — `installed` without a reason, `failed` with one —
+/// as owed to the Fleet.
 async fn mark(
     pool: &PgPool,
     id: Uuid,
@@ -223,7 +216,8 @@ async fn mark(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE sw_update_signals
-            SET status = $2, failure_reason = $3, completed_at = now()
+            SET status = $2, failure_reason = $3, completed_at = now(),
+                fleet_reported_at = NULL
           WHERE id = $1",
     )
     .bind(id)
@@ -232,6 +226,114 @@ async fn mark(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// A settled outcome the Fleet has not answered for.
+#[derive(sqlx::FromRow)]
+struct Owed {
+    id: Uuid,
+    robot_serial: String,
+    release_id: String,
+    status: String,
+    failure_reason: Option<String>,
+    completed_at: Option<DateTime<Utc>>,
+}
+
+/// The columns and the condition every resend reads.
+const OWED: &str = "SELECT id, robot_serial, release_id, status, failure_reason, completed_at
+                      FROM sw_update_signals
+                     WHERE status IN ('installed', 'failed', 'abandoned')
+                       AND fleet_reported_at IS NULL";
+
+/// Sends every outcome the Fleet has not answered for, oldest first. Returns
+/// how many the Fleet answered. One step of the worker's tick.
+///
+/// A send that fails is only logged: the row stays owed and the next tick sends
+/// it again.
+pub async fn report_unreported(pool: &PgPool) -> usize {
+    let owed: Vec<Owed> =
+        match sqlx::query_as(&format!("{OWED} ORDER BY completed_at, signaled_at"))
+            .fetch_all(pool)
+            .await
+        {
+            Ok(owed) => owed,
+            Err(err) => {
+                tracing::error!(%err, "could not read the update outcomes owed to the fleet");
+                return 0;
+            }
+        };
+    let mut heard = 0;
+    for row in owed {
+        if deliver(pool, &row).await {
+            heard += 1;
+        }
+    }
+    heard
+}
+
+/// Sends **this id's** outcome if the Fleet has not answered for it yet; returns
+/// whether the Fleet answered now. Targets one row the way [`install_signal`]
+/// does, so a test can drive its own row without sending other suites' rows.
+pub async fn report_outcome(pool: &PgPool, id: Uuid) -> bool {
+    let owed: Option<Owed> = match sqlx::query_as(&format!("{OWED} AND id = $1"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(owed) => owed,
+        Err(err) => {
+            tracing::error!(%err, %id, "could not read an update outcome owed to the fleet");
+            return false;
+        }
+    };
+    match owed {
+        Some(row) => deliver(pool, &row).await,
+        None => false,
+    }
+}
+
+/// Sends one owed outcome and, once a Fleet answered, records that it was heard.
+///
+/// The record is conditional on the row still being the outcome that was sent
+/// (same status, same `completed_at`): a person may have installed again or
+/// given up while the send was in flight, and that newer outcome stays owed.
+async fn deliver(pool: &PgPool, row: &Owed) -> bool {
+    let outcome = match row.status.as_str() {
+        "installed" => UpdateOutcome::Installed,
+        "failed" => UpdateOutcome::Failed(row.failure_reason.as_deref().unwrap_or_default()),
+        "abandoned" => UpdateOutcome::Abandoned,
+        _ => return false,
+    };
+    let taken = match deliver_update_outcome(pool, &row.robot_serial, &row.release_id, outcome)
+        .await
+    {
+        Ok(Some(taken)) => taken,
+        Ok(None) => return false,
+        Err(err) => {
+            tracing::warn!(%err, id = %row.id, robot = %row.robot_serial, status = %row.status, "could not tell the fleet how a software update ended — sending again next tick");
+            return false;
+        }
+    };
+    if taken {
+        tracing::info!(id = %row.id, robot = %row.robot_serial, status = %row.status, "fleet took a software update's outcome in");
+    } else {
+        tracing::info!(id = %row.id, robot = %row.robot_serial, status = %row.status, "fleet held nothing for a software update's outcome");
+    }
+    if let Err(err) = sqlx::query(
+        "UPDATE sw_update_signals SET fleet_reported_at = now()
+          WHERE id = $1 AND status = $2 AND completed_at IS NOT DISTINCT FROM $3
+            AND fleet_reported_at IS NULL",
+    )
+    .bind(row.id)
+    .bind(&row.status)
+    .bind(row.completed_at)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(%err, id = %row.id, "the fleet answered for an update outcome but it could not be recorded");
+        return false;
+    }
+    true
 }
 
 /// Drives one signal into an actual install. `Ok` = the agent passed every

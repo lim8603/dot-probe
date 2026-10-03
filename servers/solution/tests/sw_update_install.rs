@@ -21,12 +21,25 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use probe_solution_server::sw_update_installer::{install_signal, reclaim_orphaned};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use axum::http::StatusCode;
+use probe_proto::agent as agent_pb;
+use probe_proto::agent::agent_control_service_server::{
+    AgentControlService, AgentControlServiceServer,
+};
+use probe_solution_server::sw_update_installer::{
+    install_signal, reclaim_orphaned, report_outcome, report_unreported,
+};
+use serde_json::{Value, json};
 use sqlx::PgPool;
+use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 mod common;
-use common::{fixture, name};
+use common::stand_in_fleet::{StandIn, Updates, spawn_fleet};
+use common::{Opts, fixture, name, request, role_token};
 
 /// Seeds one robot and returns `(instance_id, serial)`; a signal names the robot by serial.
 async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
@@ -191,6 +204,9 @@ async fn a_restart_closes_an_orphaned_install() {
         return; // TEST_DATABASE_URL unset — skip.
     };
     let pool = fx.pool.clone();
+    // The reclaim closes every `installing` row, so it waits for the tests that
+    // hold one open.
+    let _turn = FLEET.lock().await;
 
     // A signal that was driving an install just before the restart is a row left in
     // `installing`. The process driving it died, so it never moves again.
@@ -218,4 +234,483 @@ async fn a_restart_closes_an_orphaned_install() {
             .contains("interrupted by a Solution restart"),
         "the reason names the restart so an operator does not read it as a real install failure"
     );
+}
+
+// --- outcomes owed to the fleet, and a person's two ways out ------------------
+
+/// Every running fleet hears every update outcome, so two tests with fleets up at
+/// once would answer for each other's rows. The tests that run a fleet take turns.
+static FLEET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+type Progress<T> = Pin<Box<dyn tokio_stream::Stream<Item = Result<T, Status>> + Send>>;
+
+/// A host agent that stages anything and installs it, or fails the install
+/// while `fail` is set.
+#[derive(Clone, Default)]
+struct FakeAgent {
+    fail: Arc<Mutex<bool>>,
+}
+
+#[tonic::async_trait]
+impl AgentControlService for FakeAgent {
+    type StageStream = Progress<agent_pb::TransferProgress>;
+    type InstallStream = Progress<agent_pb::InstallProgress>;
+    type RollbackStream = Progress<agent_pb::InstallProgress>;
+    type ExecStream = Progress<agent_pb::ExecOutput>;
+
+    async fn stage(
+        &self,
+        _: Request<agent_pb::StageCommand>,
+    ) -> Result<Response<Self::StageStream>, Status> {
+        Ok(Response::new(Box::pin(tokio_stream::iter(Vec::new()))))
+    }
+    async fn install(
+        &self,
+        _: Request<agent_pb::InstallCommand>,
+    ) -> Result<Response<Self::InstallStream>, Status> {
+        let state = if *self.fail.lock().unwrap() {
+            agent_pb::InstallState::InstallFailed
+        } else {
+            agent_pb::InstallState::InstallCompleted
+        };
+        let frame = agent_pb::InstallProgress {
+            state: state as i32,
+            message: "post script exited 3, rolled back".to_owned(),
+            ..Default::default()
+        };
+        Ok(Response::new(Box::pin(tokio_stream::iter(vec![Ok(frame)]))))
+    }
+    async fn exec(
+        &self,
+        _: Request<agent_pb::ExecCommand>,
+    ) -> Result<Response<Self::ExecStream>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn get_status(
+        &self,
+        _: Request<agent_pb::GetStatusRequest>,
+    ) -> Result<Response<agent_pb::AgentStatus>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn get_host_info(
+        &self,
+        _: Request<agent_pb::GetHostInfoRequest>,
+    ) -> Result<Response<agent_pb::HostInfo>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn control(
+        &self,
+        _: Request<agent_pb::ControlCommand>,
+    ) -> Result<Response<agent_pb::ControlAck>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn rollback(
+        &self,
+        _: Request<agent_pb::RollbackCommand>,
+    ) -> Result<Response<Self::RollbackStream>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn configure(
+        &self,
+        _: Request<agent_pb::ConfigureCommand>,
+    ) -> Result<Response<agent_pb::ControlAck>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn read_clock(
+        &self,
+        _: Request<agent_pb::ReadClockRequest>,
+    ) -> Result<Response<agent_pb::ClockReading>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn enroll(
+        &self,
+        _: Request<agent_pb::EnrollRequest>,
+    ) -> Result<Response<agent_pb::EnrollReply>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn leave(
+        &self,
+        _: Request<agent_pb::LeaveRequest>,
+    ) -> Result<Response<agent_pb::ControlAck>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn set_time_role(
+        &self,
+        _: Request<agent_pb::TimeRoleRequest>,
+    ) -> Result<Response<agent_pb::TimeReply>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn resync_time(
+        &self,
+        _: Request<agent_pb::ResyncTimeRequest>,
+    ) -> Result<Response<agent_pb::TimeReply>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn get_time_status(
+        &self,
+        _: Request<agent_pb::GetTimeStatusRequest>,
+    ) -> Result<Response<agent_pb::TimeReply>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+}
+
+/// The fake agent on a free port, and its address.
+async fn spawn_agent() -> (FakeAgent, String) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let fake = FakeAgent::default();
+    let service = AgentControlServiceServer::new(fake.clone());
+    tokio::spawn(async move {
+        let _ = tonic::transport::Server::builder()
+            .add_service(service)
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
+            .await;
+    });
+    (fake, address)
+}
+
+/// A robot that runs v1 of a package through a host agent at `agent`, and the
+/// v2 release to update it to: `(robot_id, serial, v2_release_id)`.
+async fn robot_on_agent(pool: &PgPool, agent: &str) -> (Uuid, String, String) {
+    let (robot_id, serial) = seed_robot(pool).await;
+    let package_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'robot') RETURNING id",
+    )
+    .bind(name("family"))
+    .fetch_one(pool)
+    .await
+    .expect("seed package");
+    let (_, v1_artifact) = seed_release(pool, package_id, "1.0.0").await;
+    let (v2_release, _) = seed_release(pool, package_id, "2.0.0").await;
+    sqlx::query(
+        "INSERT INTO sw_instances
+            (artifact_id, host_name, host_address, host_kind, robot_instance_id, agent_id, state)
+         VALUES ($1, $2, $3, 'Robot', $4, $5, 'Running')",
+    )
+    .bind(v1_artifact)
+    .bind(name("host"))
+    .bind(agent)
+    .bind(robot_id)
+    .bind(name("agt"))
+    .execute(pool)
+    .await
+    .expect("seed the robot's host agent instance");
+    (robot_id, serial, v2_release.to_string())
+}
+
+/// Stops every solution this suite left running, so only the fleet a test starts
+/// answers for its rows.
+async fn stop_suite_fleets(pool: &PgPool) {
+    sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE name LIKE $1")
+        .bind(format!("t-{}-%", common::SUITE))
+        .execute(pool)
+        .await
+        .expect("stop the suite's solutions");
+}
+
+/// A running solution whose fleet is a stand-in, answering updates as `updates`.
+async fn running_fleet(pool: &PgPool, updates: Updates) -> StandIn {
+    stop_suite_fleets(pool).await;
+    let map_id: Uuid = sqlx::query_scalar("INSERT INTO maps (name) VALUES ($1) RETURNING id")
+        .bind(name("map"))
+        .fetch_one(pool)
+        .await
+        .expect("seed map");
+    let (fleet, url) = spawn_fleet().await;
+    fleet.updates(updates);
+    let install = common::seed_sw_instance(pool, "fleet").await;
+    sqlx::query("UPDATE sw_instances SET service_url = $2 WHERE id = $1")
+        .bind(install)
+        .bind(&url)
+        .execute(pool)
+        .await
+        .expect("fleet install");
+    sqlx::query(
+        "INSERT INTO solutions (name, map_id, robot_assignments, state, fleet_sw_instance_id)
+         VALUES ($1, $2, '[]', 'Running(Live)', $3)",
+    )
+    .bind(name("sol"))
+    .bind(map_id)
+    .bind(install)
+    .execute(pool)
+    .await
+    .expect("running solution");
+    fleet
+}
+
+/// `(status, failure_reason, fleet answered)` of one signal.
+async fn delivery(pool: &PgPool, id: Uuid) -> (String, Option<String>, bool) {
+    sqlx::query_as(
+        "SELECT status, failure_reason, fleet_reported_at IS NOT NULL
+           FROM sw_update_signals WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .expect("read signal delivery")
+}
+
+/// The outcomes the fleet heard about this robot.
+fn heard_for(fleet: &StandIn, serial: &str) -> Vec<String> {
+    fleet
+        .outcomes()
+        .into_iter()
+        .filter(|h| h.contains(&format!(" {serial} ")))
+        .collect()
+}
+
+/// `POST /sw-update-signals/{id}/{action}` as `token`.
+async fn act(fx: &common::Fixture, token: &str, id: Uuid, action: &str) -> (StatusCode, Value) {
+    let reply = request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/sw-update-signals/{id}/{action}"),
+        None,
+        Opts {
+            token: Some(token),
+            ..Opts::default()
+        },
+    )
+    .await;
+    (reply.status, reply.body)
+}
+
+#[tokio::test]
+async fn a_failed_install_tells_the_fleet_why() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Holds).await;
+    let (agent, address) = spawn_agent().await;
+    *agent.fail.lock().unwrap() = true;
+    let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+    let id = seed_signal(&pool, &serial, robot_id, &release).await;
+
+    assert!(install_signal(&pool, id).await);
+
+    let (status, reason, reported) = delivery(&pool, id).await;
+    assert_eq!(status, "failed");
+    let reason = reason.expect("a failure records why");
+    assert!(reason.contains("rolled back"), "{reason}");
+    assert!(
+        reported,
+        "the fleet answered, so the failure is no longer owed"
+    );
+    assert_eq!(
+        heard_for(&fleet, &serial),
+        vec![format!("settled {serial} {release} FAILED {reason}")],
+        "the fleet hears FAILED with the reason, once"
+    );
+    assert!(
+        !report_outcome(&pool, id).await,
+        "an outcome the fleet answered for is not sent again"
+    );
+    stop_suite_fleets(&pool).await;
+}
+
+#[tokio::test]
+async fn an_outcome_the_fleet_missed_is_sent_by_the_next_tick() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Down).await;
+    let (robot_id, serial) = seed_robot(&pool).await;
+    let id = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
+
+    // The fleet is down when the install fails: the failure stays owed.
+    assert!(install_signal(&pool, id).await);
+    let (status, _, reported) = delivery(&pool, id).await;
+    assert_eq!(status, "failed");
+    assert!(!reported, "an unreachable fleet did not hear the failure");
+    assert!(!report_outcome(&pool, id).await);
+    assert!(
+        !delivery(&pool, id).await.2,
+        "still owed while the fleet is down"
+    );
+
+    // The fleet comes back: one worker step sends what it missed.
+    fleet.updates(Updates::Holds);
+    report_unreported(&pool).await;
+    assert!(
+        delivery(&pool, id).await.2,
+        "the fleet answered for the failure"
+    );
+    let heard = heard_for(&fleet, &serial);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(
+        heard[0].starts_with(&format!("settled {serial} not-a-release FAILED ")),
+        "{heard:?}"
+    );
+
+    // No fleet at all is not an answer either.
+    stop_suite_fleets(&pool).await;
+    sqlx::query("UPDATE sw_update_signals SET fleet_reported_at = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    report_outcome(&pool, id).await;
+    // Other suites may have a fleet running; only with none is the row sure to stay owed.
+    let running: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM solutions WHERE state LIKE 'Running%'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    if running == 0 {
+        assert!(
+            !delivery(&pool, id).await.2,
+            "with no fleet the outcome stays owed"
+        );
+    }
+}
+
+#[tokio::test]
+async fn install_again_puts_a_failed_update_back_and_installs_it() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Holds).await;
+    let (agent, address) = spawn_agent().await;
+    *agent.fail.lock().unwrap() = true;
+    let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+    let id = seed_signal(&pool, &serial, robot_id, &release).await;
+    assert!(install_signal(&pool, id).await);
+    assert_eq!(delivery(&pool, id).await.0, "failed");
+
+    // A Manager runs the line but does not install on hosts.
+    let manager = role_token(&fx, "manager", "Manager").await;
+    let (status, body) = act(&fx, &manager, id, "retry").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        delivery(&pool, id).await.0,
+        "failed",
+        "a refused retry changes nothing"
+    );
+
+    let admin = role_token(&fx, "admin", "Administrator").await;
+    let (status, body) = act(&fx, &admin, id, "retry").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], json!("pending"), "{body}");
+    assert_eq!(body["failure_reason"], json!(null), "{body}");
+    assert_eq!(body["completed_at"], json!(null), "{body}");
+    assert_eq!(body["fleet_reported_at"], json!(null), "{body}");
+    assert_eq!(body["release_version"], json!("2.0.0"), "{body}");
+
+    // Only a failed update is installed again.
+    let (status, body) = act(&fx, &admin, id, "retry").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // The worker picks it up again; this time the agent installs it.
+    *agent.fail.lock().unwrap() = false;
+    assert!(
+        install_signal(&pool, id).await,
+        "the pending row is claimed again"
+    );
+    let (status, reason, reported) = delivery(&pool, id).await;
+    assert_eq!(status, "installed");
+    assert_eq!(reason, None);
+    assert!(reported, "the fleet answered for the install");
+    let heard = heard_for(&fleet, &serial);
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0].starts_with(&format!("settled {serial} {release} FAILED ")));
+    assert_eq!(heard[1], format!("installed {serial} {release}"));
+
+    // The history shows it, newest first, to every role.
+    let operator = role_token(&fx, "operator", "Operator").await;
+    let reply = request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-update-signals?filter[robot_instance_id]={robot_id}"),
+        None,
+        Opts {
+            token: Some(&operator),
+            ..Opts::default()
+        },
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["total"], json!(1), "{}", reply.body);
+    let row = &reply.body["items"][0];
+    assert_eq!(row["id"], json!(id.to_string()));
+    assert_eq!(row["status"], json!("installed"));
+    assert!(row["package_name"].is_string(), "{row}");
+    assert!(row["fleet_reported_at"].is_string(), "{row}");
+    stop_suite_fleets(&pool).await;
+}
+
+#[tokio::test]
+async fn giving_up_tells_the_fleet_and_spares_an_install_in_progress() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Holds).await;
+    let (robot_id, serial) = seed_robot(&pool).await;
+    let manager = role_token(&fx, "manager", "Manager").await;
+    let admin = role_token(&fx, "admin", "Administrator").await;
+
+    // A waiting update is given up: closed, and the fleet hears ABANDONED.
+    let waiting = seed_signal(&pool, &serial, robot_id, "rel-waiting").await;
+    let (status, _) = act(&fx, &manager, waiting, "abandon").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = act(&fx, &admin, waiting, "abandon").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], json!("abandoned"), "{body}");
+    assert!(body["completed_at"].is_string(), "{body}");
+    assert_eq!(
+        body["fleet_reported_at"],
+        json!(null),
+        "owed until the worker sends it"
+    );
+    assert!(report_outcome(&pool, waiting).await, "the worker sends it");
+    assert_eq!(
+        heard_for(&fleet, &serial),
+        vec![format!("settled {serial} rel-waiting ABANDONED ")]
+    );
+    let (status, _) = act(&fx, &admin, waiting, "abandon").await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "an abandoned update is closed"
+    );
+    let (status, _) = act(&fx, &admin, waiting, "retry").await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "an abandoned update is not installed again"
+    );
+
+    // A failed update is given up too.
+    let failed = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
+    assert!(install_signal(&pool, failed).await);
+    let (status, body) = act(&fx, &admin, failed, "abandon").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(delivery(&pool, failed).await.0, "abandoned");
+
+    // An install in progress is neither given up nor started again.
+    let installing = seed_signal(&pool, &serial, robot_id, "rel-installing").await;
+    sqlx::query(
+        "UPDATE sw_update_signals SET status = 'installing', attempted_at = now() WHERE id = $1",
+    )
+    .bind(installing)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = act(&fx, &admin, installing, "abandon").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, _) = act(&fx, &admin, installing, "retry").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(delivery(&pool, installing).await.0, "installing");
+
+    // An unknown update is 404, after the gate.
+    let (status, _) = act(&fx, &admin, Uuid::new_v4(), "abandon").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    stop_suite_fleets(&pool).await;
 }

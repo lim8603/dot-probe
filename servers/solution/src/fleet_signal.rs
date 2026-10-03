@@ -5,7 +5,7 @@
 //! in its ledger — files, manifests and installation stay owned by the Solution.
 //! This surface only records: a signal becomes a `sw_update_signals` row.
 //! [`crate::sw_update_installer`] picks the row up, runs Stage/Install, and tells
-//! the Fleet to release the hold once installed.
+//! the Fleet how the update ended.
 //!
 //! It lives on **a different port from the agent surface (27420)** — its
 //! audience is the Fleet, not the agent. Serial → robot resolution happens here;
@@ -141,20 +141,13 @@ impl FleetSignalService for FleetSignal {
             }));
         };
 
-        sqlx::query(
-            "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id)
-             VALUES ($1, $2, $3)",
-        )
-        .bind(serial)
-        .bind(instance_id)
-        .bind(release_id)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| Status::internal(format!("could not record the readiness signal: {e}")))?;
-
+        let taken = take_signal(&self.pool, serial, instance_id, release_id)
+            .await
+            .map_err(|e| Status::internal(format!("could not record the readiness signal: {e}")))?;
         tracing::info!(
             robot = %serial,
             release = %release_id,
+            ?taken,
             "fleet signalled a robot ready for a software update"
         );
 
@@ -164,4 +157,82 @@ impl FleetSignalService for FleetSignal {
             reason: String::new(),
         }))
     }
+}
+
+/// What a readiness signal did to the ledger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    /// A new update: a new `pending` row.
+    New,
+    /// The update is already in hand (waiting, installing, or its outcome still
+    /// owed to the Fleet); nothing changes.
+    InHand,
+    /// The Fleet forgot a failure it had answered for (it restarted): the
+    /// failure is owed again.
+    FailureOwedAgain,
+}
+
+/// Records a readiness signal once per update.
+///
+/// The Fleet repeats the signal until it hears the update's outcome, and again
+/// after a restart, so the same (robot, release) arrives many times for one
+/// update. The latest row of the pair decides:
+///
+/// - `pending` or `installing`: the install is under way.
+/// - settled with the outcome still owed to the Fleet: the worker is sending it.
+/// - `failed` and already answered for: the Fleet restarted and forgot it, so
+///   the failure is owed again; a second install is a person's call.
+/// - `installed` or `abandoned` and answered for: that update is over, so this
+///   is a new one.
+///
+/// A transaction-scoped advisory lock on the pair keeps two concurrent signals
+/// from both deciding "new".
+async fn take_signal(
+    pool: &PgPool,
+    serial: &str,
+    instance_id: uuid::Uuid,
+    release_id: &str,
+) -> Result<Taken, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || ' ' || $2, 0))")
+        .bind(instance_id.to_string())
+        .bind(release_id)
+        .execute(&mut *tx)
+        .await?;
+    let latest: Option<(uuid::Uuid, String, bool)> = sqlx::query_as(
+        "SELECT id, status, fleet_reported_at IS NOT NULL
+           FROM sw_update_signals
+          WHERE robot_instance_id = $1 AND release_id = $2
+          ORDER BY signaled_at DESC, id DESC
+          LIMIT 1",
+    )
+    .bind(instance_id)
+    .bind(release_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let taken = match latest {
+        Some((_, status, _)) if status == "pending" || status == "installing" => Taken::InHand,
+        Some((_, _, false)) => Taken::InHand,
+        Some((id, status, true)) if status == "failed" => {
+            sqlx::query("UPDATE sw_update_signals SET fleet_reported_at = NULL WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            Taken::FailureOwedAgain
+        }
+        _ => {
+            sqlx::query(
+                "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id)
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(serial)
+            .bind(instance_id)
+            .bind(release_id)
+            .execute(&mut *tx)
+            .await?;
+            Taken::New
+        }
+    };
+    tx.commit().await?;
+    Ok(taken)
 }

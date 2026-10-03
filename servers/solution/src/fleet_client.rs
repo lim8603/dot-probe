@@ -21,7 +21,8 @@ use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
     ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride, OverrideSet,
     PayloadDeadline, PayloadDeadlineSet, RobotConfig, RobotRoster, ShutdownFleetRequest,
-    SoftwareUpdateInstalledRequest, StopMode, SyncFleetRequest, sync_fleet_request::Snapshot,
+    SoftwareUpdateInstalledRequest, SoftwareUpdateOutcome, SoftwareUpdateSettledRequest, StopMode,
+    SyncFleetRequest, sync_fleet_request::Snapshot,
 };
 use probe_proto::order::{OrderStep, StepKind};
 use serde_json::Value;
@@ -561,15 +562,24 @@ fn fits_the_fleet(request: &InitFleetRequest, limit: usize) -> Result<(), String
     ))
 }
 
+/// How a software update ended, as the Solution tells the fleet that holds the
+/// robot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateOutcome<'a> {
+    /// The install succeeded: the fleet releases the hold.
+    Installed,
+    /// The install failed, for this reason: the fleet keeps the robot held and
+    /// raises an alarm for a person.
+    Failed(&'a str),
+    /// A person gave the update up: the fleet fails the update order and
+    /// returns the robot.
+    Abandoned,
+}
+
 /// Tell the fleet a robot's software update is installed, so it releases the
 /// hold and the robot returns to the assignment pool — the reverse of the
 /// readiness signal, riding the same channel the Solution already uses for
 /// `InitFleet` (the fleet is already this client's peer).
-///
-/// **Best-effort.** The install already succeeded and its `sw_update_signals`
-/// row stands at `installed`; an unreachable fleet leaves the robot held for a
-/// retry, it is not a reason to unwind a done install. So no fleet configured is
-/// `Ok(false)`, not an error.
 ///
 /// `Ok(true)` = the fleet released a held update; `Ok(false)` = nothing was held
 /// to close (a stale/duplicate report) or no fleet is configured. `Err` = the
@@ -582,41 +592,111 @@ pub async fn report_software_update_installed(
     robot_serial: &str,
     release_id: &str,
 ) -> Result<bool, String> {
+    deliver_update_outcome(pool, robot_serial, release_id, UpdateOutcome::Installed)
+        .await
+        .map(|answer| answer.unwrap_or(false))
+}
+
+/// Tell the fleet a robot's software update ended short of an install: it
+/// failed (`SOFTWARE_UPDATE_OUTCOME_FAILED`, with the reason) or a person gave
+/// it up (`SOFTWARE_UPDATE_OUTCOME_ABANDONED`).
+///
+/// `Ok(true)` = the fleet held the robot for this release and took the outcome
+/// in; `Ok(false)` = nothing was held for the pair, or no fleet is configured.
+/// `Err` = the fleet was unreachable or refused the call.
+///
+/// # Errors
+/// The fleet's message when it is unreachable or the call fails.
+pub async fn report_software_update_settled(
+    pool: &PgPool,
+    robot_serial: &str,
+    release_id: &str,
+    outcome: SoftwareUpdateOutcome,
+    reason: &str,
+) -> Result<bool, String> {
+    let outcome = match outcome {
+        SoftwareUpdateOutcome::Failed => UpdateOutcome::Failed(reason),
+        SoftwareUpdateOutcome::Abandoned => UpdateOutcome::Abandoned,
+        SoftwareUpdateOutcome::Unspecified => {
+            return Err("a software-update outcome must be FAILED or ABANDONED".to_owned());
+        }
+    };
+    deliver_update_outcome(pool, robot_serial, release_id, outcome)
+        .await
+        .map(|answer| answer.unwrap_or(false))
+}
+
+/// Sends a software update's outcome to every running fleet.
+///
+/// Only the fleet that holds the robot has anything to settle; the others answer
+/// that nothing was held. So the outcome counts as heard once one fleet takes it
+/// in, or once every fleet answered at all; while a fleet that might hold the
+/// robot is out of reach, it is not.
+///
+/// `Ok(Some(true))` = a fleet took the outcome in; `Ok(Some(false))` = every
+/// fleet answered and none held the pair; `Ok(None)` = no running solution has a
+/// fleet, so nobody heard it.
+///
+/// # Errors
+/// The fleets' messages when none took the outcome in and at least one was
+/// unreachable or refused the call.
+pub async fn deliver_update_outcome(
+    pool: &PgPool,
+    robot_serial: &str,
+    release_id: &str,
+    outcome: UpdateOutcome<'_>,
+) -> Result<Option<bool>, String> {
     let fleets = running_fleets(pool).await?;
     if fleets.is_empty() {
-        tracing::warn!(
+        tracing::debug!(
             robot = %robot_serial,
-            "no running solution has a fleet to reach — a software update installed but no \
-             fleet was told to release the robot's hold"
+            ?outcome,
+            "no running solution has a fleet to reach — a software update's outcome waits for one"
         );
-        return Ok(false);
+        return Ok(None);
     }
-    // Only the fleet that holds the robot has anything to release; the others
-    // answer that nothing was held.
-    let mut released = false;
+    let mut taken = false;
     let mut failures = Vec::new();
     for endpoint in fleets {
         let answer = match connect(&endpoint).await {
-            Ok(mut client) => client
-                .software_update_installed(SoftwareUpdateInstalledRequest {
-                    envelope: None,
-                    robot_serial: robot_serial.to_owned(),
-                    release_id: release_id.to_owned(),
-                })
-                .await
-                .map(tonic::Response::into_inner)
-                .map_err(|e| format!("fleet refused the completion loopback: {}", e.message())),
+            Ok(mut client) => match outcome {
+                UpdateOutcome::Installed => client
+                    .software_update_installed(SoftwareUpdateInstalledRequest {
+                        envelope: None,
+                        robot_serial: robot_serial.to_owned(),
+                        release_id: release_id.to_owned(),
+                    })
+                    .await
+                    .map(|r| r.into_inner().released),
+                UpdateOutcome::Failed(_) | UpdateOutcome::Abandoned => {
+                    let (code, reason) = match outcome {
+                        UpdateOutcome::Failed(reason) => (SoftwareUpdateOutcome::Failed, reason),
+                        _ => (SoftwareUpdateOutcome::Abandoned, ""),
+                    };
+                    client
+                        .software_update_settled(SoftwareUpdateSettledRequest {
+                            envelope: None,
+                            robot_serial: robot_serial.to_owned(),
+                            release_id: release_id.to_owned(),
+                            outcome: code.into(),
+                            reason: reason.to_owned(),
+                        })
+                        .await
+                        .map(|r| r.into_inner().settled)
+                }
+            }
+            .map_err(|e| format!("fleet refused the software-update outcome: {}", e.message())),
             Err(e) => Err(e),
         };
         match answer {
-            Ok(response) => released |= response.released,
+            Ok(took) => taken |= took,
             Err(e) => failures.push(e),
         }
     }
-    if !released && !failures.is_empty() {
+    if !taken && !failures.is_empty() {
         return Err(failures.join("; "));
     }
-    Ok(released)
+    Ok(Some(taken))
 }
 
 /// The distinct fleets of the running solutions.

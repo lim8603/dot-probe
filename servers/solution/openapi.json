@@ -4848,6 +4848,90 @@
           }
         }
       },
+      "SwUpdateSignal": {
+        "type": "object",
+        "description": "One software update the Fleet handed over; one-to-one with the columns of the\n`sw_update_signals_list` view.",
+        "required": [
+          "id",
+          "robot_serial",
+          "robot_instance_id",
+          "release_id",
+          "status",
+          "signaled_at"
+        ],
+        "properties": {
+          "attempted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When an install last started."
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the update settled as `installed`, `failed` or `abandoned`."
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the install failed; set only while `failed`."
+          },
+          "fleet_reported_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the Fleet answered for the outcome; `null` while it is still owed and\nthe worker keeps sending it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "package_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The release's package; `null` when the release id names no release."
+          },
+          "release_id": {
+            "type": "string",
+            "description": "The release the Fleet asked the robot to run, as the Fleet sent it."
+          },
+          "release_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The release's version; `null` when the release id names no release."
+          },
+          "robot_instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "robot_serial": {
+            "type": "string",
+            "description": "The serial the Fleet named the robot by."
+          },
+          "signaled_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the Fleet signalled the robot ready."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `installing`, `installed`, `failed` or `abandoned`."
+          }
+        }
+      },
       "SwapPayloadType": {
         "type": "object",
         "description": "`PUT /payload-instances/{id}/type` body.",

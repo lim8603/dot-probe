@@ -20,8 +20,8 @@ use crate::entities::{
     fleet_pairs, gate_catalog, host_clocks, job_templates, map_versions, maps, organizations,
     overlays, payload_instances, payloads, promotion_gates, protocols, reference_sheet,
     robot_instances, robot_models, settings, simulation_jobs, solution_overrides, solutions,
-    sw_instances, sw_operations, sw_packages, sw_releases, users, work_instruction_packs,
-    world_packs,
+    sw_instances, sw_operations, sw_packages, sw_releases, sw_update_signals, users,
+    work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -173,6 +173,7 @@ use crate::entities::{
         sw_operations::ControlRequest,
         sw_operations::RestartOptionRequest,
         sw_operations::InstallRequest,
+        sw_update_signals::SwUpdateSignal,
         // Discovery and approval. A `ToSchema` type left unregistered here would push
         // the client into mirroring it by hand — the kind of drift the generated
         // types exist to prevent.

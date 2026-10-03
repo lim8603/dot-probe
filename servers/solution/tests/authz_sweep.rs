@@ -87,6 +87,13 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         Tier::Administrator,
     ),
     ("POST", "/host-clocks/sync", Tier::Administrator),
+    // A person's two ways out of a failed software update: host installs.
+    ("POST", "/sw-update-signals/{id}/retry", Tier::Administrator),
+    (
+        "POST",
+        "/sw-update-signals/{id}/abandon",
+        Tier::Administrator,
+    ),
     ("POST", "/fleet-pairs", Tier::Administrator),
     ("DELETE", "/fleet-pairs/{id}", Tier::Administrator),
     // Tells the pair's host agents to rewind their databases: the same rung as the pair.

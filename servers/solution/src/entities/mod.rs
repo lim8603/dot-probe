@@ -36,6 +36,7 @@ pub mod sw_instances;
 pub mod sw_operations;
 pub mod sw_packages;
 pub mod sw_releases;
+pub mod sw_update_signals;
 pub mod users;
 pub mod work_instruction_packs;
 pub mod world_ir;

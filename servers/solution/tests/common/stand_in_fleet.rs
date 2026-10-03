@@ -20,11 +20,24 @@ pub enum Answer {
     Refuses,
 }
 
+/// How the stand-in answers a software update's outcome.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code, reason = "each test binary uses some of the modes")]
+pub enum Updates {
+    /// The transport gives up, and nothing is noted. The default, so a
+    /// stand-in left running by another test never answers for an update.
+    #[default]
+    Down,
+    /// The fleet holds every robot it is told about and takes the outcome in.
+    Holds,
+}
+
 /// A fleet that answers every call and notes which solution it was for.
 #[derive(Clone, Default)]
 pub struct StandIn {
     heard: Arc<Mutex<Vec<String>>>,
     answer: Arc<Mutex<Answer>>,
+    updates: Arc<Mutex<Updates>>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -36,6 +49,29 @@ impl StandIn {
     /// Change how `SyncFleet` is answered from now on.
     pub fn answer(&self, answer: Answer) {
         *self.answer.lock().unwrap() = answer;
+    }
+
+    /// Change how software-update outcomes are answered from now on.
+    pub fn updates(&self, updates: Updates) {
+        *self.updates.lock().unwrap() = updates;
+    }
+
+    /// The software-update outcomes heard, as `installed <serial> <release>` or
+    /// `settled <serial> <release> <FAILED|ABANDONED> <reason>`.
+    pub fn outcomes(&self) -> Vec<String> {
+        self.heard()
+            .into_iter()
+            .filter(|h| h.starts_with("installed ") || h.starts_with("settled "))
+            .collect()
+    }
+
+    /// Notes one outcome unless the fleet is [`Updates::Down`]; whether it was heard.
+    fn take_update(&self, note: String) -> bool {
+        if *self.updates.lock().unwrap() == Updates::Down {
+            return false;
+        }
+        self.heard.lock().unwrap().push(note);
+        true
     }
 
     fn note(&self, what: &str, solution: &str) {
@@ -137,9 +173,41 @@ impl FleetService for StandIn {
 
     async fn software_update_installed(
         &self,
-        _request: Request<pb::SoftwareUpdateInstalledRequest>,
+        request: Request<pb::SoftwareUpdateInstalledRequest>,
     ) -> Result<Response<pb::SoftwareUpdateInstalledResponse>, Status> {
-        Err(Status::unimplemented("stand-in"))
+        let r = request.into_inner();
+        if !self.take_update(format!("installed {} {}", r.robot_serial, r.release_id)) {
+            return Err(Status::unavailable("stand-in fleet is down"));
+        }
+        Ok(Response::new(pb::SoftwareUpdateInstalledResponse {
+            envelope: None,
+            released: true,
+            reason: String::new(),
+        }))
+    }
+
+    async fn software_update_settled(
+        &self,
+        request: Request<pb::SoftwareUpdateSettledRequest>,
+    ) -> Result<Response<pb::SoftwareUpdateSettledResponse>, Status> {
+        let r = request.into_inner();
+        let outcome = match r.outcome() {
+            pb::SoftwareUpdateOutcome::Failed => "FAILED",
+            pb::SoftwareUpdateOutcome::Abandoned => "ABANDONED",
+            pb::SoftwareUpdateOutcome::Unspecified => "UNSPECIFIED",
+        };
+        let note = format!(
+            "settled {} {} {outcome} {}",
+            r.robot_serial, r.release_id, r.reason
+        );
+        if !self.take_update(note) {
+            return Err(Status::unavailable("stand-in fleet is down"));
+        }
+        Ok(Response::new(pb::SoftwareUpdateSettledResponse {
+            envelope: None,
+            settled: true,
+            reason: String::new(),
+        }))
     }
 }
 
