@@ -27,7 +27,7 @@
 - 상태를 가진 쪽(서비스 제공자)이 **세션을 연다**: 소비자가 `OpenSession` 을 부르면 제공자가 세션 번호(UUID)를 발행하고 「지금 세션」으로 기억한다. 새 세션은 앞 세션을 닫는다.
 - 그 뒤 소비자의 모든 요청은 `envelope.session_id` 에 그 번호를 싣는다. 제공자는 **지금 세션과 같은 번호만** 받는다(크기 비교가 아니라 같은가). 다르면 처리하지 않고 `FAILED_PRECONDITION`(사유 `stale_session`)으로 거절한다 — 소비자는 이것을 전달 완료가 아니라 거절로 기록한다.
 - 세션은 정지 · 인계 · 제공자 재시작으로 끝난다. 재시작한 제공자는 세션을 모르므로 모든 요청을 거절하고, 소비자는 다시 연다(관제 부팅 때의 인계 요청이 이미 그 계기다).
-- **첫 적용 = Solution → 관제 `FleetService`**: `OpenSession` → `InitFleet` → `SyncFleet` · `ShutdownFleet`. 세션을 여는 조건(서비스 중인 다른 솔루션 · 정지 정리 중)은 지금 `InitFleet` 의 입장 판정을 그대로 옮긴다. 반대 방향(관제 → Solution `FleetSignal`)과 다른 서비스는 그 코드를 손볼 때 옮긴다.
+- **첫 적용 = Solution → 관제 `FleetService`**: `OpenSession` → `InitFleet` → `SyncFleet`(모든 스코프) · `ShutdownFleet`. 세션 판정 대상은 **서비스 상태를 바꾸는 이 셋**이다. SW 업데이트 결과(`SoftwareUpdateInstalled` · `SoftwareUpdateSettled`)는 hold 에 묶인 티켓(D3)으로 가리므로 세션으로 거절하지 않는다 — 관제 재시작 직후에도 결과가 인계를 기다리지 않고 닿는다. 세션을 여는 조건(정지 정리 중이면 거절)은 지금 `InitFleet` 의 입장 판정(`ready_for_service`)을 그대로 옮긴다. 반대 방향(관제 → Solution `FleetSignal`)과 다른 서비스는 그 코드를 손볼 때 옮긴다.
 
 ### D2. 세션에 기대는 조작은 사전에 막는다
 - 세션이 열리고 시작 처리(`InitFleet`)가 끝나기 전에는 그 세션에 기대는 사람의 조작을 **화면과 서버가 함께 막는다.** 첫 대상 = 운영 오버라이드: 서버는 「실행 중 + 시작 처리 완료」가 아닌 솔루션의 쓰기를 거절하고, 화면은 「관제 준비를 기다리는 중」 사유로 비활성으로 둔다. Solution 은 실행 중이 아닌 솔루션의 상태를 관제에 보내지 않는다.
