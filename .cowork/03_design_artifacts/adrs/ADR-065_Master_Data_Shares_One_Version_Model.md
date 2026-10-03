@@ -75,6 +75,15 @@
 TASK-177 S0 넷 공통 버전 행 `{version, published_at, published_by, origin, referenced_by}` · 디자인 B 판 버전 탭 「설명」 칸 → 「출처」 칸 · 되돌리기 다이얼로그 설명 두 줄 → 확인.
 **대체** — #189 구현 답 「복원 설명 = 사람이 적은 한 줄만 저장」은 이 개정으로 무효.
 
+## Amendment 2 (2026-10-03 #243, TASK-199 S8 · 감사 H14 · 이월 B85) — **런타임은 핀을 따른다**
+
+결정 5 · 「핀한 솔루션은 움직이지 않는다」는 기록에만 있었다 — 관제는 선언 · 핀 · 솔루션과 무관하게 **모든 작업양식의 head** 를 받았고, 작업양식 저장이 곧바로 라이브에 흘렀다. Master 결정(#243): 「런타임이 핀을 따른다 · 핀 버전은 승격 때 head 자동 고정」 · 「초안은 선언한 것만」.
+
+1. **관제가 받는 작업양식 = 그 솔루션이 돌 것.** `InitFleet` · `SyncFleet(JobTemplates)` 가 솔루션마다 보낸다 — 라이브 · 은퇴 = 핀의 스냅샷(`job_template_versions`), 초안 = 선언한 작업양식의 head. 시뮬레이션에서 돈 것이 승격 뒤 라이브가 돌 것과 같다(선언 안 한 작업양식의 주문은 시뮬레이션에서도 `UnknownJobTemplate`).
+2. 작업양식 저장의 재동기화는 그대로 돌고, 라이브는 같은 집합을 받아 관제가 `applied = false` 로 답한다.
+3. 게이트의 작업양식 판정도 같은 집합을 읽는다 — 롤백(은퇴 솔루션)은 head 가 아니라 핀의 스냅샷.
+4. 핀 버전을 손으로 고르기 · 「최신으로 올리기」는 결과 절의 후속 후보 그대로다.
+
 ## 구현 표기 (2026-09-07 #192, TASK-177 S0)
 
 - **0053** = 결정 1·7·8 + Amendment 1 의 서버 실물: `protocol_versions.created_by/restored_from` · `work_instruction_versions`(계열 → 머리 + 스냅샷 이관 · 승인 축 DROP) · `job_template_versions` · `solutions.work_instruction_pins/job_template_pins` · 뷰 6(`*_rows` · `*_version_rows` = 발행자 이름 + 그 버전을 핀한 비초안 솔루션 수).

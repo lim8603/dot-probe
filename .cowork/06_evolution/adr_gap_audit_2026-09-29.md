@@ -21,16 +21,16 @@
 | H10 | 015 §9 「우선순위 변경 → Allocation 에서 재배정」 | `OrderSpec.priority` 저장 | 할당이 우선순위를 안 읽음 · 변경 RPC 없음 | `ports/probe-orchestration/src/scheduler.rs:9-32` · `fleet_core.rs:2182, 5342` · `proto/order.proto:12-23` | 없음(B11 종결 때 「급한 것은 강제 우선순위로」라 적었으나 읽는 곳 없음) | |
 | H11 | 048 §2 · §4 「설치 → 배차 재개」 · 「실패 시 롤백 후 보고」 | 설치 성공 → `SoftwareUpdateInstalled` 로 hold 해제 | 설치 실패를 Fleet 에 안 알림(RPC 칸 없음) · 준비 · 완료 신호 1회뿐 · `sw_update_signals` 화면 없음 · hold 시한 · 알람 없음 | `servers/solution/src/sw_update_installer.rs:200-213` · `servers/fleet/src/bin/serve.rs:1619-1653` · `fleet_core.rs:3683-3687` · `proto/fleet.proto:31-55` | 없음 | ✅ #242 TASK-199 S7 · ADR-048 Am.6 |
 | H12 | 077 ③ ⑦ 「쓰기 실패는 재시도 · 경보」 · 「DB 없으면 FleetNotReady, 헬스 · 배너」 | 백오프 재시도 · 접수 거절 | 경보가 `tracing::warn` 뿐 · 알람 코드 · `/status` · 배너 없음 · 거절이 사유 코드가 아닌 UNAVAILABLE | `ledger_outbox.rs:606-617, 668-684` · `wire.rs:1064-1079` · `serve.rs:1590-1593` | 없음 | #232 조각 1 로 틱 로그(보류 전환)만 생김 — 알람은 남음 |
-| H13 | 067 D2 「라이브의 world_pack_hash 는 항상 있다」 × 075 예외 · 강제 승격 | 조립 성공 시 팩 저장 | `route_connected` 예외 → 조립 `skipped` → 통과, `background_assembles` 예외 · 강제 승격이면 팩 없이 라이브. 첫 승격이면 hash NULL. Fleet 은 빈 월드를 받으면 돌던 월드 유지 | `solutions.rs:1749-1755, 2287-2295, 2370` · `fleet_client.rs:467-477` · `servers/fleet/src/serve.rs:2126-2136` | 없음 | |
-| H14 | 065 D1 · D5 「핀한 솔루션은 움직이지 않는다」 · 020 §4 무음 전파 없음 | 핀 기록 · 게이트 · 삭제 409 | 기동 때 작업양식 head 전송 · 작업양식 저장 즉시 라이브 Fleet 재동기화 · 작업지시서 핀 런타임 소비자 0 | `fleet_client.rs:646-659, 688-718, 830-840` · `job_templates.rs:317, 359, 393, 476` | 부분 B85(기동 경로만) | |
+| H13 | 067 D2 「라이브의 world_pack_hash 는 항상 있다」 × 075 예외 · 강제 승격 | 조립 성공 시 팩 저장 | `route_connected` 예외 → 조립 `skipped` → 통과, `background_assembles` 예외 · 강제 승격이면 팩 없이 라이브. 첫 승격이면 hash NULL. Fleet 은 빈 월드를 받으면 돌던 월드 유지 | `solutions.rs:1749-1755, 2287-2295, 2370` · `fleet_client.rs:467-477` · `servers/fleet/src/serve.rs:2126-2136` | 없음 | ✅ #243 TASK-199 S8 · ADR-020 Am.(#243) |
+| H14 | 065 D1 · D5 「핀한 솔루션은 움직이지 않는다」 · 020 §4 무음 전파 없음 | 핀 기록 · 게이트 · 삭제 409 | 기동 때 작업양식 head 전송 · 작업양식 저장 즉시 라이브 Fleet 재동기화 · 작업지시서 핀 런타임 소비자 0 | `fleet_client.rs:646-659, 688-718, 830-840` · `job_templates.rs:317, 359, 393, 476` | 부분 B85(기동 경로만) | ✅ #243 TASK-199 S8 · ADR-065 Am.2 |
 | H15 | 051 범위 밖 「교통 상태는 런타임이 다시 세운다」 | 경로는 dispatch 때만 | 재시작 뒤 되찾은 주행 로봇에 route 가 없어 구역 요청 · Pause 대상이 아님 | `fleet_core.rs:4240, 4107-4113` | 없음(TASK-170 메모뿐, Done) | ✅ #242 TASK-199 S6 · ADR-051 Am.3 |
 
 추가로 묶음 조사에서 영향 높음으로 나온 것:
 
 | # | ADR · 조항 | 빠진 가지 | 근거 | 이월 |
 |---|---|---|---|---|
-| H16 | 020 §3 「롤백 = 직전 번들 재활성화」 | 롤백 때 월드팩을 되살리지 않고 **현재** 설비 포트로 새로 조립 · 옛 해시와 대조 없음 · 게이트도 현재 기준정보로 판정 | `solutions.rs:2291-2294, 2370, 685-697, 2074-2077` · `overlays.rs:1155-1176` | 없음 |
-| H17 | 020 Am.B47 「라이브는 자기가 얼린 SW 판을 든다」 | `sw_release_pins` 를 런타임에 읽는 곳 없음 — 라이브의 관제 설치본이 다른 판으로 바뀌어도 대조 없음 | `solutions.rs:2372` · `sw_releases.rs:309` · 설치 · 업데이트 경로에 `solutions` 참조 0 | 없음 |
+| H16 | 020 §3 「롤백 = 직전 번들 재활성화」 | 롤백 때 월드팩을 되살리지 않고 **현재** 설비 포트로 새로 조립 · 옛 해시와 대조 없음 · 게이트도 현재 기준정보로 판정 | `solutions.rs:2291-2294, 2370, 685-697, 2074-2077` · `overlays.rs:1155-1176` | 없음 | ✅ #243 TASK-199 S8 · ADR-020 Am.(#243) |
+| H17 | 020 Am.B47 「라이브는 자기가 얼린 SW 판을 든다」 | `sw_release_pins` 를 런타임에 읽는 곳 없음 — 라이브의 관제 설치본이 다른 판으로 바뀌어도 대조 없음 | `solutions.rs:2372` · `sw_releases.rs:309` · 설치 · 업데이트 경로에 `solutions` 참조 0 | 없음 | ✅ #243 TASK-199 S8 — 경고(`fleet_sw_drift`) · 막지는 않음 |
 | H18 | 061 D4 · 063 D6 「초과 = 출력 클리어 + FAULT + `PIO_TIMEOUT` + 자동 리셋 · 재시도」 | 설비 규약 **실행 구동 전체가 없음** — Fleet 은 `direct_comm` 을 읽지 않고 IR 에 규약 버전 없음 · `PIO_TIMEOUT` 알람 코드 없음 | `world_ir.rs:268-280` · `fleet_core.rs:5764, 5791` · `protocols.rs:105` · `proto/fleet.proto` | 없음(TASK-174 「후행」 칸뿐) |
 | H19 | 068 결정 6 · Am.2 「오버라이드 전달 실패는 사유와 함께 경고」 | 전달 1회 · 실패는 warn 로그뿐 · 재시도 없음 · 수동 `sync-fleet` 도 오버라이드를 안 보냄 · 화면은 Solution DB 기준이라 어긋남이 안 보임 | `fleet_client.rs:887-904` · `solutions.rs:1143-1181` · `solution_overrides.rs:174-181` · `FleetMap.tsx:235` | 없음 |
 
@@ -85,7 +85,7 @@
 | 066 결과 「꺼진 칸의 임무 배정 제외」 | Fleet 은 `payload_slots` 를 안 읽음 | `servers/fleet` 에 `payload_slots` 0건 | 없음 |
 | 020 §4 「Run Bundle = … + 상시 규칙(`OrderPattern`)」 | 라이브용 상시 규칙 엔터티 · 화면 없음 | `OrderPattern` 검색 0건 | 없음 |
 | 020 §4 「Draft · Live 모두 번들이라 재현 균일」 | 초안은 월드를 안 보냄 — 관제에 남은 다른 월드 위에서 시뮬레이션 | `fleet_client.rs:467-476, 512-519` | 없음 |
-| 020 §3 · 071 「검증 + 전환 원자」 | 검증이 트랜잭션 밖 · 전환 UPDATE 에 `version` 조건 · 행 잠금 없음 — 사이에 들어온 초안 편집이 검증 없이 라이브(코드 읽기만) | `solutions.rs:2253-2276, 2367-2377` | 없음 |
+| 020 §3 · 071 「검증 + 전환 원자」 | 검증이 트랜잭션 밖 · 전환 UPDATE 에 `version` 조건 · 행 잠금 없음 — 사이에 들어온 초안 편집이 검증 없이 라이브(코드 읽기만) | `solutions.rs:2253-2276, 2367-2377` | 없음 — ✅ #243 TASK-199 S8(`version` 조건) |
 | 068 결정 6 재시작 복원 | 부팅 월드가 있는 Fleet 은 인계 기한이 지나면 오버라이드가 빈 채로 영업 | `runtime.rs:1130-1142` · `bin/serve.rs:1437-1446, 2055-2121` | 없음 |
 | 065 작업지시서 핀 | 런타임 소비 0 · Fleet `FetchWorkInstructionPack` unimplemented | `servers/fleet/src/serve.rs:2594-2601` | 없음(B85 는 작업양식만) |
 
