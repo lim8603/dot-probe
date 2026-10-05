@@ -411,6 +411,22 @@ SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈�
 - 확정되면 결정할 것: TPM 을 BIOS 에서 끄기 vs BIOS 는 켜 두고 리눅스가 TPM 을 난수 발생기로 쓰지 않게 막기(보안 부팅 · 디스크 암호화에 TPM 을 쓸 여지가 남는다) — Master 결정 · 로봇 설치 스크립트로.
 - 다음 BIOS 후보(TPM 이 아니었을 때) = 팬 모드(자동 → 고정) → BIOS Hot-Plug Support → 전원 모드.
 
+### 6-6. 시험이 끝나면 — 정리와 재부팅 ✅
+
+측정이 끝나면 PC 를 측정 전 상태로 돌려놓는다. 조용한 상태(`quiet-for-measure.sh`)는 데스크톱을 끄고 perf 계수를 열어 둔 채라 그대로 두면 다음 사용자가 화면 없이 PC 를 만나고, 시험용 작업 사본 · 복사본이 다음 동기화와 섞인다.
+
+| 할 일 | 명령(Windows PowerShell) | 남기는 것 |
+|---|---|---|
+| 남은 측정 프로세스 확인 | `ssh rtpc 'pgrep -a -f "cyclictest\|stress-ng\|perf \|watch-stalls\|measure-latency"'` — 아무것도 안 찍혀야 한다 | — |
+| 홈에 복사한 스크립트 지우기 · 작업 사본을 `develop` 으로 · 끝난 시험 브랜치 지우기 | `ssh rtpc "rm ~/<복사한 스크립트>.sh; cd ~/src/dot-probe && git checkout develop && git branch -D pulse/<끝난 작업>"` | 진행 중인 `pulse/*` 브랜치 |
+| 재부팅 — 조용한 상태 · perf 허용이 풀린다 | `ssh -t rtpc "sudo reboot"` | — |
+| 확인 | `ssh rtpc 'systemctl is-active display-manager; cat /proc/sys/kernel/perf_event_paranoid; uname -r; cat /sys/devices/system/cpu/isolated; swapon --show'` — `active` · `4` · `*-realtime` · `6-7,14-15` · `zram0` | — |
+
+- **남기는 것**: `~/rt-baseline/`(판정의 원자료 — §0-4 · §6 표의 근거) · `/data/build/target`(빌드 캐시 · 시험 잔여물 아님).
+- AI 세션은 PC 에 쓰는 원격 명령을 자동 권한이 막는다 — 정리 명령은 Master 가 실행하고, AI 는 읽기로 확인한다.
+
+**실측 (2026-10-05 19:43 재부팅).** 복사본 스크립트 2 개 삭제 · 작업 사본 `develop` · `pulse/task-195` 삭제 → 확인: 데스크톱 `active` · paranoid `4` · `7.0.0-38-realtime` · 격리 `6-7,14-15` · zram 4 G · TPM 장치 없음 · 실패한 서비스 없음.
+
 ---
 
 ## 7. 소스 배치와 동기화 ✅
