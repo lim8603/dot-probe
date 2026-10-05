@@ -421,6 +421,42 @@ impl RobotProcess {
         }
     }
 
+    /// Runs the operating switch (automatic, manual, maintenance) on its own thread. The
+    /// control loop reads the position every tick; until the first read the mode is
+    /// unknown and a moving robot stops. From then on the software switch is refused, and
+    /// the safety thread raises `OPERATING_SWITCH_COMM_LOSS` when the switch stays silent
+    /// for [`DEVICE_STALE_MS`]. Returns the device's index in the device manager.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when an operating switch is already attached or the
+    /// safety thread watches as many devices as it can.
+    pub fn attach_operating_switch<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + probe_device::OperatingSwitchPort + Send + 'static,
+    {
+        let inputs = self
+            .safety_handle
+            .as_ref()
+            .map(|safety| safety.inputs.clone())
+            .ok_or_else(|| RuntimeError::DeviceFeed("the safety thread is gone".into()))?;
+        if !inputs.fit_switch() {
+            return Err(RuntimeError::DeviceFeed(
+                "an operating switch is already attached".into(),
+            ));
+        }
+        let index = self
+            .device_manager
+            .add_publishing(driver, config, move |switch: &mut D| {
+                inputs.store_switch(switch.position());
+            });
+        self.watch_device(index, probe_robot::alarm::codes::OPERATING_SWITCH_COMM_LOSS)?;
+        Ok(index)
+    }
+
     /// Attach a manual-control joystick, spawning its dedicated RT thread.
     ///
     /// Optional and post-spawn — mirrors how connectable devices are added
@@ -1517,6 +1553,174 @@ mod tests {
             .attach_safety_scanner(scanner, scanner_task())
             .unwrap_err();
         assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
+        process.shutdown().await.unwrap();
+    }
+
+    /// An operating switch on a device thread, turned by the test, silent when told.
+    struct TestSwitch {
+        inner: probe_device::StubOperatingSwitch,
+        turned: std::sync::Arc<std::sync::Mutex<Option<probe_device::SwitchPosition>>>,
+        silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        connected: bool,
+    }
+
+    impl DeviceInfo for TestSwitch {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestSwitch {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            let position = *self.turned.lock().unwrap();
+            self.inner.set_position(position);
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestSwitch {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::OperatingSwitchPort for TestSwitch {
+        fn position(&self) -> Option<probe_device::SwitchPosition> {
+            self.inner.position()
+        }
+    }
+
+    async fn start_driving(process: &RobotProcess) {
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let mut duty = process.async_handle.duty_rx.clone();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        process
+            .send_command(ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_software_switch_halts_a_moving_robot_and_automatic_resumes_its_task() {
+        use probe_device::SwitchPosition;
+
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        start_driving(&process).await;
+        assert!(speed_until(&process, |v| v > 1.0).await, "drives");
+        let task = process.async_handle.duty_rx.borrow().task;
+
+        process
+            .async_handle
+            .set_operating_switch(SwitchPosition::Manual)
+            .unwrap();
+        assert!(speed_until(&process, |v| v < 1e-9).await, "halts");
+        let duty = *process.async_handle.duty_rx.borrow();
+        assert_eq!(duty.run, probe_robot::RobotRunState::Navigating);
+        assert_eq!(duty.task, task, "the task is kept");
+
+        process
+            .async_handle
+            .set_operating_switch(SwitchPosition::Automatic)
+            .unwrap();
+        assert!(speed_until(&process, |v| v > 1.0).await, "goes on");
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fitted_switch_sets_the_mode_and_refuses_the_software_switch() {
+        use probe_device::SwitchPosition;
+        use probe_robot::alarm::codes;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let turned = std::sync::Arc::new(std::sync::Mutex::new(Some(SwitchPosition::Automatic)));
+        let silent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let switch = |turned, silent| TestSwitch {
+            inner: probe_device::StubOperatingSwitch::new("mode", None),
+            turned,
+            silent,
+            connected: false,
+        };
+        process
+            .attach_operating_switch(switch(turned.clone(), silent.clone()), bms_task())
+            .unwrap();
+        assert!(
+            process
+                .attach_operating_switch(switch(turned.clone(), silent.clone()), bms_task())
+                .is_err(),
+            "one operating switch"
+        );
+        assert_eq!(
+            process
+                .async_handle
+                .set_operating_switch(SwitchPosition::Manual),
+            Err(crate::SwitchFitted),
+            "the switch on the robot wins"
+        );
+
+        start_driving(&process).await;
+        assert!(
+            speed_until(&process, |v| v > 1.0).await,
+            "drives on automatic"
+        );
+
+        *turned.lock().unwrap() = Some(SwitchPosition::Maintenance);
+        assert!(
+            speed_until(&process, |v| v < 1e-9).await,
+            "halts on maintenance"
+        );
+        *turned.lock().unwrap() = Some(SwitchPosition::Automatic);
+        assert!(speed_until(&process, |v| v > 1.0).await, "goes on");
+
+        silent.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::OPERATING_SWITCH_COMM_LOSS)).await);
         process.shutdown().await.unwrap();
     }
 

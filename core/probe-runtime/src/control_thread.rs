@@ -260,11 +260,12 @@ pub struct ControlThreadHandle {
     pub link: Option<ControlLink>,
     /// The manual-input slot — it **exists before any joystick does**.
     ///
-    /// A joystick is attached after start-up (`RobotProcess::attach_joystick`),
-    /// but the control loop reads this every tick, so the slot is created up
-    /// front and the joystick thread attached later writes into the same one.
-    /// Without a joystick it stays neutral (`active == false`) and the mode does
-    /// not move.
+    /// A joystick is attached after start-up (`RobotProcess::attach_joystick`), so the
+    /// slot is created up front and the joystick thread attached later writes into the
+    /// same one. Without a joystick it stays neutral (`active == false`). The joystick
+    /// never changes the mode, and its input counts only while the operating switch is
+    /// on manual ([`RobotRuntime::accepts_manual_input`]); the control loop does not
+    /// drive by it yet.
     pub manual_input: SharedJoystickState,
     /// The writer for [`manual_input`](Self::manual_input), until a joystick
     /// thread takes it.
@@ -407,12 +408,8 @@ pub fn spawn(
     // Spawn control thread
     let hb = heartbeat.clone();
     let ctrl_shutdown = shutdown.clone();
-    // The loop reads the manual-input slot from the start, even though a
-    // joystick attaches later.
+    // The manual-input slot exists from the start, even though a joystick attaches later.
     let (manual_writer, manual_input) = crate::joystick_thread::joystick_channel();
-    let ctrl_manual = manual_input
-        .subscribe()
-        .expect("the joystick channel has a reader slot for the control loop");
 
     let join = thread::Builder::new()
         .name("probe-control".into())
@@ -430,7 +427,6 @@ pub fn spawn(
                 nav_rx,
                 per_rx,
                 nav_goal_tx,
-                ctrl_manual,
                 pose_timeout_ms,
             );
         })
@@ -530,7 +526,6 @@ fn control_loop(
     mut nav_rx: WatchReceiver<NavigationOutput>,
     mut per_rx: WatchReceiver<PerceptionOutput>,
     mut nav_goal_tx: rtrb::Producer<NavGoalCommand>,
-    mut manual_input: crate::joystick_thread::JoystickReader,
     pose_timeout_ms: Option<u64>,
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms);
@@ -560,7 +555,7 @@ fn control_loop(
             //
             //    The mode is the top axis of every decision, so this tick's commands
             //    must not be handled without it.
-            runtime.set_teleop_engaged(manual_input.is_active());
+            runtime.set_mode(safety_inputs.operating_mode());
 
             // 1. Process pending commands, handing each one's events over before the
             //    next, so the pending buffer holds one command's events at most.
@@ -1063,21 +1058,18 @@ mod tests {
         handle.join().unwrap();
     }
 
-    /// Guards the **wiring** between teleop and the runtime's mode, end to end.
-    /// Both halves can work on their own while nothing connects them, leaving
-    /// the runtime believing it is automatic and idle while a person drives.
-    ///
-    /// Setting `active` in the shared slot must move the mode on the next tick,
-    /// and releasing it must move it back.
+    /// The operating switch sets the mode, read every tick; a held joystick does not.
     #[test]
-    fn a_held_deadman_moves_the_runtime_into_manual_mode() {
+    fn the_operating_switch_moves_the_mode_and_the_joystick_does_not() {
         use crate::joystick_thread::JoystickCommand;
+        use probe_device::SwitchPosition;
 
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let safety_inputs = std::sync::Arc::new(safety_inputs);
         let mut handle = spawn(
             test_config(),
-            std::sync::Arc::new(safety_inputs),
+            safety_inputs.clone(),
             safety_feeds,
             crate::thread::health_channel().1,
             shutdown.clone(),
@@ -1096,14 +1088,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        // Nobody holding the controls: the mode does not move.
-        std::thread::sleep(std::time::Duration::from_millis(80));
-        assert!(
-            drain_modes(&mut handle).is_empty(),
-            "the mode must not move while no joystick is held"
-        );
-
-        // Held: a person presses the deadman.
+        // A person holds the joystick's enable button: the mode does not move.
         let mut writer = handle.manual_writer.take().expect("writer not taken");
         writer.set(JoystickCommand {
             active: true,
@@ -1111,16 +1096,22 @@ mod tests {
         });
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(
-            drain_modes(&mut handle).contains(&probe_robot::RobotModeState::Manual),
-            "a held deadman must put the runtime into manual"
+            drain_modes(&mut handle).is_empty(),
+            "the joystick never changes the mode"
         );
 
-        // Released: back to the previous mode.
-        writer.set(JoystickCommand::NEUTRAL);
+        // The switch is turned to manual, then back to automatic.
+        assert!(safety_inputs.set_software_switch(SwitchPosition::Manual));
         std::thread::sleep(std::time::Duration::from_millis(120));
-        assert!(
-            drain_modes(&mut handle).contains(&probe_robot::RobotModeState::Automatic),
-            "releasing must restore the previous mode"
+        assert_eq!(
+            drain_modes(&mut handle),
+            [probe_robot::RobotModeState::Manual]
+        );
+        assert!(safety_inputs.set_software_switch(SwitchPosition::Automatic));
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        assert_eq!(
+            drain_modes(&mut handle),
+            [probe_robot::RobotModeState::Automatic]
         );
 
         shutdown.trigger();

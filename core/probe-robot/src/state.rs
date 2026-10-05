@@ -162,6 +162,17 @@ impl RobotModeState {
     pub const fn is_automatic(self) -> bool {
         matches!(self, Self::Automatic)
     }
+
+    /// The mode an operating switch selects; `Unknown` when it gives no position.
+    #[must_use]
+    pub const fn from_switch(position: Option<probe_device::SwitchPosition>) -> Self {
+        match position {
+            Some(probe_device::SwitchPosition::Automatic) => Self::Automatic,
+            Some(probe_device::SwitchPosition::Manual) => Self::Manual,
+            Some(probe_device::SwitchPosition::Maintenance) => Self::Maintenance,
+            None => Self::Unknown,
+        }
+    }
 }
 
 impl std::fmt::Display for RobotModeState {

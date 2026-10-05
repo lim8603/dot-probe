@@ -167,7 +167,7 @@ mod tests {
         caps.add(capability::NAVIGATION);
         let mut rt = RobotRuntime::new(RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps));
         rt.initialize().unwrap();
-        rt.set_teleop_engaged(true);
+        rt.set_mode(probe_robot::RobotModeState::Manual);
 
         assert!(!rt.can_dispatch());
         assert!(!mode_to_fleet(rt.mode()).is_automatic());
