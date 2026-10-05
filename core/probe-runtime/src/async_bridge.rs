@@ -16,7 +16,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
 
-use crate::control_thread::{ControlCommand, ControlLink, MotionSample};
+use crate::control_thread::{ControlCommand, ControlLink, DutySample, MotionSample};
 use crate::safety_thread::SafetyInputs;
 
 /// Configuration for the async bridge.
@@ -50,6 +50,8 @@ pub struct AsyncHandle {
     /// Watch every alarm raised as of the latest tick. The alarm events can be
     /// lost to a lagging subscriber or a full queue; this cannot.
     pub alarms_rx: watch::Receiver<ActiveAlarms>,
+    /// Watch what the robot is doing: run and fault axes and the task it holds.
+    pub duty_rx: watch::Receiver<DutySample>,
 }
 
 /// The bridge has shut down.
@@ -102,6 +104,7 @@ pub struct AsyncBridge {
     event_broadcast_tx: broadcast::Sender<RuntimeEvent>,
     async_motion_tx: watch::Sender<MotionSample>,
     async_alarms_tx: watch::Sender<ActiveAlarms>,
+    async_duty_tx: watch::Sender<DutySample>,
 }
 
 /// Spawn the async bridge.
@@ -120,6 +123,7 @@ pub fn spawn(
         broadcast::channel::<RuntimeEvent>(config.event_capacity);
     let (async_motion_tx, async_motion_rx) = watch::channel(MotionSample::REST);
     let (async_alarms_tx, async_alarms_rx) = watch::channel(ActiveAlarms::NONE);
+    let (async_duty_tx, async_duty_rx) = watch::channel(DutySample::START);
 
     let bridge = AsyncBridge {
         config,
@@ -129,6 +133,7 @@ pub fn spawn(
         event_broadcast_tx,
         async_motion_tx,
         async_alarms_tx,
+        async_duty_tx,
     };
 
     tokio::spawn(bridge_task(bridge, shutdown));
@@ -139,6 +144,7 @@ pub fn spawn(
         event_rx: event_broadcast_rx,
         motion_rx: async_motion_rx,
         alarms_rx: async_alarms_rx,
+        duty_rx: async_duty_rx,
     }
 }
 
@@ -177,6 +183,13 @@ async fn bridge_task(mut bridge: AsyncBridge, shutdown: crate::thread::ShutdownS
                     bridge.async_alarms_tx.send_if_modified(|held| {
                         let changed = held != alarms;
                         *held = *alarms;
+                        changed
+                    });
+                }
+                if let Some(duty) = bridge.link.duty.latest() {
+                    bridge.async_duty_tx.send_if_modified(|held| {
+                        let changed = held != duty;
+                        *held = *duty;
                         changed
                     });
                 }
@@ -345,6 +358,31 @@ mod tests {
         let motion = *handle.motion_rx.borrow();
         assert!((motion.pose.x - 3.0).abs() < 1e-9);
         assert!((motion.speed - 0.5).abs() < 1e-9);
+
+        shutdown.trigger();
+    }
+
+    #[tokio::test]
+    async fn bridge_publishes_duty() {
+        let (link, mut ends) = control_link();
+        let shutdown = crate::thread::ShutdownSignal::new();
+        let handle = spawn(
+            AsyncBridgeConfig::default(),
+            link,
+            inputs(),
+            shutdown.clone(),
+        );
+        assert_eq!(*handle.duty_rx.borrow(), DutySample::START);
+
+        let duty = DutySample {
+            run: probe_robot::RobotRunState::Navigating,
+            fault: probe_robot::RobotFaultState::None,
+            task: Some(uuid::Uuid::new_v4()),
+        };
+        ends.duty.send_latest(duty);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert_eq!(*handle.duty_rx.borrow(), duty);
 
         shutdown.trigger();
     }

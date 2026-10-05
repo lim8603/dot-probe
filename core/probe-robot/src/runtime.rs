@@ -260,6 +260,12 @@ impl RobotRuntime {
         self.fault
     }
 
+    /// The task the robot holds, from its start until it completes, fails or is stopped.
+    #[must_use]
+    pub fn current_task(&self) -> Option<Uuid> {
+        self.current_task_id
+    }
+
     /// Returns whether the robot can accept work. This is the single decision.
     ///
     /// An allow condition, not a deny-list, so a value added to a `#[non_exhaustive]` axis

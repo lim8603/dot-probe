@@ -402,6 +402,12 @@ impl AttachmentRuntimeHandle {
         self.mode.get()
     }
 
+    /// The published mode itself, for a reader that outlives a borrow of this handle.
+    #[must_use]
+    pub fn shared_mode(&self) -> SharedRuntimeMode {
+        self.mode.clone()
+    }
+
     /// Heartbeat counter, advanced once per cycle.
     #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {

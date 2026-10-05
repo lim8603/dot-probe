@@ -16,6 +16,8 @@ use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
 use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::{Pose, Waypoint};
+use probe_robot::{RobotFaultState, RobotRunState};
+use uuid::Uuid;
 
 use crate::joystick_thread::SharedJoystickState;
 use crate::thread::{HealthReader, Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
@@ -127,6 +129,26 @@ pub struct MotionSample {
     pub speed: f64,
 }
 
+/// What the robot is doing, published every control tick next to [`MotionSample`]. The
+/// state change events say when an axis moved and can be lost to a lagging subscriber;
+/// this says what holds now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DutySample {
+    pub run: RobotRunState,
+    pub fault: RobotFaultState,
+    /// The task the runtime holds, if any.
+    pub task: Option<Uuid>,
+}
+
+impl DutySample {
+    /// Starting up, no fault, no task: the value before the first tick.
+    pub const START: Self = Self {
+        run: RobotRunState::Initializing,
+        fault: RobotFaultState::None,
+        task: None,
+    };
+}
+
 impl MotionSample {
     /// At the origin, standing still: the value before the first tick.
     pub const REST: Self = Self {
@@ -150,6 +172,7 @@ pub struct ControlLink {
     /// changed; this says what holds now, so an event lost to a full queue is
     /// made good on the next read.
     pub alarms: WatchReceiver<ActiveAlarms>,
+    pub duty: WatchReceiver<DutySample>,
     retired: rtrb::Consumer<Vec<Waypoint>>,
 }
 
@@ -166,6 +189,7 @@ pub(crate) struct LoopEnds {
     pub(crate) events: rtrb::Producer<RuntimeEvent>,
     pub(crate) motion: WatchSender<MotionSample>,
     pub(crate) alarms: WatchSender<ActiveAlarms>,
+    pub(crate) duty: WatchSender<DutySample>,
     pub(crate) retire: rtrb::Producer<Vec<Waypoint>>,
 }
 
@@ -175,6 +199,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
     let (evt_tx, evt_rx) = rtrb::RingBuffer::new(EVENT_QUEUE_CAPACITY);
     let (motion_tx, motion_rx) = watch_channel();
     let (alarms_tx, alarms_rx) = watch_channel();
+    let (duty_tx, duty_rx) = watch_channel();
     let (retire_tx, retire_rx) = rtrb::RingBuffer::new(RETIRE_QUEUE_CAPACITY);
     (
         ControlLink {
@@ -182,6 +207,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             events: EventReceiver(evt_rx),
             motion: motion_rx,
             alarms: alarms_rx,
+            duty: duty_rx,
             retired: retire_rx,
         },
         LoopEnds {
@@ -189,6 +215,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             events: evt_tx,
             motion: motion_tx,
             alarms: alarms_tx,
+            duty: duty_tx,
             retire: retire_tx,
         },
     )
@@ -493,12 +520,17 @@ fn control_loop(
             // 5. Update battery in SafetyInputs (for SafetyThread to read)
             safety_feeds.set_battery(runtime.battery());
 
-            // 6. Publish the latest motion and raised alarms
+            // 6. Publish the latest motion, raised alarms and duty
             ends.motion.send_latest(MotionSample {
                 pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
                 speed: runtime.current_velocity().speed(),
             });
             ends.alarms.send_latest(*runtime.active_alarms());
+            ends.duty.send_latest(DutySample {
+                run: runtime.run_state(),
+                fault: runtime.fault(),
+                task: runtime.current_task(),
+            });
 
             // 7. Read latest algorithm outputs (not consumed yet)
             let _loc = loc_rx.latest();
