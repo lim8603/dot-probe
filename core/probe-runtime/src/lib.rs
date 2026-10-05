@@ -36,6 +36,7 @@ pub mod device_manager;
 pub mod device_task;
 pub mod error;
 pub mod exchange;
+pub mod fieldbus;
 pub mod joystick_thread;
 pub mod maintenance;
 pub mod process;

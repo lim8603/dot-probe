@@ -88,6 +88,24 @@ impl DeviceManager {
         self.device_tasks.len() - 1
     }
 
+    /// [`add_publishing`](Self::add_publishing) for a fieldbus master: its thread takes
+    /// the bus real-time class (bus priority, bus core) while the bus is up.
+    pub fn add_fieldbus<D, F>(&mut self, bus: D, config: DeviceTaskConfig, publish: F) -> usize
+    where
+        D: Connectable + Send + 'static,
+        F: FnMut(&mut D) + Send + 'static,
+    {
+        let handle = crate::device_task::spawn_publishing_as(
+            crate::realtime::ThreadClass::Bus,
+            bus,
+            config,
+            self.shutdown.clone(),
+            publish,
+        );
+        self.device_tasks.push(handle);
+        self.device_tasks.len() - 1
+    }
+
     /// The heartbeat of the device task at `index`, which beats once per good cycle.
     #[must_use]
     pub fn device_heartbeat(&self, index: usize) -> Option<crate::thread::Heartbeat> {

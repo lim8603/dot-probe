@@ -357,7 +357,7 @@ pub fn spawn_connectable(
                 &ss,
                 &ac,
                 &mut |_| {},
-                &mut ProcessPlan,
+                &mut ProcessPlan(crate::realtime::ThreadClass::DeviceIo),
             );
         })
         .expect("failed to spawn device task thread");
@@ -385,11 +385,38 @@ pub fn spawn_connectable(
 ///
 /// Panics if the OS thread cannot be spawned.
 #[must_use]
+pub fn spawn_publishing<D, F>(
+    driver: D,
+    config: DeviceTaskConfig,
+    shutdown: ShutdownSignal,
+    publish: F,
+) -> DeviceTaskHandle
+where
+    D: Connectable + Send + 'static,
+    F: FnMut(&mut D) + Send + 'static,
+{
+    spawn_publishing_as(
+        crate::realtime::ThreadClass::DeviceIo,
+        driver,
+        config,
+        shutdown,
+        publish,
+    )
+}
+
+/// [`spawn_publishing`] whose thread takes the real-time setting of `class` while
+/// connected: a fieldbus master runs as [`ThreadClass::Bus`](crate::realtime::ThreadClass::Bus).
+///
+/// # Panics
+///
+/// Panics if the OS thread cannot be spawned.
+#[must_use]
 #[expect(
     clippy::expect_used,
     reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
 )]
-pub fn spawn_publishing<D, F>(
+pub(crate) fn spawn_publishing_as<D, F>(
+    class: crate::realtime::ThreadClass,
     driver: D,
     config: DeviceTaskConfig,
     shutdown: ShutdownSignal,
@@ -421,7 +448,7 @@ where
                 &ss,
                 &ac,
                 &mut publish,
-                &mut ProcessPlan,
+                &mut ProcessPlan(class),
             );
         })
         .expect("failed to spawn device task thread");
@@ -479,12 +506,12 @@ trait RealtimeSwitch {
     fn leave(&mut self);
 }
 
-/// The process's installed real-time plan.
-struct ProcessPlan;
+/// The process's installed real-time plan, for a thread of the given class.
+struct ProcessPlan(crate::realtime::ThreadClass);
 
 impl RealtimeSwitch for ProcessPlan {
     fn enter(&mut self, shutdown: &ShutdownSignal) {
-        crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, shutdown);
+        crate::realtime::enter_or_stop(self.0, shutdown);
     }
 
     fn leave(&mut self) {

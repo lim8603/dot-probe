@@ -8,7 +8,7 @@
 //!
 //! The master is [`Connectable`]: connecting brings the bus up and its slaves into
 //! operation, and the runtime recovers it like any other device. Its
-//! [`DeviceDriver`](crate::DeviceDriver) cycle is the exchange: `read` takes in
+//! [`DeviceDriver`] cycle is the exchange: `read` takes in
 //! what a protocol reads before the slaves decode, and `write` sends the outputs
 //! the slaves encoded. A protocol whose exchange does both at once (`EtherCAT`'s
 //! LRW) sends and receives in `write` and leaves `read` empty, so the slaves
@@ -119,11 +119,16 @@ impl StubFieldbus {
             down: false,
             exchanges: 0,
         }));
+        // Nothing is carried before the first exchange.
+        let local = slaves
+            .into_iter()
+            .map(|slave| StubSlave { ok: false, ..slave })
+            .collect();
         (
             Self {
                 id: id.into(),
                 shared: shared.clone(),
-                local: slaves,
+                local,
                 connected: false,
             },
             StubFieldbusHandle { shared },
@@ -284,6 +289,10 @@ mod tests {
         let (mut bus, handle) = StubFieldbus::new("bus", &[(2, 1), (1, 1)]);
         bus.connect(Duration::ZERO).unwrap();
         assert_eq!(bus.slave_count(), 2);
+        assert!(
+            !bus.slave_ok(0),
+            "nothing is carried before the first exchange"
+        );
         handle.set_inputs(0, &[1, 2]);
         handle.set_inputs(1, &[9]);
         handle.set_slave_ok(1, false);
