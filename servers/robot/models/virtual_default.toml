@@ -42,12 +42,14 @@ type = "stub"               # mppi assembly is a follow-up (complex constructor)
 [algorithms.perception]
 type = "stub"               # no traversal-grid PerceptionPort plugin yet
 
-# Connectable virtual device managed by the DeviceManager.
+# The robot's BMS: the safety thread grades the battery from its frames. It drains
+# 0.001 % a device cycle (50 ms), about 50 minutes from here to the caution band;
+# nothing charges it yet.
 [[devices]]
 id = "battery_main"
 type = "virtual_battery"
 initial_soc = 0.85
-drain_per_cycle = 0.002
+drain_per_cycle = 0.00001
 
 # Direct-control attachment sub-runtime on a virtual lift.
 [attachment]
