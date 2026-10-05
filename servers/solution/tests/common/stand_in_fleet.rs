@@ -61,6 +61,19 @@ pub struct StandIn {
     carried: Arc<Mutex<Vec<(String, String)>>>,
     /// Signalled each time an outcome reaches a [`Updates::Mute`] fleet.
     outcome_entered: Arc<tokio::sync::Notify>,
+    /// The session opened last, which the fleet serves.
+    current: Arc<Mutex<Option<String>>>,
+    /// Whether `InitFleet` in a session other than the current one is refused
+    /// as stale, the way the fleet refuses it.
+    judges: Arc<Mutex<bool>>,
+    /// The next `OpenSession` reply waits for [`StandIn::release_open`].
+    hold_open: Arc<Mutex<bool>>,
+    open_held: Arc<tokio::sync::Notify>,
+    open_release: Arc<tokio::sync::Notify>,
+    /// The next `ShutdownFleet` reply waits for [`StandIn::release_shutdown`].
+    hold_shutdown: Arc<Mutex<bool>>,
+    shutdown_held: Arc<tokio::sync::Notify>,
+    shutdown_release: Arc<tokio::sync::Notify>,
 }
 
 #[allow(dead_code, reason = "each test binary uses some of the helpers")]
@@ -87,6 +100,46 @@ impl StandIn {
     /// The session ids opened, in order.
     pub fn opened(&self) -> Vec<String> {
         self.opened.lock().unwrap().clone()
+    }
+
+    /// Refuse `InitFleet` outside the current session from now on.
+    pub fn judge_sessions(&self) {
+        *self.judges.lock().unwrap() = true;
+    }
+
+    /// The next `OpenSession` opens its session, then holds the reply.
+    pub fn hold_next_open(&self) {
+        *self.hold_open.lock().unwrap() = true;
+    }
+
+    /// Waits until a held `OpenSession` has opened its session.
+    pub async fn open_held(&self) {
+        self.open_held.notified().await;
+    }
+
+    /// Lets the held `OpenSession` reply go.
+    pub fn release_open(&self) {
+        self.open_release.notify_one();
+    }
+
+    /// The next `ShutdownFleet` lets the solution go, then holds the reply.
+    pub fn hold_next_shutdown(&self) {
+        *self.hold_shutdown.lock().unwrap() = true;
+    }
+
+    /// Waits until a held `ShutdownFleet` has let the solution go.
+    pub async fn shutdown_held(&self) {
+        self.shutdown_held.notified().await;
+    }
+
+    /// Lets the held `ShutdownFleet` reply go.
+    pub fn release_shutdown(&self) {
+        self.shutdown_release.notify_one();
+    }
+
+    /// Takes a hold flag: whether this call is the one to hold.
+    fn take_hold(flag: &Mutex<bool>) -> bool {
+        std::mem::take(&mut *flag.lock().unwrap())
     }
 
     /// The session ids the calls named `rpc` (`init`, `sync`, `shutdown`)
@@ -186,6 +239,11 @@ impl FleetService for StandIn {
         let session = uuid::Uuid::new_v4().to_string();
         self.note("open", &request.into_inner().solution_id);
         self.opened.lock().unwrap().push(session.clone());
+        *self.current.lock().unwrap() = Some(session.clone());
+        if Self::take_hold(&self.hold_open) {
+            self.open_held.notify_one();
+            self.open_release.notified().await;
+        }
         Ok(Response::new(pb::OpenSessionResponse {
             envelope: None,
             session_id: session,
@@ -198,6 +256,18 @@ impl FleetService for StandIn {
     ) -> Result<Response<pb::InitFleetResponse>, Status> {
         let request = request.into_inner();
         self.carry("init", request.envelope.as_ref());
+        if *self.judges.lock().unwrap() {
+            let carried = request
+                .envelope
+                .as_ref()
+                .map(|e| e.session_id.clone())
+                .unwrap_or_default();
+            if !carried.is_empty() && Some(&carried) != self.current.lock().unwrap().as_ref() {
+                return Err(Status::failed_precondition(
+                    "stale_session: session is not the fleet's current session",
+                ));
+            }
+        }
         let id = request.solution_id;
         self.note("init", &id);
         self.note(
@@ -219,6 +289,10 @@ impl FleetService for StandIn {
         let request = request.into_inner();
         self.carry("shutdown", request.envelope.as_ref());
         self.note("shutdown", &request.fleet_id);
+        if Self::take_hold(&self.hold_shutdown) {
+            self.shutdown_held.notify_one();
+            self.shutdown_release.notified().await;
+        }
         Ok(Response::new(pb::ShutdownFleetResponse {
             envelope: None,
             success: true,

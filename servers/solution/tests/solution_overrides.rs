@@ -552,6 +552,11 @@ async fn cut_link(fx: &Fixture, id: &str, link: &str) {
     );
 }
 
+/// Taken by the tests that run the delivery worker: one round sends to every
+/// solution behind, so another test's round would add a send to the counts a
+/// test asserts.
+static WORKER_ROUNDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Rule 6: **a change the fleet missed is shown and sent again until it
 /// answers.** A save the fleet never heard of leaves robots driving a link the
 /// console draws as off, so the console must see it and nobody must have to
@@ -562,6 +567,7 @@ async fn a_change_the_fleet_missed_is_shown_and_sent_again_until_it_answers() {
     use probe_solution_server::override_delivery;
 
     let Some(fx) = fixture().await else { return };
+    let _rounds = WORKER_ROUNDS.lock().await;
     let (id, fleet) = running_on_stand_in(&fx).await;
     let link = Uuid::new_v4().to_string();
     let delivery = async || delivery_of(&fx, &id).await;
@@ -689,6 +695,7 @@ async fn one_fleet_that_never_answers_does_not_hold_the_others_back() {
     use probe_solution_server::{fleet_client::SYNC_DEADLINE, override_delivery};
 
     let Some(fx) = fixture().await else { return };
+    let _rounds = WORKER_ROUNDS.lock().await;
     let (first, mute) = running_on_stand_in(&fx).await;
     let (second, other) = running_on_stand_in(&fx).await;
     mute.answer(Answer::Unavailable);
@@ -1008,4 +1015,101 @@ async fn a_layout_saved_after_the_verdict_keeps_the_live_overrides() {
         vec![("link".to_owned(), "L-1".to_owned(), "repair".to_owned())],
         "the off link stays with the live solution: {list}"
     );
+}
+
+/// Two commissionings of one solution (a start and a booted fleet's hand-over)
+/// take turns: the session a late `OpenSession` reply names cannot be recorded
+/// over the one the fleet serves now, and the recorded session ends ready.
+#[tokio::test]
+async fn a_late_session_reply_does_not_overwrite_the_current_session() {
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = live_on_stand_in(&fx).await;
+    run_without_fleet(&fx, &id).await;
+    fleet.judge_sessions();
+    fleet.hold_next_open();
+    let uuid: Uuid = id.parse().unwrap();
+
+    let pool = fx.pool.clone();
+    let older = tokio::spawn(async move {
+        probe_solution_server::fleet_client::commission_robots(&pool, uuid).await
+    });
+    fleet.open_held().await;
+    let pool = fx.pool.clone();
+    let newer = tokio::spawn(async move {
+        probe_solution_server::fleet_client::commission_robots(&pool, uuid).await
+    });
+    // Time for the second to run through if nothing makes it wait.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    fleet.release_open();
+    older.await.unwrap().expect("the first commissioning");
+    newer.await.unwrap().expect("the second commissioning");
+
+    let opened = fleet.opened();
+    assert_eq!(opened.len(), 2, "{opened:?}");
+    assert_eq!(
+        session_row(&fx, &id).await,
+        Some((Some(opened[1].parse().unwrap()), true)),
+        "the session the fleet serves, ready"
+    );
+    assert_eq!(delivery_of(&fx, &id).await["fleet_ready"], json!(true));
+}
+
+/// A stop the fleet answered late removes only its own session: the run
+/// started after the solution stopped keeps the session it opened.
+#[tokio::test]
+async fn a_late_stop_reply_leaves_the_next_runs_session() {
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = running_on_stand_in(&fx).await;
+    let uuid: Uuid = id.parse().unwrap();
+    sqlx::query("UPDATE solutions SET state = 'Stopping' WHERE id = $1")
+        .bind(uuid)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    fleet.hold_next_shutdown();
+    let pool = fx.pool.clone();
+    let stop = tokio::spawn(async move {
+        probe_solution_server::fleet_client::shutdown_fleet(&pool, uuid, false).await
+    });
+    fleet.shutdown_held().await;
+
+    // The fleet's `FleetReleased` settles the stop, and the solution starts again.
+    assert!(
+        probe_solution_server::solution_stop::mark_stopped(&fx.pool, uuid)
+            .await
+            .unwrap()
+    );
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/start"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "start: {body}");
+    let next = session_row(&fx, &id).await;
+    assert!(matches!(next, Some((Some(_), true))), "{next:?}");
+
+    fleet.release_shutdown();
+    let progress = stop.await.unwrap().expect("the stop's reply");
+    assert!(progress.is_some_and(|p| p.released));
+    assert_eq!(session_row(&fx, &id).await, next, "the new run's session");
+    assert_eq!(delivery_of(&fx, &id).await["fleet_ready"], json!(true));
+}
+
+/// A stop asked for a solution that has since stopped and started again asks
+/// nothing: the new run's session never rides a stop.
+#[tokio::test]
+async fn a_stop_for_a_solution_running_again_is_not_sent() {
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = running_on_stand_in(&fx).await;
+    let uuid: Uuid = id.parse().unwrap();
+    let session = session_row(&fx, &id).await;
+
+    let asked = probe_solution_server::solution_stop::ask(&fx.pool, uuid, false, false)
+        .await
+        .expect("nothing to ask");
+    assert!(asked.is_none());
+    assert!(fleet.sessions_of("shutdown").is_empty(), "no stop was sent");
+    assert_eq!(session_row(&fx, &id).await, session);
 }
