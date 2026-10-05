@@ -30,13 +30,13 @@
 //! steps down whenever the device needs recovering (connecting, waiting to
 //! retry, resetting, idling in error) and comes back once it is connected again,
 //! so recovery never runs beside the safety and control loops. See
-//! [`crate::realtime::step_down`].
+//! [`crate::realtime::step_down_or_stop`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
-use probe_device::Connectable;
+use probe_device::{Connectable, DeviceError};
 
 use crate::thread::{Heartbeat, ShutdownSignal, TickTimer};
 
@@ -435,8 +435,9 @@ fn try_reset<D: Connectable + ?Sized>(driver: &mut D, device_id: &str) -> bool {
 trait RealtimeSwitch {
     /// The device is connected: run the cyclic I/O at the device-I/O priority.
     fn enter(&mut self, shutdown: &ShutdownSignal);
-    /// The device needs recovering: run off real time.
-    fn leave(&mut self);
+    /// The device needs recovering: run off real time. Returns whether the thread is
+    /// off its real-time priority now.
+    fn leave(&mut self, shutdown: &ShutdownSignal) -> bool;
 }
 
 /// The process's installed real-time plan, for a thread of the given class.
@@ -447,8 +448,8 @@ impl RealtimeSwitch for ProcessPlan {
         crate::realtime::enter_or_stop(self.0, shutdown);
     }
 
-    fn leave(&mut self) {
-        crate::realtime::step_down();
+    fn leave(&mut self, shutdown: &ShutdownSignal) -> bool {
+        crate::realtime::step_down_or_stop(shutdown)
     }
 }
 
@@ -467,11 +468,12 @@ impl OnRealtime<'_> {
         }
     }
 
-    fn leave(&mut self) {
-        if self.on {
-            self.switch.leave();
+    /// Whether the thread is off real time afterwards.
+    fn leave(&mut self, shutdown: &ShutdownSignal) -> bool {
+        if self.on && self.switch.leave(shutdown) {
             self.on = false;
         }
+        !self.on
     }
 }
 
@@ -504,7 +506,10 @@ fn device_task_loop<D: Connectable + ?Sized>(
     while !shutdown.is_triggered() {
         // ── Phase 1: ensure connected ──
         if !driver.is_connected() {
-            realtime.leave();
+            if !realtime.leave(shutdown) {
+                unrecoverable_on_real_time(config, state);
+                break;
+            }
             if !auto_connect.load(Ordering::Acquire) {
                 // Auto-connect disabled — idle without reconnecting.
                 state.set(DeviceState::Disconnected);
@@ -522,33 +527,17 @@ fn device_task_loop<D: Connectable + ?Sized>(
                     realtime.enter(shutdown);
                 }
                 Err(e) => {
-                    connect_failures += 1;
-                    tracing::warn!(
-                        device = %config.device_id,
-                        error = %e,
-                        retry = connect_failures,
-                        max = config.reconnect.max_connect_retries,
-                        "connect failed",
-                    );
-
-                    if connect_failures >= config.reconnect.max_connect_retries {
-                        if !reset_attempted && try_reset(driver, &config.device_id) {
-                            reset_attempted = true;
-                            connect_failures = 0;
-                            state.set(DeviceState::Disconnected);
-                            continue;
-                        }
-                        state.set(DeviceState::Error);
-                        tracing::error!(
-                            device = %config.device_id,
-                            "max connect retries exceeded — entering error state",
-                        );
-                        break;
+                    match connect_failed(
+                        driver,
+                        config,
+                        state,
+                        &mut connect_failures,
+                        &mut reset_attempted,
+                        &e,
+                    ) {
+                        Retry::Again => continue,
+                        Retry::GiveUp => break,
                     }
-
-                    state.set(DeviceState::Disconnected);
-                    std::thread::sleep(Duration::from_millis(config.reconnect.retry_interval_ms));
-                    continue;
                 }
             }
         }
@@ -572,7 +561,10 @@ fn device_task_loop<D: Connectable + ?Sized>(
             heartbeat.beat();
             timer.wait(started);
         } else {
-            realtime.leave();
+            if !realtime.leave(shutdown) {
+                unrecoverable_on_real_time(config, state);
+                break;
+            }
             graceful_disconnect(driver, &config.device_id, disconnect_timeout);
             cycle_failures += 1;
             tracing::warn!(
@@ -583,26 +575,104 @@ fn device_task_loop<D: Connectable + ?Sized>(
             );
 
             if cycle_failures >= config.reconnect.max_cycle_failures {
-                if !reset_attempted && try_reset(driver, &config.device_id) {
-                    reset_attempted = true;
-                    cycle_failures = 0;
-                    state.set(DeviceState::Disconnected);
-                    continue;
+                if out_of_retries(
+                    driver,
+                    config,
+                    state,
+                    &mut reset_attempted,
+                    "cycle failures",
+                ) {
+                    break;
                 }
-                state.set(DeviceState::Error);
-                tracing::error!(
-                    device = %config.device_id,
-                    "max cycle failures exceeded — entering error state",
-                );
-                break;
+                cycle_failures = 0;
+                continue;
             }
             state.set(DeviceState::Disconnected);
         }
     }
 
     last_write(driver, config, shutdown, state, publish);
-    realtime.leave();
-    wind_down(driver, config, shutdown, state, disconnect_timeout);
+    let off_real_time = realtime.leave(shutdown);
+    wind_down(
+        driver,
+        config,
+        shutdown,
+        state,
+        disconnect_timeout,
+        off_real_time,
+    );
+}
+
+/// What the cycle loop does after a failed attempt.
+enum Retry {
+    Again,
+    GiveUp,
+}
+
+/// A failed connect: count it and wait before the next try, or past the limit reset
+/// the device once and give up if that did not help.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the retry back-off sleeps off real time: the thread steps down before it connects"
+)]
+fn connect_failed<D: Connectable + ?Sized>(
+    driver: &mut D,
+    config: &DeviceTaskConfig,
+    state: &SharedDeviceState,
+    failures: &mut u32,
+    reset_attempted: &mut bool,
+    error: &DeviceError,
+) -> Retry {
+    *failures += 1;
+    tracing::warn!(
+        device = %config.device_id,
+        error = %error,
+        retry = *failures,
+        max = config.reconnect.max_connect_retries,
+        "connect failed",
+    );
+    if *failures >= config.reconnect.max_connect_retries {
+        if out_of_retries(driver, config, state, reset_attempted, "connect retries") {
+            return Retry::GiveUp;
+        }
+        *failures = 0;
+        return Retry::Again;
+    }
+    state.set(DeviceState::Disconnected);
+    std::thread::sleep(Duration::from_millis(config.reconnect.retry_interval_ms));
+    Retry::Again
+}
+
+/// A device out of retries: reset it once, then give up. Returns whether the task
+/// gives up, with the device in error.
+fn out_of_retries<D: Connectable + ?Sized>(
+    driver: &mut D,
+    config: &DeviceTaskConfig,
+    state: &SharedDeviceState,
+    reset_attempted: &mut bool,
+    what: &str,
+) -> bool {
+    if !*reset_attempted && try_reset(driver, &config.device_id) {
+        *reset_attempted = true;
+        state.set(DeviceState::Disconnected);
+        return false;
+    }
+    state.set(DeviceState::Error);
+    tracing::error!(
+        device = %config.device_id,
+        "max {what} exceeded — entering error state",
+    );
+    true
+}
+
+/// A device whose thread cannot step down is not recovered: recovery would run at the
+/// thread's real-time priority. It stays in error, so its silence raises its code.
+fn unrecoverable_on_real_time(config: &DeviceTaskConfig, state: &SharedDeviceState) {
+    state.set(DeviceState::Error);
+    tracing::error!(
+        device = %config.device_id,
+        "the device thread could not step down off real time — the device is not recovered",
+    );
 }
 
 /// One more publish and write after shutdown, so a command staged for it (a brake left
@@ -623,7 +693,8 @@ fn last_write<D: Connectable + ?Sized>(
 }
 
 /// After the cycle loop: an errored device idles until shutdown, then the driver is
-/// disconnected.
+/// disconnected — unless the thread is still on real time, where the disconnect's
+/// timeout would delay the threads below it; the process exit closes the link.
 #[expect(
     clippy::disallowed_methods,
     reason = "an errored device idles off real time until shutdown"
@@ -634,6 +705,7 @@ fn wind_down<D: Connectable + ?Sized>(
     shutdown: &ShutdownSignal,
     state: &SharedDeviceState,
     disconnect_timeout: Duration,
+    off_real_time: bool,
 ) {
     if state.get() == DeviceState::Error {
         while !shutdown.is_triggered() {
@@ -642,7 +714,7 @@ fn wind_down<D: Connectable + ?Sized>(
     }
 
     state.set(DeviceState::ShuttingDown);
-    if driver.is_connected() {
+    if driver.is_connected() && off_real_time {
         graceful_disconnect(driver, &config.device_id, disconnect_timeout);
     }
     tracing::info!(device = %config.device_id, "device task stopped");
@@ -653,7 +725,7 @@ fn wind_down<D: Connectable + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_device::{DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus};
+    use probe_device::{DeviceDriver, DeviceInfo, SensorHealth, SensorStatus};
     use std::sync::atomic::AtomicU32;
 
     // ── Test stubs ─────────────────────────────────────────
@@ -1184,15 +1256,94 @@ mod tests {
         }
     }
 
-    struct LoggedSwitch(Arc<std::sync::Mutex<Vec<&'static str>>>);
+    /// Logs each move; with `refuse_leave` the thread cannot step down.
+    struct LoggedSwitch {
+        log: Arc<std::sync::Mutex<Vec<&'static str>>>,
+        refuse_leave: bool,
+    }
 
     impl RealtimeSwitch for LoggedSwitch {
         fn enter(&mut self, _shutdown: &ShutdownSignal) {
-            self.0.lock().unwrap().push("rt-on");
+            self.log.lock().unwrap().push("rt-on");
         }
-        fn leave(&mut self) {
-            self.0.lock().unwrap().push("rt-off");
+        fn leave(&mut self, _shutdown: &ShutdownSignal) -> bool {
+            if self.refuse_leave {
+                self.log.lock().unwrap().push("rt-off-refused");
+            } else {
+                self.log.lock().unwrap().push("rt-off");
+            }
+            !self.refuse_leave
         }
+    }
+
+    /// Runs a [`LoggedDevice`] whose third read fails until `stop` says so and then
+    /// for `linger` more, and returns the log and the device's state at the end.
+    fn run_logged(
+        refuse_leave: bool,
+        stop: impl Fn(&[&'static str]) -> bool,
+        linger: Duration,
+    ) -> (Vec<&'static str>, DeviceState) {
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let shutdown = ShutdownSignal::new();
+        let state = SharedDeviceState::new();
+        let config = DeviceTaskConfig {
+            device_id: "logged".into(),
+            cycle_interval_ms: 5,
+            reconnect: ReconnectConfig {
+                retry_interval_ms: 5,
+                ..ReconnectConfig::default()
+            },
+            auto_connect: true,
+        };
+        let thread = {
+            let (log, shutdown, state) = (log.clone(), shutdown.clone(), state.clone());
+            std::thread::spawn(move || {
+                let mut device = LoggedDevice {
+                    log: log.clone(),
+                    connected: false,
+                    reads: 0,
+                };
+                device_task_loop(
+                    &mut device,
+                    &config,
+                    &shutdown,
+                    &Heartbeat::new(),
+                    &state,
+                    &AtomicBool::new(true),
+                    &mut |_| {},
+                    &mut LoggedSwitch { log, refuse_leave },
+                );
+            })
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !stop(&log.lock().unwrap()) {
+            assert!(std::time::Instant::now() < deadline, "the device runs");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(linger);
+        let last = state.get();
+        shutdown.trigger();
+        thread.join().unwrap();
+        let log = log.lock().unwrap().clone();
+        (log, last)
+    }
+
+    #[test]
+    fn a_thread_that_cannot_step_down_does_not_recover_on_real_time() {
+        // Long enough for a recovery that should not happen: its retries are 5 ms apart.
+        let (log, state) = run_logged(
+            true,
+            |log| log.contains(&"rt-off-refused"),
+            Duration::from_millis(200),
+        );
+        let refused = log.iter().position(|e| *e == "rt-off-refused").unwrap();
+        assert!(
+            !log[refused..]
+                .iter()
+                .any(|e| *e == "connect" || *e == "disconnect" || *e == "read"),
+            "no recovery and no I/O after the thread could not step down: {log:?}"
+        );
+        assert_eq!(state, DeviceState::Error, "{log:?}");
     }
 
     #[test]
@@ -1224,7 +1375,10 @@ mod tests {
                     &SharedDeviceState::new(),
                     &AtomicBool::new(true),
                     &mut |_| {},
-                    &mut LoggedSwitch(log),
+                    &mut LoggedSwitch {
+                        log,
+                        refuse_leave: false,
+                    },
                 );
             })
         };
