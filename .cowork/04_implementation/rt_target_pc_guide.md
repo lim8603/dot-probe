@@ -69,8 +69,8 @@ ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 �
 | 부트 인자 | `isolcpus=managed_irq,domain,6-7,14-15 nohz_full=6-7,14-15 rcu_nocbs=6-7,14-15 irqaffinity=0-5,8-13` | `setup-2-isolate.sh` |
 | 메모리 | 디스크 스왑 끔 · zram 1/4 상한 4 GiB(zstd) | A3 · `setup-3-memory.sh` |
 | BIOS | Aptio `2.22.1293` · **TPM Support Disabled**(2026-10-03 — 출고 값 Enabled · §6-5) · 나머지 출고 값: Power Mode `Balance` · Fan Mode CPU/SYS `Automatic` · SMT · Core Performance Boost · SVM · IOMMU Enabled · BIOS Hot-Plug Support Enabled · Above 4G Enabled · ReBAR · SR-IOV Disabled · Wake On LAN Enabled · Secure Boot Disabled · Fast Boot Enabled. C-state · USB 레거시 항목은 노출되지 않는다 | §6-5 · 설정 화면 진입 = `sudo systemctl reboot --firmware-setup`(Fast Boot 라 `Del` 이 잘 안 먹는다) |
-| 형제 스레드 사용 | 격리 넷 동시 측정(부하 10 분): R 의 형제 14 최대 58 µs · B 쌍 7 · 15 는 112 · 124 µs — 판정은 SMI 해결 뒤 | A2 · §6-3 |
-| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **TPM 끔 = 30 분 SMI 0 · 최대 35~100 µs**(확정 시험 2 시간 📋) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
+| 형제 스레드 사용 | 격리 넷 동시 측정(부하 10 분): R 의 형제 14 최대 58 µs · B 쌍 7 · 15 는 112 · 124 µs — 판정은 SMI 해결 뒤. **TPM 끔 최종 측정(2026-10-05 · 부하 30 분): 격리 넷 최대 41~44 µs** — B 쌍의 꼬리가 사라졌다(이 측정만으로 원인 단정 못 함 · 차이는 TPM 끔) | A2 · §6-3 |
+| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **BIOS TPM 끔 = 합격**(2026-10-05): SMI 0 누적 145 분(30 + 75 + 40 · 75 분은 전원 차단으로 중단된 2 시간 시험) · 최종 측정 `~/rt-baseline/2026-10-05-final` — 무부하 10 분 전 CPU 최대 39~71 µs · 99.9 % 5~19 µs / 부하 30 분 전 CPU 최대 35~91 µs · 99.9 % 14~16 µs · **격리 CPU 최대 41~44 µs**(안전 예산의 약 9 %) · 범위 밖 표본 0 · 스왑 쓰기는 zram 뿐(SSD 무관). TPM 처리 = BIOS 끔 유지(ADR-058 로봇 키 보관 때 재검토) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
 
 ---
 
