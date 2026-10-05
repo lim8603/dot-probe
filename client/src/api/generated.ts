@@ -297,9 +297,33 @@ export interface components {
             /** Format: uuid */
             organization_id: string;
         };
+        /**
+         * @description `POST /solutions/{id}/clone` body. The copy never inherits the source's
+         *     simulators or fleet installs; it may choose its own here, under the same
+         *     rules as a create, so a refused choice leaves no copy behind.
+         */
         CloneSolution: {
+            /**
+             * Format: uuid
+             * @description With [`Self::fleet_sw_instance_id`], the redundant pair's backup.
+             */
+            fleet_backup_sw_instance_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The copy's fleet install; omitted runs on the default fleet.
+             */
+            fleet_sw_instance_id?: string | null;
             /** @description Name for the copy; defaults to `"<source name> (copy)"`. */
             name?: string | null;
+            /**
+             * Format: uuid
+             * @description The copy's organization; omitted or `null` keeps the source's.
+             */
+            organization_id?: string | null;
+            /** Format: uuid */
+            sim_order_sw_instance_id?: string | null;
+            /** Format: uuid */
+            sim_robot_sw_instance_id?: string | null;
         };
         /** @description Operation the screen sends. */
         ControlRequest: {

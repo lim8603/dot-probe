@@ -1146,6 +1146,59 @@ async fn a_draft_cannot_choose_or_start_on_a_live_fleet() {
     assert_eq!(refused["reason_code"], "fleet_live_reserved");
 }
 
+/// A clone chooses its own organization, simulators and fleet in the same request,
+/// under the create's rules: the copy of a live solution that names the live fleet
+/// is refused, and the refusal leaves no copy behind.
+#[tokio::test]
+async fn a_clone_chooses_its_own_fleet_or_is_not_made() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, _) = seed_fleet(&fx, "fleet-main").await;
+    let (sim_fleet, _) = seed_fleet(&fx, "fleet-sim").await;
+    let (sim_backup, _) = seed_fleet(&fx, "fleet-sim-backup").await;
+    let live = created(&fx, body(map_id, sims, Some(main_fleet), None)).await;
+    let live = promote(&fx, &live).await;
+    let org: Uuid = sqlx::query_scalar("INSERT INTO organizations (name) VALUES ($1) RETURNING id")
+        .bind(format!("org-{}", Uuid::new_v4()))
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    let copies = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM solutions WHERE map_id = $1")
+            .bind(map_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap()
+    };
+    let clone_path = format!("/api/v1/solutions/{}/clone", id_of(&live));
+    let clone_with = |choice: Value| send(&fx.app, "POST", &clone_path, Some(choice));
+
+    let before = copies().await;
+    let (status, refused) = clone_with(json!({ "fleet_sw_instance_id": main_fleet })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_live_reserved", "main"));
+    assert_eq!(copies().await, before, "a refused clone leaves no copy");
+
+    let (status, copy) = clone_with(json!({
+        "organization_id": org,
+        "sim_order_sw_instance_id": sims.0,
+        "sim_robot_sw_instance_id": sims.1,
+        "fleet_sw_instance_id": sim_fleet,
+        "fleet_backup_sw_instance_id": sim_backup,
+    }))
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {copy}");
+    assert_eq!(copy["organization_id"], json!(org));
+    assert_eq!(copy["sim_order_sw_instance_id"], json!(sims.0));
+    assert_eq!(copy["sim_robot_sw_instance_id"], json!(sims.1));
+    assert_eq!(
+        fleet_of(&fx, &copy).await,
+        (Some(sim_fleet), Some(sim_backup))
+    );
+    assert!(pair_of(&fx, sim_fleet).await.is_some(), "the pair is made");
+}
+
 /// Rule 7: promoting a new version takes the fleet of the live solution it
 /// displaces, so the new version runs where the old one did and the pair record —
 /// lease, generation, standby database — carries over. The install the draft

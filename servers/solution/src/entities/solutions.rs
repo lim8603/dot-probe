@@ -338,10 +338,26 @@ pub struct SetAssignments {
     pub robot_assignments: Value,
 }
 
+/// `POST /solutions/{id}/clone` body. The copy never inherits the source's
+/// simulators or fleet installs; it may choose its own here, under the same
+/// rules as a create, so a refused choice leaves no copy behind.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CloneSolution {
     /// Name for the copy; defaults to `"<source name> (copy)"`.
     pub name: Option<String>,
+    /// The copy's organization; omitted or `null` keeps the source's.
+    #[serde(default)]
+    pub organization_id: Option<Uuid>,
+    #[serde(default)]
+    pub sim_order_sw_instance_id: Option<Uuid>,
+    #[serde(default)]
+    pub sim_robot_sw_instance_id: Option<Uuid>,
+    /// The copy's fleet install; omitted runs on the default fleet.
+    #[serde(default)]
+    pub fleet_sw_instance_id: Option<Uuid>,
+    /// With [`Self::fleet_sw_instance_id`], the redundant pair's backup.
+    #[serde(default)]
+    pub fleet_backup_sw_instance_id: Option<Uuid>,
 }
 
 /// `POST /solutions/{id}/promote` input. The checks are evaluated by the
@@ -1668,8 +1684,9 @@ async fn set_profile(
 /// master-data declarations, organization, overlay) and starts the copy as a fresh
 /// `SIMULATION` draft. Pins, waivers and the world pack are **not** copied: they
 /// are promotion outputs or judgments about the source (ADR-067). Nor are the
-/// simulators and the fleet installs: the copy chooses its own. The simulation
-/// scenarios are copied — a live solution keeps them for its next draft (ADR-082).
+/// simulators and the fleet installs: the copy chooses its own, in the body or
+/// later. The simulation scenarios are copied — a live solution keeps them for
+/// its next draft (ADR-082).
 async fn clone_solution(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1682,19 +1699,37 @@ async fn clone_solution(
     let name = body
         .name
         .unwrap_or_else(|| format!("{} (copy)", source.name));
+    crate::solution_fleets::check_shape(
+        body.fleet_sw_instance_id,
+        body.fleet_backup_sw_instance_id,
+    )?;
     let mut tx = state.pool.begin().await?;
+    crate::solution_fleets::lock(&mut tx).await?;
+    // A draft never runs on a live fleet: the copy of a live solution would
+    // simulate where real robots are attached.
+    crate::solution_fleets::check_live_reserved(
+        &mut tx,
+        None,
+        &crate::solution_fleets::fields(
+            body.fleet_sw_instance_id,
+            body.fleet_backup_sw_instance_id,
+        ),
+    )
+    .await?;
     // The simulators are deliberately not copied (ADR-070, ADR-043): one
     // simulator instance binds to one solution, so a clone that inherited them would
     // name software already spoken for, and the copy would look ready to start when
-    // it is not. The fleet installs are not copied either: the copy of a live
-    // solution would simulate on the live fleet. A new version still runs where the
-    // old one did — its promotion takes the displaced solution's fleet (ADR-082).
+    // it is not. The fleet installs are not copied either, for the reason above. A
+    // new version still runs where the old one did — its promotion takes the
+    // displaced solution's fleet (ADR-082).
     let row = sqlx::query_as::<_, Solution>(
         "INSERT INTO solutions
             (name, map_id, robot_assignments, policy_json,
              sw_package_ids, environment_profile, map_version_id,
-             organization_id, work_instruction_ids, job_template_ids, payload_ids)
-         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9, $10)
+             organization_id, work_instruction_ids, job_template_ids, payload_ids,
+             sim_order_sw_instance_id, sim_robot_sw_instance_id,
+             fleet_sw_instance_id, fleet_backup_sw_instance_id)
+         VALUES ($1, $2, $3, $4, $5, 'SIMULATION', $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING *",
     )
     .bind(&name)
@@ -1705,11 +1740,22 @@ async fn clone_solution(
     .bind(source.map_version_id)
     // The organization and the declarations are part of the definition and are
     // copied; the pins are promotion outputs and the copy starts as a draft.
-    .bind(source.organization_id)
+    .bind(body.organization_id.or(source.organization_id))
     .bind(&source.work_instruction_ids)
     .bind(&source.job_template_ids)
     .bind(&source.payload_ids)
+    .bind(body.sim_order_sw_instance_id)
+    .bind(body.sim_robot_sw_instance_id)
+    .bind(body.fleet_sw_instance_id)
+    .bind(body.fleet_backup_sw_instance_id)
     .fetch_one(&mut *tx)
+    .await?;
+    crate::solution_fleets::settle(
+        &mut tx,
+        row.id,
+        row.fleet_sw_instance_id,
+        row.fleet_backup_sw_instance_id,
+    )
     .await?;
     // The overlay is the solution's own geometry and part of the deep copy.
     // Copying it in the same transaction keeps a clone from starting life with an
