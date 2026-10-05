@@ -200,6 +200,11 @@ pub struct RobotRuntime {
     /// The field set the scanner last confirmed and its breached warning fields, as the
     /// control loop passed them in.
     pub(crate) field_report: (Option<u8>, u16),
+    /// Whether the brake is released, as the control loop passed it in; `None` for a
+    /// robot without a brake device.
+    pub(crate) brake_released: Option<bool>,
+    /// Whether the last tick's motion needs the brake released.
+    pub(crate) brake_release_wanted: bool,
 }
 
 impl std::fmt::Debug for RobotRuntime {
@@ -268,6 +273,8 @@ impl RobotRuntime {
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
             field_report: (None, 0),
+            brake_released: None,
+            brake_release_wanted: false,
         }
     }
 
@@ -373,6 +380,21 @@ impl RobotRuntime {
     /// fields (bit `i` for field `i + 1`), for the next tick.
     pub fn set_field_report(&mut self, confirmed: Option<u8>, warnings: u16) {
         self.field_report = (confirmed, warnings);
+    }
+
+    /// Passes in whether the brake is released, `None` for a robot without a brake
+    /// device, for the next tick. Until it reports released the robot does not drive:
+    /// it never drives against a held brake.
+    pub fn set_brake_report(&mut self, released: Option<bool>) {
+        self.brake_released = released;
+    }
+
+    /// Whether the robot needs the brake released: while it drives its path, or still
+    /// decelerates on it. Standing it wants the brake held, and the brake's device
+    /// thread holds it whenever safety demands, whatever this says. See ADR-079.
+    #[must_use]
+    pub fn wants_brake_released(&self) -> bool {
+        self.brake_release_wanted
     }
 
     /// The field set to ask the safety scanner for; `None` without field sets or before
@@ -661,6 +683,7 @@ impl RobotRuntime {
         );
         self.observe_alarms(active);
         let alarm = self.alarm_table.worst(&active);
+        self.brake_release_wanted = false;
         if alarm.is_some_and(AlarmGrade::is_full_stop)
             && self.fault != RobotFaultState::EmergencyStop
         {
@@ -681,6 +704,7 @@ impl RobotRuntime {
         // 2. State-specific logic. Every tick advances the field-set selection once;
         //    standing still, it settles on the standing set.
         let mut fields_stepped = false;
+        let mut driving = false;
         match self.run {
             RobotRunState::Navigating => {
                 // Advance waypoint tracking
@@ -726,7 +750,13 @@ impl RobotRuntime {
                     let field_cap = self.step_fields(&cmd, delta_ms);
                     fields_stepped = true;
                     let target = cap_ground_speed(&safety_limit.apply(&cmd), field_cap);
-                    self.current_velocity = self.shaper.shape_with_envelope(&target, envelope, dt);
+                    driving = true;
+                    if self.brake_released == Some(false) {
+                        self.halt();
+                    } else {
+                        self.current_velocity =
+                            self.shaper.shape_with_envelope(&target, envelope, dt);
+                    }
                 }
             }
             _ => {
@@ -738,8 +768,16 @@ impl RobotRuntime {
         if !fields_stepped {
             self.step_fields(&VelocityCommand::ZERO, delta_ms);
         }
+        self.brake_release_wanted = self.run == RobotRunState::Navigating
+            && (driving || !self.current_velocity.is_stopped());
 
-        // 3. Inverse kinematics → steering servo → saturation → exact odometry
+        self.move_wheels(delta_ms, dt);
+    }
+
+    /// Runs this tick's velocity through the drive: inverse kinematics, the steering
+    /// servo, saturation and exact odometry, then drains the battery for it.
+    fn move_wheels(&mut self, delta_ms: u64, dt: f64) {
+        // Inverse kinematics → steering servo → saturation → exact odometry
         let mut wheel_vel = self.motor.compute(&self.current_velocity);
 
         // Apply steering servo PID + readiness deceleration (SingleSteer only).
@@ -761,7 +799,7 @@ impl RobotRuntime {
             .compensate_saturation(&wheel_vel, self.motor.max_linear);
         self.odometry.update_from_wheels(&wheel_vel, delta_ms);
 
-        // 4. Battery drain: base idle drain plus load-proportional drain.
+        // Battery drain: base idle drain plus load-proportional drain.
         // Lossless cast: `delta_ms` is a per-tick budget (realistically <= 10^4 ms).
         #[allow(clippy::cast_precision_loss)]
         let delta_ms_f = delta_ms as f64;
@@ -1522,6 +1560,72 @@ mod tests {
         );
         assert!(ramp > 0.0, "the usual ramp takes more than one tick");
         assert!(immediate.abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_robot_drives_only_on_a_released_brake_and_wants_it_held_standing() {
+        let mut rt = make_runtime();
+        rt.set_brake_report(Some(false));
+        drive(&mut rt, &ActiveAlarms::NONE, 200);
+        assert!(!rt.wants_brake_released(), "standing, the brake is held");
+
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(
+            rt.wants_brake_released(),
+            "a path to drive asks for the release"
+        );
+        assert!(
+            rt.current_velocity().is_stopped(),
+            "never against the held brake"
+        );
+        assert!(rt.x().abs() < 1e-9);
+
+        rt.set_brake_report(Some(true));
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(
+            rt.current_velocity().speed() > 0.1,
+            "under way once released"
+        );
+
+        // A pause ramps down on the released brake, then wants it held.
+        let mut danger = ActiveAlarms::NONE;
+        danger.raise(codes::BMS_COMMUNICATION_LOST);
+        drive(&mut rt, &danger, 20);
+        assert!(rt.current_velocity().speed() > 0.0);
+        assert!(rt.wants_brake_released(), "still slowing down");
+        drive(&mut rt, &danger, 3_000);
+        assert!(rt.current_velocity().is_stopped());
+        assert!(!rt.wants_brake_released(), "standing in the pause");
+
+        // Resuming asks for the release again and waits for it.
+        rt.set_brake_report(Some(false));
+        drive(&mut rt, &ActiveAlarms::NONE, 4_000);
+        assert!(rt.current_velocity().is_stopped());
+        assert!(rt.wants_brake_released());
+        rt.set_brake_report(Some(true));
+        drive(&mut rt, &ActiveAlarms::NONE, 500);
+        assert!(rt.current_velocity().speed() > 0.05);
+
+        // A full stop wants it held at once.
+        let mut emergency = ActiveAlarms::NONE;
+        emergency.raise(codes::ESTOP_REQUESTED);
+        drive(&mut rt, &emergency, 20);
+        assert!(rt.current_velocity().is_stopped());
+        assert!(!rt.wants_brake_released());
+    }
+
+    #[test]
+    fn a_robot_without_a_brake_device_drives_without_waiting() {
+        let (mut rt, _) = navigating();
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(rt.current_velocity().speed() > 0.1);
+        assert!(
+            rt.wants_brake_released(),
+            "nothing reads it, but the wish is the same"
+        );
     }
 
     #[test]

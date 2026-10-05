@@ -454,14 +454,16 @@ impl RobotProcess {
     }
 
     /// Runs the safety brake's controller on its own thread. Each cycle publishes the
-    /// fault the brake reports to the safety thread and, while safety demands a hold (an
-    /// E-Stop or a full-stop alarm), stages `Engaged` for the next write; after shutdown
-    /// a last write leaves it engaged. The safety thread raises
-    /// `BRAKE_CONTROLLER_COMM_LOSS` when the controller stays silent for
-    /// [`DEVICE_STALE_MS`]. Returns the device's index in the device manager.
+    /// fault the brake reports to the safety thread and whether it is released to the
+    /// control loop, and stages `Released` for the next write only while the robot drives
+    /// and safety demands no hold (an E-Stop or a full-stop alarm); otherwise `Engaged`,
+    /// and after shutdown a last write leaves it engaged. The robot drives only once the
+    /// brake reports released. The safety thread raises `BRAKE_CONTROLLER_COMM_LOSS` when
+    /// the controller stays silent for [`DEVICE_STALE_MS`]. Returns the device's index in
+    /// the device manager.
     ///
-    /// The driver belongs to that thread alone: the safety loop only writes its demand
-    /// and reads the fault, so it neither locks nor waits on the brake.
+    /// The driver belongs to that thread alone: the loops only write their wishes and
+    /// read what it reports, so neither locks nor waits on the brake.
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a brake controller is already attached or the
@@ -1469,6 +1471,7 @@ mod tests {
 
     #[derive(Default)]
     struct ScannerBreach {
+        estop: std::sync::atomic::AtomicBool,
         software_protective: std::sync::atomic::AtomicBool,
         warnings: std::sync::atomic::AtomicU16,
         silent: std::sync::atomic::AtomicBool,
@@ -1509,6 +1512,8 @@ mod tests {
             if self.breach.silent.load(Relaxed) {
                 return Err(DeviceError::Timeout);
             }
+            self.inner
+                .set_emergency_stop(self.breach.estop.load(Relaxed));
             self.inner.set_zone_violated(
                 probe_device::protective_stop::SafetyZone::SoftwareProtective,
                 self.breach.software_protective.load(Relaxed),
@@ -1810,13 +1815,25 @@ mod tests {
         }
     }
 
-    /// A brake controller whose bank engages what the safety brake demands. `engaged`
-    /// turns true once a write sent `Engaged`; `fault` makes it report an engage timeout.
+    /// [`TestBrake::state`] before the first write.
+    const UNSENT: u8 = 0;
+    /// [`TestBrake::state`] after a write sent `Engaged`.
+    const ENGAGED: u8 = 1;
+    /// [`TestBrake::state`] after a write sent `Released`.
+    const RELEASED: u8 = 2;
+
+    /// A brake controller whose bank takes the state each write sends and reports it on
+    /// the same cycle. `state` is what the last write sent, `releases` counts the writes
+    /// that turned it to `Released`; `fault` makes it report an engage timeout and
+    /// `stuck` keeps it reporting engaged whatever it is sent.
     struct TestBrake {
         inner: probe_device::brake::StubBrake,
-        engaged: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        state: std::sync::Arc<std::sync::atomic::AtomicU8>,
+        releases: std::sync::Arc<std::sync::atomic::AtomicU32>,
         fault: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        stuck: std::sync::Arc<std::sync::atomic::AtomicBool>,
         silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        stamp_ms: u64,
         connected: bool,
     }
 
@@ -1830,9 +1847,12 @@ mod tests {
                 .unwrap();
             Self {
                 inner,
-                engaged: std::sync::Arc::default(),
+                state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(UNSENT)),
+                releases: std::sync::Arc::default(),
                 fault: std::sync::Arc::default(),
+                stuck: std::sync::Arc::default(),
                 silent: std::sync::Arc::default(),
+                stamp_ms: 0,
                 connected: false,
             }
         }
@@ -1864,10 +1884,36 @@ mod tests {
             Ok(())
         }
         fn write(&mut self) -> Result<(), DeviceError> {
-            use probe_device::brake::{BrakeId, RequestableBrakeState};
-            if self.inner.desired_state(BrakeId::Parking) == Some(RequestableBrakeState::Engaged) {
-                self.engaged
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            use probe_device::brake::{
+                BrakeCapability, BrakeId, BrakeProtectionFlags, BrakeState, RequestableBrakeState,
+                StubBrake,
+            };
+            use std::sync::atomic::Ordering::Relaxed;
+            let Some(desired) = self.inner.desired_state(BrakeId::Parking) else {
+                return Ok(());
+            };
+            let sent = if desired == RequestableBrakeState::Released {
+                RELEASED
+            } else {
+                ENGAGED
+            };
+            let state = if sent == RELEASED && !self.stuck.load(Relaxed) {
+                BrakeState::Released
+            } else {
+                BrakeState::Engaged
+            };
+            if self.state.swap(sent, Relaxed) != RELEASED && sent == RELEASED {
+                self.releases.fetch_add(1, Relaxed);
+            }
+            self.stamp_ms += 1;
+            let mut frame =
+                StubBrake::idle_frame(BrakeCapability::empty(), &[BrakeId::Parking], self.stamp_ms);
+            frame.snapshots[0].state = state;
+            self.inner.try_set_telemetry(frame).unwrap();
+            if self.fault.load(Relaxed) {
+                self.inner
+                    .inject_fault(BrakeProtectionFlags::ENGAGE_TIMEOUT)
+                    .unwrap();
             }
             Ok(())
         }
@@ -1918,18 +1964,6 @@ mod tests {
         }
     }
 
-    /// Waits up to five seconds for `flag` to turn true.
-    async fn flag_until(flag: &std::sync::atomic::AtomicBool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if flag.load(std::sync::atomic::Ordering::Relaxed) {
-                return true;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        false
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn a_brake_controller_holds_the_brake_on_an_estop_and_its_silence_is_raised() {
         use probe_robot::alarm::codes;
@@ -1942,22 +1976,35 @@ mod tests {
             Box::new(StubPerception::new()),
         );
         let brake = TestBrake::new();
-        let (engaged, silent) = (brake.engaged.clone(), brake.silent.clone());
+        let (state, silent) = (brake.state.clone(), brake.silent.clone());
         process.attach_brake(brake, bms_task()).unwrap();
         assert!(
             process.attach_brake(TestBrake::new(), bms_task()).is_err(),
             "one brake controller"
         );
 
-        // Healthy and running: the brake is left to motion control.
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(!engaged.load(Relaxed), "no hold without a stop");
+        assert!(
+            until(|| state.load(Relaxed) == ENGAGED).await,
+            "standing, the brake is held"
+        );
+        start_driving(&process).await;
+        assert!(
+            until(|| state.load(Relaxed) == RELEASED).await,
+            "released to drive"
+        );
+        assert!(
+            speed_until(&process, |v| v > 0.1).await,
+            "drives once released"
+        );
 
         process
             .send_command(ControlCommand::EmergencyStop)
             .await
             .unwrap();
-        assert!(flag_until(&engaged).await, "the E-Stop reaches the brake");
+        assert!(
+            until(|| state.load(Relaxed) == ENGAGED).await,
+            "the E-Stop reaches the brake"
+        );
 
         silent.store(true, Relaxed);
         assert!(
@@ -1979,14 +2026,18 @@ mod tests {
             Box::new(StubPerception::new()),
         );
         let brake = TestBrake::new();
-        let engaged = brake.engaged.clone();
+        let state = brake.state.clone();
         process.attach_brake(brake, bms_task()).unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(!engaged.load(Relaxed));
+        start_driving(&process).await;
+        assert!(until(|| state.load(Relaxed) == RELEASED).await);
 
         // A clean shutdown still sends the hold before the controller disconnects.
         process.shutdown().await.unwrap();
-        assert!(engaged.load(Relaxed), "shutdown leaves the brake held");
+        assert_eq!(
+            state.load(Relaxed),
+            ENGAGED,
+            "shutdown leaves the brake held"
+        );
 
         let mut process = RobotProcess::spawn(
             test_process_config(),
@@ -1995,17 +2046,107 @@ mod tests {
             Box::new(StubPerception::new()),
         );
         let brake = TestBrake::new();
-        let engaged = brake.engaged.clone();
+        let state = brake.state.clone();
         brake.fault.store(true, Relaxed);
         process.attach_brake(brake, bms_task()).unwrap();
+        start_driving(&process).await;
         assert!(
             alarms_until(&process, |a| a.contains(codes::BRAKE_ENGAGE_TIMEOUT)).await,
             "the brake's own fault is raised"
         );
-        assert!(
-            flag_until(&engaged).await,
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(
+            state.load(Relaxed),
+            ENGAGED,
             "a brake that did not engage is still told to hold"
         );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_robot_never_drives_against_a_brake_that_stays_held() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = spawn_plain();
+        let brake = TestBrake::new();
+        let (state, stuck) = (brake.state.clone(), brake.stuck.clone());
+        stuck.store(true, Relaxed);
+        process.attach_brake(brake, bms_task()).unwrap();
+        start_driving(&process).await;
+        assert!(
+            until(|| state.load(Relaxed) == RELEASED).await,
+            "the release is sent"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(
+            process.async_handle.motion_rx.borrow().speed < 1e-9,
+            "not while the brake reports held"
+        );
+
+        stuck.store(false, Relaxed);
+        assert!(
+            speed_until(&process, |v| v > 0.1).await,
+            "drives once it reports released"
+        );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reset_while_the_cause_remains_never_releases_the_brake() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = spawn_plain();
+        let (scanner, breach) = TestScanner::new(ProtectiveStopCapability::E_STOP);
+        process
+            .attach_safety_scanner(scanner, scanner_task())
+            .unwrap();
+        let brake = TestBrake::new();
+        let (state, releases) = (brake.state.clone(), brake.releases.clone());
+        process.attach_brake(brake, bms_task()).unwrap();
+        start_driving(&process).await;
+        assert!(speed_until(&process, |v| v > 0.1).await);
+        assert_eq!(releases.load(Relaxed), 1);
+
+        // The robot's own E-Stop button is pressed: held.
+        breach.estop.store(true, Relaxed);
+        assert!(until(|| state.load(Relaxed) == ENGAGED).await);
+
+        // Reset while the button is still pressed, and a new path to drive: the cause is
+        // read again at once, so the brake is never released, not even for one cycle.
+        for _ in 0..5 {
+            process
+                .send_command(ControlCommand::ClearEmergencyStop { through: None })
+                .await
+                .unwrap();
+            process
+                .send_command(ControlCommand::StartNavigation {
+                    task_id: uuid::Uuid::new_v4(),
+                    waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+                })
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(releases.load(Relaxed), 1, "never released");
+        assert_eq!(state.load(Relaxed), ENGAGED);
+        assert!(process.async_handle.motion_rx.borrow().speed < 1e-9);
+
+        // The cause is gone and a person resets: it drives again on a released brake.
+        breach.estop.store(false, Relaxed);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        process
+            .send_command(ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        process
+            .send_command(ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+            })
+            .await
+            .unwrap();
+        assert!(speed_until(&process, |v| v > 0.1).await, "moves on");
+        assert_eq!(releases.load(Relaxed), 2);
         process.shutdown().await.unwrap();
     }
 
@@ -2156,7 +2297,19 @@ mod tests {
         // The switch's input byte is the robot's mode.
         handle.set_inputs(0, &[2]);
         assert!(until(|| inputs.operating_mode() == RobotModeState::Manual).await);
-        assert_eq!(handle.outputs(1), [0], "no hold without a stop");
+        assert!(
+            until(|| handle.outputs(1) == [1]).await,
+            "standing, the hold is on the bus"
+        );
+
+        // On automatic with a path, the release goes out on the bus.
+        handle.set_inputs(0, &[1]);
+        assert!(until(|| inputs.operating_mode() == RobotModeState::Automatic).await);
+        start_driving(&process).await;
+        assert!(
+            until(|| handle.outputs(1) == [0]).await,
+            "the release reaches the bus"
+        );
 
         // An E-Stop goes out on the bus to the brake.
         process
@@ -2205,7 +2358,11 @@ mod tests {
             .attach_fieldbus(bus, bms_task(), vec![brake])
             .unwrap();
         assert!(until(|| handle.exchanges() > 3).await, "the bus cycles");
-        assert_eq!(handle.outputs(0), [0]);
+        start_driving(&process).await;
+        assert!(
+            until(|| handle.outputs(0) == [0]).await,
+            "released to drive"
+        );
         process.shutdown().await.unwrap();
         assert_eq!(
             handle.outputs(0),
