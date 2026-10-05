@@ -28,6 +28,23 @@ lives here. The step-by-step guide with the measured results of each platform is
 | 5 | `measure-latency.sh` · `trace-latency.sh` | | — | measure again with isolation |
 | 6 | `setup-3-memory.sh` | sudo | no | disk swap off, zram swap |
 | 7 | `measure-latency.sh` · `trace-latency.sh` | | — | measure the final configuration |
+| 8 | `measure-latency.sh <out> 30m` with the TPM on, then off in the BIOS | user | yes, between | platform check: whether this board's firmware TPM brings SMIs |
+
+### Platform check — TPM on and off
+
+Turning the TPM off in the BIOS is not an installation step: some boards' firmware
+TPM brings SMIs that stop every CPU at once, others' does not. Each platform is
+measured both ways and the profile records what was found:
+
+1. Quiet the target (`quiet-for-measure.sh`, it also lets perf count SMIs), then
+   `measure-latency.sh <out-on> 30m` with the TPM as shipped.
+2. Turn the TPM off in the BIOS, reboot, quiet it again, `measure-latency.sh <out-off> 30m`.
+3. `python3 platform-check.py <out-on> <out-off>` prints both runs side by side for
+   the platform profile: the TPM state each run recorded, worst latency on all and on
+   the isolated CPUs, SMIs per CPU and per hour, and a verdict against the budget.
+
+A run that saw no SMI says nothing about a rarer one: make the clean run several times
+longer than the gap between the SMIs the other run saw (`watch-stalls.sh` times them).
 
 Run a sudo step from the development machine with `ssh -t <host> "sudo bash ~/src/dot-probe/deploy/rt-target/<script> ..."`.
 Measurements must start with no desktop programs open and nothing reaching the
@@ -42,3 +59,4 @@ timers until the next reboot, which is closer to a headless robot.
 | `quiet-for-measure.sh` | (sudo) stops the desktop, background services and timers until the next reboot |
 | `rt-cpus.py [cores]` | prints `<isolated> <housekeeping>` CPU lists for the core rule |
 | `summarize-timerlat.py <hist> [isolated]` | per-CPU table from an `rtla timerlat hist` file |
+| `platform-check.py <out>[=label] ...` | `measure-latency.sh` runs side by side with a verdict, for the platform profile |

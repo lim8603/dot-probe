@@ -31,6 +31,20 @@ for event in ls_smi_rx msr/smi/; do
   fi
 done
 
+# The firmware TPM can bring SMIs on some boards, so every record says whether one was
+# present and whether the kernel's random-number source reads it.
+tpm_line() {
+  local tpms rng
+  tpms=$(ls /sys/class/tpm 2> /dev/null | tr '
+' ' ')
+  rng=$(cat /sys/class/misc/hw_random/rng_current 2> /dev/null || echo none)
+  if [[ -n $tpms ]]; then
+    echo "tpm: on (${tpms% }, hwrng $rng)"
+  else
+    echo "tpm: off (no device, hwrng $rng)"
+  fi
+}
+
 {
   uname -rv
   cat /proc/cmdline
@@ -38,6 +52,7 @@ done
   cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
   swapon --show --noheadings
   echo "smi event: ${SMI_EVENT:-none (perf may not count system-wide)}"
+  tpm_line
   date -Is
 } > "$OUT/system.txt"
 
