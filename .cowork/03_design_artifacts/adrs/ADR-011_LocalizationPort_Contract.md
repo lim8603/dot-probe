@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |------|------|
-| 상태 | Accepted |
+| 상태 | Accepted · Amendment 2026-10-05 (#248 — 측위 품질 → 동작 · 초기 위치 측정 · 시뮬레이션 수준) |
 | 날짜 | 2026-04-09 |
 | 관련 Intent | INT-003, INT-008 |
 | 관련 Milestone | MS-004 (TASK-035), MS-012 |
@@ -119,3 +119,10 @@ Probe LocalizationPort (시스템 포트 계약) ← ADR-011 범위
 ---
 
 > **Amendment 2026-04-10 (ADR-013)**: `LocalizationPort` trait 의 *위치* 가 ADR-013 (Port Slot Layout & Directory Convention) 에 의해 `core/probe-robot/src/port.rs` 에서 별도 크레이트 `core/probe-localization/` 으로 이동. trait 의 *내용* (`PoseQuality` 필수 + `CovarianceProvider` 선택) 과 §1~§5 의 핵심 결정은 모두 유효, 변경 없음. 외부 사용처는 `use probe_localization::{LocalizationPort, LocalizationInput, LocalizationEstimate, PoseQuality}` 로 import 한다. 첫 in-tree builtin 구현체 `probe-localization-reflector` (TASK-035) 는 `plugins/localizations/probe-localization-reflector/` 에 위치.
+
+> **Amendment 2026-10-05 (#248 · Pulse — Master 결정)**: 측위 품질이 로봇 동작으로 이어지는 규칙.
+>
+> - **Degraded** = 명령 속도의 40 % 봉투 + 알람 `LOCALIZATION_DEGRADED`(Caution). 알람 등급의 감속이 곱으로 겹쳐 실효 32 %(실측 1.5 → 0.48 m/s) — Master 「그대로」(이 ADR 보다 보수적 · 등급 계수와 봉투는 다른 축이라 끼워 맞추지 않는다).
+> - **Lost** = **일시정지**(ADR-079 Amendment 2 의 Danger — 래치 없음 · 작업 · 경로 유지) · 측위가 돌아오면 사람 손 없이 이어서 간다 · **Lost 인 동안 알람이 계속 떠 있다.** 위 표의 「0 %(정지)」를 이 뜻으로 읽는다.
+> - **초기 위치 측정은 별도 단계**다. 위치를 찾는 동안은 「로봇 초기화」(운전 축 `Initializing`)로 분류하고, **타임아웃 전에는 오류가 아니다.** 타임아웃은 맵 로딩 시간처럼 알고리즘 · 맵에 따라 다르므로 **알고리즘 모듈이 제공**한다(`LocalizationPort` 의 기본 구현 = **3 분**) · 모델 설정 값이 우선한다. 넘으면 알람을 띄우되 초기화에 머물고, 측위가 잡히면 알람을 풀고 Idle 로 넘어간다.
+> - **시뮬레이션 수준은 설정**이다 — 센서 수준까지(시뮬레이션 센서 위에서 설정한 측위 알고리즘이 돈다) / 측위 수준까지(시뮬레이션 측위가 위치를 Tracking 으로 낸다). 시뮬레이션은 그 설정대로 동작한다. 센서 수준(스캔 시뮬레이션)은 예정된 구현이다.
