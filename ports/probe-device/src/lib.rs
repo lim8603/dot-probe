@@ -24,6 +24,7 @@ pub mod contactor;
 pub mod device_info;
 pub mod driver;
 pub mod error;
+pub mod fieldbus;
 pub mod identification;
 pub mod imu;
 pub mod indicator;
@@ -40,6 +41,7 @@ pub mod vision;
 pub use device_info::{DeviceInfo, MaintenanceCounters};
 pub use driver::{Connectable, DeviceDriver, DeviceError};
 pub use error::ValidationError;
+pub use fieldbus::{BusSlave, FieldbusPort, StubFieldbus, StubFieldbusHandle};
 
 pub use types::{CameraIntrinsics, MountingPosition, Point3D, SensorHealth, SensorStatus};
 
