@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn stub_set_desired_state_records_and_idempotent() {
-        let stub = make_full_stub();
+        let mut stub = make_full_stub();
         assert!(stub.desired_state(BrakeId::Parking).is_none());
         for _ in 0..5 {
             stub.set_desired_state(BrakeId::Parking, RequestableBrakeState::Released)
@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn stub_set_desired_state_rejects_unknown_id() {
-        let stub = StubBrake::new("solo", full_caps(), vec![BrakeId::Parking], 10.0);
+        let mut stub = StubBrake::new("solo", full_caps(), vec![BrakeId::Parking], 10.0);
         assert!(matches!(
             stub.set_desired_state(BrakeId::DriveAxleFront, RequestableBrakeState::Engaged),
             Err(BrakeCommandError::UnknownId { .. }),
@@ -594,7 +594,7 @@ mod tests {
     fn stub_reset_bank_respects_capability() {
         // Without REMOTE_RESET capability
         let caps = full_caps() - BrakeCapability::REMOTE_RESET;
-        let stub = StubBrake::new("brake", caps, full_supported_ids().to_vec(), 10.0);
+        let mut stub = StubBrake::new("brake", caps, full_supported_ids().to_vec(), 10.0);
         assert!(matches!(
             stub.reset_bank(),
             Err(BrakeCommandError::CapabilityMissing {
@@ -603,7 +603,7 @@ mod tests {
         ));
 
         // With REMOTE_RESET capability → clears desired map
-        let stub = make_full_stub();
+        let mut stub = make_full_stub();
         stub.set_desired_state(BrakeId::Parking, RequestableBrakeState::Released)
             .unwrap();
         stub.set_desired_state(BrakeId::DriveAxleFront, RequestableBrakeState::Released)
@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn stub_brake_none_has_empty_supported_ids_and_rejects_commands() {
-        let stub = StubBrakeNone::new("no_brakes");
+        let mut stub = StubBrakeNone::new("no_brakes");
         assert_eq!(stub.device_id(), "no_brakes");
         assert_eq!(stub.supported_ids().len(), 0);
         assert_eq!(stub.capabilities(), BrakeCapability::empty());
@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn brake_port_is_object_safe_and_dispatches() {
         let stub = make_full_stub();
-        let port: Box<dyn BrakePort> = Box::new(stub);
+        let mut port: Box<dyn BrakePort> = Box::new(stub);
         assert_eq!(port.device_id(), "brake_main");
         assert_eq!(port.supported_ids().len(), 3);
         assert!((port.update_rate_hz() - 20.0).abs() < f64::EPSILON);
