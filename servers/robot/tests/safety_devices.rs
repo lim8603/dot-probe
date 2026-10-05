@@ -41,6 +41,10 @@ fn a_model_with_field_sets_runs_on_its_safety_scanner() {
         stdout.contains("'operating_switch' (virtual_operating_switch) attached: operating switch"),
         "{stdout}"
     );
+    assert!(
+        stdout.contains("'brake' (virtual_brake) attached: brake"),
+        "{stdout}"
+    );
 }
 
 #[test]

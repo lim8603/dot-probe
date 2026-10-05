@@ -225,6 +225,8 @@ pub enum DeviceRole {
     ProtectiveStop,
     /// The operating switch: its position sets the robot's mode.
     OperatingSwitch,
+    /// The brake: held while the robot stands or safety demands it, released to drive.
+    Brake,
 }
 
 impl fmt::Display for DeviceRole {
@@ -233,6 +235,7 @@ impl fmt::Display for DeviceRole {
             Self::Managed => "managed",
             Self::ProtectiveStop => "protective stop",
             Self::OperatingSwitch => "operating switch",
+            Self::Brake => "brake",
         })
     }
 }
@@ -324,6 +327,17 @@ pub fn attach_device(
                 .map_err(refused)?;
             Ok(DeviceRole::OperatingSwitch)
         }
+        "virtual_brake" => {
+            let brakes = int_param(section, "brakes", 2, 1..=8)?;
+            let transition_cycles = int_param(section, "transition_cycles", 2, 0..=100)?;
+            let brake = probe_device_brake_virtual::VirtualBrakeBank::new(
+                section.id.clone(),
+                u8::try_from(brakes).unwrap_or(u8::MAX),
+                u32::try_from(transition_cycles).unwrap_or(u32::MAX),
+            );
+            process.attach_brake(brake, task).map_err(refused)?;
+            Ok(DeviceRole::Brake)
+        }
         other => Err(FactoryError::UnknownKind {
             slot: "device",
             kind: other.to_string(),
@@ -364,6 +378,28 @@ fn bool_param(
             key,
             expected: "true or false",
         }),
+    }
+}
+
+/// Reads an integer param within `range`, `default` when absent.
+#[cfg(feature = "virtual")]
+fn int_param(
+    section: &DeviceSection,
+    key: &'static str,
+    default: i64,
+    range: std::ops::RangeInclusive<i64>,
+) -> Result<i64, FactoryError> {
+    let expected = || FactoryError::InvalidParam {
+        device: section.id.clone(),
+        key,
+        expected: "a whole number in range",
+    };
+    match section.params.get(key) {
+        None => Ok(default),
+        Some(value) => value
+            .as_integer()
+            .filter(|n| range.contains(n))
+            .ok_or_else(expected),
     }
 }
 
@@ -517,6 +553,9 @@ situations = ["forward"]
     #[cfg(feature = "virtual")]
     const SWITCH: &str = "[[devices]]\nid = \"switch\"\ntype = \"virtual_operating_switch\"\n";
 
+    #[cfg(feature = "virtual")]
+    const BRAKE: &str = "[[devices]]\nid = \"brake\"\ntype = \"virtual_brake\"\n";
+
     /// The process `robot-serve` would spawn for `config`, on stub algorithms.
     #[cfg(feature = "virtual")]
     fn spawn(config: &ModelConfig) -> RobotProcess {
@@ -554,12 +593,16 @@ situations = ["forward"]
 
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_virtual_scanner_confirms_the_field_sets_and_the_robot_drives_within_them() {
-        let cfg = model(&format!("{SCANNER}{SWITCH}"), Some("software"));
+    async fn virtual_safety_devices_let_the_robot_drive_within_the_confirmed_field_set() {
+        let cfg = model(&format!("{SCANNER}{SWITCH}{BRAKE}"), Some("software"));
         let mut process = spawn(&cfg);
         assert_eq!(
             attach_devices(&mut process, &cfg).unwrap(),
-            vec![DeviceRole::ProtectiveStop, DeviceRole::OperatingSwitch]
+            vec![
+                DeviceRole::ProtectiveStop,
+                DeviceRole::OperatingSwitch,
+                DeviceRole::Brake
+            ]
         );
         assert!(
             process
@@ -589,8 +632,8 @@ situations = ["forward"]
             .await
             .unwrap();
 
-        // Unconfirmed, the robot does not move; the forward set, once confirmed, lets it
-        // drive, and no faster than its 0.8 m/s.
+        // Unconfirmed, or on a brake that is not released yet, the robot does not move;
+        // the forward set, once confirmed, lets it drive, and no faster than its 0.8 m/s.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while process.async_handle.motion_rx.borrow().speed < 0.5 {
             assert!(
@@ -648,6 +691,14 @@ situations = ["forward"]
                 key: "position",
                 ..
             }
+        ));
+        assert!(matches!(
+            attach(&format!("{BRAKE}brakes = 0\n"), None).unwrap_err(),
+            FactoryError::InvalidParam { key: "brakes", .. }
+        ));
+        assert!(matches!(
+            attach(&format!("{BRAKE}{BRAKE}"), None).unwrap_err(),
+            FactoryError::Attach { .. }
         ));
         assert!(matches!(
             attach("[[devices]]\nid = \"d\"\ntype = \"mystery\"\n", None).unwrap_err(),

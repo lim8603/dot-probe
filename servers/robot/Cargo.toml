@@ -31,6 +31,7 @@ probe-localization-reflector = { path = "../../plugins/strategies/localizations/
 probe-device-bms-virtual = { path = "../../plugins/devices/bms/probe-device-bms-virtual", optional = true }
 probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual", optional = true }
 probe-device-operating-switch-virtual = { path = "../../plugins/devices/switches/probe-device-operating-switch-virtual", optional = true }
+probe-device-brake-virtual = { path = "../../plugins/devices/brakes/probe-device-brake-virtual", optional = true }
 probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual", optional = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
@@ -46,6 +47,7 @@ virtual = [
     "dep:probe-device-bms-virtual",
     "dep:probe-device-safety-scanner-virtual",
     "dep:probe-device-operating-switch-virtual",
+    "dep:probe-device-brake-virtual",
     "dep:probe-attachment-lift-virtual",
 ]
 
