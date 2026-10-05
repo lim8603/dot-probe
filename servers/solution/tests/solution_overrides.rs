@@ -1113,3 +1113,72 @@ async fn a_stop_for_a_solution_running_again_is_not_sent() {
     assert!(fleet.sessions_of("shutdown").is_empty(), "no stop was sent");
     assert_eq!(session_row(&fx, &id).await, session);
 }
+
+/// The commissioning turn does not take a connection from the pool the
+/// commissioning reads and writes through: a pool of one still commissions.
+#[tokio::test]
+async fn a_pool_of_one_still_commissions() {
+    let Some(fx) = fixture().await else { return };
+    let (id, _fleet) = live_on_stand_in(&fx).await;
+    run_without_fleet(&fx, &id).await;
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(500))
+        .connect_with((*fx.pool.connect_options()).clone())
+        .await
+        .expect("a pool of one");
+
+    probe_solution_server::fleet_client::commission_robots(&one, id.parse().unwrap())
+        .await
+        .expect("commissioned through a pool of one");
+
+    assert!(matches!(session_row(&fx, &id).await, Some((Some(_), true))));
+}
+
+/// A release answered late for an earlier run does not settle the run started
+/// since, when that run is stopping too: it stays stopping, its session kept.
+#[tokio::test]
+async fn a_late_release_does_not_settle_the_next_runs_stop() {
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = running_on_stand_in(&fx).await;
+    let uuid: Uuid = id.parse().unwrap();
+    fleet.hold_next_shutdown();
+    let stop_path = format!("/api/v1/solutions/{id}/stop");
+    let first_stop = send(&fx.app, "POST", &stop_path, None);
+    let meanwhile = async {
+        fleet.shutdown_held().await;
+        // The fleet's `FleetReleased` settles the first stop; the solution
+        // starts again and begins stopping once more, the fleet still draining.
+        assert!(
+            probe_solution_server::solution_stop::mark_stopped(&fx.pool, uuid)
+                .await
+                .unwrap()
+        );
+        let (status, body) = send(
+            &fx.app,
+            "POST",
+            &format!("/api/v1/solutions/{id}/start"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "start: {body}");
+        let next = session_row(&fx, &id).await;
+        assert!(matches!(next, Some((Some(_), true))), "{next:?}");
+        sqlx::query("UPDATE solutions SET state = 'Stopping' WHERE id = $1")
+            .bind(uuid)
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+        fleet.release_shutdown();
+        next
+    };
+    let (_, next) = tokio::join!(first_stop, meanwhile);
+
+    let state: String = sqlx::query_scalar("SELECT state FROM solutions WHERE id = $1")
+        .bind(uuid)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "Stopping", "the next run is still stopping");
+    assert_eq!(session_row(&fx, &id).await, next, "its session is kept");
+}

@@ -333,6 +333,9 @@ pub struct StopProgress {
     pub released: bool,
     /// Missions under way that the stop waits for.
     pub blocking_missions: usize,
+    /// The session the stop was sent in; `None` without one. A release ends
+    /// that session's run only (see [`crate::solution_stop::mark_released`]).
+    pub session: Option<Uuid>,
 }
 
 /// Ask the fleet to stop for `solution_id`: take nothing new and end the work
@@ -403,6 +406,7 @@ pub async fn shutdown_fleet(
     Ok(Some(StopProgress {
         released: response.released,
         blocking_missions: response.blocking_missions.len(),
+        session,
     }))
 }
 
@@ -585,19 +589,27 @@ async fn own_overrides(pool: &PgPool, solution_id: Uuid) -> Result<Vec<ObjectOve
 /// that reported success while the fleet never learned its robots would be a
 /// lie, so the caller propagates this.
 pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<usize>, String> {
+    use sqlx::Connection as _;
+
     // A start and a boot hand-over may commission one solution at once; they
     // take turns, from reading what goes to the fleet to recording it ready.
-    let mut turn = pool
-        .begin()
+    // The turn is held on a connection of its own, outside the pool: the
+    // commissioning draws from the pool, and a turn held on a pooled
+    // connection would leave it one short, or with none at all in a pool of
+    // one, and a waiter would hold one more.
+    let taken = |e: sqlx::Error| format!("could not take the commissioning turn: {e}");
+    let mut own = sqlx::PgConnection::connect_with(&pool.connect_options())
         .await
-        .map_err(|e| format!("could not take the commissioning turn: {e}"))?;
+        .map_err(taken)?;
+    let mut turn = own.begin().await.map_err(taken)?;
     crate::fleet_session::lock(&mut turn, solution_id)
         .await
-        .map_err(|e| format!("could not take the commissioning turn: {e}"))?;
+        .map_err(taken)?;
     let commissioned = commission_in_turn(pool, solution_id).await;
-    // Ending the transaction gives the turn back; a commit that fails rolls
-    // back, which gives it back as well.
+    // Ending the transaction gives the turn back; so does closing the
+    // connection, or losing it, whatever the commit did.
     let _ = turn.commit().await;
+    let _ = own.close().await;
     commissioned
 }
 

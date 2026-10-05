@@ -25,12 +25,49 @@ pub const RECONCILE_INTERVAL: Duration = Duration::from_secs(10);
 /// # Errors
 /// The database's.
 pub async fn mark_stopped(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
+    settle(pool, id, Settle::Any).await
+}
+
+/// [`mark_stopped`] for a release the fleet answered to a stop sent in
+/// `session`: it settles only the run that holds that session, or none. A late
+/// release from an earlier run, answered after the solution stopped, started
+/// again and began stopping once more, leaves the newer run stopping.
+///
+/// # Errors
+/// The database's.
+pub async fn mark_released(
+    pool: &PgPool,
+    id: Uuid,
+    session: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    settle(pool, id, Settle::ReleasedIn(session)).await
+}
+
+/// Which stop a settle closes.
+enum Settle {
+    /// Whatever stop the solution is in.
+    Any,
+    /// Only the run holding this session, or none: the session a release was
+    /// answered for.
+    ReleasedIn(Option<Uuid>),
+}
+
+async fn settle(pool: &PgPool, id: Uuid, which: Settle) -> Result<bool, sqlx::Error> {
+    let (scoped, session) = match which {
+        Settle::Any => (false, None),
+        Settle::ReleasedIn(session) => (true, session),
+    };
     let mut tx = pool.begin().await?;
     let moved = sqlx::query(
         "UPDATE solutions SET state = 'Stopped', version = version + 1, updated_at = now()
-         WHERE id = $1 AND state = 'Stopping'",
+         WHERE id = $1 AND state = 'Stopping'
+           AND ($2 = false OR NOT EXISTS (
+                 SELECT 1 FROM fleet_sessions f
+                  WHERE f.solution_id = $1 AND f.session_id IS DISTINCT FROM $3))",
     )
     .bind(id)
+    .bind(scoped)
+    .bind(session)
     .execute(&mut *tx)
     .await?
     .rows_affected()
@@ -145,7 +182,7 @@ pub async fn reconcile(pool: &PgPool) {
                 let _ = mark_stopped(pool, id).await;
             }
             Ok(Some(progress)) if progress.released => {
-                let _ = mark_stopped(pool, id).await;
+                let _ = mark_released(pool, id, progress.session).await;
             }
             Ok(Some(_)) => {}
             Err(StopAskError::Scenario(e)) => {
@@ -176,6 +213,7 @@ mod tests {
     const DRAINING: StopProgress = StopProgress {
         released: false,
         blocking_missions: 1,
+        session: None,
     };
 
     /// A simulation whose scenario is not taken back does not reach the fleet:

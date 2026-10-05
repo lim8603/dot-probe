@@ -1544,7 +1544,7 @@ async fn settle_with_fleet(
             crate::solution_stop::mark_stopped(&state.pool, id).await?;
         }
         Ok(Some(progress)) if progress.released => {
-            crate::solution_stop::mark_stopped(&state.pool, id).await?;
+            crate::solution_stop::mark_released(&state.pool, id, progress.session).await?;
         }
         Ok(Some(progress)) => tracing::info!(
             solution = %id,
