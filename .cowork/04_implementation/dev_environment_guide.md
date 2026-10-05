@@ -200,7 +200,7 @@ docker compose -f deploy/docker-compose.execution.yml run --rm linux-build cargo
 cd client
 npx tsc -b --force && npm run lint && npx vitest run
 
-# E2E (별도 터미널 3개: solution-serve-test · fleet-serve · vite — deploy/README.md 참조)
+# E2E (solution-serve-test 하나만 띄운다 — vite 는 Playwright 가 띄운다 · 실 관제(fleet-serve)를 띄우면 fleet-monitor.spec 의 이력 시험이 실 관제의 오늘 요약(0)을 읽어 실패한다 · #252)
 npm run e2e
 ```
 

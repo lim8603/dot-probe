@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#231)** — §22 N1~N4 Done(콘솔 L11 = 디자인 요청 35 · e2e G2 · M5 남음) · 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔 |
+| 상태 | **In Progress (#231)** — §22 N1~N4 · 콘솔 L11(#252) Done(e2e G2 · M5 남음) · 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
@@ -942,6 +942,8 @@ sequenceDiagram
 **슬라이스 안** — N1 = L1 · L2 · L3 · L5 · L6(저장 · 시작 · 승격 규칙 · 마이그레이션 · 테스트 · 변이) → N2 = L4 게이트 항목(카탈로그 · 화면 문구) → N3 = L7 · L8(proto 칸 · 관제 · Solution 인계 · 제약 · 리뷰 R2 · R3 재현 테스트) → N4 = L10(시나리오 숨김 · 막기 · 복제 때 따라감) → 콘솔(L11 낱말 · 배지 · 복제 다이얼로그 · 초안 관제 칸의 라이브 관제 표시 · 승격 결과 「관제 A1 을 물려받음」) → e2e G2 정합 → M5 드릴.
 
 **진행(#231)** — **N1 ✅ `841b38b8`**: 복제는 관제를 복사하지 않음 · `fleet_live_reserved`(생성 · 저장(바뀐 선택만) · `PUT /fleet` · 시작) · 승격 = 밀려나는 라이브의 관제를 물려받고 `settle` · **은퇴 행은 짝 규칙에서 세지 않는다**(실사: 은퇴 행이 관제 칸을 기록으로 남기면 물려받은 새 라이브가 이중화를 끄고 켜지 못했다) · `0092`(라이브 관제를 가리키는 초안의 칸 비움 + 감사 `solution.fleet_released`) · 콘솔 관제 칸 사전 검사 · 「○○ 라이브」 꼬리 · 3 언어. **N2 ✅ `b2c9de8c`**: 게이트 `live_fleet`(구성 · 막음) — 물려받음 / 첫 라이브의 선택 / 기본 관제를 통과 문구로 · 다른 배경의 라이브 관제면 실패 · 강제 승인도 전환에서 409 · 통과 항목의 코드 문구를 화면이 보인다. **L8 ✅ `a18eca44`**: 저장 · 짝 API · `0093`(`lower(main_host) <> lower(backup_host)` NOT VALID) · 감시자 구성원 · 첫 리스 · 직전 보유 호스트 비교를 대소문자 무시로. **L7 ✅ `d2affa41`**: 위 정정대로 — 에이전트 `Configure.sw_instance_id` · `ManagedSoftware.sw_instance_id` · `launch_env` · 새 버전이 id 를 물려받음 / Solution `option_drift` · 1분 재전송 제한 · 인계 `choose(install)` · id 없이 한 호스트에 설치본 둘 이상 = `ChooseError::Ambiguous` → `FAILED_PRECONDITION`(관제는 재시도 · 기한 알람) / 관제 `PROBE_SW_INSTANCE_ID` → `RequestHandover.sw_instance_id`. 모든 새 테스트는 옛 코드에서 실패 확인 · 변이 11건 모두 잡힘. 게이트 = Solution 449 · 에이전트 163 · 관제 564(`PROBE_REQUIRE_DB=1` · `--no-fail-fast`) · vitest 410 · tsc · eslint · clippy 워크스페이스(기능 없음 · 전체) · fmt. **N3 ✅**. **N4 ✅ `74f38be9`**: 초안이 아닌 솔루션의 시나리오 · 예약 변경 8 경로 모두 409 `simulation_not_draft`(행은 남김 · 읽기는 그대로) · 복제가 시나리오를 복사(활성 · 실행 설정 · 예약 순서 · 감사 `scenarios_copied`) — 콘솔 편집 면은 원래 `Running(Simulation)` 에만 떠서 라이브에는 나오지 않는다. 옛 코드 실패 확인 · Solution 450. 남음 = 콘솔(L11 — 배지 모양은 디자인 요청 후보) → e2e G2 정합 → M5 드릴. **후속(기록)**: 이중화 짝 · 감시자 구성원은 아직 PC 이름으로 가린다 — PC 이름이 바뀌면 짝 표의 호스트를 고쳐야 한다(Master #231 「PC 이름은 변경될 위험」). 설치본 id 로 옮길지는 R9 · M5 전에 판단. **파일 채널**(맵 중계 · 설정 일괄 · 로그 수집)은 TASK-198 로 등록(§22 뒤 설계).
+
+**진행(#252)** — **L11 ✅** 회신 35 A ~ E 그대로: 수명 주기 칩 하나(라이브 · 시뮬레이션 · 보관 — 초안 낱말 = 「시뮬레이션」 · 목록 · 상세 · 관제 선택기 · 참조 표 · 레이아웃 편집기) · 상세 「실행 모드」 칸 걷음 · 초안의 관제 콤보에서 다른 라이브의 관제 줄 = 흐리게 + 안내 줄 · 관제 선택기 = 「실행 중 솔루션」 두 묶음(라이브 먼저) + 닫힌 칸에도 칩 · 「다른 솔루션 알람」 · 되감기 낱말 = 「실시간」 · 관제 카드 출처 줄(승격 감사 `displaced` · `fleet.main` — 계약 없음) · 추가 다이얼로그 출발점(빈 솔루션 · 복제) + 따라감 · 새로 고름 판 · 행 · 상세의 복제 = 이 다이얼로그. 복제 API 가 조직 · 시뮬레이터 · 관제를 받아 생성 규칙으로 한 번에 저장(`3bbe6a6e` — 거절되면 복제본이 남지 않는다) · 화면 `c736cbb3`. 남음 = e2e G2 정합 → M5 드릴.
 
 ## 7. 결정 (Master)
 
