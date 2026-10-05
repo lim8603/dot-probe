@@ -27,6 +27,15 @@
 //! ```
 //!
 //! The single `reset()` is shared by both counters. See ADR-006.
+//!
+//! # Real time
+//!
+//! A connectable device's thread runs at the device-I/O priority on the
+//! real-time CPU only while its device is connected. It starts off real time,
+//! steps down whenever the device needs recovering (connecting, waiting to
+//! retry, resetting, idling in error) and comes back once it is connected again,
+//! so recovery never runs beside the safety and control loops. See
+//! [`crate::realtime::step_down`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -339,9 +348,17 @@ pub fn spawn_connectable(
     let join_handle = std::thread::Builder::new()
         .name(format!("device-{}", config.device_id))
         .spawn(move || {
-            crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, &sd);
             let mut driver = driver;
-            device_task_loop(&mut *driver, &config, &sd, &hb, &ss, &ac, &mut |_| {});
+            device_task_loop(
+                &mut *driver,
+                &config,
+                &sd,
+                &hb,
+                &ss,
+                &ac,
+                &mut |_| {},
+                &mut ProcessPlan,
+            );
         })
         .expect("failed to spawn device task thread");
 
@@ -395,9 +412,17 @@ where
     let join_handle = std::thread::Builder::new()
         .name(format!("device-{}", config.device_id))
         .spawn(move || {
-            crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, &sd);
             let mut driver = driver;
-            device_task_loop(&mut driver, &config, &sd, &hb, &ss, &ac, &mut publish);
+            device_task_loop(
+                &mut driver,
+                &config,
+                &sd,
+                &hb,
+                &ss,
+                &ac,
+                &mut publish,
+                &mut ProcessPlan,
+            );
         })
         .expect("failed to spawn device task thread");
 
@@ -446,10 +471,56 @@ fn try_reset<D: Connectable + ?Sized>(driver: &mut D, device_id: &str) -> bool {
     }
 }
 
+/// How a device thread moves on and off real time.
+trait RealtimeSwitch {
+    /// The device is connected: run the cyclic I/O at the device-I/O priority.
+    fn enter(&mut self, shutdown: &ShutdownSignal);
+    /// The device needs recovering: run off real time.
+    fn leave(&mut self);
+}
+
+/// The process's installed real-time plan.
+struct ProcessPlan;
+
+impl RealtimeSwitch for ProcessPlan {
+    fn enter(&mut self, shutdown: &ShutdownSignal) {
+        crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, shutdown);
+    }
+
+    fn leave(&mut self) {
+        crate::realtime::step_down();
+    }
+}
+
+/// A [`RealtimeSwitch`] and whether the thread is on real time now, so each move
+/// happens once.
+struct OnRealtime<'a> {
+    switch: &'a mut dyn RealtimeSwitch,
+    on: bool,
+}
+
+impl OnRealtime<'_> {
+    fn enter(&mut self, shutdown: &ShutdownSignal) {
+        if !self.on {
+            self.switch.enter(shutdown);
+            self.on = true;
+        }
+    }
+
+    fn leave(&mut self) {
+        if self.on {
+            self.switch.leave();
+            self.on = false;
+        }
+    }
+}
+
 #[expect(
     clippy::disallowed_methods,
-    reason = "connect / retry back-off sleeps on the recovery path; P7 splits connection management off the cyclic I/O"
+    reason = "connect / retry back-off sleeps run off real time: the thread steps down before it recovers a device"
 )]
+// RATIONALE: the thread body's inputs, each owned or borrowed for the thread's lifetime.
+#[allow(clippy::too_many_arguments)]
 fn device_task_loop<D: Connectable + ?Sized>(
     driver: &mut D,
     config: &DeviceTaskConfig,
@@ -458,7 +529,9 @@ fn device_task_loop<D: Connectable + ?Sized>(
     state: &SharedDeviceState,
     auto_connect: &AtomicBool,
     publish: &mut dyn FnMut(&mut D),
+    switch: &mut dyn RealtimeSwitch,
 ) {
+    let mut realtime = OnRealtime { switch, on: false };
     let mut timer = TickTimer::from_ms(config.cycle_interval_ms);
     let connect_timeout = Duration::from_millis(config.reconnect.connect_timeout_ms);
     let disconnect_timeout = Duration::from_millis(config.reconnect.disconnect_timeout_ms);
@@ -471,6 +544,7 @@ fn device_task_loop<D: Connectable + ?Sized>(
     while !shutdown.is_triggered() {
         // ── Phase 1: ensure connected ──
         if !driver.is_connected() {
+            realtime.leave();
             if !auto_connect.load(Ordering::Acquire) {
                 // Auto-connect disabled — idle without reconnecting.
                 state.set(DeviceState::Disconnected);
@@ -485,6 +559,7 @@ fn device_task_loop<D: Connectable + ?Sized>(
                     connect_failures = 0;
                     state.set(DeviceState::Running);
                     tracing::info!(device = %config.device_id, "connected");
+                    realtime.enter(shutdown);
                 }
                 Err(e) => {
                     connect_failures += 1;
@@ -537,6 +612,7 @@ fn device_task_loop<D: Connectable + ?Sized>(
             heartbeat.beat();
             timer.wait(started);
         } else {
+            realtime.leave();
             graceful_disconnect(driver, &config.device_id, disconnect_timeout);
             cycle_failures += 1;
             tracing::warn!(
@@ -564,23 +640,33 @@ fn device_task_loop<D: Connectable + ?Sized>(
         }
     }
 
-    // One more publish and write after shutdown, so a command staged for it (a brake
-    // left held) still reaches the device before it is disconnected.
+    last_write(driver, config, shutdown, state, publish);
+    realtime.leave();
+    wind_down(driver, config, shutdown, state, disconnect_timeout);
+}
+
+/// One more publish and write after shutdown, so a command staged for it (a brake left
+/// held) still reaches the device before it is disconnected.
+fn last_write<D: Connectable + ?Sized>(
+    driver: &mut D,
+    config: &DeviceTaskConfig,
+    shutdown: &ShutdownSignal,
+    state: &SharedDeviceState,
+    publish: &mut dyn FnMut(&mut D),
+) {
     if shutdown.is_triggered() && state.get() != DeviceState::Error && driver.is_connected() {
         publish(driver);
         if let Err(e) = driver.write() {
             tracing::warn!(device = %config.device_id, error = %e, "last write failed");
         }
     }
-
-    wind_down(driver, config, shutdown, state, disconnect_timeout);
 }
 
 /// After the cycle loop: an errored device idles until shutdown, then the driver is
 /// disconnected.
 #[expect(
     clippy::disallowed_methods,
-    reason = "an errored device idles off the cyclic path until shutdown; P7 splits connection management off the cyclic I/O"
+    reason = "an errored device idles off real time until shutdown"
 )]
 fn wind_down<D: Connectable + ?Sized>(
     driver: &mut D,
@@ -1291,5 +1377,134 @@ mod tests {
 
         shutdown.trigger();
         handle.join().unwrap();
+    }
+
+    /// Records the order of connects, reads and real-time moves in one log.
+    struct LoggedDevice {
+        log: Arc<std::sync::Mutex<Vec<&'static str>>>,
+        connected: bool,
+        reads: u32,
+    }
+
+    impl DeviceInfo for LoggedDevice {
+        fn device_id(&self) -> &'static str {
+            "logged"
+        }
+        fn update_rate_hz(&self) -> f64 {
+            100.0
+        }
+        fn health(&self) -> SensorHealth {
+            SensorHealth {
+                status: SensorStatus::Ok,
+                last_update_ms: 0,
+                error_count: 0,
+            }
+        }
+    }
+
+    impl DeviceDriver for LoggedDevice {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            self.log.lock().unwrap().push("read");
+            self.reads += 1;
+            // The third read fails once: the device is recovered.
+            if self.reads == 3 {
+                Err(DeviceError::Timeout)
+            } else {
+                Ok(())
+            }
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for LoggedDevice {
+        fn connect(&mut self, _timeout: Duration) -> Result<(), DeviceError> {
+            self.log.lock().unwrap().push("connect");
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: Duration) -> Result<(), DeviceError> {
+            self.log.lock().unwrap().push("disconnect");
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    struct LoggedSwitch(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+    impl RealtimeSwitch for LoggedSwitch {
+        fn enter(&mut self, _shutdown: &ShutdownSignal) {
+            self.0.lock().unwrap().push("rt-on");
+        }
+        fn leave(&mut self) {
+            self.0.lock().unwrap().push("rt-off");
+        }
+    }
+
+    #[test]
+    fn a_device_is_recovered_off_real_time_and_cycles_on_it() {
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let shutdown = ShutdownSignal::new();
+        let config = DeviceTaskConfig {
+            device_id: "logged".into(),
+            cycle_interval_ms: 5,
+            reconnect: ReconnectConfig {
+                retry_interval_ms: 5,
+                ..ReconnectConfig::default()
+            },
+            auto_connect: true,
+        };
+        let thread = {
+            let (log, shutdown) = (log.clone(), shutdown.clone());
+            std::thread::spawn(move || {
+                let mut device = LoggedDevice {
+                    log: log.clone(),
+                    connected: false,
+                    reads: 0,
+                };
+                device_task_loop(
+                    &mut device,
+                    &config,
+                    &shutdown,
+                    &Heartbeat::new(),
+                    &SharedDeviceState::new(),
+                    &AtomicBool::new(true),
+                    &mut |_| {},
+                    &mut LoggedSwitch(log),
+                );
+            })
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while log.lock().unwrap().iter().filter(|e| **e == "read").count() < 6 {
+            assert!(std::time::Instant::now() < deadline, "the device cycles");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        shutdown.trigger();
+        thread.join().unwrap();
+
+        let log = log.lock().unwrap().clone();
+        let mut on = false;
+        for event in &log {
+            match *event {
+                "rt-on" => on = true,
+                "rt-off" => on = false,
+                "connect" | "disconnect" => assert!(!on, "{event} off real time: {log:?}"),
+                "read" => assert!(on, "cyclic I/O on real time: {log:?}"),
+                _ => {}
+            }
+        }
+        assert_eq!(log.first(), Some(&"connect"), "starts off real time");
+        assert!(
+            log.iter().filter(|e| **e == "rt-on").count() >= 2,
+            "back on real time after the recovery: {log:?}"
+        );
+        assert!(!on, "off real time at the end: {log:?}");
     }
 }

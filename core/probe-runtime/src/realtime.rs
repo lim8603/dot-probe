@@ -111,6 +111,9 @@ pub struct RealtimePlan {
     device_io_priority: i32,
     control_priority: i32,
     cpus: Vec<usize>,
+    /// The CPUs a thread that steps down runs on: online, not isolated and not
+    /// [`cpus`](Self::cpus). Empty when the online list could not be read.
+    housekeeping: Vec<usize>,
 }
 
 impl RealtimePlan {
@@ -125,6 +128,7 @@ impl RealtimePlan {
             device_io_priority: 0,
             control_priority: 0,
             cpus: Vec::new(),
+            housekeeping: Vec::new(),
         }
     }
 
@@ -138,6 +142,12 @@ impl RealtimePlan {
     #[must_use]
     pub fn cpus(&self) -> &[usize] {
         &self.cpus
+    }
+
+    /// The CPUs a thread runs on after [`step_down`] (empty = left where it was).
+    #[must_use]
+    pub fn housekeeping(&self) -> &[usize] {
+        &self.housekeeping
     }
 
     #[must_use]
@@ -157,8 +167,12 @@ impl std::fmt::Display for RealtimePlan {
         }
         write!(
             f,
-            "on (SCHED_FIFO safety={} device_io={} control={}, cpus={:?})",
-            self.safety_priority, self.device_io_priority, self.control_priority, self.cpus
+            "on (SCHED_FIFO safety={} device_io={} control={}, cpus={:?}, housekeeping={:?})",
+            self.safety_priority,
+            self.device_io_priority,
+            self.control_priority,
+            self.cpus,
+            self.housekeeping
         )
     }
 }
@@ -207,6 +221,27 @@ pub fn enter_or_stop(class: ThreadClass, shutdown: &ShutdownSignal) {
         } else {
             tracing::warn!("realtime: the {class} thread runs without its setting ({e})");
         }
+    }
+}
+
+/// Takes the calling thread off real time: ordinary scheduling, on the
+/// housekeeping CPUs. A no-op while the plan is inactive or not installed.
+///
+/// A device thread steps down while it recovers its device — connecting,
+/// waiting to retry, resetting — and comes back with [`enter_or_stop`] once the
+/// device is connected. Recovery allocates, logs and may spin inside a driver
+/// for as long as its timeout; on the real-time CPU at a fixed priority that
+/// would delay the control thread below it. A failure is logged and changes
+/// nothing else: the thread recovers where it is.
+pub fn step_down() {
+    let Some(plan) = PLAN.get() else {
+        return;
+    };
+    if !plan.active {
+        return;
+    }
+    if let Err(e) = sys::set_current_thread_normal(&plan.housekeeping) {
+        tracing::warn!("realtime: a thread could not step down ({e}) — recovering in place");
     }
 }
 
@@ -269,6 +304,7 @@ fn prefault_stack() {
 trait Platform {
     fn kernel_is_realtime(&self) -> bool;
     fn isolated_cpus(&self) -> Vec<usize>;
+    fn online_cpus(&self) -> Vec<usize>;
     fn lock_memory(&self) -> io::Result<()>;
     fn unlock_memory(&self);
     /// Applies `priority` and `cpus` to a throwaway thread and reports whether
@@ -285,6 +321,13 @@ impl Platform for Os {
 
     fn isolated_cpus(&self) -> Vec<usize> {
         std::fs::read_to_string("/sys/devices/system/cpu/isolated")
+            .ok()
+            .and_then(|s| parse_cpu_list(&s).ok())
+            .unwrap_or_default()
+    }
+
+    fn online_cpus(&self) -> Vec<usize> {
+        std::fs::read_to_string("/sys/devices/system/cpu/online")
             .ok()
             .and_then(|s| parse_cpu_list(&s).ok())
             .unwrap_or_default()
@@ -323,8 +366,9 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
         return Ok(RealtimePlan::inactive());
     }
 
+    let isolated = os.isolated_cpus();
     let cpus = if config.cpus.is_empty() {
-        realtime_core(&os.isolated_cpus())
+        realtime_core(&isolated)
     } else {
         config.cpus.clone()
     };
@@ -361,6 +405,11 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
         safety_priority: config.safety_priority,
         device_io_priority: config.device_io_priority,
         control_priority: config.control_priority,
+        housekeeping: os
+            .online_cpus()
+            .into_iter()
+            .filter(|cpu| !isolated.contains(cpu) && !cpus.contains(cpu))
+            .collect(),
         cpus,
     })
 }
@@ -502,10 +551,34 @@ mod sys {
         if cpus.is_empty() {
             return Ok(());
         }
+        set_affinity(cpus)
+    }
+
+    /// Ordinary scheduling (`SCHED_OTHER`) on `cpus`; `cpus` empty leaves the
+    /// affinity as it is.
+    pub(super) fn set_current_thread_normal(cpus: &[usize]) -> io::Result<()> {
+        // SAFETY: `sched_param` is plain data; SCHED_OTHER takes priority 0.
+        let param: libc::sched_param = unsafe { std::mem::zeroed() };
+        // SAFETY: `pthread_self` is always valid for the calling thread and
+        // `param` outlives the call.
+        let rc = unsafe {
+            libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_OTHER, &raw const param)
+        };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        if cpus.is_empty() {
+            return Ok(());
+        }
+        set_affinity(cpus)
+    }
+
+    fn set_affinity(cpus: &[usize]) -> io::Result<()> {
         // SAFETY: `cpu_set_t` is a plain bit array, valid when zeroed.
         let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
         for &cpu in cpus {
-            // SAFETY: `validate` keeps every index below the set's capacity.
+            // SAFETY: `validate` and the kernel's own CPU lists keep every index
+            // below the set's capacity.
             unsafe { libc::CPU_SET(cpu, &mut set) };
         }
         // SAFETY: pid 0 is the calling thread; `set` is initialised and its
@@ -562,6 +635,10 @@ mod sys {
     pub(super) fn set_current_thread(_priority: i32, _cpus: &[usize]) -> io::Result<()> {
         Err(unsupported())
     }
+
+    pub(super) fn set_current_thread_normal(_cpus: &[usize]) -> io::Result<()> {
+        Err(unsupported())
+    }
 }
 
 #[cfg(test)]
@@ -574,6 +651,7 @@ mod tests {
     struct Fake {
         realtime: bool,
         isolated: Vec<usize>,
+        online: Vec<usize>,
         lock: bool,
         probe: bool,
         calls: RefCell<Vec<String>>,
@@ -584,6 +662,7 @@ mod tests {
             Self {
                 realtime: true,
                 isolated: Vec::new(),
+                online: Vec::new(),
                 lock: true,
                 probe: true,
                 calls: RefCell::new(Vec::new()),
@@ -602,6 +681,9 @@ mod tests {
         }
         fn isolated_cpus(&self) -> Vec<usize> {
             self.isolated.clone()
+        }
+        fn online_cpus(&self) -> Vec<usize> {
+            self.online.clone()
         }
         fn lock_memory(&self) -> io::Result<()> {
             self.calls.borrow_mut().push("lock".into());
@@ -739,6 +821,32 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_that_steps_down_runs_on_the_cpus_nothing_real_time_uses() {
+        let os = Fake {
+            online: (0..16).collect(),
+            isolated: vec![6, 7, 14, 15],
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert_eq!(
+            plan.housekeeping(),
+            [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13]
+        );
+
+        // An explicit real-time CPU outside the isolated list is not housekeeping.
+        let explicit = RealtimeConfig {
+            cpus: vec![1],
+            ..RealtimeConfig::default()
+        };
+        let plan = plan_with(&explicit, &os).expect("auto");
+        assert!(!plan.housekeeping().contains(&1));
+
+        // An unreadable online list leaves a stepped-down thread where it is.
+        let plan = plan_with(&config(RealtimeMode::Auto), &Fake::rt()).expect("auto");
+        assert!(plan.housekeeping().is_empty());
+    }
+
+    #[test]
     fn out_of_range_values_are_rejected_before_anything_is_touched() {
         let os = Fake::rt();
         let bad_priority = RealtimeConfig {
@@ -793,6 +901,33 @@ mod tests {
             // SAFETY: pid 0 is the calling thread.
             let policy = unsafe { libc::sched_getscheduler(0) };
             assert_eq!(policy, libc::SCHED_FIFO);
+        })
+        .join()
+        .expect("thread");
+    }
+
+    /// Needs `CAP_SYS_NICE` like the test above.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs permission to set SCHED_FIFO"]
+    fn a_thread_steps_down_to_ordinary_scheduling_on_other_cpus() {
+        std::thread::spawn(|| {
+            sys::set_current_thread(10, &[0]).expect("set");
+            sys::set_current_thread_normal(&[1]).expect("step down");
+            #[allow(unsafe_code, reason = "reads back the scheduling policy and affinity")]
+            // SAFETY: pid 0 is the calling thread; `set` is a writable, zeroed
+            // `cpu_set_t` and its size is passed alongside.
+            let (policy, on_0, on_1) = unsafe {
+                let mut set: libc::cpu_set_t = std::mem::zeroed();
+                libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &raw mut set);
+                (
+                    libc::sched_getscheduler(0),
+                    libc::CPU_ISSET(0, &set),
+                    libc::CPU_ISSET(1, &set),
+                )
+            };
+            assert_eq!(policy, libc::SCHED_OTHER);
+            assert!(!on_0 && on_1, "moved off the real-time CPU");
         })
         .join()
         .expect("thread");
