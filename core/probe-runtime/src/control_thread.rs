@@ -308,7 +308,7 @@ impl ControlThreadHandle {
 /// their latest outputs via watch channels each tick.
 ///
 /// `health` is the safety thread's published cycle — alarm grade,
-/// [`MotionEnvelope`](probe_robot::MotionEnvelope) and health demand as one
+/// [`MotionEnvelope`] and health demand as one
 /// value. The control loop takes **one** snapshot per tick, so the grade it
 /// stops on and the envelope it shapes with always come from the same safety
 /// cycle; it forwards the envelope to

@@ -105,12 +105,19 @@ pub struct SafetyInputs {
     /// The field set the control loop asks the safety scanner for: [`NO_FIELD_SET`] or
     /// the set number. Written by the control loop, read by the scanner's device thread.
     requested_field_set: std::sync::atomic::AtomicU16,
-    /// The mode the operating switch selects, encoded by [`encode_mode`]. Written by the
+    /// The mode the operating switch selects, encoded by [`encode_mode`], with
+    /// [`SWITCH_FITTED`] set once an operating-switch device is fitted. Written by the
     /// switch's device thread or the software switch, read by the control loop.
-    operating_mode: std::sync::atomic::AtomicU8,
-    /// An operating-switch device is fitted: the software switch is refused.
-    switch_fitted: std::sync::atomic::AtomicBool,
+    ///
+    /// One atomic for both, so the software switch's check that no device is fitted and
+    /// its store are one compare-exchange: a device fitted in between makes the store
+    /// fail, and the switch a person turned on the robot wins.
+    operating_switch: std::sync::atomic::AtomicU8,
 }
+
+/// [`SafetyInputs`]' operating-switch bit: a device is fitted and the software switch is
+/// refused.
+const SWITCH_FITTED: u8 = 0x80;
 
 fn encode_mode(mode: RobotModeState) -> u8 {
     match mode {
@@ -221,10 +228,9 @@ impl SafetyInputs {
                 watched: std::array::from_fn(|_| std::sync::OnceLock::new()),
                 fields: fields.handle(),
                 requested_field_set: std::sync::atomic::AtomicU16::new(NO_FIELD_SET),
-                operating_mode: std::sync::atomic::AtomicU8::new(encode_mode(
+                operating_switch: std::sync::atomic::AtomicU8::new(encode_mode(
                     RobotModeState::Automatic,
                 )),
-                switch_fitted: std::sync::atomic::AtomicBool::new(false),
             },
             SafetyFeeds {
                 battery: Some(battery),
@@ -276,8 +282,9 @@ impl SafetyInputs {
     #[must_use]
     pub fn operating_mode(&self) -> RobotModeState {
         decode_mode(
-            self.operating_mode
-                .load(std::sync::atomic::Ordering::Acquire),
+            self.operating_switch
+                .load(std::sync::atomic::Ordering::Acquire)
+                & !SWITCH_FITTED,
         )
     }
 
@@ -285,35 +292,56 @@ impl SafetyInputs {
     /// `false`, changing nothing, when a device is fitted: the switch a person turned on
     /// the robot wins.
     pub fn set_software_switch(&self, position: SwitchPosition) -> bool {
-        if self
-            .switch_fitted
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            return false;
+        self.set_software_switch_between(position, || {})
+    }
+
+    /// [`set_software_switch`](Self::set_software_switch) with `between` run after each
+    /// read and before its compare-exchange, so a test can fit a device in that gap.
+    fn set_software_switch_between(
+        &self,
+        position: SwitchPosition,
+        mut between: impl FnMut(),
+    ) -> bool {
+        use std::sync::atomic::Ordering;
+        let mode = encode_mode(RobotModeState::from_switch(Some(position)));
+        let mut current = self.operating_switch.load(Ordering::Acquire);
+        loop {
+            if current & SWITCH_FITTED != 0 {
+                return false;
+            }
+            between();
+            match self.operating_switch.compare_exchange_weak(
+                current,
+                mode,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(now) => current = now,
+            }
         }
-        self.store_mode(RobotModeState::from_switch(Some(position)));
-        true
     }
 
     /// Marks an operating-switch device as fitted; the mode is unknown until it is read.
     pub(crate) fn fit_switch(&self) -> bool {
-        let fresh = !self
-            .switch_fitted
-            .swap(true, std::sync::atomic::Ordering::AcqRel);
-        if fresh {
-            self.store_mode(RobotModeState::Unknown);
-        }
-        fresh
+        self.operating_switch
+            .fetch_update(
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+                |current| {
+                    (current & SWITCH_FITTED == 0)
+                        .then_some(SWITCH_FITTED | encode_mode(RobotModeState::Unknown))
+                },
+            )
+            .is_ok()
     }
 
     /// Records what the fitted switch reads.
     pub(crate) fn store_switch(&self, position: Option<SwitchPosition>) {
-        self.store_mode(RobotModeState::from_switch(position));
-    }
-
-    fn store_mode(&self, mode: RobotModeState) {
-        self.operating_mode
-            .store(encode_mode(mode), std::sync::atomic::Ordering::Release);
+        self.operating_switch.store(
+            SWITCH_FITTED | encode_mode(RobotModeState::from_switch(position)),
+            std::sync::atomic::Ordering::Release,
+        );
     }
 
     /// The field set the control loop last asked for.
@@ -1158,5 +1186,61 @@ mod tests {
 
         shutdown.trigger();
         handle.join().unwrap();
+    }
+
+    /// A software switch that read "no device" just before a device was fitted and read
+    /// cannot overwrite what the device read.
+    #[test]
+    fn a_device_fitted_during_a_software_switch_wins() {
+        use std::sync::{Arc, Barrier};
+        for device_reads in [Some(SwitchPosition::Manual), None] {
+            let (inputs, _feeds) = SafetyInputs::new(1.0);
+            let inputs = Arc::new(inputs);
+            let checked = Arc::new(Barrier::new(2));
+            let resume = Arc::new(Barrier::new(2));
+            let software = {
+                let (inputs, checked, resume) = (inputs.clone(), checked.clone(), resume.clone());
+                std::thread::spawn(move || {
+                    let mut first = true;
+                    inputs.set_software_switch_between(SwitchPosition::Automatic, || {
+                        if std::mem::take(&mut first) {
+                            checked.wait();
+                            resume.wait();
+                        }
+                    })
+                })
+            };
+            checked.wait();
+            assert!(inputs.fit_switch());
+            if device_reads.is_some() {
+                inputs.store_switch(device_reads);
+            }
+            resume.wait();
+            assert!(!software.join().unwrap(), "the software switch is refused");
+            let expected = device_reads.map_or(RobotModeState::Unknown, |p| {
+                RobotModeState::from_switch(Some(p))
+            });
+            assert_eq!(inputs.operating_mode(), expected, "the fitted switch wins");
+        }
+    }
+
+    #[test]
+    fn the_software_switch_turns_a_robot_without_a_device_and_a_second_device_is_refused() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        assert_eq!(inputs.operating_mode(), RobotModeState::Automatic);
+        assert!(inputs.set_software_switch(SwitchPosition::Manual));
+        assert_eq!(inputs.operating_mode(), RobotModeState::Manual);
+
+        assert!(inputs.fit_switch());
+        assert_eq!(inputs.operating_mode(), RobotModeState::Unknown);
+        inputs.store_switch(Some(SwitchPosition::Maintenance));
+        assert!(!inputs.fit_switch(), "one device only");
+        assert_eq!(
+            inputs.operating_mode(),
+            RobotModeState::Maintenance,
+            "a refused second device leaves the first one's reading"
+        );
+        assert!(!inputs.set_software_switch(SwitchPosition::Automatic));
+        assert_eq!(inputs.operating_mode(), RobotModeState::Maintenance);
     }
 }
