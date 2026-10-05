@@ -170,7 +170,7 @@ impl RealtimePlan {
         }
     }
 
-    /// The CPUs a thread runs on after [`step_down`] (empty = left where it was).
+    /// The CPUs a thread runs on after [`step_down_or_stop`] (empty = left where it was).
     #[must_use]
     pub fn housekeeping(&self) -> &[usize] {
         &self.housekeeping
@@ -254,23 +254,71 @@ pub fn enter_or_stop(class: ThreadClass, shutdown: &ShutdownSignal) {
 }
 
 /// Takes the calling thread off real time: ordinary scheduling, on the
-/// housekeeping CPUs. A no-op while the plan is inactive or not installed.
+/// housekeeping CPUs. Returns whether the thread is off its real-time priority; a
+/// no-op returning `true` while the plan is inactive or not installed.
 ///
 /// A device thread steps down while it recovers its device — connecting,
 /// waiting to retry, resetting — and comes back with [`enter_or_stop`] once the
 /// device is connected. Recovery allocates, logs and may spin inside a driver
 /// for as long as its timeout; on the real-time CPU at a fixed priority that
-/// would delay the control thread below it. A failure is logged and changes
-/// nothing else: the thread recovers where it is.
-pub fn step_down() {
+/// would delay the control thread below it, so a thread that is still on its
+/// priority must not recover. When the plan is required, that also stops the
+/// process, as [`enter_or_stop`] does. A thread whose CPUs could not be changed is
+/// on ordinary scheduling where it is, below every real-time thread, which is
+/// enough.
+pub fn step_down_or_stop(shutdown: &ShutdownSignal) -> bool {
     let Some(plan) = PLAN.get() else {
-        return;
+        return true;
     };
     if !plan.active {
-        return;
+        return true;
     }
-    if let Err(e) = sys::set_current_thread_normal(&plan.housekeeping) {
-        tracing::warn!("realtime: a thread could not step down ({e}) — recovering in place");
+    settle_step_down(
+        plan.required,
+        sys::set_current_thread_normal(&plan.housekeeping),
+        shutdown,
+    )
+}
+
+/// Why a thread did not fully step down.
+#[derive(Debug)]
+pub(crate) enum StepDownError {
+    /// Its scheduling could not be changed: it still runs at its real-time priority.
+    Scheduling(std::io::Error),
+    /// Its scheduling changed, its CPUs did not.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux pins threads to CPUs")
+    )]
+    Cpus(std::io::Error),
+}
+
+/// What a step down's `result` means for the thread, and for the process when the
+/// plan is `required`. See [`step_down_or_stop`].
+fn settle_step_down(
+    required: bool,
+    result: Result<(), StepDownError>,
+    shutdown: &ShutdownSignal,
+) -> bool {
+    match result {
+        Ok(()) => true,
+        Err(StepDownError::Cpus(e)) => {
+            tracing::warn!(
+                "realtime: a thread stepped down on its real-time CPUs ({e}) — ordinary scheduling there"
+            );
+            true
+        }
+        Err(StepDownError::Scheduling(e)) if required => {
+            tracing::error!("realtime: a thread could not step down ({e}) — stopping");
+            shutdown.trigger();
+            false
+        }
+        Err(StepDownError::Scheduling(e)) => {
+            tracing::error!(
+                "realtime: a thread could not step down ({e}) — it stays on real time and does not recover its device"
+            );
+            false
+        }
     }
 }
 
@@ -638,7 +686,7 @@ mod sys {
 
     /// Ordinary scheduling (`SCHED_OTHER`) on `cpus`; `cpus` empty leaves the
     /// affinity as it is.
-    pub(super) fn set_current_thread_normal(cpus: &[usize]) -> io::Result<()> {
+    pub(super) fn set_current_thread_normal(cpus: &[usize]) -> Result<(), super::StepDownError> {
         // SAFETY: `sched_param` is plain data; SCHED_OTHER takes priority 0.
         let param: libc::sched_param = unsafe { std::mem::zeroed() };
         // SAFETY: `pthread_self` is always valid for the calling thread and
@@ -647,12 +695,14 @@ mod sys {
             libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_OTHER, &raw const param)
         };
         if rc != 0 {
-            return Err(io::Error::from_raw_os_error(rc));
+            return Err(super::StepDownError::Scheduling(
+                io::Error::from_raw_os_error(rc),
+            ));
         }
         if cpus.is_empty() {
             return Ok(());
         }
-        set_affinity(cpus)
+        set_affinity(cpus).map_err(super::StepDownError::Cpus)
     }
 
     fn set_affinity(cpus: &[usize]) -> io::Result<()> {
@@ -718,8 +768,8 @@ mod sys {
         Err(unsupported())
     }
 
-    pub(super) fn set_current_thread_normal(_cpus: &[usize]) -> io::Result<()> {
-        Err(unsupported())
+    pub(super) fn set_current_thread_normal(_cpus: &[usize]) -> Result<(), super::StepDownError> {
+        Err(super::StepDownError::Scheduling(unsupported()))
     }
 }
 
@@ -728,6 +778,22 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+
+    #[test]
+    fn a_thread_still_on_its_priority_does_not_recover_and_a_required_plan_stops() {
+        let refused = || StepDownError::Scheduling(std::io::Error::other("refused"));
+        let cpus = || StepDownError::Cpus(std::io::Error::other("no such CPU"));
+        for (required, result, off, stops) in [
+            (true, Ok(()), true, false),
+            (true, Err(cpus()), true, false),
+            (false, Err(refused()), false, false),
+            (true, Err(refused()), false, true),
+        ] {
+            let shutdown = ShutdownSignal::new();
+            assert_eq!(settle_step_down(required, result, &shutdown), off);
+            assert_eq!(shutdown.is_triggered(), stops, "required: {required}");
+        }
+    }
 
     /// A platform whose answers are set per test, recording what was called.
     struct Fake {

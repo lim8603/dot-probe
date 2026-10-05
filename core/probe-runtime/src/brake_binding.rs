@@ -118,8 +118,9 @@ pub(crate) fn cycle<B: BrakePort + ?Sized>(
     inputs.store_brakes_released(
         brake.supported_ids().is_empty() || telemetry.is_some_and(all_released),
     );
-    let release =
-        inputs.brake_release_wanted() && !inputs.brake_hold_demanded() && !shutdown.is_triggered();
+    let release = inputs.brake_release_wanted()
+        && inputs.brake_release_permitted()
+        && !shutdown.is_triggered();
     command_all(
         brake,
         if release {
@@ -128,6 +129,33 @@ pub(crate) fn cycle<B: BrakePort + ?Sized>(
             RequestableBrakeState::Engaged
         },
     );
+}
+
+/// The brake on a fieldbus: slave `index` doing the brake device thread's work.
+pub(crate) fn bus_slave<S>(
+    index: usize,
+    slave: S,
+    inputs: std::sync::Arc<SafetyInputs>,
+    shutdown: ShutdownSignal,
+) -> crate::fieldbus::SlaveBinding
+where
+    S: probe_device::BusSlave + BrakePort + Send + 'static,
+{
+    let held = inputs.clone();
+    crate::fieldbus::SlaveBinding::holding(
+        index,
+        codes::BRAKE_CONTROLLER_COMM_LOSS,
+        slave,
+        move |brake: &mut S| cycle(brake, &inputs, &shutdown),
+        move |brake: &mut S| hold(brake, &held),
+    )
+}
+
+/// A brake whose state is unknown: told to hold, and not reported released, so the
+/// robot does not drive on it.
+fn hold<B: BrakePort + ?Sized>(brake: &mut B, inputs: &SafetyInputs) {
+    inputs.store_brakes_released(false);
+    command_all(brake, RequestableBrakeState::Engaged);
 }
 
 /// Asserts `state` on every brake in the bank.
@@ -221,7 +249,7 @@ mod tests {
     fn a_demanded_hold_engages_every_brake() {
         let mut stub = stub_with_idle_frame();
         let inputs = inputs();
-        inputs.demand_brake_hold(true);
+        inputs.decide_brake(true, inputs.estop_clears());
         cycle(&mut stub, &inputs, &ShutdownSignal::new());
         for id in ids() {
             assert_eq!(stub.desired_state(id), Some(RequestableBrakeState::Engaged));
@@ -242,6 +270,7 @@ mod tests {
             assert_eq!(stub.desired_state(id), Some(RequestableBrakeState::Engaged));
         }
         inputs.want_brake_released(true);
+        inputs.decide_brake(false, inputs.estop_clears());
         cycle(&mut stub, &inputs, &ShutdownSignal::new());
         for id in ids() {
             assert_eq!(
@@ -252,18 +281,61 @@ mod tests {
     }
 
     #[test]
+    fn a_safety_decision_from_before_a_reset_grants_no_release() {
+        let mut brake = stub_with_idle_frame();
+        let inputs = inputs();
+        inputs.decide_brake(false, inputs.estop_clears());
+        inputs.request_estop();
+        inputs.clear_estop();
+        inputs.want_brake_released(true);
+        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        assert_eq!(
+            brake.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Engaged),
+            "an old safety decision cannot grant a post-clear release"
+        );
+
+        // A cycle that graded the robot after the clear: a cause still there holds,
+        // a healthy one releases.
+        inputs.decide_brake(true, inputs.estop_clears());
+        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        assert_eq!(
+            brake.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Engaged)
+        );
+        inputs.decide_brake(false, inputs.estop_clears());
+        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        assert_eq!(
+            brake.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Released)
+        );
+    }
+
+    #[test]
+    fn no_release_before_the_first_safety_cycle() {
+        let mut brake = stub_with_idle_frame();
+        let inputs = inputs();
+        inputs.want_brake_released(true);
+        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        assert_eq!(
+            brake.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Engaged)
+        );
+    }
+
+    #[test]
     fn a_hold_demand_or_shutdown_wins_over_a_release() {
         let mut stub = stub_with_idle_frame();
         let inputs = inputs();
         inputs.want_brake_released(true);
-        inputs.demand_brake_hold(true);
+        inputs.decide_brake(true, inputs.estop_clears());
         cycle(&mut stub, &inputs, &ShutdownSignal::new());
         assert_eq!(
             stub.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged)
         );
 
-        inputs.demand_brake_hold(false);
+        inputs.decide_brake(false, inputs.estop_clears());
         let shutdown = ShutdownSignal::new();
         shutdown.trigger();
         cycle(&mut stub, &inputs, &shutdown);
@@ -325,7 +397,7 @@ mod tests {
     fn an_empty_bank_is_a_noop() {
         let mut brake = StubBrakeNone::new("no_brakes");
         let inputs = inputs();
-        inputs.demand_brake_hold(true);
+        inputs.decide_brake(true, inputs.estop_clears());
         // Must not panic or report a fault on a vehicle with no brakes.
         cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(inputs.brake_fault(), BrakeFault::None);

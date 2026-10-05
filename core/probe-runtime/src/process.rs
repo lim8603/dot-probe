@@ -489,26 +489,34 @@ impl RobotProcess {
     where
         S: BusSlave + BrakePort + Send + 'static,
     {
-        let publish = self.brake_publisher()?;
-        Ok(SlaveBinding::new(
+        let inputs = self.fit_brake()?;
+        Ok(crate::brake_binding::bus_slave(
             index,
-            codes::BRAKE_CONTROLLER_COMM_LOSS,
             slave,
-            publish,
+            inputs,
+            self.shutdown.clone(),
         ))
     }
 
     fn brake_publisher<D: BrakePort>(
         &mut self,
     ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
+        let inputs = self.fit_brake()?;
+        let shutdown = self.shutdown.clone();
+        Ok(move |brake: &mut D| crate::brake_binding::cycle(brake, &inputs, &shutdown))
+    }
+
+    /// Marks the brake device fitted and hands back the inputs it serves.
+    fn fit_brake(
+        &self,
+    ) -> Result<std::sync::Arc<crate::safety_thread::SafetyInputs>, RuntimeError> {
         let inputs = self.safety_inputs()?;
         if !inputs.fit_brake() {
             return Err(RuntimeError::DeviceFeed(
                 "a brake controller is already attached".into(),
             ));
         }
-        let shutdown = self.shutdown.clone();
-        Ok(move |brake: &mut D| crate::brake_binding::cycle(brake, &inputs, &shutdown))
+        Ok(inputs)
     }
 
     /// Runs the operating switch (automatic, manual, maintenance) on its own thread. The
@@ -582,7 +590,7 @@ impl RobotProcess {
         &mut self,
         bus: F,
         config: DeviceTaskConfig,
-        mut slaves: Vec<SlaveBinding>,
+        slaves: Vec<SlaveBinding>,
     ) -> Result<usize, RuntimeError>
     where
         F: FieldbusPort + Send + 'static,
@@ -598,11 +606,11 @@ impl RobotProcess {
         for slave in &slaves {
             self.watch_heartbeat(slave.heartbeat(), slave.code())?;
         }
-        Ok(self
-            .device_manager
-            .add_fieldbus(bus, config, move |bus: &mut F| {
-                crate::fieldbus::serve_slaves(bus, &mut slaves);
-            }))
+        Ok(self.device_manager.add_fieldbus(
+            crate::fieldbus::ServedBus::new(bus, slaves),
+            config,
+            crate::fieldbus::ServedBus::serve,
+        ))
     }
 
     /// Runs `driver` on its own device thread with `publish` after every good cycle,

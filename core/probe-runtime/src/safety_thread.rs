@@ -113,9 +113,12 @@ pub struct SafetyInputs {
     /// its store are one compare-exchange: a device fitted in between makes the store
     /// fail, and the switch a person turned on the robot wins.
     operating_switch: std::sync::atomic::AtomicU8,
-    /// Safety demands the brake held: written by the safety loop every cycle, read by
-    /// the brake's device thread.
-    brake_hold: std::sync::atomic::AtomicBool,
+    /// Whether safety lets the brake be released, and after which E-Stop clear it
+    /// decided so, as one value: 0 holds the brake (no cycle yet, a hold demand, a
+    /// panic, shutdown), `clears + 1` lets it go for the cycle that sampled `clears`
+    /// clears. Written by the safety loop every cycle, read by the brake's device
+    /// thread.
+    brake_permit: std::sync::atomic::AtomicU64,
     /// The brake's fault, encoded by [`BrakeFault::encode`]: written by the brake's
     /// device thread, read by the safety loop.
     brake_fault: std::sync::atomic::AtomicU8,
@@ -245,7 +248,7 @@ impl SafetyInputs {
                 operating_switch: std::sync::atomic::AtomicU8::new(encode_mode(
                     RobotModeState::Automatic,
                 )),
-                brake_hold: std::sync::atomic::AtomicBool::new(false),
+                brake_permit: std::sync::atomic::AtomicU64::new(0),
                 brake_fault: std::sync::atomic::AtomicU8::new(BrakeFault::None.encode()),
                 brake_fitted: std::sync::atomic::AtomicBool::new(false),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
@@ -363,16 +366,30 @@ impl SafetyInputs {
         );
     }
 
-    /// Asks the brake's device thread to hold the brake (`true`) or to leave it to
-    /// motion control (`false`). A hold demand wins over motion control's release.
-    pub(crate) fn demand_brake_hold(&self, hold: bool) {
-        self.brake_hold
-            .store(hold, std::sync::atomic::Ordering::Release);
+    /// A safety cycle's decision on the brake: hold it (`true`), or leave it to motion
+    /// control (`false`), decided on a cycle that sampled `clears` E-Stop clears. A
+    /// hold demand wins over motion control's release.
+    pub(crate) fn decide_brake(&self, hold: bool, clears: u64) {
+        let permit = if hold { 0 } else { clears.saturating_add(1) };
+        self.brake_permit
+            .store(permit, std::sync::atomic::Ordering::Release);
     }
 
-    /// Whether safety demands the brake held.
-    pub(crate) fn brake_hold_demanded(&self) -> bool {
-        self.brake_hold.load(std::sync::atomic::Ordering::Acquire)
+    /// Holds the brake whatever the last cycle decided: a panic, or shutdown.
+    pub(crate) fn hold_brake(&self) {
+        self.brake_permit
+            .store(0, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether safety lets the brake be released: the last cycle demanded no hold and
+    /// sampled the latest E-Stop clear. A cycle from before a clear grants nothing, so
+    /// after a reset the brake waits for a cycle that graded the robot again.
+    pub(crate) fn brake_release_permitted(&self) -> bool {
+        // The permit before the clears: a clear landing between the two loads can only
+        // make the answer `false`. A permit of `clears + 1` exceeds every count up to
+        // the one its cycle sampled, and 0 exceeds none.
+        let permit = self.brake_permit.load(std::sync::atomic::Ordering::Acquire);
+        permit > self.estop_clears()
     }
 
     /// Records the fault the brake's telemetry last reported.
@@ -766,7 +783,7 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
                 // belongs with it. The demand axis rides along
                 // unchanged — consumers act on the alarm grade first.
                 publisher.publish_emergency_full_stop();
-                inputs_panic.demand_brake_hold(true);
+                inputs_panic.hold_brake();
                 shutdown_panic.trigger();
                 tracing::error!("SafetyThread panicked — set EMERGENCY and triggered shutdown");
             }
@@ -857,7 +874,10 @@ fn safety_loop(
             devices.check(inputs, now_ms, &mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
             let final_alarm = config.alarm_table.worst(&alarms);
-            inputs.demand_brake_hold(brake_binding::engage_demanded(final_alarm, estop));
+            inputs.decide_brake(
+                brake_binding::engage_demanded(final_alarm, estop),
+                estop_clears,
+            );
 
             // Log alarm state transitions for audit trail.
             let previous = health.last();
@@ -893,7 +913,7 @@ fn safety_loop(
     }
 
     // Safe rest on shutdown: the brake stays held once the loop stops deciding.
-    inputs.demand_brake_hold(true);
+    inputs.hold_brake();
 
     tracing::info!("SafetyThread shutting down");
 }
@@ -1186,7 +1206,7 @@ mod tests {
         let inputs = handle.inputs.clone();
         handle.join().unwrap();
         assert!(
-            inputs.brake_hold_demanded(),
+            !inputs.brake_release_permitted(),
             "the loop leaves the brake held when it stops"
         );
     }
@@ -1209,7 +1229,7 @@ mod tests {
         brake_binding::cycle(&mut brake, &handle.inputs, &device);
         wait_for_ticks(&handle, 2);
         assert_eq!(handle.safety_grade(), Some(AlarmGrade::Critical));
-        assert!(handle.inputs.brake_hold_demanded());
+        assert!(!handle.inputs.brake_release_permitted());
         brake_binding::cycle(&mut brake, &handle.inputs, &device);
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
