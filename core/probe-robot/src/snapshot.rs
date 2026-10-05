@@ -14,6 +14,7 @@ use probe_device::bms::{BmsProtectionFlags, BmsTelemetry, ChargeState};
 use probe_device::contactor::{
     ContactorId, ContactorProtectionFlags, ContactorState, ContactorTelemetry,
 };
+use probe_device::protective_stop::{ProtectiveStopPort, SafetyZone};
 
 /// Lean battery status for safety / power envelope consumers.
 ///
@@ -211,6 +212,43 @@ impl From<&ContactorTelemetry> for ContactorBankStatus {
             any_aux_mismatch,
             protection_flags: t.protection_flags,
             estop_asserted: t.estop_asserted.unwrap_or(false),
+        }
+    }
+}
+
+/// What a protective-stop device (a safety scanner, or the safety controller in front
+/// of several) last reported: its wired E-Stop input, the breached fields and the field
+/// set it confirmed. Copied on the device thread after every read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtectiveFieldStatus {
+    pub estop: bool,
+    pub hw_protective: bool,
+    pub sw_protective: bool,
+    /// Bit `i` for warning field `i + 1`, the nearest first.
+    pub warnings: u16,
+    pub active_set: Option<u8>,
+}
+
+impl ProtectiveFieldStatus {
+    /// Nothing reported yet. Not a safe reading: until the device's first frame its
+    /// silence pauses the robot, and an unconfirmed field set allows no motion.
+    pub const UNKNOWN: Self = Self {
+        estop: false,
+        hw_protective: false,
+        sw_protective: false,
+        warnings: 0,
+        active_set: None,
+    };
+
+    /// Reads `port` as it stands after its last read.
+    #[must_use]
+    pub fn read<P: ProtectiveStopPort + ?Sized>(port: &P) -> Self {
+        Self {
+            estop: port.emergency_stop_active(),
+            hw_protective: port.is_zone_violated(SafetyZone::HardwareProtective),
+            sw_protective: port.is_zone_violated(SafetyZone::SoftwareProtective),
+            warnings: port.warning_fields_violated(),
+            active_set: port.active_field_set(),
         }
     }
 }

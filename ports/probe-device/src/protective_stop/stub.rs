@@ -43,6 +43,10 @@ pub struct StubProtectiveStop {
     health: SensorHealth,
     e_stop_active: bool,
     violated_zones: HashSet<SafetyZone>,
+    warning_fields: Option<u16>,
+    selected_set: Option<u8>,
+    active_set: Option<u8>,
+    confirms_sets: bool,
 }
 
 impl StubProtectiveStop {
@@ -62,7 +66,29 @@ impl StubProtectiveStop {
             },
             e_stop_active: false,
             violated_zones: HashSet::new(),
+            warning_fields: None,
+            selected_set: None,
+            active_set: None,
+            confirms_sets: true,
         }
+    }
+
+    /// Sets the breached warning fields, bit `i` for field `i + 1`, in place of the
+    /// single [`SafetyZone::Warning`] zone.
+    pub fn set_warning_fields(&mut self, bits: u16) {
+        self.warning_fields = Some(bits);
+    }
+
+    /// Whether a selected field set becomes the active one at once (the default)
+    /// or stays unconfirmed, as a device that failed to switch would leave it.
+    pub fn set_confirms_sets(&mut self, confirms: bool) {
+        self.confirms_sets = confirms;
+    }
+
+    /// The field set last asked for.
+    #[must_use]
+    pub fn selected_field_set(&self) -> Option<u8> {
+        self.selected_set
     }
 
     /// Sets the E-Stop active state.
@@ -84,10 +110,12 @@ impl StubProtectiveStop {
         self.health = health;
     }
 
-    /// Resets to initial state: E-Stop inactive, no zones violated.
+    /// Resets to initial state: E-Stop inactive, no zones or warning fields violated.
+    /// The field set stays as it was.
     pub fn clear(&mut self) {
         self.e_stop_active = false;
         self.violated_zones.clear();
+        self.warning_fields = None;
     }
 }
 
@@ -116,6 +144,28 @@ impl ProtectiveStopPort for StubProtectiveStop {
 
     fn is_zone_violated(&self, zone: SafetyZone) -> bool {
         self.violated_zones.contains(&zone)
+    }
+
+    fn warning_fields_violated(&self) -> u16 {
+        self.warning_fields
+            .unwrap_or_else(|| u16::from(self.is_zone_violated(SafetyZone::Warning)))
+    }
+
+    fn active_field_set(&self) -> Option<u8> {
+        self.active_set
+    }
+
+    fn select_field_set(&mut self, set: u8) {
+        if !self
+            .capabilities
+            .contains(ProtectiveStopCapability::FIELD_SETS)
+        {
+            return;
+        }
+        self.selected_set = Some(set);
+        if self.confirms_sets {
+            self.active_set = Some(set);
+        }
     }
 }
 

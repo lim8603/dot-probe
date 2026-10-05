@@ -76,11 +76,12 @@ impl DeviceManager {
     }
 
     /// [`add_connectable`](Self::add_connectable) for a driver whose type is known, with
-    /// `publish` called on the device thread after every successful read.
+    /// `publish` called on the device thread after every successful cycle; what it stages
+    /// on the driver goes out with the next write.
     pub fn add_publishing<D, F>(&mut self, driver: D, config: DeviceTaskConfig, publish: F) -> usize
     where
         D: Connectable + Send + 'static,
-        F: FnMut(&D) + Send + 'static,
+        F: FnMut(&mut D) + Send + 'static,
     {
         let handle = spawn_publishing(driver, config, self.shutdown.clone(), publish);
         self.device_tasks.push(handle);

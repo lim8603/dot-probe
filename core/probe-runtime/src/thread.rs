@@ -118,6 +118,9 @@ pub struct RuntimeHealthSnapshot {
     pub alarms: probe_robot::ActiveAlarms,
     /// The first alarm carrying [`grade`](Self::grade), reported alongside it.
     pub representative: Option<probe_robot::AlarmCode>,
+    /// The field set the safety scanner confirmed, `None` without one or before its
+    /// first report.
+    pub field_set: Option<u8>,
 }
 
 impl RuntimeHealthSnapshot {
@@ -130,6 +133,7 @@ impl RuntimeHealthSnapshot {
         estop_clears: 0,
         alarms: probe_robot::ActiveAlarms::NONE,
         representative: None,
+        field_set: None,
     };
 
     /// Whether this cycle's grade demands a full stop
@@ -454,6 +458,7 @@ mod tests {
             estop_clears: 0,
             alarms: probe_robot::ActiveAlarms::NONE,
             representative: None,
+            field_set: None,
         });
 
         let snap = health.snapshot();
@@ -504,6 +509,7 @@ mod tests {
             estop_clears: 0,
             alarms: probe_robot::ActiveAlarms::NONE,
             representative: None,
+            field_set: None,
         });
 
         publisher.publish_emergency_full_stop();
@@ -547,6 +553,7 @@ mod tests {
             estop_clears: 0,
             alarms: probe_robot::ActiveAlarms::NONE,
             representative: None,
+            field_set: None,
         };
         let alarmed = RuntimeHealthSnapshot {
             grade: Some(probe_robot::AlarmGrade::Emergency),
@@ -558,6 +565,7 @@ mod tests {
             estop_clears: 1,
             alarms: probe_robot::ActiveAlarms::NONE,
             representative: None,
+            field_set: None,
         };
 
         let (mut publisher, health) = health_channel();

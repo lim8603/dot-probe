@@ -26,7 +26,7 @@ use std::thread::{self, JoinHandle};
 use assert_no_alloc::{assert_no_alloc, permit_alloc};
 
 use probe_robot::safety::SafetyMonitor;
-use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus};
+use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use probe_robot::{
     ActiveAlarms, AlarmCode, AlarmFilter, AlarmTable, ChargeProgressConfig, ChargeProgressMonitor,
     HealthDemand, MotionEnvelope, PowerEnvelope, PowerEnvelopeConfig, SocThresholds,
@@ -99,7 +99,14 @@ pub struct SafetyInputs {
     estop_clears: std::sync::atomic::AtomicU64,
     /// Devices whose silence raises an alarm, registered once each after start-up.
     watched: [std::sync::OnceLock<WatchedDevice>; MAX_WATCHED_DEVICES],
+    fields: crate::exchange::BroadcastHandle<ProtectiveFieldStatus>,
+    /// The field set the control loop asks the safety scanner for: [`NO_FIELD_SET`] or
+    /// the set number. Written by the control loop, read by the scanner's device thread.
+    requested_field_set: std::sync::atomic::AtomicU16,
 }
+
+/// [`SafetyInputs`]' requested field set before the control loop has asked for one.
+const NO_FIELD_SET: u16 = u16::MAX;
 
 /// How many devices the safety thread can watch for silence.
 pub const MAX_WATCHED_DEVICES: usize = 8;
@@ -122,6 +129,7 @@ pub struct WatchedDevice {
 pub struct SafetyFeeds {
     battery: Option<crate::exchange::BroadcastWriter<BatteryStatus>>,
     contactor: Option<crate::exchange::BroadcastWriter<ContactorBankStatus>>,
+    fields: Option<crate::exchange::BroadcastWriter<ProtectiveFieldStatus>>,
 }
 
 /// The battery end of [`SafetyFeeds`], held by a BMS device thread.
@@ -130,6 +138,16 @@ pub struct BatteryFeed(crate::exchange::BroadcastWriter<BatteryStatus>);
 impl BatteryFeed {
     /// Publish a battery snapshot converted from a BMS frame.
     pub fn publish(&mut self, status: BatteryStatus) {
+        self.0.publish(status);
+    }
+}
+
+/// The field end of [`SafetyFeeds`], held by a protective-stop device thread.
+pub struct FieldFeed(crate::exchange::BroadcastWriter<ProtectiveFieldStatus>);
+
+impl FieldFeed {
+    /// Publish what the protective-stop device last reported.
+    pub fn publish(&mut self, status: ProtectiveFieldStatus) {
         self.0.publish(status);
     }
 }
@@ -148,6 +166,7 @@ impl ContactorFeed {
 pub(crate) struct SafetyReaders {
     battery: crate::exchange::Subscriber<BatteryStatus>,
     contactor: crate::exchange::Subscriber<ContactorBankStatus>,
+    fields: crate::exchange::Subscriber<ProtectiveFieldStatus>,
 }
 
 /// Reader slots each input keeps beside its peek slot: the safety loop's.
@@ -164,6 +183,7 @@ impl SafetyInputs {
         let battery =
             crate::exchange::broadcast(battery_status_from_scalar(initial_battery), INPUT_READERS);
         let contactor = crate::exchange::broadcast(ContactorBankStatus::UNKNOWN, INPUT_READERS);
+        let fields = crate::exchange::broadcast(ProtectiveFieldStatus::UNKNOWN, INPUT_READERS);
         (
             Self {
                 battery: battery.handle(),
@@ -172,10 +192,13 @@ impl SafetyInputs {
                 estop_cleared_through: std::sync::atomic::AtomicU64::new(0),
                 estop_clears: std::sync::atomic::AtomicU64::new(0),
                 watched: std::array::from_fn(|_| std::sync::OnceLock::new()),
+                fields: fields.handle(),
+                requested_field_set: std::sync::atomic::AtomicU16::new(NO_FIELD_SET),
             },
             SafetyFeeds {
                 battery: Some(battery),
                 contactor: Some(contactor),
+                fields: Some(fields),
             },
         )
     }
@@ -198,7 +221,33 @@ impl SafetyInputs {
         Some(SafetyReaders {
             battery: self.battery.subscribe()?,
             contactor: self.contactor.subscribe()?,
+            fields: self.fields.subscribe()?,
         })
+    }
+
+    /// Read the latest protective-stop device report once.
+    #[must_use]
+    pub fn field_status(&self) -> ProtectiveFieldStatus {
+        self.fields.peek()
+    }
+
+    /// Asks the safety scanner for field set `set` (`None` asks for nothing).
+    /// Wait-free; the control loop writes it every tick.
+    pub fn request_field_set(&self, set: Option<u8>) {
+        self.requested_field_set.store(
+            set.map_or(NO_FIELD_SET, u16::from),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+
+    /// The field set the control loop last asked for.
+    #[must_use]
+    pub fn requested_field_set(&self) -> Option<u8> {
+        u8::try_from(
+            self.requested_field_set
+                .load(std::sync::atomic::Ordering::Acquire),
+        )
+        .ok()
     }
 
     /// Read the latest published battery snapshot once.
@@ -323,6 +372,11 @@ impl SafetyFeeds {
         self.contactor.take().map(ContactorFeed)
     }
 
+    /// Takes the field end out for a protective-stop device; `None` if already taken.
+    pub fn take_fields(&mut self) -> Option<FieldFeed> {
+        self.fields.take().map(FieldFeed)
+    }
+
     /// Scalar setter — publishes a [`BatteryStatus::UNKNOWN`]-derived frame
     /// with the given `SoC`.
     ///
@@ -342,6 +396,10 @@ impl SafetyReaders {
 
     fn contactor_status(&mut self) -> ContactorBankStatus {
         self.contactor.read()
+    }
+
+    fn field_status(&mut self) -> ProtectiveFieldStatus {
+        self.fields.read()
     }
 }
 
@@ -608,6 +666,7 @@ fn safety_loop(
             // produces the same worst-wins Emergency without any sync.
             let battery = readers.battery_status();
             let contactor = readers.contactor_status();
+            let fields = readers.field_status();
             // The count before the flag: see `SafetyInputs::clear_estop`.
             let estop_clears = inputs.estop_clears();
             let estop = inputs.is_estop_requested();
@@ -615,6 +674,7 @@ fn safety_loop(
             // Every source raises its codes; nothing grades on its own.
             let mut raw = ActiveAlarms::NONE;
             monitor.check_alarms(&battery, &contactor, estop, &mut raw);
+            probe_robot::raise_field_alarms(&fields, &mut raw);
             let envelope = power_envelope.compute(&battery);
             let progress_fault = charge_progress.update(&battery);
             if let Some(fault) = progress_fault {
@@ -664,6 +724,7 @@ fn safety_loop(
                 estop_clears,
                 alarms,
                 representative: config.alarm_table.representative(&alarms),
+                field_set: fields.active_set,
             });
         });
 

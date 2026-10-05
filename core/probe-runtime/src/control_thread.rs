@@ -628,9 +628,12 @@ fn control_loop(
                 probe_robot::alarm::codes::LOCALIZATION_INIT_TIMEOUT,
                 init_overdue,
             );
+            runtime.set_field_set_report(health.field_set);
             runtime.tick_into(delta_ms, verdict.envelope, &safety_alarms, |event| {
                 publish(&mut ends.events, &mut dropped_events, event);
             });
+            // The safety scanner's device thread sends this on its next write.
+            safety_inputs.request_field_set(runtime.requested_field_set());
 
             // 5. Update battery in SafetyInputs (for SafetyThread to read)
             safety_feeds.set_battery(runtime.battery());

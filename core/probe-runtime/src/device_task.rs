@@ -355,11 +355,13 @@ pub fn spawn_connectable(
 }
 
 /// [`spawn_connectable`] for a driver whose type the caller knows, with `publish`
-/// called after every successful read on the device thread.
+/// called after every successful read and write on the device thread.
 ///
-/// This is how a device's values leave its thread: `publish` copies what the safety
-/// thread needs into a wait-free channel. The heartbeat still beats once per good
-/// cycle, so a reader can tell a silent device from a quiet one (ADR-079 Amendment 2).
+/// This is how a device's values leave its thread and commands reach it: `publish`
+/// copies what the safety thread needs into a wait-free channel, and may stage a
+/// command (a field set to select) that the next cycle's write sends. The heartbeat
+/// still beats once per good cycle, so a reader can tell a silent device from a quiet
+/// one. See ADR-079.
 ///
 /// # Panics
 ///
@@ -377,7 +379,7 @@ pub fn spawn_publishing<D, F>(
 ) -> DeviceTaskHandle
 where
     D: Connectable + Send + 'static,
-    F: FnMut(&D) + Send + 'static,
+    F: FnMut(&mut D) + Send + 'static,
 {
     let heartbeat = Heartbeat::new();
     let shared_state = SharedDeviceState::new();
@@ -454,7 +456,7 @@ fn device_task_loop<D: Connectable + ?Sized>(
     heartbeat: &Heartbeat,
     state: &SharedDeviceState,
     auto_connect: &AtomicBool,
-    publish: &mut dyn FnMut(&D),
+    publish: &mut dyn FnMut(&mut D),
 ) {
     let mut timer = TickTimer::from_ms(config.cycle_interval_ms);
     let connect_timeout = Duration::from_millis(config.reconnect.connect_timeout_ms);

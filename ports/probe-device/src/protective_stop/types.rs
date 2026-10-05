@@ -104,6 +104,11 @@ impl ProtectiveStopCapability {
     /// docking, etc.).
     pub const MUTING: Self = Self(1 << 2);
 
+    /// Switchable field sets: the device takes a set number and reports the set it
+    /// has active, and may report several warning fields
+    /// ([`ProtectiveStopPort::warning_fields_violated`](super::ProtectiveStopPort::warning_fields_violated)).
+    pub const FIELD_SETS: Self = Self(1 << 3);
+
     /// Returns an empty capability set.
     #[must_use]
     pub const fn empty() -> Self {
@@ -113,7 +118,7 @@ impl ProtectiveStopCapability {
     /// Returns the full capability set with all known flags set.
     #[must_use]
     pub const fn all() -> Self {
-        Self(Self::E_STOP.0 | Self::ZONE_MONITORING.0 | Self::MUTING.0)
+        Self(Self::E_STOP.0 | Self::ZONE_MONITORING.0 | Self::MUTING.0 | Self::FIELD_SETS.0)
     }
 
     /// Returns `true` if `self` contains all flags in `other`.

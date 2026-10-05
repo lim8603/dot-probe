@@ -6,6 +6,7 @@
 
 use probe_device::bms::BmsPort;
 use probe_device::contactor::ContactorPort;
+use probe_device::protective_stop::{ProtectiveStopCapability, ProtectiveStopPort};
 use probe_device::{Connectable, JoystickPort};
 use probe_localization::LocalizationPort;
 use probe_navigation::NavigationPort;
@@ -27,7 +28,7 @@ use crate::joystick_thread::{JoystickThreadConfig, JoystickThreadHandle, SharedJ
 use crate::maintenance::{MaintenanceConfig, MaintenanceHandle};
 use crate::recording::{RecordingConfig, RecordingHandle};
 use crate::safety_thread::{
-    BatteryFeed, ContactorFeed, SafetyThreadConfig, SafetyThreadHandle, WatchedDevice,
+    BatteryFeed, ContactorFeed, FieldFeed, SafetyThreadConfig, SafetyThreadHandle, WatchedDevice,
 };
 use crate::supervisor::SupervisorConfig;
 use crate::teleop::TeleopInterlock;
@@ -115,10 +116,19 @@ impl RobotProcessConfig {
         self.robot = self.robot.with_battery_from_device();
         self
     }
+
+    /// The safety scanner's field sets ([`RobotProcess::attach_safety_scanner`]): the
+    /// control loop selects one every tick and holds the robot to the confirmed set's
+    /// speed. Until a scanner confirms a set the robot does not move.
+    #[must_use]
+    pub fn with_field_sets(mut self, field_sets: probe_robot::FieldSetConfig) -> Self {
+        self.robot = self.robot.with_field_sets(field_sets);
+        self
+    }
 }
 
-/// How long a BMS or contactor device may stay silent before its values are stale:
-/// its communication-loss code is raised and the robot pauses.
+/// How long a BMS, contactor or protective-stop device may stay silent before its values
+/// are stale: its communication-loss code is raised and the robot pauses.
 pub const DEVICE_STALE_MS: u32 = 1_000;
 
 /// A running robot process — owns all threads and the async bridge.
@@ -148,6 +158,10 @@ pub struct RobotProcess {
     battery_feed: Option<BatteryFeed>,
     /// The contactor end, waiting for a contactor device.
     contactor_feed: Option<ContactorFeed>,
+    /// The field end, waiting for a protective-stop device.
+    field_feed: Option<FieldFeed>,
+    /// The model selects field sets, so its protective-stop device must take them.
+    field_sets_configured: bool,
     pub async_handle: AsyncHandle,
 }
 
@@ -191,6 +205,8 @@ impl RobotProcess {
             .expect("safety feeds should be present");
         // Nothing simulates the contactor bank, so its end always waits for a device.
         let contactor_feed = safety_feeds.take_contactor();
+        let field_feed = safety_feeds.take_fields();
+        let field_sets_configured = config.robot.field_sets.is_some();
         let battery_feed = if config.robot.battery_from_device {
             safety_feeds.take_battery()
         } else {
@@ -250,6 +266,8 @@ impl RobotProcess {
             maintenance_handle: None,
             battery_feed,
             contactor_feed,
+            field_feed,
+            field_sets_configured,
             async_handle,
         }
     }
@@ -275,7 +293,7 @@ impl RobotProcess {
         })?;
         let index = self
             .device_manager
-            .add_publishing(driver, config, move |bms: &D| {
+            .add_publishing(driver, config, move |bms: &mut D| {
                 if let Some(frame) = bms.latest_telemetry() {
                     feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
                 }
@@ -302,17 +320,66 @@ impl RobotProcess {
         let mut feed = self.contactor_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a contactor controller is already attached".into())
         })?;
-        let index = self
-            .device_manager
-            .add_publishing(driver, config, move |controller: &D| {
-                if let Some(frame) = controller.latest_telemetry() {
-                    feed.publish(probe_robot::snapshot::ContactorBankStatus::from(frame));
-                }
-            });
+        let index =
+            self.device_manager
+                .add_publishing(driver, config, move |controller: &mut D| {
+                    if let Some(frame) = controller.latest_telemetry() {
+                        feed.publish(probe_robot::snapshot::ContactorBankStatus::from(frame));
+                    }
+                });
         self.watch_device(
             index,
             probe_robot::alarm::codes::CONTACTOR_CONTROLLER_COMM_LOSS,
         )?;
+        Ok(index)
+    }
+
+    /// Runs a protective-stop device (a safety scanner, or the safety controller in front
+    /// of several) on its own thread. Each cycle publishes its E-Stop input, breached
+    /// fields and confirmed field set to the safety thread, and hands it the field set
+    /// the control loop asks for, which the next write sends. The safety thread raises
+    /// `SAFETY_SCANNER_COMM_LOSS` when the device stays silent for [`DEVICE_STALE_MS`].
+    /// Returns the device's index in the device manager.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when a protective-stop device is already attached,
+    /// the model selects field sets and this device does not declare
+    /// [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS), or the safety thread watches
+    /// as many devices as it can.
+    pub fn attach_safety_scanner<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + ProtectiveStopPort + Send + 'static,
+    {
+        if self.field_sets_configured
+            && !driver
+                .capabilities()
+                .contains(ProtectiveStopCapability::FIELD_SETS)
+        {
+            return Err(RuntimeError::DeviceFeed(
+                "the model selects field sets and this protective-stop device takes none".into(),
+            ));
+        }
+        let inputs = self
+            .safety_handle
+            .as_ref()
+            .map(|safety| safety.inputs.clone())
+            .ok_or_else(|| RuntimeError::DeviceFeed("the safety thread is gone".into()))?;
+        let mut feed = self.field_feed.take().ok_or_else(|| {
+            RuntimeError::DeviceFeed("a protective-stop device is already attached".into())
+        })?;
+        let index = self
+            .device_manager
+            .add_publishing(driver, config, move |scanner: &mut D| {
+                feed.publish(probe_robot::ProtectiveFieldStatus::read(scanner));
+                if let Some(set) = inputs.requested_field_set() {
+                    scanner.select_field_set(set);
+                }
+            });
+        self.watch_device(index, probe_robot::alarm::codes::SAFETY_SCANNER_COMM_LOSS)?;
         Ok(index)
     }
 
@@ -1146,6 +1213,271 @@ mod tests {
         silent.store(false, std::sync::atomic::Ordering::Relaxed);
         assert!(alarms_until(&process, |a| !a.contains(codes::BMS_COMMUNICATION_LOST)).await);
 
+        process.shutdown().await.unwrap();
+    }
+
+    /// A safety scanner on a device thread whose fields the test breaches, which
+    /// confirms every field set it is asked for and goes silent when told.
+    struct TestScanner {
+        inner: probe_device::protective_stop::StubProtectiveStop,
+        breach: std::sync::Arc<ScannerBreach>,
+        connected: bool,
+    }
+
+    #[derive(Default)]
+    struct ScannerBreach {
+        software_protective: std::sync::atomic::AtomicBool,
+        warnings: std::sync::atomic::AtomicU16,
+        silent: std::sync::atomic::AtomicBool,
+    }
+
+    impl TestScanner {
+        fn new(capabilities: ProtectiveStopCapability) -> (Self, std::sync::Arc<ScannerBreach>) {
+            let breach = std::sync::Arc::new(ScannerBreach::default());
+            (
+                Self {
+                    inner: probe_device::protective_stop::StubProtectiveStop::new(
+                        "scanner",
+                        capabilities,
+                    ),
+                    breach: breach.clone(),
+                    connected: false,
+                },
+                breach,
+            )
+        }
+    }
+
+    impl DeviceInfo for TestScanner {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestScanner {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            use std::sync::atomic::Ordering::Relaxed;
+            if self.breach.silent.load(Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            self.inner.set_zone_violated(
+                probe_device::protective_stop::SafetyZone::SoftwareProtective,
+                self.breach.software_protective.load(Relaxed),
+            );
+            self.inner
+                .set_warning_fields(self.breach.warnings.load(Relaxed));
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestScanner {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            if self
+                .breach
+                .silent
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return Err(DeviceError::Timeout);
+            }
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl ProtectiveStopPort for TestScanner {
+        fn capabilities(&self) -> ProtectiveStopCapability {
+            self.inner.capabilities()
+        }
+        fn emergency_stop_active(&self) -> bool {
+            self.inner.emergency_stop_active()
+        }
+        fn is_zone_violated(&self, zone: probe_device::protective_stop::SafetyZone) -> bool {
+            self.inner.is_zone_violated(zone)
+        }
+        fn warning_fields_violated(&self) -> u16 {
+            self.inner.warning_fields_violated()
+        }
+        fn active_field_set(&self) -> Option<u8> {
+            self.inner.active_field_set()
+        }
+        fn select_field_set(&mut self, set: u8) {
+            self.inner.select_field_set(set);
+        }
+    }
+
+    /// Standing and reverse allow no motion (set 0), forward 0.6 m/s (set 1), rotating
+    /// 0.2 m/s (set 2).
+    fn field_sets() -> probe_robot::FieldSetConfig {
+        use probe_robot::{FieldSet, FieldSetSpec, Situation};
+        let spec = |id, max_speed, situations: &[Situation]| FieldSetSpec {
+            set: FieldSet { id, max_speed },
+            situations: situations.to_vec(),
+        };
+        probe_robot::FieldSetConfig::new(
+            &[
+                spec(0, 0.0, &[Situation::Standing, Situation::Reverse]),
+                spec(1, 0.6, &[Situation::Forward]),
+                spec(2, 0.2, &[Situation::Rotate]),
+            ],
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn scanner_task() -> DeviceTaskConfig {
+        DeviceTaskConfig {
+            device_id: "scanner".into(),
+            ..bms_task()
+        }
+    }
+
+    /// Waits up to five seconds for the commanded speed to satisfy `check`.
+    async fn speed_until(process: &RobotProcess, check: impl Fn(f64) -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if check(process.async_handle.motion_rx.borrow().speed) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_safety_scanner_sets_the_speed_and_its_fields_pause_or_slow_the_robot() {
+        use probe_robot::alarm::codes;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let table = probe_robot::AlarmTable::catalog()
+            .with_slow_factor(codes::SAFETY_FIELD_WARNING_1, 0.25);
+        let mut process = RobotProcess::spawn(
+            test_process_config()
+                .with_field_sets(field_sets())
+                .with_alarm_table(table),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let (scanner, breach) = TestScanner::new(
+            ProtectiveStopCapability::ZONE_MONITORING | ProtectiveStopCapability::FIELD_SETS,
+        );
+        process
+            .attach_safety_scanner(scanner, scanner_task())
+            .unwrap();
+        assert!(
+            process
+                .attach_safety_scanner(
+                    TestScanner::new(ProtectiveStopCapability::FIELD_SETS).0,
+                    scanner_task()
+                )
+                .is_err(),
+            "one protective-stop device feeds the fields"
+        );
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        // Start-up lasts until the first pose; a start before it is refused.
+        let mut duty = process.async_handle.duty_rx.clone();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        process
+            .send_command(ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+            })
+            .await
+            .unwrap();
+
+        // The forward set, once confirmed, lets it drive, and no faster than its speed.
+        assert!(
+            speed_until(&process, |v| v > 0.55).await,
+            "drives on the forward set"
+        );
+        let mut peak = 0.0_f64;
+        for _ in 0..25 {
+            peak = peak.max(process.async_handle.motion_rx.borrow().speed);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(peak <= 0.6 + 1e-9, "never above the set's speed: {peak}");
+
+        // The software protective field stops it at once; it waits out the hold.
+        breach.software_protective.store(true, Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::SAFETY_FIELD_SW_PROTECTIVE)).await);
+        assert!(speed_until(&process, |v| v < 1e-9).await, "stopped");
+        breach.software_protective.store(false, Relaxed);
+        assert!(alarms_until(&process, |a| !a.contains(codes::SAFETY_FIELD_SW_PROTECTIVE)).await);
+        let cleared = std::time::Instant::now();
+        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        assert!(
+            process.async_handle.motion_rx.borrow().speed < 1e-9,
+            "still holding after the field cleared"
+        );
+        assert!(speed_until(&process, |v| v > 0.1).await, "moves on");
+        assert!(
+            cleared.elapsed() >= std::time::Duration::from_millis(2_900),
+            "not before the 3 s hold: {:?}",
+            cleared.elapsed()
+        );
+
+        // Warning field 1 slows it by its own factor, which scales the commanded
+        // 1.5 m/s to 0.375 m/s, under the forward set's 0.6 m/s.
+        assert!(speed_until(&process, |v| v > 0.55).await);
+        breach.warnings.store(0b1, Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::SAFETY_FIELD_WARNING_1)).await);
+        assert!(
+            speed_until(&process, |v| (v - 0.375).abs() < 0.01).await,
+            "slowed: {}",
+            process.async_handle.motion_rx.borrow().speed
+        );
+        breach.warnings.store(0, Relaxed);
+
+        // Silence is a communication loss.
+        breach.silent.store(true, Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::SAFETY_SCANNER_COMM_LOSS)).await);
+
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_model_with_field_sets_needs_a_device_that_takes_them() {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_field_sets(field_sets()),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let (scanner, _) = TestScanner::new(ProtectiveStopCapability::ZONE_MONITORING);
+        let err = process
+            .attach_safety_scanner(scanner, scanner_task())
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
         process.shutdown().await.unwrap();
     }
 

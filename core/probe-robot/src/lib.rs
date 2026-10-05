@@ -15,6 +15,7 @@ pub mod alarm;
 pub mod charge_progress;
 pub mod envelope;
 pub mod error;
+pub mod field_set;
 pub mod health;
 pub mod kinematics;
 pub mod mapping;
@@ -37,6 +38,9 @@ pub use alarm::{
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
+pub use field_set::{
+    FieldSet, FieldSetConfig, FieldSetError, FieldSetSelector, FieldSetSpec, Situation,
+};
 pub use health::{ChargeDemand, HealthDemand, ServiceDemand, SocThresholds, ThermalDemand};
 pub use kinematics::{
     DifferentialFK, DoubleSteerFK, ForwardKinematics, MecanumFK, SingleSteerFK,
@@ -45,7 +49,7 @@ pub use kinematics::{
 pub use mapping::{
     InterlockViolation, bms_protection_to_grade, check_interlocks, contactor_protection_to_grade,
     contactor_state_to_grade, is_expected_charging_interlock, raise_bms_alarms,
-    raise_contactor_alarms, raise_interlock_alarms,
+    raise_contactor_alarms, raise_field_alarms, raise_interlock_alarms,
 };
 pub use motion::{VelocityShaper, apply_arrival_limit, arrival_speed_limit};
 pub use motor::{MotorController, SteeringReadiness, SteeringServo};
@@ -60,7 +64,7 @@ pub use probe_device::contactor::ContactorState;
 pub use probe_device::{ImuPort, ScannerPort, StubImu, StubScanner};
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 pub use safety::{SafetyMonitor, SafetySpeedLimit};
-pub use snapshot::{BatteryStatus, ContactorBankStatus};
+pub use snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 pub use state::{RobotFaultState, RobotModeState, RobotRunState};
 pub use transform::{StampedTransform, TransformTree, frame};
 pub use types::{

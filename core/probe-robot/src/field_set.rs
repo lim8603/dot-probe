@@ -1,0 +1,504 @@
+//! Safety-field set selection and the speed each set allows.
+//!
+//! A safety scanner keeps its fields in sets. The robot picks the set for its situation
+//! (standing, forward, reverse, a curve, rotating) and never drives faster than the set
+//! the scanner has confirmed was drawn for. A shorter set is requested only once the
+//! robot is already slow enough for it; until then the longer one stays and the robot
+//! slows down to the shorter one's speed. See ADR-079.
+
+use std::fmt;
+
+use crate::types::VelocityCommand;
+
+/// What the robot is doing, as far as its safety fields care.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Situation {
+    Standing,
+    Forward,
+    /// Forward above the model's fast threshold. Falls back to [`Self::Forward`].
+    ForwardFast,
+    /// Forward while turning left faster than the model's curve threshold. Falls back
+    /// to [`Self::Forward`].
+    CurveLeft,
+    /// Falls back to [`Self::Forward`].
+    CurveRight,
+    Reverse,
+    /// Turning on the spot.
+    Rotate,
+    /// Moving more sideways than forward. Falls back to [`Self::Rotate`], the
+    /// all-round field.
+    Sideways,
+}
+
+impl Situation {
+    const ALL: [Self; 8] = [
+        Self::Standing,
+        Self::Forward,
+        Self::ForwardFast,
+        Self::CurveLeft,
+        Self::CurveRight,
+        Self::Reverse,
+        Self::Rotate,
+        Self::Sideways,
+    ];
+
+    /// The name used in a model's configuration.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standing => "standing",
+            Self::Forward => "forward",
+            Self::ForwardFast => "forward_fast",
+            Self::CurveLeft => "curve_left",
+            Self::CurveRight => "curve_right",
+            Self::Reverse => "reverse",
+            Self::Rotate => "rotate",
+            Self::Sideways => "sideways",
+        }
+    }
+
+    /// The situation with this configuration name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// The situation whose set this one uses when the model gives it none; `None` for
+    /// one every model must cover.
+    fn fallback(self) -> Option<Self> {
+        match self {
+            Self::ForwardFast | Self::CurveLeft | Self::CurveRight => Some(Self::Forward),
+            Self::Sideways => Some(Self::Rotate),
+            Self::Standing | Self::Forward | Self::Reverse | Self::Rotate => None,
+        }
+    }
+}
+
+impl fmt::Display for Situation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// One field set: the number the scanner knows it by and the fastest the robot may
+/// drive while it is active.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldSet {
+    pub id: u8,
+    /// m/s, over ground.
+    pub max_speed: f64,
+}
+
+/// A model's field set as written in its configuration, with the situations it serves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldSetSpec {
+    pub set: FieldSet,
+    pub situations: Vec<Situation>,
+}
+
+/// Why a model's field sets were refused.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum FieldSetError {
+    #[error("field set {0} is declared twice")]
+    DuplicateSet(u8),
+    #[error("field set {0}: max_speed_mps must be finite and not negative")]
+    MaxSpeed(u8),
+    #[error("situation {0} is given to more than one field set")]
+    SituationTwice(Situation),
+    #[error("situation {0} has no field set")]
+    Uncovered(Situation),
+    #[error("situation {0} needs {1}")]
+    NoThreshold(Situation, &'static str),
+    #[error("{0} must be finite and above 0")]
+    Threshold(&'static str),
+}
+
+/// Slowest speed counted as moving, m/s or rad/s.
+const MOVING: f64 = 1e-3;
+
+/// How long the scanner may take to confirm a requested set when a model leaves it out.
+pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 500;
+
+/// A model's field sets, resolved for every situation. Built once at start-up; reading
+/// it never allocates.
+#[derive(Debug, Clone)]
+pub struct FieldSetConfig {
+    by_situation: [FieldSet; Situation::ALL.len()],
+    sets: Box<[FieldSet]>,
+    /// m/s; infinite when the model has no fast set.
+    fast_above: f64,
+    /// rad/s; infinite when the model has no curve sets.
+    curve_above: f64,
+    confirm_timeout_ms: u64,
+}
+
+impl FieldSetConfig {
+    /// Resolves `specs`. `fast_above` (m/s) and `curve_above` (rad/s) are the
+    /// thresholds of the forward-fast and curve situations, needed only by a model
+    /// that gives those situations a set.
+    ///
+    /// # Errors
+    /// [`FieldSetError`] for a set declared twice or with a bad speed, a situation given
+    /// twice, a situation without a set and no fallback, a fast or curve set without
+    /// its threshold, or a threshold that is not a positive finite number.
+    pub fn new(
+        specs: &[FieldSetSpec],
+        fast_above: Option<f64>,
+        curve_above: Option<f64>,
+        confirm_timeout_ms: Option<u64>,
+    ) -> Result<Self, FieldSetError> {
+        let mut sets: Vec<FieldSet> = Vec::with_capacity(specs.len());
+        let mut given: [Option<FieldSet>; Situation::ALL.len()] = [None; Situation::ALL.len()];
+        for spec in specs {
+            let set = spec.set;
+            if sets.iter().any(|s| s.id == set.id) {
+                return Err(FieldSetError::DuplicateSet(set.id));
+            }
+            if !set.max_speed.is_finite() || set.max_speed < 0.0 {
+                return Err(FieldSetError::MaxSpeed(set.id));
+            }
+            sets.push(set);
+            for &situation in &spec.situations {
+                let slot = &mut given[situation as usize];
+                if slot.is_some() {
+                    return Err(FieldSetError::SituationTwice(situation));
+                }
+                *slot = Some(set);
+            }
+        }
+        let fast_above = threshold(fast_above, "fast_above_mps")?;
+        let curve_above = threshold(curve_above, "curve_above_radps")?;
+        for (situation, needs, name) in [
+            (Situation::ForwardFast, fast_above, "fast_above_mps"),
+            (Situation::CurveLeft, curve_above, "curve_above_radps"),
+            (Situation::CurveRight, curve_above, "curve_above_radps"),
+        ] {
+            if given[situation as usize].is_some() && needs.is_infinite() {
+                return Err(FieldSetError::NoThreshold(situation, name));
+            }
+        }
+        let mut by_situation = [FieldSet {
+            id: 0,
+            max_speed: 0.0,
+        }; Situation::ALL.len()];
+        for situation in Situation::ALL {
+            let mut from = situation;
+            by_situation[situation as usize] = loop {
+                if let Some(set) = given[from as usize] {
+                    break set;
+                }
+                from = from.fallback().ok_or(FieldSetError::Uncovered(situation))?;
+            };
+        }
+        Ok(Self {
+            by_situation,
+            sets: sets.into_boxed_slice(),
+            fast_above,
+            curve_above,
+            confirm_timeout_ms: confirm_timeout_ms.unwrap_or(DEFAULT_CONFIRM_TIMEOUT_MS),
+        })
+    }
+
+    /// The set for `situation`.
+    #[must_use]
+    pub fn set_for(&self, situation: Situation) -> FieldSet {
+        self.by_situation[situation as usize]
+    }
+
+    /// The situation a commanded velocity puts the robot in.
+    #[must_use]
+    pub fn situation(&self, target: &VelocityCommand) -> Situation {
+        if target.ground_speed() < MOVING {
+            if target.angular.abs() < MOVING {
+                Situation::Standing
+            } else {
+                Situation::Rotate
+            }
+        } else if target.lateral.abs() > target.linear.abs() {
+            Situation::Sideways
+        } else if target.linear < 0.0 {
+            Situation::Reverse
+        } else if target.angular.abs() > self.curve_above {
+            if target.angular > 0.0 {
+                Situation::CurveLeft
+            } else {
+                Situation::CurveRight
+            }
+        } else if target.linear > self.fast_above {
+            Situation::ForwardFast
+        } else {
+            Situation::Forward
+        }
+    }
+
+    /// The speed a set confirmed by the scanner allows. Zero for none, or for a set this
+    /// model does not declare: its fields are unknown.
+    fn max_speed_of(&self, reported: Option<u8>) -> f64 {
+        reported
+            .and_then(|id| self.sets.iter().find(|s| s.id == id))
+            .map_or(0.0, |s| s.max_speed)
+    }
+}
+
+fn threshold(value: Option<f64>, name: &'static str) -> Result<f64, FieldSetError> {
+    match value {
+        None => Ok(f64::INFINITY),
+        Some(v) if v.is_finite() && v > 0.0 => Ok(v),
+        Some(_) => Err(FieldSetError::Threshold(name)),
+    }
+}
+
+/// Picks the field set every control tick and gives the speed the robot may drive at.
+#[derive(Debug, Clone)]
+pub struct FieldSetSelector {
+    config: FieldSetConfig,
+    requested: Option<FieldSet>,
+    unconfirmed_ms: u64,
+}
+
+impl FieldSetSelector {
+    #[must_use]
+    pub fn new(config: FieldSetConfig) -> Self {
+        Self {
+            config,
+            requested: None,
+            unconfirmed_ms: 0,
+        }
+    }
+
+    /// One tick: picks the set for `target` (the motion asked for, before any limit)
+    /// and returns the fastest ground speed allowed now, m/s. `speed` is the robot's
+    /// ground speed and `reported` the set the scanner last confirmed.
+    ///
+    /// A shorter set (a lower speed) is requested only once `speed` is within it; until
+    /// then the longer set stays requested and the returned speed is the shorter one's,
+    /// so the robot slows first. The returned speed is never above the confirmed set's.
+    pub fn step(
+        &mut self,
+        target: &VelocityCommand,
+        speed: f64,
+        reported: Option<u8>,
+        delta_ms: u64,
+    ) -> f64 {
+        let wanted = self.config.set_for(self.config.situation(target));
+        let still_too_fast = self
+            .requested
+            .is_some_and(|held| wanted.max_speed < held.max_speed && speed > wanted.max_speed);
+        if !still_too_fast {
+            self.requested = Some(wanted);
+        }
+        let requested = self.requested.map_or(wanted.id, |s| s.id);
+        if reported == Some(requested) {
+            self.unconfirmed_ms = 0;
+        } else {
+            self.unconfirmed_ms = self.unconfirmed_ms.saturating_add(delta_ms);
+        }
+        wanted.max_speed.min(self.config.max_speed_of(reported))
+    }
+
+    /// The set to ask the scanner for, `None` before the first tick.
+    #[must_use]
+    pub fn requested(&self) -> Option<u8> {
+        self.requested.map(|s| s.id)
+    }
+
+    /// Whether the scanner has left the requested set unconfirmed past the timeout.
+    #[must_use]
+    pub fn unconfirmed(&self) -> bool {
+        self.unconfirmed_ms > self.config.confirm_timeout_ms
+    }
+}
+
+/// `cmd` scaled down until its ground speed is at most `max_speed` (m/s). Every axis is
+/// scaled alike so the path keeps its curvature; a turn on the spot has no ground speed
+/// and passes unchanged.
+#[must_use]
+pub fn cap_ground_speed(cmd: &VelocityCommand, max_speed: f64) -> VelocityCommand {
+    let speed = cmd.ground_speed();
+    if speed <= max_speed {
+        return *cmd;
+    }
+    if max_speed.is_nan() || max_speed <= 0.0 {
+        return VelocityCommand::ZERO;
+    }
+    cmd.scaled(max_speed / speed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(id: u8, max_speed: f64, situations: &[Situation]) -> FieldSetSpec {
+        FieldSetSpec {
+            set: FieldSet { id, max_speed },
+            situations: situations.to_vec(),
+        }
+    }
+
+    /// Standing 0 (0.3), forward 1 (0.8), fast 2 (1.5), reverse 3 (0.3), rotate 4 (0.2).
+    fn config() -> FieldSetConfig {
+        FieldSetConfig::new(
+            &[
+                spec(0, 0.3, &[Situation::Standing]),
+                spec(1, 0.8, &[Situation::Forward]),
+                spec(2, 1.5, &[Situation::ForwardFast]),
+                spec(3, 0.3, &[Situation::Reverse]),
+                spec(4, 0.2, &[Situation::Rotate]),
+            ],
+            Some(0.8),
+            None,
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_command_names_its_situation() {
+        let c = config();
+        assert_eq!(c.situation(&VelocityCommand::ZERO), Situation::Standing);
+        assert_eq!(
+            c.situation(&VelocityCommand::new(0.0, 0.3)),
+            Situation::Rotate
+        );
+        assert_eq!(
+            c.situation(&VelocityCommand::new(-0.2, 0.0)),
+            Situation::Reverse
+        );
+        assert_eq!(
+            c.situation(&VelocityCommand::new(0.5, 0.0)),
+            Situation::Forward
+        );
+        assert_eq!(
+            c.situation(&VelocityCommand::new(1.2, 0.0)),
+            Situation::ForwardFast
+        );
+        let strafe = VelocityCommand {
+            linear: 0.1,
+            lateral: 0.4,
+            angular: 0.0,
+        };
+        assert_eq!(c.situation(&strafe), Situation::Sideways);
+        assert_eq!(
+            c.situation(&VelocityCommand::new(0.5, 0.9)),
+            Situation::Forward,
+            "without a curve threshold no turn is a curve"
+        );
+    }
+
+    #[test]
+    fn situations_without_a_set_fall_back() {
+        let c = config();
+        assert_eq!(c.set_for(Situation::CurveLeft).id, 1, "curves use forward");
+        assert_eq!(c.set_for(Situation::Sideways).id, 4, "sideways uses rotate");
+    }
+
+    #[test]
+    fn a_model_must_cover_what_has_no_fallback_and_give_thresholds() {
+        let err = FieldSetConfig::new(&[spec(0, 0.3, &[Situation::Standing])], None, None, None)
+            .unwrap_err();
+        assert_eq!(err, FieldSetError::Uncovered(Situation::Forward));
+
+        let all = [
+            Situation::Standing,
+            Situation::Forward,
+            Situation::Reverse,
+            Situation::Rotate,
+        ];
+        let err = FieldSetConfig::new(
+            &[spec(0, 0.3, &all), spec(1, 1.0, &[Situation::CurveLeft])],
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, FieldSetError::NoThreshold(Situation::CurveLeft, _)),
+            "{err}"
+        );
+
+        let err = FieldSetConfig::new(&[spec(0, 0.3, &all), spec(0, 1.0, &[])], None, None, None)
+            .unwrap_err();
+        assert_eq!(err, FieldSetError::DuplicateSet(0));
+
+        let err = FieldSetConfig::new(
+            &[spec(0, 0.3, &all), spec(1, 1.0, &[Situation::Forward])],
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err, FieldSetError::SituationTwice(Situation::Forward));
+
+        let err = FieldSetConfig::new(&[spec(0, f64::NAN, &all)], None, None, None).unwrap_err();
+        assert_eq!(err, FieldSetError::MaxSpeed(0));
+        let err = FieldSetConfig::new(&[spec(0, 0.3, &all)], Some(0.0), None, None).unwrap_err();
+        assert!(matches!(err, FieldSetError::Threshold(_)), "{err}");
+    }
+
+    #[test]
+    fn a_longer_set_is_asked_for_at_once_and_the_speed_waits_for_its_confirmation() {
+        let mut s = FieldSetSelector::new(config());
+        let fast = VelocityCommand::new(1.2, 0.0);
+
+        assert!(s.step(&VelocityCommand::ZERO, 0.0, None, 20).abs() < 1e-12);
+        assert_eq!(s.requested(), Some(0));
+        let cap = s.step(&fast, 0.0, Some(0), 20);
+        assert_eq!(s.requested(), Some(2), "a longer set is safe to ask for");
+        assert!(
+            (cap - 0.3).abs() < 1e-12,
+            "the standing set still holds: {cap}"
+        );
+        let cap = s.step(&fast, 0.3, Some(2), 20);
+        assert!((cap - 1.5).abs() < 1e-12, "confirmed: {cap}");
+    }
+
+    #[test]
+    fn a_shorter_set_waits_until_the_robot_is_slow_enough() {
+        let mut s = FieldSetSelector::new(config());
+        let fast = VelocityCommand::new(1.2, 0.0);
+        let slow = VelocityCommand::new(0.5, 0.0);
+        s.step(&fast, 1.4, Some(2), 20);
+        assert_eq!(s.requested(), Some(2));
+
+        let cap = s.step(&slow, 1.4, Some(2), 20);
+        assert_eq!(s.requested(), Some(2), "too fast for the forward set");
+        assert!(
+            (cap - 0.8).abs() < 1e-12,
+            "slow down to the shorter set: {cap}"
+        );
+
+        let cap = s.step(&slow, 0.8, Some(2), 20);
+        assert_eq!(s.requested(), Some(1), "slow enough: switch");
+        assert!((cap - 0.8).abs() < 1e-12);
+        assert!(!s.unconfirmed());
+    }
+
+    #[test]
+    fn a_set_the_scanner_does_not_confirm_stops_the_robot_and_times_out() {
+        let mut s = FieldSetSelector::new(config());
+        let forward = VelocityCommand::new(0.5, 0.0);
+        for _ in 0..26 {
+            let cap = s.step(&forward, 0.0, None, 20);
+            assert!(cap.abs() < 1e-12, "no confirmed set, no motion");
+        }
+        assert!(s.unconfirmed(), "past 500 ms");
+        assert!(
+            s.step(&forward, 0.0, Some(9), 20).abs() < 1e-12,
+            "a set the model does not declare is as good as none"
+        );
+        s.step(&forward, 0.0, Some(1), 20);
+        assert!(!s.unconfirmed(), "confirmation clears it");
+    }
+
+    #[test]
+    fn capping_keeps_the_curvature() {
+        let cmd = VelocityCommand::new(1.0, 0.5);
+        let capped = cap_ground_speed(&cmd, 0.5);
+        assert!((capped.linear - 0.5).abs() < 1e-12);
+        assert!((capped.angular - 0.25).abs() < 1e-12);
+        assert_eq!(cap_ground_speed(&cmd, 2.0), cmd);
+        assert_eq!(cap_ground_speed(&cmd, 0.0), VelocityCommand::ZERO);
+        let spin = VelocityCommand::new(0.0, 0.5);
+        assert_eq!(cap_ground_speed(&spin, 0.0), spin);
+    }
+}

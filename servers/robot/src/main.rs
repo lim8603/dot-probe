@@ -113,6 +113,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Read before any thread starts, so a bad address fails the start cleanly.
     let peer = if demo { None } else { Some(peer_addr()?) };
 
+    // No protective-stop driver is assembled yet: a model that selects field sets would
+    // never have one confirmed and the robot would never move.
+    if config.field_sets()?.is_some() {
+        return Err(factory::FactoryError::NotImplemented(
+            "[safety_fields]: no protective-stop device driver is assembled yet",
+        )
+        .into());
+    }
+
     // ── 2. AlgoFactory: assemble the algorithm strategies ──
     let localization = factory::localization_for(
         &config.algorithms.localization,

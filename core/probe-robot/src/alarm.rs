@@ -101,6 +101,25 @@ pub struct Pause {
 /// Resume hold for a pausing alarm a model leaves at the default.
 pub const DEFAULT_RESUME_HOLD_MS: u32 = 3_000;
 
+/// The catalog's stop mode: immediate for a protective field, whose length is drawn
+/// for a stop at full braking.
+fn default_stop_mode(code: AlarmCode) -> StopMode {
+    if code == codes::SAFETY_FIELD_SW_PROTECTIVE {
+        StopMode::Immediate
+    } else {
+        StopMode::Decelerate
+    }
+}
+
+/// The warning-field codes, nearest first: bit `i` of a protective-stop device's
+/// warning fields raises entry `i`, and fields past the last raise the last.
+pub const WARNING_FIELDS: [AlarmCode; 4] = [
+    codes::SAFETY_FIELD_WARNING_1,
+    codes::SAFETY_FIELD_WARNING_2,
+    codes::SAFETY_FIELD_WARNING_3,
+    codes::SAFETY_FIELD_WARNING_4,
+];
+
 macro_rules! catalog {
     ($( $(#[$doc:meta])* $name:ident = $grade:ident, $category:ident; )*) => {
         /// Catalog codes, numbered in declaration order. Append only: a released code
@@ -188,7 +207,7 @@ catalog! {
     CONTACTOR_CONTROLLER_SUPPLY_HIGH = Danger, Power;
     /// The charge contactor conducts: no motion while coupled to a charger.
     INTERLOCK_CHARGE_CONTACTOR_CONDUCTING = Emergency, Power;
-    /// The contactor bank reports its wired E-Stop input asserted.
+    /// The contactor bank or a protective-stop device reports its wired E-Stop input asserted.
     INTERLOCK_ESTOP_INPUT = Emergency, SafetySensor;
     /// The battery is in a charge-state transient that does not permit motion.
     INTERLOCK_BATTERY_STATE = Emergency, Power;
@@ -221,6 +240,23 @@ catalog! {
     BMS_CHARGE_OVERCURRENT_WARNING = Warning, Power;
     /// Cell voltage spread approaching the imbalance threshold, before the trip.
     BMS_CELL_IMBALANCE_WARNING = Warning, Power;
+    /// A safety scanner reports its hardware protective field breached: its outputs
+    /// cut the drive, and a person resets it.
+    SAFETY_FIELD_HW_PROTECTIVE = Emergency, SafetySensor;
+    /// A safety scanner reports its software protective field breached: the robot stops
+    /// at once and moves on when the field has stayed clear.
+    SAFETY_FIELD_SW_PROTECTIVE = Danger, SafetySensor;
+    /// Warning field 1, the nearest; each warning field slows the robot by its own factor.
+    SAFETY_FIELD_WARNING_1 = Warning, SafetySensor;
+    SAFETY_FIELD_WARNING_2 = Warning, SafetySensor;
+    SAFETY_FIELD_WARNING_3 = Warning, SafetySensor;
+    /// Warning field 4, and any field beyond it.
+    SAFETY_FIELD_WARNING_4 = Warning, SafetySensor;
+    /// The safety scanner has not confirmed the field set the robot selected; the
+    /// fields it watches may be shorter than the speed needs.
+    SAFETY_FIELD_SET_UNCONFIRMED = Danger, SafetySensor;
+    /// Stale safety-scanner data: its fields are unknown.
+    SAFETY_SCANNER_COMM_LOSS = Danger, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
@@ -345,7 +381,7 @@ impl AlarmTable {
         Self {
             grades: CATALOG.iter().map(|s| s.grade).collect(),
             debounce_ms: CATALOG.iter().map(|s| s.debounce_ms).collect(),
-            stop_modes: vec![StopMode::Decelerate; CATALOG.len()].into_boxed_slice(),
+            stop_modes: CATALOG.iter().map(|s| default_stop_mode(s.code)).collect(),
             resume_hold_ms: vec![DEFAULT_RESUME_HOLD_MS; CATALOG.len()].into_boxed_slice(),
             slow_factors: vec![None; CATALOG.len()].into_boxed_slice(),
         }
@@ -628,6 +664,24 @@ mod tests {
             INTERLOCK_ESTOP_INPUT,
             AlarmGrade::Critical
         ));
+    }
+
+    #[test]
+    fn a_software_protective_field_stops_at_once_and_holds_three_seconds() {
+        let table = AlarmTable::catalog();
+        let mut active = ActiveAlarms::NONE;
+        active.raise(SAFETY_FIELD_SW_PROTECTIVE);
+        assert_eq!(
+            table.pause(&active),
+            Some(Pause {
+                mode: StopMode::Immediate,
+                resume_hold_ms: DEFAULT_RESUME_HOLD_MS,
+            })
+        );
+        assert!(
+            table.stops(SAFETY_FIELD_HW_PROTECTIVE),
+            "a person resets it"
+        );
     }
 
     #[test]

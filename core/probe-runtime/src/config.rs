@@ -12,7 +12,9 @@
 
 use std::collections::BTreeMap;
 
-use probe_robot::{AlarmCode, AlarmGrade, AlarmTable, StopMode};
+use probe_robot::{
+    AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, Situation, StopMode,
+};
 use serde::Deserialize;
 
 use crate::realtime::RealtimeConfig;
@@ -43,6 +45,12 @@ pub enum ConfigError {
     /// An `[alarms.<code>]` section's slow factor is outside `(0, 1]`.
     #[error("[alarms.{0}] slow_factor must be above 0 and at most 1")]
     SlowFactor(String),
+    /// A `[[safety_fields.sets]]` entry names a situation there is none of.
+    #[error("unknown situation in [[safety_fields.sets]]: {0}")]
+    UnknownSituation(String),
+    /// `[safety_fields]` does not describe a usable set of fields.
+    #[error("[safety_fields] {0}")]
+    FieldSets(#[from] probe_robot::FieldSetError),
 }
 
 /// A complete per-model assembly configuration.
@@ -74,6 +82,47 @@ pub struct ModelConfig {
     /// Present for a simulated robot: how much of it is simulated (ADR-011).
     #[serde(default)]
     pub simulation: Option<SimulationSection>,
+    /// The safety scanner's field sets, for a model whose scanner switches them.
+    #[serde(default)]
+    pub safety_fields: Option<SafetyFieldsSection>,
+}
+
+/// `[safety_fields]`: which field set each situation selects and the speed each set is
+/// drawn for. See ADR-079.
+///
+/// ```toml
+/// [safety_fields]
+/// fast_above_mps = 0.8
+///
+/// [[safety_fields.sets]]
+/// id = 1
+/// max_speed_mps = 0.8
+/// situations = ["forward"]
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SafetyFieldsSection {
+    /// Forward speed above which `forward_fast` applies, m/s.
+    pub fast_above_mps: Option<f64>,
+    /// Turn rate above which forward motion is `curve_left` / `curve_right`, rad/s.
+    pub curve_above_radps: Option<f64>,
+    /// How long the scanner may take to confirm a selected set before the robot pauses.
+    pub confirm_timeout_ms: Option<u64>,
+    pub sets: Vec<FieldSetSection>,
+}
+
+/// One `[[safety_fields.sets]]` entry.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldSetSection {
+    /// The set number the scanner knows.
+    pub id: u8,
+    /// The fastest ground speed this set's fields are drawn for, m/s.
+    pub max_speed_mps: f64,
+    /// `standing`, `forward`, `forward_fast`, `curve_left`, `curve_right`, `reverse`,
+    /// `rotate`, `sideways`.
+    #[serde(default)]
+    pub situations: Vec<String>,
 }
 
 /// `[simulation]`: a simulated robot.
@@ -119,7 +168,47 @@ impl ModelConfig {
         let config: Self = toml::from_str(s).map_err(|e| ConfigError::Parse(e.to_string()))?;
         // A misspelt code must stop the start, not silently keep the default.
         config.alarm_table()?;
+        config.field_sets()?;
         Ok(config)
+    }
+
+    /// The safety scanner's field sets, `None` for a model without `[safety_fields]`.
+    ///
+    /// # Errors
+    /// [`ConfigError::UnknownSituation`] for a situation name there is none of;
+    /// [`ConfigError::FieldSets`] when the sets do not cover every situation, repeat a
+    /// set or situation, or miss a threshold.
+    pub fn field_sets(&self) -> Result<Option<FieldSetConfig>, ConfigError> {
+        let Some(section) = &self.safety_fields else {
+            return Ok(None);
+        };
+        let specs = section
+            .sets
+            .iter()
+            .map(|set| {
+                let situations = set
+                    .situations
+                    .iter()
+                    .map(|name| {
+                        Situation::from_name(name)
+                            .ok_or_else(|| ConfigError::UnknownSituation(name.clone()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(FieldSetSpec {
+                    set: FieldSet {
+                        id: set.id,
+                        max_speed: set.max_speed_mps,
+                    },
+                    situations,
+                })
+            })
+            .collect::<Result<Vec<_>, ConfigError>>()?;
+        Ok(Some(FieldSetConfig::new(
+            &specs,
+            section.fast_above_mps,
+            section.curve_above_radps,
+            section.confirm_timeout_ms,
+        )?))
     }
 
     /// The alarm table this model grades by: catalog defaults plus `[alarms]`.
@@ -471,5 +560,49 @@ debounce_ms = 0",
         let err =
             ModelConfig::from_toml_str("[algorithms.localization]\ntype = \"stub\"").unwrap_err();
         assert!(matches!(err, ConfigError::Parse(_)));
+    }
+
+    #[test]
+    fn safety_fields_resolve_and_bad_ones_stop_the_start() {
+        use probe_robot::Situation;
+
+        let base = r#"
+            [robot]
+            name = "fields"
+
+            [safety_fields]
+            fast_above_mps = 0.8
+
+            [[safety_fields.sets]]
+            id = 0
+            max_speed_mps = 0.3
+            situations = ["standing", "reverse", "rotate"]
+
+            [[safety_fields.sets]]
+            id = 1
+            max_speed_mps = 0.8
+            situations = ["forward"]
+        "#;
+        let extra = |situation: &str| {
+            format!(
+                "{base}\n[[safety_fields.sets]]\nid = 2\nmax_speed_mps = 1.5\nsituations = [\"{situation}\"]\n"
+            )
+        };
+        let cfg = ModelConfig::from_toml_str(&extra("forward_fast")).unwrap();
+        let sets = cfg.field_sets().unwrap().unwrap();
+        assert_eq!(sets.set_for(Situation::ForwardFast).id, 2);
+        assert_eq!(sets.set_for(Situation::CurveLeft).id, 1);
+        assert!(
+            ModelConfig::from_toml_str("[robot]\nname = \"none\"")
+                .unwrap()
+                .field_sets()
+                .unwrap()
+                .is_none()
+        );
+
+        let err = ModelConfig::from_toml_str(&extra("forwrd_fast")).unwrap_err();
+        assert!(matches!(err, ConfigError::UnknownSituation(_)), "{err}");
+        let err = ModelConfig::from_toml_str(&extra("forward")).unwrap_err();
+        assert!(matches!(err, ConfigError::FieldSets(_)), "{err}");
     }
 }

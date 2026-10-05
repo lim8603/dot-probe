@@ -1,6 +1,6 @@
-//! BMS / Contactor protection-flag to [`AlarmGrade`] mapping, plus the
+//! BMS / Contactor protection-flag to [`AlarmGrade`] mapping, the
 //! bank-level interlock rules that gate motion on battery / contactor
-//! state.
+//! state, and the codes of a protective-stop device's fields.
 //!
 //! These functions are pure — they take a [`BatteryStatus`] /
 //! [`ContactorBankStatus`] reference and return the alarm grade (or
@@ -11,8 +11,8 @@
 use probe_device::bms::{BmsProtectionFlags, ChargeState};
 use probe_device::contactor::ContactorProtectionFlags;
 
-use crate::alarm::{ActiveAlarms, AlarmCode, codes};
-use crate::snapshot::{BatteryStatus, ContactorBankStatus};
+use crate::alarm::{ActiveAlarms, AlarmCode, WARNING_FIELDS, codes};
+use crate::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use crate::types::AlarmGrade;
 
 /// BMS fault flags and the alarm each raises. Informational state flags
@@ -172,6 +172,27 @@ pub fn raise_contactor_alarms(bank: &ContactorBankStatus, out: &mut ActiveAlarms
     }
     if bank.any_welded() {
         out.raise(codes::CONTACTOR_WELD_DETECTED);
+    }
+}
+
+/// Raises the codes of a protective-stop device's report: its wired E-Stop input, its
+/// protective fields and each breached warning field. A field past the catalog's last
+/// warning code raises that last code.
+pub fn raise_field_alarms(status: &ProtectiveFieldStatus, out: &mut ActiveAlarms) {
+    for (code, on) in [
+        (codes::INTERLOCK_ESTOP_INPUT, status.estop),
+        (codes::SAFETY_FIELD_HW_PROTECTIVE, status.hw_protective),
+        (codes::SAFETY_FIELD_SW_PROTECTIVE, status.sw_protective),
+    ] {
+        if on {
+            out.raise(code);
+        }
+    }
+    let last = WARNING_FIELDS.len() - 1;
+    for field in 0..16 {
+        if status.warnings & (1 << field) != 0 {
+            out.raise(WARNING_FIELDS[field.min(last)]);
+        }
     }
 }
 
@@ -385,6 +406,34 @@ mod tests {
         assert_eq!(
             bms_protection_to_grade(BmsProtectionFlags::CELL_OVERTEMP_DISCHARGE),
             Some(AlarmGrade::Emergency),
+        );
+    }
+
+    #[test]
+    fn a_protective_stop_report_raises_its_field_codes() {
+        let mut out = ActiveAlarms::NONE;
+        raise_field_alarms(&ProtectiveFieldStatus::UNKNOWN, &mut out);
+        assert!(out.is_empty());
+
+        let status = ProtectiveFieldStatus {
+            estop: true,
+            hw_protective: true,
+            sw_protective: true,
+            warnings: 0b1_0010,
+            active_set: Some(3),
+        };
+        raise_field_alarms(&status, &mut out);
+        let raised: Vec<_> = out.iter().collect();
+        assert_eq!(
+            raised,
+            [
+                codes::INTERLOCK_ESTOP_INPUT,
+                codes::SAFETY_FIELD_HW_PROTECTIVE,
+                codes::SAFETY_FIELD_SW_PROTECTIVE,
+                codes::SAFETY_FIELD_WARNING_2,
+                codes::SAFETY_FIELD_WARNING_4,
+            ],
+            "field 5 is past the catalog and raises the last warning code"
         );
     }
 
