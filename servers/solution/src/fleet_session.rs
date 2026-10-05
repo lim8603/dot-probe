@@ -109,17 +109,18 @@ pub async fn current(pool: &PgPool, solution_id: Uuid) -> Result<Option<Uuid>, s
 
 /// The session a stopping solution's stop goes in, read with the state in one
 /// query: `None` when the solution is not stopping (a stop asked earlier must
-/// not reach the run started since), `Some(None)` when it holds no session or
-/// one with a fleet older than sessions.
+/// not reach the run started since). Otherwise the session (`None` when it
+/// holds none, or one with a fleet older than sessions) and the solution's
+/// `version`, which names this stop: every transition raises it.
 ///
 /// # Errors
 /// The database's.
 pub async fn stopping(
     pool: &PgPool,
     solution_id: Uuid,
-) -> Result<Option<Option<Uuid>>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT f.session_id FROM solutions s
+) -> Result<Option<(Option<Uuid>, i32)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT f.session_id, s.version FROM solutions s
            LEFT JOIN fleet_sessions f ON f.solution_id = s.id
           WHERE s.id = $1 AND s.state = 'Stopping'",
     )

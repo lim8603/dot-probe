@@ -333,9 +333,10 @@ pub struct StopProgress {
     pub released: bool,
     /// Missions under way that the stop waits for.
     pub blocking_missions: usize,
-    /// The session the stop was sent in; `None` without one. A release ends
-    /// that session's run only (see [`crate::solution_stop::mark_released`]).
-    pub session: Option<Uuid>,
+    /// The solution's `version` when the stop was sent: it names that stop,
+    /// and a release settles that stop only (see
+    /// [`crate::solution_stop::mark_released`]).
+    pub stop_version: i32,
 }
 
 /// Ask the fleet to stop for `solution_id`: take nothing new and end the work
@@ -365,7 +366,7 @@ pub async fn shutdown_fleet(
     // stopped and started again must not stop the new run. Without a session
     // the stop still goes, the way it did before sessions: a stop must never
     // wait on one.
-    let Some(session) = crate::fleet_session::stopping(pool, solution_id)
+    let Some((session, stop_version)) = crate::fleet_session::stopping(pool, solution_id)
         .await
         .map_err(|e| format!("could not read the fleet session: {e}"))?
     else {
@@ -406,7 +407,7 @@ pub async fn shutdown_fleet(
     Ok(Some(StopProgress {
         released: response.released,
         blocking_missions: response.blocking_missions.len(),
-        session,
+        stop_version,
     }))
 }
 
@@ -598,9 +599,16 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     // connection would leave it one short, or with none at all in a pool of
     // one, and a waiter would hold one more.
     let taken = |e: sqlx::Error| format!("could not take the commissioning turn: {e}");
-    let mut own = sqlx::PgConnection::connect_with(&pool.connect_options())
-        .await
-        .map_err(taken)?;
+    // Bounded like an acquire from the pool: a database that takes the
+    // connection and never answers the handshake would hold the start.
+    let wait = pool.options().get_acquire_timeout();
+    let mut own = tokio::time::timeout(
+        wait,
+        sqlx::PgConnection::connect_with(&pool.connect_options()),
+    )
+    .await
+    .map_err(|_| format!("could not take the commissioning turn: no connection within {wait:?}"))?
+    .map_err(taken)?;
     let mut turn = own.begin().await.map_err(taken)?;
     crate::fleet_session::lock(&mut turn, solution_id)
         .await
@@ -1657,5 +1665,41 @@ mod tests {
         let a = [config("SIM-01", &["ab", "c"])];
         let b = [config("SIM-01", &["a", "bc"])];
         assert_ne!(roster_hash(&a), roster_hash(&b));
+    }
+
+    /// The commissioning turn's own connection, made outside the pool, keeps
+    /// the pool's acquire timeout: a database that takes the connection and
+    /// never answers the handshake does not hold the start.
+    #[tokio::test]
+    async fn a_database_that_never_answers_does_not_hold_the_commissioning_turn() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let silent = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_millis(50))
+            .connect_lazy_with(
+                sqlx::postgres::PgConnectOptions::new()
+                    .host("127.0.0.1")
+                    .port(port)
+                    .ssl_mode(sqlx::postgres::PgSslMode::Disable),
+            );
+
+        let bounded = tokio::time::timeout(
+            Duration::from_secs(5),
+            commission_robots(&pool, Uuid::new_v4()),
+        )
+        .await;
+        silent.abort();
+
+        let Ok(Err(e)) = bounded else {
+            panic!("the turn must end within its connection budget: {bounded:?}");
+        };
+        assert!(e.contains("no connection within"), "{e}");
     }
 }

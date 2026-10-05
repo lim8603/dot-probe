@@ -28,46 +28,45 @@ pub async fn mark_stopped(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> 
     settle(pool, id, Settle::Any).await
 }
 
-/// [`mark_stopped`] for a release the fleet answered to a stop sent in
-/// `session`: it settles only the run that holds that session, or none. A late
-/// release from an earlier run, answered after the solution stopped, started
-/// again and began stopping once more, leaves the newer run stopping.
+/// [`mark_stopped`] for a release the fleet answered to the stop sent at
+/// `stop_version`: it settles that stop only. A late release from an earlier
+/// run, answered after the solution stopped, started again and began stopping
+/// once more, leaves the newer stop alone, whether or not that run has opened
+/// its session yet. A release that finds the solution edited since is not
+/// settled here; the stop worker asks again.
 ///
 /// # Errors
 /// The database's.
 pub async fn mark_released(
     pool: &PgPool,
     id: Uuid,
-    session: Option<Uuid>,
+    stop_version: i32,
 ) -> Result<bool, sqlx::Error> {
-    settle(pool, id, Settle::ReleasedIn(session)).await
+    settle(pool, id, Settle::Released(stop_version)).await
 }
 
 /// Which stop a settle closes.
 enum Settle {
     /// Whatever stop the solution is in.
     Any,
-    /// Only the run holding this session, or none: the session a release was
-    /// answered for.
-    ReleasedIn(Option<Uuid>),
+    /// Only the stop sent at this `version`.
+    Released(i32),
 }
 
 async fn settle(pool: &PgPool, id: Uuid, which: Settle) -> Result<bool, sqlx::Error> {
-    let (scoped, session) = match which {
-        Settle::Any => (false, None),
-        Settle::ReleasedIn(session) => (true, session),
+    let (scoped, version) = match which {
+        Settle::Any => (false, 0),
+        Settle::Released(version) => (true, version),
     };
     let mut tx = pool.begin().await?;
     let moved = sqlx::query(
         "UPDATE solutions SET state = 'Stopped', version = version + 1, updated_at = now()
          WHERE id = $1 AND state = 'Stopping'
-           AND ($2 = false OR NOT EXISTS (
-                 SELECT 1 FROM fleet_sessions f
-                  WHERE f.solution_id = $1 AND f.session_id IS DISTINCT FROM $3))",
+           AND ($2 = false OR version = $3)",
     )
     .bind(id)
     .bind(scoped)
-    .bind(session)
+    .bind(version)
     .execute(&mut *tx)
     .await?
     .rows_affected()
@@ -182,7 +181,7 @@ pub async fn reconcile(pool: &PgPool) {
                 let _ = mark_stopped(pool, id).await;
             }
             Ok(Some(progress)) if progress.released => {
-                let _ = mark_released(pool, id, progress.session).await;
+                let _ = mark_released(pool, id, progress.stop_version).await;
             }
             Ok(Some(_)) => {}
             Err(StopAskError::Scenario(e)) => {
@@ -213,7 +212,7 @@ mod tests {
     const DRAINING: StopProgress = StopProgress {
         released: false,
         blocking_missions: 1,
-        session: None,
+        stop_version: 0,
     };
 
     /// A simulation whose scenario is not taken back does not reach the fleet:

@@ -1182,3 +1182,67 @@ async fn a_late_release_does_not_settle_the_next_runs_stop() {
     assert_eq!(state, "Stopping", "the next run is still stopping");
     assert_eq!(session_row(&fx, &id).await, next, "its session is kept");
 }
+
+/// A late release from an earlier run does not settle the run started since
+/// even before that run has opened its session: the release names the stop it
+/// answered, not the session it finds.
+#[tokio::test]
+async fn a_late_release_does_not_settle_a_run_that_has_no_session_yet() {
+    let Some(fx) = fixture().await else { return };
+    let (id, fleet) = running_on_stand_in(&fx).await;
+    let uuid: Uuid = id.parse().unwrap();
+    let a_stopped = tokio::sync::Notify::new();
+    fleet.hold_next_shutdown();
+
+    let first_stop = async {
+        let reply = send(
+            &fx.app,
+            "POST",
+            &format!("/api/v1/solutions/{id}/stop"),
+            None,
+        )
+        .await;
+        a_stopped.notify_one();
+        reply
+    };
+    let next_start = async {
+        fleet.shutdown_held().await;
+        // The fleet's `FleetReleased` settles the first stop, and the solution
+        // starts again; its session is not open yet.
+        assert!(
+            probe_solution_server::solution_stop::mark_stopped(&fx.pool, uuid)
+                .await
+                .unwrap()
+        );
+        fleet.hold_next_open();
+        send(
+            &fx.app,
+            "POST",
+            &format!("/api/v1/solutions/{id}/start"),
+            None,
+        )
+        .await
+    };
+    let meanwhile = async {
+        fleet.open_held().await;
+        assert_eq!(session_row(&fx, &id).await, None, "no session yet");
+        // The new run begins stopping as a stop request would move it.
+        sqlx::query("UPDATE solutions SET state = 'Stopping', version = version + 1 WHERE id = $1")
+            .bind(uuid)
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+        fleet.release_shutdown();
+        a_stopped.notified().await;
+        let state: String = sqlx::query_scalar("SELECT state FROM solutions WHERE id = $1")
+            .bind(uuid)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+        fleet.release_open();
+        state
+    };
+    let (_, _, state) = tokio::join!(first_stop, next_start, meanwhile);
+
+    assert_eq!(state, "Stopping", "the new run's stop is its own");
+}
