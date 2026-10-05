@@ -144,6 +144,13 @@ pub const HEALTH_CHECK: Duration = Duration::from_secs(5);
 /// its deadline drops a connection still waiting on the database, and the
 /// pool's own test on return waits with no deadline, which would hold that
 /// connection's place in the pool for as long as the database stays silent.
+///
+/// One round trip stays unbounded: after this check answers, the pool pings
+/// once more on its own, and no option bounds that ping. A database, or a path
+/// to it, that goes silent in that instant keeps the connection's place until
+/// it answers again or the OS gives up retransmitting (about 15 minutes with
+/// Linux defaults, `net.ipv4.tcp_retries2`). The other connections carry the
+/// ledger meanwhile; with every place held, writes fail and intake refuses.
 #[must_use]
 pub fn pool_options() -> PgPoolOptions {
     PgPoolOptions::new()
