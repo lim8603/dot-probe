@@ -1,0 +1,323 @@
+//! How long a field set's protective and warning fields must be for the speed it allows.
+//!
+//! The protective field alone keeps the robot from touching an obstacle: it is drawn for
+//! a full-braking stop from the set's top speed, so a warning slowdown that never
+//! happened, or a person stepping out close to the robot, still ends before contact. The
+//! warning fields only slow the robot ahead of that, at its normal deceleration, so it
+//! seldom has to brake hard. Their speeds split the set's top speed into steps of equal
+//! braking distance. See ADR-079.
+
+/// The physics of one robot model and its scanner. Lengths in m, speeds in m/s,
+/// decelerations in m/s², times in s.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldSizing {
+    /// From a breach to the brakes acting: scanner response with its multi-sampling,
+    /// safety outputs and brake engagement.
+    pub reaction_s: f64,
+    /// Full braking guaranteed in the worst case: full load, worn brakes, the floor.
+    pub brake_decel: f64,
+    /// Scanner tolerance, reflective-background supplement and margin.
+    pub supplement_m: f64,
+    /// How fast an obstacle may close in on the robot; zero for a standing one.
+    pub obstacle_speed: f64,
+    /// From a warning-field breach to the drive slowing: scanner, control loop, drive.
+    pub warning_reaction_s: f64,
+    /// The lowest normal deceleration the robot may be held to, regeneration limits
+    /// included.
+    pub normal_decel: f64,
+    /// The speed inside the nearest warning field.
+    pub creep_speed: f64,
+    /// The narrowest warning band worth drawing: below it the boundary chatters within
+    /// the scanner's tolerance.
+    pub min_band_m: f64,
+    /// The farthest the scanner draws a warning field.
+    pub max_reach_m: f64,
+    /// Warning fields per set the scanner offers.
+    pub max_warnings: u8,
+}
+
+/// Why sizing values were refused.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum SizingError {
+    #[error("{0} must be finite and above 0")]
+    Positive(&'static str),
+    #[error("{0} must be finite and not negative")]
+    NotNegative(&'static str),
+    #[error("max_warnings must be at most 16, the bits a protective-stop device reports")]
+    TooManyWarnings,
+}
+
+/// The warning fields of one set: the speed inside each and where each begins.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WarningPlan {
+    /// The protective field this set needs, m.
+    pub protective_m: f64,
+    /// `speeds[0]` is the creep speed and `speeds[n]` the set's top speed; inside
+    /// warning field `i` (1 = nearest) the robot drives at most `speeds[i - 1]`.
+    pub speeds: Vec<f64>,
+    /// Outer boundary of each warning field from the robot, nearest first, m.
+    pub bounds_m: Vec<f64>,
+}
+
+impl WarningPlan {
+    /// How many warning fields the set draws.
+    #[must_use]
+    pub fn warnings(&self) -> usize {
+        self.bounds_m.len()
+    }
+
+    /// The speed allowed while warning field `field` (1 = nearest) is breached. A field
+    /// past the plan's last counts as the last; with no warning fields the top speed
+    /// stands, the protective field being enough.
+    #[must_use]
+    pub fn speed_inside(&self, field: usize) -> f64 {
+        let n = self.warnings();
+        if n == 0 {
+            return self.speeds[0];
+        }
+        self.speeds[field.clamp(1, n) - 1]
+    }
+}
+
+impl FieldSizing {
+    /// Checks every value is usable.
+    ///
+    /// # Errors
+    /// [`SizingError`] naming the first value out of range.
+    pub fn validate(&self) -> Result<(), SizingError> {
+        for (name, v) in [
+            ("brake_decel", self.brake_decel),
+            ("normal_decel", self.normal_decel),
+            ("min_band_m", self.min_band_m),
+            ("max_reach_m", self.max_reach_m),
+        ] {
+            if !(v.is_finite() && v > 0.0) {
+                return Err(SizingError::Positive(name));
+            }
+        }
+        for (name, v) in [
+            ("reaction_s", self.reaction_s),
+            ("supplement_m", self.supplement_m),
+            ("obstacle_speed", self.obstacle_speed),
+            ("warning_reaction_s", self.warning_reaction_s),
+            ("creep_speed", self.creep_speed),
+        ] {
+            if !(v.is_finite() && v >= 0.0) {
+                return Err(SizingError::NotNegative(name));
+            }
+        }
+        if self.max_warnings > 16 {
+            return Err(SizingError::TooManyWarnings);
+        }
+        Ok(())
+    }
+
+    /// The protective field a robot at `speed` needs to stop before an obstacle that
+    /// keeps closing in at [`obstacle_speed`](Self::obstacle_speed) while it stops:
+    /// `v·T + v²/(2·a_b) + v_o·(T + v/a_b) + Z`.
+    #[must_use]
+    pub fn protective_length(&self, speed: f64) -> f64 {
+        let stop_time = self.reaction_s + speed / self.brake_decel;
+        speed * self.reaction_s
+            + speed * speed / (2.0 * self.brake_decel)
+            + self.obstacle_speed * stop_time
+            + self.supplement_m
+    }
+
+    /// The fastest speed a protective field of `length_m` covers: the positive root of
+    /// [`protective_length`](Self::protective_length). Zero when the field does not
+    /// even cover the supplement.
+    #[must_use]
+    pub fn max_speed_for(&self, length_m: f64) -> f64 {
+        let a = self.brake_decel;
+        let b = self.reaction_s + self.obstacle_speed / a;
+        let room = length_m - self.supplement_m - self.obstacle_speed * self.reaction_s;
+        if room <= 0.0 {
+            return 0.0;
+        }
+        a * (-b + (b * b + 2.0 * room / a).sqrt())
+    }
+
+    /// The warning fields for a set whose top speed is `top_speed`: as many as fit, each
+    /// band at least [`min_band_m`](Self::min_band_m) wide, the outermost within
+    /// [`max_reach_m`](Self::max_reach_m), and no more than the scanner offers. No
+    /// warning field when the top speed is at or below the creep speed or no band fits:
+    /// the protective field still stops the robot, only harder.
+    #[must_use]
+    pub fn warning_plan(&self, top_speed: f64) -> WarningPlan {
+        let protective_m = self.protective_length(top_speed);
+        let mut plan = WarningPlan {
+            protective_m,
+            speeds: vec![top_speed],
+            bounds_m: Vec::new(),
+        };
+        if top_speed <= self.creep_speed {
+            return plan;
+        }
+        for n in (1..=usize::from(self.max_warnings)).rev() {
+            let speeds = self.ladder(top_speed, n);
+            let mut bounds = Vec::with_capacity(n);
+            let mut edge = protective_m;
+            let mut fits = true;
+            for i in 1..=n {
+                let band = self.band(speeds[i], speeds[i - 1]);
+                if band < self.min_band_m {
+                    fits = false;
+                    break;
+                }
+                edge += band;
+                bounds.push(edge);
+            }
+            if fits && edge <= self.max_reach_m {
+                plan.speeds = speeds;
+                plan.bounds_m = bounds;
+                return plan;
+            }
+        }
+        plan
+    }
+
+    /// Speeds `creep..=top` in `n` steps of equal braking distance.
+    fn ladder(&self, top: f64, n: usize) -> Vec<f64> {
+        let low = self.creep_speed * self.creep_speed;
+        let span = top * top - low;
+        // Lossless: n is at most 16.
+        #[allow(clippy::cast_precision_loss)]
+        let n_f = n as f64;
+        (0..=n)
+            .map(|i| {
+                #[allow(clippy::cast_precision_loss)]
+                let i_f = i as f64;
+                (low + i_f / n_f * span).sqrt()
+            })
+            .collect()
+    }
+
+    /// The band in which a robot at `from` slows to `to` before the obstacle crosses it.
+    fn band(&self, from: f64, to: f64) -> f64 {
+        let slowing = (from - to) / self.normal_decel;
+        from * self.warning_reaction_s
+            + (from * from - to * to) / (2.0 * self.normal_decel)
+            + self.obstacle_speed * (self.warning_reaction_s + slowing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Illustrative values, not a site's.
+    fn sizing() -> FieldSizing {
+        FieldSizing {
+            reaction_s: 0.30,
+            brake_decel: 1.0,
+            supplement_m: 0.15,
+            obstacle_speed: 0.0,
+            warning_reaction_s: 0.15,
+            normal_decel: 0.5,
+            creep_speed: 0.3,
+            min_band_m: 0.30,
+            max_reach_m: 10.0,
+            max_warnings: 10,
+        }
+    }
+
+    #[test]
+    fn the_protective_field_covers_a_full_braking_stop() {
+        let s = sizing();
+        // 1.5 · 0.3 + 1.5² / 2 + 0.15
+        assert!((s.protective_length(1.5) - 1.725).abs() < 1e-12);
+        assert!((s.max_speed_for(1.725) - 1.5).abs() < 1e-9);
+        assert!(
+            s.max_speed_for(0.1).abs() < 1e-12,
+            "not even the supplement"
+        );
+
+        let walking = FieldSizing {
+            obstacle_speed: 1.6,
+            ..s
+        };
+        let length = walking.protective_length(1.5);
+        assert!((length - 4.605).abs() < 1e-9, "{length}");
+        assert!((walking.max_speed_for(length) - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn warning_stages_grow_with_the_square_of_the_speed() {
+        let s = sizing();
+        let counts: Vec<usize> = [0.3, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0]
+            .iter()
+            .map(|&v| s.warning_plan(v).warnings())
+            .collect();
+        assert_eq!(counts, [0, 1, 2, 4, 6, 9, 10]);
+
+        let plan = s.warning_plan(1.5);
+        assert!(
+            (plan.bounds_m[8] - 5.366).abs() < 1e-3,
+            "{:?}",
+            plan.bounds_m
+        );
+        assert!((plan.speeds[0] - 0.3).abs() < 1e-12);
+        assert!((plan.speeds[9] - 1.5).abs() < 1e-12);
+        // Every band slows by the same braking distance, the nearest is the narrowest.
+        let widths: Vec<f64> = std::iter::once(plan.protective_m)
+            .chain(plan.bounds_m.iter().copied())
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .collect();
+        assert!(widths.iter().all(|&w| w >= s.min_band_m));
+        assert!(widths.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn the_speed_inside_a_field_steps_down_toward_the_robot() {
+        let plan = sizing().warning_plan(1.0);
+        assert_eq!(plan.warnings(), 4);
+        assert!(
+            (plan.speed_inside(1) - 0.3).abs() < 1e-12,
+            "creep in the nearest"
+        );
+        assert!(plan.speed_inside(4) < 1.0);
+        assert!(
+            (plan.speed_inside(9) - plan.speed_inside(4)).abs() < 1e-12,
+            "past the last"
+        );
+        let none = sizing().warning_plan(0.3);
+        assert!((none.speed_inside(1) - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_short_reach_leaves_fewer_or_no_warning_fields() {
+        let short = FieldSizing {
+            max_reach_m: 2.0,
+            ..sizing()
+        };
+        assert_eq!(
+            short.warning_plan(1.5).warnings(),
+            0,
+            "1.725 m protective + any band > 2 m"
+        );
+        assert!(short.warning_plan(1.0).warnings() < 4);
+    }
+
+    #[test]
+    fn bad_values_are_named() {
+        let bad = FieldSizing {
+            brake_decel: 0.0,
+            ..sizing()
+        };
+        assert_eq!(bad.validate(), Err(SizingError::Positive("brake_decel")));
+        let bad = FieldSizing {
+            reaction_s: f64::NAN,
+            ..sizing()
+        };
+        assert_eq!(bad.validate(), Err(SizingError::NotNegative("reaction_s")));
+        let bad = FieldSizing {
+            max_warnings: 17,
+            ..sizing()
+        };
+        assert_eq!(bad.validate(), Err(SizingError::TooManyWarnings));
+        assert_eq!(sizing().validate(), Ok(()));
+    }
+}

@@ -16,6 +16,7 @@ pub mod charge_progress;
 pub mod envelope;
 pub mod error;
 pub mod field_set;
+pub mod field_sizing;
 pub mod health;
 pub mod kinematics;
 pub mod mapping;
@@ -41,6 +42,7 @@ pub use error::RobotError;
 pub use field_set::{
     FieldSet, FieldSetConfig, FieldSetError, FieldSetSelector, FieldSetSpec, Situation,
 };
+pub use field_sizing::{FieldSizing, SizingError, WarningPlan};
 pub use health::{ChargeDemand, HealthDemand, ServiceDemand, SocThresholds, ThermalDemand};
 pub use kinematics::{
     DifferentialFK, DoubleSteerFK, ForwardKinematics, MecanumFK, SingleSteerFK,

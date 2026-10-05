@@ -1,7 +1,7 @@
 use probe_fleet_interface::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
-use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, codes};
+use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, WARNING_FIELDS, codes};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::field_set::{FieldSetConfig, FieldSetSelector, cap_ground_speed};
@@ -11,7 +11,7 @@ use crate::motor::{MotorController, SteeringServo};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::PathFollower;
 use crate::pause::SafetyPause;
-use crate::safety::SafetyMonitor;
+use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::state::{RobotFaultState, RobotModeState, RobotRunState};
 use crate::types::{
@@ -200,8 +200,9 @@ pub struct RobotRuntime {
     pub(crate) pause: SafetyPause,
     pub(crate) battery_from_device: bool,
     pub(crate) fields: Option<FieldSetSelector>,
-    /// The field set the scanner last confirmed, as the control loop passed it in.
-    pub(crate) field_report: Option<u8>,
+    /// The field set the scanner last confirmed and its breached warning fields, as the
+    /// control loop passed them in.
+    pub(crate) field_report: (Option<u8>, u16),
 }
 
 impl std::fmt::Debug for RobotRuntime {
@@ -270,7 +271,7 @@ impl RobotRuntime {
             pause: SafetyPause::default(),
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
-            field_report: None,
+            field_report: (None, 0),
         }
     }
 
@@ -372,9 +373,10 @@ impl RobotRuntime {
         &self.alarms
     }
 
-    /// Passes in the field set the safety scanner last confirmed, for the next tick.
-    pub fn set_field_set_report(&mut self, confirmed: Option<u8>) {
-        self.field_report = confirmed;
+    /// Passes in the field set the safety scanner last confirmed and its breached warning
+    /// fields (bit `i` for field `i + 1`), for the next tick.
+    pub fn set_field_report(&mut self, confirmed: Option<u8>, warnings: u16) {
+        self.field_report = (confirmed, warnings);
     }
 
     /// The field set to ask the safety scanner for; `None` without field sets or before
@@ -388,10 +390,10 @@ impl RobotRuntime {
     /// the confirmed set allows, m/s (unbounded without field sets).
     fn step_fields(&mut self, target: &VelocityCommand, delta_ms: u64) -> f64 {
         let speed = self.current_velocity.ground_speed();
-        let report = self.field_report;
-        self.fields
-            .as_mut()
-            .map_or(f64::INFINITY, |f| f.step(target, speed, report, delta_ms))
+        let (confirmed, warnings) = self.field_report;
+        self.fields.as_mut().map_or(f64::INFINITY, |f| {
+            f.step(target, speed, confirmed, warnings, delta_ms)
+        })
     }
 
     #[must_use]
@@ -634,6 +636,27 @@ impl RobotRuntime {
         pause.hold
     }
 
+    /// The speed limit the raised alarms' grades and slow factors set. A sized model's
+    /// warning fields are left out: the field sets give each its own speed, where their
+    /// grade would hold every warning field to one.
+    fn safety_speed_limit(&self, active: &ActiveAlarms) -> SafetySpeedLimit {
+        let mut slowing = *active;
+        if self
+            .fields
+            .as_ref()
+            .is_some_and(FieldSetSelector::sizes_warnings)
+        {
+            for code in WARNING_FIELDS {
+                slowing.set(code, false);
+            }
+        }
+        let grade = self.alarm_table.worst(&slowing);
+        match self.alarm_table.slow_factor(&slowing) {
+            Some(factor) => SafetyMonitor::speed_limit(grade).with_factor_at_most(factor),
+            None => SafetyMonitor::speed_limit(grade),
+        }
+    }
+
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
         // 1. Safety check: this runtime's own signals (a scalar SoC, its stop latch)
         //    joined with the safety thread's, graded by this model's table.
@@ -667,10 +690,7 @@ impl RobotRuntime {
         }
 
         let pause_hold = self.step_pause(&active, delta_ms);
-        let safety_limit = match self.alarm_table.slow_factor(&active) {
-            Some(factor) => SafetyMonitor::speed_limit(alarm).with_factor_at_most(factor),
-            None => SafetyMonitor::speed_limit(alarm),
-        };
+        let safety_limit = self.safety_speed_limit(&active);
         // Lossless: `delta_ms` is a control-loop tick (typically <= 10^4 ms), far inside the f64 mantissa.
         #[allow(clippy::cast_precision_loss)]
         let dt = delta_ms as f64 / 1000.0;
@@ -1561,6 +1581,7 @@ mod tests {
         let spec = |id, max_speed, situations: &[Situation]| FieldSetSpec {
             set: FieldSet { id, max_speed },
             situations: situations.to_vec(),
+            protective_m: None,
         };
         let sets = FieldSetConfig::new(
             &[
@@ -1587,7 +1608,7 @@ mod tests {
         let mut peak = 0.0_f64;
         for _ in 0..200 {
             // A scanner that confirms whatever was asked on the previous tick.
-            rt.set_field_set_report(rt.requested_field_set());
+            rt.set_field_report(rt.requested_field_set(), 0);
             rt.tick_into(
                 20,
                 MotionEnvelope::UNRESTRICTED,
@@ -1631,12 +1652,74 @@ mod tests {
         );
 
         // Paused, it asks for the standing set; once that is confirmed the alarm goes.
-        rt.set_field_set_report(Some(0));
+        rt.set_field_report(Some(0), 0);
         drive(&mut rt, &ActiveAlarms::NONE, 100);
         assert!(
             !rt.active_alarms()
                 .contains(codes::SAFETY_FIELD_SET_UNCONFIRMED)
         );
+    }
+
+    #[test]
+    fn a_sized_model_slows_each_warning_field_to_its_own_step() {
+        use crate::field_set::{FieldSet, FieldSetSpec, Situation};
+        use crate::field_sizing::FieldSizing;
+        let sizing = FieldSizing {
+            reaction_s: 0.30,
+            brake_decel: 1.0,
+            supplement_m: 0.15,
+            obstacle_speed: 0.0,
+            warning_reaction_s: 0.15,
+            normal_decel: 0.5,
+            creep_speed: 0.3,
+            min_band_m: 0.30,
+            max_reach_m: 10.0,
+            max_warnings: 10,
+        };
+        let spec = |id, max_speed, protective_m, situations: &[Situation]| FieldSetSpec {
+            set: FieldSet { id, max_speed },
+            situations: situations.to_vec(),
+            protective_m: Some(protective_m),
+        };
+        let sets = FieldSetConfig::new(
+            &[
+                spec(0, 0.0, 0.2, &[Situation::Standing, Situation::Reverse]),
+                spec(1, 1.0, 1.0, &[Situation::Forward, Situation::Rotate]),
+            ],
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .sized(&sizing)
+        .unwrap();
+        let plan = sets.plan(1).unwrap().clone();
+        assert_eq!(plan.warnings(), 4);
+
+        let peak_with = |field: u16| {
+            let mut rt = RobotRuntime::new(make_config().with_field_sets(sets.clone()));
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+                .unwrap();
+            let mut safety = ActiveAlarms::NONE;
+            safety.raise(crate::alarm::WARNING_FIELDS[usize::from(field) - 1]);
+            let mut peak = 0.0_f64;
+            for _ in 0..300 {
+                rt.set_field_report(rt.requested_field_set(), 1 << (field - 1));
+                rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &safety, |_| {});
+                peak = peak.max(rt.current_velocity().ground_speed());
+            }
+            peak
+        };
+        let outer = peak_with(4);
+        assert!(
+            (outer - plan.speed_inside(4)).abs() < 1e-6,
+            "the outermost field's own step, not the grade's 0.7 m/s: {outer}"
+        );
+        assert!(outer > 0.7);
+        let nearest = peak_with(1);
+        assert!((nearest - 0.3).abs() < 1e-6, "creep: {nearest}");
     }
 
     #[test]

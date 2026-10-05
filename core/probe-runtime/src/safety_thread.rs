@@ -725,6 +725,7 @@ fn safety_loop(
                 alarms,
                 representative: config.alarm_table.representative(&alarms),
                 field_set: fields.active_set,
+                field_warnings: fields.warnings,
             });
         });
 

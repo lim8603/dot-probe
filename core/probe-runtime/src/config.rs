@@ -13,7 +13,8 @@
 use std::collections::BTreeMap;
 
 use probe_robot::{
-    AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, Situation, StopMode,
+    AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, FieldSizing,
+    Situation, StopMode,
 };
 use serde::Deserialize;
 
@@ -87,16 +88,30 @@ pub struct ModelConfig {
     pub safety_fields: Option<SafetyFieldsSection>,
 }
 
-/// `[safety_fields]`: which field set each situation selects and the speed each set is
-/// drawn for. See ADR-079.
+/// `[safety_fields]`: which field set each situation selects, the speed each set is
+/// drawn for, and the physics that checks every set's protective field stops the robot
+/// in time. See ADR-079.
 ///
 /// ```toml
 /// [safety_fields]
 /// fast_above_mps = 0.8
 ///
+/// [safety_fields.sizing]
+/// reaction_s = 0.3
+/// brake_decel_mps2 = 1.0
+/// supplement_m = 0.15
+/// obstacle_speed_mps = 0.0
+/// warning_reaction_s = 0.15
+/// normal_decel_mps2 = 0.5
+/// creep_speed_mps = 0.3
+/// min_band_m = 0.3
+/// max_reach_m = 10.0
+/// max_warnings = 10
+///
 /// [[safety_fields.sets]]
 /// id = 1
 /// max_speed_mps = 0.8
+/// protective_m = 0.75
 /// situations = ["forward"]
 /// ```
 #[derive(Debug, Clone, Deserialize)]
@@ -108,7 +123,54 @@ pub struct SafetyFieldsSection {
     pub curve_above_radps: Option<f64>,
     /// How long the scanner may take to confirm a selected set before the robot pauses.
     pub confirm_timeout_ms: Option<u64>,
+    /// The robot's and the scanner's physics. Required: a set is only accepted once its
+    /// protective field is shown to stop the robot in time.
+    pub sizing: SizingSection,
     pub sets: Vec<FieldSetSection>,
+}
+
+/// `[safety_fields.sizing]`. Every value is measured on the model or read from the
+/// scanner's documentation; none has a default.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SizingSection {
+    /// From a breach to the brakes acting, s.
+    pub reaction_s: f64,
+    /// Full braking guaranteed in the worst case, m/s².
+    pub brake_decel_mps2: f64,
+    /// Scanner tolerance, reflection supplement and margin, m.
+    pub supplement_m: f64,
+    /// How fast an obstacle may close in on the robot, m/s; 0 for a standing one.
+    pub obstacle_speed_mps: f64,
+    /// From a warning-field breach to the drive slowing, s.
+    pub warning_reaction_s: f64,
+    /// The lowest normal deceleration, regeneration limits included, m/s².
+    pub normal_decel_mps2: f64,
+    /// The speed inside the nearest warning field, m/s.
+    pub creep_speed_mps: f64,
+    /// The narrowest warning band worth drawing, m.
+    pub min_band_m: f64,
+    /// The farthest the scanner draws a warning field, m.
+    pub max_reach_m: f64,
+    /// Warning fields per set the scanner offers.
+    pub max_warnings: u8,
+}
+
+impl From<SizingSection> for FieldSizing {
+    fn from(s: SizingSection) -> Self {
+        Self {
+            reaction_s: s.reaction_s,
+            brake_decel: s.brake_decel_mps2,
+            supplement_m: s.supplement_m,
+            obstacle_speed: s.obstacle_speed_mps,
+            warning_reaction_s: s.warning_reaction_s,
+            normal_decel: s.normal_decel_mps2,
+            creep_speed: s.creep_speed_mps,
+            min_band_m: s.min_band_m,
+            max_reach_m: s.max_reach_m,
+            max_warnings: s.max_warnings,
+        }
+    }
 }
 
 /// One `[[safety_fields.sets]]` entry.
@@ -119,6 +181,9 @@ pub struct FieldSetSection {
     pub id: u8,
     /// The fastest ground speed this set's fields are drawn for, m/s.
     pub max_speed_mps: f64,
+    /// The protective field drawn in the scanner for this set, along the travel
+    /// direction, m.
+    pub protective_m: f64,
     /// `standing`, `forward`, `forward_fast`, `curve_left`, `curve_right`, `reverse`,
     /// `rotate`, `sideways`.
     #[serde(default)]
@@ -177,7 +242,8 @@ impl ModelConfig {
     /// # Errors
     /// [`ConfigError::UnknownSituation`] for a situation name there is none of;
     /// [`ConfigError::FieldSets`] when the sets do not cover every situation, repeat a
-    /// set or situation, or miss a threshold.
+    /// set or situation, miss a threshold, or a set is faster than its protective field
+    /// stops in time.
     pub fn field_sets(&self) -> Result<Option<FieldSetConfig>, ConfigError> {
         let Some(section) = &self.safety_fields else {
             return Ok(None);
@@ -200,15 +266,19 @@ impl ModelConfig {
                         max_speed: set.max_speed_mps,
                     },
                     situations,
+                    protective_m: Some(set.protective_m),
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;
-        Ok(Some(FieldSetConfig::new(
-            &specs,
-            section.fast_above_mps,
-            section.curve_above_radps,
-            section.confirm_timeout_ms,
-        )?))
+        Ok(Some(
+            FieldSetConfig::new(
+                &specs,
+                section.fast_above_mps,
+                section.curve_above_radps,
+                section.confirm_timeout_ms,
+            )?
+            .sized(&FieldSizing::from(section.sizing))?,
+        ))
     }
 
     /// The alarm table this model grades by: catalog defaults plus `[alarms]`.
@@ -573,25 +643,45 @@ debounce_ms = 0",
             [safety_fields]
             fast_above_mps = 0.8
 
+            [safety_fields.sizing]
+            reaction_s = 0.3
+            brake_decel_mps2 = 1.0
+            supplement_m = 0.15
+            obstacle_speed_mps = 0.0
+            warning_reaction_s = 0.15
+            normal_decel_mps2 = 0.5
+            creep_speed_mps = 0.3
+            min_band_m = 0.3
+            max_reach_m = 10.0
+            max_warnings = 10
+
             [[safety_fields.sets]]
             id = 0
             max_speed_mps = 0.3
+            protective_m = 0.3
             situations = ["standing", "reverse", "rotate"]
 
             [[safety_fields.sets]]
             id = 1
             max_speed_mps = 0.8
+            protective_m = 0.75
             situations = ["forward"]
         "#;
-        let extra = |situation: &str| {
+        let extra = |situation: &str, protective_m: f64| {
             format!(
-                "{base}\n[[safety_fields.sets]]\nid = 2\nmax_speed_mps = 1.5\nsituations = [\"{situation}\"]\n"
+                "{base}\n[[safety_fields.sets]]\nid = 2\nmax_speed_mps = 1.5\n\
+                 protective_m = {protective_m}\nsituations = [\"{situation}\"]\n"
             )
         };
-        let cfg = ModelConfig::from_toml_str(&extra("forward_fast")).unwrap();
+        let cfg = ModelConfig::from_toml_str(&extra("forward_fast", 1.8)).unwrap();
         let sets = cfg.field_sets().unwrap().unwrap();
         assert_eq!(sets.set_for(Situation::ForwardFast).id, 2);
         assert_eq!(sets.set_for(Situation::CurveLeft).id, 1);
+        assert_eq!(
+            sets.plan(2).unwrap().warnings(),
+            9,
+            "1.5 m/s splits into nine"
+        );
         assert!(
             ModelConfig::from_toml_str("[robot]\nname = \"none\"")
                 .unwrap()
@@ -600,9 +690,24 @@ debounce_ms = 0",
                 .is_none()
         );
 
-        let err = ModelConfig::from_toml_str(&extra("forwrd_fast")).unwrap_err();
+        let err = ModelConfig::from_toml_str(&extra("forwrd_fast", 1.8)).unwrap_err();
         assert!(matches!(err, ConfigError::UnknownSituation(_)), "{err}");
-        let err = ModelConfig::from_toml_str(&extra("forward")).unwrap_err();
+        let err = ModelConfig::from_toml_str(&extra("forward", 1.8)).unwrap_err();
         assert!(matches!(err, ConfigError::FieldSets(_)), "{err}");
+
+        // 1.5 m/s needs 1.725 m: a 1.2 m protective field cannot stop it in time.
+        let err = ModelConfig::from_toml_str(&extra("forward_fast", 1.2)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ConfigError::FieldSets(probe_robot::FieldSetError::TooFast { id: 2, .. })
+            ),
+            "{err}"
+        );
+        let no_sizing = base.replace("[safety_fields.sizing]", "[unused]");
+        assert!(
+            ModelConfig::from_toml_str(&no_sizing).is_err(),
+            "sizing is required"
+        );
     }
 }

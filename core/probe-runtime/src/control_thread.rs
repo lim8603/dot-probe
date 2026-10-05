@@ -628,7 +628,7 @@ fn control_loop(
                 probe_robot::alarm::codes::LOCALIZATION_INIT_TIMEOUT,
                 init_overdue,
             );
-            runtime.set_field_set_report(health.field_set);
+            runtime.set_field_report(health.field_set, health.field_warnings);
             runtime.tick_into(delta_ms, verdict.envelope, &safety_alarms, |event| {
                 publish(&mut ends.events, &mut dropped_events, event);
             });

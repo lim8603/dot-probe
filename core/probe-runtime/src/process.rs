@@ -1331,6 +1331,7 @@ mod tests {
         let spec = |id, max_speed, situations: &[Situation]| FieldSetSpec {
             set: FieldSet { id, max_speed },
             situations: situations.to_vec(),
+            protective_m: None,
         };
         probe_robot::FieldSetConfig::new(
             &[

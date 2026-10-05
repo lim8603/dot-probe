@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use crate::field_sizing::{FieldSizing, SizingError, WarningPlan};
 use crate::types::VelocityCommand;
 
 /// What the robot is doing, as far as its safety fields care.
@@ -94,6 +95,9 @@ pub struct FieldSet {
 pub struct FieldSetSpec {
     pub set: FieldSet,
     pub situations: Vec<Situation>,
+    /// The protective field drawn in the scanner for this set, along the travel
+    /// direction, m. Required once the model gives its sizing.
+    pub protective_m: Option<f64>,
 }
 
 /// Why a model's field sets were refused.
@@ -111,6 +115,19 @@ pub enum FieldSetError {
     NoThreshold(Situation, &'static str),
     #[error("{0} must be finite and above 0")]
     Threshold(&'static str),
+    #[error("sizing: {0}")]
+    Sizing(#[from] SizingError),
+    #[error("field set {0} needs protective_m, the protective field drawn for it")]
+    NoProtective(u8),
+    #[error(
+        "field set {id}: its {protective_m} m protective field stops the robot in time up to          {allowed:.3} m/s, below its max_speed_mps {max_speed}"
+    )]
+    TooFast {
+        id: u8,
+        max_speed: f64,
+        protective_m: f64,
+        allowed: f64,
+    },
 }
 
 /// Slowest speed counted as moving, m/s or rad/s.
@@ -125,6 +142,10 @@ pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 500;
 pub struct FieldSetConfig {
     by_situation: [FieldSet; Situation::ALL.len()],
     sets: Box<[FieldSet]>,
+    /// The protective field drawn for each of `sets`, as the model gave it.
+    protective_m: Box<[Option<f64>]>,
+    /// Each of `sets`' warning fields, once the model gives its sizing.
+    plans: Option<Box<[WarningPlan]>>,
     /// m/s; infinite when the model has no fast set.
     fast_above: f64,
     /// rad/s; infinite when the model has no curve sets.
@@ -148,6 +169,7 @@ impl FieldSetConfig {
         confirm_timeout_ms: Option<u64>,
     ) -> Result<Self, FieldSetError> {
         let mut sets: Vec<FieldSet> = Vec::with_capacity(specs.len());
+        let protective_m: Vec<Option<f64>> = specs.iter().map(|s| s.protective_m).collect();
         let mut given: [Option<FieldSet>; Situation::ALL.len()] = [None; Situation::ALL.len()];
         for spec in specs {
             let set = spec.set;
@@ -193,6 +215,8 @@ impl FieldSetConfig {
         Ok(Self {
             by_situation,
             sets: sets.into_boxed_slice(),
+            protective_m: protective_m.into_boxed_slice(),
+            plans: None,
             fast_above,
             curve_above,
             confirm_timeout_ms: confirm_timeout_ms.unwrap_or(DEFAULT_CONFIRM_TIMEOUT_MS),
@@ -231,12 +255,66 @@ impl FieldSetConfig {
         }
     }
 
-    /// The speed a set confirmed by the scanner allows. Zero for none, or for a set this
-    /// model does not declare: its fields are unknown.
-    fn max_speed_of(&self, reported: Option<u8>) -> f64 {
-        reported
-            .and_then(|id| self.sets.iter().find(|s| s.id == id))
-            .map_or(0.0, |s| s.max_speed)
+    /// Checks every set against the model's physics and plans its warning fields.
+    ///
+    /// A set's protective field must stop the robot in time from the set's top speed;
+    /// a set that would let the robot drive faster than its protective field covers is
+    /// refused, so a model cannot be configured to run into an obstacle.
+    ///
+    /// # Errors
+    /// [`FieldSetError::Sizing`] for unusable sizing values,
+    /// [`FieldSetError::NoProtective`] for a set without its protective length, and
+    /// [`FieldSetError::TooFast`] for a set faster than its protective field covers.
+    pub fn sized(mut self, sizing: &FieldSizing) -> Result<Self, FieldSetError> {
+        sizing.validate()?;
+        let mut plans = Vec::with_capacity(self.sets.len());
+        for (set, protective_m) in self.sets.iter().zip(self.protective_m.iter()) {
+            let protective_m = protective_m.ok_or(FieldSetError::NoProtective(set.id))?;
+            let allowed = sizing.max_speed_for(protective_m);
+            if set.max_speed > allowed {
+                return Err(FieldSetError::TooFast {
+                    id: set.id,
+                    max_speed: set.max_speed,
+                    protective_m,
+                    allowed,
+                });
+            }
+            plans.push(sizing.warning_plan(set.max_speed));
+        }
+        self.plans = Some(plans.into_boxed_slice());
+        Ok(self)
+    }
+
+    /// The warning fields planned for set `id`, `None` without sizing or for a set this
+    /// model does not declare.
+    #[must_use]
+    pub fn plan(&self, id: u8) -> Option<&WarningPlan> {
+        let index = self.sets.iter().position(|s| s.id == id)?;
+        self.plans.as_ref().map(|plans| &plans[index])
+    }
+
+    /// Whether the warning fields' speeds come from the model's sizing.
+    #[must_use]
+    pub fn sizes_warnings(&self) -> bool {
+        self.plans.is_some()
+    }
+
+    /// The speed a set confirmed by the scanner allows with `warnings` breached (bit `i`
+    /// for warning field `i + 1`). Zero for no set, or for a set this model does not
+    /// declare: its fields are unknown. Without sizing the warning fields do not count
+    /// here; their alarm grades slow the robot instead.
+    fn max_speed_of(&self, reported: Option<u8>, warnings: u16) -> f64 {
+        let Some(index) = reported.and_then(|id| self.sets.iter().position(|s| s.id == id)) else {
+            return 0.0;
+        };
+        let top = self.sets[index].max_speed;
+        match (&self.plans, warnings) {
+            (Some(plans), bits) if bits != 0 => {
+                let nearest = bits.trailing_zeros() as usize + 1;
+                top.min(plans[index].speed_inside(nearest))
+            }
+            _ => top,
+        }
     }
 }
 
@@ -268,7 +346,8 @@ impl FieldSetSelector {
 
     /// One tick: picks the set for `target` (the motion asked for, before any limit)
     /// and returns the fastest ground speed allowed now, m/s. `speed` is the robot's
-    /// ground speed and `reported` the set the scanner last confirmed.
+    /// ground speed, `reported` the set the scanner last confirmed and `warnings` its
+    /// breached warning fields.
     ///
     /// A shorter set (a lower speed) is requested only once `speed` is within it; until
     /// then the longer set stays requested and the returned speed is the shorter one's,
@@ -278,6 +357,7 @@ impl FieldSetSelector {
         target: &VelocityCommand,
         speed: f64,
         reported: Option<u8>,
+        warnings: u16,
         delta_ms: u64,
     ) -> f64 {
         let wanted = self.config.set_for(self.config.situation(target));
@@ -293,13 +373,21 @@ impl FieldSetSelector {
         } else {
             self.unconfirmed_ms = self.unconfirmed_ms.saturating_add(delta_ms);
         }
-        wanted.max_speed.min(self.config.max_speed_of(reported))
+        wanted
+            .max_speed
+            .min(self.config.max_speed_of(reported, warnings))
     }
 
     /// The set to ask the scanner for, `None` before the first tick.
     #[must_use]
     pub fn requested(&self) -> Option<u8> {
         self.requested.map(|s| s.id)
+    }
+
+    /// Whether the warning fields' speeds come from the model's sizing.
+    #[must_use]
+    pub fn sizes_warnings(&self) -> bool {
+        self.config.sizes_warnings()
     }
 
     /// Whether the scanner has left the requested set unconfirmed past the timeout.
@@ -332,6 +420,7 @@ mod tests {
         FieldSetSpec {
             set: FieldSet { id, max_speed },
             situations: situations.to_vec(),
+            protective_m: None,
         }
     }
 
@@ -440,15 +529,15 @@ mod tests {
         let mut s = FieldSetSelector::new(config());
         let fast = VelocityCommand::new(1.2, 0.0);
 
-        assert!(s.step(&VelocityCommand::ZERO, 0.0, None, 20).abs() < 1e-12);
+        assert!(s.step(&VelocityCommand::ZERO, 0.0, None, 0, 20).abs() < 1e-12);
         assert_eq!(s.requested(), Some(0));
-        let cap = s.step(&fast, 0.0, Some(0), 20);
+        let cap = s.step(&fast, 0.0, Some(0), 0, 20);
         assert_eq!(s.requested(), Some(2), "a longer set is safe to ask for");
         assert!(
             (cap - 0.3).abs() < 1e-12,
             "the standing set still holds: {cap}"
         );
-        let cap = s.step(&fast, 0.3, Some(2), 20);
+        let cap = s.step(&fast, 0.3, Some(2), 0, 20);
         assert!((cap - 1.5).abs() < 1e-12, "confirmed: {cap}");
     }
 
@@ -457,17 +546,17 @@ mod tests {
         let mut s = FieldSetSelector::new(config());
         let fast = VelocityCommand::new(1.2, 0.0);
         let slow = VelocityCommand::new(0.5, 0.0);
-        s.step(&fast, 1.4, Some(2), 20);
+        s.step(&fast, 1.4, Some(2), 0, 20);
         assert_eq!(s.requested(), Some(2));
 
-        let cap = s.step(&slow, 1.4, Some(2), 20);
+        let cap = s.step(&slow, 1.4, Some(2), 0, 20);
         assert_eq!(s.requested(), Some(2), "too fast for the forward set");
         assert!(
             (cap - 0.8).abs() < 1e-12,
             "slow down to the shorter set: {cap}"
         );
 
-        let cap = s.step(&slow, 0.8, Some(2), 20);
+        let cap = s.step(&slow, 0.8, Some(2), 0, 20);
         assert_eq!(s.requested(), Some(1), "slow enough: switch");
         assert!((cap - 0.8).abs() < 1e-12);
         assert!(!s.unconfirmed());
@@ -478,15 +567,15 @@ mod tests {
         let mut s = FieldSetSelector::new(config());
         let forward = VelocityCommand::new(0.5, 0.0);
         for _ in 0..26 {
-            let cap = s.step(&forward, 0.0, None, 20);
+            let cap = s.step(&forward, 0.0, None, 0, 20);
             assert!(cap.abs() < 1e-12, "no confirmed set, no motion");
         }
         assert!(s.unconfirmed(), "past 500 ms");
         assert!(
-            s.step(&forward, 0.0, Some(9), 20).abs() < 1e-12,
+            s.step(&forward, 0.0, Some(9), 0, 20).abs() < 1e-12,
             "a set the model does not declare is as good as none"
         );
-        s.step(&forward, 0.0, Some(1), 20);
+        s.step(&forward, 0.0, Some(1), 0, 20);
         assert!(!s.unconfirmed(), "confirmation clears it");
     }
 
