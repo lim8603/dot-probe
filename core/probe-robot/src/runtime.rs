@@ -751,12 +751,7 @@ impl RobotRuntime {
                     fields_stepped = true;
                     let target = cap_ground_speed(&safety_limit.apply(&cmd), field_cap);
                     driving = true;
-                    if self.brake_released == Some(false) {
-                        self.halt();
-                    } else {
-                        self.current_velocity =
-                            self.shaper.shape_with_envelope(&target, envelope, dt);
-                    }
+                    self.current_velocity = self.shaper.shape_with_envelope(&target, envelope, dt);
                 }
             }
             _ => {
@@ -767,6 +762,11 @@ impl RobotRuntime {
         }
         if !fields_stepped {
             self.step_fields(&VelocityCommand::ZERO, delta_ms);
+        }
+        // Never against a held brake, whichever branch set the speed: driving, or
+        // slowing down for a pause or the operating switch.
+        if self.brake_released == Some(false) {
+            self.halt();
         }
         self.brake_release_wanted = self.run == RobotRunState::Navigating
             && (driving || !self.current_velocity.is_stopped());
@@ -1615,6 +1615,41 @@ mod tests {
         drive(&mut rt, &emergency, 20);
         assert!(rt.current_velocity().is_stopped());
         assert!(!rt.wants_brake_released());
+    }
+
+    #[test]
+    fn a_held_brake_stops_the_robot_while_it_slows_down_too() {
+        for manual in [false, true] {
+            let (mut rt, task) = navigating();
+            rt.set_brake_report(Some(true));
+            drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+            assert!(rt.current_velocity().speed() > 0.1, "under way");
+
+            rt.set_brake_report(Some(false));
+            let mut alarms = ActiveAlarms::NONE;
+            if manual {
+                rt.set_mode(RobotModeState::Manual);
+            } else {
+                alarms.raise(codes::BMS_COMMUNICATION_LOST);
+            }
+            drive(&mut rt, &alarms, 20);
+            assert!(
+                rt.current_velocity().is_stopped(),
+                "a held brake vetoes the ramp down (manual: {manual})"
+            );
+            assert_eq!(rt.current_task(), Some(task), "the task is kept");
+
+            // Back on automatic with the pause over: still held, so still standing.
+            rt.set_mode(RobotModeState::Automatic);
+            drive(&mut rt, &ActiveAlarms::NONE, 4_000);
+            assert!(rt.current_velocity().is_stopped());
+            assert!(rt.wants_brake_released());
+            // Released: it ramps up from standstill, not from its old speed.
+            rt.set_brake_report(Some(true));
+            drive(&mut rt, &ActiveAlarms::NONE, 20);
+            let first = rt.current_velocity().speed();
+            assert!(first > 0.0 && first < 0.1, "from standstill: {first}");
+        }
     }
 
     #[test]
