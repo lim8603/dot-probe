@@ -180,6 +180,9 @@ catalog! {
     BRAKE_FAULT = Danger, Drive;
     /// The safety loop panicked or shut down; motion is capped at a full stop.
     SAFETY_LOOP_STOPPED = Emergency, System;
+    /// The pose estimate is degraded. The control loop holds speed to 40 % of the command
+    /// (ADR-011) and this grade's own reduction applies on top.
+    LOCALIZATION_DEGRADED = Caution, Localization;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

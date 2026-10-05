@@ -10,9 +10,10 @@ use std::thread::{self, JoinHandle};
 
 use assert_no_alloc::{assert_no_alloc, permit_alloc};
 
-use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort};
+use probe_localization::{LocalizationEstimate, LocalizationInput, LocalizationPort, PoseQuality};
 use probe_navigation::{NavigationInput, NavigationOutput, NavigationPort};
 use probe_perception::{PerceptionInput, PerceptionOutput, PerceptionPort};
+use probe_robot::MotionEnvelope;
 use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::{Pose, Waypoint};
@@ -423,6 +424,27 @@ enum NavGoalCommand {
 
 // ── Control loop ───────────────────────────────────────────────────────
 
+/// How far a degraded pose estimate holds the robot: 40 % of the commanded speed
+/// (ADR-011). The `LOCALIZATION_DEGRADED` alarm's own grade scales on top of it.
+const DEGRADED_POSE_ENVELOPE: MotionEnvelope =
+    MotionEnvelope::new(f64::INFINITY, f64::INFINITY, 0.4);
+
+/// The envelope a pose estimate of this quality allows, and whether it raises
+/// `LOCALIZATION_DEGRADED`.
+///
+/// A lost estimate is deliberately not acted on here: a model whose localization has
+/// no scan input reports `Lost` for good, so stopping on it would stop that robot
+/// for good. No estimate yet (start-up) is no restriction either.
+fn pose_envelope(
+    estimate: Option<&LocalizationEstimate>,
+    envelope: MotionEnvelope,
+) -> (MotionEnvelope, bool) {
+    match estimate.map(|e| e.quality) {
+        Some(PoseQuality::Degraded) => (envelope.min(DEGRADED_POSE_ENVELOPE), true),
+        _ => (envelope, false),
+    }
+}
+
 // RATIONALE: this is the thread body; every by-value argument is owned for
 // the thread's lifetime (shutdown signal, channel endpoints, shared state).
 // Borrowing is not an option across a `thread::spawn` boundary.
@@ -506,14 +528,17 @@ fn control_loop(
             }
 
             // 4. Tick the runtime (actual elapsed time for physics accuracy)
-            //    under that same cycle's motion envelope, and publish its events.
-            //    The safety thread's alarms join the runtime's own; a cycle that
-            //    sampled before the last clear no longer carries the E-Stop request.
+            //    under that same cycle's motion envelope, narrowed by the pose
+            //    estimate's quality, and publish its events. The safety thread's
+            //    alarms join the runtime's own; a cycle that sampled before the last
+            //    clear no longer carries the E-Stop request.
             let mut safety_alarms = health.alarms;
             if health.estop_clears < clears_seen {
                 safety_alarms.set(probe_robot::alarm::codes::ESTOP_REQUESTED, false);
             }
-            runtime.tick_into(delta_ms, health.envelope, &safety_alarms, |event| {
+            let (envelope, degraded) = pose_envelope(loc_rx.latest(), health.envelope);
+            safety_alarms.set(probe_robot::alarm::codes::LOCALIZATION_DEGRADED, degraded);
+            runtime.tick_into(delta_ms, envelope, &safety_alarms, |event| {
                 publish(&mut ends.events, &mut dropped_events, event);
             });
 
@@ -533,7 +558,6 @@ fn control_loop(
             });
 
             // 7. Read latest algorithm outputs (not consumed yet)
-            let _loc = loc_rx.latest();
             let _nav = nav_rx.latest();
             let _per = per_rx.latest();
         });
@@ -1155,6 +1179,156 @@ mod tests {
         shutdown.trigger();
         handle.join().unwrap();
         safety.join().unwrap();
+    }
+
+    fn estimate(quality: PoseQuality) -> LocalizationEstimate {
+        LocalizationEstimate {
+            pose: Pose::ORIGIN,
+            quality,
+            accuracy: None,
+            timestamp_ms: 0,
+        }
+    }
+
+    #[test]
+    fn only_a_degraded_pose_narrows_the_envelope_and_raises_the_alarm() {
+        let (envelope, degraded) = pose_envelope(
+            Some(&estimate(PoseQuality::Degraded)),
+            MotionEnvelope::UNRESTRICTED,
+        );
+        assert!(degraded);
+        assert!((envelope.velocity_factor - 0.4).abs() < 1e-9);
+
+        // A narrower envelope from the safety thread stays narrower.
+        let (envelope, _) = pose_envelope(
+            Some(&estimate(PoseQuality::Degraded)),
+            MotionEnvelope::FULL_STOP,
+        );
+        assert_eq!(envelope, MotionEnvelope::FULL_STOP);
+
+        for estimate in [
+            None,
+            Some(estimate(PoseQuality::Tracking)),
+            Some(estimate(PoseQuality::Lost)),
+        ] {
+            assert_eq!(
+                pose_envelope(estimate.as_ref(), MotionEnvelope::UNRESTRICTED),
+                (MotionEnvelope::UNRESTRICTED, false),
+                "{estimate:?}"
+            );
+        }
+    }
+
+    /// Reports `Degraded` while the shared flag is set, `Tracking` otherwise.
+    struct SwitchedLocalization {
+        degraded: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        estimate: LocalizationEstimate,
+    }
+
+    impl LocalizationPort for SwitchedLocalization {
+        #[allow(clippy::unnecessary_literal_bound)]
+        fn name(&self) -> &str {
+            "SwitchedLocalization"
+        }
+        fn interval_ms(&self) -> u64 {
+            10
+        }
+        fn update(
+            &mut self,
+            input: &LocalizationInput,
+        ) -> Result<(), probe_localization::LocalizationError> {
+            let degraded = self.degraded.load(std::sync::atomic::Ordering::Relaxed);
+            self.estimate = LocalizationEstimate {
+                pose: input.odometry_pose,
+                timestamp_ms: input.timestamp_ms,
+                ..estimate(if degraded {
+                    PoseQuality::Degraded
+                } else {
+                    PoseQuality::Tracking
+                })
+            };
+            Ok(())
+        }
+        fn output(&self) -> LocalizationEstimate {
+            self.estimate
+        }
+        fn reset(&mut self, pose: Pose) {
+            self.estimate.pose = pose;
+        }
+    }
+
+    /// A robot driving toward a far waypoint under a pose estimate that is degraded
+    /// or not.
+    fn start_driving(degraded: bool) -> (ControlThreadHandle, ShutdownSignal) {
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (_publisher, health) = crate::thread::health_channel();
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(degraded));
+        let mut handle = spawn(
+            test_config(),
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            health,
+            shutdown.clone(),
+            Box::new(SwitchedLocalization {
+                degraded: flag,
+                estimate: estimate(PoseQuality::Tracking),
+            }),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        send(&mut handle, ControlCommand::Initialize);
+        send(
+            &mut handle,
+            ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![Waypoint::new(100.0, 0.0)],
+            },
+        );
+        (handle, shutdown)
+    }
+
+    /// The highest commanded speed seen within `ms`, stopping early once `enough` holds.
+    fn peak_speed(handle: &mut ControlThreadHandle, ms: u64, enough: impl Fn(f64) -> bool) -> f64 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        let mut peak = 0.0_f64;
+        while std::time::Instant::now() < deadline && !enough(peak) {
+            if let Some(m) = link(handle).motion.latest() {
+                peak = peak.max(m.speed.abs());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        peak
+    }
+
+    fn degraded_alarm(handle: &mut ControlThreadHandle) -> bool {
+        link(handle)
+            .alarms
+            .latest()
+            .is_some_and(|a| a.contains(probe_robot::alarm::codes::LOCALIZATION_DEGRADED))
+    }
+
+    /// The control loop ramps by the time that really passed, so a starved runner
+    /// slows both robots alike: the degraded peak is taken first, and the tracking
+    /// robot only has to pass it clearly within a generous deadline.
+    #[test]
+    fn a_degraded_pose_slows_the_control_loop_and_raises_its_alarm() {
+        let (mut degraded, shutdown) = start_driving(true);
+        let degraded_peak = peak_speed(&mut degraded, 2_000, |_| false);
+        assert!(degraded_alarm(&mut degraded));
+        assert!(degraded_peak > 0.0, "a degraded robot still moves");
+        shutdown.trigger();
+        degraded.join().unwrap();
+
+        let (mut tracking, shutdown) = start_driving(false);
+        let tracking_peak = peak_speed(&mut tracking, 5_000, |peak| peak > degraded_peak * 1.5);
+        assert!(!degraded_alarm(&mut tracking));
+        assert!(
+            tracking_peak > degraded_peak * 1.5,
+            "degraded {degraded_peak} must be held well below tracking {tracking_peak}"
+        );
+        shutdown.trigger();
+        tracking.join().unwrap();
     }
 
     #[test]
