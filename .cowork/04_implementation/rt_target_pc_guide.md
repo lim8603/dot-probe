@@ -397,7 +397,7 @@ ssh -t rtpc "sudo reboot"
 
 SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈추고 SMM 에서 자기 코드를 도는 인터럽트. 커널은 그 시간을 보지도 막지도 못한다 — 격리 · 실시간 우선순위로 피할 수 없고, BIOS 설정 · 펌웨어 판으로만 줄인다(그래서 A1 의 인증 단위에 BIOS 가 들어간다). AMD 는 `ls_smi_rx`, Intel 은 `msr/smi/` 로 센다(perf · `perf_event_paranoid` ≤ 0).
 
-스크립트 = [`deploy/rt-target/watch-stalls.sh`](../../deploy/rt-target/watch-stalls.sh) — 마지막 격리 CPU 의 바쁜 루프가 문턱(기본 300 µs)을 넘는 시계 공백을 벽시계 시각과 함께 적고, SMI 를 첫 잡무 CPU 에서 1 초마다 센다(SMI 는 모든 CPU 가 받으므로 한 CPU 로 충분 · 격리 CPU 에 인터럽트를 보내지 않는다). 온도(`k10temp` — ACPI 는 펌웨어로 들어갈 수 있어 읽지 않는다) · 그 CPU 의 클럭은 10 초마다. 나머지 CPU 에 `cyclictest` 를 함께 돌린다.
+스크립트 = [`deploy/rt-target/watch-stalls.sh`](../../deploy/rt-target/watch-stalls.sh) — 마지막 격리 CPU 의 바쁜 루프가 문턱(기본 300 µs)을 넘는 시계 공백을 단조 시계 시각과 함께 적고, SMI 를 첫 잡무 CPU 에서 1 초마다 센다(SMI 는 모든 CPU 가 받으므로 한 CPU 로 충분 · 격리 CPU 에 인터럽트를 보내지 않는다). 온도(`k10temp` — ACPI 는 펌웨어로 들어갈 수 있어 읽지 않는다) · 그 CPU 의 클럭은 10 초마다. 나머지 CPU 에 `cyclictest` 를 함께 돌린다. 정지 · SMI 초 · 온도는 모두 단조 시계(`CLOCK_MONOTONIC` — perf `-I` 의 상대 시각도 이 시계)로 대조하고, 요약에 찍는 시각만 시작 때 함께 읽은 벽시계로 환산한다 — 측정 중 NTP 가 벽시계를 옮겨도 대조가 갈라지지 않는다(리뷰 001 R8). 「500 µs 초과」 표본 수에는 히스토그램 범위(2,000 µs) 밖의 overflow 를 더한다(R7).
 
 | 시각 (2026-10-03) | 조건 | 결과 |
 |---|---|---|
