@@ -406,8 +406,20 @@ impl RobotProcess {
         interlock: Box<dyn TeleopInterlock + Send>,
         config: AttachmentRuntimeConfig,
     ) {
-        let handle =
-            crate::attachment_runtime::spawn(runtime, interlock, config, self.shutdown.clone());
+        // An attachment the robot drives stops and is released with the robot.
+        let robot = self.safety_handle.as_ref().map(|safety| {
+            crate::attachment_runtime::RobotStop::new(
+                safety.health(),
+                self.async_handle.duty_rx.clone(),
+            )
+        });
+        let handle = crate::attachment_runtime::spawn(
+            runtime,
+            interlock,
+            config,
+            self.shutdown.clone(),
+            robot,
+        );
         self.attachment_handles.push(handle);
     }
 
