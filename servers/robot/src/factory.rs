@@ -218,8 +218,11 @@ pub fn build_perception(choice: &AlgoChoice) -> Result<Box<dyn PerceptionPort>, 
     allow(dead_code, reason = "every device kind needs the virtual feature")
 )]
 pub enum DeviceRole {
-    /// Runs on its own device thread; only the device manager watches it.
-    Managed,
+    /// The BMS: the safety thread grades the battery from its frames.
+    Bms,
+    /// The contactor bank: the safety thread grades welds, faults and a charge
+    /// contactor left closed.
+    Contactor,
     /// The protective-stop device: the safety thread reads its E-Stop and fields, and
     /// the control loop selects its field set.
     ProtectiveStop,
@@ -232,12 +235,23 @@ pub enum DeviceRole {
 impl fmt::Display for DeviceRole {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Managed => "managed",
+            Self::Bms => "BMS",
+            Self::Contactor => "contactor",
             Self::ProtectiveStop => "protective stop",
             Self::OperatingSwitch => "operating switch",
             Self::Brake => "brake",
         })
     }
+}
+
+/// Whether `config` has a BMS among its devices. The process must be told before it
+/// spawns ([`RobotProcessConfig::with_battery_from_device`]): the battery then comes
+/// from the device and the runtime stops simulating it.
+///
+/// [`RobotProcessConfig::with_battery_from_device`]: probe_runtime::RobotProcessConfig::with_battery_from_device
+#[must_use]
+pub fn takes_battery_from_device(config: &ModelConfig) -> bool {
+    config.devices.iter().any(|d| d.kind == "virtual_battery")
 }
 
 /// Assembles every device of `config` and runs it in `process`, returning each one's
@@ -272,8 +286,8 @@ pub fn attach_devices(
     Ok(roles)
 }
 
-/// Assembles the device `section` names and runs it in `process`. A safety device is
-/// attached to the safety thread its port feeds; any other device is only managed.
+/// Assembles the device `section` names and runs it in `process`, attached to the
+/// safety thread its port feeds.
 ///
 /// # Errors
 /// [`FactoryError`] if the selector is unknown or its feature is disabled, a parameter
@@ -291,8 +305,8 @@ pub fn attach_device(
     };
     match section.kind.as_str() {
         "virtual_battery" => {
-            let soc = float_param(&section.params, "initial_soc", 0.9);
-            let drain = float_param(&section.params, "drain_per_cycle", 0.001);
+            let soc = ratio_param(section, "initial_soc", 0.9)?;
+            let drain = ratio_param(section, "drain_per_cycle", 0.000_01)?;
             #[allow(clippy::cast_possible_truncation)]
             // RATIONALE: SOC / drain are [0, 1] ratios; the f64→f32 narrowing
             // for the VirtualBattery API loses no meaningful precision.
@@ -301,10 +315,14 @@ pub fn attach_device(
                 soc as f32,
                 drain as f32,
             );
-            process
-                .device_manager()
-                .add_connectable(Box::new(battery), task);
-            Ok(DeviceRole::Managed)
+            process.attach_bms(battery, task).map_err(refused)?;
+            Ok(DeviceRole::Bms)
+        }
+        "virtual_contactor" => {
+            let bank =
+                probe_device_contactor_virtual::VirtualContactorBank::new(section.id.clone());
+            process.attach_contactor(bank, task).map_err(refused)?;
+            Ok(DeviceRole::Contactor)
         }
         "virtual_safety_scanner" => {
             let speed_monitoring = bool_param(section, "speed_monitoring", false)?;
@@ -379,6 +397,30 @@ fn bool_param(
             expected: "true or false",
         }),
     }
+}
+
+/// Reads a ratio param in `[0, 1]`, `default` when absent.
+#[cfg(feature = "virtual")]
+fn ratio_param(
+    section: &DeviceSection,
+    key: &'static str,
+    default: f64,
+) -> Result<f64, FactoryError> {
+    let Some(value) = section.params.get(key) else {
+        return Ok(default);
+    };
+    #[allow(clippy::cast_precision_loss)]
+    // RATIONALE: an integer ratio is 0 or 1, which f64 holds exactly.
+    let number = value
+        .as_float()
+        .or_else(|| value.as_integer().map(|n| n as f64));
+    number
+        .filter(|n| (0.0..=1.0).contains(n))
+        .ok_or_else(|| FactoryError::InvalidParam {
+            device: section.id.clone(),
+            key,
+            expected: "a number from 0 to 1",
+        })
 }
 
 /// Reads an integer param within `range`, `default` when absent.
@@ -556,6 +598,9 @@ situations = ["forward"]
     #[cfg(feature = "virtual")]
     const BRAKE: &str = "[[devices]]\nid = \"brake\"\ntype = \"virtual_brake\"\n";
 
+    #[cfg(feature = "virtual")]
+    const CONTACTOR: &str = "[[devices]]\nid = \"mc\"\ntype = \"virtual_contactor\"\n";
+
     /// The process `robot-serve` would spawn for `config`, on stub algorithms.
     #[cfg(feature = "virtual")]
     fn spawn(config: &ModelConfig) -> RobotProcess {
@@ -565,6 +610,9 @@ situations = ["forward"]
         caps.add(capability::NAVIGATION);
         let robot = probe_robot::runtime::RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
         let mut process_config = probe_runtime::RobotProcessConfig::new(robot);
+        if takes_battery_from_device(config) {
+            process_config = process_config.with_battery_from_device();
+        }
         if let Some(sets) = config.field_sets().unwrap() {
             process_config = process_config.with_field_sets(sets);
         }
@@ -584,7 +632,7 @@ situations = ["forward"]
         let mut process = spawn(&cfg);
         assert_eq!(
             attach_devices(&mut process, &cfg).unwrap(),
-            vec![DeviceRole::Managed]
+            vec![DeviceRole::Bms]
         );
         let att = cfg.attachment.expect("attachment section present");
         let rt = build_attachment(&att).unwrap();
@@ -652,6 +700,62 @@ situations = ["forward"]
 
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_virtual_battery_is_the_bms_the_safety_thread_grades() {
+        use probe_robot::alarm::codes;
+
+        // 12 % is in the warning band (at most 15 %, above 8 %).
+        let cfg = model(
+            "[[devices]]\nid = \"bat\"\ntype = \"virtual_battery\"\n\
+             initial_soc = 0.12\ndrain_per_cycle = 0\n",
+            None,
+        );
+        assert!(takes_battery_from_device(&cfg));
+        let mut process = spawn(&cfg);
+        assert_eq!(
+            attach_devices(&mut process, &cfg).unwrap(),
+            vec![DeviceRole::Bms]
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !process
+            .async_handle
+            .alarms_rx
+            .borrow()
+            .contains(codes::BATTERY_SOC_WARNING)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the device's charge never reached the safety thread"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_virtual_contactor_bank_is_watched_and_graded_healthy() {
+        use probe_robot::alarm::codes;
+
+        let cfg = model(CONTACTOR, None);
+        let mut process = spawn(&cfg);
+        assert_eq!(
+            attach_devices(&mut process, &cfg).unwrap(),
+            vec![DeviceRole::Contactor]
+        );
+        // Silent for longer than its watch allows, it would be raised; a powered bank
+        // raises nothing.
+        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        let alarms = *process.async_handle.alarms_rx.borrow();
+        for code in [
+            codes::CONTACTOR_CONTROLLER_COMM_LOSS,
+            codes::CONTACTOR_WELD_DETECTED,
+            codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING,
+        ] {
+            assert!(!alarms.contains(code), "{code:?}");
+        }
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
     async fn devices_the_model_cannot_use_stop_the_start() {
         let attach = |devices: &str, guard: Option<&str>| {
             let cfg = model(devices, guard);
@@ -692,12 +796,31 @@ situations = ["forward"]
                 ..
             }
         ));
+        let battery = "[[devices]]\nid = \"bat\"\ntype = \"virtual_battery\"\n";
+        assert!(matches!(
+            attach(&format!("{battery}initial_soc = 1.5\n"), None).unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "initial_soc",
+                ..
+            }
+        ));
+        assert!(matches!(
+            attach(&format!("{battery}drain_per_cycle = \"fast\"\n"), None).unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "drain_per_cycle",
+                ..
+            }
+        ));
         assert!(matches!(
             attach(&format!("{BRAKE}brakes = 0\n"), None).unwrap_err(),
             FactoryError::InvalidParam { key: "brakes", .. }
         ));
         assert!(matches!(
             attach(&format!("{BRAKE}{BRAKE}"), None).unwrap_err(),
+            FactoryError::Attach { .. }
+        ));
+        assert!(matches!(
+            attach(&format!("{CONTACTOR}{CONTACTOR}"), None).unwrap_err(),
             FactoryError::Attach { .. }
         ));
         assert!(matches!(

@@ -145,6 +145,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(field_sets) = field_sets {
         process_config = process_config.with_field_sets(field_sets);
     }
+    if factory::takes_battery_from_device(&config) {
+        process_config = process_config.with_battery_from_device();
+    }
     let mut process = RobotProcess::spawn(process_config, localization, navigation, perception);
 
     // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──

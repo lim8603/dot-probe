@@ -1,5 +1,5 @@
 # A virtual robot with a safety scanner that switches field sets, an operating switch
-# held on automatic, and a brake bank. The control loop selects a field set every tick
+# held on automatic, a brake bank and a contactor bank. The control loop selects a field set every tick
 # and the robot drives no faster than the set the scanner has confirmed; the brake is
 # held while it stands and released to drive (ADR-079).
 
@@ -35,6 +35,11 @@ id = "brake"
 type = "virtual_brake"
 brakes = 2
 transition_cycles = 2
+
+# The contactor bank of a powered robot: main closed, precharge and charge open.
+[[devices]]
+id = "contactor"
+type = "virtual_contactor"
 
 [safety_fields]
 speed_guard = "software"

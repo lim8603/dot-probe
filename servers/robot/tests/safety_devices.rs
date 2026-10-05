@@ -45,6 +45,10 @@ fn a_model_with_field_sets_runs_on_its_safety_scanner() {
         stdout.contains("'brake' (virtual_brake) attached: brake"),
         "{stdout}"
     );
+    assert!(
+        stdout.contains("'contactor' (virtual_contactor) attached: contactor"),
+        "{stdout}"
+    );
 }
 
 #[test]
