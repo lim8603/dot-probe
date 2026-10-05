@@ -53,5 +53,11 @@
     - 얻는 것: 한 버스 주기 = 한 시점의 값(지금은 장치마다 따로 읽어 안전 루프가 BMS 와 접촉기를 다른 시점으로 섞을 수 있다 — 디바운스가 흡수해 결함은 아님) · 실시간 CPU 위 스레드 수 감소 · CPU 계획의 B 코어(버스 마스터 자리)에 버스 스레드 하나.
     - 박동은 **슬레이브마다** 그 슬레이브 교환이 성공했을 때만(EtherCAT 이면 working counter) — 그래야 침묵 알람이 장치 단위로 남는다. 복구는 버스 단위(링크 · 슬레이브 상태 기계)이고 이번 `step_down` 이 그대로 맞는다.
     - 버스 밖 장치(직렬 BMS · TCP 스캐너 · CAN 따로)는 지금처럼 장치 스레드 — 둘이 함께 산다.
-  - **남은 것 = EtherCAT 마스터 포트** — **Master 결정(#250)**: ① 마스터 구현 = **순수 Rust**(후보 `ethercrab` 0.7.1 · MIT OR Apache-2.0 · Linux raw socket + io_uring) ② 시험할 EtherCAT 슬레이브 · 전용 NIC = **지금 없음** → 실기 검증은 장비가 들어온 뒤. 등급별 코어 배정의 B 는 버스 스레드가 생길 때.
-- **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(EtherCAT 마스터 포트 — 위).
+  - **EtherCAT 마스터 포트** — **Master 결정(#250)**: ① 마스터 구현 = **순수 Rust**(후보 `ethercrab` 0.7.1 · MIT OR Apache-2.0 · Linux raw socket + io_uring) ② 시험할 EtherCAT 슬레이브 · 전용 NIC = **지금 없음** → 실기 검증은 장비가 들어온 뒤. 이어 Master 「만들자」 → **장비 없이 시험할 수 있는 데까지 Done**(ADR-006 Am.1):
+    - `f9a64edc` 버스 실시간 등급 — `ThreadClass::Bus`(기본 85 · 안전 위) · **B 코어** = R 물리 코어 밖의 가장 작은 격리 CPU(`thread_siblings_list` 로 형제 판별 · 없거나 못 읽으면 R 을 함께) · `[realtime] bus_priority` · `bus_cpus`.
+    - `64ab1676` 포트 — `FieldbusPort`(`Connectable` · 주기 = 교환 · `slave_ok` = 그 교환이 운전 상태로 실어 왔나 — `ethercrab` `tx_rx` 의 슬레이브별 상태와 맞춤 · `slave_io`) · `BusSlave`(decode · encode) · `StubFieldbus` + 핸들.
+    - `8c44ce46` 런타임 — `RobotProcess::attach_fieldbus` · `bus_{bms,contactor,safety_scanner,brake,operating_switch}`(장치 스레드와 **같은 publish 함수** — `attach_*` 를 publisher 생성 + 붙이기로 나눔) · 슬레이브마다 박동 · 침묵 코드 · 같은 위치 두 번 거부. 관통 시험 = 스위치 입력 → 모드 · E-Stop → 브레이크 출력 · 빠진 슬레이브만 알람 · 링크 끊김 → 복구 · 종료 교환에 체결. 변이 = 실리지 않은 슬레이브도 돌리면 실패.
+    - `af570ef4` 장치마다 스레드를 띄우던 릴레이 경로(`spawn_relay` · `SensorUpdateTask`) 퇴장 — 운영 사용처 0.
+    - 검증: Windows · Linux 실행 티어 모두 `probe-runtime` 174 · `probe-device` 455 · clippy · SCHED 시험 둘.
+  - **남은 것 = `ethercrab` 어댑터 + 실기 드릴** — 트리거 = EtherCAT 장비(슬레이브 · 전용 NIC) 도착. 어댑터 = `plugins/devices/` 에 `FieldbusPort` 구현(비동기 `tx_rx` 를 버스 스레드 안에서 · 슬레이브 상태 → `slave_ok`) · 드릴 = 버스 주기 지터(C3) · B 코어 실측.
+- **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(`ethercrab` 어댑터 · 실기 드릴 — 장비 도착 뒤).
