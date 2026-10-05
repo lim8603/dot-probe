@@ -316,3 +316,29 @@ export function servingText(t: SolutionT, error: unknown, data: Pick<FleetChoice
   if (!params.install) return t('solutions.fleet.refusal.fleet_serving_default', values);
   return t('solutions.fleet.refusal.fleet_serving', values);
 }
+
+/** Where a live solution's fleet came from, read off its latest promotion record. */
+export type FleetOrigin =
+  /** `from` is the displaced solution's id. */
+  | { kind: 'inherited'; from: string; at: string }
+  | { kind: 'first'; at: string }
+  | { kind: 'default'; at: string };
+
+/**
+ * The fleet origin from a solution's history: the newest `solution.promote` entry says whether
+ * the promotion displaced a live solution (its fleet carried over), was the background's first
+ * (the draft's choice became the live fleet), or runs on the default fleet; `null` without a
+ * promotion record.
+ */
+export function fleetOriginOf(
+  entries: readonly { action: string; created_at: string; detail?: unknown }[],
+): FleetOrigin | null {
+  const promoted = entries
+    .filter((e) => e.action === 'solution.promote')
+    .reduce<(typeof entries)[number] | null>((newest, e) => (!newest || e.created_at > newest.created_at ? e : newest), null);
+  if (!promoted) return null;
+  const detail = (promoted.detail ?? {}) as { displaced?: string | null; fleet?: { main?: string | null } };
+  if (!detail.fleet?.main) return { kind: 'default', at: promoted.created_at };
+  if (detail.displaced) return { kind: 'inherited', from: detail.displaced, at: promoted.created_at };
+  return { kind: 'first', at: promoted.created_at };
+}

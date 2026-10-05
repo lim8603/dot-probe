@@ -93,6 +93,7 @@ import {
   opsRowToEvent,
 } from './fleetOpsHistory';
 import { pickLive, useLiveSolutions } from './useLiveSolutions';
+import LifecycleChip from '../solution/LifecycleChip';
 import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
 import { toRobotStatus, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
@@ -859,11 +860,14 @@ export default function FleetView() {
           {t('live.barLabel')}
         </Typography>
         {/*
-         * Searchable dropdown with a Live badge per row. Fixed width: with only minWidth, the length of
-         * the chosen name would make the width jump.
+         * Searchable dropdown of the running solutions in two groups, live first, each row and the
+         * closed field carrying the same lifecycle pill as the solution list: a console attached to a
+         * simulation says so at a glance. Fixed width: with only minWidth, the length of the chosen
+         * name would make the width jump.
          */}
         <Autocomplete
           options={lives}
+          groupBy={(option) => (option.lifecycle === 'live' ? t('live.groupLive') : t('live.groupSimulation'))}
           value={live}
           open={liveListOpen}
           onOpen={() => setLiveListOpen(true)}
@@ -872,7 +876,7 @@ export default function FleetView() {
           getOptionLabel={(option) => option.name}
           isOptionEqualToValue={(option, value) => option.id === value.id}
           noOptionsText={t('live.noResults')}
-          sx={{ width: 200, flex: 'none' }}
+          sx={{ width: 280, flex: 'none' }}
           renderOption={({ key, ...optionProps }, option) => {
             const alarms = liveAlarmCountOf(option.id);
             return (
@@ -910,12 +914,7 @@ export default function FleetView() {
                   {alarms}
                 </Box>
               )}
-              <Chip
-                label={t('live.badge')}
-                color="success"
-                variant="outlined"
-                sx={{ height: 18, fontSize: fs.badge }}
-              />
+              <LifecycleChip lifecycle={option.lifecycle} small decorative />
             </Box>
             );
           }}
@@ -928,16 +927,9 @@ export default function FleetView() {
                 input: {
                   ...params.InputProps,
                   startAdornment: live ? (
-                    <Box
-                      sx={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: '50%',
-                        bgcolor: 'success.main',
-                        ml: 0.75,
-                        flex: 'none',
-                      }}
-                    />
+                    <Box sx={{ ml: 0.5, display: 'inline-flex' }} data-testid="live-picked-lifecycle">
+                      <LifecycleChip lifecycle={live.lifecycle} small decorative />
+                    </Box>
                   ) : undefined,
                 },
               }}

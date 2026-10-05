@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { consoleUrlsOf } from './useLiveSolutions';
+import { byGroupThenName, consoleUrlsOf } from './useLiveSolutions';
 
 const DEFAULTS = ['ws://default/ws'];
 
@@ -19,5 +19,17 @@ describe('consoleUrlsOf', () => {
 
   it('knows nothing when the lookup failed, rather than borrowing another floor\'s fleet', () => {
     expect(consoleUrlsOf(null, DEFAULTS)).toBeNull();
+  });
+});
+
+describe('byGroupThenName', () => {
+  it('puts live solutions first, then simulations, by name within each', () => {
+    const rows = [
+      { lifecycle: 'draft', name: 'a-sim' },
+      { lifecycle: 'live', name: 'z-live' },
+      { lifecycle: 'draft', name: 'b-sim' },
+      { lifecycle: 'live', name: 'b-live' },
+    ];
+    expect([...rows].sort(byGroupThenName).map((r) => r.name)).toEqual(['b-live', 'z-live', 'a-sim', 'b-sim']);
   });
 });

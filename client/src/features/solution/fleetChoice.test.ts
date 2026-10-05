@@ -5,6 +5,7 @@ import {
   DEFAULT_FLEET,
   choiceOf,
   fleetBody,
+  fleetOriginOf,
   fleetProblems,
   fleetUsage,
   hasProblems,
@@ -157,5 +158,27 @@ describe('problemsFromRefusal', () => {
   it('leaves other errors to the toast', () => {
     expect(problemsFromRefusal(DEFAULT_FLEET, new ApiError(409, 'duplicate'))).toBeNull();
     expect(problemsFromRefusal(DEFAULT_FLEET, refusal('fleet_serving', {}))).toBeNull();
+  });
+});
+
+describe('fleetOriginOf', () => {
+  const promote = (at: string, detail: unknown) => ({ action: 'solution.promote', created_at: at, detail });
+
+  it('reads the newest promotion: a displaced live solution hands over its fleet', () => {
+    const entries = [
+      promote('2026-10-01T00:00:00Z', { displaced: null, fleet: { main: 'f1' } }),
+      { action: 'solution.start', created_at: '2026-10-03T00:00:00Z', detail: {} },
+      promote('2026-10-02T00:00:00Z', { displaced: 'old', fleet: { main: 'f1', inherited: true } }),
+    ];
+    expect(fleetOriginOf(entries)).toEqual({ kind: 'inherited', from: 'old', at: '2026-10-02T00:00:00Z' });
+  });
+
+  it('tells the first live solution from one on the default fleet', () => {
+    expect(fleetOriginOf([promote('t', { displaced: null, fleet: { main: 'f1' } })])?.kind).toBe('first');
+    expect(fleetOriginOf([promote('t', { displaced: 'old', fleet: { main: null } })])?.kind).toBe('default');
+  });
+
+  it('says nothing without a promotion record', () => {
+    expect(fleetOriginOf([{ action: 'solution.clone', created_at: 't', detail: {} }])).toBeNull();
   });
 });

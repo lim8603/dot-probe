@@ -942,7 +942,9 @@
         "mine": "本解决方案",
         "pairMain": "{{solution}} 主",
         "pairBackup": "{{solution}} 备用",
-        "live": "{{solution}} 实机"
+        "live": "{{solution}} 实机",
+        "livePairMain": "{{solution}} 实机 主",
+        "livePairBackup": "{{solution}} 实机 备用"
       },
       "role": {
         "main": "主",
@@ -989,6 +991,12 @@
         "stopping": "停止中无法更改 — 停止完成后再更改",
         "retired": "已归档的解决方案无法更改",
         "editing": "请先完成编辑"
+      },
+      "liveReservedHelp": "灰色行为其他实机解决方案的调度，不可选择",
+      "origin": {
+        "inherited": "升级 · 接管 {{solution}} 的调度 · {{time}}",
+        "first": "升级 · 首个实机 — 所选调度成为该背景的实机调度 · {{time}}",
+        "default": "升级 · 在默认调度（服务器设置）上运行 · {{time}}"
       }
     },
     "title": "解决方案管理",
@@ -1015,7 +1023,7 @@
       "error": "错误"
     },
     "lifecycle": {
-      "draft": "草稿",
+      "draft": "仿真",
       "live": "在线",
       "retired": "归档"
     },
@@ -1023,7 +1031,6 @@
       "required": "必填项"
     },
     "form": {
-      "runModeHelp": "新建的解决方案为仿真模式 — 启动即启动下方两个软件，实机由升级闸门切换",
       "createTitle": "添加解决方案",
       "name": "名称",
       "background": "背景",
@@ -1031,7 +1038,19 @@
       "noBackgrounds": "没有已登记的背景",
       "mapVersionLoading": "加载中…",
       "mapVersion": "背景版本",
-      "noMapVersions": "没有已发布的背景版本 — 请先导入并发布"
+      "noMapVersions": "没有已发布的背景版本 — 请先导入并发布",
+      "seed": "起点",
+      "seedBlank": "空白解决方案",
+      "seedCopy": "复制现有解决方案",
+      "source": "要复制的解决方案",
+      "carries": {
+        "follows": "随附",
+        "followsValue": "背景固定 · 覆盖层 · 规则 · 仿真场景",
+        "chooses": "重新选择",
+        "choosesValue": "调度 · 仿真器",
+        "unusable": "不可用",
+        "unusableValue": "{{source}} 的实机调度"
+      }
     }
   },
   "detail": {
@@ -1063,13 +1082,11 @@
       "confirmWarn": "可能仍有调度未能清空的任务。确认会记入审计日志。",
       "confirmed": "已确认停止"
     },
-    "cloned": "已创建副本",
     "cloneName": "{{name}}（副本）",
     "saved": "已保存解决方案",
     "liveEditNote": "在线解决方案只保存机器人分配",
     "attrs": {
       "organization": "组织",
-      "runMode": "运行模式",
       "robots": "机器人分配",
       "robotsValue": "{{count}} 台",
       "updatedAt": "最近更新"

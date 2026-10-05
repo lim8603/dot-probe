@@ -942,7 +942,9 @@
         "mine": "this solution",
         "pairMain": "{{solution}} main",
         "pairBackup": "{{solution}} standby",
-        "live": "{{solution}} live"
+        "live": "{{solution}} live",
+        "livePairMain": "{{solution}} live main",
+        "livePairBackup": "{{solution}} live standby"
       },
       "role": {
         "main": "main",
@@ -989,6 +991,12 @@
         "stopping": "Cannot change while stopping — change it once it has stopped",
         "retired": "A retired solution cannot be changed",
         "editing": "Finish editing first"
+      },
+      "liveReservedHelp": "Greyed rows are another live solution's fleet and cannot be chosen",
+      "origin": {
+        "inherited": "Promoted · took over {{solution}}'s fleet · {{time}}",
+        "first": "Promoted · first live — the chosen fleet became this background's live fleet · {{time}}",
+        "default": "Promoted · runs on the default fleet (server setting) · {{time}}"
       }
     },
     "title": "Solution management",
@@ -1015,7 +1023,7 @@
       "error": "Error"
     },
     "lifecycle": {
-      "draft": "Draft",
+      "draft": "Simulation",
       "live": "Live",
       "retired": "Retired"
     },
@@ -1023,7 +1031,6 @@
       "required": "Required"
     },
     "form": {
-      "runModeHelp": "A new solution is created in simulation — starting it starts the two below, and the promotion gate is what makes it live",
       "createTitle": "Add solution",
       "name": "Name",
       "background": "Background",
@@ -1031,7 +1038,19 @@
       "noBackgrounds": "No backgrounds registered",
       "mapVersionLoading": "Loading…",
       "mapVersion": "Background version",
-      "noMapVersions": "No published background version — import and publish first"
+      "noMapVersions": "No published background version — import and publish first",
+      "seed": "Start from",
+      "seedBlank": "Empty solution",
+      "seedCopy": "Copy of a solution",
+      "source": "Solution to copy",
+      "carries": {
+        "follows": "Carried",
+        "followsValue": "Background pin · overlay · rules · simulation scenarios",
+        "chooses": "Chosen anew",
+        "choosesValue": "Fleet · simulators",
+        "unusable": "Not usable",
+        "unusableValue": "{{source}}'s live fleet"
+      }
     }
   },
   "detail": {
@@ -1063,13 +1082,11 @@
       "confirmWarn": "Missions the fleet could not clear may remain. The confirmation is audited.",
       "confirmed": "Stop confirmed"
     },
-    "cloned": "Copy created",
     "cloneName": "{{name}} (copy)",
     "saved": "Solution saved",
     "liveEditNote": "Only robot assignments are saved on a live solution",
     "attrs": {
       "organization": "Organization",
-      "runMode": "Run mode",
       "robots": "Robots",
       "robotsValue": "{{count}}",
       "updatedAt": "Last updated"

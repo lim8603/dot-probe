@@ -22,11 +22,13 @@ import { usePermission } from '../auth/usePermission';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
+import SourceChoice from '../../components/master/SourceChoice';
 import { OrganizationFilter, OrganizationSelect } from '../master/OrganizationField';
 import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
 import { useOrganizationFilter } from '../master/useOrganizationFilter';
 import { narrowByOrganization } from '../master/organizationScope';
-import { isRunning, lifecycleChip, robotCountOf, updateAvailable } from './solutionMeta';
+import { isRunning, robotCountOf, updateAvailable } from './solutionMeta';
+import LifecycleChip from './LifecycleChip';
 import { formatDate } from '../../lib/dateFormat';
 import { SimulatorSelect } from './RunModeFields';
 import { useSimulatorCandidates } from './runMode';
@@ -37,6 +39,7 @@ import {
   fleetProblems,
   fleetUsage,
   hasProblems,
+  isChoiceRefusal,
   problemsFromRefusal,
   useFleetChoiceData,
   type FleetChoice,
@@ -54,9 +57,15 @@ type CreateSolution = components['schemas']['CreateSolution'];
 type BackgroundMap = components['schemas']['Map'];
 
 /** Status filter chips; empty means all. Filters the lifecycle axis only; the detail speaks for the run axis. */
-const LIFECYCLE_FILTERS = ['', 'draft', 'live', 'retired'] as const;
+const LIFECYCLE_FILTERS = ['', 'live', 'draft', 'retired'] as const;
+
+/** Where a new solution starts: empty, or a copy of another (ADR-020: reuse is copying). */
+type Seed = 'blank' | 'copy';
 
 interface FormValues {
+  seed: Seed;
+  /** The solution copied; only with `seed = copy`. */
+  source_id: string;
   name: string;
   map_id: string;
   /**
@@ -77,6 +86,8 @@ interface FormValues {
 }
 
 const EMPTY_FORM: FormValues = {
+  seed: 'blank',
+  source_id: '',
   name: '',
   map_id: '',
   map_version_id: '',
@@ -126,21 +137,33 @@ export default function SolutionsView() {
 
   const formSchema = useMemo(
     () =>
-      z.object({
-        name: z.string().trim().min(1, t('solutions.validation.required')),
-        map_id: z.string().min(1, t('solutions.validation.required')),
-        map_version_id: z.string(),
-        // Organization is required by screen rule; the server treats it as an optional label (ADR-030).
-        organization_id: z.string().min(1, t('solutions.validation.required')),
-        sim_order_sw_instance_id: z.string(),
-        sim_robot_sw_instance_id: z.string(),
-      }),
+      z
+        .object({
+          seed: z.enum(['blank', 'copy']),
+          source_id: z.string(),
+          name: z.string().trim().min(1, t('solutions.validation.required')),
+          map_id: z.string(),
+          map_version_id: z.string(),
+          // Organization is required by screen rule; the server treats it as an optional label (ADR-030).
+          organization_id: z.string().min(1, t('solutions.validation.required')),
+          sim_order_sw_instance_id: z.string(),
+          sim_robot_sw_instance_id: z.string(),
+        })
+        // A copy keeps its source's background pin, so only an empty solution chooses one.
+        .superRefine((values, ctx) => {
+          const missing = values.seed === 'copy' ? 'source_id' : 'map_id';
+          if (!values[missing]) {
+            ctx.addIssue({ code: 'custom', path: [missing], message: t('solutions.validation.required') });
+          }
+        }),
     [t],
   );
   const form = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: EMPTY_FORM });
 
   const simulators = useSimulatorCandidates();
   const mapIdValue = useWatch({ control: form.control, name: 'map_id' });
+  const seedValue = useWatch({ control: form.control, name: 'seed' });
+  const sourceIdValue = useWatch({ control: form.control, name: 'source_id' });
 
   // The chosen organization narrows the candidates below; `narrowByOrganization` explains why
   // the narrowing happens in the form and what it keeps.
@@ -206,26 +229,35 @@ export default function SolutionsView() {
   });
   const lifecycleFilter = crud.query.filters.lifecycle ?? '';
 
-  const [cloning, setCloning] = useState(false);
-  /** Row copy: the same server action as the header button, and the new draft is selected at once. */
-  const cloneRow = useCallback(
-    async (row: SolutionRow) => {
-      setCloning(true);
-      try {
-        const copy = await apiClient.post<Solution>(`/solutions/${row.id}/clone`, {
-          name: t('detail.cloneName', { name: row.name }),
-        });
-        dispatch(notificationEnqueued(t('detail.cloned'), 'success'));
-        refresh();
-        void navigate(`/solutions/${copy.id}`);
-      } catch (error) {
-        dispatch(notificationEnqueued(error instanceof Error ? error.message : String(error), 'error'));
-      } finally {
-        setCloning(false);
-      }
+  /**
+   * Copy from a row or the detail: the add dialog opens on "copy" with that source chosen, since
+   * the copy chooses its own fleet and simulators. One way in for one act.
+   */
+  const { openCreate } = edit;
+  const openClone = useCallback(
+    (source: { id: string; name: string; organization_id?: string | null }) => {
+      openCreate();
+      form.reset({
+        ...EMPTY_FORM,
+        seed: 'copy',
+        source_id: source.id,
+        name: t('detail.cloneName', { name: source.name }),
+        organization_id: source.organization_id ?? '',
+      });
     },
-    [dispatch, navigate, refresh, t],
+    [form, openCreate, t],
   );
+  const sources = useMemo(
+    () => [...fleetData.solutions].sort((a, b) => a.name.localeCompare(b.name)),
+    [fleetData.solutions],
+  );
+  const source = sources.find((row) => row.id === sourceIdValue) ?? null;
+  const carryLines: { key: 'follows' | 'chooses' | 'unusable'; warn: boolean }[] = [
+    { key: 'follows', warn: false },
+    { key: 'chooses', warn: false },
+    ...(source?.lifecycle === 'live' && source.fleet_sw_instance_id ? [{ key: 'unusable' as const, warn: true }] : []),
+  ];
+  const [cloning, setCloning] = useState(false);
 
   const { openDelete } = edit;
   const deleteRow = useCallback(
@@ -249,7 +281,6 @@ export default function SolutionsView() {
           const row = params.row as SolutionRow;
           const version =
             row.map_version_no != null ? `@ v${row.map_version_no}` : t('solutions.unpinned');
-          const chip = lifecycleChip(row.lifecycle);
           return (
             <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>
               {/*
@@ -261,13 +292,7 @@ export default function SolutionsView() {
                 <Typography noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 600, lineHeight: 1.3, minWidth: 0 }}>
                   {row.name}
                 </Typography>
-                <Chip
-                  aria-hidden
-                  label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
-                  color={chip.color}
-                  variant={chip.variant}
-                  sx={{ height: 20, fontSize: fs.tag, flex: 'none' }}
-                />
+                <LifecycleChip lifecycle={row.lifecycle} small decorative />
                 {updateAvailable(row) && (
                   <Tooltip
                     title={t('solutions.updateAvailableHint', {
@@ -326,10 +351,9 @@ export default function SolutionsView() {
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ height: '100%' }}>
               <RowIconButton
                 title={t('detail.clone')}
-                disabled={cloning}
                 onClick={(event) => {
                   event.stopPropagation();
-                  void cloneRow(row);
+                  openClone(row);
                 }}
               >
                 <CopyIcon />
@@ -351,11 +375,40 @@ export default function SolutionsView() {
         },
       },
     ],
-    [t, tc, orgLabel, canWrite, cloning, cloneRow, deleteRow],
+    [t, tc, orgLabel, canWrite, openClone, deleteRow],
   );
 
+  /**
+   * A copy in one request: the server takes the chosen organization, simulators and fleet with
+   * the copy, so a refused fleet leaves no copy behind and goes back under its field.
+   */
+  const cloneFrom = async (values: FormValues) => {
+    setCloning(true);
+    try {
+      const copy = await apiClient.post<Solution>(`/solutions/${values.source_id}/clone`, {
+        name: values.name,
+        organization_id: values.organization_id || null,
+        sim_order_sw_instance_id: values.sim_order_sw_instance_id || null,
+        sim_robot_sw_instance_id: values.sim_robot_sw_instance_id || null,
+        ...fleetBody(fleet),
+      });
+      edit.closeDialog();
+      refresh();
+      void navigate(`/solutions/${copy.id}`);
+    } catch (error) {
+      if (isChoiceRefusal(error)) setFleetRefusal(problemsFromRefusal(fleet, error));
+      else dispatch(notificationEnqueued(error instanceof Error ? error.message : String(error), 'error'));
+    } finally {
+      setCloning(false);
+    }
+  };
+
   const onSubmit = form.handleSubmit(async (values) => {
-    if (fleetBlocked) return;
+    if (fleetBlocked || cloning) return;
+    if (values.seed === 'copy') {
+      await cloneFrom(values);
+      return;
+    }
     // `environment_profile` is not sent: the screen does not decide it, so the server default
     // (SIMULATION) stands. Promotion sets live.
     const failed = await edit.submit({
@@ -424,7 +477,7 @@ export default function SolutionsView() {
           selectedId ? (
             // The detail scrolls inside itself: header and tabs stay put and the save bar sticks to the bottom.
             <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }} data-testid="solution-detail">
-              <SolutionDetailView onChanged={refresh} />
+              <SolutionDetailView onChanged={refresh} onClone={canWrite ? openClone : undefined} />
             </Box>
           ) : null
         }
@@ -439,6 +492,68 @@ export default function SolutionsView() {
         onSubmit={(e) => void onSubmit(e)}
         blockedReason={fleetBlocked}
       >
+        <SourceChoice<Seed>
+          label={t('solutions.form.seed')}
+          value={seedValue}
+          options={[
+            { key: 'blank', label: t('solutions.form.seedBlank') },
+            { key: 'copy', label: t('solutions.form.seedCopy') },
+          ]}
+          onChange={(next) => form.setValue('seed', next)}
+        />
+        {seedValue === 'copy' && (
+          <Stack spacing={1}>
+            <Controller
+              name="source_id"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <TextField
+                  {...field}
+                  select
+                  label={t('solutions.form.source')}
+                  required
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                  slotProps={{ htmlInput: { 'data-testid': 'solution-clone-source' } }}
+                  onChange={(event) => {
+                    field.onChange(event);
+                    const picked = sources.find((row) => row.id === event.target.value);
+                    if (picked) {
+                      form.setValue('name', t('detail.cloneName', { name: picked.name }));
+                      form.setValue('organization_id', picked.organization_id ?? '');
+                    }
+                  }}
+                >
+                  {sources.map((row) => (
+                    <MenuItem key={row.id} value={row.id}>
+                      {row.name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              )}
+            />
+            {/* What the copy takes along and what it chooses anew; a live source's fleet is not for it. */}
+            <Stack
+              spacing={0.5}
+              sx={{ px: 1.5, py: 1, borderRadius: 1, bgcolor: 'probe.bgSubtle', border: 1, borderColor: 'divider' }}
+              data-testid="solution-clone-carries"
+            >
+              {carryLines.map((line) => (
+                <Stack key={line.key} direction="row" spacing={1.25} alignItems="baseline">
+                  <Typography
+                    variant="caption"
+                    sx={{ width: 64, flex: 'none', fontWeight: 700, color: line.warn ? 'error.main' : 'text.secondary' }}
+                  >
+                    {t(`solutions.form.carries.${line.key}`)}
+                  </Typography>
+                  <Typography variant="caption" sx={{ fontWeight: 600, color: line.warn ? 'error.main' : 'text.primary' }}>
+                    {t(`solutions.form.carries.${line.key}Value`, { source: source?.name ?? '' })}
+                  </Typography>
+                </Stack>
+              ))}
+            </Stack>
+          </Stack>
+        )}
         <Controller
           name="name"
           control={form.control}
@@ -478,9 +593,6 @@ export default function SolutionsView() {
          * so the fields only mark themselves required and leave the way open.
          */}
         <Stack spacing={0.75}>
-          <Typography variant="caption" color="probe.textFaint">
-            {t('solutions.form.runModeHelp')}
-          </Typography>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Controller
               name="sim_order_sw_instance_id"
@@ -521,7 +633,8 @@ export default function SolutionsView() {
           problems={fleetIssues}
           loading={fleetData.loading}
         />
-        {/* Background and version on one row; the page help explains version pinning. */}
+        {/* Background and version on one row; the page help explains version pinning. A copy keeps its source's. */}
+        {seedValue === 'blank' && (
         <Stack direction="row" spacing={1.5} alignItems="flex-start">
         <Controller
           name="map_id"
@@ -579,6 +692,7 @@ export default function SolutionsView() {
           )}
         />
         </Stack>
+        )}
       </CrudEditFormDialog>
 
       <CrudConfirmDeleteDialog edit={edit} />

@@ -38,7 +38,8 @@ import PromotionGatePanel from './PromotionGatePanel';
 import VersionLineagePanel from './VersionLineagePanel';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { StopSolutionDialog, StoppingBand, type StopMode } from './SolutionStop';
-import { isRunning, lifecycleChip, robotCountOf, shortHash, stateLabelKey } from './solutionMeta';
+import { isRunning, robotCountOf, shortHash, stateLabelKey } from './solutionMeta';
+import LifecycleChip from './LifecycleChip';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { useOrganizationLabel, useOrganizations } from '../master/useOrganizations';
@@ -155,7 +156,14 @@ function parseAssignments(value: unknown): AssignmentRow[] {
  * is re-promotion). "Update background" (an explicit repin) is draft-only, because a live
  * solution is immutable (ADR-020).
  */
-export default function SolutionDetailView({ onChanged }: { onChanged?: () => void }) {
+export default function SolutionDetailView({
+  onChanged,
+  onClone,
+}: {
+  onChanged?: () => void;
+  /** Opens the add dialog on "copy" with this solution chosen; the button hides without it. */
+  onClone?: (source: Solution) => void;
+}) {
   const { id = '' } = useParams();
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
@@ -517,7 +525,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
   const running = isRunning(solution.state);
   // Its fleet is still ending the work the solution started (PROP-003 D5).
   const stopping = solution.state === 'Stopping';
-  const chip = lifecycleChip(lifecycle);
 
   // Transition responses carry an ETag too, so they apply directly without a refetch. If-Match
   // is checked atomically in the server's transition predicate.
@@ -583,18 +590,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
     );
     return refused;
   };
-
-  const cloneSolution = () =>
-    void act(
-      async () => {
-        const copy = await apiClient.post<Solution>(`/solutions/${solution.id}/clone`, {
-          name: t('detail.cloneName', { name: solution.name }),
-        });
-        void navigate(`/solutions/${copy.id}`);
-      },
-      t('detail.cloned'),
-      'none',
-    );
 
   // Edit: a draft edits its whole definition, a live solution only its robot assignments (ADR-020;
   // assignments have a dedicated endpoint that works for live too).
@@ -668,12 +663,7 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
             <Typography variant="h5" component="h2" noWrap sx={{ maxWidth: '100%' }}>
               {solution.name}
             </Typography>
-            <Chip
-              label={t(`solutions.lifecycle.${lifecycle}`, { defaultValue: lifecycle })}
-              color={chip.color}
-              variant={chip.variant}
-              data-testid="solution-lifecycle-chip"
-            />
+            <LifecycleChip lifecycle={lifecycle} testId="solution-lifecycle-chip" />
             {isLive && (
               <Chip
                 color={running ? 'success' : 'default'}
@@ -758,9 +748,15 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
               </Button>
             </HeaderAction>
           )}
-          {canWrite && (
+          {canWrite && onClone && (
             <HeaderAction reason={editingReason}>
-              <Button variant="outlined" color="inherit" disabled={busy || editing} onClick={cloneSolution} sx={{ flex: 'none' }}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                disabled={busy || editing}
+                onClick={() => onClone(solution)}
+                sx={{ flex: 'none' }}
+              >
                 {t('detail.clone')}
               </Button>
             </HeaderAction>
@@ -797,13 +793,6 @@ export default function SolutionDetailView({ onChanged }: { onChanged?: () => vo
         <Stack direction="row" spacing={3} flexWrap="wrap" useFlexGap sx={{ mt: 1.75 }} data-testid="solution-attributes">
           {[
             { key: 'organization', label: t('detail.attrs.organization'), value: orgLabel(solution.organization_id ?? null) },
-            {
-              // Run mode: what this solution starts (ADR-070). The composition tab holds the two simulators.
-              key: 'runMode',
-              label: t('detail.attrs.runMode'),
-              value: t(`solutions.runMode.${runModeOf(solution.environment_profile)}`),
-              testId: 'solution-run-mode-attr',
-            },
             // The fleet it runs on; the composition tab's fleet card holds the installs (ADR-082).
             { key: 'fleet', label: t('solutions.fleet.title'), value: fleetSummary(t, solution, fleetData), testId: 'solution-fleet-attr' },
             { key: 'robots', label: t('detail.attrs.robots'), value: t('detail.attrs.robotsValue', { count: robotCountOf(solution.robot_assignments) }) },

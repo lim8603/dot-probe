@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Box, Button, Chip, Stack, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import { apiClient } from '../../api/client';
+import { formatDateTime } from '../../lib/dateFormat';
 import { type components } from '../../api/types';
 import FleetInstallFields from './FleetInstallFields';
 import {
   choiceOf,
   fleetBody,
+  fleetOriginOf,
   fleetProblems,
   fleetUsage,
   hasProblems,
@@ -15,11 +18,38 @@ import {
   problemsFromRefusal,
   type FleetChoice,
   type FleetChoiceData,
+  type FleetOrigin,
   type FleetProblems,
 } from './fleetChoice';
 import { fs } from '../../theme/tokens';
 
 type Solution = components['schemas']['Solution'];
+type AuditEntry = components['schemas']['AuditEntry'];
+
+/**
+ * A live solution's fleet origin from its promotion record; `null` for a solution that is not
+ * live, or until the history arrives. Reloads when the solution's `version` moves.
+ */
+function useFleetOrigin(solution: Solution): FleetOrigin | null {
+  const [origin, setOrigin] = useState<FleetOrigin | null>(null);
+  const live = solution.lifecycle === 'live';
+  useEffect(() => {
+    if (!live) return;
+    let cancelled = false;
+    void apiClient
+      .get<AuditEntry[]>(`/solutions/${solution.id}/history`)
+      .then((entries) => {
+        if (!cancelled) setOrigin(fleetOriginOf(entries));
+      })
+      .catch(() => {
+        /* The line is left out; the history tab reports a failed load. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [live, solution.id, solution.version]);
+  return live ? origin : null;
+}
 
 /**
  * The fleet a solution runs on, in the composition tab: the mode, the installs with their hosts,
@@ -49,6 +79,8 @@ export default function FleetCard({
   const active = solution.fleet_active_sw_instance_id ?? '';
   const mode = !main ? 'default' : backup ? 'redundant' : 'single';
   const host = (id: string) => data.installs.find((r) => r.id === id)?.host_name ?? '';
+  const origin = useFleetOrigin(solution);
+  const nameOf = (id: string) => data.solutions.find((s) => s.id === id)?.name ?? id.slice(0, 8);
   const rows = [
     { place: 'main' as const, id: main },
     ...(backup ? [{ place: 'backup' as const, id: backup }] : []),
@@ -149,6 +181,19 @@ export default function FleetCard({
             </Typography>
           ))}
         </>
+      )}
+      {origin && (
+        <Typography
+          variant="caption"
+          color="probe.textFaint"
+          sx={{ px: 1, pt: 0.75, display: 'block' }}
+          data-testid="solution-fleet-origin"
+        >
+          {t(`solutions.fleet.origin.${origin.kind}`, {
+            solution: origin.kind === 'inherited' ? nameOf(origin.from) : '',
+            time: formatDateTime(origin.at),
+          })}
+        </Typography>
       )}
       {open && onSave && (
         <FleetChangeDialog solution={solution} data={data} onClose={() => setOpen(false)} onSave={onSave} />

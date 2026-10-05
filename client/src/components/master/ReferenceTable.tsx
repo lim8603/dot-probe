@@ -2,6 +2,7 @@ import { Box, Chip, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, T
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router-dom';
 import { fs } from '../../theme/tokens';
+import LifecycleChip from '../../features/solution/LifecycleChip';
 
 export interface ReferenceRow {
   solutionId: string;
@@ -83,12 +84,7 @@ export default function ReferenceTable({
                 </Typography>
               </TableCell>
               <TableCell>
-                <Chip
-                  label={t(`solutions.lifecycle.${row.lifecycle}`, { defaultValue: row.lifecycle })}
-                  color={row.lifecycle === 'live' ? 'success' : 'default'}
-                  variant={row.lifecycle === 'live' ? 'filled' : 'outlined'}
-                  sx={{ height: 20, fontSize: fs.tag }}
-                />
+                <LifecycleChip lifecycle={row.lifecycle} small />
               </TableCell>
               <TableCell align="right">
                 {row.version == null ? (

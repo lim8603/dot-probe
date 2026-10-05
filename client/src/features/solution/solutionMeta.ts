@@ -8,7 +8,10 @@ import type { ChipProps } from '@mui/material';
  * - run axis `state`: Created / Running(...) / Stopping / Stopped / Error
  */
 
-/** Promotion axis badge: draft outlined neutral, live filled success, retired filled grey. */
+/**
+ * Promotion axis badge: live filled success, a draft (shown as "simulation") outlined primary,
+ * retired filled grey.
+ */
 export function lifecycleChip(value: string): {
   color: ChipProps['color'];
   variant: ChipProps['variant'];
@@ -19,7 +22,7 @@ export function lifecycleChip(value: string): {
     case 'retired':
       return { color: 'default', variant: 'filled' };
     default:
-      return { color: 'default', variant: 'outlined' };
+      return { color: 'primary', variant: 'outlined' };
   }
 }
 

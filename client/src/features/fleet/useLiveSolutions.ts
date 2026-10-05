@@ -1,12 +1,9 @@
 /**
- * Running live solutions, the data source of the live selector bar.
+ * Running solutions, the data source of the monitoring selector: live ones (real robots) and
+ * simulations alike, so a console attached to a simulation reads as one. Only the run axis
+ * decides who is listed; the lifecycle axis only labels and groups them. See ADR-020.
  *
- * A solution counts as live only when both axes agree: lifecycle `live` and execution state
- * `Running(...)`. Checking one axis alone would pull in promoted solutions that are not running,
- * or draft simulations. See ADR-020.
- *
- * There is one live solution per background map (ADR-022), so the list is in effect a list of
- * floors. Each floor may run its own fleet, so each entry also carries where the console reaches
+ * Each solution may run on its own fleet, so each entry also carries where the console reaches
  * that fleet. See ADR-082.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -40,6 +37,8 @@ export function consoleUrlsOf(
 export interface LiveSolution {
   id: string;
   name: string;
+  /** `live` runs real robots; anything else is a simulation. */
+  lifecycle: string;
   /** Pinned background map; the source of the monitoring map's tiles. */
   mapId: string;
   /** Pinned background map version; null falls back to the latest. */
@@ -63,7 +62,13 @@ export function pickLive(lives: readonly LiveSolution[], pickedId: string | null
   return lives.find((l) => l.id === pickedId) ?? lives[0] ?? null;
 }
 
-/** Loads the running live solutions; `reload` refetches. */
+/** Live ones first, then simulations; by name within each group, as the selector groups them. */
+export function byGroupThenName(a: { lifecycle: string; name: string }, b: { lifecycle: string; name: string }): number {
+  const live = (s: { lifecycle: string }) => (s.lifecycle === 'live' ? 0 : 1);
+  return live(a) - live(b) || a.name.localeCompare(b.name);
+}
+
+/** Loads the running solutions; `reload` refetches. */
 export function useLiveSolutions(): LiveSolutionsState {
   const [lives, setLives] = useState<LiveSolution[]>([]);
   const [loading, setLoading] = useState(true);
@@ -77,13 +82,9 @@ export function useLiveSolutions(): LiveSolutionsState {
   const fetchLives = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     try {
-      const rows = await fetchAllPages<Solution>(
-        '/solutions',
-        { sort: 'name:asc', filters: { lifecycle: 'live' } },
-        signal,
-      );
+      const rows = await fetchAllPages<Solution>('/solutions', { sort: 'name:asc' }, signal);
       if (signal.aborted) return;
-      const running = rows.filter((s) => isRunning(String(s.state ?? '')));
+      const running = rows.filter((s) => isRunning(String(s.state ?? ''))).sort(byGroupThenName);
       const consoles = await Promise.all(
         running.map((s) =>
           apiClient
@@ -96,6 +97,7 @@ export function useLiveSolutions(): LiveSolutionsState {
         running.map((s, i) => ({
           id: s.id,
           name: s.name,
+          lifecycle: s.lifecycle,
           mapId: s.map_id,
           mapVersionId: s.map_version_id ?? null,
           consoleUrls: consoleUrlsOf(consoles[i]),

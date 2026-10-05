@@ -49,8 +49,12 @@ export default function FleetInstallFields({
   };
   const tail = (id: string) => {
     const owner = usage.liveBy.get(id);
-    if (owner) return t('solutions.fleet.tail.live', { solution: owner.solution });
     const member = usage.pairOf.get(id);
+    if (owner) {
+      return member
+        ? t(`solutions.fleet.tail.${member.isMain ? 'livePairMain' : 'livePairBackup'}`, { solution: owner.solution })
+        : t('solutions.fleet.tail.live', { solution: owner.solution });
+    }
     if (member?.mine) return t('solutions.fleet.tail.mine');
     if (member) {
       return t(`solutions.fleet.tail.${member.isMain ? 'pairMain' : 'pairBackup'}`, {
@@ -77,26 +81,33 @@ export default function FleetInstallFields({
   };
 
   const slots: FleetSlot[] = value.redundant ? ['first', 'second'] : ['first'];
+  // Another live solution's installs are its background's live fleet: the server refuses them
+  // to everyone else, so they show greyed with their owner rather than as a choice that fails.
+  const anyLiveReserved = installs.some((row) => usage.liveBy.has(row.id));
   return (
     <Stack spacing={0.75} data-testid="solution-fleet">
       <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Typography variant="caption" color="probe.textFaint" sx={{ fontWeight: 600 }}>
+        {/* Kept on one line: Korean breaks between any two syllables, so a flex row could squeeze it to one. */}
+        <Typography variant="caption" color="probe.textFaint" sx={{ fontWeight: 600, flex: 'none', whiteSpace: 'nowrap' }}>
           {t('solutions.fleet.title')}
         </Typography>
-        <FormControlLabel
-          labelPlacement="start"
-          disabled={disabled}
-          label={<Typography variant="caption">{t('solutions.fleet.redundancy')}</Typography>}
-          control={
-            <Switch
-              size="small"
-              checked={value.redundant}
-              onChange={() => onChange(toggledRedundancy(value))}
-              slotProps={{ input: { 'aria-label': t('solutions.fleet.redundancy') } }}
-              data-testid="solution-fleet-redundant"
-            />
-          }
-        />
+        {/*
+         * Not a FormControlLabel: the theme spreads a dialog's switch rows across the full width, and
+         * this switch sits at the end of the title row instead. The input carries its own name.
+         */}
+        <Stack direction="row" alignItems="center" spacing={0.5} sx={{ flex: 'none' }}>
+          <Typography variant="caption" aria-hidden color={disabled ? 'text.disabled' : undefined}>
+            {t('solutions.fleet.redundancy')}
+          </Typography>
+          <Switch
+            size="small"
+            disabled={disabled}
+            checked={value.redundant}
+            onChange={() => onChange(toggledRedundancy(value))}
+            slotProps={{ input: { 'aria-label': t('solutions.fleet.redundancy') } }}
+            data-testid="solution-fleet-redundant"
+          />
+        </Stack>
       </Stack>
       {slots.map((slot, index) => {
         const error = problemText(problems[slot] ?? (value.main === slot ? problems.main : undefined));
@@ -129,7 +140,7 @@ export default function FleetInstallFields({
                 {value.redundant ? t('solutions.fleet.choose') : t('solutions.fleet.default')}
               </MenuItem>
               {installs.map((row) => (
-                <MenuItem key={row.id} value={row.id}>
+                <MenuItem key={row.id} value={row.id} disabled={usage.liveBy.has(row.id)}>
                   <Stack direction="row" alignItems="baseline" spacing={1} sx={{ width: '100%', minWidth: 0 }}>
                     <Typography variant="body2" noWrap sx={{ flex: '0 1 auto', minWidth: 0 }}>
                       {simulatorLabel(row)}
@@ -167,6 +178,11 @@ export default function FleetInstallFields({
           </Stack>
         );
       })}
+      {anyLiveReserved && (
+        <Typography variant="caption" color="probe.textFaint" data-testid="solution-fleet-live-help">
+          {t('solutions.fleet.liveReservedHelp')}
+        </Typography>
+      )}
     </Stack>
   );
 }

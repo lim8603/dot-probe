@@ -49,7 +49,7 @@ async function assignSeedRobot(
 test('solution create -> promote -> clone -> live switch + history', async ({ page, request, cleanup }) => {
   const mapName = 'e2e-sol-bg';
   const solName = 'e2e-sol';
-  const cloneName = `${solName} (복사)`;
+  const cloneName = `${solName} (복제)`;
   // The clone that goes live is what this spec leaves behind. A background is deleted only
   // after its solutions, so the fixture sets the order (solutions -> maps).
   const orgName = 'e2e-sol-org';
@@ -152,7 +152,7 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await expect(detail.getByRole('heading', { name: solName })).toBeVisible();
   await expect(page.getByRole('heading', { name: '솔루션 관리', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/solutions\/[0-9a-f-]{36}$/);
-  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('초안');
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('시뮬레이션');
   // The background pin is a single slot in the first row of the compose tab.
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
@@ -228,11 +228,18 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
     await expect(page.getByTestId('solution-sw-pinned')).toContainText(`${swName}@1.10.0`);
   }
 
-  // ── Clone: moves to the new Draft detail, keeping the background pin ──────
+  // ── Clone: the add dialog opens on "copy" with this solution chosen; the copy keeps the
+  // background pin and chooses its own fleet and simulators ──────
   // The row has the same button, so use the one in the detail header.
-  await detail.getByRole('button', { name: '복사' }).click();
+  await detail.getByRole('button', { name: '복제' }).click();
+  const cloneDialog = page.getByRole('dialog');
+  await expect(cloneDialog.getByRole('radio', { name: '기존 솔루션 복제' })).toBeChecked();
+  await expect(cloneDialog.getByTestId('solution-clone-carries')).toContainText('관제 · 시뮬레이터');
+  await expect(cloneDialog.getByRole('textbox', { name: '이름' })).toHaveValue(cloneName);
+  await cloneDialog.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(cloneDialog).toBeHidden();
   await expect(detail.getByRole('heading', { name: cloneName })).toBeVisible();
-  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('초안');
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('시뮬레이션');
   await expect(page.getByTestId('solution-background-pin')).toContainText(mapName);
 
   // ── Promoting the clone = live switch: replacement notice -> original Retired ──
@@ -486,9 +493,9 @@ test('run mode - not asked at creation, read-only on the compose tab, live is se
   expect(created.sim_order_sw_instance_id ?? null).toBeNull();
   expect(created.sim_robot_sw_instance_id ?? null).toBeNull();
 
-  // (3) The header attribute line states the mode, and start is rejected **naming the missing ones**.
+  // (3) The lifecycle pill states the mode, and start is rejected **naming the missing ones**.
   await page.goto(`/solutions/${created.id}`);
-  await expect(page.getByTestId('solution-run-mode-attr')).toHaveText('시뮬레이션');
+  await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('시뮬레이션');
   const runModeRow = page.getByTestId('solution-run-mode-row');
   await expect(runModeRow).toBeVisible();
   await page.getByRole('button', { name: '시작', exact: true }).click();

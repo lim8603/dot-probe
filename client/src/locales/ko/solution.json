@@ -942,7 +942,9 @@
         "mine": "이 솔루션",
         "pairMain": "{{solution}} 메인",
         "pairBackup": "{{solution}} 대기",
-        "live": "{{solution}} 라이브"
+        "live": "{{solution}} 라이브",
+        "livePairMain": "{{solution}} 라이브 메인",
+        "livePairBackup": "{{solution}} 라이브 대기"
       },
       "role": {
         "main": "메인",
@@ -989,6 +991,12 @@
         "stopping": "정지 중에는 바꿀 수 없습니다 — 정지가 끝나면 바꾸세요",
         "retired": "보관된 솔루션은 바꿀 수 없습니다",
         "editing": "편집을 마친 뒤 바꾸세요"
+      },
+      "liveReservedHelp": "흐린 줄은 다른 라이브의 관제라 고를 수 없습니다",
+      "origin": {
+        "inherited": "승격 · {{solution}}의 관제를 물려받음 · {{time}}",
+        "first": "승격 · 첫 라이브 — 고른 관제가 이 배경의 라이브 관제가 됨 · {{time}}",
+        "default": "승격 · 기본 관제(서버 설정)에서 돕니다 · {{time}}"
       }
     },
     "title": "솔루션 관리",
@@ -1015,7 +1023,7 @@
       "error": "오류"
     },
     "lifecycle": {
-      "draft": "초안",
+      "draft": "시뮬레이션",
       "live": "라이브",
       "retired": "보관"
     },
@@ -1023,7 +1031,6 @@
       "required": "필수 항목입니다"
     },
     "form": {
-      "runModeHelp": "새 솔루션은 시뮬레이션으로 만들어집니다 — 시작이 아래 두 소프트웨어를 켜고, 라이브는 승격 게이트가 올립니다",
       "createTitle": "솔루션 추가",
       "name": "이름",
       "background": "배경",
@@ -1031,14 +1038,26 @@
       "noBackgrounds": "등록된 배경이 없습니다",
       "mapVersionLoading": "불러오는 중…",
       "mapVersion": "배경 버전",
-      "noMapVersions": "발행된 배경 버전이 없습니다 — 임포트 후 발행"
+      "noMapVersions": "발행된 배경 버전이 없습니다 — 임포트 후 발행",
+      "seed": "출발점",
+      "seedBlank": "빈 솔루션",
+      "seedCopy": "기존 솔루션 복제",
+      "source": "복제할 솔루션",
+      "carries": {
+        "follows": "따라감",
+        "followsValue": "배경 핀 · 오버레이 · 규칙 · 시뮬레이션 시나리오",
+        "chooses": "새로 고름",
+        "choosesValue": "관제 · 시뮬레이터",
+        "unusable": "쓸 수 없음",
+        "unusableValue": "{{source}}의 라이브 관제"
+      }
     }
   },
   "detail": {
     "backToList": "목록으로",
     "updateBackground": "배경 업데이트",
     "editLayout": "레이아웃 편집",
-    "clone": "복사",
+    "clone": "복제",
     "start": "시작",
     "stop": "정지",
     "started": "솔루션을 시작했습니다",
@@ -1063,13 +1082,11 @@
       "confirmWarn": "관제가 비우지 못한 임무가 남아 있을 수 있습니다. 확정은 감사 기록에 남습니다.",
       "confirmed": "정지를 확정했습니다"
     },
-    "cloned": "복사본을 생성했습니다",
-    "cloneName": "{{name}} (복사)",
+    "cloneName": "{{name}} (복제)",
     "saved": "솔루션을 저장했습니다",
     "liveEditNote": "라이브는 로봇 배정만 저장됩니다",
     "attrs": {
       "organization": "조직",
-      "runMode": "실행 모드",
       "robots": "로봇 배정",
       "robotsValue": "{{count}}대",
       "updatedAt": "최근 업데이트"

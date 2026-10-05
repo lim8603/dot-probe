@@ -77,6 +77,7 @@ import { useProtocolCatalog } from '../master/useProtocols';
 import { useOverlayDocument } from './useOverlayDocument';
 import { useSolutionPin } from './useSolutionPin';
 import { useMapBackground } from './useMapBackground';
+import LifecycleChip from '../solution/LifecycleChip';
 
 /**
  * Kinds that support multi-select. Ports are picked through the equipment card's grid, and
@@ -722,7 +723,7 @@ export default function LayoutEditorView() {
           {pin.solutionName || t('layoutEditor.untitled')}
         </Typography>
         {pin.lifecycle && (
-          <Chip label={t(`solutions.lifecycle.${pin.lifecycle}`, pin.lifecycle)} />
+          <LifecycleChip lifecycle={pin.lifecycle} />
         )}
         <PageGuide page="layoutEditor" />
         <Divider orientation="vertical" flexItem sx={{ my: 1.5 }} />
