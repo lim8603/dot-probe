@@ -153,7 +153,7 @@ pub enum SpeedGuard {
 pub const OVERSPEED_TOLERANCE: f64 = 0.01;
 
 /// How long the scanner may take to confirm a requested set when a model leaves it out.
-pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 500;
+pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 200;
 
 /// A model's field sets, resolved for every situation. Built once at start-up; reading
 /// it never allocates.
@@ -620,11 +620,13 @@ mod tests {
     fn a_set_the_scanner_does_not_confirm_stops_the_robot_and_times_out() {
         let mut s = FieldSetSelector::new(config());
         let forward = VelocityCommand::new(0.5, 0.0);
-        for _ in 0..26 {
+        for _ in 0..DEFAULT_CONFIRM_TIMEOUT_MS / 20 {
             let cap = s.step(&forward, 0.0, None, 0, 20);
             assert!(cap.abs() < 1e-12, "no confirmed set, no motion");
         }
-        assert!(s.unconfirmed(), "past 500 ms");
+        assert!(!s.unconfirmed(), "at the timeout, not past it");
+        s.step(&forward, 0.0, None, 0, 20);
+        assert!(s.unconfirmed(), "past the timeout");
         assert!(
             s.step(&forward, 0.0, Some(9), 0, 20).abs() < 1e-12,
             "a set the model does not declare is as good as none"
