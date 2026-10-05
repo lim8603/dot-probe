@@ -38,12 +38,12 @@ impl Default for AsyncBridgeConfig {
     }
 }
 
-/// Async-side handle for sending commands and subscribing to events.
 /// The robot has an operating-switch device, so its mode is not set in software.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the robot has an operating switch; its mode is set on the robot")]
 pub struct SwitchFitted;
 
+/// Async-side handle for sending commands and subscribing to events.
 pub struct AsyncHandle {
     /// Only [`AsyncHandle::send`] writes here, so no caller can skip its E-Stop path.
     command_tx: mpsc::Sender<ControlCommand>,
