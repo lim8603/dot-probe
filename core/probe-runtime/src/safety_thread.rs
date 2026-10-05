@@ -386,9 +386,10 @@ impl SafetyInputs {
     /// after a reset the brake waits for a cycle that graded the robot again.
     pub(crate) fn brake_release_permitted(&self) -> bool {
         // The permit before the clears: a clear landing between the two loads can only
-        // make the answer `false`.
+        // make the answer `false`. A permit of `clears + 1` exceeds every count up to
+        // the one its cycle sampled, and 0 exceeds none.
         let permit = self.brake_permit.load(std::sync::atomic::Ordering::Acquire);
-        permit != 0 && permit - 1 >= self.estop_clears()
+        permit > self.estop_clears()
     }
 
     /// Records the fault the brake's telemetry last reported.
