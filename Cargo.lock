@@ -2863,6 +2863,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-device-operating-switch-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+]
+
+[[package]]
+name = "probe-device-safety-scanner-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+]
+
+[[package]]
 name = "probe-event"
 version = "0.1.0"
 dependencies = [
@@ -3176,6 +3190,8 @@ dependencies = [
  "probe-attachment-lift-virtual",
  "probe-device",
  "probe-device-bms-virtual",
+ "probe-device-operating-switch-virtual",
+ "probe-device-safety-scanner-virtual",
  "probe-fleet-interface",
  "probe-localization",
  "probe-localization-reflector",

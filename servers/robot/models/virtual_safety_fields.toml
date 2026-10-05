@@ -1,0 +1,55 @@
+# A virtual robot with a safety scanner that switches field sets, and an operating
+# switch held on automatic. The control loop selects a field set every tick and the
+# robot drives no faster than the set the scanner has confirmed (ADR-079).
+
+[robot]
+name = "virtual-safety-fields"
+control_interval_ms = 20
+
+[simulation]
+level = "localization"
+
+[algorithms.navigation]
+type = "stub"
+
+[algorithms.perception]
+type = "stub"
+
+# The protective-stop device: E-Stop, fields and field sets. Its fields stay clear.
+[[devices]]
+id = "scanner_front"
+type = "virtual_safety_scanner"
+# speed_monitoring = true    # for speed_guard = "safety_controller"
+
+# The operating switch: automatic | manual | maintenance.
+[[devices]]
+id = "operating_switch"
+type = "virtual_operating_switch"
+position = "automatic"
+
+[safety_fields]
+speed_guard = "software"
+
+[safety_fields.sizing]
+reaction_s = 0.3
+brake_decel_mps2 = 1.0
+supplement_m = 0.15
+obstacle_speed_mps = 0.0
+warning_reaction_s = 0.15
+normal_decel_mps2 = 0.5
+creep_speed_mps = 0.3
+min_band_m = 0.3
+max_reach_m = 10.0
+max_warnings = 10
+
+[[safety_fields.sets]]
+id = 0
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["standing", "reverse", "rotate"]
+
+[[safety_fields.sets]]
+id = 1
+max_speed_mps = 0.8
+protective_m = 0.75
+situations = ["forward"]

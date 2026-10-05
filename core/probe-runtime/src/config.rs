@@ -401,8 +401,9 @@ impl Default for AlgoChoice {
 pub struct DeviceSection {
     /// Unique device id within this robot.
     pub id: String,
-    /// Plugin selector, e.g. `"virtual_battery"`, `"virtual_scanner"`,
-    /// `"gamepad"`. Interpreted by the assembly layer's `DeviceFactory`.
+    /// Plugin selector, e.g. `"virtual_battery"` or `"virtual_safety_scanner"`.
+    /// Interpreted by the assembly layer's `DeviceFactory`, which also decides from it
+    /// which safety feed the device serves.
     #[serde(rename = "type")]
     pub kind: String,
     /// Device-kind-specific parameters (e.g. `initial_soc`, `rate_m_s`),
