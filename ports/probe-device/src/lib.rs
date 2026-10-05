@@ -29,6 +29,7 @@ pub mod imu;
 pub mod indicator;
 pub mod iomap;
 pub mod joystick;
+pub mod operating_switch;
 pub mod position_feedback;
 pub mod power_state;
 pub mod protective_stop;
@@ -63,6 +64,7 @@ pub use joystick::{
     JoyButtons, JoyStick, JoyTriggers, JoystickCapability, JoystickPort, JoystickState,
     StubJoystick, StubJoystickNone, button,
 };
+pub use operating_switch::{OperatingSwitchPort, StubOperatingSwitch, SwitchPosition};
 pub use position_feedback::{
     PositionFeedbackCapability, PositionFeedbackPort, StubPositionFeedback,
     StubPositionFeedbackNone,

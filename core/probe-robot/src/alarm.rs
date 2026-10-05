@@ -263,6 +263,8 @@ catalog! {
     /// The safety controller's speed monitoring cut the drive: the robot was faster than
     /// the active field set allows.
     SAFETY_SPEED_MONITOR_TRIP = Emergency, SafetySensor;
+    /// Stale operating-switch data: the mode a person selected is unknown.
+    OPERATING_SWITCH_COMM_LOSS = Danger, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

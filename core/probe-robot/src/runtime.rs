@@ -176,12 +176,9 @@ pub struct RobotRuntime {
     pub(crate) capabilities: Capabilities,
     /// Run axis: what the robot is doing.
     pub(crate) run: RobotRunState,
-    /// Mode axis, set by a person. Defaults to `Automatic` because this layer is the
-    /// source; teleop overrides it with `Manual` ([`Self::set_teleop_engaged`]).
+    /// Mode axis, set by a person on the operating switch; software only reads it.
+    /// Defaults to `Automatic` for a robot without a switch reader.
     pub(crate) mode: RobotModeState,
-    /// The mode just before teleop engaged; restored on release. Restoring a fixed
-    /// `Automatic` instead would wipe a maintenance key that was set in the meantime.
-    pub(crate) mode_before_teleop: Option<RobotModeState>,
     /// Fault axis, reported by the robot.
     pub(crate) fault: RobotFaultState,
     pub(crate) odometry: OdometryEngine,
@@ -254,7 +251,6 @@ impl RobotRuntime {
             capabilities: config.capabilities,
             run: RobotRunState::Initializing,
             mode: RobotModeState::default(),
-            mode_before_teleop: None,
             fault: RobotFaultState::default(),
             odometry,
             path_follower,
@@ -417,37 +413,16 @@ impl RobotRuntime {
         self.transition(RobotRunState::Idle)
     }
 
-    /// Reports that the manual control device was engaged or released.
-    ///
-    /// The teleop path (`probe-runtime::teleop`, ADR-018 two-mode exclusive hold-to-run)
-    /// reports `active` while the deadman is held. Engaging sets the mode to `Manual`, so
-    /// [`Self::can_dispatch`] refuses work while a person drives the robot.
-    ///
-    /// # Release restores the previous mode
-    ///
-    /// Not `Automatic`. With a mode-key reader fitted, grabbing and releasing the joystick
-    /// on a robot in `Maintenance` would otherwise switch a machine under maintenance to
-    /// automatic, which the standard forbids (IEC 60204-1 §9.2.3.5: the selector is locked
-    /// and software only reads it).
-    pub fn set_teleop_engaged(&mut self, engaged: bool) {
-        match (engaged, self.mode_before_teleop) {
-            // First engage: remember the previous mode and switch to manual.
-            (true, None) => {
-                self.mode_before_teleop = Some(self.mode);
-                self.set_mode(RobotModeState::Manual);
-            }
-            // Released: restore the remembered mode.
-            (false, Some(previous)) => {
-                self.mode_before_teleop = None;
-                self.set_mode(previous);
-            }
-            // Still held or still released: nothing to do.
-            (true, Some(_)) | (false, None) => {}
-        }
+    /// Whether joystick input counts: only while the operating switch is on manual. The
+    /// joystick never changes the mode.
+    #[must_use]
+    pub fn accepts_manual_input(&self) -> bool {
+        self.mode == RobotModeState::Manual
     }
 
     /// Records an observed operating mode. Software does not choose it: this records a fact
-    /// made by a person's hand, such as a mode-key reader or teleop gating.
+    /// made by a person's hand on the operating switch, read by its device or set by the
+    /// software switch of a robot without one.
     ///
     /// Never refuses. Refusing would mean software overriding a key a person turned.
     pub fn set_mode(&mut self, mode: RobotModeState) {
@@ -888,23 +863,18 @@ mod tests {
 
     // ── Manual control reaches the dispatch decision ────────────────────
 
-    /// Reproduces the defect where a robot under joystick control still reported itself
-    /// available and could be given work.
+    /// A robot whose operating switch is on manual reports itself unavailable and is not
+    /// given work.
     #[test]
-    fn a_robot_under_manual_control_does_not_accept_work() {
+    fn a_robot_on_manual_does_not_accept_work() {
         let mut rt = make_runtime();
         assert!(
             rt.can_dispatch(),
             "automatic, no fault, idle: must accept work"
         );
 
-        rt.set_teleop_engaged(true);
-
-        assert_eq!(rt.mode(), RobotModeState::Manual);
-        assert!(
-            !rt.can_dispatch(),
-            "a robot driven by a person must not accept work"
-        );
+        rt.set_mode(RobotModeState::Manual);
+        assert!(!rt.can_dispatch(), "a robot on manual must not accept work");
 
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
         let err = rt
@@ -914,16 +884,9 @@ mod tests {
             err.to_string().contains("operating mode (Manual)"),
             "the reason must name the axis: {err}"
         );
-    }
 
-    /// Release restores the previous mode; the run axis is untouched (mode is another axis).
-    #[test]
-    fn releasing_the_deadman_restores_the_previous_mode() {
-        let mut rt = make_runtime();
-        rt.set_teleop_engaged(true);
-        rt.set_teleop_engaged(false);
-        assert_eq!(rt.mode(), RobotModeState::Automatic);
-        assert!(rt.can_dispatch());
+        rt.set_mode(RobotModeState::Automatic);
+        assert!(rt.can_dispatch(), "back on automatic");
         assert_eq!(
             rt.run_state(),
             RobotRunState::Idle,
@@ -931,33 +894,29 @@ mod tests {
         );
     }
 
-    /// Negative control: grabbing and releasing the joystick on a robot in maintenance must
-    /// not switch it to automatic (IEC 60204-1 §9.2.3.5: software does not choose the mode).
+    /// The joystick counts only on manual; maintenance, automatic and an unread switch
+    /// leave it out.
     #[test]
-    fn a_teleop_grab_does_not_wipe_a_maintenance_key() {
+    fn the_joystick_counts_only_on_manual() {
         let mut rt = make_runtime();
-        rt.set_mode(RobotModeState::Maintenance);
-
-        rt.set_teleop_engaged(true);
-        assert_eq!(rt.mode(), RobotModeState::Manual);
-
-        rt.set_teleop_engaged(false);
-        assert_eq!(
-            rt.mode(),
-            RobotModeState::Maintenance,
-            "one joystick grab must not switch a machine under maintenance to automatic"
-        );
-        assert!(!rt.can_dispatch());
+        for (mode, counts) in [
+            (RobotModeState::Automatic, false),
+            (RobotModeState::Manual, true),
+            (RobotModeState::Maintenance, false),
+            (RobotModeState::Unknown, false),
+        ] {
+            rt.set_mode(mode);
+            assert_eq!(rt.accepts_manual_input(), counts, "{mode}");
+        }
     }
 
-    /// Writing the same value again raises no event; a `ModeChanged` on every tick while
-    /// the deadman is held would make the channel meaningless.
+    /// The switch is read every tick; reading the same position again raises no event.
     #[test]
-    fn holding_the_deadman_does_not_emit_an_event_every_tick() {
+    fn reading_the_same_position_raises_no_event() {
         let mut rt = make_runtime();
         rt.drain_events();
 
-        rt.set_teleop_engaged(true);
+        rt.set_mode(RobotModeState::Manual);
         let first = rt.drain_events();
         assert_eq!(
             first
@@ -966,15 +925,14 @@ mod tests {
                 .count(),
             1
         );
-
         for _ in 0..5 {
-            rt.set_teleop_engaged(true);
+            rt.set_mode(RobotModeState::Manual);
         }
         assert!(
             rt.drain_events()
                 .iter()
                 .all(|e| !matches!(e, RuntimeEvent::ModeChanged { .. })),
-            "holding the deadman is not a change"
+            "the same position is not a change"
         );
     }
 

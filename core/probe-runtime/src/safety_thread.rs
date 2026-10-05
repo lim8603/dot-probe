@@ -25,6 +25,8 @@ use std::thread::{self, JoinHandle};
 
 use assert_no_alloc::{assert_no_alloc, permit_alloc};
 
+use probe_device::SwitchPosition;
+use probe_robot::RobotModeState;
 use probe_robot::safety::SafetyMonitor;
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use probe_robot::{
@@ -103,6 +105,31 @@ pub struct SafetyInputs {
     /// The field set the control loop asks the safety scanner for: [`NO_FIELD_SET`] or
     /// the set number. Written by the control loop, read by the scanner's device thread.
     requested_field_set: std::sync::atomic::AtomicU16,
+    /// The mode the operating switch selects, encoded by [`encode_mode`]. Written by the
+    /// switch's device thread or the software switch, read by the control loop.
+    operating_mode: std::sync::atomic::AtomicU8,
+    /// An operating-switch device is fitted: the software switch is refused.
+    switch_fitted: std::sync::atomic::AtomicBool,
+}
+
+fn encode_mode(mode: RobotModeState) -> u8 {
+    match mode {
+        RobotModeState::Automatic => 0,
+        RobotModeState::SemiAutomatic => 1,
+        RobotModeState::Manual => 2,
+        RobotModeState::Maintenance => 3,
+        _ => 4,
+    }
+}
+
+fn decode_mode(value: u8) -> RobotModeState {
+    match value {
+        0 => RobotModeState::Automatic,
+        1 => RobotModeState::SemiAutomatic,
+        2 => RobotModeState::Manual,
+        3 => RobotModeState::Maintenance,
+        _ => RobotModeState::Unknown,
+    }
 }
 
 /// [`SafetyInputs`]' requested field set before the control loop has asked for one.
@@ -194,6 +221,10 @@ impl SafetyInputs {
                 watched: std::array::from_fn(|_| std::sync::OnceLock::new()),
                 fields: fields.handle(),
                 requested_field_set: std::sync::atomic::AtomicU16::new(NO_FIELD_SET),
+                operating_mode: std::sync::atomic::AtomicU8::new(encode_mode(
+                    RobotModeState::Automatic,
+                )),
+                switch_fitted: std::sync::atomic::AtomicBool::new(false),
             },
             SafetyFeeds {
                 battery: Some(battery),
@@ -238,6 +269,51 @@ impl SafetyInputs {
             set.map_or(NO_FIELD_SET, u16::from),
             std::sync::atomic::Ordering::Release,
         );
+    }
+
+    /// The mode the operating switch selects. `Automatic` for a robot without a switch
+    /// until its software switch is turned.
+    #[must_use]
+    pub fn operating_mode(&self) -> RobotModeState {
+        decode_mode(
+            self.operating_mode
+                .load(std::sync::atomic::Ordering::Acquire),
+        )
+    }
+
+    /// Turns the software switch of a robot without an operating-switch device. Returns
+    /// `false`, changing nothing, when a device is fitted: the switch a person turned on
+    /// the robot wins.
+    pub fn set_software_switch(&self, position: SwitchPosition) -> bool {
+        if self
+            .switch_fitted
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return false;
+        }
+        self.store_mode(RobotModeState::from_switch(Some(position)));
+        true
+    }
+
+    /// Marks an operating-switch device as fitted; the mode is unknown until it is read.
+    pub(crate) fn fit_switch(&self) -> bool {
+        let fresh = !self
+            .switch_fitted
+            .swap(true, std::sync::atomic::Ordering::AcqRel);
+        if fresh {
+            self.store_mode(RobotModeState::Unknown);
+        }
+        fresh
+    }
+
+    /// Records what the fitted switch reads.
+    pub(crate) fn store_switch(&self, position: Option<SwitchPosition>) {
+        self.store_mode(RobotModeState::from_switch(position));
+    }
+
+    fn store_mode(&self, mode: RobotModeState) {
+        self.operating_mode
+            .store(encode_mode(mode), std::sync::atomic::Ordering::Release);
     }
 
     /// The field set the control loop last asked for.
