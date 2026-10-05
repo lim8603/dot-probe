@@ -219,9 +219,14 @@ pub struct OrderRecord {
     finished: usize,
     #[serde(default)]
     failed: usize,
-    /// Of `finished`, the missions a person cancelled.
+    /// Of `finished`, the missions that were cancelled.
     #[serde(default)]
     cancelled: usize,
+    /// Whether any of the cancelled missions had a robot when it was cancelled:
+    /// an order of nothing but cancelled missions ended in flight if so, before
+    /// start otherwise.
+    #[serde(default)]
+    cancelled_in_flight: bool,
     /// Sim-time (ms) at which the payload outstays its exposure limit.
     /// Absolute, computed at intake as arrival + the payload type's maximum
     /// exposure. `None` when the payload type declares no limit — most orders —
@@ -373,6 +378,7 @@ impl OrderManager {
             finished: 0,
             failed: 0,
             cancelled: 0,
+            cancelled_in_flight: false,
             deadline_ms,
             deadline_wall_ms: None,
         });
@@ -542,12 +548,19 @@ impl OrderManager {
         })
     }
 
-    /// Record that a person cancelled a linked mission. Like
-    /// [`note_mission_finished`](Self::note_mission_finished), but the mission
-    /// counts as neither done nor failed: an order whose every mission was
-    /// cancelled ends cancelled.
-    pub fn note_mission_cancelled(&mut self, mission_id: MissionId) -> Option<OrderOutcome> {
-        self.note_mission_ended(mission_id, |record| record.cancelled += 1)
+    /// Record that a linked mission was cancelled, `in_flight` when a robot had
+    /// it. Like [`note_mission_finished`](Self::note_mission_finished), but the
+    /// mission counts as neither done nor failed: an order whose every mission
+    /// was cancelled ends cancelled, in flight when any of them had a robot.
+    pub fn note_mission_cancelled(
+        &mut self,
+        mission_id: MissionId,
+        in_flight: bool,
+    ) -> Option<OrderOutcome> {
+        self.note_mission_ended(mission_id, |record| {
+            record.cancelled += 1;
+            record.cancelled_in_flight |= in_flight;
+        })
     }
 
     fn note_mission_ended(
@@ -573,7 +586,11 @@ impl OrderManager {
         let outcome = if record.failed == 0 && record.cancelled == 0 {
             record.order.complete()
         } else if record.cancelled == total {
-            record.order.cancel(CancelKind::InFlight)
+            record.order.cancel(if record.cancelled_in_flight {
+                CancelKind::InFlight
+            } else {
+                CancelKind::BeforeStart
+            })
         } else if record.failed + record.cancelled == total {
             record.order.fail()
         } else {
@@ -950,9 +967,9 @@ mod tests {
         assert_eq!(outcome.state, OrderState::Failed);
     }
 
-    /// Missions a person cancelled are neither done nor failed: an order of
-    /// nothing but them ends cancelled, and one with work done beside them is
-    /// partly done, not complete.
+    /// Cancelled missions are neither done nor failed: an order of nothing but
+    /// them ends cancelled, and one with work done beside them is partly done,
+    /// not complete.
     #[test]
     fn cancelled_missions_cancel_the_order_and_never_complete_it() {
         let mut manager = OrderManager::new();
@@ -961,18 +978,42 @@ mod tests {
         let (m1, m2) = (MissionId::new(), MissionId::new());
         manager.accept(order, "MES-1", None);
         manager.link(id, vec![m1, m2]).expect("link");
-        assert!(manager.note_mission_cancelled(m1).is_none());
-        let outcome = manager.note_mission_cancelled(m2).expect("resolved");
+        assert!(manager.note_mission_cancelled(m1, false).is_none());
+        let outcome = manager.note_mission_cancelled(m2, true).expect("resolved");
         assert_eq!(outcome.state, OrderState::Cancelled);
+        assert_eq!(cancellation_of(&manager, id), Some(CancelKind::InFlight));
 
         let mut manager = OrderManager::new();
         let order = self::order();
         let id = order.id();
         manager.accept(order, "MES-2", None);
         manager.link(id, vec![m1, m2]).expect("link");
-        manager.note_mission_cancelled(m1);
+        manager.note_mission_cancelled(m1, false);
         let outcome = manager.note_mission_finished(m2, true).expect("resolved");
         assert_eq!(outcome.state, OrderState::PartiallyCompleted);
+    }
+
+    /// An order whose missions were all cancelled before any robot took one
+    /// ended before start, not in flight.
+    #[test]
+    fn missions_cancelled_before_a_robot_took_them_cancel_the_order_before_start() {
+        let mut manager = OrderManager::new();
+        let order = order();
+        let id = order.id();
+        let (m1, m2) = (MissionId::new(), MissionId::new());
+        manager.accept(order, "MES-1", None);
+        manager.link(id, vec![m1, m2]).expect("link");
+        manager.note_mission_cancelled(m1, false);
+        manager.note_mission_cancelled(m2, false).expect("resolved");
+        assert_eq!(cancellation_of(&manager, id), Some(CancelKind::BeforeStart));
+    }
+
+    fn cancellation_of(manager: &OrderManager, id: OrderId) -> Option<CancelKind> {
+        manager
+            .records()
+            .iter()
+            .find(|r| r.order().id() == id)
+            .and_then(|r| r.order().cancellation())
     }
 
     #[test]
