@@ -190,7 +190,8 @@ pub enum AttachmentCommand {
     Cancel,
     /// Emergency-stop the attachment — latches until [`Clear`](Self::Clear).
     EmergencyStop,
-    /// Clear a fault / emergency state back to idle.
+    /// Clear a fault / emergency state back to idle. A spawned runtime refuses it while
+    /// the robot's stop holds the attachment; the robot's release clears that one.
     Clear,
 }
 
@@ -520,8 +521,6 @@ async fn attachment_loop(
     mode: SharedRuntimeMode,
     robot: Option<RobotStop>,
 ) {
-    // Whether this attachment's E-Stop came from the robot's, so only that one is
-    // released with the robot.
     let mut held_by_robot = false;
     let interval =
         Duration::from_millis(TickTimer::from_ms(config.cycle_interval_ms).interval_ms());
@@ -533,34 +532,14 @@ async fn attachment_loop(
     );
 
     while !shutdown.is_triggered() {
-        if let Some(robot) = &robot {
-            let stopped = robot.is_stopped();
-            if stopped && !held_by_robot {
-                held_by_robot = true;
-                if let Err(e) =
-                    runtime.handle(&AttachmentCommand::EmergencyStop, interlock.as_ref())
-                {
-                    tracing::warn!(attachment = %config.attachment_id, error = %e, "attachment E-Stop failed");
-                }
-            } else if !stopped && held_by_robot {
-                held_by_robot = false;
-                if runtime.mode() == RuntimeMode::EStop
-                    && let Err(e) = runtime.handle(&AttachmentCommand::Clear, interlock.as_ref())
-                {
-                    tracing::warn!(attachment = %config.attachment_id, error = %e, "attachment release failed");
-                }
-            }
-        }
-        while let Ok(cmd) = command_rx.try_recv() {
-            if let Err(e) = runtime.handle(&cmd, interlock.as_ref()) {
-                tracing::warn!(
-                    attachment = %config.attachment_id,
-                    error = %e,
-                    "attachment command rejected",
-                );
-            }
-        }
-        runtime.sync_mode();
+        cycle(
+            &mut runtime,
+            interlock.as_ref(),
+            robot.as_ref(),
+            &mut held_by_robot,
+            || command_rx.try_recv().ok(),
+            &config.attachment_id,
+        );
         mode.set(runtime.mode());
         heartbeat.beat();
         tokio::time::sleep(interval).await;
@@ -570,6 +549,66 @@ async fn attachment_loop(
     runtime.on_shutdown();
     mode.set(runtime.mode());
     tracing::info!(attachment = %config.attachment_id, "attachment runtime stopped");
+}
+
+/// One attachment cycle: follow the robot's stop, handle every pending command, re-sync
+/// the mode. `held_by_robot` is whether this attachment's E-Stop came from the robot's,
+/// so only that one is released with the robot.
+///
+/// The robot's stop is read again before every command, and a `Clear` is refused while
+/// the robot holds the attachment: otherwise a `Clear` queued during a robot E-Stop would
+/// release the attachment and let the action after it move the actuator while the robot
+/// is still stopped.
+fn cycle(
+    runtime: &mut AttachmentRuntime,
+    interlock: &dyn TeleopInterlock,
+    robot: Option<&RobotStop>,
+    held_by_robot: &mut bool,
+    mut next_command: impl FnMut() -> Option<AttachmentCommand>,
+    attachment_id: &str,
+) {
+    follow_robot(runtime, interlock, robot, held_by_robot, attachment_id);
+    while let Some(cmd) = next_command() {
+        follow_robot(runtime, interlock, robot, held_by_robot, attachment_id);
+        let result = if *held_by_robot && cmd == AttachmentCommand::Clear {
+            Err(AttachmentError::NotReady)
+        } else {
+            runtime.handle(&cmd, interlock)
+        };
+        if let Err(e) = result {
+            tracing::warn!(
+                attachment = %attachment_id,
+                error = %e,
+                "attachment command rejected",
+            );
+        }
+    }
+    runtime.sync_mode();
+}
+
+/// Stops the attachment when the robot stops, and releases it when the robot is released.
+fn follow_robot(
+    runtime: &mut AttachmentRuntime,
+    interlock: &dyn TeleopInterlock,
+    robot: Option<&RobotStop>,
+    held_by_robot: &mut bool,
+    attachment_id: &str,
+) {
+    let Some(robot) = robot else { return };
+    let stopped = robot.is_stopped();
+    if stopped && !*held_by_robot {
+        *held_by_robot = true;
+        if let Err(e) = runtime.handle(&AttachmentCommand::EmergencyStop, interlock) {
+            tracing::warn!(attachment = %attachment_id, error = %e, "attachment E-Stop failed");
+        }
+    } else if !stopped && *held_by_robot {
+        *held_by_robot = false;
+        if runtime.mode() == RuntimeMode::EStop
+            && let Err(e) = runtime.handle(&AttachmentCommand::Clear, interlock)
+        {
+            tracing::warn!(attachment = %attachment_id, error = %e, "attachment release failed");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -760,5 +799,94 @@ mod tests {
 
         shutdown.trigger();
         handle.join().await.unwrap();
+    }
+
+    /// A robot stop as the attachment reads it: the safety grade clear, the robot's
+    /// E-Stop latched or not.
+    fn robot_stop(latched: bool) -> RobotStop {
+        let (_publisher, health) = crate::thread::health_channel();
+        let fault = if latched {
+            probe_robot::RobotFaultState::EmergencyStop
+        } else {
+            DutySample::START.fault
+        };
+        let (_tx, duty) = tokio::sync::watch::channel(DutySample {
+            fault,
+            ..DutySample::START
+        });
+        RobotStop::new(health, duty)
+    }
+
+    /// Runs one cycle over `commands`.
+    fn run_cycle(
+        rt: &mut AttachmentRuntime,
+        robot: &RobotStop,
+        held: &mut bool,
+        commands: &[AttachmentCommand],
+    ) {
+        let mut queue = commands.iter().cloned();
+        cycle(
+            rt,
+            &PermissiveInterlock,
+            Some(robot),
+            held,
+            || queue.next(),
+            "fork-1",
+        );
+    }
+
+    #[test]
+    fn a_clear_cannot_release_an_attachment_the_robot_holds() {
+        let mut rt = lift_runtime();
+        let mut held = false;
+        let latched = robot_stop(true);
+        run_cycle(&mut rt, &latched, &mut held, &[]);
+        assert_eq!(rt.mode(), RuntimeMode::EStop);
+
+        // The robot is still latched: the attachment's own Clear and the action after it
+        // are refused in the same queue.
+        run_cycle(
+            &mut rt,
+            &latched,
+            &mut held,
+            &[
+                AttachmentCommand::Clear,
+                AttachmentCommand::Action(AttachmentAction::LiftUp),
+            ],
+        );
+        assert_eq!(rt.mode(), RuntimeMode::EStop);
+        assert_eq!(
+            rt.attachment_state(),
+            AttachmentState::Idle,
+            "the robot's E-Stop still vetoes the action"
+        );
+
+        // Released with the robot, the same action runs.
+        let released = robot_stop(false);
+        run_cycle(
+            &mut rt,
+            &released,
+            &mut held,
+            &[AttachmentCommand::Action(AttachmentAction::LiftUp)],
+        );
+        assert_eq!(rt.attachment_state(), AttachmentState::Working);
+    }
+
+    #[test]
+    fn an_attachment_stop_of_its_own_clears_while_the_robot_runs() {
+        let mut rt = lift_runtime();
+        let mut held = false;
+        let running = robot_stop(false);
+        run_cycle(
+            &mut rt,
+            &running,
+            &mut held,
+            &[
+                AttachmentCommand::EmergencyStop,
+                AttachmentCommand::Clear,
+                AttachmentCommand::Action(AttachmentAction::LiftUp),
+            ],
+        );
+        assert_eq!(rt.attachment_state(), AttachmentState::Working);
     }
 }

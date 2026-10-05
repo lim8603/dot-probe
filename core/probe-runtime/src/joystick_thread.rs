@@ -15,8 +15,9 @@
 //! > `active = false`. A disconnected or released joystick can never latch a
 //! > motion command.
 //!
-//! Auto/manual arbitration is not decided here: the control loop reads
-//! `active` each tick and switches the runtime's mode from it.
+//! Auto/manual arbitration is not decided here: the operating switch sets the
+//! mode, and the joystick's input counts only while it is on manual. The joystick
+//! never changes the mode. See ADR-018.
 
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -196,7 +197,7 @@ impl JoystickThreadHandle {
         &self.heartbeat
     }
 
-    /// A clone of the shared command state for the control loop to read.
+    /// A clone of the shared command state, for any thread that reads the joystick.
     #[must_use]
     pub fn command(&self) -> SharedJoystickState {
         self.command.clone()
@@ -260,10 +261,10 @@ where
 
 /// Like [`spawn`], but writes through an **existing** channel's writer.
 ///
-/// The control loop starts before any joystick (`attach_joystick` runs after
-/// start-up) and reads the manual input every tick, so the loop creates the
-/// slot and this thread, attached later, writes into **the same one**. A fresh
-/// slot would leave the loop reading neutral forever.
+/// The control thread creates the manual-input slot at start-up, before any
+/// joystick (`attach_joystick` runs after start-up), so this thread, attached
+/// later, writes into **the same one**. A fresh slot would leave every reader of
+/// the control thread's slot neutral forever.
 ///
 /// # Panics
 /// Panics if the OS rejects spawning the worker thread.

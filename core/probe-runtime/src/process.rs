@@ -476,10 +476,9 @@ impl RobotProcess {
             tracing::warn!("RobotProcess: joystick already attached — ignoring second attach");
             return;
         }
-        // Write into the channel the control loop is **already reading**. A
-        // fresh one would leave the joystick running while the loop reads
-        // neutral forever, so the mode would stay `Automatic` while a person
-        // drives.
+        // Write into the manual-input slot the control thread created at start-up
+        // (`ControlThreadHandle::manual_input`), so a reader of that slot sees this
+        // joystick. A fresh channel would leave that slot neutral forever.
         let writer = self
             .control_handle
             .as_mut()
@@ -490,11 +489,12 @@ impl RobotProcess {
         self.joystick_handle = Some(handle);
     }
 
-    /// The shared manual-input command, if a joystick is attached.
+    /// The shared manual-input command, if a joystick is attached: the latest
+    /// [`JoystickCommand`](crate::joystick_thread::JoystickCommand) it published.
+    /// Returns `None` when no joystick is attached.
     ///
-    /// The control loop clones this to read the latest
-    /// [`JoystickCommand`](crate::joystick_thread::JoystickCommand) each
-    /// tick. Returns `None` when no joystick is attached.
+    /// The control loop does not drive by it yet, and the joystick never changes the
+    /// mode: its input counts only while the operating switch is on manual.
     #[must_use]
     pub fn joystick_command(&self) -> Option<SharedJoystickState> {
         self.joystick_handle

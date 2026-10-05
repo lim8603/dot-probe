@@ -1701,6 +1701,46 @@ mod tests {
     }
 
     #[test]
+    fn an_unconfirmed_field_set_holds_a_turn_on_the_spot_and_a_confirmed_one_lets_it_turn() {
+        let (mut rt, _) = field_runtime();
+        rt.cancel_task();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        // Behind the robot: the path starts with a turn on the spot.
+        rt.start_navigation(&task, vec![Waypoint::new(-100.0, 0.0)])
+            .unwrap();
+        rt.set_field_report(None, 0);
+        rt.tick_into(
+            20,
+            MotionEnvelope::UNRESTRICTED,
+            &ActiveAlarms::NONE,
+            |_| {},
+        );
+        assert!(
+            rt.current_velocity().is_stopped(),
+            "holds before the field confirms: {:?}",
+            rt.current_velocity()
+        );
+
+        let mut turned_in_rotate_set = false;
+        for _ in 0..10 {
+            let confirmed = rt.requested_field_set();
+            rt.set_field_report(confirmed, 0);
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+            turned_in_rotate_set |=
+                confirmed == Some(2) && rt.current_velocity().angular.abs() > 1e-9;
+        }
+        assert!(
+            turned_in_rotate_set,
+            "turns once the rotate set is confirmed"
+        );
+    }
+
+    #[test]
     fn an_unconfirmed_field_set_holds_the_robot_and_pauses_it() {
         let (mut rt, _) = field_runtime();
         let events = drive(&mut rt, &ActiveAlarms::NONE, 1_000);
