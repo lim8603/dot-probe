@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use probe_robot::{AlarmCode, AlarmGrade, AlarmTable};
+use probe_robot::{AlarmCode, AlarmGrade, AlarmTable, StopMode};
 use serde::Deserialize;
 
 use crate::realtime::RealtimeConfig;
@@ -33,6 +33,16 @@ pub enum ConfigError {
     /// An `[alarms.<code>]` section lowers the grade of a code the catalog stops the robot for.
     #[error("[alarms.{0}] grade: a code that stops the robot can be raised, not lowered")]
     StopLowered(String),
+    /// An `[alarms.<code>]` section gives a stop mode, resume hold or slow factor to a code
+    /// that stops the robot: a stop latches until a person clears it.
+    #[error(
+        "[alarms.{0}] stop, resume_hold_ms and slow_factor apply to codes that pause or slow \
+         the robot; this code stops it until a person clears it"
+    )]
+    StopAttribute(String),
+    /// An `[alarms.<code>]` section's slow factor is outside `(0, 1]`.
+    #[error("[alarms.{0}] slow_factor must be above 0 and at most 1")]
+    SlowFactor(String),
 }
 
 /// A complete per-model assembly configuration.
@@ -69,6 +79,12 @@ pub struct ModelConfig {
 pub struct AlarmOverride {
     pub grade: Option<AlarmGrade>,
     pub debounce_ms: Option<u32>,
+    /// How a pausing code brings the robot to rest: `"decelerate"` or `"immediate"`.
+    pub stop: Option<StopMode>,
+    /// How long a pausing code must stay clear before the robot moves on.
+    pub resume_hold_ms: Option<u32>,
+    /// A speed factor in `(0, 1]` applied when stricter than the grade's.
+    pub slow_factor: Option<f64>,
 }
 
 impl ModelConfig {
@@ -89,7 +105,9 @@ impl ModelConfig {
     /// # Errors
     /// [`ConfigError::UnknownAlarm`] for a code the catalog does not have;
     /// [`ConfigError::StopDebounced`] for a debounce on a code that stops the robot;
-    /// [`ConfigError::StopLowered`] for a lower grade on a code the catalog stops for.
+    /// [`ConfigError::StopLowered`] for a lower grade on a code the catalog stops for;
+    /// [`ConfigError::StopAttribute`] for a stop mode, resume hold or slow factor on a
+    /// code that stops the robot; [`ConfigError::SlowFactor`] for a factor outside `(0, 1]`.
     pub fn alarm_table(&self) -> Result<AlarmTable, ConfigError> {
         self.alarms
             .iter()
@@ -103,13 +121,32 @@ impl ModelConfig {
                     Some(grade) => table.with_grade(code, grade),
                     None => table,
                 };
-                Ok(match over.debounce_ms {
+                let mut table = match over.debounce_ms {
                     Some(ms) if ms > 0 && table.stops(code) => {
                         return Err(ConfigError::StopDebounced(name.clone()));
                     }
                     Some(ms) => table.with_debounce(code, ms),
                     None => table,
-                })
+                };
+                let attributes = over.stop.is_some()
+                    || over.resume_hold_ms.is_some()
+                    || over.slow_factor.is_some();
+                if attributes && table.stops(code) {
+                    return Err(ConfigError::StopAttribute(name.clone()));
+                }
+                if let Some(mode) = over.stop {
+                    table = table.with_stop_mode(code, mode);
+                }
+                if let Some(ms) = over.resume_hold_ms {
+                    table = table.with_resume_hold(code, ms);
+                }
+                if let Some(factor) = over.slow_factor {
+                    if !(factor > 0.0 && factor <= 1.0) {
+                        return Err(ConfigError::SlowFactor(name.clone()));
+                    }
+                    table = table.with_slow_factor(code, factor);
+                }
+                Ok(table)
             })
     }
 }
@@ -299,6 +336,61 @@ grade = \"Danger\"",
         )
         .unwrap_err();
         assert!(matches!(err, ConfigError::UnknownAlarm(ref c) if c == "BATTERY_SOC_WARNNG"));
+    }
+
+    #[test]
+    fn stop_attributes_reach_the_table_for_pausing_codes_only() {
+        use probe_robot::alarm::codes;
+        use probe_robot::alarm::{ActiveAlarms, Pause};
+
+        let cfg = ModelConfig::from_toml_str(
+            r#"
+            [robot]
+            name = "scanner"
+
+            [alarms.BMS_COMMUNICATION_LOST]
+            stop = "immediate"
+            resume_hold_ms = 5000
+
+            [alarms.BMS_CELL_OV_WARNING]
+            grade = "Warning"
+            slow_factor = 0.3
+            "#,
+        )
+        .unwrap();
+        let table = cfg.alarm_table().unwrap();
+        let mut active = ActiveAlarms::NONE;
+        active.raise(codes::BMS_COMMUNICATION_LOST);
+        assert_eq!(
+            table.pause(&active),
+            Some(Pause {
+                mode: StopMode::Immediate,
+                resume_hold_ms: 5000
+            })
+        );
+        active.raise(codes::BMS_CELL_OV_WARNING);
+        assert_eq!(table.slow_factor(&active), Some(0.3));
+
+        for (body, expect_stop) in [
+            (
+                "[alarms.INTERLOCK_ESTOP_INPUT]\nresume_hold_ms = 3000",
+                true,
+            ),
+            ("[alarms.STOP_LATCHED]\nstop = \"decelerate\"", true),
+            ("[alarms.BMS_CELL_OV_WARNING]\nslow_factor = 0.0", false),
+            ("[alarms.BMS_CELL_OV_WARNING]\nslow_factor = 1.5", false),
+        ] {
+            let err = ModelConfig::from_toml_str(&format!("[robot]\nname = \"bad\"\n{body}"))
+                .unwrap_err();
+            if expect_stop {
+                assert!(
+                    matches!(err, ConfigError::StopAttribute(_)),
+                    "{body}: {err}"
+                );
+            } else {
+                assert!(matches!(err, ConfigError::SlowFactor(_)), "{body}: {err}");
+            }
+        }
     }
 
     #[test]

@@ -22,6 +22,7 @@ pub mod motion;
 pub mod motor;
 pub mod odometry;
 pub mod path_follower;
+pub mod pause;
 pub mod power_envelope;
 pub mod runtime;
 pub mod safety;
@@ -30,7 +31,9 @@ pub mod state;
 pub mod transform;
 pub mod types;
 
-pub use alarm::{ActiveAlarms, AlarmCategory, AlarmCode, AlarmFilter, AlarmSpec, AlarmTable};
+pub use alarm::{
+    ActiveAlarms, AlarmCategory, AlarmCode, AlarmFilter, AlarmSpec, AlarmTable, Pause, StopMode,
+};
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;

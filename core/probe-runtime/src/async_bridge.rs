@@ -378,6 +378,7 @@ mod tests {
             run: probe_robot::RobotRunState::Navigating,
             fault: probe_robot::RobotFaultState::None,
             task: Some(uuid::Uuid::new_v4()),
+            paused: false,
         };
         ends.duty.send_latest(duty);
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

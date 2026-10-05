@@ -426,6 +426,7 @@ mod tests {
                 run: RobotRunState::Idle,
                 fault: RobotFaultState::None,
                 task: None,
+                paused: false,
             },
             speed: 0.0,
             estop: None,

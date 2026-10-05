@@ -1,7 +1,7 @@
 use probe_fleet_interface::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
-use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, codes};
+use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, codes};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
 use crate::kinematics;
@@ -9,6 +9,7 @@ use crate::motion::VelocityShaper;
 use crate::motor::{MotorController, SteeringServo};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::PathFollower;
+use crate::pause::SafetyPause;
 use crate::safety::SafetyMonitor;
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::state::{RobotFaultState, RobotModeState, RobotRunState};
@@ -126,6 +127,11 @@ pub enum RuntimeEvent {
     AlarmCleared { code: AlarmCode },
     /// Current navigation task completed (all waypoints reached).
     NavigationCompleted { task_id: Uuid },
+    /// A pausing alarm stopped the robot; it keeps its task and path (ADR-079
+    /// Amendment 2). `code` is the first pausing alarm in catalog order.
+    SafetyPaused { code: AlarmCode },
+    /// Every pausing alarm stayed clear for its resume hold; the robot moves on.
+    SafetyResumed,
 }
 
 /// Room reserved for pending events beyond alarms, so pushing them does not allocate on
@@ -167,6 +173,7 @@ pub struct RobotRuntime {
     pub(crate) alarm_table: AlarmTable,
     /// The alarms reported so far; the next tick reports only what differs.
     pub(crate) alarms: ActiveAlarms,
+    pub(crate) pause: SafetyPause,
 }
 
 impl std::fmt::Debug for RobotRuntime {
@@ -232,6 +239,7 @@ impl RobotRuntime {
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
             alarm_table: config.alarm_table,
             alarms: ActiveAlarms::NONE,
+            pause: SafetyPause::default(),
         }
     }
 
@@ -264,6 +272,12 @@ impl RobotRuntime {
     #[must_use]
     pub fn current_task(&self) -> Option<Uuid> {
         self.current_task_id
+    }
+
+    /// Whether a pausing alarm holds the robot still, counting its resume hold.
+    #[must_use]
+    pub fn is_safety_paused(&self) -> bool {
+        self.pause.is_paused()
     }
 
     /// Returns whether the robot can accept work. This is the single decision.
@@ -568,7 +582,23 @@ impl RobotRuntime {
             return;
         }
 
-        let safety_limit = SafetyMonitor::speed_limit(alarm);
+        let pause = self.pause.step(self.alarm_table.pause(&active), delta_ms);
+        if pause.started
+            && let Some(code) = active
+                .iter()
+                .find(|code| self.alarm_table.grade(*code) == AlarmGrade::Danger)
+        {
+            self.pending_events
+                .push(RuntimeEvent::SafetyPaused { code });
+        }
+        if pause.resumed {
+            self.pending_events.push(RuntimeEvent::SafetyResumed);
+        }
+
+        let safety_limit = match self.alarm_table.slow_factor(&active) {
+            Some(factor) => SafetyMonitor::speed_limit(alarm).with_factor_at_most(factor),
+            None => SafetyMonitor::speed_limit(alarm),
+        };
         // Lossless: `delta_ms` is a control-loop tick (typically <= 10^4 ms), far inside the f64 mantissa.
         #[allow(clippy::cast_precision_loss)]
         let dt = delta_ms as f64 / 1000.0;
@@ -591,6 +621,15 @@ impl RobotRuntime {
                             .push(RuntimeEvent::NavigationCompleted { task_id });
                     }
                     let _ = self.transition(RobotRunState::Idle);
+                } else if let Some(mode) = pause.hold {
+                    // Paused: stand still on the path, task kept.
+                    self.current_velocity = match mode {
+                        StopMode::Immediate => VelocityCommand::ZERO,
+                        StopMode::Decelerate => {
+                            self.shaper
+                                .shape_with_envelope(&VelocityCommand::ZERO, envelope, dt)
+                        }
+                    };
                 } else {
                     // Compute velocity towards next waypoint
                     let cmd = self.path_follower.compute_velocity(
@@ -1328,6 +1367,112 @@ mod tests {
         rt.battery = 0.12;
         rt.tick(100);
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+    }
+
+    /// Drives `rt` for `ms` in 20 ms ticks under `safety`, returning its events.
+    fn drive(rt: &mut RobotRuntime, safety: &ActiveAlarms, ms: u64) -> Vec<RuntimeEvent> {
+        let mut events = Vec::new();
+        for _ in 0..ms / 20 {
+            rt.tick_into(20, MotionEnvelope::UNRESTRICTED, safety, |e| events.push(e));
+        }
+        events
+    }
+
+    fn navigating() -> (RobotRuntime, Uuid) {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        (rt, task.task_id)
+    }
+
+    #[test]
+    fn a_danger_alarm_pauses_on_the_path_and_resumes_after_the_hold() {
+        let (mut rt, task) = navigating();
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(rt.current_velocity().speed() > 0.1, "under way");
+
+        let mut danger = ActiveAlarms::NONE;
+        danger.raise(codes::BMS_COMMUNICATION_LOST);
+        let events = drive(&mut rt, &danger, 3_000);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            RuntimeEvent::SafetyPaused { code } if *code == codes::BMS_COMMUNICATION_LOST
+        )));
+        assert!(rt.current_velocity().speed().abs() < 1e-9, "stopped");
+        assert!(rt.is_safety_paused());
+        assert_eq!(rt.run_state(), RobotRunState::Navigating, "not a run state");
+        assert_eq!(rt.current_task(), Some(task), "the task is kept");
+        assert_eq!(rt.fault(), RobotFaultState::None, "not latched");
+
+        // Cleared, but the robot waits out the 3 s hold.
+        let events = drive(&mut rt, &ActiveAlarms::NONE, 2_900);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::SafetyResumed))
+        );
+        assert!(rt.current_velocity().speed().abs() < 1e-9);
+
+        let events = drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::SafetyResumed))
+        );
+        assert!(!rt.is_safety_paused());
+        assert!(
+            rt.current_velocity().speed() > 0.05,
+            "moving on the same path"
+        );
+        assert_eq!(rt.current_task(), Some(task));
+    }
+
+    #[test]
+    fn a_decelerating_pause_ramps_down_and_an_immediate_one_stops_at_once() {
+        let speed_after_one_tick = |table: AlarmTable| {
+            let mut rt = RobotRuntime::new(make_config().with_alarm_table(table));
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+                .unwrap();
+            drive(&mut rt, &ActiveAlarms::NONE, 2_000);
+            let mut danger = ActiveAlarms::NONE;
+            danger.raise(codes::BMS_COMMUNICATION_LOST);
+            drive(&mut rt, &danger, 20);
+            rt.current_velocity().speed()
+        };
+        let ramp = speed_after_one_tick(AlarmTable::catalog());
+        let immediate = speed_after_one_tick(
+            AlarmTable::catalog()
+                .with_stop_mode(codes::BMS_COMMUNICATION_LOST, StopMode::Immediate),
+        );
+        assert!(ramp > 0.0, "the usual ramp takes more than one tick");
+        assert!(immediate.abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_slow_factor_stricter_than_the_grade_wins() {
+        let peak = |table: AlarmTable| {
+            let mut rt = RobotRuntime::new(make_config().with_alarm_table(table));
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+                .unwrap();
+            let mut warning = ActiveAlarms::NONE;
+            warning.raise(codes::BMS_CELL_OV_WARNING);
+            drive(&mut rt, &warning, 4_000);
+            rt.current_velocity().speed()
+        };
+        let by_grade =
+            peak(AlarmTable::catalog().with_grade(codes::BMS_CELL_OV_WARNING, AlarmGrade::Warning));
+        let by_factor = peak(
+            AlarmTable::catalog()
+                .with_grade(codes::BMS_CELL_OV_WARNING, AlarmGrade::Warning)
+                .with_slow_factor(codes::BMS_CELL_OV_WARNING, 0.2),
+        );
+        assert!(by_factor < by_grade * 0.5, "{by_factor} vs {by_grade}");
+        assert!(by_factor > 0.0);
     }
 
     #[test]

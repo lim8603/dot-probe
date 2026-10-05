@@ -61,6 +61,12 @@ impl SafetySpeedLimit {
         self.max_angular
     }
 
+    /// The same limit with its factor lowered to `factor` when that is stricter.
+    pub fn with_factor_at_most(mut self, factor: f64) -> Self {
+        self.factor = self.factor.min(factor);
+        self
+    }
+
     /// Apply this limit to a velocity command.
     ///
     /// 1. Scale by proportional factor (capped at 1.0 — safety never amplifies).
