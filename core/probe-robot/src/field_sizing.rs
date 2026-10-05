@@ -50,7 +50,7 @@ pub enum SizingError {
 /// The warning fields of one set: the speed inside each and where each begins.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WarningPlan {
-    /// The protective field this set needs, m.
+    /// The protective field drawn for this set, which the warning fields stack on, m.
     pub protective_m: f64,
     /// `speeds[0]` is the creep speed and `speeds[n]` the set's top speed; inside
     /// warning field `i` (1 = nearest) the robot drives at most `speeds[i - 1]`.
@@ -138,14 +138,17 @@ impl FieldSizing {
         a * (-b + (b * b + 2.0 * room / a).sqrt())
     }
 
-    /// The warning fields for a set whose top speed is `top_speed`: as many as fit, each
-    /// band at least [`min_band_m`](Self::min_band_m) wide, the outermost within
+    /// The warning fields for a set whose top speed is `top_speed` and whose protective
+    /// field is drawn `protective_m` long: as many as fit, each band at least
+    /// [`min_band_m`](Self::min_band_m) wide, the outermost within
     /// [`max_reach_m`](Self::max_reach_m), and no more than the scanner offers. No
     /// warning field when the top speed is at or below the creep speed or no band fits:
     /// the protective field still stops the robot, only harder.
+    ///
+    /// The bands stack on the protective field as drawn, not as needed: a longer drawing
+    /// moves them out, so each still has its full width to slow the robot in.
     #[must_use]
-    pub fn warning_plan(&self, top_speed: f64) -> WarningPlan {
-        let protective_m = self.protective_length(top_speed);
+    pub fn warning_plan(&self, top_speed: f64, protective_m: f64) -> WarningPlan {
         let mut plan = WarningPlan {
             protective_m,
             speeds: vec![top_speed],
@@ -222,6 +225,22 @@ mod tests {
         }
     }
 
+    /// The plan for a protective field drawn exactly as long as `v` needs.
+    fn exact_plan(s: &FieldSizing, v: f64) -> WarningPlan {
+        s.warning_plan(v, s.protective_length(v))
+    }
+
+    #[test]
+    fn a_longer_protective_field_moves_the_warning_fields_out() {
+        let s = sizing();
+        let exact = exact_plan(&s, 1.0);
+        let drawn = s.warning_plan(1.0, exact.protective_m + 0.2);
+        assert_eq!(drawn.warnings(), exact.warnings());
+        for (a, b) in exact.bounds_m.iter().zip(&drawn.bounds_m) {
+            assert!((b - a - 0.2).abs() < 1e-12, "{a} -> {b}");
+        }
+    }
+
     #[test]
     fn the_protective_field_covers_a_full_braking_stop() {
         let s = sizing();
@@ -247,11 +266,11 @@ mod tests {
         let s = sizing();
         let counts: Vec<usize> = [0.3, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0]
             .iter()
-            .map(|&v| s.warning_plan(v).warnings())
+            .map(|&v| exact_plan(&s, v).warnings())
             .collect();
         assert_eq!(counts, [0, 1, 2, 4, 6, 9, 10]);
 
-        let plan = s.warning_plan(1.5);
+        let plan = exact_plan(&s, 1.5);
         assert!(
             (plan.bounds_m[8] - 5.366).abs() < 1e-3,
             "{:?}",
@@ -272,7 +291,7 @@ mod tests {
 
     #[test]
     fn the_speed_inside_a_field_steps_down_toward_the_robot() {
-        let plan = sizing().warning_plan(1.0);
+        let plan = exact_plan(&sizing(), 1.0);
         assert_eq!(plan.warnings(), 4);
         assert!(
             (plan.speed_inside(1) - 0.3).abs() < 1e-12,
@@ -283,7 +302,7 @@ mod tests {
             (plan.speed_inside(9) - plan.speed_inside(4)).abs() < 1e-12,
             "past the last"
         );
-        let none = sizing().warning_plan(0.3);
+        let none = exact_plan(&sizing(), 0.3);
         assert!((none.speed_inside(1) - 0.3).abs() < 1e-12);
     }
 
@@ -294,11 +313,11 @@ mod tests {
             ..sizing()
         };
         assert_eq!(
-            short.warning_plan(1.5).warnings(),
+            exact_plan(&short, 1.5).warnings(),
             0,
             "1.725 m protective + any band > 2 m"
         );
-        assert!(short.warning_plan(1.0).warnings() < 4);
+        assert!(exact_plan(&short, 1.0).warnings() < 4);
     }
 
     #[test]

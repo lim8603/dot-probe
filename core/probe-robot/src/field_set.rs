@@ -120,7 +120,8 @@ pub enum FieldSetError {
     #[error("field set {0} needs protective_m, the protective field drawn for it")]
     NoProtective(u8),
     #[error(
-        "field set {id}: its {protective_m} m protective field stops the robot in time up to          {allowed:.3} m/s, below its max_speed_mps {max_speed}"
+        "field set {id}: its {protective_m} m protective field stops the robot in time up to \
+         {allowed:.3} m/s, below its max_speed_mps {max_speed}"
     )]
     TooFast {
         id: u8,
@@ -279,7 +280,7 @@ impl FieldSetConfig {
                     allowed,
                 });
             }
-            plans.push(sizing.warning_plan(set.max_speed));
+            plans.push(sizing.warning_plan(set.max_speed, protective_m));
         }
         self.plans = Some(plans.into_boxed_slice());
         Ok(self)
