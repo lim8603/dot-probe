@@ -810,7 +810,7 @@ impl RobotProcess {
     /// Mutable access to the device manager for adding/querying devices.
     ///
     /// Devices are added post-spawn via
-    /// [`DeviceManager::add_connectable`] / [`DeviceManager::add_relay`].
+    /// [`DeviceManager::add_connectable`], or with the `attach_*` methods.
     pub fn device_manager(&mut self) -> &mut DeviceManager {
         &mut self.device_manager
     }

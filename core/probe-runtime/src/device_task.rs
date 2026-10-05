@@ -1,15 +1,10 @@
 //! Device task threads for the read → write update cycle.
 //!
-//! Two task types execute device drivers in dedicated threads:
-//!
-//! - [`DeviceTaskHandle`] — for [`Connectable`] devices with self-managed
-//!   connections. Handles connect/disconnect lifecycle and automatic
-//!   reconnection with configurable backoff.
-//! - [`SensorUpdateTaskHandle`] — for relay devices (IoMap/fieldbus)
-//!   that share a bus connection managed externally.
-//!
-//! Both follow the same core pattern: each tick calls `driver.read()`
-//! then `driver.write()` and advances a [`Heartbeat`] counter.
+//! Each [`Connectable`] device runs on a thread of its own ([`DeviceTaskHandle`])
+//! that owns its driver: each tick calls `driver.read()` then `driver.write()` and
+//! advances a [`Heartbeat`] counter, and the thread handles the connect /
+//! disconnect lifecycle with reconnection back-off. A fieldbus master is such a
+//! device too; its slaves are served on its thread (`crate::fieldbus`).
 //!
 //! # State Machine (Connectable)
 //!
@@ -41,7 +36,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
-use probe_device::{Connectable, DeviceDriver};
+use probe_device::Connectable;
 
 use crate::thread::{Heartbeat, ShutdownSignal, TickTimer};
 
@@ -180,15 +175,6 @@ pub struct DeviceTaskConfig {
     pub auto_connect: bool,
 }
 
-/// Configuration for a relay (non-connectable) sensor update task thread.
-#[derive(Debug, Clone)]
-pub struct SensorUpdateTaskConfig {
-    /// Human-readable task identifier (used in logs and state queries).
-    pub task_id: String,
-    /// Read/write cycle interval in milliseconds.
-    pub cycle_interval_ms: u64,
-}
-
 // ── DeviceTaskHandle ───────────────────────────────────────
 
 /// Handle to a spawned [`Connectable`] device task thread.
@@ -258,59 +244,6 @@ impl DeviceTaskHandle {
         self.join_handle
             .take()
             .expect("DeviceTaskHandle already joined")
-            .join()
-    }
-}
-
-// ── SensorUpdateTaskHandle ─────────────────────────────────
-
-/// Handle to a spawned relay device task thread.
-///
-/// Similar to [`DeviceTaskHandle`] but for non-connectable relay
-/// devices that share a fieldbus connection.
-pub struct SensorUpdateTaskHandle {
-    task_id: String,
-    shared_state: SharedDeviceState,
-    heartbeat: Heartbeat,
-    join_handle: Option<std::thread::JoinHandle<()>>,
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "joining twice is a caller bug, not a runtime condition: the handle owns the JoinHandle once and std::thread::Result carries the thread's panic payload, not our misuse."
-)]
-impl SensorUpdateTaskHandle {
-    /// The task identifier from [`SensorUpdateTaskConfig`].
-    #[must_use]
-    pub fn task_id(&self) -> &str {
-        &self.task_id
-    }
-
-    /// Current runtime state of the task.
-    #[must_use]
-    pub fn state(&self) -> DeviceState {
-        self.shared_state.get()
-    }
-
-    /// Heartbeat counter, advanced on every cycle.
-    #[must_use]
-    pub fn heartbeat(&self) -> &Heartbeat {
-        &self.heartbeat
-    }
-
-    /// Blocks until the task thread exits.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err` if the task thread panicked.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the thread has already been joined.
-    pub fn join(&mut self) -> std::thread::Result<()> {
-        self.join_handle
-            .take()
-            .expect("SensorUpdateTaskHandle already joined")
             .join()
     }
 }
@@ -715,98 +648,12 @@ fn wind_down<D: Connectable + ?Sized>(
     tracing::info!(device = %config.device_id, "device task stopped");
 }
 
-// ── spawn_relay ────────────────────────────────────────────
-
-/// Spawns a dedicated thread for a relay (non-connectable) device.
-///
-/// The thread calls `read()` → `write()` each cycle. Errors are
-/// logged but the cycle continues — the relay bus may recover on
-/// the next tick.
-///
-/// # Panics
-///
-/// Panics if the OS thread cannot be spawned.
-#[must_use]
-#[expect(
-    clippy::expect_used,
-    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
-)]
-pub fn spawn_relay(
-    driver: Box<dyn DeviceDriver + Send>,
-    config: SensorUpdateTaskConfig,
-    shutdown: ShutdownSignal,
-) -> SensorUpdateTaskHandle {
-    let heartbeat = Heartbeat::new();
-    let shared_state = SharedDeviceState::new();
-
-    let hb = heartbeat.clone();
-    let ss = shared_state.clone();
-    let sd = shutdown;
-    let task_id = config.task_id.clone();
-
-    let join_handle = std::thread::Builder::new()
-        .name(format!("relay-{}", config.task_id))
-        .spawn(move || {
-            crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, &sd);
-            sensor_update_task_loop(driver, &config, &sd, &hb, &ss);
-        })
-        .expect("failed to spawn sensor update task thread");
-
-    SensorUpdateTaskHandle {
-        task_id,
-        shared_state,
-        heartbeat,
-        join_handle: Some(join_handle),
-    }
-}
-
-fn sensor_update_task_loop(
-    mut driver: Box<dyn DeviceDriver + Send>,
-    config: &SensorUpdateTaskConfig,
-    shutdown: &ShutdownSignal,
-    heartbeat: &Heartbeat,
-    state: &SharedDeviceState,
-) {
-    let mut timer = TickTimer::from_ms(config.cycle_interval_ms);
-    state.set(DeviceState::Running);
-
-    tracing::info!(task = %config.task_id, "sensor update task started");
-
-    while !shutdown.is_triggered() {
-        let started = timer.begin();
-
-        let read_ok = match driver.read() {
-            Ok(()) => true,
-            Err(e) => {
-                tracing::warn!(task = %config.task_id, error = %e, "relay read failed");
-                state.set(DeviceState::Error);
-                false
-            }
-        };
-
-        if read_ok {
-            if let Err(e) = driver.write() {
-                tracing::warn!(task = %config.task_id, error = %e, "relay write failed");
-                state.set(DeviceState::Error);
-            } else {
-                state.set(DeviceState::Running);
-            }
-        }
-
-        heartbeat.beat();
-        timer.wait(started);
-    }
-
-    state.set(DeviceState::ShuttingDown);
-    tracing::info!(task = %config.task_id, "sensor update task stopped");
-}
-
 // ── Tests ──────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use probe_device::{DeviceError, DeviceInfo, SensorHealth, SensorStatus};
+    use probe_device::{DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus};
     use std::sync::atomic::AtomicU32;
 
     // ── Test stubs ─────────────────────────────────────────
@@ -906,56 +753,6 @@ mod tests {
             self.connected = false;
             self.read_count.store(0, Ordering::Relaxed);
             self.fail_all_reads = false;
-            Ok(())
-        }
-    }
-
-    struct StubRelay {
-        id: String,
-        read_count: Arc<AtomicU32>,
-        fail_read: bool,
-    }
-
-    impl StubRelay {
-        fn new(id: &str) -> Self {
-            Self {
-                id: id.into(),
-                read_count: Arc::new(AtomicU32::new(0)),
-                fail_read: false,
-            }
-        }
-
-        fn read_count_handle(&self) -> Arc<AtomicU32> {
-            self.read_count.clone()
-        }
-    }
-
-    impl DeviceInfo for StubRelay {
-        fn device_id(&self) -> &str {
-            &self.id
-        }
-        fn update_rate_hz(&self) -> f64 {
-            20.0
-        }
-        fn health(&self) -> SensorHealth {
-            SensorHealth {
-                status: SensorStatus::Ok,
-                last_update_ms: 0,
-                error_count: 0,
-            }
-        }
-    }
-
-    impl DeviceDriver for StubRelay {
-        fn read(&mut self) -> Result<(), DeviceError> {
-            if self.fail_read {
-                return Err(DeviceError::Transport("simulated relay failure".into()));
-            }
-            self.read_count.fetch_add(1, Ordering::Relaxed);
-            Ok(())
-        }
-
-        fn write(&mut self) -> Result<(), DeviceError> {
             Ok(())
         }
     }
@@ -1324,83 +1121,6 @@ mod tests {
 
         std::thread::sleep(Duration::from_millis(30));
         assert!(reads.load(Ordering::Relaxed) > 0);
-
-        shutdown.trigger();
-        handle.join().unwrap();
-    }
-
-    // ── SensorUpdateTask (Relay) lifecycle tests ───────────
-
-    #[test]
-    fn relay_task_runs_and_shuts_down() {
-        let driver = StubRelay::new("relay-1");
-        let reads = driver.read_count_handle();
-        let shutdown = ShutdownSignal::new();
-
-        let mut handle = spawn_relay(
-            Box::new(driver),
-            SensorUpdateTaskConfig {
-                task_id: "relay-1".into(),
-                cycle_interval_ms: 5,
-            },
-            shutdown.clone(),
-        );
-
-        assert_eq!(handle.task_id(), "relay-1");
-        assert!(wait_for(|| handle.state(), DeviceState::Running, 500));
-
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(reads.load(Ordering::Relaxed) > 0);
-
-        shutdown.trigger();
-        handle.join().unwrap();
-        assert_eq!(handle.state(), DeviceState::ShuttingDown);
-    }
-
-    #[test]
-    fn relay_task_heartbeat_advances() {
-        let driver = StubRelay::new("relay-hb");
-        let shutdown = ShutdownSignal::new();
-
-        let mut handle = spawn_relay(
-            Box::new(driver),
-            SensorUpdateTaskConfig {
-                task_id: "relay-hb".into(),
-                cycle_interval_ms: 5,
-            },
-            shutdown.clone(),
-        );
-
-        assert!(wait_for(|| handle.state(), DeviceState::Running, 500));
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(handle.heartbeat().count() > 0);
-
-        shutdown.trigger();
-        handle.join().unwrap();
-    }
-
-    #[test]
-    fn relay_task_continues_on_read_error() {
-        let mut driver = StubRelay::new("relay-err");
-        driver.fail_read = true;
-        let shutdown = ShutdownSignal::new();
-
-        let mut handle = spawn_relay(
-            Box::new(driver),
-            SensorUpdateTaskConfig {
-                task_id: "relay-err".into(),
-                cycle_interval_ms: 5,
-            },
-            shutdown.clone(),
-        );
-
-        // Even with persistent errors, the task keeps cycling
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(handle.state(), DeviceState::Error);
-        assert!(
-            handle.heartbeat().count() > 0,
-            "heartbeat should advance even on error",
-        );
 
         shutdown.trigger();
         handle.join().unwrap();

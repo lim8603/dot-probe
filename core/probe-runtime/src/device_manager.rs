@@ -9,19 +9,17 @@
 //! Reconnection logic lives inside [`DeviceTask`](crate::device_task)
 //! threads; the manager is a passive lifecycle coordinator.
 
-use probe_device::{Connectable, DeviceDriver};
+use probe_device::Connectable;
 
 use crate::device_task::{
-    DeviceState, DeviceTaskConfig, DeviceTaskHandle, SensorUpdateTaskConfig,
-    SensorUpdateTaskHandle, spawn_connectable, spawn_publishing, spawn_relay,
+    DeviceState, DeviceTaskConfig, DeviceTaskHandle, spawn_connectable, spawn_publishing,
 };
 use crate::thread::ShutdownSignal;
 
 /// Passive lifecycle manager for device task threads.
 ///
-/// Spawns [`DeviceTaskHandle`]s for [`Connectable`] devices and
-/// [`SensorUpdateTaskHandle`]s for relay devices, sharing a single
-/// [`ShutdownSignal`] across all tasks.
+/// Spawns a [`DeviceTaskHandle`] for each [`Connectable`] device and fieldbus
+/// master, sharing a single [`ShutdownSignal`] across all tasks.
 ///
 /// # Shutdown
 ///
@@ -33,7 +31,6 @@ use crate::thread::ShutdownSignal;
 pub struct DeviceManager {
     shutdown: ShutdownSignal,
     device_tasks: Vec<DeviceTaskHandle>,
-    sensor_update_tasks: Vec<SensorUpdateTaskHandle>,
 }
 
 impl DeviceManager {
@@ -43,7 +40,6 @@ impl DeviceManager {
         Self {
             shutdown: ShutdownSignal::new(),
             device_tasks: Vec::new(),
-            sensor_update_tasks: Vec::new(),
         }
     }
 
@@ -58,7 +54,6 @@ impl DeviceManager {
         Self {
             shutdown,
             device_tasks: Vec::new(),
-            sensor_update_tasks: Vec::new(),
         }
     }
 
@@ -112,40 +107,21 @@ impl DeviceManager {
         self.device_tasks.get(index).map(|t| t.heartbeat().clone())
     }
 
-    /// Spawns a sensor update task thread for a relay device.
-    ///
-    /// Returns the index of the new task handle in the internal list.
-    pub fn add_relay(
-        &mut self,
-        driver: Box<dyn DeviceDriver + Send>,
-        config: SensorUpdateTaskConfig,
-    ) -> usize {
-        let handle = spawn_relay(driver, config, self.shutdown.clone());
-        self.sensor_update_tasks.push(handle);
-        self.sensor_update_tasks.len() - 1
-    }
-
     /// Returns the current state of all managed devices.
     ///
-    /// Each entry is `(id, state)` — device tasks use their
-    /// `device_id`, sensor update tasks use their `task_id`.
+    /// Each entry is `(device_id, state)`.
     #[must_use]
     pub fn device_states(&self) -> Vec<(&str, DeviceState)> {
-        let mut states =
-            Vec::with_capacity(self.device_tasks.len() + self.sensor_update_tasks.len());
-        for h in &self.device_tasks {
-            states.push((h.device_id(), h.state()));
-        }
-        for h in &self.sensor_update_tasks {
-            states.push((h.task_id(), h.state()));
-        }
-        states
+        self.device_tasks
+            .iter()
+            .map(|h| (h.device_id(), h.state()))
+            .collect()
     }
 
-    /// Total number of managed device tasks (both types combined).
+    /// Total number of managed device tasks.
     #[must_use]
     pub fn device_count(&self) -> usize {
-        self.device_tasks.len() + self.sensor_update_tasks.len()
+        self.device_tasks.len()
     }
 
     /// Reference to the shared shutdown signal.
@@ -166,12 +142,6 @@ impl DeviceManager {
                 tracing::error!("device task thread panicked: {e:?}");
             }
         }
-
-        for mut handle in self.sensor_update_tasks.drain(..) {
-            if let Err(e) = handle.join() {
-                tracing::error!("sensor update task thread panicked: {e:?}");
-            }
-        }
     }
 }
 
@@ -183,7 +153,7 @@ impl Default for DeviceManager {
 
 impl Drop for DeviceManager {
     fn drop(&mut self) {
-        if !self.device_tasks.is_empty() || !self.sensor_update_tasks.is_empty() {
+        if !self.device_tasks.is_empty() {
             tracing::warn!(
                 "DeviceManager dropped with {} active task(s) — triggering shutdown",
                 self.device_count(),
@@ -197,7 +167,9 @@ impl Drop for DeviceManager {
 mod tests {
     use super::*;
     use crate::device_task::ReconnectConfig;
-    use probe_device::{DeviceError, DeviceInfo, SensorHealth, SensorStatus};
+    use probe_device::{
+        DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus, StubFieldbus,
+    };
     use std::time::Duration;
 
     // ── Minimal stubs (manager tests need only lifecycle) ──
@@ -250,35 +222,6 @@ mod tests {
         }
     }
 
-    struct StubRelay {
-        id: String,
-    }
-
-    impl DeviceInfo for StubRelay {
-        fn device_id(&self) -> &str {
-            &self.id
-        }
-        fn update_rate_hz(&self) -> f64 {
-            20.0
-        }
-        fn health(&self) -> SensorHealth {
-            SensorHealth {
-                status: SensorStatus::Ok,
-                last_update_ms: 0,
-                error_count: 0,
-            }
-        }
-    }
-
-    impl DeviceDriver for StubRelay {
-        fn read(&mut self) -> Result<(), DeviceError> {
-            Ok(())
-        }
-        fn write(&mut self) -> Result<(), DeviceError> {
-            Ok(())
-        }
-    }
-
     // ── Tests ──────────────────────────────────────────────
 
     #[test]
@@ -298,14 +241,15 @@ mod tests {
             },
         );
 
-        mgr.add_relay(
-            Box::new(StubRelay {
-                id: "relay-1".into(),
-            }),
-            SensorUpdateTaskConfig {
-                task_id: "relay-1".into(),
+        mgr.add_fieldbus(
+            StubFieldbus::new("bus-1", &[(1, 1)]).0,
+            DeviceTaskConfig {
+                device_id: "bus-1".into(),
                 cycle_interval_ms: 5,
+                reconnect: ReconnectConfig::default(),
+                auto_connect: true,
             },
+            |_| {},
         );
 
         assert_eq!(mgr.device_count(), 2);
@@ -367,12 +311,15 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let mut mgr = DeviceManager::with_shutdown(shutdown.clone());
 
-        mgr.add_relay(
-            Box::new(StubRelay { id: "r1".into() }),
-            SensorUpdateTaskConfig {
-                task_id: "r1".into(),
+        mgr.add_fieldbus(
+            StubFieldbus::new("bus", &[(1, 1)]).0,
+            DeviceTaskConfig {
+                device_id: "bus".into(),
                 cycle_interval_ms: 5,
+                reconnect: ReconnectConfig::default(),
+                auto_connect: true,
             },
+            |_| {},
         );
 
         std::thread::sleep(Duration::from_millis(30));
