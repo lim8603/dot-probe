@@ -84,9 +84,27 @@ impl Witness {
         }
     }
 
+    /// How long reaching the witness, and then its answer, may each take: an
+    /// answer later than a renewal period is as good as none.
+    fn wait(&self) -> Duration {
+        self.ttl / 5
+    }
+
+    /// One call to the witness whole within twice [`Self::wait`]: the channel's
+    /// timeout ends at the response headers, and a witness that stalls after
+    /// them would hold the lease loop.
+    async fn within<T>(
+        &self,
+        call: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let bound = self.wait() * 2;
+        tokio::time::timeout(bound, call)
+            .await
+            .map_err(|_| format!("witness at {} did not answer within {bound:?}", self.addr))?
+    }
+
     async fn client(&self) -> Result<FleetWitnessServiceClient<tonic::transport::Channel>, String> {
-        // An answer later than a renewal period is as good as none.
-        let wait = self.ttl / 5;
+        let wait = self.wait();
         let channel = probe_tls::grpc::endpoint_for(&self.addr)
             .map_err(|e| format!("{e:#}"))?
             .connect_timeout(wait)
@@ -117,19 +135,22 @@ impl Witness {
         epoch: Uuid,
         own_db: Option<pb::OwnDb>,
     ) -> Result<pb::LeaseAnswer, String> {
-        self.client()
-            .await?
-            .claim_lease(pb::ClaimLeaseRequest {
-                envelope: None,
-                pair_id: self.pair_id.to_string(),
-                fleet_epoch: epoch.to_string(),
-                host: self.host.clone(),
-                ttl_ms: self.ttl_ms(),
-                own_db,
-            })
-            .await
-            .map(tonic::Response::into_inner)
-            .map_err(|e| e.message().to_owned())
+        self.within(async {
+            self.client()
+                .await?
+                .claim_lease(pb::ClaimLeaseRequest {
+                    envelope: None,
+                    pair_id: self.pair_id.to_string(),
+                    fleet_epoch: epoch.to_string(),
+                    host: self.host.clone(),
+                    ttl_ms: self.ttl_ms(),
+                    own_db,
+                })
+                .await
+                .map(tonic::Response::into_inner)
+                .map_err(|e| e.message().to_owned())
+        })
+        .await
     }
 
     /// Renew run `epoch`'s lease, reporting the other host's database and its own, and
@@ -145,21 +166,24 @@ impl Witness {
         own_db: Option<pb::OwnDb>,
         acked_notices: Vec<i64>,
     ) -> Result<pb::LeaseAnswer, String> {
-        self.client()
-            .await?
-            .renew_lease(pb::RenewLeaseRequest {
-                envelope: None,
-                pair_id: self.pair_id.to_string(),
-                fleet_epoch: epoch.to_string(),
-                host: self.host.clone(),
-                ttl_ms: self.ttl_ms(),
-                standby_db: standby.into(),
-                own_db,
-                acked_notices,
-            })
-            .await
-            .map(tonic::Response::into_inner)
-            .map_err(|e| e.message().to_owned())
+        self.within(async {
+            self.client()
+                .await?
+                .renew_lease(pb::RenewLeaseRequest {
+                    envelope: None,
+                    pair_id: self.pair_id.to_string(),
+                    fleet_epoch: epoch.to_string(),
+                    host: self.host.clone(),
+                    ttl_ms: self.ttl_ms(),
+                    standby_db: standby.into(),
+                    own_db,
+                    acked_notices,
+                })
+                .await
+                .map(tonic::Response::into_inner)
+                .map_err(|e| e.message().to_owned())
+        })
+        .await
     }
 
     /// Report this host's database while standing by without claiming.
@@ -168,18 +192,21 @@ impl Witness {
     ///
     /// The witness did not answer.
     pub async fn report(&self, epoch: Uuid, own_db: Option<pb::OwnDb>) -> Result<(), String> {
-        self.client()
-            .await?
-            .report_database(pb::ReportDatabaseRequest {
-                envelope: None,
-                pair_id: self.pair_id.to_string(),
-                fleet_epoch: epoch.to_string(),
-                host: self.host.clone(),
-                own_db,
-            })
-            .await
-            .map(drop)
-            .map_err(|e| e.message().to_owned())
+        self.within(async {
+            self.client()
+                .await?
+                .report_database(pb::ReportDatabaseRequest {
+                    envelope: None,
+                    pair_id: self.pair_id.to_string(),
+                    fleet_epoch: epoch.to_string(),
+                    host: self.host.clone(),
+                    own_db,
+                })
+                .await
+                .map(drop)
+                .map_err(|e| e.message().to_owned())
+        })
+        .await
     }
 
     /// Let run `epoch`'s lease go on a clean stop.
@@ -188,16 +215,19 @@ impl Witness {
     ///
     /// The witness did not answer.
     pub async fn release(&self, epoch: Uuid) -> Result<bool, String> {
-        self.client()
-            .await?
-            .release_lease(pb::ReleaseLeaseRequest {
-                envelope: None,
-                pair_id: self.pair_id.to_string(),
-                fleet_epoch: epoch.to_string(),
-            })
-            .await
-            .map(|answer| answer.into_inner().granted)
-            .map_err(|e| e.message().to_owned())
+        self.within(async {
+            self.client()
+                .await?
+                .release_lease(pb::ReleaseLeaseRequest {
+                    envelope: None,
+                    pair_id: self.pair_id.to_string(),
+                    fleet_epoch: epoch.to_string(),
+                })
+                .await
+                .map(|answer| answer.into_inner().granted)
+                .map_err(|e| e.message().to_owned())
+        })
+        .await
     }
 }
 
