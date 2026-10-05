@@ -38,6 +38,9 @@ pub struct RobotRuntimeConfig {
     pub initial_theta: f64,
     /// Alarm grades for this model: catalog defaults plus overrides (ADR-079 D2).
     pub alarm_table: AlarmTable,
+    /// The battery comes from a BMS device through the safety thread; the runtime's
+    /// own simulated level then raises no battery alarms.
+    pub battery_from_device: bool,
 }
 
 impl RobotRuntimeConfig {
@@ -55,6 +58,7 @@ impl RobotRuntimeConfig {
             initial_y: 0.0,
             initial_theta: 0.0,
             alarm_table: AlarmTable::catalog(),
+            battery_from_device: false,
         }
     }
 
@@ -91,6 +95,13 @@ impl RobotRuntimeConfig {
     #[must_use]
     pub fn with_alarm_table(mut self, table: AlarmTable) -> Self {
         self.alarm_table = table;
+        self
+    }
+
+    /// Takes the battery from a BMS device instead of the simulated level.
+    #[must_use]
+    pub fn with_battery_from_device(mut self) -> Self {
+        self.battery_from_device = true;
         self
     }
 }
@@ -174,6 +185,7 @@ pub struct RobotRuntime {
     /// The alarms reported so far; the next tick reports only what differs.
     pub(crate) alarms: ActiveAlarms,
     pub(crate) pause: SafetyPause,
+    pub(crate) battery_from_device: bool,
 }
 
 impl std::fmt::Debug for RobotRuntime {
@@ -240,6 +252,7 @@ impl RobotRuntime {
             alarm_table: config.alarm_table,
             alarms: ActiveAlarms::NONE,
             pause: SafetyPause::default(),
+            battery_from_device: config.battery_from_device,
         }
     }
 
@@ -320,6 +333,10 @@ impl RobotRuntime {
     /// every field except `SoC`, so the only signal the safety monitor acts on is the
     /// battery level.
     fn battery_status(&self) -> BatteryStatus {
+        if self.battery_from_device {
+            // The safety thread grades the device's frames; this runtime adds nothing.
+            return BatteryStatus::UNKNOWN;
+        }
         // Cast is safe: `self.battery` is a normalized level in
         // `[0, 1]` and `f32` carries it without meaningful loss; NaN /
         // Inf propagate unchanged and trigger the SoC fail-safe path.

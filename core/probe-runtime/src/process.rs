@@ -4,6 +4,8 @@
 //! `AlgorithmThreads`, `AsyncBridge`, and Supervisor in one call.
 //! `shutdown()` tears everything down gracefully.
 
+use probe_device::bms::BmsPort;
+use probe_device::contactor::ContactorPort;
 use probe_device::{Connectable, JoystickPort};
 use probe_localization::LocalizationPort;
 use probe_navigation::NavigationPort;
@@ -17,11 +19,14 @@ use crate::attachment_runtime::{
 use crate::brake_binding::BrakeBinding;
 use crate::control_thread::{ControlCommand, ControlThreadConfig, ControlThreadHandle};
 use crate::device_manager::DeviceManager;
+use crate::device_task::DeviceTaskConfig;
 use crate::error::RuntimeError;
 use crate::joystick_thread::{JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState};
 use crate::maintenance::{MaintenanceConfig, MaintenanceHandle};
 use crate::recording::{RecordingConfig, RecordingHandle};
-use crate::safety_thread::{SafetyThreadConfig, SafetyThreadHandle};
+use crate::safety_thread::{
+    BatteryFeed, ContactorFeed, SafetyThreadConfig, SafetyThreadHandle, WatchedDevice,
+};
 use crate::supervisor::SupervisorConfig;
 use crate::teleop::TeleopInterlock;
 use crate::thread::ShutdownSignal;
@@ -89,7 +94,19 @@ impl RobotProcessConfig {
         self.supervisor = config;
         self
     }
+
+    /// The battery comes from a BMS device ([`RobotProcess::attach_bms`]): the control
+    /// thread stops publishing its simulated level and the runtime stops grading it.
+    #[must_use]
+    pub fn with_battery_from_device(mut self) -> Self {
+        self.robot = self.robot.with_battery_from_device();
+        self
+    }
 }
+
+/// How long a BMS or contactor device may stay silent before its values are stale:
+/// its communication-loss code is raised and the robot pauses.
+pub const DEVICE_STALE_MS: u32 = 1_000;
 
 /// A running robot process — owns all threads and the async bridge.
 ///
@@ -113,6 +130,11 @@ pub struct RobotProcess {
     /// Optional predictive-maintenance task, attached post-spawn
     /// via [`RobotProcess::attach_maintenance`].
     maintenance_handle: Option<MaintenanceHandle>,
+    /// The battery end of the safety feeds, waiting for a BMS device; present only
+    /// when the process was configured to take the battery from one.
+    battery_feed: Option<BatteryFeed>,
+    /// The contactor end, waiting for a contactor device.
+    contactor_feed: Option<ContactorFeed>,
     pub async_handle: AsyncHandle,
 }
 
@@ -151,9 +173,16 @@ impl RobotProcess {
             clippy::expect_used,
             reason = "unreachable: a freshly spawned safety thread still holds its feeds and this is their only taker"
         )]
-        let safety_feeds = safety_handle
+        let mut safety_feeds = safety_handle
             .take_feeds()
             .expect("safety feeds should be present");
+        // Nothing simulates the contactor bank, so its end always waits for a device.
+        let contactor_feed = safety_feeds.take_contactor();
+        let battery_feed = if config.robot.battery_from_device {
+            safety_feeds.take_battery()
+        } else {
+            None
+        };
 
         // 2. Control thread + algorithm threads
         let control_config = ControlThreadConfig {
@@ -205,7 +234,96 @@ impl RobotProcess {
             attachment_handles: Vec::new(),
             recording_handle: None,
             maintenance_handle: None,
+            battery_feed,
+            contactor_feed,
             async_handle,
+        }
+    }
+
+    /// Runs a BMS device on its own thread, publishing each frame to the safety thread,
+    /// which raises `BMS_COMMUNICATION_LOST` when the device stays silent for
+    /// [`DEVICE_STALE_MS`]. Returns the device's index in the device manager.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when the process was not configured with
+    /// [`RobotProcessConfig::with_battery_from_device`], a BMS is already attached,
+    /// or the safety thread watches as many devices as it can.
+    pub fn attach_bms<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + BmsPort + Send + 'static,
+    {
+        let mut feed = self.battery_feed.take().ok_or_else(|| {
+            RuntimeError::DeviceFeed("the battery is simulated or a BMS is already attached".into())
+        })?;
+        let index = self
+            .device_manager
+            .add_publishing(driver, config, move |bms: &D| {
+                if let Some(frame) = bms.latest_telemetry() {
+                    feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
+                }
+            });
+        self.watch_device(index, probe_robot::alarm::codes::BMS_COMMUNICATION_LOST)?;
+        Ok(index)
+    }
+
+    /// Runs a contactor controller on its own thread, publishing each frame to the
+    /// safety thread, which raises `CONTACTOR_CONTROLLER_COMM_LOSS` when the controller
+    /// stays silent for [`DEVICE_STALE_MS`]. Returns the device's index.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached or
+    /// the safety thread watches as many devices as it can.
+    pub fn attach_contactor<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + ContactorPort + Send + 'static,
+    {
+        let mut feed = self.contactor_feed.take().ok_or_else(|| {
+            RuntimeError::DeviceFeed("a contactor controller is already attached".into())
+        })?;
+        let index = self
+            .device_manager
+            .add_publishing(driver, config, move |controller: &D| {
+                if let Some(frame) = controller.latest_telemetry() {
+                    feed.publish(probe_robot::snapshot::ContactorBankStatus::from(frame));
+                }
+            });
+        self.watch_device(
+            index,
+            probe_robot::alarm::codes::CONTACTOR_CONTROLLER_COMM_LOSS,
+        )?;
+        Ok(index)
+    }
+
+    fn watch_device(
+        &mut self,
+        index: usize,
+        code: probe_robot::AlarmCode,
+    ) -> Result<(), RuntimeError> {
+        let watched = self
+            .device_manager
+            .device_heartbeat(index)
+            .zip(self.safety_handle.as_ref())
+            .is_some_and(|(heartbeat, safety)| {
+                safety.inputs.watch_device(WatchedDevice {
+                    code,
+                    heartbeat,
+                    stale_ms: DEVICE_STALE_MS,
+                })
+            });
+        if watched {
+            Ok(())
+        } else {
+            Err(RuntimeError::DeviceFeed(
+                "the safety thread cannot watch another device".into(),
+            ))
         }
     }
 
@@ -833,6 +951,190 @@ mod tests {
             "pose should be near origin: {pose:?}",
         );
 
+        process.shutdown().await.unwrap();
+    }
+
+    /// A BMS on a device thread: its state of charge comes from the test, and it goes
+    /// silent (every read fails) when the test says so.
+    struct TestBms {
+        inner: probe_device::bms::StubBms,
+        soc_percent: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        connected: bool,
+        at_ms: u64,
+    }
+
+    impl TestBms {
+        fn new() -> (
+            Self,
+            std::sync::Arc<std::sync::atomic::AtomicU32>,
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ) {
+            let soc = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(50));
+            let silent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            (
+                Self {
+                    inner: probe_device::bms::StubBms::new(
+                        "bms",
+                        probe_device::bms::BmsCapability::empty(),
+                        4,
+                        20.0,
+                    ),
+                    soc_percent: soc.clone(),
+                    silent: silent.clone(),
+                    connected: false,
+                    at_ms: 0,
+                },
+                soc,
+                silent,
+            )
+        }
+    }
+
+    impl DeviceInfo for TestBms {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestBms {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            self.at_ms += 1;
+            let mut frame = probe_device::bms::StubBms::idle_frame(
+                probe_device::bms::BmsCapability::empty(),
+                4,
+                3.7,
+                self.at_ms,
+            );
+            #[allow(clippy::cast_precision_loss)]
+            {
+                frame.soc_reported =
+                    self.soc_percent.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+            }
+            self.inner.set_telemetry(frame);
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestBms {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::bms::BmsPort for TestBms {
+        fn capabilities(&self) -> probe_device::bms::BmsCapability {
+            self.inner.capabilities()
+        }
+        fn cell_count(&self) -> u32 {
+            self.inner.cell_count()
+        }
+        fn latest_telemetry(&self) -> Option<&probe_device::bms::BmsTelemetry> {
+            self.inner.latest_telemetry()
+        }
+    }
+
+    fn bms_task() -> DeviceTaskConfig {
+        DeviceTaskConfig {
+            device_id: "bms".into(),
+            cycle_interval_ms: 20,
+            reconnect: ReconnectConfig {
+                retry_interval_ms: 20,
+                max_connect_retries: u32::MAX,
+                ..ReconnectConfig::default()
+            },
+            auto_connect: true,
+        }
+    }
+
+    /// Waits up to five seconds for the raised alarms to satisfy `check`.
+    async fn alarms_until(
+        process: &RobotProcess,
+        check: impl Fn(&probe_robot::ActiveAlarms) -> bool,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if check(&process.async_handle.alarms_rx.borrow()) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bms_device_feeds_the_safety_thread_and_its_silence_pauses_the_robot() {
+        use probe_robot::alarm::codes;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let (bms, soc, silent) = TestBms::new();
+        process.attach_bms(bms, bms_task()).unwrap();
+        assert!(
+            process.attach_bms(TestBms::new().0, bms_task()).is_err(),
+            "one BMS feeds the battery"
+        );
+
+        // A healthy pack at 50 %: nothing raised.
+        assert!(alarms_until(&process, |a| a.iter().next().is_none()).await);
+
+        // The device's own level reaches the safety thread.
+        soc.store(6, std::sync::atomic::Ordering::Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::BATTERY_SOC_DANGER)).await);
+        soc.store(50, std::sync::atomic::Ordering::Relaxed);
+        assert!(alarms_until(&process, |a| !a.contains(codes::BATTERY_SOC_DANGER)).await);
+
+        // Silence past the stale time raises the device's communication loss.
+        silent.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::BMS_COMMUNICATION_LOST)).await);
+        silent.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(alarms_until(&process, |a| !a.contains(codes::BMS_COMMUNICATION_LOST)).await);
+
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_bms_needs_a_process_that_takes_the_battery_from_a_device() {
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let err = process
+            .attach_bms(TestBms::new().0, bms_task())
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
         process.shutdown().await.unwrap();
     }
 }
