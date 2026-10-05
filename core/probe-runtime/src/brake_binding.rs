@@ -131,6 +131,33 @@ pub(crate) fn cycle<B: BrakePort + ?Sized>(
     );
 }
 
+/// The brake on a fieldbus: slave `index` doing the brake device thread's work.
+pub(crate) fn bus_slave<S>(
+    index: usize,
+    slave: S,
+    inputs: std::sync::Arc<SafetyInputs>,
+    shutdown: ShutdownSignal,
+) -> crate::fieldbus::SlaveBinding
+where
+    S: probe_device::BusSlave + BrakePort + Send + 'static,
+{
+    let held = inputs.clone();
+    crate::fieldbus::SlaveBinding::holding(
+        index,
+        codes::BRAKE_CONTROLLER_COMM_LOSS,
+        slave,
+        move |brake: &mut S| cycle(brake, &inputs, &shutdown),
+        move |brake: &mut S| hold(brake, &held),
+    )
+}
+
+/// A brake whose state is unknown: told to hold, and not reported released, so the
+/// robot does not drive on it.
+fn hold<B: BrakePort + ?Sized>(brake: &mut B, inputs: &SafetyInputs) {
+    inputs.store_brakes_released(false);
+    command_all(brake, RequestableBrakeState::Engaged);
+}
+
 /// Asserts `state` on every brake in the bank.
 ///
 /// Idempotent — safe to call every cycle. A bank with no addressable brakes

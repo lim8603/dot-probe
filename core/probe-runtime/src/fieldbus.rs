@@ -8,14 +8,24 @@
 //! the same a device thread does for the same port, so the safety thread cannot
 //! tell a BMS on a bus from one on a serial line: it reads the same snapshots and
 //! watches the same kind of heartbeat. See `RobotProcess::attach_fieldbus`.
+//!
+//! A slave whose inputs cannot be trusted — they do not decode, the exchange did not
+//! carry it, or the bus has just come back and nothing was exchanged yet — does its
+//! hold work instead (a brake: told to hold, not reported released) and still
+//! encodes, so a live output path carries the safe command rather than the last one.
+//! It does not beat, so its silence still raises its code.
 
-use probe_device::{BusSlave, FieldbusPort};
+use probe_device::{
+    BusSlave, Connectable, DeviceDriver, DeviceError, DeviceInfo, FieldbusPort, SensorHealth,
+};
 use probe_robot::AlarmCode;
 
 use crate::thread::Heartbeat;
 
-/// The work a slave's process data drives, decoded and encoded around it.
-type SlaveCycle = Box<dyn FnMut(&[u8], &mut [u8]) -> bool + Send>;
+/// The work a slave's process data drives, decoded and encoded around it: inputs,
+/// outputs, and whether the last exchange carried the slave. Returns whether the
+/// inputs were the slave's own.
+type SlaveCycle = Box<dyn FnMut(&[u8], &mut [u8], bool) -> bool + Send + Sync>;
 
 /// A slave bound to a fieldbus: built by `RobotProcess::bus_*` and handed to
 /// `RobotProcess::attach_fieldbus`.
@@ -29,26 +39,52 @@ pub struct SlaveBinding {
 impl SlaveBinding {
     /// Slave `index` on the bus: each cycle the exchange carried it, `slave` decodes,
     /// `publish` does its work, and `slave` encodes. `code` is raised when it stays
-    /// silent.
-    pub(crate) fn new<S, P>(index: usize, code: AlarmCode, mut slave: S, mut publish: P) -> Self
+    /// silent. A slave without commands of its own holds nothing.
+    pub(crate) fn new<S, P>(index: usize, code: AlarmCode, slave: S, publish: P) -> Self
     where
         S: BusSlave + Send + 'static,
-        P: FnMut(&mut S) + Send + 'static,
+        P: FnMut(&mut S) + Send + Sync + 'static,
+    {
+        Self::holding(index, code, slave, publish, |_: &mut S| {})
+    }
+
+    /// As [`new`](Self::new), with `hold`: what the slave does instead of `publish`
+    /// whenever its inputs cannot be trusted. It encodes after either.
+    pub(crate) fn holding<S, P, H>(
+        index: usize,
+        code: AlarmCode,
+        mut slave: S,
+        mut publish: P,
+        mut hold: H,
+    ) -> Self
+    where
+        S: BusSlave + Send + 'static,
+        P: FnMut(&mut S) + Send + Sync + 'static,
+        H: FnMut(&mut S) + Send + Sync + 'static,
     {
         Self {
             index,
             code,
             heartbeat: Heartbeat::new(),
-            cycle: Box::new(move |inputs, outputs| {
-                // Inputs that do not decode are not this slave's values: no publish,
-                // no beat, and the silence raises the slave's code.
-                if let Err(e) = slave.decode(inputs) {
-                    tracing::debug!(slave = %slave.device_id(), error = %e, "slave inputs do not decode");
-                    return false;
+            cycle: Box::new(move |inputs, outputs, carried| {
+                let decoded = carried
+                    && slave.decode(inputs).map_or_else(
+                        |e| {
+                            tracing::debug!(slave = %slave.device_id(), error = %e, "slave inputs do not decode");
+                            false
+                        },
+                        |()| true,
+                    );
+                if decoded {
+                    publish(&mut slave);
+                } else {
+                    hold(&mut slave);
                 }
-                publish(&mut slave);
-                slave.encode(outputs);
-                true
+                // A slave the bus does not have has no outputs to write.
+                if !outputs.is_empty() {
+                    slave.encode(outputs);
+                }
+                decoded
             }),
         }
     }
@@ -78,16 +114,74 @@ impl std::fmt::Debug for SlaveBinding {
 }
 
 /// One bus cycle's distribute and collect: every slave the last exchange carried
-/// decodes, does its work and encodes; only those beat.
+/// decodes, does its work and encodes, and beats; every other one holds and encodes.
 pub(crate) fn serve_slaves<F: FieldbusPort + ?Sized>(bus: &mut F, slaves: &mut [SlaveBinding]) {
     for slave in slaves {
-        if !bus.slave_ok(slave.index) {
-            continue;
-        }
+        let carried = bus.slave_ok(slave.index);
         let (inputs, outputs) = bus.slave_io(slave.index);
-        if (slave.cycle)(inputs, outputs) {
+        if (slave.cycle)(inputs, outputs, carried) {
             slave.heartbeat.beat();
         }
+    }
+}
+
+/// A bus master with the slaves bound to it, as its device thread runs them. Every
+/// connect ends with each slave holding and encoding, so the first exchange after the
+/// bus comes back carries the held commands, not the ones from before it went down.
+pub(crate) struct ServedBus<F> {
+    bus: F,
+    slaves: Vec<SlaveBinding>,
+}
+
+impl<F: FieldbusPort> ServedBus<F> {
+    pub(crate) fn new(bus: F, slaves: Vec<SlaveBinding>) -> Self {
+        Self { bus, slaves }
+    }
+
+    /// One cycle's distribute and collect. See [`serve_slaves`].
+    pub(crate) fn serve(&mut self) {
+        serve_slaves(&mut self.bus, &mut self.slaves);
+    }
+}
+
+impl<F: FieldbusPort> DeviceInfo for ServedBus<F> {
+    fn device_id(&self) -> &str {
+        self.bus.device_id()
+    }
+    fn update_rate_hz(&self) -> f64 {
+        self.bus.update_rate_hz()
+    }
+    fn health(&self) -> SensorHealth {
+        self.bus.health()
+    }
+}
+
+impl<F: FieldbusPort> DeviceDriver for ServedBus<F> {
+    fn read(&mut self) -> Result<(), DeviceError> {
+        self.bus.read()
+    }
+    fn write(&mut self) -> Result<(), DeviceError> {
+        self.bus.write()
+    }
+}
+
+impl<F: FieldbusPort> Connectable for ServedBus<F> {
+    fn connect(&mut self, timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.bus.connect(timeout)?;
+        for slave in &mut self.slaves {
+            let (_, outputs) = self.bus.slave_io(slave.index);
+            (slave.cycle)(&[], outputs, false);
+        }
+        Ok(())
+    }
+    fn disconnect(&mut self, timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.bus.disconnect(timeout)
+    }
+    fn is_connected(&self) -> bool {
+        self.bus.is_connected()
+    }
+    fn reset(&mut self) -> Result<(), DeviceError> {
+        self.bus.reset()
     }
 }
 
@@ -135,6 +229,161 @@ mod tests {
         fn encode(&mut self, outputs: &mut [u8]) {
             outputs[0] = self.last + 1;
         }
+    }
+
+    /// A brake on the bus: input byte 0xFF does not decode; output byte 0 is 1 while
+    /// the bank is told to hold.
+    struct BusBrake {
+        inner: probe_device::brake::StubBrake,
+    }
+
+    impl BusBrake {
+        fn new() -> Self {
+            use probe_device::brake::{BrakeCapability, BrakeId, StubBrake};
+            let ids = [BrakeId::Parking];
+            let mut inner =
+                StubBrake::new("bus-brake", BrakeCapability::empty(), ids.to_vec(), 50.0);
+            inner
+                .try_set_telemetry(StubBrake::idle_frame(BrakeCapability::empty(), &ids, 0))
+                .unwrap();
+            Self { inner }
+        }
+    }
+
+    impl DeviceInfo for BusBrake {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl BusSlave for BusBrake {
+        fn decode(&mut self, inputs: &[u8]) -> Result<(), DeviceError> {
+            match inputs.first() {
+                Some(&0xFF) | None => Err(DeviceError::Protocol("bad inputs".into())),
+                Some(_) => Ok(()),
+            }
+        }
+        fn encode(&mut self, outputs: &mut [u8]) {
+            use probe_device::brake::{BrakeId, BrakePort, RequestableBrakeState};
+            outputs[0] = u8::from(
+                self.inner.desired_state(BrakeId::Parking) == Some(RequestableBrakeState::Engaged),
+            );
+        }
+    }
+
+    impl probe_device::brake::BrakePort for BusBrake {
+        fn capabilities(&self) -> probe_device::brake::BrakeCapability {
+            self.inner.capabilities()
+        }
+        fn supported_ids(&self) -> &[probe_device::brake::BrakeId] {
+            self.inner.supported_ids()
+        }
+        fn latest_telemetry(&self) -> Option<&probe_device::brake::BrakeTelemetry> {
+            self.inner.latest_telemetry()
+        }
+        fn set_desired_state(
+            &mut self,
+            id: probe_device::brake::BrakeId,
+            state: probe_device::brake::RequestableBrakeState,
+        ) -> Result<(), probe_device::brake::BrakeCommandError> {
+            self.inner.set_desired_state(id, state)
+        }
+        fn desired_state(
+            &self,
+            id: probe_device::brake::BrakeId,
+        ) -> Option<probe_device::brake::RequestableBrakeState> {
+            self.inner.desired_state(id)
+        }
+    }
+
+    /// A released brake on a connected bus: its output byte 0 went out on the last
+    /// exchange.
+    fn released_bus_brake() -> (
+        ServedBus<StubFieldbus>,
+        probe_device::StubFieldbusHandle,
+        std::sync::Arc<crate::safety_thread::SafetyInputs>,
+        crate::thread::ShutdownSignal,
+    ) {
+        let inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0).0);
+        let shutdown = crate::thread::ShutdownSignal::new();
+        assert!(inputs.fit_brake());
+        inputs.want_brake_released(true);
+        inputs.decide_brake(false, inputs.estop_clears());
+        let (bus, handle) = StubFieldbus::new("bus", &[(1, 1)]);
+        let mut bus = ServedBus::new(
+            bus,
+            vec![crate::brake_binding::bus_slave(
+                0,
+                BusBrake::new(),
+                inputs.clone(),
+                shutdown.clone(),
+            )],
+        );
+        bus.connect(std::time::Duration::ZERO).unwrap();
+        handle.set_inputs(0, &[0]);
+        bus.write().unwrap();
+        bus.serve();
+        bus.write().unwrap();
+        assert_eq!(handle.outputs(0), [0], "released");
+        (bus, handle, inputs, shutdown)
+    }
+
+    #[test]
+    fn a_brake_whose_inputs_do_not_decode_is_held_and_stays_silent() {
+        let (mut bus, handle, inputs, _shutdown) = released_bus_brake();
+        handle.set_inputs(0, &[0xFF]);
+        bus.write().unwrap();
+        let before = bus.slaves[0].heartbeat.count();
+        bus.serve();
+        bus.write().unwrap();
+        assert_eq!(
+            bus.slaves[0].heartbeat.count(),
+            before,
+            "bad inputs stay silent"
+        );
+        assert_eq!(
+            handle.outputs(0),
+            [1],
+            "a live output path still carries the hold"
+        );
+        assert_eq!(
+            inputs.brake_report(),
+            Some(false),
+            "a brake whose state is unknown is not reported released"
+        );
+    }
+
+    #[test]
+    fn shutdown_holds_a_brake_whose_inputs_do_not_decode() {
+        let (mut bus, handle, _inputs, shutdown) = released_bus_brake();
+        handle.set_inputs(0, &[0xFF]);
+        bus.write().unwrap();
+        shutdown.trigger();
+        bus.serve();
+        bus.write().unwrap();
+        assert_eq!(handle.outputs(0), [1], "the last write leaves it held");
+    }
+
+    #[test]
+    fn the_first_exchange_after_the_bus_comes_back_carries_the_hold() {
+        let (mut bus, handle, _inputs, _shutdown) = released_bus_brake();
+        handle.set_link_down(true);
+        assert!(bus.write().is_err());
+        bus.disconnect(std::time::Duration::ZERO).unwrap();
+        handle.set_link_down(false);
+        bus.connect(std::time::Duration::ZERO).unwrap();
+        bus.write().unwrap();
+        assert_eq!(
+            handle.outputs(0),
+            [1],
+            "not the release from before the bus went down"
+        );
     }
 
     #[test]
