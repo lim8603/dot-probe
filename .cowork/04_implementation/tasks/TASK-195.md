@@ -53,5 +53,5 @@
     - 얻는 것: 한 버스 주기 = 한 시점의 값(지금은 장치마다 따로 읽어 안전 루프가 BMS 와 접촉기를 다른 시점으로 섞을 수 있다 — 디바운스가 흡수해 결함은 아님) · 실시간 CPU 위 스레드 수 감소 · CPU 계획의 B 코어(버스 마스터 자리)에 버스 스레드 하나.
     - 박동은 **슬레이브마다** 그 슬레이브 교환이 성공했을 때만(EtherCAT 이면 working counter) — 그래야 침묵 알람이 장치 단위로 남는다. 복구는 버스 단위(링크 · 슬레이브 상태 기계)이고 이번 `step_down` 이 그대로 맞는다.
     - 버스 밖 장치(직렬 BMS · TCP 스캐너 · CAN 따로)는 지금처럼 장치 스레드 — 둘이 함께 산다.
-  - **남은 것 = EtherCAT 마스터 포트** — Master 결정 필요: ① 마스터 구현(순수 Rust `ethercrab` 등 · C 계열은 라이선스 확인) ② 시험할 EtherCAT 슬레이브 · 전용 NIC 유무(CPU 계획 §버스용 NIC). 등급별 코어 배정의 B 는 버스 스레드가 생길 때.
+  - **남은 것 = EtherCAT 마스터 포트** — **Master 결정(#250)**: ① 마스터 구현 = **순수 Rust**(후보 `ethercrab` 0.7.1 · MIT OR Apache-2.0 · Linux raw socket + io_uring) ② 시험할 EtherCAT 슬레이브 · 전용 NIC = **지금 없음** → 실기 검증은 장비가 들어온 뒤. 등급별 코어 배정의 B 는 버스 스레드가 생길 때.
 - **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(EtherCAT 마스터 포트 — 위).
