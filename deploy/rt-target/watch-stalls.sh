@@ -56,11 +56,26 @@ for hw in /sys/class/hwmon/hwmon*; do
 done
 FREQ=/sys/devices/system/cpu/cpu$FIRST_CPU/cpufreq/scaling_cur_freq
 
+# The firmware TPM can bring SMIs on some boards, so every record says whether one was
+# present and whether the kernel's random-number source reads it.
+tpm_line() {
+  local tpms rng
+  tpms=$(ls /sys/class/tpm 2> /dev/null | tr '
+' ' ')
+  rng=$(cat /sys/class/misc/hw_random/rng_current 2> /dev/null || echo none)
+  if [[ -n $tpms ]]; then
+    echo "tpm: on (${tpms% }, hwrng $rng)"
+  else
+    echo "tpm: off (no device, hwrng $rng)"
+  fi
+}
+
 {
   uname -rv
   echo "isolated: $ISOLATED  watch cpu: $WATCH_CPU  smi and clock on cpu: $FIRST_CPU ($SMI_EVENT)"
   echo "mode: $MODE  duration: $DUR  threshold: $THRESHOLD us  cyclictest: $CYCLICTEST on $OTHER_CPUS"
   echo "temperature: ${TEMP:-none}"
+  tpm_line
   swapon --show --noheadings
   date -Is
 } > "$OUT/system.txt"
@@ -101,6 +116,13 @@ if [[ $CYCLICTEST == yes ]]; then
   CYCLIC=$!
 fi
 
+# Puts the stall records on disk once a second from the housekeeping CPU: a power loss
+# loses at most the last second, and the watch loop never waits on the disk, which
+# would leave it blind to the next stall of an SMI burst.
+: > "$OUT/stalls.txt"
+taskset -c "$FIRST_CPU" bash -c 'while sleep 1; do sync -d "$1"; done' _ "$OUT/stalls.txt" &
+SYNCER=$!
+
 python3 - "$WATCH_CPU" "$THRESHOLD" "$SECONDS_TOTAL" "$OUT/stalls.txt" <<'EOF'
 import ctypes, os, sys, time
 cpu, threshold_us, seconds, out = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
@@ -108,9 +130,9 @@ os.sched_setaffinity(0, {cpu})
 ctypes.CDLL(None).mlockall(3)  # MCL_CURRENT | MCL_FUTURE: no page faults inside the loop
 mono = time.monotonic_ns
 threshold = threshold_us * 1000
-# Each stall goes to disk as it happens, so a run cut short by a power loss keeps the
-# ones before it. The write is timed out of the loop: the clock restarts after it.
-with open(out, 'w') as f:
+# Each stall is handed to the kernel as it happens (the syncer puts it on disk within a
+# second). The write is timed out of the loop: the clock restarts after it.
+with open(out, 'a') as f:
     prev = mono()
     end = prev + seconds * 1_000_000_000
     while prev < end:
@@ -118,10 +140,12 @@ with open(out, 'w') as f:
         if now - prev > threshold:
             f.write(f"{now / 1e9:.6f} {(now - prev) // 1000}\n")
             f.flush()
-            os.fsync(f.fileno())
             now = mono()
         prev = now
 EOF
+kill "$SYNCER" 2> /dev/null || true
+wait "$SYNCER" 2> /dev/null || true
+sync -d "$OUT/stalls.txt"
 
 wait "$PERF" || true
 if [[ $CYCLICTEST == yes ]]; then wait "$CYCLIC" || true; fi
