@@ -119,6 +119,8 @@ pub enum FieldSetError {
     Sizing(#[from] SizingError),
     #[error("field set {0} needs protective_m, the protective field drawn for it")]
     NoProtective(u8),
+    #[error("field set {0}: protective_m must be finite and above 0")]
+    Protective(u8),
     #[error(
         "field set {id}: its {protective_m} m protective field stops the robot in time up to \
          {allowed:.3} m/s, below its max_speed_mps {max_speed}"
@@ -179,7 +181,8 @@ impl FieldSetConfig {
     /// that gives those situations a set.
     ///
     /// # Errors
-    /// [`FieldSetError`] for a set declared twice or with a bad speed, a situation given
+    /// [`FieldSetError`] for a set declared twice, with a bad speed or a protective field
+    /// length that is not a positive finite number, a situation given
     /// twice, a situation without a set and no fallback, a fast or curve set without
     /// its threshold, or a threshold that is not a positive finite number.
     pub fn new(
@@ -198,6 +201,14 @@ impl FieldSetConfig {
             }
             if !set.max_speed.is_finite() || set.max_speed < 0.0 {
                 return Err(FieldSetError::MaxSpeed(set.id));
+            }
+            // Checked here, not when sizing: a NaN length compares false against any
+            // speed and would pass as long enough.
+            if spec
+                .protective_m
+                .is_some_and(|m| !(m.is_finite() && m > 0.0))
+            {
+                return Err(FieldSetError::Protective(set.id));
             }
             sets.push(set);
             for &situation in &spec.situations {
@@ -333,16 +344,16 @@ impl FieldSetConfig {
         self.plans.is_some()
     }
 
-    /// The speed a set confirmed by the scanner allows with `warnings` breached (bit `i`
-    /// for warning field `i + 1`). Zero for no set, or for a set this model does not
-    /// declare: its fields are unknown. Without sizing the warning fields do not count
-    /// here; their alarm grades slow the robot instead.
     /// The top speed of a set this model declares.
     fn top_speed_of(&self, reported: Option<u8>) -> Option<f64> {
         let id = reported?;
         self.sets.iter().find(|s| s.id == id).map(|s| s.max_speed)
     }
 
+    /// The speed a set confirmed by the scanner allows with `warnings` breached (bit `i`
+    /// for warning field `i + 1`). Zero for no set, or for a set this model does not
+    /// declare: its fields are unknown. Without sizing the warning fields do not count
+    /// here; their alarm grades slow the robot instead.
     fn max_speed_of(&self, reported: Option<u8>, warnings: u16) -> f64 {
         let Some(index) = reported.and_then(|id| self.sets.iter().position(|s| s.id == id)) else {
             return 0.0;
@@ -454,14 +465,18 @@ impl FieldSetSelector {
 /// `cmd` scaled down until its ground speed is at most `max_speed` (m/s). Every axis is
 /// scaled alike so the path keeps its curvature; a turn on the spot has no ground speed
 /// and passes unchanged.
+///
+/// No allowed speed (zero, negative or NaN: no confirmed set, or a set that allows no
+/// motion) stops every axis, a turn on the spot included. A turning body sweeps the
+/// fields too, and they are not known to cover it.
 #[must_use]
 pub fn cap_ground_speed(cmd: &VelocityCommand, max_speed: f64) -> VelocityCommand {
+    if max_speed.is_nan() || max_speed <= 0.0 {
+        return VelocityCommand::ZERO;
+    }
     let speed = cmd.ground_speed();
     if speed <= max_speed {
         return *cmd;
-    }
-    if max_speed.is_nan() || max_speed <= 0.0 {
-        return VelocityCommand::ZERO;
     }
     cmd.scaled(max_speed / speed)
 }
@@ -659,6 +674,35 @@ mod tests {
         assert_eq!(cap_ground_speed(&cmd, 2.0), cmd);
         assert_eq!(cap_ground_speed(&cmd, 0.0), VelocityCommand::ZERO);
         let spin = VelocityCommand::new(0.0, 0.5);
-        assert_eq!(cap_ground_speed(&spin, 0.0), spin);
+        assert_eq!(
+            cap_ground_speed(&spin, 0.5),
+            spin,
+            "a turn has no ground speed"
+        );
+    }
+
+    #[test]
+    fn a_protective_field_length_must_be_a_positive_finite_number() {
+        for length in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1, 0.0] {
+            let set = FieldSetSpec {
+                protective_m: Some(length),
+                ..spec(0, 0.0, &[Situation::Standing])
+            };
+            assert!(
+                matches!(
+                    FieldSetConfig::new(&[set], None, None, None),
+                    Err(FieldSetError::Protective(0))
+                ),
+                "rejects {length}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_allowed_speed_stops_a_turn_on_the_spot_too() {
+        let spin = VelocityCommand::new(0.0, 1.0);
+        for cap in [0.0, -0.1, f64::NAN] {
+            assert!(cap_ground_speed(&spin, cap).is_stopped(), "cap {cap}");
+        }
     }
 }

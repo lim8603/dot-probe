@@ -712,6 +712,18 @@ debounce_ms = 0",
             ),
             "{err}"
         );
+        // A protective field the model cannot measure is refused before any comparison.
+        for invalid in ["nan", "inf", "-inf", "-0.1", "0.0"] {
+            let model = base.replace("protective_m = 0.75", &format!("protective_m = {invalid}"));
+            let err = ModelConfig::from_toml_str(&model).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::FieldSets(probe_robot::FieldSetError::Protective(1))
+                ),
+                "rejects {invalid}: {err}"
+            );
+        }
         let no_guard = base.replace("speed_guard = \"safety_controller\"", "");
         assert!(
             ModelConfig::from_toml_str(&no_guard).is_err(),
