@@ -162,10 +162,13 @@ catalog! {
     BMS_DISCHARGE_OVERCURRENT = Emergency, Power;
     BMS_PACK_OVERVOLTAGE = Emergency, Power;
     BMS_PACK_UNDERVOLTAGE = Emergency, Power;
-    BMS_CELL_OV_WARNING = Danger, Power;
-    BMS_CELL_UV_WARNING = Danger, Power;
-    BMS_CHARGE_OVERCURRENT = Danger, Power;
-    BMS_CELL_IMBALANCE = Danger, Power;
+    /// Warnings slow the robot; the matching trips stop it until a person resets it.
+    BMS_CELL_OV_WARNING = Warning, Power;
+    BMS_CELL_UV_WARNING = Warning, Power;
+    /// The charge-overcurrent trip.
+    BMS_CHARGE_OVERCURRENT = Emergency, Power;
+    /// The cell-imbalance trip.
+    BMS_CELL_IMBALANCE = Emergency, Power;
     /// Stale BMS data is assumed worst-case.
     BMS_COMMUNICATION_LOST = Danger, Communication;
     BMS_CALIBRATION_INVALID = Warning, Power;
@@ -214,6 +217,10 @@ catalog! {
     /// The search for the first pose ran past its timeout; the robot stays in start-up
     /// and the alarm clears once the pose is found (ADR-011).
     LOCALIZATION_INIT_TIMEOUT = Danger, Localization;
+    /// Charge current approaching its limit, before the trip.
+    BMS_CHARGE_OVERCURRENT_WARNING = Warning, Power;
+    /// Cell voltage spread approaching the imbalance threshold, before the trip.
+    BMS_CELL_IMBALANCE_WARNING = Warning, Power;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

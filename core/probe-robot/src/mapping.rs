@@ -17,7 +17,7 @@ use crate::types::AlarmGrade;
 
 /// BMS fault flags and the alarm each raises. Informational state flags
 /// (`*_FET_OFF`, `BALANCING_ACTIVE`, `PRE_CHARGE_ACTIVE`) raise nothing.
-const BMS_FLAG_ALARMS: [(BmsProtectionFlags, AlarmCode); 19] = [
+const BMS_FLAG_ALARMS: [(BmsProtectionFlags, AlarmCode); 21] = [
     (
         BmsProtectionFlags::THERMAL_RUNAWAY,
         codes::BMS_THERMAL_RUNAWAY,
@@ -81,6 +81,14 @@ const BMS_FLAG_ALARMS: [(BmsProtectionFlags, AlarmCode); 19] = [
     (
         BmsProtectionFlags::CELL_IMBALANCE,
         codes::BMS_CELL_IMBALANCE,
+    ),
+    (
+        BmsProtectionFlags::CHARGE_OVERCURRENT_WARNING,
+        codes::BMS_CHARGE_OVERCURRENT_WARNING,
+    ),
+    (
+        BmsProtectionFlags::CELL_IMBALANCE_WARNING,
+        codes::BMS_CELL_IMBALANCE_WARNING,
     ),
     (
         BmsProtectionFlags::COMMUNICATION_LOST,
@@ -381,29 +389,39 @@ mod tests {
     }
 
     #[test]
-    fn bms_early_warnings_are_danger() {
-        assert_eq!(
-            bms_protection_to_grade(BmsProtectionFlags::CELL_OV_WARNING),
-            Some(AlarmGrade::Danger),
-        );
-        assert_eq!(
-            bms_protection_to_grade(BmsProtectionFlags::CELL_UV_WARNING),
-            Some(AlarmGrade::Danger),
-        );
+    fn bms_early_warnings_slow_the_robot() {
+        for warning in [
+            BmsProtectionFlags::CELL_OV_WARNING,
+            BmsProtectionFlags::CELL_UV_WARNING,
+            BmsProtectionFlags::CHARGE_OVERCURRENT_WARNING,
+            BmsProtectionFlags::CELL_IMBALANCE_WARNING,
+        ] {
+            assert_eq!(
+                bms_protection_to_grade(warning),
+                Some(AlarmGrade::Warning),
+                "{warning:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bms_trips_wait_for_a_person() {
+        for trip in [
+            BmsProtectionFlags::CHARGE_OVERCURRENT,
+            BmsProtectionFlags::CELL_IMBALANCE,
+        ] {
+            assert_eq!(
+                bms_protection_to_grade(trip),
+                Some(AlarmGrade::Emergency),
+                "{trip:?}"
+            );
+        }
     }
 
     #[test]
     fn bms_communication_lost_is_danger() {
         assert_eq!(
             bms_protection_to_grade(BmsProtectionFlags::COMMUNICATION_LOST),
-            Some(AlarmGrade::Danger),
-        );
-    }
-
-    #[test]
-    fn bms_cell_imbalance_is_danger() {
-        assert_eq!(
-            bms_protection_to_grade(BmsProtectionFlags::CELL_IMBALANCE),
             Some(AlarmGrade::Danger),
         );
     }

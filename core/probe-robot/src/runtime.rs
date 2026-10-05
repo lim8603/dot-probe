@@ -1363,14 +1363,14 @@ mod tests {
         });
         assert_eq!(alarm_events(&events).len(), 1);
 
-        safety.raise(codes::BMS_CELL_IMBALANCE); // Danger as well
+        safety.raise(codes::BMS_CELL_UV_WARNING); // Warning as well
         events.clear();
         rt.tick_into(100, MotionEnvelope::UNRESTRICTED, &safety, |e| {
             events.push(e);
         });
         assert_eq!(
             alarm_events(&events),
-            vec!["AlarmRaised { code: BMS_CELL_IMBALANCE, grade: Danger }"]
+            vec!["AlarmRaised { code: BMS_CELL_UV_WARNING, grade: Warning }"]
         );
     }
 

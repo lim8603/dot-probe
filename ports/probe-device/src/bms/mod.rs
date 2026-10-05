@@ -237,9 +237,9 @@ mod tests {
 
     #[test]
     fn protection_flag_count() {
-        // 23 flags total; ALL_BITS occupies the lowest 23 bits.
-        assert_eq!(BmsProtectionFlags::all().bits(), (1 << 23) - 1);
-        assert_eq!(BmsProtectionFlags::all().bits().count_ones(), 23);
+        // 25 flags total; ALL_BITS occupies the lowest 25 bits.
+        assert_eq!(BmsProtectionFlags::all().bits(), (1 << 25) - 1);
+        assert_eq!(BmsProtectionFlags::all().bits().count_ones(), 25);
     }
 
     #[test]
