@@ -39,6 +39,16 @@ use crate::device_info::DeviceInfo;
 /// | [`E_STOP`](ProtectiveStopCapability::E_STOP) | `emergency_stop_active()` meaningful |
 /// | [`ZONE_MONITORING`](ProtectiveStopCapability::ZONE_MONITORING) | `is_zone_violated()` meaningful |
 /// | [`MUTING`](ProtectiveStopCapability::MUTING) | Zone muting supported (driver-internal control) |
+/// | [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS) | `select_field_set()` / `active_field_set()` meaningful |
+///
+/// # Field sets
+///
+/// A safety scanner keeps its fields in sets; the robot picks the set for its
+/// situation and reads which fields are breached. The set is
+/// a number the device (or the safety controller in front of several scanners)
+/// understands. A request is sent on the driver's next write; the device confirms
+/// it through `active_field_set()`, and only a confirmed set may be relied on.
+/// See ADR-079.
 pub trait ProtectiveStopPort: DeviceInfo {
     /// Returns the capability flags declared by this driver.
     fn capabilities(&self) -> ProtectiveStopCapability;
@@ -62,4 +72,23 @@ pub trait ProtectiveStopPort: DeviceInfo {
     /// [`ZONE_MONITORING`](ProtectiveStopCapability::ZONE_MONITORING).
     /// Drivers without zone monitoring MUST return `false` for all zones.
     fn is_zone_violated(&self, zone: SafetyZone) -> bool;
+
+    /// The breached warning fields, bit `i` for warning field `i + 1`; field 1 is
+    /// the nearest to the robot. A device with one warning field reports it as
+    /// field 1, which is what this default does.
+    fn warning_fields_violated(&self) -> u16 {
+        u16::from(self.is_zone_violated(SafetyZone::Warning))
+    }
+
+    /// The field set the device reports active, `None` when it has not confirmed
+    /// one or has no sets.
+    fn active_field_set(&self) -> Option<u8> {
+        None
+    }
+
+    /// Asks for field set `set`, sent on the next write. A driver without
+    /// [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS) ignores it.
+    fn select_field_set(&mut self, set: u8) {
+        let _ = set;
+    }
 }

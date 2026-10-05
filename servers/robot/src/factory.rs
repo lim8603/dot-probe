@@ -16,7 +16,7 @@ use probe_navigation::{NavigationPort, StubNavigation};
 use probe_perception::{PerceptionPort, StubPerception};
 use probe_robot::Pose;
 use probe_runtime::attachment_runtime::AttachmentRuntime;
-use probe_runtime::config::{AlgoChoice, AttachmentSection, DeviceSection};
+use probe_runtime::config::{AlgoChoice, AttachmentSection, DeviceSection, SimulationLevel};
 
 #[cfg(feature = "virtual")]
 use probe_device::Connectable;
@@ -36,6 +36,8 @@ pub enum FactoryError {
         kind: String,
         feature: &'static str,
     },
+    /// The model asks for something that is not implemented yet.
+    NotImplemented(&'static str),
 }
 
 impl fmt::Display for FactoryError {
@@ -52,6 +54,7 @@ impl fmt::Display for FactoryError {
                 f,
                 "{slot} type '{kind}' requires the '{feature}' feature (not compiled in)"
             ),
+            Self::NotImplemented(what) => write!(f, "not implemented yet: {what}"),
         }
     }
 }
@@ -77,6 +80,26 @@ fn float_param(
 ///
 /// # Errors
 /// [`FactoryError`] if the selector is unknown or its feature is disabled.
+/// The localization a model runs: the simulated one for a robot simulated down to its
+/// localization, else the configured algorithm (ADR-011).
+///
+/// # Errors
+/// [`FactoryError::NotImplemented`] for sensor-level simulation, which has no simulated
+/// scanner yet; otherwise as [`build_localization`].
+pub fn localization_for(
+    choice: &AlgoChoice,
+    simulation: Option<SimulationLevel>,
+) -> Result<Box<dyn LocalizationPort>, FactoryError> {
+    match simulation {
+        Some(SimulationLevel::Localization) => Ok(Box::new(StubLocalization::new(Pose::ORIGIN))),
+        Some(SimulationLevel::Sensor) => Err(FactoryError::NotImplemented(
+            "sensor-level simulation: no simulated scanner feeds the localization yet; \
+             use [simulation] level = \"localization\"",
+        )),
+        None => build_localization(choice),
+    }
+}
+
 pub fn build_localization(choice: &AlgoChoice) -> Result<Box<dyn LocalizationPort>, FactoryError> {
     match choice.kind.as_str() {
         "stub" => Ok(Box::new(StubLocalization::new(Pose::ORIGIN))),
@@ -243,7 +266,20 @@ mod tests {
         AlgoChoice {
             kind: kind.to_string(),
             source: None,
+            initial_pose_timeout_s: None,
         }
+    }
+
+    #[test]
+    fn a_simulated_localization_replaces_the_configured_one() {
+        let simulated =
+            localization_for(&choice("reflector"), Some(SimulationLevel::Localization)).unwrap();
+        assert_eq!(simulated.name(), "StubLocalization");
+        let err = localization_for(&choice("reflector"), Some(SimulationLevel::Sensor))
+            .err()
+            .expect("sensor-level simulation is refused");
+        assert!(err.to_string().contains("not implemented yet"), "{err}");
+        assert!(localization_for(&choice("stub"), None).is_ok());
     }
 
     #[test]

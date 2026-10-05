@@ -26,9 +26,9 @@ use std::thread::{self, JoinHandle};
 use assert_no_alloc::{assert_no_alloc, permit_alloc};
 
 use probe_robot::safety::SafetyMonitor;
-use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus};
+use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use probe_robot::{
-    ActiveAlarms, AlarmFilter, AlarmTable, ChargeProgressConfig, ChargeProgressMonitor,
+    ActiveAlarms, AlarmCode, AlarmFilter, AlarmTable, ChargeProgressConfig, ChargeProgressMonitor,
     HealthDemand, MotionEnvelope, PowerEnvelope, PowerEnvelopeConfig, SocThresholds,
 };
 
@@ -97,19 +97,76 @@ pub struct SafetyInputs {
     estop_requests: std::sync::atomic::AtomicU64,
     estop_cleared_through: std::sync::atomic::AtomicU64,
     estop_clears: std::sync::atomic::AtomicU64,
+    /// Devices whose silence raises an alarm, registered once each after start-up.
+    watched: [std::sync::OnceLock<WatchedDevice>; MAX_WATCHED_DEVICES],
+    fields: crate::exchange::BroadcastHandle<ProtectiveFieldStatus>,
+    /// The field set the control loop asks the safety scanner for: [`NO_FIELD_SET`] or
+    /// the set number. Written by the control loop, read by the scanner's device thread.
+    requested_field_set: std::sync::atomic::AtomicU16,
+}
+
+/// [`SafetyInputs`]' requested field set before the control loop has asked for one.
+const NO_FIELD_SET: u16 = u16::MAX;
+
+/// How many devices the safety thread can watch for silence.
+pub const MAX_WATCHED_DEVICES: usize = 8;
+
+/// A device the safety thread watches: when its heartbeat stops for `stale_ms`, the
+/// values it published are no longer the device's and `code` is raised.
+#[derive(Debug, Clone)]
+pub struct WatchedDevice {
+    pub code: AlarmCode,
+    pub heartbeat: Heartbeat,
+    pub stale_ms: u32,
 }
 
 /// The writing ends of a [`SafetyInputs`]: whoever holds them publishes the
 /// battery and contactor snapshots. Wait-free, no lock.
+///
+/// Each end has one writer. A BMS or contactor device takes its end out
+/// ([`Self::take_battery`], [`Self::take_contactor`]); publishing through a taken end
+/// here does nothing, so a simulated level cannot overwrite a device's frames.
 pub struct SafetyFeeds {
-    battery: crate::exchange::BroadcastWriter<BatteryStatus>,
-    contactor: crate::exchange::BroadcastWriter<ContactorBankStatus>,
+    battery: Option<crate::exchange::BroadcastWriter<BatteryStatus>>,
+    contactor: Option<crate::exchange::BroadcastWriter<ContactorBankStatus>>,
+    fields: Option<crate::exchange::BroadcastWriter<ProtectiveFieldStatus>>,
+}
+
+/// The battery end of [`SafetyFeeds`], held by a BMS device thread.
+pub struct BatteryFeed(crate::exchange::BroadcastWriter<BatteryStatus>);
+
+impl BatteryFeed {
+    /// Publish a battery snapshot converted from a BMS frame.
+    pub fn publish(&mut self, status: BatteryStatus) {
+        self.0.publish(status);
+    }
+}
+
+/// The field end of [`SafetyFeeds`], held by a protective-stop device thread.
+pub struct FieldFeed(crate::exchange::BroadcastWriter<ProtectiveFieldStatus>);
+
+impl FieldFeed {
+    /// Publish what the protective-stop device last reported.
+    pub fn publish(&mut self, status: ProtectiveFieldStatus) {
+        self.0.publish(status);
+    }
+}
+
+/// The contactor end of [`SafetyFeeds`], held by a contactor device thread.
+pub struct ContactorFeed(crate::exchange::BroadcastWriter<ContactorBankStatus>);
+
+impl ContactorFeed {
+    /// Publish a contactor bank snapshot converted from a controller frame.
+    pub fn publish(&mut self, status: ContactorBankStatus) {
+        self.0.publish(status);
+    }
 }
 
 /// The safety loop's own read slots.
 pub(crate) struct SafetyReaders {
     battery: crate::exchange::Subscriber<BatteryStatus>,
     contactor: crate::exchange::Subscriber<ContactorBankStatus>,
+    fields: crate::exchange::Subscriber<ProtectiveFieldStatus>,
 }
 
 /// Reader slots each input keeps beside its peek slot: the safety loop's.
@@ -126,6 +183,7 @@ impl SafetyInputs {
         let battery =
             crate::exchange::broadcast(battery_status_from_scalar(initial_battery), INPUT_READERS);
         let contactor = crate::exchange::broadcast(ContactorBankStatus::UNKNOWN, INPUT_READERS);
+        let fields = crate::exchange::broadcast(ProtectiveFieldStatus::UNKNOWN, INPUT_READERS);
         (
             Self {
                 battery: battery.handle(),
@@ -133,9 +191,29 @@ impl SafetyInputs {
                 estop_requests: std::sync::atomic::AtomicU64::new(0),
                 estop_cleared_through: std::sync::atomic::AtomicU64::new(0),
                 estop_clears: std::sync::atomic::AtomicU64::new(0),
+                watched: std::array::from_fn(|_| std::sync::OnceLock::new()),
+                fields: fields.handle(),
+                requested_field_set: std::sync::atomic::AtomicU16::new(NO_FIELD_SET),
             },
-            SafetyFeeds { battery, contactor },
+            SafetyFeeds {
+                battery: Some(battery),
+                contactor: Some(contactor),
+                fields: Some(fields),
+            },
         )
+    }
+
+    /// Watches a device for silence. Returns `false` when every slot is taken.
+    pub fn watch_device(&self, device: WatchedDevice) -> bool {
+        let mut device = Some(device);
+        for slot in &self.watched {
+            if let Some(d) = device.take()
+                && let Err(d) = slot.set(d)
+            {
+                device = Some(d);
+            }
+        }
+        device.is_none()
     }
 
     /// The safety loop's read slots, or `None` if they are already taken.
@@ -143,7 +221,33 @@ impl SafetyInputs {
         Some(SafetyReaders {
             battery: self.battery.subscribe()?,
             contactor: self.contactor.subscribe()?,
+            fields: self.fields.subscribe()?,
         })
+    }
+
+    /// Read the latest protective-stop device report once.
+    #[must_use]
+    pub fn field_status(&self) -> ProtectiveFieldStatus {
+        self.fields.peek()
+    }
+
+    /// Asks the safety scanner for field set `set` (`None` asks for nothing).
+    /// Wait-free; the control loop writes it every tick.
+    pub fn request_field_set(&self, set: Option<u8>) {
+        self.requested_field_set.store(
+            set.map_or(NO_FIELD_SET, u16::from),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+
+    /// The field set the control loop last asked for.
+    #[must_use]
+    pub fn requested_field_set(&self) -> Option<u8> {
+        u8::try_from(
+            self.requested_field_set
+                .load(std::sync::atomic::Ordering::Acquire),
+        )
+        .ok()
     }
 
     /// Read the latest published battery snapshot once.
@@ -212,17 +316,65 @@ impl SafetyInputs {
     }
 }
 
+/// The safety loop's memory of each watched device: the last heartbeat it saw and when.
+struct DeviceWatch {
+    seen: [(u64, u64); MAX_WATCHED_DEVICES],
+}
+
+impl DeviceWatch {
+    fn new() -> Self {
+        Self {
+            seen: [(u64::MAX, 0); MAX_WATCHED_DEVICES],
+        }
+    }
+
+    /// Raises the code of every watched device whose heartbeat has not moved for its
+    /// stale time. A device that never beat counts from the first look.
+    fn check(&mut self, inputs: &SafetyInputs, now_ms: u64, raw: &mut ActiveAlarms) {
+        for (slot, seen) in inputs.watched.iter().zip(self.seen.iter_mut()) {
+            let Some(device) = slot.get() else { continue };
+            let count = device.heartbeat.count();
+            if count != seen.0 {
+                *seen = (count, now_ms);
+            } else if now_ms.saturating_sub(seen.1) > u64::from(device.stale_ms) {
+                raw.raise(device.code);
+            }
+        }
+    }
+}
+
 impl SafetyFeeds {
     /// Publish a new battery snapshot, typically converted from a fresh `BMS`
-    /// telemetry frame via `BatteryStatus::from(&bms_telemetry)`.
+    /// telemetry frame via `BatteryStatus::from(&bms_telemetry)`. Does nothing once
+    /// the battery end was taken.
     pub fn set_battery_status(&mut self, status: BatteryStatus) {
-        self.battery.publish(status);
+        if let Some(battery) = &mut self.battery {
+            battery.publish(status);
+        }
     }
 
     /// Publish a new contactor bank snapshot, typically converted via
-    /// `ContactorBankStatus::from(&contactor_telemetry)`.
+    /// `ContactorBankStatus::from(&contactor_telemetry)`. Does nothing once the
+    /// contactor end was taken.
     pub fn set_contactor_status(&mut self, status: ContactorBankStatus) {
-        self.contactor.publish(status);
+        if let Some(contactor) = &mut self.contactor {
+            contactor.publish(status);
+        }
+    }
+
+    /// Takes the battery end out for a BMS device; `None` if already taken.
+    pub fn take_battery(&mut self) -> Option<BatteryFeed> {
+        self.battery.take().map(BatteryFeed)
+    }
+
+    /// Takes the contactor end out for a contactor device; `None` if already taken.
+    pub fn take_contactor(&mut self) -> Option<ContactorFeed> {
+        self.contactor.take().map(ContactorFeed)
+    }
+
+    /// Takes the field end out for a protective-stop device; `None` if already taken.
+    pub fn take_fields(&mut self) -> Option<FieldFeed> {
+        self.fields.take().map(FieldFeed)
     }
 
     /// Scalar setter — publishes a [`BatteryStatus::UNKNOWN`]-derived frame
@@ -244,6 +396,10 @@ impl SafetyReaders {
 
     fn contactor_status(&mut self) -> ContactorBankStatus {
         self.contactor.read()
+    }
+
+    fn field_status(&mut self) -> ProtectiveFieldStatus {
+        self.fields.read()
     }
 }
 
@@ -491,6 +647,7 @@ fn safety_loop(
     let mut charge_progress = ChargeProgressMonitor::new(config.charge_progress);
     let soc_thresholds = config.soc_thresholds;
     let mut filter = AlarmFilter::new();
+    let mut devices = DeviceWatch::new();
     let epoch = std::time::Instant::now();
 
     tracing::info!("SafetyThread started (interval={}ms)", config.interval_ms);
@@ -509,6 +666,7 @@ fn safety_loop(
             // produces the same worst-wins Emergency without any sync.
             let battery = readers.battery_status();
             let contactor = readers.contactor_status();
+            let fields = readers.field_status();
             // The count before the flag: see `SafetyInputs::clear_estop`.
             let estop_clears = inputs.estop_clears();
             let estop = inputs.is_estop_requested();
@@ -516,6 +674,7 @@ fn safety_loop(
             // Every source raises its codes; nothing grades on its own.
             let mut raw = ActiveAlarms::NONE;
             monitor.check_alarms(&battery, &contactor, estop, &mut raw);
+            probe_robot::raise_field_alarms(&fields, &mut raw);
             let envelope = power_envelope.compute(&battery);
             let progress_fault = charge_progress.update(&battery);
             if let Some(fault) = progress_fault {
@@ -531,6 +690,8 @@ fn safety_loop(
             // Lossless: u64 milliseconds outlast any uptime.
             #[allow(clippy::cast_possible_truncation)]
             let now_ms = started.duration_since(epoch).as_millis() as u64;
+            // A silent device's last values are not the device's: its code pauses.
+            devices.check(inputs, now_ms, &mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
             let final_alarm = config.alarm_table.worst(&alarms);
             if let Some(brake) = &brake {
@@ -563,6 +724,8 @@ fn safety_loop(
                 estop_clears,
                 alarms,
                 representative: config.alarm_table.representative(&alarms),
+                field_set: fields.active_set,
+                field_warnings: fields.warnings,
             });
         });
 

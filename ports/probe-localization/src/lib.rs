@@ -118,7 +118,19 @@ pub trait LocalizationPort: Send + Sync {
 
     /// Reset the algorithm state (e.g., after teleportation or relocalization).
     fn reset(&mut self, pose: Pose);
+
+    /// How long the search for the first pose may take before it counts as a failure.
+    ///
+    /// Like loading a map, this depends on the algorithm and its map, so the algorithm
+    /// says. Until then the robot is starting up, not faulted (ADR-011). A model may
+    /// override it.
+    fn initial_pose_timeout(&self) -> std::time::Duration {
+        DEFAULT_INITIAL_POSE_TIMEOUT
+    }
 }
+
+/// [`LocalizationPort::initial_pose_timeout`] for an algorithm that does not say.
+pub const DEFAULT_INITIAL_POSE_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(3);
 
 // ── Stub implementation ───────────────────────────────────────────────
 

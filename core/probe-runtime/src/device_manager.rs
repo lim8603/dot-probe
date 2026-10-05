@@ -13,7 +13,7 @@ use probe_device::{Connectable, DeviceDriver};
 
 use crate::device_task::{
     DeviceState, DeviceTaskConfig, DeviceTaskHandle, SensorUpdateTaskConfig,
-    SensorUpdateTaskHandle, spawn_connectable, spawn_relay,
+    SensorUpdateTaskHandle, spawn_connectable, spawn_publishing, spawn_relay,
 };
 use crate::thread::ShutdownSignal;
 
@@ -73,6 +73,25 @@ impl DeviceManager {
         let handle = spawn_connectable(driver, config, self.shutdown.clone());
         self.device_tasks.push(handle);
         self.device_tasks.len() - 1
+    }
+
+    /// [`add_connectable`](Self::add_connectable) for a driver whose type is known, with
+    /// `publish` called on the device thread after every successful cycle; what it stages
+    /// on the driver goes out with the next write.
+    pub fn add_publishing<D, F>(&mut self, driver: D, config: DeviceTaskConfig, publish: F) -> usize
+    where
+        D: Connectable + Send + 'static,
+        F: FnMut(&mut D) + Send + 'static,
+    {
+        let handle = spawn_publishing(driver, config, self.shutdown.clone(), publish);
+        self.device_tasks.push(handle);
+        self.device_tasks.len() - 1
+    }
+
+    /// The heartbeat of the device task at `index`, which beats once per good cycle.
+    #[must_use]
+    pub fn device_heartbeat(&self, index: usize) -> Option<crate::thread::Heartbeat> {
+        self.device_tasks.get(index).map(|t| t.heartbeat().clone())
     }
 
     /// Spawns a sensor update task thread for a relay device.

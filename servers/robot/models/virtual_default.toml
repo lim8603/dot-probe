@@ -26,8 +26,15 @@ control_interval_ms = 20
 # grade = "Danger"           # Caution | Warning | Danger | Emergency | Critical
 # debounce_ms = 200
 
+# A simulated robot (ADR-011). "localization" simulates the pose itself: it is
+# always found and the localization algorithm below does not run. "sensor" would
+# run that algorithm on simulated sensors; no simulated scanner exists yet.
+[simulation]
+level = "localization"
+
 [algorithms.localization]
 type = "reflector"          # builtin reflector strategy (feature = "reflector")
+# initial_pose_timeout_s = 180   # overrides the algorithm's own first-pose timeout
 
 [algorithms.navigation]
 type = "stub"               # mppi assembly is a follow-up (complex constructor)

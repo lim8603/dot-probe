@@ -340,7 +340,63 @@ pub fn spawn_connectable(
         .name(format!("device-{}", config.device_id))
         .spawn(move || {
             crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, &sd);
-            device_task_loop(driver, &config, &sd, &hb, &ss, &ac);
+            let mut driver = driver;
+            device_task_loop(&mut *driver, &config, &sd, &hb, &ss, &ac, &mut |_| {});
+        })
+        .expect("failed to spawn device task thread");
+
+    DeviceTaskHandle {
+        device_id,
+        shared_state,
+        heartbeat,
+        auto_connect,
+        join_handle: Some(join_handle),
+    }
+}
+
+/// [`spawn_connectable`] for a driver whose type the caller knows, with `publish`
+/// called after every successful read and write on the device thread.
+///
+/// This is how a device's values leave its thread and commands reach it: `publish`
+/// copies what the safety thread needs into a wait-free channel, and may stage a
+/// command (a field set to select) that the next cycle's write sends. The heartbeat
+/// still beats once per good cycle, so a reader can tell a silent device from a quiet
+/// one. See ADR-079.
+///
+/// # Panics
+///
+/// Panics if the OS thread cannot be spawned.
+#[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
+)]
+pub fn spawn_publishing<D, F>(
+    driver: D,
+    config: DeviceTaskConfig,
+    shutdown: ShutdownSignal,
+    mut publish: F,
+) -> DeviceTaskHandle
+where
+    D: Connectable + Send + 'static,
+    F: FnMut(&mut D) + Send + 'static,
+{
+    let heartbeat = Heartbeat::new();
+    let shared_state = SharedDeviceState::new();
+    let auto_connect = Arc::new(AtomicBool::new(config.auto_connect));
+
+    let hb = heartbeat.clone();
+    let ss = shared_state.clone();
+    let ac = auto_connect.clone();
+    let sd = shutdown;
+    let device_id = config.device_id.clone();
+
+    let join_handle = std::thread::Builder::new()
+        .name(format!("device-{}", config.device_id))
+        .spawn(move || {
+            crate::realtime::enter_or_stop(crate::realtime::ThreadClass::DeviceIo, &sd);
+            let mut driver = driver;
+            device_task_loop(&mut driver, &config, &sd, &hb, &ss, &ac, &mut publish);
         })
         .expect("failed to spawn device task thread");
 
@@ -355,8 +411,8 @@ pub fn spawn_connectable(
 
 /// Disconnect with logging. Does NOT call reset — disconnect and reset
 /// are separate concerns.
-fn graceful_disconnect(
-    driver: &mut Box<dyn Connectable + Send>,
+fn graceful_disconnect<D: Connectable + ?Sized>(
+    driver: &mut D,
     device_id: &str,
     timeout: Duration,
 ) {
@@ -371,7 +427,7 @@ fn graceful_disconnect(
 
 /// Attempt reset as a last resort before entering error state.
 /// Returns `true` if reset succeeded (caller should retry).
-fn try_reset(driver: &mut Box<dyn Connectable + Send>, device_id: &str) -> bool {
+fn try_reset<D: Connectable + ?Sized>(driver: &mut D, device_id: &str) -> bool {
     tracing::warn!(device = %device_id, "attempting reset before error state");
     match driver.reset() {
         Ok(()) => {
@@ -393,13 +449,14 @@ fn try_reset(driver: &mut Box<dyn Connectable + Send>, device_id: &str) -> bool 
     clippy::disallowed_methods,
     reason = "connect / retry back-off sleeps on the recovery path; P7 splits connection management off the cyclic I/O"
 )]
-fn device_task_loop(
-    mut driver: Box<dyn Connectable + Send>,
+fn device_task_loop<D: Connectable + ?Sized>(
+    driver: &mut D,
     config: &DeviceTaskConfig,
     shutdown: &ShutdownSignal,
     heartbeat: &Heartbeat,
     state: &SharedDeviceState,
     auto_connect: &AtomicBool,
+    publish: &mut dyn FnMut(&mut D),
 ) {
     let mut timer = TickTimer::from_ms(config.cycle_interval_ms);
     let connect_timeout = Duration::from_millis(config.reconnect.connect_timeout_ms);
@@ -439,7 +496,7 @@ fn device_task_loop(
                     );
 
                     if connect_failures >= config.reconnect.max_connect_retries {
-                        if !reset_attempted && try_reset(&mut driver, &config.device_id) {
+                        if !reset_attempted && try_reset(driver, &config.device_id) {
                             reset_attempted = true;
                             connect_failures = 0;
                             state.set(DeviceState::Disconnected);
@@ -475,10 +532,11 @@ fn device_task_loop(
 
         if cycle_ok {
             cycle_failures = 0;
+            publish(driver);
             heartbeat.beat();
             timer.wait(started);
         } else {
-            graceful_disconnect(&mut driver, &config.device_id, disconnect_timeout);
+            graceful_disconnect(driver, &config.device_id, disconnect_timeout);
             cycle_failures += 1;
             tracing::warn!(
                 device = %config.device_id,
@@ -488,7 +546,7 @@ fn device_task_loop(
             );
 
             if cycle_failures >= config.reconnect.max_cycle_failures {
-                if !reset_attempted && try_reset(&mut driver, &config.device_id) {
+                if !reset_attempted && try_reset(driver, &config.device_id) {
                     reset_attempted = true;
                     cycle_failures = 0;
                     state.set(DeviceState::Disconnected);
@@ -505,17 +563,31 @@ fn device_task_loop(
         }
     }
 
-    // ── Error idle: wait for external shutdown ──
+    wind_down(driver, config, shutdown, state, disconnect_timeout);
+}
+
+/// After the cycle loop: an errored device idles until shutdown, then the driver is
+/// disconnected.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an errored device idles off the cyclic path until shutdown; P7 splits connection management off the cyclic I/O"
+)]
+fn wind_down<D: Connectable + ?Sized>(
+    driver: &mut D,
+    config: &DeviceTaskConfig,
+    shutdown: &ShutdownSignal,
+    state: &SharedDeviceState,
+    disconnect_timeout: Duration,
+) {
     if state.get() == DeviceState::Error {
         while !shutdown.is_triggered() {
             std::thread::sleep(Duration::from_millis(config.reconnect.retry_interval_ms));
         }
     }
 
-    // ── Cleanup ──
     state.set(DeviceState::ShuttingDown);
     if driver.is_connected() {
-        graceful_disconnect(&mut driver, &config.device_id, disconnect_timeout);
+        graceful_disconnect(driver, &config.device_id, disconnect_timeout);
     }
     tracing::info!(device = %config.device_id, "device task stopped");
 }

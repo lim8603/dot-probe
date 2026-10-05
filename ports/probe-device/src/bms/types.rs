@@ -243,10 +243,13 @@ impl std::ops::Sub for BmsCapability {
 
 /// Active protection / state flags reported by the BMS.
 ///
-/// 23 flags grouped into 6 logical categories:
-/// **Cell voltage** (4), **Pack voltage** (2), **Current** (3),
+/// 25 flags grouped into 6 logical categories:
+/// **Cell voltage** (4), **Pack voltage** (2), **Current** (4),
 /// **Temperature** (4), **State** (4 — FET / balance / pre-charge),
-/// **Diagnostic** (6).
+/// **Diagnostic** (7).
+///
+/// A source that warns before it trips reports the two apart: the warning slows the
+/// robot, the trip stops it until a person resets it (ADR-079 Amendment 2).
 ///
 /// State flags (`*_FET_OFF`, `BALANCING_ACTIVE`, `PRE_CHARGE_ACTIVE`)
 /// are *not* faults — they describe normal operating conditions.
@@ -313,6 +316,13 @@ impl BmsProtectionFlags {
     /// One or more cell voltage / temperature sensors are disconnected or shorted.
     pub const SENSOR_FAULT: Self = Self(1 << 22);
 
+    // ── Early warnings added after the groups above (bits 23+) ──
+    /// Early warning — charge current approaching its limit (no trip yet). Current group.
+    pub const CHARGE_OVERCURRENT_WARNING: Self = Self(1 << 23);
+    /// Early warning — cell voltage spread approaching the imbalance threshold (no trip
+    /// yet). Diagnostic group.
+    pub const CELL_IMBALANCE_WARNING: Self = Self(1 << 24);
+
     // ── Group masks ──
 
     /// All cell-voltage related flags (group 1).
@@ -320,18 +330,18 @@ impl BmsProtectionFlags {
     /// All pack-voltage related flags (group 2).
     pub const GROUP_PACK_VOLTAGE: Self = Self(0x30);
     /// All current related flags (group 3).
-    pub const GROUP_CURRENT: Self = Self(0x1C0);
+    pub const GROUP_CURRENT: Self = Self(0x80_01C0);
     /// All temperature related flags (group 4).
     pub const GROUP_TEMPERATURE: Self = Self(0x1E00);
     /// All state related flags (group 5 — informational, not faults).
     pub const GROUP_STATE: Self = Self(0x1_E000);
     /// All diagnostic related flags (group 6).
-    pub const GROUP_DIAGNOSTIC: Self = Self(0x7E_0000);
+    pub const GROUP_DIAGNOSTIC: Self = Self(0x17E_0000);
 
     /// All real faults across groups 1–4 and 6 (excludes informational state).
-    pub const ALL_FAULTS: Self = Self(0x7E_1FFF);
+    pub const ALL_FAULTS: Self = Self(0x1FE_1FFF);
 
-    const ALL_BITS: u32 = (1 << 23) - 1;
+    const ALL_BITS: u32 = (1 << 25) - 1;
 
     /// No flags set.
     #[must_use]
@@ -339,7 +349,7 @@ impl BmsProtectionFlags {
         Self(0)
     }
 
-    /// All 23 flags set.
+    /// All 25 flags set.
     #[must_use]
     pub const fn all() -> Self {
         Self(Self::ALL_BITS)

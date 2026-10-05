@@ -11,7 +11,7 @@ the main clone writes its handling, and never after.
 Review clone (remote `main` = the main clone folder):
   python .cowork/tools/review.py sync
   python .cowork/tools/review.py finish --model "<model name>" [--advance [<commit>]]
-Main clone (SessionStart hook or by hand):
+Main clone (SessionStart hook or by hand), on develop only:
   python .cowork/tools/review.py pull
 
 A request is open until some report names its id; a report is handled once it carries a
@@ -191,6 +191,12 @@ def cmd_finish(args):
 
 
 def cmd_pull(args):
+    # Reports belong on develop, next to the handling the main session writes. Picked onto a
+    # task branch (a worktree session), they come back as an add/add conflict at its merge.
+    branch = git("branch", "--show-current", check=False)
+    if branch != "develop":
+        print(f"review pull: skipped on branch `{branch or 'detached HEAD'}` - reports are imported on develop only")
+        return
     here = git("rev-parse", "--show-toplevel")
     clone = os.environ.get("PROBE_REVIEW_CLONE") or os.path.join(os.path.dirname(here), "dot-probe-review")
     if not os.path.isdir(clone) or os.path.samefile(clone, here):

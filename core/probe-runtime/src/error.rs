@@ -19,4 +19,8 @@ pub enum RuntimeError {
 
     #[error("robot error: {0}")]
     Robot(#[from] probe_robot::RobotError),
+
+    /// A device could not be wired to the safety thread.
+    #[error("device feed: {0}")]
+    DeviceFeed(String),
 }

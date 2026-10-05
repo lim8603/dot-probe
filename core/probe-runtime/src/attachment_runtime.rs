@@ -43,10 +43,11 @@ use probe_attachment::{AttachmentError, AttachmentState, AttachmentType, LiftMot
 use probe_profile::{ControlProfile, ProfileFamily};
 
 use crate::control_runtime::{ControlRuntime, RuntimeMode};
+use crate::control_thread::DutySample;
 use crate::error::RuntimeError;
 use crate::teleop::{AttachmentAction, TeleopInterlock};
 use crate::teleop_interlock::AttachmentSnapshot;
-use crate::thread::{Heartbeat, ShutdownSignal, TickTimer};
+use crate::thread::{Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
 
 // ── AttachmentProfile ────────────────────────────────────────────────────
 
@@ -402,6 +403,12 @@ impl AttachmentRuntimeHandle {
         self.mode.get()
     }
 
+    /// The published mode itself, for a reader that outlives a borrow of this handle.
+    #[must_use]
+    pub fn shared_mode(&self) -> SharedRuntimeMode {
+        self.mode.clone()
+    }
+
     /// Heartbeat counter, advanced once per cycle.
     #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {
@@ -436,6 +443,32 @@ impl AttachmentRuntimeHandle {
     }
 }
 
+// ── Robot stop ───────────────────────────────────────────────────────────
+
+/// The robot's stop as an attachment the robot drives follows it: stopped at once
+/// with the robot and released with it (ADR-079 Amendment 2).
+///
+/// The safety thread's stop grade is the fast signal; the robot's latched E-Stop
+/// holds the attachment until a person clears the robot, since the grade alone drops
+/// as soon as its cause does.
+#[derive(Clone)]
+pub struct RobotStop {
+    health: SharedHealth,
+    duty: tokio::sync::watch::Receiver<DutySample>,
+}
+
+impl RobotStop {
+    #[must_use]
+    pub fn new(health: SharedHealth, duty: tokio::sync::watch::Receiver<DutySample>) -> Self {
+        Self { health, duty }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.health.snapshot().is_full_stop()
+            || self.duty.borrow().fault == probe_robot::RobotFaultState::EmergencyStop
+    }
+}
+
 // ── spawn ────────────────────────────────────────────────────────────────
 
 /// Spawns the attachment sub-runtime as a tokio task.
@@ -453,6 +486,7 @@ pub fn spawn(
     interlock: Box<dyn TeleopInterlock + Send>,
     config: AttachmentRuntimeConfig,
     shutdown: ShutdownSignal,
+    robot: Option<RobotStop>,
 ) -> AttachmentRuntimeHandle {
     let heartbeat = Heartbeat::new();
     let mode = SharedRuntimeMode::new();
@@ -462,7 +496,7 @@ pub fn spawn(
     let hb = heartbeat.clone();
     let ms = mode.clone();
     let join = tokio::spawn(attachment_loop(
-        runtime, interlock, config, command_rx, shutdown, hb, ms,
+        runtime, interlock, config, command_rx, shutdown, hb, ms, robot,
     ));
 
     AttachmentRuntimeHandle {
@@ -474,6 +508,8 @@ pub fn spawn(
     }
 }
 
+// RATIONALE: the task body owns every input for its lifetime.
+#[allow(clippy::too_many_arguments)]
 async fn attachment_loop(
     mut runtime: AttachmentRuntime,
     interlock: Box<dyn TeleopInterlock + Send>,
@@ -482,7 +518,11 @@ async fn attachment_loop(
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
     mode: SharedRuntimeMode,
+    robot: Option<RobotStop>,
 ) {
+    // Whether this attachment's E-Stop came from the robot's, so only that one is
+    // released with the robot.
+    let mut held_by_robot = false;
     let interval =
         Duration::from_millis(TickTimer::from_ms(config.cycle_interval_ms).interval_ms());
 
@@ -493,6 +533,24 @@ async fn attachment_loop(
     );
 
     while !shutdown.is_triggered() {
+        if let Some(robot) = &robot {
+            let stopped = robot.is_stopped();
+            if stopped && !held_by_robot {
+                held_by_robot = true;
+                if let Err(e) =
+                    runtime.handle(&AttachmentCommand::EmergencyStop, interlock.as_ref())
+                {
+                    tracing::warn!(attachment = %config.attachment_id, error = %e, "attachment E-Stop failed");
+                }
+            } else if !stopped && held_by_robot {
+                held_by_robot = false;
+                if runtime.mode() == RuntimeMode::EStop
+                    && let Err(e) = runtime.handle(&AttachmentCommand::Clear, interlock.as_ref())
+                {
+                    tracing::warn!(attachment = %config.attachment_id, error = %e, "attachment release failed");
+                }
+            }
+        }
         while let Ok(cmd) = command_rx.try_recv() {
             if let Err(e) = runtime.handle(&cmd, interlock.as_ref()) {
                 tracing::warn!(
@@ -639,6 +697,7 @@ mod tests {
                 cycle_interval_ms: 5,
             },
             shutdown.clone(),
+            None,
         );
 
         handle
@@ -649,6 +708,55 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(handle.mode(), RuntimeMode::Active);
         assert!(handle.heartbeat().count() > 0);
+
+        shutdown.trigger();
+        handle.join().await.unwrap();
+    }
+
+    /// The attachment stops with the robot at once and is released with the robot's
+    /// E-Stop, not before.
+    #[tokio::test]
+    async fn the_attachment_stops_and_is_released_with_the_robot() {
+        let shutdown = ShutdownSignal::new();
+        let (mut publisher, health) = crate::thread::health_channel();
+        let (duty_tx, duty_rx) = tokio::sync::watch::channel(DutySample::START);
+        let handle = spawn(
+            lift_runtime(),
+            Box::new(PermissiveInterlock),
+            AttachmentRuntimeConfig {
+                attachment_id: "fork-1".into(),
+                cycle_interval_ms: 5,
+            },
+            shutdown.clone(),
+            Some(RobotStop::new(health, duty_rx)),
+        );
+        handle
+            .send(AttachmentCommand::Action(AttachmentAction::LiftUp))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(handle.mode(), RuntimeMode::Active);
+
+        // The safety thread grades a stop and the robot latches its E-Stop.
+        publisher.publish(crate::thread::RuntimeHealthSnapshot {
+            grade: Some(probe_robot::AlarmGrade::Emergency),
+            ..crate::thread::RuntimeHealthSnapshot::PERMISSIVE
+        });
+        duty_tx.send_replace(DutySample {
+            fault: probe_robot::RobotFaultState::EmergencyStop,
+            ..DutySample::START
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(handle.mode(), RuntimeMode::EStop);
+
+        // The cause clears, but the robot is still latched: the attachment holds.
+        publisher.publish(crate::thread::RuntimeHealthSnapshot::PERMISSIVE);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(handle.mode(), RuntimeMode::EStop);
+
+        // A person clears the robot: the attachment is released with it.
+        duty_tx.send_replace(DutySample::START);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_ne!(handle.mode(), RuntimeMode::EStop);
 
         shutdown.trigger();
         handle.join().await.unwrap();

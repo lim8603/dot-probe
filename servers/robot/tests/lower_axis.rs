@@ -1,0 +1,123 @@
+//! The real `robot-serve` binary answers the agent's lower axis and stops on its own
+//! sequence when asked.
+//!
+//! The process is started as the agent would start it: the surface and the robot are
+//! one process, so a stop that only ended the gRPC task would leave the child running
+//! and fail here.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
+// not the fixture helpers they call, and a panic in setup is this suite failing.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use probe_proto::managedsw as pb;
+use probe_proto::managedsw::managed_software_service_client::ManagedSoftwareServiceClient;
+use tonic::transport::Channel;
+
+/// Kills the child if a failed assertion leaves it running.
+struct Robot(Child);
+
+impl Drop for Robot {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind")
+        .local_addr()
+        .expect("addr")
+        .port()
+}
+
+async fn connect(port: u16, robot: &mut Robot) -> ManagedSoftwareServiceClient<Channel> {
+    let started = Instant::now();
+    loop {
+        if let Ok(client) =
+            ManagedSoftwareServiceClient::connect(format!("http://127.0.0.1:{port}")).await
+        {
+            return client;
+        }
+        assert!(
+            robot.0.try_wait().expect("child").is_none(),
+            "robot-serve exited before opening the lower axis"
+        );
+        assert!(started.elapsed() < Duration::from_secs(30), "no lower axis");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn robot_serve_answers_the_agent_and_stops_when_asked() {
+    let port = free_port();
+    let mut robot = Robot(
+        Command::new(env!("CARGO_BIN_EXE_robot-serve"))
+            .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{port}"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start robot-serve"),
+    );
+    let mut client = connect(port, &mut robot).await;
+
+    // Ready once start-up ends.
+    let started = Instant::now();
+    let alive = loop {
+        let reply = client
+            .alive(pb::AliveQuery {
+                request_id: "a".to_owned(),
+            })
+            .await
+            .expect("alive")
+            .into_inner();
+        if reply.ready {
+            break reply;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "never ready: {reply:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(alive.version, env!("CARGO_PKG_VERSION"));
+
+    // Standing, no task, the lift at rest: it may be updated.
+    let verdict = client
+        .query_safety(pb::SafetyQuery {
+            request_id: "q".to_owned(),
+            package_name: "probe-robot".to_owned(),
+            intent: pb::Intent::Update as i32,
+            expected_downtime_secs: 0,
+        })
+        .await
+        .expect("query safety")
+        .into_inner();
+    assert!(verdict.safe, "{verdict:?}");
+
+    let ack = client
+        .request_stop(pb::StopRequest {
+            request_id: "s".to_owned(),
+            package_name: "probe-robot".to_owned(),
+            intent: pb::Intent::Update as i32,
+            grace_secs: 15,
+        })
+        .await
+        .expect("request stop")
+        .into_inner();
+    assert!(ack.accepted);
+
+    let asked = Instant::now();
+    let status = loop {
+        if let Some(status) = robot.0.try_wait().expect("child") {
+            break status;
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(15),
+            "robot-serve still running after the grace"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(status.success(), "the shutdown sequence failed: {status}");
+}

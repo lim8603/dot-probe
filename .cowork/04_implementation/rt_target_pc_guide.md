@@ -69,8 +69,8 @@ ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 �
 | 부트 인자 | `isolcpus=managed_irq,domain,6-7,14-15 nohz_full=6-7,14-15 rcu_nocbs=6-7,14-15 irqaffinity=0-5,8-13` | `setup-2-isolate.sh` |
 | 메모리 | 디스크 스왑 끔 · zram 1/4 상한 4 GiB(zstd) | A3 · `setup-3-memory.sh` |
 | BIOS | Aptio `2.22.1293` · **TPM Support Disabled**(2026-10-03 — 출고 값 Enabled · §6-5) · 나머지 출고 값: Power Mode `Balance` · Fan Mode CPU/SYS `Automatic` · SMT · Core Performance Boost · SVM · IOMMU Enabled · BIOS Hot-Plug Support Enabled · Above 4G Enabled · ReBAR · SR-IOV Disabled · Wake On LAN Enabled · Secure Boot Disabled · Fast Boot Enabled. C-state · USB 레거시 항목은 노출되지 않는다 | §6-5 · 설정 화면 진입 = `sudo systemctl reboot --firmware-setup`(Fast Boot 라 `Del` 이 잘 안 먹는다) |
-| 형제 스레드 사용 | 격리 넷 동시 측정(부하 10 분): R 의 형제 14 최대 58 µs · B 쌍 7 · 15 는 112 · 124 µs — 판정은 SMI 해결 뒤 | A2 · §6-3 |
-| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **TPM 끔 = 30 분 SMI 0 · 최대 35~100 µs**(확정 시험 2 시간 📋) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
+| 형제 스레드 사용 | 격리 넷 동시 측정(부하 10 분): R 의 형제 14 최대 58 µs · B 쌍 7 · 15 는 112 · 124 µs — 판정은 SMI 해결 뒤. **TPM 끔 최종 측정(2026-10-05 · 부하 30 분): 격리 넷 최대 41~44 µs** — B 쌍의 꼬리가 사라졌다(이 측정만으로 원인 단정 못 함 · 차이는 TPM 끔) | A2 · §6-3 |
+| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **BIOS TPM 끔 = 합격**(2026-10-05): SMI 0 누적 145 분(30 + 75 + 40 · 75 분은 전원 차단으로 중단된 2 시간 시험) · 최종 측정 `~/rt-baseline/2026-10-05-final` — 무부하 10 분 전 CPU 최대 39~71 µs · 99.9 % 5~19 µs / 부하 30 분 전 CPU 최대 35~91 µs · 99.9 % 14~16 µs · **격리 CPU 최대 41~44 µs**(안전 예산의 약 9 %) · 범위 밖 표본 0 · 스왑 쓰기는 zram 뿐(SSD 무관). TPM 처리 = BIOS 끔 유지(ADR-058 로봇 키 보관 때 재검토) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
 
 ---
 
@@ -397,7 +397,7 @@ ssh -t rtpc "sudo reboot"
 
 SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈추고 SMM 에서 자기 코드를 도는 인터럽트. 커널은 그 시간을 보지도 막지도 못한다 — 격리 · 실시간 우선순위로 피할 수 없고, BIOS 설정 · 펌웨어 판으로만 줄인다(그래서 A1 의 인증 단위에 BIOS 가 들어간다). AMD 는 `ls_smi_rx`, Intel 은 `msr/smi/` 로 센다(perf · `perf_event_paranoid` ≤ 0).
 
-스크립트 = [`deploy/rt-target/watch-stalls.sh`](../../deploy/rt-target/watch-stalls.sh) — 마지막 격리 CPU 의 바쁜 루프가 문턱(기본 300 µs)을 넘는 시계 공백을 벽시계 시각과 함께 적고, SMI 를 첫 잡무 CPU 에서 1 초마다 센다(SMI 는 모든 CPU 가 받으므로 한 CPU 로 충분 · 격리 CPU 에 인터럽트를 보내지 않는다). 온도(`k10temp` — ACPI 는 펌웨어로 들어갈 수 있어 읽지 않는다) · 그 CPU 의 클럭은 10 초마다. 나머지 CPU 에 `cyclictest` 를 함께 돌린다.
+스크립트 = [`deploy/rt-target/watch-stalls.sh`](../../deploy/rt-target/watch-stalls.sh) — 마지막 격리 CPU 의 바쁜 루프가 문턱(기본 300 µs)을 넘는 시계 공백을 단조 시계 시각과 함께 적고, SMI 를 첫 잡무 CPU 에서 1 초마다 센다(SMI 는 모든 CPU 가 받으므로 한 CPU 로 충분 · 격리 CPU 에 인터럽트를 보내지 않는다). 온도(`k10temp` — ACPI 는 펌웨어로 들어갈 수 있어 읽지 않는다) · 그 CPU 의 클럭은 10 초마다. 나머지 CPU 에 `cyclictest` 를 함께 돌린다. 정지 · SMI 초 · 온도는 모두 단조 시계(`CLOCK_MONOTONIC` — perf `-I` 의 상대 시각도 이 시계)로 대조하고, 요약에 찍는 시각만 시작 때 함께 읽은 벽시계로 환산한다 — 측정 중 NTP 가 벽시계를 옮겨도 대조가 갈라지지 않는다(리뷰 001 R8). 「500 µs 초과」 표본 수에는 히스토그램 범위(2,000 µs) 밖의 overflow 를 더한다(R7).
 
 | 시각 (2026-10-03) | 조건 | 결과 |
 |---|---|---|
@@ -410,6 +410,22 @@ SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈�
 - **TPM 을 끄자 SMI 가 사라졌다.** 같은 조건의 앞선 세 번(조용한 상태 · 메모리 정책 · 시각 대조)은 모두 30 분 안에 사건이 있었다. 정황 = 커널이 TPM 을 난수 발생기로 주기적으로 읽고, 이 보드에서는 fTPM 명령 처리가 SMI 를 거친다. 30 분에 한 번 꼴인 사건이라 30 분 0 회는 아직 우연일 수 있다(약 1/3) → **확정 시험 = 같은 조건 2 시간**(📋 다음).
 - 확정되면 결정할 것: TPM 을 BIOS 에서 끄기 vs BIOS 는 켜 두고 리눅스가 TPM 을 난수 발생기로 쓰지 않게 막기(보안 부팅 · 디스크 암호화에 TPM 을 쓸 여지가 남는다) — Master 결정 · 로봇 설치 스크립트로.
 - 다음 BIOS 후보(TPM 이 아니었을 때) = 팬 모드(자동 → 고정) → BIOS Hot-Plug Support → 전원 모드.
+
+### 6-6. 시험이 끝나면 — 정리와 재부팅 ✅
+
+측정이 끝나면 PC 를 측정 전 상태로 돌려놓는다. 조용한 상태(`quiet-for-measure.sh`)는 데스크톱을 끄고 perf 계수를 열어 둔 채라 그대로 두면 다음 사용자가 화면 없이 PC 를 만나고, 시험용 작업 사본 · 복사본이 다음 동기화와 섞인다.
+
+| 할 일 | 명령(Windows PowerShell) | 남기는 것 |
+|---|---|---|
+| 남은 측정 프로세스 확인 | `ssh rtpc 'pgrep -a -f "cyclictest\|stress-ng\|perf \|watch-stalls\|measure-latency"'` — 아무것도 안 찍혀야 한다 | — |
+| 홈에 복사한 스크립트 지우기 · 작업 사본을 `develop` 으로 · 끝난 시험 브랜치 지우기 | `ssh rtpc "rm ~/<복사한 스크립트>.sh; cd ~/src/dot-probe && git checkout develop && git branch -D pulse/<끝난 작업>"` | 진행 중인 `pulse/*` 브랜치 |
+| 재부팅 — 조용한 상태 · perf 허용이 풀린다 | `ssh -t rtpc "sudo reboot"` | — |
+| 확인 | `ssh rtpc 'systemctl is-active display-manager; cat /proc/sys/kernel/perf_event_paranoid; uname -r; cat /sys/devices/system/cpu/isolated; swapon --show'` — `active` · `4` · `*-realtime` · `6-7,14-15` · `zram0` | — |
+
+- **남기는 것**: `~/rt-baseline/`(판정의 원자료 — §0-4 · §6 표의 근거) · `/data/build/target`(빌드 캐시 · 시험 잔여물 아님).
+- AI 세션은 PC 에 쓰는 원격 명령을 자동 권한이 막는다 — 정리 명령은 Master 가 실행하고, AI 는 읽기로 확인한다.
+
+**실측 (2026-10-05 19:43 재부팅).** 복사본 스크립트 2 개 삭제 · 작업 사본 `develop` · `pulse/task-195` 삭제 → 확인: 데스크톱 `active` · paranoid `4` · `7.0.0-38-realtime` · 격리 `6-7,14-15` · zram 4 G · TPM 장치 없음 · 실패한 서비스 없음.
 
 ---
 

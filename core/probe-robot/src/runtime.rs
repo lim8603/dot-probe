@@ -1,15 +1,17 @@
 use probe_fleet_interface::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
-use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, codes};
+use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, WARNING_FIELDS, codes};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
+use crate::field_set::{FieldSetConfig, FieldSetSelector, cap_ground_speed};
 use crate::kinematics;
 use crate::motion::VelocityShaper;
 use crate::motor::{MotorController, SteeringServo};
 use crate::odometry::OdometryEngine;
 use crate::path_follower::PathFollower;
-use crate::safety::SafetyMonitor;
+use crate::pause::SafetyPause;
+use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::state::{RobotFaultState, RobotModeState, RobotRunState};
 use crate::types::{
@@ -37,6 +39,12 @@ pub struct RobotRuntimeConfig {
     pub initial_theta: f64,
     /// Alarm grades for this model: catalog defaults plus overrides (ADR-079 D2).
     pub alarm_table: AlarmTable,
+    /// The battery comes from a BMS device through the safety thread; the runtime's
+    /// own simulated level then raises no battery alarms.
+    pub battery_from_device: bool,
+    /// The safety scanner's field sets; `None` for a robot without one, which then has
+    /// no field-set speed limit.
+    pub field_sets: Option<FieldSetConfig>,
 }
 
 impl RobotRuntimeConfig {
@@ -54,6 +62,8 @@ impl RobotRuntimeConfig {
             initial_y: 0.0,
             initial_theta: 0.0,
             alarm_table: AlarmTable::catalog(),
+            battery_from_device: false,
+            field_sets: None,
         }
     }
 
@@ -92,6 +102,21 @@ impl RobotRuntimeConfig {
         self.alarm_table = table;
         self
     }
+
+    /// Takes the battery from a BMS device instead of the simulated level.
+    #[must_use]
+    pub fn with_battery_from_device(mut self) -> Self {
+        self.battery_from_device = true;
+        self
+    }
+
+    /// Selects the safety scanner's field set every tick and holds the robot to the
+    /// confirmed set's speed.
+    #[must_use]
+    pub fn with_field_sets(mut self, field_sets: FieldSetConfig) -> Self {
+        self.field_sets = Some(field_sets);
+        self
+    }
 }
 
 /// Events produced by the runtime.
@@ -126,6 +151,11 @@ pub enum RuntimeEvent {
     AlarmCleared { code: AlarmCode },
     /// Current navigation task completed (all waypoints reached).
     NavigationCompleted { task_id: Uuid },
+    /// A pausing alarm stopped the robot; it keeps its task and path (ADR-079
+    /// Amendment 2). `code` is the first pausing alarm in catalog order.
+    SafetyPaused { code: AlarmCode },
+    /// Every pausing alarm stayed clear for its resume hold; the robot moves on.
+    SafetyResumed,
 }
 
 /// Room reserved for pending events beyond alarms, so pushing them does not allocate on
@@ -167,6 +197,12 @@ pub struct RobotRuntime {
     pub(crate) alarm_table: AlarmTable,
     /// The alarms reported so far; the next tick reports only what differs.
     pub(crate) alarms: ActiveAlarms,
+    pub(crate) pause: SafetyPause,
+    pub(crate) battery_from_device: bool,
+    pub(crate) fields: Option<FieldSetSelector>,
+    /// The field set the scanner last confirmed and its breached warning fields, as the
+    /// control loop passed them in.
+    pub(crate) field_report: (Option<u8>, u16),
 }
 
 impl std::fmt::Debug for RobotRuntime {
@@ -232,6 +268,10 @@ impl RobotRuntime {
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
             alarm_table: config.alarm_table,
             alarms: ActiveAlarms::NONE,
+            pause: SafetyPause::default(),
+            battery_from_device: config.battery_from_device,
+            fields: config.field_sets.map(FieldSetSelector::new),
+            field_report: (None, 0),
         }
     }
 
@@ -258,6 +298,18 @@ impl RobotRuntime {
     #[must_use]
     pub fn fault(&self) -> RobotFaultState {
         self.fault
+    }
+
+    /// The task the robot holds, from its start until it completes, fails or is stopped.
+    #[must_use]
+    pub fn current_task(&self) -> Option<Uuid> {
+        self.current_task_id
+    }
+
+    /// Whether a pausing alarm holds the robot still, counting its resume hold.
+    #[must_use]
+    pub fn is_safety_paused(&self) -> bool {
+        self.pause.is_paused()
     }
 
     /// Returns whether the robot can accept work. This is the single decision.
@@ -300,6 +352,10 @@ impl RobotRuntime {
     /// every field except `SoC`, so the only signal the safety monitor acts on is the
     /// battery level.
     fn battery_status(&self) -> BatteryStatus {
+        if self.battery_from_device {
+            // The safety thread grades the device's frames; this runtime adds nothing.
+            return BatteryStatus::UNKNOWN;
+        }
         // Cast is safe: `self.battery` is a normalized level in
         // `[0, 1]` and `f32` carries it without meaningful loss; NaN /
         // Inf propagate unchanged and trigger the SoC fail-safe path.
@@ -315,6 +371,29 @@ impl RobotRuntime {
     #[must_use]
     pub fn active_alarms(&self) -> &ActiveAlarms {
         &self.alarms
+    }
+
+    /// Passes in the field set the safety scanner last confirmed and its breached warning
+    /// fields (bit `i` for field `i + 1`), for the next tick.
+    pub fn set_field_report(&mut self, confirmed: Option<u8>, warnings: u16) {
+        self.field_report = (confirmed, warnings);
+    }
+
+    /// The field set to ask the safety scanner for; `None` without field sets or before
+    /// the first tick.
+    #[must_use]
+    pub fn requested_field_set(&self) -> Option<u8> {
+        self.fields.as_ref().and_then(FieldSetSelector::requested)
+    }
+
+    /// Advances the field-set selection toward `target` and returns the ground speed
+    /// the confirmed set allows, m/s (unbounded without field sets).
+    fn step_fields(&mut self, target: &VelocityCommand, delta_ms: u64) -> f64 {
+        let speed = self.current_velocity.ground_speed();
+        let (confirmed, warnings) = self.field_report;
+        self.fields.as_mut().map_or(f64::INFINITY, |f| {
+            f.step(target, speed, confirmed, warnings, delta_ms)
+        })
     }
 
     #[must_use]
@@ -539,10 +618,58 @@ impl RobotRuntime {
         self.drain_events_into(emit);
     }
 
+    /// Advances the safety pause by `delta_ms` under `active` and reports its start and
+    /// end as events. Returns how the robot holds still while it is paused.
+    fn step_pause(&mut self, active: &ActiveAlarms, delta_ms: u64) -> Option<StopMode> {
+        let pause = self.pause.step(self.alarm_table.pause(active), delta_ms);
+        if pause.started
+            && let Some(code) = active
+                .iter()
+                .find(|code| self.alarm_table.grade(*code) == AlarmGrade::Danger)
+        {
+            self.pending_events
+                .push(RuntimeEvent::SafetyPaused { code });
+        }
+        if pause.resumed {
+            self.pending_events.push(RuntimeEvent::SafetyResumed);
+        }
+        pause.hold
+    }
+
+    /// The speed limit the raised alarms' grades and slow factors set. A sized model's
+    /// warning fields are left out: the field sets give each its own speed, where their
+    /// grade would hold every warning field to one.
+    fn safety_speed_limit(&self, active: &ActiveAlarms) -> SafetySpeedLimit {
+        let mut slowing = *active;
+        if self
+            .fields
+            .as_ref()
+            .is_some_and(FieldSetSelector::sizes_warnings)
+        {
+            for code in WARNING_FIELDS {
+                slowing.set(code, false);
+            }
+        }
+        let grade = self.alarm_table.worst(&slowing);
+        match self.alarm_table.slow_factor(&slowing) {
+            Some(factor) => SafetyMonitor::speed_limit(grade).with_factor_at_most(factor),
+            None => SafetyMonitor::speed_limit(grade),
+        }
+    }
+
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
         // 1. Safety check: this runtime's own signals (a scalar SoC, its stop latch)
         //    joined with the safety thread's, graded by this model's table.
         let mut active = *safety_alarms;
+        // Judged on the previous tick's selection: the set this tick asks for is not
+        // sent yet.
+        if self
+            .fields
+            .as_ref()
+            .is_some_and(FieldSetSelector::unconfirmed)
+        {
+            active.raise(codes::SAFETY_FIELD_SET_UNCONFIRMED);
+        }
         self.safety.check_alarms(
             &self.battery_status(),
             &ContactorBankStatus::UNKNOWN,
@@ -562,12 +689,15 @@ impl RobotRuntime {
             return;
         }
 
-        let safety_limit = SafetyMonitor::speed_limit(alarm);
+        let pause_hold = self.step_pause(&active, delta_ms);
+        let safety_limit = self.safety_speed_limit(&active);
         // Lossless: `delta_ms` is a control-loop tick (typically <= 10^4 ms), far inside the f64 mantissa.
         #[allow(clippy::cast_precision_loss)]
         let dt = delta_ms as f64 / 1000.0;
 
-        // 2. State-specific logic
+        // 2. State-specific logic. Every tick advances the field-set selection once;
+        //    standing still, it settles on the standing set.
+        let mut fields_stepped = false;
         match self.run {
             RobotRunState::Navigating => {
                 // Advance waypoint tracking
@@ -585,6 +715,15 @@ impl RobotRuntime {
                             .push(RuntimeEvent::NavigationCompleted { task_id });
                     }
                     let _ = self.transition(RobotRunState::Idle);
+                } else if let Some(mode) = pause_hold {
+                    // Paused: stand still on the path, task kept.
+                    self.current_velocity = match mode {
+                        StopMode::Immediate => VelocityCommand::ZERO,
+                        StopMode::Decelerate => {
+                            self.shaper
+                                .shape_with_envelope(&VelocityCommand::ZERO, envelope, dt)
+                        }
+                    };
                 } else {
                     // Compute velocity towards next waypoint
                     let cmd = self.path_follower.compute_velocity(
@@ -592,8 +731,11 @@ impl RobotRuntime {
                         self.odometry.y(),
                         self.odometry.theta(),
                     );
-                    // ISO 3691-4: apply proportional factor + absolute cap
-                    let target = safety_limit.apply(&cmd);
+                    // ISO 3691-4: apply proportional factor + absolute cap, then the
+                    // speed the confirmed field set was drawn for.
+                    let field_cap = self.step_fields(&cmd, delta_ms);
+                    fields_stepped = true;
+                    let target = cap_ground_speed(&safety_limit.apply(&cmd), field_cap);
                     self.current_velocity = self.shaper.shape_with_envelope(&target, envelope, dt);
                 }
             }
@@ -602,6 +744,9 @@ impl RobotRuntime {
                 // motion logic yet) stop, so no stale velocity is left behind.
                 self.current_velocity = VelocityCommand::ZERO;
             }
+        }
+        if !fields_stepped {
+            self.step_fields(&VelocityCommand::ZERO, delta_ms);
         }
 
         // 3. Inverse kinematics → steering servo → saturation → exact odometry
@@ -1301,14 +1446,14 @@ mod tests {
         });
         assert_eq!(alarm_events(&events).len(), 1);
 
-        safety.raise(codes::BMS_CELL_IMBALANCE); // Danger as well
+        safety.raise(codes::BMS_CELL_UV_WARNING); // Warning as well
         events.clear();
         rt.tick_into(100, MotionEnvelope::UNRESTRICTED, &safety, |e| {
             events.push(e);
         });
         assert_eq!(
             alarm_events(&events),
-            vec!["AlarmRaised { code: BMS_CELL_IMBALANCE, grade: Danger }"]
+            vec!["AlarmRaised { code: BMS_CELL_UV_WARNING, grade: Warning }"]
         );
     }
 
@@ -1322,6 +1467,259 @@ mod tests {
         rt.battery = 0.12;
         rt.tick(100);
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+    }
+
+    /// Drives `rt` for `ms` in 20 ms ticks under `safety`, returning its events.
+    fn drive(rt: &mut RobotRuntime, safety: &ActiveAlarms, ms: u64) -> Vec<RuntimeEvent> {
+        let mut events = Vec::new();
+        for _ in 0..ms / 20 {
+            rt.tick_into(20, MotionEnvelope::UNRESTRICTED, safety, |e| events.push(e));
+        }
+        events
+    }
+
+    fn navigating() -> (RobotRuntime, Uuid) {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        (rt, task.task_id)
+    }
+
+    #[test]
+    fn a_danger_alarm_pauses_on_the_path_and_resumes_after_the_hold() {
+        let (mut rt, task) = navigating();
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(rt.current_velocity().speed() > 0.1, "under way");
+
+        let mut danger = ActiveAlarms::NONE;
+        danger.raise(codes::BMS_COMMUNICATION_LOST);
+        let events = drive(&mut rt, &danger, 3_000);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            RuntimeEvent::SafetyPaused { code } if *code == codes::BMS_COMMUNICATION_LOST
+        )));
+        assert!(rt.current_velocity().speed().abs() < 1e-9, "stopped");
+        assert!(rt.is_safety_paused());
+        assert_eq!(rt.run_state(), RobotRunState::Navigating, "not a run state");
+        assert_eq!(rt.current_task(), Some(task), "the task is kept");
+        assert_eq!(rt.fault(), RobotFaultState::None, "not latched");
+
+        // Cleared, but the robot waits out the 3 s hold.
+        let events = drive(&mut rt, &ActiveAlarms::NONE, 2_900);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::SafetyResumed))
+        );
+        assert!(rt.current_velocity().speed().abs() < 1e-9);
+
+        let events = drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::SafetyResumed))
+        );
+        assert!(!rt.is_safety_paused());
+        assert!(
+            rt.current_velocity().speed() > 0.05,
+            "moving on the same path"
+        );
+        assert_eq!(rt.current_task(), Some(task));
+    }
+
+    #[test]
+    fn a_decelerating_pause_ramps_down_and_an_immediate_one_stops_at_once() {
+        let speed_after_one_tick = |table: AlarmTable| {
+            let mut rt = RobotRuntime::new(make_config().with_alarm_table(table));
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+                .unwrap();
+            drive(&mut rt, &ActiveAlarms::NONE, 2_000);
+            let mut danger = ActiveAlarms::NONE;
+            danger.raise(codes::BMS_COMMUNICATION_LOST);
+            drive(&mut rt, &danger, 20);
+            rt.current_velocity().speed()
+        };
+        let ramp = speed_after_one_tick(AlarmTable::catalog());
+        let immediate = speed_after_one_tick(
+            AlarmTable::catalog()
+                .with_stop_mode(codes::BMS_COMMUNICATION_LOST, StopMode::Immediate),
+        );
+        assert!(ramp > 0.0, "the usual ramp takes more than one tick");
+        assert!(immediate.abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_slow_factor_stricter_than_the_grade_wins() {
+        let peak = |table: AlarmTable| {
+            let mut rt = RobotRuntime::new(make_config().with_alarm_table(table));
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+                .unwrap();
+            let mut warning = ActiveAlarms::NONE;
+            warning.raise(codes::BMS_CELL_OV_WARNING);
+            drive(&mut rt, &warning, 4_000);
+            rt.current_velocity().speed()
+        };
+        let by_grade =
+            peak(AlarmTable::catalog().with_grade(codes::BMS_CELL_OV_WARNING, AlarmGrade::Warning));
+        let by_factor = peak(
+            AlarmTable::catalog()
+                .with_grade(codes::BMS_CELL_OV_WARNING, AlarmGrade::Warning)
+                .with_slow_factor(codes::BMS_CELL_OV_WARNING, 0.2),
+        );
+        assert!(by_factor < by_grade * 0.5, "{by_factor} vs {by_grade}");
+        assert!(by_factor > 0.0);
+    }
+
+    /// Standing set 0 allows no motion, forward set 1 allows 0.6 m/s, rotate set 2 0.2.
+    fn field_runtime() -> (RobotRuntime, Uuid) {
+        use crate::field_set::{FieldSet, FieldSetSpec, Situation};
+        let spec = |id, max_speed, situations: &[Situation]| FieldSetSpec {
+            set: FieldSet { id, max_speed },
+            situations: situations.to_vec(),
+            protective_m: None,
+        };
+        let sets = FieldSetConfig::new(
+            &[
+                spec(0, 0.0, &[Situation::Standing, Situation::Reverse]),
+                spec(1, 0.6, &[Situation::Forward]),
+                spec(2, 0.2, &[Situation::Rotate]),
+            ],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let mut rt = RobotRuntime::new(make_config().with_field_sets(sets));
+        rt.initialize().unwrap();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        (rt, task.task_id)
+    }
+
+    #[test]
+    fn the_robot_drives_no_faster_than_the_confirmed_field_set() {
+        let (mut rt, _) = field_runtime();
+        let mut peak = 0.0_f64;
+        for _ in 0..200 {
+            // A scanner that confirms whatever was asked on the previous tick.
+            rt.set_field_report(rt.requested_field_set(), 0);
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+            peak = peak.max(rt.current_velocity().ground_speed());
+        }
+        assert_eq!(rt.requested_field_set(), Some(1));
+        assert!(peak > 0.5, "the forward set lets it drive: {peak}");
+        assert!(peak <= 0.6 + 1e-9, "never above the set's speed: {peak}");
+        assert!(
+            !rt.active_alarms()
+                .contains(codes::SAFETY_FIELD_SET_UNCONFIRMED)
+        );
+    }
+
+    #[test]
+    fn an_unconfirmed_field_set_holds_the_robot_and_pauses_it() {
+        let (mut rt, _) = field_runtime();
+        let events = drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(
+            rt.current_velocity().ground_speed() < 1e-9,
+            "no confirmed set, no motion"
+        );
+        assert!(
+            rt.active_alarms()
+                .contains(codes::SAFETY_FIELD_SET_UNCONFIRMED)
+        );
+        assert!(rt.is_safety_paused());
+        assert!(events.iter().any(|e| matches!(
+            e,
+            RuntimeEvent::SafetyPaused {
+                code: codes::SAFETY_FIELD_SET_UNCONFIRMED
+            }
+        )));
+        assert_eq!(
+            rt.run_state(),
+            RobotRunState::Navigating,
+            "the task is kept"
+        );
+
+        // Paused, it asks for the standing set; once that is confirmed the alarm goes.
+        rt.set_field_report(Some(0), 0);
+        drive(&mut rt, &ActiveAlarms::NONE, 100);
+        assert!(
+            !rt.active_alarms()
+                .contains(codes::SAFETY_FIELD_SET_UNCONFIRMED)
+        );
+    }
+
+    #[test]
+    fn a_sized_model_slows_each_warning_field_to_its_own_step() {
+        use crate::field_set::{FieldSet, FieldSetSpec, Situation};
+        use crate::field_sizing::FieldSizing;
+        let sizing = FieldSizing {
+            reaction_s: 0.30,
+            brake_decel: 1.0,
+            supplement_m: 0.15,
+            obstacle_speed: 0.0,
+            warning_reaction_s: 0.15,
+            normal_decel: 0.5,
+            creep_speed: 0.3,
+            min_band_m: 0.30,
+            max_reach_m: 10.0,
+            max_warnings: 10,
+        };
+        let spec = |id, max_speed, protective_m, situations: &[Situation]| FieldSetSpec {
+            set: FieldSet { id, max_speed },
+            situations: situations.to_vec(),
+            protective_m: Some(protective_m),
+        };
+        let sets = FieldSetConfig::new(
+            &[
+                spec(0, 0.0, 0.2, &[Situation::Standing, Situation::Reverse]),
+                spec(1, 1.0, 1.0, &[Situation::Forward, Situation::Rotate]),
+            ],
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .sized(&sizing)
+        .unwrap();
+        let plan = sets.plan(1).unwrap().clone();
+        assert_eq!(plan.warnings(), 4);
+
+        let peak_with = |field: u16| {
+            let mut rt = RobotRuntime::new(make_config().with_field_sets(sets.clone()));
+            rt.initialize().unwrap();
+            let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+            rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+                .unwrap();
+            let mut safety = ActiveAlarms::NONE;
+            safety.raise(crate::alarm::WARNING_FIELDS[usize::from(field) - 1]);
+            let mut peak = 0.0_f64;
+            for _ in 0..300 {
+                rt.set_field_report(rt.requested_field_set(), 1 << (field - 1));
+                rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &safety, |_| {});
+                peak = peak.max(rt.current_velocity().ground_speed());
+            }
+            peak
+        };
+        let outer = peak_with(4);
+        assert!(
+            (outer - plan.speed_inside(4)).abs() < 1e-6,
+            "the outermost field's own step, not the grade's 0.7 m/s: {outer}"
+        );
+        assert!(outer > 0.7);
+        let nearest = peak_with(1);
+        assert!((nearest - 0.3).abs() < 1e-6, "creep: {nearest}");
     }
 
     #[test]

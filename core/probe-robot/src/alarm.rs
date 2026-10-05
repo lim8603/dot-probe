@@ -76,6 +76,50 @@ pub struct AlarmSpec {
     pub debounce_ms: u32,
 }
 
+/// How a pausing alarm brings the robot to rest (ADR-079 Amendment 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StopMode {
+    /// The usual deceleration ramp: the load stays put and the path is kept.
+    #[default]
+    Decelerate,
+    /// Zero speed at once. For a source whose stopping distance is part of its safety
+    /// sizing, such as a software protective field drawn for a stop at full braking.
+    Immediate,
+}
+
+/// What the raised pausing alarms ask of the robot this tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pause {
+    /// `Immediate` when any raised pausing alarm asks for it.
+    pub mode: StopMode,
+    /// How long every pausing alarm must stay clear before the robot moves on: the
+    /// longest hold among the raised ones.
+    pub resume_hold_ms: u32,
+}
+
+/// Resume hold for a pausing alarm a model leaves at the default.
+pub const DEFAULT_RESUME_HOLD_MS: u32 = 3_000;
+
+/// The catalog's stop mode: immediate for a protective field, whose length is drawn
+/// for a stop at full braking.
+fn default_stop_mode(code: AlarmCode) -> StopMode {
+    if code == codes::SAFETY_FIELD_SW_PROTECTIVE {
+        StopMode::Immediate
+    } else {
+        StopMode::Decelerate
+    }
+}
+
+/// The warning-field codes, nearest first: bit `i` of a protective-stop device's
+/// warning fields raises entry `i`, and fields past the last raise the last.
+pub const WARNING_FIELDS: [AlarmCode; 4] = [
+    codes::SAFETY_FIELD_WARNING_1,
+    codes::SAFETY_FIELD_WARNING_2,
+    codes::SAFETY_FIELD_WARNING_3,
+    codes::SAFETY_FIELD_WARNING_4,
+];
+
 macro_rules! catalog {
     ($( $(#[$doc:meta])* $name:ident = $grade:ident, $category:ident; )*) => {
         /// Catalog codes, numbered in declaration order. Append only: a released code
@@ -137,10 +181,13 @@ catalog! {
     BMS_DISCHARGE_OVERCURRENT = Emergency, Power;
     BMS_PACK_OVERVOLTAGE = Emergency, Power;
     BMS_PACK_UNDERVOLTAGE = Emergency, Power;
-    BMS_CELL_OV_WARNING = Danger, Power;
-    BMS_CELL_UV_WARNING = Danger, Power;
-    BMS_CHARGE_OVERCURRENT = Danger, Power;
-    BMS_CELL_IMBALANCE = Danger, Power;
+    /// Warnings slow the robot; the matching trips stop it until a person resets it.
+    BMS_CELL_OV_WARNING = Warning, Power;
+    BMS_CELL_UV_WARNING = Warning, Power;
+    /// The charge-overcurrent trip.
+    BMS_CHARGE_OVERCURRENT = Emergency, Power;
+    /// The cell-imbalance trip.
+    BMS_CELL_IMBALANCE = Emergency, Power;
     /// Stale BMS data is assumed worst-case.
     BMS_COMMUNICATION_LOST = Danger, Communication;
     BMS_CALIBRATION_INVALID = Warning, Power;
@@ -160,7 +207,7 @@ catalog! {
     CONTACTOR_CONTROLLER_SUPPLY_HIGH = Danger, Power;
     /// The charge contactor conducts: no motion while coupled to a charger.
     INTERLOCK_CHARGE_CONTACTOR_CONDUCTING = Emergency, Power;
-    /// The contactor bank reports its wired E-Stop input asserted.
+    /// The contactor bank or a protective-stop device reports its wired E-Stop input asserted.
     INTERLOCK_ESTOP_INPUT = Emergency, SafetySensor;
     /// The battery is in a charge-state transient that does not permit motion.
     INTERLOCK_BATTERY_STATE = Emergency, Power;
@@ -180,6 +227,36 @@ catalog! {
     BRAKE_FAULT = Danger, Drive;
     /// The safety loop panicked or shut down; motion is capped at a full stop.
     SAFETY_LOOP_STOPPED = Emergency, System;
+    /// The pose estimate is degraded. The control loop holds speed to 40 % of the command
+    /// (ADR-011) and this grade's own reduction applies on top.
+    LOCALIZATION_DEGRADED = Caution, Localization;
+    /// The pose estimate was lost after the robot had found its pose; it pauses until
+    /// the estimate comes back (ADR-011).
+    LOCALIZATION_LOST = Danger, Localization;
+    /// The search for the first pose ran past its timeout; the robot stays in start-up
+    /// and the alarm clears once the pose is found (ADR-011).
+    LOCALIZATION_INIT_TIMEOUT = Danger, Localization;
+    /// Charge current approaching its limit, before the trip.
+    BMS_CHARGE_OVERCURRENT_WARNING = Warning, Power;
+    /// Cell voltage spread approaching the imbalance threshold, before the trip.
+    BMS_CELL_IMBALANCE_WARNING = Warning, Power;
+    /// A safety scanner reports its hardware protective field breached: its outputs
+    /// cut the drive, and a person resets it.
+    SAFETY_FIELD_HW_PROTECTIVE = Emergency, SafetySensor;
+    /// A safety scanner reports its software protective field breached: the robot stops
+    /// at once and moves on when the field has stayed clear.
+    SAFETY_FIELD_SW_PROTECTIVE = Danger, SafetySensor;
+    /// Warning field 1, the nearest; each warning field slows the robot by its own factor.
+    SAFETY_FIELD_WARNING_1 = Warning, SafetySensor;
+    SAFETY_FIELD_WARNING_2 = Warning, SafetySensor;
+    SAFETY_FIELD_WARNING_3 = Warning, SafetySensor;
+    /// Warning field 4, and any field beyond it.
+    SAFETY_FIELD_WARNING_4 = Warning, SafetySensor;
+    /// The safety scanner has not confirmed the field set the robot selected; the
+    /// fields it watches may be shorter than the speed needs.
+    SAFETY_FIELD_SET_UNCONFIRMED = Danger, SafetySensor;
+    /// Stale safety-scanner data: its fields are unknown.
+    SAFETY_SCANNER_COMM_LOSS = Danger, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
@@ -284,12 +361,17 @@ impl Iterator for Bits {
 
 // ── Table ──────────────────────────────────────────────────────────────
 
-/// Grades and debounce per code: catalog defaults plus model overrides (ADR-079 D2).
-/// Built once at start-up; reading it never allocates.
+/// Grades, debounce and stop attributes per code: catalog defaults plus model overrides
+/// (ADR-079 D2, Amendment 2). Built once at start-up; reading it never allocates.
 #[derive(Debug, Clone)]
 pub struct AlarmTable {
     grades: Box<[AlarmGrade]>,
     debounce_ms: Box<[u32]>,
+    stop_modes: Box<[StopMode]>,
+    resume_hold_ms: Box<[u32]>,
+    /// A speed factor stricter than the grade's own, for one code (the warning steps of
+    /// a safety scanner each slow the robot by their own amount).
+    slow_factors: Box<[Option<f64>]>,
 }
 
 impl AlarmTable {
@@ -299,7 +381,32 @@ impl AlarmTable {
         Self {
             grades: CATALOG.iter().map(|s| s.grade).collect(),
             debounce_ms: CATALOG.iter().map(|s| s.debounce_ms).collect(),
+            stop_modes: CATALOG.iter().map(|s| default_stop_mode(s.code)).collect(),
+            resume_hold_ms: vec![DEFAULT_RESUME_HOLD_MS; CATALOG.len()].into_boxed_slice(),
+            slow_factors: vec![None; CATALOG.len()].into_boxed_slice(),
         }
+    }
+
+    /// Overrides how one pausing code brings the robot to rest.
+    #[must_use]
+    pub fn with_stop_mode(mut self, code: AlarmCode, mode: StopMode) -> Self {
+        self.stop_modes[code.index()] = mode;
+        self
+    }
+
+    /// Overrides how long one pausing code must stay clear before the robot moves on.
+    #[must_use]
+    pub fn with_resume_hold(mut self, code: AlarmCode, ms: u32) -> Self {
+        self.resume_hold_ms[code.index()] = ms;
+        self
+    }
+
+    /// Sets a speed factor for one code, applied when it is stricter than the grade's.
+    /// The caller keeps `factor` within `(0, 1]`.
+    #[must_use]
+    pub fn with_slow_factor(mut self, code: AlarmCode, factor: f64) -> Self {
+        self.slow_factors[code.index()] = Some(factor);
+        self
     }
 
     /// Overrides one code's grade for this model. A code the catalog stops the robot
@@ -365,6 +472,37 @@ impl AlarmTable {
     pub fn representative(&self, active: &ActiveAlarms) -> Option<AlarmCode> {
         let worst = self.worst(active)?;
         active.iter().find(|code| self.grade(*code) == worst)
+    }
+
+    /// The pause the raised `Danger` codes ask for, `None` when none is raised. A stop
+    /// grade is not a pause: it latches, and its own path handles it.
+    #[must_use]
+    pub fn pause(&self, active: &ActiveAlarms) -> Option<Pause> {
+        active
+            .iter()
+            .filter(|code| self.grade(*code) == AlarmGrade::Danger)
+            .map(|code| Pause {
+                mode: self.stop_modes[code.index()],
+                resume_hold_ms: self.resume_hold_ms[code.index()],
+            })
+            .reduce(|a, b| Pause {
+                mode: if a.mode == StopMode::Immediate || b.mode == StopMode::Immediate {
+                    StopMode::Immediate
+                } else {
+                    StopMode::Decelerate
+                },
+                resume_hold_ms: a.resume_hold_ms.max(b.resume_hold_ms),
+            })
+    }
+
+    /// The strictest per-code speed factor among `active`, `None` when no raised code
+    /// sets one.
+    #[must_use]
+    pub fn slow_factor(&self, active: &ActiveAlarms) -> Option<f64> {
+        active
+            .iter()
+            .filter_map(|code| self.slow_factors[code.index()])
+            .reduce(f64::min)
     }
 }
 
@@ -526,6 +664,24 @@ mod tests {
             INTERLOCK_ESTOP_INPUT,
             AlarmGrade::Critical
         ));
+    }
+
+    #[test]
+    fn a_software_protective_field_stops_at_once_and_holds_three_seconds() {
+        let table = AlarmTable::catalog();
+        let mut active = ActiveAlarms::NONE;
+        active.raise(SAFETY_FIELD_SW_PROTECTIVE);
+        assert_eq!(
+            table.pause(&active),
+            Some(Pause {
+                mode: StopMode::Immediate,
+                resume_hold_ms: DEFAULT_RESUME_HOLD_MS,
+            })
+        );
+        assert!(
+            table.stops(SAFETY_FIELD_HW_PROTECTIVE),
+            "a person resets it"
+        );
     }
 
     #[test]
