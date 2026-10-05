@@ -108,17 +108,19 @@ os.sched_setaffinity(0, {cpu})
 ctypes.CDLL(None).mlockall(3)  # MCL_CURRENT | MCL_FUTURE: no page faults inside the loop
 mono = time.monotonic_ns
 threshold = threshold_us * 1000
-events = []
-prev = mono()
-end = prev + seconds * 1_000_000_000
-while prev < end:
-    now = mono()
-    if now - prev > threshold:
-        events.append((now, (now - prev) // 1000))
-    prev = now
+# Each stall goes to disk as it happens, so a run cut short by a power loss keeps the
+# ones before it. The write is timed out of the loop: the clock restarts after it.
 with open(out, 'w') as f:
-    for at, gap_us in events:
-        f.write(f"{at / 1e9:.6f} {gap_us}\n")
+    prev = mono()
+    end = prev + seconds * 1_000_000_000
+    while prev < end:
+        now = mono()
+        if now - prev > threshold:
+            f.write(f"{now / 1e9:.6f} {(now - prev) // 1000}\n")
+            f.flush()
+            os.fsync(f.fileno())
+            now = mono()
+        prev = now
 EOF
 
 wait "$PERF" || true
