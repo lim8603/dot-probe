@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-05 (#247) |
-| 참조 세션 로그 | session_2026-10-05_001.md (#247) · session_2026-10-04_001.md (#246) · session_2026-10-03_009.md (#245) · Pulse = session_2026-10-05_002 ~ 004.md (#248 ~ #250) |
+| 마지막 갱신일 | 2026-10-05 (#252) |
+| 참조 세션 로그 | session_2026-10-05_006.md (#252) · session_2026-10-05_001.md (#247) · session_2026-10-04_001.md (#246) · Pulse = session_2026-10-05_002 ~ 005.md (#248 ~ #251) |
 
 ---
 
@@ -46,7 +46,7 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#247 마감)** — ① Pulse `pulse/task-195-p7` merge(12 커밋) → ② 리뷰 2026-10-05 002 R1 · R2 수정(준비물 `session_logs/carry_247/r002.py` · `r002_test.rs` · 판정 = 그 Stopping 전이의 `solutions.version` · 잠금 연결에 획득 기한) → ③ 게이트 한 번(메모리 `local-gates` 범위) → ④ 리뷰 002 처리 절 · REQ-039 해시 · 푸시(`[skip ci]` — CI 10 월 잔여 ≈ 146 · 11/1 까지 로컬 게이트뿐) → ⑤ TASK-193 L11 순서 · TASK-199 S10. 상세 = project_state §다음 시작점.
+- **다음 세션(#252)** — ① REQ-039 리뷰 보고서 처리(P7 + 안전 장치 배선 + 리뷰 002 수정) → ② TASK-193 L11 순서 · ③ TASK-199 S10. CI 는 `[skip ci]`(10 월 잔여 ≈ 146 · 다음 정기 10/16). 상세 = project_state §다음 시작점.
 - 디자인 회신 대기 없음(35 의 「실행 모드」 걷은 판 반입 #234) · 구현 몫 = 31 · 32 · 33 · 34 · 35 · 🧭 열셋 · 🧭 가상 주문.
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
@@ -59,6 +59,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-05_006.md](session_logs/session_2026-10-05_006.md) (#252) — P7 merge · 리뷰 002 R1 · R2(`stop_version` = i32 · 변이 셋) · 메모리 정리 · Pulse 안전 장치 배선 merge · B97 ~ B99 · REQ-039 확장
 - [session_2026-10-05_001.md](session_logs/session_2026-10-05_001.md) (#247) — 리뷰 001 처리 · CI 풀런 ≈ 990 소모 → 원인 `off_worker` · 잡 기한 · R4 = 패치 안 함(B94) · Pulse merge 다섯 · 리뷰 2026-10-05 001 처리 · 002 반입
 - [session_2026-10-04_001.md](session_logs/session_2026-10-04_001.md) (#246) — 브리핑 `du64` 규칙 → 진입점 · 리뷰 007 실결함 4(R1 핀 스냅샷 판정 · R2 오버레이 버전 펜스 · R3 롤백 = 팩 포트 + 경고 · R4 `PackError`) · REQ-036 · 리뷰 001 반입 · 8 건 + R2b 검증
 - [session_2026-10-03_009.md](session_logs/session_2026-10-03_009.md) (#245) — 질의응답(Q1 ~ Q9 · F1 ~ F5) · ADR-084(세션 · 티켓 · 세대) · 리뷰 006 실결함 6 · 취소 ≠ 실패 · 「포기」 → 「취소」 · Pulse merge + REQ-034 · REQ-035 · 이월 B93
