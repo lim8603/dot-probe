@@ -38,6 +38,8 @@ pub enum RealtimeMode {
 /// The real-time threads, each with its own fixed priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadClass {
+    /// A fieldbus master's cyclic exchange.
+    Bus,
     Safety,
     DeviceIo,
     Control,
@@ -46,6 +48,7 @@ pub enum ThreadClass {
 impl std::fmt::Display for ThreadClass {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Bus => "bus",
             Self::Safety => "safety",
             Self::DeviceIo => "device I/O",
             Self::Control => "control",
@@ -57,7 +60,9 @@ impl std::fmt::Display for ThreadClass {
 ///
 /// Priorities are `SCHED_FIFO` levels (1–99, higher runs first). The defaults
 /// sit above the `PREEMPT_RT` interrupt threads (50) and below the kernel's own
-/// per-CPU threads (99), with safety above device I/O above control.
+/// per-CPU threads (99), with the bus above safety above device I/O above
+/// control: a bus cycle is the shortest deadline, and the safety thread's inputs
+/// and outputs ride on it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RealtimeConfig {
@@ -65,12 +70,18 @@ pub struct RealtimeConfig {
     pub safety_priority: i32,
     pub device_io_priority: i32,
     pub control_priority: i32,
+    pub bus_priority: i32,
     /// CPUs the real-time threads are pinned to. Empty means the real-time
     /// core: the first thread of the first isolated physical core, which is the
     /// lowest CPU in the kernel's isolated list (`isolcpus`). Its SMT sibling
     /// and the later isolated cores stay free for the bus master and algorithm
     /// threads. No pinning when nothing is isolated. See ADR-078.
     pub cpus: Vec<usize>,
+    /// CPUs a fieldbus master is pinned to. Empty means the bus core: the first
+    /// thread of the next isolated physical core after the real-time core. With
+    /// no such core, or when the kernel does not say which CPUs are SMT siblings,
+    /// the bus shares the real-time CPUs.
+    pub bus_cpus: Vec<usize>,
 }
 
 impl Default for RealtimeConfig {
@@ -80,7 +91,9 @@ impl Default for RealtimeConfig {
             safety_priority: 80,
             device_io_priority: 75,
             control_priority: 70,
+            bus_priority: 85,
             cpus: Vec::new(),
+            bus_cpus: Vec::new(),
         }
     }
 }
@@ -110,7 +123,9 @@ pub struct RealtimePlan {
     safety_priority: i32,
     device_io_priority: i32,
     control_priority: i32,
+    bus_priority: i32,
     cpus: Vec<usize>,
+    bus_cpus: Vec<usize>,
     /// The CPUs a thread that steps down runs on: online, not isolated and not
     /// [`cpus`](Self::cpus). Empty when the online list could not be read.
     housekeeping: Vec<usize>,
@@ -127,7 +142,9 @@ impl RealtimePlan {
             safety_priority: 0,
             device_io_priority: 0,
             control_priority: 0,
+            bus_priority: 0,
             cpus: Vec::new(),
+            bus_cpus: Vec::new(),
             housekeeping: Vec::new(),
         }
     }
@@ -144,6 +161,15 @@ impl RealtimePlan {
         &self.cpus
     }
 
+    /// The CPUs a thread of `class` is pinned to (empty = not pinned).
+    #[must_use]
+    pub fn cpus_for(&self, class: ThreadClass) -> &[usize] {
+        match class {
+            ThreadClass::Bus => &self.bus_cpus,
+            _ => &self.cpus,
+        }
+    }
+
     /// The CPUs a thread runs on after [`step_down`] (empty = left where it was).
     #[must_use]
     pub fn housekeeping(&self) -> &[usize] {
@@ -153,6 +179,7 @@ impl RealtimePlan {
     #[must_use]
     pub fn priority(&self, class: ThreadClass) -> i32 {
         match class {
+            ThreadClass::Bus => self.bus_priority,
             ThreadClass::Safety => self.safety_priority,
             ThreadClass::DeviceIo => self.device_io_priority,
             ThreadClass::Control => self.control_priority,
@@ -167,11 +194,13 @@ impl std::fmt::Display for RealtimePlan {
         }
         write!(
             f,
-            "on (SCHED_FIFO safety={} device_io={} control={}, cpus={:?}, housekeeping={:?})",
+            "on (SCHED_FIFO bus={} safety={} device_io={} control={}, cpus={:?}, bus_cpus={:?}, housekeeping={:?})",
+            self.bus_priority,
             self.safety_priority,
             self.device_io_priority,
             self.control_priority,
             self.cpus,
+            self.bus_cpus,
             self.housekeeping
         )
     }
@@ -212,7 +241,7 @@ pub fn enter_or_stop(class: ThreadClass, shutdown: &ShutdownSignal) {
         return;
     }
     prefault_stack();
-    if let Err(e) = sys::set_current_thread(plan.priority(class), &plan.cpus) {
+    if let Err(e) = sys::set_current_thread(plan.priority(class), plan.cpus_for(class)) {
         if plan.required {
             tracing::error!(
                 "realtime: the {class} thread could not take its setting ({e}) — stopping"
@@ -305,6 +334,8 @@ trait Platform {
     fn kernel_is_realtime(&self) -> bool;
     fn isolated_cpus(&self) -> Vec<usize>;
     fn online_cpus(&self) -> Vec<usize>;
+    /// The CPUs of `cpu`'s physical core, itself included; empty when unknown.
+    fn siblings(&self, cpu: usize) -> Vec<usize>;
     fn lock_memory(&self) -> io::Result<()>;
     fn unlock_memory(&self);
     /// Applies `priority` and `cpus` to a throwaway thread and reports whether
@@ -331,6 +362,15 @@ impl Platform for Os {
             .ok()
             .and_then(|s| parse_cpu_list(&s).ok())
             .unwrap_or_default()
+    }
+
+    fn siblings(&self, cpu: usize) -> Vec<usize> {
+        std::fs::read_to_string(format!(
+            "/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
+        ))
+        .ok()
+        .and_then(|s| parse_cpu_list(&s).ok())
+        .unwrap_or_default()
     }
 
     fn lock_memory(&self) -> io::Result<()> {
@@ -372,6 +412,11 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
     } else {
         config.cpus.clone()
     };
+    let bus_cpus = if config.bus_cpus.is_empty() {
+        bus_core(&isolated, &cpus, os)
+    } else {
+        config.bus_cpus.clone()
+    };
 
     if let Err(e) = os.lock_memory() {
         if required {
@@ -387,7 +432,14 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
         .safety_priority
         .max(config.device_io_priority)
         .max(config.control_priority);
-    if let Err(e) = os.probe_thread(highest, &cpus) {
+    let probed = os.probe_thread(highest, &cpus).and_then(|()| {
+        if bus_cpus == cpus && config.bus_priority <= highest {
+            Ok(())
+        } else {
+            os.probe_thread(config.bus_priority, &bus_cpus)
+        }
+    });
+    if let Err(e) = probed {
         // Nothing is half-applied: either every setting holds or none does.
         os.unlock_memory();
         if required {
@@ -405,13 +457,37 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
         safety_priority: config.safety_priority,
         device_io_priority: config.device_io_priority,
         control_priority: config.control_priority,
+        bus_priority: config.bus_priority,
         housekeeping: os
             .online_cpus()
             .into_iter()
-            .filter(|cpu| !isolated.contains(cpu) && !cpus.contains(cpu))
+            .filter(|cpu| !isolated.contains(cpu) && !cpus.contains(cpu) && !bus_cpus.contains(cpu))
             .collect(),
         cpus,
+        bus_cpus,
     })
+}
+
+/// The CPU a fieldbus master takes: the lowest isolated CPU outside the real-time
+/// CPUs' physical cores, so the bus gets a core of its own and the real-time
+/// core's sibling stays idle. The real-time CPUs when no other core is isolated,
+/// or when the kernel does not say which CPUs are siblings: a guess could put the
+/// bus on the real-time core's sibling.
+fn bus_core(isolated: &[usize], realtime: &[usize], os: &dyn Platform) -> Vec<usize> {
+    let mut taken = Vec::new();
+    for &cpu in realtime {
+        let siblings = os.siblings(cpu);
+        if siblings.is_empty() {
+            return realtime.to_vec();
+        }
+        taken.extend(siblings);
+    }
+    isolated
+        .iter()
+        .copied()
+        .filter(|cpu| !taken.contains(cpu) && !realtime.contains(cpu))
+        .min()
+        .map_or_else(|| realtime.to_vec(), |cpu| vec![cpu])
 }
 
 /// The CPU the real-time threads share: the lowest isolated CPU.
@@ -436,6 +512,7 @@ fn validate(config: &RealtimeConfig) -> Result<(), RealtimeError> {
         ("safety_priority", config.safety_priority),
         ("device_io_priority", config.device_io_priority),
         ("control_priority", config.control_priority),
+        ("bus_priority", config.bus_priority),
     ] {
         if !(1..=99).contains(&priority) {
             return Err(RealtimeError::InvalidConfig(format!(
@@ -443,7 +520,12 @@ fn validate(config: &RealtimeConfig) -> Result<(), RealtimeError> {
             )));
         }
     }
-    if let Some(cpu) = config.cpus.iter().find(|&&c| c >= MAX_CPUS) {
+    if let Some(cpu) = config
+        .cpus
+        .iter()
+        .chain(&config.bus_cpus)
+        .find(|&&c| c >= MAX_CPUS)
+    {
         return Err(RealtimeError::InvalidConfig(format!(
             "cpu {cpu} is past the largest supported index {}",
             MAX_CPUS - 1
@@ -652,6 +734,8 @@ mod tests {
         realtime: bool,
         isolated: Vec<usize>,
         online: Vec<usize>,
+        /// Siblings numbered n and n+8, as on the measured PC; `None` = unknown.
+        sibling_offset: Option<usize>,
         lock: bool,
         probe: bool,
         calls: RefCell<Vec<String>>,
@@ -663,6 +747,7 @@ mod tests {
                 realtime: true,
                 isolated: Vec::new(),
                 online: Vec::new(),
+                sibling_offset: Some(8),
                 lock: true,
                 probe: true,
                 calls: RefCell::new(Vec::new()),
@@ -684,6 +769,12 @@ mod tests {
         }
         fn online_cpus(&self) -> Vec<usize> {
             self.online.clone()
+        }
+        fn siblings(&self, cpu: usize) -> Vec<usize> {
+            self.sibling_offset.map_or_else(Vec::new, |offset| {
+                let first = cpu % offset;
+                vec![first, first + offset]
+            })
         }
         fn lock_memory(&self) -> io::Result<()> {
             self.calls.borrow_mut().push("lock".into());
@@ -753,7 +844,7 @@ mod tests {
         assert_eq!(plan.priority(ThreadClass::DeviceIo), 75);
         assert_eq!(plan.priority(ThreadClass::Control), 70);
         // The probe asks for the highest priority any thread will take.
-        assert_eq!(os.calls(), ["kernel", "lock", "probe 80 []"]);
+        assert_eq!(os.calls(), ["kernel", "lock", "probe 80 []", "probe 85 []"]);
     }
 
     #[test]
@@ -798,7 +889,10 @@ mod tests {
         };
         let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
         assert_eq!(plan.cpus(), [6]);
-        assert_eq!(os.calls(), ["kernel", "lock", "probe 80 [6]"]);
+        assert_eq!(
+            os.calls(),
+            ["kernel", "lock", "probe 80 [6]", "probe 85 [7]"]
+        );
 
         // Siblings numbered n and n+1.
         let os = Fake {
@@ -818,6 +912,74 @@ mod tests {
         };
         let plan = plan_with(&explicit, &os).expect("auto");
         assert_eq!(plan.cpus(), [1]);
+    }
+
+    #[test]
+    fn the_bus_takes_the_next_isolated_core_and_shares_the_real_time_one_without_it() {
+        // Siblings n and n+8: R = 6, its sibling 14 stays idle, B = 7.
+        let os = Fake {
+            isolated: vec![6, 7, 14, 15],
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert_eq!(plan.cpus_for(ThreadClass::Bus), [7]);
+        assert_eq!(plan.priority(ThreadClass::Bus), 85);
+
+        // Siblings n and n+1: R = 12, its sibling 13 is skipped, B = 14.
+        let os = Fake {
+            isolated: vec![12, 13, 14, 15],
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &PairSiblings(os)).expect("auto");
+        assert_eq!(plan.cpus_for(ThreadClass::Bus), [14]);
+
+        // One isolated core: the bus shares it.
+        let os = Fake {
+            isolated: vec![7, 15],
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert_eq!(plan.cpus_for(ThreadClass::Bus), [7]);
+        assert_eq!(
+            os.calls(),
+            ["kernel", "lock", "probe 80 [7]", "probe 85 [7]"]
+        );
+
+        // Siblings unknown: no guess, the bus shares the real-time CPU.
+        let os = Fake {
+            isolated: vec![6, 7, 14, 15],
+            sibling_offset: None,
+            ..Fake::rt()
+        };
+        let plan = plan_with(&config(RealtimeMode::Auto), &os).expect("auto");
+        assert_eq!(plan.cpus_for(ThreadClass::Bus), [6]);
+    }
+
+    /// [`Fake`] with siblings numbered n and n+1.
+    struct PairSiblings(Fake);
+
+    impl Platform for PairSiblings {
+        fn kernel_is_realtime(&self) -> bool {
+            self.0.kernel_is_realtime()
+        }
+        fn isolated_cpus(&self) -> Vec<usize> {
+            self.0.isolated_cpus()
+        }
+        fn online_cpus(&self) -> Vec<usize> {
+            self.0.online_cpus()
+        }
+        fn siblings(&self, cpu: usize) -> Vec<usize> {
+            vec![cpu - cpu % 2, cpu - cpu % 2 + 1]
+        }
+        fn lock_memory(&self) -> io::Result<()> {
+            self.0.lock_memory()
+        }
+        fn unlock_memory(&self) {
+            self.0.unlock_memory();
+        }
+        fn probe_thread(&self, priority: i32, cpus: &[usize]) -> io::Result<()> {
+            self.0.probe_thread(priority, cpus)
+        }
     }
 
     #[test]
