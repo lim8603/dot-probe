@@ -6,7 +6,7 @@
 //! ```text
 //! ModelConfig.toml
 //!   ── AlgoFactory ──→ localization / navigation / perception (ports)
-//!   ── DeviceFactory ─→ virtual devices (managed by DeviceManager)
+//!   ── DeviceFactory ─→ virtual devices (safety devices onto the safety thread)
 //!   ── AttachmentFactory → Direct-Control sub-runtime
 //!        ↓
 //!   RobotProcess::spawn  (RT threads + tokio tasks)
@@ -41,7 +41,6 @@ use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
 use probe_runtime::config::ModelConfig;
 use probe_runtime::control_thread::InitialPose;
-use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::{
     AttachmentAction, AttachmentCommand, ControlCommand, PermissiveInterlock, RobotProcess,
     RobotProcessConfig,
@@ -113,15 +112,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Read before any thread starts, so a bad address fails the start cleanly.
     let peer = if demo { None } else { Some(peer_addr()?) };
 
-    // No protective-stop driver is assembled yet: a model that selects field sets would
-    // never have one confirmed and the robot would never move.
-    if config.field_sets()?.is_some() {
-        return Err(factory::FactoryError::NotImplemented(
-            "[safety_fields]: no protective-stop device driver is assembled yet",
-        )
-        .into());
-    }
-
     // ── 2. AlgoFactory: assemble the algorithm strategies ──
     let localization = factory::localization_for(
         &config.algorithms.localization,
@@ -141,7 +131,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     caps.add(capability::NAVIGATION);
     let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
     let alarm_table = config.alarm_table()?;
-    let process_config = RobotProcessConfig::new(robot_config)
+    let field_sets = config.field_sets()?;
+    let mut process_config = RobotProcessConfig::new(robot_config)
         .with_control_interval(config.robot.control_interval_ms)
         .with_alarm_table(alarm_table.clone())
         .with_initial_pose(InitialPose::Wait {
@@ -151,22 +142,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .initial_pose_timeout_s
                 .map(Duration::from_secs),
         });
+    if let Some(field_sets) = field_sets {
+        process_config = process_config.with_field_sets(field_sets);
+    }
     let mut process = RobotProcess::spawn(process_config, localization, navigation, perception);
 
-    // ── 4. DeviceFactory: assemble + manage virtual devices ──
-    for device in &config.devices {
-        let driver = factory::build_device(device)?;
-        process.device_manager().add_connectable(
-            driver,
-            DeviceTaskConfig {
-                device_id: device.id.clone(),
-                cycle_interval_ms: 50,
-                reconnect: ReconnectConfig::default(),
-                auto_connect: true,
-            },
-        );
+    // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──
+    let roles = factory::attach_devices(&mut process, &config)?;
+    for (device, role) in config.devices.iter().zip(roles) {
         println!(
-            "[robot-server] device '{}' ({}) attached",
+            "[robot-server] device '{}' ({}) attached: {role}",
             device.id, device.kind
         );
     }

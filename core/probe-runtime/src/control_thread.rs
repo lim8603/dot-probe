@@ -624,11 +624,14 @@ fn control_loop(
                 init_overdue,
             );
             runtime.set_field_report(health.field_set, health.field_warnings);
+            runtime.set_brake_report(safety_inputs.brake_report());
             runtime.tick_into(delta_ms, verdict.envelope, &safety_alarms, |event| {
                 publish(&mut ends.events, &mut dropped_events, event);
             });
-            // The safety scanner's device thread sends this on its next write.
+            // The safety scanner's and the brake's device threads send these on their
+            // next writes.
             safety_inputs.request_field_set(runtime.requested_field_set());
+            safety_inputs.want_brake_released(runtime.wants_brake_released());
 
             // 5. Update battery in SafetyInputs (for SafetyThread to read)
             safety_feeds.set_battery(runtime.battery());

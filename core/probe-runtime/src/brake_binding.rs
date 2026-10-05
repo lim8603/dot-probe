@@ -1,22 +1,23 @@
-//! The safety brake: the safety loop decides, the brake's device thread commands.
+//! The safety brake: safety and motion control decide, the brake's device thread
+//! commands.
 //!
 //! Every safety cycle the loop asks for the brake to be held whenever safety
 //! demands a full stop (software E-Stop / [`AlarmGrade::Emergency`] /
 //! [`AlarmGrade::Critical`]) and folds the brake's own fault into the cycle's
 //! alarms before grading, so a brake that cannot hold escalates the robot's
-//! safety state. The brake's device thread (`cycle`) reads that demand after
-//! every read, stages the engage for the next write, and publishes the fault its
-//! telemetry reports. The driver belongs to that thread alone, so the safety
-//! loop neither locks nor waits on it.
+//! safety state. Every control tick motion control asks for the brake released
+//! while the robot drives and held while it stands. The brake's device thread
+//! (`cycle`) reads both after every read, stages the state for the next write,
+//! and publishes the fault and whether the brake is released, as its telemetry
+//! reports them. The driver belongs to that thread alone, so neither loop locks
+//! nor waits on it.
 //!
-//! # One-way safety override
+//! # Who wins
 //!
-//! Safety only ever commands [`RequestableBrakeState::Engaged`] — it never
-//! commands `Released`. Releasing a holding brake is a motion-control decision
-//! (you release in order to move), so the brake is left untouched whenever
-//! safety has no full-stop demand. During a full stop the control loop is
-//! itself gated to zero velocity, so safety and motion never fight over the
-//! same brake.
+//! A hold demand from safety always wins: the brake is released only when motion
+//! control asks for it and safety does not demand a hold, and held otherwise. The
+//! robot drives only once the brake reports released, so it never drives against
+//! a held brake. See ADR-079.
 //!
 //! # Fault escalation
 //!
@@ -96,32 +97,55 @@ pub(crate) fn engage_demanded(grade: Option<AlarmGrade>, estop: bool) -> bool {
     estop || grade.is_some_and(AlarmGrade::is_full_stop)
 }
 
-/// One brake device cycle, after a good read and write: publish the fault the
-/// telemetry reports and, when safety demands a hold or the process is shutting
-/// down, stage `Engaged` for the next write. The device thread writes once more
-/// after shutdown, so the vehicle is left held.
+/// One brake device cycle, after a good read and write: publish the fault and
+/// whether every brake is released, as the telemetry reports them, and stage the
+/// state for the next write. `Released` only when motion control asks for it and
+/// neither safety demands a hold nor the process is shutting down; `Engaged`
+/// otherwise, so a standing robot is held. The device thread writes once more after
+/// shutdown, so the vehicle is left held.
+///
+/// Safety grades every cycle from its sources and never latches, so after a reset a
+/// cause that is still there demands the hold again on the first cycle; the brake is
+/// never released in between. See ADR-079.
 pub(crate) fn cycle<B: BrakePort + ?Sized>(
     brake: &mut B,
     inputs: &SafetyInputs,
     shutdown: &ShutdownSignal,
 ) {
-    inputs.store_brake_fault(brake.latest_telemetry().map_or(BrakeFault::None, fault_of));
-    if inputs.brake_hold_demanded() || shutdown.is_triggered() {
-        engage_all(brake);
-    }
+    let telemetry = brake.latest_telemetry();
+    inputs.store_brake_fault(telemetry.map_or(BrakeFault::None, fault_of));
+    // A bank with no brakes declares there is nothing to hold, and sends no telemetry.
+    inputs.store_brakes_released(
+        brake.supported_ids().is_empty() || telemetry.is_some_and(all_released),
+    );
+    let release =
+        inputs.brake_release_wanted() && !inputs.brake_hold_demanded() && !shutdown.is_triggered();
+    command_all(
+        brake,
+        if release {
+            RequestableBrakeState::Released
+        } else {
+            RequestableBrakeState::Engaged
+        },
+    );
 }
 
-/// Assert `desired = Engaged` on every brake in the bank.
+/// Asserts `state` on every brake in the bank.
 ///
 /// Idempotent — safe to call every cycle. A bank with no addressable brakes
 /// (`StubBrakeNone`) has an empty `supported_ids` and is a no-op.
-fn engage_all<B: BrakePort + ?Sized>(brake: &mut B) {
+fn command_all<B: BrakePort + ?Sized>(brake: &mut B, state: RequestableBrakeState) {
     for i in 0..brake.supported_ids().len() {
         let id = brake.supported_ids()[i];
-        if let Err(e) = brake.set_desired_state(id, RequestableBrakeState::Engaged) {
-            tracing::warn!("brake: failed to engage brake {id}: {e}");
+        if let Err(e) = brake.set_desired_state(id, state) {
+            tracing::warn!("brake: failed to set brake {id} to {state:?}: {e}");
         }
     }
+}
+
+/// Whether every brake in the frame reports released.
+fn all_released(telemetry: &BrakeTelemetry) -> bool {
+    telemetry.snapshots.iter().all(|s| s.state.is_free())
 }
 
 /// Classify the latest brake telemetry — see [module docs](self#fault-escalation).
@@ -210,14 +234,79 @@ mod tests {
     }
 
     #[test]
-    fn no_demand_leaves_the_brake_to_motion_control() {
+    fn standing_holds_the_brake_and_driving_releases_it() {
         let mut stub = stub_with_idle_frame();
         let inputs = inputs();
-        inputs.demand_brake_hold(false);
         cycle(&mut stub, &inputs, &ShutdownSignal::new());
         for id in ids() {
-            assert_eq!(stub.desired_state(id), None);
+            assert_eq!(stub.desired_state(id), Some(RequestableBrakeState::Engaged));
         }
+        inputs.want_brake_released(true);
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        for id in ids() {
+            assert_eq!(
+                stub.desired_state(id),
+                Some(RequestableBrakeState::Released)
+            );
+        }
+    }
+
+    #[test]
+    fn a_hold_demand_or_shutdown_wins_over_a_release() {
+        let mut stub = stub_with_idle_frame();
+        let inputs = inputs();
+        inputs.want_brake_released(true);
+        inputs.demand_brake_hold(true);
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        assert_eq!(
+            stub.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Engaged)
+        );
+
+        inputs.demand_brake_hold(false);
+        let shutdown = ShutdownSignal::new();
+        shutdown.trigger();
+        cycle(&mut stub, &inputs, &shutdown);
+        assert_eq!(
+            stub.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Engaged)
+        );
+    }
+
+    #[test]
+    fn the_released_report_follows_the_telemetry() {
+        let inputs = inputs();
+        assert_eq!(inputs.brake_report(), None, "no brake device");
+        assert!(inputs.fit_brake());
+
+        let mut stub = StubBrake::new("brake_main", BrakeCapability::empty(), ids().to_vec(), 50.0);
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        assert_eq!(inputs.brake_report(), Some(false), "no telemetry yet");
+
+        let mut frame = StubBrake::idle_frame(BrakeCapability::empty(), &ids(), 0);
+        stub.try_set_telemetry(frame.clone()).unwrap();
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        assert_eq!(inputs.brake_report(), Some(false), "engaged");
+
+        frame.timestamp_ms = 1;
+        frame.snapshots[0].state = BrakeState::Released;
+        stub.try_set_telemetry(frame.clone()).unwrap();
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        assert_eq!(inputs.brake_report(), Some(false), "one of two still held");
+
+        frame.timestamp_ms = 2;
+        frame.snapshots[1].state = BrakeState::Released;
+        stub.try_set_telemetry(frame).unwrap();
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        assert_eq!(inputs.brake_report(), Some(true));
+
+        let mut empty = StubBrakeNone::new("no_brakes");
+        cycle(&mut empty, &inputs, &ShutdownSignal::new());
+        assert_eq!(
+            inputs.brake_report(),
+            Some(true),
+            "an empty bank holds nothing"
+        );
     }
 
     #[test]

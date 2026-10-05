@@ -121,6 +121,12 @@ pub struct SafetyInputs {
     brake_fault: std::sync::atomic::AtomicU8,
     /// A brake device is attached.
     brake_fitted: std::sync::atomic::AtomicBool,
+    /// Motion control needs the brake released: written by the control loop every tick,
+    /// read by the brake's device thread.
+    brake_release: std::sync::atomic::AtomicBool,
+    /// Every brake reports released: written by the brake's device thread, read by the
+    /// control loop.
+    brakes_released: std::sync::atomic::AtomicBool,
 }
 
 /// [`SafetyInputs`]' operating-switch bit: a device is fitted and the software switch is
@@ -242,6 +248,8 @@ impl SafetyInputs {
                 brake_hold: std::sync::atomic::AtomicBool::new(false),
                 brake_fault: std::sync::atomic::AtomicU8::new(BrakeFault::None.encode()),
                 brake_fitted: std::sync::atomic::AtomicBool::new(false),
+                brake_release: std::sync::atomic::AtomicBool::new(false),
+                brakes_released: std::sync::atomic::AtomicBool::new(false),
             },
             SafetyFeeds {
                 battery: Some(battery),
@@ -356,7 +364,7 @@ impl SafetyInputs {
     }
 
     /// Asks the brake's device thread to hold the brake (`true`) or to leave it to
-    /// motion control (`false`).
+    /// motion control (`false`). A hold demand wins over motion control's release.
     pub(crate) fn demand_brake_hold(&self, hold: bool) {
         self.brake_hold
             .store(hold, std::sync::atomic::Ordering::Release);
@@ -376,6 +384,34 @@ impl SafetyInputs {
     /// The fault the brake's telemetry last reported.
     pub(crate) fn brake_fault(&self) -> BrakeFault {
         BrakeFault::decode(self.brake_fault.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// Motion control asks for the brake released (`true`) or held (`false`).
+    pub(crate) fn want_brake_released(&self, release: bool) {
+        self.brake_release
+            .store(release, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether motion control asks for the brake released.
+    pub(crate) fn brake_release_wanted(&self) -> bool {
+        self.brake_release
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Records whether every brake last reported released.
+    pub(crate) fn store_brakes_released(&self, released: bool) {
+        self.brakes_released
+            .store(released, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether every brake last reported released, `None` without a brake device.
+    pub(crate) fn brake_report(&self) -> Option<bool> {
+        self.brake_fitted
+            .load(std::sync::atomic::Ordering::Acquire)
+            .then(|| {
+                self.brakes_released
+                    .load(std::sync::atomic::Ordering::Acquire)
+            })
     }
 
     /// Marks a brake device as attached; `false` when one already is.
@@ -1127,10 +1163,14 @@ mod tests {
         let mut brake = idle_brake();
         let device = ShutdownSignal::new();
 
-        // No E-Stop, healthy pack: the brake is left to motion control.
+        // No E-Stop, healthy pack: the brake follows motion control.
+        handle.inputs.want_brake_released(true);
         wait_for_ticks(&handle, 2);
         brake_binding::cycle(&mut brake, &handle.inputs, &device);
-        assert_eq!(brake.desired_state(BrakeId::Parking), None);
+        assert_eq!(
+            brake.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Released),
+        );
 
         // Two fresh cycles past the request: one already in flight may have sampled
         // the flag before it.

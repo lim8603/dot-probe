@@ -1,7 +1,7 @@
 //! Algo / Device / Attachment factories — the concrete assembly registry.
 //!
 //! This is the layer ADR-016 says may depend on `plugins/`: it maps the
-//! plugin-selector strings in a [`ModelConfig`](probe_runtime::ModelConfig)
+//! plugin-selector strings in a [`ModelConfig`]
 //! onto concrete plugin constructors. The schema lives in `core/probe-runtime`
 //! (plugin-agnostic); the string → constructor knowledge lives here.
 //!
@@ -15,11 +15,12 @@ use probe_localization::{LocalizationPort, StubLocalization};
 use probe_navigation::{NavigationPort, StubNavigation};
 use probe_perception::{PerceptionPort, StubPerception};
 use probe_robot::Pose;
+use probe_runtime::RobotProcess;
 use probe_runtime::attachment_runtime::AttachmentRuntime;
-use probe_runtime::config::{AlgoChoice, AttachmentSection, DeviceSection, SimulationLevel};
-
-#[cfg(feature = "virtual")]
-use probe_device::Connectable;
+use probe_runtime::config::{
+    AlgoChoice, AttachmentSection, DeviceSection, ModelConfig, SimulationLevel,
+};
+use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 
 /// Error assembling a plugin from config.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,24 @@ pub enum FactoryError {
     },
     /// The model asks for something that is not implemented yet.
     NotImplemented(&'static str),
+    /// A device param has the wrong type or value.
+    #[cfg_attr(
+        not(feature = "virtual"),
+        allow(dead_code, reason = "only the virtual devices read params")
+    )]
+    InvalidParam {
+        device: String,
+        key: &'static str,
+        expected: &'static str,
+    },
+    /// The robot process refused the device.
+    #[cfg_attr(
+        not(feature = "virtual"),
+        allow(dead_code, reason = "every device kind needs the virtual feature")
+    )]
+    Attach { device: String, reason: String },
+    /// The model declares something its devices cannot serve.
+    Incomplete(&'static str),
 }
 
 impl fmt::Display for FactoryError {
@@ -55,6 +74,13 @@ impl fmt::Display for FactoryError {
                 "{slot} type '{kind}' requires the '{feature}' feature (not compiled in)"
             ),
             Self::NotImplemented(what) => write!(f, "not implemented yet: {what}"),
+            Self::InvalidParam {
+                device,
+                key,
+                expected,
+            } => write!(f, "device '{device}': {key} must be {expected}"),
+            Self::Attach { device, reason } => write!(f, "device '{device}': {reason}"),
+            Self::Incomplete(what) => f.write_str(what),
         }
     }
 }
@@ -76,10 +102,6 @@ fn float_param(
 
 // ── AlgoFactory ──────────────────────────────────────────────────────────
 
-/// Builds the localization strategy named by `choice`.
-///
-/// # Errors
-/// [`FactoryError`] if the selector is unknown or its feature is disabled.
 /// The localization a model runs: the simulated one for a robot simulated down to its
 /// localization, else the configured algorithm (ADR-011).
 ///
@@ -100,6 +122,10 @@ pub fn localization_for(
     }
 }
 
+/// Builds the localization strategy named by `choice`.
+///
+/// # Errors
+/// [`FactoryError`] if the selector is unknown or its feature is disabled.
 pub fn build_localization(choice: &AlgoChoice) -> Result<Box<dyn LocalizationPort>, FactoryError> {
     match choice.kind.as_str() {
         "stub" => Ok(Box::new(StubLocalization::new(Pose::ORIGIN))),
@@ -185,12 +211,84 @@ pub fn build_perception(choice: &AlgoChoice) -> Result<Box<dyn PerceptionPort>, 
 
 // ── DeviceFactory ────────────────────────────────────────────────────────
 
-/// Builds a Connectable device driver from a device config section.
+/// What a device section became once it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "virtual"),
+    allow(dead_code, reason = "every device kind needs the virtual feature")
+)]
+pub enum DeviceRole {
+    /// Runs on its own device thread; only the device manager watches it.
+    Managed,
+    /// The protective-stop device: the safety thread reads its E-Stop and fields, and
+    /// the control loop selects its field set.
+    ProtectiveStop,
+    /// The operating switch: its position sets the robot's mode.
+    OperatingSwitch,
+    /// The brake: held while the robot stands or safety demands it, released to drive.
+    Brake,
+}
+
+impl fmt::Display for DeviceRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Managed => "managed",
+            Self::ProtectiveStop => "protective stop",
+            Self::OperatingSwitch => "operating switch",
+            Self::Brake => "brake",
+        })
+    }
+}
+
+/// Assembles every device of `config` and runs it in `process`, returning each one's
+/// role in declaration order.
 ///
 /// # Errors
-/// [`FactoryError`] if the selector is unknown or its feature is disabled.
+/// As [`attach_device`], and [`FactoryError::Incomplete`] when the model selects field
+/// sets and no device is a protective-stop device: no set would ever be confirmed and
+/// the robot would never move.
+pub fn attach_devices(
+    process: &mut RobotProcess,
+    config: &ModelConfig,
+) -> Result<Vec<DeviceRole>, FactoryError> {
+    let mut roles = Vec::with_capacity(config.devices.len());
+    for device in &config.devices {
+        roles.push(attach_device(
+            process,
+            device,
+            DeviceTaskConfig {
+                device_id: device.id.clone(),
+                cycle_interval_ms: 50,
+                reconnect: ReconnectConfig::default(),
+                auto_connect: true,
+            },
+        )?);
+    }
+    if config.safety_fields.is_some() && !roles.contains(&DeviceRole::ProtectiveStop) {
+        return Err(FactoryError::Incomplete(
+            "[safety_fields] needs a protective-stop device among [[devices]]",
+        ));
+    }
+    Ok(roles)
+}
+
+/// Assembles the device `section` names and runs it in `process`. A safety device is
+/// attached to the safety thread its port feeds; any other device is only managed.
+///
+/// # Errors
+/// [`FactoryError`] if the selector is unknown or its feature is disabled, a parameter
+/// has the wrong type or value, or the process refuses the device (a second device of
+/// the same role, or a protective-stop device without what the model's field sets need).
 #[cfg(feature = "virtual")]
-pub fn build_device(section: &DeviceSection) -> Result<Box<dyn Connectable + Send>, FactoryError> {
+pub fn attach_device(
+    process: &mut RobotProcess,
+    section: &DeviceSection,
+    task: DeviceTaskConfig,
+) -> Result<DeviceRole, FactoryError> {
+    let refused = |e: probe_runtime::RuntimeError| FactoryError::Attach {
+        device: section.id.clone(),
+        reason: e.to_string(),
+    };
     match section.kind.as_str() {
         "virtual_battery" => {
             let soc = float_param(&section.params, "initial_soc", 0.9);
@@ -198,11 +296,47 @@ pub fn build_device(section: &DeviceSection) -> Result<Box<dyn Connectable + Sen
             #[allow(clippy::cast_possible_truncation)]
             // RATIONALE: SOC / drain are [0, 1] ratios; the f64→f32 narrowing
             // for the VirtualBattery API loses no meaningful precision.
-            Ok(Box::new(probe_device_bms_virtual::VirtualBattery::new(
+            let battery = probe_device_bms_virtual::VirtualBattery::new(
                 section.id.clone(),
                 soc as f32,
                 drain as f32,
-            )))
+            );
+            process
+                .device_manager()
+                .add_connectable(Box::new(battery), task);
+            Ok(DeviceRole::Managed)
+        }
+        "virtual_safety_scanner" => {
+            let speed_monitoring = bool_param(section, "speed_monitoring", false)?;
+            let scanner = probe_device_safety_scanner_virtual::VirtualSafetyScanner::new(
+                section.id.clone(),
+                speed_monitoring,
+            );
+            process
+                .attach_safety_scanner(scanner, task)
+                .map_err(refused)?;
+            Ok(DeviceRole::ProtectiveStop)
+        }
+        "virtual_operating_switch" => {
+            let switch = probe_device_operating_switch_virtual::VirtualOperatingSwitch::new(
+                section.id.clone(),
+                switch_position(section)?,
+            );
+            process
+                .attach_operating_switch(switch, task)
+                .map_err(refused)?;
+            Ok(DeviceRole::OperatingSwitch)
+        }
+        "virtual_brake" => {
+            let brakes = int_param(section, "brakes", 2, 1..=8)?;
+            let transition_cycles = int_param(section, "transition_cycles", 2, 0..=100)?;
+            let brake = probe_device_brake_virtual::VirtualBrakeBank::new(
+                section.id.clone(),
+                u8::try_from(brakes).unwrap_or(u8::MAX),
+                u32::try_from(transition_cycles).unwrap_or(u32::MAX),
+            );
+            process.attach_brake(brake, task).map_err(refused)?;
+            Ok(DeviceRole::Brake)
         }
         other => Err(FactoryError::UnknownKind {
             slot: "device",
@@ -217,14 +351,76 @@ pub fn build_device(section: &DeviceSection) -> Result<Box<dyn Connectable + Sen
 /// # Errors
 /// Always [`FactoryError::FeatureDisabled`].
 #[cfg(not(feature = "virtual"))]
-pub fn build_device(
+pub fn attach_device(
+    _process: &mut RobotProcess,
     section: &DeviceSection,
-) -> Result<Box<dyn probe_device::Connectable + Send>, FactoryError> {
+    _task: DeviceTaskConfig,
+) -> Result<DeviceRole, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
         kind: section.kind.clone(),
         feature: "virtual",
     })
+}
+
+/// Reads a boolean param, `default` when absent. Unlike [`float_param`] a value of
+/// another type is an error: these params decide what a safety device declares.
+#[cfg(feature = "virtual")]
+fn bool_param(
+    section: &DeviceSection,
+    key: &'static str,
+    default: bool,
+) -> Result<bool, FactoryError> {
+    match section.params.get(key) {
+        None => Ok(default),
+        Some(value) => value.as_bool().ok_or_else(|| FactoryError::InvalidParam {
+            device: section.id.clone(),
+            key,
+            expected: "true or false",
+        }),
+    }
+}
+
+/// Reads an integer param within `range`, `default` when absent.
+#[cfg(feature = "virtual")]
+fn int_param(
+    section: &DeviceSection,
+    key: &'static str,
+    default: i64,
+    range: std::ops::RangeInclusive<i64>,
+) -> Result<i64, FactoryError> {
+    let expected = || FactoryError::InvalidParam {
+        device: section.id.clone(),
+        key,
+        expected: "a whole number in range",
+    };
+    match section.params.get(key) {
+        None => Ok(default),
+        Some(value) => value
+            .as_integer()
+            .filter(|n| range.contains(n))
+            .ok_or_else(expected),
+    }
+}
+
+/// The `position` param of an operating switch, `"automatic"` when absent.
+#[cfg(feature = "virtual")]
+fn switch_position(section: &DeviceSection) -> Result<probe_device::SwitchPosition, FactoryError> {
+    use probe_device::SwitchPosition;
+    let invalid = || FactoryError::InvalidParam {
+        device: section.id.clone(),
+        key: "position",
+        expected: "\"automatic\", \"manual\" or \"maintenance\"",
+    };
+    match section.params.get("position") {
+        None => Ok(SwitchPosition::Automatic),
+        Some(value) => match value.as_str().ok_or_else(invalid)? {
+            "automatic" => Ok(SwitchPosition::Automatic),
+            "manual" => Ok(SwitchPosition::Manual),
+            "maintenance" => Ok(SwitchPosition::Maintenance),
+            _ => Err(invalid()),
+        },
+    }
 }
 
 // ── AttachmentFactory ────────────────────────────────────────────────────
@@ -260,8 +456,6 @@ pub fn build_attachment(section: &AttachmentSection) -> Result<AttachmentRuntime
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "virtual")]
-    use probe_runtime::config::ModelConfig;
 
     fn choice(kind: &str) -> AlgoChoice {
         AlgoChoice {
@@ -317,31 +511,198 @@ mod tests {
     }
 
     #[cfg(feature = "virtual")]
-    #[test]
-    fn device_and_attachment_from_full_config() {
+    const SAFETY_FIELDS: &str = r#"
+[safety_fields]
+speed_guard = "GUARD"
+
+[safety_fields.sizing]
+reaction_s = 0.3
+brake_decel_mps2 = 1.0
+supplement_m = 0.15
+obstacle_speed_mps = 0.0
+warning_reaction_s = 0.15
+normal_decel_mps2 = 0.5
+creep_speed_mps = 0.3
+min_band_m = 0.3
+max_reach_m = 10.0
+max_warnings = 10
+
+[[safety_fields.sets]]
+id = 0
+max_speed_mps = 0.3
+protective_m = 0.3
+situations = ["standing", "reverse", "rotate"]
+
+[[safety_fields.sets]]
+id = 1
+max_speed_mps = 0.8
+protective_m = 0.75
+situations = ["forward"]
+"#;
+
+    /// A model with `devices` (TOML) and, when `guard` is given, field sets guarded by it.
+    #[cfg(feature = "virtual")]
+    fn model(devices: &str, guard: Option<&str>) -> ModelConfig {
+        let fields = guard.map_or(String::new(), |g| SAFETY_FIELDS.replace("GUARD", g));
+        ModelConfig::from_toml_str(&format!("[robot]\nname = \"m\"\n{devices}\n{fields}")).unwrap()
+    }
+
+    #[cfg(feature = "virtual")]
+    const SCANNER: &str = "[[devices]]\nid = \"scan\"\ntype = \"virtual_safety_scanner\"\n";
+
+    #[cfg(feature = "virtual")]
+    const SWITCH: &str = "[[devices]]\nid = \"switch\"\ntype = \"virtual_operating_switch\"\n";
+
+    #[cfg(feature = "virtual")]
+    const BRAKE: &str = "[[devices]]\nid = \"brake\"\ntype = \"virtual_brake\"\n";
+
+    /// The process `robot-serve` would spawn for `config`, on stub algorithms.
+    #[cfg(feature = "virtual")]
+    fn spawn(config: &ModelConfig) -> RobotProcess {
+        use probe_fleet_interface::types::{Capabilities, capability};
+
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let robot = probe_robot::runtime::RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
+        let mut process_config = probe_runtime::RobotProcessConfig::new(robot);
+        if let Some(sets) = config.field_sets().unwrap() {
+            process_config = process_config.with_field_sets(sets);
+        }
+        RobotProcess::spawn(
+            process_config,
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        )
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_default_model_assembles() {
         let cfg = ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml"))
             .expect("default model config parses");
-
-        // Device factory builds the virtual battery.
-        assert_eq!(cfg.devices.len(), 1);
-        assert!(build_device(&cfg.devices[0]).is_ok());
-
-        // Attachment factory builds the virtual lift sub-runtime.
+        let mut process = spawn(&cfg);
+        assert_eq!(
+            attach_devices(&mut process, &cfg).unwrap(),
+            vec![DeviceRole::Managed]
+        );
         let att = cfg.attachment.expect("attachment section present");
         let rt = build_attachment(&att).unwrap();
         assert_eq!(rt.attachment_type(), probe_attachment::AttachmentType::Lift);
     }
 
     #[cfg(feature = "virtual")]
-    #[test]
-    fn unknown_device_kind_errors() {
-        let cfg = ModelConfig::from_toml_str(
-            "[robot]\nname = \"x\"\n[[devices]]\nid = \"d\"\ntype = \"mystery\"\n",
+    #[tokio::test(flavor = "multi_thread")]
+    async fn virtual_safety_devices_let_the_robot_drive_within_the_confirmed_field_set() {
+        let cfg = model(&format!("{SCANNER}{SWITCH}{BRAKE}"), Some("software"));
+        let mut process = spawn(&cfg);
+        assert_eq!(
+            attach_devices(&mut process, &cfg).unwrap(),
+            vec![
+                DeviceRole::ProtectiveStop,
+                DeviceRole::OperatingSwitch,
+                DeviceRole::Brake
+            ]
+        );
+        assert!(
+            process
+                .async_handle
+                .set_operating_switch(probe_device::SwitchPosition::Manual)
+                .is_err(),
+            "the switch device sets the mode"
+        );
+
+        process
+            .send_command(probe_runtime::ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let mut duty = process.async_handle.duty_rx.clone();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
         )
+        .await
+        .unwrap()
         .unwrap();
+        process
+            .send_command(probe_runtime::ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+            })
+            .await
+            .unwrap();
+
+        // Unconfirmed, or on a brake that is not released yet, the robot does not move;
+        // the forward set, once confirmed, lets it drive, and no faster than its 0.8 m/s.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while process.async_handle.motion_rx.borrow().speed < 0.5 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "never drove on the forward set"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let mut peak = 0.0_f64;
+        for _ in 0..25 {
+            peak = peak.max(process.async_handle.motion_rx.borrow().speed);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(peak <= 0.8 + 1e-9, "never above the set's speed: {peak}");
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn devices_the_model_cannot_use_stop_the_start() {
+        let attach = |devices: &str, guard: Option<&str>| {
+            let cfg = model(devices, guard);
+            let mut process = spawn(&cfg);
+            attach_devices(&mut process, &cfg)
+        };
+
         assert!(matches!(
-            build_device(&cfg.devices[0]),
-            Err(FactoryError::UnknownKind { slot: "device", .. })
+            attach(SWITCH, Some("software")).unwrap_err(),
+            FactoryError::Incomplete(_)
+        ));
+        assert!(matches!(
+            attach(SCANNER, Some("safety_controller")).unwrap_err(),
+            FactoryError::Attach { .. }
+        ));
+        let monitoring = format!("{SCANNER}speed_monitoring = true\n");
+        assert_eq!(
+            attach(&monitoring, Some("safety_controller")).unwrap(),
+            vec![DeviceRole::ProtectiveStop]
+        );
+        let two = SCANNER.replace("\"scan\"", "\"scan2\"");
+        assert!(matches!(
+            attach(&format!("{SCANNER}{two}"), None).unwrap_err(),
+            FactoryError::Attach { .. }
+        ));
+
+        assert!(matches!(
+            attach(&format!("{SCANNER}speed_monitoring = \"yes\"\n"), None).unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "speed_monitoring",
+                ..
+            }
+        ));
+        assert!(matches!(
+            attach(&format!("{SWITCH}position = \"auto\"\n"), None).unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "position",
+                ..
+            }
+        ));
+        assert!(matches!(
+            attach(&format!("{BRAKE}brakes = 0\n"), None).unwrap_err(),
+            FactoryError::InvalidParam { key: "brakes", .. }
+        ));
+        assert!(matches!(
+            attach(&format!("{BRAKE}{BRAKE}"), None).unwrap_err(),
+            FactoryError::Attach { .. }
+        ));
+        assert!(matches!(
+            attach("[[devices]]\nid = \"d\"\ntype = \"mystery\"\n", None).unwrap_err(),
+            FactoryError::UnknownKind { slot: "device", .. }
         ));
     }
 }

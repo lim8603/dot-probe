@@ -47,6 +47,9 @@ members = [
     # ADR-016 R3: plugins grouped by kind — devices/<category>/ (hardware drivers)
     "plugins/devices/joysticks/probe-device-gamepad",
     "plugins/devices/bms/probe-device-bms-virtual",
+    "plugins/devices/scanners/probe-device-safety-scanner-virtual",
+    "plugins/devices/brakes/probe-device-brake-virtual",
+    "plugins/devices/switches/probe-device-operating-switch-virtual",
     "plugins/devices/attachments/probe-attachment-lift-virtual",
     # ADR-016 R1: servers/ = hexagon (robot control server)
     "servers/robot",
