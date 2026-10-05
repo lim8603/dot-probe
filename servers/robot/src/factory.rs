@@ -260,6 +260,7 @@ pub fn build_attachment(section: &AttachmentSection) -> Result<AttachmentRuntime
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "virtual")]
     use probe_runtime::config::ModelConfig;
 
     fn choice(kind: &str) -> AlgoChoice {
