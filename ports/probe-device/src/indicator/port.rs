@@ -21,8 +21,7 @@ use crate::device_info::DeviceInfo;
 ///   red lamp blinking + continuous buzzer).
 /// - `current_mode()` returns the actual hardware display mode, which may
 ///   differ from the last `set_mode()` during transitions.
-/// - Uses `&self` with interior mutability, like
-///   [`BrakePort::set_desired_state`](crate::brake::BrakePort::set_desired_state).
+/// - Uses `&self` with interior mutability.
 ///
 /// # Capability gating
 ///

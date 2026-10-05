@@ -45,4 +45,19 @@
   - **TPM 결정 (#249 Master)**: BIOS 의 TPM 끔은 **필수 설치 절차가 아니다**(이 미니 PC 의 사정 · 제조사 PC 가 모두 같지 않다). 플랫폼 프로필 · 설치 점검에는 가능하면 **TPM 켬 / 끔에 따른 SMI · 지터 검증 결과**를 넣고, 끌지는 그 장비의 측정으로 판단한다. 이번 측정은 이 미니 PC 의 검증 결과로 기록(가이드 §0-4 머리말 · §6-5).
   - 됨 (#249): 설치 점검 「TPM 켬 / 끔」 단계 = `deploy/rt-target/README.md` 8 단계 · `platform-check.py`(측정 둘을 나란히 · 예산 판정 · 이 PC 기록으로 검증 = 켬 부하 격리 1457 µs 불합격 / 끔 44 µs 합격) · 측정 기록 `system.txt` 에 TPM 상태 · `watch-stalls.sh` 의 fsync 를 감시 루프 밖으로(SMI 묶음의 다음 정지를 놓치던 사각).
   - 다음: P7.
-- **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(버스 포트 · 장치 복구 분리 · 브레이크 명령 API).
+- **P7 진행 (#250 · Pulse)** — 버스 포트 앞의 정리 둘 Done + 버스 마스터 검토.
+  - **브레이크 명령 API** `2602e0dc`: 안전 루프는 브레이크를 부르지 않는다 — 전체 정지 주기마다 「체결 요구」를 원자 변수에 쓰고 고장 분류를 읽기만 한다. 브레이크 드라이버는 제 장치 스레드(`RobotProcess::attach_brake`)가 가지고, 다음 쓰기에 `Engaged` 를 싣고 텔레메트리의 고장을 돌려보낸다. `BrakePort` 명령 = `&mut self` · 스텁 `Mutex` 퇴장 · **안전 루프 `permit_alloc` 예외 퇴장**(남은 예외 = 로그 하나) · 새 코드 `BRAKE_CONTROLLER_COMM_LOSS`(Danger) · 장치 스레드는 종료 뒤 한 번 더 쓰기(종료 때 체결). 실제 지연은 늘지 않는다 — 실 드라이버도 버스 I/O 를 제 스레드에서 하므로, 드라이버 안에 숨던 스레드 간 전달을 밖으로 꺼낸 것. `with_brake` · `BrakeBinding` 퇴장. 변이 = 종료 뒤 쓰기를 빼면 프로세스 시험 · MS-010 시험 실패.
+  - **장치 연결 복구 분리** `623a8b54`: 연결형 장치 스레드는 실시간 밖에서 시작해 연결된 뒤에만 장치 I/O 우선순위 · 실시간 CPU 로 오르고, 복구(연결 · 재시도 대기 · 리셋 · 오류 대기) 전에 내려온다(`realtime::step_down` = SCHED_OTHER + 잡무 CPU = 온라인 − 격리 − 실시간 CPU). 주기 경로는 그대로. 검증 = 기록 장치로 「연결 · 끊기는 늘 실시간 밖 · 읽기는 늘 안」(끊기 앞 내려오기를 빼면 실패) · 실행 티어(SYS_NICE)에서 SCHED_FIFO 스레드가 SCHED_OTHER · 다른 CPU 로 내려옴. 스레드를 둘로 나누는 안(드라이버 소유권을 복구 스레드로 넘김)은 택하지 않았다 — 같은 효과에 드라이버 왕복과 스레드가 장치마다 하나씩 더 든다.
+  - **버스 마스터 검토**(#248 Master 「기록해 두고 나중에」) — 결론 = **지금 바꾸지 않는다 · 자리는 이미 맞다.**
+    - 안전 쪽 계약(장치마다 Copy 스냅샷 · 대기 없는 교환 · 장치마다 박동 · 침묵 알람)은 버스 마스터가 와도 그대로다. 바뀌는 것은 장치 쪽뿐 — 장치마다 스레드 대신 버스 스레드 하나가 한 주기에 모든 슬레이브를 교환하고, **슬레이브마다 지금과 같은 `publish` 클로저**(BMS feed · 스캐너 feed · 브레이크 `cycle`)를 부른다. 붙이는 자리 = `DeviceManager::add_publishing` 의 버스판(`add_slave`).
+    - 얻는 것: 한 버스 주기 = 한 시점의 값(지금은 장치마다 따로 읽어 안전 루프가 BMS 와 접촉기를 다른 시점으로 섞을 수 있다 — 디바운스가 흡수해 결함은 아님) · 실시간 CPU 위 스레드 수 감소 · CPU 계획의 B 코어(버스 마스터 자리)에 버스 스레드 하나.
+    - 박동은 **슬레이브마다** 그 슬레이브 교환이 성공했을 때만(EtherCAT 이면 working counter) — 그래야 침묵 알람이 장치 단위로 남는다. 복구는 버스 단위(링크 · 슬레이브 상태 기계)이고 이번 `step_down` 이 그대로 맞는다.
+    - 버스 밖 장치(직렬 BMS · TCP 스캐너 · CAN 따로)는 지금처럼 장치 스레드 — 둘이 함께 산다.
+  - **EtherCAT 마스터 포트** — **Master 결정(#250)**: ① 마스터 구현 = **순수 Rust**(후보 `ethercrab` 0.7.1 · MIT OR Apache-2.0 · Linux raw socket + io_uring) ② 시험할 EtherCAT 슬레이브 · 전용 NIC = **지금 없음** → 실기 검증은 장비가 들어온 뒤. 이어 Master 「만들자」 → **장비 없이 시험할 수 있는 데까지 Done**(ADR-006 Am.1):
+    - `f9a64edc` 버스 실시간 등급 — `ThreadClass::Bus`(기본 85 · 안전 위) · **B 코어** = R 물리 코어 밖의 가장 작은 격리 CPU(`thread_siblings_list` 로 형제 판별 · 없거나 못 읽으면 R 을 함께) · `[realtime] bus_priority` · `bus_cpus`.
+    - `64ab1676` 포트 — `FieldbusPort`(`Connectable` · 주기 = 교환 · `slave_ok` = 그 교환이 운전 상태로 실어 왔나 — `ethercrab` `tx_rx` 의 슬레이브별 상태와 맞춤 · `slave_io`) · `BusSlave`(decode · encode) · `StubFieldbus` + 핸들.
+    - `8c44ce46` 런타임 — `RobotProcess::attach_fieldbus` · `bus_{bms,contactor,safety_scanner,brake,operating_switch}`(장치 스레드와 **같은 publish 함수** — `attach_*` 를 publisher 생성 + 붙이기로 나눔) · 슬레이브마다 박동 · 침묵 코드 · 같은 위치 두 번 거부. 관통 시험 = 스위치 입력 → 모드 · E-Stop → 브레이크 출력 · 빠진 슬레이브만 알람 · 링크 끊김 → 복구 · 종료 교환에 체결. 변이 = 실리지 않은 슬레이브도 돌리면 실패.
+    - `af570ef4` 장치마다 스레드를 띄우던 릴레이 경로(`spawn_relay` · `SensorUpdateTask`) 퇴장 — 운영 사용처 0.
+    - 검증: Windows · Linux 실행 티어 모두 `probe-runtime` 174 · `probe-device` 455 · clippy · SCHED 시험 둘.
+  - **남은 것 = `ethercrab` 어댑터 + 실기 드릴** — 트리거 = EtherCAT 장비(슬레이브 · 전용 NIC) 도착. 어댑터 = `plugins/devices/` 에 `FieldbusPort` 구현(비동기 `tx_rx` 를 버스 스레드 안에서 · 슬레이브 상태 → `slave_ok`) · 드릴 = 버스 주기 지터(C3) · B 코어 실측.
+- **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(`ethercrab` 어댑터 · 실기 드릴 — 장비 도착 뒤).

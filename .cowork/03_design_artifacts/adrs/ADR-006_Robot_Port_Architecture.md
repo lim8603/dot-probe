@@ -40,6 +40,14 @@ ADR-004 Hexagonal Architecture를 전 계층에 일관 적용한다.
 
 **(1) DeviceDriver trait**: `read(&mut self)` (HW→내부 상태) + `write(&mut self)` (내부 command→HW) 주기적 cycle 계약. `ports/probe-device` 에 배치 (driver 크레이트가 의존). **(2) Connectable trait**: `connect()` / `disconnect()` / `is_connected()` transport lifecycle. `ports/probe-device` 에 배치. **(3) 소유권: B(상태 분리)**: DeviceTask가 driver를 **단독 소유** (`Box<dyn DeviceDriver>`, `&mut self` 자유). cross-thread 데이터 전달은 기존 SharedState/snapshot 경유 — Port trait은 driver 쪽 계약 (동일 thread), 소비자는 SharedState snapshot으로 읽기. driver의 `read()` 중 소비자 블로킹 없음. **(4) 두 유형 갱신 cycle**: Relay 디바이스 = `SensorUpdateTask` (공유 1개, IoMap fieldbus 일괄 read→distribute→collect→write). Connectable 디바이스 = `DeviceTask` (디바이스별, 자체 주기 read/write). **(5) 3-state**: Input (Port read 메서드 = `latest_telemetry()`) / Command (Port write 메서드 = `set_desired_state()`) / Output (driver 내부 전송 buffer, 소비자 비가시). **(6) DeviceManager**: driver 직접 소유 아님, DeviceTask handle 보유. health 모니터링 + Connectable reconnect 관리. **(7) DeviceFactory (TASK-086)**: driver 인스턴스 생성은 별도 TASK. TASK-082는 "driver를 받아서 돌리는 runtime 인프라"만. 참조 모델: ROS 2 ros2_control `read()→update()→write()` + EtherCAT Process Image + 현장 3-signal 관례 (Input/Output/Command).
 
+> **Amendment 1 (2026-10-05 · TASK-195 P7 · Master 「만들자」) — (4) 의 공유 갱신 cycle 을 필드버스 마스터 태스크로 실현.**
+> - **버스 하나 = 태스크 하나.** 필드버스 마스터(`FieldbusPort` · `ports/probe-device/src/fieldbus.rs`)는 `Connectable` 장치로 장치 태스크에서 돈다 — 그 주기가 **교환**이다(EtherCAT LRW 처럼 송수신이 한 번이면 `write` 가 교환, `read` 는 비움). 교환 하나 = 버스 전체의 한 시점.
+> - **read → distribute → collect → write.** 교환이 운전 상태(EtherCAT: OP · working counter)로 실어 온 슬레이브마다 `BusSlave::decode`(입력 배분) → 그 포트의 일(장치 스레드에서 하던 것과 **같은 publish 함수**) → `BusSlave::encode`(출력 수집). 슬레이브는 연결을 갖지 않는다(`Connectable` 아님).
+> - **슬레이브마다 박동 · 침묵 알람.** 안전 스레드는 버스 위 BMS 와 직렬선 BMS 를 구별하지 못한다(같은 스냅샷 · 같은 감시). 빠진 슬레이브는 제 코드만 세우고 버스의 나머지는 계속 돈다.
+> - **실시간**: 버스 등급(`ThreadClass::Bus` · 기본 85 · B 코어 = R 다음 격리 물리 코어, 없거나 형제 목록을 못 읽으면 R 을 함께) · 복구는 다른 장치처럼 실시간 밖(ADR-078).
+> - **퇴장**: 버스 없이 장치마다 스레드를 띄우던 `SensorUpdateTask`(`spawn_relay` · `add_relay`) — 운영 사용처 0.
+> - 남은 것 = 실 마스터(순수 Rust · 후보 `ethercrab`)와 실기 드릴 — 장비가 들어온 뒤(TASK-195 P7).
+
 ## 1. Port Trait 전체 목록
 
 ### 1.1 알고리즘 Port (`core/probe-robot/src/port.rs`)

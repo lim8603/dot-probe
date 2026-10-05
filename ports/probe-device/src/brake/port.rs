@@ -38,7 +38,7 @@
 //! This module holds the trait surface, the state contract, and the stub.
 //! Hardware drivers are plugins under `plugins/devices/`. Wiring E-Stop /
 //! `AlarmGrade::Critical/Emergency` onto `BrakeState::Engaged` is the
-//! runtime's `BrakeBinding`.
+//! runtime's brake device thread (`RobotProcess::attach_brake`).
 
 use thiserror::Error;
 
@@ -120,9 +120,10 @@ pub enum BrakeCommandError {
 /// non-decreasing — drivers enforce this by dropping or correcting
 /// out-of-order samples before publish.
 ///
-/// Command methods operate through interior mutability (`&self`): the
-/// underlying driver wraps shared state in a mutex / watch channel so the
-/// port can be shared across tasks without external synchronisation.
+/// Command methods take `&mut self`: the driver belongs to its device
+/// thread, which stages a command for the cycle's next write. Other threads
+/// reach the brake through that thread, never through a shared driver, so a
+/// driver keeps no lock of its own.
 ///
 /// # Empty bank semantic
 ///
@@ -172,7 +173,7 @@ pub trait BrakePort: DeviceInfo {
     /// - [`BrakeCommandError::PortUnavailable`] — driver is not ready to
     ///   accept commands.
     fn set_desired_state(
-        &self,
+        &mut self,
         id: BrakeId,
         state: RequestableBrakeState,
     ) -> Result<(), BrakeCommandError>;
@@ -196,7 +197,7 @@ pub trait BrakePort: DeviceInfo {
     ///   declare `REMOTE_RESET` (default behaviour).
     /// - [`BrakeCommandError::PortUnavailable`] — driver is not ready to
     ///   accept commands.
-    fn reset_bank(&self) -> Result<(), BrakeCommandError> {
+    fn reset_bank(&mut self) -> Result<(), BrakeCommandError> {
         Err(BrakeCommandError::CapabilityMissing {
             capability: "REMOTE_RESET",
         })

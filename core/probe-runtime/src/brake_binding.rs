@@ -1,126 +1,89 @@
-//! `BrakeBinding` — safety-thread consumer that force-engages a holding /
-//! parking brake from the worst-case safety grade.
+//! The safety brake: the safety loop decides, the brake's device thread commands.
 //!
-//! Every safety tick the binding force-engages the [`BrakePort`] brake
-//! whenever safety demands a full stop (software E-Stop /
-//! [`AlarmGrade::Emergency`] / [`AlarmGrade::Critical`]) and folds any brake
-//! transition fault back into the worst-wins alarm grade, so a brake that
-//! cannot hold escalates the robot's safety state.
+//! Every safety cycle the loop asks for the brake to be held whenever safety
+//! demands a full stop (software E-Stop / [`AlarmGrade::Emergency`] /
+//! [`AlarmGrade::Critical`]) and folds the brake's own fault into the cycle's
+//! alarms before grading, so a brake that cannot hold escalates the robot's
+//! safety state. The brake's device thread (`cycle`) reads that demand after
+//! every read, stages the engage for the next write, and publishes the fault its
+//! telemetry reports. The driver belongs to that thread alone, so the safety
+//! loop neither locks nor waits on it.
 //!
 //! # One-way safety override
 //!
-//! The binding only ever commands [`RequestableBrakeState::Engaged`] — it
-//! never commands `Released`. Releasing a holding brake is a motion-control
-//! decision (you release in order to move), so the binding leaves the brake
-//! untouched whenever safety has no full-stop demand. During a full stop the
-//! control loop is itself gated to zero velocity, so safety and motion never
-//! fight over the same brake.
+//! Safety only ever commands [`RequestableBrakeState::Engaged`] — it never
+//! commands `Released`. Releasing a holding brake is a motion-control decision
+//! (you release in order to move), so the brake is left untouched whenever
+//! safety has no full-stop demand. During a full stop the control loop is
+//! itself gated to zero velocity, so safety and motion never fight over the
+//! same brake.
 //!
 //! # Fault escalation
 //!
-//! After issuing the command the binding inspects the latest telemetry:
+//! The device thread classifies the latest telemetry:
 //! - [`BrakeProtectionFlags::ENGAGE_TIMEOUT`] — the brake was told to engage
 //!   but did not. The robot is relying on a hold it does not have →
-//!   [`AlarmGrade::Critical`] (terminal, requires service).
+//!   `BRAKE_ENGAGE_TIMEOUT` ([`AlarmGrade::Critical`], terminal, requires service).
 //! - any other brake fault — a stuck-engaged
 //!   [`RELEASE_TIMEOUT`](BrakeProtectionFlags::RELEASE_TIMEOUT), a coil /
 //!   supply fault, or a snapshot reporting `BrakeState::Fault` — the
 //!   vehicle is still held (`Fault` counts as holding) but the brake is
-//!   degraded → [`AlarmGrade::Danger`].
+//!   degraded → `BRAKE_FAULT` ([`AlarmGrade::Danger`]).
 //!
 //! The escalation is fed forward: a brake fault that raises the grade to
-//! `Critical` keeps the engage demand asserted on the next tick, so a failing
+//! `Critical` keeps the engage demand asserted on the next cycle, so a failing
 //! brake latches the robot into a full stop rather than oscillating.
 //!
 //! # Power-logic neutrality
 //!
-//! The binding speaks only the meaning-based [`BrakePort`] command surface
+//! Only the meaning-based [`BrakePort`] command surface is spoken
 //! (`desired = Engaged`); whether the hardware is spring-engaged
 //! (power-to-release) or power-engaged (power-to-engage) is a driver detail
-//! it never branches on — consistent with the `BrakePort` contract.
-
-use std::sync::Arc;
+//! never branched on — consistent with the `BrakePort` contract.
 
 use probe_device::brake::{BrakePort, BrakeProtectionFlags, BrakeTelemetry, RequestableBrakeState};
 use probe_robot::AlarmGrade;
 use probe_robot::alarm::{AlarmCode, codes};
 
-/// Safety-thread brake binding — force-engages a brake on a full-stop
-/// condition and reports the escalation grade implied by brake telemetry.
-///
-/// See the [module docs](self) for the full contract.
-pub struct BrakeBinding {
-    brake: Arc<dyn BrakePort>,
+use crate::safety_thread::SafetyInputs;
+use crate::thread::ShutdownSignal;
+
+/// What the brake's telemetry says about its hold, as the device thread publishes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BrakeFault {
+    /// No fault reported, or no telemetry yet.
+    None,
+    /// Faulted but still holding.
+    Degraded,
+    /// Told to engage and did not.
+    EngageTimeout,
 }
 
-impl BrakeBinding {
-    /// Wrap an already-shared brake port.
+impl BrakeFault {
+    /// The alarm this fault raises.
     #[must_use]
-    pub fn new(brake: Arc<dyn BrakePort>) -> Self {
-        Self { brake }
-    }
-
-    /// Wrap an owned brake port.
-    #[must_use]
-    pub fn from_port<B: BrakePort + 'static>(brake: B) -> Self {
-        Self {
-            brake: Arc::new(brake),
+    pub(crate) fn code(self) -> Option<AlarmCode> {
+        match self {
+            Self::None => None,
+            Self::Degraded => Some(codes::BRAKE_FAULT),
+            Self::EngageTimeout => Some(codes::BRAKE_ENGAGE_TIMEOUT),
         }
     }
 
-    /// Shared handle to the underlying port.
-    ///
-    /// Used by the safety thread's panic path to force a safe engage even
-    /// when the loop unwinds, without taking the binding out of the loop.
-    #[must_use]
-    pub(crate) fn port(&self) -> Arc<dyn BrakePort> {
-        self.brake.clone()
-    }
-
-    /// One safety cycle as the safety loop composes it, under catalog grades:
-    /// [`escalation`](Self::escalation) folded into `grade` **before**
-    /// [`enforce`](Self::enforce), and the escalation's grade returned.
-    ///
-    /// Folding the escalation in before the engage decision is what makes
-    /// the latch real: a brake whose fault raises the grade to `Critical`
-    /// keeps the engage demand asserted on the next tick even if the monitor
-    /// side is otherwise clear, so a failing brake holds the robot stopped
-    /// rather than oscillating.
-    #[cfg(test)]
-    fn tick(&self, grade: Option<AlarmGrade>, estop: bool) -> Option<AlarmGrade> {
-        let escalation = self.escalation().map(|code| code.spec().grade);
-        // The grade the engage decision sees = worst of the monitor grade and
-        // the brake's own escalation (telemetry reflects the prior outcome).
-        let effective = match (grade, escalation) {
-            (Some(g), Some(e)) => Some(g.max(e)),
-            (g, None) => g,
-            (None, e) => e,
-        };
-        self.enforce(effective, estop);
-        escalation
-    }
-
-    /// The alarm the brake's latest telemetry raises, if any. The safety loop
-    /// folds it into the cycle's alarms before grading them.
-    #[must_use]
-    pub fn escalation(&self) -> Option<AlarmCode> {
-        self.brake.latest_telemetry().and_then(fault_escalation)
-    }
-
-    /// Force-engages every brake when `grade` or `estop` demands a full stop.
-    pub fn enforce(&self, grade: Option<AlarmGrade>, estop: bool) {
-        if engage_demanded(grade, estop) {
-            engage_all(self.brake.as_ref());
+    pub(crate) fn encode(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Degraded => 1,
+            Self::EngageTimeout => 2,
         }
     }
-}
 
-impl std::fmt::Debug for BrakeBinding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BrakeBinding")
-            .field("device_id", &self.brake.device_id())
-            .field("supported_ids", &self.brake.supported_ids())
-            .finish()
+    pub(crate) fn decode(value: u8) -> Self {
+        match value {
+            0 => Self::None,
+            1 => Self::Degraded,
+            _ => Self::EngageTimeout,
+        }
     }
 }
 
@@ -129,41 +92,56 @@ impl std::fmt::Debug for BrakeBinding {
 /// `Critical`). Operational grades (`Caution` / `Warning` / `Danger`) and a
 /// clear grade leave the brake to motion control.
 #[must_use]
-fn engage_demanded(grade: Option<AlarmGrade>, estop: bool) -> bool {
+pub(crate) fn engage_demanded(grade: Option<AlarmGrade>, estop: bool) -> bool {
     estop || grade.is_some_and(AlarmGrade::is_full_stop)
+}
+
+/// One brake device cycle, after a good read and write: publish the fault the
+/// telemetry reports and, when safety demands a hold or the process is shutting
+/// down, stage `Engaged` for the next write. The device thread writes once more
+/// after shutdown, so the vehicle is left held.
+pub(crate) fn cycle<B: BrakePort + ?Sized>(
+    brake: &mut B,
+    inputs: &SafetyInputs,
+    shutdown: &ShutdownSignal,
+) {
+    inputs.store_brake_fault(brake.latest_telemetry().map_or(BrakeFault::None, fault_of));
+    if inputs.brake_hold_demanded() || shutdown.is_triggered() {
+        engage_all(brake);
+    }
 }
 
 /// Assert `desired = Engaged` on every brake in the bank.
 ///
-/// Idempotent — safe to call every tick. A bank with no addressable brakes
+/// Idempotent — safe to call every cycle. A bank with no addressable brakes
 /// (`StubBrakeNone`) has an empty `supported_ids` and is a no-op.
-pub(crate) fn engage_all(brake: &dyn BrakePort) {
-    for &id in brake.supported_ids() {
+fn engage_all<B: BrakePort + ?Sized>(brake: &mut B) {
+    for i in 0..brake.supported_ids().len() {
+        let id = brake.supported_ids()[i];
         if let Err(e) = brake.set_desired_state(id, RequestableBrakeState::Engaged) {
-            tracing::warn!("BrakeBinding: failed to engage brake {id}: {e}");
+            tracing::warn!("brake: failed to engage brake {id}: {e}");
         }
     }
 }
 
-/// Map the latest brake telemetry to an escalation grade — see
-/// [module docs](self#fault-escalation).
+/// Classify the latest brake telemetry — see [module docs](self#fault-escalation).
 #[must_use]
-fn fault_escalation(telemetry: &BrakeTelemetry) -> Option<AlarmCode> {
+fn fault_of(telemetry: &BrakeTelemetry) -> BrakeFault {
     // A brake told to engage that did not engage is the worst case — the
     // robot is relying on a hold it does not have.
     if telemetry
         .protection_flags
         .contains(BrakeProtectionFlags::ENGAGE_TIMEOUT)
     {
-        return Some(codes::BRAKE_ENGAGE_TIMEOUT);
+        return BrakeFault::EngageTimeout;
     }
     // Any other fault — stuck-engaged release timeout, coil / supply fault,
     // or a snapshot reporting Fault — is degraded-but-holding.
     let any_snapshot_fault = telemetry.snapshots.iter().any(|s| s.state.is_fault());
     if telemetry.protection_flags.has_any_fault() || any_snapshot_fault {
-        return Some(codes::BRAKE_FAULT);
+        return BrakeFault::Degraded;
     }
-    None
+    BrakeFault::None
 }
 
 #[cfg(test)]
@@ -180,6 +158,17 @@ mod tests {
         let frame = StubBrake::idle_frame(BrakeCapability::empty(), &ids(), 0);
         stub.try_set_telemetry(frame).unwrap();
         stub
+    }
+
+    fn inputs() -> SafetyInputs {
+        SafetyInputs::new(1.0).0
+    }
+
+    /// The fault one cycle publishes for `stub`, with no hold demanded.
+    fn published_fault(mut stub: StubBrake) -> BrakeFault {
+        let inputs = inputs();
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        inputs.brake_fault()
     }
 
     // ── engage_demanded ───────────────────────────────────────────────
@@ -202,124 +191,92 @@ mod tests {
         assert!(!engage_demanded(None, false));
     }
 
-    // ── tick: command behaviour ───────────────────────────────────────
+    // ── cycle: command behaviour ──────────────────────────────────────
 
     #[test]
-    fn tick_engages_all_brakes_on_emergency() {
-        let binding = BrakeBinding::from_port(stub_with_idle_frame());
-        let esc = binding.tick(Some(AlarmGrade::Emergency), false);
-        assert_eq!(esc, None, "idle frame reports no fault");
+    fn a_demanded_hold_engages_every_brake() {
+        let mut stub = stub_with_idle_frame();
+        let inputs = inputs();
+        inputs.demand_brake_hold(true);
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
         for id in ids() {
-            assert_eq!(
-                binding.brake.desired_state(id),
-                Some(RequestableBrakeState::Engaged),
-            );
+            assert_eq!(stub.desired_state(id), Some(RequestableBrakeState::Engaged));
         }
-    }
-
-    #[test]
-    fn tick_does_not_command_when_operational() {
-        let binding = BrakeBinding::from_port(stub_with_idle_frame());
-        let esc = binding.tick(Some(AlarmGrade::Warning), false);
-        assert_eq!(esc, None);
-        // No desired state was ever asserted — left to motion control.
-        for id in ids() {
-            assert_eq!(binding.brake.desired_state(id), None);
-        }
-    }
-
-    #[test]
-    fn tick_engages_on_software_estop() {
-        let binding = BrakeBinding::from_port(stub_with_idle_frame());
-        binding.tick(None, true);
         assert_eq!(
-            binding.brake.desired_state(BrakeId::Parking),
+            inputs.brake_fault(),
+            BrakeFault::None,
+            "idle frame reports no fault"
+        );
+    }
+
+    #[test]
+    fn no_demand_leaves_the_brake_to_motion_control() {
+        let mut stub = stub_with_idle_frame();
+        let inputs = inputs();
+        inputs.demand_brake_hold(false);
+        cycle(&mut stub, &inputs, &ShutdownSignal::new());
+        for id in ids() {
+            assert_eq!(stub.desired_state(id), None);
+        }
+    }
+
+    #[test]
+    fn shutdown_engages_without_a_demand() {
+        let mut stub = stub_with_idle_frame();
+        let shutdown = ShutdownSignal::new();
+        shutdown.trigger();
+        cycle(&mut stub, &inputs(), &shutdown);
+        assert_eq!(
+            stub.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged),
         );
     }
 
     #[test]
-    fn tick_is_idempotent_across_repeated_calls() {
-        let binding = BrakeBinding::from_port(stub_with_idle_frame());
-        for _ in 0..5 {
-            binding.tick(Some(AlarmGrade::Critical), false);
-        }
+    fn an_empty_bank_is_a_noop() {
+        let mut brake = StubBrakeNone::new("no_brakes");
+        let inputs = inputs();
+        inputs.demand_brake_hold(true);
+        // Must not panic or report a fault on a vehicle with no brakes.
+        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        assert_eq!(inputs.brake_fault(), BrakeFault::None);
+    }
+
+    // ── fault classification ──────────────────────────────────────────
+
+    #[test]
+    fn engage_timeout_raises_the_critical_code() {
+        let mut stub = stub_with_idle_frame();
+        stub.inject_fault(BrakeProtectionFlags::ENGAGE_TIMEOUT)
+            .unwrap();
+        let fault = published_fault(stub);
+        assert_eq!(fault, BrakeFault::EngageTimeout);
+        assert_eq!(fault.code(), Some(codes::BRAKE_ENGAGE_TIMEOUT));
         assert_eq!(
-            binding.brake.desired_state(BrakeId::DriveAxleFront),
-            Some(RequestableBrakeState::Engaged),
+            fault.code().map(|c| c.spec().grade),
+            Some(AlarmGrade::Critical)
         );
     }
 
     #[test]
-    fn tick_on_empty_bank_is_noop() {
-        let binding = BrakeBinding::from_port(StubBrakeNone::new("no_brakes"));
-        // Must not panic or escalate on a vehicle with no brakes.
-        assert_eq!(binding.tick(Some(AlarmGrade::Emergency), true), None);
-    }
-
-    // ── fault escalation ──────────────────────────────────────────────
-
-    #[test]
-    fn engage_timeout_escalates_to_critical() {
+    fn release_timeout_is_degraded() {
         let mut stub = stub_with_idle_frame();
-        stub.inject_fault(BrakeProtectionFlags::ENGAGE_TIMEOUT)
+        stub.inject_fault(BrakeProtectionFlags::RELEASE_TIMEOUT)
             .unwrap();
-        let binding = BrakeBinding::from_port(stub);
+        let fault = published_fault(stub);
+        assert_eq!(fault, BrakeFault::Degraded);
         assert_eq!(
-            binding.tick(Some(AlarmGrade::Emergency), false),
-            Some(AlarmGrade::Critical),
+            fault.code().map(|c| c.spec().grade),
+            Some(AlarmGrade::Danger)
         );
     }
 
     #[test]
-    fn engage_timeout_latches_engage_without_monitor_demand() {
-        // Healthy pack, no E-Stop (grade None), but the brake reports
-        // ENGAGE_TIMEOUT → Critical. The escalation must fold into the engage
-        // decision so the brake is (re-)commanded engaged, not left alone.
-        let mut stub = stub_with_idle_frame();
-        stub.inject_fault(BrakeProtectionFlags::ENGAGE_TIMEOUT)
-            .unwrap();
-        let binding = BrakeBinding::from_port(stub);
-        assert_eq!(binding.tick(None, false), Some(AlarmGrade::Critical));
-        for id in ids() {
-            assert_eq!(
-                binding.brake.desired_state(id),
-                Some(RequestableBrakeState::Engaged),
-                "Critical escalation must keep engage asserted",
-            );
-        }
-    }
-
-    #[test]
-    fn release_timeout_danger_does_not_demand_engage() {
-        // Danger is operational (not full-stop): a stuck-engaged brake should
-        // not, on its own, trigger an engage command.
-        let mut stub = stub_with_idle_frame();
-        stub.inject_fault(BrakeProtectionFlags::RELEASE_TIMEOUT)
-            .unwrap();
-        let binding = BrakeBinding::from_port(stub);
-        assert_eq!(binding.tick(None, false), Some(AlarmGrade::Danger));
-        for id in ids() {
-            assert_eq!(binding.brake.desired_state(id), None);
-        }
-    }
-
-    #[test]
-    fn release_timeout_escalates_to_danger() {
-        let mut stub = stub_with_idle_frame();
-        stub.inject_fault(BrakeProtectionFlags::RELEASE_TIMEOUT)
-            .unwrap();
-        let binding = BrakeBinding::from_port(stub);
-        assert_eq!(binding.tick(None, false), Some(AlarmGrade::Danger),);
-    }
-
-    #[test]
-    fn snapshot_fault_state_escalates_to_danger() {
+    fn snapshot_fault_state_is_degraded() {
         let mut stub = stub_with_idle_frame();
         stub.force_state(BrakeId::Parking, BrakeState::Fault)
             .unwrap();
-        let binding = BrakeBinding::from_port(stub);
-        assert_eq!(binding.tick(None, false), Some(AlarmGrade::Danger));
+        assert_eq!(published_fault(stub), BrakeFault::Degraded);
     }
 
     #[test]
@@ -329,22 +286,23 @@ mod tests {
             BrakeProtectionFlags::ENGAGE_TIMEOUT | BrakeProtectionFlags::RELEASE_TIMEOUT,
         )
         .unwrap();
-        let binding = BrakeBinding::from_port(stub);
-        assert_eq!(binding.tick(None, false), Some(AlarmGrade::Critical));
+        assert_eq!(published_fault(stub), BrakeFault::EngageTimeout);
     }
 
     #[test]
-    fn no_telemetry_yields_no_escalation() {
-        // Stub with no cached telemetry frame.
+    fn no_telemetry_reports_no_fault() {
         let stub = StubBrake::new("brake_main", BrakeCapability::empty(), ids().to_vec(), 50.0);
-        let binding = BrakeBinding::from_port(stub);
-        assert_eq!(binding.tick(Some(AlarmGrade::Emergency), false), None);
+        assert_eq!(published_fault(stub), BrakeFault::None);
     }
 
     #[test]
-    fn debug_includes_device_id() {
-        let binding = BrakeBinding::from_port(stub_with_idle_frame());
-        let s = format!("{binding:?}");
-        assert!(s.contains("brake_main"));
+    fn the_fault_round_trips_through_its_encoding() {
+        for fault in [
+            BrakeFault::None,
+            BrakeFault::Degraded,
+            BrakeFault::EngageTimeout,
+        ] {
+            assert_eq!(BrakeFault::decode(fault.encode()), fault);
+        }
     }
 }

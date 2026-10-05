@@ -36,6 +36,7 @@ pub mod device_manager;
 pub mod device_task;
 pub mod error;
 pub mod exchange;
+pub mod fieldbus;
 pub mod joystick_thread;
 pub mod maintenance;
 pub mod process;
@@ -52,7 +53,6 @@ pub use attachment_runtime::{
     AttachmentCommand, AttachmentProfile, AttachmentRuntime, AttachmentRuntimeConfig,
     AttachmentRuntimeHandle, DirectActuator, LiftActuator, SharedRuntimeMode,
 };
-pub use brake_binding::BrakeBinding;
 pub use config::{
     AlgoChoice, AlgorithmsSection, AttachmentSection, ConfigError, DeviceSection, ModelConfig,
     RobotSection, SimulationLevel, SimulationSection,

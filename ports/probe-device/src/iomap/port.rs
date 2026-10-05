@@ -2,8 +2,8 @@
 //! `EtherCAT` fieldbus aggregated as a flat `signal_name → value` map.
 //!
 //! There is no write path (digital / analog outputs) yet; it belongs with
-//! the behavioural ports that drive outputs and with the runtime's
-//! `SensorUpdateTask`, which owns the fieldbus cycle.
+//! the behavioural ports that drive outputs. On a fieldbus the master owns the
+//! cycle and an I/O module is one of its slaves ([`crate::fieldbus`]).
 
 use crate::device_info::DeviceInfo;
 

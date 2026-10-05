@@ -5,25 +5,27 @@
 //! `shutdown()` tears everything down gracefully.
 
 use probe_device::bms::BmsPort;
+use probe_device::brake::BrakePort;
 use probe_device::contactor::ContactorPort;
 use probe_device::protective_stop::{ProtectiveStopCapability, ProtectiveStopPort};
-use probe_device::{Connectable, JoystickPort};
+use probe_device::{BusSlave, Connectable, FieldbusPort, JoystickPort, OperatingSwitchPort};
 use probe_localization::LocalizationPort;
 use probe_navigation::NavigationPort;
 use probe_perception::PerceptionPort;
+use probe_robot::alarm::codes;
 use probe_robot::runtime::RobotRuntimeConfig;
 
 use crate::async_bridge::{AsyncBridgeConfig, AsyncHandle};
 use crate::attachment_runtime::{
     AttachmentRuntime, AttachmentRuntimeConfig, AttachmentRuntimeHandle,
 };
-use crate::brake_binding::BrakeBinding;
 use crate::control_thread::{
     ControlCommand, ControlThreadConfig, ControlThreadHandle, InitialPose,
 };
 use crate::device_manager::DeviceManager;
 use crate::device_task::DeviceTaskConfig;
 use crate::error::RuntimeError;
+use crate::fieldbus::SlaveBinding;
 use crate::joystick_thread::{JoystickThreadConfig, JoystickThreadHandle, SharedJoystickState};
 use crate::maintenance::{MaintenanceConfig, MaintenanceHandle};
 use crate::recording::{RecordingConfig, RecordingHandle};
@@ -42,10 +44,6 @@ pub struct RobotProcessConfig {
     pub safety: SafetyThreadConfig,
     pub async_bridge: AsyncBridgeConfig,
     pub supervisor: SupervisorConfig,
-    /// Optional safety brake bound to the safety thread. The
-    /// safety loop force-engages it on a full-stop condition. `None` for a
-    /// vehicle configured without a safety brake.
-    pub brake: Option<BrakeBinding>,
     /// Whether `Initialize` waits for the first pose. Default: it waits, for as long
     /// as the localization says.
     pub initial_pose: InitialPose,
@@ -61,7 +59,6 @@ impl RobotProcessConfig {
             safety: SafetyThreadConfig::default(),
             async_bridge: AsyncBridgeConfig::default(),
             supervisor: SupervisorConfig::default(),
-            brake: None,
             initial_pose: InitialPose::Wait { timeout: None },
         }
     }
@@ -70,13 +67,6 @@ impl RobotProcessConfig {
     #[must_use]
     pub fn with_initial_pose(mut self, initial_pose: InitialPose) -> Self {
         self.initial_pose = initial_pose;
-        self
-    }
-
-    /// Bind a safety brake to the safety thread.
-    #[must_use]
-    pub fn with_brake(mut self, brake: BrakeBinding) -> Self {
-        self.brake = Some(brake);
         self
     }
 
@@ -195,8 +185,7 @@ impl RobotProcess {
         let device_manager = DeviceManager::with_shutdown(shutdown.clone());
 
         // 1. Safety thread
-        let mut safety_handle =
-            crate::safety_thread::spawn(config.safety, shutdown.clone(), config.brake);
+        let mut safety_handle = crate::safety_thread::spawn(config.safety, shutdown.clone());
         #[expect(
             clippy::expect_used,
             reason = "unreachable: a freshly spawned safety thread still holds its feeds and this is their only taker"
@@ -293,18 +282,40 @@ impl RobotProcess {
     where
         D: Connectable + BmsPort + Send + 'static,
     {
+        let publish = self.bms_publisher()?;
+        self.attach_device(driver, config, publish, codes::BMS_COMMUNICATION_LOST)
+    }
+
+    /// A BMS on a fieldbus: [`attach_bms`](Self::attach_bms)'s work for slave `index`,
+    /// to pass to [`attach_fieldbus`](Self::attach_fieldbus).
+    ///
+    /// # Errors
+    /// As [`attach_bms`](Self::attach_bms), except the watch, which
+    /// [`attach_fieldbus`](Self::attach_fieldbus) takes.
+    pub fn bus_bms<S>(&mut self, index: usize, slave: S) -> Result<SlaveBinding, RuntimeError>
+    where
+        S: BusSlave + BmsPort + Send + 'static,
+    {
+        let publish = self.bms_publisher()?;
+        Ok(SlaveBinding::new(
+            index,
+            codes::BMS_COMMUNICATION_LOST,
+            slave,
+            publish,
+        ))
+    }
+
+    fn bms_publisher<D: BmsPort>(
+        &mut self,
+    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
         let mut feed = self.battery_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("the battery is simulated or a BMS is already attached".into())
         })?;
-        let index = self
-            .device_manager
-            .add_publishing(driver, config, move |bms: &mut D| {
-                if let Some(frame) = bms.latest_telemetry() {
-                    feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
-                }
-            });
-        self.watch_device(index, probe_robot::alarm::codes::BMS_COMMUNICATION_LOST)?;
-        Ok(index)
+        Ok(move |bms: &mut D| {
+            if let Some(frame) = bms.latest_telemetry() {
+                feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
+            }
+        })
     }
 
     /// Runs a contactor controller on its own thread, publishing each frame to the
@@ -322,21 +333,44 @@ impl RobotProcess {
     where
         D: Connectable + ContactorPort + Send + 'static,
     {
+        let publish = self.contactor_publisher()?;
+        self.attach_device(
+            driver,
+            config,
+            publish,
+            codes::CONTACTOR_CONTROLLER_COMM_LOSS,
+        )
+    }
+
+    /// A contactor controller on a fieldbus: [`attach_contactor`](Self::attach_contactor)'s
+    /// work for slave `index`, to pass to [`attach_fieldbus`](Self::attach_fieldbus).
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached.
+    pub fn bus_contactor<S>(&mut self, index: usize, slave: S) -> Result<SlaveBinding, RuntimeError>
+    where
+        S: BusSlave + ContactorPort + Send + 'static,
+    {
+        let publish = self.contactor_publisher()?;
+        Ok(SlaveBinding::new(
+            index,
+            codes::CONTACTOR_CONTROLLER_COMM_LOSS,
+            slave,
+            publish,
+        ))
+    }
+
+    fn contactor_publisher<D: ContactorPort>(
+        &mut self,
+    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
         let mut feed = self.contactor_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a contactor controller is already attached".into())
         })?;
-        let index =
-            self.device_manager
-                .add_publishing(driver, config, move |controller: &mut D| {
-                    if let Some(frame) = controller.latest_telemetry() {
-                        feed.publish(probe_robot::snapshot::ContactorBankStatus::from(frame));
-                    }
-                });
-        self.watch_device(
-            index,
-            probe_robot::alarm::codes::CONTACTOR_CONTROLLER_COMM_LOSS,
-        )?;
-        Ok(index)
+        Ok(move |controller: &mut D| {
+            if let Some(frame) = controller.latest_telemetry() {
+                feed.publish(probe_robot::snapshot::ContactorBankStatus::from(frame));
+            }
+        })
     }
 
     /// Runs a protective-stop device (a safety scanner, or the safety controller in front
@@ -361,7 +395,38 @@ impl RobotProcess {
     where
         D: Connectable + ProtectiveStopPort + Send + 'static,
     {
-        let capabilities = driver.capabilities();
+        let publish = self.scanner_publisher(driver.capabilities())?;
+        self.attach_device(driver, config, publish, codes::SAFETY_SCANNER_COMM_LOSS)
+    }
+
+    /// A protective-stop device on a fieldbus:
+    /// [`attach_safety_scanner`](Self::attach_safety_scanner)'s work for slave `index`, to
+    /// pass to [`attach_fieldbus`](Self::attach_fieldbus).
+    ///
+    /// # Errors
+    /// As [`attach_safety_scanner`](Self::attach_safety_scanner), except the watch,
+    /// which [`attach_fieldbus`](Self::attach_fieldbus) takes.
+    pub fn bus_safety_scanner<S>(
+        &mut self,
+        index: usize,
+        slave: S,
+    ) -> Result<SlaveBinding, RuntimeError>
+    where
+        S: BusSlave + ProtectiveStopPort + Send + 'static,
+    {
+        let publish = self.scanner_publisher(slave.capabilities())?;
+        Ok(SlaveBinding::new(
+            index,
+            codes::SAFETY_SCANNER_COMM_LOSS,
+            slave,
+            publish,
+        ))
+    }
+
+    fn scanner_publisher<D: ProtectiveStopPort>(
+        &mut self,
+        capabilities: ProtectiveStopCapability,
+    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
         if self.field_speed_guard == Some(probe_robot::SpeedGuard::SafetyController)
             && !capabilities.contains(ProtectiveStopCapability::SPEED_MONITORING)
         {
@@ -376,49 +441,72 @@ impl RobotProcess {
                 "the model selects field sets and this protective-stop device takes none".into(),
             ));
         }
-        let inputs = self
-            .safety_handle
-            .as_ref()
-            .map(|safety| safety.inputs.clone())
-            .ok_or_else(|| RuntimeError::DeviceFeed("the safety thread is gone".into()))?;
+        let inputs = self.safety_inputs()?;
         let mut feed = self.field_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a protective-stop device is already attached".into())
         })?;
-        let index = self
-            .device_manager
-            .add_publishing(driver, config, move |scanner: &mut D| {
-                feed.publish(probe_robot::ProtectiveFieldStatus::read(scanner));
-                if let Some(set) = inputs.requested_field_set() {
-                    scanner.select_field_set(set);
-                }
-            });
-        self.watch_device(index, probe_robot::alarm::codes::SAFETY_SCANNER_COMM_LOSS)?;
-        Ok(index)
+        Ok(move |scanner: &mut D| {
+            feed.publish(probe_robot::ProtectiveFieldStatus::read(scanner));
+            if let Some(set) = inputs.requested_field_set() {
+                scanner.select_field_set(set);
+            }
+        })
     }
 
-    fn watch_device(
+    /// Runs the safety brake's controller on its own thread. Each cycle publishes the
+    /// fault the brake reports to the safety thread and, while safety demands a hold (an
+    /// E-Stop or a full-stop alarm), stages `Engaged` for the next write; after shutdown
+    /// a last write leaves it engaged. The safety thread raises
+    /// `BRAKE_CONTROLLER_COMM_LOSS` when the controller stays silent for
+    /// [`DEVICE_STALE_MS`]. Returns the device's index in the device manager.
+    ///
+    /// The driver belongs to that thread alone: the safety loop only writes its demand
+    /// and reads the fault, so it neither locks nor waits on the brake.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when a brake controller is already attached or the
+    /// safety thread watches as many devices as it can.
+    pub fn attach_brake<D>(
         &mut self,
-        index: usize,
-        code: probe_robot::AlarmCode,
-    ) -> Result<(), RuntimeError> {
-        let watched = self
-            .device_manager
-            .device_heartbeat(index)
-            .zip(self.safety_handle.as_ref())
-            .is_some_and(|(heartbeat, safety)| {
-                safety.inputs.watch_device(WatchedDevice {
-                    code,
-                    heartbeat,
-                    stale_ms: DEVICE_STALE_MS,
-                })
-            });
-        if watched {
-            Ok(())
-        } else {
-            Err(RuntimeError::DeviceFeed(
-                "the safety thread cannot watch another device".into(),
-            ))
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + BrakePort + Send + 'static,
+    {
+        let publish = self.brake_publisher()?;
+        self.attach_device(driver, config, publish, codes::BRAKE_CONTROLLER_COMM_LOSS)
+    }
+
+    /// A brake controller on a fieldbus: [`attach_brake`](Self::attach_brake)'s work for
+    /// slave `index`, to pass to [`attach_fieldbus`](Self::attach_fieldbus).
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when a brake controller is already attached.
+    pub fn bus_brake<S>(&mut self, index: usize, slave: S) -> Result<SlaveBinding, RuntimeError>
+    where
+        S: BusSlave + BrakePort + Send + 'static,
+    {
+        let publish = self.brake_publisher()?;
+        Ok(SlaveBinding::new(
+            index,
+            codes::BRAKE_CONTROLLER_COMM_LOSS,
+            slave,
+            publish,
+        ))
+    }
+
+    fn brake_publisher<D: BrakePort>(
+        &mut self,
+    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
+        let inputs = self.safety_inputs()?;
+        if !inputs.fit_brake() {
+            return Err(RuntimeError::DeviceFeed(
+                "a brake controller is already attached".into(),
+            ));
         }
+        let shutdown = self.shutdown.clone();
+        Ok(move |brake: &mut D| crate::brake_binding::cycle(brake, &inputs, &shutdown))
     }
 
     /// Runs the operating switch (automatic, manual, maintenance) on its own thread. The
@@ -436,25 +524,131 @@ impl RobotProcess {
         config: DeviceTaskConfig,
     ) -> Result<usize, RuntimeError>
     where
-        D: Connectable + probe_device::OperatingSwitchPort + Send + 'static,
+        D: Connectable + OperatingSwitchPort + Send + 'static,
     {
-        let inputs = self
-            .safety_handle
-            .as_ref()
-            .map(|safety| safety.inputs.clone())
-            .ok_or_else(|| RuntimeError::DeviceFeed("the safety thread is gone".into()))?;
+        let publish = self.switch_publisher()?;
+        self.attach_device(driver, config, publish, codes::OPERATING_SWITCH_COMM_LOSS)
+    }
+
+    /// An operating switch on a fieldbus (an input module reading its contacts):
+    /// [`attach_operating_switch`](Self::attach_operating_switch)'s work for slave
+    /// `index`, to pass to [`attach_fieldbus`](Self::attach_fieldbus).
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when an operating switch is already attached.
+    pub fn bus_operating_switch<S>(
+        &mut self,
+        index: usize,
+        slave: S,
+    ) -> Result<SlaveBinding, RuntimeError>
+    where
+        S: BusSlave + OperatingSwitchPort + Send + 'static,
+    {
+        let publish = self.switch_publisher()?;
+        Ok(SlaveBinding::new(
+            index,
+            codes::OPERATING_SWITCH_COMM_LOSS,
+            slave,
+            publish,
+        ))
+    }
+
+    fn switch_publisher<D: OperatingSwitchPort>(
+        &mut self,
+    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
+        let inputs = self.safety_inputs()?;
         if !inputs.fit_switch() {
             return Err(RuntimeError::DeviceFeed(
                 "an operating switch is already attached".into(),
             ));
         }
-        let index = self
+        Ok(move |switch: &mut D| inputs.store_switch(switch.position()))
+    }
+
+    /// Runs a fieldbus master on the bus thread with the slaves bound to it. Each cycle
+    /// is one exchange, then every slave the exchange carried decodes its inputs, does
+    /// the same work its device would do on a thread of its own, and encodes its
+    /// outputs for the next exchange. The bus recovers like any device; each slave has
+    /// its own heartbeat, so a slave that drops out raises its own communication-loss
+    /// code while the rest of the bus runs on. Returns the bus's index in the device
+    /// manager.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when two bindings name the same slave or the
+    /// safety thread cannot watch every slave.
+    pub fn attach_fieldbus<F>(
+        &mut self,
+        bus: F,
+        config: DeviceTaskConfig,
+        mut slaves: Vec<SlaveBinding>,
+    ) -> Result<usize, RuntimeError>
+    where
+        F: FieldbusPort + Send + 'static,
+    {
+        for (i, slave) in slaves.iter().enumerate() {
+            if slaves[..i].iter().any(|s| s.index() == slave.index()) {
+                return Err(RuntimeError::DeviceFeed(format!(
+                    "fieldbus slave {} is bound twice",
+                    slave.index()
+                )));
+            }
+        }
+        for slave in &slaves {
+            self.watch_heartbeat(slave.heartbeat(), slave.code())?;
+        }
+        Ok(self
             .device_manager
-            .add_publishing(driver, config, move |switch: &mut D| {
-                inputs.store_switch(switch.position());
-            });
-        self.watch_device(index, probe_robot::alarm::codes::OPERATING_SWITCH_COMM_LOSS)?;
+            .add_fieldbus(bus, config, move |bus: &mut F| {
+                crate::fieldbus::serve_slaves(bus, &mut slaves);
+            }))
+    }
+
+    /// Runs `driver` on its own device thread with `publish` after every good cycle,
+    /// and watches it for silence with `code`.
+    fn attach_device<D, P>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+        publish: P,
+        code: probe_robot::AlarmCode,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + Send + 'static,
+        P: FnMut(&mut D) + Send + 'static,
+    {
+        let index = self.device_manager.add_publishing(driver, config, publish);
+        let heartbeat = self.device_manager.device_heartbeat(index).ok_or_else(|| {
+            RuntimeError::DeviceFeed("the device task just added is missing".into())
+        })?;
+        self.watch_heartbeat(heartbeat, code)?;
         Ok(index)
+    }
+
+    fn watch_heartbeat(
+        &mut self,
+        heartbeat: crate::thread::Heartbeat,
+        code: probe_robot::AlarmCode,
+    ) -> Result<(), RuntimeError> {
+        if self.safety_inputs()?.watch_device(WatchedDevice {
+            code,
+            heartbeat,
+            stale_ms: DEVICE_STALE_MS,
+        }) {
+            Ok(())
+        } else {
+            Err(RuntimeError::DeviceFeed(
+                "the safety thread cannot watch another device".into(),
+            ))
+        }
+    }
+
+    fn safety_inputs(
+        &self,
+    ) -> Result<std::sync::Arc<crate::safety_thread::SafetyInputs>, RuntimeError> {
+        self.safety_handle
+            .as_ref()
+            .map(|safety| safety.inputs.clone())
+            .ok_or_else(|| RuntimeError::DeviceFeed("the safety thread is gone".into()))
     }
 
     /// Attach a manual-control joystick, spawning its dedicated RT thread.
@@ -616,7 +810,7 @@ impl RobotProcess {
     /// Mutable access to the device manager for adding/querying devices.
     ///
     /// Devices are added post-spawn via
-    /// [`DeviceManager::add_connectable`] / [`DeviceManager::add_relay`].
+    /// [`DeviceManager::add_connectable`], or with the `attach_*` methods.
     pub fn device_manager(&mut self) -> &mut DeviceManager {
         &mut self.device_manager
     }
@@ -1614,6 +1808,422 @@ mod tests {
         fn position(&self) -> Option<probe_device::SwitchPosition> {
             self.inner.position()
         }
+    }
+
+    /// A brake controller whose bank engages what the safety brake demands. `engaged`
+    /// turns true once a write sent `Engaged`; `fault` makes it report an engage timeout.
+    struct TestBrake {
+        inner: probe_device::brake::StubBrake,
+        engaged: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        fault: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        connected: bool,
+    }
+
+    impl TestBrake {
+        fn new() -> Self {
+            use probe_device::brake::{BrakeCapability, BrakeId, StubBrake};
+            let ids = [BrakeId::Parking];
+            let mut inner = StubBrake::new("brake", BrakeCapability::empty(), ids.to_vec(), 50.0);
+            inner
+                .try_set_telemetry(StubBrake::idle_frame(BrakeCapability::empty(), &ids, 0))
+                .unwrap();
+            Self {
+                inner,
+                engaged: std::sync::Arc::default(),
+                fault: std::sync::Arc::default(),
+                silent: std::sync::Arc::default(),
+                connected: false,
+            }
+        }
+    }
+
+    impl DeviceInfo for TestBrake {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestBrake {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            use std::sync::atomic::Ordering::Relaxed;
+            if self.silent.load(Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            if self.fault.load(Relaxed) {
+                self.inner
+                    .inject_fault(probe_device::brake::BrakeProtectionFlags::ENGAGE_TIMEOUT)
+                    .unwrap();
+            }
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            use probe_device::brake::{BrakeId, RequestableBrakeState};
+            if self.inner.desired_state(BrakeId::Parking) == Some(RequestableBrakeState::Engaged) {
+                self.engaged
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestBrake {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::brake::BrakePort for TestBrake {
+        fn capabilities(&self) -> probe_device::brake::BrakeCapability {
+            self.inner.capabilities()
+        }
+        fn supported_ids(&self) -> &[probe_device::brake::BrakeId] {
+            self.inner.supported_ids()
+        }
+        fn latest_telemetry(&self) -> Option<&probe_device::brake::BrakeTelemetry> {
+            self.inner.latest_telemetry()
+        }
+        fn set_desired_state(
+            &mut self,
+            id: probe_device::brake::BrakeId,
+            state: probe_device::brake::RequestableBrakeState,
+        ) -> Result<(), probe_device::brake::BrakeCommandError> {
+            self.inner.set_desired_state(id, state)
+        }
+        fn desired_state(
+            &self,
+            id: probe_device::brake::BrakeId,
+        ) -> Option<probe_device::brake::RequestableBrakeState> {
+            self.inner.desired_state(id)
+        }
+    }
+
+    /// Waits up to five seconds for `flag` to turn true.
+    async fn flag_until(flag: &std::sync::atomic::AtomicBool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if flag.load(std::sync::atomic::Ordering::Relaxed) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_brake_controller_holds_the_brake_on_an_estop_and_its_silence_is_raised() {
+        use probe_robot::alarm::codes;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let brake = TestBrake::new();
+        let (engaged, silent) = (brake.engaged.clone(), brake.silent.clone());
+        process.attach_brake(brake, bms_task()).unwrap();
+        assert!(
+            process.attach_brake(TestBrake::new(), bms_task()).is_err(),
+            "one brake controller"
+        );
+
+        // Healthy and running: the brake is left to motion control.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!engaged.load(Relaxed), "no hold without a stop");
+
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(flag_until(&engaged).await, "the E-Stop reaches the brake");
+
+        silent.store(true, Relaxed);
+        assert!(
+            alarms_until(&process, |a| a.contains(codes::BRAKE_CONTROLLER_COMM_LOSS)).await,
+            "a silent brake controller is raised"
+        );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_brake_that_did_not_engage_is_raised_and_shutdown_leaves_the_brake_held() {
+        use probe_robot::alarm::codes;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let brake = TestBrake::new();
+        let engaged = brake.engaged.clone();
+        process.attach_brake(brake, bms_task()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!engaged.load(Relaxed));
+
+        // A clean shutdown still sends the hold before the controller disconnects.
+        process.shutdown().await.unwrap();
+        assert!(engaged.load(Relaxed), "shutdown leaves the brake held");
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let brake = TestBrake::new();
+        let engaged = brake.engaged.clone();
+        brake.fault.store(true, Relaxed);
+        process.attach_brake(brake, bms_task()).unwrap();
+        assert!(
+            alarms_until(&process, |a| a.contains(codes::BRAKE_ENGAGE_TIMEOUT)).await,
+            "the brake's own fault is raised"
+        );
+        assert!(
+            flag_until(&engaged).await,
+            "a brake that did not engage is still told to hold"
+        );
+        process.shutdown().await.unwrap();
+    }
+
+    /// An input module reading the operating switch: input byte 1 = automatic,
+    /// 2 = manual, 3 = maintenance, anything else = no position.
+    struct BusSwitch {
+        inner: probe_device::StubOperatingSwitch,
+    }
+
+    impl BusSwitch {
+        fn new() -> Self {
+            Self {
+                inner: probe_device::StubOperatingSwitch::new("bus-switch", None),
+            }
+        }
+    }
+
+    impl DeviceInfo for BusSwitch {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl probe_device::BusSlave for BusSwitch {
+        fn decode(&mut self, inputs: &[u8]) -> Result<(), DeviceError> {
+            use probe_device::SwitchPosition;
+            let position = match inputs.first() {
+                Some(1) => Some(SwitchPosition::Automatic),
+                Some(2) => Some(SwitchPosition::Manual),
+                Some(3) => Some(SwitchPosition::Maintenance),
+                _ => None,
+            };
+            self.inner.set_position(position);
+            Ok(())
+        }
+        fn encode(&mut self, _outputs: &mut [u8]) {}
+    }
+
+    impl probe_device::OperatingSwitchPort for BusSwitch {
+        fn position(&self) -> Option<probe_device::SwitchPosition> {
+            self.inner.position()
+        }
+    }
+
+    /// A brake bank on the bus: output byte 1 = hold.
+    struct BusBrake {
+        inner: probe_device::brake::StubBrake,
+    }
+
+    impl BusBrake {
+        fn new() -> Self {
+            Self {
+                inner: TestBrake::new().inner,
+            }
+        }
+    }
+
+    impl DeviceInfo for BusBrake {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl probe_device::BusSlave for BusBrake {
+        fn decode(&mut self, _inputs: &[u8]) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn encode(&mut self, outputs: &mut [u8]) {
+            use probe_device::brake::{BrakeId, RequestableBrakeState};
+            outputs[0] = u8::from(
+                self.inner.desired_state(BrakeId::Parking) == Some(RequestableBrakeState::Engaged),
+            );
+        }
+    }
+
+    impl probe_device::brake::BrakePort for BusBrake {
+        fn capabilities(&self) -> probe_device::brake::BrakeCapability {
+            self.inner.capabilities()
+        }
+        fn supported_ids(&self) -> &[probe_device::brake::BrakeId] {
+            self.inner.supported_ids()
+        }
+        fn latest_telemetry(&self) -> Option<&probe_device::brake::BrakeTelemetry> {
+            self.inner.latest_telemetry()
+        }
+        fn set_desired_state(
+            &mut self,
+            id: probe_device::brake::BrakeId,
+            state: probe_device::brake::RequestableBrakeState,
+        ) -> Result<(), probe_device::brake::BrakeCommandError> {
+            self.inner.set_desired_state(id, state)
+        }
+        fn desired_state(
+            &self,
+            id: probe_device::brake::BrakeId,
+        ) -> Option<probe_device::brake::RequestableBrakeState> {
+            self.inner.desired_state(id)
+        }
+    }
+
+    fn spawn_plain() -> RobotProcess {
+        RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        )
+    }
+
+    /// Waits up to five seconds for `check`.
+    async fn until(check: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if check() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fieldbus_serves_each_slave_and_a_slave_that_drops_out_is_raised_alone() {
+        use probe_robot::RobotModeState;
+        use probe_robot::alarm::codes;
+
+        let mut process = spawn_plain();
+        let (bus, handle) = probe_device::StubFieldbus::new("bus", &[(1, 0), (0, 1)]);
+        let switch = process.bus_operating_switch(0, BusSwitch::new()).unwrap();
+        let brake = process.bus_brake(1, BusBrake::new()).unwrap();
+        process
+            .attach_fieldbus(bus, bms_task(), vec![switch, brake])
+            .unwrap();
+        let inputs = process.safety_handle.as_ref().unwrap().inputs.clone();
+
+        // The switch's input byte is the robot's mode.
+        handle.set_inputs(0, &[2]);
+        assert!(until(|| inputs.operating_mode() == RobotModeState::Manual).await);
+        assert_eq!(handle.outputs(1), [0], "no hold without a stop");
+
+        // An E-Stop goes out on the bus to the brake.
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(
+            until(|| handle.outputs(1) == [1]).await,
+            "the hold reaches the bus"
+        );
+
+        // The brake drops out of operation: its code alone is raised.
+        handle.set_slave_ok(1, false);
+        assert!(alarms_until(&process, |a| a.contains(codes::BRAKE_CONTROLLER_COMM_LOSS)).await);
+        assert!(
+            !process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(codes::OPERATING_SWITCH_COMM_LOSS),
+            "the rest of the bus runs on"
+        );
+
+        // The link goes down: every slave falls silent. It comes back: both recover.
+        handle.set_link_down(true);
+        assert!(alarms_until(&process, |a| a.contains(codes::OPERATING_SWITCH_COMM_LOSS)).await);
+        handle.set_link_down(false);
+        handle.set_slave_ok(1, true);
+        assert!(
+            alarms_until(&process, |a| {
+                !a.contains(codes::OPERATING_SWITCH_COMM_LOSS)
+                    && !a.contains(codes::BRAKE_CONTROLLER_COMM_LOSS)
+            })
+            .await,
+            "the bus recovers and its slaves with it"
+        );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fieldbus_leaves_the_brake_held_on_shutdown_and_refuses_a_slave_bound_twice() {
+        let mut process = spawn_plain();
+        let (bus, handle) = probe_device::StubFieldbus::new("bus", &[(0, 1)]);
+        let brake = process.bus_brake(0, BusBrake::new()).unwrap();
+        process
+            .attach_fieldbus(bus, bms_task(), vec![brake])
+            .unwrap();
+        assert!(until(|| handle.exchanges() > 3).await, "the bus cycles");
+        assert_eq!(handle.outputs(0), [0]);
+        process.shutdown().await.unwrap();
+        assert_eq!(
+            handle.outputs(0),
+            [1],
+            "the last exchange leaves the brake held"
+        );
+
+        let mut process = spawn_plain();
+        let (bus, _handle) = probe_device::StubFieldbus::new("bus", &[(1, 1)]);
+        let switch = process.bus_operating_switch(0, BusSwitch::new()).unwrap();
+        let brake = process.bus_brake(0, BusBrake::new()).unwrap();
+        assert!(
+            process
+                .attach_fieldbus(bus, bms_task(), vec![switch, brake])
+                .is_err(),
+            "two slaves at one position"
+        );
+        process.shutdown().await.unwrap();
     }
 
     async fn start_driving(process: &RobotProcess) {

@@ -5,12 +5,9 @@
 //! Mirrors the BMS / Contactor stub pattern: telemetry is injected
 //! externally via `&mut self` methods
 //! ([`set_telemetry`](StubBrake::set_telemetry),
-//! [`try_set_telemetry`](StubBrake::try_set_telemetry)) while the
-//! trait-level command API
-//! ([`set_desired_state`](BrakePort::set_desired_state)) uses interior
-//! mutability (`Mutex`) to satisfy the `&self` trait signature. Consumers
-//! treat the stub as a `Box<dyn BrakePort>`; the mutex boundary is hidden
-//! from them.
+//! [`try_set_telemetry`](StubBrake::try_set_telemetry)), and the trait-level
+//! command API ([`set_desired_state`](BrakePort::set_desired_state)) records
+//! the desired state for round-trip checks.
 //!
 //! # Scope
 //!
@@ -30,7 +27,6 @@
 //! [`BrakeCommandError::UnknownId`].
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use thiserror::Error;
 
@@ -71,11 +67,6 @@ pub struct StubBrake {
     rate_hz: f64,
     telemetry: Option<BrakeTelemetry>,
     health: SensorHealth,
-    command_state: Mutex<CommandState>,
-}
-
-#[derive(Debug, Default)]
-struct CommandState {
     desired: HashMap<BrakeId, RequestableBrakeState>,
 }
 
@@ -96,7 +87,7 @@ impl StubBrake {
             rate_hz,
             telemetry: None,
             health: SensorHealth::ok(0),
-            command_state: Mutex::new(CommandState::default()),
+            desired: HashMap::new(),
         }
     }
 
@@ -169,9 +160,7 @@ impl StubBrake {
     /// a device disconnection / driver reset.
     pub fn clear(&mut self) {
         self.telemetry = None;
-        if let Ok(mut s) = self.command_state.lock() {
-            s.desired.clear();
-        }
+        self.desired.clear();
     }
 
     /// Force one brake into the given [`BrakeState`] in the cached
@@ -273,10 +262,6 @@ impl DeviceInfo for StubBrake {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "simulation stub: a poisoned mutex means another thread panicked holding it, and the port methods here are infallible or return domain errors that do not describe a poisoned lock. Real device drivers get no such allowance — that is the point of the gate."
-)]
 impl BrakePort for StubBrake {
     fn capabilities(&self) -> BrakeCapability {
         self.capabilities
@@ -291,7 +276,7 @@ impl BrakePort for StubBrake {
     }
 
     fn set_desired_state(
-        &self,
+        &mut self,
         id: BrakeId,
         state: RequestableBrakeState,
     ) -> Result<(), BrakeCommandError> {
@@ -300,11 +285,7 @@ impl BrakePort for StubBrake {
                 id: format!("{id}"),
             });
         }
-        self.command_state
-            .lock()
-            .expect("StubBrake command_state mutex poisoned")
-            .desired
-            .insert(id, state);
+        self.desired.insert(id, state);
         Ok(())
     }
 
@@ -312,25 +293,16 @@ impl BrakePort for StubBrake {
         if !self.supported_ids.contains(&id) {
             return None;
         }
-        self.command_state
-            .lock()
-            .expect("StubBrake command_state mutex poisoned")
-            .desired
-            .get(&id)
-            .copied()
+        self.desired.get(&id).copied()
     }
 
-    fn reset_bank(&self) -> Result<(), BrakeCommandError> {
+    fn reset_bank(&mut self) -> Result<(), BrakeCommandError> {
         if !self.capabilities.contains(BrakeCapability::REMOTE_RESET) {
             return Err(BrakeCommandError::CapabilityMissing {
                 capability: "REMOTE_RESET",
             });
         }
-        self.command_state
-            .lock()
-            .expect("StubBrake command_state mutex poisoned")
-            .desired
-            .clear();
+        self.desired.clear();
         Ok(())
     }
 }
@@ -388,7 +360,7 @@ impl BrakePort for StubBrakeNone {
     }
 
     fn set_desired_state(
-        &self,
+        &mut self,
         id: BrakeId,
         _state: RequestableBrakeState,
     ) -> Result<(), BrakeCommandError> {

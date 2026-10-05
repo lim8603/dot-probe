@@ -222,10 +222,11 @@ const THERMAL_HYSTERESIS_DELTA_C: f64 = 2.0;
 /// signals on every [`check`](Self::check) call:
 ///
 /// - Persistent critical fault flag (latched until cleared).
-/// - Contactor weld / protection flag escalation
-///   ([`contactor_state_to_grade`], [`contactor_protection_to_grade`]).
-/// - BMS protection flag escalation ([`bms_protection_to_grade`]).
-/// - Interlock rules ([`check_interlocks`]) — all map to Emergency.
+/// - Contactor weld / protection flags
+///   ([`raise_contactor_alarms`]).
+/// - BMS protection flags ([`raise_bms_alarms`]).
+/// - Interlock rules ([`raise_interlock_alarms`])
+///   — all map to Emergency.
 /// - E-Stop (either the external wire parameter or the latched
 ///   software E-Stop managed via [`activate_estop`](Self::activate_estop)).
 /// - `SoC` band with hysteresis on the Caution / Warning transitions.

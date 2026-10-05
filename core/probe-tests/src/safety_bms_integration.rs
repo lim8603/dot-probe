@@ -98,7 +98,7 @@ struct SafetyTestRig {
 impl SafetyTestRig {
     fn spawn() -> Self {
         let shutdown = ShutdownSignal::new();
-        let mut handle = spawn(SafetyThreadConfig::default(), shutdown.clone(), None);
+        let mut handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
         let feeds = handle
             .take_feeds()
             .expect("a fresh safety thread holds its feeds");

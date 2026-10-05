@@ -58,7 +58,7 @@ pub enum DeviceError {
 
 /// Periodic read → write cycle contract for device drivers.
 ///
-/// The runtime (`DeviceTask` or `SensorUpdateTask`) calls `read()` then
+/// The runtime's device task calls `read()` then
 /// `write()` each cycle. Between these calls, consumers read Port trait
 /// methods to access the latest data.
 ///
@@ -118,8 +118,9 @@ pub trait DeviceDriver: DeviceInfo {
 
 /// Transport lifecycle for devices with self-managed connections.
 ///
-/// Relay devices (IoMap/SoftPLC) do NOT implement this — they share a
-/// fieldbus connection managed by `SensorUpdateTask`.
+/// A device on a fieldbus does NOT implement this: it owns no connection, and the
+/// bus master, which is `Connectable`, serves it each cycle
+/// ([`BusSlave`](crate::fieldbus::BusSlave)).
 ///
 /// Connectable devices (BMS, Scanner, etc.) implement this for
 /// individual connection management. `DeviceManager` monitors health
