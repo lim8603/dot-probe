@@ -265,6 +265,9 @@ catalog! {
     SAFETY_SPEED_MONITOR_TRIP = Emergency, SafetySensor;
     /// Stale operating-switch data: the mode a person selected is unknown.
     OPERATING_SWITCH_COMM_LOSS = Danger, Communication;
+    /// Stale brake-controller data: whether the brakes hold, and whether a hold demanded
+    /// reached them, is unknown.
+    BRAKE_CONTROLLER_COMM_LOSS = Danger, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

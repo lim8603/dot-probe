@@ -359,9 +359,10 @@ pub fn spawn_connectable(
 ///
 /// This is how a device's values leave its thread and commands reach it: `publish`
 /// copies what the safety thread needs into a wait-free channel, and may stage a
-/// command (a field set to select) that the next cycle's write sends. The heartbeat
-/// still beats once per good cycle, so a reader can tell a silent device from a quiet
-/// one. See ADR-079.
+/// command (a field set to select, a brake to hold) that the next cycle's write sends.
+/// After shutdown a connected device gets one more `publish` and write, so a command
+/// staged for shutdown still goes out. The heartbeat still beats once per good cycle,
+/// so a reader can tell a silent device from a quiet one. See ADR-079.
 ///
 /// # Panics
 ///
@@ -560,6 +561,15 @@ fn device_task_loop<D: Connectable + ?Sized>(
                 break;
             }
             state.set(DeviceState::Disconnected);
+        }
+    }
+
+    // One more publish and write after shutdown, so a command staged for it (a brake
+    // left held) still reaches the device before it is disconnected.
+    if shutdown.is_triggered() && state.get() != DeviceState::Error && driver.is_connected() {
+        publish(driver);
+        if let Err(e) = driver.write() {
+            tracing::warn!(device = %config.device_id, error = %e, "last write failed");
         }
     }
 

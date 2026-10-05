@@ -4,7 +4,7 @@
 //! demands a full stop (software E-Stop / [`AlarmGrade::Emergency`] /
 //! [`AlarmGrade::Critical`]) and folds the brake's own fault into the cycle's
 //! alarms before grading, so a brake that cannot hold escalates the robot's
-//! safety state. The brake's device thread ([`cycle`]) reads that demand after
+//! safety state. The brake's device thread (`cycle`) reads that demand after
 //! every read, stages the engage for the next write, and publishes the fault its
 //! telemetry reports. The driver belongs to that thread alone, so the safety
 //! loop neither locks nor waits on it.

@@ -9,8 +9,8 @@
 //! - **Attachment** — a virtual lift ([`VirtualLift`]) driven via the
 //!   Direct-Control attachment sub-runtime; a `LiftUp` command must carry
 //!   it `Active → Holding`.
-//! - **Safety brake** — a [`BrakePort`] bound to the safety thread; on
-//!   graceful shutdown the safety loop leaves it engaged.
+//! - **Safety brake** — a [`BrakePort`] controller on its own device thread; on
+//!   graceful shutdown its last write leaves it engaged.
 //! - **Recording** — a [`RecordingTask`](probe_runtime::recording) draining
 //!   pushed [`RecordPoint`]s to a sink.
 //! - **Maintenance** — a [`MaintenanceTask`](probe_runtime::maintenance)
@@ -22,7 +22,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use probe_attachment_lift_virtual::VirtualLift;
-use probe_device::brake::{BrakeCapability, BrakeId, BrakePort, RequestableBrakeState, StubBrake};
+use probe_device::brake::{
+    BrakeCapability, BrakeCommandError, BrakeId, BrakePort, BrakeTelemetry, RequestableBrakeState,
+    StubBrake,
+};
+use probe_device::{Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth};
 use probe_device_bms_virtual::VirtualBattery;
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_localization::StubLocalization;
@@ -39,8 +43,7 @@ use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::teleop::{AttachmentAction, PermissiveInterlock};
 use probe_runtime::{
-    BrakeBinding, ControlCommand, MaintenanceConfig, RecordingConfig, RobotProcess,
-    RobotProcessConfig,
+    ControlCommand, MaintenanceConfig, RecordingConfig, RobotProcess, RobotProcessConfig,
 };
 
 /// Forwards to a shared [`MemorySink`] so the test can both hand ownership
@@ -54,24 +57,117 @@ impl RecordingSink for SharedSink {
     }
 }
 
-fn brake_with_idle_frame() -> Arc<dyn BrakePort> {
-    let ids = [BrakeId::Parking];
-    let mut stub = StubBrake::new("brake_main", BrakeCapability::empty(), ids.to_vec(), 50.0);
-    stub.try_set_telemetry(StubBrake::idle_frame(BrakeCapability::empty(), &ids, 0))
+/// A brake controller around [`StubBrake`] that records, in `engaged`, a write that
+/// sent `Engaged` — the test's view once the device thread owns the driver.
+struct HeldBrake {
+    inner: StubBrake,
+    engaged: Arc<std::sync::atomic::AtomicBool>,
+    connected: bool,
+}
+
+impl HeldBrake {
+    fn new() -> Self {
+        let ids = [BrakeId::Parking];
+        let mut inner = StubBrake::new("brake_main", BrakeCapability::empty(), ids.to_vec(), 50.0);
+        inner
+            .try_set_telemetry(StubBrake::idle_frame(BrakeCapability::empty(), &ids, 0))
+            .unwrap();
+        Self {
+            inner,
+            engaged: Arc::default(),
+            connected: false,
+        }
+    }
+}
+
+impl DeviceInfo for HeldBrake {
+    fn device_id(&self) -> &str {
+        self.inner.device_id()
+    }
+    fn update_rate_hz(&self) -> f64 {
+        self.inner.update_rate_hz()
+    }
+    fn health(&self) -> SensorHealth {
+        self.inner.health()
+    }
+}
+
+impl DeviceDriver for HeldBrake {
+    fn read(&mut self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+    fn write(&mut self) -> Result<(), DeviceError> {
+        if self.inner.desired_state(BrakeId::Parking) == Some(RequestableBrakeState::Engaged) {
+            self.engaged
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+impl Connectable for HeldBrake {
+    fn connect(&mut self, _timeout: Duration) -> Result<(), DeviceError> {
+        self.connected = true;
+        Ok(())
+    }
+    fn disconnect(&mut self, _timeout: Duration) -> Result<(), DeviceError> {
+        self.connected = false;
+        Ok(())
+    }
+    fn is_connected(&self) -> bool {
+        self.connected
+    }
+    fn reset(&mut self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+impl BrakePort for HeldBrake {
+    fn capabilities(&self) -> BrakeCapability {
+        self.inner.capabilities()
+    }
+    fn supported_ids(&self) -> &[BrakeId] {
+        self.inner.supported_ids()
+    }
+    fn latest_telemetry(&self) -> Option<&BrakeTelemetry> {
+        self.inner.latest_telemetry()
+    }
+    fn set_desired_state(
+        &mut self,
+        id: BrakeId,
+        state: RequestableBrakeState,
+    ) -> Result<(), BrakeCommandError> {
+        self.inner.set_desired_state(id, state)
+    }
+    fn desired_state(&self, id: BrakeId) -> Option<RequestableBrakeState> {
+        self.inner.desired_state(id)
+    }
+}
+
+/// Attaches a [`HeldBrake`] and returns its `engaged` flag.
+fn attach_held_brake(process: &mut RobotProcess) -> Arc<std::sync::atomic::AtomicBool> {
+    let brake = HeldBrake::new();
+    let engaged = brake.engaged.clone();
+    process
+        .attach_brake(
+            brake,
+            DeviceTaskConfig {
+                device_id: "brake_main".into(),
+                cycle_interval_ms: 20,
+                reconnect: ReconnectConfig::default(),
+                auto_connect: true,
+            },
+        )
         .unwrap();
-    Arc::new(stub)
+    engaged
 }
 
 #[tokio::test]
 async fn ms010_full_stack_boots_runs_and_shuts_down() {
-    // ── Safety brake bound to the safety thread (kept shared to inspect). ──
-    let brake = brake_with_idle_frame();
-
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
     let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
-    let process_config =
-        RobotProcessConfig::new(robot_config).with_brake(BrakeBinding::new(brake.clone()));
+    let process_config = RobotProcessConfig::new(robot_config);
 
     let mut process = RobotProcess::spawn(
         process_config,
@@ -79,6 +175,9 @@ async fn ms010_full_stack_boots_runs_and_shuts_down() {
         Box::new(StubNavigation::new()),
         Box::new(StubPerception::new()),
     );
+
+    // ── Safety brake controller on its own device thread. ──
+    let brake_engaged = attach_held_brake(&mut process);
 
     // ── Virtual battery device (Connectable, self-cycling). ──
     process.device_manager().add_connectable(
@@ -179,9 +278,8 @@ async fn ms010_full_stack_boots_runs_and_shuts_down() {
     assert_eq!(record.timestamp_ms, 2_000);
 
     // Safety brake left engaged on shutdown as a safe rest.
-    assert_eq!(
-        brake.desired_state(BrakeId::Parking),
-        Some(RequestableBrakeState::Engaged),
-        "safety loop should engage the brake on shutdown",
+    assert!(
+        brake_engaged.load(std::sync::atomic::Ordering::Relaxed),
+        "the brake's last write should leave it engaged on shutdown",
     );
 }

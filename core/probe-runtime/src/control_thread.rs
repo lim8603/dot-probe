@@ -1229,7 +1229,6 @@ mod tests {
         let mut safety = crate::safety_thread::spawn(
             crate::safety_thread::SafetyThreadConfig::default(),
             shutdown.clone(),
-            None,
         );
         let mut handle = spawn(
             test_config(),
