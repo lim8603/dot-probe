@@ -339,10 +339,12 @@ pub struct StopProgress {
 /// the solution started, or with `immediate` stop at once in the fastest safe
 /// state. Asking again is safe and reports where the stop stands.
 ///
-/// `Ok(None)` when the solution has no fleet to reach: nothing to stop.
+/// `Ok(None)` when there is nothing to stop: the solution has no fleet to
+/// reach, or it is no longer stopping.
 ///
 /// # Errors
-/// The fleet could not be reached or refused the request.
+/// The fleet could not be reached, refused the request or did not answer
+/// within [`SYNC_DEADLINE`].
 pub async fn shutdown_fleet(
     pool: &PgPool,
     solution_id: Uuid,
@@ -356,30 +358,45 @@ pub async fn shutdown_fleet(
     } else {
         StopMode::Graceful
     };
-    // Without a session the stop still goes, the way it did before sessions: a
-    // stop must never wait on one.
-    let session = crate::fleet_session::current(pool, solution_id)
+    // The session is read with the state: a stop asked before the solution
+    // stopped and started again must not stop the new run. Without a session
+    // the stop still goes, the way it did before sessions: a stop must never
+    // wait on one.
+    let Some(session) = crate::fleet_session::stopping(pool, solution_id)
         .await
-        .map_err(|e| format!("could not read the fleet session: {e}"))?;
-    let response = match connect(&endpoint)
-        .await?
-        .shutdown_fleet(ShutdownFleetRequest {
-            envelope: Some(envelope(session)),
-            fleet_id: solution_id.to_string(),
-            mode: mode as i32,
-        })
-        .await
-    {
-        Ok(response) => response.into_inner(),
-        Err(e) => {
+        .map_err(|e| format!("could not read the fleet session: {e}"))?
+    else {
+        return Ok(None);
+    };
+    let call = async {
+        let mut client = connect(&endpoint).await?;
+        Ok::<_, String>(
+            client
+                .shutdown_fleet(ShutdownFleetRequest {
+                    envelope: Some(envelope(session)),
+                    fleet_id: solution_id.to_string(),
+                    mode: mode as i32,
+                })
+                .await,
+        )
+    };
+    let response = match within_deadline(call).await {
+        Some(Ok(Ok(response))) => response.into_inner(),
+        Some(Ok(Err(e))) => {
             if is_stale(&e) {
                 crate::fleet_session::end(pool, solution_id, session).await;
             }
             return Err(format!("fleet refused ShutdownFleet: {}", e.message()));
         }
+        Some(Err(unreachable)) => return Err(unreachable),
+        None => {
+            return Err(format!(
+                "the fleet did not answer ShutdownFleet within {SYNC_DEADLINE:?}"
+            ));
+        }
     };
     if response.released {
-        crate::fleet_session::end_any(pool, solution_id)
+        crate::fleet_session::released(pool, solution_id, session)
             .await
             .map_err(|e| format!("could not end the fleet session: {e}"))?;
     }
@@ -423,6 +440,11 @@ fn envelope(session: Option<Uuid>) -> probe_proto::common::MessageEnvelope {
 /// The fleet's refusal token for a request outside its current session.
 const STALE_SESSION: &str = "stale_session";
 
+/// How long the fleet may take over a start's `OpenSession` or `InitFleet`.
+/// The call holds the solution's commissioning turn, which the next start or
+/// hand-over waits for.
+const COMMISSION_DEADLINE: Duration = Duration::from_secs(30);
+
 /// Whether the fleet refused a request because its session is over.
 fn is_stale(status: &tonic::Status) -> bool {
     status.code() == tonic::Code::FailedPrecondition && status.message().contains(STALE_SESSION)
@@ -436,13 +458,16 @@ async fn open_session(
     pool: &PgPool,
     solution_id: Uuid,
 ) -> Result<Option<Uuid>, String> {
-    let session = match client
-        .open_session(OpenSessionRequest {
+    let opened = tokio::time::timeout(
+        COMMISSION_DEADLINE,
+        client.open_session(OpenSessionRequest {
             envelope: Some(envelope(None)),
             solution_id: solution_id.to_string(),
-        })
-        .await
-    {
+        }),
+    )
+    .await
+    .map_err(|_| format!("the fleet did not answer OpenSession within {COMMISSION_DEADLINE:?}"))?;
+    let session = match opened {
         Ok(response) => Some(
             Uuid::parse_str(&response.into_inner().session_id)
                 .map_err(|e| format!("the fleet's session id is not a UUID: {e}"))?,
@@ -560,6 +585,24 @@ async fn own_overrides(pool: &PgPool, solution_id: Uuid) -> Result<Vec<ObjectOve
 /// that reported success while the fleet never learned its robots would be a
 /// lie, so the caller propagates this.
 pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Option<usize>, String> {
+    // A start and a boot hand-over may commission one solution at once; they
+    // take turns, from reading what goes to the fleet to recording it ready.
+    let mut turn = pool
+        .begin()
+        .await
+        .map_err(|e| format!("could not take the commissioning turn: {e}"))?;
+    crate::fleet_session::lock(&mut turn, solution_id)
+        .await
+        .map_err(|e| format!("could not take the commissioning turn: {e}"))?;
+    let commissioned = commission_in_turn(pool, solution_id).await;
+    // Ending the transaction gives the turn back; a commit that fails rolls
+    // back, which gives it back as well.
+    let _ = turn.commit().await;
+    commissioned
+}
+
+/// [`commission_robots`] with the solution's commissioning turn held.
+async fn commission_in_turn(pool: &PgPool, solution_id: Uuid) -> Result<Option<usize>, String> {
     let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
         tracing::warn!(
             "the solution chose no fleet install and {FLEET_GRPC_URL} is unset — started \
@@ -627,11 +670,19 @@ pub async fn commission_robots(pool: &PgPool, solution_id: Uuid) -> Result<Optio
     let mut client = connect(&endpoint).await?;
     let session = open_session(&mut client, pool, solution_id).await?;
     request.envelope = Some(envelope(session));
-    if let Err(e) = client.init_fleet(request).await {
-        if is_stale(&e) {
-            crate::fleet_session::end(pool, solution_id, session).await;
+    match tokio::time::timeout(COMMISSION_DEADLINE, client.init_fleet(request)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => {
+            if is_stale(&e) {
+                crate::fleet_session::end(pool, solution_id, session).await;
+            }
+            return Err(format!("fleet refused InitFleet: {}", e.message()));
         }
-        return Err(format!("fleet refused InitFleet: {}", e.message()));
+        Err(_) => {
+            return Err(format!(
+                "the fleet did not answer InitFleet within {COMMISSION_DEADLINE:?}"
+            ));
+        }
     }
     crate::fleet_session::mark_ready(pool, solution_id, session)
         .await

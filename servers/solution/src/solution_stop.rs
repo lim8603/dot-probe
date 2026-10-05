@@ -19,23 +19,40 @@ pub const RECONCILE_INTERVAL: Duration = Duration::from_secs(10);
 /// Move `id` from `Stopping` to `Stopped`, ending its fleet session. Returns
 /// whether it moved; a solution in any other state is left alone.
 ///
+/// The session goes in the same transaction as the state: a start waits on the
+/// row until both are in, so the session it opens is not the one removed.
+///
 /// # Errors
 /// The database's.
 pub async fn mark_stopped(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
     let moved = sqlx::query(
         "UPDATE solutions SET state = 'Stopped', version = version + 1, updated_at = now()
          WHERE id = $1 AND state = 'Stopping'",
     )
     .bind(id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected()
         > 0;
     if moved {
-        crate::fleet_session::end_any(pool, id).await?;
+        crate::fleet_session::end_any(&mut *tx, id).await?;
+    }
+    tx.commit().await?;
+    if moved {
         tracing::info!(solution = %id, "the fleet let the solution go: stopped");
     }
     Ok(moved)
+}
+
+/// Whether `id` is still stopping.
+async fn still_stopping(pool: &PgPool, id: Uuid) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT state = 'Stopping' FROM solutions WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map(|stopping| stopping.unwrap_or(false))
+        .map_err(|e| format!("could not read the solution's state: {e}"))
 }
 
 /// Which step of a stop did not go through.
@@ -59,6 +76,9 @@ pub fn runs_as_simulation(lifecycle: &str) -> bool {
 /// a simulator out of reach when the stop began is taken back before the fleet
 /// may let the solution go.
 ///
+/// `Ok(None)` when the solution is no longer stopping: a stop listed before it
+/// stopped and started again asks nothing of the new run.
+///
 /// # Errors
 /// The step that did not go through; the fleet is not asked when ① fails.
 pub async fn ask(
@@ -67,6 +87,12 @@ pub async fn ask(
     simulation: bool,
     immediate: bool,
 ) -> Result<Option<StopProgress>, StopAskError> {
+    if !still_stopping(pool, id)
+        .await
+        .map_err(StopAskError::Fleet)?
+    {
+        return Ok(None);
+    }
     ask_in_order(
         simulation,
         || async move {

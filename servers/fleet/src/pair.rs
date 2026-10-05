@@ -195,19 +195,28 @@ impl Peers {
             .collect()
     }
 
+    /// One beat to `addr`, the connecting and the whole call each bounded by
+    /// the wait: the channel's timeout ends at the response headers, and a host
+    /// that stalls after them would hold the beat, and every beat after it.
     async fn beat_one(&self, addr: &str, beat: pb::BeatRequest) -> Result<pb::BeatAnswer, String> {
-        let channel = probe_tls::grpc::endpoint_for(addr)
-            .map_err(|e| format!("{e:#}"))?
-            .connect_timeout(self.wait)
-            .timeout(self.wait)
-            .connect()
+        let call = async {
+            let channel = probe_tls::grpc::endpoint_for(addr)
+                .map_err(|e| format!("{e:#}"))?
+                .connect_timeout(self.wait)
+                .timeout(self.wait)
+                .connect()
+                .await
+                .map_err(|e| format!("{addr} is unreachable: {e}"))?;
+            FleetPairServiceClient::new(channel)
+                .beat(beat)
+                .await
+                .map(tonic::Response::into_inner)
+                .map_err(|e| format!("{addr}: {}", e.message()))
+        };
+        let bound = self.wait * 2;
+        tokio::time::timeout(bound, call)
             .await
-            .map_err(|e| format!("{addr} is unreachable: {e}"))?;
-        FleetPairServiceClient::new(channel)
-            .beat(beat)
-            .await
-            .map(tonic::Response::into_inner)
-            .map_err(|e| format!("{addr}: {}", e.message()))
+            .map_err(|_| format!("{addr} did not answer within {bound:?}"))?
     }
 
     /// Beat the other fleet on every network at once, as run `epoch` holding

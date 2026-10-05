@@ -84,25 +84,32 @@ async fn ask(
     last_solution: Option<&str>,
     asker: &Asker,
 ) -> Result<(HandoverAnswer, String), Box<dyn std::error::Error + Send + Sync>> {
-    let channel = probe_tls::grpc::endpoint_for(addr)?
-        .timeout(ANSWER_TIMEOUT)
-        .connect()
-        .await?;
-    let answer = FleetSignalServiceClient::new(channel)
-        .request_handover(RequestHandoverRequest {
-            envelope: None,
-            fleet_epoch: epoch.to_string(),
-            last_solution_id: last_solution.unwrap_or_default().to_owned(),
-            host: asker.host.clone(),
-            pair_id: asker.pair_id.map(|p| p.to_string()).unwrap_or_default(),
-            sw_instance_id: asker
-                .sw_instance_id
-                .map(|i| i.to_string())
-                .unwrap_or_default(),
-        })
-        .await?
-        .into_inner();
-    Ok((answer.answer(), answer.solution_id))
+    // The whole call is bounded: the channel's timeout ends at the response
+    // headers, and a Solution that stalls after them would hold the ask.
+    let call = async {
+        let channel = probe_tls::grpc::endpoint_for(addr)?
+            .timeout(ANSWER_TIMEOUT)
+            .connect()
+            .await?;
+        let answer = FleetSignalServiceClient::new(channel)
+            .request_handover(RequestHandoverRequest {
+                envelope: None,
+                fleet_epoch: epoch.to_string(),
+                last_solution_id: last_solution.unwrap_or_default().to_owned(),
+                host: asker.host.clone(),
+                pair_id: asker.pair_id.map(|p| p.to_string()).unwrap_or_default(),
+                sw_instance_id: asker
+                    .sw_instance_id
+                    .map(|i| i.to_string())
+                    .unwrap_or_default(),
+            })
+            .await?
+            .into_inner();
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((answer.answer(), answer.solution_id))
+    };
+    tokio::time::timeout(ANSWER_TIMEOUT, call)
+        .await
+        .map_err(|_| format!("Solution did not answer within {ANSWER_TIMEOUT:?}"))?
 }
 
 /// Note run `epoch`'s service on its record whenever it changes. A note the

@@ -1681,6 +1681,19 @@ const SIGNAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long one signal call to Solution may take once connected.
 const SIGNAL_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Run one signal report whole within [`SIGNAL_CONNECT_TIMEOUT`] +
+/// [`SIGNAL_CALL_TIMEOUT`]. The channel's own timeout ends when the response
+/// headers arrive; a unary call still reads the message and the trailers after
+/// them, which a Solution that stalls there would hold for good.
+async fn within_signal_bound<T>(
+    report: impl std::future::Future<Output = Result<T, Box<dyn std::error::Error + Send + Sync>>>,
+) -> Result<T, Box<dyn std::error::Error + Send + Sync>> {
+    let bound = SIGNAL_CONNECT_TIMEOUT + SIGNAL_CALL_TIMEOUT;
+    tokio::time::timeout(bound, report)
+        .await
+        .map_err(|_| format!("Solution did not answer within {bound:?}"))?
+}
+
 /// A channel to Solution's signal endpoint whose connecting and calls are both
 /// bounded.
 async fn signal_channel(
@@ -1701,15 +1714,18 @@ async fn report_released(
     use probe_proto::fleetsignal::FleetReleasedRequest;
     use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
 
-    let channel = signal_channel(addr).await?;
-    let mut client = FleetSignalServiceClient::new(channel);
-    let resp = client
-        .fleet_released(FleetReleasedRequest {
-            envelope: None,
-            solution_id: solution_id.to_owned(),
-        })
-        .await?
-        .into_inner();
+    let resp = within_signal_bound(async {
+        let channel = signal_channel(addr).await?;
+        let mut client = FleetSignalServiceClient::new(channel);
+        Ok(client
+            .fleet_released(FleetReleasedRequest {
+                envelope: None,
+                solution_id: solution_id.to_owned(),
+            })
+            .await?
+            .into_inner())
+    })
+    .await?;
     if !resp.accepted {
         tracing::warn!(solution = %solution_id, "Solution did not take the release");
     }
@@ -1727,22 +1743,25 @@ async fn report_ready(
     use probe_proto::fleetsignal::RobotReadyForUpdateRequest;
     use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
 
-    let channel = signal_channel(addr).await?;
-    let mut client = FleetSignalServiceClient::new(channel);
-    let resp = client
-        .robot_ready_for_update(RobotReadyForUpdateRequest {
-            // The hold's ticket: the same on every repeat, a fresh id per send.
-            envelope: Some(probe_proto::common::MessageEnvelope {
-                message_id: Uuid::new_v4().to_string(),
-                correlation_id: signal.hold_ticket.to_string(),
-                producer: "fleet".to_owned(),
-                ..Default::default()
-            }),
-            robot_serial: signal.robot_serial.clone(),
-            release_id: signal.release_id.clone(),
-        })
-        .await?
-        .into_inner();
+    let resp = within_signal_bound(async {
+        let channel = signal_channel(addr).await?;
+        let mut client = FleetSignalServiceClient::new(channel);
+        Ok(client
+            .robot_ready_for_update(RobotReadyForUpdateRequest {
+                // The hold's ticket: the same on every repeat, a fresh id per send.
+                envelope: Some(probe_proto::common::MessageEnvelope {
+                    message_id: Uuid::new_v4().to_string(),
+                    correlation_id: signal.hold_ticket.to_string(),
+                    producer: "fleet".to_owned(),
+                    ..Default::default()
+                }),
+                robot_serial: signal.robot_serial.clone(),
+                release_id: signal.release_id.clone(),
+            })
+            .await?
+            .into_inner())
+    })
+    .await?;
     if !resp.accepted {
         tracing::warn!(
             robot = %signal.robot_serial,
@@ -2245,6 +2264,67 @@ mod tests {
 
         assert!(matches!(ended, Ok(Err(_))), "the report gives up in time");
         taken.abort();
+    }
+
+    /// A Solution that sends the gRPC response headers and then stalls: with
+    /// `message`, one framed message goes before the stall and the trailers
+    /// never come. Returns its address.
+    async fn solution_stalling_after_headers(message: Option<Vec<u8>>) -> String {
+        use axum::body::{Body, Bytes};
+        use futures_util::StreamExt as _;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let app = axum::Router::new().fallback(move || {
+            let first = message
+                .clone()
+                .map(|m| Ok::<_, std::io::Error>(Bytes::from(m)));
+            async move {
+                let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
+                axum::response::Response::builder()
+                    .header("content-type", "application/grpc")
+                    .body(Body::from_stream(body))
+                    .unwrap()
+            }
+        });
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        addr
+    }
+
+    /// `accepted: true`, framed: no compression, four length bytes, then field
+    /// 1 as a varint.
+    const ACCEPTED: [u8; 7] = [0, 0, 0, 0, 2, 0x08, 0x01];
+
+    /// The whole call is bounded, not only the wait for the headers: a Solution
+    /// that stalls after them, with or without a message, ends the report.
+    #[tokio::test]
+    async fn a_signal_report_to_a_solution_stalling_after_its_headers_ends() {
+        let bound = super::SIGNAL_CONNECT_TIMEOUT + super::SIGNAL_CALL_TIMEOUT;
+        let signal = probe_fleet_server::fleet_core::UpdateReadySignal {
+            robot_serial: "r-1".to_owned(),
+            release_id: "rel-1".to_owned(),
+            hold_ticket: uuid::Uuid::new_v4(),
+        };
+        for message in [None, Some(ACCEPTED.to_vec())] {
+            let addr = solution_stalling_after_headers(message.clone()).await;
+            let ready = tokio::time::timeout(
+                bound + std::time::Duration::from_secs(1),
+                super::report_ready(&addr, &signal),
+            )
+            .await;
+            assert!(matches!(ready, Ok(Err(_))), "ready, message {message:?}");
+            let released = tokio::time::timeout(
+                bound + std::time::Duration::from_secs(1),
+                super::report_released(&addr, "s-1"),
+            )
+            .await;
+            assert!(
+                matches!(released, Ok(Err(_))),
+                "released, message {message:?}"
+            );
+        }
     }
 
     #[test]

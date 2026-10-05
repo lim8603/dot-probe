@@ -410,6 +410,9 @@ const TASK_MISMATCH_CODE: &str = "robot_task_mismatch";
 /// Ended tasks remembered after their work leaves memory.
 const ENDED_TASK_RETENTION: usize = 4096;
 
+/// The ending a robot reports for a task it stopped on a cancel (ADR-052).
+const CANCELLED_ENDING: &str = "cancelled";
+
 /// How long a robot may still report a task it was told to stop before it is
 /// for a person (sim ms).
 pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
@@ -1928,8 +1931,8 @@ impl FleetCore {
     }
 
     /// Cancel the waiting missions whose targets the new world does not have.
-    /// They were admitted on the old world; their orders fail rather than
-    /// sending a robot to a place that no longer exists.
+    /// They were admitted on the old world; their orders are cancelled for the
+    /// swap rather than sending a robot to a place that no longer exists.
     fn drop_missions_the_world_lost(&mut self) {
         let Some(world) = self.world.as_ref() else {
             return;
@@ -3485,14 +3488,15 @@ impl FleetCore {
 
     /// End a mission the fleet takes away itself (a solution stop, a world
     /// swap, a withdrawn or expired order, the siblings of a held mission):
-    /// stopped like a cancel, but the order behind it resolves as a mission
-    /// that did not complete.
+    /// cancelled like a person's cancel, the reason noted beforehand by the
+    /// caller. A withdrawn or expired order is already terminal and stays as it
+    /// ended.
     fn withdraw_mission(
         &mut self,
         mission_id: MissionId,
     ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
         let interrupts = self.stop_mission(mission_id)?;
-        self.release_mission(mission_id, false);
+        self.release_cancelled_mission(mission_id);
         Ok(interrupts)
     }
 
@@ -3974,6 +3978,9 @@ impl FleetCore {
 
         for input in inputs {
             for event in &input.task_events {
+                if self.is_cancel_answer(event) {
+                    continue;
+                }
                 if let RobotTaskEvent::TaskFailed { task_id, .. } = event {
                     if self.find_task_mut(*task_id).is_some_and(|t| {
                         matches!(t.state(), TaskState::Assigned | TaskState::Dispatched)
@@ -5567,12 +5574,16 @@ impl FleetCore {
         }
     }
 
-    /// A person cancelled a mission: drop its robot binding and, if it was the
-    /// last of its order, end the order. An order whose every mission was
-    /// cancelled ends cancelled, as when the upstream withdraws it.
+    /// A mission was cancelled: drop its robot binding and, if it was the last
+    /// of its order, end the order. An order whose every mission was cancelled
+    /// ends cancelled, as when the upstream withdraws it — in flight when a
+    /// robot had any of them.
     fn release_cancelled_mission(&mut self, mission_id: MissionId) {
         let carrier = self.mission_robot.remove(&mission_id);
-        if let Some(outcome) = self.orders.note_mission_cancelled(mission_id) {
+        if let Some(outcome) = self
+            .orders
+            .note_mission_cancelled(mission_id, carrier.is_some())
+        {
             self.end_order(mission_id, carrier, &outcome);
         }
     }
@@ -5582,7 +5593,13 @@ impl FleetCore {
     /// order's event.
     fn end_order(&mut self, mission_id: MissionId, carrier: Option<Uuid>, outcome: &OrderOutcome) {
         if outcome.state == OrderState::Cancelled {
-            let kind = CancelKind::InFlight;
+            let kind = self
+                .orders
+                .records()
+                .iter()
+                .find(|r| r.order().id() == outcome.order_id)
+                .and_then(|r| r.order().cancellation())
+                .unwrap_or(CancelKind::InFlight);
             let event = ProbeEvent::OrderCancelled {
                 envelope: self.envelope(),
                 order_id: outcome.order_id.to_string(),
@@ -6648,6 +6665,24 @@ impl FleetCore {
             }
         }
         None
+    }
+
+    /// Whether `event` is a robot's answer to a cancel of work the fleet no
+    /// longer runs: the task already ended here (cancelled with its mission,
+    /// settled, or retired), so the robot stopping it is not a failure. A task
+    /// still running that a robot ends as cancelled on its own is.
+    fn is_cancel_answer(&self, event: &RobotTaskEvent) -> bool {
+        let RobotTaskEvent::TaskFailed { task_id, error, .. } = event else {
+            return false;
+        };
+        if error != CANCELLED_ENDING {
+            return false;
+        }
+        let id = TaskId::from_uuid(*task_id);
+        match self.missions.iter().find_map(|m| m.dag().task(id)) {
+            Some(task) => task.state().is_terminal(),
+            None => self.ended_tasks.1.contains(task_id),
+        }
     }
 
     fn find_task_mut(&mut self, task_uuid: Uuid) -> Option<&mut Task> {
@@ -10192,6 +10227,8 @@ mod tests {
 
         assert!(core.settle_software_update("AMR-1", "rel-9", None, UpdateOutcome::Cancelled));
         core.finish_tick();
+        core.begin_tick(&[cancelled_by_robot(robot, hold)]);
+        core.finish_tick();
 
         assert_eq!(order_state(&core, "SW-HELD"), OrderState::Cancelled);
         assert_eq!(core.missions()[0].state(), MissionState::Cancelled);
@@ -10222,14 +10259,21 @@ mod tests {
     /// order cancelled: no failure events, no failure alarm.
     #[test]
     fn an_operator_cancel_cancels_the_order_rather_than_failing_it() {
-        let (mut core, _, _, _) = held_for_update();
+        let (mut core, robot, hold, _) = held_for_update();
         let mission = core.missions()[0].id().as_uuid();
         let before = core.event_log().events().len();
 
         core.cancel_mission(mission).unwrap();
         core.finish_tick();
+        core.begin_tick(&[cancelled_by_robot(robot, hold)]);
+        core.finish_tick();
 
         assert_eq!(order_state(&core, "SW-HELD"), OrderState::Cancelled);
+        assert_eq!(
+            cancellation_of(&core, "SW-HELD"),
+            Some(CancelKind::InFlight),
+            "a robot had the work"
+        );
         let since: Vec<&str> = event_names(&core)[before..].to_vec();
         assert!(since.contains(&"OrderCancelled"), "{since:?}");
         for failure in ["TaskFailed", "MissionFailed", "OrderFailed"] {
@@ -10241,6 +10285,97 @@ mod tests {
                 .any(|a| a.code.as_str() == order_alarm::FAILED_CODE),
             "a cancelled order raises no failure alarm"
         );
+    }
+
+    /// A robot that stops a running task as cancelled on its own, with no
+    /// cancel from the fleet, failed it.
+    #[test]
+    fn a_robot_cancelling_running_work_on_its_own_fails_it() {
+        let (mut core, robot, hold, _) = held_for_update();
+        let before = core.event_log().events().len();
+
+        core.begin_tick(&[cancelled_by_robot(robot, hold)]);
+        core.finish_tick();
+
+        assert!(event_names(&core)[before..].contains(&"TaskFailed"));
+    }
+
+    /// A person cancelling an order no robot took yet ends it before start.
+    #[test]
+    fn an_operator_cancel_before_any_robot_took_the_order_cancels_it_before_start() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-W");
+        // A robot that is not free: the order is taken, no robot takes it.
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, false)]);
+        core.finish_tick();
+        let mission = core.missions()[0].id();
+        assert!(
+            !core.mission_robot.contains_key(&mission),
+            "nothing dispatched"
+        );
+
+        core.cancel_mission(mission.as_uuid()).unwrap();
+        core.finish_tick();
+
+        assert_eq!(order_state(&core, "MES-W"), OrderState::Cancelled);
+        assert_eq!(
+            cancellation_of(&core, "MES-W"),
+            Some(CancelKind::BeforeStart)
+        );
+        assert_eq!(
+            host.status_of("MES-W").and_then(|r| r.cancel_kind),
+            Some(HostCancelKind::BeforeStart)
+        );
+    }
+
+    /// A waiting order whose place the new world lacks is cancelled at the
+    /// swap, the swap named as its reason: the fleet took it away, nothing failed.
+    #[test]
+    fn an_order_the_new_world_cannot_serve_is_cancelled_for_the_swap() {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-W");
+        // A robot that is not free: the order is taken, no robot takes it.
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, false)]);
+        core.finish_tick();
+        let before = core.event_log().events().len();
+
+        let (graph, zones) = short_world();
+        core.reserve_world(parts_of(graph, zones));
+        core.begin_tick(&[input(Uuid::new_v4(), 0.0, 0.0, false)]);
+        core.finish_tick();
+
+        assert_eq!(order_state(&core, "MES-W"), OrderState::Cancelled);
+        let report = host.status_of("MES-W").expect("reported");
+        assert_eq!(report.state, HostOrderState::Cancelled);
+        assert_eq!(report.cancel_kind, Some(HostCancelKind::BeforeStart));
+        assert_eq!(report.end_reason, Some(HostEndReason::WorldSwap));
+        let since: Vec<&str> = event_names(&core)[before..].to_vec();
+        assert!(since.contains(&"OrderCancelled"), "{since:?}");
+        assert!(!since.contains(&"OrderFailed"), "{since:?}");
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == order_alarm::FAILED_CODE),
+            "a cancelled order raises no failure alarm"
+        );
+    }
+
+    /// The robot's answer to the fleet's cancel of `task`.
+    fn cancelled_by_robot(robot: Uuid, task: Uuid) -> RobotInput {
+        let mut report = with_serial(input(robot, -10.0, 0.0, true), "AMR-1");
+        report.task_events.push(RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: CANCELLED_ENDING.into(),
+        });
+        report
+    }
+
+    fn cancellation_of(core: &FleetCore, external_id: &str) -> Option<CancelKind> {
+        core.orders()
+            .iter()
+            .find(|r| r.external_id() == external_id)
+            .and_then(|r| r.order().cancellation())
     }
 
     /// Installing again after a failure releases the robot and lowers the alarm.

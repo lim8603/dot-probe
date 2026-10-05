@@ -9,9 +9,27 @@
 //!
 //! `session_id` `None` = a fleet older than sessions answered the start, and the
 //! solution works with it as before sessions.
+//!
+//! The fleet decides which session is current by the order it opens them, so
+//! one solution's commissionings take turns ([`lock`]): a reply that comes back
+//! late cannot record an older session over a newer one. A row is removed only
+//! by the session it names, or with the state change that ends the run.
 
-use sqlx::{PgExecutor, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
+
+/// Hold `solution_id`'s commissioning turn until the transaction on `conn`
+/// ends: open the session, record it, `InitFleet`, mark it ready.
+///
+/// # Errors
+/// The database's.
+pub async fn lock(conn: &mut PgConnection, solution_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('fleet_session ' || $1::text, 0))")
+        .bind(solution_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
 
 /// Record the session the start just opened, not ready yet; it replaces the
 /// one before.
@@ -89,19 +107,61 @@ pub async fn current(pool: &PgPool, solution_id: Uuid) -> Result<Option<Uuid>, s
     .flatten())
 }
 
-/// The fleet refused session `session` as stale: it is over. A session opened
-/// since is left alone.
-pub async fn end(pool: &PgPool, solution_id: Uuid, session: Option<Uuid>) {
-    let result = sqlx::query(
+/// The session a stopping solution's stop goes in, read with the state in one
+/// query: `None` when the solution is not stopping (a stop asked earlier must
+/// not reach the run started since), `Some(None)` when it holds no session or
+/// one with a fleet older than sessions.
+///
+/// # Errors
+/// The database's.
+pub async fn stopping(
+    pool: &PgPool,
+    solution_id: Uuid,
+) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT f.session_id FROM solutions s
+           LEFT JOIN fleet_sessions f ON f.solution_id = s.id
+          WHERE s.id = $1 AND s.state = 'Stopping'",
+    )
+    .bind(solution_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Session `session` is over: the fleet let it go. A session opened since is
+/// left alone.
+///
+/// # Errors
+/// The database's.
+pub async fn released(
+    pool: &PgPool,
+    solution_id: Uuid,
+    session: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    remove(pool, solution_id, session).await
+}
+
+async fn remove(
+    pool: &PgPool,
+    solution_id: Uuid,
+    session: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
         "DELETE FROM fleet_sessions
           WHERE solution_id = $1 AND session_id IS NOT DISTINCT FROM $2",
     )
     .bind(solution_id)
     .bind(session)
     .execute(pool)
-    .await;
-    match result {
-        Ok(_) => {
+    .await?;
+    Ok(())
+}
+
+/// The fleet refused session `session` as stale: it is over. A session opened
+/// since is left alone.
+pub async fn end(pool: &PgPool, solution_id: Uuid, session: Option<Uuid>) {
+    match remove(pool, solution_id, session).await {
+        Ok(()) => {
             tracing::info!(solution = %solution_id, ?session, "the fleet no longer serves this session: it is over");
         }
         Err(e) => {

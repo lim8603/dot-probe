@@ -89,7 +89,7 @@ impl PeerClient {
             expected_downtime_secs,
         };
 
-        match self.client().query_safety(request).await {
+        match bounded(self.client().query_safety(request)).await {
             Ok(response) => {
                 let verdict = response.into_inner();
                 if verdict.safe {
@@ -116,7 +116,7 @@ impl PeerClient {
     ///
     /// Returns the interval the peer prefers, in seconds. 0 = the agent decides.
     pub async fn push_host_health(&self, health: pb::HostHealth) -> Option<u32> {
-        match self.client().push_host_health(health).await {
+        match bounded(self.client().push_host_health(health)).await {
             Ok(response) => {
                 let ack = response.into_inner();
                 ack.accepted.then_some(ack.preferred_interval_secs)
@@ -134,7 +134,7 @@ impl PeerClient {
             intent: intent_to_proto(intent) as i32,
             grace_secs,
         };
-        match self.client().request_stop(request).await {
+        match bounded(self.client().request_stop(request)).await {
             Ok(response) => response.into_inner().accepted,
             Err(status) => {
                 tracing::debug!(
@@ -155,11 +155,25 @@ impl PeerClient {
         let request = pb::AliveQuery {
             request_id: new_request_id(),
         };
-        self.client()
-            .alive(request)
+        bounded(self.client().alive(request))
             .await
             .ok()
             .map(tonic::Response::into_inner)
+    }
+}
+
+/// One call whole within [`CONNECT_TIMEOUT`] + [`CALL_TIMEOUT`]. The channel's
+/// timeout ends at the response headers, and a peer that stalls on the message or
+/// the trailers after them would hold the caller for good. Past the bound the call
+/// ends as `DEADLINE_EXCEEDED`, which every caller reads as no answer.
+async fn bounded<T>(
+    call: impl std::future::Future<Output = Result<T, tonic::Status>>,
+) -> Result<T, tonic::Status> {
+    match tokio::time::timeout(CONNECT_TIMEOUT + CALL_TIMEOUT, call).await {
+        Ok(answer) => answer,
+        Err(_) => Err(tonic::Status::deadline_exceeded(
+            "the peer did not answer in time",
+        )),
     }
 }
 

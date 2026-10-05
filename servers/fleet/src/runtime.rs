@@ -19,7 +19,11 @@
 //! interval ([`DEFAULT_POLL_DT_MS`]) via the synchronous
 //! [`RobotSession::reconcile`], then republishes onto the async channels. This
 //! keeps the decision core unchanged and spawns **zero** blocking threads
-//! (ADR-015 §5). The alternatives trade differently: a per-robot
+//! (ADR-015 §5). A dispatch or an interrupt, which waits on the robot's
+//! adapter, first hands the worker's other tasks to another thread
+//! (`off_worker`): an adapter stuck in that call would otherwise hold the
+//! worker and the timers the tick runs on, and one robot's fault must stay its
+//! own (ADR-015 §11). The alternatives trade differently: a per-robot
 //! `spawn_blocking` `recv()` cuts latency but brings back a blocking thread per
 //! robot, and an async-native push port removes the bridge entirely but changes
 //! the port contract (ADR-001/006).
@@ -245,6 +249,21 @@ async fn send_cancel(robot: Uuid, command_tx: &mpsc::Sender<Command>, task: Uuid
     }
 }
 
+/// Runs a port call that may block, handing this worker's other tasks to
+/// another thread first on a multi-thread runtime. A port that blocks in place
+/// would otherwise hold the worker, and with it the timers and I/O the rest of
+/// the fleet waits on; a current-thread runtime cannot hand off, so the call
+/// runs as is there.
+fn off_worker<R>(call: impl FnOnce() -> R) -> R {
+    let multi_thread = tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    if multi_thread {
+        tokio::task::block_in_place(call)
+    } else {
+        call()
+    }
+}
+
 /// Panicking steps in a row after which an Actor stops. Its robot then reads as
 /// silent, so the fleet takes it offline and raises the comms alarm instead of
 /// reading a frozen report as the robot's present.
@@ -287,13 +306,13 @@ impl RobotActor {
                 cmd = self.command_rx.recv() => match cmd {
                     Some(Command::Dispatch { spec, ack }) => {
                         let accepted = self
-                            .guarded("dispatch", |actor| actor.session.dispatch(&spec).unwrap_or(false))
+                            .guarded("dispatch", |actor| off_worker(|| actor.session.dispatch(&spec).unwrap_or(false)))
                             .unwrap_or(false);
                         let _ = ack.send(accepted);
                     }
                     Some(Command::Interrupt(interrupt)) => {
                         let taken = self
-                            .guarded("interrupt", |actor| actor.interrupt(&interrupt))
+                            .guarded("interrupt", |actor| off_worker(|| actor.interrupt(&interrupt)))
                             .unwrap_or(false);
                         if !taken {
                             let robot_id = self.session.robot_id();
@@ -307,7 +326,7 @@ impl RobotActor {
                 // not waiting for this Actor's poll or the 5 Hz tick.
                 estop = self.estop_rx.recv() => match estop {
                     Ok(interrupt) => {
-                        self.guarded("emergency stop", |actor| actor.interrupt(&interrupt));
+                        self.guarded("emergency stop", |actor| off_worker(|| actor.interrupt(&interrupt)));
                         // The robot is now estopped *because of* this broadcast;
                         // latch last_fault so poll_once doesn't re-report it as a
                         // fresh safety event (which would re-broadcast in a loop).
@@ -317,7 +336,7 @@ impl RobotActor {
                     // this robot's adapter an emergency stop rather than fail open.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         self.guarded("emergency stop", |actor| {
-                            actor.interrupt(&Interrupt::EmergencyStop)
+                            off_worker(|| actor.interrupt(&Interrupt::EmergencyStop))
                         });
                         self.last_fault = RobotFaultState::EmergencyStop;
                     }
