@@ -234,6 +234,21 @@ pub struct ControlThreadConfig {
     pub interval_ms: u64,
     /// Robot runtime configuration.
     pub robot_config: RobotRuntimeConfig,
+    /// Whether `Initialize` waits for the first pose.
+    pub initial_pose: InitialPose,
+}
+
+/// How `Initialize` treats the search for the first pose (ADR-011).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitialPose {
+    /// Leave start-up at once, as a runtime without localization does.
+    Immediate,
+    /// Stay in start-up until the localization finds the pose. Past `timeout`
+    /// (`None` = the localization's own) `LOCALIZATION_INIT_TIMEOUT` is raised and the
+    /// robot keeps waiting; the alarm clears when the pose is found.
+    Wait {
+        timeout: Option<std::time::Duration>,
+    },
 }
 
 /// Handle to a running control thread + algorithm threads.
@@ -334,6 +349,19 @@ pub fn spawn(
     // Commands, events, motion and retired paths between the loop and the async side.
     let (link, ends) = control_link();
 
+    // Read before the localization moves to its thread.
+    let pose_timeout_ms = match config.initial_pose {
+        InitialPose::Immediate => None,
+        InitialPose::Wait { timeout } => Some(
+            u64::try_from(
+                timeout
+                    .unwrap_or_else(|| localization.initial_pose_timeout())
+                    .as_millis(),
+            )
+            .unwrap_or(u64::MAX),
+        ),
+    };
+
     // Watch channels for algorithm outputs
     let (loc_tx, loc_rx) = watch_channel::<LocalizationEstimate>();
     let (nav_tx, nav_rx) = watch_channel::<NavigationOutput>();
@@ -403,6 +431,7 @@ pub fn spawn(
                 per_rx,
                 nav_goal_tx,
                 ctrl_manual,
+                pose_timeout_ms,
             );
         })
         .expect("failed to spawn control thread");
@@ -453,6 +482,10 @@ struct PoseWatch {
 }
 
 impl PoseWatch {
+    fn found(&self) -> bool {
+        self.found
+    }
+
     fn verdict(
         &mut self,
         estimate: Option<&LocalizationEstimate>,
@@ -498,6 +531,7 @@ fn control_loop(
     mut per_rx: WatchReceiver<PerceptionOutput>,
     mut nav_goal_tx: rtrb::Producer<NavGoalCommand>,
     mut manual_input: crate::joystick_thread::JoystickReader,
+    pose_timeout_ms: Option<u64>,
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms);
     let mut runtime = RobotRuntime::new(config.robot_config);
@@ -510,6 +544,8 @@ fn control_loop(
     let mut clears_seen = safety_inputs.estop_clears();
     let mut dropped_events = 0_u64;
     let mut pose = PoseWatch::default();
+    // Time spent in start-up waiting for the first pose, once `Initialize` asked.
+    let mut awaiting_pose: Option<u64> = None;
     while !shutdown.is_triggered() {
         let started = timer.begin();
         // Use actual elapsed time for physics accuracy.
@@ -529,6 +565,14 @@ fn control_loop(
             // 1. Process pending commands, handing each one's events over before the
             //    next, so the pending buffer holds one command's events at most.
             while let Ok(cmd) = ends.commands.pop() {
+                if pose_timeout_ms.is_some()
+                    && matches!(cmd, ControlCommand::Initialize)
+                    && !pose.found()
+                {
+                    // Start-up lasts until the localization finds the pose (ADR-011).
+                    awaiting_pose.get_or_insert(0);
+                    continue;
+                }
                 handle_command(
                     &mut runtime,
                     cmd,
@@ -567,13 +611,24 @@ fn control_loop(
             if health.estop_clears < clears_seen {
                 safety_alarms.set(probe_robot::alarm::codes::ESTOP_REQUESTED, false);
             }
-            let pose = pose.verdict(loc_rx.latest(), health.envelope);
+            let verdict = pose.verdict(loc_rx.latest(), health.envelope);
             safety_alarms.set(
                 probe_robot::alarm::codes::LOCALIZATION_DEGRADED,
-                pose.degraded,
+                verdict.degraded,
             );
-            safety_alarms.set(probe_robot::alarm::codes::LOCALIZATION_LOST, pose.lost);
-            runtime.tick_into(delta_ms, pose.envelope, &safety_alarms, |event| {
+            safety_alarms.set(probe_robot::alarm::codes::LOCALIZATION_LOST, verdict.lost);
+            let init_overdue = wait_for_pose(
+                &mut runtime,
+                &mut awaiting_pose,
+                pose.found(),
+                pose_timeout_ms,
+                delta_ms,
+            );
+            safety_alarms.set(
+                probe_robot::alarm::codes::LOCALIZATION_INIT_TIMEOUT,
+                init_overdue,
+            );
+            runtime.tick_into(delta_ms, verdict.envelope, &safety_alarms, |event| {
                 publish(&mut ends.events, &mut dropped_events, event);
             });
 
@@ -606,6 +661,29 @@ fn control_loop(
         tracing::warn!("ControlThread: {dropped_events} RuntimeEvents dropped on a full queue");
     }
     tracing::info!("ControlThread shutting down");
+}
+
+/// Leaves start-up once the first pose is found, if `Initialize` is waiting for it.
+/// Returns whether the wait has run past its timeout.
+fn wait_for_pose(
+    runtime: &mut RobotRuntime,
+    awaiting: &mut Option<u64>,
+    found: bool,
+    timeout_ms: Option<u64>,
+    delta_ms: u64,
+) -> bool {
+    let Some(waited) = awaiting.as_mut() else {
+        return false;
+    };
+    if found {
+        *awaiting = None;
+        if let Err(e) = runtime.initialize() {
+            permit_alloc(|| tracing::warn!("Initialize failed: {e}"));
+        }
+        return false;
+    }
+    *waited = waited.saturating_add(delta_ms);
+    timeout_ms.is_some_and(|limit| *waited > limit)
 }
 
 /// Queues an event for the async bridge. A full queue drops it; only the first
@@ -894,6 +972,7 @@ mod tests {
         ControlThreadConfig {
             interval_ms: 20,
             robot_config,
+            initial_pose: InitialPose::Immediate,
         }
     }
 
@@ -1405,6 +1484,62 @@ mod tests {
         );
         shutdown.trigger();
         tracking.join().unwrap();
+    }
+
+    /// Start-up lasts until the first pose: past the timeout the alarm is raised and the
+    /// robot keeps waiting, and finding the pose lets it out and clears the alarm.
+    #[test]
+    fn start_up_waits_for_the_first_pose_and_flags_an_overdue_search() {
+        use std::sync::atomic::Ordering;
+
+        let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(LOST));
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (_publisher, health) = crate::thread::health_channel();
+        let mut robot = spawn(
+            ControlThreadConfig {
+                initial_pose: InitialPose::Wait {
+                    timeout: Some(std::time::Duration::from_millis(200)),
+                },
+                ..test_config()
+            },
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            health,
+            shutdown.clone(),
+            Box::new(SwitchedLocalization {
+                quality: quality.clone(),
+                estimate: estimate(PoseQuality::Lost),
+            }),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let overdue = |robot: &mut ControlThreadHandle| {
+            link(robot)
+                .alarms
+                .latest()
+                .is_some_and(|a| a.contains(probe_robot::alarm::codes::LOCALIZATION_INIT_TIMEOUT))
+        };
+        send(&mut robot, ControlCommand::Initialize);
+
+        assert!(
+            eventually(|| overdue(&mut robot)),
+            "flagged past the timeout"
+        );
+        assert_eq!(
+            latest_duty(&mut robot).run,
+            probe_robot::RobotRunState::Initializing,
+            "still starting up, not faulted"
+        );
+
+        quality.store(TRACKING, Ordering::Relaxed);
+        assert!(eventually(|| {
+            latest_duty(&mut robot).run == probe_robot::RobotRunState::Idle
+        }));
+        assert!(eventually(|| !overdue(&mut robot)));
+
+        shutdown.trigger();
+        robot.join().unwrap();
     }
 
     fn latest_duty(handle: &mut ControlThreadHandle) -> DutySample {

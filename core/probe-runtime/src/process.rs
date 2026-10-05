@@ -17,7 +17,9 @@ use crate::attachment_runtime::{
     AttachmentRuntime, AttachmentRuntimeConfig, AttachmentRuntimeHandle,
 };
 use crate::brake_binding::BrakeBinding;
-use crate::control_thread::{ControlCommand, ControlThreadConfig, ControlThreadHandle};
+use crate::control_thread::{
+    ControlCommand, ControlThreadConfig, ControlThreadHandle, InitialPose,
+};
 use crate::device_manager::DeviceManager;
 use crate::device_task::DeviceTaskConfig;
 use crate::error::RuntimeError;
@@ -43,6 +45,9 @@ pub struct RobotProcessConfig {
     /// safety loop force-engages it on a full-stop condition. `None` for a
     /// vehicle configured without a safety brake.
     pub brake: Option<BrakeBinding>,
+    /// Whether `Initialize` waits for the first pose. Default: it waits, for as long
+    /// as the localization says.
+    pub initial_pose: InitialPose,
 }
 
 impl RobotProcessConfig {
@@ -56,7 +61,15 @@ impl RobotProcessConfig {
             async_bridge: AsyncBridgeConfig::default(),
             supervisor: SupervisorConfig::default(),
             brake: None,
+            initial_pose: InitialPose::Wait { timeout: None },
         }
+    }
+
+    /// How `Initialize` treats the search for the first pose.
+    #[must_use]
+    pub fn with_initial_pose(mut self, initial_pose: InitialPose) -> Self {
+        self.initial_pose = initial_pose;
+        self
     }
 
     /// Bind a safety brake to the safety thread.
@@ -188,6 +201,7 @@ impl RobotProcess {
         let control_config = ControlThreadConfig {
             interval_ms: config.control_interval_ms,
             robot_config: config.robot,
+            initial_pose: config.initial_pose,
         };
         let mut control_handle = crate::control_thread::spawn(
             control_config,

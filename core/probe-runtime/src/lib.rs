@@ -55,7 +55,7 @@ pub use attachment_runtime::{
 pub use brake_binding::BrakeBinding;
 pub use config::{
     AlgoChoice, AlgorithmsSection, AttachmentSection, ConfigError, DeviceSection, ModelConfig,
-    RobotSection,
+    RobotSection, SimulationLevel, SimulationSection,
 };
 pub use control_runtime::{ControlRuntime, RuntimeMode};
 pub use control_thread::ControlCommand;

@@ -40,6 +40,7 @@ use probe_fleet_interface::types::{Capabilities, capability};
 use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
 use probe_runtime::config::ModelConfig;
+use probe_runtime::control_thread::InitialPose;
 use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::{
     AttachmentAction, AttachmentCommand, ControlCommand, PermissiveInterlock, RobotProcess,
@@ -113,7 +114,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let peer = if demo { None } else { Some(peer_addr()?) };
 
     // ── 2. AlgoFactory: assemble the algorithm strategies ──
-    let localization = factory::build_localization(&config.algorithms.localization)?;
+    let localization = factory::localization_for(
+        &config.algorithms.localization,
+        config.simulation.map(|s| s.level),
+    )?;
     let navigation = factory::build_navigation(&config.algorithms.navigation)?;
     let perception = factory::build_perception(&config.algorithms.perception)?;
     println!(
@@ -130,7 +134,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let alarm_table = config.alarm_table()?;
     let process_config = RobotProcessConfig::new(robot_config)
         .with_control_interval(config.robot.control_interval_ms)
-        .with_alarm_table(alarm_table.clone());
+        .with_alarm_table(alarm_table.clone())
+        .with_initial_pose(InitialPose::Wait {
+            timeout: config
+                .algorithms
+                .localization
+                .initial_pose_timeout_s
+                .map(Duration::from_secs),
+        });
     let mut process = RobotProcess::spawn(process_config, localization, navigation, perception);
 
     // ── 4. DeviceFactory: assemble + manage virtual devices ──

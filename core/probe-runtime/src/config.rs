@@ -71,6 +71,28 @@ pub struct ModelConfig {
     /// (ADR-079 D2), e.g. `[alarms.BATTERY_SOC_WARNING]` with `grade = "Danger"`.
     #[serde(default)]
     pub alarms: BTreeMap<String, AlarmOverride>,
+    /// Present for a simulated robot: how much of it is simulated (ADR-011).
+    #[serde(default)]
+    pub simulation: Option<SimulationSection>,
+}
+
+/// `[simulation]`: a simulated robot.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimulationSection {
+    pub level: SimulationLevel,
+}
+
+/// How far down a simulated robot is simulated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SimulationLevel {
+    /// The localization itself is simulated: the pose comes from the simulated
+    /// motion and is always found. The configured algorithm does not run.
+    Localization,
+    /// The sensors are simulated and the configured localization algorithm runs on
+    /// them.
+    Sensor,
 }
 
 /// One code's override. Absent fields keep the catalog value.
@@ -191,6 +213,10 @@ pub struct AlgoChoice {
     /// is built in.
     #[serde(default)]
     pub source: Option<String>,
+    /// Localization only: overrides the algorithm's own timeout for finding the first
+    /// pose, in seconds (ADR-011).
+    #[serde(default)]
+    pub initial_pose_timeout_s: Option<u64>,
 }
 
 impl Default for AlgoChoice {
@@ -199,6 +225,7 @@ impl Default for AlgoChoice {
         Self {
             kind: "stub".to_string(),
             source: None,
+            initial_pose_timeout_s: None,
         }
     }
 }

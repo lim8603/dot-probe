@@ -211,6 +211,9 @@ catalog! {
     /// The pose estimate was lost after the robot had found its pose; it pauses until
     /// the estimate comes back (ADR-011).
     LOCALIZATION_LOST = Danger, Localization;
+    /// The search for the first pose ran past its timeout; the robot stays in start-up
+    /// and the alarm clears once the pose is found (ADR-011).
+    LOCALIZATION_INIT_TIMEOUT = Danger, Localization;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
