@@ -184,7 +184,8 @@ impl From<SizingSection> for FieldSizing {
 pub struct FieldSetSection {
     /// The set number the scanner knows.
     pub id: u8,
-    /// The fastest ground speed this set's fields are drawn for, m/s.
+    /// The fastest ground speed this set's fields are drawn for, m/s. Zero allows no
+    /// motion at all, a turn on the spot included: a set serving `rotate` needs more.
     pub max_speed_mps: f64,
     /// The protective field drawn in the scanner for this set, along the travel
     /// direction, m.

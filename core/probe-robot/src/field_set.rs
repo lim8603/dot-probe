@@ -86,7 +86,7 @@ impl fmt::Display for Situation {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FieldSet {
     pub id: u8,
-    /// m/s, over ground.
+    /// m/s, over ground. Zero allows no motion at all, a turn on the spot included.
     pub max_speed: f64,
 }
 
