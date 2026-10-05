@@ -46,6 +46,7 @@ fn main() {
         "model {} — lengths along the travel direction",
         config.robot.name
     );
+    println!("speed guard: {:?}", section.speed_guard);
     for set in &section.sets {
         let plan = sizing.warning_plan(set.max_speed_mps, set.protective_m);
         let needs = sizing.protective_length(set.max_speed_mps);

@@ -109,6 +109,12 @@ impl ProtectiveStopCapability {
     /// ([`ProtectiveStopPort::warning_fields_violated`](super::ProtectiveStopPort::warning_fields_violated)).
     pub const FIELD_SETS: Self = Self(1 << 3);
 
+    /// Safety-rated speed monitoring: the device reads the wheel encoders and cuts the
+    /// drive through its own outputs when the robot is faster than the active field set
+    /// allows, reporting it through
+    /// [`ProtectiveStopPort::speed_monitor_tripped`](super::ProtectiveStopPort::speed_monitor_tripped).
+    pub const SPEED_MONITORING: Self = Self(1 << 4);
+
     /// Returns an empty capability set.
     #[must_use]
     pub const fn empty() -> Self {
@@ -118,7 +124,13 @@ impl ProtectiveStopCapability {
     /// Returns the full capability set with all known flags set.
     #[must_use]
     pub const fn all() -> Self {
-        Self(Self::E_STOP.0 | Self::ZONE_MONITORING.0 | Self::MUTING.0 | Self::FIELD_SETS.0)
+        Self(
+            Self::E_STOP.0
+                | Self::ZONE_MONITORING.0
+                | Self::MUTING.0
+                | Self::FIELD_SETS.0
+                | Self::SPEED_MONITORING.0,
+        )
     }
 
     /// Returns `true` if `self` contains all flags in `other`.

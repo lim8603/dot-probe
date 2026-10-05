@@ -220,6 +220,10 @@ impl From<&ContactorTelemetry> for ContactorBankStatus {
 /// of several) last reported: its wired E-Stop input, the breached fields and the field
 /// set it confirmed. Copied on the device thread after every read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate signal the device reports, not states of one machine"
+)]
 pub struct ProtectiveFieldStatus {
     pub estop: bool,
     pub hw_protective: bool,
@@ -227,6 +231,8 @@ pub struct ProtectiveFieldStatus {
     /// Bit `i` for warning field `i + 1`, the nearest first.
     pub warnings: u16,
     pub active_set: Option<u8>,
+    /// The device's speed monitoring cut the drive.
+    pub speed_trip: bool,
 }
 
 impl ProtectiveFieldStatus {
@@ -238,6 +244,7 @@ impl ProtectiveFieldStatus {
         sw_protective: false,
         warnings: 0,
         active_set: None,
+        speed_trip: false,
     };
 
     /// Reads `port` as it stands after its last read.
@@ -249,6 +256,7 @@ impl ProtectiveFieldStatus {
             sw_protective: port.is_zone_violated(SafetyZone::SoftwareProtective),
             warnings: port.warning_fields_violated(),
             active_set: port.active_field_set(),
+            speed_trip: port.speed_monitor_tripped(),
         }
     }
 }

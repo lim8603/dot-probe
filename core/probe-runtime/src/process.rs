@@ -160,8 +160,9 @@ pub struct RobotProcess {
     contactor_feed: Option<ContactorFeed>,
     /// The field end, waiting for a protective-stop device.
     field_feed: Option<FieldFeed>,
-    /// The model selects field sets, so its protective-stop device must take them.
-    field_sets_configured: bool,
+    /// Who holds the robot to its field set's top speed, when the model selects field
+    /// sets; its protective-stop device must then take them.
+    field_speed_guard: Option<probe_robot::SpeedGuard>,
     pub async_handle: AsyncHandle,
 }
 
@@ -206,7 +207,11 @@ impl RobotProcess {
         // Nothing simulates the contactor bank, so its end always waits for a device.
         let contactor_feed = safety_feeds.take_contactor();
         let field_feed = safety_feeds.take_fields();
-        let field_sets_configured = config.robot.field_sets.is_some();
+        let field_speed_guard = config
+            .robot
+            .field_sets
+            .as_ref()
+            .map(probe_robot::FieldSetConfig::speed_guard);
         let battery_feed = if config.robot.battery_from_device {
             safety_feeds.take_battery()
         } else {
@@ -267,7 +272,7 @@ impl RobotProcess {
             battery_feed,
             contactor_feed,
             field_feed,
-            field_sets_configured,
+            field_speed_guard,
             async_handle,
         }
     }
@@ -344,8 +349,10 @@ impl RobotProcess {
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a protective-stop device is already attached,
     /// the model selects field sets and this device does not declare
-    /// [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS), or the safety thread watches
-    /// as many devices as it can.
+    /// [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS), the model's speed guard is a
+    /// safety controller and the device does not declare
+    /// [`SPEED_MONITORING`](ProtectiveStopCapability::SPEED_MONITORING), or the safety
+    /// thread watches as many devices as it can.
     pub fn attach_safety_scanner<D>(
         &mut self,
         driver: D,
@@ -354,10 +361,16 @@ impl RobotProcess {
     where
         D: Connectable + ProtectiveStopPort + Send + 'static,
     {
-        if self.field_sets_configured
-            && !driver
-                .capabilities()
-                .contains(ProtectiveStopCapability::FIELD_SETS)
+        let capabilities = driver.capabilities();
+        if self.field_speed_guard == Some(probe_robot::SpeedGuard::SafetyController)
+            && !capabilities.contains(ProtectiveStopCapability::SPEED_MONITORING)
+        {
+            return Err(RuntimeError::DeviceFeed(
+                "the model's speed guard is a safety controller and this protective-stop device does not monitor speed".into(),
+            ));
+        }
+        if self.field_speed_guard.is_some()
+            && !capabilities.contains(ProtectiveStopCapability::FIELD_SETS)
         {
             return Err(RuntimeError::DeviceFeed(
                 "the model selects field sets and this protective-stop device takes none".into(),
@@ -1463,6 +1476,31 @@ mod tests {
         breach.silent.store(true, Relaxed);
         assert!(alarms_until(&process, |a| a.contains(codes::SAFETY_SCANNER_COMM_LOSS)).await);
 
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_safety_controller_guard_needs_a_device_that_monitors_speed() {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_field_sets(
+                field_sets().guarded_by(probe_robot::SpeedGuard::SafetyController),
+            ),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let fields =
+            ProtectiveStopCapability::ZONE_MONITORING | ProtectiveStopCapability::FIELD_SETS;
+        let err = process
+            .attach_safety_scanner(TestScanner::new(fields).0, scanner_task())
+            .unwrap_err();
+        assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
+        process
+            .attach_safety_scanner(
+                TestScanner::new(fields | ProtectiveStopCapability::SPEED_MONITORING).0,
+                scanner_task(),
+            )
+            .unwrap();
         process.shutdown().await.unwrap();
     }
 

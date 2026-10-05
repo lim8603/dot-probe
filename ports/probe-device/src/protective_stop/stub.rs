@@ -47,6 +47,7 @@ pub struct StubProtectiveStop {
     selected_set: Option<u8>,
     active_set: Option<u8>,
     confirms_sets: bool,
+    speed_tripped: bool,
 }
 
 impl StubProtectiveStop {
@@ -70,7 +71,13 @@ impl StubProtectiveStop {
             selected_set: None,
             active_set: None,
             confirms_sets: true,
+            speed_tripped: false,
         }
+    }
+
+    /// Sets whether the speed monitoring has cut the drive.
+    pub fn set_speed_monitor_tripped(&mut self, tripped: bool) {
+        self.speed_tripped = tripped;
     }
 
     /// Sets the breached warning fields, bit `i` for field `i + 1`, in place of the
@@ -153,6 +160,10 @@ impl ProtectiveStopPort for StubProtectiveStop {
 
     fn active_field_set(&self) -> Option<u8> {
         self.active_set
+    }
+
+    fn speed_monitor_tripped(&self) -> bool {
+        self.speed_tripped
     }
 
     fn select_field_set(&mut self, set: u8) {

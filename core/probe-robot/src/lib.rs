@@ -40,7 +40,7 @@ pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgr
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;
 pub use field_set::{
-    FieldSet, FieldSetConfig, FieldSetError, FieldSetSelector, FieldSetSpec, Situation,
+    FieldSet, FieldSetConfig, FieldSetError, FieldSetSelector, FieldSetSpec, Situation, SpeedGuard,
 };
 pub use field_sizing::{FieldSizing, SizingError, WarningPlan};
 pub use health::{ChargeDemand, HealthDemand, ServiceDemand, SocThresholds, ThermalDemand};
