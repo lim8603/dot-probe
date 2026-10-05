@@ -111,10 +111,10 @@ pub enum StopAsked {
 /// The database's.
 pub async fn settle_asked(pool: &PgPool, id: Uuid, asked: &StopAsked) -> Result<bool, sqlx::Error> {
     let stop_version = match asked {
-        StopAsked::NotStopping => return Ok(false),
         StopAsked::Unasked { stop_version } => *stop_version,
         StopAsked::Answered(progress) if progress.released => progress.stop_version,
-        StopAsked::Answered(_) => return Ok(false),
+        // Not stopping when asked, or the fleet still draining.
+        StopAsked::NotStopping | StopAsked::Answered(_) => return Ok(false),
     };
     mark_released(pool, id, stop_version).await
 }
