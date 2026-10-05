@@ -220,6 +220,9 @@ pub fn build_perception(choice: &AlgoChoice) -> Result<Box<dyn PerceptionPort>, 
 pub enum DeviceRole {
     /// The BMS: the safety thread grades the battery from its frames.
     Bms,
+    /// The contactor bank: the safety thread grades welds, faults and a charge
+    /// contactor left closed.
+    Contactor,
     /// The protective-stop device: the safety thread reads its E-Stop and fields, and
     /// the control loop selects its field set.
     ProtectiveStop,
@@ -233,6 +236,7 @@ impl fmt::Display for DeviceRole {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Bms => "BMS",
+            Self::Contactor => "contactor",
             Self::ProtectiveStop => "protective stop",
             Self::OperatingSwitch => "operating switch",
             Self::Brake => "brake",
@@ -313,6 +317,12 @@ pub fn attach_device(
             );
             process.attach_bms(battery, task).map_err(refused)?;
             Ok(DeviceRole::Bms)
+        }
+        "virtual_contactor" => {
+            let bank =
+                probe_device_contactor_virtual::VirtualContactorBank::new(section.id.clone());
+            process.attach_contactor(bank, task).map_err(refused)?;
+            Ok(DeviceRole::Contactor)
         }
         "virtual_safety_scanner" => {
             let speed_monitoring = bool_param(section, "speed_monitoring", false)?;
@@ -588,6 +598,9 @@ situations = ["forward"]
     #[cfg(feature = "virtual")]
     const BRAKE: &str = "[[devices]]\nid = \"brake\"\ntype = \"virtual_brake\"\n";
 
+    #[cfg(feature = "virtual")]
+    const CONTACTOR: &str = "[[devices]]\nid = \"mc\"\ntype = \"virtual_contactor\"\n";
+
     /// The process `robot-serve` would spawn for `config`, on stub algorithms.
     #[cfg(feature = "virtual")]
     fn spawn(config: &ModelConfig) -> RobotProcess {
@@ -719,6 +732,30 @@ situations = ["forward"]
 
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_virtual_contactor_bank_is_watched_and_graded_healthy() {
+        use probe_robot::alarm::codes;
+
+        let cfg = model(CONTACTOR, None);
+        let mut process = spawn(&cfg);
+        assert_eq!(
+            attach_devices(&mut process, &cfg).unwrap(),
+            vec![DeviceRole::Contactor]
+        );
+        // Silent for longer than its watch allows, it would be raised; a powered bank
+        // raises nothing.
+        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        let alarms = *process.async_handle.alarms_rx.borrow();
+        for code in [
+            codes::CONTACTOR_CONTROLLER_COMM_LOSS,
+            codes::CONTACTOR_WELD_DETECTED,
+            codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING,
+        ] {
+            assert!(!alarms.contains(code), "{code:?}");
+        }
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
     async fn devices_the_model_cannot_use_stop_the_start() {
         let attach = |devices: &str, guard: Option<&str>| {
             let cfg = model(devices, guard);
@@ -780,6 +817,10 @@ situations = ["forward"]
         ));
         assert!(matches!(
             attach(&format!("{BRAKE}{BRAKE}"), None).unwrap_err(),
+            FactoryError::Attach { .. }
+        ));
+        assert!(matches!(
+            attach(&format!("{CONTACTOR}{CONTACTOR}"), None).unwrap_err(),
             FactoryError::Attach { .. }
         ));
         assert!(matches!(
