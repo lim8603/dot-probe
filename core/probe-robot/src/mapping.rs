@@ -176,13 +176,14 @@ pub fn raise_contactor_alarms(bank: &ContactorBankStatus, out: &mut ActiveAlarms
 }
 
 /// Raises the codes of a protective-stop device's report: its wired E-Stop input, its
-/// protective fields and each breached warning field. A field past the catalog's last
+/// protective fields, its speed-monitoring trip and each breached warning field. A field past the catalog's last
 /// warning code raises that last code.
 pub fn raise_field_alarms(status: &ProtectiveFieldStatus, out: &mut ActiveAlarms) {
     for (code, on) in [
         (codes::INTERLOCK_ESTOP_INPUT, status.estop),
         (codes::SAFETY_FIELD_HW_PROTECTIVE, status.hw_protective),
         (codes::SAFETY_FIELD_SW_PROTECTIVE, status.sw_protective),
+        (codes::SAFETY_SPEED_MONITOR_TRIP, status.speed_trip),
     ] {
         if on {
             out.raise(code);
@@ -421,6 +422,7 @@ mod tests {
             sw_protective: true,
             warnings: 0b1_0010,
             active_set: Some(3),
+            speed_trip: true,
         };
         raise_field_alarms(&status, &mut out);
         let raised: Vec<_> = out.iter().collect();
@@ -432,6 +434,7 @@ mod tests {
                 codes::SAFETY_FIELD_SW_PROTECTIVE,
                 codes::SAFETY_FIELD_WARNING_2,
                 codes::SAFETY_FIELD_WARNING_4,
+                codes::SAFETY_SPEED_MONITOR_TRIP,
             ],
             "field 5 is past the catalog and raises the last warning code"
         );

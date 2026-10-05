@@ -618,6 +618,13 @@ impl RobotRuntime {
         self.drain_events_into(emit);
     }
 
+    /// Zero speed at once, the shaper included: a ramp that kept its speed would resume
+    /// from it, and the robot would jump from standstill to its last speed.
+    fn halt(&mut self) {
+        self.current_velocity = VelocityCommand::ZERO;
+        self.shaper.stop();
+    }
+
     /// Advances the safety pause by `delta_ms` under `active` and reports its start and
     /// end as events. Returns how the robot holds still while it is paused.
     fn step_pause(&mut self, active: &ActiveAlarms, delta_ms: u64) -> Option<StopMode> {
@@ -663,12 +670,13 @@ impl RobotRuntime {
         let mut active = *safety_alarms;
         // Judged on the previous tick's selection: the set this tick asks for is not
         // sent yet.
-        if self
-            .fields
-            .as_ref()
-            .is_some_and(FieldSetSelector::unconfirmed)
-        {
-            active.raise(codes::SAFETY_FIELD_SET_UNCONFIRMED);
+        if let Some(fields) = &self.fields {
+            if fields.unconfirmed() {
+                active.raise(codes::SAFETY_FIELD_SET_UNCONFIRMED);
+            }
+            if fields.overspeed() {
+                active.raise(codes::SAFETY_FIELD_OVERSPEED);
+            }
         }
         self.safety.check_alarms(
             &self.battery_status(),
@@ -681,7 +689,7 @@ impl RobotRuntime {
         if alarm.is_some_and(AlarmGrade::is_full_stop)
             && self.fault != RobotFaultState::EmergencyStop
         {
-            self.current_velocity = VelocityCommand::ZERO;
+            self.halt();
             self.set_fault(RobotFaultState::EmergencyStop);
             if self.run.is_active() {
                 let _ = self.transition(RobotRunState::Idle);
@@ -717,13 +725,16 @@ impl RobotRuntime {
                     let _ = self.transition(RobotRunState::Idle);
                 } else if let Some(mode) = pause_hold {
                     // Paused: stand still on the path, task kept.
-                    self.current_velocity = match mode {
-                        StopMode::Immediate => VelocityCommand::ZERO,
+                    match mode {
+                        StopMode::Immediate => self.halt(),
                         StopMode::Decelerate => {
-                            self.shaper
-                                .shape_with_envelope(&VelocityCommand::ZERO, envelope, dt)
+                            self.current_velocity = self.shaper.shape_with_envelope(
+                                &VelocityCommand::ZERO,
+                                envelope,
+                                dt,
+                            );
                         }
-                    };
+                    }
                 } else {
                     // Compute velocity towards next waypoint
                     let cmd = self.path_follower.compute_velocity(
@@ -1624,6 +1635,64 @@ mod tests {
             !rt.active_alarms()
                 .contains(codes::SAFETY_FIELD_SET_UNCONFIRMED)
         );
+    }
+
+    #[test]
+    fn a_robot_stopped_at_once_moves_on_from_standstill() {
+        let table = AlarmTable::catalog()
+            .with_stop_mode(codes::BMS_COMMUNICATION_LOST, StopMode::Immediate);
+        let mut rt = RobotRuntime::new(make_config().with_alarm_table(table));
+        rt.initialize().unwrap();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+        drive(&mut rt, &ActiveAlarms::NONE, 2_000);
+        assert!(rt.current_velocity().speed() > 0.5);
+
+        let mut lost = ActiveAlarms::NONE;
+        lost.raise(codes::BMS_COMMUNICATION_LOST);
+        drive(&mut rt, &lost, 40);
+        assert!(rt.current_velocity().speed() < 1e-9, "stopped at once");
+        drive(&mut rt, &ActiveAlarms::NONE, 3_000);
+        let mut first = 0.0;
+        for _ in 0..50 {
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+            first = rt.current_velocity().speed();
+            if first > 0.0 {
+                break;
+            }
+        }
+        assert!(
+            first > 0.0 && first < 0.1,
+            "the first moving tick ramps up from standstill: {first}"
+        );
+    }
+
+    #[test]
+    fn a_robot_faster_than_its_confirmed_set_stops() {
+        let (mut rt, _) = field_runtime();
+        for _ in 0..200 {
+            rt.set_field_report(rt.requested_field_set(), 0);
+            rt.tick_into(
+                20,
+                MotionEnvelope::UNRESTRICTED,
+                &ActiveAlarms::NONE,
+                |_| {},
+            );
+        }
+        assert!(rt.current_velocity().ground_speed() > 0.5);
+
+        // The scanner falls back to the rotate set (0.2 m/s) on its own at 0.6 m/s.
+        rt.set_field_report(Some(2), 0);
+        drive(&mut rt, &ActiveAlarms::NONE, 60);
+        assert!(rt.active_alarms().contains(codes::SAFETY_FIELD_OVERSPEED));
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+        assert!(rt.current_velocity().ground_speed() < 1e-9);
     }
 
     #[test]

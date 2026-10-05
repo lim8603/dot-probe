@@ -40,6 +40,7 @@ use crate::device_info::DeviceInfo;
 /// | [`ZONE_MONITORING`](ProtectiveStopCapability::ZONE_MONITORING) | `is_zone_violated()` meaningful |
 /// | [`MUTING`](ProtectiveStopCapability::MUTING) | Zone muting supported (driver-internal control) |
 /// | [`FIELD_SETS`](ProtectiveStopCapability::FIELD_SETS) | `select_field_set()` / `active_field_set()` meaningful |
+/// | [`SPEED_MONITORING`](ProtectiveStopCapability::SPEED_MONITORING) | `speed_monitor_tripped()` meaningful |
 ///
 /// # Field sets
 ///
@@ -84,6 +85,13 @@ pub trait ProtectiveStopPort: DeviceInfo {
     /// one or has no sets.
     fn active_field_set(&self) -> Option<u8> {
         None
+    }
+
+    /// Whether the device's speed monitoring has cut the drive and waits for a reset.
+    /// Only meaningful with
+    /// [`SPEED_MONITORING`](ProtectiveStopCapability::SPEED_MONITORING).
+    fn speed_monitor_tripped(&self) -> bool {
+        false
     }
 
     /// Asks for field set `set`, sent on the next write. A driver without

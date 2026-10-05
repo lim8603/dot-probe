@@ -257,6 +257,12 @@ catalog! {
     SAFETY_FIELD_SET_UNCONFIRMED = Danger, SafetySensor;
     /// Stale safety-scanner data: its fields are unknown.
     SAFETY_SCANNER_COMM_LOSS = Danger, Communication;
+    /// The robot is faster than the confirmed field set's top speed: its fields may be too
+    /// short to stop in. Raised by the robot's own check.
+    SAFETY_FIELD_OVERSPEED = Emergency, SafetySensor;
+    /// The safety controller's speed monitoring cut the drive: the robot was faster than
+    /// the active field set allows.
+    SAFETY_SPEED_MONITOR_TRIP = Emergency, SafetySensor;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

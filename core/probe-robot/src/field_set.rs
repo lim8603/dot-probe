@@ -134,8 +134,26 @@ pub enum FieldSetError {
 /// Slowest speed counted as moving, m/s or rad/s.
 const MOVING: f64 = 1e-3;
 
+/// Who holds the robot to the top speed of the field set its scanner confirmed. Which one
+/// a model can use depends on its safety sensors: only a safety controller that monitors
+/// the wheel encoders can cut the drive through its own relays. See ADR-079.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeedGuard {
+    /// The robot's software alone: it caps its speed to the set and stops at once when it
+    /// is faster than the set allows.
+    Software,
+    /// A safety controller monitoring the encoders trips the drive when the robot is
+    /// faster than the active set allows. The software cap and stop stay as a backup.
+    SafetyController,
+}
+
+/// How much faster than the confirmed set's top speed the robot may be before it stops,
+/// m/s: room for rounding, not for motion.
+pub const OVERSPEED_TOLERANCE: f64 = 0.01;
+
 /// How long the scanner may take to confirm a requested set when a model leaves it out.
-pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 500;
+pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 200;
 
 /// A model's field sets, resolved for every situation. Built once at start-up; reading
 /// it never allocates.
@@ -152,6 +170,7 @@ pub struct FieldSetConfig {
     /// rad/s; infinite when the model has no curve sets.
     curve_above: f64,
     confirm_timeout_ms: u64,
+    speed_guard: SpeedGuard,
 }
 
 impl FieldSetConfig {
@@ -221,7 +240,21 @@ impl FieldSetConfig {
             fast_above,
             curve_above,
             confirm_timeout_ms: confirm_timeout_ms.unwrap_or(DEFAULT_CONFIRM_TIMEOUT_MS),
+            speed_guard: SpeedGuard::Software,
         })
+    }
+
+    /// Sets who holds the robot to its set's top speed; [`SpeedGuard::Software`] until set.
+    #[must_use]
+    pub fn guarded_by(mut self, guard: SpeedGuard) -> Self {
+        self.speed_guard = guard;
+        self
+    }
+
+    /// Who holds the robot to its set's top speed.
+    #[must_use]
+    pub fn speed_guard(&self) -> SpeedGuard {
+        self.speed_guard
     }
 
     /// The set for `situation`.
@@ -304,6 +337,12 @@ impl FieldSetConfig {
     /// for warning field `i + 1`). Zero for no set, or for a set this model does not
     /// declare: its fields are unknown. Without sizing the warning fields do not count
     /// here; their alarm grades slow the robot instead.
+    /// The top speed of a set this model declares.
+    fn top_speed_of(&self, reported: Option<u8>) -> Option<f64> {
+        let id = reported?;
+        self.sets.iter().find(|s| s.id == id).map(|s| s.max_speed)
+    }
+
     fn max_speed_of(&self, reported: Option<u8>, warnings: u16) -> f64 {
         let Some(index) = reported.and_then(|id| self.sets.iter().position(|s| s.id == id)) else {
             return 0.0;
@@ -333,6 +372,7 @@ pub struct FieldSetSelector {
     config: FieldSetConfig,
     requested: Option<FieldSet>,
     unconfirmed_ms: u64,
+    overspeed: bool,
 }
 
 impl FieldSetSelector {
@@ -342,6 +382,7 @@ impl FieldSetSelector {
             config,
             requested: None,
             unconfirmed_ms: 0,
+            overspeed: false,
         }
     }
 
@@ -374,6 +415,12 @@ impl FieldSetSelector {
         } else {
             self.unconfirmed_ms = self.unconfirmed_ms.saturating_add(delta_ms);
         }
+        // Faster than the confirmed set's fields were drawn for: they may be too short to
+        // stop in. A set the model does not know is the unconfirmed case, not this one.
+        self.overspeed = self
+            .config
+            .top_speed_of(reported)
+            .is_some_and(|top| speed > top + OVERSPEED_TOLERANCE);
         wanted
             .max_speed
             .min(self.config.max_speed_of(reported, warnings))
@@ -389,6 +436,12 @@ impl FieldSetSelector {
     #[must_use]
     pub fn sizes_warnings(&self) -> bool {
         self.config.sizes_warnings()
+    }
+
+    /// Whether the robot was faster than the confirmed set's top speed on the last tick.
+    #[must_use]
+    pub fn overspeed(&self) -> bool {
+        self.overspeed
     }
 
     /// Whether the scanner has left the requested set unconfirmed past the timeout.
@@ -567,17 +620,34 @@ mod tests {
     fn a_set_the_scanner_does_not_confirm_stops_the_robot_and_times_out() {
         let mut s = FieldSetSelector::new(config());
         let forward = VelocityCommand::new(0.5, 0.0);
-        for _ in 0..26 {
+        for _ in 0..DEFAULT_CONFIRM_TIMEOUT_MS / 20 {
             let cap = s.step(&forward, 0.0, None, 0, 20);
             assert!(cap.abs() < 1e-12, "no confirmed set, no motion");
         }
-        assert!(s.unconfirmed(), "past 500 ms");
+        assert!(!s.unconfirmed(), "at the timeout, not past it");
+        s.step(&forward, 0.0, None, 0, 20);
+        assert!(s.unconfirmed(), "past the timeout");
         assert!(
             s.step(&forward, 0.0, Some(9), 0, 20).abs() < 1e-12,
             "a set the model does not declare is as good as none"
         );
         s.step(&forward, 0.0, Some(1), 0, 20);
         assert!(!s.unconfirmed(), "confirmation clears it");
+    }
+
+    #[test]
+    fn a_confirmed_set_slower_than_the_robot_is_an_overspeed() {
+        let mut s = FieldSetSelector::new(config());
+        let fast = VelocityCommand::new(1.2, 0.0);
+        s.step(&fast, 1.4, Some(2), 0, 20);
+        assert!(!s.overspeed());
+        // The scanner switched to the forward set by itself while the robot runs at 1.4.
+        s.step(&fast, 1.4, Some(1), 0, 20);
+        assert!(s.overspeed(), "the forward set is drawn for 0.8 m/s");
+        s.step(&fast, 0.8, Some(1), 0, 20);
+        assert!(!s.overspeed(), "within the set");
+        s.step(&fast, 1.4, None, 0, 20);
+        assert!(!s.overspeed(), "no confirmed set is the unconfirmed case");
     }
 
     #[test]

@@ -61,6 +61,8 @@
 
 ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 표가 이 플랫폼에 로봇을 설치할 때 적용하는 값이 된다.
 
+**TPM 은 플랫폼마다 측정으로 정한다**(Master #249). BIOS 에서 TPM 을 끄는 것은 필수 설치 절차가 아니다 — 이 미니 PC 는 fTPM 이 SMI 를 불러 꺼야 했지만, 로봇 제조사의 PC 가 모두 그렇지는 않다. 플랫폼 프로필과 설치 점검에는 가능하면 **TPM 켬 / 끔 각각의 SMI · 지터 측정 결과**를 넣고, 끌지는 그 장비의 결과로 판단한다(측정 = `watch-stalls.sh` 부하 + SMI 계수 · `measure-latency.sh`). 아래 BIOS · 판정 줄은 **이 미니 PC 의 검증 결과**다.
+
 | 항목 | 값 | 근거 |
 |---|---|---|
 | 플랫폼 | Ryzen 7 H 255 · 보드 GMKtec NucBox K12(미니 PC) · BIOS AMI `K12 2.07`(2026-07-10) · 커널 `7.0.0-38-realtime` | A1 — 단위 = CPU + 보드 + BIOS + 커널 |
@@ -70,7 +72,7 @@ ADR-078 Amendment 1 A1 의 「플랫폼 프로필」. 인증이 끝나면 이 �
 | 메모리 | 디스크 스왑 끔 · zram 1/4 상한 4 GiB(zstd) | A3 · `setup-3-memory.sh` |
 | BIOS | Aptio `2.22.1293` · **TPM Support Disabled**(2026-10-03 — 출고 값 Enabled · §6-5) · 나머지 출고 값: Power Mode `Balance` · Fan Mode CPU/SYS `Automatic` · SMT · Core Performance Boost · SVM · IOMMU Enabled · BIOS Hot-Plug Support Enabled · Above 4G Enabled · ReBAR · SR-IOV Disabled · Wake On LAN Enabled · Secure Boot Disabled · Fast Boot Enabled. C-state · USB 레거시 항목은 노출되지 않는다 | §6-5 · 설정 화면 진입 = `sudo systemctl reboot --firmware-setup`(Fast Boot 라 `Del` 이 잘 안 먹는다) |
 | 형제 스레드 사용 | 격리 넷 동시 측정(부하 10 분): R 의 형제 14 최대 58 µs · B 쌍 7 · 15 는 112 · 124 µs — 판정은 SMI 해결 뒤. **TPM 끔 최종 측정(2026-10-05 · 부하 30 분): 격리 넷 최대 41~44 µs** — B 쌍의 꼬리가 사라졌다(이 측정만으로 원인 단정 못 함 · 차이는 TPM 끔) | A2 · §6-3 |
-| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **BIOS TPM 끔 = 합격**(2026-10-05): SMI 0 누적 145 분(30 + 75 + 40 · 75 분은 전원 차단으로 중단된 2 시간 시험) · 최종 측정 `~/rt-baseline/2026-10-05-final` — 무부하 10 분 전 CPU 최대 39~71 µs · 99.9 % 5~19 µs / 부하 30 분 전 CPU 최대 35~91 µs · 99.9 % 14~16 µs · **격리 CPU 최대 41~44 µs**(안전 예산의 약 9 %) · 범위 밖 표본 0 · 스왑 쓰기는 zram 뿐(SSD 무관). TPM 처리 = BIOS 끔 유지(ADR-058 로봇 키 보관 때 재검토) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
+| 판정 | **출고 BIOS = 미달** — 부하 중 약 30 분에 한 번 SMI 묶음(1 초에 5 회)이 모든 CPU 를 최대 2.3 ms 멈춘다. **BIOS TPM 끔 = 합격**(2026-10-05): SMI 0 누적 145 분(30 + 75 + 40 · 75 분은 전원 차단으로 중단된 2 시간 시험) · 최종 측정 `~/rt-baseline/2026-10-05-final` — 무부하 10 분 전 CPU 최대 39~71 µs · 99.9 % 5~19 µs / 부하 30 분 전 CPU 최대 35~91 µs · 99.9 % 14~16 µs · **격리 CPU 최대 41~44 µs**(안전 예산의 약 9 %) · 범위 밖 표본 0 · 스왑 쓰기는 zram 뿐(SSD 무관). TPM 처리 = 이 PC 는 BIOS 끔 유지(ADR-058 로봇 키 보관 때 재검토) — 다른 플랫폼에 옮기는 규칙이 아니라 이 PC 의 측정 결과(위 머리말) | 예산: 안전 500 µs · 제어 1 ms · §6-5 |
 
 ---
 
@@ -409,6 +411,7 @@ SMI(System Management Interrupt) = 펌웨어가 모든 코어를 동시에 멈�
 - 무엇이 SMI 를 부르는지는 미정. 후보 1 = **AMD fTPM** — 켜져 있고 커널 난수 발생기가 그것을 쓴다(`/sys/class/misc/hw_random/rng_current` = `tpm-rng-0`). AMD fTPM 은 펌웨어 플래시 접근 동안 시스템이 멈추는 문제가 알려진 이력이 있다. 그 밖의 후보 = 팬 제어(EC) · 전원 관리 · USB 레거시 지원.
 - **TPM 을 끄자 SMI 가 사라졌다.** 같은 조건의 앞선 세 번(조용한 상태 · 메모리 정책 · 시각 대조)은 모두 30 분 안에 사건이 있었다. 정황 = 커널이 TPM 을 난수 발생기로 주기적으로 읽고, 이 보드에서는 fTPM 명령 처리가 SMI 를 거친다. 30 분에 한 번 꼴인 사건이라 30 분 0 회는 아직 우연일 수 있다(약 1/3) → **확정 시험 = 같은 조건 2 시간**(📋 다음).
 - 확정되면 결정할 것: TPM 을 BIOS 에서 끄기 vs BIOS 는 켜 두고 리눅스가 TPM 을 난수 발생기로 쓰지 않게 막기(보안 부팅 · 디스크 암호화에 TPM 을 쓸 여지가 남는다) — Master 결정 · 로봇 설치 스크립트로.
+  - ✅ 확정(2026-10-05 · SMI 0 누적 145 분) → **이 PC 는 BIOS 끔**(#248). **설치 규칙으로는 쓰지 않는다**(#249 Master) — TPM 켬 / 끔의 SMI · 지터를 플랫폼마다 재고 그 결과로 정한다(§0-4 머리말).
 - 다음 BIOS 후보(TPM 이 아니었을 때) = 팬 모드(자동 → 고정) → BIOS Hot-Plug Support → 전원 모드.
 
 ### 6-6. 시험이 끝나면 — 정리와 재부팅 ✅

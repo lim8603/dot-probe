@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use probe_robot::{
     AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, FieldSizing,
-    Situation, StopMode,
+    Situation, SpeedGuard, StopMode,
 };
 use serde::Deserialize;
 
@@ -94,6 +94,7 @@ pub struct ModelConfig {
 ///
 /// ```toml
 /// [safety_fields]
+/// speed_guard = "software"
 /// fast_above_mps = 0.8
 ///
 /// [safety_fields.sizing]
@@ -117,6 +118,10 @@ pub struct ModelConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SafetyFieldsSection {
+    /// Who holds the robot to its set's top speed: `"software"`, or
+    /// `"safety_controller"` when a safety controller monitors the encoders and cuts the
+    /// drive itself. Required: it follows from the model's safety sensors.
+    pub speed_guard: SpeedGuard,
     /// Forward speed above which `forward_fast` applies, m/s.
     pub fast_above_mps: Option<f64>,
     /// Turn rate above which forward motion is `curve_left` / `curve_right`, rad/s.
@@ -277,7 +282,8 @@ impl ModelConfig {
                 section.curve_above_radps,
                 section.confirm_timeout_ms,
             )?
-            .sized(&FieldSizing::from(section.sizing))?,
+            .sized(&FieldSizing::from(section.sizing))?
+            .guarded_by(section.speed_guard),
         ))
     }
 
@@ -641,6 +647,7 @@ debounce_ms = 0",
             name = "fields"
 
             [safety_fields]
+            speed_guard = "safety_controller"
             fast_above_mps = 0.8
 
             [safety_fields.sizing]
@@ -682,6 +689,7 @@ debounce_ms = 0",
             9,
             "1.5 m/s splits into nine"
         );
+        assert_eq!(sets.speed_guard(), SpeedGuard::SafetyController);
         assert!(
             ModelConfig::from_toml_str("[robot]\nname = \"none\"")
                 .unwrap()
@@ -703,6 +711,11 @@ debounce_ms = 0",
                 ConfigError::FieldSets(probe_robot::FieldSetError::TooFast { id: 2, .. })
             ),
             "{err}"
+        );
+        let no_guard = base.replace("speed_guard = \"safety_controller\"", "");
+        assert!(
+            ModelConfig::from_toml_str(&no_guard).is_err(),
+            "speed_guard is required"
         );
         let no_sizing = base.replace("[safety_fields.sizing]", "[unused]");
         assert!(
