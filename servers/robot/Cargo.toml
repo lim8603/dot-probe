@@ -23,11 +23,14 @@ probe-perception = { path = "../../ports/probe-perception" }
 probe-device = { path = "../../ports/probe-device" }
 probe-attachment = { path = "../../ports/probe-attachment" }
 probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+# The agent's lower axis (`proto/managed_sw.proto`).
+probe-proto = { path = "../../proto/probe-proto" }
+tonic = { workspace = true }
 # Compiled-in plugin set — feature-gated (ADR-006 §3.3 single binary + feature flags).
 probe-localization-reflector = { path = "../../plugins/strategies/localizations/probe-localization-reflector", optional = true }
 probe-device-bms-virtual = { path = "../../plugins/devices/bms/probe-device-bms-virtual", optional = true }
 probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual", optional = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
 tracing = { workspace = true }
 uuid = { version = "1", features = ["v4"] }

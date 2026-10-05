@@ -3181,10 +3181,12 @@ dependencies = [
  "probe-localization-reflector",
  "probe-navigation",
  "probe-perception",
+ "probe-proto",
  "probe-robot",
  "probe-runtime",
  "tokio",
  "toml",
+ "tonic",
  "tracing",
  "uuid",
 ]
