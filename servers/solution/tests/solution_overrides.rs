@@ -1109,7 +1109,10 @@ async fn a_stop_for_a_solution_running_again_is_not_sent() {
     let asked = probe_solution_server::solution_stop::ask(&fx.pool, uuid, false, false)
         .await
         .expect("nothing to ask");
-    assert!(asked.is_none());
+    assert_eq!(
+        asked,
+        probe_solution_server::solution_stop::StopAsked::NotStopping
+    );
     assert!(fleet.sessions_of("shutdown").is_empty(), "no stop was sent");
     assert_eq!(session_row(&fx, &id).await, session);
 }
@@ -1245,4 +1248,59 @@ async fn a_late_release_does_not_settle_a_run_that_has_no_session_yet() {
     let (_, _, state) = tokio::join!(first_stop, next_start, meanwhile);
 
     assert_eq!(state, "Stopping", "the new run's stop is its own");
+}
+
+/// Moves `id` to `state` the way a transition does: the version goes up.
+async fn transition(fx: &Fixture, id: Uuid, state: &str) {
+    sqlx::query("UPDATE solutions SET state = $2, version = version + 1 WHERE id = $1")
+        .bind(id)
+        .bind(state)
+        .execute(&fx.pool)
+        .await
+        .expect("transition");
+}
+
+/// What an ask came to settles only the stop it read. An ask that found the
+/// solution not stopping settles nothing, and an ask with no fleet to ask
+/// settles its own stop, not a newer run's that began stopping since.
+#[tokio::test]
+async fn an_ask_settles_only_the_stop_it_read() {
+    use probe_solution_server::solution_stop::{StopAsked, ask, settle_asked};
+
+    let Some(fx) = fixture().await else { return };
+    let (_, id) = seed_solution(&fx, "stop-read").await;
+    let uuid: Uuid = id.parse().unwrap();
+    let state = || async {
+        sqlx::query_scalar::<_, String>("SELECT state FROM solutions WHERE id = $1")
+            .bind(uuid)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap()
+    };
+
+    transition(&fx, uuid, "Running(Live)").await;
+    let asked = ask(&fx.pool, uuid, false, false).await.unwrap();
+    assert_eq!(asked, StopAsked::NotStopping);
+    transition(&fx, uuid, "Stopping").await;
+    assert!(!settle_asked(&fx.pool, uuid, &asked).await.unwrap());
+    assert_eq!(
+        state().await,
+        "Stopping",
+        "an ask that found it running settles nothing"
+    );
+
+    let asked = ask(&fx.pool, uuid, false, false).await.unwrap();
+    assert!(
+        matches!(asked, StopAsked::Unasked { .. }),
+        "no fleet to ask: {asked:?}"
+    );
+    transition(&fx, uuid, "Stopped").await;
+    transition(&fx, uuid, "Running(Live)").await;
+    transition(&fx, uuid, "Stopping").await;
+    assert!(!settle_asked(&fx.pool, uuid, &asked).await.unwrap());
+    assert_eq!(state().await, "Stopping", "the newer run's stop is its own");
+
+    let asked = ask(&fx.pool, uuid, false, false).await.unwrap();
+    assert!(settle_asked(&fx.pool, uuid, &asked).await.unwrap());
+    assert_eq!(state().await, "Stopped", "the stop it read settles");
 }

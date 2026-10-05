@@ -28,12 +28,12 @@ pub async fn mark_stopped(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> 
     settle(pool, id, Settle::Any).await
 }
 
-/// [`mark_stopped`] for a release the fleet answered to the stop sent at
-/// `stop_version`: it settles that stop only. A late release from an earlier
-/// run, answered after the solution stopped, started again and began stopping
-/// once more, leaves the newer stop alone, whether or not that run has opened
-/// its session yet. A release that finds the solution edited since is not
-/// settled here; the stop worker asks again.
+/// [`mark_stopped`] for the stop at `stop_version` only: the one a release was
+/// answered to, or the one read before finding nothing to ask. A late answer
+/// from an earlier run, settled after the solution stopped, started again and
+/// began stopping once more, leaves the newer stop alone, whether or not that
+/// run has opened its session yet. A stop that finds the solution edited since
+/// is not settled here; the stop worker asks again.
 ///
 /// # Errors
 /// The database's.
@@ -81,14 +81,42 @@ async fn settle(pool: &PgPool, id: Uuid, which: Settle) -> Result<bool, sqlx::Er
     Ok(moved)
 }
 
-/// Whether `id` is still stopping.
-async fn still_stopping(pool: &PgPool, id: Uuid) -> Result<bool, String> {
-    sqlx::query_scalar("SELECT state = 'Stopping' FROM solutions WHERE id = $1")
+/// The `version` of `id`'s stop, which names it; `None` when it is not
+/// stopping.
+async fn stopping_version(pool: &PgPool, id: Uuid) -> Result<Option<i32>, String> {
+    sqlx::query_scalar("SELECT version FROM solutions WHERE id = $1 AND state = 'Stopping'")
         .bind(id)
         .fetch_optional(pool)
         .await
-        .map(|stopping| stopping.unwrap_or(false))
         .map_err(|e| format!("could not read the solution's state: {e}"))
+}
+
+/// What asking for a stop came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopAsked {
+    /// The solution is not stopping: a stop listed before it stopped and started
+    /// again asks nothing of the new run, and settles nothing.
+    NotStopping,
+    /// There was nothing to ask — no fleet, or none still holding the run — so
+    /// the stop read at `stop_version` settles at once.
+    Unasked { stop_version: i32 },
+    /// The fleet's answer.
+    Answered(StopProgress),
+}
+
+/// Settle what [`ask`] came to: the stop it read when there was nothing to ask,
+/// the one the fleet released, and nothing else. Returns whether it settled.
+///
+/// # Errors
+/// The database's.
+pub async fn settle_asked(pool: &PgPool, id: Uuid, asked: &StopAsked) -> Result<bool, sqlx::Error> {
+    let stop_version = match asked {
+        StopAsked::NotStopping => return Ok(false),
+        StopAsked::Unasked { stop_version } => *stop_version,
+        StopAsked::Answered(progress) if progress.released => progress.stop_version,
+        StopAsked::Answered(_) => return Ok(false),
+    };
+    mark_released(pool, id, stop_version).await
 }
 
 /// Which step of a stop did not go through.
@@ -112,8 +140,8 @@ pub fn runs_as_simulation(lifecycle: &str) -> bool {
 /// a simulator out of reach when the stop began is taken back before the fleet
 /// may let the solution go.
 ///
-/// `Ok(None)` when the solution is no longer stopping: a stop listed before it
-/// stopped and started again asks nothing of the new run.
+/// The stop is read first, with its `version`: whatever this comes to settles
+/// that stop only (see [`settle_asked`]).
 ///
 /// # Errors
 /// The step that did not go through; the fleet is not asked when ① fails.
@@ -122,14 +150,14 @@ pub async fn ask(
     id: Uuid,
     simulation: bool,
     immediate: bool,
-) -> Result<Option<StopProgress>, StopAskError> {
-    if !still_stopping(pool, id)
+) -> Result<StopAsked, StopAskError> {
+    let Some(stop_version) = stopping_version(pool, id)
         .await
         .map_err(StopAskError::Fleet)?
-    {
-        return Ok(None);
-    }
-    ask_in_order(
+    else {
+        return Ok(StopAsked::NotStopping);
+    };
+    let answer = ask_in_order(
         simulation,
         || async move {
             if let Some(o) = crate::ordersim_client::release_simulation(pool, id).await?
@@ -141,7 +169,8 @@ pub async fn ask(
         },
         || crate::fleet_client::shutdown_fleet(pool, id, immediate),
     )
-    .await
+    .await?;
+    Ok(answer.map_or(StopAsked::Unasked { stop_version }, StopAsked::Answered))
 }
 
 async fn ask_in_order<R, RF, S, SF>(
@@ -177,13 +206,9 @@ pub async fn reconcile(pool: &PgPool) {
         };
     for (id, lifecycle) in stopping {
         match ask(pool, id, runs_as_simulation(&lifecycle), false).await {
-            Ok(None) => {
-                let _ = mark_stopped(pool, id).await;
+            Ok(asked) => {
+                let _ = settle_asked(pool, id, &asked).await;
             }
-            Ok(Some(progress)) if progress.released => {
-                let _ = mark_released(pool, id, progress.stop_version).await;
-            }
-            Ok(Some(_)) => {}
             Err(StopAskError::Scenario(e)) => {
                 tracing::warn!(solution = %id, error = %e, "the order simulator does not take the scenario back");
             }

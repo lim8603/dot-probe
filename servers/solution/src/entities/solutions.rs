@@ -1554,19 +1554,20 @@ async fn settle_with_fleet(
     simulation: bool,
     immediate: bool,
 ) -> ApiResult<()> {
-    use crate::solution_stop::StopAskError;
+    use crate::solution_stop::{StopAskError, StopAsked};
     match crate::solution_stop::ask(&state.pool, id, simulation, immediate).await {
-        Ok(None) => {
-            crate::solution_stop::mark_stopped(&state.pool, id).await?;
+        Ok(asked) => {
+            if let StopAsked::Answered(progress) = &asked
+                && !progress.released
+            {
+                tracing::info!(
+                    solution = %id,
+                    blocking_missions = progress.blocking_missions,
+                    "the fleet is draining"
+                );
+            }
+            crate::solution_stop::settle_asked(&state.pool, id, &asked).await?;
         }
-        Ok(Some(progress)) if progress.released => {
-            crate::solution_stop::mark_released(&state.pool, id, progress.stop_version).await?;
-        }
-        Ok(Some(progress)) => tracing::info!(
-            solution = %id,
-            blocking_missions = progress.blocking_missions,
-            "the fleet is draining"
-        ),
         Err(StopAskError::Scenario(e)) => {
             return Err(ApiError::Conflict(format!("solution stopping, but {e}")));
         }
