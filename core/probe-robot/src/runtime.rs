@@ -723,8 +723,12 @@ impl RobotRuntime {
                             .push(RuntimeEvent::NavigationCompleted { task_id });
                     }
                     let _ = self.transition(RobotRunState::Idle);
-                } else if let Some(mode) = pause_hold {
-                    // Paused: stand still on the path, task kept.
+                } else if let Some(mode) =
+                    pause_hold.or((!self.mode.is_automatic()).then_some(StopMode::Decelerate))
+                {
+                    // Paused, or a person turned the operating switch off automatic to
+                    // halt the robot: stand still on the path, task kept, and go on once
+                    // the pause clears and the switch is back on automatic.
                     match mode {
                         StopMode::Immediate => self.halt(),
                         StopMode::Decelerate => {
@@ -1635,6 +1639,49 @@ mod tests {
             !rt.active_alarms()
                 .contains(codes::SAFETY_FIELD_SET_UNCONFIRMED)
         );
+    }
+
+    #[test]
+    fn turning_the_switch_off_automatic_halts_the_task_and_back_on_resumes_it() {
+        let (mut rt, task_id) = navigating();
+        drive(&mut rt, &ActiveAlarms::NONE, 2_000);
+        let cruising = rt.current_velocity().speed();
+        assert!(cruising > 1.0);
+
+        rt.set_mode(RobotModeState::Manual);
+        rt.tick_into(
+            20,
+            MotionEnvelope::UNRESTRICTED,
+            &ActiveAlarms::NONE,
+            |_| {},
+        );
+        let first = rt.current_velocity().speed();
+        assert!(
+            first > 0.0 && first < cruising,
+            "slows down the usual way, not at once: {first}"
+        );
+        drive(&mut rt, &ActiveAlarms::NONE, 3_000);
+        assert!(rt.current_velocity().speed() < 1e-9, "stands still");
+        assert_eq!(
+            rt.run_state(),
+            RobotRunState::Navigating,
+            "the task is kept"
+        );
+        assert_eq!(rt.current_task(), Some(task_id));
+        let held_at = rt.x();
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!((rt.x() - held_at).abs() < 1e-9, "does not creep while held");
+
+        rt.set_mode(RobotModeState::Automatic);
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(rt.current_velocity().speed() > 0.1, "goes on");
+        assert!(rt.x() > held_at);
+
+        for mode in [RobotModeState::Maintenance, RobotModeState::Unknown] {
+            rt.set_mode(mode);
+            drive(&mut rt, &ActiveAlarms::NONE, 4_000);
+            assert!(rt.current_velocity().speed() < 1e-9, "{mode} holds it too");
+        }
     }
 
     #[test]
