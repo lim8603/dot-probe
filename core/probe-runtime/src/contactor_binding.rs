@@ -69,19 +69,57 @@ mod tests {
     }
 
     #[test]
-    fn a_full_stop_asks_for_the_cut_and_a_clear_verdict_withdraws_it() {
+    fn a_full_stop_asks_for_the_cut_and_a_clear_verdict_after_a_reset_withdraws_it() {
         let (inputs, _feeds) = SafetyInputs::new(1.0);
         let running = ShutdownSignal::new();
         assert_eq!(main_request(&inputs, &running), None, "no verdict yet");
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        assert_eq!(
+            main_request(&inputs, &running),
+            Some(RequestableState::Closed),
+            "a healthy start asks for no cut"
+        );
 
         inputs.decide_full_stop(true, inputs.estop_clears());
         assert_eq!(
             main_request(&inputs, &running),
             Some(RequestableState::Open)
         );
+        inputs.clear_estop();
         inputs.decide_full_stop(false, inputs.estop_clears());
         assert_eq!(
             main_request(&inputs, &running),
+            Some(RequestableState::Closed)
+        );
+    }
+
+    #[test]
+    fn a_cause_that_goes_away_keeps_the_cut_until_a_person_resets() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let running = ShutdownSignal::new();
+        let mut b = bank(&[ContactorId::Main]);
+        let before = inputs.estop_clears();
+        inputs.decide_full_stop(true, before);
+        command(&mut b, &inputs, &running);
+        assert_eq!(
+            b.desired_state(ContactorId::Main),
+            Some(RequestableState::Open)
+        );
+
+        // The sensor clears; nobody has reset.
+        inputs.decide_full_stop(false, before);
+        command(&mut b, &inputs, &running);
+        assert_eq!(
+            b.desired_state(ContactorId::Main),
+            Some(RequestableState::Open),
+            "the cut stays asked for without a reset"
+        );
+
+        inputs.clear_estop();
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        command(&mut b, &inputs, &running);
+        assert_eq!(
+            b.desired_state(ContactorId::Main),
             Some(RequestableState::Closed)
         );
     }
