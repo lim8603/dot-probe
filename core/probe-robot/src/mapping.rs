@@ -162,8 +162,9 @@ pub fn raise_bms_alarms(flags: BmsProtectionFlags, out: &mut ActiveAlarms) {
     }
 }
 
-/// Raises the alarm of every contactor fault flag set on `bank`, and the weld alarm
-/// when any contactor reports welded before the bank flag latches.
+/// Raises the alarm of every contactor fault flag set on `bank`, the weld alarm when
+/// any contactor reports welded before the bank flag latches, and the open-main alarm
+/// when the bank reports a main contactor that does not conduct.
 pub fn raise_contactor_alarms(bank: &ContactorBankStatus, out: &mut ActiveAlarms) {
     for (flag, code) in CONTACTOR_FLAG_ALARMS {
         if bank.protection_flags.contains(flag) {
@@ -172,6 +173,9 @@ pub fn raise_contactor_alarms(bank: &ContactorBankStatus, out: &mut ActiveAlarms
     }
     if bank.any_welded() {
         out.raise(codes::CONTACTOR_WELD_DETECTED);
+    }
+    if bank.main_state.is_some_and(|s| !s.is_conducting()) {
+        out.raise(codes::CONTACTOR_MAIN_OPEN);
     }
 }
 
@@ -576,6 +580,37 @@ mod tests {
             ..ContactorBankStatus::UNKNOWN
         };
         assert_eq!(contactor_state_to_grade(&bank), None);
+    }
+
+    #[test]
+    fn a_main_contactor_that_does_not_conduct_raises_the_open_main_alarm() {
+        let raised = |main_state| {
+            let bank = ContactorBankStatus {
+                main_state,
+                ..ContactorBankStatus::UNKNOWN
+            };
+            let mut out = ActiveAlarms::NONE;
+            raise_contactor_alarms(&bank, &mut out);
+            out.contains(codes::CONTACTOR_MAIN_OPEN)
+        };
+        for open in [
+            ContactorState::Open,
+            ContactorState::PreCharging,
+            ContactorState::Opening,
+            ContactorState::Fault,
+        ] {
+            assert!(raised(Some(open)), "{open:?}");
+        }
+        // A welded main still powers the drive; the weld alarm speaks for it.
+        for conducting in [ContactorState::Closed, ContactorState::Welded] {
+            assert!(!raised(Some(conducting)), "{conducting:?}");
+        }
+        assert!(!raised(None), "a bank without a main contactor");
+        assert_eq!(
+            crate::alarm::CATALOG[codes::CONTACTOR_MAIN_OPEN.index()].grade,
+            AlarmGrade::Danger,
+            "the alarm does not latch: the cause of a cut does",
+        );
     }
 
     // ── Interlocks ────────────────────────────────────────────────────

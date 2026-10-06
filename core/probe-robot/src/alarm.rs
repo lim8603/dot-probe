@@ -268,6 +268,10 @@ catalog! {
     /// Stale brake-controller data: whether the brakes hold, and whether a hold demanded
     /// reached them, is unknown.
     BRAKE_CONTROLLER_COMM_LOSS = Danger, Communication;
+    /// The main contactor does not conduct: the drive has no power. The PLC closes it
+    /// when a person presses the reset button. Not latched, so it clears once the
+    /// contactor closes; the cause of a cut latches instead. See ADR-079.
+    CONTACTOR_MAIN_OPEN = Danger, Power;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
