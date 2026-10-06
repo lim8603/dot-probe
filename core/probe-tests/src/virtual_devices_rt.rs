@@ -130,3 +130,38 @@ fn the_virtual_safety_scanner_and_switch_cycle_without_the_heap() {
     assert!(scanner.active_field_set().is_some());
     assert_eq!(switch.position(), Some(SwitchPosition::Automatic));
 }
+
+#[test]
+fn the_virtual_pio_module_cycles_without_the_heap_from_its_first_read() {
+    use probe_device::{PioAddress, PioCapability, PioLink, PioPeer, PioPort};
+    use probe_device_pio_virtual::{PioResponse, VirtualPio};
+
+    // Equipment that answers the robot's lines shifted up one, so every cycle runs
+    // the responder on what was written.
+    let echo = |_: &PioPeer, outputs: u8| PioResponse {
+        inputs: outputs << 1,
+        reachable: true,
+    };
+    let mut pio = connected(VirtualPio::new(
+        "pio",
+        PioCapability::IR | PioCapability::RF,
+        2,
+        echo,
+    ));
+    let a = PioPeer::rf(PioAddress::new(b"0123456789abcdef").unwrap()).unwrap();
+    let b = PioPeer::rf(PioAddress::new(b"B").unwrap()).unwrap();
+    assert!(pio.latest_sample().is_none(), "nothing read yet");
+    // Pairing, the handshake's lines, a change of peer, infrared, and letting go.
+    assert_no_alloc(|| {
+        for peer in [Some(a), Some(b), Some(PioPeer::ir()), None] {
+            for lines in 0..CYCLES {
+                pio.read().unwrap();
+                pio.select_peer(peer).unwrap();
+                #[allow(clippy::cast_possible_truncation)]
+                pio.set_outputs(lines as u8);
+                pio.write().unwrap();
+            }
+        }
+    });
+    assert_eq!(pio.latest_sample().unwrap().link, PioLink::Disconnected);
+}

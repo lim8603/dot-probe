@@ -48,6 +48,7 @@ const EXPECTED: &[&str] = &[
     "plugins/devices/brakes/probe-device-brake-virtual",
     "plugins/devices/contactors/probe-device-contactor-virtual",
     "plugins/devices/indicators/probe-device-indicator-virtual",
+    "plugins/devices/pio/probe-device-pio-virtual",
     "plugins/devices/attachments/probe-attachment-lift-virtual",
 ];
 

@@ -2891,6 +2891,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-device-pio-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+]
+
+[[package]]
 name = "probe-device-safety-scanner-virtual"
 version = "0.1.0"
 dependencies = [
@@ -3344,6 +3351,7 @@ dependencies = [
  "probe-device-contactor-virtual",
  "probe-device-indicator-virtual",
  "probe-device-operating-switch-virtual",
+ "probe-device-pio-virtual",
  "probe-device-safety-scanner-virtual",
  "probe-event",
  "probe-fleet-interface",
