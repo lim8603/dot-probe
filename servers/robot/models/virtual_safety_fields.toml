@@ -45,6 +45,18 @@ id = "contactor"
 type = "virtual_contactor"
 transition_cycles = 4
 
+# The indicators: a tower lamp with a buzzer showing the robot's state and the start
+# warning.
+[[devices]]
+id = "lamp"
+type = "virtual_indicator"
+
+# Standing for longer than `standstill_s`, an automatic robot warns for `warning_s` and
+# holds still, its brake held, before it drives off.
+[start_warning]
+standstill_s = 10.0
+warning_s = 2.0
+
 [safety_fields]
 speed_guard = "software"
 

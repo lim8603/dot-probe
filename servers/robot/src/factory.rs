@@ -230,6 +230,8 @@ pub enum DeviceRole {
     OperatingSwitch,
     /// The brake: held while the robot stands or safety demands it, released to drive.
     Brake,
+    /// The indicators: they show the robot's state and give the start warning.
+    Indicator,
 }
 
 impl fmt::Display for DeviceRole {
@@ -240,6 +242,7 @@ impl fmt::Display for DeviceRole {
             Self::ProtectiveStop => "protective stop",
             Self::OperatingSwitch => "operating switch",
             Self::Brake => "brake",
+            Self::Indicator => "indicator",
         })
     }
 }
@@ -358,6 +361,12 @@ pub fn attach_device(
             );
             process.attach_brake(brake, task).map_err(refused)?;
             Ok(DeviceRole::Brake)
+        }
+        "virtual_indicator" => {
+            let indicator =
+                probe_device_indicator_virtual::VirtualIndicator::new(section.id.clone());
+            process.attach_indicator(indicator, task).map_err(refused)?;
+            Ok(DeviceRole::Indicator)
         }
         other => Err(FactoryError::UnknownKind {
             slot: "device",
@@ -619,6 +628,7 @@ situations = ["forward"]
         if let Some(sets) = config.field_sets().unwrap() {
             process_config = process_config.with_field_sets(sets);
         }
+        process_config = process_config.with_start_warning(config.start_warning().unwrap());
         RobotProcess::spawn(
             process_config,
             Box::new(StubLocalization::new(Pose::ORIGIN)),
@@ -640,6 +650,66 @@ situations = ["forward"]
         let att = cfg.attachment.expect("attachment section present");
         let rt = build_attachment(&att).unwrap();
         assert_eq!(rt.attachment_type(), probe_attachment::AttachmentType::Lift);
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_virtual_robot_warns_before_its_first_automatic_start() {
+        use probe_robot::alarm::codes;
+
+        let lamp = "[[devices]]\nid = \"lamp\"\ntype = \"virtual_indicator\"\n";
+        let warning = "[start_warning]\nstandstill_s = 10.0\nwarning_s = 1.5\n";
+        let cfg = model(&format!("{SWITCH}{BRAKE}{lamp}{warning}"), None);
+        let mut process = spawn(&cfg);
+        assert_eq!(
+            attach_devices(&mut process, &cfg).unwrap(),
+            vec![
+                DeviceRole::OperatingSwitch,
+                DeviceRole::Brake,
+                DeviceRole::Indicator
+            ]
+        );
+        process
+            .send_command(probe_runtime::ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let mut duty = process.async_handle.duty_rx.clone();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let asked = std::time::Instant::now();
+        process
+            .send_command(probe_runtime::ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![probe_robot::types::Waypoint::new(100.0, 0.0)],
+            })
+            .await
+            .unwrap();
+
+        // Still through the 1.5 s warning, then the brake, then under way.
+        while process.async_handle.motion_rx.borrow().speed < 1e-6 {
+            assert!(
+                asked.elapsed() < std::time::Duration::from_secs(5),
+                "never started"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let started = asked.elapsed();
+        assert!(
+            started >= std::time::Duration::from_millis(1_400),
+            "started {started:?} after the ask, inside the warning"
+        );
+        assert!(
+            !process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(codes::INDICATOR_COMM_LOSS)
+        );
     }
 
     #[cfg(feature = "virtual")]

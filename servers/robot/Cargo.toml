@@ -33,6 +33,7 @@ probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/p
 probe-device-operating-switch-virtual = { path = "../../plugins/devices/switches/probe-device-operating-switch-virtual", optional = true }
 probe-device-brake-virtual = { path = "../../plugins/devices/brakes/probe-device-brake-virtual", optional = true }
 probe-device-contactor-virtual = { path = "../../plugins/devices/contactors/probe-device-contactor-virtual", optional = true }
+probe-device-indicator-virtual = { path = "../../plugins/devices/indicators/probe-device-indicator-virtual", optional = true }
 probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual", optional = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
@@ -50,6 +51,7 @@ virtual = [
     "dep:probe-device-operating-switch-virtual",
     "dep:probe-device-brake-virtual",
     "dep:probe-device-contactor-virtual",
+    "dep:probe-device-indicator-virtual",
     "dep:probe-attachment-lift-virtual",
 ]
 

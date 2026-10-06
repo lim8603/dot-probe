@@ -2877,6 +2877,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-device-indicator-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+]
+
+[[package]]
 name = "probe-device-operating-switch-virtual"
 version = "0.1.0"
 dependencies = [
@@ -3206,6 +3213,7 @@ dependencies = [
  "probe-device-bms-virtual",
  "probe-device-brake-virtual",
  "probe-device-contactor-virtual",
+ "probe-device-indicator-virtual",
  "probe-device-operating-switch-virtual",
  "probe-device-safety-scanner-virtual",
  "probe-fleet-interface",
@@ -3334,6 +3342,7 @@ dependencies = [
  "probe-device-bms-virtual",
  "probe-device-brake-virtual",
  "probe-device-contactor-virtual",
+ "probe-device-indicator-virtual",
  "probe-device-operating-switch-virtual",
  "probe-device-safety-scanner-virtual",
  "probe-event",

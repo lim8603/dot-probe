@@ -1,0 +1,204 @@
+//! The warning before an automatic robot starts after a long standstill.
+//!
+//! People near a robot that has stood still for a while come to expect it to stay
+//! put. So in automatic mode, a robot that has stood for longer than
+//! [`StartWarningConfig::standstill_ms`] holds still for
+//! [`StartWarningConfig::warning_ms`] while its indicators give the start warning, and
+//! only then drives off. The brake stays held through the warning: a standing robot
+//! is held, and the brake is released as part of starting.
+//!
+//! Standing is a commanded speed of zero, whatever the reason: a pause, a stop, a
+//! wait between tasks, or the power being off, so the first start after power-up is
+//! warned too. A shorter stop starts again at once. Manual and maintenance modes
+//! drive only while a person holds the control, and are never warned. See ADR-079.
+
+/// How long a standstill calls for a warning, and how long the warning lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartWarningConfig {
+    /// A standstill longer than this, in milliseconds, is warned before the start.
+    pub standstill_ms: u64,
+    /// How long the robot warns and holds still before it starts, in milliseconds.
+    /// 0 gives no warning.
+    pub warning_ms: u64,
+}
+
+impl Default for StartWarningConfig {
+    fn default() -> Self {
+        Self {
+            standstill_ms: 10_000,
+            warning_ms: 2_000,
+        }
+    }
+}
+
+/// Where the robot is on its way from standing to driving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Not on its way: the next start is judged from the standstill.
+    Standing,
+    /// Warning, with this many milliseconds left before it may start.
+    Warning { left_ms: u64 },
+    /// Warned, or stood too briefly to need it: it may drive.
+    Cleared,
+}
+
+/// The start warning's state, stepped once per control tick.
+#[derive(Debug, Clone)]
+pub struct StartWarning {
+    config: StartWarningConfig,
+    /// How long the commanded speed has been zero; saturated at start-up, so the
+    /// first start counts as one after a long standstill.
+    standstill_ms: u64,
+    phase: Phase,
+}
+
+impl StartWarning {
+    #[must_use]
+    pub fn new(config: StartWarningConfig) -> Self {
+        Self {
+            config,
+            standstill_ms: u64::MAX,
+            phase: Phase::Standing,
+        }
+    }
+
+    /// Adds a tick of `delta_ms` to the standstill when the robot stood through it, and
+    /// ends the standstill when it moved.
+    pub fn observe(&mut self, stood: bool, delta_ms: u64) {
+        self.standstill_ms = if stood {
+            self.standstill_ms.saturating_add(delta_ms)
+        } else {
+            0
+        };
+    }
+
+    /// The robot wants to drive this tick: whether it must still hold still for the
+    /// warning. The first call after a long standstill starts the warning; later calls
+    /// count it down by `delta_ms`.
+    pub fn hold(&mut self, delta_ms: u64) -> bool {
+        match self.phase {
+            Phase::Cleared => false,
+            Phase::Standing => {
+                if self.standstill_ms > self.config.standstill_ms && self.config.warning_ms > 0 {
+                    self.phase = Phase::Warning {
+                        left_ms: self.config.warning_ms,
+                    };
+                    true
+                } else {
+                    self.phase = Phase::Cleared;
+                    false
+                }
+            }
+            Phase::Warning { left_ms } => {
+                if left_ms > delta_ms {
+                    self.phase = Phase::Warning {
+                        left_ms: left_ms - delta_ms,
+                    };
+                    true
+                } else {
+                    self.phase = Phase::Cleared;
+                    false
+                }
+            }
+        }
+    }
+
+    /// The robot does not want to drive this tick: a pause, the operating switch off
+    /// automatic, no path. A warning in progress is dropped, and the next start is
+    /// judged again from the standstill.
+    pub fn stand(&mut self) {
+        self.phase = Phase::Standing;
+    }
+
+    /// Whether the robot is giving the start warning.
+    #[must_use]
+    pub fn is_warning(&self) -> bool {
+        matches!(self.phase, Phase::Warning { .. })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TICK: u64 = 50;
+
+    /// Ticks it holds before it may drive, wanting to drive every tick.
+    fn ticks_held(w: &mut StartWarning) -> u64 {
+        let mut held = 0;
+        while w.hold(TICK) {
+            assert!(w.is_warning());
+            w.observe(true, TICK);
+            held += 1;
+            assert!(held < 1_000, "never cleared");
+        }
+        held
+    }
+
+    #[test]
+    fn the_first_start_after_power_up_is_warned_for_the_warning_time() {
+        let mut w = StartWarning::new(StartWarningConfig::default());
+        assert!(!w.is_warning());
+        assert_eq!(ticks_held(&mut w), 2_000 / TICK);
+        assert!(!w.is_warning());
+        // Cleared: driving on, and waiting for the brake at zero speed, holds no more.
+        for _ in 0..100 {
+            assert!(!w.hold(TICK));
+            w.observe(true, TICK);
+        }
+    }
+
+    #[test]
+    fn a_stop_shorter_than_the_standstill_starts_at_once_and_a_longer_one_is_warned() {
+        let mut w = StartWarning::new(StartWarningConfig::default());
+        ticks_held(&mut w);
+        w.observe(false, TICK);
+
+        // Five seconds at a junction.
+        w.stand();
+        for _ in 0..5_000 / TICK {
+            w.observe(true, TICK);
+        }
+        assert_eq!(ticks_held(&mut w), 0);
+        w.observe(false, TICK);
+
+        // Exactly the standstill is not longer than it; one tick more is.
+        w.stand();
+        for _ in 0..10_000 / TICK {
+            w.observe(true, TICK);
+        }
+        assert_eq!(ticks_held(&mut w), 0);
+        w.stand();
+        w.observe(true, TICK);
+        assert_eq!(ticks_held(&mut w), 2_000 / TICK);
+    }
+
+    #[test]
+    fn an_interrupted_warning_starts_over() {
+        let mut w = StartWarning::new(StartWarningConfig::default());
+        for _ in 0..10 {
+            assert!(w.hold(TICK));
+            w.observe(true, TICK);
+        }
+        // A pause before the warning ended: the next start warns in full.
+        w.stand();
+        assert!(!w.is_warning());
+        w.observe(true, TICK);
+        assert_eq!(ticks_held(&mut w), 2_000 / TICK);
+    }
+
+    #[test]
+    fn the_times_come_from_the_config_and_no_warning_time_gives_none() {
+        let mut w = StartWarning::new(StartWarningConfig {
+            standstill_ms: 1_000,
+            warning_ms: 500,
+        });
+        assert_eq!(ticks_held(&mut w), 500 / TICK);
+
+        let mut off = StartWarning::new(StartWarningConfig {
+            standstill_ms: 1_000,
+            warning_ms: 0,
+        });
+        assert_eq!(ticks_held(&mut off), 0);
+    }
+}

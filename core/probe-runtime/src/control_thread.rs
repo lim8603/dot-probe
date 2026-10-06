@@ -628,10 +628,11 @@ fn control_loop(
             runtime.tick_into(delta_ms, verdict.envelope, &safety_alarms, |event| {
                 publish(&mut ends.events, &mut dropped_events, event);
             });
-            // The safety scanner's and the brake's device threads send these on their
-            // next writes.
+            // The safety scanner's, the brake's and the indicator's device threads send
+            // these on their next writes.
             safety_inputs.request_field_set(runtime.requested_field_set());
             safety_inputs.want_brake_released(runtime.wants_brake_released());
+            safety_inputs.show(runtime.indicator_mode());
 
             // 5. Update battery in SafetyInputs (for SafetyThread to read)
             safety_feeds.set_battery(runtime.battery());
@@ -969,7 +970,13 @@ mod tests {
     fn test_config() -> ControlThreadConfig {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
-        let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
+        // The start warning has tests of its own; these start without it.
+        let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps).with_start_warning(
+            probe_robot::StartWarningConfig {
+                warning_ms: 0,
+                ..probe_robot::StartWarningConfig::default()
+            },
+        );
         ControlThreadConfig {
             interval_ms: 20,
             robot_config,

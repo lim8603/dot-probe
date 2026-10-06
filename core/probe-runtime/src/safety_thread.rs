@@ -25,7 +25,7 @@ use std::thread::{self, JoinHandle};
 
 use assert_no_alloc::{assert_no_alloc, permit_alloc};
 
-use probe_device::SwitchPosition;
+use probe_device::{IndicatorMode, SwitchPosition};
 use probe_robot::RobotModeState;
 use probe_robot::safety::SafetyMonitor;
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
@@ -131,6 +131,36 @@ pub struct SafetyInputs {
     /// Every brake reports released: written by the brake's device thread, read by the
     /// control loop.
     brakes_released: std::sync::atomic::AtomicBool,
+    /// What the indicators show, encoded by [`encode_indicator`]: written by the control
+    /// loop every tick, read by the indicator's device thread.
+    indicator_mode: std::sync::atomic::AtomicU8,
+}
+
+/// The modes the control loop gives the indicators, one byte each. Anything else reads
+/// back as [`IndicatorMode::Emergency`], the most cautious.
+const INDICATOR_MODES: [IndicatorMode; 6] = [
+    IndicatorMode::Off,
+    IndicatorMode::Idle,
+    IndicatorMode::Active,
+    IndicatorMode::Warning,
+    IndicatorMode::StartWarning,
+    IndicatorMode::Emergency,
+];
+
+fn encode_indicator(mode: IndicatorMode) -> u8 {
+    // Lossless: the table has six entries.
+    #[allow(clippy::cast_possible_truncation)]
+    INDICATOR_MODES
+        .iter()
+        .position(|m| *m == mode)
+        .map_or(u8::MAX, |i| i as u8)
+}
+
+fn decode_indicator(byte: u8) -> IndicatorMode {
+    INDICATOR_MODES
+        .get(usize::from(byte))
+        .copied()
+        .unwrap_or(IndicatorMode::Emergency)
 }
 
 /// [`SafetyInputs`]' operating-switch bit: a device is fitted and the software switch is
@@ -260,6 +290,9 @@ impl SafetyInputs {
                 brake_fitted: std::sync::atomic::AtomicBool::new(false),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
                 brakes_released: std::sync::atomic::AtomicBool::new(false),
+                indicator_mode: std::sync::atomic::AtomicU8::new(encode_indicator(
+                    IndicatorMode::Idle,
+                )),
             },
             SafetyFeeds {
                 battery: Some(battery),
@@ -426,6 +459,20 @@ impl SafetyInputs {
     /// The fault the brake's telemetry last reported.
     pub(crate) fn brake_fault(&self) -> BrakeFault {
         BrakeFault::decode(self.brake_fault.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// Records what the indicators are to show.
+    pub(crate) fn show(&self, mode: IndicatorMode) {
+        self.indicator_mode
+            .store(encode_indicator(mode), std::sync::atomic::Ordering::Release);
+    }
+
+    /// What the indicators are to show.
+    pub(crate) fn indicator_mode(&self) -> IndicatorMode {
+        decode_indicator(
+            self.indicator_mode
+                .load(std::sync::atomic::Ordering::Acquire),
+        )
     }
 
     /// Motion control asks for the brake released (`true`) or held (`false`).
