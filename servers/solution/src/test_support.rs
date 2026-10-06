@@ -100,6 +100,9 @@ pub struct StandInFleetInstall {
 /// Package the stand-in fleet's installs are recorded under.
 const STAND_IN_PACKAGE: &str = "e2e-stand-in-fleet";
 
+/// Signature the stand-in's artifact carries, which marks it as this route's own.
+const STAND_IN_SIGNATURE: &str = "stand-in";
+
 /// The stand-in fleet's address, started by the first call that needs it.
 static STAND_IN: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
 
@@ -107,7 +110,8 @@ static STAND_IN: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_ne
 /// solution makes. A live solution needs a main install (ADR-082), and the
 /// browser suite runs without a real fleet: its live solutions name one of these.
 /// The same host name gets the same install, so a suite that runs again does not
-/// pile up rows.
+/// pile up rows. An ordinary artifact already on the stand-in's package, release
+/// and OS is refused (409) rather than having its installs redirected.
 async fn stand_in_fleet_install(
     State(state): State<AppState>,
     Json(body): Json<StandInFleetInstall>,
@@ -135,16 +139,27 @@ async fn stand_in_fleet_install(
     .bind(package)
     .fetch_one(&mut *tx)
     .await?;
-    let artifact: Uuid = sqlx::query_scalar(
+    // Only an artifact this route made is reused: its installs are the stand-in's,
+    // so their addresses may follow a restarted stand-in. An ordinary artifact
+    // under the same package, release and OS keeps its installs' addresses.
+    let artifact: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
-         VALUES ($1, 'linux', $2, 'stand-in', '/dev/null')
+         VALUES ($1, 'linux', $2, $3, '/dev/null')
          ON CONFLICT (release_id, os) DO UPDATE SET os = EXCLUDED.os
+         WHERE sw_release_artifacts.signature = EXCLUDED.signature
          RETURNING id",
     )
     .bind(release)
     .bind(STAND_IN_PACKAGE)
-    .fetch_one(&mut *tx)
+    .bind(STAND_IN_SIGNATURE)
+    .fetch_optional(&mut *tx)
     .await?;
+    let Some(artifact) = artifact else {
+        return Err(ApiError::Conflict(format!(
+            "an artifact not made for the stand-in fleet already uses package \
+             {STAND_IN_PACKAGE} 1.0.0 on linux"
+        )));
+    };
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO sw_instances
             (artifact_id, host_name, host_address, state, service_url, console_url)

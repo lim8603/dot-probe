@@ -333,6 +333,70 @@ mod enabled {
         assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     }
 
+    const STAND_IN_INSTALLS: &str = "/api/v1/test-support/stand-in-fleet-installs";
+
+    /// The same host name gets the stand-in's same install back.
+    #[tokio::test]
+    async fn a_stand_in_install_is_reused_by_host_name() {
+        let Some((fx, _db)) = common::scratch_fixture().await else {
+            return;
+        };
+        let body = json!({ "host_name": "stand-in-host" });
+        let (status, first) = send(&fx.app, "POST", STAND_IN_INSTALLS, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::CREATED, "{first}");
+        let (status, again) = send(&fx.app, "POST", STAND_IN_INSTALLS, Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{again}");
+        assert_eq!(again["id"], first["id"]);
+    }
+
+    /// An ordinary artifact that happens to sit on the stand-in's package, release
+    /// and OS keeps its installs' addresses: the stand-in refuses instead of
+    /// redirecting them. On a database of its own, since the keys are fixed.
+    #[tokio::test]
+    async fn a_stand_in_does_not_redirect_an_ordinary_install() {
+        let Some((fx, _db)) = common::scratch_fixture().await else {
+            return;
+        };
+        let install: Uuid = sqlx::query_scalar(
+            "WITH p AS (INSERT INTO sw_packages (name, target_device_type)
+                        VALUES ('e2e-stand-in-fleet', 'server') RETURNING id),
+                  r AS (INSERT INTO sw_releases (package_id, version)
+                        SELECT id, '1.0.0' FROM p RETURNING id),
+                  a AS (INSERT INTO sw_release_artifacts
+                            (release_id, os, package_hash, signature, storage_path)
+                        SELECT id, 'linux', 'h', 'signed', '/srv/fleet' FROM r RETURNING id)
+             INSERT INTO sw_instances
+                 (artifact_id, host_name, host_address, state, service_url, console_url)
+             SELECT id, 'H', '10.0.0.5', 'Running', 'http://10.0.0.5:7000', 'ws://10.0.0.5:7001'
+             FROM a RETURNING id",
+        )
+        .fetch_one(&fx.pool)
+        .await
+        .expect("seed an ordinary install");
+
+        let (status, body) = send(
+            &fx.app,
+            "POST",
+            STAND_IN_INSTALLS,
+            Some(json!({ "host_name": "H", "console_url": "ws://127.0.0.1:8081/ws" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        let after: (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT service_url, console_url FROM sw_instances WHERE id = $1")
+                .bind(install)
+                .fetch_one(&fx.pool)
+                .await
+                .expect("read install");
+        assert_eq!(
+            after,
+            (
+                Some("http://10.0.0.5:7000".to_owned()),
+                Some("ws://10.0.0.5:7001".to_owned())
+            )
+        );
+    }
+
     /// The routes sit behind the auth gate: the feature is the barrier that
     /// matters, but an unauthenticated caller still gets nothing.
     #[tokio::test]

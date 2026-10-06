@@ -318,14 +318,29 @@ pub async fn fixture_with_ota(ota: OtaConfig) -> Option<Fixture> {
         .await
         .expect("connect + migrate test database");
     RECLAIMED.get_or_init(|| reclaim(&pool)).await;
-    let app = build_router(AppState {
-        pool: pool.clone(),
+    let app = app_on(pool.clone(), ota);
+    Some(Fixture { app, pool })
+}
+
+/// [`fixture`] on a database of the test's own ([`scratch_database`]), for tests
+/// that write rows under fixed keys the shared database may already hold. The
+/// cached tokens still work: the routes check the token's signature, not a user
+/// row.
+pub async fn scratch_fixture() -> Option<(Fixture, ScratchDb)> {
+    let db = scratch_database().await?;
+    let app = app_on(db.pool.clone(), OtaConfig::for_tests(std::env::temp_dir()));
+    let pool = db.pool.clone();
+    Some((Fixture { app, pool }, db))
+}
+
+fn app_on(pool: PgPool, ota: OtaConfig) -> Router {
+    build_router(AppState {
+        pool,
         ota,
         auth: AuthConfig::for_tests(),
         maps: MapConfig::for_tests(map_storage_root()),
         agents: probe_solution_server::entities::agent_discovery::CandidateStore::new(),
-    });
-    Some(Fixture { app, pool })
+    })
 }
 
 /// App-only fixture for suites that never touch the pool directly.
