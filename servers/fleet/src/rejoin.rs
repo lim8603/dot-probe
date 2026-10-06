@@ -356,7 +356,8 @@ async fn copy(commands: &Commands, data_dir: &str, words: &[String]) -> Result<(
 fn may_rejoin(from: u32, local: &Local, peer: &Local) -> Result<(), String> {
     if local.timeline != from {
         return Err(format!(
-            "this host's database is a primary on timeline {}, not the old primary on timeline              {from} the witness judged — left alone",
+            "this host's database is a primary on timeline {}, not the old primary on timeline \
+            {from} the witness judged — left alone",
             local.timeline
         ));
     }

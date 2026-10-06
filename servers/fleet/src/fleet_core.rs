@@ -600,7 +600,9 @@ struct ParkMove {
 #[derive(Debug, Clone)]
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "available, silent, tripped and localized are independent facts with               different judges (the robot's report, the fleet's silence check, the               breaker, the localizer); an enum over them would enumerate their product"
+    reason = "available, silent, tripped and localized are independent facts with \
+    different judges (the robot's report, the fleet's silence check, the \
+    breaker, the localizer); an enum over them would enumerate their product"
 )]
 pub struct RobotInput {
     /// Robot identifier (boundary `Uuid`).

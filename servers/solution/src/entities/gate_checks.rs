@@ -762,7 +762,8 @@ fn job_templates_have_steps(skeletons: &[(String, Value)]) -> CheckResult {
             cat::detail_codes::JOB_TEMPLATES_UNUSABLE_STEPS,
             serde_json::json!({ "count": unusable.len(), "names": unusable }),
             format!(
-                "{} job template(s) with a step the fleet cannot run: {} — every step needs a                  known action and a target",
+                "{} job template(s) with a step the fleet cannot run: {} — every step needs a \
+                known action and a target",
                 unusable.len(),
                 unusable.join(", ")
             ),

@@ -217,7 +217,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     // the connection, which looks the same from here as no broker.
                     let hint = if tls.is_some() {
                         format!(
-                            " — a broker that is up also closes on a certificate that is                              not this robot's own (probe-cert-issue --robot {robot_id})"
+                            " — a broker that is up also closes on a certificate that is \
+                            not this robot's own (probe-cert-issue --robot {robot_id})"
                         )
                     } else {
                         String::new()
