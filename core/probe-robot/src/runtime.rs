@@ -13,6 +13,7 @@ use crate::path_follower::PathFollower;
 use crate::pause::SafetyPause;
 use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
+use crate::start_warning::{StartWarning, StartWarningConfig};
 use crate::state::{RobotFaultState, RobotModeState, RobotRunState};
 use crate::types::{
     AlarmGrade, DriveMethod, KinematicsModel, VelocityCommand, Waypoint, WheelVelocities,
@@ -45,6 +46,8 @@ pub struct RobotRuntimeConfig {
     /// The safety scanner's field sets; `None` for a robot without one, which then has
     /// no field-set speed limit.
     pub field_sets: Option<FieldSetConfig>,
+    /// The warning before an automatic start after a long standstill.
+    pub start_warning: StartWarningConfig,
 }
 
 impl RobotRuntimeConfig {
@@ -64,6 +67,7 @@ impl RobotRuntimeConfig {
             alarm_table: AlarmTable::catalog(),
             battery_from_device: false,
             field_sets: None,
+            start_warning: StartWarningConfig::default(),
         }
     }
 
@@ -115,6 +119,13 @@ impl RobotRuntimeConfig {
     #[must_use]
     pub fn with_field_sets(mut self, field_sets: FieldSetConfig) -> Self {
         self.field_sets = Some(field_sets);
+        self
+    }
+
+    /// Sets how long a standstill calls for a start warning and how long it lasts.
+    #[must_use]
+    pub fn with_start_warning(mut self, start_warning: StartWarningConfig) -> Self {
+        self.start_warning = start_warning;
         self
     }
 }
@@ -205,6 +216,9 @@ pub struct RobotRuntime {
     pub(crate) brake_released: Option<bool>,
     /// Whether the last tick's motion needs the brake released.
     pub(crate) brake_release_wanted: bool,
+    pub(crate) start_warning: StartWarning,
+    /// The last tick's worst alarm grade.
+    pub(crate) grade: Option<AlarmGrade>,
 }
 
 impl std::fmt::Debug for RobotRuntime {
@@ -275,6 +289,8 @@ impl RobotRuntime {
             field_report: (None, 0),
             brake_released: None,
             brake_release_wanted: false,
+            start_warning: StartWarning::new(config.start_warning),
+            grade: None,
         }
     }
 
@@ -313,6 +329,28 @@ impl RobotRuntime {
     #[must_use]
     pub fn is_safety_paused(&self) -> bool {
         self.pause.is_paused()
+    }
+
+    /// What the robot's indicators show, the most urgent that applies: a full stop,
+    /// the start warning, a pause or slow-down, work in progress, or idle. The start
+    /// warning ranks above a slow-down, so a robot starting under a slowing alarm still
+    /// gives it. Charging is not shown yet.
+    #[must_use]
+    pub fn indicator_mode(&self) -> probe_device::IndicatorMode {
+        use probe_device::IndicatorMode;
+        if self.fault == RobotFaultState::EmergencyStop
+            || self.grade.is_some_and(AlarmGrade::is_full_stop)
+        {
+            IndicatorMode::Emergency
+        } else if self.start_warning.is_warning() {
+            IndicatorMode::StartWarning
+        } else if self.grade.is_some() || self.pause.is_paused() {
+            IndicatorMode::Warning
+        } else if self.run.is_active() {
+            IndicatorMode::Active
+        } else {
+            IndicatorMode::Idle
+        }
     }
 
     /// Returns whether the robot can accept work. This is the single decision.
@@ -662,6 +700,9 @@ impl RobotRuntime {
     }
 
     fn advance(&mut self, delta_ms: u64, envelope: MotionEnvelope, safety_alarms: &ActiveAlarms) {
+        // The velocity of the tick that just ran held for `delta_ms`.
+        self.start_warning
+            .observe(self.current_velocity.is_stopped(), delta_ms);
         // 1. Safety check: this runtime's own signals (a scalar SoC, its stop latch)
         //    joined with the safety thread's, graded by this model's table.
         let mut active = *safety_alarms;
@@ -683,10 +724,12 @@ impl RobotRuntime {
         );
         self.observe_alarms(active);
         let alarm = self.alarm_table.worst(&active);
+        self.grade = alarm;
         self.brake_release_wanted = false;
         if alarm.is_some_and(AlarmGrade::is_full_stop)
             && self.fault != RobotFaultState::EmergencyStop
         {
+            self.start_warning.stand();
             self.halt();
             self.set_fault(RobotFaultState::EmergencyStop);
             if self.run.is_active() {
@@ -705,6 +748,7 @@ impl RobotRuntime {
         //    standing still, it settles on the standing set.
         let mut fields_stepped = false;
         let mut driving = false;
+        let mut starting = false;
         match self.run {
             RobotRunState::Navigating => {
                 // Advance waypoint tracking
@@ -738,7 +782,13 @@ impl RobotRuntime {
                             );
                         }
                     }
+                } else if self.start_warning.hold(delta_ms) {
+                    // Warned before an automatic start after a long standstill: still,
+                    // and the brake held.
+                    starting = true;
+                    self.halt();
                 } else {
+                    starting = true;
                     // Compute velocity towards next waypoint
                     let cmd = self.path_follower.compute_velocity(
                         self.odometry.x(),
@@ -762,6 +812,9 @@ impl RobotRuntime {
         }
         if !fields_stepped {
             self.step_fields(&VelocityCommand::ZERO, delta_ms);
+        }
+        if !starting {
+            self.start_warning.stand();
         }
         // Never against a held brake, whichever branch set the speed: driving, or
         // slowing down for a pause or the operating switch.
@@ -869,7 +922,11 @@ mod tests {
     fn make_config() -> RobotRuntimeConfig {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION).add(capability::DOCKING);
-        RobotRuntimeConfig::new(Uuid::new_v4(), caps)
+        // The start warning has tests of its own; the rest start without it.
+        RobotRuntimeConfig::new(Uuid::new_v4(), caps).with_start_warning(StartWarningConfig {
+            warning_ms: 0,
+            ..StartWarningConfig::default()
+        })
     }
 
     fn make_runtime() -> RobotRuntime {
@@ -1487,6 +1544,88 @@ mod tests {
             rt.tick_into(20, MotionEnvelope::UNRESTRICTED, safety, |e| events.push(e));
         }
         events
+    }
+
+    // ── Start warning and indicator mode ──────────────────────────────
+
+    /// A runtime with the default start warning, on a released brake.
+    fn warned_runtime() -> RobotRuntime {
+        let mut caps = Capabilities::new();
+        caps.add(capability::NAVIGATION);
+        let mut rt = RobotRuntime::new(RobotRuntimeConfig::new(Uuid::new_v4(), caps));
+        rt.initialize().unwrap();
+        rt
+    }
+
+    fn go(rt: &mut RobotRuntime) {
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
+            .unwrap();
+    }
+
+    #[test]
+    fn the_first_automatic_start_warns_with_the_brake_held_then_drives() {
+        use probe_device::IndicatorMode;
+
+        let mut rt = warned_runtime();
+        assert_eq!(rt.indicator_mode(), IndicatorMode::Idle);
+        go(&mut rt);
+
+        // Warned for two seconds: still, the brake not asked for, the warning shown.
+        drive(&mut rt, &ActiveAlarms::NONE, 1_960);
+        assert_eq!(rt.indicator_mode(), IndicatorMode::StartWarning);
+        assert!(rt.current_velocity().is_stopped());
+        assert!(!rt.wants_brake_released(), "held through the warning");
+        assert!(rt.x().abs() < 1e-9);
+
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert_eq!(rt.indicator_mode(), IndicatorMode::Active);
+        assert!(rt.wants_brake_released());
+        assert!(rt.current_velocity().speed() > 0.1, "under way");
+
+        // A five-second pause starts again at once; one past the standstill warns.
+        let mut danger = ActiveAlarms::NONE;
+        danger.raise(codes::BMS_COMMUNICATION_LOST);
+        for (pause_ms, warned) in [(5_000, false), (12_000, true)] {
+            drive(&mut rt, &danger, pause_ms);
+            assert_eq!(rt.indicator_mode(), IndicatorMode::Warning, "paused");
+            drive(&mut rt, &ActiveAlarms::NONE, 20);
+            // The resume hold (3 s) and any warning (2 s) both come before the start.
+            let mut saw_warning = false;
+            for _ in 0..400 {
+                drive(&mut rt, &ActiveAlarms::NONE, 20);
+                saw_warning |= rt.indicator_mode() == IndicatorMode::StartWarning;
+                if !rt.current_velocity().is_stopped() {
+                    break;
+                }
+            }
+            assert_eq!(saw_warning, warned, "after a {pause_ms} ms pause");
+            assert!(!rt.current_velocity().is_stopped(), "under way again");
+        }
+    }
+
+    #[test]
+    fn manual_never_warns_and_a_full_stop_outranks_the_warning() {
+        use probe_device::IndicatorMode;
+
+        // Turned to manual, the path does not drive and nothing is warned.
+        let mut rt = warned_runtime();
+        go(&mut rt);
+        rt.set_mode(RobotModeState::Manual);
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert_ne!(rt.indicator_mode(), IndicatorMode::StartWarning);
+
+        // Back on automatic, it warns, under a slowing alarm too; an E-Stop in the middle
+        // shows the stop instead.
+        rt.set_mode(RobotModeState::Automatic);
+        let mut slowing = ActiveAlarms::NONE;
+        slowing.raise(codes::BATTERY_SOC_WARNING);
+        drive(&mut rt, &slowing, 500);
+        assert_eq!(rt.indicator_mode(), IndicatorMode::StartWarning);
+        let mut estop = ActiveAlarms::NONE;
+        estop.raise(codes::ESTOP_REQUESTED);
+        drive(&mut rt, &estop, 20);
+        assert_eq!(rt.indicator_mode(), IndicatorMode::Emergency);
     }
 
     fn navigating() -> (RobotRuntime, Uuid) {

@@ -29,6 +29,7 @@ pub mod power_envelope;
 pub mod runtime;
 pub mod safety;
 pub mod snapshot;
+pub mod start_warning;
 pub mod state;
 pub mod transform;
 pub mod types;
@@ -67,6 +68,7 @@ pub use probe_device::{ImuPort, ScannerPort, StubImu, StubScanner};
 pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 pub use safety::{SafetyMonitor, SafetySpeedLimit};
 pub use snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
+pub use start_warning::{StartWarning, StartWarningConfig};
 pub use state::{RobotFaultState, RobotModeState, RobotRunState};
 pub use transform::{StampedTransform, TransformTree, frame};
 pub use types::{

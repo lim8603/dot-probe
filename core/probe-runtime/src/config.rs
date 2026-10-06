@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use probe_robot::{
     AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, FieldSizing,
-    Situation, SpeedGuard, StopMode,
+    Situation, SpeedGuard, StartWarningConfig, StopMode,
 };
 use serde::Deserialize;
 
@@ -52,6 +52,9 @@ pub enum ConfigError {
     /// `[safety_fields]` does not describe a usable set of fields.
     #[error("[safety_fields] {0}")]
     FieldSets(#[from] probe_robot::FieldSetError),
+    /// A `[start_warning]` time is not a number of seconds from 0 to an hour.
+    #[error("[start_warning] {0} must be a number of seconds from 0 to 3600")]
+    StartWarning(&'static str),
 }
 
 /// A complete per-model assembly configuration.
@@ -86,6 +89,27 @@ pub struct ModelConfig {
     /// The safety scanner's field sets, for a model whose scanner switches them.
     #[serde(default)]
     pub safety_fields: Option<SafetyFieldsSection>,
+    /// The warning before an automatic start after a long standstill. Absent, or a time
+    /// left out, takes the defaults: warned after 10 s standing, for 2 s.
+    #[serde(default)]
+    pub start_warning: Option<StartWarningSection>,
+}
+
+/// `[start_warning]`: how long a standstill calls for the warning before an automatic
+/// start, and how long the robot warns and holds still.
+///
+/// ```toml
+/// [start_warning]
+/// standstill_s = 10.0
+/// warning_s = 2.0
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartWarningSection {
+    /// A standstill longer than this, in seconds, is warned before the start.
+    pub standstill_s: Option<f64>,
+    /// How long the robot warns before it starts, in seconds; 0 gives no warning.
+    pub warning_s: Option<f64>,
 }
 
 /// `[safety_fields]`: which field set each situation selects, the speed each set is
@@ -286,6 +310,29 @@ impl ModelConfig {
             .sized(&FieldSizing::from(section.sizing))?
             .guarded_by(section.speed_guard),
         ))
+    }
+
+    /// The start warning's times, the defaults standing in for any left out.
+    ///
+    /// # Errors
+    /// [`ConfigError::StartWarning`] when a time is negative, not a number, or longer
+    /// than an hour.
+    pub fn start_warning(&self) -> Result<StartWarningConfig, ConfigError> {
+        let defaults = StartWarningConfig::default();
+        let Some(section) = &self.start_warning else {
+            return Ok(defaults);
+        };
+        let ms = |key: &'static str, secs: Option<f64>, default: u64| match secs {
+            None => Ok(default),
+            // Lossless: at most 3.6e6 ms, a whole number after rounding.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            Some(s) if (0.0..=3600.0).contains(&s) => Ok((s * 1000.0).round() as u64),
+            Some(_) => Err(ConfigError::StartWarning(key)),
+        };
+        Ok(StartWarningConfig {
+            standstill_ms: ms("standstill_s", section.standstill_s, defaults.standstill_ms)?,
+            warning_ms: ms("warning_s", section.warning_s, defaults.warning_ms)?,
+        })
     }
 
     /// The alarm table this model grades by: catalog defaults plus `[alarms]`.
@@ -638,6 +685,70 @@ debounce_ms = 0",
         let err =
             ModelConfig::from_toml_str("[algorithms.localization]\ntype = \"stub\"").unwrap_err();
         assert!(matches!(err, ConfigError::Parse(_)));
+    }
+
+    #[test]
+    fn the_start_warning_takes_its_times_from_the_model_and_defaults_for_the_rest() {
+        let model = |section: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[robot]
+name = \"r\"
+{section}"
+            ))
+            .unwrap()
+            .start_warning()
+        };
+        assert_eq!(model("").unwrap(), StartWarningConfig::default());
+        assert_eq!(
+            model(
+                "[start_warning]
+standstill_s = 30
+warning_s = 3.5
+"
+            )
+            .unwrap(),
+            StartWarningConfig {
+                standstill_ms: 30_000,
+                warning_ms: 3_500,
+            }
+        );
+        assert_eq!(
+            model(
+                "[start_warning]
+warning_s = 0
+"
+            )
+            .unwrap(),
+            StartWarningConfig {
+                warning_ms: 0,
+                ..StartWarningConfig::default()
+            },
+            "no warning, the standstill left at its default"
+        );
+        for bad in ["standstill_s = -1", "warning_s = 4000", "warning_s = nan"] {
+            assert!(
+                matches!(
+                    model(&format!(
+                        "[start_warning]
+{bad}
+"
+                    )),
+                    Err(ConfigError::StartWarning(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert!(
+            ModelConfig::from_toml_str(
+                "[robot]
+name = \"r\"
+[start_warning]
+warn_s = 1
+"
+            )
+            .is_err(),
+            "a misspelt key is refused"
+        );
     }
 
     #[test]

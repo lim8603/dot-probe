@@ -32,6 +32,7 @@ mod tests {
         assert_eq!(IndicatorMode::Error.to_string(), "Error");
         assert_eq!(IndicatorMode::Emergency.to_string(), "Emergency");
         assert_eq!(IndicatorMode::Charging.to_string(), "Charging");
+        assert_eq!(IndicatorMode::StartWarning.to_string(), "StartWarning");
         assert_eq!(IndicatorMode::Custom(42).to_string(), "Custom(42)");
     }
 
@@ -102,7 +103,7 @@ mod tests {
 
     #[test]
     fn stub_set_mode_and_read_back() {
-        let stub = StubIndicator::new(
+        let mut stub = StubIndicator::new(
             "lamp-1",
             IndicatorCapability::LAMP | IndicatorCapability::BUZZER,
         );
@@ -115,7 +116,7 @@ mod tests {
 
     #[test]
     fn stub_set_mode_idempotent() {
-        let stub = StubIndicator::new("lamp-1", IndicatorCapability::LAMP);
+        let mut stub = StubIndicator::new("lamp-1", IndicatorCapability::LAMP);
         stub.set_mode(IndicatorMode::Active);
         stub.set_mode(IndicatorMode::Active);
         assert_eq!(stub.current_mode(), IndicatorMode::Active);
@@ -146,7 +147,7 @@ mod tests {
 
     #[test]
     fn stub_none_ignores_set_mode() {
-        let stub = StubIndicatorNone::new("none");
+        let mut stub = StubIndicatorNone::new("none");
         stub.set_mode(IndicatorMode::Emergency);
         assert_eq!(stub.current_mode(), IndicatorMode::Off);
         assert_eq!(stub.capabilities(), IndicatorCapability::empty());
@@ -157,7 +158,7 @@ mod tests {
     #[test]
     fn trait_object_dispatches() {
         let stub = StubIndicator::new("lamp-1", IndicatorCapability::LAMP);
-        let port: Box<dyn IndicatorPort> = Box::new(stub);
+        let mut port: Box<dyn IndicatorPort> = Box::new(stub);
         port.set_mode(IndicatorMode::Charging);
         assert_eq!(port.current_mode(), IndicatorMode::Charging);
         assert_eq!(port.device_id(), "lamp-1");

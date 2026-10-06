@@ -51,6 +51,7 @@ members = [
     "plugins/devices/brakes/probe-device-brake-virtual",
     "plugins/devices/contactors/probe-device-contactor-virtual",
     "plugins/devices/switches/probe-device-operating-switch-virtual",
+    "plugins/devices/indicators/probe-device-indicator-virtual",
     "plugins/devices/attachments/probe-attachment-lift-virtual",
     # ADR-016 R1: servers/ = hexagon (robot control server)
     "servers/robot",

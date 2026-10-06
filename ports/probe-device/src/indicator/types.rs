@@ -33,6 +33,9 @@ pub enum IndicatorMode {
     Emergency,
     /// Charging in progress.
     Charging,
+    /// The robot is about to drive off after a long standstill: the warning that
+    /// holds it still for a moment first.
+    StartWarning,
     /// Application-defined mode (0–255).
     Custom(u8),
 }
@@ -47,6 +50,7 @@ impl fmt::Display for IndicatorMode {
             Self::Error => write!(f, "Error"),
             Self::Emergency => write!(f, "Emergency"),
             Self::Charging => write!(f, "Charging"),
+            Self::StartWarning => write!(f, "StartWarning"),
             Self::Custom(idx) => write!(f, "Custom({idx})"),
         }
     }

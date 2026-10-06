@@ -1,7 +1,5 @@
 //! Test stub implementations for [`IndicatorPort`].
 
-use std::sync::Mutex;
-
 use crate::device_info::DeviceInfo;
 use crate::types::{SensorHealth, SensorStatus};
 
@@ -12,21 +10,16 @@ use super::types::{IndicatorCapability, IndicatorMode};
 
 /// Test stub for [`IndicatorPort`].
 ///
-/// `set_mode()` stores the mode via interior mutability (Mutex).
-/// `current_mode()` returns whatever was last set.
+/// `set_mode()` stores the mode; `current_mode()` returns whatever was last set.
 #[derive(Debug)]
 pub struct StubIndicator {
     id: String,
     capabilities: IndicatorCapability,
     rate_hz: f64,
     health: SensorHealth,
-    mode: Mutex<IndicatorMode>,
+    mode: IndicatorMode,
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "simulation stub: a poisoned mutex means another thread panicked holding it, and the port methods here are infallible or return domain errors that do not describe a poisoned lock. Real device drivers get no such allowance — that is the point of the gate."
-)]
 impl StubIndicator {
     /// Creates a new stub. Initial mode: `Off`.
     #[must_use]
@@ -40,7 +33,7 @@ impl StubIndicator {
                 last_update_ms: 0,
                 error_count: 0,
             },
-            mode: Mutex::new(IndicatorMode::Off),
+            mode: IndicatorMode::Off,
         }
     }
 
@@ -50,12 +43,8 @@ impl StubIndicator {
     }
 
     /// Resets mode to `Off`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal mutex is poisoned.
     pub fn clear(&mut self) {
-        *self.mode.get_mut().expect("mutex poisoned") = IndicatorMode::Off;
+        self.mode = IndicatorMode::Off;
     }
 }
 
@@ -73,21 +62,17 @@ impl DeviceInfo for StubIndicator {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "simulation stub: a poisoned mutex means another thread panicked holding it, and the port methods here are infallible or return domain errors that do not describe a poisoned lock. Real device drivers get no such allowance — that is the point of the gate."
-)]
 impl IndicatorPort for StubIndicator {
     fn capabilities(&self) -> IndicatorCapability {
         self.capabilities
     }
 
-    fn set_mode(&self, mode: IndicatorMode) {
-        *self.mode.lock().expect("mutex poisoned") = mode;
+    fn set_mode(&mut self, mode: IndicatorMode) {
+        self.mode = mode;
     }
 
     fn current_mode(&self) -> IndicatorMode {
-        *self.mode.lock().expect("mutex poisoned")
+        self.mode
     }
 }
 
@@ -134,7 +119,7 @@ impl IndicatorPort for StubIndicatorNone {
         IndicatorCapability::empty()
     }
 
-    fn set_mode(&self, _mode: IndicatorMode) {
+    fn set_mode(&mut self, _mode: IndicatorMode) {
         // No hardware — silently ignore.
     }
 

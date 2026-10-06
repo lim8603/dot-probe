@@ -154,6 +154,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
     let alarm_table = config.alarm_table()?;
     let field_sets = config.field_sets()?;
+    let start_warning = config.start_warning()?;
     let mut process_config = RobotProcessConfig::new(robot_config)
         .with_control_interval(config.robot.control_interval_ms)
         .with_alarm_table(alarm_table.clone())
@@ -170,6 +171,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if factory::takes_battery_from_device(&config) {
         process_config = process_config.with_battery_from_device();
     }
+    process_config = process_config.with_start_warning(start_warning);
     let mut process = RobotProcess::spawn(process_config, localization, navigation, perception);
 
     // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──

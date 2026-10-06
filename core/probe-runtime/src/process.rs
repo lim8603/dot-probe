@@ -115,6 +115,14 @@ impl RobotProcessConfig {
         self.robot = self.robot.with_field_sets(field_sets);
         self
     }
+
+    /// How long a standstill calls for the start warning and how long it lasts
+    /// ([`RobotProcess::attach_indicator`] shows it).
+    #[must_use]
+    pub fn with_start_warning(mut self, start_warning: probe_robot::StartWarningConfig) -> Self {
+        self.robot = self.robot.with_start_warning(start_warning);
+        self
+    }
 }
 
 /// How long a BMS, contactor or protective-stop device may stay silent before its values
@@ -515,6 +523,32 @@ impl RobotProcess {
         let inputs = self.fit_brake()?;
         let shutdown = self.shutdown.clone();
         Ok(move |brake: &mut D| crate::brake_binding::cycle(brake, &inputs, &shutdown))
+    }
+
+    /// Runs the robot's indicators (tower lamp, buzzer, display) on their own thread.
+    /// Each cycle shows what the control loop last decided: a full stop, the start
+    /// warning, a pause or slow-down, work, or idle. The safety thread raises
+    /// `INDICATOR_COMM_LOSS` when they stay silent for [`DEVICE_STALE_MS`]: a robot that
+    /// cannot give the start warning does not start. Returns the device's index.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when the safety thread watches as many devices as it
+    /// can.
+    pub fn attach_indicator<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + probe_device::IndicatorPort + Send + 'static,
+    {
+        let inputs = self.safety_inputs()?;
+        self.attach_device(
+            driver,
+            config,
+            move |indicator: &mut D| indicator.set_mode(inputs.indicator_mode()),
+            codes::INDICATOR_COMM_LOSS,
+        )
     }
 
     /// Marks the brake device fitted and hands back the inputs it serves.
@@ -974,7 +1008,13 @@ mod tests {
     fn test_process_config() -> RobotProcessConfig {
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
-        let robot = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
+        // The start warning has a test of its own; the rest start without it.
+        let robot = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps).with_start_warning(
+            probe_robot::StartWarningConfig {
+                warning_ms: 0,
+                ..probe_robot::StartWarningConfig::default()
+            },
+        );
         RobotProcessConfig::new(robot).with_supervisor(SupervisorConfig {
             check_interval_ms: 50,
             max_stall_count: 10,
@@ -2374,6 +2414,143 @@ mod tests {
         }
         assert_eq!(cuts.load(Relaxed), 1);
         assert!(closed.load(Relaxed));
+        process.shutdown().await.unwrap();
+    }
+
+    /// Indicators that keep the last mode they were sent in `shown`, as
+    /// [`TestIndicator::code`] numbers it; `silent` makes every read fail.
+    struct TestIndicator {
+        inner: probe_device::StubIndicator,
+        shown: std::sync::Arc<std::sync::atomic::AtomicU8>,
+        silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        connected: bool,
+    }
+
+    impl TestIndicator {
+        fn new() -> Self {
+            Self {
+                inner: probe_device::StubIndicator::new(
+                    "lamp",
+                    probe_device::IndicatorCapability::LAMP,
+                ),
+                shown: std::sync::Arc::default(),
+                silent: std::sync::Arc::default(),
+                connected: false,
+            }
+        }
+
+        fn code(mode: probe_device::IndicatorMode) -> u8 {
+            use probe_device::IndicatorMode;
+            match mode {
+                IndicatorMode::Idle => 1,
+                IndicatorMode::Active => 2,
+                IndicatorMode::Warning => 3,
+                IndicatorMode::StartWarning => 4,
+                IndicatorMode::Emergency => 5,
+                _ => 0,
+            }
+        }
+    }
+
+    impl DeviceInfo for TestIndicator {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            50.0
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestIndicator {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            use probe_device::IndicatorPort;
+            self.shown.store(
+                Self::code(self.inner.current_mode()),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestIndicator {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::IndicatorPort for TestIndicator {
+        fn capabilities(&self) -> probe_device::IndicatorCapability {
+            self.inner.capabilities()
+        }
+        fn set_mode(&mut self, mode: probe_device::IndicatorMode) {
+            self.inner.set_mode(mode);
+        }
+        fn current_mode(&self) -> probe_device::IndicatorMode {
+            self.inner.current_mode()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_indicators_give_the_start_warning_and_their_silence_stops_the_robot() {
+        use probe_device::IndicatorMode;
+        use probe_robot::alarm::codes;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_start_warning(probe_robot::StartWarningConfig {
+                standstill_ms: 10_000,
+                warning_ms: 600,
+            }),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let indicator = TestIndicator::new();
+        let (shown, silent) = (indicator.shown.clone(), indicator.silent.clone());
+        let task = DeviceTaskConfig {
+            device_id: "lamp".into(),
+            ..bms_task()
+        };
+        process.attach_indicator(indicator, task).unwrap();
+        let showing = |mode| shown.load(Relaxed) == TestIndicator::code(mode);
+
+        // The first start after power-up: warned, standing still, then under way.
+        start_driving(&process).await;
+        assert!(
+            until(|| showing(IndicatorMode::StartWarning)).await,
+            "the start warning"
+        );
+        assert!(process.async_handle.motion_rx.borrow().speed < 1e-9);
+        assert!(speed_until(&process, |v| v > 0.1).await, "starts after it");
+        assert!(until(|| showing(IndicatorMode::Active)).await);
+
+        // Indicators that fall silent: the robot cannot warn, so it stops.
+        silent.store(true, Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::INDICATOR_COMM_LOSS)).await);
+        assert!(speed_until(&process, |v| v < 1e-9).await, "stands");
         process.shutdown().await.unwrap();
     }
 

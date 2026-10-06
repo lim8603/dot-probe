@@ -29,6 +29,7 @@ probe-device-brake-virtual = { path = "../../plugins/devices/brakes/probe-device
 probe-device-contactor-virtual = { path = "../../plugins/devices/contactors/probe-device-contactor-virtual" }
 probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual" }
 probe-device-operating-switch-virtual = { path = "../../plugins/devices/switches/probe-device-operating-switch-virtual" }
+probe-device-indicator-virtual = { path = "../../plugins/devices/indicators/probe-device-indicator-virtual" }
 probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual" }
 probe-maintenance-sqlite = { path = "../../plugins/adapters/maintenance/probe-maintenance-sqlite" }
 serde_json.workspace = true

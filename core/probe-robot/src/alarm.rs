@@ -272,6 +272,9 @@ catalog! {
     /// when a person presses the reset button. Not latched, so it clears once the
     /// contactor closes; the cause of a cut latches instead. See ADR-079.
     CONTACTOR_MAIN_OPEN = Danger, Power;
+    /// Stale indicator data: the robot cannot give the start warning, so it does not
+    /// start.
+    INDICATOR_COMM_LOSS = Danger, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

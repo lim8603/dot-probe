@@ -85,6 +85,29 @@ fn the_virtual_battery_cycles_without_the_heap_from_its_first_read() {
 }
 
 #[test]
+fn the_virtual_indicator_cycles_without_the_heap() {
+    use probe_device::{IndicatorMode, IndicatorPort};
+
+    let mut lamp = connected(probe_device_indicator_virtual::VirtualIndicator::new(
+        "lamp",
+    ));
+    assert_no_alloc(|| {
+        for mode in [
+            IndicatorMode::StartWarning,
+            IndicatorMode::Active,
+            IndicatorMode::Emergency,
+        ] {
+            for _ in 0..CYCLES {
+                lamp.read().unwrap();
+                lamp.set_mode(mode);
+                lamp.write().unwrap();
+            }
+        }
+    });
+    assert_eq!(lamp.current_mode(), IndicatorMode::Emergency);
+}
+
+#[test]
 fn the_virtual_safety_scanner_and_switch_cycle_without_the_heap() {
     let mut scanner =
         connected(probe_device_safety_scanner_virtual::VirtualSafetyScanner::new("scan", true));
