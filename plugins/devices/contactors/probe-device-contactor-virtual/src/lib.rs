@@ -1,49 +1,185 @@
 //! `VirtualContactorBank` — behavioural virtual [`ContactorPort`].
 //!
-//! Models the contactor bank of a powered robot: the main contactor closed, the
-//! precharge relay and the charge contactor open, no fault. Every read refreshes
-//! the frame's timestamp, so the safety thread watches it like a real controller
-//! and grades its report. It refuses commands: nothing in the robot sequences the
-//! contactors yet, and a bank that silently ignored them would hide that.
+//! Models the contactor bank of a powered robot and the PLC behind its main
+//! contactor. It starts with the main contactor closed and the precharge relay and
+//! the charge contactor open, no fault. A request to open the main contactor is the
+//! robot asking the PLC for a cut: the contactor drops out over a few cycles
+//! (`Opening`, then `Open`). Withdrawing the request stands in for a person pressing
+//! the reset button: the PLC precharges (`PreCharging`, the precharge relay closed)
+//! and closes the contactor again. The robot never closes it itself. The charge
+//! contactor follows the robot's commands, and the PLC alone drives the precharge
+//! relay. Every read refreshes the frame's timestamp, so the safety thread watches it
+//! like a real controller. See ADR-079.
 
 use probe_device::contactor::{
     ContactorCapability, ContactorCommandError, ContactorId, ContactorPort,
     ContactorProtectionFlags, ContactorSnapshot, ContactorState, ContactorTelemetry,
-    RequestableState,
+    RequestableState, TransitionResult,
 };
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
 };
 
-/// The bank's contactors and the state each holds.
+/// The bank's contactors in report order, and the state each starts in.
 const BANK: [(ContactorId, ContactorState); 3] = [
     (ContactorId::Main, ContactorState::Closed),
     (ContactorId::Precharge, ContactorState::Open),
     (ContactorId::Charge, ContactorState::Open),
 ];
+const MAIN: usize = 0;
+const PRECHARGE: usize = 1;
+const CHARGE: usize = 2;
+
+/// A contactor on its way to `target`, which it reaches on the read after `remaining`
+/// more.
+#[derive(Debug, Clone, Copy)]
+struct Move {
+    target: ContactorState,
+    remaining: u32,
+}
 
 /// Behavioural virtual contactor bank.
 #[derive(Debug)]
 pub struct VirtualContactorBank {
     id: String,
     ids: [ContactorId; 3],
-    /// Refreshed in place on every read; `None` before the first.
+    /// The state each contactor is in, by position in [`BANK`].
+    states: [ContactorState; 3],
+    /// The move each contactor is making, by position in [`BANK`].
+    moves: [Option<Move>; 3],
+    /// What the robot last asked for the main and the charge contactor.
+    desired: [Option<RequestableState>; 3],
+    transition_cycles: u32,
+    /// Kept and changed in place on every read; `None` before the first.
     telemetry: Option<ContactorTelemetry>,
     epoch: std::time::Instant,
     connected: bool,
 }
 
 impl VirtualContactorBank {
-    /// A bank reporting a powered robot.
+    /// A bank reporting a powered robot, whose contactors take `transition_cycles`
+    /// reads (at least one) to open, precharge, or close.
     #[must_use]
-    pub fn new(id: impl Into<String>) -> Self {
+    pub fn new(id: impl Into<String>, transition_cycles: u32) -> Self {
         Self {
             id: id.into(),
             ids: BANK.map(|(id, _)| id),
+            states: BANK.map(|(_, state)| state),
+            moves: [None; 3],
+            desired: [None; 3],
+            transition_cycles: transition_cycles.max(1),
             telemetry: None,
             epoch: std::time::Instant::now(),
             connected: false,
         }
+    }
+
+    fn position(&self, id: ContactorId) -> Result<usize, ContactorCommandError> {
+        self.ids
+            .iter()
+            .position(|&c| c == id)
+            .ok_or_else(|| ContactorCommandError::UnknownId { id: id.to_string() })
+    }
+
+    fn start(&mut self, i: usize, now: ContactorState, target: ContactorState) {
+        self.states[i] = now;
+        self.moves[i] = Some(Move {
+            target,
+            remaining: self.transition_cycles,
+        });
+    }
+
+    /// The PLC's sequence for the main contactor: drop out on a cut request, abandon a
+    /// precharge it interrupts, and precharge and close once no cut is asked for.
+    fn sequence_main(&mut self) {
+        let cut = self.desired[MAIN] == Some(RequestableState::Open);
+        match (self.states[MAIN], cut) {
+            (ContactorState::Closed, true) => {
+                self.start(MAIN, ContactorState::Opening, ContactorState::Open);
+            }
+            (ContactorState::PreCharging, true) => {
+                self.states[MAIN] = ContactorState::Open;
+                self.moves[MAIN] = None;
+            }
+            (ContactorState::Open, false) => {
+                self.start(MAIN, ContactorState::PreCharging, ContactorState::Closed);
+            }
+            _ => {}
+        }
+    }
+
+    /// The charge contactor closes or opens as the robot last asked; open until asked.
+    fn sequence_charge(&mut self) {
+        let close = self.desired[CHARGE] == Some(RequestableState::Closed);
+        match (self.states[CHARGE], close) {
+            (ContactorState::Open, true) if self.moves[CHARGE].is_none() => {
+                self.start(CHARGE, ContactorState::Open, ContactorState::Closed);
+            }
+            (ContactorState::Open, false) => self.moves[CHARGE] = None,
+            (ContactorState::Closed, false) => {
+                self.start(CHARGE, ContactorState::Opening, ContactorState::Open);
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves every contactor one read on.
+    fn advance(&mut self) {
+        for i in 0..BANK.len() {
+            let Some(m) = self.moves[i].as_mut() else {
+                continue;
+            };
+            // Reported in its transient state for `transition_cycles` reads first.
+            if m.remaining == 0 {
+                self.states[i] = m.target;
+                self.moves[i] = None;
+            } else {
+                m.remaining -= 1;
+            }
+        }
+    }
+
+    /// Refreshes the frame in place, with the precharge relay closed while the main
+    /// contactor precharges, and dropping out for a read once it stops.
+    fn report(&mut self) {
+        self.states[PRECHARGE] = match (self.states[MAIN], self.states[PRECHARGE]) {
+            (ContactorState::PreCharging, _) => ContactorState::Closed,
+            (_, ContactorState::Closed) => ContactorState::Opening,
+            _ => ContactorState::Open,
+        };
+        // Lossless: u64 milliseconds outlast any uptime.
+        #[allow(clippy::cast_possible_truncation)]
+        let now = self.epoch.elapsed().as_millis() as u64;
+        let frame = self.telemetry.get_or_insert_with(|| ContactorTelemetry {
+            timestamp_ms: 0,
+            snapshots: BANK
+                .iter()
+                .map(|&(id, state)| ContactorSnapshot {
+                    id,
+                    state,
+                    coil_current_ma: None,
+                    coil_temperature_c: None,
+                    aux_feedback_matches: None,
+                    cycle_count: None,
+                    last_transition_result: None,
+                })
+                .collect(),
+            protection_flags: ContactorProtectionFlags::empty(),
+            controller_temperature_c: None,
+            controller_supply_voltage_v: None,
+            estop_asserted: None,
+        });
+        for (i, snapshot) in frame.snapshots.iter_mut().enumerate() {
+            if snapshot.state != self.states[i] || self.moves[i].is_some() {
+                snapshot.last_transition_result = Some(if self.moves[i].is_some() {
+                    TransitionResult::Pending
+                } else {
+                    TransitionResult::Completed
+                });
+            }
+            snapshot.state = self.states[i];
+        }
+        frame.timestamp_ms = frame.timestamp_ms.max(now);
     }
 }
 
@@ -72,33 +208,18 @@ impl DeviceDriver for VirtualContactorBank {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
-        // Lossless: u64 milliseconds outlast any uptime.
-        #[allow(clippy::cast_possible_truncation)]
-        let now = self.epoch.elapsed().as_millis() as u64;
-        let frame = self.telemetry.get_or_insert_with(|| ContactorTelemetry {
-            timestamp_ms: 0,
-            snapshots: BANK
-                .iter()
-                .map(|&(id, state)| ContactorSnapshot {
-                    id,
-                    state,
-                    coil_current_ma: None,
-                    coil_temperature_c: None,
-                    aux_feedback_matches: None,
-                    cycle_count: None,
-                    last_transition_result: None,
-                })
-                .collect(),
-            protection_flags: ContactorProtectionFlags::empty(),
-            controller_temperature_c: None,
-            controller_supply_voltage_v: None,
-            estop_asserted: None,
-        });
-        frame.timestamp_ms = frame.timestamp_ms.max(now);
+        self.advance();
+        self.report();
         Ok(())
     }
 
+    /// Hands the robot's requests to the PLC, which starts the moves they call for.
     fn write(&mut self) -> Result<(), DeviceError> {
+        if !self.connected {
+            return Err(DeviceError::NotConnected);
+        }
+        self.sequence_main();
+        self.sequence_charge();
         Ok(())
     }
 }
@@ -115,6 +236,7 @@ impl Connectable for VirtualContactorBank {
     fn is_connected(&self) -> bool {
         self.connected
     }
+    /// Drops the link only: the contactors and the PLC keep the state they are in.
     fn reset(&mut self) -> Result<(), DeviceError> {
         self.connected = false;
         Ok(())
@@ -132,19 +254,21 @@ impl ContactorPort for VirtualContactorBank {
         self.telemetry.as_ref()
     }
     fn set_desired_state(
-        &self,
+        &mut self,
         id: ContactorId,
-        _state: RequestableState,
+        state: RequestableState,
     ) -> Result<(), ContactorCommandError> {
-        if !self.ids.contains(&id) {
-            return Err(ContactorCommandError::UnknownId { id: id.to_string() });
+        let i = self.position(id)?;
+        if i == PRECHARGE {
+            return Err(ContactorCommandError::PortUnavailable {
+                reason: "the PLC drives the precharge relay".into(),
+            });
         }
-        Err(ContactorCommandError::PortUnavailable {
-            reason: "the virtual bank reports a fixed powered state".into(),
-        })
+        self.desired[i] = Some(state);
+        Ok(())
     }
-    fn desired_state(&self, _id: ContactorId) -> Option<RequestableState> {
-        None
+    fn desired_state(&self, id: ContactorId) -> Option<RequestableState> {
+        self.position(id).ok().and_then(|i| self.desired[i])
     }
 }
 
@@ -153,37 +277,148 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn connected_bank() -> VirtualContactorBank {
-        let mut b = VirtualContactorBank::new("contactor-v");
+    fn connected_bank(transition_cycles: u32) -> VirtualContactorBank {
+        let mut b = VirtualContactorBank::new("contactor-v", transition_cycles);
         b.connect(Duration::from_millis(1)).unwrap();
         b
     }
 
-    #[test]
-    fn each_read_publishes_a_valid_powered_frame() {
-        let mut b = connected_bank();
-        assert!(b.latest_telemetry().is_none(), "nothing read yet");
+    /// One device cycle: read, then write what was asked.
+    fn cycle(b: &mut VirtualContactorBank) -> [ContactorState; 3] {
         b.read().unwrap();
-        let first = b.latest_telemetry().unwrap().clone();
-        first.validate().unwrap();
-        first
+        let frame = b.latest_telemetry().unwrap();
+        frame.validate().unwrap();
+        frame
             .validate_for_capabilities(b.capabilities(), b.supported_ids())
             .unwrap();
-        let state = |id| first.snapshots.iter().find(|s| s.id == id).map(|s| s.state);
-        assert_eq!(state(ContactorId::Main), Some(ContactorState::Closed));
-        assert_eq!(state(ContactorId::Precharge), Some(ContactorState::Open));
-        assert_eq!(state(ContactorId::Charge), Some(ContactorState::Open));
+        let states = [MAIN, PRECHARGE, CHARGE].map(|i| frame.snapshots[i].state);
+        b.write().unwrap();
+        states
+    }
 
-        std::thread::sleep(Duration::from_millis(2));
-        b.read().unwrap();
-        assert!(b.latest_telemetry().unwrap().timestamp_ms > first.timestamp_ms);
+    /// Cycles until the main contactor reports `state`, checking every step is a
+    /// transition a real contactor makes; returns how many cycles it took.
+    fn main_reaches(b: &mut VirtualContactorBank, state: ContactorState) -> usize {
+        let mut last = cycle(b);
+        for n in 1..=20 {
+            if last[MAIN] == state {
+                return n;
+            }
+            let next = cycle(b);
+            for i in 0..3 {
+                assert!(
+                    last[i].allows_transition_to(next[i]),
+                    "{:?} -> {:?}",
+                    last[i],
+                    next[i]
+                );
+            }
+            last = next;
+        }
+        panic!("the main contactor never reached {state:?}");
     }
 
     #[test]
-    fn commands_are_refused() {
-        let b = connected_bank();
+    fn each_read_publishes_a_valid_powered_frame() {
+        let mut b = connected_bank(2);
+        assert!(b.latest_telemetry().is_none(), "nothing read yet");
+        let first_states = cycle(&mut b);
+        assert_eq!(
+            first_states,
+            [
+                ContactorState::Closed,
+                ContactorState::Open,
+                ContactorState::Open
+            ]
+        );
+        let first = b.latest_telemetry().unwrap().timestamp_ms;
+        std::thread::sleep(Duration::from_millis(2));
+        cycle(&mut b);
+        assert!(b.latest_telemetry().unwrap().timestamp_ms > first);
+    }
+
+    #[test]
+    fn a_cut_request_drops_the_main_contactor_out() {
+        let mut b = connected_bank(3);
+        cycle(&mut b);
+        b.set_desired_state(ContactorId::Main, RequestableState::Open)
+            .unwrap();
+        assert_eq!(main_reaches(&mut b, ContactorState::Opening), 2);
+        assert!(main_reaches(&mut b, ContactorState::Open) >= 3);
+        for _ in 0..5 {
+            assert_eq!(cycle(&mut b)[MAIN], ContactorState::Open, "stays cut");
+        }
+    }
+
+    #[test]
+    fn withdrawing_the_cut_precharges_and_closes_again() {
+        let mut b = connected_bank(3);
+        b.set_desired_state(ContactorId::Main, RequestableState::Open)
+            .unwrap();
+        main_reaches(&mut b, ContactorState::Open);
+
+        b.set_desired_state(ContactorId::Main, RequestableState::Closed)
+            .unwrap();
+        main_reaches(&mut b, ContactorState::PreCharging);
+        assert_eq!(
+            cycle(&mut b)[PRECHARGE],
+            ContactorState::Closed,
+            "the precharge relay conducts while the main contactor precharges"
+        );
+        main_reaches(&mut b, ContactorState::Closed);
+        assert_eq!(
+            b.latest_telemetry().unwrap().snapshots[PRECHARGE].state,
+            ContactorState::Opening,
+            "the relay drops out as the main contactor closes"
+        );
+        assert_eq!(cycle(&mut b)[PRECHARGE], ContactorState::Open);
+    }
+
+    #[test]
+    fn a_cut_during_the_precharge_abandons_it() {
+        let mut b = connected_bank(5);
+        b.set_desired_state(ContactorId::Main, RequestableState::Open)
+            .unwrap();
+        main_reaches(&mut b, ContactorState::Open);
+        b.set_desired_state(ContactorId::Main, RequestableState::Closed)
+            .unwrap();
+        main_reaches(&mut b, ContactorState::PreCharging);
+        b.set_desired_state(ContactorId::Main, RequestableState::Open)
+            .unwrap();
+        main_reaches(&mut b, ContactorState::Open);
+        cycle(&mut b);
+        for _ in 0..8 {
+            assert_eq!(cycle(&mut b), [ContactorState::Open; 3]);
+        }
+    }
+
+    #[test]
+    fn the_charge_contactor_follows_the_robot() {
+        let mut b = connected_bank(2);
+        cycle(&mut b);
+        b.set_desired_state(ContactorId::Charge, RequestableState::Closed)
+            .unwrap();
+        let mut closed = false;
+        for _ in 0..5 {
+            closed |= cycle(&mut b)[CHARGE] == ContactorState::Closed;
+        }
+        assert!(closed);
+        b.set_desired_state(ContactorId::Charge, RequestableState::Open)
+            .unwrap();
+        let mut states = Vec::new();
+        for _ in 0..5 {
+            states.push(cycle(&mut b)[CHARGE]);
+        }
+        assert!(states.contains(&ContactorState::Opening), "{states:?}");
+        assert_eq!(states.last(), Some(&ContactorState::Open));
+        assert_eq!(cycle(&mut b)[MAIN], ContactorState::Closed);
+    }
+
+    #[test]
+    fn the_precharge_relay_is_not_commanded_and_unknown_ids_are_refused() {
+        let mut b = connected_bank(2);
         assert!(matches!(
-            b.set_desired_state(ContactorId::Main, RequestableState::Open),
+            b.set_desired_state(ContactorId::Precharge, RequestableState::Closed),
             Err(ContactorCommandError::PortUnavailable { .. })
         ));
         assert!(matches!(
@@ -195,7 +430,7 @@ mod tests {
 
     #[test]
     fn a_disconnected_bank_fails_its_cycle() {
-        let mut b = VirtualContactorBank::new("contactor-v");
+        let mut b = VirtualContactorBank::new("contactor-v", 2);
         assert_eq!(b.read().unwrap_err(), DeviceError::NotConnected);
     }
 }

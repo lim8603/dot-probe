@@ -4,12 +4,10 @@
 //!
 //! Mirrors the BMS stub pattern: telemetry is injected externally via
 //! `&mut self` methods ([`set_telemetry`](StubContactorBank::set_telemetry),
-//! [`try_set_telemetry`](StubContactorBank::try_set_telemetry)) while the
+//! [`try_set_telemetry`](StubContactorBank::try_set_telemetry)), and the
 //! trait-level command API
-//! ([`set_desired_state`](ContactorPort::set_desired_state)) uses interior
-//! mutability (`Mutex`) to satisfy the `&self` trait signature.
-//! Consumers treat the stub as a `Box<dyn ContactorPort>`; the mutex
-//! boundary is hidden from them.
+//! ([`set_desired_state`](ContactorPort::set_desired_state)) records the
+//! desired state for round-trip checks.
 //!
 //! # Scope
 //!
@@ -22,7 +20,6 @@
 //! telemetry for scenario setup.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use thiserror::Error;
 
@@ -63,11 +60,6 @@ pub struct StubContactorBank {
     rate_hz: f64,
     telemetry: Option<ContactorTelemetry>,
     health: SensorHealth,
-    command_state: Mutex<CommandState>,
-}
-
-#[derive(Debug, Default)]
-struct CommandState {
     desired: HashMap<ContactorId, RequestableState>,
 }
 
@@ -88,7 +80,7 @@ impl StubContactorBank {
             rate_hz,
             telemetry: None,
             health: SensorHealth::ok(0),
-            command_state: Mutex::new(CommandState::default()),
+            desired: HashMap::new(),
         }
     }
 
@@ -164,9 +156,7 @@ impl StubContactorBank {
     /// a device disconnection / driver reset.
     pub fn clear(&mut self) {
         self.telemetry = None;
-        if let Ok(mut s) = self.command_state.lock() {
-            s.desired.clear();
-        }
+        self.desired.clear();
     }
 
     /// Force one contactor into [`ContactorState::Welded`] in the cached
@@ -277,10 +267,6 @@ impl DeviceInfo for StubContactorBank {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "simulation stub: a poisoned mutex means another thread panicked holding it, and the port methods here are infallible or return domain errors that do not describe a poisoned lock. Real device drivers get no such allowance — that is the point of the gate."
-)]
 impl ContactorPort for StubContactorBank {
     fn capabilities(&self) -> ContactorCapability {
         self.capabilities
@@ -295,7 +281,7 @@ impl ContactorPort for StubContactorBank {
     }
 
     fn set_desired_state(
-        &self,
+        &mut self,
         id: ContactorId,
         state: RequestableState,
     ) -> Result<(), ContactorCommandError> {
@@ -304,11 +290,7 @@ impl ContactorPort for StubContactorBank {
                 id: format!("{id}"),
             });
         }
-        self.command_state
-            .lock()
-            .expect("StubContactorBank command_state mutex poisoned")
-            .desired
-            .insert(id, state);
+        self.desired.insert(id, state);
         Ok(())
     }
 
@@ -316,15 +298,10 @@ impl ContactorPort for StubContactorBank {
         if !self.supported_ids.contains(&id) {
             return None;
         }
-        self.command_state
-            .lock()
-            .expect("StubContactorBank command_state mutex poisoned")
-            .desired
-            .get(&id)
-            .copied()
+        self.desired.get(&id).copied()
     }
 
-    fn reset_bank(&self) -> Result<(), ContactorCommandError> {
+    fn reset_bank(&mut self) -> Result<(), ContactorCommandError> {
         if !self
             .capabilities
             .contains(ContactorCapability::REMOTE_RESET)
@@ -333,11 +310,7 @@ impl ContactorPort for StubContactorBank {
                 capability: "REMOTE_RESET",
             });
         }
-        self.command_state
-            .lock()
-            .expect("StubContactorBank command_state mutex poisoned")
-            .desired
-            .clear();
+        self.desired.clear();
         Ok(())
     }
 }

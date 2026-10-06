@@ -319,8 +319,9 @@ impl RobotProcess {
     }
 
     /// Runs a contactor controller on its own thread, publishing each frame to the
-    /// safety thread, which raises `CONTACTOR_CONTROLLER_COMM_LOSS` when the controller
-    /// stays silent for [`DEVICE_STALE_MS`]. Returns the device's index.
+    /// safety thread and asking the PLC to cut the main contactor while safety demands
+    /// a full stop. The safety thread raises `CONTACTOR_CONTROLLER_COMM_LOSS` when the
+    /// controller stays silent for [`DEVICE_STALE_MS`]. Returns the device's index.
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached or
@@ -352,17 +353,26 @@ impl RobotProcess {
         S: BusSlave + ContactorPort + Send + 'static,
     {
         let publish = self.contactor_publisher()?;
-        Ok(SlaveBinding::new(
+        let inputs = self.safety_inputs()?;
+        let shutdown = self.shutdown.clone();
+        // Inputs it cannot trust are not published, but the cut request does not come
+        // from them and is still staged.
+        Ok(SlaveBinding::holding(
             index,
             codes::CONTACTOR_CONTROLLER_COMM_LOSS,
             slave,
             publish,
+            move |controller: &mut S| {
+                crate::contactor_binding::command(controller, &inputs, &shutdown);
+            },
         ))
     }
 
     fn contactor_publisher<D: ContactorPort>(
         &mut self,
-    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
+    ) -> Result<impl FnMut(&mut D) + Send + Sync + 'static, RuntimeError> {
+        let inputs = self.safety_inputs()?;
+        let shutdown = self.shutdown.clone();
         let mut feed = self.contactor_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a contactor controller is already attached".into())
         })?;
@@ -370,6 +380,7 @@ impl RobotProcess {
             if let Some(frame) = controller.latest_telemetry() {
                 feed.publish(probe_robot::snapshot::ContactorBankStatus::from(frame));
             }
+            crate::contactor_binding::command(controller, &inputs, &shutdown);
         })
     }
 
@@ -2155,6 +2166,207 @@ mod tests {
             .unwrap();
         assert!(speed_until(&process, |v| v > 0.1).await, "moves on");
         assert_eq!(releases.load(Relaxed), 2);
+        process.shutdown().await.unwrap();
+    }
+
+    /// A contactor bank whose main contactor a PLC drops out (`Opening`, then `Open`)
+    /// while the robot asks for a cut, and closes again once it no longer does. `cuts`
+    /// counts the writes that began dropping a closed contactor out; `closed` is whether
+    /// it conducts.
+    struct TestPlc {
+        inner: probe_device::contactor::StubContactorBank,
+        main: probe_device::contactor::ContactorState,
+        cuts: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        stamp_ms: u64,
+        connected: bool,
+    }
+
+    impl TestPlc {
+        const IDS: [probe_device::contactor::ContactorId; 1] =
+            [probe_device::contactor::ContactorId::Main];
+
+        fn new() -> Self {
+            use probe_device::contactor::{ContactorCapability, ContactorState, StubContactorBank};
+            let mut plc = Self {
+                inner: StubContactorBank::new(
+                    "contactor",
+                    ContactorCapability::empty(),
+                    Self::IDS.to_vec(),
+                    50.0,
+                ),
+                main: ContactorState::Closed,
+                cuts: std::sync::Arc::default(),
+                closed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                stamp_ms: 0,
+                connected: false,
+            };
+            plc.report();
+            plc
+        }
+
+        fn report(&mut self) {
+            use probe_device::contactor::{ContactorCapability, StubContactorBank};
+            self.stamp_ms += 1;
+            let mut frame = StubContactorBank::idle_frame(
+                ContactorCapability::empty(),
+                &Self::IDS,
+                self.stamp_ms,
+            );
+            frame.snapshots[0].state = self.main;
+            self.inner.try_set_telemetry(frame).unwrap();
+            self.closed.store(
+                self.main.is_conducting(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+
+    impl DeviceInfo for TestPlc {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestPlc {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            use probe_device::contactor::{ContactorId, ContactorState, RequestableState};
+            let cut = self.inner.desired_state(ContactorId::Main) == Some(RequestableState::Open);
+            self.main = match (self.main, cut) {
+                (ContactorState::Closed, true) => {
+                    self.cuts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    ContactorState::Opening
+                }
+                (ContactorState::Opening, _) => ContactorState::Open,
+                (ContactorState::Open, false) => ContactorState::Closed,
+                (state, _) => state,
+            };
+            self.report();
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestPlc {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl ContactorPort for TestPlc {
+        fn capabilities(&self) -> probe_device::contactor::ContactorCapability {
+            self.inner.capabilities()
+        }
+        fn supported_ids(&self) -> &[probe_device::contactor::ContactorId] {
+            self.inner.supported_ids()
+        }
+        fn latest_telemetry(&self) -> Option<&probe_device::contactor::ContactorTelemetry> {
+            self.inner.latest_telemetry()
+        }
+        fn set_desired_state(
+            &mut self,
+            id: probe_device::contactor::ContactorId,
+            state: probe_device::contactor::RequestableState,
+        ) -> Result<(), probe_device::contactor::ContactorCommandError> {
+            self.inner.set_desired_state(id, state)
+        }
+        fn desired_state(
+            &self,
+            id: probe_device::contactor::ContactorId,
+        ) -> Option<probe_device::contactor::RequestableState> {
+            self.inner.desired_state(id)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_stop_cuts_the_main_contactor_until_a_reset_clears_its_cause() {
+        use probe_robot::alarm::codes;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = spawn_plain();
+        let (scanner, breach) = TestScanner::new(ProtectiveStopCapability::E_STOP);
+        process
+            .attach_safety_scanner(scanner, scanner_task())
+            .unwrap();
+        let plc = TestPlc::new();
+        let (cuts, closed) = (plc.cuts.clone(), plc.closed.clone());
+        let task = DeviceTaskConfig {
+            device_id: "contactor".into(),
+            ..bms_task()
+        };
+        process.attach_contactor(plc, task).unwrap();
+
+        // Powered and nothing standing: no cut, not even while the loop starts.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(cuts.load(Relaxed), 0, "no cut at start-up");
+        assert!(closed.load(Relaxed));
+        assert!(
+            !process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(codes::CONTACTOR_MAIN_OPEN)
+        );
+
+        // The robot's own E-Stop button is pressed: the PLC is asked for the cut, and
+        // the open contactor is raised.
+        breach.estop.store(true, Relaxed);
+        assert!(
+            until(|| !closed.load(Relaxed)).await,
+            "the cut reaches the PLC"
+        );
+        assert!(alarms_until(&process, |a| a.contains(codes::CONTACTOR_MAIN_OPEN)).await);
+
+        // Reset while the button is still pressed: the cut is never withdrawn.
+        for _ in 0..5 {
+            process
+                .send_command(ControlCommand::ClearEmergencyStop { through: None })
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            assert!(!closed.load(Relaxed), "still cut");
+        }
+        assert_eq!(cuts.load(Relaxed), 1, "never closed again in between");
+
+        // The cause is gone and a person resets: the PLC closes it and the alarm clears.
+        breach.estop.store(false, Relaxed);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        process
+            .send_command(ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        assert!(until(|| closed.load(Relaxed)).await, "closed again");
+        assert!(alarms_until(&process, |a| !a.contains(codes::CONTACTOR_MAIN_OPEN)).await);
+
+        // With nothing standing, a reset cuts nothing.
+        for _ in 0..5 {
+            process
+                .send_command(ControlCommand::ClearEmergencyStop { through: None })
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        }
+        assert_eq!(cuts.load(Relaxed), 1);
+        assert!(closed.load(Relaxed));
         process.shutdown().await.unwrap();
     }
 

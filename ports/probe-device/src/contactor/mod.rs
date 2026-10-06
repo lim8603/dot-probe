@@ -1031,7 +1031,7 @@ mod tests {
 
     #[test]
     fn stub_set_desired_state_records_and_reads_back() {
-        let stub = make_full_stub();
+        let mut stub = make_full_stub();
         assert!(stub.desired_state(ContactorId::Main).is_none());
         stub.set_desired_state(ContactorId::Main, RequestableState::Closed)
             .unwrap();
@@ -1043,7 +1043,7 @@ mod tests {
 
     #[test]
     fn stub_set_desired_state_is_idempotent() {
-        let stub = make_full_stub();
+        let mut stub = make_full_stub();
         for _ in 0..5 {
             stub.set_desired_state(ContactorId::Main, RequestableState::Closed)
                 .unwrap();
@@ -1056,7 +1056,7 @@ mod tests {
 
     #[test]
     fn stub_set_desired_state_rejects_unknown_id() {
-        let stub = StubContactorBank::new("bank", full_caps(), vec![ContactorId::Main], 10.0);
+        let mut stub = StubContactorBank::new("bank", full_caps(), vec![ContactorId::Main], 10.0);
         assert!(matches!(
             stub.set_desired_state(ContactorId::Charge, RequestableState::Closed),
             Err(ContactorCommandError::UnknownId { .. })
@@ -1074,7 +1074,7 @@ mod tests {
     #[test]
     fn stub_reset_bank_errors_when_capability_missing() {
         let caps = full_caps() - ContactorCapability::REMOTE_RESET;
-        let stub = StubContactorBank::new("bank", caps, full_supported_ids().to_vec(), 10.0);
+        let mut stub = StubContactorBank::new("bank", caps, full_supported_ids().to_vec(), 10.0);
         assert!(matches!(
             stub.reset_bank(),
             Err(ContactorCommandError::CapabilityMissing {
@@ -1085,7 +1085,7 @@ mod tests {
 
     #[test]
     fn stub_reset_bank_clears_desired_when_capability_declared() {
-        let stub = make_full_stub();
+        let mut stub = make_full_stub();
         stub.set_desired_state(ContactorId::Main, RequestableState::Closed)
             .unwrap();
         stub.set_desired_state(ContactorId::Charge, RequestableState::Open)
@@ -1111,7 +1111,7 @@ mod tests {
     #[test]
     fn dyn_port_dispatches_command_to_underlying_stub() {
         let stub = make_full_stub();
-        let port: Box<dyn ContactorPort> = Box::new(stub);
+        let mut port: Box<dyn ContactorPort> = Box::new(stub);
         port.set_desired_state(ContactorId::Main, RequestableState::Closed)
             .unwrap();
         assert_eq!(
@@ -1151,7 +1151,7 @@ mod tests {
                 None
             }
             fn set_desired_state(
-                &self,
+                &mut self,
                 _id: ContactorId,
                 _state: RequestableState,
             ) -> Result<(), ContactorCommandError> {
@@ -1162,7 +1162,7 @@ mod tests {
             }
         }
 
-        let port: Box<dyn ContactorPort> = Box::new(MinimalPort {
+        let mut port: Box<dyn ContactorPort> = Box::new(MinimalPort {
             name: "min".to_string(),
         });
         assert!(matches!(
