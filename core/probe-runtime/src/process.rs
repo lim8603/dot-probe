@@ -842,6 +842,13 @@ impl RobotProcess {
         !self.shutdown.is_triggered()
     }
 
+    /// A view of whether the process still runs, for a host to watch after the process
+    /// has moved into [`shutdown`](Self::shutdown) or while it awaits something else.
+    #[must_use]
+    pub fn liveness(&self) -> crate::thread::Liveness {
+        crate::thread::Liveness::new(self.shutdown.clone())
+    }
+
     /// Trigger graceful shutdown and wait for all threads to finish.
     ///
     /// # Errors

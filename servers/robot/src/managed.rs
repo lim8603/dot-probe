@@ -20,6 +20,7 @@ use probe_robot::alarm::codes::{ESTOP_REQUESTED, INTERLOCK_ESTOP_INPUT, STOP_LAT
 use probe_robot::types::AlarmGrade;
 use probe_robot::{ActiveAlarms, AlarmCode, AlarmTable, RobotFaultState, RobotRunState};
 use probe_runtime::control_thread::{DutySample, MotionSample};
+use probe_runtime::thread::Liveness;
 use probe_runtime::{RuntimeMode, SharedRuntimeMode};
 use tokio::sync::watch;
 use tonic::{Request, Response, Status};
@@ -118,6 +119,9 @@ pub struct RobotSnapshot {
     pub critical: Option<&'static str>,
     /// Each attachment's id and mode.
     pub attachments: Vec<(String, RuntimeMode)>,
+    /// The runtime's threads still run. False once they stopped, on a stop asked for
+    /// or on their own; the values above are then the last ones they published.
+    pub running: bool,
 }
 
 /// Where the surface reads the robot from: the live process, or a fixed snapshot in tests.
@@ -133,6 +137,7 @@ pub struct LiveRobot {
     alarms: watch::Receiver<ActiveAlarms>,
     table: AlarmTable,
     attachments: Vec<(String, SharedRuntimeMode)>,
+    liveness: Liveness,
 }
 
 impl LiveRobot {
@@ -143,6 +148,7 @@ impl LiveRobot {
         alarms: watch::Receiver<ActiveAlarms>,
         table: AlarmTable,
         attachments: Vec<(String, SharedRuntimeMode)>,
+        liveness: Liveness,
     ) -> Self {
         Self {
             duty,
@@ -150,6 +156,7 @@ impl LiveRobot {
             alarms,
             table,
             attachments,
+            liveness,
         }
     }
 }
@@ -174,6 +181,7 @@ impl SafetySource for LiveRobot {
                 .iter()
                 .map(|(id, mode)| (id.clone(), mode.get()))
                 .collect(),
+            running: self.liveness.is_running(),
         }
     }
 }
@@ -357,22 +365,26 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
         }))
     }
 
-    /// Ready once the runtime has left start-up, until a stop is asked for. `detail`
-    /// names the run state.
+    /// Ready once the runtime has left start-up, until a stop is asked for or the
+    /// runtime stops on its own. `detail` names the run state, or why it is not ready:
+    /// a runtime that stopped on its own still answers here until the process exits,
+    /// and must not look like a running robot meanwhile.
     async fn alive(
         &self,
         request: Request<pb::AliveQuery>,
     ) -> Result<Response<pb::AliveReply>, Status> {
-        let run = self.source.snapshot().duty.run;
+        let robot = self.source.snapshot();
         let stopping = self.shutdown.is_requested();
         Ok(Response::new(pb::AliveReply {
             request_id: request.into_inner().request_id,
-            ready: run != RobotRunState::Initializing && !stopping,
+            ready: robot.duty.run != RobotRunState::Initializing && !stopping && robot.running,
             version: self.version.clone(),
             detail: if stopping {
                 "stopping".to_owned()
+            } else if !robot.running {
+                "runtime stopped".to_owned()
             } else {
-                run.to_string()
+                robot.duty.run.to_string()
             },
         }))
     }
@@ -432,6 +444,7 @@ mod tests {
             estop: None,
             critical: None,
             attachments: vec![("lift".to_owned(), RuntimeMode::Idle)],
+            running: true,
         }
     }
 
@@ -563,6 +576,7 @@ mod tests {
             watch::channel(alarms).1,
             AlarmTable::catalog(),
             vec![("lift".to_owned(), mode)],
+            Liveness::new(probe_runtime::thread::ShutdownSignal::new()),
         );
         let snapshot = robot.snapshot();
         assert_eq!(snapshot.estop, Some("INTERLOCK_ESTOP_INPUT"));
@@ -572,15 +586,20 @@ mod tests {
             vec![("lift".to_owned(), RuntimeMode::Idle)]
         );
 
+        let threads = probe_runtime::thread::ShutdownSignal::new();
         let quiet = LiveRobot::new(
             watch::channel(idle().duty).1,
             watch::channel(MotionSample::REST).1,
             watch::channel(ActiveAlarms::NONE).1,
             AlarmTable::catalog(),
             Vec::new(),
+            Liveness::new(threads.clone()),
         );
         assert_eq!(quiet.snapshot().estop, None);
         assert_eq!(quiet.snapshot().critical, None);
+        assert!(quiet.snapshot().running);
+        threads.trigger();
+        assert!(!quiet.snapshot().running, "the threads stopped");
     }
 
     #[tokio::test]
@@ -637,6 +656,15 @@ mod tests {
         let reply = surface.alive(ask()).await.unwrap().into_inner();
         assert!(!reply.ready);
         assert_eq!(reply.detail, "stopping");
+
+        // The runtime stopped on its own, with nobody asking: not ready either.
+        let (stopped, _) = self::surface(RobotSnapshot {
+            running: false,
+            ..idle()
+        });
+        let reply = stopped.alive(ask()).await.unwrap().into_inner();
+        assert!(!reply.ready);
+        assert_eq!(reply.detail, "runtime stopped");
     }
 
     #[tokio::test]
