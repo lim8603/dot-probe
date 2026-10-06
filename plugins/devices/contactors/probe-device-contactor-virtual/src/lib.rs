@@ -50,8 +50,10 @@ pub struct VirtualContactorBank {
     /// What the robot last asked for the main and the charge contactor.
     desired: [Option<RequestableState>; 3],
     transition_cycles: u32,
-    /// Kept and changed in place on every read; `None` before the first.
-    telemetry: Option<ContactorTelemetry>,
+    /// Built with the bank and changed in place on every read, so a device cycle does
+    /// not allocate; published from the first read on.
+    telemetry: ContactorTelemetry,
+    published: bool,
     epoch: std::time::Instant,
     connected: bool,
 }
@@ -68,7 +70,26 @@ impl VirtualContactorBank {
             moves: [None; 3],
             desired: [None; 3],
             transition_cycles: transition_cycles.max(1),
-            telemetry: None,
+            telemetry: ContactorTelemetry {
+                timestamp_ms: 0,
+                snapshots: BANK
+                    .iter()
+                    .map(|&(id, state)| ContactorSnapshot {
+                        id,
+                        state,
+                        coil_current_ma: None,
+                        coil_temperature_c: None,
+                        aux_feedback_matches: None,
+                        cycle_count: None,
+                        last_transition_result: None,
+                    })
+                    .collect(),
+                protection_flags: ContactorProtectionFlags::empty(),
+                controller_temperature_c: None,
+                controller_supply_voltage_v: None,
+                estop_asserted: None,
+            },
+            published: false,
             epoch: std::time::Instant::now(),
             connected: false,
         }
@@ -150,25 +171,7 @@ impl VirtualContactorBank {
         // Lossless: u64 milliseconds outlast any uptime.
         #[allow(clippy::cast_possible_truncation)]
         let now = self.epoch.elapsed().as_millis() as u64;
-        let frame = self.telemetry.get_or_insert_with(|| ContactorTelemetry {
-            timestamp_ms: 0,
-            snapshots: BANK
-                .iter()
-                .map(|&(id, state)| ContactorSnapshot {
-                    id,
-                    state,
-                    coil_current_ma: None,
-                    coil_temperature_c: None,
-                    aux_feedback_matches: None,
-                    cycle_count: None,
-                    last_transition_result: None,
-                })
-                .collect(),
-            protection_flags: ContactorProtectionFlags::empty(),
-            controller_temperature_c: None,
-            controller_supply_voltage_v: None,
-            estop_asserted: None,
-        });
+        let frame = &mut self.telemetry;
         for (i, snapshot) in frame.snapshots.iter_mut().enumerate() {
             if snapshot.state != self.states[i] || self.moves[i].is_some() {
                 snapshot.last_transition_result = Some(if self.moves[i].is_some() {
@@ -180,6 +183,7 @@ impl VirtualContactorBank {
             snapshot.state = self.states[i];
         }
         frame.timestamp_ms = frame.timestamp_ms.max(now);
+        self.published = true;
     }
 }
 
@@ -251,7 +255,7 @@ impl ContactorPort for VirtualContactorBank {
         &self.ids
     }
     fn latest_telemetry(&self) -> Option<&ContactorTelemetry> {
-        self.telemetry.as_ref()
+        self.published.then_some(&self.telemetry)
     }
     fn set_desired_state(
         &mut self,
