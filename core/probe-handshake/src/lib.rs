@@ -16,12 +16,14 @@
 
 pub mod executor;
 pub mod plan;
+pub mod sim;
 
 pub use executor::{
     ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order, Outputs, Payload,
     Phase, Progress, Report, TransferCommand,
 };
 pub use plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
+pub use sim::{Scenario, SimEquipment};
 
 #[cfg(test)]
 mod tests;

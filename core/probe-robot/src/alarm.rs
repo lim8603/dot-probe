@@ -275,6 +275,17 @@ catalog! {
     /// Stale indicator data: the robot cannot give the start warning, so it does not
     /// start.
     INDICATOR_COMM_LOSS = Danger, Communication;
+    /// A protocol handshake with equipment failed before the payload moved, or after it
+    /// arrived: the task ended and its failure went up. Raised by the handshake's owner
+    /// and cleared when the next task starts. See ADR-085.
+    PIO_TIMEOUT = Warning, Payload;
+    /// The payload was moving when the handshake failed: a step timed out, the
+    /// equipment raised its error, or the PIO link dropped. An emergency stop that a
+    /// person resets. See ADR-085.
+    PIO_TRANSFER_FAULT = Emergency, Payload;
+    /// Stale PIO-module data: no handshake can run. While a payload moves, the transfer
+    /// fault rises with it.
+    PIO_DEVICE_COMM_LOSS = Warning, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

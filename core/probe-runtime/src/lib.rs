@@ -40,6 +40,7 @@ pub mod exchange;
 pub mod fieldbus;
 pub mod joystick_thread;
 pub mod maintenance;
+pub mod pio_binding;
 pub mod process;
 pub mod realtime;
 pub mod recording;
