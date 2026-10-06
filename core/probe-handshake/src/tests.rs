@@ -11,6 +11,7 @@ use crate::executor::{
     Progress, Report, TransferCommand,
 };
 use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
+use crate::sim::{Scenario, SimEquipment};
 
 // Robot → equipment.
 const VALID: u8 = 1 << 1;
@@ -638,4 +639,153 @@ fn plans_without_steps_or_with_an_unpickable_branch_are_refused() {
     let mut plan = receive_plan(0);
     plan.steps.clear();
     assert_eq!(Executor::new(plan, 0).unwrap_err(), PlanError::NoSteps);
+}
+
+// ── Against the plan's own simulated equipment ─────────────────────────
+
+/// Runs `plan` against [`SimEquipment`] with a robot whose drive takes two cycles
+/// and whose transfer device moves the payload in four; returns the events, the
+/// last outputs and whether the payload ended on the equipment.
+fn run_sim(plan: &Plan, scenario: Scenario) -> (Vec<Event>, Outputs, bool) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let material = Arc::new(AtomicBool::new(plan.direction == Direction::Receive));
+    let mut equipment = SimEquipment::new(plan, material.clone()).with_scenario(scenario);
+    let mut ex = Executor::new(plan.clone(), 0).unwrap();
+    let mut events = Vec::new();
+    let (mut drive_report, mut transfer_report) = (None, None);
+    // (order id, cycles left)
+    let mut drive_left: Option<(u32, u32)> = None;
+    let mut moving: Option<(u32, u32)> = None;
+    let (mut drive_seen, mut transfer_seen) = (0, 0);
+    let mut lines = 0;
+    let mut now = 0;
+    loop {
+        let pio = Some(match equipment.respond(lines) {
+            Some(bits) => PioSample {
+                inputs: bits,
+                link: PioLink::Connected,
+            },
+            None => PioSample {
+                inputs: 0,
+                link: PioLink::Connecting,
+            },
+        });
+        let inputs = Inputs {
+            now_ms: now,
+            pio,
+            own_load: Some(!material.load(Ordering::Acquire)),
+            drive: drive_report,
+            transfer: transfer_report,
+            emergency_stop: false,
+        };
+        let out = ex.step(&inputs, &mut events);
+        if ex.is_over() || now > HOUR {
+            return (events, out, material.load(Ordering::Acquire));
+        }
+        lines = if out.peer.is_some() { out.lines } else { 0 };
+        if let Some(order) = out.drive
+            && order.id != drive_seen
+        {
+            drive_seen = order.id;
+            drive_left = Some((order.id, 2));
+        }
+        if let Some(order) = out.transfer
+            && order.id != transfer_seen
+        {
+            transfer_seen = order.id;
+            if order.kind == TransferCommand::Run {
+                moving = Some((order.id, 4));
+            }
+            transfer_report = Some(Report {
+                id: order.id,
+                progress: if order.kind == TransferCommand::Run {
+                    Progress::Running
+                } else {
+                    Progress::Done
+                },
+            });
+        }
+        now += TICK_MS;
+        if let Some((id, left)) = drive_left {
+            let progress = if left == 0 {
+                drive_left = None;
+                Progress::Done
+            } else {
+                drive_left = Some((id, left - 1));
+                Progress::Running
+            };
+            drive_report = Some(Report { id, progress });
+        }
+        if let Some((id, left)) = moving {
+            if left == 2 {
+                let on = material.load(Ordering::Acquire);
+                material.store(!on, Ordering::Release);
+            }
+            if left == 0 {
+                moving = None;
+                transfer_report = Some(Report {
+                    id,
+                    progress: Progress::Done,
+                });
+            } else {
+                moving = Some((id, left - 1));
+            }
+        }
+    }
+}
+
+fn finished(events: &[Event]) -> Option<Result<(), Failure>> {
+    events.iter().find_map(|e| match e {
+        Event::Finished(r) => Some(*r),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_standard_protocols_run_to_the_end_against_their_simulated_equipment() {
+    let (events, out, on_equipment) = run_sim(&receive_plan(0), Scenario::Normal);
+    assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
+    assert!(!on_equipment, "the payload is on the robot");
+    assert_eq!(out.peer, None);
+
+    let (events, _, on_equipment) = run_sim(&deliver_plan(), Scenario::Normal);
+    assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
+    assert!(on_equipment, "the payload is on the equipment");
+}
+
+#[test]
+fn simulated_equipment_that_stalls_errs_or_falls_silent_fails_the_handshake_its_way() {
+    // Never ready: the robot waits in step 2 and fails before docking, no retry.
+    let (events, ..) = run_sim(&receive_plan(1), Scenario::StallAt(2));
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!((failure.step, failure.phase), (2, Phase::Before));
+    assert_eq!(failure.retries_used, 0);
+
+    // Never declares the transfer done: the payload had moved, so an emergency.
+    let (events, out, _) = run_sim(&receive_plan(1), Scenario::StallAt(6));
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!((failure.step, failure.phase), (6, Phase::During));
+    assert!(events.iter().any(|e| matches!(e, Event::TransferFault(_))));
+    assert!(out.transferring);
+
+    // Its error once the robot is ready to receive: no retry.
+    let (events, ..) = run_sim(&receive_plan(1), Scenario::ErrorAt(4));
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::Interlock);
+    assert_eq!(failure.retries_used, 0);
+
+    // Out of reach at the contact node.
+    let (events, ..) = run_sim(&receive_plan(1), Scenario::Silent);
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!((failure.step, failure.cause), (0, Cause::NoSignal));
+}
+
+#[test]
+fn simulated_equipment_with_inverted_lines_keeps_the_protocol() {
+    let mut plan = receive_plan(0);
+    plan.active_low = true;
+    let (events, ..) = run_sim(&plan, Scenario::Normal);
+    assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
 }
