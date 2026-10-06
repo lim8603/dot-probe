@@ -1254,6 +1254,78 @@ async fn promotion_takes_the_displaced_live_fleet() {
     assert_eq!(status, StatusCode::OK, "{saved}");
 }
 
+/// A promotion waits for the fleet-install lock before it locks the live row it
+/// displaces: a fleet save holds that lock and then writes the live row, so the
+/// other order deadlocks the two and one of them fails.
+#[tokio::test]
+async fn a_promotion_and_a_fleet_save_on_the_displaced_live_do_not_deadlock() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, _) = seed_fleet(&fx, "fleet-main").await;
+    let (sim_fleet, _) = seed_fleet(&fx, "fleet-sim").await;
+    let live = created(&fx, body(map_id, sims, Some(main_fleet), None)).await;
+    let live = promote(&fx, &live).await;
+    let draft = clone(&fx, &live).await;
+    let (status, saved) = refleet(&fx, &draft, Some(sim_fleet), None).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    common::make_assemblable(&fx.pool, &id_of(&draft)).await;
+
+    // The save's first half: the lock, held while the promotion starts.
+    let mut save = fx.pool.begin().await.expect("begin");
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *save)
+        .await
+        .expect("pid");
+    probe_solution_server::solution_fleets::lock(&mut save)
+        .await
+        .expect("lock");
+    let uri = format!("/api/v1/solutions/{}/promote", id_of(&draft));
+    let promotion = send(
+        &fx.app,
+        "POST",
+        &uri,
+        Some(json!({ "force_approved": true, "force_reason": "fleet rules under test" })),
+    );
+    let rest_of_save = async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity
+                     WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'
+                       AND $1 = ANY(pg_blocking_pids(pid))",
+                )
+                .bind(holder)
+                .fetch_one(&fx.pool)
+                .await
+                .expect("read waiters");
+                if waiting > 0 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the promotion waits for the lock");
+
+        // The save's second half: the live row.
+        sqlx::query("SET LOCAL lock_timeout = '5s'")
+            .execute(&mut *save)
+            .await
+            .expect("lock timeout");
+        sqlx::query("UPDATE solutions SET updated_at = now() WHERE id = $1::uuid")
+            .bind(id_of(&live))
+            .execute(&mut *save)
+            .await
+            .expect("the save writes the live row while the promotion waits");
+        save.commit().await.expect("commit");
+    };
+
+    let ((status, outcome), ()) = tokio::join!(promotion, rest_of_save);
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    assert_eq!(outcome["promoted"], true, "body = {outcome}");
+}
+
 /// Rule 7: restoring a retired solution is a promotion like any other — it takes
 /// the fleet the live solution runs on now, not the one on its own record.
 #[tokio::test]

@@ -2536,6 +2536,11 @@ async fn promote(
     let passes = checks.passes();
 
     let mut tx = state.pool.begin().await?;
+    // Before any row lock: every fleet save, start and delete takes this lock
+    // first and then writes solution rows, so a promotion holding the displaced
+    // live row (or, through the gate row's key, its own) while waiting for it
+    // would deadlock with them.
+    crate::solution_fleets::lock(&mut tx).await?;
     let gate = insert_gate(&mut *tx, id, &checks, passes).await?;
     if !passes {
         // Keep the failed attempt on record, but no transition happens.
@@ -2646,8 +2651,8 @@ async fn refuse_while_live_runs(
 }
 
 /// The live switch (ADR-020): retire the map's current live solution (if
-/// any), then set `current` live. Runs inside the caller's transaction; the
-/// partial unique index backstops races.
+/// any), then set `current` live. Runs inside the caller's transaction, which
+/// already holds the fleet-install lock; the partial unique index backstops races.
 ///
 /// The live fleet belongs to the background, so `current` takes the fleet installs
 /// of the solution it displaces and drops the ones it simulated on; the pair record
@@ -2663,7 +2668,6 @@ async fn switch_live(
     world_pack_hash: &str,
 ) -> ApiResult<Solution> {
     refuse_while_live_runs(tx, current).await?;
-    crate::solution_fleets::lock(tx).await?;
     let displaced_row: Option<(Uuid, String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "UPDATE solutions SET lifecycle = 'retired', version = version + 1, updated_at = now()
          WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2
