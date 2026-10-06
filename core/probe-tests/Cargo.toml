@@ -30,6 +30,7 @@ probe-device-contactor-virtual = { path = "../../plugins/devices/contactors/prob
 probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual" }
 probe-device-operating-switch-virtual = { path = "../../plugins/devices/switches/probe-device-operating-switch-virtual" }
 probe-device-indicator-virtual = { path = "../../plugins/devices/indicators/probe-device-indicator-virtual" }
+probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual" }
 probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual" }
 probe-maintenance-sqlite = { path = "../../plugins/adapters/maintenance/probe-maintenance-sqlite" }
 serde_json.workspace = true
