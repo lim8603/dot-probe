@@ -735,7 +735,7 @@ situations = ["forward"]
 
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_virtual_contactor_bank_is_watched_and_graded_healthy() {
+    async fn the_virtual_contactor_bank_is_watched_and_its_plc_cuts_on_a_full_stop() {
         use probe_robot::alarm::codes;
 
         let cfg = model(CONTACTOR, None);
@@ -756,6 +756,34 @@ situations = ["forward"]
         ] {
             assert!(!alarms.contains(code), "{code:?}");
         }
+
+        // A full stop asks the bank's PLC for the cut; a reset that clears it lets the
+        // PLC precharge and close the contactor again.
+        let main_open_until = async |process: &RobotProcess, open: bool| {
+            for _ in 0..100 {
+                if process
+                    .async_handle
+                    .alarms_rx
+                    .borrow()
+                    .contains(codes::CONTACTOR_MAIN_OPEN)
+                    == open
+                {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            false
+        };
+        process
+            .send_command(probe_runtime::ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(main_open_until(&process, true).await, "cut");
+        process
+            .send_command(probe_runtime::ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        assert!(main_open_until(&process, false).await, "closed again");
     }
 
     #[cfg(feature = "virtual")]
