@@ -25,8 +25,9 @@ use std::thread::{self, JoinHandle};
 
 use assert_no_alloc::{assert_no_alloc, permit_alloc};
 
-use probe_device::{IndicatorMode, SwitchPosition};
+use probe_device::{IndicatorMode, PioLink, SwitchPosition};
 use probe_robot::RobotModeState;
+use probe_robot::alarm::codes;
 use probe_robot::safety::SafetyMonitor;
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use probe_robot::{
@@ -141,6 +142,17 @@ pub struct SafetyInputs {
     /// What the indicators show, encoded by [`encode_indicator`]: written by the control
     /// loop every tick, read by the indicator's device thread.
     indicator_mode: std::sync::atomic::AtomicU8,
+    /// A PIO module is attached.
+    pio_fitted: std::sync::atomic::AtomicBool,
+    /// The PIO module's link as its last read heard it, encoded by [`encode_link`]:
+    /// written by its device thread, read by the safety loop.
+    pio_link: std::sync::atomic::AtomicU8,
+    /// A payload is moving in a handshake: written by the handshake's owner, read by the
+    /// safety loop, which then stops the robot if the PIO link drops.
+    transferring: std::sync::atomic::AtomicBool,
+    /// The handshake reported a failure while its payload moved; it stands while the
+    /// payload is still marked moving.
+    transfer_fault: std::sync::atomic::AtomicBool,
 }
 
 /// The modes the control loop gives the indicators, one byte each. Anything else reads
@@ -202,6 +214,25 @@ const NO_VERDICT: u64 = 0;
 
 /// [`SafetyInputs`]' stop verdict while a full stop is demanded.
 const FULL_STOP: u64 = 1;
+
+/// [`SafetyInputs`]' PIO link as one byte: `0` before the module's first read.
+fn encode_link(link: Option<PioLink>) -> u8 {
+    match link {
+        None => 0,
+        Some(PioLink::Disconnected) => 1,
+        Some(PioLink::Connecting) => 2,
+        Some(PioLink::Connected) => 3,
+    }
+}
+
+fn decode_link(byte: u8) -> Option<PioLink> {
+    match byte {
+        1 => Some(PioLink::Disconnected),
+        2 => Some(PioLink::Connecting),
+        3 => Some(PioLink::Connected),
+        _ => None,
+    }
+}
 
 /// How many devices the safety thread can watch for silence.
 pub const MAX_WATCHED_DEVICES: usize = 8;
@@ -301,6 +332,10 @@ impl SafetyInputs {
                 indicator_mode: std::sync::atomic::AtomicU8::new(encode_indicator(
                     IndicatorMode::Idle,
                 )),
+                pio_fitted: std::sync::atomic::AtomicBool::new(false),
+                pio_link: std::sync::atomic::AtomicU8::new(encode_link(None)),
+                transferring: std::sync::atomic::AtomicBool::new(false),
+                transfer_fault: std::sync::atomic::AtomicBool::new(false),
             },
             SafetyFeeds {
                 battery: Some(battery),
@@ -531,6 +566,67 @@ impl SafetyInputs {
         !self
             .brake_fitted
             .swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// Marks a PIO module as attached; `false` when one already is.
+    pub(crate) fn fit_pio(&self) -> bool {
+        !self
+            .pio_fitted
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// Records the PIO link the module's last read heard.
+    pub(crate) fn store_pio_link(&self, link: Option<PioLink>) {
+        self.pio_link
+            .store(encode_link(link), std::sync::atomic::Ordering::Release);
+    }
+
+    /// The PIO link the module's last read heard; `None` before its first read.
+    pub(crate) fn pio_link(&self) -> Option<PioLink> {
+        decode_link(self.pio_link.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// Says whether a payload is moving in a handshake. A payload no longer moving also
+    /// ends a reported transfer fault: people have sorted it out and closed the task.
+    pub fn set_transferring(&self, transferring: bool) {
+        if !transferring {
+            self.transfer_fault
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+        self.transferring
+            .store(transferring, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a payload is moving in a handshake.
+    #[must_use]
+    pub fn is_transferring(&self) -> bool {
+        self.transferring.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Reports a handshake that failed while its payload moved. The robot stops as in an
+    /// E-Stop. The fault stands while the payload is marked moving, so a reset is refused
+    /// until people have sorted the payload out and the handshake's owner has said it no
+    /// longer moves. Wait-free.
+    pub fn report_transfer_fault(&self) {
+        self.transfer_fault
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Raises the transfer fault while a payload moves and the PIO link is down, its
+    /// module silent, or the handshake has reported a failure.
+    fn raise_transfer_fault(&self, raw: &mut ActiveAlarms) {
+        if !self.is_transferring() {
+            return;
+        }
+        let link_down = self.pio_link() != Some(PioLink::Connected)
+            || raw.contains(codes::PIO_DEVICE_COMM_LOSS);
+        if link_down
+            || self
+                .transfer_fault
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            raw.raise(codes::PIO_TRANSFER_FAULT);
+        }
     }
 
     /// The field set the control loop last asked for.
@@ -970,6 +1066,7 @@ fn safety_loop(
             let now_ms = started.duration_since(epoch).as_millis() as u64;
             // A silent device's last values are not the device's: its code pauses.
             devices.check(inputs, now_ms, &mut raw);
+            inputs.raise_transfer_fault(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
             let final_alarm = config.alarm_table.worst(&alarms);
             inputs.decide_full_stop(

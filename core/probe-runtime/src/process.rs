@@ -551,6 +551,39 @@ impl RobotProcess {
         )
     }
 
+    /// Runs the robot's PIO module on its own thread and hands back the handshake's end
+    /// of it. After every read the thread stages the peer and lines the handshake last
+    /// declared and publishes what the module heard. The safety thread raises
+    /// `PIO_DEVICE_COMM_LOSS` when the module stays silent for [`DEVICE_STALE_MS`], and
+    /// `PIO_TRANSFER_FAULT` when that, or a dropped link, happens while a payload moves.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when a PIO module is already attached or the safety
+    /// thread watches as many devices as it can.
+    pub fn attach_pio<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<crate::pio_binding::PioHandle, RuntimeError>
+    where
+        D: Connectable + probe_device::PioPort + Send + 'static,
+    {
+        let inputs = self.safety_inputs()?;
+        if !inputs.fit_pio() {
+            return Err(RuntimeError::DeviceFeed(
+                "a PIO module is already attached".into(),
+            ));
+        }
+        let (handle, mut device) = crate::pio_binding::link(inputs);
+        self.attach_device(
+            driver,
+            config,
+            move |pio: &mut D| device.cycle(pio),
+            codes::PIO_DEVICE_COMM_LOSS,
+        )?;
+        Ok(handle)
+    }
+
     /// Marks the brake device fitted and hands back the inputs it serves.
     fn fit_brake(
         &self,
@@ -2562,6 +2595,231 @@ mod tests {
         silent.store(true, Relaxed);
         assert!(alarms_until(&process, |a| a.contains(codes::INDICATOR_COMM_LOSS)).await);
         assert!(speed_until(&process, |v| v < 1e-9).await, "stands");
+        process.shutdown().await.unwrap();
+    }
+
+    /// A PIO module whose link a test sets (`link`: 0 none, 1 disconnected, 2 connecting,
+    /// 3 connected) and whose reads fail while `silent`; `wired` is the lines it last
+    /// wrote.
+    struct TestPio {
+        inner: probe_device::StubPio,
+        link: std::sync::Arc<std::sync::atomic::AtomicU8>,
+        silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        wired: std::sync::Arc<std::sync::atomic::AtomicU8>,
+        connected: bool,
+    }
+
+    impl TestPio {
+        fn new() -> Self {
+            Self {
+                inner: probe_device::StubPio::new("pio", probe_device::PioCapability::RF),
+                link: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(3)),
+                silent: std::sync::Arc::default(),
+                wired: std::sync::Arc::default(),
+                connected: false,
+            }
+        }
+    }
+
+    impl DeviceInfo for TestPio {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            50.0
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestPio {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            use probe_device::{PioLink, PioSample};
+            use std::sync::atomic::Ordering::Relaxed;
+            if self.silent.load(Relaxed) {
+                return Err(DeviceError::Timeout);
+            }
+            let link = match self.link.load(Relaxed) {
+                1 => Some(PioLink::Disconnected),
+                2 => Some(PioLink::Connecting),
+                3 => Some(PioLink::Connected),
+                _ => None,
+            };
+            self.inner
+                .set_sample(link.map(|link| PioSample { inputs: 0b10, link }));
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            use probe_device::PioPort;
+            self.wired
+                .store(self.inner.outputs(), std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestPio {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::PioPort for TestPio {
+        fn capabilities(&self) -> probe_device::PioCapability {
+            self.inner.capabilities()
+        }
+        fn select_peer(
+            &mut self,
+            peer: Option<probe_device::PioPeer>,
+        ) -> Result<(), probe_device::PioCommandError> {
+            self.inner.select_peer(peer)
+        }
+        fn peer(&self) -> Option<probe_device::PioPeer> {
+            self.inner.peer()
+        }
+        fn set_outputs(&mut self, lines: u8) {
+            self.inner.set_outputs(lines);
+        }
+        fn outputs(&self) -> u8 {
+            self.inner.outputs()
+        }
+        fn latest_sample(&self) -> Option<probe_device::PioSample> {
+            self.inner.latest_sample()
+        }
+    }
+
+    async fn fault_until(
+        process: &RobotProcess,
+        check: impl Fn(probe_robot::RobotFaultState) -> bool,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if check(process.async_handle.duty_rx.borrow().fault) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pio_link_lost_while_a_payload_moves_stops_the_robot_until_a_reset() {
+        use crate::pio_binding::PioCommand;
+        use probe_device::{PioAddress, PioLink, PioPeer};
+        use probe_robot::RobotFaultState;
+        use probe_robot::alarm::codes;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = spawn_plain();
+        let pio = TestPio::new();
+        let (link, silent, wired) = (pio.link.clone(), pio.silent.clone(), pio.wired.clone());
+        let task = |id: &str| DeviceTaskConfig {
+            device_id: id.into(),
+            ..bms_task()
+        };
+        let mut handle = process.attach_pio(pio, task("pio")).unwrap();
+        assert!(
+            process.attach_pio(TestPio::new(), task("pio-2")).is_err(),
+            "one PIO module"
+        );
+        let raised = |code| process.async_handle.alarms_rx.borrow().contains(code);
+
+        // The handshake's command reaches the module, and the owner hears its sample.
+        let peer = PioPeer::rf(PioAddress::new(b"STK02A").unwrap()).unwrap();
+        handle.command(PioCommand {
+            peer: Some(peer),
+            lines: 0b0000_0110,
+        });
+        assert!(
+            until(|| wired.load(Relaxed) == 0b0000_0110).await,
+            "lines wired"
+        );
+        let mut heard = handle.heard();
+        for _ in 0..50 {
+            if heard.sample.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            heard = handle.heard();
+        }
+        assert_eq!(heard.sample.map(|s| s.link), Some(PioLink::Connected));
+
+        // A dropped link means nothing while no payload moves.
+        link.store(2, Relaxed);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!raised(codes::PIO_TRANSFER_FAULT));
+
+        // While one moves, it is an emergency, and the stop stands until a person resets.
+        link.store(3, Relaxed);
+        handle.set_transferring(true);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            !raised(codes::PIO_TRANSFER_FAULT),
+            "a live link while the payload moves is fine"
+        );
+        link.store(2, Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::PIO_TRANSFER_FAULT)).await);
+        assert!(
+            fault_until(&process, |f| f == RobotFaultState::EmergencyStop).await,
+            "the robot stops as in an E-Stop"
+        );
+        link.store(3, Relaxed);
+        handle.set_transferring(false);
+        assert!(alarms_until(&process, |a| !a.contains(codes::PIO_TRANSFER_FAULT)).await);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().fault,
+            RobotFaultState::EmergencyStop,
+            "no reset, still stopped"
+        );
+        process
+            .send_command(ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        assert!(fault_until(&process, |f| f != RobotFaultState::EmergencyStop).await);
+
+        // A fault the handshake reports stands, and refuses a reset, until the payload
+        // is marked no longer moving.
+        handle.set_transferring(true);
+        handle.report_transfer_fault();
+        assert!(alarms_until(&process, |a| a.contains(codes::PIO_TRANSFER_FAULT)).await);
+        assert!(fault_until(&process, |f| f == RobotFaultState::EmergencyStop).await);
+        process
+            .send_command(ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(raised(codes::PIO_TRANSFER_FAULT));
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().fault,
+            RobotFaultState::EmergencyStop,
+            "a reset while the payload is unresolved is refused"
+        );
+        handle.set_transferring(false);
+        assert!(alarms_until(&process, |a| !a.contains(codes::PIO_TRANSFER_FAULT)).await);
+        process
+            .send_command(ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        assert!(fault_until(&process, |f| f != RobotFaultState::EmergencyStop).await);
+
+        // A silent module raises its own code; while a payload moves, the fault too.
+        silent.store(true, Relaxed);
+        assert!(alarms_until(&process, |a| a.contains(codes::PIO_DEVICE_COMM_LOSS)).await);
+        assert!(!raised(codes::PIO_TRANSFER_FAULT));
+        handle.set_transferring(true);
+        assert!(alarms_until(&process, |a| a.contains(codes::PIO_TRANSFER_FAULT)).await);
         process.shutdown().await.unwrap();
     }
 
