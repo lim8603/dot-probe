@@ -7,7 +7,7 @@
 //! Without the id the install is found by host: a solution that chose a fleet
 //! install on that host — refused when solutions use more than one install there,
 //! since the host alone cannot say which fleet is asking — or, when none did, one
-//! that chose no install and runs on the default fleet. Solution's own state
+//! that chose no install and runs on the server's fleet address. Solution's own state
 //! decides what that solution gets. See ADR-082.
 
 use sqlx::PgPool;
@@ -43,7 +43,7 @@ pub fn decide(last: Option<(Uuid, &str)>, latest_running: Option<Uuid>) -> Hando
 /// with the host at `$1` and the install id at `install` (NULL when the fleet
 /// named none): those that chose that install; without one, those with a fleet
 /// install on that host, or — when none has one there, or the fleet names no
-/// host — those that chose no install (the default fleet).
+/// host — those that chose no install (the server's fleet address).
 fn this_fleet(install: &str) -> String {
     format!(
         "(CASE WHEN {install}::uuid IS NOT NULL

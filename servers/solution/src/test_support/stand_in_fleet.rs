@@ -1,5 +1,17 @@
 //! A stand-in fleet on a real socket: it answers every call a solution makes
 //! and notes which solution each was for.
+//!
+//! The Solution suites include this file as `common::stand_in_fleet`, and
+//! `solution-serve-test` serves one to the browser suite, which runs without a
+//! real fleet (ADR-082).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    reason = "a test stand-in: a poisoned lock or a port it cannot bind fails the test run"
+)]
 
 use std::sync::{Arc, Mutex};
 

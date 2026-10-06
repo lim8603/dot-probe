@@ -597,6 +597,7 @@ async fn promotion_freezes_the_declaration_at_each_head_version() {
     // checks fail on their own terms. What is under test is the pin, and a forced
     // promotion writes the same pins a clean one does.
     common::make_assemblable(&fx.pool, &solution_id.to_string()).await;
+    common::ensure_live_fleet(&fx.pool, &solution_id.to_string()).await;
     let (status, outcome) = send(
         app,
         "POST",
@@ -723,6 +724,7 @@ async fn promotion_freezes_the_declared_family_at_its_newest_release() {
     );
 
     common::make_assemblable(&fx.pool, &solution_id.to_string()).await;
+    common::ensure_live_fleet(&fx.pool, &solution_id.to_string()).await;
     let (status, outcome) = send(
         app,
         "POST",
@@ -826,6 +828,7 @@ async fn a_repeated_declaration_is_refused_and_does_not_fail_the_gate() {
         .await
         .unwrap();
     common::make_assemblable(&fx.pool, &solution_id.to_string()).await;
+    common::ensure_live_fleet(&fx.pool, &solution_id.to_string()).await;
     let (status, outcome) = send(
         app,
         "POST",

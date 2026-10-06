@@ -25,8 +25,9 @@
 //!
 //! One fleet serves one solution at a time, so a start is refused while another
 //! running or stopping solution uses the same install. Solutions that name no
-//! install share the default fleet (`FLEET_GRPC_URL`) and follow the same rule
-//! when it is configured.
+//! install share the fleet at the server's configured address (`FLEET_GRPC_URL`)
+//! and follow the same rule when it is configured. Only a draft names none: a live
+//! solution needs a main install (ADR-082).
 //!
 //! Saves, starts and pair removals take [`lock`] first: without it two concurrent
 //! saves could each pass a rule the other breaks.
@@ -390,7 +391,8 @@ async fn live_reserved(
             return Ok(Some(refused(
                 "fleet_live_reserved",
                 format!(
-                    "{} is the live fleet of background {} (solution {}) — choose another                      fleet install",
+                    "{} is the live fleet of background {} (solution {}) — choose another \
+                     fleet install",
                     owner.host, owner.background, owner.solution
                 ),
                 &[
@@ -406,20 +408,43 @@ async fn live_reserved(
     Ok(None)
 }
 
-/// The fleet installs `solution` goes live with, under [`lock`]: those of the live
-/// solution it displaces (`displaced`), or for a first live solution its own
-/// choice, which no forced promotion makes another background's live fleet.
+/// The refusal for live solution `solution` with no main fleet install: a live
+/// solution has nowhere to run without one, and no forced promotion gives it one.
+/// See ADR-082.
+#[must_use]
+pub fn fleet_missing(solution: &str) -> ApiError {
+    refused(
+        "fleet_missing",
+        format!(
+            "the live solution {solution} names no main fleet install — choose one while it \
+             is stopped"
+        ),
+        &[
+            ("field", "main".to_owned()),
+            ("solution", solution.to_owned()),
+        ],
+    )
+}
+
+/// The fleet installs `solution` (named `name`) goes live with, under [`lock`]:
+/// those of the live solution it displaces (`displaced`, with its name), or for a
+/// first live solution its own choice, which no forced promotion makes another
+/// background's live fleet. Either way there must be a main install.
 ///
 /// # Errors
 ///
-/// `fleet_live_reserved` (409), or a database error.
+/// `fleet_live_reserved` or `fleet_missing` (409), or a database error.
 pub async fn live_fleet(
     conn: &mut PgConnection,
     solution: Uuid,
-    displaced: Option<(Option<Uuid>, Option<Uuid>)>,
+    name: &str,
+    displaced: Option<(String, Option<Uuid>, Option<Uuid>)>,
 ) -> ApiResult<(Option<Uuid>, Option<Uuid>)> {
-    if let Some(fleet) = displaced {
-        return Ok(fleet);
+    if let Some((from, main, backup)) = displaced {
+        if main.is_none() {
+            return Err(fleet_missing(&from));
+        }
+        return Ok((main, backup));
     }
     let (main, backup): (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
         "SELECT fleet_sw_instance_id, fleet_backup_sw_instance_id FROM solutions WHERE id = $1",
@@ -428,6 +453,9 @@ pub async fn live_fleet(
     .fetch_one(&mut *conn)
     .await?;
     check_live_reserved(conn, Some(solution), &fields(main, backup)).await?;
+    if main.is_none() {
+        return Err(fleet_missing(name));
+    }
     Ok((main, backup))
 }
 
@@ -500,20 +528,20 @@ pub async fn start_refusal(
     solution: Uuid,
     main: Option<Uuid>,
     backup: Option<Uuid>,
-    default_fleet: bool,
+    server_fleet: bool,
 ) -> ApiResult<Option<ApiError>> {
     if let Some(reserved) = live_reserved(conn, Some(solution), &fields(main, backup)).await? {
         return Ok(Some(reserved));
     }
-    serving_elsewhere(conn, solution, main, backup, default_fleet).await
+    serving_elsewhere(conn, solution, main, backup, server_fleet).await
 }
 
 /// Why solution `solution` cannot start now, as the 409 to answer with: another
 /// running or stopping solution uses one of its fleet installs, or, naming none,
-/// the default fleet (`fleet_serving` — `install` empty for the default fleet,
-/// `stopping` when the other is still stopping). `default_fleet` says whether a
-/// default fleet is configured; without one, the solutions that name no install
-/// share nothing.
+/// the fleet at the server's address (`fleet_serving` — `install` empty for that
+/// fleet, `stopping` when the other is still stopping). `server_fleet` says whether
+/// the server has a fleet address configured; without one, the solutions that name
+/// no install share nothing.
 ///
 /// # Errors
 ///
@@ -523,7 +551,7 @@ pub async fn serving_elsewhere(
     solution: Uuid,
     main: Option<Uuid>,
     backup: Option<Uuid>,
-    default_fleet: bool,
+    server_fleet: bool,
 ) -> ApiResult<Option<ApiError>> {
     let busy: Option<(Option<Uuid>, String, String, String)> = if let Some(main) = main {
         let installs: Vec<Uuid> = std::iter::once(main).chain(backup).collect();
@@ -540,9 +568,9 @@ pub async fn serving_elsewhere(
         .bind(&installs)
         .fetch_optional(conn)
         .await?
-    } else if default_fleet {
+    } else if server_fleet {
         sqlx::query_as(
-            "SELECT NULL::uuid, 'the default fleet', s.name, s.state FROM solutions s
+            "SELECT NULL::uuid, 'the fleet at the server''s address', s.name, s.state FROM solutions s
               WHERE s.id <> $1 AND s.fleet_sw_instance_id IS NULL
                 AND (s.state LIKE 'Running%' OR s.state = 'Stopping')
               ORDER BY s.name

@@ -58,8 +58,13 @@ async fn seed_solution(fx: &Fixture, label: &str) -> (Uuid, String) {
 }
 
 /// Promotes past the gate to live. Overrides stand only on a live solution, so every test needs it.
+///
+/// The promotion needs a main fleet install (ADR-082); the live solution is then left with
+/// none, the shape of one promoted before that rule, so these tests run it with nowhere to send
+/// unless they give it a stand-in ([`live_on_stand_in`]).
 async fn promote(fx: &Fixture, id: &str) {
     common::make_assemblable(&fx.pool, id).await;
+    common::ensure_live_fleet(&fx.pool, id).await;
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -69,6 +74,11 @@ async fn promote(fx: &Fixture, id: &str) {
     .await;
     assert_eq!(status, StatusCode::OK, "promote: {body}");
     assert_eq!(body["promoted"], json!(true), "promote: {body}");
+    sqlx::query("UPDATE solutions SET fleet_sw_instance_id = NULL WHERE id = $1::uuid")
+        .bind(id)
+        .execute(&fx.pool)
+        .await
+        .expect("nowhere to send");
 }
 
 fn uri(id: &str, kind: &str, object_id: &str) -> String {
@@ -386,6 +396,8 @@ async fn overrides_follow_the_site_across_a_re_promotion() {
         .execute(&fx.pool)
         .await
         .expect("stopped");
+    // The next version takes the live solution's fleet, so it has to have one.
+    common::ensure_live_fleet(&fx.pool, &first).await;
 
     // The next live on the same background is a clone. The clone copies the
     // overlay as is, so object ids survive; N-gone is removed in that draft (with its
@@ -939,6 +951,8 @@ async fn a_layout_saved_after_the_verdict_keeps_the_live_overrides() {
         .execute(&fx.pool)
         .await
         .expect("stopped");
+    // The next version takes the live solution's fleet, so it has to have one.
+    common::ensure_live_fleet(&fx.pool, &first).await;
 
     let (status, copy) = send(
         &fx.app,

@@ -118,6 +118,9 @@ async fn create_solution(fx: &Fixture, profile: &str) -> Sol {
     assert_eq!(sol["state"], "Created");
     let id = sol["id"].as_str().unwrap().to_owned();
     seed_overlay(fx, &id).await;
+    if profile == "LIVE" {
+        common::ensure_live_fleet(&fx.pool, &id).await;
+    }
     Sol { id, hash }
 }
 
@@ -373,6 +376,7 @@ async fn live_start_requires_live_lifecycle() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Promote -> live -> Running(Live).
+    common::ensure_live_fleet(&fx.pool, id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -445,6 +449,7 @@ async fn create_solution_on(fx: &Fixture, hash: &str, name: &str) -> String {
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
     let id = sol["id"].as_str().unwrap().to_owned();
     seed_overlay(fx, &id).await;
+    common::ensure_live_fleet(&fx.pool, &id).await;
     id
 }
 
@@ -487,6 +492,7 @@ async fn promote_switches_the_single_live_solution() {
 
     // Promote A: the server-evaluated checks pass, so it goes live and the
     // profile flips to LIVE.
+    common::ensure_live_fleet(&fx.pool, a).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -629,6 +635,7 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     seed_overlay(&fx, &id).await;
 
     // Not forced -> outcome carries the failing gate, no transition.
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -652,6 +659,7 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     );
 
     // Force without a reason -> 422.
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -684,6 +692,7 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
     // Force with a reason still cannot make a live solution without a world pack:
     // nothing assembled, so there is nothing for the fleet to run. The attempt
     // stays on record.
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -740,6 +749,7 @@ async fn promote_requires_a_saved_overlay() {
     assert_eq!(status, StatusCode::CREATED, "body = {sol}");
     let id = sol["id"].as_str().unwrap().to_owned();
 
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -757,6 +767,7 @@ async fn promote_requires_a_saved_overlay() {
 
     // Saving a valid overlay clears the gate.
     seed_overlay(&fx, &id).await;
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -829,6 +840,7 @@ async fn promote_fails_on_structurally_invalid_overlay() {
         .await
         .unwrap();
 
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -906,6 +918,7 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
     .await;
     assert_eq!(status, StatusCode::OK, "the editor must still accept this");
 
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -953,6 +966,7 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -1007,6 +1021,7 @@ async fn promote_refuses_an_empty_roster_and_names_the_composition_checks() {
     let id = sol["id"].as_str().unwrap().to_owned();
     seed_overlay(&fx, &id).await;
 
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -1051,6 +1066,7 @@ async fn promote_refuses_an_empty_roster_and_names_the_composition_checks() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (_, outcome) = send(
         &fx.app,
         "POST",
@@ -1083,6 +1099,7 @@ async fn promote_refuses_an_empty_roster_and_names_the_composition_checks() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (_, outcome) = send(
         &fx.app,
         "POST",
@@ -1114,6 +1131,7 @@ async fn live_definition_is_immutable_except_assignments() {
     };
     let sol = create_solution(&fx, "SIMULATION").await;
     let id = &sol.id;
+    common::ensure_live_fleet(&fx.pool, id).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -1247,6 +1265,7 @@ async fn history_records_lifecycle_transitions() {
         None,
     )
     .await;
+    common::ensure_live_fleet(&fx.pool, id).await;
     let (status, _) = send(
         &fx.app,
         "POST",
@@ -1406,6 +1425,7 @@ async fn promote_judges_declared_payloads_against_the_roster_and_counts_wait_spo
 
     // Nothing declared: the handling check is honest about having nothing to
     // judge, and one robot with no wait spot is an advisory failure.
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (_, outcome) = send(
         &fx.app,
         "POST",
@@ -1443,6 +1463,7 @@ async fn promote_judges_declared_payloads_against_the_roster_and_counts_wait_spo
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    common::ensure_live_fleet(&fx.pool, &draft).await;
     let (_, outcome) = send(
         &fx.app,
         "POST",
@@ -1489,6 +1510,7 @@ async fn promote_judges_declared_payloads_against_the_roster_and_counts_wait_spo
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    common::ensure_live_fleet(&fx.pool, &draft).await;
     let (_, outcome) = send(
         &fx.app,
         "POST",
@@ -1559,6 +1581,7 @@ async fn promote_refuses_a_declared_job_template_without_steps() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (_, outcome) = send(
         &fx.app,
         "POST",
@@ -1592,6 +1615,7 @@ async fn promote_refuses_a_declared_job_template_without_steps() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (_, outcome) = send(
         &fx.app,
         "POST",
@@ -1641,6 +1665,7 @@ async fn swap_verdict(
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (_, outcome) = send(
         &fx.app,
         "POST",
@@ -1785,6 +1810,7 @@ async fn a_waived_route_defect_goes_live_with_a_world_pack() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
+    common::ensure_live_fleet(&fx.pool, id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -1817,6 +1843,7 @@ async fn a_live_solution_without_a_world_pack_does_not_start() {
     };
     let sol = create_solution(&fx, "SIMULATION").await;
     let id = &sol.id;
+    common::ensure_live_fleet(&fx.pool, id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",
@@ -1846,6 +1873,7 @@ async fn a_live_solution_without_a_world_pack_does_not_start() {
 
 /// `POST /solutions/{id}/promote` forced with a reason, as the server answers it.
 async fn force_promote(fx: &Fixture, id: &str) -> (StatusCode, serde_json::Value) {
+    common::ensure_live_fleet(&fx.pool, id).await;
     send(
         &fx.app,
         "POST",
@@ -1870,6 +1898,7 @@ async fn a_rollback_restores_the_world_pack_it_ran_or_is_refused() {
     let promote = |id: String| {
         let fx = &fx;
         async move {
+            common::ensure_live_fleet(&fx.pool, &id).await;
             send(
                 &fx.app,
                 "POST",
@@ -1986,6 +2015,7 @@ async fn a_draft_changed_after_the_verdict_is_not_switched_live() {
     .execute(&fx.pool)
     .await
     .unwrap();
+    common::ensure_live_fleet(&fx.pool, id).await;
     let (status, body) = send(
         &fx.app,
         "POST",

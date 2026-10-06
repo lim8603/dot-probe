@@ -17,6 +17,9 @@
 // of the helpers, so a per-binary dead-code lint is expected noise here.
 #![allow(dead_code)]
 
+// One file for the suites and for `solution-serve-test`, which serves it to the
+// browser suite.
+#[path = "../../src/test_support/stand_in_fleet.rs"]
 pub mod stand_in_fleet;
 
 use axum::Router;
@@ -603,6 +606,36 @@ pub async fn make_assemblable(pool: &PgPool, solution_id: &str) {
     .execute(pool)
     .await
     .expect("overlay");
+}
+
+/// Names a fleet install of its own as the main of `solution_id`, reached at a
+/// [`stand_in_fleet`] so a live start can commission it, unless it names one
+/// already: a live solution needs a main install (ADR-082). Returns the main.
+pub async fn ensure_live_fleet(pool: &PgPool, solution_id: &str) -> Uuid {
+    let named: Option<Uuid> =
+        sqlx::query_scalar("SELECT fleet_sw_instance_id FROM solutions WHERE id = $1::uuid")
+            .bind(solution_id)
+            .fetch_one(pool)
+            .await
+            .expect("solution row");
+    if let Some(main) = named {
+        return main;
+    }
+    let install = seed_sw_instance(pool, "live-fleet").await;
+    let (_, url) = stand_in_fleet::spawn_fleet().await;
+    sqlx::query("UPDATE sw_instances SET service_url = $2 WHERE id = $1")
+        .bind(install)
+        .bind(url)
+        .execute(pool)
+        .await
+        .expect("reach the stand-in");
+    sqlx::query("UPDATE solutions SET fleet_sw_instance_id = $2 WHERE id = $1::uuid")
+        .bind(solution_id)
+        .bind(install)
+        .execute(pool)
+        .await
+        .expect("name the main install");
+    install
 }
 
 /// The two simulators a simulation-profile solution starts (ADR-070).

@@ -606,7 +606,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The copy's fleet install; omitted runs on the default fleet."
+            "description": "The copy's fleet install; omitted runs on the server's fleet address."
           },
           "name": {
             "type": [
@@ -746,7 +746,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Fleet install (the main with redundancy on); omitted = the default fleet.\nAn install in a redundant pair is refused here unless chosen as that pair\n(409). See ADR-082."
+            "description": "Fleet install (the main with redundancy on); omitted = the server's fleet\naddress, which only a draft runs on (ADR-082).\nAn install in a redundant pair is refused here unless chosen as that pair\n(409). See ADR-082."
           },
           "job_template_ids": {},
           "map_id": {
@@ -1180,7 +1180,7 @@
             "items": {
               "type": "string"
             },
-            "description": "WebSocket URLs, main first; with redundancy only the active fleet answers.\nEmpty = the solution chose no fleet install: the console's default fleet."
+            "description": "WebSocket URLs, main first; with redundancy only the active fleet answers.\nEmpty = the solution chose no fleet install: the console's own fleet address."
           }
         }
       },
@@ -4120,7 +4120,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The fleet install this solution runs on; with redundancy on, the main, which\ntakes the pair's first lease. `None` = the default fleet (`FLEET_GRPC_URL`).\nChosen in every profile. See ADR-082."
+            "description": "The fleet install this solution runs on; with redundancy on, the main, which\ntakes the pair's first lease. `None` = the server's fleet address (`FLEET_GRPC_URL`).\nChosen in every profile. See ADR-082."
           },
           "gate_waivers": {
             "description": "Gate checks this solution excuses `[{ key, reason, waived_by, waived_at }]`.\nA failed check with a waiver records as `waived` and does not block promotion;\na check that passes ignores its waiver. Not copied by clone: an exception is a\njudgment about one solution. See ADR-075."

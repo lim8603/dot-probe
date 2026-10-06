@@ -613,7 +613,7 @@ async fn the_detail_names_the_install_that_holds_the_lease() {
 
 /// Rule 5: the console reaches a solution's fleet at each install's console
 /// address, else at its host; a solution with no install gets none (the
-/// console's default fleet).
+/// console's own fleet address).
 #[tokio::test]
 async fn the_console_reaches_the_solutions_fleet_at_its_installs() {
     let Some(fx) = fixture().await else { return };
@@ -786,7 +786,7 @@ async fn a_second_solution_on_the_same_fleet_does_not_start() {
     stop(&fx, &second).await;
 }
 
-/// Rule 4: solutions on different fleets run together; the default fleet is not
+/// Rule 4: solutions on different fleets run together; the server's fleet address is not
 /// shared with a solution that names a fleet install.
 #[tokio::test]
 async fn solutions_on_different_fleets_start_together() {
@@ -806,10 +806,10 @@ async fn solutions_on_different_fleets_start_together() {
     }
 }
 
-/// Rule 4 on the default fleet: solutions that name no install share it when it
-/// is configured, and share nothing when it is not.
+/// Rule 4 on the server's fleet address: solutions that name no install share the
+/// fleet there when it is configured, and share nothing when it is not.
 #[tokio::test]
-async fn solutions_without_a_fleet_install_share_the_default_fleet() {
+async fn solutions_without_a_fleet_install_share_the_servers_fleet_address() {
     let Some(fx) = fixture().await else { return };
     let map_id = seed_map(&fx).await;
     let sims = common::seed_simulators(&fx.pool).await;
@@ -832,13 +832,13 @@ async fn solutions_without_a_fleet_install_share_the_default_fleet() {
     assert!(
         refusal
             .message
-            .starts_with("the default fleet is serving solution"),
+            .starts_with("the fleet at the server's address is serving solution"),
         "{refusal:?}"
     );
     assert_eq!(refusal.code, "fleet_serving");
     assert_eq!(
         refusal.params["install"], "",
-        "the default fleet names no install"
+        "the fleet at the server's address names no install"
     );
     assert_eq!(
         refusal.params["solution"],
@@ -849,14 +849,14 @@ async fn solutions_without_a_fleet_install_share_the_default_fleet() {
             .await
             .unwrap()
             .is_none(),
-        "no default fleet configured"
+        "no fleet address configured on the server"
     );
     assert!(
         serving_elsewhere(&mut conn, other_id, Some(first_fleet), None, true)
             .await
             .unwrap()
             .is_none(),
-        "a solution on its own install does not share the default fleet"
+        "a solution on its own install does not share the server's fleet address"
     );
     sqlx::query("UPDATE solutions SET state = 'Stopped' WHERE id = $1::uuid")
         .bind(id_of(&running))
@@ -1333,9 +1333,9 @@ fn live_fleet(outcome: &Value) -> Value {
 }
 
 /// Rule 7 at the gate: `live_fleet` says which fleet a promotion leaves the
-/// background on — the displaced live solution's, the draft's own choice for a
-/// first live solution, or the default fleet — and fails a first live solution
-/// whose draft names another background's live fleet, which no force gets past.
+/// background on — the displaced live solution's, or the draft's own choice for a
+/// first live solution — and fails a first live solution whose draft names no
+/// main install or another background's live fleet, which no force gets past.
 #[tokio::test]
 async fn the_gate_names_the_fleet_a_promotion_leaves_live() {
     let Some(fx) = fixture().await else { return };
@@ -1360,12 +1360,16 @@ async fn the_gate_names_the_fleet_a_promotion_leaves_live() {
     assert_eq!(check["detail_params"]["solution"], live["name"]);
     assert_eq!(check["detail_params"]["fleet"], json!(main_host));
 
-    let on_default = created(&fx, body(other_map, sims, None, None)).await;
-    let (_, outcome) = try_promote(&fx, &on_default, false).await;
-    assert_eq!(
-        live_fleet(&outcome)["detail_code"],
-        "gate.live_fleet_default"
-    );
+    let unfleeted = created(&fx, body(other_map, sims, None, None)).await;
+    let (status, outcome) = try_promote(&fx, &unfleeted, false).await;
+    assert_eq!(status, StatusCode::OK, "{outcome}");
+    assert_eq!(outcome["promoted"], false);
+    let check = live_fleet(&outcome);
+    assert_eq!(check["status"], "failed", "{check}");
+    assert_eq!(check["detail_code"], "gate.live_fleet_missing");
+    let (status, refused) = try_promote(&fx, &unfleeted, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refusal(&refused), ("fleet_missing", "main"));
 
     let on_live_fleet = created(&fx, body(other_map, sims, Some(sim_fleet), None)).await;
     sqlx::query("UPDATE solutions SET fleet_sw_instance_id = $2 WHERE id = $1::uuid")
@@ -1392,6 +1396,81 @@ async fn the_gate_names_the_fleet_a_promotion_leaves_live() {
     )
     .await;
     assert_eq!(row["lifecycle"], "draft");
+}
+
+/// A live solution needs a main fleet install (ADR-082): its main is not
+/// cleared, one that has none (promoted before the rule) does not start, and a
+/// new version cannot take a fleet the live solution never had — not by force
+/// either.
+#[tokio::test]
+async fn a_live_solution_needs_a_main_fleet_install() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, _) = seed_fleet(&fx, "fleet-main").await;
+    let (sim_fleet, _) = seed_fleet(&fx, "fleet-sim").await;
+    let live = promote(
+        &fx,
+        &created(&fx, body(map_id, sims, Some(main_fleet), None)).await,
+    )
+    .await;
+
+    let (status, refused) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/solutions/{}/fleet", id_of(&live)),
+        Some(json!({ "fleet_sw_instance_id": null, "fleet_backup_sw_instance_id": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_missing", "main"));
+    assert_eq!(fleet_of(&fx, &live).await, (Some(main_fleet), None));
+
+    sqlx::query("UPDATE solutions SET fleet_sw_instance_id = NULL WHERE id = $1::uuid")
+        .bind(id_of(&live))
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, refused) = start(&fx, &live).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body = {refused}");
+    assert_eq!(refusal(&refused), ("fleet_missing", "main"));
+    let (_, row) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{}", id_of(&live)),
+        None,
+    )
+    .await;
+    assert!(
+        !row["state"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Running"),
+        "{row}"
+    );
+
+    let draft = clone(&fx, &live).await;
+    let (status, saved) = refleet(&fx, &draft, Some(sim_fleet), None).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, outcome) = try_promote(&fx, &draft, false).await;
+    assert_eq!(status, StatusCode::OK, "{outcome}");
+    assert_eq!(outcome["promoted"], false);
+    let check = live_fleet(&outcome);
+    assert_eq!(check["status"], "failed", "{check}");
+    assert_eq!(check["detail_code"], "gate.live_fleet_missing_inherited");
+    assert_eq!(check["detail_params"]["solution"], live["name"]);
+    let (status, refused) = try_promote(&fx, &draft, true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refusal(&refused), ("fleet_missing", "main"));
+    assert_eq!(refused["reason_params"]["solution"], live["name"]);
+    let (_, row) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{}", id_of(&live)),
+        None,
+    )
+    .await;
+    assert_eq!(row["lifecycle"], "live", "the live solution stays live");
 }
 
 /// A live solution says when its fleet install runs another release than the one

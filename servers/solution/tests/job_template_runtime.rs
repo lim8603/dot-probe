@@ -141,6 +141,7 @@ async fn a_live_solution_runs_the_template_versions_it_pinned() {
         .await
         .unwrap();
     common::make_assemblable(&fx.pool, &id).await;
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, body) = send(
         &fx.app,
         "POST",
@@ -195,6 +196,7 @@ async fn the_gate_judges_the_template_versions_it_pins() {
     .await
     .unwrap();
 
+    common::ensure_live_fleet(&fx.pool, &id).await;
     let (status, body) = send(
         &fx.app,
         "POST",

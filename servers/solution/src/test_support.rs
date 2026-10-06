@@ -1,4 +1,5 @@
-//! Test-only forced deletion, plus a direct World Pack producer.
+//! Test-only forced deletion, plus a direct World Pack producer and a stand-in
+//! fleet with its installs.
 //!
 //! **This module is compiled only under the `test-support` cargo feature and
 //! must never ship.** It removes rows the public API deliberately refuses to
@@ -20,7 +21,9 @@
 //! structural rather than sloppiness. This module gives the suite a back door
 //! that bypasses exactly those three rules. The one non-delete route is the
 //! World Pack producer: a pack is a promotion output (ADR-067), so suites that
-//! need a pack row without a promotion get it here.
+//! need a pack row without a promotion get it here. The stand-in fleet lets the
+//! browser suite start a live solution, which needs a fleet install (ADR-082),
+//! without a real fleet.
 //!
 //! # Blast radius
 //!
@@ -48,6 +51,8 @@ use crate::app::AppState;
 use crate::entities::world_packs::WorldPackRow;
 use crate::error::{ApiError, ApiResult};
 
+pub mod stand_in_fleet;
+
 /// Tables carrying an `organization_id` label (ADR-030). Detached rather
 /// than deleted: the label is not an owner, so dropping it must not take the
 /// labelled data with it.
@@ -64,17 +69,101 @@ const ORGANIZATION_LABEL_TABLES: [&str; 9] = [
     "sw_instances",
 ];
 
-/// Test-only routes, mounted behind the normal auth gate: forced deletion and
-/// the direct World Pack producer.
+/// Test-only routes, mounted behind the normal auth gate: forced deletion, the
+/// direct World Pack producer and the stand-in fleet's installs.
 ///
 /// Path segments mirror the public API (`/solutions`, `/work-instructions`, …)
 /// so callers do not have to learn a second vocabulary for the same entities.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/test-support/{entity}/{id}", delete(force_delete))
+        .route(
+            "/test-support/stand-in-fleet-installs",
+            post(stand_in_fleet_install),
+        )
         // A pack is a promotion output (ADR-067), so the direct producer is
         // test-only — for suites that need a pack row without a promotion.
         .route("/maps/{map_id}/world-packs", post(generate_world_pack))
+}
+
+/// Request body of the stand-in fleet install producer.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct StandInFleetInstall {
+    /// The install's host name; the same name gets the same install back.
+    pub host_name: String,
+    /// Where the console reaches this fleet, so the browser suite's socket stub
+    /// answers for it.
+    #[serde(default)]
+    pub console_url: Option<String>,
+}
+
+/// Package the stand-in fleet's installs are recorded under.
+const STAND_IN_PACKAGE: &str = "e2e-stand-in-fleet";
+
+/// The stand-in fleet's address, started by the first call that needs it.
+static STAND_IN: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+
+/// A fleet install reached at the [`stand_in_fleet`], which answers every call a
+/// solution makes. A live solution needs a main install (ADR-082), and the
+/// browser suite runs without a real fleet: its live solutions name one of these.
+/// The same host name gets the same install, so a suite that runs again does not
+/// pile up rows.
+async fn stand_in_fleet_install(
+    State(state): State<AppState>,
+    Json(body): Json<StandInFleetInstall>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    if body.host_name.trim().is_empty() {
+        return Err(ApiError::Validation("host_name is required".to_owned()));
+    }
+    let url = STAND_IN
+        .get_or_init(|| async { stand_in_fleet::spawn_fleet().await.1 })
+        .await;
+    let mut tx = state.pool.begin().await?;
+    let package: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_packages (name, target_device_type) VALUES ($1, 'server')
+         ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+         RETURNING id",
+    )
+    .bind(STAND_IN_PACKAGE)
+    .fetch_one(&mut *tx)
+    .await?;
+    let release: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_releases (package_id, version) VALUES ($1, '1.0.0')
+         ON CONFLICT (package_id, version) DO UPDATE SET version = EXCLUDED.version
+         RETURNING id",
+    )
+    .bind(package)
+    .fetch_one(&mut *tx)
+    .await?;
+    let artifact: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_release_artifacts (release_id, os, package_hash, signature, storage_path)
+         VALUES ($1, 'linux', $2, 'stand-in', '/dev/null')
+         ON CONFLICT (release_id, os) DO UPDATE SET os = EXCLUDED.os
+         RETURNING id",
+    )
+    .bind(release)
+    .bind(STAND_IN_PACKAGE)
+    .fetch_one(&mut *tx)
+    .await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances
+            (artifact_id, host_name, host_address, state, service_url, console_url)
+         VALUES ($1, $2, '127.0.0.1', 'Running', $3, $4)
+         ON CONFLICT (host_name, artifact_id) DO UPDATE SET
+            service_url = EXCLUDED.service_url, console_url = EXCLUDED.console_url
+         RETURNING id",
+    )
+    .bind(artifact)
+    .bind(body.host_name.trim())
+    .bind(url)
+    .bind(&body.console_url)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "id": id, "service_url": url })),
+    ))
 }
 
 /// Request body of the test-only pack producer. The public API has no direct

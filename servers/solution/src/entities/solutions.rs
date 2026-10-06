@@ -146,7 +146,7 @@ pub struct Solution {
     /// does not work.
     pub sim_robot_sw_instance_id: Option<Uuid>,
     /// The fleet install this solution runs on; with redundancy on, the main, which
-    /// takes the pair's first lease. `None` = the default fleet (`FLEET_GRPC_URL`).
+    /// takes the pair's first lease. `None` = the server's fleet address (`FLEET_GRPC_URL`).
     /// Chosen in every profile. See ADR-082.
     pub fleet_sw_instance_id: Option<Uuid>,
     /// The backup fleet install; `None` = redundancy off. The {main, backup} pair
@@ -234,7 +234,8 @@ pub struct CreateSolution {
     /// simulation one; sending either with `LIVE` is refused (409). See ADR-070.
     pub sim_order_sw_instance_id: Option<Uuid>,
     pub sim_robot_sw_instance_id: Option<Uuid>,
-    /// Fleet install (the main with redundancy on); omitted = the default fleet.
+    /// Fleet install (the main with redundancy on); omitted = the server's fleet
+    /// address, which only a draft runs on (ADR-082).
     /// An install in a redundant pair is refused here unless chosen as that pair
     /// (409). See ADR-082.
     pub fleet_sw_instance_id: Option<Uuid>,
@@ -352,7 +353,7 @@ pub struct CloneSolution {
     pub sim_order_sw_instance_id: Option<Uuid>,
     #[serde(default)]
     pub sim_robot_sw_instance_id: Option<Uuid>,
-    /// The copy's fleet install; omitted runs on the default fleet.
+    /// The copy's fleet install; omitted runs on the server's fleet address.
     #[serde(default)]
     pub fleet_sw_instance_id: Option<Uuid>,
     /// With [`Self::fleet_sw_instance_id`], the redundant pair's backup.
@@ -564,7 +565,7 @@ pub fn routes() -> Router<AppState> {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct FleetConsole {
     /// WebSocket URLs, main first; with redundancy only the active fleet answers.
-    /// Empty = the solution chose no fleet install: the console's default fleet.
+    /// Empty = the solution chose no fleet install: the console's own fleet address.
     pub urls: Vec<String>,
 }
 
@@ -1014,7 +1015,8 @@ async fn set_assignments(
 /// stops (409): its fleet runs with the installs it started on, and the pair rules
 /// would otherwise change under a running lease. Another live solution's installs
 /// are refused too (`fleet_live_reserved`): for a live solution this is how its
-/// machines are replaced or its redundancy turned on and off.
+/// machines are replaced or its redundancy turned on and off. A live solution keeps
+/// a main install (`fleet_missing`, ADR-082).
 async fn set_fleet(
     State(state): State<AppState>,
     user: AuthUser,
@@ -1044,7 +1046,7 @@ async fn set_fleet(
             fleet_sw_instance_id = $2, fleet_backup_sw_instance_id = $3,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($4::integer IS NULL OR version = $4)
-           AND lifecycle IN ('draft', 'live')
+           AND (lifecycle = 'draft' OR (lifecycle = 'live' AND $2::uuid IS NOT NULL))
            AND state NOT LIKE 'Running%' AND state <> 'Stopping'
          RETURNING *",
     )
@@ -1062,6 +1064,9 @@ async fn set_fleet(
                 "stop the solution first — its fleet runs with the installs it started on"
                     .to_owned(),
             ));
+        }
+        if current.lifecycle == "live" && body.fleet_sw_instance_id.is_none() {
+            return Err(crate::solution_fleets::fleet_missing(&current.name));
         }
         return Err(refusal(
             &state,
@@ -1225,7 +1230,8 @@ async fn sync_fleet(
             deferred: o.deferred,
         })),
         Ok(None) => Err(ApiError::Conflict(
-            "the solution chose no fleet install and no default fleet is configured \n             (FLEET_GRPC_URL)"
+            "the solution chose no fleet install and the server has no fleet address \
+             configured (FLEET_GRPC_URL)"
                 .to_owned(),
         )),
         Err(e) => Err(ApiError::Conflict(e)),
@@ -1396,8 +1402,9 @@ async fn start(
     let mut tx = state.pool.begin().await?;
     // One fleet serves one solution at a time, and takes a new one only once it
     // has let the stopping one go. Checked under the lock so two starts on one
-    // fleet cannot both pass. Without a default fleet configured, the solutions
-    // that name no fleet install share nothing. See ADR-082.
+    // fleet cannot both pass. Without a fleet address configured on the server, the
+    // solutions that name no fleet install share nothing; a live solution must name
+    // its main install. See ADR-082.
     crate::solution_fleets::lock(&mut tx).await?;
     // Read again under the lock: a save may have moved the solution to another fleet.
     let (main, backup): (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
@@ -1406,6 +1413,10 @@ async fn start(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
+    if current.lifecycle == "live" && main.is_none() {
+        tx.rollback().await?;
+        return Err(crate::solution_fleets::fleet_missing(&current.name));
+    }
     if let Some(reason) = crate::solution_fleets::start_refusal(
         &mut tx,
         id,
@@ -2385,8 +2396,9 @@ struct GateEvaluation {
 
 /// `live_fleet`: the fleet the promotion leaves this background's live solution on.
 /// A new version takes the displaced live solution's fleet; a first live solution
-/// keeps its draft's choice, which must not be another background's live fleet,
-/// and without one runs on the default fleet. See ADR-082.
+/// keeps its draft's choice, which must not be another background's live fleet.
+/// Either way it needs a main install: a live solution has nowhere to run without
+/// one. See ADR-082.
 async fn live_fleet_check(state: &AppState, current: &Solution) -> ApiResult<CheckResult> {
     let displaced: Option<(String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "SELECT name, fleet_sw_instance_id, fleet_backup_sw_instance_id FROM solutions
@@ -2404,12 +2416,23 @@ async fn live_fleet_check(state: &AppState, current: &Solution) -> ApiResult<Che
         |(_, main, backup)| (*main, *backup),
     );
     if main.is_none() {
-        return Ok(CheckResult::passed_with_code(
-            gate_catalog::LIVE_FLEET,
-            gate_catalog::detail_codes::LIVE_FLEET_DEFAULT,
-            serde_json::json!({}),
-            "the live solution runs on the default fleet",
-        ));
+        return Ok(match &displaced {
+            Some((solution, ..)) => CheckResult::failed_with_code(
+                gate_catalog::LIVE_FLEET,
+                gate_catalog::detail_codes::LIVE_FLEET_MISSING_INHERITED,
+                serde_json::json!({ "solution": solution }),
+                format!(
+                    "the live solution {solution} names no main fleet install — choose one \
+                     for it while it is stopped, then promote"
+                ),
+            ),
+            None => CheckResult::failed_with_code(
+                gate_catalog::LIVE_FLEET,
+                gate_catalog::detail_codes::LIVE_FLEET_MISSING,
+                serde_json::json!({}),
+                "no main fleet install is chosen — a live solution needs one",
+            ),
+        });
     }
     let mut conn = state.pool.acquire().await?;
     if let Some((solution, ..)) = displaced {
@@ -2641,20 +2664,21 @@ async fn switch_live(
 ) -> ApiResult<Solution> {
     refuse_while_live_runs(tx, current).await?;
     crate::solution_fleets::lock(tx).await?;
-    let displaced_row: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+    let displaced_row: Option<(Uuid, String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "UPDATE solutions SET lifecycle = 'retired', version = version + 1, updated_at = now()
          WHERE map_id = $1 AND lifecycle = 'live' AND id <> $2
-         RETURNING id, fleet_sw_instance_id, fleet_backup_sw_instance_id",
+         RETURNING id, name, fleet_sw_instance_id, fleet_backup_sw_instance_id",
     )
     .bind(current.map_id)
     .bind(current.id)
     .fetch_optional(&mut **tx)
     .await?;
-    let displaced = displaced_row.map(|(id, ..)| id);
+    let displaced = displaced_row.as_ref().map(|(id, ..)| *id);
     let (main, backup) = crate::solution_fleets::live_fleet(
         tx,
         current.id,
-        displaced_row.map(|(_, main, backup)| (main, backup)),
+        &current.name,
+        displaced_row.map(|(_, name, main, backup)| (name, main, backup)),
     )
     .await?;
     // Live has no simulators (ADR-070): the two it was simulated with are let go, so
@@ -3121,7 +3145,8 @@ async fn check_live_start(pool: &sqlx::PgPool, current: &Solution) -> ApiResult<
     if current.world_pack_hash.is_none() {
         return Err(promotion_refused(
             LIVE_NEEDS_WORLD_PACK,
-            "this live solution has no world pack on record, so its fleet would keep              whatever world it had — clone it and promote the clone"
+            "this live solution has no world pack on record, so its fleet would keep \
+            whatever world it had — clone it and promote the clone"
                 .to_owned(),
         ));
     }

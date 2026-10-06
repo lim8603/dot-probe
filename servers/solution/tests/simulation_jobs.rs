@@ -536,6 +536,7 @@ async fn live_solution_with_a_scenario(fx: &Fixture) -> (String, Value, Vec<Stri
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
     common::make_assemblable(&fx.pool, &solution_id).await;
+    common::ensure_live_fleet(&fx.pool, &solution_id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",

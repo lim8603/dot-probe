@@ -200,7 +200,7 @@ pub async fn own_roster(
     ))
 }
 
-/// Whether the default fleet is wired (`FLEET_GRPC_URL`).
+/// Whether the server has a fleet address configured (`FLEET_GRPC_URL`).
 #[must_use]
 pub fn fleet_wired() -> bool {
     std::env::var(FLEET_GRPC_URL).is_ok()
@@ -210,7 +210,7 @@ pub fn fleet_wired() -> bool {
 const DEFAULT_FLEET_GRPC_PORT: u16 = 21061;
 
 /// Where solution `solution_id`'s fleet is reached: its fleet installs, main first
-/// (with redundancy only the active one answers), or the default fleet
+/// (with redundancy only the active one answers), or the server's fleet address
 /// (`FLEET_GRPC_URL`) for a solution that chose none. `Ok(None)` when neither
 /// exists: nothing to reach. See ADR-082.
 ///
@@ -257,7 +257,7 @@ const DEFAULT_FLEET_CONSOLE_PORT: u16 = 8081;
 /// `console_url`, else its host at the console port, main first (with redundancy
 /// only the active one answers). `wss` when this server has TLS client material:
 /// a fleet runs its console and its gRPC over TLS together. Empty for a solution
-/// that chose no install — the console's own default fleet. See ADR-082.
+/// that chose no install — the console's own fleet address. See ADR-082.
 ///
 /// # Errors
 /// The database's message, the TLS material's, or an install with no address.

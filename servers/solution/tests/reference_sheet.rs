@@ -218,6 +218,7 @@ async fn draft_then_live_three_formats() {
     let (status, _) = send(&fx.app, "GET", &format!("{base}?format=pdf"), None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
+    common::ensure_live_fleet(&fx.pool, &seed.solution).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",

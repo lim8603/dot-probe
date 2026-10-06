@@ -192,6 +192,7 @@ async fn full_solution_lifecycle_flow() {
 
     // 6. Promote — the server evaluates the ADR-020 gate checks and switches
     //    the solution live atomically.
+    common::ensure_live_fleet(&fx.pool, &solution_id).await;
     let (status, outcome) = send(
         &fx.app,
         "POST",

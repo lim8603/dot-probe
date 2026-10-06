@@ -790,6 +790,7 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
     assert_eq!(refs[0]["organization_id"], org);
 
     // Promote: the manifest pins v1.
+    common::ensure_live_fleet(&fx.pool, &solution_id).await;
     let (status, outcome) = send(
         app,
         "POST",
@@ -891,6 +892,7 @@ async fn promotion_pins_referenced_protocols_at_head_version() {
         .execute(&fx.pool)
         .await
         .unwrap();
+    common::ensure_live_fleet(&fx.pool, &solution2).await;
     let (status, outcome) = send(
         app,
         "POST",
@@ -1001,7 +1003,9 @@ async fn a_rollback_judges_the_ports_of_the_pack_it_runs() {
             assert_eq!(status, StatusCode::OK, "body = {body}");
         }
     };
+    let pool = &fx.pool;
     let promote = |id: String| async move {
+        common::ensure_live_fleet(pool, &id).await;
         let (status, outcome) = send(
             app,
             "POST",

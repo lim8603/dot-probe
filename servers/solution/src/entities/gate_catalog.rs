@@ -233,8 +233,17 @@ pub mod detail_codes {
     /// fleet. Params: `solution`, `fleet` (its host names).
     pub const LIVE_FLEET_INHERITED: &str = "gate.live_fleet_inherited";
 
-    /// A passed `live_fleet`: the live solution will run on the default fleet.
+    /// A passed `live_fleet` with no fleet install chosen. No longer given — a live
+    /// solution needs a main install (ADR-082) — but verdicts recorded before
+    /// still carry it.
     pub const LIVE_FLEET_DEFAULT: &str = "gate.live_fleet_default";
+
+    /// A failed `live_fleet`: a first live solution with no main fleet install.
+    pub const LIVE_FLEET_MISSING: &str = "gate.live_fleet_missing";
+
+    /// A failed `live_fleet`: the displaced live solution, whose fleet a new version
+    /// takes, names no main fleet install. Params: `solution`.
+    pub const LIVE_FLEET_MISSING_INHERITED: &str = "gate.live_fleet_missing_inherited";
 
     /// A failed `live_fleet`: the chosen install is another background's live
     /// fleet. Params: `host`, `solution`, `background`.
@@ -254,6 +263,8 @@ pub mod detail_codes {
         JOB_TEMPLATES_UNUSABLE_STEPS,
         LIVE_FLEET_INHERITED,
         LIVE_FLEET_DEFAULT,
+        LIVE_FLEET_MISSING,
+        LIVE_FLEET_MISSING_INHERITED,
         LIVE_FLEET_RESERVED,
         RECORDED_PORTS_CHANGED,
         RECORDED_PORTS_UNKNOWN,

@@ -310,7 +310,7 @@ export interface components {
             fleet_backup_sw_instance_id?: string | null;
             /**
              * Format: uuid
-             * @description The copy's fleet install; omitted runs on the default fleet.
+             * @description The copy's fleet install; omitted runs on the server's fleet address.
              */
             fleet_sw_instance_id?: string | null;
             /** @description Name for the copy; defaults to `"<source name> (copy)"`. */
@@ -369,7 +369,8 @@ export interface components {
             fleet_backup_sw_instance_id?: string | null;
             /**
              * Format: uuid
-             * @description Fleet install (the main with redundancy on); omitted = the default fleet.
+             * @description Fleet install (the main with redundancy on); omitted = the server's fleet
+             *     address, which only a draft runs on (ADR-082).
              *     An install in a redundant pair is refused here unless chosen as that pair
              *     (409). See ADR-082.
              */
@@ -629,7 +630,7 @@ export interface components {
         FleetConsole: {
             /**
              * @description WebSocket URLs, main first; with redundancy only the active fleet answers.
-             *     Empty = the solution chose no fleet install: the console's default fleet.
+             *     Empty = the solution chose no fleet install: the console's own fleet address.
              */
             urls: string[];
         };
@@ -2045,7 +2046,7 @@ export interface components {
             /**
              * Format: uuid
              * @description The fleet install this solution runs on; with redundancy on, the main, which
-             *     takes the pair's first lease. `None` = the default fleet (`FLEET_GRPC_URL`).
+             *     takes the pair's first lease. `None` = the server's fleet address (`FLEET_GRPC_URL`).
              *     Chosen in every profile. See ADR-082.
              */
             fleet_sw_instance_id?: string | null;
