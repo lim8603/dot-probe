@@ -114,9 +114,20 @@ pub enum ContactorCommandError {
 /// monotonically non-decreasing — drivers enforce this by dropping or
 /// correcting out-of-order samples before publish.
 ///
-/// Command methods operate through interior mutability (`&self`): the
-/// underlying driver wraps shared state in a mutex / watch channel so
-/// the port can be shared across tasks without external synchronisation.
+/// Command methods take `&mut self`: the driver belongs to its device
+/// thread, which stages a command for the cycle's next write. Other threads
+/// reach the bank through that thread, never through a shared driver, so a
+/// driver keeps no lock of its own.
+///
+/// # A main contactor the PLC closes
+///
+/// On a robot whose main contactor is wired into the hardware safety relays,
+/// the PLC closes it, running the precharge itself, and the hardware safety
+/// circuit opens it. The robot never closes it: a command for
+/// [`ContactorId::Main`] there is a request to the PLC. `Open` asks it to cut
+/// the drive's power; `Closed` withdraws that request and leaves closing to
+/// the PLC's own sequence, which on a real robot starts from a person
+/// pressing the reset button. See ADR-079.
 pub trait ContactorPort: DeviceInfo {
     /// Capability flags — what the bank supports / reports. Consumers
     /// check this once at initialization.
@@ -153,7 +164,7 @@ pub trait ContactorPort: DeviceInfo {
     /// - [`ContactorCommandError::PortUnavailable`] — driver is not
     ///   ready to accept commands.
     fn set_desired_state(
-        &self,
+        &mut self,
         id: ContactorId,
         state: RequestableState,
     ) -> Result<(), ContactorCommandError>;
@@ -181,7 +192,7 @@ pub trait ContactorPort: DeviceInfo {
     ///   declare `REMOTE_RESET` (default behaviour).
     /// - [`ContactorCommandError::PortUnavailable`] — driver is not
     ///   ready to accept commands.
-    fn reset_bank(&self) -> Result<(), ContactorCommandError> {
+    fn reset_bank(&mut self) -> Result<(), ContactorCommandError> {
         Err(ContactorCommandError::CapabilityMissing {
             capability: "REMOTE_RESET",
         })

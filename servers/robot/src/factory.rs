@@ -319,8 +319,11 @@ pub fn attach_device(
             Ok(DeviceRole::Bms)
         }
         "virtual_contactor" => {
-            let bank =
-                probe_device_contactor_virtual::VirtualContactorBank::new(section.id.clone());
+            let transition_cycles = int_param(section, "transition_cycles", 4, 1..=100)?;
+            let bank = probe_device_contactor_virtual::VirtualContactorBank::new(
+                section.id.clone(),
+                u32::try_from(transition_cycles).unwrap_or(u32::MAX),
+            );
             process.attach_contactor(bank, task).map_err(refused)?;
             Ok(DeviceRole::Contactor)
         }
@@ -749,6 +752,7 @@ situations = ["forward"]
             codes::CONTACTOR_CONTROLLER_COMM_LOSS,
             codes::CONTACTOR_WELD_DETECTED,
             codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING,
+            codes::CONTACTOR_MAIN_OPEN,
         ] {
             assert!(!alarms.contains(code), "{code:?}");
         }

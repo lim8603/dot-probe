@@ -30,6 +30,7 @@ pub mod attachment_runtime;
 pub mod batch_task;
 pub mod brake_binding;
 pub mod config;
+pub(crate) mod contactor_binding;
 pub mod control_runtime;
 pub mod control_thread;
 pub mod device_manager;

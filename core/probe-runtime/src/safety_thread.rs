@@ -113,12 +113,13 @@ pub struct SafetyInputs {
     /// its store are one compare-exchange: a device fitted in between makes the store
     /// fail, and the switch a person turned on the robot wins.
     operating_switch: std::sync::atomic::AtomicU8,
-    /// Whether safety lets the brake be released, and after which E-Stop clear it
-    /// decided so, as one value: 0 holds the brake (no cycle yet, a hold demand, a
-    /// panic, shutdown), `clears + 1` lets it go for the cycle that sampled `clears`
-    /// clears. Written by the safety loop every cycle, read by the brake's device
-    /// thread.
-    brake_permit: std::sync::atomic::AtomicU64,
+    /// The last safety cycle's verdict on a full stop and the E-Stop clear it decided
+    /// after, as one value so a reader never pairs a verdict with another cycle's
+    /// count: [`NO_VERDICT`] before the first cycle, [`FULL_STOP`] while a full stop is
+    /// demanded and after a panic or shutdown, `clears + 2` for no full stop on a cycle
+    /// that sampled `clears` clears. Written by the safety loop every cycle, read by the
+    /// device threads of the brake and the contactor bank.
+    stop_verdict: std::sync::atomic::AtomicU64,
     /// The brake's fault, encoded by [`BrakeFault::encode`]: written by the brake's
     /// device thread, read by the safety loop.
     brake_fault: std::sync::atomic::AtomicU8,
@@ -158,6 +159,12 @@ fn decode_mode(value: u8) -> RobotModeState {
 
 /// [`SafetyInputs`]' requested field set before the control loop has asked for one.
 const NO_FIELD_SET: u16 = u16::MAX;
+
+/// [`SafetyInputs`]' stop verdict before the safety loop's first cycle.
+const NO_VERDICT: u64 = 0;
+
+/// [`SafetyInputs`]' stop verdict while a full stop is demanded.
+const FULL_STOP: u64 = 1;
 
 /// How many devices the safety thread can watch for silence.
 pub const MAX_WATCHED_DEVICES: usize = 8;
@@ -248,7 +255,7 @@ impl SafetyInputs {
                 operating_switch: std::sync::atomic::AtomicU8::new(encode_mode(
                     RobotModeState::Automatic,
                 )),
-                brake_permit: std::sync::atomic::AtomicU64::new(0),
+                stop_verdict: std::sync::atomic::AtomicU64::new(NO_VERDICT),
                 brake_fault: std::sync::atomic::AtomicU8::new(BrakeFault::None.encode()),
                 brake_fitted: std::sync::atomic::AtomicBool::new(false),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
@@ -366,30 +373,48 @@ impl SafetyInputs {
         );
     }
 
-    /// A safety cycle's decision on the brake: hold it (`true`), or leave it to motion
-    /// control (`false`), decided on a cycle that sampled `clears` E-Stop clears. A
-    /// hold demand wins over motion control's release.
-    pub(crate) fn decide_brake(&self, hold: bool, clears: u64) {
-        let permit = if hold { 0 } else { clears.saturating_add(1) };
-        self.brake_permit
-            .store(permit, std::sync::atomic::Ordering::Release);
+    /// A safety cycle's verdict: a full stop demanded (`true`) or not (`false`), decided
+    /// on a cycle that sampled `clears` E-Stop clears.
+    pub(crate) fn decide_full_stop(&self, full_stop: bool, clears: u64) {
+        let verdict = if full_stop {
+            FULL_STOP
+        } else {
+            clears.saturating_add(2)
+        };
+        self.stop_verdict
+            .store(verdict, std::sync::atomic::Ordering::Release);
     }
 
-    /// Holds the brake whatever the last cycle decided: a panic, or shutdown.
-    pub(crate) fn hold_brake(&self) {
-        self.brake_permit
-            .store(0, std::sync::atomic::Ordering::Release);
+    /// Demands a full stop whatever the last cycle decided: a panic, or shutdown.
+    pub(crate) fn demand_full_stop(&self) {
+        self.stop_verdict
+            .store(FULL_STOP, std::sync::atomic::Ordering::Release);
     }
 
-    /// Whether safety lets the brake be released: the last cycle demanded no hold and
+    /// Whether safety lets the robot run: the last cycle demanded no full stop and
     /// sampled the latest E-Stop clear. A cycle from before a clear grants nothing, so
-    /// after a reset the brake waits for a cycle that graded the robot again.
-    pub(crate) fn brake_release_permitted(&self) -> bool {
-        // The permit before the clears: a clear landing between the two loads can only
-        // make the answer `false`. A permit of `clears + 1` exceeds every count up to
-        // the one its cycle sampled, and 0 exceeds none.
-        let permit = self.brake_permit.load(std::sync::atomic::Ordering::Acquire);
-        permit > self.estop_clears()
+    /// after a reset the brake stays held and a cut stays asked for until a cycle has
+    /// graded the robot again.
+    pub(crate) fn run_permitted(&self) -> bool {
+        // The verdict before the clears: a clear landing between the two loads can only
+        // make the answer `false`. A verdict of `clears + 2` exceeds `n + 1` for every
+        // count `n` up to the one its cycle sampled; the two markers exceed none.
+        let verdict = self.stop_verdict.load(std::sync::atomic::Ordering::Acquire);
+        verdict > self.estop_clears().saturating_add(1)
+    }
+
+    /// Whether the main contactor's cut is to be asked for (`Some(true)`) or withdrawn
+    /// (`Some(false)`), or `None` to keep the last request: no cycle has decided yet, or
+    /// the last one sampled the E-Stop clears from before the latest reset. Keeping it
+    /// there means a reset with nothing standing does not cut the drive's power for a
+    /// cycle, and a reset with a cut standing withdraws it only on a fresh verdict.
+    pub(crate) fn main_cut_wanted(&self) -> Option<bool> {
+        match self.stop_verdict.load(std::sync::atomic::Ordering::Acquire) {
+            NO_VERDICT => None,
+            FULL_STOP => Some(true),
+            verdict if verdict > self.estop_clears().saturating_add(1) => Some(false),
+            _ => None,
+        }
     }
 
     /// Records the fault the brake's telemetry last reported.
@@ -783,8 +808,11 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
                 // belongs with it. The demand axis rides along
                 // unchanged — consumers act on the alarm grade first.
                 publisher.publish_emergency_full_stop();
-                inputs_panic.hold_brake();
+                // Shutdown before the verdict: a device thread that finds the verdict
+                // finds the process stopping too, and the contactor bank's leaves its
+                // request alone.
                 shutdown_panic.trigger();
+                inputs_panic.demand_full_stop();
                 tracing::error!("SafetyThread panicked — set EMERGENCY and triggered shutdown");
             }
         })
@@ -874,7 +902,7 @@ fn safety_loop(
             devices.check(inputs, now_ms, &mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
             let final_alarm = config.alarm_table.worst(&alarms);
-            inputs.decide_brake(
+            inputs.decide_full_stop(
                 brake_binding::engage_demanded(final_alarm, estop),
                 estop_clears,
             );
@@ -913,7 +941,7 @@ fn safety_loop(
     }
 
     // Safe rest on shutdown: the brake stays held once the loop stops deciding.
-    inputs.hold_brake();
+    inputs.demand_full_stop();
 
     tracing::info!("SafetyThread shutting down");
 }
@@ -1206,7 +1234,7 @@ mod tests {
         let inputs = handle.inputs.clone();
         handle.join().unwrap();
         assert!(
-            !inputs.brake_release_permitted(),
+            !inputs.run_permitted(),
             "the loop leaves the brake held when it stops"
         );
     }
@@ -1229,7 +1257,7 @@ mod tests {
         brake_binding::cycle(&mut brake, &handle.inputs, &device);
         wait_for_ticks(&handle, 2);
         assert_eq!(handle.safety_grade(), Some(AlarmGrade::Critical));
-        assert!(!handle.inputs.brake_release_permitted());
+        assert!(!handle.inputs.run_permitted());
         brake_binding::cycle(&mut brake, &handle.inputs, &device);
         assert_eq!(
             brake.desired_state(BrakeId::Parking),

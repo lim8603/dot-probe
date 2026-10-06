@@ -314,7 +314,7 @@ mod tests {
         let shutdown = crate::thread::ShutdownSignal::new();
         assert!(inputs.fit_brake());
         inputs.want_brake_released(true);
-        inputs.decide_brake(false, inputs.estop_clears());
+        inputs.decide_full_stop(false, inputs.estop_clears());
         let (bus, handle) = StubFieldbus::new("bus", &[(1, 1)]);
         let mut bus = ServedBus::new(
             bus,

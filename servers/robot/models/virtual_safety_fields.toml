@@ -36,10 +36,14 @@ type = "virtual_brake"
 brakes = 2
 transition_cycles = 2
 
-# The contactor bank of a powered robot: main closed, precharge and charge open.
+# The contactor bank of a powered robot and the PLC behind its main contactor: main
+# closed, precharge and charge open. A full stop asks the PLC to cut the main contactor;
+# a reset that clears it lets the PLC precharge and close it again. Each move takes a
+# few device cycles.
 [[devices]]
 id = "contactor"
 type = "virtual_contactor"
+transition_cycles = 4
 
 [safety_fields]
 speed_guard = "software"
