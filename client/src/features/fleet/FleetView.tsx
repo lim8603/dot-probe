@@ -187,7 +187,7 @@ export default function FleetView() {
   // WS subscription: one socket, to the picked floor's fleet (ADR-082). Picking another floor closes
   // the previous socket, drops what that fleet sent and connects to the new one; with no live
   // solution nothing connects, and a floor whose console address could not be read stays offline
-  // rather than borrowing the default fleet, which may be another floor's.
+  // rather than borrowing the console's own fleet address, which may be another floor's.
   //
   // The token is passed as a **supplier**, not a value: the socket refreshes and reconnects on
   // expiry by itself, and a token captured at connect time would get the reconnect rejected again.

@@ -53,7 +53,7 @@ export function useOtherLiveAlarms(
   const visibleId = visible?.id ?? null;
   const visibleUrls = visible?.consoleUrls?.join(' ') ?? null;
 
-  // A floor on the visible floor's own fleet (both on the default fleet, say) is left out: its
+  // A floor on the visible floor's own fleet (both on the console's own fleet address, say) is left out: its
   // alarms are the ones the bell already counts. A string key keeps the effect from restarting when
   // the list is refetched unchanged.
   const others = lives.filter(

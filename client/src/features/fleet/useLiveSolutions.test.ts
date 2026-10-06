@@ -12,7 +12,7 @@ describe('consoleUrlsOf', () => {
     ]);
   });
 
-  it('falls back to the default fleet when the solution chose no install', () => {
+  it('falls back to the console fleet address when the solution chose no install', () => {
     expect(consoleUrlsOf({ urls: [] }, DEFAULTS)).toEqual(DEFAULTS);
     expect(consoleUrlsOf({ urls: [' '] }, DEFAULTS)).toEqual(DEFAULTS);
   });

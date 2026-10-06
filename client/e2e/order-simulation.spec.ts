@@ -356,19 +356,6 @@ test('order sim - never reaching the simulator shows an empty state with the rea
 });
 
 test.describe('reservation editing surface', () => {
-  const pendingJobs: string[] = [];
-
-  test.afterAll(async ({ request }) => {
-    const token = await apiToken(request);
-    const auth = { headers: { authorization: `Bearer ${token}` } };
-    while (pendingJobs.length > 0) {
-      const id = pendingJobs.pop()!;
-      // Deleting the job cascades to its reservations; the product API is enough.
-      const res = await request.delete(`/api/v1/simulation-jobs/${id}`, auth);
-      expect(res.ok(), `teardown simulation job (${res.status()})`).toBeTruthy();
-    }
-  });
-
   test('an unbound simulator has no editing surface and the button says why', async ({ page }) => {
     // The default stub is the unbound file fallback. A live solution can never become
     // bound (the server pushes only to Running(Simulation)), so this is what every
@@ -386,17 +373,27 @@ test.describe('reservation editing surface', () => {
   test('once bound, adding a row creates a real reservation through the Solution API', async ({
     page,
     request,
+    cleanup,
   }) => {
     const token = await apiToken(request);
     const auth = { headers: { authorization: `Bearer ${token}` } };
 
-    // Any real solution can be the binding target: the edit store is the Solution DB,
-    // and the push itself is outside this suite (see simulation-sync.spec.ts).
+    // The binding target is a draft of its own: only a draft's scenarios are edited (a live
+    // solution's are kept read-only), and the edit store is the Solution DB — the push itself
+    // is outside this suite (see simulation-sync.spec.ts). Its scenarios go with it.
+    const draftName = 'e2e-sim-edit-draft';
+    cleanup.track('solutions', draftName);
+    await cleanup.reclaim();
     const solutions = (await (
       await request.get('/api/v1/solutions?page_size=1', auth)
-    ).json()) as { items: { id: string }[] };
+    ).json()) as { items: { map_id: string }[] };
     expect(solutions.items.length, 'the seed must provide a solution').toBeGreaterThan(0);
-    const solutionId = solutions.items[0].id;
+    const draft = await request.post('/api/v1/solutions', {
+      ...auth,
+      data: { name: draftName, map_id: solutions.items[0].map_id },
+    });
+    expect(draft.status(), await draft.text()).toBe(201);
+    const solutionId = ((await draft.json()) as { id: string }).id;
 
     await stubOrderSim(page, { boundTo: solutionId, empty: true });
     await page.goto('/simulation/orders');
@@ -423,7 +420,6 @@ test.describe('reservation editing surface', () => {
     ).json()) as { items: { id: string; active: boolean }[] };
     const active = jobs.items.find((j) => j.active);
     expect(active, 'the first added row creates and activates a job').toBeTruthy();
-    pendingJobs.push(...jobs.items.map((j) => j.id));
 
     const rows = (await (
       await request.get(`/api/v1/simulation-jobs/${active!.id}/reservations`, auth)

@@ -1,5 +1,5 @@
 import type { APIRequestContext } from '@playwright/test';
-import { apiToken, rowByName } from './helpers';
+import { apiToken, rowByName, standInFleetInstall } from './helpers';
 import { SEED } from './seed-data';
 import { createRelease, createSeries, serverUsesFixtureKey } from './software';
 import { publishBackgroundVersion } from './background';
@@ -103,6 +103,8 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   const map = (await mapRes.json()) as { id: string };
   // Promotion gate check (a) assembles the world IR on the pinned background version (ADR-067), so publish one version.
   await publishBackgroundVersion(request, auth, map.id);
+  // A live solution needs a main fleet install (ADR-082); the dialog picks this one.
+  await standInFleetInstall(request, auth, 'e2e-stand-in-solutions');
 
   await page.goto('/solutions');
   await expect(page.getByRole('heading', { name: '솔루션 관리', exact: true })).toBeVisible();
@@ -129,6 +131,9 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await expect(dialog.getByTestId('solution-map-version')).toBeEnabled();
   await expect(dialog.getByRole('combobox', { name: '배경 버전' })).toContainText('v1');
   await expect(dialog.getByRole('combobox', { name: '배경 버전(월드팩)' })).toHaveCount(0);
+  // A select's accessible name carries its shown value, so the fleet combo is found by place.
+  await dialog.getByTestId('solution-fleet').getByRole('combobox').first().click();
+  await page.getByRole('option', { name: /e2e-stand-in-solutions/ }).click();
   await dialog.getByRole('button', { name: '추가', exact: true }).click();
   await expect(dialog).toBeHidden();
 
@@ -296,7 +301,11 @@ test('gate failure -> forced approval path (Layout Integrity)', async ({ page, r
   await publishBackgroundVersion(request, auth, mapB.id);
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
-    data: { name: solName, map_id: mapA.id },
+    data: {
+      name: solName,
+      map_id: mapA.id,
+      fleet_sw_instance_id: await standInFleetInstall(request, auth, 'e2e-stand-in-force-a'),
+    },
   });
   expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
   const sol = (await solRes.json()) as { id: string };
@@ -337,7 +346,11 @@ test('gate failure -> forced approval path (Layout Integrity)', async ({ page, r
   // On a published background the pack assembles; only the roster fails, and forcing takes it live.
   const forcedRes = await request.post('/api/v1/solutions', {
     ...auth,
-    data: { name: solName, map_id: mapB.id },
+    data: {
+      name: solName,
+      map_id: mapB.id,
+      fleet_sw_instance_id: await standInFleetInstall(request, auth, 'e2e-stand-in-force-b'),
+    },
   });
   expect(forcedRes.ok(), `solution seed (${forcedRes.status()})`).toBeTruthy();
   const forced = (await forcedRes.json()) as { id: string };
@@ -385,7 +398,11 @@ test('gate failure -> per-check waiver -> promotion (a waiver is not a pass)', a
   await publishBackgroundVersion(request, auth, map.id);
   const solRes = await request.post('/api/v1/solutions', {
     ...auth,
-    data: { name: solName, map_id: map.id },
+    data: {
+      name: solName,
+      map_id: map.id,
+      fleet_sw_instance_id: await standInFleetInstall(request, auth, 'e2e-stand-in-waive'),
+    },
   });
   expect(solRes.ok(), `solution seed (${solRes.status()})`).toBeTruthy();
   const sol = (await solRes.json()) as { id: string };

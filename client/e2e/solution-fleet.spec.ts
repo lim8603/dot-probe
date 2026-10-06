@@ -62,11 +62,11 @@ test('fleet choice - redundancy, a refused install on its field, change fleet, c
     // A select's accessible name carries its shown value, so the fleet combos are found by place.
     const fleetCombo = (n: number) => page.getByRole('dialog').getByTestId('solution-fleet').getByRole('combobox').nth(n);
 
-    // (1) Create: the default fleet until redundancy is on; then two fields and no "Add" until both are chosen.
+    // (1) Create: the server's fleet address until redundancy is on; then two fields and no "Add" until both are chosen.
     const dialog = page.getByRole('dialog');
     await page.goto('/solutions');
     await page.getByRole('button', { name: '추가' }).click();
-    await expect(fleetCombo(0)).toContainText('기본 관제');
+    await expect(fleetCombo(0)).toContainText('서버 설정 주소');
     await dialog.getByLabel('이름').fill(solName);
     await dialog.getByLabel('조직').click();
     await page.getByRole('option', { name: orgName }).click();

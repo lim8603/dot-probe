@@ -60,6 +60,28 @@ export async function apiToken(request: APIRequestContext): Promise<string> {
   return token!;
 }
 
+/** The fleet console socket the specs stub (`routeWebSocket`); no fleet server runs. */
+export const FLEET_WS_URL = 'ws://127.0.0.1:8081/ws';
+
+/**
+ * A fleet install reached at the stand-in fleet `solution-serve-test` runs, to name as a live
+ * solution's main: a live solution needs one (ADR-082) and the suite runs without a real
+ * fleet. The same host name gets the same install back; the console reaches it at
+ * [`FLEET_WS_URL`].
+ */
+export async function standInFleetInstall(
+  request: APIRequestContext,
+  auth: { headers: Record<string, string> },
+  hostName: string,
+): Promise<string> {
+  const res = await request.post('/api/v1/test-support/stand-in-fleet-installs', {
+    ...auth,
+    data: { host_name: hostName, console_url: FLEET_WS_URL },
+  });
+  expect(res.status(), `stand-in fleet install: ${await res.text()}`).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+
 /** DataGrid row whose cell text matches exactly, so 'admin' does not also match 'smoke-admin'. */
 export function rowByName(page: Page, name: string) {
   return page

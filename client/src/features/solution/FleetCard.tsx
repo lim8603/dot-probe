@@ -219,7 +219,8 @@ function FleetChangeDialog({
   const [refusal, setRefusal] = useState<FleetProblems | null>(null);
   const [saving, setSaving] = useState(false);
   const usage = useMemo(() => fleetUsage(data.pairs, data.solutions, solution.id), [data, solution.id]);
-  const problems = refusal ?? fleetProblems(choice, usage, data.installs);
+  const mainRequired = solution.lifecycle === 'live';
+  const problems = refusal ?? fleetProblems(choice, usage, data.installs, mainRequired);
   const blocked = hasProblems(problems)
     ? problems.missing
       ? t('solutions.fleet.missing')
@@ -262,6 +263,7 @@ function FleetChangeDialog({
         problems={problems}
         loading={data.loading}
         disabled={saving}
+        mainRequired={mainRequired}
       />
     </FormDialogFrame>
   );

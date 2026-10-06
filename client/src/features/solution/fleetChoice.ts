@@ -131,8 +131,8 @@ export function fleetUsage(pairs: FleetPair[], everyone: SolutionRow[], self: st
 }
 
 /**
- * One broken rule: the server's refusal code and the values its sentence needs. Codes the
- * server has no refusal for (`fleet_same_install`, `fleet_missing`) are the screen's own.
+ * One broken rule: the server's refusal code and the values its sentence needs. A code the
+ * server has no refusal for (`fleet_same_install`) is the screen's own.
  */
 export interface FleetProblem {
   code: string;
@@ -158,15 +158,21 @@ const role = (member: PairMembership) => (member.isMain ? 'main' : 'backup');
  * The rules the server keeps on a save (ADR-082), checked before the press so the field says
  * what is wrong before the server does. The server stays the judge: a pair's lease it does not
  * list here, or a race with another save, still comes back as a refusal and lands on the same
- * field ([`problemsFromRefusal`]).
+ * field ([`problemsFromRefusal`]). `mainRequired` is a live solution's: it keeps a main install
+ * (ADR-082).
  */
 export function fleetProblems(
   choice: FleetChoice,
   usage: FleetUsage,
   installs: SwInstanceRow[],
+  mainRequired = false,
 ): FleetProblems {
   const problems: FleetProblems = { missing: false };
   const { first, second } = choice;
+  if (mainRequired && !choice.redundant && !first) {
+    problems.first = { code: 'fleet_missing', params: {} };
+    return problems;
+  }
   const chosen: [FleetSlot, string][] = choice.redundant
     ? [
         ['first', first],
@@ -283,7 +289,7 @@ export function installLabel(id: string, data: Pick<FleetChoiceData, 'installs'>
   return row ? simulatorLabel(row) : id.slice(0, 8);
 }
 
-/** The header attribute: "redundant · main X", the one install, or the default fleet. */
+/** The header attribute: "redundant · main X", the one install, or the server's fleet address. */
 export function fleetSummary(t: SolutionT, solution: Solution, data: Pick<FleetChoiceData, 'installs'>): string {
   const main = solution.fleet_sw_instance_id;
   if (!main) return t('solutions.fleet.mode.default');
@@ -299,11 +305,13 @@ export function isChoiceRefusal(error: unknown): boolean {
 
 /**
  * The sentence for a start refused over its fleet: another solution runs on it (`fleet_serving`),
- * or it is another background's live fleet (`fleet_live_reserved`); `null` for any other error.
+ * it is another background's live fleet (`fleet_live_reserved`), or a live solution names no main
+ * install (`fleet_missing`); `null` for any other error.
  */
 export function servingText(t: SolutionT, error: unknown, data: Pick<FleetChoiceData, 'installs'>): string | null {
   const problem = (error as { problem?: Record<string, unknown> } | null)?.problem;
   const params = (problem?.reason_params ?? {}) as Record<string, string>;
+  if (problem?.reason_code === 'fleet_missing') return t('solutions.fleet.refusal.fleet_missing');
   if (problem?.reason_code === 'fleet_live_reserved') {
     return t('solutions.fleet.refusal.fleet_live_reserved', {
       solution: params.solution ?? '',
@@ -327,8 +335,8 @@ export type FleetOrigin =
 /**
  * The fleet origin from a solution's history: the newest `solution.promote` entry says whether
  * the promotion displaced a live solution (its fleet carried over), was the background's first
- * (the draft's choice became the live fleet), or runs on the default fleet; `null` without a
- * promotion record.
+ * (the draft's choice became the live fleet), or chose no fleet, which only a promotion made
+ * before a live solution needed one could; `null` without a promotion record.
  */
 export function fleetOriginOf(
   entries: readonly { action: string; created_at: string; detail?: unknown }[],

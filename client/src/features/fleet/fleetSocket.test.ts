@@ -198,7 +198,7 @@ describe('connectFleetSocket on a floor switch', () => {
     cleanupB();
   });
 
-  it('falls back to the default fleet for an empty list', () => {
+  it('falls back to the console fleet address for an empty list', () => {
     const cleanup = connectFleetSocket(dispatch, [], () => 'tok-1');
     expect(latest().url).toBe(activeFleetWsUrl());
     cleanup();

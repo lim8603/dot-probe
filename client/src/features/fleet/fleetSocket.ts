@@ -50,7 +50,7 @@ export const CLOSE_TOKEN_EXPIRED = 4401;
  * Subscribes to Fleet's WS `/ws`: parses each `FleetUpdate`, dispatches it to the store, and
  * reconnects when the socket drops (best-effort fanout, ADR-015). With two URLs, a socket that
  * closes without ever opening moves the next attempt to the other one. Connecting points the REST
- * calls at the first candidate at once; an empty list means the default fleet.
+ * calls at the first candidate at once; an empty list means the console's own fleet address (VITE_FLEET_WS_URL).
  *
  * Authentication does not end at the handshake: the server keeps the socket only until the
  * token's `exp` and then closes it with {@link CLOSE_TOKEN_EXPIRED}. Monitoring screens stay open

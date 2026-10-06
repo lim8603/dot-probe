@@ -22,8 +22,9 @@ import { simulatorLabel, type SwInstanceRow } from './runMode';
 
 /**
  * The fleet a solution runs on: one install, or with redundancy two and which is the main.
- * Empty without redundancy is the default fleet the server is configured with. A broken rule
- * shows as a line under the field it concerns. See ADR-082.
+ * Empty without redundancy is the fleet at the server's configured address, which a live solution
+ * cannot leave it at (`mainRequired`, ADR-082). A broken rule shows as a line under the field
+ * it concerns. See ADR-082.
  */
 export default function FleetInstallFields({
   value,
@@ -33,6 +34,7 @@ export default function FleetInstallFields({
   problems,
   loading,
   disabled = false,
+  mainRequired = false,
 }: {
   value: FleetChoice;
   onChange: (next: FleetChoice) => void;
@@ -41,6 +43,7 @@ export default function FleetInstallFields({
   problems: FleetProblems;
   loading: boolean;
   disabled?: boolean;
+  mainRequired?: boolean;
 }) {
   const { t } = useTranslation('solution');
   const label = (id: string) => {
@@ -81,6 +84,8 @@ export default function FleetInstallFields({
   };
 
   const slots: FleetSlot[] = value.redundant ? ['first', 'second'] : ['first'];
+  // Redundancy needs both combos chosen, and a live solution its main: neither offers "none".
+  const mustChoose = value.redundant || mainRequired;
   // Another live solution's installs are its background's live fleet: the server refuses them
   // to everyone else, so they show greyed with their owner rather than as a choice that fails.
   const anyLiveReserved = installs.some((row) => usage.liveBy.has(row.id));
@@ -128,7 +133,7 @@ export default function FleetInstallFields({
                   renderValue: (selected) =>
                     selected
                       ? label(String(selected))
-                      : value.redundant
+                      : mustChoose
                         ? t('solutions.fleet.choose')
                         : t('solutions.fleet.default'),
                 },
@@ -136,8 +141,8 @@ export default function FleetInstallFields({
               }}
               sx={{ flex: '1 1 0', minWidth: 0 }}
             >
-              <MenuItem value="" disabled={value.redundant}>
-                {value.redundant ? t('solutions.fleet.choose') : t('solutions.fleet.default')}
+              <MenuItem value="" disabled={mustChoose}>
+                {mustChoose ? t('solutions.fleet.choose') : t('solutions.fleet.default')}
               </MenuItem>
               {installs.map((row) => (
                 <MenuItem key={row.id} value={row.id} disabled={usage.liveBy.has(row.id)}>

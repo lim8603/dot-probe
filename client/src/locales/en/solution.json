@@ -935,7 +935,7 @@
       "main": "Main",
       "mainOf": "Make fleet {{n}} the main",
       "mainHint": "Main = the one that is active on the first start",
-      "default": "Default fleet — server setting",
+      "default": "Server's fleet address",
       "choose": "Choose…",
       "loading": "Loading…",
       "tail": {
@@ -960,7 +960,8 @@
         "fleet_pair_main": "The main of this pair is {{install}}",
         "fleet_serving": "Solution {{solution}} is running on {{install}} — stop that solution first",
         "fleet_serving_stopping": "Solution {{solution}} is still stopping on {{install}} — start once it has stopped",
-        "fleet_serving_default": "Solution {{solution}} is running on the default fleet — stop that solution first",
+        "fleet_serving_default": "Solution {{solution}} is running on the fleet at the server's address — stop that solution first",
+        "fleet_missing": "A live solution needs a main fleet",
         "fleet_live_reserved": "The live fleet of background {{background}} ({{solution}}) — choose another fleet"
       },
       "missing": "Redundancy needs two fleets",
@@ -969,7 +970,7 @@
       "mode": {
         "redundant": "Redundant",
         "single": "Single",
-        "default": "Default fleet"
+        "default": "Server's fleet address"
       },
       "summaryRedundant": "Redundant · main {{main}}",
       "place": {
@@ -996,7 +997,7 @@
       "origin": {
         "inherited": "Promoted · took over {{solution}}'s fleet · {{time}}",
         "first": "Promoted · first live — the chosen fleet became this background's live fleet · {{time}}",
-        "default": "Promoted · runs on the default fleet (server setting) · {{time}}"
+        "default": "Promoted · no fleet chosen (server's fleet address) · {{time}}"
       }
     },
     "title": "Solution management",
@@ -2441,7 +2442,9 @@
       "job_templates_without_steps": "{{count}} job template(s) without a step the fleet can run: {{names}} — add at least one step so orders can use it",
       "job_templates_unusable_steps": "{{count}} job template(s) with a step the fleet cannot run: {{names}} — every step needs a known action and a target, or the fleet does not install the template",
       "live_fleet_inherited": "Takes fleet {{fleet}} from the live solution {{solution}}",
-      "live_fleet_default": "Runs on the default fleet (server setting)",
+      "live_fleet_default": "No fleet chosen — runs at the server's fleet address",
+      "live_fleet_missing": "No main fleet is chosen — a live solution needs one",
+      "live_fleet_missing_inherited": "The live solution {{solution}} has no main fleet — choose one with \"Change fleet\" while it is stopped, then promote",
       "live_fleet_reserved": "{{host}} is the live fleet of background {{background}} ({{solution}}) — choose another fleet",
       "recorded_ports_changed": "{{count}} port(s) of the pack being brought back changed in equipment master data since: {{ports}} — the rollback runs the recorded pack as it is. If the equipment on site was actually moved or replaced, clone and redraw",
       "recorded_ports_unknown": "No recorded pack to compare the ports with"

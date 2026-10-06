@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { type APIRequestContext, type Page } from '@playwright/test';
-import { apiToken } from './helpers';
+import { apiToken, FLEET_WS_URL, standInFleetInstall } from './helpers';
 import { expect, forceDeletePath, test, type Cleanup } from './fixtures';
 import { SEED } from './seed-data';
 // UI copy is read from the bundle: hard-coding it would break the tests on every
@@ -31,7 +31,7 @@ const common = JSON.parse(
  * (`parseFleetUpdate`), so these tests also pin **that the frames pass the guard**.
  */
 
-const WS_URL = 'ws://127.0.0.1:8081/ws';
+const WS_URL = FLEET_WS_URL;
 
 const READY_ROBOT = {
   robot_id: '11111111-1111-1111-1111-111111111111',
@@ -448,6 +448,9 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
   }
 
   // Promotion builds the world pack (ADR-067); creation only pins the version just published.
+  // A live solution needs a main fleet install of its own (ADR-082): one of the stand-in's,
+  // not the demo solution's, which is another background's live fleet.
+  const fleet = await standInFleetInstall(request, auth, 'e2e-stand-in-live');
   const solution = (await (
     await request.post('/api/v1/solutions', {
       ...auth,
@@ -455,6 +458,7 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
         name,
         map_id: map.id,
         environment_profile: 'LIVE',
+        fleet_sw_instance_id: fleet,
       },
     })
   ).json()) as { id: string };
@@ -506,7 +510,10 @@ async function seedLiveSolution(request: APIRequestContext, cleanup: Cleanup) {
     .map((c) => `${c.key}: ${c.detail ?? ''}`)
     .join(' / ');
   expect(promoted.promoted, `promotion gate failed: ${failed}`).toBe(true);
-  await request.post(`/api/v1/solutions/${solution.id}/start`, auth);
+  // A start refused (another solution on its fleet, say) would leave a live solution that is
+  // not running, which the selector does not offer.
+  const started = await request.post(`/api/v1/solutions/${solution.id}/start`, auth);
+  expect(started.ok(), `start: ${await started.text()}`).toBeTruthy();
 
   return { name, solutionId: solution.id, mapId: map.id, auth };
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, request as playwrightRequest, test as setup } from '@playwright/test';
-import { apiToken } from './helpers';
+import { apiToken, standInFleetInstall } from './helpers';
 import { DEMO_BACKGROUND_DXF, DEMO_WORLD_IR, SEED, SIM_SERIALS } from './seed-data';
 
 /**
@@ -293,13 +293,15 @@ async function ensureDemoWorld(
     readFileSync(fileURLToPath(new URL(DEMO_WORLD_IR, import.meta.url)), 'utf8'),
   ) as DemoWorldIr;
 
-  // 3) Solution (pins the latest background version on creation) → overlay (from the same IR)
-  //    → SIM assignment → promote → start. The monitoring selector picks a solution only when
-  //    lifecycle=live and it is Running.
+  // 3) Solution (pins the latest background version on creation, on a stand-in fleet install:
+  //    a live solution needs a main one) → overlay (from the same IR) → SIM assignment →
+  //    promote → start. The monitoring selector picks a solution only when lifecycle=live and
+  //    it is Running.
+  const fleet = await standInFleetInstall(api, auth, 'e2e-stand-in-demo');
   const solution = (await (
     await api.post('/api/v1/solutions', {
       ...auth,
-      data: { name: SEED.solution, map_id: mapId, payload_ids: [payloadId] },
+      data: { name: SEED.solution, map_id: mapId, payload_ids: [payloadId], fleet_sw_instance_id: fleet },
     })
   ).json()) as { id: string };
 

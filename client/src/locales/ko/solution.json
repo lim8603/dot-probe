@@ -935,7 +935,7 @@
       "main": "메인",
       "mainOf": "관제 {{n}}을 메인으로",
       "mainHint": "메인 = 처음 시작할 때 활성이 되는 쪽",
-      "default": "기본 관제 — 서버 설정",
+      "default": "서버 설정 주소",
       "choose": "고르기…",
       "loading": "불러오는 중…",
       "tail": {
@@ -960,7 +960,8 @@
         "fleet_pair_main": "이 짝의 메인은 {{install}}입니다",
         "fleet_serving": "{{install}}에서 {{solution}} 솔루션이 돌고 있습니다 — 그 솔루션을 먼저 정지하세요",
         "fleet_serving_stopping": "{{install}}에서 {{solution}} 솔루션이 아직 정지하는 중입니다 — 정지가 끝나면 시작하세요",
-        "fleet_serving_default": "기본 관제에서 {{solution}} 솔루션이 돌고 있습니다 — 그 솔루션을 먼저 정지하세요",
+        "fleet_serving_default": "서버 설정 주소의 관제에서 {{solution}} 솔루션이 돌고 있습니다 — 그 솔루션을 먼저 정지하세요",
+        "fleet_missing": "라이브 솔루션은 메인 관제가 있어야 합니다",
         "fleet_live_reserved": "{{background}} 배경의 라이브 관제입니다({{solution}}) — 다른 관제를 고르세요"
       },
       "missing": "이중화는 관제 둘을 골라야 합니다",
@@ -969,7 +970,7 @@
       "mode": {
         "redundant": "이중화",
         "single": "단독",
-        "default": "기본 관제"
+        "default": "서버 설정 주소"
       },
       "summaryRedundant": "이중화 · 메인 {{main}}",
       "place": {
@@ -996,7 +997,7 @@
       "origin": {
         "inherited": "승격 · {{solution}}의 관제를 물려받음 · {{time}}",
         "first": "승격 · 첫 라이브 — 고른 관제가 이 배경의 라이브 관제가 됨 · {{time}}",
-        "default": "승격 · 기본 관제(서버 설정)에서 돕니다 · {{time}}"
+        "default": "승격 · 관제를 고르지 않음(서버 설정 주소) · {{time}}"
       }
     },
     "title": "솔루션 관리",
@@ -2441,7 +2442,9 @@
       "job_templates_without_steps": "단계가 없는 작업양식 {{count}}개: {{names}} — 관제가 실행할 단계를 하나 이상 넣어야 이 작업양식으로 주문을 받을 수 있습니다",
       "job_templates_unusable_steps": "관제가 실행할 수 없는 단계가 있는 작업양식 {{count}}개: {{names}} — 모든 단계에 관제가 아는 동작과 대상이 있어야 관제가 이 작업양식을 설치합니다",
       "live_fleet_inherited": "지금 라이브 {{solution}}의 관제 {{fleet}}를 물려받습니다",
-      "live_fleet_default": "기본 관제(서버 설정)에서 돕니다",
+      "live_fleet_default": "관제를 고르지 않아 서버 설정 주소에서 돕니다",
+      "live_fleet_missing": "메인 관제를 고르지 않았습니다 — 라이브 솔루션은 메인 관제가 있어야 합니다",
+      "live_fleet_missing_inherited": "지금 라이브 {{solution}}에 메인 관제가 없습니다 — 정지 상태에서 「관제 바꾸기」로 고른 뒤 승격하세요",
       "live_fleet_reserved": "{{host}}는 {{background}} 배경의 라이브 관제입니다({{solution}}) — 다른 관제를 고르세요",
       "recorded_ports_changed": "되살릴 팩의 포트 {{count}}개가 그 뒤 설비 기준정보에서 바뀌었습니다: {{ports}} — 롤백은 기록된 팩 그대로 돕니다. 현장 설비를 실제로 옮기거나 바꿨다면 복제해 다시 그리세요",
       "recorded_ports_unknown": "비교할 기록된 팩이 없어 포트 변경을 확인하지 않았습니다"

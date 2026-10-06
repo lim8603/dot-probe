@@ -935,7 +935,7 @@
       "main": "主",
       "mainOf": "将调度 {{n}} 设为主",
       "mainHint": "主 = 首次启动时处于活动状态的一方",
-      "default": "默认调度 — 服务器设置",
+      "default": "服务器设置的地址",
       "choose": "请选择…",
       "loading": "加载中…",
       "tail": {
@@ -960,7 +960,8 @@
         "fleet_pair_main": "该冗余对的主调度是 {{install}}",
         "fleet_serving": "解决方案 {{solution}} 正在 {{install}} 上运行 — 请先停止该解决方案",
         "fleet_serving_stopping": "解决方案 {{solution}} 仍在 {{install}} 上停止中 — 停止完成后再启动",
-        "fleet_serving_default": "解决方案 {{solution}} 正在默认调度上运行 — 请先停止该解决方案",
+        "fleet_serving_default": "解决方案 {{solution}} 正在服务器设置地址的调度上运行 — 请先停止该解决方案",
+        "fleet_missing": "实机解决方案必须有主调度",
         "fleet_live_reserved": "背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度"
       },
       "missing": "冗余需要选择两个调度",
@@ -969,7 +970,7 @@
       "mode": {
         "redundant": "冗余",
         "single": "单独",
-        "default": "默认调度"
+        "default": "服务器设置的地址"
       },
       "summaryRedundant": "冗余 · 主 {{main}}",
       "place": {
@@ -996,7 +997,7 @@
       "origin": {
         "inherited": "升级 · 接管 {{solution}} 的调度 · {{time}}",
         "first": "升级 · 首个实机 — 所选调度成为该背景的实机调度 · {{time}}",
-        "default": "升级 · 在默认调度（服务器设置）上运行 · {{time}}"
+        "default": "升级 · 未选择调度（服务器设置的地址） · {{time}}"
       }
     },
     "title": "解决方案管理",
@@ -2441,7 +2442,9 @@
       "job_templates_without_steps": "{{count}} 个作业模板没有车队可执行的步骤：{{names}} — 至少添加一个步骤，才能用它接收订单",
       "job_templates_unusable_steps": "{{count}} 个作业模板含有调度无法执行的步骤：{{names}} — 每个步骤都需要已知的动作和目标，否则调度不会安装该模板",
       "live_fleet_inherited": "继承当前实机解决方案 {{solution}} 的调度 {{fleet}}",
-      "live_fleet_default": "在默认调度（服务器设置）上运行",
+      "live_fleet_default": "未选择调度，在服务器设置的地址上运行",
+      "live_fleet_missing": "未选择主调度 — 实机解决方案必须有主调度",
+      "live_fleet_missing_inherited": "当前实机解决方案 {{solution}} 没有主调度 — 请在停止状态下用「更改调度」选择后再升级",
       "live_fleet_reserved": "{{host}} 是背景 {{background}} 的实机调度（{{solution}}）— 请选择其他调度",
       "recorded_ports_changed": "要恢复的包中有 {{count}} 个端口此后在设备主数据中被更改：{{ports}} — 回滚按记录的包原样运行。如果现场设备确实被移动或更换，请复制后重新绘制",
       "recorded_ports_unknown": "没有可比较的记录包，未检查端口变化"

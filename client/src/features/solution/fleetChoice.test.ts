@@ -136,6 +136,12 @@ describe('fleetProblems', () => {
     expect(withRetired.aloneBy.has('d1')).toBe(false);
     expect(hasProblems(fleetProblems(redundant('d1', 'c1'), withRetired, installs))).toBe(false);
   });
+
+  it('keeps the main of a live solution, which a draft may leave empty', () => {
+    expect(fleetProblems(DEFAULT_FLEET, usage, installs, true).first).toEqual({ code: 'fleet_missing', params: {} });
+    expect(hasProblems(fleetProblems({ ...DEFAULT_FLEET, first: 'd1' }, usage, installs, true))).toBe(false);
+    expect(hasProblems(fleetProblems(DEFAULT_FLEET, usage, installs))).toBe(false);
+  });
 });
 
 describe('problemsFromRefusal', () => {
@@ -173,7 +179,7 @@ describe('fleetOriginOf', () => {
     expect(fleetOriginOf(entries)).toEqual({ kind: 'inherited', from: 'old', at: '2026-10-02T00:00:00Z' });
   });
 
-  it('tells the first live solution from one on the default fleet', () => {
+  it('tells the first live solution from one that chose no fleet', () => {
     expect(fleetOriginOf([promote('t', { displaced: null, fleet: { main: 'f1' } })])?.kind).toBe('first');
     expect(fleetOriginOf([promote('t', { displaced: 'old', fleet: { main: null } })])?.kind).toBe('default');
   });

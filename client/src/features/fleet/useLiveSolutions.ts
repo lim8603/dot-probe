@@ -20,9 +20,9 @@ type FleetConsole = components['schemas']['FleetConsole'];
 /**
  * The console WS URLs of a floor's fleet from its `fleet-console` answer.
  *
- * An empty list means the solution chose no fleet install and runs on the console's default fleet.
- * A failed lookup yields `null` rather than the default: on a site with a fleet per floor, the
- * default fleet is another floor's, and showing its robots under this floor's name is worse than
+ * An empty list means the solution chose no fleet install and runs at the console's own fleet
+ * address. A failed lookup yields `null` rather than that address: on a site with a fleet per
+ * floor, it is another floor's fleet, and showing its robots under this floor's name is worse than
  * showing nothing.
  */
 export function consoleUrlsOf(
