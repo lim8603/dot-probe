@@ -48,3 +48,6 @@ mod plugin_inventory;
 
 #[cfg(test)]
 mod dependency_licenses;
+
+#[cfg(test)]
+mod virtual_devices_rt;

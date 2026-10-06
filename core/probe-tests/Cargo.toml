@@ -24,6 +24,11 @@ probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-f
 probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-vda5050" }
 # Runtime composition test: virtual device/attachment + real maintenance store
 probe-device-bms-virtual = { path = "../../plugins/devices/bms/probe-device-bms-virtual" }
+# The virtual devices' cycles under the allocation guard
+probe-device-brake-virtual = { path = "../../plugins/devices/brakes/probe-device-brake-virtual" }
+probe-device-contactor-virtual = { path = "../../plugins/devices/contactors/probe-device-contactor-virtual" }
+probe-device-safety-scanner-virtual = { path = "../../plugins/devices/scanners/probe-device-safety-scanner-virtual" }
+probe-device-operating-switch-virtual = { path = "../../plugins/devices/switches/probe-device-operating-switch-virtual" }
 probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual" }
 probe-maintenance-sqlite = { path = "../../plugins/adapters/maintenance/probe-maintenance-sqlite" }
 serde_json.workspace = true
