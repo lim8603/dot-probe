@@ -1,0 +1,641 @@
+//! Runs whole handshakes against simulated equipment and a simulated robot.
+//!
+//! The plans are the standard transfer and load protocols, with masks built the way
+//! a plan builder builds them. The equipment answers the robot's lines on the very
+//! next cycle, the worst case for a step that waits for its own match.
+
+use probe_device::{PioAddress, PioLink, PioPeer, PioSample};
+
+use crate::executor::{
+    ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Outputs, Payload, Phase,
+    Progress, Report, TransferCommand,
+};
+use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
+
+// Robot → equipment.
+const VALID: u8 = 1 << 1;
+const TR_REQ: u8 = 1 << 2;
+const SEND: u8 = 1 << 3;
+const RCV: u8 = 1 << 4;
+const COMPT: u8 = 1 << 5;
+const R_ERROR: u8 = 1 << 7;
+// Equipment → robot.
+const L_REQ: u8 = 1 << 0;
+const U_REQ: u8 = 1 << 1;
+const E_SEND: u8 = 1 << 2;
+const E_RCV: u8 = 1 << 3;
+const MAT: u8 = 1 << 4;
+const E_PAUSE: u8 = 1 << 5;
+const E_ERROR: u8 = 1 << 6;
+/// The request and level-held signals: off unless a step lists them.
+const HANDSHAKE: u8 = L_REQ | U_REQ | E_SEND | E_RCV;
+
+const TICK_MS: u64 = 20;
+
+fn step(on: u8, mat_off: bool, outputs: u8, seconds: u64, action: Option<StepAction>) -> Step {
+    Step {
+        must_on: on,
+        must_off: (HANDSHAKE & !on) | if mat_off { MAT } else { 0 },
+        outputs,
+        timeout_ms: seconds * 1000,
+        action,
+    }
+}
+
+fn peer() -> PioPeer {
+    PioPeer::rf(PioAddress::new(b"STK02A").unwrap()).unwrap()
+}
+
+fn roles() -> Roles {
+    Roles {
+        material: MAT,
+        pause: E_PAUSE,
+        error: E_ERROR,
+        robot_error: R_ERROR,
+    }
+}
+
+/// The standard transfer: the equipment hands the payload to the robot.
+fn receive_plan(retries: u8) -> Plan {
+    use StepAction::{Dock, Transfer, TransferDone, Undock};
+    let held = U_REQ | MAT;
+    Plan {
+        peer: peer(),
+        active_low: false,
+        direction: Direction::Receive,
+        roles: roles(),
+        steps: vec![
+            step(0, false, 0, 10, None),
+            step(0, false, VALID, 60, None),
+            step(held, false, VALID, 180, None),
+            step(held, false, VALID | TR_REQ, 300, Some(Dock)),
+            step(held, false, VALID | TR_REQ | RCV, 60, None),
+            step(
+                held | E_SEND,
+                false,
+                VALID | TR_REQ | RCV,
+                60,
+                Some(Transfer),
+            ),
+            step(U_REQ, true, VALID | TR_REQ | RCV, 300, None),
+            step(U_REQ, true, VALID, 60, Some(TransferDone)),
+            step(U_REQ, true, VALID | COMPT, 300, Some(Undock)),
+            step(0, true, VALID | COMPT, 10, None),
+            step(0, true, 0, 10, None),
+        ],
+        branches: Vec::new(),
+        retries,
+    }
+}
+
+/// The standard load: the robot hands the payload to the equipment.
+fn deliver_plan() -> Plan {
+    use StepAction::{Dock, Transfer, TransferDone, Undock};
+    Plan {
+        peer: peer(),
+        active_low: false,
+        direction: Direction::Deliver,
+        roles: roles(),
+        steps: vec![
+            step(0, false, 0, 10, None),
+            step(0, false, VALID, 60, None),
+            step(L_REQ, true, VALID, 180, None),
+            step(L_REQ, true, VALID | TR_REQ, 300, Some(Dock)),
+            step(L_REQ | E_RCV, true, VALID | TR_REQ, 60, None),
+            step(
+                L_REQ | E_RCV,
+                true,
+                VALID | TR_REQ | SEND,
+                60,
+                Some(Transfer),
+            ),
+            step(L_REQ | MAT, false, VALID | TR_REQ | SEND, 300, None),
+            step(L_REQ | MAT, false, VALID, 60, Some(TransferDone)),
+            step(L_REQ | MAT, false, VALID | COMPT, 300, Some(Undock)),
+            step(MAT, false, VALID | COMPT, 10, None),
+            step(0, false, 0, 10, None),
+        ],
+        branches: Vec::new(),
+        retries: 0,
+    }
+}
+
+/// What the equipment does wrong, if anything.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of a test fixture"
+)]
+#[derive(Debug, Clone, Copy, Default)]
+struct Script {
+    /// Never answers the robot's VALID.
+    never_ready: bool,
+    /// Falls silent once the payload starts to move.
+    drops_link_mid_transfer: bool,
+    /// Raises its error once the robot's RCV is up.
+    error_on_rcv: bool,
+    /// Holds its pause for this many ms once it raises its request.
+    pause_ms: u64,
+    /// The first docking lands outside the tolerance.
+    first_dock_off: bool,
+}
+
+/// The equipment, the robot's drive and transfer device, and the clock.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of a test fixture"
+)]
+struct World {
+    direction: Direction,
+    script: Script,
+    now: u64,
+    /// The payload is on the equipment.
+    on_equipment: bool,
+    /// The equipment has raised its request this run.
+    requesting: bool,
+    pause_from: Option<u64>,
+    link: bool,
+    robot_lines: u8,
+    /// Cycles left until the payload has moved, while the transfer device runs.
+    moving: Option<u32>,
+    drive: Option<(u32, DriveTo, u32)>,
+    /// The last drive order taken up.
+    drive_seen: u32,
+    drive_report: Option<Report>,
+    transfer_report: Option<Report>,
+    docks: u32,
+    estop: bool,
+    events: Vec<Event>,
+    max_transferring: bool,
+}
+
+impl World {
+    fn new(direction: Direction, script: Script) -> Self {
+        Self {
+            direction,
+            script,
+            now: 0,
+            on_equipment: direction == Direction::Receive,
+            requesting: false,
+            pause_from: None,
+            link: true,
+            robot_lines: 0,
+            moving: None,
+            drive: None,
+            drive_seen: 0,
+            drive_report: None,
+            transfer_report: None,
+            docks: 0,
+            estop: false,
+            events: Vec::new(),
+            max_transferring: false,
+        }
+    }
+
+    fn own_load(&self) -> bool {
+        !self.on_equipment
+    }
+
+    /// The equipment's answer to the robot's lines.
+    fn equipment(&mut self) -> u8 {
+        let r = self.robot_lines;
+        if r & VALID != 0 && r & COMPT == 0 && !self.script.never_ready {
+            if !self.requesting && self.pause_from.is_none() && self.script.pause_ms > 0 {
+                self.pause_from = Some(self.now);
+            }
+            self.requesting = true;
+        }
+        // The robot's completion or its signals going down ends the equipment's request.
+        if r & COMPT != 0 || r & VALID == 0 {
+            self.requesting = false;
+        }
+        let paused = self
+            .pause_from
+            .is_some_and(|from| self.now < from + self.script.pause_ms);
+        let mut bits = if self.on_equipment { MAT } else { 0 };
+        if paused {
+            bits |= E_PAUSE;
+        }
+        match self.direction {
+            Direction::Receive => {
+                if self.requesting {
+                    bits |= U_REQ;
+                }
+                if self.requesting && r & RCV != 0 && self.on_equipment && !paused {
+                    bits |= E_SEND;
+                }
+            }
+            Direction::Deliver => {
+                if self.requesting {
+                    bits |= L_REQ;
+                }
+                if self.requesting && r & TR_REQ != 0 && !self.on_equipment {
+                    bits |= E_RCV;
+                }
+            }
+        }
+        if self.script.error_on_rcv && r & RCV != 0 {
+            bits |= E_ERROR;
+        }
+        bits
+    }
+
+    fn apply(&mut self, out: &Outputs) {
+        self.robot_lines = if out.peer.is_some() { out.lines } else { 0 };
+        self.max_transferring |= out.transferring;
+        if let Some(order) = out.drive
+            && order.id != self.drive_seen
+        {
+            self.drive_seen = order.id;
+            self.drive = Some((order.id, order.kind, 3));
+        }
+        if let Some(order) = out.transfer
+            && self.transfer_report.is_none_or(|r| r.id != order.id)
+        {
+            match order.kind {
+                TransferCommand::Run => {
+                    self.moving = Some(4);
+                    self.transfer_report = Some(Report {
+                        id: order.id,
+                        progress: Progress::Running,
+                    });
+                }
+                TransferCommand::Stop => {
+                    self.moving = None;
+                    self.transfer_report = Some(Report {
+                        id: order.id,
+                        progress: Progress::Done,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Moves the robot and the payload on by one cycle.
+    fn advance(&mut self) {
+        self.now += TICK_MS;
+        if let Some((id, to, left)) = self.drive {
+            if left == 0 {
+                let progress = if to == DriveTo::Dock {
+                    self.docks += 1;
+                    if self.script.first_dock_off && self.docks == 1 {
+                        Progress::Failed(ActionFailure::PoseTolerance)
+                    } else {
+                        Progress::Done
+                    }
+                } else {
+                    Progress::Done
+                };
+                self.drive_report = Some(Report { id, progress });
+                self.drive = None;
+            } else {
+                self.drive = Some((id, to, left - 1));
+                self.drive_report = Some(Report {
+                    id,
+                    progress: Progress::Running,
+                });
+            }
+        }
+        if let Some(left) = self.moving {
+            if left == 2 && self.script.drops_link_mid_transfer {
+                self.link = false;
+            }
+            if left == 2 {
+                // The payload is halfway: the equipment no longer sees it whole.
+                self.on_equipment = !self.on_equipment;
+            }
+            if left == 0 {
+                self.moving = None;
+                if let Some(r) = self.transfer_report.as_mut() {
+                    r.progress = Progress::Done;
+                }
+            } else {
+                self.moving = Some(left - 1);
+            }
+        }
+    }
+
+    fn inputs(&mut self) -> Inputs {
+        let bits = self.equipment();
+        Inputs {
+            now_ms: self.now,
+            pio: Some(if self.link {
+                PioSample {
+                    inputs: bits,
+                    link: PioLink::Connected,
+                }
+            } else {
+                PioSample {
+                    inputs: 0,
+                    link: PioLink::Connecting,
+                }
+            }),
+            own_load: Some(self.own_load()),
+            drive: self.drive_report,
+            transfer: self.transfer_report,
+            emergency_stop: self.estop,
+        }
+    }
+
+    /// Cycles until the executor is over or `limit_ms` passes; returns the last outputs.
+    fn run(&mut self, executor: &mut Executor, limit_ms: u64) -> Outputs {
+        let mut out = executor.step(&self.inputs(), &mut self.events);
+        while !executor.is_over() && self.now < limit_ms {
+            self.apply(&out);
+            self.advance();
+            let inputs = self.inputs();
+            out = executor.step(&inputs, &mut self.events);
+        }
+        self.apply(&out);
+        out
+    }
+
+    fn finished(&self) -> Option<Result<(), Failure>> {
+        self.events.iter().find_map(|e| match e {
+            Event::Finished(r) => Some(*r),
+            _ => None,
+        })
+    }
+
+    fn entered(&self) -> Vec<u16> {
+        self.events
+            .iter()
+            .filter_map(|e| match e {
+                Event::StepEntered(n) => Some(*n),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+const HOUR: u64 = 3_600_000;
+
+#[test]
+fn a_transfer_runs_every_step_and_ends_with_the_payload_on_the_robot() {
+    let mut world = World::new(Direction::Receive, Script::default());
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    let out = world.run(&mut ex, HOUR);
+    assert_eq!(world.finished(), Some(Ok(())));
+    assert_eq!(world.entered(), (0..=10).collect::<Vec<_>>());
+    assert!(world.own_load());
+    assert_eq!(out.peer, None, "the peer is released");
+    assert_eq!(out.lines, 0);
+    assert!(world.max_transferring, "the payload was reported moving");
+    assert!(!out.transferring);
+}
+
+#[test]
+fn a_load_runs_every_step_and_ends_with_the_payload_on_the_equipment() {
+    let mut world = World::new(Direction::Deliver, Script::default());
+    let mut ex = Executor::new(deliver_plan(), 0).unwrap();
+    world.run(&mut ex, HOUR);
+    assert_eq!(world.finished(), Some(Ok(())));
+    assert_eq!(world.entered(), (0..=10).collect::<Vec<_>>());
+    assert!(world.on_equipment);
+}
+
+#[test]
+fn the_robot_lowers_its_signals_only_after_the_equipment_declares_completion() {
+    // Step 7 drops RCV; it may begin only once the equipment has dropped SEND and its
+    // material (step 6) and the robot's own sensor reads loaded.
+    let mut world = World::new(Direction::Receive, Script::default());
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    let mut events = Vec::new();
+    let mut out = ex.step(&world.inputs(), &mut events);
+    while !ex.is_over() {
+        world.apply(&out);
+        world.advance();
+        let inputs = world.inputs();
+        out = ex.step(&inputs, &mut events);
+        if out.step == Some(7) {
+            let bits = inputs.pio.unwrap().inputs;
+            assert_eq!(bits & (E_SEND | MAT), 0, "the equipment declared first");
+            assert_eq!(inputs.own_load, Some(true));
+            assert_eq!(inputs.transfer.unwrap().progress, Progress::Done);
+            break;
+        }
+    }
+    assert_eq!(out.lines, VALID);
+}
+
+#[test]
+fn equipment_that_never_answers_fails_before_the_transfer_with_no_retry() {
+    let script = Script {
+        never_ready: true,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(receive_plan(2), 0).unwrap();
+    let out = world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.phase, Phase::Before);
+    assert_eq!(failure.step, 2, "the equipment's readiness never comes");
+    assert_eq!(
+        failure.cause,
+        Cause::EquipmentDelay,
+        "its material signal is on, so it is talking"
+    );
+    assert_eq!(failure.retries_used, 0, "not past docking: no retry");
+    assert_eq!(world.docks, 0);
+    assert_eq!(out.peer, None);
+}
+
+#[test]
+fn docking_outside_the_tolerance_backs_out_drops_the_lines_and_retries() {
+    let script = Script {
+        first_dock_off: true,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(receive_plan(1), 0).unwrap();
+    world.run(&mut ex, HOUR);
+    assert_eq!(world.finished(), Some(Ok(())));
+    assert!(world.events.contains(&Event::Retrying { attempt: 1 }));
+    assert_eq!(world.docks, 2);
+    assert!(world.own_load());
+}
+
+#[test]
+fn docking_outside_the_tolerance_without_retries_backs_out_and_fails() {
+    let script = Script {
+        first_dock_off: true,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    let mut events = Vec::new();
+    let mut out = ex.step(&world.inputs(), &mut events);
+    let mut lines_during_retreat = Vec::new();
+    while !ex.is_over() {
+        world.apply(&out);
+        world.advance();
+        let inputs = world.inputs();
+        out = ex.step(&inputs, &mut events);
+        if matches!(out.drive, Some(o) if o.kind == DriveTo::ContactNode) && out.step.is_none() {
+            lines_during_retreat.push(out.lines);
+        }
+    }
+    world.events = events;
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::PoseTolerance);
+    assert_eq!(failure.phase, Phase::Before);
+    assert_eq!(failure.payload, Payload::Equipment);
+    // Backing out keeps the docking step's lines, then drops them at the contact node.
+    assert_eq!(lines_during_retreat.first(), Some(&(VALID | TR_REQ)));
+    assert_eq!(lines_during_retreat.last(), Some(&0));
+    assert_eq!(out.peer, None);
+}
+
+#[test]
+fn a_link_lost_while_the_payload_moves_is_a_transfer_fault_that_holds_the_lines() {
+    let script = Script {
+        drops_link_mid_transfer: true,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(receive_plan(3), 0).unwrap();
+    world.estop = true; // the safety path latches on the fault
+    let out = world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.phase, Phase::During);
+    assert_eq!(failure.cause, Cause::NoSignal);
+    assert_eq!(failure.retries_used, 0, "never retried during the transfer");
+    assert!(
+        world
+            .events
+            .contains(&Event::TransferFault(Cause::NoSignal))
+    );
+    assert!(out.peer.is_some(), "the peer stays for people to sort out");
+    assert_eq!(
+        out.lines,
+        VALID | TR_REQ | RCV | R_ERROR,
+        "lines held, the robot's error raised in its emergency stop"
+    );
+    assert!(out.transferring);
+    assert_eq!(
+        out.transfer.unwrap().kind,
+        TransferCommand::Stop,
+        "the transfer device is stopped"
+    );
+}
+
+#[test]
+fn the_equipment_error_fails_at_once_and_is_not_retried() {
+    let script = Script {
+        error_on_rcv: true,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(receive_plan(3), 0).unwrap();
+    world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::Interlock);
+    assert_eq!(failure.phase, Phase::Before);
+    assert_eq!(failure.step, 4);
+    assert_eq!(failure.retries_used, 0);
+}
+
+#[test]
+fn the_equipment_pause_stops_the_steps_clock() {
+    // Step 2 allows 180 s; the equipment pauses 400 s once it raises its request.
+    let script = Script {
+        pause_ms: 400_000,
+        ..Script::default()
+    };
+    let mut world = World::new(Direction::Receive, script);
+    let mut ex = Executor::new(receive_plan(0), 0).unwrap();
+    world.run(&mut ex, HOUR);
+    assert_eq!(world.finished(), Some(Ok(())), "{:?}", world.events);
+    assert!(world.now > 400_000);
+}
+
+#[test]
+fn no_link_at_the_contact_node_fails_with_no_signal() {
+    let mut world = World::new(Direction::Receive, Script::default());
+    world.link = false;
+    let mut ex = Executor::new(receive_plan(1), 0).unwrap();
+    let out = world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.step, 0);
+    assert_eq!(failure.cause, Cause::NoSignal);
+    assert_eq!(world.now, 10_000, "the first step's time");
+    assert_eq!(out.peer, None);
+}
+
+#[test]
+fn an_active_low_plan_inverts_at_the_lines() {
+    let mut plan = receive_plan(0);
+    plan.active_low = true;
+    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut events = Vec::new();
+    // Every equipment line high = nothing asserted.
+    let inputs = Inputs {
+        now_ms: 0,
+        pio: Some(PioSample {
+            inputs: 0xFF,
+            link: PioLink::Connected,
+        }),
+        own_load: Some(false),
+        drive: None,
+        transfer: None,
+        emergency_stop: false,
+    };
+    let out = ex.step(&inputs, &mut events);
+    assert_eq!(out.step, Some(0));
+    assert_eq!(out.lines, 0xFF, "nothing raised = every line high");
+    let out = ex.step(
+        &Inputs {
+            now_ms: TICK_MS,
+            ..inputs
+        },
+        &mut events,
+    );
+    assert_eq!(out.step, Some(1));
+    assert_eq!(out.lines, !VALID);
+}
+
+#[test]
+fn a_branch_is_taken_on_the_equipments_answer_and_an_ambiguous_one_waits() {
+    let mut plan = receive_plan(0);
+    let tail = plan.steps.split_off(3);
+    plan.branches = vec![
+        Branch {
+            when: U_REQ | MAT,
+            steps: tail.clone(),
+        },
+        Branch {
+            when: L_REQ,
+            steps: vec![step(L_REQ, true, VALID, 10, None)],
+        },
+    ];
+    let mut world = World::new(Direction::Receive, Script::default());
+    let mut ex = Executor::new(plan.clone(), 0).unwrap();
+    world.run(&mut ex, HOUR);
+    assert_eq!(world.finished(), Some(Ok(())));
+    assert_eq!(world.entered(), (0..=10).collect::<Vec<_>>());
+
+    // Both branches pick: the step waits and times out.
+    plan.branches[1].when = U_REQ;
+    let mut world = World::new(Direction::Receive, Script::default());
+    let mut ex = Executor::new(plan, 0).unwrap();
+    world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.step, 2);
+    assert_eq!(failure.cause, Cause::EquipmentDelay);
+    assert_eq!(failure.branch, None);
+}
+
+#[test]
+fn plans_without_steps_or_with_an_unpickable_branch_are_refused() {
+    let mut plan = receive_plan(0);
+    plan.branches = vec![Branch {
+        when: 0,
+        steps: Vec::new(),
+    }];
+    assert_eq!(
+        Executor::new(plan, 0).unwrap_err(),
+        PlanError::UnpickableBranch(0)
+    );
+    let mut plan = receive_plan(0);
+    plan.steps.clear();
+    assert_eq!(Executor::new(plan, 0).unwrap_err(), PlanError::NoSteps);
+}

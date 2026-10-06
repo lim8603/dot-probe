@@ -11,6 +11,7 @@ members = [
     "core/probe-alarm",
     "core/probe-robot",
     "core/probe-runtime",
+    "core/probe-handshake",
     "core/probe-system",
     # A crate of its own because four servers share the heavy rustls/rcgen stack and must
     # apply one TLS/mTLS policy (ADR-016 R4, ADR-041).

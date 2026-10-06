@@ -3042,6 +3042,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-handshake"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "probe-host-interface"
 version = "0.1.0"
 dependencies = [
