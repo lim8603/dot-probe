@@ -491,6 +491,7 @@ export default function SolutionsView() {
         editTitle={t('solutions.form.createTitle')}
         onSubmit={(e) => void onSubmit(e)}
         blockedReason={fleetBlocked}
+        busy={cloning}
       >
         <SourceChoice<Seed>
           label={t('solutions.form.seed')}

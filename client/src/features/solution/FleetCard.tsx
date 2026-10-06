@@ -29,26 +29,32 @@ type AuditEntry = components['schemas']['AuditEntry'];
 /**
  * A live solution's fleet origin from its promotion record; `null` for a solution that is not
  * live, or until the history arrives. Reloads when the solution's `version` moves.
+ *
+ * The origin is kept with the solution and version it was read for and shown only for those: the
+ * card stays mounted when another solution is picked, and a history that fails to load must not
+ * leave the previous solution's line on this one. A failed load leaves the line out; the history
+ * tab reports it.
  */
 function useFleetOrigin(solution: Solution): FleetOrigin | null {
-  const [origin, setOrigin] = useState<FleetOrigin | null>(null);
+  const [read, setRead] = useState<{ key: string; origin: FleetOrigin | null } | null>(null);
   const live = solution.lifecycle === 'live';
+  const key = `${solution.id}@${solution.version}`;
   useEffect(() => {
     if (!live) return;
     let cancelled = false;
     void apiClient
       .get<AuditEntry[]>(`/solutions/${solution.id}/history`)
       .then((entries) => {
-        if (!cancelled) setOrigin(fleetOriginOf(entries));
+        if (!cancelled) setRead({ key, origin: fleetOriginOf(entries) });
       })
       .catch(() => {
-        /* The line is left out; the history tab reports a failed load. */
+        if (!cancelled) setRead({ key, origin: null });
       });
     return () => {
       cancelled = true;
     };
-  }, [live, solution.id, solution.version]);
-  return live ? origin : null;
+  }, [live, key, solution.id]);
+  return live && read?.key === key ? read.origin : null;
 }
 
 /**

@@ -241,7 +241,26 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await expect(cloneDialog.getByRole('radio', { name: '기존 솔루션 복제' })).toBeChecked();
   await expect(cloneDialog.getByTestId('solution-clone-carries')).toContainText('관제 · 시뮬레이터');
   await expect(cloneDialog.getByRole('textbox', { name: '이름' })).toHaveValue(cloneName);
-  await cloneDialog.getByRole('button', { name: '추가', exact: true }).click();
+  // While the copy is on its way the dialog cannot be closed: a late answer would otherwise
+  // close the next form and jump to this copy.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/solutions/*/clone', async (route) => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await cloneDialog.getByRole('button', { name: '추가', exact: true }).click();
+    await expect(cloneDialog.getByRole('button', { name: '취소', exact: true })).toBeDisabled();
+    await expect(cloneDialog.getByRole('button', { name: '닫기', exact: true })).toBeDisabled();
+    // The submit says it is working, as on any save.
+    await expect(cloneDialog.getByRole('button', { name: '저장 중…', exact: true })).toBeDisabled();
+  } finally {
+    // Released, the handler lets every later copy through as it is.
+    release();
+  }
   await expect(cloneDialog).toBeHidden();
   await expect(detail.getByRole('heading', { name: cloneName })).toBeVisible();
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('시뮬레이션');
@@ -532,4 +551,67 @@ test('run mode - not asked at creation, read-only on the compose tab, live is se
   await page.getByRole('tab', { name: '로봇 배정' }).click();
   await expect(page.getByTestId('solution-run-mode-mirror')).toContainText('시뮬레이션');
   await expect(page.getByText('실행 모드와 시뮬레이터는 구성 탭에서 바꿉니다')).toBeVisible();
+});
+
+/**
+ * The fleet card's origin line belongs to the solution on screen: picking another live solution
+ * whose history cannot be read leaves no origin line behind from the one shown before.
+ */
+test('fleet origin - a failed history read shows no origin from the solution shown before', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const keys = ['a', 'b'] as const;
+  for (const key of keys) {
+    cleanup.track('solutions', `e2e-origin-${key}`);
+    cleanup.track('maps', `e2e-origin-bg-${key}`);
+  }
+  await cleanup.reclaim();
+  const ids: Record<(typeof keys)[number], string> = { a: '', b: '' };
+  for (const key of keys) {
+    const map = (await (
+      await request.post('/api/v1/maps', { ...auth, data: { name: `e2e-origin-bg-${key}` } })
+    ).json()) as { id: string };
+    await publishBackgroundVersion(request, auth, map.id);
+    const created = await request.post('/api/v1/solutions', {
+      ...auth,
+      data: {
+        name: `e2e-origin-${key}`,
+        map_id: map.id,
+        fleet_sw_instance_id: await standInFleetInstall(request, auth, `e2e-stand-in-origin-${key}`),
+      },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    ids[key] = ((await created.json()) as { id: string }).id;
+    const overlay = await request.put(`/api/v1/solutions/${ids[key]}/overlay`, {
+      ...auth,
+      data: { data: PROMOTABLE_OVERLAY },
+    });
+    expect(overlay.ok(), `overlay (${overlay.status()})`).toBeTruthy();
+    const promoted = (await (
+      await request.post(`/api/v1/solutions/${ids[key]}/promote`, {
+        ...auth,
+        data: { force_approved: true, force_reason: 'E2E origin line' },
+      })
+    ).json()) as { promoted: boolean };
+    expect(promoted.promoted).toBe(true);
+  }
+
+  const show = async (name: string) => {
+    await page.getByPlaceholder('이름으로 검색').fill(name);
+    await rowByName(page, name).click();
+    await expect(page.getByRole('heading', { name })).toBeVisible();
+    await page.getByRole('tab', { name: '구성' }).click();
+  };
+  await page.goto('/solutions');
+  await show('e2e-origin-a');
+  await expect(page.getByTestId('solution-fleet-origin')).toBeVisible();
+  await page.route(`**/api/v1/solutions/${ids.b}/history`, (route) =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: '{}' }),
+  );
+  await show('e2e-origin-b');
+  await expect(page.getByTestId('solution-fleet-origin')).toHaveCount(0);
 });

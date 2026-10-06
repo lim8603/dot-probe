@@ -18,6 +18,11 @@ export interface CrudEditFormDialogProps<
   narrow?: boolean;
   /** Why submit is off now; shown in the footer. */
   blockedReason?: string;
+  /**
+   * A request of the view's own is on its way (not `edit.submit`): the dialog locks as while
+   * saving, so it cannot be closed and a late answer cannot land on the next form.
+   */
+  busy?: boolean;
   children: ReactNode;
 }
 
@@ -38,6 +43,7 @@ export default function CrudEditFormDialog<
   onSubmit,
   narrow,
   blockedReason,
+  busy = false,
   children,
 }: CrudEditFormDialogProps<T, TUpsert>) {
   const { t } = useTranslation('common');
@@ -51,7 +57,7 @@ export default function CrudEditFormDialog<
       narrow={narrow}
       // An add dialog submits with the same word as the button that opened it, "Add"; edit says "Save".
       submitLabel={edit.dialog === 'create' ? t('action.add') : undefined}
-      saving={edit.saving}
+      saving={edit.saving || busy}
       conflict={edit.conflict}
       blockedReason={blockedReason}
       onReload={() => void edit.reloadConflicted()}

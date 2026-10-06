@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Autocomplete,
@@ -177,6 +177,8 @@ export default function FleetView() {
   }, [liveId]);
   // The floor list and the "other floors" chip that opens it.
   const [liveListOpen, setLiveListOpen] = useState(false);
+  // The closed selector's pill describes its field, so the lifecycle is read out with the name.
+  const pickedLifecycleId = useId();
 
   // "Add order" opens the order dialog; on success a one-line notice appears above the operations panel.
   const [orderOpen, setOrderOpen] = useState(false);
@@ -914,7 +916,7 @@ export default function FleetView() {
                   {alarms}
                 </Box>
               )}
-              <LifecycleChip lifecycle={option.lifecycle} small decorative />
+              <LifecycleChip lifecycle={option.lifecycle} small />
             </Box>
             );
           }}
@@ -923,12 +925,20 @@ export default function FleetView() {
               {...params}
               placeholder={t('live.none')}
               slotProps={{
-                htmlInput: { ...params.inputProps, 'aria-label': t('live.pick') },
+                htmlInput: {
+                  ...params.inputProps,
+                  'aria-label': t('live.pick'),
+                  'aria-describedby': live ? pickedLifecycleId : undefined,
+                },
                 input: {
                   ...params.InputProps,
                   startAdornment: live ? (
-                    <Box sx={{ ml: 0.5, display: 'inline-flex' }} data-testid="live-picked-lifecycle">
-                      <LifecycleChip lifecycle={live.lifecycle} small decorative />
+                    <Box
+                      id={pickedLifecycleId}
+                      sx={{ ml: 0.5, display: 'inline-flex' }}
+                      data-testid="live-picked-lifecycle"
+                    >
+                      <LifecycleChip lifecycle={live.lifecycle} small />
                     </Box>
                   ) : undefined,
                 },

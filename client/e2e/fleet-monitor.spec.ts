@@ -535,6 +535,23 @@ async function pickLive(page: Page, name: string) {
   await expect(selector).toHaveValue(name);
 }
 
+test('monitor - the selector says live or simulation to assistive technology too', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  // The pill is drawn for the eye; the closed field and each row still say the lifecycle in words.
+  const selector = page.getByRole('combobox');
+  await expect(selector).toHaveAccessibleDescription('라이브');
+  await selector.click();
+  await expect(page.getByRole('option', { name: new RegExp(`${live.name}.*라이브`) })).toBeVisible();
+});
+
 test('monitor - the "off now" badge stays quiet normally and counts once something is off', async ({
   page,
   request,

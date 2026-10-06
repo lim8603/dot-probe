@@ -337,13 +337,17 @@ export type FleetOrigin =
  * the promotion displaced a live solution (its fleet carried over), was the background's first
  * (the draft's choice became the live fleet), or chose no fleet, which only a promotion made
  * before a live solution needed one could; `null` without a promotion record.
+ *
+ * "Newest" is the largest record id, the order the records were written in: `created_at` is the
+ * database's wall clock, which can step back, and a rollback written after it would then read as
+ * the older promotion.
  */
 export function fleetOriginOf(
-  entries: readonly { action: string; created_at: string; detail?: unknown }[],
+  entries: readonly { id: number; action: string; created_at: string; detail?: unknown }[],
 ): FleetOrigin | null {
   const promoted = entries
     .filter((e) => e.action === 'solution.promote')
-    .reduce<(typeof entries)[number] | null>((newest, e) => (!newest || e.created_at > newest.created_at ? e : newest), null);
+    .reduce<(typeof entries)[number] | null>((newest, e) => (!newest || e.id > newest.id ? e : newest), null);
   if (!promoted) return null;
   const detail = (promoted.detail ?? {}) as { displaced?: string | null; fleet?: { main?: string | null } };
   if (!detail.fleet?.main) return { kind: 'default', at: promoted.created_at };

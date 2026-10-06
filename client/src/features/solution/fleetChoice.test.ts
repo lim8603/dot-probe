@@ -168,23 +168,31 @@ describe('problemsFromRefusal', () => {
 });
 
 describe('fleetOriginOf', () => {
-  const promote = (at: string, detail: unknown) => ({ action: 'solution.promote', created_at: at, detail });
+  const promote = (id: number, at: string, detail: unknown) => ({ id, action: 'solution.promote', created_at: at, detail });
 
   it('reads the newest promotion: a displaced live solution hands over its fleet', () => {
     const entries = [
-      promote('2026-10-01T00:00:00Z', { displaced: null, fleet: { main: 'f1' } }),
-      { action: 'solution.start', created_at: '2026-10-03T00:00:00Z', detail: {} },
-      promote('2026-10-02T00:00:00Z', { displaced: 'old', fleet: { main: 'f1', inherited: true } }),
+      promote(1, '2026-10-01T00:00:00Z', { displaced: null, fleet: { main: 'f1' } }),
+      { id: 3, action: 'solution.start', created_at: '2026-10-03T00:00:00Z', detail: {} },
+      promote(2, '2026-10-02T00:00:00Z', { displaced: 'old', fleet: { main: 'f1', inherited: true } }),
     ];
     expect(fleetOriginOf(entries)).toEqual({ kind: 'inherited', from: 'old', at: '2026-10-02T00:00:00Z' });
   });
 
   it('tells the first live solution from one that chose no fleet', () => {
-    expect(fleetOriginOf([promote('t', { displaced: null, fleet: { main: 'f1' } })])?.kind).toBe('first');
-    expect(fleetOriginOf([promote('t', { displaced: 'old', fleet: { main: null } })])?.kind).toBe('default');
+    expect(fleetOriginOf([promote(1, 't', { displaced: null, fleet: { main: 'f1' } })])?.kind).toBe('first');
+    expect(fleetOriginOf([promote(1, 't', { displaced: 'old', fleet: { main: null } })])?.kind).toBe('default');
+  });
+
+  it('orders by the record id, not the wall clock, which may have stepped back', () => {
+    const first = promote(10, '2026-10-06T12:00:00Z', { displaced: null, fleet: { main: 'f1' } });
+    const rollback = promote(12, '2026-10-06T11:00:00Z', { displaced: 'b', fleet: { main: 'f1' } });
+    const expected = { kind: 'inherited', from: 'b', at: '2026-10-06T11:00:00Z' };
+    expect(fleetOriginOf([first, rollback])).toEqual(expected);
+    expect(fleetOriginOf([rollback, first])).toEqual(expected);
   });
 
   it('says nothing without a promotion record', () => {
-    expect(fleetOriginOf([{ action: 'solution.clone', created_at: 't', detail: {} }])).toBeNull();
+    expect(fleetOriginOf([{ id: 1, action: 'solution.clone', created_at: 't', detail: {} }])).toBeNull();
   });
 });
