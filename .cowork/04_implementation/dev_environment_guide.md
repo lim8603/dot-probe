@@ -201,6 +201,8 @@ cd client
 npx tsc -b --force && npm run lint && npx vitest run
 
 # E2E (solution-serve-test 하나만 띄운다 — vite 는 Playwright 가 띄운다 · 실 관제(fleet-serve)를 띄우면 fleet-monitor.spec 의 이력 시험이 실 관제의 오늘 요약(0)을 읽어 실패한다 · #252)
+# 라이브는 메인 관제 설치본이 있어야 한다(ADR-082 D10) — 시드는 시험 전용 경로 `POST /api/v1/test-support/stand-in-fleet-installs` 로
+# solution-serve-test 안의 대역 관제(127.0.0.1 임의 포트 · 모든 호출에 답함)를 가리키는 설치본을 받아 쓴다(#253)
 npm run e2e
 ```
 
