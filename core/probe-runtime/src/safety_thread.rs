@@ -119,7 +119,14 @@ pub struct SafetyInputs {
     /// demanded and after a panic or shutdown, `clears + 2` for no full stop on a cycle
     /// that sampled `clears` clears. Written by the safety loop every cycle, read by the
     /// device threads of the brake and the contactor bank.
+    ///
+    /// A full stop latches: it stands until a person resets after it, even once its
+    /// cause has gone. See [`decide_full_stop`](Self::decide_full_stop).
     stop_verdict: std::sync::atomic::AtomicU64,
+    /// The E-Stop clears the last cycle that demanded a full stop sampled, or
+    /// [`u64::MAX`] after a panic or shutdown, which no reset outlasts. Written only
+    /// where [`stop_verdict`](Self::stop_verdict) is.
+    cut_clears: std::sync::atomic::AtomicU64,
     /// The brake's fault, encoded by [`BrakeFault::encode`]: written by the brake's
     /// device thread, read by the safety loop.
     brake_fault: std::sync::atomic::AtomicU8,
@@ -286,6 +293,7 @@ impl SafetyInputs {
                     RobotModeState::Automatic,
                 )),
                 stop_verdict: std::sync::atomic::AtomicU64::new(NO_VERDICT),
+                cut_clears: std::sync::atomic::AtomicU64::new(0),
                 brake_fault: std::sync::atomic::AtomicU8::new(BrakeFault::None.encode()),
                 brake_fitted: std::sync::atomic::AtomicBool::new(false),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
@@ -408,18 +416,33 @@ impl SafetyInputs {
 
     /// A safety cycle's verdict: a full stop demanded (`true`) or not (`false`), decided
     /// on a cycle that sampled `clears` E-Stop clears.
+    ///
+    /// A full stop stands until a cycle that sampled a reset made after it demands none.
+    /// A cause that goes away on its own (a sensor's E-Stop input released, an emergency
+    /// alarm that no longer holds) does not lift it: until a person resets, the brake
+    /// stays held and the main contactor's cut stays asked for. A reset while the cause
+    /// still stands lifts nothing either, because the cycle that sees the cause again
+    /// becomes the one a reset must follow. Called by the safety loop alone.
     pub(crate) fn decide_full_stop(&self, full_stop: bool, clears: u64) {
+        use std::sync::atomic::Ordering;
         let verdict = if full_stop {
+            self.cut_clears.store(clears, Ordering::Release);
+            FULL_STOP
+        } else if self.stop_verdict.load(Ordering::Acquire) == FULL_STOP
+            && clears <= self.cut_clears.load(Ordering::Acquire)
+        {
             FULL_STOP
         } else {
             clears.saturating_add(2)
         };
-        self.stop_verdict
-            .store(verdict, std::sync::atomic::Ordering::Release);
+        self.stop_verdict.store(verdict, Ordering::Release);
     }
 
-    /// Demands a full stop whatever the last cycle decided: a panic, or shutdown.
+    /// Demands a full stop whatever the last cycle decided, for good: a panic, or
+    /// shutdown, after which the loop decides no more.
     pub(crate) fn demand_full_stop(&self) {
+        self.cut_clears
+            .store(u64::MAX, std::sync::atomic::Ordering::Release);
         self.stop_verdict
             .store(FULL_STOP, std::sync::atomic::Ordering::Release);
     }

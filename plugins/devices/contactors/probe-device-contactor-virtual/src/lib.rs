@@ -111,7 +111,9 @@ impl VirtualContactorBank {
     }
 
     /// The PLC's sequence for the main contactor: drop out on a cut request, abandon a
-    /// precharge it interrupts, and precharge and close once no cut is asked for.
+    /// precharge it interrupts, and precharge and close once no cut is asked for. A
+    /// precharge starts only with the precharge relay fully open: a relay still dropping
+    /// out from an abandoned precharge finishes first, as a real relay must.
     fn sequence_main(&mut self) {
         let cut = self.desired[MAIN] == Some(RequestableState::Open);
         match (self.states[MAIN], cut) {
@@ -122,7 +124,7 @@ impl VirtualContactorBank {
                 self.states[MAIN] = ContactorState::Open;
                 self.moves[MAIN] = None;
             }
-            (ContactorState::Open, false) => {
+            (ContactorState::Open, false) if self.states[PRECHARGE] == ContactorState::Open => {
                 self.start(MAIN, ContactorState::PreCharging, ContactorState::Closed);
             }
             _ => {}
@@ -436,5 +438,73 @@ mod tests {
     fn a_disconnected_bank_fails_its_cycle() {
         let mut b = VirtualContactorBank::new("contactor-v", 2);
         assert_eq!(b.read().unwrap_err(), DeviceError::NotConnected);
+    }
+
+    #[test]
+    fn a_precharge_cut_short_and_resumed_at_once_waits_for_the_relay_to_drop_out() {
+        let mut b = connected_bank(5);
+        b.set_desired_state(ContactorId::Main, RequestableState::Open)
+            .unwrap();
+        main_reaches(&mut b, ContactorState::Open);
+        b.set_desired_state(ContactorId::Main, RequestableState::Closed)
+            .unwrap();
+        main_reaches(&mut b, ContactorState::PreCharging);
+        b.set_desired_state(ContactorId::Main, RequestableState::Open)
+            .unwrap();
+        b.write().unwrap();
+        b.read().unwrap();
+        let before = b.latest_telemetry().unwrap().snapshots[PRECHARGE].state;
+        assert_eq!(before, ContactorState::Opening);
+        b.set_desired_state(ContactorId::Main, RequestableState::Closed)
+            .unwrap();
+        b.write().unwrap();
+        b.read().unwrap();
+        let after = b.latest_telemetry().unwrap().snapshots[PRECHARGE].state;
+        assert!(
+            before.allows_transition_to(after),
+            "{before:?} -> {after:?}"
+        );
+        main_reaches(&mut b, ContactorState::Closed);
+    }
+
+    #[test]
+    fn cuts_and_withdrawals_at_any_moment_keep_every_contactor_to_real_transitions() {
+        for transition_cycles in [1, 2, 4] {
+            // Several fixed patterns of asking and withdrawing, one request per cycle.
+            for seed in 1..=24_u32 {
+                let mut b = connected_bank(transition_cycles);
+                let mut last = cycle(&mut b);
+                let mut bits = seed.wrapping_mul(2_654_435_761);
+                for _ in 0..64 {
+                    bits = bits.rotate_left(5) ^ 0x9E37_79B9;
+                    let state = if bits & 1 == 0 {
+                        RequestableState::Open
+                    } else {
+                        RequestableState::Closed
+                    };
+                    b.set_desired_state(ContactorId::Main, state).unwrap();
+                    let charge = if bits & 2 == 0 {
+                        RequestableState::Open
+                    } else {
+                        RequestableState::Closed
+                    };
+                    b.set_desired_state(ContactorId::Charge, charge).unwrap();
+                    let next = cycle(&mut b);
+                    for i in 0..3 {
+                        assert!(
+                            last[i].allows_transition_to(next[i]),
+                            "cycles {transition_cycles}, seed {seed}: {i}: {:?} -> {:?}",
+                            last[i],
+                            next[i]
+                        );
+                    }
+                    last = next;
+                }
+                // Withdrawn for good, the PLC closes the main contactor in the end.
+                b.set_desired_state(ContactorId::Main, RequestableState::Closed)
+                    .unwrap();
+                main_reaches(&mut b, ContactorState::Closed);
+            }
+        }
     }
 }

@@ -1,0 +1,205 @@
+//! The plan a handshake runs: a resolved protocol turned into bit masks once, when
+//! the task starts.
+//!
+//! Signal names, behaviour classes and per-port timeout overrides are gone by the
+//! time a [`Plan`] exists. What is left is what the executor compares on every
+//! cycle: which equipment bits must be on, which must be off, which bits the robot
+//! raises, and how long each step may take. Bits here are **meanings** (bit set =
+//! signal asserted); an active-low protocol is inverted at the line, by
+//! [`Plan::to_lines`] and [`Plan::from_lines`]. See ADR-085.
+
+use probe_device::PioPeer;
+
+/// Which way the payload moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// The equipment hands the payload to the robot (a pick).
+    Receive,
+    /// The robot hands the payload to the equipment (a drop).
+    Deliver,
+}
+
+impl Direction {
+    /// Whether the robot's own load sensor reads loaded before the transfer.
+    #[must_use]
+    pub const fn loaded_before(self) -> bool {
+        matches!(self, Self::Deliver)
+    }
+
+    /// Whether the equipment's material signal is on before the transfer.
+    #[must_use]
+    pub const fn material_before(self) -> bool {
+        matches!(self, Self::Receive)
+    }
+}
+
+/// What the robot does in a step besides raising its signals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepAction {
+    /// Drive from the contact node into the docking pose; the step ends once the
+    /// robot stands there within its tolerance.
+    Dock,
+    /// Start the transfer device. The step does not wait for it: the device runs on
+    /// and stops itself once the robot's own load sensor reads its goal.
+    Transfer,
+    /// Before this step raises its signals, the transfer device must have stopped
+    /// with the robot's own load sensor at its goal.
+    TransferDone,
+    /// Drive from the docking pose back to the contact node.
+    Undock,
+}
+
+/// One step of the handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    /// Equipment bits that must be on.
+    pub must_on: u8,
+    /// Equipment bits that must be off. Bits in neither mask are not looked at.
+    pub must_off: u8,
+    /// The robot's bits for this step.
+    pub outputs: u8,
+    /// How long the step may take, in ms, the port's override already applied.
+    pub timeout_ms: u64,
+    /// What the robot does in the step, if anything.
+    pub action: Option<StepAction>,
+}
+
+impl Step {
+    /// Whether the equipment's `inputs` are what this step waits for.
+    #[must_use]
+    pub const fn matches(&self, inputs: u8) -> bool {
+        inputs & (self.must_on | self.must_off) == self.must_on
+    }
+}
+
+/// A fork after the shared steps: the equipment's answer picks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Branch {
+    /// Equipment bits that, all on, pick this branch.
+    pub when: u8,
+    /// The branch's steps, numbered on from the shared ones.
+    pub steps: Vec<Step>,
+}
+
+/// The equipment bits and the robot bit the executor needs to know by role, since
+/// their names are the protocol author's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Roles {
+    /// The equipment's material signal.
+    pub material: u8,
+    /// The equipment's pause signal: while on, the step's time stands still.
+    pub pause: u8,
+    /// The equipment's error signal: the handshake fails at once.
+    pub error: u8,
+    /// The robot's error signal, raised while the robot is in an emergency stop.
+    pub robot_error: u8,
+}
+
+/// Why a plan was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PlanError {
+    /// The plan has no steps.
+    #[error("a handshake needs at least one step")]
+    NoSteps,
+    /// A branch has no bit that picks it.
+    #[error("branch {0} has no signal that picks it")]
+    UnpickableBranch(usize),
+    /// The step index used by failure reports does not fit.
+    #[error("a handshake holds at most {} steps", u16::MAX)]
+    TooManySteps,
+}
+
+/// A resolved protocol, ready to run against one equipment port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// The equipment the PIO module talks to.
+    pub peer: PioPeer,
+    /// Whether signals are asserted by a low line.
+    pub active_low: bool,
+    /// Which way the payload moves.
+    pub direction: Direction,
+    /// Bits known by role.
+    pub roles: Roles,
+    /// Steps every run passes through.
+    pub steps: Vec<Step>,
+    /// Forks after `steps`; empty for a one-way protocol.
+    pub branches: Vec<Branch>,
+    /// How many times a failure before the transfer is retried from the start.
+    pub retries: u8,
+}
+
+impl Plan {
+    /// Checks the plan's shape.
+    ///
+    /// # Errors
+    /// [`PlanError`] for a plan without steps, a branch nothing picks, or more steps
+    /// than a report can number.
+    pub fn check(&self) -> Result<(), PlanError> {
+        if self.steps.is_empty() {
+            return Err(PlanError::NoSteps);
+        }
+        if let Some(i) = self.branches.iter().position(|b| b.when == 0) {
+            return Err(PlanError::UnpickableBranch(i));
+        }
+        let longest = self
+            .branches
+            .iter()
+            .map(|b| b.steps.len())
+            .max()
+            .unwrap_or(0);
+        if self.steps.len() + longest > usize::from(u16::MAX) {
+            return Err(PlanError::TooManySteps);
+        }
+        Ok(())
+    }
+
+    /// The equipment's lines as meanings.
+    #[must_use]
+    pub const fn from_lines(&self, lines: u8) -> u8 {
+        if self.active_low { !lines } else { lines }
+    }
+
+    /// The robot's meanings as lines.
+    #[must_use]
+    pub const fn to_lines(&self, bits: u8) -> u8 {
+        if self.active_low { !bits } else { bits }
+    }
+
+    /// The step at `index`, counting a chosen branch's steps on from the shared ones.
+    #[must_use]
+    pub fn step(&self, index: usize, branch: Option<usize>) -> Option<&Step> {
+        self.steps.get(index).or_else(|| {
+            let branch = &self.branches[branch?];
+            branch.steps.get(index - self.steps.len())
+        })
+    }
+
+    /// Steps a run has, with `branch` chosen.
+    #[must_use]
+    pub fn len(&self, branch: Option<usize>) -> usize {
+        self.steps.len() + branch.map_or(0, |b| self.branches[b].steps.len())
+    }
+
+    /// Whether the plan has no steps.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    /// The index of the first docking step, if the plan docks.
+    #[must_use]
+    pub fn dock_index(&self) -> Option<usize> {
+        self.steps
+            .iter()
+            .position(|s| s.action == Some(StepAction::Dock))
+    }
+
+    /// How long a drive back to the contact node may take: the docking step's time,
+    /// since the way back is the way in.
+    #[must_use]
+    pub fn retreat_timeout_ms(&self) -> u64 {
+        self.dock_index()
+            .map_or(self.steps[0].timeout_ms, |i| self.steps[i].timeout_ms)
+    }
+}

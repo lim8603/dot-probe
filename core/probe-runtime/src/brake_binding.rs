@@ -294,14 +294,24 @@ mod tests {
             "an old safety decision cannot grant a post-clear release"
         );
 
-        // A cycle that graded the robot after the clear: a cause still there holds,
-        // a healthy one releases.
+        // A cycle that graded the robot after the clear finds the cause still there:
+        // the brake holds, and the cause going away later does not release it.
         inputs.decide_full_stop(true, inputs.estop_clears());
         cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(
             brake.desired_state(BrakeId::Parking),
             Some(RequestableBrakeState::Engaged)
         );
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        cycle(&mut brake, &inputs, &ShutdownSignal::new());
+        assert_eq!(
+            brake.desired_state(BrakeId::Parking),
+            Some(RequestableBrakeState::Engaged),
+            "a reset while the cause stood lifts nothing"
+        );
+
+        // Another reset, with the cause gone: the next cycle releases.
+        inputs.clear_estop();
         inputs.decide_full_stop(false, inputs.estop_clears());
         cycle(&mut brake, &inputs, &ShutdownSignal::new());
         assert_eq!(

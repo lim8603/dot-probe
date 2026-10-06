@@ -2394,9 +2394,20 @@ mod tests {
         }
         assert_eq!(cuts.load(Relaxed), 1, "never closed again in between");
 
-        // The cause is gone and a person resets: the PLC closes it and the alarm clears.
+        // The button is released: safety no longer sees the cause, yet nobody has reset,
+        // so the cut stays asked for.
         breach.estop.store(false, Relaxed);
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(
+            alarms_until(&process, |a| !a.contains(codes::INTERLOCK_ESTOP_INPUT)).await,
+            "safety sees the cause gone"
+        );
+        for _ in 0..10 {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            assert!(!closed.load(Relaxed), "no reset, no withdrawal");
+        }
+        assert_eq!(cuts.load(Relaxed), 1);
+
+        // A person resets: the PLC closes it and the alarm clears.
         process
             .send_command(ControlCommand::ClearEmergencyStop { through: None })
             .await
