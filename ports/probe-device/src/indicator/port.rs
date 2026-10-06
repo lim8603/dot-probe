@@ -21,7 +21,9 @@ use crate::device_info::DeviceInfo;
 ///   red lamp blinking + continuous buzzer).
 /// - `current_mode()` returns the actual hardware display mode, which may
 ///   differ from the last `set_mode()` during transitions.
-/// - Uses `&self` with interior mutability.
+/// - `set_mode` takes `&mut self`: the driver belongs to its device thread,
+///   which stages the mode for the cycle's next write. Other threads reach the
+///   indicator through that thread, so a driver keeps no lock of its own.
 ///
 /// # Capability gating
 ///
@@ -38,7 +40,7 @@ pub trait IndicatorPort: DeviceInfo {
     ///
     /// The driver translates the semantic [`IndicatorMode`] to
     /// hardware-specific output. Calling with the same mode is idempotent.
-    fn set_mode(&self, mode: IndicatorMode);
+    fn set_mode(&mut self, mode: IndicatorMode);
 
     /// Returns the current display mode as reported by the hardware.
     ///
