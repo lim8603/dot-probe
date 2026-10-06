@@ -56,6 +56,9 @@ where
 }
 
 /// The newest audit entries for one target, newest first.
+///
+/// "Newest" is the record id, the order the entries were written in: `created_at` is the
+/// database's wall clock, which can step back, and the limit would then cut the wrong end.
 pub(crate) async fn for_target(
     pool: &sqlx::PgPool,
     target_type: &str,
@@ -66,7 +69,7 @@ pub(crate) async fn for_target(
         "SELECT id, user_id, action, target_type, target_id, detail, created_at
          FROM audit_log
          WHERE target_type = $1 AND target_id = $2
-         ORDER BY created_at DESC, id DESC
+         ORDER BY id DESC
          LIMIT $3",
     )
     .bind(target_type)

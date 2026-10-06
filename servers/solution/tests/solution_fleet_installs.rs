@@ -1275,6 +1275,59 @@ async fn restoring_a_retired_solution_takes_the_live_fleet() {
     assert_eq!(restored["fleet_backup_sw_instance_id"], json!(backup_fleet));
 }
 
+/// A solution's history lists its records in the order they were written, not by the
+/// database's wall clock: after the clock steps back, a rollback's promotion still comes
+/// before the first one, which the console's fleet origin reads as the newest.
+#[tokio::test]
+async fn history_is_in_record_order_when_the_clock_steps_back() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (main_fleet, _) = seed_fleet(&fx, "fleet-main").await;
+    let first = created(&fx, body(map_id, sims, Some(main_fleet), None)).await;
+    let first = promote(&fx, &first).await;
+    let second = promote(&fx, &clone(&fx, &first).await).await;
+    promote(&fx, &first).await;
+
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM audit_log WHERE target_id = $1::uuid AND action = 'solution.promote'
+          ORDER BY id",
+    )
+    .bind(id_of(&first))
+    .fetch_all(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    for (id, at) in [
+        (rows[0], "2026-10-06T12:00:00Z"),
+        (rows[1], "2026-10-06T11:00:00Z"),
+    ] {
+        sqlx::query("UPDATE audit_log SET created_at = $2::timestamptz WHERE id = $1")
+            .bind(id)
+            .bind(at)
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+    }
+
+    let (status, history) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/solutions/{}/history", id_of(&first)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    let newest = history
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|e| e["action"] == "solution.promote")
+        .expect("a promotion");
+    assert_eq!(newest["id"], json!(rows[1]), "{history}");
+    assert_eq!(newest["detail"]["displaced"], second["id"], "{newest}");
+}
+
 /// Rule 7 on a live solution changing its fleet: another background's live fleet
 /// is not one to take, by the main or the backup.
 #[tokio::test]
