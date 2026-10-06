@@ -10,6 +10,8 @@
 tracer 범위 = Node·Port 두 변형뿐 — payload·zone·다중로봇 슬롯은 실 소비자가 올 때 얹는다.
 
 ## 상태
+**#253 개정 → [ADR-085](ADR-085_Equipment_Protocol_Execution.md) D5** — `TaskBinding::Port` 를 관제 `OrderStep` · 디스패치까지 들인다(관제 입구에서 포트 id 를 한 번 푼다) · Solution 작업양식 스키마 · 편집기(S3 · S4)는 그 밖.
+
 **Accepted (#179)** — Master 결정("동의 그 방향으로"). 구조화 방향 = Accepted. 포트 **소유
 개념의 폭**(설비 / 더 넓은 상호작용 대상)과 **필수 여부**는 Slice 2 에서 확정하는 하위 결정.
 
