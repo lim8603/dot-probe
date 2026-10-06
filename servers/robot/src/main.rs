@@ -64,11 +64,33 @@ const SHUTDOWN_MARGIN: Duration = Duration::from_secs(2);
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+/// The exit code when the runtime stopped without being asked to: a safety loop that
+/// panicked, or a thread the supervisor found stalled. Not 0, so the agent restarts the
+/// process under its restart option and counts the death toward a crash loop, and not
+/// 1, a start that failed. 70 is `EX_SOFTWARE`, an internal software error.
+const RUNTIME_STOPPED_EXIT: i32 = 70;
+
+/// The runtime stopped without a stop request.
+#[derive(Debug)]
+struct RuntimeStopped;
+
+impl std::fmt::Display for RuntimeStopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the robot runtime stopped on its own")
+    }
+}
+
+impl std::error::Error for RuntimeStopped {}
+
 #[tokio::main]
 async fn main() {
     if let Err(e) = run().await {
         eprintln!("[robot-server] fatal: {e}");
-        std::process::exit(1);
+        std::process::exit(if e.is::<RuntimeStopped>() {
+            RUNTIME_STOPPED_EXIT
+        } else {
+            1
+        });
     }
 }
 
@@ -183,7 +205,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Opens the agent's lower axis, initializes the robot and runs until `RequestStop` or
-/// an OS signal, then runs the shutdown sequence within the asker's grace.
+/// an OS signal, then runs the shutdown sequence within the asker's grace. A runtime that
+/// stops on its own ends the process with [`RUNTIME_STOPPED_EXIT`], so the agent sees
+/// the death instead of a process that still answers.
+///
+/// # Errors
+/// [`RuntimeStopped`] when the runtime stopped on its own; otherwise the lower axis
+/// failing to bind, start-up, or a shutdown sequence that failed or overran.
 async fn serve(
     process: RobotProcess,
     peer: SocketAddr,
@@ -193,6 +221,7 @@ async fn serve(
     // Bound before the robot initializes: the agent judges installs by `Alive`, and
     // until start-up ends the answer is "not ready", not silence.
     let shutdown = ShutdownRequest::default();
+    let liveness = process.liveness();
     let robot = LiveRobot::new(
         process.async_handle.duty_rx.clone(),
         process.async_handle.motion_rx.clone(),
@@ -203,6 +232,7 @@ async fn serve(
             .iter()
             .map(|h| (h.attachment_id().to_owned(), h.shared_mode()))
             .collect(),
+        liveness.clone(),
     );
     drop(spawn_lower_axis(peer, robot, shutdown.clone())?);
     spawn_os_signal(shutdown.clone());
@@ -210,7 +240,10 @@ async fn serve(
     println!("[robot-server] running — waiting for RequestStop or a stop signal");
 
     // ── 7. Run until asked to stop, then the shutdown sequence ──
-    let grace = shutdown.requested().await;
+    let grace = tokio::select! {
+        grace = shutdown.requested() => grace,
+        () = liveness.stopped() => return end_stopped_runtime(process).await,
+    };
     let deadline = grace.map_or(DEFAULT_SHUTDOWN_DEADLINE, |g| {
         g.saturating_sub(SHUTDOWN_MARGIN)
     });
@@ -230,6 +263,21 @@ async fn serve(
     }
     println!("[robot-server] stopped cleanly");
     Ok(())
+}
+
+/// The runtime stopped with nobody asking: joins its threads, which have already left
+/// their loops, and ends with [`RuntimeStopped`].
+async fn end_stopped_runtime(process: RobotProcess) -> Result<(), Box<dyn std::error::Error>> {
+    tracing::error!("robot: the runtime stopped on its own — ending the process");
+    match tokio::time::timeout(DEFAULT_SHUTDOWN_DEADLINE, process.shutdown()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!("robot: joining the stopped runtime: {e}"),
+        Err(_) => tracing::error!(
+            "robot: the stopped runtime's threads did not end within {}s",
+            DEFAULT_SHUTDOWN_DEADLINE.as_secs()
+        ),
+    }
+    Err(RuntimeStopped.into())
 }
 
 /// `--demo`: initialize, raise the lift, watch the attachment mode go Idle → Active →

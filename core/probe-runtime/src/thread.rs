@@ -43,6 +43,39 @@ impl Default for ShutdownSignal {
     }
 }
 
+/// A read-only view of a process's [`ShutdownSignal`]: whether its threads still run,
+/// without the power to stop them.
+///
+/// The threads stop on a shutdown asked for from outside, and also on their own: a
+/// safety loop that panicked, or a thread the supervisor found stalled. A host that
+/// waits only for its own stop request would keep a process whose robot no longer
+/// runs, so it watches this as well.
+#[derive(Debug, Clone)]
+pub struct Liveness(ShutdownSignal);
+
+impl Liveness {
+    /// Polling period of [`stopped`](Self::stopped).
+    const POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+    #[must_use]
+    pub fn new(signal: ShutdownSignal) -> Self {
+        Self(signal)
+    }
+
+    /// Whether the threads still run.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        !self.0.is_triggered()
+    }
+
+    /// Resolves once the threads stop, whatever stopped them.
+    pub async fn stopped(&self) {
+        while self.is_running() {
+            tokio::time::sleep(Self::POLL).await;
+        }
+    }
+}
+
 // ── Heartbeat ──────────────────────────────────────────────────────────
 
 /// Atomic heartbeat counter — each thread increments on every cycle.
@@ -401,6 +434,29 @@ fn next_deadline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn liveness_resolves_once_the_threads_stop_whatever_stopped_them() {
+        let signal = ShutdownSignal::new();
+        let liveness = Liveness::new(signal.clone());
+        assert!(liveness.is_running());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(150), liveness.stopped())
+                .await
+                .is_err(),
+            "running threads keep it waiting"
+        );
+        let watcher = tokio::spawn({
+            let liveness = liveness.clone();
+            async move { liveness.stopped().await }
+        });
+        signal.trigger();
+        tokio::time::timeout(std::time::Duration::from_secs(2), watcher)
+            .await
+            .expect("resolves after the trigger")
+            .unwrap();
+        assert!(!liveness.is_running());
+    }
 
     #[test]
     fn shutdown_signal() {
