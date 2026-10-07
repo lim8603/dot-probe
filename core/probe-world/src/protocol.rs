@@ -6,6 +6,8 @@
 //! with each task. Every hop parses this one shape, so an author's protocol
 //! means the same thing wherever it runs. See ADR-063 and ADR-085.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Signal behaviour classes. There is no pulse/edge class: every progress
@@ -206,6 +208,35 @@ impl PinnedProtocol {
             digest,
         }
     }
+
+    /// This version as a port runs it, with the port's stage timeouts written
+    /// into the body. `digest` stays the pinned body's, so it still names the
+    /// version.
+    ///
+    /// Stages are numbered from 0 through the shared ones; a branch's stages are
+    /// numbered on after them, so an index past the shared stages sets that
+    /// place in every branch. An index past every stage sets nothing.
+    #[must_use]
+    pub fn with_stage_timeouts(&self, overrides: &BTreeMap<u32, u32>) -> Self {
+        let mut resolved = self.clone();
+        if overrides.is_empty() {
+            return resolved;
+        }
+        let set = |stages: &mut [Stage], first: usize| {
+            for (i, stage) in stages.iter_mut().enumerate() {
+                let index = u32::try_from(first + i).unwrap_or(u32::MAX);
+                if let Some(seconds) = overrides.get(&index) {
+                    stage.timeout_s = *seconds;
+                }
+            }
+        };
+        let shared = resolved.body.stages.len();
+        set(&mut resolved.body.stages, 0);
+        for branch in &mut resolved.body.branches {
+            set(&mut branch.stages, shared);
+        }
+        resolved
+    }
 }
 
 /// SHA-256 of the body in canonical JSON (sorted keys, no whitespace), hex.
@@ -235,6 +266,35 @@ mod tests {
             }],
             ..ProtocolBody::default()
         }
+    }
+
+    /// A port's timeouts land on the stage they number, in the shared stages and
+    /// at the same place in every branch, and the digest still names the pinned
+    /// body.
+    #[test]
+    fn a_port_writes_its_stage_timeouts_into_the_body() {
+        let mut forked = body(10);
+        forked.branches = vec![
+            Branch {
+                key: "load".into(),
+                name: "load".into(),
+                when: Vec::new(),
+                stages: body(60).stages,
+            },
+            Branch {
+                key: "transfer".into(),
+                name: "transfer".into(),
+                when: Vec::new(),
+                stages: body(70).stages,
+            },
+        ];
+        let pinned = PinnedProtocol::new("p".into(), 1, "RF".into(), false, forked);
+        let resolved = pinned.with_stage_timeouts(&BTreeMap::from([(0, 15), (1, 240), (9, 1)]));
+        assert_eq!(resolved.body.stages[0].timeout_s, 15);
+        assert_eq!(resolved.body.branches[0].stages[0].timeout_s, 240);
+        assert_eq!(resolved.body.branches[1].stages[0].timeout_s, 240);
+        assert_eq!(resolved.digest, pinned.digest);
+        assert_eq!(pinned.with_stage_timeouts(&BTreeMap::new()), pinned);
     }
 
     /// The digest is a function of the body alone, and the canonical form does

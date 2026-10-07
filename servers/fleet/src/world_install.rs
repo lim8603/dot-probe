@@ -49,6 +49,7 @@ pub fn world_install(model: &WorldModel, hash: Option<String>) -> WorldInstall {
             zones: model.semantic.zones.clone(),
             ports: model.semantic.ports.clone(),
             equipments: model.semantic.equipments.clone(),
+            protocols: model.protocols.clone(),
             chargers,
         },
     }
