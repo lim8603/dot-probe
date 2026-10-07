@@ -717,7 +717,10 @@ mod tests {
             ports[2]["direct_comm"].get("executor").is_none(),
             "the default is never written"
         );
-        assert_eq!(ports[2]["direct_comm"]["retries"], 2, "a port's retries travel");
+        assert_eq!(
+            ports[2]["direct_comm"]["retries"], 2,
+            "a port's retries travel"
+        );
         assert!(ports[0]["direct_comm"].get("retries").is_none());
 
         let err = assemble(&background(), &ov, &[unit()], &[pinned("p-9")]).unwrap_err();

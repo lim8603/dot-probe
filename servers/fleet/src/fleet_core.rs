@@ -24,9 +24,9 @@ use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::{
-    AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, DockPose,
-    EquipmentStep, Interrupt, ReportedAlarm, RobotFaultState, RobotTaskEvent, TaskBinding,
-    TaskSpec, TransferDirection, capability,
+    AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId,
+    DockPose, EquipmentStep, Interrupt, ReportedAlarm, RobotFaultState, RobotTaskEvent,
+    TaskBinding, TaskSpec, TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport,
@@ -343,6 +343,20 @@ impl WorldContext {
             comm_id: port.comm_id.clone(),
             retries: port.direct_comm.as_ref().map_or(0, |dc| dc.retries),
         }))
+    }
+
+    /// The PIO module a robot needs to work `place`: the one its port's protocol
+    /// medium asks for, when the robot runs that protocol. `None` for anything
+    /// else, and for a protocol this world has no body for (such a task is held
+    /// at dispatch).
+    #[must_use]
+    pub fn pio_capability_of(&self, place: &str) -> Option<&'static str> {
+        let port = self.design.ports.iter().find(|p| p.id == place)?;
+        let dc = port
+            .direct_comm
+            .as_ref()
+            .filter(|dc| dc.executor == ProtocolExecutor::Robot)?;
+        capability::pio_for_medium(&self.design.protocols.get(&dc.protocol_id)?.medium)
     }
 
     /// The route node a robot stands on for `place`, if it can stand there now: a
@@ -3060,7 +3074,15 @@ impl FleetCore {
         // One robot must field all of it, not one each: a mission's legs cannot
         // be split across robots (`mission_robot`), so "someone can drive,
         // someone else can lift" is not an answer to whether this can run.
-        let needed = Self::required_capabilities(&order.steps);
+        let mut needed = Self::required_capabilities(&order.steps);
+        for step in &order.steps {
+            let acts = Self::host_step_kind(step.kind).action_task_type().is_some();
+            if let Some(pio) = world.pio_capability_of(&step.target).filter(|_| acts)
+                && !needed.contains(&pio)
+            {
+                needed.push(pio);
+            }
+        }
         if !inputs
             .iter()
             .any(|robot| needed.iter().all(|cap| robot.capabilities.has(cap)))
@@ -6586,18 +6608,54 @@ impl FleetCore {
                 .filter(|t| t.state() == TaskState::Completed)
                 .map(Task::id)
                 .collect();
+            // The robot that takes a mission's first task is held to the rest of
+            // it, so it must carry every PIO module the mission's ports ask for.
+            let pio = if self.mission_robot.contains_key(&mission.id()) {
+                Vec::new()
+            } else {
+                self.mission_pio(mission)
+            };
             for task_id in mission.dag().ready_tasks(&completed) {
                 if let Some(task) = mission.dag().task(task_id)
                     && task.state() == TaskState::Pending
                 {
+                    let mut required = task.required_capabilities().to_vec();
+                    for cap in &pio {
+                        if !required.iter().any(|c| c.as_str() == *cap) {
+                            required.push(CapabilityId::new(*cap));
+                        }
+                    }
                     views.push(TaskView {
                         task_id: task.id().as_uuid(),
-                        required_capabilities: task.required_capabilities().to_vec(),
+                        required_capabilities: required,
                     });
                 }
             }
         }
         views
+    }
+
+    /// The PIO modules the pending picks and drops of `mission` ask for, against
+    /// the world in force.
+    fn mission_pio(&self, mission: &Mission) -> Vec<&'static str> {
+        let Some(world) = self.world.as_ref() else {
+            return Vec::new();
+        };
+        let acts = [StepKind::Pick, StepKind::Drop].map(StepKind::action_task_type);
+        let mut pio = Vec::new();
+        for task in mission.dag().tasks() {
+            if task.state() != TaskState::Pending || !acts.contains(&Some(task.task_type())) {
+                continue;
+            }
+            if let Some(cap) = task
+                .target()
+                .and_then(|place| world.pio_capability_of(place))
+                && !pio.contains(&cap)
+            {
+                pio.push(cap);
+            }
+        }
+        pio
     }
 
     /// The mission a task belongs to, if any.
@@ -9846,7 +9904,7 @@ mod tests {
         use probe_host_interface::HostStepKind::Pick;
         let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
         steps_order(&mut core, "MES-EQ", vec![(Pick, "P-RACK")]);
-        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
 
         assert_eq!(
             task_spec(&core, 0).equipment,
@@ -9887,7 +9945,7 @@ mod tests {
         port.pose = Some(Pose::new(21.0, 0.5, 1.5));
         let mut core = core_at_port(port, vec![pinned("p-1")]);
         steps_order(&mut core, "MES-DR", vec![(Drop, "P-RACK")]);
-        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
 
         let step = task_spec(&core, 1).equipment.unwrap();
         assert_eq!(step.direction, TransferDirection::Deliver);
@@ -9928,11 +9986,11 @@ mod tests {
                 .any(|a| a.code.as_str() == PORT_PROTOCOL_MISSING_CODE)
         };
 
-        let d1 = core.begin_tick(&[loader(robot, 0.0)]);
+        let d1 = core.begin_tick(&[rf_loader(robot, 0.0)]);
         let drive = d1.dispatches[0].task_uuid;
         core.confirm_dispatch(drive, robot);
         core.finish_tick();
-        let mut arrived = loader(robot, 20.0);
+        let mut arrived = rf_loader(robot, 20.0);
         arrived.task_events.push(RobotTaskEvent::TaskStarted {
             robot_id: robot,
             task_id: drive,
@@ -9946,7 +10004,7 @@ mod tests {
         assert!(alarm_up(&core));
         core.finish_tick();
 
-        let d3 = core.begin_tick(&[loader(robot, 20.0)]);
+        let d3 = core.begin_tick(&[rf_loader(robot, 20.0)]);
         assert!(
             d3.dispatches.is_empty(),
             "still held while the body is missing"
@@ -9959,7 +10017,7 @@ mod tests {
             WorldContext::with_ports(graph, zones, &[equipment_port(ProtocolExecutor::Robot)])
                 .with_protocols(vec![pinned("p-1")]),
         );
-        let d4 = core.begin_tick(&[loader(robot, 20.0)]);
+        let d4 = core.begin_tick(&[rf_loader(robot, 20.0)]);
         assert_eq!(d4.dispatches.len(), 1);
         assert!(
             d4.dispatches[0]
@@ -9969,6 +10027,66 @@ mod tests {
                 .is_some_and(|s| s.protocol.is_some())
         );
         assert!(!alarm_up(&core));
+    }
+
+    /// A loader that also carries the RF PIO module the port's protocol asks for.
+    fn rf_loader(robot_id: Uuid, x: f64) -> RobotInput {
+        let mut robot = loader(robot_id, x);
+        robot.capabilities.add(capability::PIO_RF);
+        robot
+    }
+
+    /// An order is refused when no robot carries the PIO module its port's
+    /// protocol medium asks for, and taken when one does.
+    #[test]
+    fn a_pick_at_an_rf_port_needs_a_robot_with_an_rf_module() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        let host = steps_order(&mut core, "MES-NOPIO", vec![(Pick, "P-RACK")]);
+        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+        assert_eq!(
+            refusal(&host, "MES-NOPIO"),
+            HostRejectionReason::NoCapableRobot
+        );
+
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        let host = steps_order(&mut core, "MES-PIO", vec![(Pick, "P-RACK")]);
+        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+        assert!(
+            host.status_of("MES-PIO")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
+    }
+
+    /// The robot that takes a mission's first drive is held to its pick, so the
+    /// drive already goes to a robot with the module, not to a nearer one
+    /// without it.
+    #[test]
+    fn the_first_drive_of_a_mission_goes_to_a_robot_that_can_talk_to_its_port() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        steps_order(&mut core, "MES-FIRST", vec![(Pick, "P-RACK")]);
+        let near = Uuid::new_v4();
+        let able = Uuid::new_v4();
+
+        let d1 = core.begin_tick(&[loader(near, 18.0), rf_loader(able, 0.0)]);
+
+        assert_eq!(d1.dispatches.len(), 1);
+        assert_eq!(d1.dispatches[0].robot_id, able);
+    }
+
+    /// A port whose handshake the Fleet runs asks nothing of the robot's modules.
+    #[test]
+    fn a_port_the_fleet_runs_needs_no_robot_module() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Fleet), vec![pinned("p-1")]);
+        let host = steps_order(&mut core, "MES-FLPIO", vec![(Pick, "P-RACK")]);
+        let d1 = core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+        assert!(
+            host.status_of("MES-FLPIO")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
+        assert_eq!(d1.dispatches.len(), 1);
     }
 
     /// What kind of place an id names is a fact of the design: a port switched
