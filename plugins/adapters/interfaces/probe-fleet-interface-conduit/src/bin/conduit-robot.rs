@@ -14,7 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface_conduit::{MqttConduitRobot, pb};
+use probe_fleet_interface_conduit::{EquipmentScenario, MqttConduitRobot, pb};
 use uuid::Uuid;
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
@@ -99,6 +99,46 @@ fn alarm_from_env() -> Vec<pb::Alarm> {
     }
 }
 
+/// How long a task without a handshake takes (`CONDUIT_ROBOT_DRIVE_MS`). Unset or
+/// 0 = the robot never completes such a task: it stands executing until the next
+/// task of its mission arrives, as the recovery drills expect.
+fn drive_from_env() -> Result<Option<Duration>, BoxErr> {
+    match std::env::var("CONDUIT_ROBOT_DRIVE_MS") {
+        Ok(v) if !v.trim().is_empty() => {
+            let ms: u64 = v
+                .trim()
+                .parse()
+                .map_err(|e| format!("CONDUIT_ROBOT_DRIVE_MS `{v}`: {e}"))?;
+            Ok((ms > 0).then(|| Duration::from_millis(ms)))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// How the simulated equipment at a port behaves (`CONDUIT_ROBOT_EQUIPMENT`):
+/// `normal` (the default), `stall:N` (never gets to step N), `error:N` (raises
+/// its error at step N) or `silent` (out of reach).
+fn equipment_from_env() -> Result<EquipmentScenario, BoxErr> {
+    let Ok(spec) = std::env::var("CONDUIT_ROBOT_EQUIPMENT") else {
+        return Ok(EquipmentScenario::Normal);
+    };
+    let spec = spec.trim();
+    let step = |n: &str| -> Result<u16, BoxErr> {
+        n.parse()
+            .map_err(|e| format!("CONDUIT_ROBOT_EQUIPMENT `{spec}`: {e}").into())
+    };
+    match spec.split_once(':') {
+        None if spec.is_empty() || spec == "normal" => Ok(EquipmentScenario::Normal),
+        None if spec == "silent" => Ok(EquipmentScenario::Silent),
+        Some(("stall", n)) => Ok(EquipmentScenario::StallAt(step(n)?)),
+        Some(("error", n)) => Ok(EquipmentScenario::ErrorAt(step(n)?)),
+        _ => Err(format!(
+            "CONDUIT_ROBOT_EQUIPMENT `{spec}`: expected normal, stall:N, error:N or silent"
+        )
+        .into()),
+    }
+}
+
 /// The brokers to dial: `CONDUIT_BROKER_ADDRS` (`host:port`, a redundant fleet
 /// pair's two separated by commas), else `CONDUIT_BROKER_HOST` and
 /// `CONDUIT_BROKER_PORT` (default `127.0.0.1:1883`).
@@ -148,6 +188,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (start_x, start_y, start_theta) = start_pose_from_env()?;
     let alarms = alarm_from_env();
     let executing = executing_from_env()?;
+    let drive = drive_from_env()?;
+    let equipment = equipment_from_env()?;
+    if drive.is_some() || equipment != EquipmentScenario::Normal {
+        println!("conduit-robot {robot_id}: drive={drive:?} equipment={equipment:?}");
+    }
     if let Some((t, m, c)) = &executing {
         println!(
             "conduit-robot {robot_id}: seeded mid-flight (task={t} mission={m} completed={})",
@@ -181,7 +226,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // receiver is taken from whichever instance actually connects.
         let mut robot = MqttConduitRobot::new(robot_id)
             .at_pose(start_x, start_y, start_theta)
-            .with_alarms(alarms.clone());
+            .with_alarms(alarms.clone())
+            .with_equipment(equipment);
+        if let Some(each) = drive {
+            robot = robot.driving(each);
+        }
         if let Some((t, m, c)) = executing.clone() {
             robot = robot.executing(t, m, c);
         }

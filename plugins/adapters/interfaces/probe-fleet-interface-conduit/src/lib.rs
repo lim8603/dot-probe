@@ -1199,10 +1199,15 @@ struct Live {
     /// The load sensor, once a handshake has given the robot one to read. A robot
     /// that never worked a port reports it unknown.
     load: Option<bool>,
+    /// How long a task without a handshake takes, when the robot carries such
+    /// tasks out at all ([`MqttConduitRobot::driving`]).
+    drive_ms: Option<u64>,
+    /// What is left of the executing task's drive, in ms.
+    drive_left_ms: Option<u64>,
 }
 
-/// How a task at a port ended. A completion rides the state report alone; a
-/// failure is also an ending to publish.
+/// How a task the robot carries out ended. A completion rides the state report
+/// alone; a failure is also an ending to publish.
 enum Ended {
     Completed,
     Failed(pb::TaskFailed),
@@ -1240,6 +1245,7 @@ impl Live {
     /// Leaves the task and its mission, back to idle, and names the task ended.
     fn abandon(&mut self, error: &str) -> pb::TaskFailed {
         self.work = None;
+        self.drive_left_ms = None;
         pb::TaskFailed {
             task_id: std::mem::take(&mut self.frontier).executing_task,
             error: error.to_owned(),
@@ -1266,9 +1272,30 @@ impl Live {
         }
     }
 
-    /// Runs a cycle of the handshake in progress. Returns `None` while there is
-    /// none or it runs on; otherwise how the task ended.
+    /// Takes up an accepted task: its handshake when it carries one, else its
+    /// drive when the robot carries tasks out.
+    fn take_up(&mut self, work: Option<PortWork>) {
+        self.drive_left_ms = if work.is_none() { self.drive_ms } else { None };
+        self.work = work;
+    }
+
+    /// Runs a cycle of the executing task's handshake or drive. Returns `None`
+    /// while there is none or it runs on; otherwise how the task ended. A pause
+    /// holds the drive.
     fn cycle(&mut self) -> Option<Ended> {
+        if let Some(left) = self.drive_left_ms {
+            let left = if self.paused {
+                left
+            } else {
+                left.saturating_sub(port_work::CYCLE_MS)
+            };
+            if left > 0 {
+                self.drive_left_ms = Some(left);
+                return None;
+            }
+            self.drive_left_ms = None;
+            return Some(self.complete());
+        }
         let work = self.work.as_mut()?;
         let outcome = work.cycle(self.paused);
         self.load = Some(work.loaded());
@@ -1276,9 +1303,7 @@ impl Live {
             Outcome::Running => None,
             Outcome::Done => {
                 self.work = None;
-                let done = std::mem::take(&mut self.frontier.executing_task);
-                self.frontier.completed_tasks.push(done);
-                Some(Ended::Completed)
+                Some(self.complete())
             }
             Outcome::Failed(handshake) => {
                 let mut ended = self.abandon("handshake");
@@ -1286,6 +1311,14 @@ impl Live {
                 Some(Ended::Failed(ended))
             }
         }
+    }
+
+    /// Lists the executing task among the finished ones, the way the Fleet reads a
+    /// completion; the mission stays, for its next task.
+    fn complete(&mut self) -> Ended {
+        let done = std::mem::take(&mut self.frontier.executing_task);
+        self.frontier.completed_tasks.push(done);
+        Ended::Completed
     }
 }
 
@@ -1337,6 +1370,9 @@ pub struct MqttConduitRobot {
     muted: Arc<AtomicBool>,
     /// How the simulated equipment at a port behaves.
     equipment: EquipmentScenario,
+    /// How long a task without a handshake takes, when the robot carries such
+    /// tasks out.
+    drive: Option<std::time::Duration>,
 }
 
 /// A robot's MQTT options for one broker, over mTLS when `tls` is given.
@@ -1372,7 +1408,21 @@ impl MqttConduitRobot {
             interrupts_seen: watch::channel(0).0,
             muted: Arc::new(AtomicBool::new(false)),
             equipment: EquipmentScenario::Normal,
+            drive: None,
         }
+    }
+
+    /// Carry out a task without a handshake by taking `each` over it, then report
+    /// it completed: a drive that takes that long and arrives, held while a Pause
+    /// stands. The pose it reports does not change.
+    ///
+    /// Without it such a task stands executing until the next task of its mission
+    /// arrives, which the recovery drills rely on; with it a mission runs through
+    /// to its picks and drops.
+    #[must_use]
+    pub const fn driving(mut self, each: std::time::Duration) -> Self {
+        self.drive = Some(each);
+        self
     }
 
     /// Make the simulated equipment at every port behave as `scenario` says: stall,
@@ -1541,6 +1591,9 @@ impl MqttConduitRobot {
             live: std::sync::Mutex::new(Live {
                 frontier: self.start_frontier,
                 alarms: self.alarms,
+                drive_ms: self
+                    .drive
+                    .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                 ..Live::default()
             }),
             reject_reason: self.reject_reason,
@@ -1735,7 +1788,7 @@ impl Reactor {
             {
                 let mut live = self.live();
                 live.frontier.advance(task_id, mission_id);
-                live.work = work;
+                live.take_up(work);
             }
             self.announce().await;
         }
@@ -2690,8 +2743,9 @@ mod mqtt_tracer {
         }
     }
 
-    /// A robot on `port` whose simulated equipment behaves as `scenario`, and an
-    /// adapter dialled to it.
+    /// A robot whose simulated equipment behaves as `scenario`, and an adapter
+    /// dialled to it. The robot also carries out tasks without a handshake in a
+    /// moment, so a task at a port shows it waits for its handshake, not a drive.
     fn port_robot(
         scenario: EquipmentScenario,
     ) -> (tokio::runtime::Runtime, MqttConduitAdapter, Uuid) {
@@ -2701,6 +2755,7 @@ mod mqtt_tracer {
         boot.block_on(async {
             MqttConduitRobot::new(robot_id)
                 .with_equipment(scenario)
+                .driving(Duration::from_millis(20))
                 .serve("127.0.0.1".to_owned(), port)
                 .await
                 .expect("robot connects");
@@ -2805,6 +2860,48 @@ mod mqtt_tracer {
             matches!(&ack, AdapterAck::Rejected { reason } if reason.contains("address")),
             "{ack:?}"
         );
+    }
+
+    /// A robot that carries tasks out completes one without a handshake after its
+    /// drive, so a mission runs through to its picks and drops.
+    #[test]
+    fn a_driving_robot_completes_a_task_without_a_handshake_over_mqtt() {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(async {
+            MqttConduitRobot::new(robot_id)
+                .driving(Duration::from_millis(100))
+                .serve("127.0.0.1".to_owned(), port)
+                .await
+                .expect("robot connects");
+        });
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .expect("adapter connects");
+        let states = adapter.subscribe_state();
+        let task_id = Uuid::new_v4();
+        let task = TaskSpec::new(task_id, "navigate").with_mission(Uuid::new_v4());
+        assert!(matches!(
+            adapter.dispatch(&task).unwrap(),
+            AdapterAck::Accepted
+        ));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let done = loop {
+            assert!(Instant::now() <= deadline, "the drive never completed");
+            if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+                && state.completed_tasks.contains(&task_id)
+            {
+                break state;
+            }
+        };
+        assert_eq!(done.executing_task, None);
+        assert_eq!(done.load, None, "no port worked, no load sensor read");
     }
 }
 
