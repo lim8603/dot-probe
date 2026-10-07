@@ -292,11 +292,11 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     assert!(load_branch["stages"][4].get("expect_off").is_none());
 
     // Version 1 is kept as it was, so a solution that pinned it still runs it.
-    let transfer_id = transfer["id"].as_str().unwrap();
+    let seeded_id = transfer["id"].as_str().unwrap();
     let (status, v1) = send(
         app,
         "GET",
-        &format!("/api/v1/protocols/{transfer_id}/versions/1"),
+        &format!("/api/v1/protocols/{seeded_id}/versions/1"),
         None,
         None,
     )
