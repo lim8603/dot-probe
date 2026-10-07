@@ -66,6 +66,23 @@ pub mod capability {
     /// Reporting that a payload is present — robot load sensor, station light
     /// curtain or PIO. Declared on both sides; the pair is what ADR-035 grades.
     pub const PAYLOAD_PRESENCE_DETECTION: &str = "payload_presence_detection";
+    /// The robot carries a PIO module that talks to equipment over radio (RF).
+    /// A port whose protocol runs over RF is worked only by a robot with it
+    /// (ADR-085).
+    pub const PIO_RF: &str = "pio_rf";
+    /// The robot carries a PIO module that talks to equipment by infrared line of
+    /// sight (IR); the IR counterpart of [`PIO_RF`].
+    pub const PIO_IR: &str = "pio_ir";
+
+    /// The PIO capability a protocol's medium (`IR` or `RF`) asks of a robot.
+    #[must_use]
+    pub fn pio_for_medium(medium: &str) -> Option<&'static str> {
+        match medium {
+            "RF" => Some(PIO_RF),
+            "IR" => Some(PIO_IR),
+            _ => None,
+        }
+    }
 
     // ── conduit-tier capabilities (ADR-052) ──────────────────────────
     // Rich capabilities the VDA5050 channel cannot carry (its ceiling is
@@ -205,6 +222,8 @@ pub mod capability {
         def(SAFETY, Grain::Ability, true, false),
         def(LOAD_HANDLING, Grain::Ability, true, false),
         def(PAYLOAD_PRESENCE_DETECTION, Grain::Ability, true, true),
+        def(PIO_RF, Grain::Ability, true, false),
+        def(PIO_IR, Grain::Ability, true, false),
         // conduit-tier (ADR-052) — the VDA5050 channel cannot carry these.
         def(FULL_FIDELITY_STATE, Grain::Fidelity, true, false),
         def(DAG_EXECUTION, Grain::Ability, true, false),
@@ -514,6 +533,22 @@ mod tests {
                 "{} collides with the vendor-extension prefix",
                 def.id
             );
+        }
+    }
+
+    /// A protocol's medium names the robot capability that can run it, and both
+    /// are robot abilities the forms offer. See ADR-085.
+    #[test]
+    fn a_protocol_medium_asks_for_its_pio_capability() {
+        use capability::{Grain, Subject};
+        assert_eq!(capability::pio_for_medium("RF"), Some(capability::PIO_RF));
+        assert_eq!(capability::pio_for_medium("IR"), Some(capability::PIO_IR));
+        assert_eq!(capability::pio_for_medium("rf"), None);
+        for id in [capability::PIO_RF, capability::PIO_IR] {
+            let def = capability::definition(id).unwrap();
+            assert_eq!(def.grain, Grain::Ability);
+            assert!(capability::is_declarable(id, Subject::Robot));
+            assert!(!capability::is_declarable(id, Subject::Equipment));
         }
     }
 
