@@ -187,19 +187,21 @@ impl Plan {
         self.steps.is_empty()
     }
 
-    /// The index of the first docking step, if the plan docks.
+    /// The index of the first docking step of a run with `branch` chosen, if it docks.
     #[must_use]
-    pub fn dock_index(&self) -> Option<usize> {
-        self.steps
-            .iter()
-            .position(|s| s.action == Some(StepAction::Dock))
+    pub fn dock_index(&self, branch: Option<usize>) -> Option<usize> {
+        (0..self.len(branch)).find(|&i| {
+            self.step(i, branch)
+                .is_some_and(|s| s.action == Some(StepAction::Dock))
+        })
     }
 
-    /// How long a drive back to the contact node may take: the docking step's time,
-    /// since the way back is the way in.
+    /// How long a drive back to the contact node may take in a run with `branch`
+    /// chosen: the docking step's time, since the way back is the way in.
     #[must_use]
-    pub fn retreat_timeout_ms(&self) -> u64 {
-        self.dock_index()
-            .map_or(self.steps[0].timeout_ms, |i| self.steps[i].timeout_ms)
+    pub fn retreat_timeout_ms(&self, branch: Option<usize>) -> u64 {
+        self.dock_index(branch)
+            .and_then(|i| self.step(i, branch))
+            .map_or(self.steps[0].timeout_ms, |s| s.timeout_ms)
     }
 }
