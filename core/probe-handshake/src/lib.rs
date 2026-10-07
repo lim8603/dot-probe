@@ -9,15 +9,17 @@
 //!
 //! A step waits until the equipment's bits in its `must_on` mask are on and those
 //! in its `must_off` mask are off; any other bit is not looked at. Building the
-//! masks from a protocol is the plan builder's work: the signals a step lists are
+//! masks from a protocol is [`Plan::from_protocol`]'s work: the signals a step lists are
 //! on, the request and level-held signals it does not list are off, a state-mirror
 //! signal (the material) counts only where the step names it, on or off, and the
 //! pause and error signals are left to their roles.
 
+pub mod convert;
 pub mod executor;
 pub mod plan;
 pub mod sim;
 
+pub use convert::ConvertError;
 pub use executor::{
     ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order, Outputs, Payload,
     Phase, Progress, Report, TransferCommand,

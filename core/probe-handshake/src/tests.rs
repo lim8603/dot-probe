@@ -1,11 +1,15 @@
 //! Runs whole handshakes against simulated equipment and a simulated robot.
 //!
 //! The plans are the standard transfer and load protocols, with masks built the way
-//! a plan builder builds them. The equipment answers the robot's lines on the very
-//! next cycle, the worst case for a step that waits for its own match.
+//! [`Plan::from_protocol`] builds them, which the last section checks against the
+//! seeded bodies. The equipment answers the robot's lines on the very next cycle,
+//! the worst case for a step that waits for its own match.
 
+use probe_device::pio::PioAddressError;
 use probe_device::{PioAddress, PioLink, PioPeer, PioSample};
+use probe_world::protocol::{PinnedProtocol, ProtocolBody, SignalRole};
 
+use crate::convert::ConvertError;
 use crate::executor::{
     ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order, Outputs, Payload,
     Phase, Progress, Report, TransferCommand,
@@ -601,10 +605,12 @@ fn a_branch_is_taken_on_the_equipments_answer_and_an_ambiguous_one_waits() {
     plan.branches = vec![
         Branch {
             when: U_REQ | MAT,
+            opposite: false,
             steps: tail.clone(),
         },
         Branch {
             when: L_REQ,
+            opposite: false,
             steps: vec![step(L_REQ, true, VALID, 10, None)],
         },
     ];
@@ -630,6 +636,7 @@ fn plans_without_steps_or_with_an_unpickable_branch_are_refused() {
     let mut plan = receive_plan(0);
     plan.branches = vec![Branch {
         when: 0,
+        opposite: false,
         steps: Vec::new(),
     }];
     assert_eq!(
@@ -651,10 +658,12 @@ fn bidirectional_plan(direction: Direction) -> Plan {
     plan.branches = vec![
         Branch {
             when: L_REQ,
+            opposite: false,
             steps: load,
         },
         Branch {
             when: U_REQ,
+            opposite: false,
             steps: transfer,
         },
     ];
@@ -709,6 +718,7 @@ fn an_answer_that_two_branches_take_waits_for_the_clock() {
     let mut plan = bidirectional_plan(Direction::Receive);
     plan.branches[0] = Branch {
         when: MAT,
+        opposite: false,
         steps: plan.branches[1].steps.clone(),
     };
     let mut world = World::new(Direction::Receive, Script::default());
@@ -1051,6 +1061,7 @@ fn branched_receive_plan(retries: u8) -> Plan {
     let tail = plan.steps.split_off(3);
     plan.branches = vec![Branch {
         when: U_REQ | MAT,
+        opposite: false,
         steps: tail,
     }];
     plan
@@ -1098,4 +1109,217 @@ fn backing_out_of_a_docking_in_a_branch_has_the_docking_steps_time() {
     input.now_ms += 300_000;
     ex.step(&input, &mut events);
     assert!(ex.is_over(), "but not more");
+}
+
+// ── From the seeded standard protocols ─────────────────────────────────
+
+/// The version-2 standard bodies as the Solution seeds them: transfer, load and
+/// bidirectional. The infrared templates copy the same bodies.
+fn seeded_bodies() -> [ProtocolBody; 3] {
+    const SEED: &str =
+        include_str!("../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
+    let bodies: Vec<ProtocolBody> = SEED
+        .split("$j$")
+        .skip(1)
+        .step_by(2)
+        .map(|json| serde_json::from_str(json).unwrap())
+        .collect();
+    bodies.try_into().unwrap()
+}
+
+fn pinned(body: ProtocolBody, medium: &str) -> PinnedProtocol {
+    PinnedProtocol::new("p-1".into(), 2, medium.into(), false, body)
+}
+
+fn radio_plan(
+    body: &ProtocolBody,
+    direction: Direction,
+    retries: u8,
+) -> Result<Plan, ConvertError> {
+    Plan::from_protocol(
+        &pinned(body.clone(), "RF"),
+        Some("STK02A"),
+        direction,
+        retries,
+    )
+}
+
+#[test]
+fn the_seeded_standard_protocols_become_the_plans_the_executor_runs() {
+    let [transfer, load, both] = seeded_bodies();
+    assert_eq!(
+        radio_plan(&transfer, Direction::Receive, 0),
+        Ok(receive_plan(0))
+    );
+    assert_eq!(radio_plan(&load, Direction::Deliver, 0), Ok(deliver_plan()));
+    for direction in [Direction::Receive, Direction::Deliver] {
+        let mut expected = bidirectional_plan(direction);
+        expected.branches[0].opposite = direction == Direction::Receive;
+        expected.branches[1].opposite = direction == Direction::Deliver;
+        assert_eq!(
+            radio_plan(&both, direction, 0),
+            Ok(expected),
+            "{direction:?}"
+        );
+    }
+    let infrared = Plan::from_protocol(&pinned(transfer, "IR"), None, Direction::Receive, 0);
+    assert_eq!(infrared.unwrap().peer, PioPeer::ir());
+}
+
+#[test]
+fn the_seeded_standard_protocols_run_to_the_end_against_simulated_equipment() {
+    let [transfer, load, both] = seeded_bodies();
+    let runs = [
+        (radio_plan(&transfer, Direction::Receive, 0), None),
+        (radio_plan(&load, Direction::Deliver, 0), None),
+        (radio_plan(&both, Direction::Receive, 0), Some(1)),
+        (radio_plan(&both, Direction::Deliver, 0), Some(0)),
+    ];
+    for (plan, branch) in runs {
+        let plan = plan.unwrap();
+        let (events, _, on_equipment) = run_sim_on(&plan, Scenario::Normal, branch);
+        assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
+        assert_eq!(on_equipment, plan.direction == Direction::Deliver);
+    }
+}
+
+#[test]
+fn equipment_asking_for_the_other_way_fails_at_once_and_is_not_retried() {
+    let [_, _, both] = seeded_bodies();
+    // The robot brings a payload; the equipment holds one and asks to hand it over.
+    let plan = radio_plan(&both, Direction::Deliver, 2).unwrap();
+    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut events = Vec::new();
+    let mut input = Inputs {
+        now_ms: 0,
+        pio: Some(equipment(MAT)),
+        own_load: Some(true),
+        drive: None,
+        transfer: None,
+        emergency_stop: false,
+    };
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    assert_eq!(ex.step(&input, &mut events).step, Some(1));
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(U_REQ | MAT));
+    let failed = ex.step(&input, &mut events);
+    assert_eq!(failed.step, None, "no waiting for the step's 60 s");
+    assert_eq!(failed.drive, None, "not docked, nothing to back out of");
+    // Lines down, then the equipment drops its request.
+    input.now_ms += TICK_MS;
+    assert_eq!(ex.step(&input, &mut events).lines, 0);
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(MAT));
+    ex.step(&input, &mut events);
+    assert!(ex.is_over());
+    assert_eq!(
+        finished(&events),
+        Some(Err(Failure {
+            phase: Phase::Before,
+            step: 1,
+            branch: Some(1),
+            cause: Cause::DirectionMismatch,
+            retries_used: 0,
+            payload: Payload::Robot,
+        }))
+    );
+}
+
+#[test]
+fn a_direction_mismatch_is_not_retried_even_with_both_sensors_at_their_start() {
+    // An opposite branch whose first step does not look at the material, so both
+    // sensors still read as a receive starts when the equipment picks it.
+    let mut plan = bidirectional_plan(Direction::Receive);
+    plan.retries = 1;
+    plan.branches[0].opposite = true;
+    plan.branches[0].steps[0].must_off &= !MAT;
+    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut events = Vec::new();
+    let mut input = Inputs {
+        now_ms: 0,
+        pio: Some(equipment(MAT)),
+        own_load: Some(false),
+        drive: None,
+        transfer: None,
+        emergency_stop: false,
+    };
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(L_REQ | MAT));
+    ex.step(&input, &mut events);
+    input.pio = Some(equipment(MAT));
+    for _ in 0..3 {
+        input.now_ms += TICK_MS;
+        ex.step(&input, &mut events);
+    }
+    assert!(ex.is_over(), "{events:?}");
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!(failure.cause, Cause::DirectionMismatch);
+    assert_eq!(failure.retries_used, 0);
+}
+
+#[test]
+fn a_protocol_that_cannot_run_is_refused_before_the_handshake() {
+    let [transfer, _, both] = seeded_bodies();
+    let plan = |body: &ProtocolBody, medium: &str, comm_id: Option<&str>| {
+        Plan::from_protocol(
+            &pinned(body.clone(), medium),
+            comm_id,
+            Direction::Receive,
+            0,
+        )
+    };
+    assert_eq!(
+        plan(&transfer, "RF", None),
+        Err(ConvertError::Address(PioAddressError::Empty))
+    );
+    assert_eq!(
+        plan(&transfer, "RF", Some("0123456789ABCDEFG")),
+        Err(ConvertError::Address(PioAddressError::TooLong { len: 17 }))
+    );
+    assert_eq!(
+        plan(&transfer, "USB", None),
+        Err(ConvertError::UnknownMedium("USB".into()))
+    );
+
+    let mut unknown = transfer;
+    unknown.stages[2].expect.push("READY".into());
+    assert_eq!(
+        plan(&unknown, "IR", None),
+        Err(ConvertError::UnknownSignal("READY".into()))
+    );
+
+    // Without the material's role no branch tells which way it goes.
+    let mut unmarked = both.clone();
+    for signal in &mut unmarked.signals.equipment_to_robot {
+        if signal.role == Some(SignalRole::Material) {
+            signal.role = None;
+        }
+    }
+    assert_eq!(
+        plan(&unmarked, "IR", None),
+        Err(ConvertError::BranchDirectionUnknown("load".into()))
+    );
+
+    // A branch naming the material only once the payload has moved: what it says
+    // there is the end state, not the start.
+    let mut late = both.clone();
+    for stage in &mut late.branches[0].stages[..4] {
+        stage.expect_off.clear();
+    }
+    assert_eq!(
+        plan(&late, "IR", None),
+        Err(ConvertError::BranchDirectionUnknown("load".into()))
+    );
+
+    // Only the load branch left, for a run that receives.
+    let mut load_only = both;
+    load_only.branches.truncate(1);
+    assert_eq!(
+        plan(&load_only, "IR", None),
+        Err(ConvertError::Plan(PlanError::NoBranchForDirection))
+    );
 }

@@ -53,6 +53,8 @@ pub enum Cause {
     Interlock,
     /// The robot's own drive or transfer device failed.
     RobotAction,
+    /// The equipment asked to move the payload the other way than the task.
+    DirectionMismatch,
 }
 
 /// Where the payload is, as the sensors tell.
@@ -510,6 +512,13 @@ impl Executor {
                     .is_some_and(|next| next.matches(seen.bits))
         };
         let mut ready = seen.link_up && answered;
+        if let Some(picked) = fork
+            && seen.link_up
+            && self.plan.branches[picked].opposite
+        {
+            self.branch = fork;
+            return self.fail(inputs, seen, index, Cause::DirectionMismatch, events);
+        }
         match step.action {
             Some(action @ (StepAction::Dock | StepAction::Undock)) => {
                 if acted {
@@ -624,7 +633,7 @@ impl Executor {
                 let entry_related = match cause {
                     Cause::PoseTolerance => true,
                     Cause::NoSignal | Cause::EquipmentDelay => past_docking,
-                    Cause::Interlock | Cause::RobotAction => false,
+                    Cause::Interlock | Cause::RobotAction | Cause::DirectionMismatch => false,
                 };
                 let retry = entry_related
                     && self.at_start(inputs, seen)
