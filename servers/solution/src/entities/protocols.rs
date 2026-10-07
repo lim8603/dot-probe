@@ -343,6 +343,18 @@ fn validate_branches(
         if branch.stages.is_empty() {
             return Err(validation(format!("{path}.stages must not be empty")));
         }
+        // Fast equipment answers past the shared stages, and that answer can only
+        // pick a branch whose first stage it matches. A first stage that does not
+        // expect the `when` signals leaves the branch unreachable at that moment.
+        if let Some(name) = branch
+            .when
+            .iter()
+            .find(|n| !branch.stages[0].expect.contains(n))
+        {
+            return Err(validation(format!(
+                "{path}.stages[0].expect must include {name} — the branch is picked on                  the answer its first stage expects"
+            )));
+        }
         validate_stages(
             &branch.stages,
             robot_names,
@@ -935,6 +947,7 @@ mod tests {
         forked.branches = vec![branch("load", &["L_REQ"]), branch("transfer", &["U_REQ"])];
         for b in &mut forked.branches {
             b.stages = vec![acting(Transfer), acting(TransferDone), acting(Undock)];
+            b.stages[0].expect.clone_from(&b.when);
         }
         assert!(validate_body(&forked).is_ok());
 
@@ -1003,6 +1016,12 @@ mod tests {
         reordered.branches[0].when = vec!["L_REQ".to_owned(), "U_REQ".to_owned()];
         reordered.branches[1].when = vec!["U_REQ".to_owned(), "L_REQ".to_owned()];
         assert!(validate_body(&reordered).is_err());
+
+        // A first stage that does not expect the branch's condition can never be
+        // picked on a fast equipment's answer.
+        let mut unpickable = forked.clone();
+        unpickable.branches[0].stages[0].expect.clear();
+        assert!(validate_body(&unpickable).is_err());
 
         let mut duplicate_key = forked.clone();
         duplicate_key.branches[1].key = "load".to_owned();

@@ -200,7 +200,8 @@ export interface components {
             stages: components["schemas"]["Stage"][];
             /**
              * @description Equipment→robot signals that send the exchange down this branch.
-             *     Must not be empty, and no two branches may name the same set.
+             *     Must not be empty, no two branches may name the same set, and the
+             *     branch's first stage expects every one of them.
              */
             when: string[];
         };
@@ -2240,10 +2241,12 @@ export interface components {
          *     `expect_off` (off); `DONT_CARE` is ignored and `FAULT` is handled apart from
          *     matching. Signals that already match the next stage count as this stage's
          *     answer, since fast equipment answers before the robot looks again. Where the
-         *     shared stages end, the equipment's answer is what picks the branch: the one
-         *     branch whose `when` signals are all on and whose first stage matches is
-         *     taken, and that answer counts for the last shared stage. A stage with an
-         *     `action` also waits for that action. See ADR-085.
+         *     shared stages end, the equipment's answer is what picks the branch: if the
+         *     last shared stage matched by itself, the one branch whose `when` signals are
+         *     all on is taken; if the equipment has already answered past it, the branch
+         *     must also match its first stage, and that answer counts for the last shared
+         *     stage. Two candidates pick none and the stage waits for its clock. A stage
+         *     with an `action` also waits for that action. See ADR-085.
          */
         Stage: {
             action?: null | components["schemas"]["StageAction"];
