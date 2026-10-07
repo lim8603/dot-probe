@@ -205,6 +205,8 @@ export interface OverlayDirectComm {
   timeout_overrides?: Record<string, number>;
   /** Who runs the handshake; absent = the robot (see ADR-085). */
   executor?: 'robot' | 'fleet';
+  /** How many times a failure before the transfer may start over; absent = never. */
+  retries?: number;
   protocol_name?: string;
   protocol_medium?: string;
   protocol_version?: number;
@@ -252,6 +254,7 @@ function parseDirectComm(raw: unknown): { direct_comm?: OverlayDirectComm } {
     if (Object.keys(overrides).length) out.timeout_overrides = overrides;
   }
   if (dc.executor === 'robot' || dc.executor === 'fleet') out.executor = dc.executor;
+  if (typeof dc.retries === 'number' && Number.isInteger(dc.retries) && dc.retries > 0) out.retries = dc.retries;
   if (typeof dc.protocol_name === 'string') out.protocol_name = dc.protocol_name;
   if (typeof dc.protocol_medium === 'string') out.protocol_medium = dc.protocol_medium;
   if (typeof dc.protocol_version === 'number') out.protocol_version = dc.protocol_version;

@@ -279,7 +279,7 @@ fn equipments_of(obj: &Map<String, Value>, units: &[UnitFact]) -> Result<Vec<Val
 }
 
 /// The protocol reference as the IR carries it: `protocol_id`,
-/// `timeout_overrides` and a non-default `executor`, nothing else (the body
+/// `timeout_overrides`, a non-default `executor` and non-zero `retries`, nothing else (the body
 /// travels once, in the IR's `protocols`). The facts a read fills in
 /// (`protocol_name`, `protocol_medium`, ...) are stripped here: leaving them in
 /// would move the pack hash whenever someone renames a protocol. See ADR-063.
@@ -296,6 +296,12 @@ fn protocol_ref(port: &Value) -> Option<Value> {
         .filter(|v| v.as_str().is_some_and(|e| e != "robot"))
     {
         out.insert("executor".into(), executor.clone());
+    }
+    if let Some(retries) = dc
+        .get("retries")
+        .filter(|v| v.as_u64().is_some_and(|n| n > 0))
+    {
+        out.insert("retries".into(), retries.clone());
     }
     Some(Value::Object(out))
 }
@@ -689,7 +695,7 @@ mod tests {
             { "id": "B", "node_id": "N1", "equip_id": "pl-1", "comm_id": "STK02-B", "level": 1,
               "direct_comm": { "protocol_id": "p-1", "executor": "fleet" } },
             { "id": "C", "node_id": "N1", "equip_id": "pl-1", "comm_id": "STK02-C", "level": 2,
-              "direct_comm": { "protocol_id": "p-1", "executor": "robot" } }
+              "direct_comm": { "protocol_id": "p-1", "executor": "robot", "retries": 2 } }
         ]);
         let ir = assemble(
             &background(),
@@ -711,6 +717,8 @@ mod tests {
             ports[2]["direct_comm"].get("executor").is_none(),
             "the default is never written"
         );
+        assert_eq!(ports[2]["direct_comm"]["retries"], 2, "a port's retries travel");
+        assert!(ports[0]["direct_comm"].get("retries").is_none());
 
         let err = assemble(&background(), &ov, &[unit()], &[pinned("p-9")]).unwrap_err();
         assert!(err.contains("규약 본문이 핀되지 않은 포트 3"), "{err}");

@@ -89,12 +89,16 @@ export function portsOf(raw: unknown): EquipmentPort[] {
 
 /**
  * The port's protocol after picking `protocolId` (empty = none). A new protocol changes what stage
- * indices mean, so set timeouts are cleared; who runs the handshake follows from the equipment, not
- * the protocol, so it stays.
+ * indices mean, so set timeouts are cleared; who runs the handshake and how often it may start over
+ * follow from the equipment, not the protocol, so they stay.
  */
 export function pickProtocol(value: PortProtocol | null | undefined, protocolId: string): PortProtocol | null {
   if (!protocolId) return null;
-  return { protocol_id: protocolId, ...(value?.executor ? { executor: value.executor } : {}) };
+  return {
+    protocol_id: protocolId,
+    ...(value?.executor ? { executor: value.executor } : {}),
+    ...(value?.retries ? { retries: value.retries } : {}),
+  };
 }
 
 /**

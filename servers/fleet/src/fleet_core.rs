@@ -341,7 +341,7 @@ impl WorldContext {
             direction,
             protocol,
             comm_id: port.comm_id.clone(),
-            retries: 0,
+            retries: port.direct_comm.as_ref().map_or(0, |dc| dc.retries),
         }))
     }
 
@@ -9816,6 +9816,7 @@ mod tests {
             protocol_id: "p-1".to_owned(),
             timeout_overrides: std::collections::BTreeMap::from([(1, 240)]),
             executor,
+            retries: 2,
         });
         port
     }
@@ -9870,7 +9871,7 @@ mod tests {
         );
         assert_eq!(step.direction, TransferDirection::Receive);
         assert_eq!(step.comm_id.as_deref(), Some("RF-7"));
-        assert_eq!(step.retries, 0);
+        assert_eq!(step.retries, 2, "the port's own retry count");
         let protocol = step.protocol.expect("the robot runs the port's protocol");
         assert_eq!(protocol.body.stages[0].timeout_s, 30);
         assert_eq!(protocol.body.stages[1].timeout_s, 240);

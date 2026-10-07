@@ -2522,6 +2522,12 @@
             "format": "uuid",
             "description": "`protocols.id` of the master data. The body is never copied here; a\npromotion pins it by version (ADR-063)."
           },
+          "retries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times a failure before the transfer may start over at this port:\nwhether starting over is safe depends on the equipment. 0 (the default,\nnever written) = never. See ADR-085.",
+            "minimum": 0
+          },
           "timeout_overrides": {
             "type": "object",
             "description": "Stage index → seconds, replacing that stage's timeout. The escape hatch\nfor the equipment-response stage PLC latency makes the most frequent\nfailure point; empty = the protocol's own timeouts.",

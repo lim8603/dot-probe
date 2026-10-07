@@ -1312,6 +1312,13 @@ export interface components {
              */
             protocol_id: string;
             /**
+             * Format: int32
+             * @description How many times a failure before the transfer may start over at this port:
+             *     whether starting over is safe depends on the equipment. 0 (the default,
+             *     never written) = never. See ADR-085.
+             */
+            retries?: number;
+            /**
              * @description Stage index → seconds, replacing that stage's timeout. The escape hatch
              *     for the equipment-response stage PLC latency makes the most frequent
              *     failure point; empty = the protocol's own timeouts.

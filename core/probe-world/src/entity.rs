@@ -72,6 +72,19 @@ pub struct DirectComm {
     /// so a pack written before this field hashes the same. See ADR-085.
     #[serde(default, skip_serializing_if = "ProtocolExecutor::is_robot")]
     pub executor: ProtocolExecutor,
+    /// How many times a failure before the transfer may start over at this port.
+    /// It belongs to the port because whether starting over is safe depends on
+    /// the equipment. 0 (the default, never written) = never. See ADR-085.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub retries: u8,
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 /// Who runs a port's handshake. See ADR-085.
@@ -483,6 +496,21 @@ mod tests {
                 .is_err(),
             "an unknown executor is refused, not read as the robot"
         );
+    }
+
+    /// A port never retries unless it says so, and the default never reaches the
+    /// wire, so packs written before the field keep their hash.
+    #[test]
+    fn a_ports_retries_default_to_none_and_are_written_only_when_set() {
+        let bare = r#"{"protocol_id":"p-1"}"#;
+        let comm: DirectComm = serde_json::from_str(bare).unwrap();
+        assert_eq!(comm.retries, 0);
+        assert_eq!(serde_json::to_string(&comm).unwrap(), bare);
+
+        let twice: DirectComm =
+            serde_json::from_str(r#"{"protocol_id":"p-1","retries":2}"#).unwrap();
+        assert_eq!(twice.retries, 2);
+        assert_eq!(serde_json::to_value(&twice).unwrap()["retries"], 2);
     }
 
     #[test]

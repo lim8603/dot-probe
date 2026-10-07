@@ -160,6 +160,19 @@ pub struct PortProtocol {
     /// or the Fleet. See ADR-085.
     #[serde(default, skip_serializing_if = "ProtocolExecutor::is_robot")]
     pub executor: ProtocolExecutor,
+    /// How many times a failure before the transfer may start over at this port:
+    /// whether starting over is safe depends on the equipment. 0 (the default,
+    /// never written) = never. See ADR-085.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub retries: u8,
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 /// The type's cell array, one port per cell — the list a new unit starts with.
