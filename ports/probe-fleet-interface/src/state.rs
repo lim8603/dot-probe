@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::equipment::HandshakeFailure;
 use crate::types::CapabilityId;
 
 // ── RobotModeState ──────────────────────────────────────────────────
@@ -321,6 +322,11 @@ pub struct RobotStateUpdated {
     /// approximate (two grades, no recovery kind).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alarms: Vec<ReportedAlarm>,
+    /// The robot's own load sensor: `Some(true)` a payload on board,
+    /// `Some(false)` none, `None` not reported. After a reset this is how the
+    /// Fleet learns whether a failed transfer left the payload on the robot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<bool>,
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
@@ -364,6 +370,7 @@ impl RobotStateUpdated {
             executing_mission: None,
             completed_tasks: Vec::new(),
             alarms: Vec::new(),
+            load: None,
             extra: None,
         }
     }
@@ -408,6 +415,10 @@ pub enum RobotTaskEvent {
         robot_id: Uuid,
         task_id: Uuid,
         error: String,
+        /// Where and why the task's equipment handshake failed. `None` when the
+        /// task failed elsewhere, or the robot does not report it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handshake: Option<HandshakeFailure>,
     },
 }
 
@@ -652,6 +663,7 @@ mod tests {
                 robot_id: rid,
                 task_id: tid,
                 error: "timeout".into(),
+                handshake: None,
             },
         ];
         for event in &events {

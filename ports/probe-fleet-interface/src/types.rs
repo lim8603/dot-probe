@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::equipment::EquipmentStep;
+
 // ── CapabilityId ────────────────────────────────────────────────────────
 
 /// Identifier for a robot capability (Well-Known constant or vendor extension).
@@ -379,6 +381,10 @@ pub struct TaskSpec {
     /// adapter drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_id: Option<String>,
+    /// The work at an equipment port, resolved for the robot. `None` for a task
+    /// that works no port. A VDA5050 adapter maps it to its standard actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equipment: Option<EquipmentStep>,
     /// Task-specific parameters.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub parameters: HashMap<String, serde_json::Value>,
@@ -396,6 +402,7 @@ impl TaskSpec {
             depends_on: Vec::new(),
             mission_source: None,
             external_id: None,
+            equipment: None,
             parameters: HashMap::new(),
         }
     }
@@ -421,6 +428,13 @@ impl TaskSpec {
     #[must_use]
     pub fn with_external_id(mut self, external_id: impl Into<String>) -> Self {
         self.external_id = Some(external_id.into());
+        self
+    }
+
+    /// Attach the work at an equipment port.
+    #[must_use]
+    pub fn with_equipment(mut self, equipment: EquipmentStep) -> Self {
+        self.equipment = Some(equipment);
         self
     }
 

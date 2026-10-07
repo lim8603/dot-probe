@@ -336,6 +336,7 @@ mod tests {
                 robot_id: session.robot_id(),
                 task_id,
                 error: error.to_owned(),
+                handshake: None,
             })
             .unwrap();
         session.reconcile();
@@ -361,6 +362,7 @@ mod tests {
                 robot_id: robot,
                 task_id: task,
                 error: "cancelled".to_owned(),
+                handshake: None,
             })
             .unwrap();
         session.reconcile();

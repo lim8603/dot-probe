@@ -16,6 +16,8 @@ path = "src/bin/conduit-robot.rs"
 
 [dependencies]
 probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
+probe-world = { path = "../../../../core/probe-world" }
+serde_json = { workspace = true }
 uuid = { workspace = true }
 tonic = { workspace = true }
 prost = { workspace = true }
@@ -52,7 +54,6 @@ tonic-build = { workspace = true }
 # code below it keeps the workspace lints.
 
 [dev-dependencies]
-serde_json = { workspace = true }
 # The embeddable MQTT broker the MQTT tests stand up in-process, the way the
 # gRPC tests stand up a loopback tonic server, built as a fleet builds its own.
 rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }

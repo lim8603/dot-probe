@@ -220,6 +220,7 @@ impl Task {
             mission_source: None,
             external_id: None,
             parameters: self.parameters.clone(),
+            equipment: None,
         }
     }
 

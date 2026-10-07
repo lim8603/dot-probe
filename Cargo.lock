@@ -2951,6 +2951,7 @@ dependencies = [
 name = "probe-fleet-interface"
 version = "0.1.0"
 dependencies = [
+ "probe-world",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -2964,6 +2965,7 @@ dependencies = [
  "probe-fleet-interface",
  "probe-fleet-interface-conduit",
  "probe-tls",
+ "probe-world",
  "prost",
  "rumqttc",
  "rumqttd",

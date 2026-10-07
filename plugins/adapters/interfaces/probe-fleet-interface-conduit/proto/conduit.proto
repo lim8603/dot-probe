@@ -40,6 +40,64 @@ message DispatchRequest {
   string mission_source = 4;       // verbatim mission JSON — full fidelity a flat Order cannot carry
   repeated string depends_on = 5;  // uuids — the task's DAG dependencies; VDA5050's linear sequence cannot express fan-in/out
   string external_id = 6;          // upstream order identity (MES/WMS/console); VDA5050 collapses the order wrapper (orderId = task id)
+  // The work at an equipment port, when the task has one (ADR-085). Absent for a
+  // task that works no port.
+  EquipmentStep equipment = 7;
+}
+
+// A task's work at an equipment port, resolved by the fleet. The robot never
+// reaches the Solution's data, so the dispatch carries everything the robot needs
+// to dock, run the handshake and start over.
+message EquipmentStep {
+  string equipment_id = 1;   // the equipment instance's placement id in the world
+  string port = 2;           // the port's id within the equipment
+  // The route node the robot stands on to work the port. Docking starts and
+  // undocking ends here, and a retry starts over from here.
+  string contact_node = 3;
+  optional int32 level = 4;  // the port's place in its node's stack, low to high; absent for a node with one port
+  DockPose dock_pose = 5;    // the port's pose, or the contact node's when the port has none
+  DockTolerance dock_tolerance = 6;  // the port's own; absent = the robot model's
+  TransferDirection direction = 7;
+  // The handshake the robot runs. Absent when it runs none here: the port has no
+  // protocol, or the fleet runs it.
+  ResolvedProtocol protocol = 8;
+  string comm_id = 9;        // the port's PIO radio address; empty for an infrared port
+  uint32 retries = 10;       // how many times a failure before the transfer may start over; 0 = never, at most 255
+}
+
+// Where docking ends, in the map frame.
+message DockPose {
+  double x = 1;      // m
+  double y = 2;      // m
+  double theta = 3;  // rad
+}
+
+// How far the docked robot may stand from its DockPose and still transfer.
+message DockTolerance {
+  double position_m = 1;
+  double heading_rad = 2;
+}
+
+// Which way the payload moves, from the robot's side. A robot refuses a dispatch
+// whose direction it cannot read rather than guess it.
+enum TransferDirection {
+  TRANSFER_DIRECTION_UNSPECIFIED = 0;
+  TRANSFER_DIRECTION_RECEIVE = 1;  // the robot takes the payload from the equipment (a pick)
+  TRANSFER_DIRECTION_DELIVER = 2;  // the robot hands the payload to the equipment (a drop)
+}
+
+// A protocol version pinned by the solution, as the robot runs it at this port.
+message ResolvedProtocol {
+  string id = 1;
+  uint32 version = 2;
+  // The pinned body's digest. It names the version: the body below differs from
+  // the pinned one by the port's stage timeout overrides.
+  string digest = 3;
+  string medium = 4;         // IR or RF: the PIO module the robot talks through
+  bool active_low = 5;       // signals are asserted by a low line
+  // The protocol body as JSON (the Solution API's ProtocolBody: signals, stages,
+  // branches), with the port's stage timeout overrides written in.
+  string body = 6;
 }
 
 message DispatchAck {
@@ -75,6 +133,15 @@ message RobotState {
   // Whether the robot is holding still on a Pause interrupt. The run state is kept:
   // a paused robot is still on its task and Resume carries on from where it stopped.
   bool paused = 9;
+  // The robot's own load sensor. After a reset this is how the fleet learns
+  // whether a failed transfer left the payload on the robot (ADR-085).
+  LoadSense load = 10;
+}
+
+enum LoadSense {
+  LOAD_SENSE_UNKNOWN = 0;  // not reported
+  LOAD_SENSE_PRESENT = 1;  // a payload on board
+  LOAD_SENSE_ABSENT = 2;
 }
 
 // One active alarm a robot reports (ADR-054).
@@ -121,4 +188,46 @@ message TaskFailed {
   // Why. "cancelled" (a CANCEL_TASK) and "emergency_stop" (an EMERGENCY_STOP) are
   // the fleet's own; anything else is the robot giving up on the task.
   string error = 2;
+  // Where and why the task's equipment handshake failed, so the fleet can decide
+  // what happens to the payload (ADR-085). Absent when the task failed elsewhere.
+  HandshakeFailure handshake = 3;
+}
+
+message HandshakeFailure {
+  TransferPhase phase = 1;
+  // The stage that failed, from 0. A branch's stages are numbered on after the
+  // shared ones.
+  uint32 stage = 2;
+  // The key of the branch the equipment picked; empty on a one-way protocol or
+  // before a branch was picked.
+  string branch = 3;
+  HandshakeCause cause = 4;
+  uint32 retries_used = 5;
+  PayloadHolder payload = 6;
+}
+
+// Where a handshake stood when it failed, measured by the payload. A fleet that
+// cannot read the phase reads the failure as during the transfer.
+enum TransferPhase {
+  TRANSFER_PHASE_UNSPECIFIED = 0;
+  TRANSFER_PHASE_BEFORE = 1;  // both material sensors still read as at the start
+  TRANSFER_PHASE_DURING = 2;  // the payload had started to move
+  TRANSFER_PHASE_AFTER = 3;   // the payload had arrived
+}
+
+enum HandshakeCause {
+  HANDSHAKE_CAUSE_UNSPECIFIED = 0;
+  HANDSHAKE_CAUSE_NO_SIGNAL = 1;           // a stage timed out with every equipment line off
+  HANDSHAKE_CAUSE_EQUIPMENT_DELAY = 2;     // a stage timed out while the equipment signalled, but not the answer
+  HANDSHAKE_CAUSE_POSE_TOLERANCE = 3;      // the robot docked outside its tolerance
+  HANDSHAKE_CAUSE_INTERLOCK = 4;           // the equipment raised its error line
+  HANDSHAKE_CAUSE_ROBOT_ACTION = 5;        // a drive or the transfer device could not be carried out
+  HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;  // the equipment asked to move the payload the other way
+}
+
+// Who holds the payload after the failure.
+enum PayloadHolder {
+  PAYLOAD_HOLDER_UNKNOWN = 0;  // the sensors do not say, or disagree
+  PAYLOAD_HOLDER_ROBOT = 1;
+  PAYLOAD_HOLDER_EQUIPMENT = 2;
 }

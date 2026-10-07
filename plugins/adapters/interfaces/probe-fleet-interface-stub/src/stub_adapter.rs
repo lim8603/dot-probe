@@ -227,6 +227,7 @@ impl StubAdapter {
                         robot_id: self.robot.robot_id,
                         task_id,
                         error,
+                        handshake: None,
                     });
                 }
             }

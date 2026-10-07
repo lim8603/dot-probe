@@ -53,6 +53,9 @@ use pb::conduit_client::ConduitClient;
 /// offline threshold stays a few beats above it.
 pub const STATE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(1);
 
+mod equipment;
+pub use equipment::{equipment_from_pb, equipment_to_pb, handshake_to_pb, load_to_pb};
+
 #[cfg(feature = "embedded-broker")]
 mod hub;
 #[cfg(feature = "embedded-broker")]
@@ -170,8 +173,9 @@ impl ConduitAdapter {
 ///
 /// This carries the full mission fidelity a flat VDA5050 Order cannot (ADR-052
 /// §4): the mission grouping, the DAG dependencies (fan-in/out that VDA5050's
-/// linear sequence drops), the verbatim mission source, and the upstream order's
-/// external id (the order-wrapper identity VDA5050 collapses). It is the
+/// linear sequence drops), the verbatim mission source, the upstream order's
+/// external id (the order-wrapper identity VDA5050 collapses), and the work at an
+/// equipment port with the protocol body the robot runs there (ADR-085). It is the
 /// transport-neutral half of the contract — the same message rides gRPC or MQTT
 /// (ADR-052 §D6), so both transports build it here.
 fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
@@ -186,6 +190,7 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
             .unwrap_or_default(),
         depends_on: task.depends_on.iter().map(Uuid::to_string).collect(),
         external_id: task.external_id.clone().unwrap_or_default(),
+        equipment: task.equipment.as_ref().map(equipment_to_pb),
     }
 }
 
@@ -232,6 +237,7 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     }
     // A paused robot keeps its run state: it is still on the task.
     state.paused = msg.paused;
+    state.load = equipment::load_from_pb(msg.load);
     state
 }
 
@@ -272,6 +278,7 @@ fn task_failed_from_pb(robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTask
             robot_id,
             task_id,
             error: msg.error.clone(),
+            handshake: msg.handshake.as_ref().map(equipment::handshake_from_pb),
         })
 }
 
@@ -460,6 +467,7 @@ impl ConduitRobotServer {
         let _ = self.ended.send(pb::TaskFailed {
             task_id: task.to_string(),
             error: error.to_owned(),
+            handshake: None,
         });
     }
 
@@ -538,10 +546,18 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let req = request.into_inner();
         let task_id = Uuid::parse_str(&req.task_id)
             .map_err(|e| tonic::Status::invalid_argument(format!("task_id: {e}")))?;
+        let refusal = equipment::unreadable_equipment(&req);
         // Record the full dispatch (ADR-052 §4) — the mission grouping, DAG
         // dependencies, and verbatim source a flat VDA5050 dispatch could not
         // have carried.
         let _ = self.dispatch_seen.send(Some(req));
+        if let Some(reason) = refusal {
+            return Ok(tonic::Response::new(pb::DispatchAck {
+                accepted: false,
+                reason,
+                task_id: task_id.to_string(),
+            }));
+        }
         // The robot takes the task and now reports it as executing.
         let _ = self.executing.send(Some(task_id));
         Ok(tonic::Response::new(pb::DispatchAck {
@@ -659,6 +675,8 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
                 completed_tasks: completed.iter().map(ToString::to_string).collect(),
                 alarms,
                 paused: paused.load(std::sync::atomic::Ordering::Relaxed),
+                // A stand-in has no load sensor.
+                load: pb::LoadSense::Unknown.into(),
             })
         });
         Ok(tonic::Response::new(Box::pin(stream)))
@@ -1176,6 +1194,7 @@ impl Live {
         pb::TaskFailed {
             task_id: std::mem::take(&mut self.frontier).executing_task,
             error: error.to_owned(),
+            handshake: None,
         }
     }
 
@@ -1194,6 +1213,8 @@ impl Live {
             completed_tasks: self.frontier.completed_tasks.clone(),
             alarms: self.alarms.clone(),
             paused: self.paused,
+            // A stand-in has no load sensor.
+            load: pb::LoadSense::Unknown.into(),
         }
     }
 }
@@ -1577,12 +1598,16 @@ impl Reactor {
         // carried.
         let task_id = req.task_id.clone();
         let mission_id = req.mission_id.clone();
+        let refusal = self
+            .reject_reason
+            .clone()
+            .or_else(|| equipment::unreadable_equipment(&req));
         let _ = self.dispatch_seen.send(Some(req));
 
         // Not retained: an ack is a one-time reply to one dispatch, not state.
         let ack = pb::DispatchAck {
-            accepted: self.reject_reason.is_none(),
-            reason: self.reject_reason.clone().unwrap_or_default(),
+            accepted: refusal.is_none(),
+            reason: refusal.clone().unwrap_or_default(),
             task_id: task_id.clone(),
         };
         self.publish(ack_topic(self.robot_id), false, ack.encode_to_vec())
@@ -1592,7 +1617,7 @@ impl Reactor {
         // was on becomes a finished leg, a new mission resets the frontier, so a
         // reconnect after a fleet restart re-announces exactly where it is. A
         // rejected task is never taken up.
-        if self.reject_reason.is_none() {
+        if refusal.is_none() {
             self.live().frontier.advance(task_id, mission_id);
             self.announce().await;
         }
@@ -1720,7 +1745,8 @@ mod tracer {
         task.depends_on = vec![dep_a, dep_b];
         task = task
             .with_mission_source(source.clone())
-            .with_external_id("MES-4711");
+            .with_external_id("MES-4711")
+            .with_equipment(equipment::tests::step());
         adapter.dispatch(&task).expect("dispatch reaches the robot");
 
         let got = boot.block_on(async {
@@ -1750,6 +1776,49 @@ mod tracer {
         assert_eq!(
             got.external_id, "MES-4711",
             "the upstream order identity — VDA5050 collapses the order wrapper"
+        );
+        assert_eq!(
+            equipment_from_pb(got.equipment.as_ref().unwrap()),
+            Ok(equipment::tests::step()),
+            "the port's work with the protocol body the robot runs"
+        );
+    }
+
+    /// A robot refuses a task whose equipment block it cannot run and says why,
+    /// rather than take it up and guess which way the payload moves.
+    #[test]
+    fn a_robot_refuses_an_equipment_block_it_cannot_run() {
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let robot_id = Uuid::new_v4();
+        let server = ConduitRobotServer::new(robot_id);
+        let executing = server.subscribe.clone();
+        let addr =
+            boot.block_on(async { server.serve("127.0.0.1:0".parse().unwrap()).await.unwrap() });
+
+        let ack = boot.block_on(async {
+            let mut client = ConduitClient::connect(format!("http://{addr}"))
+                .await
+                .unwrap();
+            let request = pb::DispatchRequest {
+                task_id: Uuid::new_v4().to_string(),
+                equipment: Some(pb::EquipmentStep {
+                    direction: pb::TransferDirection::Unspecified.into(),
+                    ..equipment_to_pb(&equipment::tests::step())
+                }),
+                ..pb::DispatchRequest::default()
+            };
+            client.dispatch(request).await.unwrap().into_inner()
+        });
+        assert!(!ack.accepted);
+        assert!(
+            ack.reason.starts_with("equipment.direction"),
+            "{}",
+            ack.reason
+        );
+        assert_eq!(
+            *executing.borrow(),
+            None,
+            "a refused task is never taken up"
         );
     }
 }
@@ -2371,7 +2440,8 @@ mod mqtt_tracer {
         task.depends_on = vec![dep_a, dep_b];
         task = task
             .with_mission_source(source.clone())
-            .with_external_id("MES-4711");
+            .with_external_id("MES-4711")
+            .with_equipment(equipment::tests::step());
         adapter.dispatch(&task).expect("dispatch reaches the robot");
 
         let got = boot.block_on(async {
@@ -2401,6 +2471,11 @@ mod mqtt_tracer {
         assert_eq!(
             got.external_id, "MES-4711",
             "the upstream order identity — VDA5050 collapses the order wrapper"
+        );
+        assert_eq!(
+            equipment_from_pb(got.equipment.as_ref().unwrap()),
+            Ok(equipment::tests::step()),
+            "the port's work with the protocol body the robot runs"
         );
     }
 

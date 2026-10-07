@@ -8,6 +8,7 @@ repository.workspace = true
 description = "RobotAdapter Port Trait, Capabilities, and TaskSpec — core domain types for robot adapter integration."
 
 [dependencies]
+probe-world = { path = "../../core/probe-world" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

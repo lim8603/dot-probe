@@ -6,11 +6,16 @@
 //! `probe-fleet-interface-vda5050`, `probe-fleet-interface-conduit`).
 
 pub mod adapter;
+pub mod equipment;
 pub mod error;
 pub mod state;
 pub mod types;
 
 pub use adapter::FleetInterfacePort;
+pub use equipment::{
+    DockPose, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
+    TransferDirection, TransferPhase,
+};
 pub use error::AdapterError;
 pub use state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,

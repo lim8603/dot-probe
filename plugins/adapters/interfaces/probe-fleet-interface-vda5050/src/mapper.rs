@@ -281,6 +281,7 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         // synthesizes an approximate grade from `errors`.
         alarms: vec![],
         extra: None,
+        load: None,
     }
 }
 
@@ -380,6 +381,7 @@ pub fn action_state_to_task_event(
                 .result_description
                 .clone()
                 .unwrap_or_else(|| "action failed".into()),
+            handshake: None,
         }),
         _ => None,
     }

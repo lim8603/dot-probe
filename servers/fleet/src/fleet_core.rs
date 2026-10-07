@@ -7938,6 +7938,7 @@ mod tests {
                 robot_id: robot,
                 task_id: charge_task,
                 error: "cancelled".into(),
+                handshake: None,
             }],
         )]);
 
@@ -8046,6 +8047,7 @@ mod tests {
                     robot_id: a,
                     task_id: charge,
                     error: "cancelled".into(),
+                    handshake: None,
                 }],
             ),
             charge_input(b, 0.0, 0.0, true, 0.1, vec![]),
@@ -8092,6 +8094,7 @@ mod tests {
                 robot_id: robot,
                 task_id: task,
                 error: "refused".into(),
+                handshake: None,
             }],
         )]);
         core.finish_tick();
@@ -8320,6 +8323,7 @@ mod tests {
                     robot_id: carrier,
                     task_id: delivery,
                     error: "blocked".into(),
+                    handshake: None,
                 },
             ],
         );
@@ -8348,6 +8352,7 @@ mod tests {
                 robot_id: carrier,
                 task_id: delivery,
                 error: "refused".into(),
+                handshake: None,
             }],
         );
         let hold = core.held().values().next().expect("held");
@@ -8408,6 +8413,7 @@ mod tests {
                 robot_id: carrier,
                 task_id: pickup,
                 error: "blocked".into(),
+                handshake: None,
             }],
         );
         assert!(core.held().is_empty());
@@ -8430,6 +8436,7 @@ mod tests {
                 robot_id: carrier,
                 task_id: delivery,
                 error: "emergency stop".into(),
+                handshake: None,
             },
         ];
         core.begin_tick(&[stopped]);
@@ -8514,6 +8521,7 @@ mod tests {
                 robot_id: carrier,
                 task_id: delivery,
                 error: "blocked".into(),
+                handshake: None,
             }],
         );
         assert!(core.swap_blockers().missions.is_empty());
@@ -8537,6 +8545,7 @@ mod tests {
                     robot_id: carrier,
                     task_id: delivery,
                     error: "blocked".into(),
+                    handshake: None,
                 },
             ],
         );
@@ -8732,6 +8741,7 @@ mod tests {
                     robot_id: carrier,
                     task_id,
                     error: "blocked".into(),
+                    handshake: None,
                 }
             });
         }
@@ -8790,6 +8800,7 @@ mod tests {
                 robot_id: carrier2,
                 task_id,
                 error: "blocked".into(),
+                handshake: None,
             }],
         );
         let hold = core.held().values().next().expect("held again");
@@ -8825,6 +8836,7 @@ mod tests {
                     robot_id: carrier,
                     task_id: delivery,
                     error: "blocked".into(),
+                    handshake: None,
                 },
             ],
         );
@@ -8983,6 +8995,7 @@ mod tests {
                     robot_id: carrier,
                     task_id: pickup,
                     error: "blocked".into(),
+                    handshake: None,
                 },
             ],
         );
@@ -10109,6 +10122,7 @@ mod tests {
                         robot_id: r1,
                         task_id: update_task,
                         error: "install failed".into(),
+                        handshake: None,
                     },
                 ];
                 i
@@ -10369,6 +10383,7 @@ mod tests {
             robot_id: robot,
             task_id: task,
             error: CANCELLED_ENDING.into(),
+            handshake: None,
         });
         report
     }
@@ -11434,6 +11449,7 @@ mod tests {
                 robot_id: carrier,
                 task_id: delivery,
                 error: "blocked".into(),
+                handshake: None,
             }],
         );
         let before = core1.held().clone();
@@ -12278,6 +12294,7 @@ mod tests {
             robot_id: robot,
             task_id: leg1,
             error: "boom".into(),
+            handshake: None,
         });
         core.begin_tick(&[failed]);
         core.finish_tick();
