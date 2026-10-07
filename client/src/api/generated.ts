@@ -2229,8 +2229,10 @@ export interface components {
          *     signal is looked at only when the stage names it, in `expect` (on) or
          *     `expect_off` (off); `DONT_CARE` is ignored and `FAULT` is handled apart from
          *     matching. Signals that already match the next stage count as this stage's
-         *     answer, since fast equipment answers before the robot looks again, except
-         *     where the shared stages end and a branch is chosen. A stage with an
+         *     answer, since fast equipment answers before the robot looks again. Where the
+         *     shared stages end, the equipment's answer is what picks the branch: the one
+         *     branch whose `when` signals are all on and whose first stage matches is
+         *     taken, and that answer counts for the last shared stage. A stage with an
          *     `action` also waits for that action. See ADR-085.
          */
         Stage: {
