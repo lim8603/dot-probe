@@ -2962,8 +2962,10 @@ dependencies = [
 name = "probe-fleet-interface-conduit"
 version = "0.1.0"
 dependencies = [
+ "probe-device",
  "probe-fleet-interface",
  "probe-fleet-interface-conduit",
+ "probe-handshake",
  "probe-tls",
  "probe-world",
  "prost",
