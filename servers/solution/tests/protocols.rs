@@ -226,7 +226,14 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     );
     for row in page["items"].as_array().unwrap() {
         assert_eq!(row["is_system"], true);
-        assert_eq!(row["version"], 1);
+        // The handshakes the robot executes are at version 2 (0099); door and
+        // charger have not changed since they were seeded.
+        let expected = if row["template"] == "door" || row["template"] == "charger" {
+            1
+        } else {
+            2
+        };
+        assert_eq!(row["version"], expected, "{}", row["name"]);
         assert_eq!(row["referenced_by_count"], 0);
         assert!(row["organization_id"].is_null());
     }
@@ -245,6 +252,58 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     let transfer_ir = system_protocol(app, "프로브 표준 이재 IR").await;
     assert_eq!(transfer_ir["medium"], "IR");
     assert_eq!(transfer_ir["body"], transfer["body"]);
+
+    // Version 2 tells the executor what it needs (ADR-085): the robot's
+    // actions, the payload sensor expected off once the equipment declares
+    // completion, and which signals are material, pause and error.
+    let actions: Vec<_> = stages.iter().map(|st| st["action"].clone()).collect();
+    assert_eq!(actions[3], "dock");
+    assert_eq!(actions[5], "transfer");
+    assert_eq!(actions[7], "transfer_done");
+    assert_eq!(actions[8], "undock");
+    assert_eq!(actions.iter().filter(|a| !a.is_null()).count(), 4);
+    assert_eq!(stages[6]["expect_off"], json!(["MAT"]));
+    assert!(stages[5].get("expect_off").is_none());
+    let roles: Vec<_> = transfer["body"]["signals"]["equipment_to_robot"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|sig| {
+            sig["role"]
+                .as_str()
+                .map(|r| (sig["name"].clone(), r.to_owned()))
+        })
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            (json!("MAT"), "material".to_owned()),
+            (json!("PAUSE"), "pause".to_owned()),
+            (json!("ERROR"), "error".to_owned()),
+        ]
+    );
+    // The bidirectional branches carry the same marks, numbered on from the
+    // shared stages: the load branch expects its place empty up to stage 5.
+    let both = system_protocol(app, "프로브 표준 양방향 RF").await;
+    let load_branch = &both["body"]["branches"][0];
+    assert_eq!(load_branch["key"], "load");
+    assert_eq!(load_branch["stages"][1]["action"], "dock");
+    assert_eq!(load_branch["stages"][3]["expect_off"], json!(["MAT"]));
+    assert!(load_branch["stages"][4].get("expect_off").is_none());
+
+    // Version 1 is kept as it was, so a solution that pinned it still runs it.
+    let transfer_id = transfer["id"].as_str().unwrap();
+    let (status, v1) = send(
+        app,
+        "GET",
+        &format!("/api/v1/protocols/{transfer_id}/versions/1"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {v1}");
+    assert!(v1["body"]["stages"][3].get("action").is_none());
+    assert!(v1["body"]["stages"][6].get("expect_off").is_none());
 
     let id = transfer["id"].as_str().unwrap();
     let path = format!("/api/v1/protocols/{id}");

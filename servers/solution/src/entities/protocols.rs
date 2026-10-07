@@ -1018,6 +1018,25 @@ mod tests {
         assert!(validate_body(&empty).is_err());
     }
 
+    /// The standard templates are written by a migration, which no handler
+    /// validates, so the bodies it writes are held to the same rules here.
+    #[test]
+    fn the_seeded_standard_bodies_pass_the_body_rules() {
+        let seed = include_str!("../../migrations/0099_standard_protocols_v2.sql");
+        let bodies: Vec<&str> = seed.split("$j$").skip(1).step_by(2).collect();
+        assert_eq!(bodies.len(), 3);
+        for text in bodies {
+            let body: ProtocolBody = serde_json::from_str(text).unwrap();
+            validate_body(&body).unwrap();
+            assert!(
+                body.stages
+                    .iter()
+                    .chain(body.branches.iter().flat_map(|b| &b.stages))
+                    .any(|st| st.action == Some(StageAction::Dock))
+            );
+        }
+    }
+
     fn upsert(direction: Option<&str>, protocol_body: ProtocolBody) -> UpsertProtocol {
         UpsertProtocol {
             name: "p".to_owned(),
