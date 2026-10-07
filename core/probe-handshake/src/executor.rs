@@ -495,11 +495,21 @@ impl Executor {
         // The equipment may answer a step's outputs before the robot looks again: its
         // bits then already match the next step, which counts as this one's answer.
         // Waiting for this step's own match would wait for a moment that has passed.
-        let next_matches = self
-            .plan
-            .step(index + 1, self.branch)
-            .is_some_and(|next| next.matches(seen.bits));
-        let mut ready = seen.link_up && (step.matches(seen.bits) || next_matches);
+        // Where the shared steps end the next step is a branch's first, so the answer
+        // is the one that picks a branch.
+        let at_fork = index + 1 == self.plan.steps.len() && !self.plan.branches.is_empty();
+        let mut fork = None;
+        let answered = if at_fork {
+            fork = self.plan.pick_branch(seen.bits, step.matches(seen.bits));
+            fork.is_some()
+        } else {
+            step.matches(seen.bits)
+                || self
+                    .plan
+                    .step(index + 1, self.branch)
+                    .is_some_and(|next| next.matches(seen.bits))
+        };
+        let mut ready = seen.link_up && answered;
         match step.action {
             Some(action @ (StepAction::Dock | StepAction::Undock)) => {
                 if acted {
@@ -552,19 +562,8 @@ impl Executor {
         }
 
         let next = index + 1;
-        if next == self.plan.steps.len() && !self.plan.branches.is_empty() {
-            let mut picked = self
-                .plan
-                .branches
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| seen.bits & b.when == b.when)
-                .map(|(i, _)| i);
-            match (picked.next(), picked.next()) {
-                (Some(only), None) => self.branch = Some(only),
-                // None picks it yet, or the answer is ambiguous: wait for the clock.
-                _ => return,
-            }
+        if at_fork {
+            self.branch = fork;
         }
         if next >= self.plan.len(self.branch) {
             return self.finish(Ok(()), events);

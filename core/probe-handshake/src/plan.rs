@@ -187,6 +187,31 @@ impl Plan {
         self.steps.is_empty()
     }
 
+    /// The branch the equipment's `inputs` pick where the shared steps end, if
+    /// exactly one does.
+    ///
+    /// A branch is a candidate when all its `when` signals are on. When the last
+    /// shared step has not matched by itself (`shared_answered` false), the inputs
+    /// must also match the branch's first step: the equipment has answered past the
+    /// shared steps, and that answer counts for the last of them. Two candidates are
+    /// ambiguous and pick none, so the step waits for its clock. See ADR-085.
+    #[must_use]
+    pub fn pick_branch(&self, inputs: u8, shared_answered: bool) -> Option<usize> {
+        let mut picked = self
+            .branches
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| {
+                inputs & b.when == b.when
+                    && (shared_answered || b.steps.first().is_some_and(|s| s.matches(inputs)))
+            })
+            .map(|(i, _)| i);
+        match (picked.next(), picked.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    }
+
     /// The index of the first docking step of a run with `branch` chosen, if it docks.
     #[must_use]
     pub fn dock_index(&self, branch: Option<usize>) -> Option<usize> {

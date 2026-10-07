@@ -641,17 +641,107 @@ fn plans_without_steps_or_with_an_unpickable_branch_are_refused() {
     assert_eq!(Executor::new(plan, 0).unwrap_err(), PlanError::NoSteps);
 }
 
+/// The standard bidirectional protocol: the robot says it is ready in the shared
+/// steps, and the equipment's request picks the load or the transfer branch.
+fn bidirectional_plan(direction: Direction) -> Plan {
+    let mut plan = receive_plan(0);
+    let transfer = plan.steps.split_off(2);
+    let load = deliver_plan().steps.split_off(2);
+    plan.direction = direction;
+    plan.branches = vec![
+        Branch {
+            when: L_REQ,
+            steps: load,
+        },
+        Branch {
+            when: U_REQ,
+            steps: transfer,
+        },
+    ];
+    plan
+}
+
+#[test]
+fn the_equipments_request_after_the_robot_is_ready_picks_the_branch() {
+    // The request no longer matches "robot ready", which names no request: it is
+    // that step's answer and the branch's first step's expectation at once.
+    for direction in [Direction::Receive, Direction::Deliver] {
+        let mut world = World::new(direction, Script::default());
+        let mut ex = Executor::new(bidirectional_plan(direction), 0).unwrap();
+        world.run(&mut ex, HOUR);
+        assert_eq!(
+            world.finished(),
+            Some(Ok(())),
+            "{direction:?}: {:?}",
+            world.events
+        );
+        assert_eq!(world.entered(), (0..=10).collect::<Vec<_>>());
+        assert_eq!(world.on_equipment, direction == Direction::Deliver);
+    }
+}
+
+#[test]
+fn a_request_without_the_rest_of_the_branchs_expectation_is_not_yet_an_answer() {
+    let mut ex = Executor::new(bidirectional_plan(Direction::Receive), 0).unwrap();
+    let mut events = Vec::new();
+    let mut input = Inputs {
+        now_ms: 0,
+        pio: Some(equipment(MAT)),
+        own_load: Some(false),
+        drive: None,
+        transfer: None,
+        emergency_stop: false,
+    };
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    assert_eq!(ex.step(&input, &mut events).step, Some(1));
+    // The transfer branch also expects the material.
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(U_REQ));
+    assert_eq!(ex.step(&input, &mut events).step, Some(1));
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(U_REQ | MAT));
+    assert_eq!(ex.step(&input, &mut events).step, Some(2));
+}
+
+#[test]
+fn an_answer_that_two_branches_take_waits_for_the_clock() {
+    let mut plan = bidirectional_plan(Direction::Receive);
+    plan.branches[0] = Branch {
+        when: MAT,
+        steps: plan.branches[1].steps.clone(),
+    };
+    let mut world = World::new(Direction::Receive, Script::default());
+    let mut ex = Executor::new(plan, 0).unwrap();
+    world.run(&mut ex, HOUR);
+    let failure = world.finished().unwrap().unwrap_err();
+    assert_eq!(failure.step, 1);
+    assert_eq!(failure.cause, Cause::EquipmentDelay);
+    assert_eq!(failure.branch, None);
+}
+
 // ── Against the plan's own simulated equipment ─────────────────────────
 
-/// Runs `plan` against [`SimEquipment`] with a robot whose drive takes two cycles
-/// and whose transfer device moves the payload in four; returns the events, the
-/// last outputs and whether the payload ended on the equipment.
 fn run_sim(plan: &Plan, scenario: Scenario) -> (Vec<Event>, Outputs, bool) {
+    run_sim_on(plan, scenario, None)
+}
+
+/// Runs `plan` against [`SimEquipment`] taking `branch`, with a robot whose drive
+/// takes two cycles and whose transfer device moves the payload in four; returns
+/// the events, the last outputs and whether the payload ended on the equipment.
+fn run_sim_on(
+    plan: &Plan,
+    scenario: Scenario,
+    branch: Option<usize>,
+) -> (Vec<Event>, Outputs, bool) {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let material = Arc::new(AtomicBool::new(plan.direction == Direction::Receive));
     let mut equipment = SimEquipment::new(plan, material.clone()).with_scenario(scenario);
+    if let Some(branch) = branch {
+        equipment = equipment.with_branch(branch);
+    }
     let mut ex = Executor::new(plan.clone(), 0).unwrap();
     let mut events = Vec::new();
     let (mut drive_report, mut transfer_report) = (None, None);
@@ -780,6 +870,25 @@ fn simulated_equipment_that_stalls_errs_or_falls_silent_fails_the_handshake_its_
     let (events, ..) = run_sim(&receive_plan(1), Scenario::Silent);
     let failure = finished(&events).unwrap().unwrap_err();
     assert_eq!((failure.step, failure.cause), (0, Cause::NoSignal));
+}
+
+#[test]
+fn simulated_equipment_picks_its_branch_of_the_standard_bidirectional_protocol() {
+    let plan = bidirectional_plan(Direction::Receive);
+    let (events, _, on_equipment) = run_sim_on(&plan, Scenario::Normal, Some(1));
+    assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
+    assert!(!on_equipment, "the payload is on the robot");
+
+    let plan = bidirectional_plan(Direction::Deliver);
+    let (events, _, on_equipment) = run_sim_on(&plan, Scenario::Normal, Some(0));
+    assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
+    assert!(on_equipment, "the payload is on the equipment");
+
+    // Equipment that has chosen nothing never raises a request.
+    let plan = bidirectional_plan(Direction::Receive);
+    let (events, ..) = run_sim_on(&plan, Scenario::Normal, None);
+    let failure = finished(&events).unwrap().unwrap_err();
+    assert_eq!((failure.step, failure.branch), (1, None));
 }
 
 #[test]
