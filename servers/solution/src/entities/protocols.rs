@@ -36,7 +36,9 @@ use crate::page::{
     stale_or_missing,
 };
 
-pub use probe_world::protocol::{BEHAVIORS, Branch, ProtocolBody, Signal, SignalMap, Stage};
+pub use probe_world::protocol::{
+    BEHAVIORS, Branch, ProtocolBody, Signal, SignalMap, SignalRole, Stage, StageAction,
+};
 
 /// Reads go through the view so the master list can show how many solutions
 /// pin each protocol without a second query per row.
@@ -223,7 +225,8 @@ pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
     let equipment_names =
         validate_direction(&body.signals.equipment_to_robot, "equipment_to_robot")?;
     validate_stages(&body.stages, &robot_names, &equipment_names, "stages")?;
-    validate_branches(body, &robot_names, &equipment_names)
+    validate_branches(body, &robot_names, &equipment_names)?;
+    validate_actions(body)
 }
 
 fn validate_stages(
@@ -241,7 +244,67 @@ fn validate_stages(
             return Err(validation(format!("{path}.timeout_s must be at least 1")));
         }
         validate_stage_signals(&stage.expect, equipment_names, &format!("{path}.expect"))?;
+        validate_stage_signals(
+            &stage.expect_off,
+            equipment_names,
+            &format!("{path}.expect_off"),
+        )?;
+        if let Some(name) = stage.expect_off.iter().find(|n| stage.expect.contains(n)) {
+            return Err(validation(format!(
+                "{path}: {name} is expected both on and off"
+            )));
+        }
         validate_stage_signals(&stage.output, robot_names, &format!("{path}.output"))?;
+    }
+    Ok(())
+}
+
+/// Robot actions along every path a run can take: the shared stages, then
+/// each branch's. Along one path each action comes at most once and in the
+/// order of [`StageAction`], and the transfer is started before it is awaited,
+/// so the executor never waits for a device it did not run.
+fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
+    let shared = body
+        .stages
+        .iter()
+        .enumerate()
+        .map(|(i, st)| (format!("stages[{i}]"), st.action));
+    let paths: Vec<Vec<(String, Option<StageAction>)>> =
+        if body.branches.is_empty() {
+            vec![shared.collect()]
+        } else {
+            body.branches
+                .iter()
+                .enumerate()
+                .map(|(b, branch)| {
+                    shared
+                        .clone()
+                        .chain(
+                            branch.stages.iter().enumerate().map(move |(i, st)| {
+                                (format!("branches[{b}].stages[{i}]"), st.action)
+                            }),
+                        )
+                        .collect()
+                })
+                .collect()
+        };
+    for path in paths {
+        let mut last: Option<StageAction> = None;
+        for (at, action) in path {
+            let Some(action) = action else { continue };
+            if last.is_some_and(|l| l >= action) {
+                return Err(validation(format!(
+                    "{at}.action: a run does each of dock, transfer, transfer_done and                      undock at most once and in that order"
+                )));
+            }
+            if action == StageAction::TransferDone && last.is_none_or(|l| l < StageAction::Transfer)
+            {
+                return Err(validation(format!(
+                    "{at}.action: transfer_done waits for a transfer the run has not started"
+                )));
+            }
+            last = Some(action);
+        }
     }
     Ok(())
 }
@@ -308,6 +371,7 @@ fn validate_direction<'a>(signals: &'a [Signal], direction: &str) -> ApiResult<H
     }
     let mut bits = HashSet::new();
     let mut names = HashSet::new();
+    let mut roles = HashSet::new();
     for signal in signals {
         let path = format!("signals.{direction}[{}]", signal.name);
         if signal.name.trim().is_empty() {
@@ -329,8 +393,36 @@ fn validate_direction<'a>(signals: &'a [Signal], direction: &str) -> ApiResult<H
         if !names.insert(signal.name.as_str()) {
             return Err(validation(format!("{path}: duplicate signal name")));
         }
+        if let Some(role) = signal.role {
+            validate_role(role, signal, direction, &path)?;
+            if !roles.insert(role) {
+                return Err(validation(format!(
+                    "{path}.role: another signal of {direction} already has this role"
+                )));
+            }
+        }
     }
     Ok(names)
+}
+
+/// A role names a signal the executor reads by meaning, so it must sit on the
+/// side that sends it and on a signal that behaves that way: the robot has
+/// only its own error to send, the payload sensor mirrors a state, and pause
+/// and error are faults.
+fn validate_role(role: SignalRole, signal: &Signal, direction: &str, path: &str) -> ApiResult<()> {
+    if direction == "robot_to_equipment" && role != SignalRole::Error {
+        return Err(validation(format!(
+            "{path}.role: a robot signal can only be the robot's error"
+        )));
+    }
+    let behavior = match role {
+        SignalRole::Material => "STATE_MIRROR",
+        SignalRole::Pause | SignalRole::Error => "FAULT",
+    };
+    if signal.behavior != behavior {
+        return Err(validation(format!("{path}.role needs behavior {behavior}")));
+    }
+    Ok(())
 }
 
 fn validate_stage_signals(
@@ -728,6 +820,7 @@ mod tests {
             bit,
             name: name.to_owned(),
             behavior: "LEVEL_HOLD".to_owned(),
+            role: None,
         }
     }
 
@@ -746,9 +839,108 @@ mod tests {
         Stage {
             name: "s".to_owned(),
             expect: expect.iter().map(|s| (*s).to_owned()).collect(),
+            expect_off: Vec::new(),
             output: output.iter().map(|s| (*s).to_owned()).collect(),
             timeout_s: 10,
+            action: None,
         }
+    }
+
+    fn acting(action: StageAction) -> Stage {
+        Stage {
+            action: Some(action),
+            ..stage(&[], &["VALID"])
+        }
+    }
+
+    fn with_roles() -> ProtocolBody {
+        let mut b = body(vec![stage(&[], &["VALID"])]);
+        b.signals.equipment_to_robot.push(Signal {
+            bit: 4,
+            name: "MAT".to_owned(),
+            behavior: "STATE_MIRROR".to_owned(),
+            role: Some(SignalRole::Material),
+        });
+        b.signals.equipment_to_robot.push(Signal {
+            bit: 5,
+            name: "PAUSE".to_owned(),
+            behavior: "FAULT".to_owned(),
+            role: Some(SignalRole::Pause),
+        });
+        b.signals.robot_to_equipment.push(Signal {
+            bit: 7,
+            name: "ERROR".to_owned(),
+            behavior: "FAULT".to_owned(),
+            role: Some(SignalRole::Error),
+        });
+        b
+    }
+
+    /// A role is how the executor finds the payload sensor and the fault
+    /// signals, so a role on the wrong side, on a signal that does not behave
+    /// that way, or on two signals at once would mislead it.
+    #[test]
+    fn a_role_sits_once_on_the_side_and_behaviour_it_means() {
+        assert!(validate_body(&with_roles()).is_ok());
+
+        let mut wrong_behaviour = with_roles();
+        wrong_behaviour.signals.equipment_to_robot[2].behavior = "LEVEL_HOLD".to_owned();
+        assert!(validate_body(&wrong_behaviour).is_err());
+
+        let mut robot_material = with_roles();
+        robot_material.signals.robot_to_equipment[2].role = Some(SignalRole::Material);
+        robot_material.signals.robot_to_equipment[2].behavior = "STATE_MIRROR".to_owned();
+        assert!(validate_body(&robot_material).is_err());
+
+        let mut twice = with_roles();
+        twice.signals.equipment_to_robot[3].role = Some(SignalRole::Material);
+        twice.signals.equipment_to_robot[3].behavior = "STATE_MIRROR".to_owned();
+        assert!(validate_body(&twice).is_err());
+    }
+
+    #[test]
+    fn expect_off_names_equipment_signals_the_stage_does_not_expect_on() {
+        let mut ok = with_roles();
+        ok.stages[0].expect_off = vec!["MAT".to_owned()];
+        assert!(validate_body(&ok).is_ok());
+
+        let mut robot_signal = with_roles();
+        robot_signal.stages[0].expect_off = vec!["VALID".to_owned()];
+        assert!(validate_body(&robot_signal).is_err());
+
+        let mut both_ways = with_roles();
+        both_ways.stages[0].expect = vec!["MAT".to_owned()];
+        both_ways.stages[0].expect_off = vec!["MAT".to_owned()];
+        assert!(validate_body(&both_ways).is_err());
+    }
+
+    /// Every path a run can take does each action at most once, in order, and
+    /// never awaits a transfer it has not started.
+    #[test]
+    fn actions_come_once_and_in_order_along_every_path() {
+        use StageAction::{Dock, Transfer, TransferDone, Undock};
+        let ordered = body(vec![
+            acting(Dock),
+            acting(Transfer),
+            acting(TransferDone),
+            acting(Undock),
+        ]);
+        assert!(validate_body(&ordered).is_ok());
+        assert!(validate_body(&body(vec![acting(Undock), acting(Dock)])).is_err());
+        assert!(validate_body(&body(vec![acting(Dock), acting(Dock)])).is_err());
+        assert!(validate_body(&body(vec![acting(Dock), acting(TransferDone)])).is_err());
+
+        // The shared stages and each branch form one path.
+        let mut forked = body(vec![acting(Dock)]);
+        forked.branches = vec![branch("load", &["L_REQ"]), branch("transfer", &["U_REQ"])];
+        for b in &mut forked.branches {
+            b.stages = vec![acting(Transfer), acting(TransferDone), acting(Undock)];
+        }
+        assert!(validate_body(&forked).is_ok());
+
+        let mut docks_twice = forked;
+        docks_twice.branches[1].stages.insert(0, acting(Dock));
+        assert!(validate_body(&docks_twice).is_err());
     }
 
     #[test]

@@ -21,6 +21,27 @@ pub struct Signal {
     pub name: String,
     /// One of [`BEHAVIORS`].
     pub behavior: String,
+    /// What the executor must know this signal as, whatever the author named it.
+    /// A name cannot carry this: a site renames `MAT` and the handshake would
+    /// lose its payload sensor. Absent = an ordinary handshake signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<SignalRole>,
+}
+
+/// A signal the executor treats by meaning rather than by stage. See ADR-085.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SignalRole {
+    /// The equipment's payload sensor (`STATE_MIRROR`). A retry is allowed only
+    /// while it still reads as it did before the transfer began.
+    Material,
+    /// The equipment holds the handshake (`FAULT`): a stage's clock stops while
+    /// it is on.
+    Pause,
+    /// The side's own fault (`FAULT`): the equipment's fails the handshake at
+    /// once; the robot raises its own while it is in an emergency stop.
+    Error,
 }
 
 /// The two directions' signal maps — bit layouts differ per direction.
@@ -37,6 +58,16 @@ pub struct SignalMap {
 
 /// One handshake stage: what the robot expects from the equipment, what it
 /// outputs, and how long it waits before `PIO_TIMEOUT`.
+///
+/// The robot enters a stage by driving `output`, then waits until the
+/// equipment's signals match. A match means: every signal in `expect` is on;
+/// every `REQ` or `LEVEL_HOLD` signal not in `expect` is off; a `STATE_MIRROR`
+/// signal is looked at only when the stage names it, in `expect` (on) or
+/// `expect_off` (off); `DONT_CARE` is ignored and `FAULT` is handled apart from
+/// matching. Signals that already match the next stage count as this stage's
+/// answer, since fast equipment answers before the robot looks again, except
+/// where the shared stages end and a branch is chosen. A stage with an
+/// `action` also waits for that action. See ADR-085.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Stage {
@@ -45,12 +76,39 @@ pub struct Stage {
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(required))]
     pub expect: Vec<String>,
+    /// Equipment→robot signals expected off that matching would otherwise not
+    /// look at: a `STATE_MIRROR` signal such as the equipment's payload sensor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expect_off: Vec<String>,
     /// Robot→equipment signals driven on (names from the signal map).
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(required))]
     pub output: Vec<String>,
     /// Seconds before the stage times out.
     pub timeout_s: u32,
+    /// What the robot does in this stage besides signalling. Absent = the stage
+    /// only exchanges signals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<StageAction>,
+}
+
+/// What the robot does in a stage. A run passes each at most once, in this
+/// order. See ADR-085.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StageAction {
+    /// Drive from the contact node into the port pose and check the docking
+    /// tolerance; the stage ends when the robot has arrived within it.
+    Dock,
+    /// Start the transfer device. The stage does not wait for it: the device
+    /// stops by itself when the robot's load sensor reads its goal.
+    Transfer,
+    /// No motion: the stage's outputs wait until the transfer device has
+    /// stopped with the robot's load sensor at its goal.
+    TransferDone,
+    /// Drive from the port pose back to the contact node.
+    Undock,
 }
 
 /// One fork of a bidirectional handshake (ADR-063).

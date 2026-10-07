@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MAX_PAGE_SIZE } from '../../api/pages';
-import { fetchProtocols } from './useProtocols';
+import { cloneBody, fetchProtocols, mapSignalNames, type ProtocolBody } from './useProtocols';
 
 /** Serves `total` protocol rows with pages clamped to the server cap. */
 function stubServer(total: number) {
@@ -34,5 +34,53 @@ describe('fetchProtocols', () => {
     const second = new URL(String(fetchFn.mock.calls[1][0]), 'http://localhost');
     expect(second.searchParams.get('page')).toBe('1');
     expect(second.searchParams.get('filter[organization_id]')).toBe('org-1');
+  });
+});
+
+/** A bidirectional body whose equipment signal `MAT` is named in every place a stage can name it. */
+function forkedBody(): ProtocolBody {
+  return {
+    signals: {
+      robot_to_equipment: [{ bit: 1, name: 'VALID', behavior: 'LEVEL_HOLD' }],
+      equipment_to_robot: [{ bit: 4, name: 'MAT', behavior: 'STATE_MIRROR', role: 'material' }],
+    },
+    stages: [{ name: 's0', expect: ['MAT'], output: ['VALID'], timeout_s: 10, action: 'dock' }],
+    branches: [
+      {
+        key: 'transfer',
+        name: 'transfer',
+        when: ['MAT'],
+        stages: [{ name: 's1', expect: [], expect_off: ['MAT'], output: ['VALID'], timeout_s: 10 }],
+      },
+    ],
+  };
+}
+
+describe('mapSignalNames', () => {
+  it('renames an equipment signal in the shared stages, every branch stage and every branch condition', () => {
+    const next = mapSignalNames(forkedBody(), 'equipment_to_robot', (names) =>
+      names.map((n) => (n === 'MAT' ? 'LOAD' : n)),
+    );
+    expect(next.stages[0].expect).toEqual(['LOAD']);
+    expect(next.branches?.[0].when).toEqual(['LOAD']);
+    expect(next.branches?.[0].stages[0].expect_off).toEqual(['LOAD']);
+    expect(next.stages[0].output).toEqual(['VALID']);
+  });
+
+  it('keeps the branches and the stage actions when a robot signal is removed', () => {
+    const next = mapSignalNames(forkedBody(), 'robot_to_equipment', (names) => names.filter((n) => n !== 'VALID'));
+    expect(next.branches).toHaveLength(1);
+    expect(next.branches?.[0].stages[0].output).toEqual([]);
+    expect(next.branches?.[0].when).toEqual(['MAT']);
+    expect(next.stages[0].action).toBe('dock');
+  });
+});
+
+describe('cloneBody', () => {
+  it('copies expect_off so editing the copy leaves the template alone', () => {
+    const template = forkedBody();
+    const copy = cloneBody(template);
+    copy.branches?.[0].stages[0].expect_off?.push('X');
+    expect(template.branches?.[0].stages[0].expect_off).toEqual(['MAT']);
   });
 });

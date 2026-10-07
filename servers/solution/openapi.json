@@ -3884,6 +3884,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SignalRole",
+                "description": "What the executor must know this signal as, whatever the author named it.\nA name cannot carry this: a site renames `MAT` and the handshake would\nlose its payload sensor. Absent = an ordinary handshake signal."
+              }
+            ]
           }
         }
       },
@@ -3908,6 +3919,15 @@
             }
           }
         }
+      },
+      "SignalRole": {
+        "type": "string",
+        "description": "A signal the executor treats by meaning rather than by stage. See ADR-085.",
+        "enum": [
+          "material",
+          "pause",
+          "error"
+        ]
       },
       "SimulationJob": {
         "type": "object",
@@ -4304,7 +4324,7 @@
       },
       "Stage": {
         "type": "object",
-        "description": "One handshake stage: what the robot expects from the equipment, what it\noutputs, and how long it waits before `PIO_TIMEOUT`.",
+        "description": "One handshake stage: what the robot expects from the equipment, what it\noutputs, and how long it waits before `PIO_TIMEOUT`.\n\nThe robot enters a stage by driving `output`, then waits until the\nequipment's signals match. A match means: every signal in `expect` is on;\nevery `REQ` or `LEVEL_HOLD` signal not in `expect` is off; a `STATE_MIRROR`\nsignal is looked at only when the stage names it, in `expect` (on) or\n`expect_off` (off); `DONT_CARE` is ignored and `FAULT` is handled apart from\nmatching. Signals that already match the next stage count as this stage's\nanswer, since fast equipment answers before the robot looks again, except\nwhere the shared stages end and a branch is chosen. A stage with an\n`action` also waits for that action. See ADR-085.",
         "required": [
           "name",
           "expect",
@@ -4312,12 +4332,30 @@
           "timeout_s"
         ],
         "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StageAction",
+                "description": "What the robot does in this stage besides signalling. Absent = the stage\nonly exchanges signals."
+              }
+            ]
+          },
           "expect": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Equipment→robot signals expected on (names from the signal map)."
+          },
+          "expect_off": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Equipment→robot signals expected off that matching would otherwise not\nlook at: a `STATE_MIRROR` signal such as the equipment's payload sensor."
           },
           "name": {
             "type": "string"
@@ -4336,6 +4374,16 @@
             "minimum": 0
           }
         }
+      },
+      "StageAction": {
+        "type": "string",
+        "description": "What the robot does in a stage. A run passes each at most once, in this\norder. See ADR-085.",
+        "enum": [
+          "dock",
+          "transfer",
+          "transfer_done",
+          "undock"
+        ]
       },
       "StepInput": {
         "type": "object",

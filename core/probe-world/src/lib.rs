@@ -26,7 +26,7 @@ pub use layer::{
     GeometryLayer, NavigationLayer, Obstacle, OperationalLayer, Reservation, SemanticLayer,
     Structure, WalkableArea,
 };
-pub use protocol::ProtocolBody;
+pub use protocol::{ProtocolBody, SignalRole, StageAction};
 pub use route_graph::{PathResult, RouteGraph};
 pub use types::{Polygon, Pose, ZoneTaxonomy};
 pub use world_model::WorldModel;

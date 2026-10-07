@@ -17,14 +17,14 @@ import { useTranslation } from 'react-i18next';
 import { Close as CloseIcon } from '../../components/icons';
 import {
   SIGNAL_BEHAVIORS,
+  mapSignalNames,
   type ProtocolBody,
   type ProtocolSignal,
   type ProtocolStage,
+  type SignalDirection as Direction,
 } from './useProtocols';
 import { MONO_FONT } from '../../theme/theme';
 import { unitAdornment } from '../../components/master/withUnit';
-
-type Direction = 'robot_to_equipment' | 'equipment_to_robot';
 
 /** Where a direction's signals live inside a stage: robot-to-equipment is `output`, equipment-to-robot is `expect`. */
 const STAGE_KEY: Record<Direction, 'output' | 'expect'> = {
@@ -83,18 +83,13 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
     const list = body.signals[direction];
     const before = list[index];
     const after = { ...before, ...patch };
-    // Renaming a signal renames it in every stage, since stages reference signals by name.
+    const next = { ...body, signals: { ...body.signals, [direction]: list.map((s, i) => (i === index ? after : s)) } };
     const renamed = patch.name !== undefined && patch.name !== before.name;
-    const key = STAGE_KEY[direction];
-    emit({
-      signals: { ...body.signals, [direction]: list.map((s, i) => (i === index ? after : s)) },
-      stages: renamed
-        ? stages.map((st) => ({
-            ...st,
-            [key]: st[key].map((n) => (n === before.name ? after.name : n)),
-          }))
-        : stages,
-    });
+    emit(
+      renamed
+        ? mapSignalNames(next, direction, (names) => names.map((n) => (n === before.name ? after.name : n)))
+        : next,
+    );
   };
 
   const addSignal = (direction: Direction) => {
@@ -114,11 +109,8 @@ export default function ProtocolBodyEditor({ body, onChange }: ProtocolBodyEdito
   const removeSignal = (direction: Direction, index: number) => {
     const list = body.signals[direction];
     const name = list[index].name;
-    const key = STAGE_KEY[direction];
-    emit({
-      signals: { ...body.signals, [direction]: list.filter((_, i) => i !== index) },
-      stages: stages.map((st) => ({ ...st, [key]: st[key].filter((n) => n !== name) })),
-    });
+    const next = { ...body, signals: { ...body.signals, [direction]: list.filter((_, i) => i !== index) } };
+    emit(mapSignalNames(next, direction, (names) => names.filter((n) => n !== name)));
   };
 
   const addStage = () =>

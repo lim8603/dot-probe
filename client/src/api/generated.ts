@@ -1932,12 +1932,18 @@ export interface components {
              */
             bit: number;
             name: string;
+            role?: null | components["schemas"]["SignalRole"];
         };
         /** @description The two directions' signal maps — bit layouts differ per direction. */
         SignalMap: {
             equipment_to_robot: components["schemas"]["Signal"][];
             robot_to_equipment: components["schemas"]["Signal"][];
         };
+        /**
+         * @description A signal the executor treats by meaning rather than by stage. See ADR-085.
+         * @enum {string}
+         */
+        SignalRole: "material" | "pause" | "error";
         /** @description A simulation job (scenario) of one solution. */
         SimulationJob: {
             /** @description At most one job per solution is active: the one the push sends. */
@@ -2216,10 +2222,26 @@ export interface components {
         /**
          * @description One handshake stage: what the robot expects from the equipment, what it
          *     outputs, and how long it waits before `PIO_TIMEOUT`.
+         *
+         *     The robot enters a stage by driving `output`, then waits until the
+         *     equipment's signals match. A match means: every signal in `expect` is on;
+         *     every `REQ` or `LEVEL_HOLD` signal not in `expect` is off; a `STATE_MIRROR`
+         *     signal is looked at only when the stage names it, in `expect` (on) or
+         *     `expect_off` (off); `DONT_CARE` is ignored and `FAULT` is handled apart from
+         *     matching. Signals that already match the next stage count as this stage's
+         *     answer, since fast equipment answers before the robot looks again, except
+         *     where the shared stages end and a branch is chosen. A stage with an
+         *     `action` also waits for that action. See ADR-085.
          */
         Stage: {
+            action?: null | components["schemas"]["StageAction"];
             /** @description Equipment→robot signals expected on (names from the signal map). */
             expect: string[];
+            /**
+             * @description Equipment→robot signals expected off that matching would otherwise not
+             *     look at: a `STATE_MIRROR` signal such as the equipment's payload sensor.
+             */
+            expect_off?: string[];
             name: string;
             /** @description Robot→equipment signals driven on (names from the signal map). */
             output: string[];
@@ -2229,6 +2251,12 @@ export interface components {
              */
             timeout_s: number;
         };
+        /**
+         * @description What the robot does in a stage. A run passes each at most once, in this
+         *     order. See ADR-085.
+         * @enum {string}
+         */
+        StageAction: "dock" | "transfer" | "transfer_done" | "undock";
         /** @description Step input. The server assigns `sequence` from the array order (0-based). */
         StepInput: {
             parameters: unknown;

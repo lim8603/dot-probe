@@ -27,8 +27,48 @@ export const EMPTY_PROTOCOL_BODY: ProtocolBody = {
   stages: [],
 };
 
+export type SignalDirection = keyof ProtocolBody['signals'];
+
 const cloneStages = (stages: ProtocolStage[]): ProtocolStage[] =>
-  stages.map((st) => ({ ...st, expect: [...st.expect], output: [...st.output] }));
+  stages.map((st) => ({
+    ...st,
+    expect: [...st.expect],
+    output: [...st.output],
+    ...(st.expect_off ? { expect_off: [...st.expect_off] } : {}),
+  }));
+
+/**
+ * Applies `edit` to every list that names signals of `direction`: each stage's `output` (robot to
+ * equipment) or `expect` and `expect_off` (equipment to robot), in the shared stages and in every
+ * branch, plus each branch's `when`.
+ *
+ * Stages and branches reference signals by name, so a rename or removal has to reach all of them.
+ * A list it misses keeps a name the map no longer has, and the server refuses the save (422).
+ */
+export function mapSignalNames(
+  body: ProtocolBody,
+  direction: SignalDirection,
+  edit: (names: string[]) => string[],
+): ProtocolBody {
+  const equipment = direction === 'equipment_to_robot';
+  const stage = (st: ProtocolStage): ProtocolStage =>
+    equipment
+      ? { ...st, expect: edit(st.expect), ...(st.expect_off ? { expect_off: edit(st.expect_off) } : {}) }
+      : { ...st, output: edit(st.output) };
+  return {
+    ...body,
+    stages: body.stages.map(stage),
+    ...(body.branches
+      ? {
+          branches: body.branches.map((b) => ({
+            ...b,
+            when: equipment ? edit(b.when) : b.when,
+            stages: b.stages.map(stage),
+          })),
+        }
+      : {}),
+  };
+}
 
 /**
  * Deep copy, so loading a template body into form state never touches the original.
