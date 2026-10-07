@@ -15,6 +15,8 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = []
 wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js"]
+# OpenAPI schemas for the types a server publishes in its API contract.
+openapi = ["dep:utoipa"]
 
 [dependencies]
 serde.workspace = true
@@ -23,6 +25,7 @@ thiserror.workspace = true
 uuid = { version = "1", features = ["v4", "serde"] }
 sha2 = "0.10"
 hex = "0.4"
+utoipa = { workspace = true, optional = true }
 
 # WASM (optional — activated by `wasm` feature)
 wasm-bindgen = { workspace = true, optional = true }

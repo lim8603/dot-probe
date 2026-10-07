@@ -7,6 +7,7 @@ pub mod cell_array;
 pub mod entity;
 pub mod error;
 pub mod layer;
+pub mod protocol;
 pub mod route_graph;
 pub mod types;
 pub mod world_model;
@@ -17,14 +18,15 @@ pub mod wasm;
 
 pub use cell_array::{Cell, CellArray, CellArrayError, CellMode};
 pub use entity::{
-    Equipment, Port, PortDirection, PortOffset, REVERSE_LINK_SUFFIX, RouteLink, RouteNode, Zone,
-    equipment_type, node_constraint,
+    DirectComm, Equipment, Port, PortDirection, PortOffset, ProtocolExecutor, REVERSE_LINK_SUFFIX,
+    RouteLink, RouteNode, Zone, equipment_type, node_constraint,
 };
 pub use error::WorldError;
 pub use layer::{
     GeometryLayer, NavigationLayer, Obstacle, OperationalLayer, Reservation, SemanticLayer,
     Structure, WalkableArea,
 };
+pub use protocol::ProtocolBody;
 pub use route_graph::{PathResult, RouteGraph};
 pub use types::{Polygon, Pose, ZoneTaxonomy};
 pub use world_model::WorldModel;

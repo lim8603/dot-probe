@@ -36,6 +36,8 @@ use crate::page::{
     stale_or_missing,
 };
 
+pub use probe_world::protocol::{BEHAVIORS, Branch, ProtocolBody, Signal, SignalMap, Stage};
+
 /// Reads go through the view so the master list can show how many solutions
 /// pin each protocol without a second query per row.
 const SPEC: ListSpec = ListSpec {
@@ -74,92 +76,8 @@ pub const TEMPLATES: [&str; 6] = [
 /// Material flow of a transfer/load handshake. `both` = the port does either
 /// and the equipment's answer decides which (ADR-063).
 pub const DIRECTIONS: [&str; 3] = ["equipment_to_robot", "robot_to_equipment", "both"];
-/// Signal behaviour classes. There is no pulse/edge class: every progress
-/// signal of the handshakes modelled here is level-held.
-pub const BEHAVIORS: [&str; 5] = ["LEVEL_HOLD", "REQ", "STATE_MIRROR", "FAULT", "DONT_CARE"];
 /// One PIO byte per direction.
 const SIGNALS_PER_DIRECTION: usize = 8;
-
-/// One signal line: its bit in the direction's byte and how it behaves.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Signal {
-    /// Bit position `0..=7` within the direction's byte.
-    pub bit: u8,
-    pub name: String,
-    /// One of [`BEHAVIORS`].
-    pub behavior: String,
-}
-
-/// The two directions' signal maps — bit layouts differ per direction.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-pub struct SignalMap {
-    #[serde(default)]
-    #[schema(required)]
-    pub robot_to_equipment: Vec<Signal>,
-    #[serde(default)]
-    #[schema(required)]
-    pub equipment_to_robot: Vec<Signal>,
-}
-
-/// One handshake stage: what the robot expects from the equipment, what it
-/// outputs, and how long it waits before `PIO_TIMEOUT`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Stage {
-    pub name: String,
-    /// Equipment→robot signals expected on (names from the signal map).
-    #[serde(default)]
-    #[schema(required)]
-    pub expect: Vec<String>,
-    /// Robot→equipment signals driven on (names from the signal map).
-    #[serde(default)]
-    #[schema(required)]
-    pub output: Vec<String>,
-    /// Seconds before the stage times out.
-    pub timeout_s: u32,
-}
-
-/// One fork of a bidirectional handshake (ADR-063).
-///
-/// The robot speaks first (the shared `stages` raise `VALID`); which way the
-/// exchange then goes is the equipment's answer. `when` names the
-/// equipment→robot signals that pick this branch, and `stages` carries the
-/// sequence from there — the same eleven-stage shape the one-way protocols
-/// use, minus the opening the branches share.
-///
-/// The stages are **copied in, not referenced**: a pin is one protocol, so
-/// borrowing another protocol's body would spread a pin across three rows and
-/// let an edit to one change the other.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Branch {
-    /// Stable key — `load` · `transfer` on the seeded template.
-    pub key: String,
-    /// What the operator reads on the stage grid.
-    pub name: String,
-    /// Equipment→robot signals that send the exchange down this branch.
-    /// Must not be empty, and no two branches may name the same set.
-    #[serde(default)]
-    #[schema(required)]
-    pub when: Vec<String>,
-    #[serde(default)]
-    #[schema(required)]
-    pub stages: Vec<Stage>,
-}
-
-/// The protocol body — the part a version snapshots.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-pub struct ProtocolBody {
-    #[serde(default)]
-    #[schema(required)]
-    pub signals: SignalMap,
-    /// Stages every run passes through. On a one-way protocol this is the
-    /// whole handshake; on a bidirectional one it is the shared opening.
-    #[serde(default)]
-    #[schema(required)]
-    pub stages: Vec<Stage>,
-    /// Forks that follow `stages`. Empty on a one-way protocol.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub branches: Vec<Branch>,
-}
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct Protocol {

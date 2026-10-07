@@ -89,7 +89,7 @@ ipnet = { workspace = true }
 utoipa = { workspace = true }
 # The integration reference sheet as xlsx — the export on a live solution's detail.
 rust_xlsxwriter = { workspace = true }
-probe-world = { path = "../../core/probe-world" }
+probe-world = { path = "../../core/probe-world", features = ["openapi"] }
 # Transport security — one place decides whether a surface listens over TLS
 # (ADR-041). `issue` is off: the certificate generator is a separate binary and
 # rcgen has no business in a shipped server.

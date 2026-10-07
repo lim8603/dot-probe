@@ -66,6 +66,33 @@ pub struct DirectComm {
     /// the most frequent failure point; empty = protocol defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub timeout_overrides: BTreeMap<u32, u32>,
+    /// Who runs the handshake at this port. Fixed per port because it follows
+    /// from the equipment: the same port never runs one way for one robot and
+    /// another way for the next. Absent on the wire means [`ProtocolExecutor::Robot`],
+    /// so a pack written before this field hashes the same. See ADR-085.
+    #[serde(default, skip_serializing_if = "ProtocolExecutor::is_robot")]
+    pub executor: ProtocolExecutor,
+}
+
+/// Who runs a port's handshake. See ADR-085.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProtocolExecutor {
+    /// The robot talks to the equipment over its own PIO module and runs the
+    /// state machine; the Fleet only hands it the protocol.
+    #[default]
+    Robot,
+    /// The Fleet talks to the equipment, for equipment the robot does not act
+    /// on (a speed door).
+    Fleet,
+}
+
+impl ProtocolExecutor {
+    /// Whether this is the default, [`ProtocolExecutor::Robot`].
+    #[must_use]
+    pub const fn is_robot(&self) -> bool {
+        matches!(self, Self::Robot)
+    }
 }
 
 /// A place the site hands a payload over: a rack level, a conveyor end, a
@@ -432,6 +459,28 @@ mod tests {
             .get("direct_comm")
             .is_none(),
             "absent = physical only"
+        );
+    }
+
+    /// The robot runs the handshake unless the port says otherwise, and that
+    /// default never reaches the wire, so packs written before the field keep
+    /// their bytes and their hash. See ADR-085.
+    #[test]
+    fn a_ports_executor_defaults_to_the_robot_and_is_written_only_when_it_is_the_fleet() {
+        let bare = r#"{"protocol_id":"p-1"}"#;
+        let comm: DirectComm = serde_json::from_str(bare).unwrap();
+        assert_eq!(comm.executor, ProtocolExecutor::Robot);
+        assert_eq!(serde_json::to_string(&comm).unwrap(), bare);
+
+        let fleet: DirectComm =
+            serde_json::from_str(r#"{"protocol_id":"p-1","executor":"fleet"}"#).unwrap();
+        assert_eq!(fleet.executor, ProtocolExecutor::Fleet);
+        assert_eq!(serde_json::to_value(&fleet).unwrap()["executor"], "fleet");
+
+        assert!(
+            serde_json::from_str::<DirectComm>(r#"{"protocol_id":"p-1","executor":"door"}"#)
+                .is_err(),
+            "an unknown executor is refused, not read as the robot"
         );
     }
 
