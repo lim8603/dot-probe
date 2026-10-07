@@ -7,8 +7,8 @@
 use probe_device::{PioAddress, PioLink, PioPeer, PioSample};
 
 use crate::executor::{
-    ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Outputs, Payload, Phase,
-    Progress, Report, TransferCommand,
+    ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order, Outputs, Payload,
+    Phase, Progress, Report, TransferCommand,
 };
 use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
 use crate::sim::{Scenario, SimEquipment};
@@ -788,4 +788,205 @@ fn simulated_equipment_with_inverted_lines_keeps_the_protocol() {
     plan.active_low = true;
     let (events, ..) = run_sim(&plan, Scenario::Normal);
     assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
+}
+
+// ── Failures around the docking, cycle by cycle ─────────────────────────
+
+/// Steps a receive `plan` up to the cycle that orders the docking, with the
+/// equipment holding its request and material and the robot reading empty.
+fn dock_started(plan: Plan) -> (Executor, Inputs, Outputs, Vec<Event>) {
+    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut events = Vec::new();
+    let mut input = Inputs {
+        now_ms: 0,
+        pio: Some(equipment(MAT)),
+        own_load: Some(false),
+        drive: None,
+        transfer: None,
+        emergency_stop: false,
+    };
+    let mut out = ex.step(&input, &mut events);
+    for bits in [MAT, MAT, U_REQ | MAT, U_REQ | MAT] {
+        input.now_ms += TICK_MS;
+        input.pio = Some(equipment(bits));
+        out = ex.step(&input, &mut events);
+    }
+    assert_eq!(out.step, Some(3));
+    assert_eq!(out.drive.unwrap().kind, DriveTo::Dock);
+    (ex, input, out, events)
+}
+
+fn report(order: Option<Order<DriveTo>>, progress: Progress) -> Report {
+    Report {
+        id: order.unwrap().id,
+        progress,
+    }
+}
+
+fn equipment(bits: u8) -> PioSample {
+    PioSample {
+        inputs: bits,
+        link: PioLink::Connected,
+    }
+}
+
+/// Makes the docking fail one way, given the docking order's id.
+type FailDocking = fn(&mut Inputs, u32);
+
+#[test]
+fn a_failure_while_the_robot_is_still_docking_backs_out_with_the_lines_held() {
+    // The robot is partway in: the step times out, the equipment errs, or the drive
+    // gives up. Each must drive back to the contact node before the lines drop.
+    let variants: [(&str, FailDocking); 3] = [
+        ("timeout", |input, id| {
+            input.now_ms += 300_000;
+            input.drive = Some(Report {
+                id,
+                progress: Progress::Running,
+            });
+        }),
+        ("equipment error", |input, id| {
+            input.pio = Some(equipment(U_REQ | MAT | E_ERROR));
+            input.drive = Some(Report {
+                id,
+                progress: Progress::Running,
+            });
+        }),
+        ("drive blocked", |input, id| {
+            input.drive = Some(Report {
+                id,
+                progress: Progress::Failed(ActionFailure::Blocked),
+            });
+        }),
+    ];
+    for (name, fail) in variants {
+        let (mut ex, mut input, out, mut events) = dock_started(receive_plan(0));
+        let docking = out.drive.unwrap();
+        input.now_ms += TICK_MS;
+        fail(&mut input, docking.id);
+        let failed = ex.step(&input, &mut events);
+        let returning = failed.drive.unwrap();
+        assert_ne!(returning.id, docking.id, "{name}: a new order");
+        assert_eq!(returning.kind, DriveTo::ContactNode, "{name}");
+        assert_eq!(failed.lines, VALID | TR_REQ, "{name}: lines held");
+
+        input.pio = Some(equipment(U_REQ | MAT));
+        input.now_ms += TICK_MS;
+        input.drive = Some(report(failed.drive, Progress::Running));
+        let on_the_way = ex.step(&input, &mut events);
+        assert_eq!(on_the_way.lines, VALID | TR_REQ, "{name}");
+        input.now_ms += TICK_MS;
+        input.drive = Some(report(failed.drive, Progress::Done));
+        let back = ex.step(&input, &mut events);
+        assert_eq!(back.lines, 0, "{name}: back, so down");
+    }
+}
+
+#[test]
+fn a_failure_while_docking_halts_with_the_lines_held_when_the_way_back_fails() {
+    let (mut ex, mut input, out, mut events) = dock_started(receive_plan(0));
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(out.drive, Progress::Failed(ActionFailure::Blocked)));
+    let failed = ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(
+        failed.drive,
+        Progress::Failed(ActionFailure::Blocked),
+    ));
+    let halted = ex.step(&input, &mut events);
+    assert!(ex.is_over());
+    assert_eq!(halted.lines, VALID | TR_REQ);
+    assert!(halted.peer.is_some());
+}
+
+/// Fails a docking outside its tolerance with the robot's sensor at `own_load`,
+/// backs out to read `back_load`, then shows the equipment's `after` bits; returns
+/// whether the executor started again.
+fn retries_after_backing_out(own_load: Option<bool>, back_load: Option<bool>, after: u8) -> bool {
+    let (mut ex, mut input, out, mut events) = dock_started(receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.own_load = own_load;
+    input.drive = Some(report(
+        out.drive,
+        Progress::Failed(ActionFailure::PoseTolerance),
+    ));
+    let leaving = ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.own_load = back_load;
+    input.drive = Some(report(leaving.drive, Progress::Done));
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(after));
+    ex.step(&input, &mut events);
+    let again = events.iter().any(|e| matches!(e, Event::Retrying { .. }));
+    assert_eq!(!again, ex.is_over(), "{events:?}");
+    again
+}
+
+#[test]
+fn a_retry_needs_both_load_sensors_at_their_starting_state() {
+    // At the starting state: the robot reads empty, the equipment holds its material.
+    assert!(retries_after_backing_out(Some(false), Some(false), MAT));
+    // The robot's sensor reads loaded, or cannot be read, when the docking fails.
+    assert!(!retries_after_backing_out(Some(true), Some(false), MAT));
+    assert!(!retries_after_backing_out(None, Some(false), MAT));
+    // Both read as they started when the docking fails, but not once the robot is
+    // back: the payload may have moved meanwhile.
+    assert!(!retries_after_backing_out(Some(false), Some(true), MAT));
+    assert!(!retries_after_backing_out(Some(false), Some(false), 0));
+}
+
+/// The receive plan with its steps from the docking on moved into a branch.
+fn branched_receive_plan(retries: u8) -> Plan {
+    let mut plan = receive_plan(retries);
+    let tail = plan.steps.split_off(3);
+    plan.branches = vec![Branch {
+        when: U_REQ | MAT,
+        steps: tail,
+    }];
+    plan
+}
+
+#[test]
+fn a_docking_in_a_branch_makes_a_later_timeout_retryable() {
+    let (mut ex, mut input, out, mut events) = dock_started(branched_receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(out.drive, Progress::Done));
+    assert_eq!(ex.step(&input, &mut events).step, Some(4));
+    input.now_ms += TICK_MS;
+    assert_eq!(ex.step(&input, &mut events).step, Some(5));
+    // The equipment never sends.
+    input.now_ms += 60_000;
+    let leaving = ex.step(&input, &mut events);
+    assert_eq!(leaving.drive.unwrap().kind, DriveTo::ContactNode);
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(leaving.drive, Progress::Done));
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(MAT));
+    let again = ex.step(&input, &mut events);
+    assert!(
+        events.contains(&Event::Retrying { attempt: 1 }),
+        "{events:?}"
+    );
+    assert_eq!(again.step, Some(1));
+}
+
+#[test]
+fn backing_out_of_a_docking_in_a_branch_has_the_docking_steps_time() {
+    let (mut ex, mut input, out, mut events) = dock_started(branched_receive_plan(1));
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(
+        out.drive,
+        Progress::Failed(ActionFailure::PoseTolerance),
+    ));
+    let leaving = ex.step(&input, &mut events);
+    input.now_ms += 11_000;
+    input.drive = Some(report(leaving.drive, Progress::Running));
+    let still_leaving = ex.step(&input, &mut events);
+    assert!(!ex.is_over(), "the docking step allows 300 s: {events:?}");
+    assert_eq!(still_leaving.lines, VALID | TR_REQ);
+    input.now_ms += 300_000;
+    ex.step(&input, &mut events);
+    assert!(ex.is_over(), "but not more");
 }

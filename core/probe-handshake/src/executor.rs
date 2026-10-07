@@ -11,7 +11,9 @@
 //!   contact node with its lines held, drops them, waits for the equipment to drop
 //!   its own, and either starts again from step 1 (a retry) or reports the failure.
 //!   Dropping the lines inside the equipment would re-arm a muted light curtain
-//!   around the robot, which is why the way out comes first.
+//!   around the robot, which is why the way out comes first, from wherever the
+//!   docking got to. Only a failure the docking caused is retried, and only while
+//!   both load sensors still read as they started.
 //! - **During the transfer** (either side's load sensor has left its starting
 //!   state) a failure is an emergency: the executor reports a transfer fault for
 //!   the safety path to latch and holds everything as it is for people to sort out.
@@ -245,8 +247,10 @@ pub struct Executor {
     state: State,
     branch: Option<usize>,
     retries_used: u8,
-    /// The robot stands in the docking pose.
-    docked: bool,
+    /// The robot may stand away from the contact node: a docking has been ordered
+    /// and no drive back to the node has finished since. A docking that fails or
+    /// stops partway still leaves the robot inside the equipment.
+    away: bool,
     carry: Carry,
     peer: Option<PioPeer>,
     /// The robot's signals, as meanings.
@@ -278,7 +282,7 @@ impl Executor {
             state: State::Connect { since: now_ms },
             branch: None,
             retries_used: 0,
-            docked: false,
+            away: false,
             carry: Carry::Idle,
             peer,
             bits: 0,
@@ -348,6 +352,15 @@ impl Executor {
         if own_moved || material_moved {
             self.carry = Carry::Moving;
         }
+    }
+
+    /// Whether both load sensors read as they did before the transfer: the robot's
+    /// own and the equipment's material signal. A sensor that cannot be read does not.
+    fn at_start(&self, inputs: &Inputs, seen: Seen) -> bool {
+        let direction = self.plan.direction;
+        inputs.own_load == Some(direction.loaded_before())
+            && seen.link_up
+            && (seen.bits & self.plan.roles.material != 0) == direction.material_before()
     }
 
     fn phase(&self) -> Phase {
@@ -491,9 +504,12 @@ impl Executor {
             Some(action @ (StepAction::Dock | StepAction::Undock)) => {
                 if acted {
                     match self.drive_progress(inputs) {
-                        Some(Progress::Done) => self.docked = action == StepAction::Dock,
+                        Some(Progress::Done) => {
+                            if action == StepAction::Undock {
+                                self.away = false;
+                            }
+                        }
                         Some(Progress::Failed(ActionFailure::PoseTolerance)) => {
-                            self.docked = true;
                             return self.fail(inputs, seen, index, Cause::PoseTolerance, events);
                         }
                         Some(Progress::Failed(ActionFailure::Blocked)) => {
@@ -503,11 +519,12 @@ impl Executor {
                     }
                 } else {
                     if ready {
-                        self.order_drive(if action == StepAction::Dock {
-                            DriveTo::Dock
+                        if action == StepAction::Dock {
+                            self.away = true;
+                            self.order_drive(DriveTo::Dock);
                         } else {
-                            DriveTo::ContactNode
-                        });
+                            self.order_drive(DriveTo::ContactNode);
+                        }
                         acted = true;
                     }
                     ready = false;
@@ -598,20 +615,22 @@ impl Executor {
                 self.state = State::Halted;
                 events.push(Event::Finished(Err(failure)));
             }
-            Phase::After if self.docked => {
+            Phase::After if self.away => {
                 self.state = State::Halted;
                 events.push(Event::Finished(Err(failure)));
             }
             Phase::After => self.finish(Err(failure), events),
             Phase::Before => {
-                let past_docking = self.plan.dock_index().is_some_and(|d| index > d);
+                let past_docking = self.plan.dock_index(self.branch).is_some_and(|d| index > d);
                 let entry_related = match cause {
                     Cause::PoseTolerance => true,
                     Cause::NoSignal | Cause::EquipmentDelay => past_docking,
                     Cause::Interlock | Cause::RobotAction => false,
                 };
-                let retry = entry_related && self.retries_used < self.plan.retries;
-                if self.docked {
+                let retry = entry_related
+                    && self.at_start(inputs, seen)
+                    && self.retries_used < self.plan.retries;
+                if self.away {
                     self.order_drive(DriveTo::ContactNode);
                 }
                 self.state = State::Retreat {
@@ -631,16 +650,18 @@ impl Executor {
         since: u64,
         events: &mut Vec<Event>,
     ) {
-        if self.docked {
+        if self.away {
             match self.drive_progress(inputs) {
-                Some(Progress::Done) => self.docked = false,
+                Some(Progress::Done) => self.away = false,
                 Some(Progress::Failed(_)) => {
                     self.state = State::Halted;
                     events.push(Event::Finished(Err(failure)));
                     return;
                 }
                 Some(Progress::Running) | None => {
-                    if inputs.now_ms >= since.saturating_add(self.plan.retreat_timeout_ms()) {
+                    if inputs.now_ms
+                        >= since.saturating_add(self.plan.retreat_timeout_ms(self.branch))
+                    {
                         self.state = State::Halted;
                         events.push(Event::Finished(Err(failure)));
                     }
@@ -667,7 +688,8 @@ impl Executor {
     ) {
         let first = self.plan.steps[0];
         if seen.link_up && first.matches(seen.bits) {
-            if retry {
+            // The payload may have moved while the robot backed out.
+            if retry && self.at_start(inputs, seen) {
                 self.retries_used += 1;
                 self.branch = None;
                 self.carry = Carry::Idle;
