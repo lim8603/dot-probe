@@ -3,7 +3,7 @@
 use probe_fleet_interface::state::{
     EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState,
 };
-use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
+use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskBinding, TaskSpec};
 use probe_fleet_interface_vda5050::{
     ActionState, ActionStatus, ActiveEmergencyStop, AgvPosition, BatteryState, OperatingMode,
     SafetyState, Vda5050Header, Vda5050Order, Vda5050State, Velocity, action_state_to_task_event,
@@ -26,7 +26,7 @@ fn header() -> Vda5050Header {
 #[test]
 fn task_spec_to_order_json_roundtrip() {
     let task = TaskSpec::new(Uuid::new_v4(), "navigate")
-        .with_target("NODE-A")
+        .with_target(TaskBinding::node("NODE-A"))
         .with_param("target_x", serde_json::json!(10.0))
         .with_param("target_y", serde_json::json!(20.0));
 
@@ -46,7 +46,7 @@ fn task_spec_to_order_json_roundtrip() {
 #[test]
 fn host_extra_becomes_action_parameters() {
     let task = TaskSpec::new(Uuid::new_v4(), "pick")
-        .with_target("NODE-A")
+        .with_target(TaskBinding::node("NODE-A"))
         .with_param(
             HOST_EXTRA_KEY,
             serde_json::json!({"height_mm": 350, "recipe": "R-77"}),
@@ -71,7 +71,7 @@ fn host_extra_becomes_action_parameters() {
 #[test]
 fn a_navigate_task_has_nowhere_to_carry_extras() {
     let task = TaskSpec::new(Uuid::new_v4(), "navigate")
-        .with_target("NODE-A")
+        .with_target(TaskBinding::node("NODE-A"))
         .with_param(HOST_EXTRA_KEY, serde_json::json!({"height_mm": 350}));
 
     let order = task_spec_to_order(&task, header());
@@ -305,7 +305,7 @@ fn action_state_mapping_coverage() {
 /// Task with actions (non-navigate) produces node actions in order.
 #[test]
 fn non_navigate_task_has_node_action() {
-    let task = TaskSpec::new(Uuid::new_v4(), "dock").with_target("DOCK-01");
+    let task = TaskSpec::new(Uuid::new_v4(), "dock").with_target(TaskBinding::node("DOCK-01"));
     let order = task_spec_to_order(&task, header());
     assert_eq!(order.nodes[1].actions.len(), 1);
     assert_eq!(order.nodes[1].actions[0].action_type, "dock");

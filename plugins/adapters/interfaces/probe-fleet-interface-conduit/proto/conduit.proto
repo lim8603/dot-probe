@@ -43,6 +43,23 @@ message DispatchRequest {
   // The work at an equipment port, when the task has one (ADR-085). Absent for a
   // task that works no port.
   EquipmentStep equipment = 7;
+  // The node or port the task works on, typed by the fleet against the world in
+  // force when it dispatches (ADR-060). Absent for a task bound to no place.
+  TaskTarget target = 8;
+}
+
+message TaskTarget {
+  oneof place {
+    string node_id = 1;   // a route node: drive there and wait
+    PortTarget port = 2;  // a port, where the payload changes hands
+  }
+}
+
+message PortTarget {
+  string port = 1;
+  // The equipment placement the port belongs to; empty for a port that is a
+  // physical place only, such as a floor spot, where no handshake runs.
+  string equipment_id = 2;
 }
 
 // A task's work at an equipment port, resolved by the fleet. The robot never

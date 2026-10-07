@@ -586,7 +586,9 @@ fn sync_low_soc_robot_reserves_charger_and_is_dispatched() {
     let spec = handles.first_dispatched();
     assert_eq!(spec.task_type, "navigate");
     assert_eq!(
-        spec.target.as_deref(),
+        spec.target
+            .as_ref()
+            .map(probe_fleet_interface::TaskBinding::place),
         Some("D"),
         "should route to the dock node"
     );

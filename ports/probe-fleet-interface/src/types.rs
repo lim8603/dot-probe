@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::equipment::EquipmentStep;
+pub use probe_world::TaskBinding;
 
 // ── CapabilityId ────────────────────────────────────────────────────────
 
@@ -344,9 +345,10 @@ pub struct TaskSpec {
     pub task_id: Uuid,
     /// Task type identifier (e.g. "navigate", "dock", "`execute_wi`").
     pub task_type: String,
-    /// Target node or location identifier.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
+    /// The node or port the task works on, typed by the Fleet against the world
+    /// in force when it dispatches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<TaskBinding>,
     /// Required capabilities for this task.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_capabilities: Vec<CapabilityId>,
@@ -439,8 +441,8 @@ impl TaskSpec {
     }
 
     #[must_use]
-    pub fn with_target(mut self, target: impl Into<String>) -> Self {
-        self.target = Some(target.into());
+    pub fn with_target(mut self, target: TaskBinding) -> Self {
+        self.target = Some(target);
         self
     }
 
@@ -648,11 +650,11 @@ mod tests {
     fn task_spec_builder() {
         let id = Uuid::new_v4();
         let spec = TaskSpec::new(id, "navigate")
-            .with_target("NODE-A")
+            .with_target(TaskBinding::node("NODE-A"))
             .with_param("speed", serde_json::json!(1.5));
         assert_eq!(spec.task_id, id);
         assert_eq!(spec.task_type, "navigate");
-        assert_eq!(spec.target.as_deref(), Some("NODE-A"));
+        assert_eq!(spec.target, Some(TaskBinding::node("NODE-A")));
         assert_eq!(spec.parameters["speed"], 1.5);
     }
 
@@ -660,11 +662,30 @@ mod tests {
     fn task_spec_serde_roundtrip() {
         // Every optional field is populated, so a field that is dropped or
         // renamed on the wire cannot round-trip by accident.
-        let mut spec = TaskSpec::new(Uuid::new_v4(), "dock")
-            .with_target("DOCK-01")
+        let mut spec = TaskSpec::new(Uuid::new_v4(), "pick")
+            .with_target(TaskBinding::Port {
+                equipment_id: Some("EQ-1".to_owned()),
+                port: "P-1".to_owned(),
+            })
             .with_mission(Uuid::new_v4())
-            .with_mission_source(serde_json::json!({"steps": ["dock"]}))
+            .with_mission_source(serde_json::json!({"steps": ["pick"]}))
             .with_external_id("ORD-7")
+            .with_equipment(crate::equipment::EquipmentStep {
+                equipment_id: "EQ-1".to_owned(),
+                port: "P-1".to_owned(),
+                contact_node: "N-1".to_owned(),
+                level: Some(1),
+                dock_pose: crate::equipment::DockPose {
+                    x: 1.0,
+                    y: 2.0,
+                    theta: 0.5,
+                },
+                dock_tolerance: None,
+                direction: crate::equipment::TransferDirection::Receive,
+                protocol: None,
+                comm_id: Some("RF-1".to_owned()),
+                retries: 1,
+            })
             .with_param("speed", serde_json::json!(1.5));
         spec.required_capabilities = vec![CapabilityId::new(capability::DOCKING)];
         spec.depends_on = vec![Uuid::new_v4()];

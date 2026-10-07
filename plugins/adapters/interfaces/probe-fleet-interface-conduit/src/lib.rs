@@ -34,7 +34,9 @@ use probe_fleet_interface::state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState, RobotRunState,
     RobotStateUpdated, RobotTaskEvent,
 };
-use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
+use probe_fleet_interface::types::{
+    AdapterAck, Capabilities, Interrupt, TaskBinding, TaskSpec, capability,
+};
 use uuid::Uuid;
 
 /// The tonic-generated `conduit` protocol module.
@@ -191,6 +193,35 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         depends_on: task.depends_on.iter().map(Uuid::to_string).collect(),
         external_id: task.external_id.clone().unwrap_or_default(),
         equipment: task.equipment.as_ref().map(equipment_to_pb),
+        target: task.target.as_ref().map(target_to_pb),
+    }
+}
+
+/// The wire form of a task's typed target.
+fn target_to_pb(target: &TaskBinding) -> pb::TaskTarget {
+    pb::TaskTarget {
+        place: Some(match target {
+            TaskBinding::Node { node_id } => pb::task_target::Place::NodeId(node_id.clone()),
+            TaskBinding::Port { equipment_id, port } => {
+                pb::task_target::Place::Port(pb::PortTarget {
+                    port: port.clone(),
+                    equipment_id: equipment_id.clone().unwrap_or_default(),
+                })
+            }
+        }),
+    }
+}
+
+/// A robot's reading of a dispatch's typed target. `None` when the target names
+/// no place.
+#[must_use]
+pub fn target_from_pb(target: &pb::TaskTarget) -> Option<TaskBinding> {
+    match target.place.as_ref()? {
+        pb::task_target::Place::NodeId(node_id) => Some(TaskBinding::node(node_id.clone())),
+        pb::task_target::Place::Port(port) => Some(TaskBinding::Port {
+            equipment_id: (!port.equipment_id.is_empty()).then(|| port.equipment_id.clone()),
+            port: port.port.clone(),
+        }),
     }
 }
 
@@ -1746,6 +1777,10 @@ mod tracer {
         task = task
             .with_mission_source(source.clone())
             .with_external_id("MES-4711")
+            .with_target(TaskBinding::Port {
+                equipment_id: Some("eq-7".to_owned()),
+                port: "out-1".to_owned(),
+            })
             .with_equipment(equipment::tests::step());
         adapter.dispatch(&task).expect("dispatch reaches the robot");
 
@@ -1781,6 +1816,11 @@ mod tracer {
             equipment_from_pb(got.equipment.as_ref().unwrap()),
             Ok(equipment::tests::step()),
             "the port's work with the protocol body the robot runs"
+        );
+        assert_eq!(
+            target_from_pb(got.target.as_ref().unwrap()),
+            task.target,
+            "the typed target"
         );
     }
 
@@ -1820,6 +1860,28 @@ mod tracer {
             None,
             "a refused task is never taken up"
         );
+    }
+
+    /// Every target shape reaches the robot as the fleet bound it.
+    #[test]
+    fn a_target_survives_the_wire() {
+        use prost::Message;
+        for target in [
+            TaskBinding::node("N-1"),
+            TaskBinding::Port {
+                equipment_id: Some("EQ-1".to_owned()),
+                port: "P-1".to_owned(),
+            },
+            TaskBinding::Port {
+                equipment_id: None,
+                port: "F-1".to_owned(),
+            },
+        ] {
+            let wire = target_to_pb(&target).encode_to_vec();
+            let read = target_from_pb(&pb::TaskTarget::decode(wire.as_slice()).unwrap());
+            assert_eq!(read, Some(target));
+        }
+        assert_eq!(target_from_pb(&pb::TaskTarget::default()), None);
     }
 }
 
@@ -2441,6 +2503,10 @@ mod mqtt_tracer {
         task = task
             .with_mission_source(source.clone())
             .with_external_id("MES-4711")
+            .with_target(TaskBinding::Port {
+                equipment_id: Some("eq-7".to_owned()),
+                port: "out-1".to_owned(),
+            })
             .with_equipment(equipment::tests::step());
         adapter.dispatch(&task).expect("dispatch reaches the robot");
 
@@ -2476,6 +2542,11 @@ mod mqtt_tracer {
             equipment_from_pb(got.equipment.as_ref().unwrap()),
             Ok(equipment::tests::step()),
             "the port's work with the protocol body the robot runs"
+        );
+        assert_eq!(
+            target_from_pb(got.target.as_ref().unwrap()),
+            task.target,
+            "the typed target"
         );
     }
 

@@ -25,7 +25,7 @@ use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, Interrupt,
-    ReportedAlarm, RobotFaultState, RobotTaskEvent, TaskSpec, capability,
+    ReportedAlarm, RobotFaultState, RobotTaskEvent, TaskBinding, TaskSpec, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport,
@@ -241,6 +241,24 @@ impl WorldContext {
     #[must_use]
     pub fn node_of<'a>(&'a self, place: &'a str) -> &'a str {
         self.ports.node_of(place)
+    }
+
+    /// What kind of place `place` is, as the site is designed: a port, with the
+    /// equipment placement it belongs to, or else a route node. A port switched
+    /// off is still a port; whether it can be worked now is another question.
+    #[must_use]
+    pub fn binding_of(&self, place: &str) -> TaskBinding {
+        self.design
+            .ports
+            .iter()
+            .find(|p| p.id == place)
+            .map_or_else(
+                || TaskBinding::node(place),
+                |p| TaskBinding::Port {
+                    equipment_id: p.equip_id.clone(),
+                    port: p.id.clone(),
+                },
+            )
     }
 
     /// The route node a robot stands on for `place`, if it can stand there now: a
@@ -3800,7 +3818,8 @@ impl FleetCore {
             .as_ref()
             .and_then(|w| w.graph.get_node(&park.node))
             .map(|n| (n.position.x, n.position.y));
-        let mut spec = TaskSpec::new(park.task, "navigate").with_target(park.node.clone());
+        let mut spec =
+            TaskSpec::new(park.task, "navigate").with_target(TaskBinding::node(park.node.clone()));
         if let Some((x, y)) = position {
             spec = spec
                 .with_param("target_x", serde_json::json!(x))
@@ -4607,7 +4626,7 @@ impl FleetCore {
             .with_param("target_x", serde_json::json!(assignment.dock_xy.0))
             .with_param("target_y", serde_json::json!(assignment.dock_xy.1));
         if let Some(node) = &assignment.dock_node {
-            spec = spec.with_target(node.clone());
+            spec = spec.with_target(TaskBinding::node(node.clone()));
         }
         self.plan_and_attach_route(robot_id, spec, inputs)
     }
@@ -5104,7 +5123,7 @@ impl FleetCore {
             let Some(world) = self.world.as_ref() else {
                 return (spec, None);
             };
-            let Some(target) = spec.target.clone() else {
+            let Some(target) = spec.target.as_ref().map(|t| t.place().to_owned()) else {
                 return (spec, None);
             };
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
@@ -6652,7 +6671,14 @@ impl FleetCore {
                 // Order drops. The task itself holds neither (the mission owns
                 // the DAG); its dependencies it already carries via `to_task_spec`.
                 return (task.state() == TaskState::Pending).then(|| {
-                    let mut spec = task.to_task_spec().with_mission(mission.id().as_uuid());
+                    let mut spec = task
+                        .to_task_spec(|place| {
+                            self.world.as_ref().map_or_else(
+                                || TaskBinding::node(place),
+                                |world| world.binding_of(place),
+                            )
+                        })
+                        .with_mission(mission.id().as_uuid());
                     let source = &mission.spec().source;
                     if !source.is_null() {
                         spec = spec.with_mission_source(source.clone());
@@ -7588,7 +7614,7 @@ mod tests {
         let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
         assert_eq!(decision.dispatches.len(), 1);
         let park = &decision.dispatches[0];
-        assert_eq!(park.spec.target.as_deref(), Some("M"));
+        assert_eq!(park.spec.target.as_ref().map(TaskBinding::place), Some("M"));
         assert_eq!(core.swap_blockers().parking, vec![robot]);
         core.confirm_dispatch(park.task_uuid, robot);
 
@@ -7863,7 +7889,10 @@ mod tests {
         let intent = &decision.dispatches[0];
         assert_eq!(intent.robot_id, robot);
         assert_eq!(intent.spec.task_type, "navigate");
-        assert_eq!(intent.spec.target.as_deref(), Some("B"));
+        assert_eq!(
+            intent.spec.target.as_ref().map(TaskBinding::place),
+            Some("B")
+        );
         // Route to the dock was planned + attached.
         let route = intent.spec.parameters.get("route").unwrap();
         assert_eq!(route, &serde_json::json!(["A", "M", "B"]));
@@ -7975,7 +8004,14 @@ mod tests {
         assert_eq!(d1.allocations, 0, "charging robot must not take a mission");
         assert_eq!(d1.dispatches.len(), 1);
         assert_eq!(d1.dispatches[0].spec.task_type, "navigate");
-        assert_eq!(d1.dispatches[0].spec.target.as_deref(), Some("B")); // the dock, not "A"
+        assert_eq!(
+            d1.dispatches[0]
+                .spec
+                .target
+                .as_ref()
+                .map(TaskBinding::place),
+            Some("B")
+        ); // the dock, not "A"
     }
 
     #[test]
@@ -8607,7 +8643,7 @@ mod tests {
         assert_eq!(decision.dispatches.len(), 1, "the robot is sent on");
         let leg = &decision.dispatches[0];
         assert_eq!(leg.robot_id, carrier);
-        assert_eq!(leg.spec.target.as_deref(), Some(node));
+        assert_eq!(leg.spec.target.as_ref().map(TaskBinding::place), Some(node));
         let task_id = leg.task_uuid;
         core.confirm_dispatch(task_id, carrier);
         core.finish_tick();
@@ -9539,6 +9575,70 @@ mod tests {
         );
     }
 
+    /// A dispatch types its target against the world in force: the drive is
+    /// bound to the contact node, the act to the port and the equipment it
+    /// belongs to.
+    #[test]
+    fn a_dispatch_binds_the_drive_to_a_node_and_the_act_to_a_port() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut port = labelled_port("P-RACK", "Rack A");
+        port.equip_id = Some("EQ-1".to_owned());
+        let mut core = core_with_ports(&[port]);
+        steps_order(&mut core, "MES-PB", vec![(Pick, "P-RACK")]);
+
+        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+
+        let bound: Vec<Option<TaskBinding>> = core.missions()[0]
+            .dag()
+            .tasks()
+            .iter()
+            .map(|t| {
+                core.pending_task_spec(t.id().as_uuid())
+                    .and_then(|spec| spec.target)
+            })
+            .collect();
+        assert_eq!(
+            bound,
+            vec![
+                Some(TaskBinding::node("B")),
+                Some(TaskBinding::Port {
+                    equipment_id: Some("EQ-1".to_owned()),
+                    port: "P-RACK".to_owned(),
+                }),
+            ]
+        );
+    }
+
+    /// What kind of place an id names is a fact of the design: a port switched
+    /// off is still a port, a floor spot is a port with no equipment, and
+    /// anything else is taken as a node.
+    #[test]
+    fn a_place_is_bound_by_what_the_design_says_it_is() {
+        let graph = RouteGraph::from_nodes_and_links(vec![node("B", 20.0, 0.0)], &[]);
+        let mut off = labelled_port("P-OFF", "Off");
+        off.enabled = false;
+        off.equip_id = Some("EQ-1".to_owned());
+        let floor = labelled_port("P-FLOOR", "Floor");
+        let world = WorldContext::with_ports(graph, vec![], &[off, floor]);
+
+        assert_eq!(world.node_of("P-OFF"), "P-OFF", "not usable now");
+        assert_eq!(
+            world.binding_of("P-OFF"),
+            TaskBinding::Port {
+                equipment_id: Some("EQ-1".to_owned()),
+                port: "P-OFF".to_owned(),
+            }
+        );
+        assert_eq!(
+            world.binding_of("P-FLOOR"),
+            TaskBinding::Port {
+                equipment_id: None,
+                port: "P-FLOOR".to_owned(),
+            }
+        );
+        assert_eq!(world.binding_of("B"), TaskBinding::node("B"));
+    }
+
     /// A site that contracts on ids does not read labels.
     #[test]
     fn a_port_label_is_refused_under_id_naming() {
@@ -10010,8 +10110,8 @@ mod tests {
             .find(|d| d.robot_id == r2)
             .expect("AMR-2 dispatched");
         assert_eq!(d1.spec.task_type, "navigate");
-        assert_eq!(d1.spec.target.as_deref(), Some("SL"));
-        assert_eq!(d2.spec.target.as_deref(), Some("SR"));
+        assert_eq!(d1.spec.target.as_ref().map(TaskBinding::place), Some("SL"));
+        assert_eq!(d2.spec.target.as_ref().map(TaskBinding::place), Some("SR"));
     }
 
     /// A target parks and then **holds**: once it reaches the service point the

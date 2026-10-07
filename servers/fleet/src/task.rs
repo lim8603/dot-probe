@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use probe_fleet_interface::{CapabilityId, TaskSpec, capability};
+use probe_fleet_interface::{CapabilityId, TaskBinding, TaskSpec, capability};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -204,13 +204,15 @@ impl Task {
     /// Build the dispatch payload sent to a robot adapter. See ADR-001.
     ///
     /// The orchestration `Task` is the durable entity; [`TaskSpec`] is the
-    /// transport DTO derived from it at dispatch time.
+    /// transport DTO derived from it at dispatch time. `bind` types the target's
+    /// place id against the world in force now, so the binding and the rest of
+    /// what the dispatch resolves come from the same world. See ADR-085.
     #[must_use]
-    pub fn to_task_spec(&self) -> TaskSpec {
+    pub fn to_task_spec(&self, bind: impl FnOnce(&str) -> TaskBinding) -> TaskSpec {
         TaskSpec {
             task_id: self.id.as_uuid(),
             task_type: self.task_type.clone(),
-            target: self.target.clone(),
+            target: self.target.as_deref().map(bind),
             required_capabilities: self.required_capabilities.clone(),
             // The task does not know its mission; the dispatch path sets the mission
             // grouping, source, and upstream external id from the mission and order that
@@ -570,10 +572,10 @@ mod tests {
             .with_target("DOCK-1")
             .with_capability("docking")
             .with_param("slot", serde_json::json!(3));
-        let spec = task.to_task_spec();
+        let spec = task.to_task_spec(|place| TaskBinding::node(place));
         assert_eq!(spec.task_id, task.id().as_uuid());
         assert_eq!(spec.task_type, "dock");
-        assert_eq!(spec.target.as_deref(), Some("DOCK-1"));
+        assert_eq!(spec.target.as_ref().map(TaskBinding::place), Some("DOCK-1"));
         assert_eq!(spec.required_capabilities, task.required_capabilities());
         assert_eq!(spec.parameters["slot"], serde_json::json!(3));
     }

@@ -783,7 +783,9 @@ mod tests {
                 task.target(),
             );
             assert_eq!(
-                task.to_task_spec().parameters.get(HOST_EXTRA_KEY),
+                task.to_task_spec(|place| probe_fleet_interface::TaskBinding::node(place))
+                    .parameters
+                    .get(HOST_EXTRA_KEY),
                 Some(&extra),
             );
         }

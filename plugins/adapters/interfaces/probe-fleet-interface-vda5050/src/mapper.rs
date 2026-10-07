@@ -16,17 +16,17 @@ use crate::types::{
 /// Convert a [`TaskSpec`] into a [`Vda5050Order`].
 ///
 /// The order has two nodes joined by one edge: a placeholder `ORIGIN` node with no
-/// position, and the destination. The destination's node id is `TaskSpec.target`
-/// (or `TARGET-<first 8 chars of the task id>`), its position `target_x` /
+/// position, and the destination. The destination's node id is the id of the
+/// place `TaskSpec.target` binds (or `TARGET-<first 8 chars of the task id>`), its position `target_x` /
 /// `target_y` from `TaskSpec.parameters` (0 when absent). A task other than
 /// `navigate` becomes one hard-blocking action on the destination node. The order
 /// id is the task id.
 #[must_use]
 pub fn task_spec_to_order(task: &TaskSpec, header: Vda5050Header) -> Vda5050Order {
-    let target_node_id = task
-        .target
-        .clone()
-        .unwrap_or_else(|| format!("TARGET-{}", &task.task_id.to_string()[..8]));
+    let target_node_id = task.target.as_ref().map_or_else(
+        || format!("TARGET-{}", &task.task_id.to_string()[..8]),
+        |target| target.place().to_owned(),
+    );
 
     let target_x = task
         .parameters
@@ -391,6 +391,7 @@ pub fn action_state_to_task_event(
 mod tests {
     use super::*;
     use crate::types::{AgvPosition, BatteryState, Velocity};
+    use probe_fleet_interface::types::TaskBinding;
 
     fn sample_header() -> Vda5050Header {
         Vda5050Header::new(1, "2026-04-04T12:00:00.000Z", "Test", "SR-001")
@@ -438,7 +439,7 @@ mod tests {
     #[test]
     fn task_spec_to_order_navigate() {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate")
-            .with_target("NODE-A")
+            .with_target(TaskBinding::node("NODE-A"))
             .with_param("target_x", serde_json::json!(10.0))
             .with_param("target_y", serde_json::json!(20.0));
         let order = task_spec_to_order(&task, sample_header());
@@ -454,7 +455,7 @@ mod tests {
 
     #[test]
     fn task_spec_to_order_dock() {
-        let task = TaskSpec::new(Uuid::new_v4(), "dock").with_target("DOCK-01");
+        let task = TaskSpec::new(Uuid::new_v4(), "dock").with_target(TaskBinding::node("DOCK-01"));
         let order = task_spec_to_order(&task, sample_header());
         assert_eq!(order.nodes[1].actions.len(), 1);
         assert_eq!(order.nodes[1].actions[0].action_type, "dock");

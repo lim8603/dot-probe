@@ -3,6 +3,7 @@
 //! This crate is a WASM build target — keep dependencies `no_std`-compatible
 //! where possible.
 
+pub mod binding;
 pub mod cell_array;
 pub mod entity;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod world_pack;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
+pub use binding::TaskBinding;
 pub use cell_array::{Cell, CellArray, CellArrayError, CellMode};
 pub use entity::{
     DirectComm, Equipment, Port, PortDirection, PortOffset, ProtocolExecutor, REVERSE_LINK_SUFFIX,
