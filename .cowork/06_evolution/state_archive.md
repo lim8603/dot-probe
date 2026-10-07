@@ -63,6 +63,8 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #259 | 2026-10-07 | (Pulse) 리뷰 2026-10-06 003 R1 ~ R3(도킹 중 실패의 복귀 `away` · 재시도의 양쪽 짐 센서 `at_start` · 갈래 안 도킹 `dock_index(branch)`) · 갈래 경계 `Plan::pick_branch`(공통 단계가 맞으면 `when` 만) · merge = #258 | — | session_2026-10-07_002.md |
+| #258 | 2026-10-07 | 리뷰 2026-10-06 003 판정 · Pulse 반입 둘 · VSCode 권한 모드 · **TASK-199 S10 N1 ⑴ ~ ⑸**(본문 공유 타입 · `role` · `action` · `expect_off` · 시드 v2 · 월드팩 IR 의 핀된 본문 · 포트 `executor` · `comm_id` 16 바이트 · `pio_rf` / `pio_ir`) · 갈래 경계 정정 · 방향 불일치(Master) · 디자인 요청 36 · wasm 타깃 | 아래 「#258 하베스트 이관분」 | session_2026-10-07_001.md |
 | #257 | 2026-10-06 | (Pulse) 리뷰 2026-10-06 002 R1(전체 정지는 그 뒤의 사람 리셋만 푼다 · 브레이크 포함) · R2(가상 PLC 예비 충전 릴레이) · **규약 실행기 `core/probe-handshake`**(순수 동기 상태기계) · PIO 런타임 배선(`attach_pio` · 이재 중 끊김 → 정지) · 설비 흉내 응답기 `SimEquipment` · 알람 셋 · D12 이른 답 · D9 원인 「로봇 동작 실패」 · merge = #256 | — | session_2026-10-06_005.md |
 | #256 | 2026-10-06 | §7 커밋 · `pulse/pio-device` · `pulse/review-2026-10-06-002` merge 둘 · ADR-085 표준 대조 보강(D12 정정 · D13 `transfer` / `transfer_done` · D18 `expect_off` · D19 `role` · #257 이른 답 · D9 원인) · 리뷰 2026-10-06 002(REQ-041) 4 건 처리(R3 대역 설치본 소유 · R4 승격 잠금 순서 = 메인) · REQ-043 · N1 조사(결정 넷) | 아래 「끝난 다음 시작점 — #253 마감」 | session_2026-10-06_004.md |
 | #255 | 2026-10-06 | (Pulse) S10 설계 §7 로봇 쪽 절 · `PioPort` · 가상 PIO 장치 · 표준 대조(`expect_off` · `role` · `transfer_done`) · merge = #256 | — | session_2026-10-06_003.md |
@@ -5562,3 +5564,27 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 ### 끝난 다음 시작점 — #253 마감
 
 **▶ 다음 (#253 마감 · 2026-10-06)** — ⓪ **`pulse/pio-device` 반입**(2 커밋 · `start-warning` 위 — 이미 merge 됨) + Pulse 의 `TASK-199_S10_design.md` §7 커밋 확인 → 범위 게이트(장치 크레이트 = fmt · clippy 둘 · 로봇 서버 기본 끔 · Linux `probe-runtime` · `cargo test --workspace` · 메모리 `local-gates`) → 푸시(`[skip ci]`) → ① REQ-041 · REQ-042 리뷰 보고서 처리(Pulse 몫 = ㊷ ~ ㊿ · (51) ~ (56)) → ② **TASK-199 S10 N1 계약**(ADR-085 D1 ~ D17 — conduit `DispatchRequest` `target` · `equipment`(풀린 규약 · 도킹 목표 · 허용 오차) · 구조화된 실패 · 상태 보고 짐 센서 · 월드팩 `protocols` · 포트 규약 `executor` · 신호 `role` · 단계 `action` · 로봇 능력 `pio_rf` / `pio_ir`) → N2 Solution → N4 관제 → N5 시뮬레이션 한 경로(Pulse = N3 실행기 · §7) → ③ TASK-193 짝 설치본 id(§23 Q5) → M5 드릴 → R14 → 강제 승격 → 복구 → R9 · R17 · ④ TASK-197 A2(크래시 루프 되돌림 + 한 번의 죽음 보고) · TASK-199 S11. 세션 번호: Pulse #254 · #255 → 다음 메인 = **#256**(새 로그 전 그날 폴더와 Pulse 기록을 다시 본다 · Master 께 여쭐 질문은 Pulse 로그에 같은 질문이 이미 갔는지 먼저). e2e 는 빈 DB 로도 돈다(시드가 대역 설치본으로 데모 라이브를 만든다). 결정 상세 = session_2026-10-06_001.md.
+
+## #258 하베스트 이관분
+
+> project_state 최근 3 세션 규칙(R1)으로 #258 에 옮긴 원문.
+
+### 상태 칸 — #256
+
+| 상태 | **Green — #256(2026-10-06)**: §7 커밋 · Pulse merge 셋(PIO 장치 `a90ba65b` · 리뷰 002 R1 · R2 + 규약 실행기 `910931fc` · PIO 런타임 배선 + 설비 흉내 응답기 `9c29c40a`) · ADR-085 표준 대조 보강(D12 · D13 정정 · D18 · D19 · #257 이른 답 · D9 원인) · 리뷰 2026-10-06 002(REQ-041) 4 건 처리(메인 R3 `072f4afe` · R4 `2c45cbeb`). 게이트 = 워크스페이스 3,163(PIO merge 뒤) · Solution 505 + 경계 시험(R3 · R4 뒤) · 워크스페이스 3,180(`910931fc` 뒤) · `9c29c40a` 뒤 범위 게이트는 세션 로그. 리뷰 대기 = REQ-042 · REQ-043 |
+
+### 한 줄 상태 — #247
+
+**Build Phase — #247(2026-10-05) 마감: 리뷰 001 수정 · CI 멈춤 원인(tokio 워커를 막는 액터 호출 `bf31ae93`) · CI 잡 기한 · Pulse TASK-199 S9 · 정지 상태 감사 · 리뷰 2026-10-05 001 수정(R1 · R2 `c454844b` + Pulse R3 ~ R8) merge. 다음 = P7 merge + 리뷰 002 R1 · R2(준비됨). Master 결정: R4 = 패치 안 함(B94) · TPM 끔은 필수 아님(측정으로) · 필드 세트 확인 기한 200 ms · CI 강화 제안 기각 · 정기 전 CI 앞당김 금지(10/16 → 잔여 부족으로 11/1).**
+
+### 현재 작업 스트림 — #245
+
+- **#245** — 브리핑 → 리뷰 006 검증(분석 에이전트 넷 · 6 건 모두 실결함) + 다음 작업 조사 → Master 질의응답(하나씩 · Q1 ~ Q9 · F1 ~ F5) → ADR-084 · ADR-068 Am.6 · ADR-048 Am.7 → R1 `9bb1c71c` · R4 `eea2c4aa` · `e087e9cd` · R5 `3b8e7703` · R2 · R3 · 업데이트 취소 `8ce6173a` · R6 · 낱말 `0d51d731` · 운영자 취소 `69ca7abe` · 처리 절 + REQ-035 `d5e873a7` · Pulse merge `db81d701` + REQ-034 `b84e402a`. 〔함정〕 에이전트가 `MIGRATION_COUNT` 를 올리지 않음 · 적용된 마이그레이션 주석을 고쳐 체크섬 불일치 · 운영자 취소 뒤 주문 결과를 단언하는 시험이 원래 없었다(509 그대로 통과). 상세 = session_2026-10-03_009.md.
+
+### 끝난 다음 시작점 — #256 마감
+
+**▶ 다음 (#256 마감 · 2026-10-06)** — ⓪ 리뷰 보고서 반입 확인(REQ-042 · REQ-043 — 오면 처리 · Pulse 몫은 Pulse 로그에서 옮긴다) → ① **TASK-199 S10 N1 계약**(ADR-085 · 조사 = session_2026-10-06_004.md §N1) — 커밋 단위 ⑴ `probe-world` `DirectComm.executor`(기본 `robot` 은 생략 직렬화 → 기존 월드팩 해시 그대로) + 규약 본문 공유 타입 ⑵ Solution 본문 계약(`role` · `action` · `expect_off` · 검증 · 이른 답 도움말) + `openapi.json` · `generated.ts` · `cloneStages` ⑶ 시드 **v2** 마이그레이션 `0099`(시스템 이재 · 적재 · 양방향 RF/IR 6 행 · v1 은 고치지 않는다 · `tests/protocols.rs:229` 갱신) ⑷ `PortProtocol.executor` → `world_ir.rs` `protocol_ref()` · 월드팩 `protocols` = **IR 안**(DB · `compute_hash` 그대로 · 옛 관제 호환) · `comm_id` ≤ 16 바이트 검증 ⑸ 능력 `pio_rf` / `pio_ir`(카탈로그 한 곳) ⑹ conduit proto(`target` · `equipment` · 구조화된 실패 · 짐 센서) + 포트 타입 = **한 커밋**(리터럴 약 50 곳) ⑺ `TaskBinding`(배치 id) — 도킹 허용 오차 기본 = 로봇 모델 `capability_params` · **B49 트리거 도래**(B50 과 함께) → N1 뒤 Pulse = 계약 타입 → `Plan` 변환 · 런타임 배선 → N2 Solution → N4 관제 → N5 시뮬레이션 한 경로 → ② TASK-193 짝 설치본 id(§23 Q5) → M5 드릴 → R14 → 강제 승격 → 복구 → R9 · R17 · ③ TASK-197 A2 · TASK-199 S11. 세션 번호: 다음 메인 = **#258**(Pulse #257 사용 · 새 로그 전 그날 폴더를 다시 본다). 열린 점 = `active_low` 규약의 「상대 없음 = 출력 0」(유선 PIO 때 · ADR-085 #257). 결정 상세 = session_2026-10-06_004.md.
+
+### AI 핸드오프 메모 — #247
+
+- **#247 (2026-10-05)** — 코드 `30642750` · `bd3dadb1` · `450a71d0` · `61a17353`(리뷰 001) · `bf31ae93`(액터 `off_worker`) · `48c71a64` · `55c45ec1`(CI 잡 기한 · 레그 단독) · `c454844b`(리뷰 2026-10-05 001 R1 · R2) · Pulse merge `052132b5` · `e0737499` · `72cd2573` · `81549d71` · `672320bb` · 기록 다수 · 마감 커밋. **미푸시 다수**(마지막 푸시 `90fa516f`). **남은 위험**: 리뷰 002 R1 · R2 미수정(위 다음 ②) · CI 10 월 잔여 ≈ 146(macOS 미확인 · 11/1 까지 로컬 게이트뿐) · e2e 미실행 · 관제 lib 시험 미종료의 원인은 `bf31ae93` 로 확인 · 수정(부하 5/96 → 0/96).

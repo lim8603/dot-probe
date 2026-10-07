@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-06 (#256) |
-| 참조 세션 로그 | session_2026-10-06_004.md (#256) · session_2026-10-06_001.md (#253) · session_2026-10-05_006.md (#252) · Pulse = session_2026-10-06_002 · 003 · 005.md (#254 · #255 · #257) |
+| 마지막 갱신일 | 2026-10-07 (#258) |
+| 참조 세션 로그 | session_2026-10-07_001.md (#258) · session_2026-10-06_004.md (#256) · session_2026-10-06_001.md (#253) · Pulse = session_2026-10-06_005 · 2026-10-07_002.md (#257 · #259) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · **S10 설계 승인(#253 · ADR-085)** · N3 PIO 장치 · 실행기 merge(#256) | S10 N1 계약(메인 · 커밋 단위 일곱 = project_state §다음 시작점) · N1 뒤 Pulse = `Plan` 변환 · 런타임 배선 · S11 |
+| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 설계 승인(ADR-085) · 실행기 merge · **N1 ⑴ ~ ⑸ Done(#258)** | N1 ⑹ conduit proto + 포트 타입 → ⑺ `TaskBinding` → REQ(메인) · Pulse = 계약 → `Plan` 변환(⑴ ~ ⑸ 로 시작 가능) · S11 |
 | TASK-134 · 135 | 교통 막힘 (RSK-013) | Planned — 보류 (#233 Master) | 관제 정책 논의(마일스톤 후보) · 일정에서 자리 확인 뒤 재논의 |
 | TASK-142 | VDA5050 3.0 어댑터 실기능 | Planned | #233 방향 = 3.0 이상만 · rumqttd 그대로 · 타사 로봇은 로봇 곁 중계 쪽으로 고민 · 기본 토픽형 `/tenants/{로봇}/{topic}` |
 | TASK-197 | 에이전트 = 수행자 · 표준 동작 · 얼림 (ADR-083) | In Progress (#230) — A0 `Exec` · A1 옛 주 DB 판정 → 감시자 Done(드릴 34/34 #230) | TASK-193 §22 · M5 · R9 뒤 A2 · A2-w · A3(T4 전) · A4 · A5 |
@@ -46,8 +46,8 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#256 마감)** — ⓪ REQ-042 · REQ-043 보고서 처리 → ① TASK-199 S10 N1 계약(ADR-085 · 커밋 단위 일곱 · B49 트리거 도래) → ② TASK-193 짝 설치본 id → M5. 다음 메인 = #258. 상세 = project_state §다음 시작점.
-- 디자인 회신 대기 없음(35 의 「실행 모드」 걷은 판 반입 #234) · 구현 몫 = 31 · 32 · 33 · 34 · 35 · 🧭 열셋 · 🧭 가상 주문.
+- **다음 세션(#258 마감)** — ⓪ Pulse 반입 확인 → ① TASK-199 S10 N1 ⑹ conduit proto + 포트 타입(한 커밋) → ② ⑺ `TaskBinding` → ③ REQ → ④ N2 · TASK-193 짝 설치본 id → M5. 다음 메인 = #260. 상세 = project_state §다음 시작점.
+- 디자인 회신 대기 = **요청 36**(#258 · Master 「동기화」 전) · 구현 몫 = 31 · 32 · 33 · 🧭 열셋 · 🧭 가상 주문(34 · 35 = 구현 완료 · 이관 대기).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
 - 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 · 버전 테스트는 테스트마다 따로 만든 DB(`ledger_versions.rs`).
@@ -59,8 +59,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-07_001.md](session_logs/session_2026-10-07_001.md) (#258) — 리뷰 003 판정 · Pulse 반입 둘 · N1 ⑴ ~ ⑸ · 갈래 경계 정정 · 방향 불일치(Master) · 디자인 요청 36 · VSCode 권한 모드
 - [session_2026-10-06_004.md](session_logs/session_2026-10-06_004.md) (#256) — §7 커밋 · Pulse merge 둘 · ADR-085 표준 대조 보강 · 리뷰 2026-10-06 002 처리(R3 · R4 메인) · REQ-043 · N1 조사
 - [session_2026-10-06_001.md](session_logs/session_2026-10-06_001.md) (#253) — 게이트 → 푸시 · TASK-193 e2e G2 + ADR-082 D10 · Pulse merge 넷 · 리뷰 2026-10-06 001 처리 · TASK-199 S10 설계 → ADR-085 · REQ-041 · REQ-042
-- [session_2026-10-05_006.md](session_logs/session_2026-10-05_006.md) (#252) — P7 · 배선 · 리뷰 003 · 가상 BMS merge · 리뷰 002 R1 · R2 · 리뷰 003 R5 · TASK-193 L11(복제 계약 · 화면) · 메모리 정리 · B97 ~ B99 · REQ-039 확장 · REQ-040
-- [session_2026-10-05_001.md](session_logs/session_2026-10-05_001.md) (#247) — 리뷰 001 처리 · CI 풀런 ≈ 990 소모 → 원인 `off_worker` · 잡 기한 · R4 = 패치 안 함(B94) · Pulse merge 다섯 · 리뷰 2026-10-05 001 처리 · 002 반입
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
