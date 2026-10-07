@@ -138,6 +138,40 @@ robot its own certificate (`probe-cert-issue --robot <id>`, repeatable). A robot
 that reaches for another robot's topic is disconnected by the broker, and the
 fleet log names the client and the topic.
 
+#### An equipment port end to end (ADR-085)
+
+A pick at a port where the robot runs the port's protocol needs a world that
+carries the protocol body, which only a promotion assembles, and a live solution
+needs a fleet install. `seed-protocol-port.ps1` prepares both over the Solution
+REST API of a running stack and is safe to run again; the demo solution is left
+alone.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotDriveMs 3000
+powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext
+```
+
+It signs in as the bootstrap `developer` seat (registering the stand-in fleet
+package needs the Developer role), and makes: a fleet install named after this
+host pointing at the local fleet; a robot model with `pio_rf` and the stand-in
+robot `CONDUIT-01` under it; a conveyor whose port `A1` runs the standard transfer
+protocol; a blank background with `N1` at the robot's start pose and `N2` at the
+port; and solution `dev-protocol-port`, promoted and started. Its start hands the
+world to the fleet, which swaps it in once the work restored from the order
+ledger has ended (about a minute). A fleet started later picks this solution at
+its handover, because the install carries this host's name. The script prints
+the order to send:
+
+```bash
+grpcurl -plaintext -import-path proto -proto order.proto -d '{"order_source":"MES","envelope":{"message_id":"<uuid>"},"source_zone_id":"pl-1-A1","dest_zone_id":"N1","payload_type":"pallet","steps":[{"kind":"STEP_PICK","target":"pl-1-A1"},{"kind":"STEP_DROP","target":"N1"}]}' 127.0.0.1:21061 probe.order.OrderService/SubmitOrder
+```
+
+`-NoPatrol` keeps `DEMO_PATROL` off the robot, `-RobotDriveMs` lets it finish a
+task with no handshake (a drive) after that many ms, and `-RobotEquipment` picks
+the simulated equipment at the port: `normal`, `stall:N` (never reaches step N),
+`error:N` (raises its error at step N) or `silent` (out of reach). With
+`-RobotEquipment error:4` the pick fails and the fleet holds the mission.
+
 > **Ephemeral-port note (ADR-057, F1 resolved #173):** every listener this stack
 > binds now sits below **every OS's** dynamic range — Linux `32768–60999`,
 > Windows/macOS `49152–65535` — so neither an outbound source-port steal

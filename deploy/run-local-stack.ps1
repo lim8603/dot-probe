@@ -59,6 +59,14 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm
 #
+# An equipment port end to end (ADR-085): -NoPatrol keeps DEMO_PATROL off the
+# robot, -RobotDriveMs lets the robot finish a task with no handshake (a drive)
+# after that many ms, and -RobotEquipment picks how the simulated equipment at a
+# port behaves (normal, stall:N, error:N, silent). deploy/seed-protocol-port.ps1
+# then prepares, promotes and starts the solution with the port.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotDriveMs 3000
+#
 # NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
 # 49152-65535 — Fleet gRPC 21061, order-sim 21071/21081/21091, Solution agent 27420
@@ -76,6 +84,9 @@ param(
     [switch]$ResetLedger, # full start only: empty the local dev order ledger (probe_fleet on probe-timescale) instead of restoring the previous run's orders
     [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + out-of-process robot, no order-sim
     [switch]$Alarm,       # (with -Conduit) raise a latched E-stop standing alarm on the robot
+    [switch]$NoPatrol,    # (with -Conduit) no DEMO_PATROL: the robot waits for orders
+    [int]$RobotDriveMs = 0,      # (with -Conduit) CONDUIT_ROBOT_DRIVE_MS: finish a task with no handshake after this many ms (0 = never)
+    [string]$RobotEquipment = "", # (with -Conduit) CONDUIT_ROBOT_EQUIPMENT: normal | stall:N | error:N | silent
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -88,6 +99,9 @@ $ErrorActionPreference = "Stop"
 # conduit-robot presents its own cert; the fleet reaches its broker in-process and
 # presents none. Pass -Conduit -Plaintext for the cert-free dev loop.
 if ($Alarm -and -not $Conduit) { Write-Host "-Alarm has no effect without -Conduit" -ForegroundColor Yellow }
+if (($NoPatrol -or $RobotDriveMs -gt 0 -or $RobotEquipment) -and -not $Conduit) {
+    Write-Host "-NoPatrol, -RobotDriveMs and -RobotEquipment have no effect without -Conduit" -ForegroundColor Yellow
+}
 if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
 
 # A fixed demo conduit robot: a stable id lets the fleet name it in
@@ -285,6 +299,8 @@ function Get-FleetEnv {
         $e["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
         $e["CONDUIT_MQTT_ROBOTS"] = $conduitRobotId
         $e["FLEET_STUB_ROBOTS"]   = "0"
+        # The robot waits for orders instead of patrolling, so an order reaches it.
+        if ($NoPatrol) { $e.Remove("DEMO_PATROL") }
     }
     return $e
 }
@@ -410,6 +426,8 @@ if ($Conduit) {
         }
     }
     if ($Alarm) { $robotEnv["CONDUIT_ROBOT_ALARM"] = "estop_activated|Emergency|E-stop latched|Manual" }
+    if ($RobotDriveMs -gt 0) { $robotEnv["CONDUIT_ROBOT_DRIVE_MS"] = "$RobotDriveMs" }
+    if ($RobotEquipment) { $robotEnv["CONDUIT_ROBOT_EQUIPMENT"] = $RobotEquipment }
     Launch "conduit-robot" (Join-Path $repo "target\debug\conduit-robot.exe") $robotEnv (Join-Path $runtime "conduit-robot.log") | Out-Null
 } else {
     # order-sim binds its own defaults (21071/21081/21091, all below the ephemeral
