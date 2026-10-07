@@ -1,0 +1,80 @@
+//! A dispatch's work at an equipment port, in the executor's terms and back.
+//!
+//! The Fleet hands the robot an [`EquipmentStep`] and reads a failed handshake as a
+//! [`HandshakeFailure`]. Whatever runs the executor, the robot server or a
+//! simulated robot, goes through these two functions, so both read the dispatch
+//! and word the failure the same way. See ADR-085.
+
+use probe_fleet_interface::equipment::{
+    EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
+    TransferPhase,
+};
+use probe_world::protocol::PinnedProtocol;
+
+use crate::convert::ConvertError;
+use crate::executor::{Cause, Failure, Payload, Phase};
+use crate::plan::{Direction, Plan};
+
+impl From<TransferDirection> for Direction {
+    fn from(direction: TransferDirection) -> Self {
+        match direction {
+            TransferDirection::Receive => Self::Receive,
+            TransferDirection::Deliver => Self::Deliver,
+        }
+    }
+}
+
+/// The plan for `step`, or `None` when the robot runs no handshake at the port:
+/// the port has no protocol, or the Fleet runs it.
+///
+/// # Errors
+/// [`ConvertError`] when the protocol cannot run; the robot refuses the task at
+/// the contact node, before anything has moved.
+pub fn plan_for(step: &EquipmentStep) -> Result<Option<Plan>, ConvertError> {
+    step.protocol
+        .as_ref()
+        .map(|protocol| {
+            Plan::from_protocol(
+                protocol,
+                step.comm_id.as_deref(),
+                step.direction.into(),
+                step.retries,
+            )
+        })
+        .transpose()
+}
+
+/// `failure` as the Fleet reads it.
+///
+/// The executor numbers branches in the order of `protocol`'s body, which is the
+/// order [`Plan::from_protocol`] builds them in; the report names the branch by
+/// its key instead, which stays put when an author reorders branches.
+#[must_use]
+pub fn report(failure: &Failure, protocol: &PinnedProtocol) -> HandshakeFailure {
+    HandshakeFailure {
+        phase: match failure.phase {
+            Phase::Before => TransferPhase::Before,
+            Phase::During => TransferPhase::During,
+            Phase::After => TransferPhase::After,
+        },
+        stage: u32::from(failure.step),
+        branch: failure
+            .branch
+            .and_then(|i| protocol.body.branches.get(usize::from(i)))
+            .map(|branch| branch.key.clone()),
+        cause: Some(match failure.cause {
+            Cause::NoSignal => HandshakeCause::NoSignal,
+            Cause::EquipmentDelay => HandshakeCause::EquipmentDelay,
+            Cause::PoseTolerance => HandshakeCause::PoseTolerance,
+            Cause::Interlock => HandshakeCause::Interlock,
+            Cause::RobotAction => HandshakeCause::RobotAction,
+            Cause::DirectionMismatch => HandshakeCause::DirectionMismatch,
+        }),
+        retries_used: failure.retries_used,
+        payload: match failure.payload {
+            Payload::Robot => PayloadHolder::Robot,
+            Payload::Equipment => PayloadHolder::Equipment,
+            Payload::Unknown => PayloadHolder::Unknown,
+        },
+    }
+}

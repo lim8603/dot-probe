@@ -9,7 +9,13 @@ use probe_device::pio::PioAddressError;
 use probe_device::{PioAddress, PioLink, PioPeer, PioSample};
 use probe_world::protocol::{PinnedProtocol, ProtocolBody, SignalRole};
 
+use probe_fleet_interface::equipment::{
+    DockPose, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
+    TransferPhase,
+};
+
 use crate::convert::ConvertError;
+use crate::dispatch;
 use crate::executor::{
     ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order, Outputs, Payload,
     Phase, Progress, Report, TransferCommand,
@@ -1322,4 +1328,85 @@ fn a_protocol_that_cannot_run_is_refused_before_the_handshake() {
         plan(&load_only, "IR", None),
         Err(ConvertError::Plan(PlanError::NoBranchForDirection))
     );
+}
+
+// ── From a dispatch and back ───────────────────────────────────────────
+
+fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection) -> EquipmentStep {
+    EquipmentStep {
+        equipment_id: "eq-7".into(),
+        port: "p-1".into(),
+        contact_node: "n-12".into(),
+        level: None,
+        dock_pose: DockPose {
+            x: 1.0,
+            y: 2.0,
+            theta: 0.0,
+        },
+        dock_tolerance: None,
+        direction,
+        protocol,
+        comm_id: Some("STK02A".into()),
+        retries: 1,
+    }
+}
+
+#[test]
+fn a_dispatch_gives_the_plan_or_no_handshake() {
+    let [_, _, both] = seeded_bodies();
+    let step = equipment_step(None, TransferDirection::Receive);
+    assert_eq!(
+        dispatch::plan_for(&step),
+        Ok(None),
+        "the port runs no handshake"
+    );
+
+    for (direction, wire) in [
+        (Direction::Receive, TransferDirection::Receive),
+        (Direction::Deliver, TransferDirection::Deliver),
+    ] {
+        let step = equipment_step(Some(pinned(both.clone(), "RF")), wire);
+        assert_eq!(
+            dispatch::plan_for(&step),
+            Ok(Some(radio_plan(&both, direction, 1).unwrap()))
+        );
+    }
+}
+
+#[test]
+fn a_failure_is_reported_with_the_branchs_key() {
+    let [transfer, _, both] = seeded_bodies();
+    let mismatch = Failure {
+        phase: Phase::Before,
+        step: 1,
+        branch: Some(1),
+        cause: Cause::DirectionMismatch,
+        retries_used: 0,
+        payload: Payload::Robot,
+    };
+    assert_eq!(
+        dispatch::report(&mismatch, &pinned(both, "RF")),
+        HandshakeFailure {
+            phase: TransferPhase::Before,
+            stage: 1,
+            branch: Some("transfer".into()),
+            cause: Some(HandshakeCause::DirectionMismatch),
+            retries_used: 0,
+            payload: PayloadHolder::Robot,
+        }
+    );
+
+    let fault = Failure {
+        phase: Phase::During,
+        step: 6,
+        branch: None,
+        cause: Cause::NoSignal,
+        retries_used: 1,
+        payload: Payload::Unknown,
+    };
+    let reported = dispatch::report(&fault, &pinned(transfer, "RF"));
+    assert_eq!(reported.phase, TransferPhase::During);
+    assert_eq!(reported.branch, None);
+    assert_eq!(reported.cause, Some(HandshakeCause::NoSignal));
+    assert_eq!(reported.payload, PayloadHolder::Unknown);
 }
