@@ -294,7 +294,8 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
             let Some(action) = action else { continue };
             if last.is_some_and(|l| l >= action) {
                 return Err(validation(format!(
-                    "{at}.action: a run does each of dock, transfer, transfer_done and                      undock at most once and in that order"
+                    "{at}.action: a run does each of dock, transfer, transfer_done and \
+                     undock at most once and in that order"
                 )));
             }
             if action == StageAction::TransferDone && last.is_none_or(|l| l < StageAction::Transfer)
@@ -378,7 +379,8 @@ fn validate_branches(
             .find(|n| !branch.stages[0].expect.contains(n))
         {
             return Err(validation(format!(
-                "{path}.stages[0].expect must include {name} — the branch is picked on                  the answer its first stage expects"
+                "{path}.stages[0].expect must include {name} — the branch is picked on \
+                 the answer its first stage expects"
             )));
         }
         validate_stages(
