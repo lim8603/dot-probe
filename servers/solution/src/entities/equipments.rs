@@ -22,6 +22,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use probe_world::ProtocolExecutor;
+
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -127,6 +129,11 @@ const fn enabled_by_default() -> bool {
 /// form (serde's default `PascalCase`), the same three the overlay validates.
 pub const PORT_DIRECTIONS: [&str; 3] = ["In", "Out", "Both"];
 
+/// The longest communication ID a port may carry: a robot's PIO module names
+/// its peer with an address of at most 16 bytes, so a longer ID could never
+/// be dialled.
+pub const COMM_ID_MAX_BYTES: usize = 16;
+
 /// Where a port sits on its equipment, in mm from the equipment's origin — the
 /// same shape the World IR carries (`probe_world::PortOffset`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -149,6 +156,10 @@ pub struct PortProtocol {
     /// failure point; empty = the protocol's own timeouts.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub timeout_overrides: BTreeMap<u32, u32>,
+    /// Who runs the handshake at this port: the robot (default, never written)
+    /// or the Fleet. See ADR-085.
+    #[serde(default, skip_serializing_if = "ProtocolExecutor::is_robot")]
+    pub executor: ProtocolExecutor,
 }
 
 /// The type's cell array, one port per cell — the list a new unit starts with.
@@ -300,6 +311,15 @@ fn validate_ports(ports: &[EquipmentPort]) -> Result<(), ApiError> {
         if port.comm_id.as_deref().is_some_and(|c| c.trim().is_empty()) {
             return Err(ApiError::Validation(format!(
                 "ports[{i}].comm_id must be a non-empty string or absent"
+            )));
+        }
+        if port
+            .comm_id
+            .as_deref()
+            .is_some_and(|c| c.len() > COMM_ID_MAX_BYTES)
+        {
+            return Err(ApiError::Validation(format!(
+                "ports[{i}].comm_id holds at most {COMM_ID_MAX_BYTES} bytes"
             )));
         }
         // Catch a typo at save time; an absent direction reads as `Both`.
@@ -708,4 +728,31 @@ async fn delete(
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The robot runs a port's handshake unless the port says the Fleet does, and
+    /// the default is never written, so units saved before the field read and
+    /// write the same JSON. See ADR-085.
+    #[test]
+    fn a_port_protocol_writes_its_executor_only_when_it_is_the_fleet() {
+        let id = Uuid::nil();
+        let robot: PortProtocol =
+            serde_json::from_value(serde_json::json!({ "protocol_id": id })).unwrap();
+        assert_eq!(robot.executor, ProtocolExecutor::Robot);
+        assert!(
+            serde_json::to_value(&robot)
+                .unwrap()
+                .get("executor")
+                .is_none()
+        );
+
+        let fleet: PortProtocol =
+            serde_json::from_value(serde_json::json!({ "protocol_id": id, "executor": "fleet" }))
+                .unwrap();
+        assert_eq!(serde_json::to_value(&fleet).unwrap()["executor"], "fleet");
+    }
 }

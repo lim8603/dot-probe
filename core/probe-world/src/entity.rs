@@ -76,6 +76,7 @@ pub struct DirectComm {
 
 /// Who runs a port's handshake. See ADR-085.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum ProtocolExecutor {
     /// The robot talks to the equipment over its own PIO module and runs the

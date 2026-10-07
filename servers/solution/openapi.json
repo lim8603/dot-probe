@@ -2513,6 +2513,10 @@
           "protocol_id"
         ],
         "properties": {
+          "executor": {
+            "$ref": "#/components/schemas/ProtocolExecutor",
+            "description": "Who runs the handshake at this port: the robot (default, never written)\nor the Fleet. See ADR-085."
+          },
           "protocol_id": {
             "type": "string",
             "format": "uuid",
@@ -2731,6 +2735,14 @@
             "description": "Stages every run passes through. On a one-way protocol this is the\nwhole handshake; on a bidirectional one it is the shared opening."
           }
         }
+      },
+      "ProtocolExecutor": {
+        "type": "string",
+        "description": "Who runs a port's handshake. See ADR-085.",
+        "enum": [
+          "robot",
+          "fleet"
+        ]
       },
       "ProtocolReference": {
         "type": "object",

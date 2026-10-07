@@ -23,7 +23,7 @@
 //! disabled port without a node is dropped from the IR: the type cannot express
 //! it and nothing may route to it anyway.
 
-use probe_world::{WorldModel, WorldPack, WorldPackManifest};
+use probe_world::{PinnedProtocol, WorldModel, WorldPack, WorldPackManifest};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -76,11 +76,17 @@ const IDS_SHOWN: usize = 5;
 ///
 /// The gate detail: a non-object overlay, a placement whose unit is gone, an
 /// enabled port without a contact node, an enabled RF port without a
-/// communication ID, or a World IR the shared crate refuses to validate.
+/// communication ID, a port whose protocol has no pinned body in `protocols`,
+/// or a World IR the shared crate refuses to validate.
+///
+/// `protocols` are the versions this promotion pins. They travel inside the IR,
+/// so the Fleet runs the body the solution was promoted with and a rollback
+/// restores it with the pack. See ADR-085.
 pub fn assemble(
     background: &Background,
     overlay: &Value,
     units: &[UnitFact],
+    protocols: &[PinnedProtocol],
 ) -> Result<Assembled, String> {
     let obj = overlay
         .as_object()
@@ -88,15 +94,22 @@ pub fn assemble(
     let zones = zones_of(obj);
     let equipments = equipments_of(obj, units)?;
     let ports = ports_of(obj)?;
+    let pinned = protocols_of(&ports, protocols)?;
     let route_nodes = pass_through(obj, "nodes", &NODE_KEYS);
     let route_links = pass_through(obj, "links", &LINK_KEYS);
 
-    let world_ir = json!({
+    let mut world_ir = json!({
         "geometry": { "structures": [], "obstacles": [], "walkable_areas": [] },
         "semantic": { "zones": zones, "equipments": equipments, "ports": ports },
         "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
         "navigation": { "route_nodes": route_nodes, "route_links": route_links },
     });
+    // Written only when a port runs a protocol, so a pack without one hashes as
+    // it did before protocols travelled.
+    if !pinned.is_empty() {
+        world_ir["protocols"] =
+            serde_json::to_value(&pinned).map_err(|e| format!("protocol serialization: {e}"))?;
+    }
     // `serde_json::Value` objects are sorted-key maps, so `to_string` is the
     // canonical form the hash keys on.
     let world_ir_json = world_ir.to_string();
@@ -265,11 +278,11 @@ fn equipments_of(obj: &Map<String, Value>, units: &[UnitFact]) -> Result<Vec<Val
     }
 }
 
-/// The protocol reference as the IR carries it: `protocol_id` and
-/// `timeout_overrides`, nothing else (the body is pinned by version, never
-/// copied). The facts a read fills in (`protocol_name`, `protocol_medium`, ...)
-/// are stripped here: leaving them in would move the pack hash whenever someone
-/// renames a protocol. See ADR-063.
+/// The protocol reference as the IR carries it: `protocol_id`,
+/// `timeout_overrides` and a non-default `executor`, nothing else (the body
+/// travels once, in the IR's `protocols`). The facts a read fills in
+/// (`protocol_name`, `protocol_medium`, ...) are stripped here: leaving them in
+/// would move the pack hash whenever someone renames a protocol. See ADR-063.
 fn protocol_ref(port: &Value) -> Option<Value> {
     let dc = port.get("direct_comm")?.as_object()?;
     let mut out = Map::new();
@@ -277,7 +290,54 @@ fn protocol_ref(port: &Value) -> Option<Value> {
     if let Some(overrides) = dc.get("timeout_overrides").filter(|v| !v.is_null()) {
         out.insert("timeout_overrides".into(), overrides.clone());
     }
+    // The robot is the default and is never written, as `DirectComm` writes it.
+    if let Some(executor) = dc
+        .get("executor")
+        .filter(|v| v.as_str().is_some_and(|e| e != "robot"))
+    {
+        out.insert("executor".into(), executor.clone());
+    }
     Some(Value::Object(out))
+}
+
+/// The pinned versions the IR's ports reference, sorted by id so the pack hash
+/// does not depend on the order the pins were read in. Every port that names a
+/// protocol needs its body, a switched-off one too: a live override can switch
+/// it on without a new pack.
+fn protocols_of(
+    ports: &[Value],
+    protocols: &[PinnedProtocol],
+) -> Result<Vec<PinnedProtocol>, String> {
+    let mut missing = Vec::new();
+    let mut out: Vec<PinnedProtocol> = Vec::new();
+    for port in ports {
+        let Some(id) = port
+            .get("direct_comm")
+            .and_then(|dc| dc.get("protocol_id"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        match protocols.iter().find(|p| p.id == id) {
+            Some(pin) if !out.iter().any(|p| p.id == id) => out.push(pin.clone()),
+            Some(_) => {}
+            None => missing.push(
+                port.get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+                    .to_owned(),
+            ),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "규약 본문이 핀되지 않은 포트 {}: {}",
+            missing.len(),
+            summarise(&missing)
+        ));
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(out)
 }
 
 /// Ports -> IR ports, enforcing the two per-port gate rules.
@@ -484,10 +544,20 @@ mod tests {
         })
     }
 
+    fn pinned(id: &str) -> PinnedProtocol {
+        PinnedProtocol::new(
+            id.into(),
+            2,
+            "RF".into(),
+            false,
+            probe_world::ProtocolBody::default(),
+        )
+    }
+
     #[test]
     fn assembles_a_valid_ir_and_a_stable_hash() {
-        let a = assemble(&background(), &overlay(), &[unit()]).unwrap();
-        let b = assemble(&background(), &overlay(), &[unit()]).unwrap();
+        let a = assemble(&background(), &overlay(), &[unit()], &[]).unwrap();
+        let b = assemble(&background(), &overlay(), &[unit()], &[]).unwrap();
         assert_eq!(a.hash, b.hash);
         assert_eq!(a.hash.len(), 64);
         let zone = &a.world_ir["semantic"]["zones"][0];
@@ -507,11 +577,11 @@ mod tests {
 
     #[test]
     fn another_background_version_is_another_hash() {
-        let a = assemble(&background(), &overlay(), &[unit()]).unwrap();
+        let a = assemble(&background(), &overlay(), &[unit()], &[]).unwrap();
         let mut other = background();
         other.version_no = 4;
         other.content_hash = "def".into();
-        let b = assemble(&other, &overlay(), &[unit()]).unwrap();
+        let b = assemble(&other, &overlay(), &[unit()], &[]).unwrap();
         assert_ne!(a.hash, b.hash);
     }
 
@@ -519,7 +589,7 @@ mod tests {
     fn an_enabled_port_without_a_node_fails_the_gate() {
         let mut ov = overlay();
         ov["ports"] = json!([{ "id": "p-tray", "equip_id": "pl-1" }]);
-        let err = assemble(&background(), &ov, &[unit()]).unwrap_err();
+        let err = assemble(&background(), &ov, &[unit()], &[]).unwrap_err();
         assert!(err.contains("접점 없는 포트 1"), "{err}");
         assert!(err.contains("p-tray"), "{err}");
     }
@@ -532,21 +602,22 @@ mod tests {
         let mut ov = overlay();
         ov["ports"] = json!([{ "id": "p-tray", "equip_id": "pl-1", "equipment_enabled": false }]);
         assert!(
-            assemble(&background(), &ov, &[unit()]).is_ok(),
+            assemble(&background(), &ov, &[unit()], &[]).is_ok(),
             "a switched-off port needs no node"
         );
 
         ov["ports"] = json!([{ "id": "p-tray", "equip_id": "pl-1",
                                "equipment_enabled": false, "enabled": true }]);
-        let err = assemble(&background(), &ov, &[unit()]).unwrap_err();
+        let err = assemble(&background(), &ov, &[unit()], &[]).unwrap_err();
         assert!(err.contains("접점 없는 포트 1"), "{err}");
 
         // The one value the IR carries is the effective one, and the derived key does
         // not travel.
         ov["ports"] = json!([{ "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
                                "equipment_enabled": true, "enabled": false }]);
-        let port =
-            &assemble(&background(), &ov, &[unit()]).unwrap().world_ir["semantic"]["ports"][0];
+        let port = &assemble(&background(), &ov, &[unit()], &[])
+            .unwrap()
+            .world_ir["semantic"]["ports"][0];
         assert_eq!(port["enabled"], false, "{port}");
         assert!(port.get("equipment_enabled").is_none(), "{port}");
     }
@@ -570,12 +641,18 @@ mod tests {
             ov
         };
 
-        let err = assemble(&background(), &rf(json!({})), &[unit()]).unwrap_err();
+        let err = assemble(&background(), &rf(json!({})), &[unit()], &[]).unwrap_err();
         assert!(err.contains("통신 ID 없는 RF 포트 1"), "{err}");
         assert!(err.contains("pl-1-A1"), "{err}");
 
         assert!(
-            assemble(&background(), &rf(json!({ "enabled": false })), &[unit()]).is_ok(),
+            assemble(
+                &background(),
+                &rf(json!({ "enabled": false })),
+                &[unit()],
+                &[pinned("p-1")]
+            )
+            .is_ok(),
             "a switched-off port is not on the air"
         );
 
@@ -583,6 +660,7 @@ mod tests {
             &background(),
             &rf(json!({ "comm_id": "STK02-A" })),
             &[unit()],
+            &[pinned("p-1")],
         )
         .unwrap();
         let dc = &ok.world_ir["semantic"]["ports"][0]["direct_comm"];
@@ -596,7 +674,55 @@ mod tests {
         // An IR protocol addresses by line of sight, so no comm ID is needed.
         let mut ov = rf(json!({}));
         ov["ports"][0]["direct_comm"]["protocol_medium"] = json!("IR");
-        assert!(assemble(&background(), &ov, &[unit()]).is_ok());
+        assert!(assemble(&background(), &ov, &[unit()], &[pinned("p-1")]).is_ok());
+    }
+
+    /// A port's protocol travels with its pinned body, once however many ports run
+    /// it; a port whose protocol has no body fails the gate; a pack without
+    /// protocols writes no key, so its hash is what it was. See ADR-085.
+    #[test]
+    fn pinned_bodies_travel_in_the_ir_and_a_missing_one_fails_the_gate() {
+        let mut ov = overlay();
+        ov["ports"] = json!([
+            { "id": "A", "node_id": "N1", "equip_id": "pl-1", "comm_id": "STK02-A",
+              "direct_comm": { "protocol_id": "p-1" } },
+            { "id": "B", "node_id": "N1", "equip_id": "pl-1", "comm_id": "STK02-B", "level": 1,
+              "direct_comm": { "protocol_id": "p-1", "executor": "fleet" } },
+            { "id": "C", "node_id": "N1", "equip_id": "pl-1", "comm_id": "STK02-C", "level": 2,
+              "direct_comm": { "protocol_id": "p-1", "executor": "robot" } }
+        ]);
+        let ir = assemble(
+            &background(),
+            &ov,
+            &[unit()],
+            &[pinned("p-1"), pinned("p-9")],
+        )
+        .unwrap()
+        .world_ir;
+        let protocols = ir["protocols"].as_array().unwrap();
+        assert_eq!(protocols.len(), 1, "only what a port runs, once");
+        assert_eq!(protocols[0]["id"], "p-1");
+        assert_eq!(protocols[0]["version"], 2);
+        assert_eq!(protocols[0]["digest"].as_str().unwrap().len(), 64);
+        let ports = ir["semantic"]["ports"].as_array().unwrap();
+        assert!(ports[0]["direct_comm"].get("executor").is_none());
+        assert_eq!(ports[1]["direct_comm"]["executor"], "fleet");
+        assert!(
+            ports[2]["direct_comm"].get("executor").is_none(),
+            "the default is never written"
+        );
+
+        let err = assemble(&background(), &ov, &[unit()], &[pinned("p-9")]).unwrap_err();
+        assert!(err.contains("규약 본문이 핀되지 않은 포트 3"), "{err}");
+
+        let plain = assemble(&background(), &overlay(), &[unit()], &[pinned("p-1")]).unwrap();
+        assert!(plain.world_ir.get("protocols").is_none());
+        assert_eq!(
+            plain.hash,
+            assemble(&background(), &overlay(), &[unit()], &[])
+                .unwrap()
+                .hash
+        );
     }
 
     /// The offset travels into the pack: it is a fact of the machine, and a robot
@@ -606,8 +732,9 @@ mod tests {
         let mut ov = overlay();
         ov["ports"] = json!([{ "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
                                "offset": { "x": 250, "y": 0, "z": 1200 } }]);
-        let port =
-            &assemble(&background(), &ov, &[unit()]).unwrap().world_ir["semantic"]["ports"][0];
+        let port = &assemble(&background(), &ov, &[unit()], &[])
+            .unwrap()
+            .world_ir["semantic"]["ports"][0];
         assert_eq!(
             port["offset"],
             json!({ "x": 250, "y": 0, "z": 1200 }),
@@ -619,7 +746,7 @@ mod tests {
     fn a_disabled_port_without_a_node_is_dropped_not_fatal() {
         let mut ov = overlay();
         ov["ports"] = json!([{ "id": "p-off", "equip_id": "pl-1", "enabled": false }]);
-        let a = assemble(&background(), &ov, &[unit()]).unwrap();
+        let a = assemble(&background(), &ov, &[unit()], &[]).unwrap();
         assert!(
             a.world_ir["semantic"]["ports"]
                 .as_array()
@@ -630,7 +757,7 @@ mod tests {
 
     #[test]
     fn a_placement_whose_unit_is_gone_fails_the_gate() {
-        let err = assemble(&background(), &overlay(), &[]).unwrap_err();
+        let err = assemble(&background(), &overlay(), &[], &[]).unwrap_err();
         assert!(err.contains("pl-1"), "{err}");
     }
 
@@ -638,7 +765,7 @@ mod tests {
     fn ir_validation_errors_surface_as_the_detail() {
         let mut ov = overlay();
         ov["links"] = json!([{ "id": "L1", "from": "N1", "to": "ghost" }]);
-        let err = assemble(&background(), &ov, &[unit()]).unwrap_err();
+        let err = assemble(&background(), &ov, &[unit()], &[]).unwrap_err();
         assert!(err.starts_with("월드 IR 조립 실패"), "{err}");
     }
 
@@ -652,7 +779,9 @@ mod tests {
             { "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1", "label": "inbound" },
             { "id": "pl-1-A2", "node_id": "N1", "equip_id": "pl-1", "label": "outbound" }
         ]);
-        let ir = assemble(&background(), &ran, &[unit()]).unwrap().world_ir;
+        let ir = assemble(&background(), &ran, &[unit()], &[])
+            .unwrap()
+            .world_ir;
 
         let mut today = ran.clone();
         today["ports"][0]["protocol_name"] = json!("display only");

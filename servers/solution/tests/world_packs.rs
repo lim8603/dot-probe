@@ -351,7 +351,7 @@ async fn a_stored_pack_comes_back_as_the_pack_it_hashed() {
         ],
         "links": [ { "id": "L1", "from": "N1", "to": "N2" } ]
     });
-    let assembled = world_ir::assemble(&background, &overlay, &[]).expect("assembles");
+    let assembled = world_ir::assemble(&background, &overlay, &[], &[]).expect("assembles");
     let hash = world_packs::store(&fx.pool, map_id, &assembled)
         .await
         .expect("stored");

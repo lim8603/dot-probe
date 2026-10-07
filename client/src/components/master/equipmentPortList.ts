@@ -86,3 +86,23 @@ export function portsOf(raw: unknown): EquipmentPort[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((p): p is EquipmentPort => typeof p === 'object' && p !== null && typeof (p as EquipmentPort).id === 'string');
 }
+
+/**
+ * The port's protocol after picking `protocolId` (empty = none). A new protocol changes what stage
+ * indices mean, so set timeouts are cleared; who runs the handshake follows from the equipment, not
+ * the protocol, so it stays.
+ */
+export function pickProtocol(value: PortProtocol | null | undefined, protocolId: string): PortProtocol | null {
+  if (!protocolId) return null;
+  return { protocol_id: protocolId, ...(value?.executor ? { executor: value.executor } : {}) };
+}
+
+/**
+ * The port's protocol with `overrides` as its stage timeouts (empty = none). Rebuilt from the
+ * value, so a key the timeout rows do not edit survives the save.
+ */
+export function withStageTimeouts(value: PortProtocol, overrides: Record<string, number>): PortProtocol {
+  const next: PortProtocol = { ...value };
+  delete next.timeout_overrides;
+  return Object.keys(overrides).length ? { ...next, timeout_overrides: overrides } : next;
+}

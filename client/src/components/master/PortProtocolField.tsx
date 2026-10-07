@@ -3,7 +3,7 @@ import { alpha } from '@mui/material/styles';
 import { useTranslation } from 'react-i18next';
 
 import { type components } from '../../api/types';
-import { type PortProtocol, stageTimeouts } from './equipmentPortList';
+import { type PortProtocol, pickProtocol, stageTimeouts, withStageTimeouts } from './equipmentPortList';
 import { fs } from '../../theme/tokens';
 import { unitAdornment } from './withUnit';
 
@@ -36,10 +36,7 @@ export default function PortProtocolField({
   const rows = stageTimeouts(protocol?.body.stages ?? [], overrides);
   const setCount = rows.filter((row) => row.current !== undefined).length;
 
-  const pick = (protocolId: string) => {
-    // A new protocol changes what stage indices mean, so set timeouts are cleared.
-    onChange(protocolId ? { protocol_id: protocolId } : null);
-  };
+  const pick = (protocolId: string) => onChange(pickProtocol(value, protocolId));
 
   const setStageTimeout = (index: number, raw: string) => {
     if (!value) return;
@@ -47,10 +44,7 @@ export default function PortProtocolField({
     const seconds = Number(raw);
     if (!raw.trim() || !Number.isFinite(seconds) || seconds < 1) delete next[String(index)];
     else next[String(index)] = Math.floor(seconds);
-    onChange({
-      protocol_id: value.protocol_id,
-      ...(Object.keys(next).length ? { timeout_overrides: next } : {}),
-    });
+    onChange(withStageTimeouts(value, next));
   };
 
   const tail = (p: Protocol) =>

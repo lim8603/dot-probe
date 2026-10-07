@@ -1293,6 +1293,11 @@ export interface components {
          */
         PortProtocol: {
             /**
+             * @description Who runs the handshake at this port: the robot (default, never written)
+             *     or the Fleet. See ADR-085.
+             */
+            executor?: components["schemas"]["ProtocolExecutor"];
+            /**
              * Format: uuid
              * @description `protocols.id` of the master data. The body is never copied here; a
              *     promotion pins it by version (ADR-063).
@@ -1390,6 +1395,11 @@ export interface components {
              */
             stages: components["schemas"]["Stage"][];
         };
+        /**
+         * @description Who runs a port's handshake. See ADR-085.
+         * @enum {string}
+         */
+        ProtocolExecutor: "robot" | "fleet";
         /** @description One solution that references a protocol — `GET /protocols/{id}/pins`. */
         ProtocolReference: {
             /** @description `draft` | `live` | `retired`. */

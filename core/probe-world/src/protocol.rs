@@ -157,3 +157,111 @@ pub struct ProtocolBody {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<Branch>,
 }
+
+/// A protocol version as promotion pinned it, carried in the world IR so the
+/// Fleet runs exactly the body the solution went live with. See ADR-085.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedProtocol {
+    /// `protocols.id` of the Solution master data, as ports reference it.
+    pub id: String,
+    pub version: u32,
+    /// `IR` or `RF`: the PIO module the robot talks through.
+    pub medium: String,
+    /// Signals are asserted by a low line.
+    #[serde(default)]
+    pub active_low: bool,
+    pub body: ProtocolBody,
+    /// [`digest`] of `body`, so a robot can report which body it ran.
+    pub digest: String,
+}
+
+impl PinnedProtocol {
+    /// A pinned version with its digest computed.
+    #[must_use]
+    pub fn new(
+        id: String,
+        version: u32,
+        medium: String,
+        active_low: bool,
+        body: ProtocolBody,
+    ) -> Self {
+        let digest = digest(&body);
+        Self {
+            id,
+            version,
+            medium,
+            active_low,
+            body,
+            digest,
+        }
+    }
+}
+
+/// SHA-256 of the body in canonical JSON (sorted keys, no whitespace), hex.
+/// The same canonical form the world pack hash keys on, so two hops that hold
+/// the same body agree on its digest.
+#[must_use]
+pub fn digest(body: &ProtocolBody) -> String {
+    use sha2::{Digest as _, Sha256};
+    let canonical = serde_json::to_value(body).map_or_else(|_| String::new(), |v| v.to_string());
+    hex::encode(Sha256::digest(canonical.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::WorldModel;
+
+    fn body(timeout_s: u32) -> ProtocolBody {
+        ProtocolBody {
+            stages: vec![Stage {
+                name: "s".into(),
+                expect: Vec::new(),
+                expect_off: Vec::new(),
+                output: Vec::new(),
+                timeout_s,
+                action: None,
+            }],
+            ..ProtocolBody::default()
+        }
+    }
+
+    /// The digest is a function of the body alone, and the canonical form does
+    /// not depend on how the body was spelled on the wire.
+    #[test]
+    fn the_digest_follows_the_body_and_not_its_spelling() {
+        assert_eq!(digest(&body(10)), digest(&body(10)));
+        assert_ne!(digest(&body(10)), digest(&body(11)));
+        let reordered: ProtocolBody = serde_json::from_str(
+            r#"{"stages":[{"timeout_s":10,"output":[],"name":"s","expect":[]}],
+                "signals":{"equipment_to_robot":[],"robot_to_equipment":[]}}"#,
+        )
+        .unwrap();
+        assert_eq!(digest(&reordered), digest(&body(10)));
+        assert_eq!(digest(&body(10)).len(), 64);
+    }
+
+    /// A world without protocols writes no `protocols` key, so packs assembled
+    /// before protocols travelled keep their hash; one with them finds a pin by id.
+    #[test]
+    fn a_world_carries_its_pinned_protocols_only_when_it_has_some() {
+        let empty = WorldModel::default();
+        let json = serde_json::to_value(&empty).unwrap();
+        assert!(json.get("protocols").is_none());
+
+        let mut with = WorldModel::default();
+        with.protocols.push(PinnedProtocol::new(
+            "p-1".into(),
+            2,
+            "RF".into(),
+            false,
+            body(10),
+        ));
+        let text = serde_json::to_string(&with).unwrap();
+        let back = WorldModel::from_json(&text).unwrap();
+        let pin = back.protocol("p-1").unwrap();
+        assert_eq!(pin.version, 2);
+        assert_eq!(pin.digest, digest(&body(10)));
+        assert!(back.protocol("p-2").is_none());
+    }
+}

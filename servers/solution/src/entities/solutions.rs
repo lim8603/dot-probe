@@ -745,6 +745,7 @@ async fn assemble_pack(
     state: &AppState,
     current: &Solution,
     overlay: &Value,
+    protocols: &[probe_world::PinnedProtocol],
 ) -> ApiResult<Result<super::world_ir::Assembled, String>> {
     let Some(version_id) = current.map_version_id else {
         return Ok(Err(
@@ -793,7 +794,12 @@ async fn assemble_pack(
         extent: bg.extent,
         layer_mapping: bg.layer_mapping,
     };
-    Ok(super::world_ir::assemble(&background, overlay, &units))
+    Ok(super::world_ir::assemble(
+        &background,
+        overlay,
+        &units,
+        protocols,
+    ))
 }
 
 /// A background-version pin must name a published version of *this* map —
@@ -1805,11 +1811,13 @@ const NO_ENGINE: &str = "시뮬레이션 엔진이 아직 없어 검사하지 �
 
 /// The layout side of the gate (`route_connected` and `background_assembles`),
 /// plus the assembled pack when everything held: the very pack promotion stores
-/// (ADR-067).
+/// (ADR-067). `protocols` are the bodies of the protocol pins this promotion
+/// writes; the pack carries them (ADR-085).
 async fn layout_checks(
     state: &AppState,
     current: &Solution,
     overlay_data: Option<&Value>,
+    protocols: &[probe_world::PinnedProtocol],
 ) -> ApiResult<LayoutVerdict> {
     // A saved overlay whose geometry still passes structural validation: rules
     // tightened after it was written must not let it go live.
@@ -1880,7 +1888,7 @@ async fn layout_checks(
             ),
             None,
         ),
-        Some(data) => match assemble_pack(state, current, data).await? {
+        Some(data) => match assemble_pack(state, current, data, protocols).await? {
             Ok(pack) => (
                 CheckResult::passed(gate_catalog::BACKGROUND_ASSEMBLES),
                 Some(pack),
@@ -2330,16 +2338,17 @@ async fn evaluate_gate(
 ) -> ApiResult<GateEvaluation> {
     // One overlay read feeds the layout checks and the protocol pins, and its version
     // fences the switch: two reads could each see a different save. The pin checks
-    // are independent reads, so they run concurrently.
+    // are independent reads, so they run concurrently; the layout waits for the
+    // protocol pins because the pack carries the bodies they pinned.
     let stored = enriched_overlay(state, id).await?;
     let overlay_version = stored.as_ref().map(|(_, version)| *version);
     let overlay_data = stored.as_ref().map(|(data, _)| data);
-    let (layout, sw_pins_ok, (pins, pins_ok), fleet) = tokio::try_join!(
-        layout_checks(state, current, overlay_data),
+    let (sw_pins_ok, (pins, pins_ok), fleet) = tokio::try_join!(
         sw_pins_exist(state, current.sw_package_ids.as_ref()),
         promotion_pins_for(state, current, overlay_data),
         live_fleet_check(state, current)
     )?;
+    let layout = layout_checks(state, current, overlay_data, &pins.protocol_bodies).await?;
     let LayoutVerdict {
         route,
         assembly,
@@ -2813,28 +2822,54 @@ async fn protocol_pins_for(
     state: &AppState,
     current: &Solution,
     overlay: Option<&Value>,
-) -> ApiResult<(Value, bool)> {
+) -> ApiResult<(Value, bool, Vec<probe_world::PinnedProtocol>)> {
     if current.lifecycle == "draft" {
         let ids = overlay
             .map(super::overlays::referenced_protocol_ids)
             .unwrap_or_default();
         if ids.is_empty() {
-            return Ok((serde_json::json!([]), true));
+            return Ok((serde_json::json!([]), true, Vec::new()));
         }
-        let heads: Vec<(Uuid, i32)> =
-            sqlx::query_as("SELECT id, version FROM protocols WHERE id = ANY($1) ORDER BY id")
-                .bind(&ids)
-                .fetch_all(&state.pool)
-                .await?;
+        // The head and its snapshot in one statement: an in-place save between two
+        // reads would pin one body and carry another in the pack.
+        let heads: Vec<(
+            Uuid,
+            i32,
+            String,
+            bool,
+            sqlx::types::Json<super::protocols::ProtocolBody>,
+        )> = sqlx::query_as(
+            "SELECT p.id, p.version, v.medium, v.active_low, v.body
+                 FROM protocols p
+                 JOIN protocol_versions v ON v.protocol_id = p.id AND v.version = p.version
+                 WHERE p.id = ANY($1) ORDER BY p.id",
+        )
+        .bind(&ids)
+        .fetch_all(&state.pool)
+        .await?;
         let pins: Vec<Value> = heads
             .iter()
-            .map(|(id, version)| serde_json::json!({ "protocol_id": id, "version": version }))
+            .map(|(id, version, ..)| serde_json::json!({ "protocol_id": id, "version": version }))
             .collect();
-        return Ok((Value::Array(pins), heads.len() == ids.len()));
+        let resolved = heads.len() == ids.len();
+        let bodies = heads
+            .into_iter()
+            .map(|(id, version, medium, active_low, body)| {
+                probe_world::PinnedProtocol::new(
+                    id.to_string(),
+                    u32::try_from(version).unwrap_or_default(),
+                    medium,
+                    active_low,
+                    body.0,
+                )
+            })
+            .collect();
+        return Ok((Value::Array(pins), resolved, bodies));
     }
+    // A rollback runs its recorded pack, which already carries its bodies.
     let pins = current.protocol_pins.clone();
     let Some(items) = pins.as_array() else {
-        return Ok((serde_json::json!([]), false));
+        return Ok((serde_json::json!([]), false, Vec::new()));
     };
     for pin in items {
         let id = pin
@@ -2843,7 +2878,7 @@ async fn protocol_pins_for(
             .and_then(|s| Uuid::parse_str(s).ok());
         let version = pin.get("version").and_then(Value::as_i64);
         let (Some(id), Some(version)) = (id, version) else {
-            return Ok((pins, false));
+            return Ok((pins, false, Vec::new()));
         };
         let resolves: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM protocol_versions WHERE protocol_id = $1 AND version = $2)",
@@ -2853,10 +2888,10 @@ async fn protocol_pins_for(
         .fetch_one(&state.pool)
         .await?;
         if !resolves {
-            return Ok((pins, false));
+            return Ok((pins, false, Vec::new()));
         }
     }
-    Ok((pins, true))
+    Ok((pins, true, Vec::new()))
 }
 
 /// Which tables one master-data domain's declaration-to-pin rule reads.
@@ -3053,6 +3088,9 @@ async fn sw_release_pins_for(state: &AppState, current: &Solution) -> ApiResult<
 /// What promotion freezes: four domains, one rule each, written together.
 struct PromotionPins {
     protocol: Value,
+    /// The bodies of `protocol`, for the pack a draft's promotion assembles; empty
+    /// for a rollback, whose recorded pack already carries them.
+    protocol_bodies: Vec<probe_world::PinnedProtocol>,
     work_instruction: Value,
     job_template: Value,
     sw_release: Value,
@@ -3066,7 +3104,7 @@ async fn promotion_pins_for(
     overlay: Option<&Value>,
 ) -> ApiResult<(PromotionPins, bool)> {
     let (
-        (protocol, protocol_ok),
+        (protocol, protocol_ok, protocol_bodies),
         (work_instruction, work_ok),
         (job_template, job_ok),
         (sw_release, sw_release_ok),
@@ -3091,6 +3129,7 @@ async fn promotion_pins_for(
     Ok((
         PromotionPins {
             protocol,
+            protocol_bodies,
             work_instruction,
             job_template,
             sw_release,

@@ -183,6 +183,10 @@ async fn a_unit_edits_its_ports_but_not_their_number() {
             json!([{ "id": "A1", "comm_id": "" }, { "id": "A2" }]),
             "comm_id",
         ),
+        (
+            json!([{ "id": "A1", "comm_id": "ABCDEFGHIJKLMNOPQ" }, { "id": "A2" }]),
+            "at most 16 bytes",
+        ),
     ] {
         let (status, body) =
             put_unit(&fx.app, &unit, upsert_body(&unit, &ty["id"], Some(bad))).await;

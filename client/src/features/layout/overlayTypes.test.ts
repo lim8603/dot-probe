@@ -284,6 +284,16 @@ describe('direct_comm (ADR-063: owned by the port)', () => {
     expect('direct_comm' in out.ports[0], 'edited in equipment master data').toBe(false);
   });
 
+  it('reads who runs the handshake, and ignores a value it does not know', () => {
+    const port = (executor: unknown) =>
+      parseOverlay({
+        nodes: [{ id: 'n1', position: pose(0, 0) }],
+        ports: [{ id: 'p', node_id: 'n1', direct_comm: { protocol_id: 'p-1', executor } }],
+      }).ports[0].direct_comm;
+    expect(port('fleet')?.executor).toBe('fleet');
+    expect(port('door')?.executor).toBeUndefined();
+  });
+
   it('drops a protocol left on an equipment placement by the old model', () => {
     const doc = parseOverlay({
       equipments: [

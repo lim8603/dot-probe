@@ -731,10 +731,13 @@ fn validate_ports(
         // port without one.
         match p.get("comm_id") {
             None | Some(Value::Null) => {}
-            Some(Value::String(comm)) if !comm.trim().is_empty() => {}
+            Some(Value::String(comm))
+                if !comm.trim().is_empty()
+                    && comm.len() <= super::equipments::COMM_ID_MAX_BYTES => {}
             Some(_) => {
                 return Err(ApiError::Validation(format!(
-                    "{ctx}.comm_id must be a non-empty string or null"
+                    "{ctx}.comm_id must be a non-empty string of at most {} bytes, or null",
+                    super::equipments::COMM_ID_MAX_BYTES
                 )));
             }
         }
@@ -1539,6 +1542,7 @@ mod tests {
             { "id": "P-1", "node_id": "N-100", "equip_id": "E-1", "comm_id": "STK02-A" },
             { "id": "P-2", "node_id": "N-100", "equip_id": "E-1" },
             { "id": "P-3", "node_id": "N-100", "comm_id": null },
+            { "id": "P-5", "node_id": "N-100", "comm_id": "ABCDEFGHIJKLMNOP" },
         ]});
         assert!(super::validate_ports(ok.as_object().unwrap(), &nodes, &equipments).is_ok());
 
@@ -1546,6 +1550,9 @@ mod tests {
             serde_json::json!(""),
             serde_json::json!("  "),
             serde_json::json!(12),
+            // A PIO module dials at most 16 bytes; Hangul takes three each.
+            serde_json::json!("ABCDEFGHIJKLMNOPQ"),
+            serde_json::json!("설비통신아이디"),
         ] {
             let doc = serde_json::json!({ "ports": [
                 { "id": "P-4", "node_id": "N-100", "comm_id": bad },

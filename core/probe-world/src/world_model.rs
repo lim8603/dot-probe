@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::entity::{Equipment, Port, Zone};
 use crate::error::WorldError;
 use crate::layer::{GeometryLayer, NavigationLayer, OperationalLayer, SemanticLayer};
+use crate::protocol::PinnedProtocol;
 use crate::route_graph::{PathResult, RouteGraph};
 use crate::types::ZoneTaxonomy;
 
@@ -19,6 +20,11 @@ pub struct WorldModel {
     pub operational: OperationalLayer,
     #[serde(default)]
     pub navigation: NavigationLayer,
+    /// The protocol versions the ports run, pinned at promotion. Absent from a
+    /// pack without protocols, so such a pack keeps its hash; a Fleet that
+    /// predates the field ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protocols: Vec<PinnedProtocol>,
 
     /// Built at load time, not serialized.
     /// Use `from_json()` to load — direct `serde_json::from_str` will leave
@@ -126,6 +132,12 @@ impl WorldModel {
     #[must_use]
     pub fn port_by_id(&self, id: &str) -> Option<&Port> {
         self.semantic.ports.iter().find(|p| p.id == id)
+    }
+
+    /// The pinned protocol a port's `direct_comm` names, by protocol id.
+    #[must_use]
+    pub fn protocol(&self, id: &str) -> Option<&PinnedProtocol> {
+        self.protocols.iter().find(|p| p.id == id)
     }
 
     /// The route node a robot stands on to work `id`, if `id` names a port.
