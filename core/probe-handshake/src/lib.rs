@@ -15,6 +15,7 @@
 //! pause and error signals are left to their roles.
 
 pub mod convert;
+pub mod dispatch;
 pub mod executor;
 pub mod plan;
 pub mod sim;

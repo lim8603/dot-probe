@@ -9,6 +9,7 @@ description = "The robot's side of an equipment port's protocol: a pure, synchro
 
 [dependencies]
 probe-device = { path = "../../ports/probe-device" }
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
 probe-world = { path = "../probe-world" }
 thiserror.workspace = true
 

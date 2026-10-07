@@ -57,6 +57,10 @@ pub const STATE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(
 
 mod equipment;
 pub use equipment::{equipment_from_pb, equipment_to_pb, handshake_to_pb, load_to_pb};
+mod port_work;
+use port_work::{Outcome, PortWork};
+/// How the MQTT stand-in robot's simulated equipment behaves at a port.
+pub use probe_handshake::Scenario as EquipmentScenario;
 
 #[cfg(feature = "embedded-broker")]
 mod hub;
@@ -1183,12 +1187,25 @@ impl Frontier {
 }
 
 /// What the MQTT robot reports and re-announces on every reconnect: its execution
-/// frontier, whether a Pause holds it, and its standing alarms.
+/// frontier, whether a Pause holds it, and its standing alarms; and the handshake
+/// it is running at an equipment port, if any.
 #[derive(Default)]
 struct Live {
     frontier: Frontier,
     paused: bool,
     alarms: Vec<pb::Alarm>,
+    /// The handshake of the executing task, while it runs.
+    work: Option<PortWork>,
+    /// The load sensor, once a handshake has given the robot one to read. A robot
+    /// that never worked a port reports it unknown.
+    load: Option<bool>,
+}
+
+/// How a task at a port ended. A completion rides the state report alone; a
+/// failure is also an ending to publish.
+enum Ended {
+    Completed,
+    Failed(pb::TaskFailed),
 }
 
 impl Live {
@@ -1222,6 +1239,7 @@ impl Live {
 
     /// Leaves the task and its mission, back to idle, and names the task ended.
     fn abandon(&mut self, error: &str) -> pb::TaskFailed {
+        self.work = None;
         pb::TaskFailed {
             task_id: std::mem::take(&mut self.frontier).executing_task,
             error: error.to_owned(),
@@ -1244,8 +1262,29 @@ impl Live {
             completed_tasks: self.frontier.completed_tasks.clone(),
             alarms: self.alarms.clone(),
             paused: self.paused,
-            // A stand-in has no load sensor.
-            load: pb::LoadSense::Unknown.into(),
+            load: load_to_pb(self.load).into(),
+        }
+    }
+
+    /// Runs a cycle of the handshake in progress. Returns `None` while there is
+    /// none or it runs on; otherwise how the task ended.
+    fn cycle(&mut self) -> Option<Ended> {
+        let work = self.work.as_mut()?;
+        let outcome = work.cycle(self.paused);
+        self.load = Some(work.loaded());
+        match outcome {
+            Outcome::Running => None,
+            Outcome::Done => {
+                self.work = None;
+                let done = std::mem::take(&mut self.frontier.executing_task);
+                self.frontier.completed_tasks.push(done);
+                Some(Ended::Completed)
+            }
+            Outcome::Failed(handshake) => {
+                let mut ended = self.abandon("handshake");
+                ended.handshake = Some(handshake);
+                Some(Ended::Failed(ended))
+            }
         }
     }
 }
@@ -1263,6 +1302,12 @@ impl Live {
 /// It never moves. A Pause shows as `paused` in its report, a cancel or an
 /// emergency stop as the task it drops (and, for the stop, a latched
 /// `estop_activated` alarm). Not a production robot — a loopback stand-in.
+///
+/// A task that carries a protocol at an equipment port is the exception: the robot
+/// runs its own handshake executor for it against simulated equipment, a simulated
+/// drive and transfer device, and reports the task completed when the handshake
+/// ends well or failed, with the structured failure, when it does not. That is the
+/// first path a handshake travels from the Fleet to a robot and back (ADR-085).
 pub struct MqttConduitRobot {
     robot_id: Uuid,
     /// When set, the robot rejects every dispatch with this reason instead of
@@ -1290,6 +1335,8 @@ pub struct MqttConduitRobot {
     interrupts_seen: watch::Sender<u32>,
     /// Shared with [`radio_shadow`](Self::radio_shadow).
     muted: Arc<AtomicBool>,
+    /// How the simulated equipment at a port behaves.
+    equipment: EquipmentScenario,
 }
 
 /// A robot's MQTT options for one broker, over mTLS when `tls` is given.
@@ -1324,7 +1371,16 @@ impl MqttConduitRobot {
             dispatch_rx,
             interrupts_seen: watch::channel(0).0,
             muted: Arc::new(AtomicBool::new(false)),
+            equipment: EquipmentScenario::Normal,
         }
+    }
+
+    /// Make the simulated equipment at every port behave as `scenario` says: stall,
+    /// raise its error, or stay out of reach. It keeps the protocol by default.
+    #[must_use]
+    pub fn with_equipment(mut self, scenario: EquipmentScenario) -> Self {
+        self.equipment = scenario;
+        self
     }
 
     /// A switch that puts the robot in a radio shadow: while it is on, the robot
@@ -1484,14 +1540,15 @@ impl MqttConduitRobot {
             // restart drill.
             live: std::sync::Mutex::new(Live {
                 frontier: self.start_frontier,
-                paused: false,
                 alarms: self.alarms,
+                ..Live::default()
             }),
             reject_reason: self.reject_reason,
             interrupt_refusal: self.interrupt_refusal,
             dispatch_seen: self.dispatch_seen,
             interrupts_seen: self.interrupts_seen,
             muted: self.muted,
+            equipment: self.equipment,
         });
         // Report the initial state so the fleet registers this robot. An idle robot
         // maps to a localized, available report (`from_pb_state` maps an empty
@@ -1509,6 +1566,17 @@ impl MqttConduitRobot {
             loop {
                 beat.tick().await;
                 beating.beat();
+            }
+        });
+
+        let working = Arc::clone(&reactor);
+        tokio::spawn(async move {
+            let mut cycle =
+                tokio::time::interval(std::time::Duration::from_millis(port_work::CYCLE_MS));
+            cycle.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                cycle.tick().await;
+                working.cycle().await;
             }
         });
 
@@ -1570,6 +1638,7 @@ struct Reactor {
     dispatch_seen: watch::Sender<Option<pb::DispatchRequest>>,
     interrupts_seen: watch::Sender<u32>,
     muted: Arc<AtomicBool>,
+    equipment: EquipmentScenario,
 }
 
 impl Reactor {
@@ -1629,10 +1698,24 @@ impl Reactor {
         // carried.
         let task_id = req.task_id.clone();
         let mission_id = req.mission_id.clone();
-        let refusal = self
+        let mut refusal = self
             .reject_reason
             .clone()
             .or_else(|| equipment::unreadable_equipment(&req));
+        // A protocol the executor cannot run is refused here, at the contact node,
+        // before anything has moved.
+        let mut work = None;
+        if refusal.is_none()
+            && let Some(step) = req
+                .equipment
+                .as_ref()
+                .and_then(|s| equipment_from_pb(s).ok())
+        {
+            match PortWork::start(&step, self.equipment) {
+                Ok(started) => work = started,
+                Err(reason) => refusal = Some(reason),
+            }
+        }
         let _ = self.dispatch_seen.send(Some(req));
 
         // Not retained: an ack is a one-time reply to one dispatch, not state.
@@ -1649,8 +1732,27 @@ impl Reactor {
         // reconnect after a fleet restart re-announces exactly where it is. A
         // rejected task is never taken up.
         if refusal.is_none() {
-            self.live().frontier.advance(task_id, mission_id);
+            {
+                let mut live = self.live();
+                live.frontier.advance(task_id, mission_id);
+                live.work = work;
+            }
             self.announce().await;
+        }
+    }
+
+    /// Runs a cycle of the handshake in progress, and reports the task's end when
+    /// it comes: completed on the state topic, failed as an ending on the event
+    /// topic as well.
+    async fn cycle(&self) {
+        let Some(ended) = self.live().cycle() else {
+            return;
+        };
+        self.announce().await;
+        if let Ended::Failed(ended) = ended {
+            // Not retained: an ending is an event, not state.
+            self.publish(event_topic(self.robot_id), false, ended.encode_to_vec())
+                .await;
         }
     }
 
@@ -2586,6 +2688,123 @@ mod mqtt_tracer {
             }
             other => panic!("expected the robot's rejection, got {other:?}"),
         }
+    }
+
+    /// A robot on `port` whose simulated equipment behaves as `scenario`, and an
+    /// adapter dialled to it.
+    fn port_robot(
+        scenario: EquipmentScenario,
+    ) -> (tokio::runtime::Runtime, MqttConduitAdapter, Uuid) {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(async {
+            MqttConduitRobot::new(robot_id)
+                .with_equipment(scenario)
+                .serve("127.0.0.1".to_owned(), port)
+                .await
+                .expect("robot connects");
+        });
+        let adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .expect("adapter connects");
+        (boot, adapter, robot_id)
+    }
+
+    /// A task at a port that carries a protocol runs the robot's own handshake
+    /// against the stand-in's simulated equipment, and its end rides the state
+    /// topic like any completion: the task among the finished ones, and the load
+    /// sensor reading the payload the robot took (ADR-085).
+    #[test]
+    fn a_handshake_at_a_port_runs_to_its_end_over_mqtt() {
+        let (_boot, mut adapter, _) = port_robot(EquipmentScenario::Normal);
+        let states = adapter.subscribe_state();
+        let events = adapter.subscribe_events();
+        let task_id = Uuid::new_v4();
+        let task = TaskSpec::new(task_id, "pick")
+            .with_mission(Uuid::new_v4())
+            .with_equipment(equipment::tests::step());
+        assert!(matches!(
+            adapter.dispatch(&task).unwrap(),
+            AdapterAck::Accepted
+        ));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let done = loop {
+            assert!(Instant::now() <= deadline, "the handshake never completed");
+            if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+                && state.completed_tasks.contains(&task_id)
+            {
+                break state;
+            }
+        };
+        assert_eq!(done.executing_task, None);
+        assert_eq!(done.load, Some(true), "the robot took the payload");
+        assert!(events.try_recv().is_err(), "a completion sends no ending");
+    }
+
+    /// A handshake that fails ends the task with the structured failure the Fleet
+    /// decides the payload's fate from, naming the branch by its key.
+    #[test]
+    fn a_failed_handshake_reports_why_over_mqtt() {
+        use probe_fleet_interface::equipment::{
+            HandshakeCause, HandshakeFailure, PayloadHolder, TransferPhase,
+        };
+
+        // The equipment raises its error once the robot is ready to receive.
+        let (_boot, mut adapter, _) = port_robot(EquipmentScenario::ErrorAt(4));
+        let events = adapter.subscribe_events();
+        let task_id = Uuid::new_v4();
+        let task = TaskSpec::new(task_id, "pick")
+            .with_mission(Uuid::new_v4())
+            .with_equipment(equipment::tests::step());
+        assert!(matches!(
+            adapter.dispatch(&task).unwrap(),
+            AdapterAck::Accepted
+        ));
+
+        let ended = events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the failed handshake ends the task");
+        let RobotTaskEvent::TaskFailed {
+            task_id: failed,
+            handshake,
+            ..
+        } = ended
+        else {
+            panic!("not a failure: {ended:?}");
+        };
+        assert_eq!(failed, task_id);
+        assert_eq!(
+            handshake,
+            Some(HandshakeFailure {
+                phase: TransferPhase::Before,
+                stage: 4,
+                branch: Some("transfer".to_owned()),
+                cause: Some(HandshakeCause::Interlock),
+                retries_used: 0,
+                payload: PayloadHolder::Equipment,
+            })
+        );
+    }
+
+    /// A protocol the robot cannot run is refused with the dispatch, before the
+    /// robot moves: here a radio port without an address.
+    #[test]
+    fn a_protocol_the_robot_cannot_run_is_refused_over_mqtt() {
+        let (_boot, mut adapter, _) = port_robot(EquipmentScenario::Normal);
+        let mut step = equipment::tests::step();
+        step.comm_id = None;
+        let task = TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step);
+        let ack = adapter.dispatch(&task).unwrap();
+        assert!(
+            matches!(&ack, AdapterAck::Rejected { reason } if reason.contains("address")),
+            "{ack:?}"
+        );
     }
 }
 
