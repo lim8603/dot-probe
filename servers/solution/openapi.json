@@ -318,7 +318,7 @@
       },
       "Branch": {
         "type": "object",
-        "description": "One fork of a bidirectional handshake (ADR-063).\n\nThe robot speaks first (the shared `stages` raise `VALID`); which way the\nexchange then goes is the equipment's answer. `when` names the\nequipment→robot signals that pick this branch, and `stages` carries the\nsequence from there — the same eleven-stage shape the one-way protocols\nuse, minus the opening the branches share.\n\nThe stages are **copied in, not referenced**: a pin is one protocol, so\nborrowing another protocol's body would spread a pin across three rows and\nlet an edit to one change the other.",
+        "description": "One fork of a bidirectional handshake (ADR-063).\n\nThe robot speaks first (the shared `stages` raise `VALID`); which way the\nexchange then goes is the equipment's answer. `when` names the\nequipment→robot signals that pick this branch, and `stages` carries the\nsequence from there — the same eleven-stage shape the one-way protocols\nuse, minus the opening the branches share.\n\nThe way is settled at the contact node, before the robot moves at the\nequipment: the shared stages carry no action, and each branch names the\nequipment's material signal (found by its role) in `expect` or\n`expect_off` by the stage that starts its transfer. On there means the\nequipment hands the payload over, off that it takes one; that is how the\nrobot tells the branch going its task's way from the one going the other.\n\nThe stages are **copied in, not referenced**: a pin is one protocol, so\nborrowing another protocol's body would spread a pin across three rows and\nlet an edit to one change the other.",
         "required": [
           "key",
           "name",
@@ -2732,7 +2732,7 @@
             "items": {
               "$ref": "#/components/schemas/Stage"
             },
-            "description": "Stages every run passes through. On a one-way protocol this is the\nwhole handshake; on a bidirectional one it is the shared opening."
+            "description": "Stages every run passes through. On a one-way protocol this is the\nwhole handshake; on a bidirectional one it is the shared opening, which\ncarries no action."
           }
         }
       },

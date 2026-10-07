@@ -312,11 +312,37 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
 /// Branch rules. Two of them exist so a run can always tell which way it went:
 /// a branch with no `when` is never chosen, and two branches sharing a `when`
 /// leave the choice ambiguous the moment the equipment answers.
+///
+/// The way is settled at the contact node, before the robot does anything at
+/// the equipment: the shared stages carry no action, and each branch names the
+/// equipment's material by the stage that starts its transfer, which is where
+/// the robot reads the branch's way (on = the equipment hands the payload over).
+/// See ADR-085.
 fn validate_branches(
     body: &ProtocolBody,
     robot_names: &HashSet<&str>,
     equipment_names: &HashSet<&str>,
 ) -> ApiResult<()> {
+    if body.branches.is_empty() {
+        return Ok(());
+    }
+    if let Some(index) = body.stages.iter().position(|st| st.action.is_some()) {
+        return Err(validation(format!(
+            "stages[{index}].action: a shared stage of a bidirectional protocol does \
+             nothing at the equipment — the robot moves only once a branch has told it which way"
+        )));
+    }
+    let material = body
+        .signals
+        .equipment_to_robot
+        .iter()
+        .find(|s| s.role == Some(SignalRole::Material))
+        .ok_or_else(|| {
+            validation(
+                "signals.equipment_to_robot: a bidirectional protocol needs the material \
+                 role — the equipment's material is what says which way a branch goes",
+            )
+        })?;
     let mut keys = HashSet::new();
     let mut conditions: Vec<Vec<&str>> = Vec::with_capacity(body.branches.len());
     for (index, branch) in body.branches.iter().enumerate() {
@@ -361,6 +387,21 @@ fn validate_branches(
             equipment_names,
             &format!("{path}.stages"),
         )?;
+        let until_transfer = branch
+            .stages
+            .iter()
+            .position(|st| st.action == Some(StageAction::Transfer))
+            .map_or(branch.stages.len(), |i| i + 1);
+        let names_material = branch.stages[..until_transfer]
+            .iter()
+            .any(|st| st.expect.contains(&material.name) || st.expect_off.contains(&material.name));
+        if !names_material {
+            return Err(validation(format!(
+                "{path}.stages: expect {0} on or off by the stage that starts the transfer \
+                 — whether the equipment holds the material then is the branch's way",
+                material.name
+            )));
+        }
 
         let mut condition: Vec<&str> = branch.when.iter().map(String::as_str).collect();
         condition.sort_unstable();
@@ -942,18 +983,77 @@ mod tests {
         assert!(validate_body(&body(vec![acting(Dock), acting(Dock)])).is_err());
         assert!(validate_body(&body(vec![acting(Dock), acting(TransferDone)])).is_err());
 
-        // The shared stages and each branch form one path.
-        let mut forked = body(vec![acting(Dock)]);
-        forked.branches = vec![branch("load", &["L_REQ"]), branch("transfer", &["U_REQ"])];
+        // Each branch is a path of its own after the shared stages.
+        let mut forked = forked();
         for b in &mut forked.branches {
-            b.stages = vec![acting(Transfer), acting(TransferDone), acting(Undock)];
-            b.stages[0].expect.clone_from(&b.when);
+            b.stages.extend([
+                acting(Dock),
+                acting(Transfer),
+                acting(TransferDone),
+                acting(Undock),
+            ]);
         }
         assert!(validate_body(&forked).is_ok());
 
         let mut docks_twice = forked;
-        docks_twice.branches[1].stages.insert(0, acting(Dock));
+        docks_twice.branches[1].stages.insert(1, acting(Dock));
         assert!(validate_body(&docks_twice).is_err());
+    }
+
+    /// A bidirectional run knows its way only once the equipment has picked a
+    /// branch, so nothing moves at the equipment before that: no docking and no
+    /// transfer in the shared stages.
+    #[test]
+    fn a_bidirectional_robot_acts_only_inside_a_branch() {
+        use StageAction::{Dock, Transfer};
+        let mut docks_first = forked();
+        docks_first.stages.push(acting(Dock));
+        assert!(refusal(&docks_first).contains("shared stage"));
+
+        let mut transfers_first = forked();
+        transfers_first.stages.push(acting(Transfer));
+        assert!(refusal(&transfers_first).contains("shared stage"));
+
+        // One-way protocols keep their actions in the only stages they have.
+        assert!(validate_body(&body(vec![acting(Dock), acting(Transfer)])).is_ok());
+    }
+
+    /// The robot reads a branch's way from the equipment's material up to the
+    /// transfer, so a branch that leaves it unnamed there has no way at all.
+    #[test]
+    fn each_branch_names_the_equipments_material_by_its_transfer() {
+        let mut no_role = forked();
+        no_role.signals.equipment_to_robot[2].role = None;
+        assert!(refusal(&no_role).contains("material role"));
+
+        let mut unnamed = forked();
+        unnamed.branches[1].stages[0].expect.retain(|n| n != "MAT");
+        assert!(refusal(&unnamed).starts_with("branches[1].stages: expect MAT"));
+
+        // Named at the stage that starts the transfer is still before it moves.
+        let mut at_transfer = unnamed.clone();
+        at_transfer.branches[1].stages.push(Stage {
+            expect: vec!["MAT".to_owned()],
+            ..acting(StageAction::Transfer)
+        });
+        assert!(validate_body(&at_transfer).is_ok());
+
+        // Named only after the transfer says nothing about the way.
+        let mut after_transfer = unnamed;
+        after_transfer.branches[1]
+            .stages
+            .push(acting(StageAction::Transfer));
+        after_transfer.branches[1]
+            .stages
+            .push(stage(&["MAT"], &["VALID"]));
+        assert!(refusal(&after_transfer).starts_with("branches[1].stages: expect MAT"));
+    }
+
+    fn refusal(body: &ProtocolBody) -> String {
+        match validate_body(body) {
+            Err(ApiError::Validation(message)) => message,
+            other => panic!("expected a validation refusal, got {other:?}"),
+        }
     }
 
     #[test]
@@ -984,21 +1084,38 @@ mod tests {
         assert!(validate_body(&zero_timeout).is_err());
     }
 
-    fn branch(key: &str, when: &[&str]) -> Branch {
+    /// A branch whose first stage expects `when` and names the equipment's
+    /// material: on when the equipment `holds` the payload, off otherwise.
+    fn branch(key: &str, when: &[&str], holds: bool) -> Branch {
+        let mut first = stage(when, &["VALID"]);
+        if holds {
+            first.expect.push("MAT".to_owned());
+        } else {
+            first.expect_off.push("MAT".to_owned());
+        }
         Branch {
             key: key.to_owned(),
             name: key.to_owned(),
             when: when.iter().map(|s| (*s).to_owned()).collect(),
-            stages: vec![stage(when, &["VALID"])],
+            stages: vec![first],
         }
+    }
+
+    /// The standard fork: loading onto empty equipment, or taking from full.
+    fn forked() -> ProtocolBody {
+        let mut b = with_roles();
+        b.branches = vec![
+            branch("load", &["L_REQ"], false),
+            branch("transfer", &["U_REQ"], true),
+        ];
+        b
     }
 
     /// A branch is only worth having if a run can tell it was taken. Both ways
     /// of losing that are refused.
     #[test]
     fn a_branch_must_be_distinguishable_by_the_equipments_answer() {
-        let mut forked = body(vec![stage(&[], &["VALID"])]);
-        forked.branches = vec![branch("load", &["L_REQ"]), branch("transfer", &["U_REQ"])];
+        let forked = forked();
         assert!(validate_body(&forked).is_ok());
 
         // No condition — nothing sends a run down this branch.
@@ -1009,12 +1126,16 @@ mod tests {
         // The same condition twice — the answer no longer says which.
         let mut ambiguous = forked.clone();
         ambiguous.branches[1].when = vec!["L_REQ".to_owned()];
+        ambiguous.branches[1].stages[0].expect = vec!["L_REQ".to_owned(), "MAT".to_owned()];
         assert!(validate_body(&ambiguous).is_err());
 
         // Order within `when` is not what makes two branches different.
         let mut reordered = forked.clone();
         reordered.branches[0].when = vec!["L_REQ".to_owned(), "U_REQ".to_owned()];
         reordered.branches[1].when = vec!["U_REQ".to_owned(), "L_REQ".to_owned()];
+        reordered.branches[0].stages[0].expect = vec!["L_REQ".to_owned(), "U_REQ".to_owned()];
+        reordered.branches[1].stages[0].expect =
+            vec!["U_REQ".to_owned(), "L_REQ".to_owned(), "MAT".to_owned()];
         assert!(validate_body(&reordered).is_err());
 
         // A first stage that does not expect the branch's condition can never be
@@ -1072,8 +1193,7 @@ mod tests {
     /// every list and stage grid reading the protocol as one-way.
     #[test]
     fn branches_and_the_both_direction_imply_each_other() {
-        let mut forked = body(vec![stage(&[], &["VALID"])]);
-        forked.branches = vec![branch("load", &["L_REQ"]), branch("transfer", &["U_REQ"])];
+        let forked = forked();
         assert!(validate(&upsert(Some("both"), forked.clone())).is_ok());
 
         assert!(validate(&upsert(Some("robot_to_equipment"), forked)).is_err());

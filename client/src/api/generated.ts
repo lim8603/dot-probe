@@ -188,6 +188,13 @@ export interface components {
          *     sequence from there — the same eleven-stage shape the one-way protocols
          *     use, minus the opening the branches share.
          *
+         *     The way is settled at the contact node, before the robot moves at the
+         *     equipment: the shared stages carry no action, and each branch names the
+         *     equipment's material signal (found by its role) in `expect` or
+         *     `expect_off` by the stage that starts its transfer. On there means the
+         *     equipment hands the payload over, off that it takes one; that is how the
+         *     robot tells the branch going its task's way from the one going the other.
+         *
          *     The stages are **copied in, not referenced**: a pin is one protocol, so
          *     borrowing another protocol's body would spread a pin across three rows and
          *     let an edit to one change the other.
@@ -1392,7 +1399,8 @@ export interface components {
             signals: components["schemas"]["SignalMap"];
             /**
              * @description Stages every run passes through. On a one-way protocol this is the
-             *     whole handshake; on a bidirectional one it is the shared opening.
+             *     whole handshake; on a bidirectional one it is the shared opening, which
+             *     carries no action.
              */
             stages: components["schemas"]["Stage"][];
         };
