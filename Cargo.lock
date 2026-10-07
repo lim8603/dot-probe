@@ -3046,6 +3046,8 @@ name = "probe-handshake"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-world",
+ "serde_json",
  "thiserror 2.0.18",
 ]
 

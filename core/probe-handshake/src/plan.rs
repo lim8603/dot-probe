@@ -79,6 +79,11 @@ pub struct Branch {
     pub when: u8,
     /// The branch's steps, numbered on from the shared ones.
     pub steps: Vec<Step>,
+    /// The branch moves the payload the other way than this run. It still takes
+    /// part in picking, so the equipment's answer is read the same way, but the
+    /// equipment picking it fails the handshake at once: the order and the
+    /// equipment disagree, and waiting would not change that.
+    pub opposite: bool,
 }
 
 /// The equipment bits and the robot bit the executor needs to know by role, since
@@ -108,6 +113,9 @@ pub enum PlanError {
     /// The step index used by failure reports does not fit.
     #[error("a handshake holds at most {} steps", u16::MAX)]
     TooManySteps,
+    /// Every branch goes the other way than the run.
+    #[error("no branch moves the payload the way this run does")]
+    NoBranchForDirection,
 }
 
 /// A resolved protocol, ready to run against one equipment port.
@@ -133,14 +141,17 @@ impl Plan {
     /// Checks the plan's shape.
     ///
     /// # Errors
-    /// [`PlanError`] for a plan without steps, a branch nothing picks, or more steps
-    /// than a report can number.
+    /// [`PlanError`] for a plan without steps, a branch nothing picks, branches that
+    /// all go the other way, or more steps than a report can number.
     pub fn check(&self) -> Result<(), PlanError> {
         if self.steps.is_empty() {
             return Err(PlanError::NoSteps);
         }
         if let Some(i) = self.branches.iter().position(|b| b.when == 0) {
             return Err(PlanError::UnpickableBranch(i));
+        }
+        if !self.branches.is_empty() && self.branches.iter().all(|b| b.opposite) {
+            return Err(PlanError::NoBranchForDirection);
         }
         let longest = self
             .branches

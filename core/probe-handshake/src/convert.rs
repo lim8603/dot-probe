@@ -1,0 +1,211 @@
+//! Turns a pinned protocol into a [`Plan`], once, when a task starts.
+//!
+//! A protocol body names its signals; a plan holds bit masks. The masks encode the
+//! contract's matching rule (see [`probe_world::protocol::Stage`]): the signals a
+//! stage expects are on, the request and level-held signals it does not list are
+//! off, a state-mirror signal counts only where the stage names it, and the pause
+//! and error signals are left to their roles.
+//!
+//! The body arrives resolved, with the port's timeout overrides already applied by
+//! whoever dispatched the task, so nothing here looks at the port's overrides.
+//!
+//! # Which way a branch goes
+//!
+//! A bidirectional protocol's branches each move the payload one way, and the body
+//! does not say which. The equipment's material signal does: before the transfer it
+//! is on when the equipment hands the payload over and off when it takes one, so the
+//! first stage of a branch that names it, up to the branch's transfer, tells the
+//! way. The signal is found by its role, so a site that renames it changes nothing.
+//! A branch going the other way than the task stays in the plan marked
+//! [`Branch::opposite`]: the equipment picking it fails the handshake at once rather
+//! than leaving the robot to wait out the step. See ADR-085.
+
+use probe_device::pio::PioAddressError;
+use probe_device::{PioAddress, PioPeer};
+use probe_world::protocol::{PinnedProtocol, Signal, SignalRole, Stage, StageAction};
+
+use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
+
+/// Why a protocol could not be turned into a plan.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ConvertError {
+    /// The protocol names a PIO medium the robot does not know.
+    #[error("unknown PIO medium {0:?}")]
+    UnknownMedium(String),
+    /// A radio port without a usable address.
+    #[error("the port's PIO address: {0}")]
+    Address(#[from] PioAddressError),
+    /// A stage or branch names a signal the signal map does not define.
+    #[error("signal {0:?} is not in the protocol's signal map")]
+    UnknownSignal(String),
+    /// A signal sits past the eighth bit of its byte.
+    #[error("signal {name:?} sits on bit {bit}, past its byte")]
+    BitOutOfRange {
+        /// The signal's name.
+        name: String,
+        /// Its bit.
+        bit: u8,
+    },
+    /// A branch names the equipment's material nowhere up to its transfer.
+    #[error(
+        "branch {0:?} does not say whether the equipment holds the material before its transfer"
+    )]
+    BranchDirectionUnknown(String),
+    /// The plan built is refused.
+    #[error(transparent)]
+    Plan(#[from] PlanError),
+}
+
+/// One direction's signal map.
+struct Side<'a>(&'a [Signal]);
+
+impl Side<'_> {
+    fn mask(signal: &Signal) -> Result<u8, ConvertError> {
+        1u8.checked_shl(u32::from(signal.bit))
+            .ok_or_else(|| ConvertError::BitOutOfRange {
+                name: signal.name.clone(),
+                bit: signal.bit,
+            })
+    }
+
+    fn bits(&self, names: &[String]) -> Result<u8, ConvertError> {
+        names.iter().try_fold(0, |bits, name| {
+            let signal = self
+                .0
+                .iter()
+                .find(|s| s.name == *name)
+                .ok_or_else(|| ConvertError::UnknownSignal(name.clone()))?;
+            Ok(bits | Self::mask(signal)?)
+        })
+    }
+
+    fn role(&self, role: SignalRole) -> Result<u8, ConvertError> {
+        self.0
+            .iter()
+            .filter(|s| s.role == Some(role))
+            .try_fold(0, |bits, s| Ok(bits | Self::mask(s)?))
+    }
+
+    /// The signals that are off wherever a stage does not list them.
+    fn off_unless_listed(&self) -> Result<u8, ConvertError> {
+        self.0
+            .iter()
+            .filter(|s| matches!(s.behavior.as_str(), "REQ" | "LEVEL_HOLD"))
+            .try_fold(0, |bits, s| Ok(bits | Self::mask(s)?))
+    }
+}
+
+struct Builder<'a> {
+    equipment: Side<'a>,
+    robot: Side<'a>,
+    off_unless_listed: u8,
+    material: u8,
+}
+
+impl Builder<'_> {
+    fn step(&self, stage: &Stage) -> Result<Step, ConvertError> {
+        let must_on = self.equipment.bits(&stage.expect)?;
+        Ok(Step {
+            must_on,
+            must_off: (self.off_unless_listed & !must_on)
+                | self.equipment.bits(&stage.expect_off)?,
+            outputs: self.robot.bits(&stage.output)?,
+            timeout_ms: u64::from(stage.timeout_s) * 1000,
+            action: stage.action.map(|action| match action {
+                StageAction::Dock => StepAction::Dock,
+                StageAction::Transfer => StepAction::Transfer,
+                StageAction::TransferDone => StepAction::TransferDone,
+                StageAction::Undock => StepAction::Undock,
+            }),
+        })
+    }
+
+    fn steps(&self, stages: &[Stage]) -> Result<Vec<Step>, ConvertError> {
+        stages.iter().map(|s| self.step(s)).collect()
+    }
+
+    /// Which way the payload moves along `stages`, read from where they first name
+    /// the equipment's material before it moves.
+    fn direction(&self, stages: &[Stage]) -> Result<Option<Direction>, ConvertError> {
+        if self.material == 0 {
+            return Ok(None);
+        }
+        for stage in stages {
+            if self.equipment.bits(&stage.expect)? & self.material != 0 {
+                return Ok(Some(Direction::Receive));
+            }
+            if self.equipment.bits(&stage.expect_off)? & self.material != 0 {
+                return Ok(Some(Direction::Deliver));
+            }
+            if stage.action == Some(StageAction::Transfer) {
+                break;
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Plan {
+    /// The plan for running `protocol` at a port, moving the payload `direction`.
+    ///
+    /// `comm_id` is the port's radio address; an infrared protocol ignores it.
+    /// `retries` is how many times a failure before the transfer starts over.
+    ///
+    /// # Errors
+    /// [`ConvertError`] when the medium is unknown, a radio port has no usable
+    /// address, the body names a signal its map lacks, a branch's direction cannot
+    /// be read, or the plan built is refused.
+    pub fn from_protocol(
+        protocol: &PinnedProtocol,
+        comm_id: Option<&str>,
+        direction: Direction,
+        retries: u8,
+    ) -> Result<Self, ConvertError> {
+        let peer = match protocol.medium.as_str() {
+            "IR" => PioPeer::ir(),
+            "RF" => PioPeer::rf(PioAddress::new(comm_id.unwrap_or_default().as_bytes())?)?,
+            other => return Err(ConvertError::UnknownMedium(other.to_owned())),
+        };
+        let body = &protocol.body;
+        let equipment = Side(&body.signals.equipment_to_robot);
+        let robot = Side(&body.signals.robot_to_equipment);
+        let roles = Roles {
+            material: equipment.role(SignalRole::Material)?,
+            pause: equipment.role(SignalRole::Pause)?,
+            error: equipment.role(SignalRole::Error)?,
+            robot_error: robot.role(SignalRole::Error)?,
+        };
+        let builder = Builder {
+            off_unless_listed: equipment.off_unless_listed()?,
+            material: roles.material,
+            equipment,
+            robot,
+        };
+        let branches = body
+            .branches
+            .iter()
+            .map(|branch| {
+                let going = builder
+                    .direction(&branch.stages)?
+                    .ok_or_else(|| ConvertError::BranchDirectionUnknown(branch.key.clone()))?;
+                Ok(Branch {
+                    when: builder.equipment.bits(&branch.when)?,
+                    steps: builder.steps(&branch.stages)?,
+                    opposite: going != direction,
+                })
+            })
+            .collect::<Result<Vec<_>, ConvertError>>()?;
+        let plan = Self {
+            peer,
+            active_low: protocol.active_low,
+            direction,
+            roles,
+            steps: builder.steps(&body.stages)?,
+            branches,
+            retries,
+        };
+        plan.check()?;
+        Ok(plan)
+    }
+}
