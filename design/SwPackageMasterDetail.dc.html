@@ -288,6 +288,79 @@
       </div>
     </sc-if>
 
+    <!-- ============ ④ 업데이트 기록(GET /sw-update-signals) ============ -->
+    <sc-if value="{{ isUpdTab }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ cLeft }}">
+        <div style="{{ hdr }}">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="{{ hdrTitle }}">업데이트 기록</span>
+            <span style="{{ countBadge }}">{{ updTotal }}</span>
+          </div>
+        </div>
+        <div style="{{ rowsBox }}">
+          <div style="{{ updGridHead }}">
+            <div style="{{ headCell }}">로봇</div>
+            <div style="{{ headCell }}">릴리즈</div>
+            <div style="{{ headCell }}">상태</div>
+            <div style="{{ headCellRight }}">받은 시각</div>
+          </div>
+          <sc-for list="{{ updRows }}" as="u" hint-placeholder-count="6">
+            <div style="{{ u._rowStyle }}" onClick="{{ u._onClick }}">
+              <div style="{{ monoNameStyle }}">{{ u.robot }}</div>
+              <div style="{{ u._relStyle }}">{{ u.rel }}</div>
+              <div><span style="{{ u._statusStyle }}">{{ u.statusLabel }}</span></div>
+              <div style="{{ u._timeStyle }}">{{ u.received }}</div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="{{ cRight }}">
+        <div style="{{ detHead }}">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span style="{{ detTitleMono }}">{{ updTitle }}</span>
+            <span style="{{ updSelStatusStyle }}">{{ updSelStatus }}</span>
+          </div>
+          <sc-if value="{{ updCanAct }}" hint-placeholder-val="{{ true }}">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <sc-if value="{{ updShowRetry }}" hint-placeholder-val="{{ false }}">
+                <button style="{{ updRetryStyle }}" onClick="{{ onUpdRetry }}" disabled="{{ updBusy }}" title="{{ updBusyTip }}">다시 설치</button>
+              </sc-if>
+              <sc-if value="{{ updShowCancel }}" hint-placeholder-val="{{ false }}">
+                <button style="{{ updCancelStyle }}" onClick="{{ openUpdCancel }}" disabled="{{ updBusy }}" title="{{ updBusyTip }}">업데이트 취소</button>
+              </sc-if>
+            </div>
+          </sc-if>
+        </div>
+        <div style="{{ attrBox }}">
+          <sc-for list="{{ updAttrs }}" as="a" hint-placeholder-count="6">
+            <div>
+              <div style="{{ attrKey }}">{{ a.k }}</div>
+              <div style="{{ a._valStyle }}">{{ a.v }}</div>
+            </div>
+          </sc-for>
+        </div>
+        <sc-if value="{{ updFailShow }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ updFailBox }}">
+            <div style="{{ attrKey }}">실패 사유</div>
+            <div style="{{ updFailText }}">{{ updFailReason }}</div>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ updConfirmOpen }}" hint-placeholder-val="{{ false }}">
+      <div style="{{ updScrim }}" onClick="{{ closeUpdCancel }}">
+        <div style="{{ updDlg }}" onClick="{{ stopUpd }}">
+          <div style="{{ updDlgHead }}">업데이트 취소 — {{ updTitle }}</div>
+          <div style="{{ updDlgFoot }}">
+            <button style="{{ addBtnOutline }}" onClick="{{ closeUpdCancel }}">닫기</button>
+            <button style="{{ updDangerFill }}" onClick="{{ doUpdCancel }}">업데이트 취소</button>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
     <!-- ============ ③ 설치본 ============ -->
     <sc-if value="{{ isInstTab }}" hint-placeholder-val="{{ false }}">
       <div style="{{ cLeft }}">
@@ -965,6 +1038,76 @@ class Component extends DCLogic {
     };
   }
 
+  get UPDS() {
+    return [
+      { id: "u1", robot: "AMR-0012", rel: "probe-agent 2.4.1", status: "installing", received: "10-07 09:12", started: "09:13", ended: null, fleet: "반영 대기" },
+      { id: "u2", robot: "AMR-0007", rel: "probe-agent 2.4.1", status: "failed", received: "10-07 09:12", started: "09:13", ended: "09:31", fleet: "옛 판 그대로", reason: "결과 시한(20분) 안에 설치 보고 없음" },
+      { id: "u3", robot: "AMR-0003", rel: "probe-agent 2.4.1", status: "pending", received: "10-07 09:12", started: null, ended: null, fleet: "반영 대기" },
+      { id: "u4", robot: "AMR-0001", rel: "probe-agent 2.4.0", status: "installed", received: "10-06 18:02", started: "18:03", ended: "18:09", fleet: "반영됨" },
+      { id: "u5", robot: "AMR-0005", rel: "probe-agent 2.4.0", status: "cancelled", received: "10-06 18:02", started: null, ended: "18:04", fleet: "옛 판 그대로" },
+    ];
+  }
+
+  updVals(t, dark, rowStyle, headCell, attrKey, attrVal) {
+    const s = this.state;
+    const list = s.upds || this.UPDS;
+    const sel = list.filter(u => u.id === s.updSel)[0] || list[0];
+    const cols = "grid-template-columns:minmax(0,0.9fr) minmax(0,1.2fr) 84px 92px;";
+    const LABEL = { pending: "대기", installing: "설치 중", installed: "설치됨", failed: "실패", cancelled: "취소됨" };
+    // 취소 ≠ 실패 — 취소는 회색 테두리, 실패만 빨강 채움
+    const chip = (st) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:10px; font-size:11px; font-weight:700; white-space:nowrap; " + ({
+      pending: "background:" + t.chipBg + "; color:" + t.chipText + ";",
+      installing: "background:" + t.primary + "; color:" + t.onPrimary + ";",
+      installed: "background:" + t.success + "; color:" + t.onSuccess + ";",
+      failed: "background:" + t.error + "; color:" + t.onError + ";",
+      cancelled: "background:transparent; color:" + t.textMute + "; border:1px solid " + t.border + ";",
+    })[st];
+    const mono = "font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;";
+    const busy = sel.status === "installing";
+    const btnBase = "white-space:nowrap; border-radius:4px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:600; background:" + t.paper + ";";
+    const setStatus = (st) => this.setState(p => ({ updConfirm: false, upds: (p.upds || this.UPDS).map(u => u.id === sel.id ? Object.assign({}, u, { status: st }) : u) }));
+    return {
+      updTotal: String(list.length),
+      updGridHead: "display:grid; position:sticky; top:0; z-index:2; " + cols + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + ";",
+      updRows: list.map(u => ({
+        robot: u.robot, rel: u.rel, statusLabel: LABEL[u.status], received: u.received,
+        _rowStyle: rowStyle(cols, u.id === sel.id),
+        _relStyle: "font-size:12.5px; color:" + t.text + "; " + mono + " white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+        _statusStyle: chip(u.status),
+        _timeStyle: "text-align:right; font-size:12px; color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+        _onClick: () => this.setState({ updSel: u.id }),
+      })),
+      updTitle: sel.robot + " · " + sel.rel,
+      updSelStatus: LABEL[sel.status], updSelStatusStyle: chip(sel.status),
+      updCanAct: this.props.role !== "operator",
+      updShowRetry: sel.status === "failed" || busy,
+      updShowCancel: sel.status === "pending" || busy,
+      updBusy: busy,
+      updBusyTip: busy ? "설치가 진행 중입니다" : "",
+      updRetryStyle: btnBase + "color:" + (busy ? t.textFaint : t.primary) + "; border:1px solid " + (busy ? t.border : t.primary) + "; cursor:" + (busy ? "not-allowed" : "pointer") + ";",
+      updCancelStyle: btnBase + "color:" + (busy ? t.textFaint : t.text) + "; border:1px solid " + t.border + "; cursor:" + (busy ? "not-allowed" : "pointer") + ";",
+      onUpdRetry: () => { if (!busy) setStatus("pending"); },
+      openUpdCancel: () => { if (!busy) this.setState({ updConfirm: true }); },
+      closeUpdCancel: () => this.setState({ updConfirm: false }),
+      stopUpd: (e) => e && e.stopPropagation && e.stopPropagation(),
+      doUpdCancel: () => setStatus("cancelled"),
+      updConfirmOpen: !!s.updConfirm,
+      updAttrs: [
+        { k: "받은 시각", v: sel.received }, { k: "설치 시작", v: sel.started || "—" }, { k: "끝난 시각", v: sel.ended || "—" },
+        { k: "관제 반영", v: sel.fleet },
+      ].map(a => Object.assign(a, { _valStyle: attrVal + " font-variant-numeric:tabular-nums;" })),
+      updFailShow: sel.status === "failed",
+      updFailReason: sel.reason || "",
+      updFailBox: "display:flex; flex-direction:column; gap:6px; padding:16px 20px; border-bottom:1px solid " + t.border + ";",
+      updFailText: "font-size:13px; font-weight:600; color:" + t.errInk + ";",
+      updScrim: "position:absolute; inset:0; z-index:40; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.38);",
+      updDlg: "width:420px; max-width:90%; display:flex; flex-direction:column; border-radius:10px; border:1px solid " + t.border + "; background:" + t.paper + "; box-shadow:0 18px 48px rgba(0,0,0,.3); overflow:hidden;",
+      updDlgHead: "padding:18px 20px; font-size:14.5px; font-weight:600; color:" + t.text + ";",
+      updDlgFoot: "display:flex; justify-content:flex-end; gap:8px; padding:12px 20px; border-top:1px solid " + t.border + "; background:" + t.headBg + ";",
+      updDangerFill: "white-space:nowrap; border:none; border-radius:4px; padding:6px 13px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; background:" + t.error + "; color:" + t.onError + ";",
+    };
+  }
+
   icon(name, size) {
     const s = size || 14;
     const svg = (children) => React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, children);
@@ -980,6 +1123,7 @@ class Component extends DCLogic {
     if (name === "sync-problem") return svg([p("M3 12a9 9 0 0 1 15.4-6.4L21 8", "a"), p("M21 3v5h-5", "b"), p("M21 12a9 9 0 0 1-15.4 6.4L3 16", "c"), p("M8 16H3v5", "d"), p("M12 8.5v4", "e"), p("M12 15.5h.01", "f")]);
     if (name === "help-circle") return svg([React.createElement("circle", { key: "c", cx: 12, cy: 12, r: 9 }), p("M9.6 9.3a2.5 2.5 0 0 1 4.9.8c0 1.7-2.5 2.2-2.5 3.9", "a"), p("M12 17.5h.01", "b")]);
     if (name === "layers") return svg([p("m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z", "a"), p("m6.08 9.5-3.48 1.59a1 1 0 0 0 0 1.81l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.82L17.92 9.5", "b")]);
+    if (name === "history") return svg([p("M3 3v5h5", "a"), p("M3.05 13A9 9 0 1 0 6 5.3L3 8", "b"), p("M12 7v5l4 2", "c")]);
     if (name === "tag") return svg([p("M12.6 2.6a2 2 0 0 0-1.4-.6H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.2 8.2a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8Z", "a"), p("M7 7h.01", "b")]);
     if (name === "server") return svg([rc(2, 3, 20, 8, 2, "a"), rc(2, 13, 20, 8, 2, "b"), p("M6 7h.01", "c"), p("M6 17h.01", "d")]);
     if (name === "search") return svg([React.createElement("circle", { key: "c", cx: 11, cy: 11, r: 7 }), p("m20 20-3.5-3.5", "b")]);
@@ -1149,6 +1293,7 @@ class Component extends DCLogic {
       { key: "pkg", label: "패키지", icon: this.icon("layers", 15), count: this.PACKAGES.length },
       { key: "rel", label: "릴리즈", icon: this.icon("tag", 15), count: relFiltered.length },
       { key: "inst", label: "설치본", icon: this.icon("server", 15), count: instFiltered.length },
+      { key: "upd", label: "업데이트 기록", icon: this.icon("history", 15), count: (s.upds || this.UPDS).length },
     ].map(tb => ({
       ...tb,
       _style: s.tab === tb.key ? tabOn : tabBase,
@@ -1484,7 +1629,8 @@ class Component extends DCLogic {
       ownWarnBody: "font-size:12.5px; color:" + t.text + "; line-height:1.6;",
       ownCheckRow: "display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:" + t.text + "; cursor:pointer;",
 
-      isPkgTab: s.tab === "pkg", isRelTab: s.tab === "rel", isInstTab: s.tab === "inst",
+      isPkgTab: s.tab === "pkg", isRelTab: s.tab === "rel", isInstTab: s.tab === "inst", isUpdTab: s.tab === "upd",
+      ...this.updVals(t, dark, rowStyle, headCell, attrKey, attrVal),
 
       // 제목 열과 본문 열이 같은 세로선에 서야 한다 — 행의 gap 16px · 왼쪽 선택 띠 3px 를 머리도 그대로 든다(마스터)
       pkgGridHead: "display:grid; position:sticky; top:0; z-index:2; " + gridCols.pkg + " gap:12px; padding:10px 16px; border-left:3px solid transparent; background:" + t.headBg + "; border-bottom:1px solid " + t.border + "; flex:none;",

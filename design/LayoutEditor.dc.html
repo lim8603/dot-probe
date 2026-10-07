@@ -420,6 +420,12 @@ a { color: #1565C0; } a:hover { color: #0D47A1; }
                     <span style="{{ protoMediaChip }}">{{ protoMediaShort }}</span>
                   </sc-if>
                 </div>
+                <sc-if value="{{ protoOn }}" hint-placeholder-val="{{ true }}">
+                  <div style="{{ fRow }}">
+                    <span style="{{ fLabel }}">실행 주체</span>
+                    <span style="{{ fReadDim }}">로봇</span>
+                  </div>
+                </sc-if>
                 <sc-if value="{{ portCommIdShow }}" hint-placeholder-val="{{ false }}">
                   <div style="{{ fRow }}">
                     <span style="{{ fLabel }}">통신 ID</span>

@@ -383,6 +383,21 @@
                     <span style="{{ fRead }}">{{ pbProtoShown }}</span>
                   </sc-if>
                 </div>
+                <!-- 실행 주체(ADR-085 D1) — 포트에 고정 · 관제 = 첫 소비자(스피드 도어) 전까지 비활성 + 사유 툴팁(그 선택지 자리) -->
+                <sc-if value="{{ pbToShow }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ fRow }}">
+                    <span style="{{ fLabel }}">실행 주체</span>
+                    <sc-if value="{{ editOn }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ execSeg }}">
+                        <span style="{{ execOn }}">로봇</span>
+                        <span style="{{ execOffDis }}" title="스피드 도어 연동과 함께 열립니다">관제</span>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ readOn }}" hint-placeholder-val="{{ true }}">
+                      <span style="{{ fRead }}">{{ pbExecShown }}</span>
+                    </sc-if>
+                  </div>
+                </sc-if>
                 <sc-if value="{{ pbCommShow }}" hint-placeholder-val="{{ false }}">
                   <div style="{{ fRow }}">
                     <span style="{{ fLabel }}">통신 ID</span>
@@ -1597,6 +1612,10 @@ class Component extends DCLogic {
       pbProtoShown: commonP(p => p.proto || "") === "__mixed" ? "여러 값" : (this.protoById(commonP(p => p.proto || "")) ? this.protoById(commonP(p => p.proto || "")).name : "규약 없음"),
       onPbProto: (e) => { const v = e.target.value || null; setSel(p => { p.proto = v; p.to = {}; if (!v || this.protoById(v).medium !== "rf") p.comm = ""; }); },
       pbCommShow: !!(selProto && selProto.medium === "rf"),
+      pbExecShown: commonP(p => p.exec || "robot") === "__mixed" ? "여러 값" : (commonP(p => p.exec || "robot") === "fleet" ? "관제" : "로봇"),
+      execSeg: "display:inline-flex; gap:2px; padding:2px; border-radius:6px; background:" + t.headBg + "; border:1px solid " + t.border + ";",
+      execOn: "padding:3px 12px; border-radius:4px; font-size:12px; font-weight:700; background:" + t.paper + "; color:" + t.text + "; box-shadow:0 1px 2px rgba(0,0,0,.12);",
+      execOffDis: "padding:3px 12px; border-radius:4px; font-size:12px; font-weight:600; color:" + t.textFaint + "; cursor:not-allowed;",
       pbComm: selIdx.length === 1 ? selPortsArr[0].comm : "",
       pbCommShown: selIdx.length === 1 ? (selPortsArr[0].comm || "—") : "",
       onPbComm: (e) => { const v = e.target.value; setSel(p => { p.comm = v; }); },
