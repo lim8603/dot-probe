@@ -1,6 +1,6 @@
 # B104 — 로봇 ↔ 운반물 참조 설계안 (#261)
 
-> 이월 B104 · B103 흡수. Master 답(#260 ⑪): 자리 = **모델** · 대상 = **운반물 종류 목록** · 사실 = **슬롯** · `load_handling` 과 함께 · 비는 경우 = **작업양식 주문**(작업양식이 운반물 종류를 선언). Master #261: 운반물 기준정보(무게 · 크기 · 유형 등)도 관제로 보낸다 · 권고(선언한 종류만 · 무게 판정)대로. ADR 초안 = [ADR-086](../../03_design_artifacts/adrs/ADR-086_Robot_Slots_Name_The_Payloads_They_Take.md)(Proposed).
+> 이월 B104 · B103 흡수. Master 답(#260 ⑪): 자리 = **모델** · 대상 = **운반물 종류 목록** · 사실 = **슬롯** · `load_handling` 과 함께 · 비는 경우 = **작업양식 주문**(작업양식이 운반물 종류를 선언). Master #261: 운반물 기준정보(무게 · 크기 · 유형 등)도 관제로 보낸다 · 권고(선언한 종류만 · 무게 판정)대로. ADR = [ADR-086](../../03_design_artifacts/adrs/ADR-086_Robot_Slots_Name_The_Payloads_They_Take.md)(**Accepted #261** · Master 「승인」) · 구현 = [TASK-201](TASK-201.md).
 
 ## 1. 지금 있는 것 (조사 #261 · 분석 에이전트 + 메인 확인)
 
@@ -58,7 +58,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | P1 | 슬롯의 「받는 종류」가 비었을 때 | **제한 없음**(지금 동작 · 범용 모델 시드 무변경) · 화면 「모든 운반물」 | 「못 실음」 = 기존 모델 전부 손봐야 운반이 돈다 |
 | P2 | 설비 포트에도 둘지(같은 `Cell`) | **로봇 슬롯만** — 타입 포트에 값이 있으면 저장 거절. 포트 ↔ 운반물 판정 소비자가 생길 때 연다 | 함께 열면 타입 → 개체 포트 복사 규칙까지 |
-| P3 | 운반물이 관제로 가는 길 | **기존 통로를 넓힌다**: `PayloadDeadline` → `PayloadConfig`(이름 · 무게 · 부피 · 치수 · `handling` · 최대 노출 시간 선택) · `InitFleet.payloads` · `SyncFleet` 같은 범위 | 새 통로 = 같은 일을 두 번 |
+| P3 | 운반물이 관제로 가는 길 | **같은 인계에 새 필드**: `PayloadConfig`(이름 · 무게 · 부피 · 치수 · `handling` · 최대 노출 시간 선택) 목록을 `InitFleet` · `SyncFleet` payloads 범위에. 기존 기한 목록 필드는 의미 그대로 함께 보낸다(옛 관제가 0 을 기한으로 읽는다 · #261 확인) | 기존 필드의 의미를 넓히면 섞인 버전에서 접수 즉시 기한 초과 |
 | P4 | 보내는 범위 | **솔루션이 선언한 종류만**(ADR-065 Am.2 「런타임은 선언을 따른다」와 같은 규칙) — 선언 없는 종류의 운반 주문은 접수 거절 `UnknownPayloadType`(새 사유 · `UnknownJobTemplate` 선례) | 전역 전부 = 솔루션 경계가 흐려짐 |
 | P5 | 로봇이 관제로 가는 길 | **`RobotConfig` 에 타입 있는 칸**: `max_payload_kg` · 슬롯별 받는 종류 이름(모델 값 · 개체 덮어쓰기 없음). `capability_params` 에 JSON 문자열로 넣는 안은 거둠(숫자 비교 값이 함께 간다) | 문자열 맵 = 타입 · 검증 없음 |
 | P6 | 관제의 열쇠 | **운반물 이름**(주문이 이미 싣는다) → **이름 전역 유일**(마이그레이션 · 겹침이 있으면 이관 전 검사로 멈춤) | 주문에 uuid = 상위 계약 변경 |
@@ -75,7 +75,7 @@ flowchart LR
 - 최대 노출 시간은 이제 선언한 종류에서만 걸린다(지금은 선언 무관 전역).
 - 상위 계약: 거절 사유 `UnknownPayloadType` 하나(Rust · proto `RejectionReason`).
 
-## 5. 조각 (ADR-086 승인 뒤)
+## 5. 조각 → [TASK-201](TASK-201.md)
 
 1. Solution: 운반물 이름 유일 마이그레이션 · `Cell.payload_ids` · 모델 검증(있는 운반물 · 타입 포트엔 거절) · OpenAPI.
 2. 전달: `PayloadConfig`(선언한 종류) · `RobotConfig` 적재 칸 · `SyncFleet` 범위.

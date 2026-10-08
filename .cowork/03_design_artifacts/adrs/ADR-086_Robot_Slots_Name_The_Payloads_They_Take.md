@@ -7,7 +7,7 @@
 로봇 모델의 **슬롯**(`Cell`)이 받을 수 있는 **운반물 종류 목록**을 든다. 관제는 솔루션이 **선언한 운반물 종류의 기준정보 전체**(이름 · 무게 · 크기 · 적재 방식 · 최대 노출 시간)와 로봇 모델의 **적재 사실**(최대 하중 · 슬롯별 받는 종류)을 받고, 운반 주문을 **접수 때와 미션 단위 할당 때** 「짐 다루기 ∧ 받는 종류 ∧ 무게」로 판정한다. 작업양식은 운반물 종류를 하나 선언할 수 있다.
 
 ## 상태
-**Proposed (#261)** — 설계 = [B104_robot_payload_reference_design.md](../../04_implementation/tasks/B104_robot_payload_reference_design.md) P1 ~ P9 · Master 「권고대로」(#261). 등록부 등재 · Accepted 는 Master 확인 뒤.
+**Accepted (#261)** — Master 「승인」(#261) · 설계 = [B104_robot_payload_reference_design.md](../../04_implementation/tasks/B104_robot_payload_reference_design.md) P1 ~ P9 · 구현 = [TASK-201](../../04_implementation/tasks/TASK-201.md)(다음 세션).
 
 ## 날짜
 2026-10-08
@@ -28,8 +28,8 @@
 - `Cell.payload_ids`(운반물 종류 uuid 목록). **비어 있으면 제한 없음.** 모델이 받는 종류 = 켜진 슬롯들의 합집합(하나라도 비면 제한 없음).
 - 설비 타입 포트의 `Cell` 에는 두지 않는다 — 값이 있으면 저장 거절. 포트 ↔ 운반물 판정 소비자가 생길 때 연다.
 
-### D2. 운반물 기준정보는 기존 통로를 넓혀 선언한 종류 전체를 보낸다
-- `PayloadDeadline` 을 `PayloadConfig`(이름 · 무게 · 부피 · 치수 · `handling` · 최대 노출 시간 선택)로 넓힌다. 통로는 그대로(`InitFleet.payloads` · `SyncFleet` 같은 범위).
+### D2. 운반물 기준정보는 같은 인계에 선언한 종류 전체를 싣는다
+- 같은 인계(`InitFleet` · `SyncFleet` payloads 범위 · ADR-039 ⑤ push)에 새 필드 `PayloadConfig`(이름 · 무게 · 부피 · 치수 · `handling` · 최대 노출 시간 선택) 목록을 더한다. 기존 기한 목록(`payloads = 9`)은 의미를 바꾸지 않고 함께 보낸다 — 옛 관제는 받은 값을 그대로 기한으로 써서, 시간 없는 종류가 0 으로 오면 접수 즉시 기한 초과가 된다. 섞인 버전이 없어질 때 걷는다. 새 필드는 메시지 하나로 감싸 「안 보냄」(옛 Solution — 관제는 종류 판정을 하지 않는다)과 「선언 0」(운반 주문 거절)을 가른다.
 - 범위 = **솔루션이 선언한 종류**(`solutions.payload_ids`) — 런타임은 선언을 따른다(ADR-065 Am.2). 최대 노출 시간도 선언한 종류에서만 걸린다.
 - 열쇠 = **이름**(주문이 이미 싣는다). 운반물 이름은 **전역 유일**.
 
