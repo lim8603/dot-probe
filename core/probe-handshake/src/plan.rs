@@ -116,6 +116,13 @@ pub enum PlanError {
     /// Every branch goes the other way than the run.
     #[error("no branch moves the payload the way this run does")]
     NoBranchForDirection,
+    /// A shared step of a bidirectional plan acts at the equipment, before a branch
+    /// has said which way the payload goes.
+    #[error("shared step {0} acts at the equipment before a branch has said which way")]
+    ActionBeforeFork(usize),
+    /// A run starts the transfer and ends without waiting for it to finish.
+    #[error("a run starts the transfer and ends without waiting for it")]
+    UnawaitedTransfer,
 }
 
 /// A resolved protocol, ready to run against one equipment port.
@@ -142,7 +149,12 @@ impl Plan {
     ///
     /// # Errors
     /// [`PlanError`] for a plan without steps, a branch nothing picks, branches that
-    /// all go the other way, or more steps than a report can number.
+    /// all go the other way, a shared step that acts before a branch is picked, a
+    /// run that ends with its transfer unawaited, or more steps than a report can
+    /// number.
+    ///
+    /// The executor checks every plan it runs, so these hold also for a protocol
+    /// saved before the rules that now refuse it at saving.
     pub fn check(&self) -> Result<(), PlanError> {
         if self.steps.is_empty() {
             return Err(PlanError::NoSteps);
@@ -150,8 +162,32 @@ impl Plan {
         if let Some(i) = self.branches.iter().position(|b| b.when == 0) {
             return Err(PlanError::UnpickableBranch(i));
         }
-        if !self.branches.is_empty() && self.branches.iter().all(|b| b.opposite) {
-            return Err(PlanError::NoBranchForDirection);
+        if !self.branches.is_empty() {
+            if self.branches.iter().all(|b| b.opposite) {
+                return Err(PlanError::NoBranchForDirection);
+            }
+            if let Some(i) = self.steps.iter().position(|s| s.action.is_some()) {
+                return Err(PlanError::ActionBeforeFork(i));
+            }
+        }
+        // A finished run is reported as the payload arrived, which only the step
+        // awaiting the transfer establishes.
+        let runs: Vec<Option<usize>> = if self.branches.is_empty() {
+            vec![None]
+        } else {
+            (0..self.branches.len()).map(Some).collect()
+        };
+        for branch in runs {
+            let unawaited = (0..self.len(branch))
+                .filter_map(|i| self.step(i, branch).and_then(|s| s.action))
+                .fold(false, |started, action| match action {
+                    StepAction::Transfer => true,
+                    StepAction::TransferDone => false,
+                    StepAction::Dock | StepAction::Undock => started,
+                });
+            if unawaited {
+                return Err(PlanError::UnawaitedTransfer);
+            }
         }
         let longest = self
             .branches

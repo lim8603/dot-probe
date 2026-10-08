@@ -1169,3 +1169,167 @@ async fn a_rollback_judges_the_ports_of_the_pack_it_runs() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     delete_org(app, &org).await;
 }
+
+/// A save racing a promotion decides whether the head is pinned under the head's
+/// row lock: a pin published while the save waits makes the save the next
+/// version, and the pinned version keeps the body that was pinned (ADR-065).
+#[tokio::test]
+async fn a_save_that_waits_on_a_pin_becomes_the_next_version() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let org = create_org(app).await;
+    let proto_name = name("raced-save");
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&proto_name, &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/protocols/{id}");
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+
+    // The promotion's commit, holding the head for share while it publishes.
+    let mut promotion = fx.pool.begin().await.unwrap();
+    let holder = common::backend_pid(&mut promotion).await;
+    sqlx::query("SELECT 1 FROM protocols WHERE id = $1::uuid FOR SHARE")
+        .bind(&id)
+        .execute(&mut *promotion)
+        .await
+        .unwrap();
+    let mut edited = custom_body();
+    edited["stages"][1]["timeout_s"] = json!(99);
+    let save = send(
+        app,
+        "PUT",
+        &path,
+        Some(upsert(&proto_name, &org, &edited)),
+        None,
+    );
+    let publish = async {
+        common::wait_until_blocked_by(&fx.pool, holder).await;
+        sqlx::query("UPDATE solutions SET lifecycle = 'live', protocol_pins = $2 WHERE id = $1")
+            .bind(Uuid::parse_str(&solution_id).unwrap())
+            .bind(json!([{ "protocol_id": id, "version": 1 }]))
+            .execute(&mut *promotion)
+            .await
+            .unwrap();
+        promotion.commit().await.unwrap();
+    };
+    let ((status, saved), ()) = tokio::join!(save, publish);
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert_eq!(
+        saved["version"], 2,
+        "the pin landed before the save decided"
+    );
+
+    let (status, v1) = send(app, "GET", &format!("{path}/versions/1"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {v1}");
+    assert_eq!(v1["body"], custom_body(), "v1 keeps the pinned body");
+
+    teardown_solution(&fx.pool, &solution_id, &hash, map_id).await;
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    delete_org(app, &org).await;
+}
+
+/// A protocol saved in place after the gate read it, but before the promotion
+/// locked it, fails the promotion: the pack would carry the body the gate read
+/// under a version whose snapshot now holds another (ADR-065).
+#[tokio::test]
+async fn a_promotion_refuses_a_protocol_saved_in_place_under_it() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let org = create_org(app).await;
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/protocols",
+        Some(upsert(&name("raced-pin"), &org, &custom_body())),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let protocol_id = created["id"].as_str().unwrap().to_owned();
+    let (solution_id, hash, map_id) = seed_solution_for(&fx, Some(&org)).await;
+    let unit_id = unit_talking(&fx, &org, &protocol_id).await;
+    let (status, body) = send(
+        app,
+        "PUT",
+        &format!("/api/v1/solutions/{solution_id}/overlay"),
+        Some(overlay_placing(&unit_id)),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    common::ensure_live_fleet(&fx.pool, &solution_id).await;
+
+    // An in-place save, holding the head while the promotion runs.
+    let mut save = fx.pool.begin().await.unwrap();
+    let holder = common::backend_pid(&mut save).await;
+    sqlx::query("SELECT 1 FROM protocols WHERE id = $1::uuid FOR UPDATE")
+        .bind(&protocol_id)
+        .execute(&mut *save)
+        .await
+        .unwrap();
+    let promote_uri = format!("/api/v1/solutions/{solution_id}/promote");
+    let promote = send(app, "POST", &promote_uri, Some(json!({})), None);
+    let rewrite = async {
+        common::wait_until_blocked_by(&fx.pool, holder).await;
+        let mut changed = custom_body();
+        changed["stages"][1]["timeout_s"] = json!(99);
+        sqlx::query("UPDATE protocols SET body = $2, updated_at = now() WHERE id = $1::uuid")
+            .bind(&protocol_id)
+            .bind(&changed)
+            .execute(&mut *save)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE protocol_versions SET body = $2 WHERE protocol_id = $1::uuid AND version = 1",
+        )
+        .bind(&protocol_id)
+        .bind(&changed)
+        .execute(&mut *save)
+        .await
+        .unwrap();
+        save.commit().await.unwrap();
+    };
+    let ((status, outcome), ()) = tokio::join!(promote, rewrite);
+    assert_eq!(status, StatusCode::CONFLICT, "body = {outcome}");
+    assert!(
+        outcome.to_string().contains("changed_while_promoting"),
+        "body = {outcome}"
+    );
+    let (status, still) = send(
+        app,
+        "GET",
+        &format!("/api/v1/solutions/{solution_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(still["lifecycle"], "draft");
+
+    teardown_solution(&fx.pool, &solution_id, &hash, map_id).await;
+    delete_unit(app, &unit_id).await;
+    let (status, _) = send(
+        app,
+        "DELETE",
+        &format!("/api/v1/protocols/{protocol_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    delete_org(app, &org).await;
+}

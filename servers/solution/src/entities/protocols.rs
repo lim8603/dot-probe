@@ -262,7 +262,9 @@ fn validate_stages(
 /// Robot actions along every path a run can take: the shared stages, then
 /// each branch's. Along one path each action comes at most once and in the
 /// order of [`StageAction`], and the transfer is started before it is awaited,
-/// so the executor never waits for a device it did not run.
+/// so the executor never waits for a device it did not run. A path that starts
+/// the transfer also awaits it: a run ends reporting the payload arrived, which
+/// only the awaiting stage establishes.
 fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
     let shared = body
         .stages
@@ -290,6 +292,7 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
         };
     for path in paths {
         let mut last: Option<StageAction> = None;
+        let mut unawaited: Option<String> = None;
         for (at, action) in path {
             let Some(action) = action else { continue };
             if last.is_some_and(|l| l >= action) {
@@ -304,7 +307,18 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
                     "{at}.action: transfer_done waits for a transfer the run has not started"
                 )));
             }
+            match action {
+                StageAction::Transfer => unawaited = Some(at),
+                StageAction::TransferDone => unawaited = None,
+                StageAction::Dock | StageAction::Undock => {}
+            }
             last = Some(action);
+        }
+        if let Some(at) = unawaited {
+            return Err(validation(format!(
+                "{at}.action: the run starts the transfer and ends without a \
+                 transfer_done stage awaiting it"
+            )));
         }
     }
     Ok(())
@@ -536,9 +550,23 @@ async fn fetch(state: &AppState, id: Uuid) -> ApiResult<Option<Protocol>> {
     )
 }
 
-/// Whether a non-draft solution pins `id` at exactly `version` — the case
-/// where an edit must become a new version rather than rewrite the pinned one.
-async fn pinned_by_non_draft(state: &AppState, id: Uuid, version: i32) -> ApiResult<bool> {
+/// Whether a non-draft solution pins `id` at its head version — the case where
+/// an edit must become a new version rather than rewrite the pinned one.
+///
+/// Locks the head row inside `tx` and decides under the lock. Promotion locks the
+/// heads it pins for share before it publishes the pins, so an edit either waits
+/// for the promotion and then finds its pin, or commits first and the promotion
+/// sees the rewrite. Deciding before the lock would let a pin land between the
+/// decision and the rewrite of the pinned version. See ADR-065.
+async fn head_pinned_by_non_draft(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+) -> ApiResult<bool> {
+    let version: i32 = sqlx::query_scalar("SELECT version FROM protocols WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let pin = json!([{ "protocol_id": id, "version": version }]);
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (
@@ -547,7 +575,7 @@ async fn pinned_by_non_draft(state: &AppState, id: Uuid, version: i32) -> ApiRes
          )",
     )
     .bind(pin)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut **tx)
     .await?)
 }
 
@@ -637,8 +665,8 @@ async fn update(
     }
     // A pinned head must stay what the non-draft solution pinned: the edit
     // becomes the next version. An unpinned head is rewritten in place.
-    let bump = i32::from(pinned_by_non_draft(&state, id, current.version).await?);
     let mut tx = state.pool.begin().await?;
+    let bump = i32::from(head_pinned_by_non_draft(&mut tx, id).await?);
     let updated: Option<i32> = sqlx::query_scalar(
         "UPDATE protocols SET
             name = $2, organization_id = $3, medium = $4, template = $5, direction = $6,
@@ -698,8 +726,8 @@ async fn restore_version(
     .fetch_optional(&state.pool)
     .await?
     .ok_or(ApiError::NotFound)?;
-    let bump = i32::from(pinned_by_non_draft(&state, id, current.version).await?);
     let mut tx = state.pool.begin().await?;
+    let bump = i32::from(head_pinned_by_non_draft(&mut tx, id).await?);
     let new_version: i32 = sqlx::query_scalar(
         "UPDATE protocols SET
             name = $2, medium = $3, active_low = $4, body = $5,
@@ -1002,12 +1030,55 @@ mod tests {
         assert!(validate_body(&docks_twice).is_err());
     }
 
+    /// A path that starts the transfer awaits it before the run ends, or the run
+    /// would report the payload arrived while the device still runs. Stages that
+    /// only exchange signals after the transfer do not stand in for the awaiting
+    /// one, and a protocol that never transfers is not asked.
+    #[test]
+    fn a_started_transfer_is_awaited_on_every_path() {
+        use StageAction::{Dock, Transfer, TransferDone, Undock};
+        const UNAWAITED: &str = "without a transfer_done";
+        assert!(refusal(&body(vec![acting(Dock), acting(Transfer)])).contains(UNAWAITED));
+        let signals_after = body(vec![
+            acting(Dock),
+            acting(Transfer),
+            stage(&[], &["VALID"]),
+            acting(Undock),
+        ]);
+        assert!(refusal(&signals_after).contains(UNAWAITED));
+        assert!(validate_body(&body(vec![stage(&["L_REQ"], &["VALID"])])).is_ok());
+        assert!(validate_body(&body(vec![acting(Dock), acting(Undock)])).is_ok());
+
+        let seed = include_str!("../../migrations/0099_standard_protocols_v2.sql");
+        let text = seed.split("$j$").nth(1).unwrap();
+        let mut transfer: ProtocolBody = serde_json::from_str(text).unwrap();
+        let awaited = transfer
+            .stages
+            .iter()
+            .position(|st| st.action == Some(TransferDone))
+            .unwrap();
+        transfer.stages.truncate(awaited);
+        assert!(refusal(&transfer).contains(UNAWAITED));
+
+        let mut forked = forked();
+        for b in &mut forked.branches {
+            b.stages.extend([acting(Transfer), acting(TransferDone)]);
+        }
+        assert!(validate_body(&forked).is_ok());
+        forked.branches[1].stages.pop();
+        let refused = refusal(&forked);
+        assert!(
+            refused.contains("branches[1]") && refused.contains(UNAWAITED),
+            "{refused}"
+        );
+    }
+
     /// A bidirectional run knows its way only once the equipment has picked a
     /// branch, so nothing moves at the equipment before that: no docking and no
     /// transfer in the shared stages.
     #[test]
     fn a_bidirectional_robot_acts_only_inside_a_branch() {
-        use StageAction::{Dock, Transfer};
+        use StageAction::{Dock, Transfer, TransferDone};
         let mut docks_first = forked();
         docks_first.stages.push(acting(Dock));
         assert!(refusal(&docks_first).contains("shared stage"));
@@ -1017,7 +1088,8 @@ mod tests {
         assert!(refusal(&transfers_first).contains("shared stage"));
 
         // One-way protocols keep their actions in the only stages they have.
-        assert!(validate_body(&body(vec![acting(Dock), acting(Transfer)])).is_ok());
+        let one_way = body(vec![acting(Dock), acting(Transfer), acting(TransferDone)]);
+        assert!(validate_body(&one_way).is_ok());
     }
 
     /// The robot reads a branch's way from the equipment's material up to the
@@ -1038,6 +1110,9 @@ mod tests {
             expect: vec!["MAT".to_owned()],
             ..acting(StageAction::Transfer)
         });
+        at_transfer.branches[1]
+            .stages
+            .push(acting(StageAction::TransferDone));
         assert!(validate_body(&at_transfer).is_ok());
 
         // Named only after the transfer says nothing about the way.
@@ -1045,9 +1120,10 @@ mod tests {
         after_transfer.branches[1]
             .stages
             .push(acting(StageAction::Transfer));
-        after_transfer.branches[1]
-            .stages
-            .push(stage(&["MAT"], &["VALID"]));
+        after_transfer.branches[1].stages.push(Stage {
+            expect: vec!["MAT".to_owned()],
+            ..acting(StageAction::TransferDone)
+        });
         assert!(refusal(&after_transfer).starts_with("branches[1].stages: expect MAT"));
     }
 

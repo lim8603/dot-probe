@@ -224,9 +224,24 @@ async fn get_one(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
     detail(&state, id).await
 }
 
-/// Whether a non-draft solution pins `id` at exactly `version` — the case
-/// where an edit must become a new version rather than rewrite the pinned one.
-async fn pinned_by_non_draft(state: &AppState, id: Uuid, version: i32) -> ApiResult<bool> {
+/// Whether a non-draft solution pins `id` at its head version — the case where
+/// an edit must become a new version rather than rewrite the pinned one.
+///
+/// Locks the head row inside `tx` and decides under the lock. Promotion locks the
+/// heads it pins for share before it publishes the pins, so an edit either waits
+/// for the promotion and then finds its pin, or commits first and the promotion
+/// pins the rewrite. Deciding before the lock would let a pin land between the
+/// decision and the rewrite of the pinned version. See ADR-065.
+async fn head_pinned_by_non_draft(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+) -> ApiResult<bool> {
+    let version: i32 =
+        sqlx::query_scalar("SELECT version FROM work_instruction_packs WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
     let pin = json!([{ "pack_id": id, "version": version }]);
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (
@@ -235,7 +250,7 @@ async fn pinned_by_non_draft(state: &AppState, id: Uuid, version: i32) -> ApiRes
          )",
     )
     .bind(pin)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut **tx)
     .await?)
 }
 
@@ -333,12 +348,11 @@ async fn update(
     Json(body): Json<UpsertPack>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
-    let current = fetch_pack(&state.pool, id).await?;
     let hash = content_hash(&body.name, &body.steps);
     // A pinned head must stay what the non-draft solution pinned: the edit
     // becomes the next version. An unpinned head is rewritten in place.
-    let bump = i32::from(pinned_by_non_draft(&state, id, current.version).await?);
     let mut tx = state.pool.begin().await?;
+    let bump = i32::from(head_pinned_by_non_draft(&mut tx, id).await?);
     let version: Option<i32> = sqlx::query_scalar(
         "UPDATE work_instruction_packs SET
             name = $2, pack_hash = $3, organization_id = $5,
@@ -473,8 +487,8 @@ async fn restore_version(
     let from = fetch_version(&state.pool, id, version).await?;
     let steps: Vec<StepInput> = serde_json::from_value(from.steps.clone())
         .map_err(|e| ApiError::Conflict(format!("snapshot v{version} is unreadable: {e}")))?;
-    let bump = i32::from(pinned_by_non_draft(&state, id, current.version).await?);
     let mut tx = state.pool.begin().await?;
+    let bump = i32::from(head_pinned_by_non_draft(&mut tx, id).await?);
     let new_version: i32 = sqlx::query_scalar(
         "UPDATE work_instruction_packs SET
             name = $2, pack_hash = $3, version = version + $4, updated_at = now()

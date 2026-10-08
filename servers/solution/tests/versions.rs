@@ -860,3 +860,76 @@ async fn a_repeated_declaration_is_refused_and_does_not_fail_the_gate() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+/// A work instruction save racing a promotion decides whether the head is pinned
+/// under the pack's row lock: a pin published while the save waits makes the save
+/// the next version, and the pinned version keeps its steps (ADR-065).
+#[tokio::test]
+async fn a_work_instruction_save_that_waits_on_a_pin_becomes_the_next_version() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let app = &fx.app;
+    let pack_name = name("wi-raced");
+    let (status, created) = send(
+        app,
+        "POST",
+        "/api/v1/work-instructions",
+        Some(json!({
+            "name": pack_name,
+            "steps": [ { "step_type": "move", "parameters": { "body": "one" } } ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    let id = created["pack"]["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/work-instructions/{id}");
+    let (solution_id, hash, map_id) = seed_solution(&fx).await;
+
+    // The promotion's commit, holding the head for share while it publishes.
+    let mut promotion = fx.pool.begin().await.unwrap();
+    let holder = common::backend_pid(&mut promotion).await;
+    sqlx::query("SELECT 1 FROM work_instruction_packs WHERE id = $1::uuid FOR SHARE")
+        .bind(&id)
+        .execute(&mut *promotion)
+        .await
+        .unwrap();
+    let save = send(
+        app,
+        "PUT",
+        &path,
+        Some(json!({
+            "name": pack_name,
+            "steps": [ { "step_type": "move", "parameters": { "body": "two" } } ]
+        })),
+        None,
+    );
+    let publish = async {
+        common::wait_until_blocked_by(&fx.pool, holder).await;
+        sqlx::query(
+            "UPDATE solutions SET lifecycle = 'live', work_instruction_pins = $2 WHERE id = $1",
+        )
+        .bind(solution_id)
+        .bind(json!([{ "pack_id": id, "version": 1 }]))
+        .execute(&mut *promotion)
+        .await
+        .unwrap();
+        promotion.commit().await.unwrap();
+    };
+    let ((status, saved), ()) = tokio::join!(save, publish);
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert_eq!(
+        saved["pack"]["version"], 2,
+        "the pin landed before the save decided"
+    );
+
+    let (status, v1) = send(app, "GET", &format!("{path}/versions/1"), None, None).await;
+    assert_eq!(status, StatusCode::OK, "body = {v1}");
+    assert_eq!(v1["steps"][0]["parameters"]["body"], "one");
+
+    teardown_solution(&fx.pool, solution_id, &hash, map_id).await;
+    let (status, _) = send(app, "DELETE", &path, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

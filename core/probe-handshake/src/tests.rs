@@ -1410,3 +1410,153 @@ fn a_failure_is_reported_with_the_branchs_key() {
     assert_eq!(reported.cause, Some(HandshakeCause::NoSignal));
     assert_eq!(reported.payload, PayloadHolder::Unknown);
 }
+
+/// A bidirectional protocol settles its way before the robot moves, so a shared
+/// step that docks or transfers is refused when the task starts, also for a body
+/// pinned before saving refused it. A one-way protocol acts in its steps as before.
+#[test]
+fn a_bidirectional_body_that_acts_in_its_shared_steps_is_refused() {
+    use probe_world::protocol::StageAction;
+    let [transfer, _, both] = seeded_bodies();
+    let last_shared = both.stages.len() - 1;
+    for (at, action) in [(0, StageAction::Dock), (last_shared, StageAction::Transfer)] {
+        let mut body = both.clone();
+        body.stages[at].action = Some(action);
+        for branch in &mut body.branches {
+            for stage in &mut branch.stages {
+                if stage.action == Some(action) {
+                    stage.action = None;
+                }
+            }
+        }
+        for direction in [Direction::Receive, Direction::Deliver] {
+            assert_eq!(
+                radio_plan(&body, direction, 0),
+                Err(ConvertError::Plan(PlanError::ActionBeforeFork(at))),
+                "{action:?} at {at}, {direction:?}"
+            );
+        }
+    }
+    assert!(radio_plan(&transfer, Direction::Receive, 0).is_ok());
+
+    let mut plan = bidirectional_plan(Direction::Receive);
+    plan.steps[0].action = Some(StepAction::Dock);
+    assert_eq!(
+        Executor::new(plan, 0).unwrap_err(),
+        PlanError::ActionBeforeFork(0)
+    );
+}
+
+/// A run reports success only once the step awaiting the transfer has seen the
+/// device stop with the payload arrived, so a run that starts the transfer must
+/// reach that step on every path. Signal steps after the transfer do not stand in
+/// for it; a protocol that never transfers is not asked.
+#[test]
+fn a_run_that_starts_the_transfer_must_await_it() {
+    use probe_world::protocol::StageAction;
+    let [transfer, load, both] = seeded_bodies();
+    for (body, direction) in [(&transfer, Direction::Receive), (&load, Direction::Deliver)] {
+        let awaited = body
+            .stages
+            .iter()
+            .position(|s| s.action == Some(StageAction::TransferDone))
+            .unwrap();
+        for keep in [awaited - 1, awaited] {
+            let mut cut = body.clone();
+            cut.stages.truncate(keep);
+            assert_eq!(
+                radio_plan(&cut, direction, 0),
+                Err(ConvertError::Plan(PlanError::UnawaitedTransfer)),
+                "{direction:?} cut to {keep} stages"
+            );
+        }
+        let mut cut = body.clone();
+        cut.stages.truncate(awaited + 1);
+        assert!(radio_plan(&cut, direction, 0).is_ok(), "{direction:?}");
+
+        let mut signals_only = body.clone();
+        for stage in &mut signals_only.stages {
+            stage.action = None;
+        }
+        assert!(
+            radio_plan(&signals_only, direction, 0).is_ok(),
+            "{direction:?}"
+        );
+    }
+
+    let mut one_branch = both;
+    for stage in &mut one_branch.branches[1].stages {
+        if stage.action == Some(StageAction::TransferDone) {
+            stage.action = None;
+        }
+    }
+    assert_eq!(
+        radio_plan(&one_branch, Direction::Deliver, 0),
+        Err(ConvertError::Plan(PlanError::UnawaitedTransfer))
+    );
+
+    let mut plan = receive_plan(0);
+    plan.steps.truncate(6);
+    assert_eq!(
+        Executor::new(plan, 0).unwrap_err(),
+        PlanError::UnawaitedTransfer
+    );
+}
+
+/// Runs a drop that docks outside its tolerance and backs out, with the
+/// equipment's material reading `material_after` once the robot is back at the
+/// contact node; returns whether the executor retried.
+fn retried_after_a_failed_docking(body: &ProtocolBody, material_after: u8) -> bool {
+    let plan = radio_plan(body, Direction::Deliver, 1).unwrap();
+    let mut ex = Executor::new(plan, 0).unwrap();
+    let mut events = Vec::new();
+    let mut input = Inputs {
+        now_ms: 0,
+        pio: Some(equipment(0)),
+        own_load: Some(true),
+        drive: None,
+        transfer: None,
+        emergency_stop: false,
+    };
+    let mut out = ex.step(&input, &mut events);
+    for bits in [0, 0, L_REQ, L_REQ] {
+        input.now_ms += TICK_MS;
+        input.pio = Some(equipment(bits));
+        out = ex.step(&input, &mut events);
+    }
+    assert_eq!(out.drive.unwrap().kind, DriveTo::Dock);
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(L_REQ | material_after));
+    input.drive = Some(report(
+        out.drive,
+        Progress::Failed(ActionFailure::PoseTolerance),
+    ));
+    let leaving = ex.step(&input, &mut events);
+    assert_eq!(leaving.drive.unwrap().kind, DriveTo::ContactNode);
+    input.now_ms += TICK_MS;
+    input.drive = Some(report(leaving.drive, Progress::Done));
+    ex.step(&input, &mut events);
+    input.now_ms += TICK_MS;
+    input.pio = Some(equipment(material_after));
+    ex.step(&input, &mut events);
+    events.iter().any(|e| matches!(e, Event::Retrying { .. }))
+}
+
+/// A retry needs the equipment's material sensor read at its starting state. A
+/// protocol whose signals give no material role leaves it unread, so the drop is
+/// not retried whatever the equipment holds; with the role, an empty equipment is
+/// retried and a full one is not.
+#[test]
+fn a_retry_needs_the_equipments_material_role() {
+    let [_, load, _] = seeded_bodies();
+    let mut roleless = load.clone();
+    for signal in &mut roleless.signals.equipment_to_robot {
+        if signal.role == Some(SignalRole::Material) {
+            signal.role = None;
+        }
+    }
+    assert!(!retried_after_a_failed_docking(&roleless, MAT));
+    assert!(!retried_after_a_failed_docking(&roleless, 0));
+    assert!(retried_after_a_failed_docking(&load, 0));
+    assert!(!retried_after_a_failed_docking(&load, MAT));
+}

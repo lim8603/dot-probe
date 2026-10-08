@@ -928,3 +928,35 @@ pub async fn seed_payload(pool: &PgPool, handling: &str) -> Uuid {
     .await
     .expect("seed payload")
 }
+
+/// The backend id of the connection `conn` runs on, for [`wait_until_blocked_by`].
+pub async fn backend_pid(conn: &mut sqlx::PgConnection) -> i32 {
+    sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(conn)
+        .await
+        .expect("pid")
+}
+
+/// Waits until some backend is blocked by a lock `holder` holds, so a test that
+/// holds a row lock knows the request it races has reached that lock. Panics after
+/// ten seconds: the request never needed the lock.
+pub async fn wait_until_blocked_by(pool: &PgPool, holder: i32) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))",
+            )
+            .bind(holder)
+            .fetch_one(pool)
+            .await
+            .expect("read waiters");
+            if waiting > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the raced request waits for the held lock");
+}

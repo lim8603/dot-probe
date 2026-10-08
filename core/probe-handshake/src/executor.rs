@@ -357,10 +357,13 @@ impl Executor {
     }
 
     /// Whether both load sensors read as they did before the transfer: the robot's
-    /// own and the equipment's material signal. A sensor that cannot be read does not.
+    /// own and the equipment's material signal. A sensor that cannot be read does not,
+    /// and a protocol whose signals give no material role leaves the equipment's
+    /// unread.
     fn at_start(&self, inputs: &Inputs, seen: Seen) -> bool {
         let direction = self.plan.direction;
         inputs.own_load == Some(direction.loaded_before())
+            && self.plan.roles.material != 0
             && seen.link_up
             && (seen.bits & self.plan.roles.material != 0) == direction.material_before()
     }

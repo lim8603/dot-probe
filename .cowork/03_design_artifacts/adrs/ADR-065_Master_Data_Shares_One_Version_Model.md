@@ -88,4 +88,5 @@ TASK-177 S0 넷 공통 버전 행 `{version, published_at, published_by, origin,
 
 - **0053** = 결정 1·7·8 + Amendment 1 의 서버 실물: `protocol_versions.created_by/restored_from` · `work_instruction_versions`(계열 → 머리 + 스냅샷 이관 · 승인 축 DROP) · `job_template_versions` · `solutions.work_instruction_pins/job_template_pins` · 뷰 6(`*_rows` · `*_version_rows` = 발행자 이름 + 그 버전을 핀한 비초안 솔루션 수).
 - 결정 2·3·5 = 규약 · 작업지시서 PUT/restore 가 `pinned_by_non_draft` 로 제자리/`+1` 을 가른다. **결정 8 은 그대로** — 작업양식은 PUT 마다 `+1`(잠금 번호 = 머리 번호)이라 저장마다 스냅샷이 선다.
+- **핀과 제자리 저장의 직렬화**(#261 · 리뷰 2026-10-07 001 R5): 규약 · 작업지시서 PUT/restore 는 **머리 행을 `FOR UPDATE` 로 잠근 뒤** 핀 여부를 판정한다(잠그기 전에 판정하면 그 사이에 실린 핀의 버전을 제자리로 덮는다). 승격은 커밋 직전 핀하는 두 머리를 `FOR SHARE` 로 잠그고(`lock_pinned_heads`), 규약은 핀한 버전의 스냅샷이 게이트가 읽은 본문과 같은지 다시 본다 — 다르면 `changed_while_promoting` 거절(팩이 싣는 본문과 그 버전 이름이 갈리지 않게 · 작업지시서는 팩이 내용을 싣지 않으므로 잠금만). 오버레이의 `refuse_a_redrawn_overlay` 와 같은 꼴.
 - **미구현** = 핀 기록자(솔루션이 작업지시서 · 작업양식을 참조하는 축이 아직 없다 — 오더 축 TASK-060 / TASK-178) · 승격 게이트의 두 도메인 핀 존재 검사(기록자와 함께) · 화면(S1 · S2).

@@ -2599,6 +2599,8 @@ async fn promote(
     )
     .await?;
     refuse_a_redrawn_overlay(&mut tx, current.id, overlay_version).await?;
+    lock_pinned_heads(&mut tx, &pins).await?;
+    refuse_a_resaved_protocol(&mut tx, &pins).await?;
     tx.commit().await?;
     Ok(Json(PromoteOutcome {
         promoted: true,
@@ -2631,6 +2633,81 @@ async fn refuse_a_redrawn_overlay(
     Err(promotion_refused(
         CHANGED_WHILE_PROMOTING,
         "the layout was saved after the gate judged it — run the promotion again".to_owned(),
+    ))
+}
+
+/// Locks the protocol and work instruction heads this promotion pins, for share,
+/// inside the switch's transaction, so a pinned version is never rewritten in
+/// place once the pin is published.
+///
+/// A save of either locks its head for update before it decides whether the head
+/// is pinned: a save either committed before this lock, or waits and then finds
+/// the head pinned and saves a new version. A work instruction pack saved before
+/// the lock needs nothing more, since nothing frozen here carries its content; a
+/// protocol does, see [`refuse_a_resaved_protocol`]. See ADR-065.
+async fn lock_pinned_heads(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pins: &PromotionPins,
+) -> ApiResult<()> {
+    for (table, ids) in [
+        ("protocols", pinned_ids(&pins.protocol, "protocol_id")),
+        (
+            "work_instruction_packs",
+            pinned_ids(&pins.work_instruction, "pack_id"),
+        ),
+    ] {
+        if ids.is_empty() {
+            continue;
+        }
+        sqlx::query(&format!(
+            "SELECT 1 FROM {table} WHERE id = ANY($1) ORDER BY id FOR SHARE"
+        ))
+        .bind(&ids)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The ids a pin array names under `key`.
+fn pinned_ids(pins: &Value, key: &str) -> Vec<Uuid> {
+    pins.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pin| pin.get(key)?.as_str()?.parse().ok())
+        .collect()
+}
+
+/// Refuses the switch when a protocol version the gate pinned was rewritten in
+/// place after the gate read it: the pack carries the body the gate read, and the
+/// version's snapshot would name another.
+///
+/// Runs after [`lock_pinned_heads`], so no save can rewrite the snapshot between
+/// this read and the commit.
+async fn refuse_a_resaved_protocol(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pins: &PromotionPins,
+) -> ApiResult<()> {
+    if pins.protocol_bodies.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<PinnedProtocolRow> = sqlx::query_as(
+        "SELECT v.protocol_id, v.version, v.medium, v.active_low, v.body
+           FROM protocol_versions v
+           JOIN jsonb_to_recordset($1) AS pin(protocol_id uuid, version int)
+             ON v.protocol_id = pin.protocol_id AND v.version = pin.version
+          ORDER BY v.protocol_id",
+    )
+    .bind(&pins.protocol)
+    .fetch_all(&mut **tx)
+    .await?;
+    let now: Vec<_> = rows.into_iter().map(pinned_protocol).collect();
+    if now == pins.protocol_bodies {
+        return Ok(());
+    }
+    Err(promotion_refused(
+        CHANGED_WHILE_PROMOTING,
+        "a protocol was saved after the gate judged it — run the promotion again".to_owned(),
     ))
 }
 
@@ -2808,6 +2885,27 @@ async fn sw_pins_exist(state: &AppState, pins: Option<&Value>) -> ApiResult<bool
     Ok(found == i64::try_from(ids.len()).unwrap_or(i64::MAX))
 }
 
+/// A protocol version as read for pinning: id, version, medium, active-low and body.
+type PinnedProtocolRow = (
+    Uuid,
+    i32,
+    String,
+    bool,
+    sqlx::types::Json<super::protocols::ProtocolBody>,
+);
+
+fn pinned_protocol(
+    (id, version, medium, active_low, body): PinnedProtocolRow,
+) -> probe_world::PinnedProtocol {
+    probe_world::PinnedProtocol::new(
+        id.to_string(),
+        u32::try_from(version).unwrap_or_default(),
+        medium,
+        active_low,
+        body.0,
+    )
+}
+
 /// The protocol pins this promotion writes, and whether they all resolve
 /// (ADR-063). A **draft** pins every protocol its overlay references, at the
 /// protocol's head version: a protocol edited after this point becomes a new
@@ -2832,13 +2930,7 @@ async fn protocol_pins_for(
         }
         // The head and its snapshot in one statement: an in-place save between two
         // reads would pin one body and carry another in the pack.
-        let heads: Vec<(
-            Uuid,
-            i32,
-            String,
-            bool,
-            sqlx::types::Json<super::protocols::ProtocolBody>,
-        )> = sqlx::query_as(
+        let heads: Vec<PinnedProtocolRow> = sqlx::query_as(
             "SELECT p.id, p.version, v.medium, v.active_low, v.body
                  FROM protocols p
                  JOIN protocol_versions v ON v.protocol_id = p.id AND v.version = p.version
@@ -2852,18 +2944,7 @@ async fn protocol_pins_for(
             .map(|(id, version, ..)| serde_json::json!({ "protocol_id": id, "version": version }))
             .collect();
         let resolved = heads.len() == ids.len();
-        let bodies = heads
-            .into_iter()
-            .map(|(id, version, medium, active_low, body)| {
-                probe_world::PinnedProtocol::new(
-                    id.to_string(),
-                    u32::try_from(version).unwrap_or_default(),
-                    medium,
-                    active_low,
-                    body.0,
-                )
-            })
-            .collect();
+        let bodies = heads.into_iter().map(pinned_protocol).collect();
         return Ok((Value::Array(pins), resolved, bodies));
     }
     // A rollback runs its recorded pack, which already carries its bodies.

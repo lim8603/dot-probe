@@ -93,7 +93,7 @@ pub fn assemble(
         .ok_or_else(|| "오버레이가 객체가 아닙니다".to_owned())?;
     let zones = zones_of(obj);
     let equipments = equipments_of(obj, units)?;
-    let ports = ports_of(obj)?;
+    let ports = ports_of(obj, protocols)?;
     let pinned = protocols_of(&ports, protocols)?;
     let route_nodes = pass_through(obj, "nodes", &NODE_KEYS);
     let route_links = pass_through(obj, "links", &LINK_KEYS);
@@ -352,14 +352,16 @@ fn protocols_of(
 /// unset while it is being drawn, and this gate is where that gets enforced
 /// (ADR-066). An enabled port whose protocol talks over RF must carry the
 /// address a robot names it by; the medium lives on the port's protocol, so the
-/// judgement is per port (ADR-063). Disabled node-less ports are dropped: the IR
-/// cannot hold them.
+/// judgement is per port (ADR-063). The medium judged is the one in `protocols`,
+/// the version the pack carries, not the copy the overlay was given when it was
+/// read: the protocol may have been saved over between the two reads. Disabled
+/// node-less ports are dropped: the IR cannot hold them.
 ///
 /// "Enabled" here is the **effective** value, the placement override over the
 /// unit's design value (`overlays::port_enabled`). The IR
 /// knows one value per port, so the two layers are folded into `enabled` on the
 /// way out.
-fn ports_of(obj: &Map<String, Value>) -> Result<Vec<Value>, String> {
+fn ports_of(obj: &Map<String, Value>, protocols: &[PinnedProtocol]) -> Result<Vec<Value>, String> {
     let mut no_node = Vec::new();
     let mut no_address = Vec::new();
     let mut out = Vec::new();
@@ -384,9 +386,10 @@ fn ports_of(obj: &Map<String, Value>) -> Result<Vec<Value>, String> {
         // carries none. A switched-off port is not on the air, so it is not asked.
         let rf = p
             .get("direct_comm")
-            .and_then(|dc| dc.get("protocol_medium"))
+            .and_then(|dc| dc.get("protocol_id"))
             .and_then(Value::as_str)
-            == Some("RF");
+            .and_then(|id| protocols.iter().find(|pin| pin.id == id))
+            .is_some_and(|pin| pin.medium == "RF");
         let addressed = p
             .get("comm_id")
             .and_then(Value::as_str)
@@ -551,10 +554,14 @@ mod tests {
     }
 
     fn pinned(id: &str) -> PinnedProtocol {
+        pinned_over(id, "RF")
+    }
+
+    fn pinned_over(id: &str, medium: &str) -> PinnedProtocol {
         PinnedProtocol::new(
             id.into(),
             2,
-            "RF".into(),
+            medium.into(),
             false,
             probe_world::ProtocolBody::default(),
         )
@@ -647,7 +654,7 @@ mod tests {
             ov
         };
 
-        let err = assemble(&background(), &rf(json!({})), &[unit()], &[]).unwrap_err();
+        let err = assemble(&background(), &rf(json!({})), &[unit()], &[pinned("p-1")]).unwrap_err();
         assert!(err.contains("통신 ID 없는 RF 포트 1"), "{err}");
         assert!(err.contains("pl-1-A1"), "{err}");
 
@@ -678,9 +685,41 @@ mod tests {
         );
 
         // An IR protocol addresses by line of sight, so no comm ID is needed.
-        let mut ov = rf(json!({}));
-        ov["ports"][0]["direct_comm"]["protocol_medium"] = json!("IR");
-        assert!(assemble(&background(), &ov, &[unit()], &[pinned("p-1")]).is_ok());
+        assert!(
+            assemble(
+                &background(),
+                &rf(json!({})),
+                &[unit()],
+                &[pinned_over("p-1", "IR")]
+            )
+            .is_ok()
+        );
+    }
+
+    /// The medium judged is the pinned version's, which the pack carries: an
+    /// overlay read while the protocol was IR, pinned after it was saved as RF,
+    /// still needs the address, and the other way round does not.
+    #[test]
+    fn the_address_rule_follows_the_pinned_medium_not_the_overlays_copy() {
+        let port = |medium: &str| {
+            let mut ov = overlay();
+            ov["ports"] = json!([{
+                "id": "pl-1-A1", "node_id": "N1", "equip_id": "pl-1",
+                "direct_comm": { "protocol_id": "p-1", "protocol_medium": medium }
+            }]);
+            ov
+        };
+        let err = assemble(&background(), &port("IR"), &[unit()], &[pinned("p-1")]).unwrap_err();
+        assert!(err.contains("통신 ID 없는 RF 포트 1"), "{err}");
+        assert!(
+            assemble(
+                &background(),
+                &port("RF"),
+                &[unit()],
+                &[pinned_over("p-1", "IR")]
+            )
+            .is_ok()
+        );
     }
 
     /// A port's protocol travels with its pinned body, once however many ports run
