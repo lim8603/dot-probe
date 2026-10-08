@@ -1184,6 +1184,16 @@ impl Frontier {
         self.executing_task = task;
         self.executing_mission = mission;
     }
+
+    /// Whether `task` of `mission` is already on the frontier, running or done. A
+    /// dispatch can arrive twice: MQTT delivers at least once, and the fleet offers
+    /// a task again when its ack came too late. A copy is answered, not taken up —
+    /// taking it up would list the running task as finished and start it over.
+    fn holds(&self, task: &str, mission: &str) -> bool {
+        !task.is_empty()
+            && self.executing_mission == mission
+            && (self.executing_task == task || self.completed_tasks.iter().any(|t| t == task))
+    }
 }
 
 /// What the MQTT robot reports and re-announces on every reconnect: its execution
@@ -1751,14 +1761,19 @@ impl Reactor {
         // carried.
         let task_id = req.task_id.clone();
         let mission_id = req.mission_id.clone();
-        let mut refusal = self
-            .reject_reason
-            .clone()
-            .or_else(|| equipment::unreadable_equipment(&req));
+        let repeat = self.live().frontier.holds(&task_id, &mission_id);
+        let mut refusal = if repeat {
+            None
+        } else {
+            self.reject_reason
+                .clone()
+                .or_else(|| equipment::unreadable_equipment(&req))
+        };
         // A protocol the executor cannot run is refused here, at the contact node,
         // before anything has moved.
         let mut work = None;
         if refusal.is_none()
+            && !repeat
             && let Some(step) = req
                 .equipment
                 .as_ref()
@@ -1783,8 +1798,8 @@ impl Reactor {
         // On accept, the robot takes the task: within the same mission the task it
         // was on becomes a finished leg, a new mission resets the frontier, so a
         // reconnect after a fleet restart re-announces exactly where it is. A
-        // rejected task is never taken up.
-        if refusal.is_none() {
+        // rejected task is never taken up, and neither is a copy of one it holds.
+        if refusal.is_none() && !repeat {
             {
                 let mut live = self.live();
                 live.frontier.advance(task_id, mission_id);
@@ -2620,6 +2635,74 @@ mod mqtt_tracer {
             vec![first],
             "the first task advanced to a finished leg of the frontier"
         );
+    }
+
+    /// A dispatch that arrives again for the task the robot is on is answered and
+    /// left alone: the task is not listed as finished, nor started over.
+    #[test]
+    fn a_repeated_dispatch_does_not_finish_the_running_task_over_mqtt() {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+        let mission_id = Uuid::new_v4();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(async {
+            MqttConduitRobot::new(robot_id)
+                .serve("127.0.0.1".to_owned(), port)
+                .await
+                .expect("robot connects to the broker");
+        });
+
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .expect("adapter connects to the broker");
+        let states = adapter.subscribe_state();
+
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        for task in [first, first, second] {
+            assert!(matches!(
+                adapter
+                    .dispatch(&TaskSpec::new(task, "navigate").with_mission(mission_id))
+                    .unwrap(),
+                AdapterAck::Accepted
+            ));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let state = loop {
+            assert!(
+                Instant::now() <= deadline,
+                "no state for the second task arrived over MQTT"
+            );
+            if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+                && state.executing_task == Some(second)
+            {
+                break state;
+            }
+        };
+        assert_eq!(
+            state.completed_tasks,
+            vec![first],
+            "the copy neither finished the first task nor took it up again"
+        );
+    }
+
+    /// A copy of a task the frontier holds, running or finished, is told apart
+    /// from new work; the same task in another mission is new work.
+    #[test]
+    fn the_frontier_knows_the_tasks_it_holds() {
+        let mut frontier = Frontier::default();
+        frontier.advance("t1".into(), "m1".into());
+        frontier.advance("t2".into(), "m1".into());
+        assert!(frontier.holds("t2", "m1"), "running");
+        assert!(frontier.holds("t1", "m1"), "finished");
+        assert!(!frontier.holds("t3", "m1"));
+        assert!(!frontier.holds("t2", "m2"));
+        assert!(!Frontier::default().holds("", ""), "idle holds nothing");
     }
 
     /// The dispatch fidelity (ADR-052 §4) rides MQTT intact: the mission grouping,

@@ -2005,7 +2005,11 @@ impl FleetCore {
         let mut missions: Vec<Uuid> = self
             .missions
             .iter()
-            .filter(|m| Self::under_way(m) && !self.held.contains_key(&m.id()))
+            .filter(|m| {
+                Self::under_way(m)
+                    && !self.held.contains_key(&m.id())
+                    && !self.waits_for_the_reserved_body(m)
+            })
             .map(|m| m.id().as_uuid())
             .collect();
         missions.sort_unstable();
@@ -2057,6 +2061,36 @@ impl FleetCore {
                     .is_some_and(Self::under_way)
             })
             .collect()
+    }
+
+    /// Whether `mission` stands still only for want of a protocol body, in a way
+    /// the reserved world can end: nothing of it is out with a robot, a task of
+    /// it is held back for the body, and the reserved world still has every
+    /// place it has left to go.
+    ///
+    /// Such a mission must not block the swap. The alarm tells the operator to
+    /// promote again so the body travels; the promoted world is reserved, and a
+    /// swap that waited on this mission would wait forever. A reserved world
+    /// that drops one of its places still waits: the swap would cancel a
+    /// mission that may already carry the payload. See ADR-085.
+    fn waits_for_the_reserved_body(&self, mission: &Mission) -> bool {
+        let Some(reserved) = self.reserved_world.as_ref() else {
+            return false;
+        };
+        let tasks = mission.dag().tasks();
+        tasks.iter().all(|t| {
+            !matches!(
+                t.state(),
+                TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
+            )
+        }) && tasks
+            .iter()
+            .any(|t| self.unworkable.contains(&t.id().as_uuid()))
+            && tasks
+                .iter()
+                .filter(|t| !t.state().is_terminal())
+                .filter_map(Task::target)
+                .all(|place| reserved.world.knows_place(place))
     }
 
     /// A mission is under way once any of its tasks has left `Pending`.
@@ -3084,8 +3118,13 @@ impl FleetCore {
         // someone else can lift" is not an answer to whether this can run.
         let mut needed = Self::required_capabilities(&order.steps);
         for step in &order.steps {
-            let acts = Self::host_step_kind(step.kind).action_task_type().is_some();
-            if let Some(pio) = world.pio_capability_of(&step.target).filter(|_| acts)
+            // Only a pick or a drop runs the port's handshake; a work instruction
+            // at the same port does not, as dispatch and `mission_pio` agree.
+            let hands_over = matches!(
+                Self::host_step_kind(step.kind),
+                StepKind::Pick | StepKind::Drop
+            );
+            if let Some(pio) = world.pio_capability_of(&step.target).filter(|_| hands_over)
                 && !needed.contains(&pio)
             {
                 needed.push(pio);
@@ -4143,7 +4182,14 @@ impl FleetCore {
                     task_id, handshake, ..
                 } = event
                 {
-                    if let Some(handshake) = handshake {
+                    // Only a failure the task can take now is evidence of this run. A
+                    // copy that lands while the task already failed (held, say) would
+                    // outlive the hold and speak for the run a person resumes.
+                    if let Some(handshake) = handshake
+                        && self
+                            .find_task_mut(*task_id)
+                            .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
+                    {
                         self.handshake_failures.insert(*task_id, handshake.clone());
                     }
                     if self.find_task_mut(*task_id).is_some_and(|t| {
@@ -10053,12 +10099,19 @@ mod tests {
         assert!(alarm_up(&core));
         core.finish_tick();
 
+        // The world promoted again carries the body. It is reserved, as a world
+        // that arrives while work runs is, and the waiting mission does not hold
+        // it off.
         let (graph, zones) = line_world();
-        core.install_world(
-            WorldContext::with_ports(graph, zones, &[equipment_port(ProtocolExecutor::Robot)])
-                .with_protocols(vec![pinned("p-1")]),
-        );
+        let mut parts = parts_of(graph, zones);
+        parts.ports = vec![equipment_port(ProtocolExecutor::Robot)];
+        parts.protocols = vec![pinned("p-1")];
+        core.reserve_world(parts);
         let d4 = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        assert!(
+            !core.world_reserved(),
+            "the world with the body is in place"
+        );
         assert_eq!(d4.dispatches.len(), 1);
         assert!(
             d4.dispatches[0]
@@ -10068,6 +10121,42 @@ mod tests {
                 .is_some_and(|s| s.protocol.is_some())
         );
         assert!(!alarm_up(&core));
+    }
+
+    /// A mission waiting for a body still holds off a reserved world that drops
+    /// its port: that swap would cancel it, and the payload may be aboard.
+    #[test]
+    fn a_mission_waiting_for_a_body_holds_off_a_world_without_its_port() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), Vec::new());
+        steps_order(&mut core, "MES-MS-LOST", vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[rf_loader(robot, 0.0)]);
+        let drive = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(drive, robot);
+        core.finish_tick();
+        let mut arrived = rf_loader(robot, 20.0);
+        arrived.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: drive,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: drive,
+            },
+        ];
+        core.begin_tick(&[arrived]);
+        core.finish_tick();
+
+        let (graph, zones) = line_world();
+        core.reserve_world(parts_of(graph, zones));
+        core.begin_tick(&[rf_loader(robot, 20.0)]);
+        core.finish_tick();
+
+        assert!(core.world_reserved(), "the swap waits on the mission");
+        assert_eq!(core.missions().len(), 1);
+        assert!(!core.missions()[0].state().is_terminal());
     }
 
     /// A loader that also carries the RF PIO module the port's protocol asks for.
@@ -10097,6 +10186,27 @@ mod tests {
             host.status_of("MES-PIO")
                 .is_some_and(|r| r.state != HostOrderState::Rejected)
         );
+    }
+
+    /// A work instruction at a port runs no handshake, so it asks nothing of the
+    /// robot's PIO modules; only the port's picks and drops do.
+    #[test]
+    fn an_instruction_at_an_rf_port_does_not_need_a_robot_pio_module() {
+        use probe_host_interface::HostStepKind::WorkInstruction;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        let host = steps_order(&mut core, "MES-WI-P", vec![(WorkInstruction, "P-RACK")]);
+        let mut able = input(Uuid::new_v4(), 0.0, 0.0, true);
+        able.capabilities
+            .add(capability::WORK_INSTRUCTION_EXECUTION);
+
+        core.begin_tick(&[able]);
+
+        assert_eq!(
+            host.status_of("MES-WI-P").expect("a verdict").state,
+            HostOrderState::Processing
+        );
+        assert_eq!(core.missions().len(), 1);
+        assert!(task_spec(&core, 1).equipment.is_none());
     }
 
     /// The robot that takes a mission's first drive is held to its pick, so the
@@ -13406,6 +13516,65 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    /// A failure report that lands again while its mission is held says nothing
+    /// of the run a person resumes: when that run fails without a report, the
+    /// payload's place is unknown, not where the old report put it.
+    #[test]
+    fn a_replayed_failure_while_held_is_not_evidence_after_resume() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let old = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+        let (mut core, _host) = fail_handover("pick", Some(&old));
+        let mission = *core.held().keys().next().expect("held");
+        let robot = core.held()[&mission].robot;
+        let task = core
+            .missions()
+            .iter()
+            .find(|m| m.id() == mission)
+            .and_then(|m| m.dag().tasks().iter().find(|t| t.task_type() == "pick"))
+            .expect("the pick")
+            .id()
+            .as_uuid();
+
+        let mut replay = loader(robot, 0.0);
+        replay.task_events.push(RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: "handshake failed".into(),
+            handshake: Some(old),
+        });
+        core.begin_tick(&[replay]);
+        core.finish_tick();
+        assert!(
+            !core.handshake_failures.contains_key(&task),
+            "a copy for a failed task is not kept"
+        );
+        core.resume_held(mission.as_uuid()).expect("resumable");
+        let next = core.begin_tick(&[loader(robot, 0.0)]);
+        assert!(next.dispatches.iter().any(|d| d.task_uuid == task));
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut failed = loader(robot, 0.0);
+        failed.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: task,
+            },
+            RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: task,
+                error: "device failed".into(),
+                handshake: None,
+            },
+        ];
+        core.begin_tick(&[failed]);
+        core.finish_tick();
+
+        let hold = &core.held()[&mission];
+        assert_eq!(hold.judgement, PayloadJudgement::Unknown);
+        assert_eq!(hold.place, PayloadPlace::Unknown);
     }
 
     /// A failure while the payload moved, sensors that do not say, or no report
