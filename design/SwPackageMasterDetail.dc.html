@@ -1081,7 +1081,7 @@ class Component extends DCLogic {
       updSelStatus: LABEL[sel.status], updSelStatusStyle: chip(sel.status),
       updCanAct: this.props.role !== "operator",
       updShowRetry: sel.status === "failed" || busy,
-      updShowCancel: sel.status === "pending" || busy,
+      updShowCancel: sel.status === "pending" || sel.status === "failed" || busy,
       updBusy: busy,
       updBusyTip: busy ? "설치가 진행 중입니다" : "",
       updRetryStyle: btnBase + "color:" + (busy ? t.textFaint : t.primary) + "; border:1px solid " + (busy ? t.border : t.primary) + "; cursor:" + (busy ? "not-allowed" : "pointer") + ";",
