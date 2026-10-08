@@ -165,6 +165,43 @@ message PayloadLocation {
   string place = 4;
 }
 
+// Where an equipment handshake stood when it failed.
+enum TransferPhase {
+  TRANSFER_PHASE_UNSPECIFIED = 0;
+  // No payload had moved.
+  TRANSFER_PHASE_BEFORE = 1;
+  // The payload was moving.
+  TRANSFER_PHASE_DURING = 2;
+  // The payload had arrived.
+  TRANSFER_PHASE_AFTER = 3;
+}
+
+// Why an equipment handshake failed. UNSPECIFIED = a cause the fleet does not know.
+enum HandshakeCause {
+  HANDSHAKE_CAUSE_UNSPECIFIED = 0;
+  // A step timed out with nothing heard from the equipment.
+  HANDSHAKE_CAUSE_NO_SIGNAL = 1;
+  // A step timed out while the equipment answered otherwise than awaited.
+  HANDSHAKE_CAUSE_EQUIPMENT_DELAY = 2;
+  // The robot docked outside its tolerance.
+  HANDSHAKE_CAUSE_POSE_TOLERANCE = 3;
+  // The equipment raised its error signal.
+  HANDSHAKE_CAUSE_INTERLOCK = 4;
+  // The robot's own drive or transfer device failed.
+  HANDSHAKE_CAUSE_ROBOT_ACTION = 5;
+  // The equipment asked to move the payload the other way than the order.
+  HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;
+}
+
+// The equipment handshake an order ended on, so the upstream can tell an
+// equipment fault from a robot's (ADR-085).
+message EquipmentFailure {
+  // The port the handshake ran at; empty when not known.
+  string port = 1;
+  TransferPhase phase = 2;
+  HandshakeCause cause = 3;
+}
+
 // What the upstream system wants.
 //
 // Transport is not the only kind: an MES also sends move-only orders such as "a part
@@ -284,6 +321,8 @@ message OrderStatus {
   EndReason end_reason = 10;
   // Where the payload is, once the order has ended (a refusal excepted).
   PayloadLocation payload_location = 11;
+  // Set when a failed equipment handshake ended the order.
+  EquipmentFailure equipment_failure = 12;
 }
 
 message CancelOrderRequest {

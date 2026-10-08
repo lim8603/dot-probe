@@ -441,6 +441,62 @@ pub enum HostPayloadLocation {
     Unknown,
 }
 
+/// Where an equipment handshake stood when it failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostTransferPhase {
+    /// No payload had moved.
+    Before,
+    /// The payload was moving.
+    During,
+    /// The payload had arrived.
+    After,
+}
+
+/// Why an equipment handshake failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostHandshakeCause {
+    /// A step timed out with nothing heard from the equipment.
+    NoSignal,
+    /// A step timed out while the equipment answered otherwise than awaited.
+    EquipmentDelay,
+    /// The robot docked outside its tolerance.
+    PoseTolerance,
+    /// The equipment raised its error signal.
+    Interlock,
+    /// The robot's own drive or transfer device failed.
+    RobotAction,
+    /// The equipment asked to move the payload the other way than the order.
+    DirectionMismatch,
+}
+
+/// The equipment handshake an order ended on: which port, where the handshake
+/// stood and why it failed, so the upstream can tell an equipment fault from a
+/// robot's. See ADR-085.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HostEquipmentFailure {
+    /// The port the handshake ran at, as the order or its world names it.
+    pub port: Option<String>,
+    /// Where the handshake stood.
+    pub phase: HostTransferPhase,
+    /// Why it failed; `None` when the robot named a cause the fleet does not know.
+    pub cause: Option<HostHandshakeCause>,
+}
+
+impl HostEquipmentFailure {
+    /// A failed handshake at `port`.
+    #[must_use]
+    pub const fn new(
+        port: Option<String>,
+        phase: HostTransferPhase,
+        cause: Option<HostHandshakeCause>,
+    ) -> Self {
+        Self { port, phase, cause }
+    }
+}
+
 /// One status update the Fleet reports back upstream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -475,6 +531,9 @@ pub struct OrderStatusReport {
     /// Where its payload is, once it has ended.
     #[serde(default)]
     pub payload_location: Option<HostPayloadLocation>,
+    /// The equipment handshake it ended on, when a failed one ended it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equipment_failure: Option<HostEquipmentFailure>,
 }
 
 impl OrderStatusReport {
@@ -497,6 +556,7 @@ impl OrderStatusReport {
             mission_ids: Vec::new(),
             end_reason: None,
             payload_location: None,
+            equipment_failure: None,
         }
     }
 
@@ -557,6 +617,13 @@ impl OrderStatusReport {
     ) -> Self {
         self.end_reason = reason;
         self.payload_location = location;
+        self
+    }
+
+    /// Name the failed equipment handshake the order ended on.
+    #[must_use]
+    pub fn with_equipment_failure(mut self, failure: Option<HostEquipmentFailure>) -> Self {
+        self.equipment_failure = failure;
         self
     }
 }

@@ -158,7 +158,9 @@ robot `CONDUIT-01` under it; a conveyor whose port `A1` runs the standard transf
 protocol; a blank background with `N1` at the robot's start pose and `N2` at the
 port; and solution `dev-protocol-port`, promoted and started. Its start hands the
 world to the fleet, which swaps it in once the work restored from the order
-ledger has ended (about a minute). A fleet started later picks this solution at
+ledger has ended (about a minute): the fleet log says `reserved world swapped in`,
+or `the reserved world is in place` when the fleet takes the world at its first
+start. Send the order after either. A fleet started later picks this solution at
 its handover, because the install carries this host's name. The script prints
 the order to send:
 
@@ -170,7 +172,14 @@ grpcurl -plaintext -import-path proto -proto order.proto -d '{"order_source":"ME
 task with no handshake (a drive) after that many ms, and `-RobotEquipment` picks
 the simulated equipment at the port: `normal`, `stall:N` (never reaches step N),
 `error:N` (raises its error at step N) or `silent` (out of reach). With
-`-RobotEquipment error:4` the pick fails and the fleet holds the mission.
+`-RobotEquipment error:4` the pick fails before the transfer with the payload
+still on the equipment: the order fails, its status names the port, the phase
+and the cause (`equipment_failure`), and the robot is free for the next order.
+A failure that leaves the payload aboard, or where it is not known, holds the
+mission instead, and the robot takes no other work until a person resumes or
+settles it: `GET /missions/held`, then `POST /missions/{id}/settle` with a body
+such as `{"outcome":"returned_to_origin"}`, both on the fleet's port 8081 with a
+signed-in token.
 
 > **Ephemeral-port note (ADR-057, F1 resolved #173):** every listener this stack
 > binds now sits below **every OS's** dynamic range — Linux `32768–60999`,

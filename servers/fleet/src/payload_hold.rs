@@ -3,17 +3,22 @@
 //! no other work, and the cause clearing or a person decides what happens next.
 //!
 //! Whether the payload is aboard is inferred from how far the mission got
-//! (ADR-035 L3) — nothing reports it yet.
+//! (ADR-035 L3), unless the robot reported the pick or drop handshake it failed
+//! in: then its load sensor and the equipment's material signal say.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 
+use probe_fleet_interface::equipment::{
+    HandshakeCause, HandshakeFailure, PayloadHolder, TransferPhase,
+};
+use probe_host_interface::{HostEquipmentFailure, HostHandshakeCause, HostTransferPhase};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::mission::Mission;
 use crate::order::CancelKind;
-use crate::task::TaskState;
+use crate::task::{Task, TaskState};
 
 /// Why an order or its mission ended, or was held (TASK-169 design §3-b).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -67,7 +72,8 @@ impl From<EndReason> for probe_host_interface::HostEndReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PayloadJudgement {
-    /// The robot never reached the pickup: nothing could have been handed over.
+    /// Not on the robot: it never reached the pickup, or the equipment of a
+    /// failed pick or drop reports the payload.
     Absent,
     /// At the pickup, or in a pick or drop step: it may be either side.
     Unknown,
@@ -248,11 +254,7 @@ pub fn judge<S: BuildHasher>(
     robot: Uuid,
     never_started: &HashSet<Uuid, S>,
 ) -> (PayloadJudgement, PayloadPlace) {
-    let dag = mission.dag();
-    let ordered: Vec<_> = dag.topological_order().map_or_else(
-        |_| dag.tasks().iter().collect(),
-        |ids| ids.into_iter().filter_map(|id| dag.task(id)).collect(),
-    );
+    let ordered = in_order(mission);
     let Some(first) = ordered.first() else {
         return (PayloadJudgement::Absent, PayloadPlace::Unknown);
     };
@@ -260,11 +262,7 @@ pub fn judge<S: BuildHasher>(
         let target = first.target().map(str::to_owned);
         return (PayloadJudgement::Absent, PayloadPlace::Origin { target });
     }
-    let current = ordered
-        .iter()
-        .find(|t| !matches!(t.state(), TaskState::Completed | TaskState::Cancelled))
-        .or_else(|| ordered.iter().find(|t| t.state() != TaskState::Completed));
-    let Some(current) = current else {
+    let Some(current) = current_step(&ordered) else {
         return (PayloadJudgement::Present, PayloadPlace::OnRobot { robot });
     };
     if HANDOVER_STEPS.contains(&current.task_type()) {
@@ -279,6 +277,95 @@ pub fn judge<S: BuildHasher>(
         (PayloadJudgement::Present, PayloadPlace::OnRobot { robot })
     } else {
         (PayloadJudgement::Unknown, PayloadPlace::Unknown)
+    }
+}
+
+/// The mission's tasks in the order they run.
+fn in_order(mission: &Mission) -> Vec<&Task> {
+    let dag = mission.dag();
+    dag.topological_order().map_or_else(
+        |_| dag.tasks().iter().collect(),
+        |ids| ids.into_iter().filter_map(|id| dag.task(id)).collect(),
+    )
+}
+
+/// The step the mission stopped in: the first not done, a cancelled one only
+/// when nothing else is left.
+fn current_step<'a>(ordered: &[&'a Task]) -> Option<&'a Task> {
+    ordered
+        .iter()
+        .find(|t| !matches!(t.state(), TaskState::Completed | TaskState::Cancelled))
+        .or_else(|| ordered.iter().find(|t| t.state() != TaskState::Completed))
+        .copied()
+}
+
+/// The failed handshake `mission` stopped in, if its robot reported one: the
+/// step, a pick or a drop, and the report.
+pub fn reported_handshake<'a, R: BuildHasher>(
+    mission: &'a Mission,
+    reports: &'a HashMap<Uuid, HandshakeFailure, R>,
+) -> Option<(&'a Task, &'a HandshakeFailure)> {
+    let ordered = in_order(mission);
+    let step = current_step(&ordered)?;
+    if !HANDOVER_STEPS.contains(&step.task_type()) {
+        return None;
+    }
+    reports
+        .get(&step.id().as_uuid())
+        .map(|report| (step, report))
+}
+
+/// The failed handshake at `step` as the upstream hears it: the port, where the
+/// handshake stood and why it failed.
+#[must_use]
+pub fn host_equipment_failure(step: &Task, report: &HandshakeFailure) -> HostEquipmentFailure {
+    let phase = match report.phase {
+        TransferPhase::Before => HostTransferPhase::Before,
+        TransferPhase::During => HostTransferPhase::During,
+        TransferPhase::After => HostTransferPhase::After,
+    };
+    let cause = report.cause.map(|cause| match cause {
+        HandshakeCause::NoSignal => HostHandshakeCause::NoSignal,
+        HandshakeCause::EquipmentDelay => HostHandshakeCause::EquipmentDelay,
+        HandshakeCause::PoseTolerance => HostHandshakeCause::PoseTolerance,
+        HandshakeCause::Interlock => HostHandshakeCause::Interlock,
+        HandshakeCause::RobotAction => HostHandshakeCause::RobotAction,
+        HandshakeCause::DirectionMismatch => HostHandshakeCause::DirectionMismatch,
+    });
+    HostEquipmentFailure::new(step.target().map(str::to_owned), phase, cause)
+}
+
+/// Judge as [`judge`] does, unless the mission stopped in a pick or drop whose
+/// failed handshake the robot reported: then the robot's load sensor and the
+/// equipment's material signal say where the payload is, not the progress.
+///
+/// A failure while the payload moved, or sensors that do not say, leave it not
+/// known. Read loaded by the robot, it is aboard. Held by the equipment with
+/// the robot empty, it is not aboard: still at the pickup after a pick, at the
+/// destination after a drop. See ADR-085.
+#[must_use]
+pub fn judge_reported<S: BuildHasher, R: BuildHasher>(
+    mission: &Mission,
+    robot: Uuid,
+    never_started: &HashSet<Uuid, S>,
+    reports: &HashMap<Uuid, HandshakeFailure, R>,
+) -> (PayloadJudgement, PayloadPlace) {
+    let Some((step, report)) = reported_handshake(mission, reports) else {
+        return judge(mission, robot, never_started);
+    };
+    let target = step.target().map(str::to_owned);
+    match (report.phase, report.payload) {
+        (TransferPhase::During, _) | (_, PayloadHolder::Unknown) => {
+            (PayloadJudgement::Unknown, PayloadPlace::Unknown)
+        }
+        (_, PayloadHolder::Robot) => (PayloadJudgement::Present, PayloadPlace::OnRobot { robot }),
+        (_, PayloadHolder::Equipment) if step.task_type() == "pick" => {
+            (PayloadJudgement::Absent, PayloadPlace::Origin { target })
+        }
+        (_, PayloadHolder::Equipment) => (
+            PayloadJudgement::Absent,
+            PayloadPlace::Destination { target },
+        ),
     }
 }
 

@@ -1572,6 +1572,10 @@ fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
         cancel_kind: proto_cancel_kind(report.cancel_kind),
         end_reason: proto_end_reason(report.end_reason),
         payload_location: report.payload_location.as_ref().map(proto_payload_location),
+        equipment_failure: report
+            .equipment_failure
+            .as_ref()
+            .map(proto_equipment_failure),
     }
 }
 
@@ -2113,6 +2117,34 @@ fn proto_payload_location(
         target: target.unwrap_or_default(),
         robot_id: robot_id.unwrap_or_default(),
         place: place.unwrap_or_default(),
+    }
+}
+
+/// Map the failed equipment handshake an order ended on onto the proto message.
+fn proto_equipment_failure(
+    failure: &probe_host_interface::HostEquipmentFailure,
+) -> probe_proto::order::EquipmentFailure {
+    use probe_host_interface::{HostHandshakeCause as C, HostTransferPhase as T};
+    use probe_proto::order::{HandshakeCause as PC, TransferPhase as PT};
+    let phase = match failure.phase {
+        T::Before => PT::Before,
+        T::During => PT::During,
+        T::After => PT::After,
+        _ => PT::Unspecified,
+    };
+    let cause = match failure.cause {
+        Some(C::NoSignal) => PC::NoSignal,
+        Some(C::EquipmentDelay) => PC::EquipmentDelay,
+        Some(C::PoseTolerance) => PC::PoseTolerance,
+        Some(C::Interlock) => PC::Interlock,
+        Some(C::RobotAction) => PC::RobotAction,
+        Some(C::DirectionMismatch) => PC::DirectionMismatch,
+        _ => PC::Unspecified,
+    };
+    probe_proto::order::EquipmentFailure {
+        port: failure.port.clone().unwrap_or_default(),
+        phase: phase as i32,
+        cause: cause as i32,
     }
 }
 
@@ -5153,6 +5185,40 @@ mod order_stream_tests {
 
     fn report(external_id: &str, state: HostOrderState) -> OrderStatusReport {
         OrderStatusReport::new(external_id, Uuid::new_v4(), state, 0)
+    }
+
+    /// The failed equipment handshake an order ended on reaches the wire, and a
+    /// report without one leaves the message unset.
+    #[test]
+    fn the_equipment_failure_an_order_ended_on_reaches_the_wire() {
+        use probe_host_interface::{HostEquipmentFailure, HostHandshakeCause, HostTransferPhase};
+        let failed = report("MES-E", HostOrderState::Failed).with_equipment_failure(Some(
+            HostEquipmentFailure::new(
+                Some("P-1".into()),
+                HostTransferPhase::After,
+                Some(HostHandshakeCause::Interlock),
+            ),
+        ));
+        let wire = proto_status(&crate::host_queue::Published {
+            report: failed,
+            seq: None,
+        });
+        let equipment = wire.equipment_failure.expect("set");
+        assert_eq!(equipment.port, "P-1");
+        assert_eq!(
+            equipment.phase,
+            probe_proto::order::TransferPhase::After as i32
+        );
+        assert_eq!(
+            equipment.cause,
+            probe_proto::order::HandshakeCause::Interlock as i32
+        );
+
+        let plain = proto_status(&crate::host_queue::Published {
+            report: report("MES-P", HostOrderState::Completed),
+            seq: None,
+        });
+        assert!(plain.equipment_failure.is_none());
     }
 
     async fn open(

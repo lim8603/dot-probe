@@ -23,13 +23,15 @@ use probe_charger::{ChargeCommand, ChargerId, ChargerPort};
 use probe_clock::{DeterminismLevel, SimClock};
 use probe_event::types::{EventEnvelope, SimTime};
 use probe_event::{EventLog, ProbeEvent};
+use probe_fleet_interface::equipment::HandshakeFailure;
 use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId,
     DockPose, EquipmentStep, Interrupt, ReportedAlarm, RobotFaultState, RobotTaskEvent,
     TaskBinding, TaskSpec, TransferDirection, capability,
 };
 use probe_host_interface::{
-    HostEndReason, HostInterfacePort, HostOrder, HostOrderState, OrderStatusReport,
+    HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
+    OrderStatusReport,
 };
 use probe_orchestration::{
     Allocation, AllocationContext, ExecutionPlan, PlanError, PlanRequest, PlannerPort, RobotView,
@@ -975,6 +977,8 @@ struct ChargeAssignment {
 struct Ending {
     reason: Option<EndReason>,
     place: PayloadPlace,
+    /// The failed equipment handshake it ended on, if one ended it.
+    equipment: Option<HostEquipmentFailure>,
 }
 
 /// The Fleet decision core: orchestration plugins + missions + event log.
@@ -1071,6 +1075,9 @@ pub struct FleetCore {
     /// Why each failed task failed, noted when the failure lands and read when
     /// its mission ends.
     failure_causes: HashMap<Uuid, EndReason>,
+    /// The failed equipment handshakes robots reported with their failed tasks,
+    /// by task id, until the task's mission is resolved.
+    handshake_failures: HashMap<Uuid, HandshakeFailure>,
     /// Failed tasks the robot failed before reporting it had started them: the
     /// leg did not move, which the payload judgement needs.
     failed_unstarted: HashSet<Uuid>,
@@ -1259,6 +1266,7 @@ impl FleetCore {
             redirects: BTreeMap::new(),
             settled_unreadable: HashSet::new(),
             failure_causes: HashMap::new(),
+            handshake_failures: HashMap::new(),
             failed_unstarted: HashSet::new(),
             endings: HashMap::new(),
             site: SitePolicy::default(),
@@ -3408,6 +3416,7 @@ impl FleetCore {
                 Some(Ending {
                     reason: Some(EndReason::DeadlineExceeded),
                     place,
+                    equipment: None,
                 }),
             );
         }
@@ -3504,13 +3513,14 @@ impl FleetCore {
             .iter()
             .map(MissionId::as_uuid)
             .collect();
-        let (reason, place) = ending.map_or((None, None), |e| {
-            (e.reason.map(Into::into), Some(e.place.into()))
+        let (reason, place, equipment) = ending.map_or((None, None, None), |e| {
+            (e.reason.map(Into::into), Some(e.place.into()), e.equipment)
         });
         let mut report =
             OrderStatusReport::new(external_id, order_id.as_uuid(), state, sim_time_ms)
                 .with_missions(mission_ids)
-                .with_ending(reason, place);
+                .with_ending(reason, place)
+                .with_equipment_failure(equipment);
         report.detail = detail;
         self.send_report(&report);
     }
@@ -3532,11 +3542,18 @@ impl FleetCore {
             return;
         }
         let place = self.ending_place(mission_id);
+        let equipment = self
+            .missions
+            .iter()
+            .find(|m| m.id() == mission_id)
+            .and_then(|m| crate::payload_hold::reported_handshake(m, &self.handshake_failures))
+            .map(|(step, report)| crate::payload_hold::host_equipment_failure(step, report));
         self.endings.insert(
             order_id,
             Ending {
                 reason: Some(reason),
                 place,
+                equipment,
             },
         );
     }
@@ -3548,10 +3565,11 @@ impl FleetCore {
             return PayloadPlace::Unknown;
         };
         let robot = self.mission_robot.get(&mission_id).copied();
-        let (_, place) = crate::payload_hold::judge(
+        let (_, place) = crate::payload_hold::judge_reported(
             mission,
             robot.unwrap_or_else(Uuid::nil),
             &self.failed_unstarted,
+            &self.handshake_failures,
         );
         match place {
             PayloadPlace::OnRobot { .. } if robot.is_none() => PayloadPlace::Unknown,
@@ -4121,7 +4139,13 @@ impl FleetCore {
                 if self.is_cancel_answer(event) {
                     continue;
                 }
-                if let RobotTaskEvent::TaskFailed { task_id, .. } = event {
+                if let RobotTaskEvent::TaskFailed {
+                    task_id, handshake, ..
+                } = event
+                {
+                    if let Some(handshake) = handshake {
+                        self.handshake_failures.insert(*task_id, handshake.clone());
+                    }
                     if self.find_task_mut(*task_id).is_some_and(|t| {
                         matches!(t.state(), TaskState::Assigned | TaskState::Dispatched)
                     }) {
@@ -5737,23 +5761,32 @@ impl FleetCore {
                 .filter(|t| t.state() == TaskState::Failed)
                 .map(|t| t.id().to_string())
                 .collect();
-            for task in self.missions[i].dag().tasks() {
-                self.failure_causes.remove(&task.id().as_uuid());
-                self.failed_unstarted.remove(&task.id().as_uuid());
+            let tasks: Vec<Uuid> = self.missions[i]
+                .dag()
+                .tasks()
+                .iter()
+                .map(|t| t.id().as_uuid())
+                .collect();
+            for task in &tasks {
+                self.failure_causes.remove(task);
+                self.failed_unstarted.remove(task);
             }
-            if held {
-                continue;
+            if !held {
+                // Read by the ending's place and its equipment failure.
+                self.note_ending(mission_id, cause);
+                if self.missions[i].fail().is_ok() {
+                    let mission_id = self.missions[i].id();
+                    let event = ProbeEvent::MissionFailed {
+                        envelope: self.envelope(),
+                        mission_id: mission_id.to_string(),
+                        error: format!("task failed: {}", failed.join(", ")),
+                    };
+                    self.append(event);
+                    resolved.push((mission_id, false));
+                }
             }
-            self.note_ending(mission_id, cause);
-            if self.missions[i].fail().is_ok() {
-                let mission_id = self.missions[i].id();
-                let event = ProbeEvent::MissionFailed {
-                    envelope: self.envelope(),
-                    mission_id: mission_id.to_string(),
-                    error: format!("task failed: {}", failed.join(", ")),
-                };
-                self.append(event);
-                resolved.push((mission_id, false));
+            for task in &tasks {
+                self.handshake_failures.remove(task);
             }
         }
 
@@ -5816,8 +5849,8 @@ impl FleetCore {
                 .iter()
                 .map(MissionId::as_uuid)
                 .collect();
-            let (reason, place) = ending.map_or((None, None), |e| {
-                (e.reason.map(Into::into), Some(e.place.into()))
+            let (reason, place, equipment) = ending.map_or((None, None, None), |e| {
+                (e.reason.map(Into::into), Some(e.place.into()), e.equipment)
             });
             self.send_report(
                 &OrderStatusReport::cancelled(
@@ -5827,7 +5860,8 @@ impl FleetCore {
                     sim_time_ms,
                 )
                 .with_missions(mission_ids)
-                .with_ending(reason, place),
+                .with_ending(reason, place)
+                .with_equipment_failure(equipment),
             );
             return;
         }
@@ -5888,6 +5922,7 @@ impl FleetCore {
                         place: PayloadPlace::Destination {
                             target: self.end_targets(mission_id).1,
                         },
+                        equipment: None,
                     })
                 })
         } else {
@@ -5940,8 +5975,12 @@ impl FleetCore {
         if self.missions[idx].state().is_terminal() {
             return None;
         }
-        let (judgement, place) =
-            crate::payload_hold::judge(&self.missions[idx], robot, &self.failed_unstarted);
+        let (judgement, place) = crate::payload_hold::judge_reported(
+            &self.missions[idx],
+            robot,
+            &self.failed_unstarted,
+            &self.handshake_failures,
+        );
         if judgement == PayloadJudgement::Absent {
             return None;
         }
@@ -6022,6 +6061,7 @@ impl FleetCore {
                 Some(Ending {
                     reason: Some(cause),
                     place,
+                    equipment: None,
                 }),
             );
         }
@@ -6394,6 +6434,7 @@ impl FleetCore {
                 cause
             }),
             place: place.clone(),
+            equipment: None,
         };
         // An order withdrawn or overdue ends as such unless it was delivered.
         if !delivered {
@@ -13204,5 +13245,216 @@ mod tests {
         core.cancel_mission(id.as_uuid()).unwrap();
         core.retire_finished(&[]);
         assert!(core.missions().is_empty());
+    }
+
+    // ── A failed handshake's report decides where the payload is ──────────
+
+    /// A failed handshake as the robot reports it, its cause an equipment delay.
+    fn handshake_report(
+        phase: probe_fleet_interface::equipment::TransferPhase,
+        payload: probe_fleet_interface::equipment::PayloadHolder,
+    ) -> HandshakeFailure {
+        HandshakeFailure {
+            phase,
+            stage: 3,
+            branch: None,
+            cause: Some(probe_fleet_interface::equipment::HandshakeCause::EquipmentDelay),
+            retries_used: 0,
+            payload,
+        }
+    }
+
+    /// A pick at `P-SRC` then a drop at `P-DST`, run by one loader: every step
+    /// completes until the `kind` step (`"pick"` or `"drop"`), which fails with
+    /// `handshake`. `(core, host)`; the order is `MES-H`.
+    fn fail_handover(
+        kind: &str,
+        handshake: Option<&HandshakeFailure>,
+    ) -> (FleetCore, crate::host_queue::QueuedHost) {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut core = core_with_ports(&[
+            labelled_port("P-SRC", "Source"),
+            labelled_port("P-DST", "Destination"),
+        ]);
+        let host = steps_order(&mut core, "MES-H", vec![(Pick, "P-SRC"), (Drop, "P-DST")]);
+        let robot = Uuid::new_v4();
+        let mut pending: Vec<RobotTaskEvent> = Vec::new();
+        let mut failed = false;
+        for _ in 0..12 {
+            let mut tick = loader(robot, 0.0);
+            tick.task_events = std::mem::take(&mut pending);
+            let decision = core.begin_tick(&[tick]);
+            for dispatch in &decision.dispatches {
+                core.confirm_dispatch(dispatch.task_uuid, robot);
+            }
+            core.finish_tick();
+            if failed {
+                break;
+            }
+            for dispatch in &decision.dispatches {
+                let task_id = dispatch.task_uuid;
+                let is_step = core
+                    .missions()
+                    .iter()
+                    .flat_map(|m| m.dag().tasks())
+                    .any(|t| t.id().as_uuid() == task_id && t.task_type() == kind);
+                pending.push(RobotTaskEvent::TaskStarted {
+                    robot_id: robot,
+                    task_id,
+                });
+                if is_step {
+                    pending.push(RobotTaskEvent::TaskFailed {
+                        robot_id: robot,
+                        task_id,
+                        error: "handshake failed".into(),
+                        handshake: handshake.cloned(),
+                    });
+                    failed = true;
+                } else {
+                    pending.push(RobotTaskEvent::TaskCompleted {
+                        robot_id: robot,
+                        task_id,
+                    });
+                }
+            }
+        }
+        assert!(failed, "the {kind} step was dispatched");
+        (core, host)
+    }
+
+    /// The failed equipment handshake the last report for `MES-H` names.
+    fn equipment_failure_of(
+        host: &crate::host_queue::QueuedHost,
+    ) -> Option<probe_host_interface::HostEquipmentFailure> {
+        host.status_of("MES-H").expect("a report").equipment_failure
+    }
+
+    /// A pick that failed with the payload still on the equipment and the robot
+    /// empty has nothing aboard: the order fails, the payload is at the pickup,
+    /// and the upstream hears which port failed, where and why. See ADR-085.
+    #[test]
+    fn a_failed_pick_that_left_the_payload_on_the_equipment_ends_the_order() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        use probe_host_interface::{HostHandshakeCause, HostTransferPhase};
+        let report = handshake_report(TransferPhase::Before, PayloadHolder::Equipment);
+        let (core, host) = fail_handover("pick", Some(&report));
+
+        assert!(core.held().is_empty(), "nothing aboard, nothing held");
+        let (state, reason, place) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Failed);
+        assert_eq!(reason, Some(HostEndReason::TaskFailed));
+        assert_eq!(
+            place,
+            Some(HostPayloadLocation::Origin {
+                target: Some("P-SRC".into())
+            })
+        );
+        assert_eq!(
+            equipment_failure_of(&host),
+            Some(probe_host_interface::HostEquipmentFailure::new(
+                Some("P-SRC".into()),
+                HostTransferPhase::Before,
+                Some(HostHandshakeCause::EquipmentDelay),
+            ))
+        );
+    }
+
+    /// A drop that failed after the transfer, the payload on the equipment and
+    /// the robot empty, has delivered: the order still fails, since the exchange
+    /// did not close and the robot may stand docked, and says the payload is at
+    /// the destination.
+    #[test]
+    fn a_drop_that_failed_after_the_transfer_ends_with_the_payload_delivered() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        use probe_host_interface::HostTransferPhase;
+        let report = handshake_report(TransferPhase::After, PayloadHolder::Equipment);
+        let (core, host) = fail_handover("drop", Some(&report));
+
+        assert!(core.held().is_empty());
+        let (state, reason, place) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Failed);
+        assert_eq!(reason, Some(HostEndReason::TaskFailed));
+        assert_eq!(
+            place,
+            Some(HostPayloadLocation::Destination {
+                target: Some("P-DST".into())
+            })
+        );
+        assert_eq!(
+            equipment_failure_of(&host).map(|f| (f.port, f.phase)),
+            Some((Some("P-DST".into()), HostTransferPhase::After))
+        );
+    }
+
+    /// Read loaded by the robot, the payload is aboard whichever step failed:
+    /// the order is held with it on the robot, and nothing ends upstream.
+    #[test]
+    fn a_failed_handover_with_the_payload_aboard_holds_it_on_the_robot() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        for (kind, phase) in [
+            ("pick", TransferPhase::After),
+            ("drop", TransferPhase::Before),
+        ] {
+            let report = handshake_report(phase, PayloadHolder::Robot);
+            let (core, host) = fail_handover(kind, Some(&report));
+            let hold = core.held().values().next().expect("held");
+            assert_eq!(hold.judgement, PayloadJudgement::Present, "{kind}");
+            assert!(matches!(hold.place, PayloadPlace::OnRobot { .. }), "{kind}");
+            assert_ne!(
+                host.status_of("MES-H").map(|r| r.state),
+                Some(HostOrderState::Failed),
+                "{kind}"
+            );
+        }
+    }
+
+    /// A failure while the payload moved, sensors that do not say, or no report
+    /// at all leave the payload's place unknown: the order is held for a person.
+    #[test]
+    fn a_failed_handover_the_sensors_cannot_place_is_held_unknown() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let reports = [
+            Some(handshake_report(
+                TransferPhase::During,
+                PayloadHolder::Equipment,
+            )),
+            Some(handshake_report(
+                TransferPhase::During,
+                PayloadHolder::Robot,
+            )),
+            Some(handshake_report(
+                TransferPhase::Before,
+                PayloadHolder::Unknown,
+            )),
+            None,
+        ];
+        for kind in ["pick", "drop"] {
+            for report in &reports {
+                let (core, _host) = fail_handover(kind, report.as_ref());
+                let hold = core.held().values().next().expect("held");
+                assert_eq!(
+                    hold.judgement,
+                    PayloadJudgement::Unknown,
+                    "{kind} {report:?}"
+                );
+                assert_eq!(hold.place, PayloadPlace::Unknown, "{kind} {report:?}");
+            }
+        }
+    }
+
+    /// A payload the robot reads aboard does not resume its failed step by
+    /// itself: the step would run again, a pick into the equipment with the load
+    /// aboard, so the default site still waits for a person.
+    #[test]
+    fn a_reported_payload_aboard_still_waits_for_a_person_to_resume() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let report = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+        let (mut core, _host) = fail_handover("pick", Some(&report));
+        let robot = core.held().values().next().expect("held").robot;
+        for _ in 0..3 {
+            core.begin_tick(&[loader(robot, 0.0)]);
+            core.finish_tick();
+        }
+        assert_eq!(core.held().len(), 1, "still held");
     }
 }
