@@ -13,6 +13,8 @@ Accepted (2026-06-15) — 메서드 레벨 설계는 TASK-129 에 위임
 
 > **#215 포인터 (PROP-003 D5)** — 평면 ② 의 wire 초안 `proto/simulation.proto`(`SimulationService`)는 쓰이지 않아 걷었다. 오더 시뮬레이터는 `OrderSimSyncService.SyncSimulation`(ADR-043 · ADR-070)이 맡고, 주행 시뮬레이터 기동 요청은 ADR-070 단계 C(MS-006)에서 **`SimulatorSwitchService`**(`SwitchOn` · `SwitchOff` · `GetSwitch`)로 새로 만든다. 평면 분리 결정 자체는 그대로다.
 
+> **#264 포인터 (ADR-070 Am.4)** — 평면 ① 「시뮬레이터의 로봇 = `core/probe-robot` + 가상 DevicePort」를 **로봇 서버와 같은 조립**(`RobotProcess` + 가상 장치 + 규약 실행기 주인 + 관제 링크 · 한 대를 조립하는 라이브러리 단위)으로 구체화했다. conduit 대역(`MqttConduitRobot` · `conduit-robot`)도 아래 `probe-adapter-sim` 과 같은 **계약 시험 더블** 지위다.
+
 ---
 
 ## ADR 필요성 판단
