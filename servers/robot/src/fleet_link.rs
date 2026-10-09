@@ -87,6 +87,9 @@ pub struct Observed<'a> {
     pub alarms: &'a ActiveAlarms,
     /// The robot's own load sensor, or `None` when it has none.
     pub load: Option<bool>,
+    /// The local offset from UTC now, in s, as the operating system's time zone
+    /// gives it: it moves with daylight saving and with the time zone set.
+    pub utc_offset_s: i32,
 }
 
 /// What the robot is to do to itself on the fleet's word.
@@ -124,10 +127,24 @@ pub enum Handover {
     Unreadable(String),
 }
 
+/// One take of a task: the task, and the take's number. A task taken again (the
+/// fleet offers it once more after a cancel) is a new take, and only the take
+/// the robot is on may end it: an earlier take's late ending is not this one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    pub task: Uuid,
+    number: u64,
+}
+
 /// A task the robot took up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
     pub task_id: Uuid,
+    /// This take of it.
+    pub run: Run,
+    /// The id the runtime knows this take's path by: new for every take, so a
+    /// path an earlier take left behind cannot speak for this one.
+    pub path_id: Uuid,
     /// The path to drive first, read on the layout switched on; empty when the
     /// robot stands where the task starts.
     pub path: Vec<Waypoint>,
@@ -191,8 +208,10 @@ pub struct Link {
     frontier: Frontier,
     /// The attempt of the dispatch the robot is on.
     attempt: u32,
-    /// The task whose handshake with equipment is under way.
-    handshake: Option<Uuid>,
+    /// The number of the last take.
+    takes: u64,
+    /// The take whose handshake with equipment is under way.
+    handshake: Option<Run>,
 }
 
 impl Link {
@@ -210,6 +229,7 @@ impl Link {
             layout_hash: None,
             frontier: Frontier::default(),
             attempt: 0,
+            takes: 0,
             handshake: None,
         }
     }
@@ -256,7 +276,7 @@ impl Link {
             boot_id: self.boot.id.to_string(),
             handover_boot_id: self.handover_boot.clone().unwrap_or_default(),
             wall_clock_ms: Some(wall_ms),
-            utc_offset_s: Some(self.boot.utc_offset.local_minus_utc()),
+            utc_offset_s: Some(seen.utc_offset_s),
             mode: mode_to_pb(seen.duty.mode).into(),
             battery: seen.duty.battery.map(f64::from),
             localized: Some(seen.duty.localized),
@@ -348,10 +368,12 @@ impl Link {
             return Dispatch::Held;
         }
         match self.job(msg) {
-            Ok(job) => {
+            Ok(mut job) => {
                 self.frontier
                     .take(msg.task_id.clone(), msg.mission_id.clone());
                 self.attempt = msg.attempt;
+                self.takes += 1;
+                job.run.number = self.takes;
                 Dispatch::Take(Box::new(job))
             }
             Err(reason) => Dispatch::Refuse(reason),
@@ -399,6 +421,11 @@ impl Link {
                 })?;
         Ok(Job {
             task_id,
+            run: Run {
+                task: task_id,
+                number: 0,
+            },
+            path_id: Uuid::new_v4(),
             path,
             equipment,
         })
@@ -457,47 +484,54 @@ impl Link {
         Ok(orders)
     }
 
-    /// The handshake of task `task` begins. Returns `false`, beginning none, when
-    /// the robot is no longer on that task.
-    pub fn begin_handshake(&mut self, task: Uuid) -> bool {
-        let on_it = self.executing() == Some(task);
+    /// Whether the robot is still on take `run`.
+    #[must_use]
+    pub fn on(&self, run: Run) -> bool {
+        run.number == self.takes && self.frontier.task == run.task.to_string()
+    }
+
+    /// The handshake of take `run` begins. Returns `false`, beginning none, when
+    /// the robot is no longer on that take.
+    pub fn begin_handshake(&mut self, run: Run) -> bool {
+        let on_it = self.on(run);
         if on_it {
-            self.handshake = Some(task);
+            self.handshake = Some(run);
         }
         on_it
     }
 
-    /// The handshake of task `task` is over.
-    pub fn end_handshake(&mut self, task: Uuid) {
-        if self.handshake == Some(task) {
+    /// The handshake of take `run` is over.
+    pub fn end_handshake(&mut self, run: Run) {
+        if self.handshake == Some(run) {
             self.handshake = None;
         }
     }
 
     fn in_handshake(&self) -> bool {
-        self.handshake.is_some() && self.handshake == self.executing()
+        self.handshake.is_some_and(|run| self.on(run))
     }
 
-    /// The task `task_id` completed: it joins the mission's finished ones, and
-    /// the fleet's layout may now switch on.
-    pub fn completed(&mut self, task_id: Uuid) {
-        if self.frontier.task == task_id.to_string() {
+    /// Take `run` completed: its task joins the mission's finished ones, and the
+    /// fleet's layout may now switch on. An earlier take's completion changes
+    /// nothing.
+    pub fn completed(&mut self, run: Run) {
+        if self.on(run) {
             let done = std::mem::take(&mut self.frontier.task);
             self.frontier.completed.push(done);
             self.settle();
         }
     }
 
-    /// The robot gave task `task_id` up, for `error` and, when its handshake
-    /// failed, `handshake`. Returns the ending to report; `None` when the robot
-    /// is no longer on that task.
+    /// The robot gave take `run` up, for `error` and, when its handshake failed,
+    /// `handshake`. Returns the ending to report; `None` when the robot is no
+    /// longer on that take.
     pub fn failed(
         &mut self,
-        task_id: Uuid,
+        run: Run,
         error: &str,
         handshake: Option<&HandshakeFailure>,
     ) -> Option<pb::TaskFailed> {
-        if self.frontier.task != task_id.to_string() {
+        if !self.on(run) {
             return None;
         }
         let mut ended = self.abandon(error)?;

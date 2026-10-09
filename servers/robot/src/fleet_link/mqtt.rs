@@ -36,7 +36,7 @@ use rumqttc::{AsyncClient, Event, Packet, QoS};
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
 
-use super::{Dispatch, HANDSHAKE_FAILED, Handover, Job, Link, Observed, Orders, RobotOrder};
+use super::{Dispatch, HANDSHAKE_FAILED, Handover, Job, Link, Observed, Orders, RobotOrder, Run};
 use crate::factory::PortSetUp;
 use crate::port_work::{self, DockingModel, Robot};
 
@@ -138,6 +138,7 @@ impl RobotFeed {
                 .as_ref()
                 .filter(|_| self.senses_load)
                 .map(|t| t.snapshot().loaded),
+            utc_offset_s: crate::boot::local_offset().local_minus_utc(),
         };
         link.state(&seen, wall_ms())
     }
@@ -193,7 +194,7 @@ struct Seat {
 
 impl Seat {
     fn link(&self) -> MutexGuard<'_, Link> {
-        self.link.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.link)
     }
 
     fn robot(&self) -> Uuid {
@@ -324,19 +325,22 @@ impl Seat {
         .await;
         if let Dispatch::Take(job) = answer {
             tracing::info!("fleet link: took task {} ({})", job.task_id, msg.task_type);
+            // Subscribed before the path starts: a path the runtime ends at once
+            // ends before the worker first looks.
+            let events = self.feed.events.resubscribe();
             // Started here, in the order of what the fleet sends, so an interrupt
             // that follows reaches the runtime after the path it acts on.
             let started = if job.path.is_empty() {
                 true
             } else {
                 let start = ControlCommand::StartNavigation {
-                    task_id: job.task_id,
+                    task_id: job.path_id,
                     waypoints: job.path.clone(),
                 };
                 self.feed.control.send(start).await.is_ok()
             };
             self.report();
-            tokio::spawn(Arc::clone(self).run(*job, started));
+            tokio::spawn(Arc::clone(self).run(*job, started, events));
         }
     }
 
@@ -364,30 +368,38 @@ impl Seat {
         self.send(interrupt_ack_topic(self.robot()), &ack).await;
     }
 
-    /// Carries task `job` out to its end, unless the fleet ends it first: its
-    /// path, `started` already if any, then the handshake at its end.
-    async fn run(self: Arc<Self>, job: Job, started: bool) {
-        let task = job.task_id;
+    /// Carries task `job` out to its end, unless the robot leaves it first: its
+    /// path, `started` already if any and watched from `events`, then the
+    /// handshake at its end.
+    async fn run(
+        self: Arc<Self>,
+        job: Job,
+        started: bool,
+        events: broadcast::Receiver<RuntimeEvent>,
+    ) {
+        let run = job.run;
         let driven = if !started {
             Err(Ending::of(PATH_REFUSED))
         } else if job.path.is_empty() {
             Ok(())
         } else {
-            self.watch_drive(task).await.map_err(Ending::of)
+            watch_path(&self.link, &self.feed.duty, events, run, job.path_id)
+                .await
+                .map_err(Ending::of)
         };
         let ended = match (driven, &job.equipment) {
-            (Ok(()), Some(step)) => self.work_at_port(task, step).await,
+            (Ok(()), Some(step)) => self.work_at_port(run, step).await,
             (driven, _) => driven,
         };
         match ended {
             Ok(()) => {
-                self.link().completed(task);
+                self.link().completed(run);
                 self.report();
             }
             Err(ending) => {
                 let ended = self
                     .link()
-                    .failed(task, &ending.error, ending.handshake.as_ref());
+                    .failed(run, &ending.error, ending.handshake.as_ref());
                 if let Some(ended) = ended {
                     self.report();
                     self.send(event_topic(self.robot()), &ended).await;
@@ -396,9 +408,9 @@ impl Seat {
         }
     }
 
-    /// Runs the handshake `step` asks for at the end of task `task`'s path.
-    /// Returns `Ok` without one when the fleet ended the task first.
-    async fn work_at_port(&self, task: Uuid, step: &EquipmentStep) -> Result<(), Ending> {
+    /// Runs the handshake `step` asks for at the end of take `run`'s path.
+    /// Returns `Ok` without one when the robot left the take first.
+    async fn work_at_port(&self, run: Run, step: &EquipmentStep) -> Result<(), Ending> {
         let Some(port) = &self.feed.port else {
             // The link takes equipment work only from a robot with a PIO module.
             return Err(Ending::of("equipment work needs the robot's PIO module"));
@@ -406,11 +418,11 @@ impl Seat {
         // Waits out a handshake an emergency stop left running; the task can
         // still be cancelled meanwhile.
         let mut pio = port.pio.lock().await;
-        if !self.link().begin_handshake(task) {
+        if !self.link().begin_handshake(run) {
             return Ok(());
         }
         let ended = self.handshake(port, &mut pio, step).await;
-        self.link().end_handshake(task);
+        self.link().end_handshake(run);
         ended
     }
 
@@ -441,49 +453,60 @@ impl Seat {
             Err(e) => Err(Ending::of(e)),
         }
     }
+}
 
-    /// Watches the path of task `task` to its end. Returns how it ended, or `Ok`
-    /// early when the fleet ended the task meanwhile, whose ending is already
-    /// told and whose path the fleet's order dropped.
-    async fn watch_drive(&self, task: Uuid) -> Result<(), &'static str> {
-        let mut events = self.feed.events.resubscribe();
-        let started = Instant::now();
-        let mut taken_up = false;
-        let mut gone_since = None;
-        let mut cycle = tokio::time::interval(DRIVE_CYCLE);
+/// The link is plain data, valid after a panic elsewhere.
+fn lock(link: &Mutex<Link>) -> MutexGuard<'_, Link> {
+    link.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Watches path `path` of take `run` to its end, reading the runtime's `events`
+/// from before the path started. Returns how it ended, or `Ok` early when the
+/// robot left the take meanwhile, whose ending is already told and whose path
+/// its order dropped.
+pub(super) async fn watch_path(
+    link: &Mutex<Link>,
+    duty: &watch::Receiver<DutySample>,
+    mut events: broadcast::Receiver<RuntimeEvent>,
+    run: Run,
+    path: Uuid,
+) -> Result<(), &'static str> {
+    let started = Instant::now();
+    let mut taken_up = false;
+    let mut gone_since = None;
+    let mut cycle = tokio::time::interval(DRIVE_CYCLE);
+    loop {
+        cycle.tick().await;
+        if !lock(link).on(run) {
+            return Ok(());
+        }
         loop {
-            cycle.tick().await;
-            if self.link().executing() != Some(task) {
-                return Ok(());
-            }
-            loop {
-                match events.try_recv() {
-                    Ok(RuntimeEvent::NavigationCompleted { task_id }) if task_id == task => {
-                        return Ok(());
-                    }
-                    Ok(RuntimeEvent::NavigationRefused { task_id }) if task_id == task => {
-                        return Err(PATH_REFUSED);
-                    }
-                    Ok(RuntimeEvent::NavigationFailed { task_id, .. }) if task_id == task => {
-                        return Err(PATH_FAILED);
-                    }
-                    Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
-                    Err(_) => break,
+            match events.try_recv() {
+                Ok(RuntimeEvent::NavigationCompleted { task_id }) if task_id == path => {
+                    return Ok(());
                 }
-            }
-            let on_it = self.feed.duty.borrow().task == Some(task);
-            if on_it {
-                taken_up = true;
-                gone_since = None;
-            } else if taken_up {
-                // The ending event may trail the duty sample by a bridge drain.
-                let since = *gone_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= ENDING_GRACE {
-                    return Err(PATH_DROPPED);
+                Ok(RuntimeEvent::NavigationRefused { task_id }) if task_id == path => {
+                    return Err(PATH_REFUSED);
                 }
-            } else if started.elapsed() >= TAKE_UP {
-                return Err(PATH_REFUSED);
+                Ok(RuntimeEvent::NavigationFailed { task_id, .. }) if task_id == path => {
+                    return Err(PATH_FAILED);
+                }
+                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => break,
             }
+        }
+        let on_it = duty.borrow().task == Some(path);
+        if on_it {
+            taken_up = true;
+            gone_since = None;
+        } else if taken_up {
+            // The ending event may trail the duty sample by a bridge drain.
+            let since = *gone_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= ENDING_GRACE {
+                return Err(PATH_DROPPED);
+            }
+        } else if started.elapsed() >= TAKE_UP {
+            return Err(PATH_REFUSED);
         }
     }
 }

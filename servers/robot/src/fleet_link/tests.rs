@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DockPose, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
-use probe_fleet_interface::{LAYOUT_MISMATCH, NO_HANDOVER, PATH_FAILED};
+use probe_fleet_interface::{LAYOUT_MISMATCH, NO_HANDOVER, PATH_FAILED, PATH_REFUSED};
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_to_pb, pb};
 use probe_robot::alarm::codes;
 use probe_robot::types::Pose;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     CANCELLED, Dispatch, EMERGENCY_STOPPED, Handover, IN_HANDSHAKE, Identity, Link, Observed,
-    Orders, RobotOrder,
+    Orders, RobotOrder, Run,
 };
 use crate::boot::Boot;
 
@@ -61,6 +61,7 @@ fn frame(link: &Link, duty: DutySample, alarms: &ActiveAlarms) -> pb::RobotState
             duty,
             alarms,
             load: Some(true),
+            utc_offset_s: 9 * 3600,
         },
         WALL_MS,
     )
@@ -183,6 +184,14 @@ fn task(n: u128) -> String {
     Uuid::from_u128(n).to_string()
 }
 
+/// Takes `msg` up and returns the take.
+fn take(link: &mut Link, msg: &pb::DispatchRequest) -> Run {
+    match link.take_dispatch(msg) {
+        Dispatch::Take(job) => job.run,
+        other => panic!("expected the task taken, got {other:?}"),
+    }
+}
+
 fn interrupt(kind: pb::InterruptKind, task_id: &str) -> pb::InterruptRequest {
     pb::InterruptRequest {
         request_id: "r".into(),
@@ -238,6 +247,30 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.capabilities, ["navigation", "pio_rf"]);
     assert_eq!(announced.announced_at_ms, WALL_MS);
     assert!(!announced.software_version.is_empty());
+}
+
+#[test]
+fn the_state_frame_reports_the_local_offset_in_use_when_it_is_sent() {
+    let link = link();
+    let at = |utc_offset_s| {
+        link.state(
+            &Observed {
+                pose: Pose::new(0.0, 0.0, 0.0),
+                duty: duty(),
+                alarms: &ActiveAlarms::default(),
+                load: None,
+                utc_offset_s,
+            },
+            WALL_MS,
+        )
+    };
+    let (winter, summer) = (at(3600), at(7200));
+    assert_eq!(winter.boot_id, summer.boot_id);
+    assert_eq!(
+        (winter.utc_offset_s, summer.utc_offset_s),
+        (Some(3600), Some(7200)),
+        "not the offset the boot found"
+    );
 }
 
 #[test]
@@ -458,8 +491,8 @@ fn a_task_is_read_on_the_layout_switched_on_and_taken_once() {
 fn a_completed_task_joins_its_missions_finished_ones() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
-    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
-    link.completed(Uuid::from_u128(1));
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    link.completed(one);
     let after = state(&link);
     assert_eq!(after.executing_task, "");
     assert_eq!(after.executing_mission, MISSION, "kept for its next task");
@@ -470,12 +503,9 @@ fn a_completed_task_joins_its_missions_finished_ones() {
         "a finished task offered again"
     );
 
-    assert!(matches!(
-        link.take_dispatch(&navigate(&task(2), MISSION, &["A"], &on.0)),
-        Dispatch::Take(_)
-    ));
+    let two = take(&mut link, &navigate(&task(2), MISSION, &["A"], &on.0));
     assert_eq!(state(&link).completed_tasks, [task(1)]);
-    link.completed(Uuid::from_u128(2));
+    link.completed(two);
     let other_mission = "00000000-0000-0000-0000-00000000bbbb";
     link.take_dispatch(&navigate(&task(3), other_mission, &["B"], &on.0));
     assert!(
@@ -488,18 +518,114 @@ fn a_completed_task_joins_its_missions_finished_ones() {
 fn a_task_given_up_is_ended_once_with_its_attempt() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
-    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
-    let ended = link.failed(Uuid::from_u128(1), PATH_FAILED, None).unwrap();
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    let ended = link.failed(one, PATH_FAILED, None).unwrap();
     assert_eq!(
         (ended.task_id.as_str(), ended.error.as_str(), ended.attempt),
         (task(1).as_str(), PATH_FAILED, 2)
     );
     assert_eq!(state(&link).executing_task, "");
+    assert_eq!(link.failed(one, PATH_FAILED, None), None, "no longer on it");
+}
+
+#[test]
+fn an_earlier_take_cannot_end_the_task_taken_again() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let mut first = navigate(&task(1), MISSION, &["B"], &on.0);
+    first.attempt = 1;
+    let old = take(&mut link, &first);
+    link.take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    let mut second = first.clone();
+    second.attempt = 2;
+    let new = take(&mut link, &second);
+
+    assert_eq!(link.failed(old, PATH_REFUSED, None), None);
+    link.completed(old);
+    assert!(!link.begin_handshake(old));
+    assert!(link.on(new) && !link.on(old));
+    let after = state(&link);
     assert_eq!(
-        link.failed(Uuid::from_u128(1), PATH_FAILED, None),
-        None,
-        "no longer on it"
+        (after.executing_task.as_str(), after.completed_tasks.len()),
+        (task(1).as_str(), 0),
+        "the new take runs on"
     );
+    let ended = link.failed(new, PATH_FAILED, None).unwrap();
+    assert_eq!((ended.error.as_str(), ended.attempt), (PATH_FAILED, 2));
+    assert_eq!(link.failed(new, PATH_FAILED, None), None, "ended once");
+}
+
+#[tokio::test]
+async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() {
+    use probe_robot::runtime::RuntimeEvent;
+    use probe_robot::{LegFault, PathFault};
+
+    let on = layout("f1", 2.0);
+    for (ending, expected) in [
+        (
+            RuntimeEvent::NavigationCompleted {
+                task_id: Uuid::nil(),
+            },
+            Ok(()),
+        ),
+        (
+            RuntimeEvent::NavigationRefused {
+                task_id: Uuid::nil(),
+            },
+            Err(PATH_REFUSED),
+        ),
+        (
+            RuntimeEvent::NavigationFailed {
+                task_id: Uuid::nil(),
+                fault: PathFault {
+                    leg: 0,
+                    fault: LegFault::Kinematics,
+                },
+            },
+            Err(PATH_FAILED),
+        ),
+    ] {
+        let mut link = ready(&on);
+        let Dispatch::Take(job) = link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0))
+        else {
+            panic!("taken");
+        };
+        let (events_tx, events) = tokio::sync::broadcast::channel(8);
+        let (_duty_tx, duty) = tokio::sync::watch::channel(DutySample::START);
+        // An earlier take's path ending first is not this one's.
+        events_tx
+            .send(RuntimeEvent::NavigationFailed {
+                task_id: Uuid::new_v4(),
+                fault: PathFault {
+                    leg: 0,
+                    fault: LegFault::Kinematics,
+                },
+            })
+            .unwrap();
+        // This path ended, and left the runtime, before the watcher started.
+        let ending = match ending {
+            RuntimeEvent::NavigationCompleted { .. } => RuntimeEvent::NavigationCompleted {
+                task_id: job.path_id,
+            },
+            RuntimeEvent::NavigationRefused { .. } => RuntimeEvent::NavigationRefused {
+                task_id: job.path_id,
+            },
+            _ => RuntimeEvent::NavigationFailed {
+                task_id: job.path_id,
+                fault: PathFault {
+                    leg: 0,
+                    fault: LegFault::Kinematics,
+                },
+            },
+        };
+        events_tx.send(ending).unwrap();
+        let link = std::sync::Mutex::new(link);
+        assert_eq!(
+            super::mqtt::watch_path(&link, &duty, events, job.run, job.path_id).await,
+            expected
+        );
+    }
 }
 
 #[test]
@@ -592,8 +718,7 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
 fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
-    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
-    let one = Uuid::parse_str(&task(1)).unwrap();
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
     assert!(link.begin_handshake(one));
 
     assert_eq!(
@@ -630,8 +755,7 @@ fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
 fn an_emergency_stop_ends_a_task_in_its_handshake() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
-    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
-    let one = Uuid::parse_str(&task(1)).unwrap();
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
     assert!(link.begin_handshake(one));
 
     let orders = link
@@ -695,7 +819,7 @@ fn a_new_layout_switches_on_only_once_the_task_is_done() {
     let on = layout("f1", 2.0);
     let new = layout("f1", 5.0);
     let mut link = ready(&on);
-    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
     let orders = taken(link.take_init(&pb::InitRobot {
         layout_current: Some(notice_pb(&new.0)),
         ..this_boot()
@@ -709,7 +833,7 @@ fn a_new_layout_switches_on_only_once_the_task_is_done() {
         state(&link).layout_active.unwrap().layout,
         Some(layout_ref(&on.0))
     );
-    link.completed(Uuid::from_u128(1));
+    link.completed(one);
     assert_eq!(
         state(&link).layout_active.unwrap().layout,
         Some(layout_ref(&new.0))

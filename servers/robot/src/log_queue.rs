@@ -10,15 +10,19 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tracing_subscriber::fmt::MakeWriter;
 
 /// Lines that may wait for the writer before new ones are dropped.
 const CAPACITY: usize = 4096;
 
-/// How long [`Flush`] waits for the writer to empty the queue.
+/// How long [`Flush`] waits, all told, to queue its request and for the writer
+/// to empty the queue.
 const FLUSH_WAIT: Duration = Duration::from_secs(2);
+
+/// How often [`Flush`] tries again to queue its request while the queue is full.
+const FLUSH_RETRY: Duration = Duration::from_millis(5);
 
 enum Message {
     Line(Vec<u8>),
@@ -79,11 +83,23 @@ fn write_out(rx: &Receiver<Message>, dropped: &AtomicU64) {
 }
 
 impl Drop for Flush {
+    /// Waits at most [`FLUSH_WAIT`]: a writer stuck on stdout must not keep the
+    /// process from ending, nor from saying why.
     fn drop(&mut self) {
+        let deadline = Instant::now() + FLUSH_WAIT;
         let (done, wait) = sync_channel(1);
-        if self.tx.send(Message::Flush(done)).is_ok() {
-            let _ = wait.recv_timeout(FLUSH_WAIT);
+        let mut request = Message::Flush(done);
+        loop {
+            match self.tx.try_send(request) {
+                Ok(()) => break,
+                Err(TrySendError::Full(back)) if Instant::now() < deadline => {
+                    request = back;
+                    std::thread::sleep(FLUSH_RETRY);
+                }
+                Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => return,
+            }
         }
+        let _ = wait.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     }
 }
 
@@ -147,6 +163,25 @@ mod tests {
             w.write_all(b"line\n").unwrap();
         }
         assert_eq!(queue.dropped.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_flush_gives_up_on_a_full_queue_nobody_drains_within_its_wait() {
+        let (tx, rx) = sync_channel(1);
+        tx.send(Message::Line(b"full\n".to_vec())).unwrap();
+        let flush = Flush { tx };
+        let (done, ended) = sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            drop(flush);
+            done.send(()).unwrap();
+        });
+        let bounded = ended
+            .recv_timeout(FLUSH_WAIT + Duration::from_millis(500))
+            .is_ok();
+        // Unblocks the worker should the flush still be waiting.
+        drop(rx);
+        worker.join().unwrap();
+        assert!(bounded, "queueing and draining share the one wait");
     }
 
     #[test]
