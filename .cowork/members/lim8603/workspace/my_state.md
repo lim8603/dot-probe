@@ -24,8 +24,8 @@
 |---------|------|------|--------|
 | TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 Done · **N4 Done(#261 실패 처분 · Pulse 개발 스택 확인)** | 디자인 36 구현 · N2 게이트 · N5(Pulse) · N6 VDA |
 | TASK-201 | 로봇 ↔ 운반물 참조 (ADR-086) | Planned (#261) — 설계 · ADR Accepted | 없음 — S1 부터(업무 선정 대기) |
-| TASK-203 | 관제 ↔ 로봇 인계 체계 (ADR-088) | In Progress (#265) — S0 Done | 없음 — **다음 = S1 conduit 계약** · 로봇 쪽 = Pulse(S1 뒤) |
-| TASK-202 | 관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087) | In Progress (#265) — S1 Done · S2 → TASK-203 S1 흡수 | S3 · S4 는 TASK-203 S1 계약 뒤 · 로봇 쪽 = Pulse |
+| TASK-203 | 관제 ↔ 로봇 인계 체계 (ADR-088) | In Progress (#267) — S0 · S1 · S3 걸쇠 · R3 시도 번호 Done | 없음 — **다음 = S2 인계 · 투입 판정** · 로봇 쪽 = Pulse(계약 판 2 · 세션 로그 #267) |
+| TASK-202 | 관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087) | In Progress (#267) — S1 Done · S2 = TASK-203 S1 에서 끝남 | S3 · S4 · 로봇 쪽 = Pulse |
 | TASK-134 · 135 | 교통 막힘 (RSK-013) | Planned — 보류 (#233 Master) | 관제 정책 논의(마일스톤 후보) · 일정에서 자리 확인 뒤 재논의 |
 | TASK-142 | VDA5050 3.0 어댑터 실기능 | Planned | #233 방향 = 3.0 이상만 · rumqttd 그대로 · 타사 로봇은 로봇 곁 중계 쪽으로 고민 · 기본 토픽형 `/tenants/{로봇}/{topic}` |
 | TASK-197 | 에이전트 = 수행자 · 표준 동작 · 얼림 (ADR-083) | In Progress (#230) — A0 `Exec` · A1 옛 주 DB 판정 → 감시자 Done(드릴 34/34 #230) | TASK-193 §22 · M5 · R9 뒤 A2 · A2-w · A3(T4 전) · A4 · A5 |
@@ -49,7 +49,7 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#265 마감)** — ⓪ 시작 점검(REQ-047 · REQ-048 보고서 반입) → ① 대역 `CONDUIT_ROBOT_EQUIPMENT` → `Scenario::from_str` → ② **TASK-203 S1 conduit 계약**(Master 「권고대로」). 다음 메인 = #266.
+- **다음 세션(#267 마감)** — ⓪ 시작 점검(REQ-049 · REQ-050 보고서 반입) → ① **TASK-203 S2 관제 인계 · 투입 판정** → ② ADR-089 D5 승격 검사. 다음 메인 = #268.
 - 디자인 회신 대기 = **없음**(36 의 C4 한 줄 반입 #261) · 구현 몫 = 31 · 32 · 33 · 36 · 🧭 열셋 · 🧭 가상 주문(34 · 35 = 구현 완료 · 이관 대기).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
@@ -62,7 +62,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-09_004.md](session_logs/session_2026-10-09_004.md) (#267) — 대역 해석 · 끝난 태스크 재결속 · 관제 비상정지 걸쇠 · Pulse merge · ADR-089 D1(포트 자세 · 오프셋) · TASK-203 S1 인계 계약 · 리뷰 002 R4 ~ R7
 - [session_2026-10-09_002.md](session_logs/session_2026-10-09_002.md) (#265) — 0059 · TASK-202 S1 · 리뷰 2026-10-09 001 · ADR-070 Am.4 · 접속 동기화 조사 → ADR-088 · TASK-203 S0 · Pulse merge · REQ-047 · 048 · ADR-089
 - [session_2026-10-08_003.md](session_logs/session_2026-10-08_003.md) (#263) — 리뷰 2026-10-08 001 4 건 · ADR-087 Accepted(관제 → 로봇 레이아웃 꾸러미 · D4 재검토 · 실시간 층 D8) · TASK-202 · B108 · REQ-046
-- [session_2026-10-08_001.md](session_logs/session_2026-10-08_001.md) (#261) — 메모리 정리 · 리뷰 001 5 건(+ 작업지시서) · 디자인 반입 · N4 실패 처분 · REQ-045 · B104 → ADR-086 · TASK-201
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
