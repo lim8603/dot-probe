@@ -50,7 +50,7 @@ pub mod teleop;
 pub mod teleop_interlock;
 pub mod thread;
 
-pub use async_bridge::{AsyncHandle, SwitchFitted};
+pub use async_bridge::{AsyncHandle, ControlSender, SwitchFitted};
 pub use attachment_runtime::{
     AttachmentCommand, AttachmentProfile, AttachmentRuntime, AttachmentRuntimeConfig,
     AttachmentRuntimeHandle, DirectActuator, LiftActuator, SharedRuntimeMode,
