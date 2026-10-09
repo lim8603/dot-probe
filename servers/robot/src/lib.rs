@@ -3,6 +3,7 @@
 
 pub mod boot;
 pub mod factory;
+pub mod fleet_link;
 pub mod layout_store;
 pub mod log_queue;
 #[cfg(feature = "virtual")]

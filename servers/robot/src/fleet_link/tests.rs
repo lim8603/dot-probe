@@ -1,0 +1,658 @@
+use chrono::FixedOffset;
+use probe_fleet_interface::LAYOUT_MISMATCH;
+use probe_fleet_interface::equipment::{DockPose, EquipmentStep, TransferDirection};
+use probe_fleet_interface::handover::BundleNotice;
+use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_to_pb, pb};
+use probe_robot::alarm::codes;
+use probe_robot::types::Pose;
+use probe_robot::{ActiveAlarms, AlarmTable, RobotModeState, RobotRunState};
+use probe_runtime::control_thread::DutySample;
+use probe_world::protocol::{PinnedProtocol, ProtocolBody};
+use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
+use uuid::Uuid;
+
+use super::{
+    CANCELLED, Dispatch, EMERGENCY_STOPPED, Handover, Identity, Link, NO_HANDOVER, Observed,
+    Orders, RobotOrder,
+};
+use crate::boot::Boot;
+
+const ROBOT: Uuid = Uuid::from_u128(0x5eed);
+const WALL_MS: i64 = 1_760_000_000_000;
+const MISSION: &str = "00000000-0000-0000-0000-00000000aaaa";
+
+fn boot() -> Boot {
+    Boot {
+        id: Uuid::from_u128(0xb007),
+        utc_offset: FixedOffset::east_opt(9 * 3600).unwrap(),
+    }
+}
+
+fn link_with(capabilities: &[&str]) -> Link {
+    Link::new(
+        Identity {
+            robot_id: ROBOT,
+            model: "virtual-amr".into(),
+            capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
+        },
+        boot(),
+        AlarmTable::catalog(),
+    )
+}
+
+fn link() -> Link {
+    link_with(&["navigation", "pio_rf"])
+}
+
+fn duty() -> DutySample {
+    DutySample {
+        run: RobotRunState::Idle,
+        mode: RobotModeState::Manual,
+        localized: true,
+        battery: Some(0.42),
+        ..DutySample::START
+    }
+}
+
+fn frame(link: &Link, duty: DutySample, alarms: &ActiveAlarms) -> pb::RobotState {
+    link.state(
+        &Observed {
+            pose: Pose::new(1.0, 2.0, 0.5),
+            duty,
+            alarms,
+            load: Some(true),
+        },
+        WALL_MS,
+    )
+}
+
+fn state(link: &Link) -> pb::RobotState {
+    frame(link, duty(), &ActiveAlarms::default())
+}
+
+fn init(boot_id: &str, epoch: &str, layout_generation: u64) -> pb::InitRobot {
+    pb::InitRobot {
+        robot_id: ROBOT.to_string(),
+        boot_id: boot_id.into(),
+        fleet_epoch: epoch.into(),
+        layout_generation,
+        ..pb::InitRobot::default()
+    }
+}
+
+fn this_boot() -> pb::InitRobot {
+    init(&boot().id.to_string(), "e1", 0)
+}
+
+fn taken(handover: Handover) -> Orders {
+    match handover {
+        Handover::Taken(orders) => orders,
+        other => panic!("expected the handover taken, got {other:?}"),
+    }
+}
+
+fn sync(epoch: &str, generation: u64) -> pb::SyncRobot {
+    pb::SyncRobot {
+        robot_id: ROBOT.to_string(),
+        hash: format!("h{generation}"),
+        scope: Some(pb::sync_robot::Scope::Layout(pb::LayoutSync::default())),
+        fleet_epoch: epoch.into(),
+        generation,
+    }
+}
+
+/// A layout on `map` whose node `B` stands at `bx`; its notice and bytes.
+fn layout(map: &str, bx: f64) -> (BundleNotice, Vec<u8>) {
+    let node = |id: &str, x: f64| LayoutNode {
+        id: id.into(),
+        x,
+        y: 0.0,
+        theta: 0.0,
+        z: None,
+        constraints: Vec::new(),
+        service_point: false,
+        enabled: true,
+    };
+    let bundle = LayoutBundle {
+        format: LAYOUT_FORMAT.into(),
+        map: map.into(),
+        frame: LAYOUT_FRAME.into(),
+        nodes: vec![node("A", 0.0), node("B", bx)],
+        links: Vec::new(),
+    };
+    let bytes = bundle.to_bytes();
+    let id = bundle.identity();
+    (
+        BundleNotice {
+            kind: BUNDLE_KIND_LAYOUT.into(),
+            map: id.map,
+            hash: id.hash,
+            size: bytes.len() as u64,
+            url: "https://fleet/files".into(),
+        },
+        bytes,
+    )
+}
+
+fn notice_pb(notice: &BundleNotice) -> pb::BundleNotice {
+    pb::BundleNotice {
+        kind: notice.kind.clone(),
+        map: notice.map.clone(),
+        hash: notice.hash.clone(),
+        size: notice.size,
+        url: notice.url.clone(),
+    }
+}
+
+fn layout_ref(notice: &BundleNotice) -> pb::LayoutRef {
+    pb::LayoutRef {
+        map: notice.map.clone(),
+        hash: notice.hash.clone(),
+    }
+}
+
+/// A link handed over for this boot and running on layout `on`.
+fn ready(on: &(BundleNotice, Vec<u8>)) -> Link {
+    let mut link = link();
+    let orders = taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&on.0)),
+        ..this_boot()
+    }));
+    assert_eq!(
+        orders.fetch,
+        std::slice::from_ref(&on.0),
+        "fetch the current layout"
+    );
+    assert!(link.receive_layout(&on.0, &on.1).unwrap(), "switched on");
+    link
+}
+
+fn navigate(task: &str, mission: &str, route: &[&str], on: &BundleNotice) -> pb::DispatchRequest {
+    pb::DispatchRequest {
+        task_id: task.into(),
+        task_type: "navigate".into(),
+        mission_id: mission.into(),
+        attempt: 2,
+        route: route.iter().map(|n| (*n).to_owned()).collect(),
+        layout: Some(layout_ref(on)),
+        ..pb::DispatchRequest::default()
+    }
+}
+
+fn task(n: u128) -> String {
+    Uuid::from_u128(n).to_string()
+}
+
+fn interrupt(kind: pb::InterruptKind, task_id: &str) -> pb::InterruptRequest {
+    pb::InterruptRequest {
+        request_id: "r".into(),
+        kind: kind.into(),
+        task_id: task_id.into(),
+    }
+}
+
+/// The transfer protocol as the Solution seeds it.
+fn transfer_protocol() -> ProtocolBody {
+    const SEED: &str =
+        include_str!("../../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
+    let mut bodies = SEED.split("$j$").skip(1).step_by(2);
+    serde_json::from_str(bodies.next().unwrap()).unwrap()
+}
+
+fn pick(task: &str, protocol: Option<PinnedProtocol>, on: &BundleNotice) -> pb::DispatchRequest {
+    let step = EquipmentStep {
+        equipment_id: "stocker-1".into(),
+        port: "A1".into(),
+        contact_node: "B".into(),
+        level: None,
+        dock_pose: DockPose {
+            x: 3.0,
+            y: 0.0,
+            theta: std::f64::consts::PI,
+        },
+        dock_tolerance: None,
+        direction: TransferDirection::Receive,
+        protocol,
+        comm_id: Some("STK02A".into()),
+        retries: 0,
+        height_mm: None,
+    };
+    pb::DispatchRequest {
+        task_type: "pick".into(),
+        equipment: Some(equipment_to_pb(&step)),
+        ..navigate(task, MISSION, &["A", "B"], on)
+    }
+}
+
+fn rf_protocol() -> PinnedProtocol {
+    PinnedProtocol::new("p-1".into(), 2, "RF".into(), false, transfer_protocol())
+}
+
+#[test]
+fn the_announcement_names_this_boot_and_the_contract() {
+    let announced = link().announcement(WALL_MS);
+    assert_eq!(announced.robot_id, ROBOT.to_string());
+    assert_eq!(announced.boot_id, boot().id.to_string());
+    assert_eq!(announced.contract_version, CONTRACT_VERSION);
+    assert_eq!(announced.model, "virtual-amr");
+    assert_eq!(announced.capabilities, ["navigation", "pio_rf"]);
+    assert_eq!(announced.announced_at_ms, WALL_MS);
+    assert!(!announced.software_version.is_empty());
+}
+
+#[test]
+fn the_state_frame_reports_what_holds_and_never_a_default() {
+    let state = state(&link());
+    assert_eq!(state.mode, i32::from(pb::OperatingMode::Manual));
+    assert_eq!(state.battery, Some(f64::from(0.42_f32)));
+    assert_eq!(state.localized, Some(true));
+    assert_eq!(state.wall_clock_ms, Some(WALL_MS));
+    assert_eq!(state.utc_offset_s, Some(9 * 3600));
+    assert_eq!(state.boot_id, boot().id.to_string());
+    assert_eq!(state.handover_boot_id, "", "no handover taken yet");
+    assert_eq!((state.x, state.y, state.theta), (1.0, 2.0, 0.5));
+    assert_eq!(
+        state.layout_active,
+        Some(pb::LayoutSlot::default()),
+        "reported, and empty"
+    );
+    assert_eq!(state.layout_ready, Some(pb::LayoutSlot::default()));
+    assert!(!state.paused);
+
+    let unknown = DutySample {
+        mode: RobotModeState::Unknown,
+        localized: false,
+        held: true,
+        ..duty()
+    };
+    let state = frame(&link(), unknown, &ActiveAlarms::default());
+    assert_eq!(
+        state.mode,
+        i32::from(pb::OperatingMode::Unspecified),
+        "an unknown mode is not reported, never automatic"
+    );
+    assert_eq!(state.localized, Some(false));
+    assert!(state.paused, "held by the fleet");
+}
+
+#[test]
+fn before_the_first_tick_the_battery_is_not_reported() {
+    let state = frame(&link(), DutySample::START, &ActiveAlarms::default());
+    assert_eq!(
+        state.battery, None,
+        "nothing read yet is not an empty battery"
+    );
+    assert_eq!(state.mode, i32::from(pb::OperatingMode::Unspecified));
+}
+
+#[test]
+fn an_alarm_that_needs_a_person_says_so() {
+    let mut alarms = ActiveAlarms::default();
+    alarms.raise(codes::ESTOP_REQUESTED);
+    alarms.raise(codes::LOCALIZATION_LOST);
+    let state = frame(&link(), duty(), &alarms);
+    let alarm = |code: probe_robot::AlarmCode| {
+        state
+            .alarms
+            .iter()
+            .find(|a| a.code == code.name())
+            .unwrap()
+            .clone()
+    };
+    let estop = alarm(codes::ESTOP_REQUESTED);
+    assert_eq!(
+        (estop.grade.as_str(), estop.recovery.as_str()),
+        ("Emergency", "Manual")
+    );
+    let lost = alarm(codes::LOCALIZATION_LOST);
+    assert_eq!(lost.recovery, "Auto", "clears once the pose is back");
+}
+
+#[test]
+fn only_the_handover_of_this_boot_is_taken_and_reported_back() {
+    let mut link = link();
+    assert_eq!(
+        link.take_init(&init("an-old-boot", "e1", 0)),
+        Handover::OtherBoot
+    );
+    assert!(matches!(
+        link.take_init(&pb::InitRobot::default()),
+        Handover::Unreadable(_)
+    ));
+    assert_eq!(state(&link).handover_boot_id, "");
+
+    let orders = taken(link.take_init(&this_boot()));
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::Hold(false)],
+        "not held: the robot goes on"
+    );
+    assert_eq!(state(&link).handover_boot_id, boot().id.to_string());
+}
+
+#[test]
+fn an_update_is_taken_only_after_the_handover_from_its_fleet_run_and_newer() {
+    let mut link = link();
+    assert!(
+        link.take_sync(&sync("e1", 1)).is_none(),
+        "before the handover"
+    );
+    link.take_init(&init(&boot().id.to_string(), "e1", 2));
+    assert!(
+        link.take_sync(&sync("e0", 9)).is_none(),
+        "another fleet run"
+    );
+    assert!(
+        link.take_sync(&sync("e1", 2)).is_none(),
+        "what the handover carried"
+    );
+    assert!(link.take_sync(&sync("e1", 3)).is_some());
+    assert!(
+        link.take_sync(&sync("e1", 3)).is_none(),
+        "the same update again"
+    );
+    assert!(
+        link.take_sync(&pb::SyncRobot {
+            scope: None,
+            ..sync("e1", 4)
+        })
+        .is_none(),
+        "a scope the robot cannot read"
+    );
+}
+
+#[test]
+fn a_layout_update_names_the_bundles_to_fetch_once_per_hash() {
+    let on = layout("f1", 2.0);
+    let next = layout("f1", 3.0);
+    let mut link = ready(&on);
+    let update = |generation: u64, hash: &str| pb::SyncRobot {
+        hash: hash.into(),
+        scope: Some(pb::sync_robot::Scope::Layout(pb::LayoutSync {
+            current: Some(notice_pb(&on.0)),
+            next: Some(notice_pb(&next.0)),
+        })),
+        ..sync("e1", generation)
+    };
+    let orders = link.take_sync(&update(1, "x")).unwrap();
+    assert_eq!(
+        orders.fetch,
+        std::slice::from_ref(&next.0),
+        "only what it lacks"
+    );
+    let orders = link.take_sync(&update(2, "x")).unwrap();
+    assert!(orders.fetch.is_empty(), "the same scope again");
+    link.receive_layout(&next.0, &next.1).unwrap();
+    assert_eq!(
+        state(&link).layout_ready.unwrap().layout,
+        Some(layout_ref(&next.0))
+    );
+}
+
+#[test]
+fn work_waits_for_the_handover_of_this_boot() {
+    let on = layout("f1", 2.0);
+    let mut link = link();
+    assert_eq!(
+        link.take_dispatch(&navigate(&task(1), MISSION, &[], &on.0)),
+        Dispatch::Refuse(NO_HANDOVER.to_owned())
+    );
+    assert_eq!(state(&link).executing_task, "");
+}
+
+#[test]
+fn a_task_is_read_on_the_layout_switched_on_and_taken_once() {
+    let on = layout("f1", 2.0);
+    let other = layout("f1", 9.0);
+    let mut link = ready(&on);
+
+    for (route, layout) in [(&["A", "B"][..], &other.0), (&["A", "Z"][..], &on.0)] {
+        assert_eq!(
+            link.take_dispatch(&navigate(&task(1), MISSION, route, layout)),
+            Dispatch::Refuse(LAYOUT_MISMATCH.to_owned()),
+            "{route:?}"
+        );
+    }
+    let unplanned = pb::DispatchRequest {
+        layout: None,
+        ..navigate(&task(1), MISSION, &["A"], &on.0)
+    };
+    assert_eq!(
+        link.take_dispatch(&unplanned),
+        Dispatch::Refuse(LAYOUT_MISMATCH.to_owned()),
+        "a path planned on no layout"
+    );
+
+    let Dispatch::Take(job) = link.take_dispatch(&navigate(&task(1), MISSION, &["A", "B"], &on.0))
+    else {
+        panic!("the task is taken");
+    };
+    assert_eq!(job.task_id, Uuid::from_u128(1));
+    assert_eq!(
+        job.path.iter().map(|w| (w.x, w.y)).collect::<Vec<_>>(),
+        [(0.0, 0.0), (2.0, 0.0)],
+        "coordinates from the layout switched on"
+    );
+    assert_eq!(job.equipment, None);
+    let state = state(&link);
+    assert_eq!(
+        (
+            state.executing_task.as_str(),
+            state.executing_mission.as_str()
+        ),
+        (task(1).as_str(), MISSION)
+    );
+
+    assert_eq!(
+        link.take_dispatch(&navigate(&task(1), MISSION, &["A", "B"], &on.0)),
+        Dispatch::Held,
+        "a copy is answered, not taken again"
+    );
+    assert!(matches!(
+        link.take_dispatch(&navigate(&task(2), MISSION, &["B"], &on.0)),
+        Dispatch::Refuse(reason) if reason.starts_with("busy")
+    ));
+}
+
+#[test]
+fn a_completed_task_joins_its_missions_finished_ones() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    link.completed(Uuid::from_u128(1));
+    let after = state(&link);
+    assert_eq!(after.executing_task, "");
+    assert_eq!(after.executing_mission, MISSION, "kept for its next task");
+    assert_eq!(after.completed_tasks, [task(1)]);
+    assert_eq!(
+        link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0)),
+        Dispatch::Held,
+        "a finished task offered again"
+    );
+
+    assert!(matches!(
+        link.take_dispatch(&navigate(&task(2), MISSION, &["A"], &on.0)),
+        Dispatch::Take(_)
+    ));
+    assert_eq!(state(&link).completed_tasks, [task(1)]);
+    link.completed(Uuid::from_u128(2));
+    let other_mission = "00000000-0000-0000-0000-00000000bbbb";
+    link.take_dispatch(&navigate(&task(3), other_mission, &["B"], &on.0));
+    assert!(
+        state(&link).completed_tasks.is_empty(),
+        "a new mission starts over"
+    );
+}
+
+#[test]
+fn a_task_given_up_is_ended_once_with_its_attempt() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let ended = link
+        .failed(Uuid::from_u128(1), "path_failed", None)
+        .unwrap();
+    assert_eq!(
+        (ended.task_id.as_str(), ended.error.as_str(), ended.attempt),
+        (task(1).as_str(), "path_failed", 2)
+    );
+    assert_eq!(state(&link).executing_task, "");
+    assert_eq!(
+        link.failed(Uuid::from_u128(1), "path_failed", None),
+        None,
+        "no longer on it"
+    );
+}
+
+#[test]
+fn interrupts_cancel_stop_and_hold() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(9)))
+        .unwrap();
+    assert_eq!(
+        orders,
+        Orders::default(),
+        "a task it is not on is gone already"
+    );
+
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert_eq!(orders.robot, [RobotOrder::CancelTask]);
+    let ended = orders.ended.unwrap();
+    assert_eq!((ended.error.as_str(), ended.attempt), (CANCELLED, 2));
+
+    link.take_dispatch(&navigate(&task(2), MISSION, &["A"], &on.0));
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert_eq!(orders.robot, [RobotOrder::EmergencyStop]);
+    assert_eq!(orders.ended.unwrap().error, EMERGENCY_STOPPED);
+    let idle = link
+        .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert_eq!(
+        (idle.robot.as_slice(), idle.ended),
+        (&[RobotOrder::EmergencyStop][..], None),
+        "stopped though idle"
+    );
+
+    for (kind, held) in [
+        (pb::InterruptKind::Pause, true),
+        (pb::InterruptKind::Resume, false),
+    ] {
+        let orders = link.take_interrupt(&interrupt(kind, "")).unwrap();
+        assert_eq!(orders.robot, [RobotOrder::Hold(held)]);
+    }
+    assert!(
+        link.take_interrupt(&interrupt(pb::InterruptKind::Unspecified, ""))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let orders = taken(link.take_init(&pb::InitRobot {
+        emergency_stop: true,
+        paused: true,
+        ..this_boot()
+    }));
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::EmergencyStop, RobotOrder::Hold(true)]
+    );
+
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let verdict = |action: pb::ReclaimAction| pb::InitRobot {
+        reclaim: vec![pb::ReclaimVerdict {
+            task_id: task(1),
+            action: action.into(),
+        }],
+        ..this_boot()
+    };
+    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Hold)));
+    assert_eq!(orders.robot, [RobotOrder::Hold(true)], "a person decides");
+    assert_eq!(orders.ended, None);
+    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Continue)));
+    assert_eq!(orders.robot, [RobotOrder::Hold(false)]);
+    assert_eq!(state(&link).executing_task, task(1), "carries on");
+    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Cancel)));
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::CancelTask, RobotOrder::Hold(false)]
+    );
+    assert_eq!(orders.ended.unwrap().error, CANCELLED);
+}
+
+#[test]
+fn equipment_work_needs_the_robots_own_handshake_and_pio() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    assert!(matches!(
+        link.take_dispatch(&pick(&task(1), None, &on.0)),
+        Dispatch::Refuse(reason) if reason.contains("none for the robot to run")
+    ));
+    assert!(matches!(
+        link.take_dispatch(&pb::DispatchRequest {
+            equipment: None,
+            ..pick(&task(1), None, &on.0)
+        }),
+        Dispatch::Refuse(reason) if reason.contains("no equipment step")
+    ));
+    assert!(matches!(
+        link.take_dispatch(&pb::DispatchRequest {
+            task_type: "charge".into(),
+            ..navigate(&task(1), MISSION, &["B"], &on.0)
+        }),
+        Dispatch::Refuse(reason) if reason.contains("charge")
+    ));
+
+    let mut without_pio = link_with(&["navigation"]);
+    taken(without_pio.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&on.0)),
+        ..this_boot()
+    }));
+    without_pio.receive_layout(&on.0, &on.1).unwrap();
+    assert!(matches!(
+        without_pio.take_dispatch(&pick(&task(1), Some(rf_protocol()), &on.0)),
+        Dispatch::Refuse(reason) if reason.contains("needs pio_rf")
+    ));
+
+    let Dispatch::Take(job) = link.take_dispatch(&pick(&task(1), Some(rf_protocol()), &on.0))
+    else {
+        panic!("a robot with an RF module takes it");
+    };
+    assert_eq!(job.equipment.unwrap().port, "A1");
+}
+
+#[test]
+fn a_new_layout_switches_on_only_once_the_task_is_done() {
+    let on = layout("f1", 2.0);
+    let new = layout("f1", 5.0);
+    let mut link = ready(&on);
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let orders = taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&new.0)),
+        ..this_boot()
+    }));
+    assert_eq!(orders.fetch, std::slice::from_ref(&new.0));
+    assert!(
+        !link.receive_layout(&new.0, &new.1).unwrap(),
+        "the task was planned on the layout on"
+    );
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&on.0))
+    );
+    link.completed(Uuid::from_u128(1));
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&new.0))
+    );
+}

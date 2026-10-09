@@ -82,6 +82,40 @@ impl AsyncHandle {
         }
     }
 
+    /// Sends a command to the control thread, in order. See [`ControlSender::send`].
+    ///
+    /// # Errors
+    /// [`CommandChannelClosed`] after shutdown. An E-Stop is still raised.
+    pub async fn send(&self, cmd: ControlCommand) -> Result<(), CommandChannelClosed> {
+        self.sender().send(cmd).await
+    }
+
+    /// An end that sends commands as [`AsyncHandle::send`] does, for a task that
+    /// outlives a borrow of the handle.
+    #[must_use]
+    pub fn sender(&self) -> ControlSender {
+        ControlSender {
+            command_tx: self.command_tx.clone(),
+            safety: Arc::clone(&self.safety),
+        }
+    }
+
+    /// Subscribe to runtime events (creates a new receiver).
+    #[must_use]
+    pub fn subscribe_events(&self) -> broadcast::Receiver<RuntimeEvent> {
+        self.event_rx.resubscribe()
+    }
+}
+
+/// Sends commands to the control thread, in order, with the E-Stop path of
+/// [`AsyncHandle::send`].
+#[derive(Debug, Clone)]
+pub struct ControlSender {
+    command_tx: mpsc::Sender<ControlCommand>,
+    safety: Arc<SafetyInputs>,
+}
+
+impl ControlSender {
     /// Sends a command to the control thread, in order.
     ///
     /// An E-Stop is raised on the safety inputs before this awaits anything:
@@ -107,12 +141,6 @@ impl AsyncHandle {
             .send(cmd)
             .await
             .map_err(|_| CommandChannelClosed)
-    }
-
-    /// Subscribe to runtime events (creates a new receiver).
-    #[must_use]
-    pub fn subscribe_events(&self) -> broadcast::Receiver<RuntimeEvent> {
-        self.event_rx.resubscribe()
     }
 }
 
@@ -400,7 +428,7 @@ mod tests {
             run: probe_robot::RobotRunState::Navigating,
             fault: probe_robot::RobotFaultState::None,
             task: Some(uuid::Uuid::new_v4()),
-            paused: false,
+            ..DutySample::START
         };
         ends.duty.send_latest(duty);
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

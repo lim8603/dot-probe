@@ -1,0 +1,301 @@
+//! The link against the fleet's own conduit adapter through a broker in the test
+//! process, on a robot process with stub strategies; and what makes a state frame
+//! worth sending before the next heartbeat.
+
+use std::collections::HashMap;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use chrono::FixedOffset;
+use probe_fleet_interface::handover::{BundleNotice, LayoutRef};
+use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
+use probe_fleet_interface::{FleetInterfacePort, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface_conduit::{MqttConduitAdapter, pb};
+use probe_localization::StubLocalization;
+use probe_navigation::StubNavigation;
+use probe_perception::StubPerception;
+use probe_robot::AlarmTable;
+use probe_robot::StartWarningConfig;
+use probe_robot::runtime::RobotRuntimeConfig;
+use probe_runtime::control_thread::ControlCommand;
+use probe_runtime::{RobotProcess, RobotProcessConfig};
+use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
+use uuid::Uuid;
+
+use super::{Brokers, RobotFeed, changed, spawn};
+use crate::boot::Boot;
+use crate::fleet_link::{CANCELLED, Identity, Link};
+
+#[test]
+fn a_frame_is_new_when_what_the_robot_does_changes_not_where_it_stands() {
+    let base = pb::RobotState {
+        x: 1.0,
+        battery: Some(0.5),
+        wall_clock_ms: Some(1),
+        mode: i32::from(pb::OperatingMode::Automatic),
+        ..pb::RobotState::default()
+    };
+    let moved = pb::RobotState {
+        x: 2.0,
+        theta: 1.0,
+        battery: Some(0.49),
+        wall_clock_ms: Some(2),
+        ..base.clone()
+    };
+    assert!(!changed(&base, &moved), "the heartbeat carries those");
+    for now in [
+        pb::RobotState {
+            mode: i32::from(pb::OperatingMode::Manual),
+            ..base.clone()
+        },
+        pb::RobotState {
+            localized: Some(false),
+            ..base.clone()
+        },
+        pb::RobotState {
+            handover_boot_id: "b".into(),
+            ..base.clone()
+        },
+        pb::RobotState {
+            alarms: vec![pb::Alarm::default()],
+            ..base.clone()
+        },
+    ] {
+        assert!(changed(&base, &now), "{now:?}");
+    }
+}
+
+/// Starts a plaintext MQTT broker on a free loopback port and returns the port.
+fn broker() -> u16 {
+    let port = {
+        let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        sock.local_addr().unwrap().port()
+    };
+    let server = rumqttd::ServerSettings {
+        name: "v4".to_owned(),
+        listen: format!("127.0.0.1:{port}").parse().unwrap(),
+        tls: None,
+        next_connection_delay_ms: 0,
+        connections: rumqttd::ConnectionSettings {
+            connection_timeout_ms: 10_000,
+            max_payload_size: 1024 * 1024,
+            max_inflight_count: 100,
+            auth: None,
+            external_auth: None,
+            dynamic_filters: false,
+        },
+    };
+    let config = rumqttd::Config {
+        id: 0,
+        router: rumqttd::RouterConfig {
+            max_connections: 100,
+            max_outgoing_packet_count: 200,
+            max_segment_size: 104_857_600,
+            max_segment_count: 10,
+            ..Default::default()
+        },
+        v4: Some(HashMap::from([("v4".to_owned(), server)])),
+        ..Default::default()
+    };
+    let mut broker = rumqttd::Broker::new(config);
+    std::thread::spawn(move || {
+        let _ = broker.start();
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() <= deadline, "the broker did not come up");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    port
+}
+
+fn await_state(
+    states: &mpsc::Receiver<RobotStateUpdated>,
+    what: &str,
+    wanted: impl Fn(&RobotStateUpdated) -> bool,
+) -> RobotStateUpdated {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() <= deadline, "no state {what} arrived");
+        if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+            && wanted(&state)
+        {
+            return state;
+        }
+    }
+}
+
+/// A layout whose node `B` stands at `bx` along x from `A` at the origin.
+fn layout(bx: f64) -> (BundleNotice, Vec<u8>) {
+    let node = |id: &str, x: f64| LayoutNode {
+        id: id.into(),
+        x,
+        y: 0.0,
+        theta: 0.0,
+        z: None,
+        constraints: Vec::new(),
+        service_point: false,
+        enabled: true,
+    };
+    let bundle = LayoutBundle {
+        format: LAYOUT_FORMAT.into(),
+        map: "f1".into(),
+        frame: LAYOUT_FRAME.into(),
+        nodes: vec![node("A", 0.0), node("B", bx)],
+        links: Vec::new(),
+    };
+    let bytes = bundle.to_bytes();
+    let id = bundle.identity();
+    (
+        BundleNotice {
+            kind: BUNDLE_KIND_LAYOUT.into(),
+            map: id.map,
+            hash: id.hash,
+            size: bytes.len() as u64,
+            url: String::new(),
+        },
+        bytes,
+    )
+}
+
+/// The robot process on stub strategies, initialized, and its link handed over
+/// for this boot and running on `on`, connected to the broker on `port`.
+fn robot_on(
+    runtime: &tokio::runtime::Runtime,
+    robot_id: Uuid,
+    on: &(BundleNotice, Vec<u8>),
+    port: u16,
+) -> RobotProcess {
+    let _inside = runtime.enter();
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let config = RobotRuntimeConfig::new(robot_id, caps).with_start_warning(StartWarningConfig {
+        warning_ms: 0,
+        ..StartWarningConfig::default()
+    });
+    let process = RobotProcess::spawn(
+        RobotProcessConfig::new(config),
+        Box::new(StubLocalization::new(probe_robot::types::Pose::ORIGIN)),
+        Box::new(StubNavigation::new()),
+        Box::new(StubPerception::new()),
+    );
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+
+    let boot = Boot {
+        id: Uuid::new_v4(),
+        utc_offset: FixedOffset::east_opt(0).unwrap(),
+    };
+    let mut link = Link::new(
+        Identity {
+            robot_id,
+            model: "virtual-amr".into(),
+            capabilities: vec!["navigation".into()],
+        },
+        boot,
+        AlarmTable::catalog(),
+    );
+    let notice = pb::BundleNotice {
+        kind: on.0.kind.clone(),
+        map: on.0.map.clone(),
+        hash: on.0.hash.clone(),
+        size: on.0.size,
+        url: String::new(),
+    };
+    link.take_init(&pb::InitRobot {
+        robot_id: robot_id.to_string(),
+        boot_id: boot.id.to_string(),
+        fleet_epoch: "e1".into(),
+        layout_current: Some(notice),
+        ..pb::InitRobot::default()
+    });
+    assert!(link.receive_layout(&on.0, &on.1).unwrap());
+
+    let handle = &process.async_handle;
+    spawn(
+        link,
+        RobotFeed {
+            motion: handle.motion_rx.clone(),
+            duty: handle.duty_rx.clone(),
+            alarms: handle.alarms_rx.clone(),
+            events: handle.subscribe_events(),
+            control: handle.sender(),
+            transfer: None,
+        },
+        Brokers {
+            addrs: vec![("127.0.0.1".to_owned(), port)],
+            tls: None,
+        },
+    )
+    .unwrap();
+    process
+}
+
+#[test]
+fn a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let process = robot_on(&runtime, robot_id, &on, port);
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let events = fleet.subscribe_events();
+    // Subscribed by the time it announces: a dispatch is not kept for later.
+    fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    let planned = LayoutRef {
+        map: on.0.map.clone(),
+        hash: on.0.hash.clone(),
+    };
+
+    let near = TaskSpec::new(Uuid::new_v4(), "navigate")
+        .with_route(vec!["A".into(), "B".into()], planned.clone());
+    assert_eq!(fleet.dispatch(&near).unwrap(), AdapterAck::Accepted);
+    let done = await_state(&states, "with the task done", |s| {
+        s.completed_tasks.contains(&near.task_id)
+    });
+    assert!((done.x - 2.0).abs() < 0.2, "at node B: {}", done.x);
+
+    let away = TaskSpec::new(Uuid::new_v4(), "navigate")
+        .with_mission(Uuid::new_v4())
+        .with_route(vec!["A".into()], planned);
+    assert_eq!(fleet.dispatch(&away).unwrap(), AdapterAck::Accepted);
+    await_state(&states, "on the way back", |s| {
+        s.executing_task == Some(away.task_id)
+    });
+    assert_eq!(
+        fleet
+            .interrupt(&Interrupt::CancelTask {
+                task_id: away.task_id
+            })
+            .unwrap(),
+        AdapterAck::Accepted
+    );
+    match events.recv_timeout(Duration::from_secs(10)) {
+        Ok(RobotTaskEvent::TaskFailed { task_id, error, .. }) => {
+            assert_eq!((task_id, error.as_str()), (away.task_id, CANCELLED));
+        }
+        other => panic!("expected the cancelled task's ending, got {other:?}"),
+    }
+    let stopped = await_state(&states, "idle again", |s| s.executing_task.is_none());
+    assert!(
+        stopped.x > 0.1,
+        "stopped on the way, not driven home: {}",
+        stopped.x
+    );
+    // Long enough for a path started after the cancel to be under way.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(
+        process.async_handle.duty_rx.borrow().task,
+        None,
+        "the runtime dropped the path"
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}

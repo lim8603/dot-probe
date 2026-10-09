@@ -166,3 +166,24 @@ fn layouts_no_longer_named_are_let_go_but_the_one_on_is_kept() {
     let held: Vec<_> = store.received().cloned().collect();
     assert_eq!(held, [a]);
 }
+
+#[test]
+fn the_layout_ready_is_the_current_kept_off_by_a_task_else_the_next() {
+    let (old, old_bytes) = layout("f1", 2.0);
+    let (new, new_bytes) = layout("f1", 3.0);
+    let (ahead, ahead_bytes) = layout("f1", 4.0);
+    let mut store = LayoutStore::new();
+    store.notice(Some(old.clone()), None);
+    store.receive(&old, &old_bytes).unwrap();
+    store.settle(false);
+    assert_eq!(store.ready(), None, "the one received is on");
+
+    store.notice(Some(new.clone()), Some(ahead.clone()));
+    store.receive(&ahead, &ahead_bytes).unwrap();
+    assert_eq!(store.ready(), Some(&ahead), "the current is not in yet");
+    store.receive(&new, &new_bytes).unwrap();
+    store.settle(true);
+    assert_eq!(store.ready(), Some(&new), "kept off by the task");
+    store.settle(false);
+    assert_eq!(store.ready(), Some(&ahead));
+}

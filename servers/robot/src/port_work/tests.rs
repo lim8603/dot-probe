@@ -113,6 +113,8 @@ struct SimRobot {
     ended_ms: u64,
     /// The runtime drops completion events.
     loses_completions: bool,
+    /// Every path ends short of its goal, where it began, with no completion.
+    stops_short: bool,
     /// The conveyor stops without the payload moving.
     conveyor_stalls: bool,
     /// The equipment falls silent once the conveyor starts.
@@ -161,6 +163,7 @@ impl SimRobot {
             dropped: Vec::new(),
             ended_ms: 0,
             loses_completions: false,
+            stops_short: false,
             conveyor_stalls: false,
             silent_while_moving: false,
         }
@@ -266,7 +269,11 @@ impl SimRobot {
 
     fn advance(&mut self) {
         if let Some((id, goal, left)) = self.path {
-            if left == 0 {
+            if left == 0 && self.stops_short {
+                self.path = None;
+                self.duty.task = None;
+                self.duty.run = RobotRunState::Idle;
+            } else if left == 0 {
                 self.pose = goal;
                 if (goal.x - DOCK.x).abs() < 1e-9 {
                     self.pose.x += self.dock_off_m;
@@ -409,6 +416,78 @@ fn a_missed_completion_still_counts_once_the_robot_rests_at_the_goal() {
     robot.loses_completions = true;
 
     let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    assert!(robot.loaded);
+}
+
+#[test]
+fn without_a_tolerance_a_path_dropped_short_of_the_dock_fails_and_nothing_is_transferred() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut dispatch = step(&spec, TransferDirection::Receive, 0);
+    dispatch.dock_tolerance = None;
+    let mut robot = SimRobot::new(&spec, false);
+    robot.stops_short = true;
+
+    let (result, _) = robot.run(&dispatch);
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+    assert!(!robot.loaded);
+    assert!(robot.material.load(Ordering::Acquire));
+}
+
+#[test]
+fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_rests() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut dispatch = step(&spec, TransferDirection::Receive, 0);
+    dispatch.dock_tolerance = None;
+    let mut work = PortWork::start(&dispatch, CONTACT, &DockingModel::default(), 0)
+        .unwrap()
+        .unwrap();
+    work.drive = Some(super::Drive {
+        order: 1,
+        to: probe_handshake::DriveTo::Dock,
+        path: Uuid::new_v4(),
+        since: 0,
+        taken_up: true,
+        progress: probe_handshake::Progress::Running,
+    });
+    for pose in [CONTACT, work.dock] {
+        work.drive.as_mut().unwrap().progress = probe_handshake::Progress::Running;
+        work.watch_drive(&Sensed {
+            now_ms: CYCLE_MS,
+            pio: PioHeard::default(),
+            own_load: Some(false),
+            pose,
+            duty: DutySample {
+                run: RobotRunState::Idle,
+                task: None,
+                ..DutySample::START
+            },
+            completed: &[],
+            dropped: &[],
+            transfer_device: Some(RuntimeMode::Idle),
+        });
+        assert_eq!(
+            work.drive.unwrap().progress,
+            probe_handshake::Progress::Failed(probe_handshake::ActionFailure::Blocked),
+            "resting at {pose:?}"
+        );
+    }
+}
+
+#[test]
+fn without_a_tolerance_a_completed_docking_is_not_judged() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut dispatch = step(&spec, TransferDirection::Receive, 0);
+    dispatch.dock_tolerance = None;
+    let mut robot = SimRobot::new(&spec, false);
+    robot.dock_off_m = 0.05;
+
+    let (result, _) = robot.run(&dispatch);
 
     assert_eq!(result, Ok(()));
     assert!(robot.loaded);

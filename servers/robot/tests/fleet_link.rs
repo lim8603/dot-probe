@@ -1,0 +1,199 @@
+//! The real `robot-serve` binary, given a robot id and a broker, links to its
+//! fleet: the fleet's own conduit adapter hears it announce this boot, reads its
+//! state as it is, sees the handover of this boot taken, gives it work, holds it
+//! and stops it.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
+// not the fixture helpers they call, and a panic in setup is this suite failing.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::collections::HashMap;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
+use probe_fleet_interface::{FleetInterfacePort, InitRobot, RobotFaultState, RobotStateUpdated};
+use probe_fleet_interface_conduit::{CONTRACT_VERSION, MqttConduitAdapter};
+use uuid::Uuid;
+
+/// Kills the child if a failed assertion leaves it running.
+struct Robot(Child);
+
+impl Drop for Robot {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind")
+        .local_addr()
+        .expect("addr")
+        .port()
+}
+
+/// Starts a plaintext MQTT broker on a free loopback port and returns the port.
+fn broker() -> u16 {
+    let port = free_port();
+    let server = rumqttd::ServerSettings {
+        name: "v4".to_owned(),
+        listen: format!("127.0.0.1:{port}").parse().unwrap(),
+        tls: None,
+        next_connection_delay_ms: 0,
+        connections: rumqttd::ConnectionSettings {
+            connection_timeout_ms: 10_000,
+            max_payload_size: 1024 * 1024,
+            max_inflight_count: 100,
+            auth: None,
+            external_auth: None,
+            dynamic_filters: false,
+        },
+    };
+    let config = rumqttd::Config {
+        id: 0,
+        router: rumqttd::RouterConfig {
+            max_connections: 100,
+            max_outgoing_packet_count: 200,
+            max_segment_size: 104_857_600,
+            max_segment_count: 10,
+            ..Default::default()
+        },
+        v4: Some(HashMap::from([("v4".to_owned(), server)])),
+        ..Default::default()
+    };
+    let mut broker = rumqttd::Broker::new(config);
+    std::thread::spawn(move || {
+        let _ = broker.start();
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() <= deadline, "the broker did not come up");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    port
+}
+
+fn await_state(
+    states: &mpsc::Receiver<RobotStateUpdated>,
+    robot: &mut Robot,
+    what: &str,
+    wanted: impl Fn(&RobotStateUpdated) -> bool,
+) -> RobotStateUpdated {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(
+            robot.0.try_wait().expect("child").is_none(),
+            "robot-serve exited"
+        );
+        assert!(Instant::now() <= deadline, "no state {what} arrived");
+        if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
+            && wanted(&state)
+        {
+            return state;
+        }
+    }
+}
+
+#[test]
+fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
+    let port = broker();
+    let robot_id = Uuid::new_v4();
+    let mut robot = Robot(
+        Command::new(env!("CARGO_BIN_EXE_robot-serve"))
+            .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{}", free_port()))
+            .env("ROBOT_ID", robot_id.to_string())
+            .env("CONDUIT_BROKER_HOST", "127.0.0.1")
+            .env("CONDUIT_BROKER_PORT", port.to_string())
+            .env_remove("CONDUIT_BROKER_ADDRS")
+            .env_remove("PROBE_TLS_CA")
+            .env_remove("PROBE_TLS_CLIENT_CERT")
+            .env_remove("PROBE_TLS_CLIENT_KEY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start robot-serve"),
+    );
+
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let announced = fleet
+        .subscribe_announce()
+        .expect("a conduit robot announces itself")
+        .recv_timeout(Duration::from_secs(30))
+        .expect("robot-serve's announcement");
+    assert_eq!(announced.robot_id, robot_id);
+    assert_eq!(announced.contract_version, CONTRACT_VERSION);
+    assert!(announced.capabilities.iter().any(|c| c == "navigation"));
+    let boot = announced.boot_id;
+
+    let state = await_state(&states, &mut robot, "naming this boot", |s| {
+        s.handover.boot_id.as_deref() == Some(boot.as_str())
+    });
+    assert!(state.handover.wall_clock_ms.is_some());
+    assert!(state.handover.utc_offset_s.is_some());
+    assert!(state.handover.layout_active.is_some(), "reported, if empty");
+
+    let first = TaskSpec::new(Uuid::new_v4(), "navigate");
+    assert_eq!(
+        fleet.dispatch(&first).unwrap(),
+        AdapterAck::Rejected {
+            reason: "no_handover".into()
+        },
+        "no work before the handover"
+    );
+
+    let _ = fleet.init(&InitRobot {
+        robot_id,
+        boot_id: boot.clone(),
+        fleet_epoch: "epoch-1".into(),
+        reclaim: Vec::new(),
+        layout_current: None,
+        layout_next: None,
+        emergency_stop: false,
+        paused: false,
+        fleet_clock_ms: 0,
+        not_ready: Vec::new(),
+        layout_generation: 0,
+    });
+    await_state(&states, &mut robot, "with this boot handed over", |s| {
+        s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
+    });
+
+    // A task that starts where the robot stands is done at once.
+    let here = TaskSpec::new(Uuid::new_v4(), "navigate");
+    assert_eq!(fleet.dispatch(&here).unwrap(), AdapterAck::Accepted);
+    let done = await_state(&states, &mut robot, "with the task done", |s| {
+        s.completed_tasks.contains(&here.task_id)
+    });
+    assert_eq!(done.executing_task, None);
+
+    assert_eq!(
+        fleet.interrupt(&Interrupt::Pause).unwrap(),
+        AdapterAck::Accepted
+    );
+    await_state(&states, &mut robot, "held", |s| s.paused);
+    assert_eq!(
+        fleet.interrupt(&Interrupt::Resume).unwrap(),
+        AdapterAck::Accepted
+    );
+    await_state(&states, &mut robot, "let go", |s| !s.paused);
+    assert_eq!(
+        fleet
+            .interrupt(&Interrupt::CancelTask {
+                task_id: Uuid::new_v4()
+            })
+            .unwrap(),
+        AdapterAck::Accepted,
+        "a task the robot is not on is gone already"
+    );
+    assert_eq!(
+        fleet.interrupt(&Interrupt::EmergencyStop).unwrap(),
+        AdapterAck::Accepted
+    );
+    await_state(&states, &mut robot, "stopped", |s| {
+        s.fault == RobotFaultState::EmergencyStop
+    });
+}

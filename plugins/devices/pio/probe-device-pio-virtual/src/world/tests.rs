@@ -2,17 +2,19 @@
 //! the world's ports, on the standard protocols as the Solution seeds them.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use probe_device::{Connectable, DeviceDriver, PioAddress, PioCapability, PioPeer, PioPort};
+use probe_device::{
+    Connectable, DeviceDriver, PioAddress, PioCapability, PioLink, PioPeer, PioPort,
+};
 use probe_handshake::{
     Cause, Direction, Event, Executor, Failure, Inputs, Payload, Phase, Plan, Progress, Report,
     Scenario, TransferCommand,
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
-use super::{EquipmentWorld, PortSpec, STALE_READS, WorldError, WorldPio};
+use super::{BUSY_HOLD_MS, EquipmentWorld, HOLDER_SILENT_MS, PortSpec, WorldError, WorldPio};
 use crate::{PioResponder, VirtualPio};
 
 const CYCLE_MS: u64 = 20;
@@ -62,6 +64,14 @@ fn rf(address: &str) -> PioPeer {
 /// The robot's plan for `spec`, moving the payload `direction`.
 fn plan(spec: &PortSpec, direction: Direction) -> Plan {
     Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), direction, 0).unwrap()
+}
+
+/// A world with `ports` on a clock the test moves, in ms.
+fn clocked(ports: impl IntoIterator<Item = PortSpec>) -> (Arc<EquipmentWorld>, Arc<AtomicU64>) {
+    let now = Arc::new(AtomicU64::new(0));
+    let clock = Arc::clone(&now);
+    let world = EquipmentWorld::with_clock(ports, move || clock.load(Ordering::Relaxed)).unwrap();
+    (Arc::new(world), now)
 }
 
 fn module(robot: WorldPio) -> VirtualPio<WorldPio> {
@@ -255,7 +265,7 @@ fn a_radio_peer_reaches_the_port_on_its_address_only() {
 #[test]
 fn a_port_talks_to_one_robot_at_a_time_and_lets_a_silent_holder_go() {
     let [transfer, _, _] = seeded_bodies();
-    let world = Arc::new(EquipmentWorld::new([radio("A1", transfer, "STK02A", true)]).unwrap());
+    let (world, now) = clocked([radio("A1", transfer, "STK02A", true)]);
     let (mut holder, mut other) = (world.robot(), world.robot());
     let peer = rf("STK02A");
 
@@ -263,9 +273,9 @@ fn a_port_talks_to_one_robot_at_a_time_and_lets_a_silent_holder_go() {
         holder.respond(&peer, 0b10).reachable,
         "raising its lines holds the port"
     );
-    for read in 0..STALE_READS {
-        assert!(!other.respond(&peer, 0).reachable, "read {read}");
-    }
+    now.store(HOLDER_SILENT_MS - 1, Ordering::Relaxed);
+    assert!(!other.respond(&peer, 0).reachable, "not silent long enough");
+    now.store(HOLDER_SILENT_MS, Ordering::Relaxed);
     assert!(
         other.respond(&peer, 0).reachable,
         "the silent holder is let go"
@@ -281,6 +291,92 @@ fn a_port_talks_to_one_robot_at_a_time_and_lets_a_silent_holder_go() {
         "dropping its lines lets go"
     );
     assert!(holder.respond(&peer, 0b10).reachable);
+}
+
+#[test]
+fn others_reading_a_port_do_not_age_a_holder_that_keeps_talking() {
+    let [transfer, _, _] = seeded_bodies();
+    let (world, now) = clocked([radio("A1", transfer, "STK02A", true)]);
+    let mut holder = world.robot();
+    let peer = rf("STK02A");
+    assert!(holder.respond(&peer, 0b10).reachable);
+
+    let mut others: Vec<_> = (0..1_000).map(|_| world.robot()).collect();
+    for other in &mut others {
+        assert!(!other.respond(&peer, 0b10).reachable);
+    }
+    assert!(
+        holder.respond(&peer, 0b10).reachable,
+        "a thousand reads by others within one cycle let no one in"
+    );
+
+    now.store(HOLDER_SILENT_MS - 1, Ordering::Relaxed);
+    assert!(holder.respond(&peer, 0b10).reachable);
+    now.store(2 * HOLDER_SILENT_MS - 2, Ordering::Relaxed);
+    assert!(
+        !others[0].respond(&peer, 0b10).reachable,
+        "silence counts from the holder's last read"
+    );
+}
+
+/// A module whose radio link to `peer` is up and whose lines are raised.
+fn connected(world: &Arc<EquipmentWorld>, peer: PioPeer) -> VirtualPio<WorldPio> {
+    let mut pio = module(world.robot());
+    pio.select_peer(Some(peer)).unwrap();
+    pio.set_outputs(0b10);
+    for _ in 0..4 {
+        pio.write().unwrap();
+        pio.read().unwrap();
+    }
+    assert_eq!(pio.latest_sample().unwrap().link, PioLink::Connected);
+    pio
+}
+
+#[test]
+fn a_port_busy_for_a_moment_is_no_link_drop() {
+    let [transfer, _, _] = seeded_bodies();
+    let (world, now) = clocked([radio("A1", transfer, "STK02A", true)]);
+    let mut pio = connected(&world, rf("STK02A"));
+    let heard = pio.latest_sample().unwrap();
+
+    let guard = world.ports[0].state.lock().unwrap();
+    now.store(BUSY_HOLD_MS - 1, Ordering::Relaxed);
+    pio.read().unwrap();
+    assert_eq!(
+        pio.latest_sample().unwrap(),
+        heard,
+        "contention repeats the port's last answer"
+    );
+    drop(guard);
+
+    pio.read().unwrap();
+    assert_eq!(pio.latest_sample().unwrap().link, PioLink::Connected);
+}
+
+#[test]
+fn a_port_busy_past_the_hold_is_out_of_reach() {
+    let [transfer, _, _] = seeded_bodies();
+    let (world, now) = clocked([radio("A1", transfer, "STK02A", true)]);
+    let mut pio = connected(&world, rf("STK02A"));
+
+    let _guard = world.ports[0].state.lock().unwrap();
+    now.store(BUSY_HOLD_MS, Ordering::Relaxed);
+    pio.read().unwrap();
+    assert_eq!(pio.latest_sample().unwrap().link, PioLink::Connecting);
+}
+
+#[test]
+fn a_busy_port_never_answers_with_another_ports_last_answer() {
+    let [transfer, _, _] = seeded_bodies();
+    let (world, _) = clocked([
+        radio("A1", transfer.clone(), "STK02A", true),
+        radio("B1", transfer, "STK02B", true),
+    ]);
+    let mut robot = world.robot();
+    assert!(robot.respond(&rf("STK02A"), 0).reachable);
+
+    let _guard = world.ports[1].state.lock().unwrap();
+    assert!(!robot.respond(&rf("STK02B"), 0).reachable);
 }
 
 #[test]

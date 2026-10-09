@@ -17,7 +17,7 @@ use probe_robot::MotionEnvelope;
 use probe_robot::alarm::ActiveAlarms;
 use probe_robot::runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
 use probe_robot::types::{Pose, Waypoint};
-use probe_robot::{RobotFaultState, RobotRunState};
+use probe_robot::{RobotFaultState, RobotModeState, RobotRunState};
 use uuid::Uuid;
 
 use crate::joystick_thread::SharedJoystickState;
@@ -81,6 +81,8 @@ pub enum ControlCommand {
     ClearEmergencyStop { through: Option<u64> },
     /// Cancel current task.
     CancelTask,
+    /// The fleet holds the robot still for traffic (`true`) or lets it go on.
+    Hold(bool),
     /// The stage of work at equipment the handshake is in, for choosing the
     /// safety field set; `None` once the work is over.
     SetWorkStage(Option<probe_robot::WorkStage>),
@@ -136,7 +138,7 @@ pub struct MotionSample {
 /// What the robot is doing, published every control tick next to [`MotionSample`]. The
 /// state change events say when an axis moved and can be lost to a lagging subscriber;
 /// this says what holds now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DutySample {
     pub run: RobotRunState,
     pub fault: RobotFaultState,
@@ -144,6 +146,17 @@ pub struct DutySample {
     pub task: Option<Uuid>,
     /// A pausing alarm holds the robot still, counting its resume hold.
     pub paused: bool,
+    /// The fleet holds the robot still for traffic.
+    pub held: bool,
+    /// The operating mode a person set.
+    pub mode: RobotModeState,
+    /// The robot knows where it stands: the localization found the pose and has
+    /// not lost it since. A runtime that does not wait for a first pose counts as
+    /// localized from the start.
+    pub localized: bool,
+    /// The battery's state of charge, in `[0.0, 1.0]`; `None` before the first
+    /// tick, when nothing has been read.
+    pub battery: Option<f32>,
 }
 
 impl DutySample {
@@ -153,6 +166,10 @@ impl DutySample {
         fault: RobotFaultState::None,
         task: None,
         paused: false,
+        held: false,
+        mode: RobotModeState::Unknown,
+        localized: false,
+        battery: None,
     };
 }
 
@@ -651,6 +668,10 @@ fn control_loop(
                 fault: runtime.fault(),
                 task: runtime.current_task(),
                 paused: runtime.is_safety_paused(),
+                held: runtime.is_held(),
+                mode: runtime.mode(),
+                localized: (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost,
+                battery: Some(safety_inputs.battery_status().preferred_soc),
             });
 
             // 7. Read latest algorithm outputs (not consumed yet)
@@ -763,6 +784,7 @@ fn handle_command(
         ControlCommand::CancelTask => {
             runtime.cancel_task();
         }
+        ControlCommand::Hold(held) => runtime.set_held(held),
         ControlCommand::SetWorkStage(stage) => {
             runtime.set_work_stage(stage);
         }
@@ -1616,17 +1638,27 @@ mod tests {
             eventually(|| overdue(&mut robot)),
             "flagged past the timeout"
         );
+        let duty = latest_duty(&mut robot);
         assert_eq!(
-            latest_duty(&mut robot).run,
+            duty.run,
             probe_robot::RobotRunState::Initializing,
             "still starting up, not faulted"
         );
+        assert!(!duty.localized, "no pose found yet");
 
         quality.store(TRACKING, Ordering::Relaxed);
         assert!(eventually(|| {
             latest_duty(&mut robot).run == probe_robot::RobotRunState::Idle
         }));
         assert!(eventually(|| !overdue(&mut robot)));
+        let duty = latest_duty(&mut robot);
+        assert!(duty.localized);
+        assert!(
+            duty.battery.is_some_and(|b| b > 0.9 && b <= 1.0),
+            "the simulated battery, barely drained: {:?}",
+            duty.battery
+        );
+        assert_eq!(duty.mode, probe_robot::RobotModeState::Automatic);
 
         shutdown.trigger();
         robot.join().unwrap();
@@ -1673,6 +1705,7 @@ mod tests {
         let duty = latest_duty(&mut robot);
         assert_eq!(duty.task, task, "the task is kept");
         assert_eq!(duty.run, probe_robot::RobotRunState::Navigating);
+        assert!(!duty.localized, "a lost pose is no longer localized");
 
         quality.store(TRACKING, Ordering::Relaxed);
         // Inside the 3 s hold the robot stays put.
