@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use chrono::FixedOffset;
 use probe_fleet_interface::handover::{BundleNotice, LayoutRef};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
-use probe_fleet_interface::{FleetInterfacePort, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::{CANCELLED, FleetInterfacePort, RobotStateUpdated, RobotTaskEvent};
 use probe_fleet_interface_conduit::{MqttConduitAdapter, pb};
 use probe_localization::StubLocalization;
 use probe_navigation::StubNavigation;
@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use super::{Brokers, RobotFeed, changed, spawn};
 use crate::boot::Boot;
-use crate::fleet_link::{CANCELLED, Identity, Link};
+use crate::fleet_link::{Identity, Link};
 
 #[test]
 fn a_frame_is_new_when_what_the_robot_does_changes_not_where_it_stands() {

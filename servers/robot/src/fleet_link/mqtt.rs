@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
-use probe_fleet_interface::{PATH_DROPPED, PATH_FAILED, PATH_REFUSED};
+use probe_fleet_interface::{HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED};
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
     init_topic, interrupt_ack_topic, interrupt_topic, pb, robot_mqtt_options, state_topic,
@@ -36,7 +36,7 @@ use rumqttc::{AsyncClient, Event, Packet, QoS};
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
 
-use super::{Dispatch, HANDSHAKE_FAILED, Handover, Job, Link, Observed, Orders, RobotOrder, Run};
+use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run};
 use crate::factory::PortSetUp;
 use crate::port_work::{self, DockingModel, Robot};
 
@@ -446,7 +446,7 @@ impl Seat {
         match port_work::run(robot, step, &port.docking).await {
             Ok(Some(Ok(()))) => Ok(()),
             Ok(Some(Err(failure))) => Err(Ending {
-                error: HANDSHAKE_FAILED.to_owned(),
+                error: HANDSHAKE.to_owned(),
                 handshake: Some(failure),
             }),
             Ok(None) => Err(Ending::of("equipment.protocol: none for the robot to run")),
