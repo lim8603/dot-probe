@@ -963,45 +963,53 @@ use rumqttc::{
 /// certificate and refuses any topic of that connection outside `/tenants/{tenant}/`,
 /// so every conduit topic starts there. `probe_tls::issue::robot_tenant` writes the
 /// same string into the certificate.
-fn tenant(robot_id: Uuid) -> String {
+#[must_use]
+pub fn tenant(robot_id: Uuid) -> String {
     robot_id.simple().to_string()
 }
 
 /// The topic the fleet dispatches to and the robot subscribes to.
-fn cmd_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn cmd_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/cmd", tenant(robot_id))
 }
 
 /// The topic the robot reports state on and the fleet subscribes to.
-fn state_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn state_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/state", tenant(robot_id))
 }
 
 /// The topic the robot acks a dispatch on and the fleet subscribes to. gRPC
 /// replies synchronously; over MQTT's pub/sub the accept/reject comes back here,
 /// correlated by `task_id`.
-fn ack_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn ack_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/ack", tenant(robot_id))
 }
 
 /// The topic the fleet sends interrupts to and the robot subscribes to.
-fn interrupt_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn interrupt_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/interrupt", tenant(robot_id))
 }
 
 /// The topic the robot answers an interrupt on, correlated by `request_id`.
-fn interrupt_ack_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn interrupt_ack_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/interrupt_ack", tenant(robot_id))
 }
 
 /// The topic the robot reports a task it ended without completing on.
-fn event_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn event_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/event", tenant(robot_id))
 }
 
 /// The topic the robot announces itself on, retained: the fleet may subscribe
 /// after the robot connected.
-fn announce_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn announce_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/announce", tenant(robot_id))
 }
 
@@ -1009,13 +1017,15 @@ fn announce_topic(robot_id: Uuid) -> String {
 /// answers every announcement with a whole handover, and a robot announces on
 /// every connection, so a robot that was away gets the current one as it comes
 /// back.
-fn init_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn init_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/init", tenant(robot_id))
 }
 
 /// The topic the fleet sends a robot one scope of what changes on. Not retained,
 /// for the reason [`init_topic`] gives.
-fn sync_topic(robot_id: Uuid) -> String {
+#[must_use]
+pub fn sync_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/sync", tenant(robot_id))
 }
 
@@ -1716,7 +1726,8 @@ pub struct MqttConduitRobot {
 }
 
 /// The topics a robot listens on for what the fleet sends it.
-fn command_filters(robot_id: Uuid) -> [SubscribeFilter; 4] {
+#[must_use]
+pub fn command_filters(robot_id: Uuid) -> [SubscribeFilter; 4] {
     [
         cmd_topic(robot_id),
         interrupt_topic(robot_id),
@@ -1727,7 +1738,8 @@ fn command_filters(robot_id: Uuid) -> [SubscribeFilter; 4] {
 }
 
 /// A robot's MQTT options for one broker, over mTLS when `tls` is given.
-fn robot_mqtt_options(
+#[must_use]
+pub fn robot_mqtt_options(
     robot_id: Uuid,
     (host, port): &(String, u16),
     tls: Option<&Arc<rustls::ClientConfig>>,
