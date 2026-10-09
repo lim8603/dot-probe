@@ -55,6 +55,9 @@ pub enum ConfigError {
     /// A `[start_warning]` time is not a number of seconds from 0 to an hour.
     #[error("[start_warning] {0} must be a number of seconds from 0 to 3600")]
     StartWarning(&'static str),
+    /// A `[docking]` tolerance is not a positive, finite number.
+    #[error("[docking] {0} must be a positive number")]
+    Docking(&'static str),
 }
 
 /// A complete per-model assembly configuration.
@@ -93,6 +96,27 @@ pub struct ModelConfig {
     /// left out, takes the defaults: warned after 10 s standing, for 2 s.
     #[serde(default)]
     pub start_warning: Option<StartWarningSection>,
+    /// How far this model may stand from a port's docking pose and still transfer,
+    /// where the port sets no tolerance of its own.
+    #[serde(default)]
+    pub docking: Option<DockingSection>,
+}
+
+/// `[docking]`: the model's own docking tolerance. A port's tolerance wins over it;
+/// with neither, a docking is not judged.
+///
+/// ```toml
+/// [docking]
+/// tolerance_m = 0.01
+/// tolerance_rad = 0.02
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockingSection {
+    /// Distance from the docking position, in metres.
+    pub tolerance_m: f64,
+    /// Heading difference from the docking heading, in radians.
+    pub tolerance_rad: f64,
 }
 
 /// `[start_warning]`: how long a standstill calls for the warning before an automatic
@@ -333,6 +357,29 @@ impl ModelConfig {
             standstill_ms: ms("standstill_s", section.standstill_s, defaults.standstill_ms)?,
             warning_ms: ms("warning_s", section.warning_s, defaults.warning_ms)?,
         })
+    }
+
+    /// The model's docking tolerance from `[docking]`, or `None` without one.
+    ///
+    /// # Errors
+    /// [`ConfigError::Docking`] for a tolerance that is not a positive, finite number.
+    pub fn dock_tolerance(
+        &self,
+    ) -> Result<Option<probe_fleet_interface::equipment::DockTolerance>, ConfigError> {
+        let Some(section) = &self.docking else {
+            return Ok(None);
+        };
+        let positive = |key: &'static str, value: f64| {
+            if value.is_finite() && value > 0.0 {
+                Ok(value)
+            } else {
+                Err(ConfigError::Docking(key))
+            }
+        };
+        Ok(Some(probe_fleet_interface::equipment::DockTolerance {
+            position_m: positive("tolerance_m", section.tolerance_m)?,
+            heading_rad: positive("tolerance_rad", section.tolerance_rad)?,
+        }))
     }
 
     /// The alarm table this model grades by: catalog defaults plus `[alarms]`.
@@ -685,6 +732,41 @@ debounce_ms = 0",
         let err =
             ModelConfig::from_toml_str("[algorithms.localization]\ntype = \"stub\"").unwrap_err();
         assert!(matches!(err, ConfigError::Parse(_)));
+    }
+
+    #[test]
+    fn the_docking_tolerance_is_the_models_own_or_none_and_must_be_positive() {
+        let model = |section: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[robot]
+name = \"r\"
+{section}"
+            ))
+            .unwrap()
+            .dock_tolerance()
+        };
+        assert_eq!(model("").unwrap(), None);
+        assert_eq!(
+            model(
+                "[docking]
+tolerance_m = 0.01
+tolerance_rad = 0.02
+"
+            )
+            .unwrap(),
+            Some(probe_fleet_interface::equipment::DockTolerance {
+                position_m: 0.01,
+                heading_rad: 0.02,
+            })
+        );
+        assert!(matches!(
+            model("[docking]\ntolerance_m = 0\ntolerance_rad = 0.02\n"),
+            Err(ConfigError::Docking("tolerance_m"))
+        ));
+        assert!(matches!(
+            model("[docking]\ntolerance_m = 0.01\ntolerance_rad = -1\n"),
+            Err(ConfigError::Docking("tolerance_rad"))
+        ));
     }
 
     #[test]

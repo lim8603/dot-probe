@@ -27,6 +27,29 @@ pub enum Scenario {
     Silent,
 }
 
+impl std::str::FromStr for Scenario {
+    type Err = String;
+
+    /// `normal`, `stall:N` (never gets to step N), `error:N` (raises its error at
+    /// step N) or `silent` (out of reach).
+    fn from_str(spec: &str) -> Result<Self, Self::Err> {
+        let spec = spec.trim();
+        let step = |n: &str| {
+            n.parse::<u16>()
+                .map_err(|e| format!("equipment scenario `{spec}`: {e}"))
+        };
+        match spec.split_once(':') {
+            None if spec.is_empty() || spec == "normal" => Ok(Self::Normal),
+            None if spec == "silent" => Ok(Self::Silent),
+            Some(("stall", n)) => step(n).map(Self::StallAt),
+            Some(("error", n)) => step(n).map(Self::ErrorAt),
+            _ => Err(format!(
+                "equipment scenario `{spec}`: expected normal, stall:N, error:N or silent"
+            )),
+        }
+    }
+}
+
 /// The equipment's side of a plan. Answers without allocating.
 #[derive(Debug, Clone)]
 pub struct SimEquipment {
