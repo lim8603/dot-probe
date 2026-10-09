@@ -684,7 +684,8 @@ fn rejection_reason(raw: i32) -> Option<RejectionReason> {
         | ProtoRejectionReason::RejectionUnknownJobTemplate
         | ProtoRejectionReason::RejectionUnboundTemplateBinding
         | ProtoRejectionReason::RejectionUnknownRobot
-        | ProtoRejectionReason::RejectionNoServicePoint => None,
+        | ProtoRejectionReason::RejectionNoServicePoint
+        | ProtoRejectionReason::RejectionPortDirectionMismatch => None,
     }
 }
 

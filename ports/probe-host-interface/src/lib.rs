@@ -360,6 +360,9 @@ pub enum HostRejectionReason {
     /// target cannot reach one. The fleet will not start an update with nowhere
     /// safe to stand the robot.
     NoServicePoint,
+    /// A pick or drop names a port whose protocol moves payloads only the other
+    /// way. The upstream's fix is the step's kind or the port, not a resend.
+    PortDirectionMismatch,
 }
 
 /// How far an order had got when the upstream withdrew it (ADR-034).

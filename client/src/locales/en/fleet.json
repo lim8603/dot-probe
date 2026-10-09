@@ -513,6 +513,7 @@
       "unknownRobot": "{{serial}} — no such robot in the fleet.",
       "unknownRobotServer": "A target is not in the fleet.",
       "noServicePoint": "A target has no reachable service point.",
+      "portDirectionMismatch": "A step's port runs its handshake only the other way — pick where the port hands payloads out, drop where it takes them in.",
       "fleetNotReady": "The fleet cannot take orders right now — submit again shortly.",
       "refused": "The order was refused ({{reason}}).",
       "noSession": "Session expired — please sign in again.",

@@ -83,6 +83,9 @@ enum RejectionReason {
   // upstream reused an id. Only this submission is refused; the taken order goes on. A
   // resend of the same order is not refused: it gets the first receipt again.
   REJECTION_EXTERNAL_ID_CONFLICT = 12;
+  // A pick or drop names a port whose protocol moves payloads only the other way: a
+  // drop at a port that only hands payloads out, or a pick at one that only takes them in.
+  REJECTION_PORT_DIRECTION_MISMATCH = 13;
 }
 
 // What the order wants.

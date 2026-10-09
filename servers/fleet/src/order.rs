@@ -141,6 +141,11 @@ pub enum RejectionReason {
     /// "Where to stand the robot" is our decision, and with no answer the update
     /// does not start rather than parking it in a traffic lane.
     NoServicePoint,
+    /// A pick or drop at a port whose protocol moves payloads only the other
+    /// way: a drop at a port that only hands payloads out, or a pick at one that
+    /// only takes them in. Sent, it would wait out the handshake's stages and
+    /// fail.
+    PortDirectionMismatch,
 }
 
 impl RejectionReason {
@@ -159,6 +164,7 @@ impl RejectionReason {
             Self::UnboundTemplateBinding => "UnboundTemplateBinding",
             Self::UnknownRobot => "UnknownRobot",
             Self::NoServicePoint => "NoServicePoint",
+            Self::PortDirectionMismatch => "PortDirectionMismatch",
         }
     }
 }
@@ -210,6 +216,7 @@ impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
             RejectionReason::UnboundTemplateBinding => Self::UnboundTemplateBinding,
             RejectionReason::UnknownRobot => Self::UnknownRobot,
             RejectionReason::NoServicePoint => Self::NoServicePoint,
+            RejectionReason::PortDirectionMismatch => Self::PortDirectionMismatch,
         }
     }
 }

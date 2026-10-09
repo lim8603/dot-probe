@@ -2066,6 +2066,7 @@ fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReas
         Some(R::UnboundTemplateBinding) => ProtoRejectionReason::RejectionUnboundTemplateBinding,
         Some(R::UnknownRobot) => ProtoRejectionReason::RejectionUnknownRobot,
         Some(R::NoServicePoint) => ProtoRejectionReason::RejectionNoServicePoint,
+        Some(R::PortDirectionMismatch) => ProtoRejectionReason::RejectionPortDirectionMismatch,
         _ => ProtoRejectionReason::RejectionUnspecified,
     };
     r as i32

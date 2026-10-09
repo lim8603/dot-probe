@@ -185,7 +185,76 @@ pub struct ProtocolBody {
     pub branches: Vec<Branch>,
 }
 
+/// Which ways a run of a protocol can move a payload. See ADR-085.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PayloadWays {
+    /// The equipment hands the payload to the robot: a pick.
+    pub to_robot: bool,
+    /// The robot hands the payload to the equipment: a drop.
+    pub to_equipment: bool,
+}
+
+impl PayloadWays {
+    /// Whether a run can move a payload to the robot (`to_robot`) or to the
+    /// equipment. A body that says neither way, a charger's or one with no
+    /// signal of the material role, refuses nothing: whether it fits is not
+    /// known from it.
+    #[must_use]
+    pub const fn allows(self, to_robot: bool) -> bool {
+        if !self.to_robot && !self.to_equipment {
+            return true;
+        }
+        if to_robot {
+            self.to_robot
+        } else {
+            self.to_equipment
+        }
+    }
+}
+
 impl ProtocolBody {
+    /// The ways its runs move a payload: one for a one-way protocol, one per
+    /// branch of a bidirectional one. A run's way is read where its stages first
+    /// name the equipment's material signal (found by its role) before the
+    /// transfer starts: expected on, the equipment holds the payload and hands
+    /// it over; expected off, the robot brings it. The executor reads a branch's
+    /// way by the same rule.
+    #[must_use]
+    pub fn payload_ways(&self) -> PayloadWays {
+        let Some(material) = self
+            .signals
+            .equipment_to_robot
+            .iter()
+            .find(|s| s.role == Some(SignalRole::Material))
+            .map(|s| s.name.as_str())
+        else {
+            return PayloadWays::default();
+        };
+        let way_of = |stages: &[Stage]| {
+            for stage in stages {
+                if stage.expect.iter().any(|n| n == material) {
+                    return Some(true);
+                }
+                if stage.expect_off.iter().any(|n| n == material) {
+                    return Some(false);
+                }
+                if stage.action == Some(StageAction::Transfer) {
+                    break;
+                }
+            }
+            None
+        };
+        let runs: Vec<Option<bool>> = if self.branches.is_empty() {
+            vec![way_of(&self.stages)]
+        } else {
+            self.branches.iter().map(|b| way_of(&b.stages)).collect()
+        };
+        PayloadWays {
+            to_robot: runs.contains(&Some(true)),
+            to_equipment: runs.contains(&Some(false)),
+        }
+    }
+
     /// The longest one pass of the handshake may take before a stage times
     /// out, in seconds: the shared stages and the slowest branch. Past it the
     /// robot has ended the pass on its own, done or failed.
@@ -282,6 +351,64 @@ pub fn digest(body: &ProtocolBody) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    fn seeded(name: &str) -> ProtocolBody {
+        const SEED: &str =
+            include_str!("../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
+        const CHARGER: &str =
+            include_str!("../../../servers/solution/migrations/0100_standard_charger_v2.sql");
+        let bodies: Vec<ProtocolBody> = SEED
+            .split("$j$")
+            .skip(1)
+            .step_by(2)
+            .chain(CHARGER.split("$j$").skip(1).step_by(2))
+            .map(|json| serde_json::from_str(json).unwrap())
+            .collect();
+        let index = ["transfer", "load", "both", "charger"]
+            .iter()
+            .position(|n| *n == name)
+            .unwrap();
+        bodies[index].clone()
+    }
+
+    /// The standard bodies say which way they move a payload: the transfer to
+    /// the robot, the load to the equipment, the bidirectional one both; the
+    /// charger moves none and so refuses nothing.
+    #[test]
+    fn the_standard_bodies_say_which_way_they_move_a_payload() {
+        let transfer = seeded("transfer").payload_ways();
+        assert_eq!(
+            transfer,
+            PayloadWays {
+                to_robot: true,
+                to_equipment: false
+            }
+        );
+        assert!(transfer.allows(true));
+        assert!(!transfer.allows(false));
+
+        let load = seeded("load").payload_ways();
+        assert!(!load.allows(true));
+        assert!(load.allows(false));
+
+        let both = seeded("both").payload_ways();
+        assert!(both.allows(true) && both.allows(false));
+
+        let charger = seeded("charger").payload_ways();
+        assert_eq!(charger, PayloadWays::default());
+        assert!(charger.allows(true) && charger.allows(false));
+    }
+
+    /// Without the material role the way is not known, and nothing is refused.
+    #[test]
+    fn a_body_without_the_material_role_refuses_nothing() {
+        let mut transfer = seeded("transfer");
+        for signal in &mut transfer.signals.equipment_to_robot {
+            signal.role = None;
+        }
+        assert_eq!(transfer.payload_ways(), PayloadWays::default());
+        assert!(transfer.payload_ways().allows(false));
+    }
     use super::*;
     use crate::WorldModel;
 

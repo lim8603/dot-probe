@@ -458,6 +458,28 @@ impl WorldContext {
         capability::pio_for_medium(&self.design.protocols.get(&dc.protocol_id)?.medium)
     }
 
+    /// Whether a pick (`to_robot`) or a drop at `place` fits the way the port's
+    /// protocol moves payloads, where the robot runs one. Anything else fits: a
+    /// place that is no such port, a protocol this world carries no body for (that
+    /// task is held at dispatch), or a body that does not say its way.
+    #[must_use]
+    pub fn port_takes(&self, place: &str, to_robot: bool) -> bool {
+        let Some(dc) = self
+            .design
+            .ports
+            .iter()
+            .find(|p| p.id == place)
+            .and_then(|p| p.direct_comm.as_ref())
+            .filter(|dc| dc.executor == ProtocolExecutor::Robot)
+        else {
+            return true;
+        };
+        self.design
+            .protocols
+            .get(&dc.protocol_id)
+            .is_none_or(|p| p.body.payload_ways().allows(to_robot))
+    }
+
     /// The route node a robot stands on for `place`, if it can stand there now: a
     /// node that is on, or the contact node of a usable port. `None` for anything
     /// else — a zone, a typo, a place switched off.
@@ -3420,10 +3442,11 @@ impl FleetCore {
         for step in &order.steps {
             // Only a pick or a drop runs the port's handshake; a work instruction
             // at the same port does not, as dispatch and `mission_pio` agree.
-            let hands_over = matches!(
-                Self::host_step_kind(step.kind),
-                StepKind::Pick | StepKind::Drop
-            );
+            let kind = Self::host_step_kind(step.kind);
+            let hands_over = matches!(kind, StepKind::Pick | StepKind::Drop);
+            if hands_over && !world.port_takes(&step.target, kind == StepKind::Pick) {
+                return Err(RejectionReason::PortDirectionMismatch);
+            }
             if let Some(pio) = world.pio_capability_of(&step.target).filter(|_| hands_over)
                 && !needed.contains(&pio)
             {
@@ -11953,6 +11976,49 @@ mod tests {
         core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
         assert!(
             host.status_of("MES-PIO")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
+    }
+
+    /// A protocol that hands payloads out of the equipment: its material signal
+    /// is expected on before the transfer.
+    fn handing_out(id: &str) -> PinnedProtocol {
+        let mut protocol = pinned(id);
+        protocol.body.signals.equipment_to_robot = vec![probe_world::protocol::Signal {
+            bit: 0,
+            name: "MAT".to_owned(),
+            behavior: "STATE_MIRROR".to_owned(),
+            role: Some(probe_world::protocol::SignalRole::Material),
+        }];
+        protocol.body.stages[0].expect = vec!["MAT".to_owned()];
+        protocol
+    }
+
+    /// A drop at a port whose protocol only hands payloads out is refused at
+    /// the door, rather than sent to wait out the handshake; a pick there is
+    /// taken.
+    #[test]
+    fn a_drop_at_a_port_that_only_hands_payloads_out_is_refused() {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut core = core_at_port(
+            equipment_port(ProtocolExecutor::Robot),
+            vec![handing_out("p-1")],
+        );
+        let host = steps_order(&mut core, "MES-WAY", vec![(Drop, "P-RACK")]);
+        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+        assert_eq!(
+            refusal(&host, "MES-WAY"),
+            HostRejectionReason::PortDirectionMismatch
+        );
+
+        let mut core = core_at_port(
+            equipment_port(ProtocolExecutor::Robot),
+            vec![handing_out("p-1")],
+        );
+        let host = steps_order(&mut core, "MES-PICK", vec![(Pick, "P-RACK")]);
+        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+        assert!(
+            host.status_of("MES-PICK")
                 .is_some_and(|r| r.state != HostOrderState::Rejected)
         );
     }
