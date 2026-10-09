@@ -132,6 +132,26 @@ if (-not $instance) {
         state        = "Running"
         service_url  = $serviceUrl
     }
+} elseif ($instance.service_url -ne $serviceUrl) {
+    # A stack started again under the other TLS posture: an install left on the old
+    # scheme keeps the solution from reaching the fleet, which then never takes the
+    # world. The update replaces the whole row, so the rest is sent back as it was.
+    Info "pointing the fleet install on $hostName at $serviceUrl (was $($instance.service_url))"
+    $instance = Api PUT "/sw-instances/$($instance.id)" @{
+        artifact_id       = $instance.artifact_id
+        host_name         = $instance.host_name
+        host_address      = $instance.host_address
+        host_kind         = $instance.host_kind
+        organization_id   = $instance.organization_id
+        agent_instance_id = $instance.agent_instance_id
+        source            = $instance.source
+        state             = $instance.state
+        installed_at      = $instance.installed_at
+        last_seen_at      = $instance.last_seen_at
+        robot_instance_id = $instance.robot_instance_id
+        equipment_id      = $instance.equipment_id
+        service_url       = $serviceUrl
+    }
 }
 Ok "fleet install $($instance.id) on $hostName"
 
@@ -199,7 +219,13 @@ if ($sol.lifecycle -ne "live") {
             @{ id = "L1"; from = "N1"; to = $portNode },
             @{ id = "L2"; from = $portNode; to = "N1" }
         )
-        ports = @(@{ id = $portId; equip_id = $placement; equipment_port_id = "A1"; node_id = $portNode })
+        # The port sits on the conveyor's face toward N2 and faces back along the
+        # link (theta = pi): a robot docks from the way it faces, and work at a port
+        # with no pose waits (ADR-089).
+        ports = @(@{
+            id = $portId; equip_id = $placement; equipment_port_id = "A1"; node_id = $portNode
+            pose = @{ x = 18.4; y = 30; theta = [Math]::PI }
+        })
         equipments = @(@{ id = $placement; equipment_id = $unit.id; pose = @{ x = 19; y = 30; theta = 0 } })
     } } | Out-Null
     Api PUT "/solutions/$($sol.id)/robot-assignments" @{
@@ -213,6 +239,13 @@ if ($sol.lifecycle -ne "live") {
         Die "promotion gate failed: $($failed -join '; ')"
     }
     $sol = Api GET "/solutions/$($sol.id)"
+} else {
+    # A live definition cannot be written again, and one an earlier version of this
+    # script made has a port with no pose, at which every pick waits for good.
+    $live = Api GET "/solutions/$($sol.id)/overlay"
+    if (@($live.data.ports) | Where-Object { -not $_.pose }) {
+        Die "live solution $name has a port with no pose, so no robot can dock there - stop it, clone it, give the port a pose in the editor and promote the clone, or start from an empty dev database"
+    }
 }
 if ($sol.state -notlike "Running*") {
     Info "starting $name"
