@@ -1,7 +1,9 @@
 use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DockPose, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
-use probe_fleet_interface::{LAYOUT_MISMATCH, NO_HANDOVER, PATH_FAILED, PATH_REFUSED};
+use probe_fleet_interface::{
+    CANCELLED, EMERGENCY_STOP, LAYOUT_MISMATCH, NO_HANDOVER, PATH_FAILED, PATH_REFUSED,
+};
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_to_pb, pb};
 use probe_robot::alarm::codes;
 use probe_robot::types::Pose;
@@ -11,10 +13,7 @@ use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
 use uuid::Uuid;
 
-use super::{
-    CANCELLED, Dispatch, EMERGENCY_STOPPED, Handover, IN_HANDSHAKE, Identity, Link, Observed,
-    Orders, RobotOrder, Run,
-};
+use super::{Dispatch, Handover, IN_HANDSHAKE, Identity, Link, Observed, Orders, RobotOrder, Run};
 use crate::boot::Boot;
 
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
@@ -655,7 +654,7 @@ fn interrupts_cancel_stop_and_hold() {
         .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
         .unwrap();
     assert_eq!(orders.robot, [RobotOrder::EmergencyStop]);
-    assert_eq!(orders.ended.unwrap().error, EMERGENCY_STOPPED);
+    assert_eq!(orders.ended.unwrap().error, EMERGENCY_STOP);
     let idle = link
         .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
         .unwrap();
@@ -762,7 +761,7 @@ fn an_emergency_stop_ends_a_task_in_its_handshake() {
         .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
         .unwrap();
     assert_eq!(orders.robot, [RobotOrder::EmergencyStop]);
-    assert_eq!(orders.ended.unwrap().error, EMERGENCY_STOPPED);
+    assert_eq!(orders.ended.unwrap().error, EMERGENCY_STOP);
 
     // The handshake left running ends later; the next task is not taken for it.
     link.take_dispatch(&navigate(&task(2), MISSION, &["A"], &on.0));

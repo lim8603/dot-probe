@@ -18,7 +18,9 @@ use probe_fleet_interface::equipment::{
     DockPose, EquipmentStep, HandshakeCause, PayloadHolder, TransferDirection, TransferPhase,
 };
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
-use probe_fleet_interface::{FleetInterfacePort, InitRobot, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::{
+    FleetInterfacePort, HANDSHAKE, InitRobot, RobotStateUpdated, RobotTaskEvent,
+};
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
@@ -351,7 +353,7 @@ fn a_failed_handshake_ends_the_task_with_where_it_failed() {
             _ => {}
         }
     };
-    assert_eq!(error, "handshake");
+    assert_eq!(error, HANDSHAKE);
     let failure = handshake.expect("the handshake's failure rides with the ending");
     // Stage 4 waits for the same equipment lines as stage 3, so with the module's
     // one-cycle lag the robot may pass it and meet the error in stage 5. Either way

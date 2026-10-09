@@ -43,7 +43,7 @@ use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
 use probe_fleet_interface::handover::{BundleNotice, ReclaimAction, SyncOrder, SyncScope};
 use probe_fleet_interface::types::capability;
-use probe_fleet_interface::{LAYOUT_MISMATCH, NO_HANDOVER};
+use probe_fleet_interface::{CANCELLED, EMERGENCY_STOP, LAYOUT_MISMATCH, NO_HANDOVER};
 use probe_fleet_interface_conduit::{
     CONTRACT_VERSION, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb,
     sync_from_pb,
@@ -57,13 +57,6 @@ use uuid::Uuid;
 use crate::boot::Boot;
 use crate::layout_store::{LayoutStore, PathRefusal};
 
-/// The ending of a task the fleet cancelled.
-pub const CANCELLED: &str = "cancelled";
-/// The ending of a task an emergency stop from the fleet ended.
-pub const EMERGENCY_STOPPED: &str = "emergency_stop";
-/// The ending of a task whose handshake with equipment failed; the failure
-/// rides with it.
-pub const HANDSHAKE_FAILED: &str = "handshake";
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
 
@@ -300,7 +293,7 @@ impl Link {
         let mut orders = Orders::default();
         if init.emergency_stop {
             orders.robot.push(RobotOrder::EmergencyStop);
-            orders.ended = self.abandon(EMERGENCY_STOPPED);
+            orders.ended = self.abandon(EMERGENCY_STOP);
         }
         let verdict = init
             .reclaim
@@ -478,7 +471,7 @@ impl Link {
             }
             Ok(pb::InterruptKind::EmergencyStop) => {
                 orders.robot.push(RobotOrder::EmergencyStop);
-                orders.ended = self.abandon(EMERGENCY_STOPPED);
+                orders.ended = self.abandon(EMERGENCY_STOP);
             }
             Ok(pb::InterruptKind::Pause) => orders.robot.push(RobotOrder::Hold(true)),
             Ok(pb::InterruptKind::Resume) => orders.robot.push(RobotOrder::Hold(false)),
