@@ -14,8 +14,8 @@ use probe_fleet_interface::equipment::{
     TransferDirection, TransferPhase,
 };
 use probe_handshake::Scenario;
-use probe_robot::RobotRunState;
-use probe_robot::types::Pose;
+use probe_robot::types::{Attitude, Leg, Pose};
+use probe_robot::{RobotRunState, WorkStage};
 use probe_runtime::attachment_runtime::AttachmentCommand;
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::DutySample;
@@ -24,7 +24,7 @@ use probe_runtime::teleop::AttachmentAction;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
 
-use super::{CYCLE_MS, PortWork, Sensed};
+use super::{CYCLE_MS, DockingModel, PortWork, Sensed, undock_goal};
 
 /// Longer than any standard protocol's run, retries and all.
 const GIVE_UP_MS: u64 = 600_000;
@@ -33,10 +33,11 @@ const CONTACT: Pose = Pose {
     y: 0.0,
     theta: 0.0,
 };
+/// The port, facing the contact node: a robot docks there heading +x.
 const DOCK: DockPose = DockPose {
     x: 1.5,
     y: 0.0,
-    theta: 0.0,
+    theta: std::f64::consts::PI,
 };
 const TIGHT: DockTolerance = DockTolerance {
     position_m: 0.01,
@@ -110,6 +111,10 @@ struct SimRobot {
     conveyor_stalls: bool,
     /// The equipment falls silent once the conveyor starts.
     silent_while_moving: bool,
+    /// The leg of every path the robot was told to drive, in order.
+    legs: Vec<Leg>,
+    /// Every change of the stage of work, in order.
+    stages: Vec<Option<WorkStage>>,
 }
 
 impl SimRobot {
@@ -138,6 +143,8 @@ impl SimRobot {
             conveyor: None,
             mode: RuntimeMode::Idle,
             dock_off_m: 0.0,
+            legs: Vec::new(),
+            stages: Vec::new(),
             refuses_paths: false,
             loses_completions: false,
             conveyor_stalls: false,
@@ -149,7 +156,7 @@ impl SimRobot {
     /// raised.
     fn run(&mut self, step: &EquipmentStep) -> (Result<(), HandshakeFailure>, bool) {
         let mut now = 0;
-        let mut work = PortWork::start(step, self.pose, None, now)
+        let mut work = PortWork::start(step, self.pose, &DockingModel::default(), now)
             .unwrap()
             .unwrap();
         let mut faulted = false;
@@ -182,6 +189,7 @@ impl SimRobot {
                 && !self.refuses_paths
             {
                 let goal = waypoints.last().unwrap();
+                self.legs.push(goal.leg);
                 let goal = Pose {
                     x: goal.x,
                     y: goal.y,
@@ -190,6 +198,9 @@ impl SimRobot {
                 self.path = Some((id, goal, 3));
                 self.duty.task = Some(id);
                 self.duty.run = RobotRunState::Navigating;
+            }
+            if self.stages.last() != Some(&commands.stage) {
+                self.stages.push(commands.stage);
             }
             if commands.cancel_navigation {
                 self.path = None;
@@ -371,4 +382,132 @@ fn equipment_falling_silent_while_the_payload_moves_raises_the_transfer_fault() 
 
     assert_eq!(result.unwrap_err().phase, TransferPhase::During);
     assert!(faulted);
+}
+
+#[test]
+fn the_robot_docks_on_a_fixed_heading_and_backs_out_on_it_without_turning() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    let held = Attitude::Fixed { heading: 0.0 };
+    assert_eq!(
+        robot.legs,
+        [
+            Leg {
+                attitude: held,
+                turn_at_start: true,
+                precise: true,
+            },
+            Leg {
+                attitude: held,
+                turn_at_start: false,
+                precise: true,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_robot_backs_out_along_the_docking_axis_or_the_side_it_came_in_from() {
+    let dock = Pose {
+        x: 2.0,
+        y: 1.0,
+        theta: std::f64::consts::FRAC_PI_2,
+    };
+    let near = |a: Pose, b: Pose| {
+        (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9 && (a.theta - b.theta).abs() < 1e-9
+    };
+    // Came in from behind, 3 cm beside the axis: backs out on the axis.
+    let behind = Pose {
+        x: 2.03,
+        y: 0.0,
+        theta: 0.0,
+    };
+    assert!(near(
+        undock_goal(dock, behind),
+        Pose {
+            x: 2.0,
+            y: 0.0,
+            theta: dock.theta,
+        }
+    ));
+    // Came in sideways: backs out to where it began.
+    let beside = Pose {
+        x: 1.0,
+        y: 1.02,
+        theta: dock.theta,
+    };
+    assert!(near(
+        undock_goal(dock, beside),
+        Pose {
+            x: 1.0,
+            y: 1.02,
+            theta: dock.theta,
+        }
+    ));
+}
+
+#[test]
+fn a_robot_with_two_sides_docks_with_the_one_that_needs_the_least_turn() {
+    use probe_robot::types::TransferSide;
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    let model = DockingModel {
+        sides: vec![
+            TransferSide {
+                angle_rad: FRAC_PI_2,
+                reach_m: 0.3,
+            },
+            TransferSide {
+                angle_rad: -FRAC_PI_2,
+                reach_m: 0.3,
+            },
+        ],
+        tolerance: None,
+    };
+    let port = Pose {
+        x: 5.0,
+        y: 2.0,
+        theta: PI,
+    };
+    let at = |theta| Pose {
+        x: 4.7,
+        y: 0.0,
+        theta,
+    };
+
+    // Heading about −y: the left side goes against the port.
+    let left = model.docking_pose(port, at(-FRAC_PI_2 + 0.1));
+    assert!((left.theta + FRAC_PI_2).abs() < 1e-9, "{left:?}");
+    // Heading about +y: the right side does.
+    let right = model.docking_pose(port, at(FRAC_PI_2 - 0.1));
+    assert!((right.theta - FRAC_PI_2).abs() < 1e-9, "{right:?}");
+    assert!((right.x - 4.7).abs() < 1e-9 && (right.y - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_handshake_reports_each_stage_of_work_in_turn() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    // Docked from the end of the drive in to the start of the drive out, with no gap
+    // between the steps that move the payload. `run` clears the stage once the work
+    // ends.
+    assert_eq!(
+        robot.stages,
+        [
+            None,
+            Some(WorkStage::Docking),
+            Some(WorkStage::Transfer),
+            Some(WorkStage::Undocking),
+        ]
+    );
 }

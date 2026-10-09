@@ -1,6 +1,6 @@
 use crate::kinematics;
 use crate::motion;
-use crate::types::{DriveProfile, KinematicsModel, VelocityCommand, Waypoint};
+use crate::types::{Attitude, DriveProfile, KinematicsModel, Leg, VelocityCommand, Waypoint};
 
 /// Path follower — waypoint-following motion controller.
 ///
@@ -12,10 +12,19 @@ use crate::types::{DriveProfile, KinematicsModel, VelocityCommand, Waypoint};
 /// For Mecanum robots, the follower exploits omnidirectional movement:
 /// it can strafe laterally instead of always turning first.
 ///
+/// A leg with an [`Attitude`] is followed as a straight line with the heading
+/// the rule gives ([`Leg`]): the robot turns on the spot only at the start of the
+/// leg, then holds the heading while a distance-error term pulls it back onto
+/// the line. A differential robot drives such a leg forward or backward; an
+/// omnidirectional one in any direction. Docking legs and the attitude a path
+/// network's links carry share this one mode. See ADR-089.
+///
 /// Dynamic obstacle avoidance and local re-planning are the responsibility
 /// of `NavigationPort` implementations (e.g. MPPI under
 /// `plugins/strategies/navigations/`). This module only handles the kinematics-aware
 /// waypoint following layer.
+///
+/// Nothing here allocates once a path is set, so the control thread can run it.
 #[derive(Debug)]
 pub struct PathFollower {
     waypoints: Vec<Waypoint>,
@@ -36,7 +45,124 @@ pub struct PathFollower {
     /// Drive profile for arrival deceleration. When `Some`, the follower
     /// caps velocity using physics-based arrival deceleration.
     arrival_profile: Option<DriveProfile>,
+    tuning: LegTuning,
+    /// Where the current leg starts: the previous waypoint, or where the robot
+    /// stood on the first cycle of the path. `None` until that cycle.
+    origin: Option<(f64, f64)>,
+    /// The robot has taken the current leg's heading.
+    aligned: bool,
+    /// Why the current leg cannot be driven, once found. The follower then
+    /// commands no motion until a new path is set.
+    fault: Option<PathFault>,
 }
+
+/// The model's settings for legs with an attitude rule.
+///
+/// The defaults are the values of earlier field practice (slow inside the last
+/// 0.25 m, a 0.5° alignment before entering, a 5° check before leaving without a
+/// turn) and are starting points to measure each model against. See ADR-089.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LegTuning {
+    /// A turn on the spot at a leg's start ends inside this heading error (rad).
+    pub align_rad: f64,
+    /// Without a turn allowed, a leg starts only inside this heading error (rad).
+    /// A differential robot also steers at most this far off a leg's line to
+    /// close on it, so near equipment its heading never swings wider; its
+    /// fixed-heading leg must therefore start inside this angle of the line.
+    pub depart_rad: f64,
+    /// A precise leg slows to [`Self::creep_mps`] this far from its end (m).
+    pub approach_zone_m: f64,
+    /// Speed inside the approach zone (m/s).
+    pub creep_mps: f64,
+    /// Lowest speed of a precise approach, so the last millimetres take bounded
+    /// time (m/s).
+    pub settle_mps: f64,
+    /// A precise leg ends this close to its end, measured along the leg (m).
+    pub stop_m: f64,
+    /// How fast the robot closes on the leg's line (1/s): an omnidirectional
+    /// robot moves sideways at `line_gain · offset`, a differential one steers
+    /// `atan(line_gain · offset / speed)` toward the line. Dividing by the speed
+    /// makes the approach the same at any speed, so the robot closes on the
+    /// line within a distance that shrinks as it slows. Below
+    /// [`Self::creep_mps`] the steering is scaled by the creep speed instead, so
+    /// a robot about to stop does not turn off its heading for a millimetre.
+    /// With [`PathFollower::angular_gain`] `g` the approach is critically damped
+    /// at `g / 4` and damped 0.7 at `g / 2`.
+    pub line_gain: f64,
+}
+
+impl Default for LegTuning {
+    fn default() -> Self {
+        Self {
+            align_rad: 0.5_f64.to_radians(),
+            depart_rad: 5.0_f64.to_radians(),
+            approach_zone_m: 0.25,
+            creep_mps: 0.05,
+            settle_mps: 0.01,
+            stop_m: 0.002,
+            line_gain: 1.0,
+        }
+    }
+}
+
+/// A leg the robot cannot drive, and which one (0-based).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("leg {leg}: {fault}")]
+pub struct PathFault {
+    pub leg: usize,
+    pub fault: LegFault,
+}
+
+/// Why a leg cannot be driven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LegFault {
+    /// The robot's kinematics cannot travel the leg with the heading the rule
+    /// gives, such as a differential robot sideways.
+    #[error("the kinematics cannot hold this heading along the leg")]
+    Kinematics,
+    /// The heading at the leg's start is off by more than the departure
+    /// tolerance and no turn is allowed there.
+    #[error("the heading at the start is off and no turn is allowed there")]
+    NoTurn,
+}
+
+/// The straight line a leg with an attitude rule follows.
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    /// Unit vector the robot travels along.
+    ux: f64,
+    uy: f64,
+    /// Where the leg ends.
+    end_x: f64,
+    end_y: f64,
+    /// The heading the robot keeps.
+    heading: f64,
+}
+
+impl Line {
+    /// Distance left along the line; negative once past the end.
+    fn remaining(&self, x: f64, y: f64) -> f64 {
+        (self.end_x - x) * self.ux + (self.end_y - y) * self.uy
+    }
+
+    /// Distance from the line, positive to the left of the way of travel.
+    fn offset(&self, x: f64, y: f64) -> f64 {
+        self.ux * (y - self.end_y) - self.uy * (x - self.end_x)
+    }
+
+    /// Whether a robot holding the heading moves backward along the line.
+    fn backward(&self) -> bool {
+        self.ux * self.heading.cos() + self.uy * self.heading.sin() < 0.0
+    }
+}
+
+/// Legs shorter than this have no direction (m).
+const MIN_LEG_M: f64 = 1e-6;
+/// How close a tangent offset must be to 0 or π for a differential robot (rad).
+const OFFSET_EPS: f64 = 1e-3;
+/// The least speed the steering toward a line is scaled by, for a model whose
+/// creep speed is zero (m/s).
+const MIN_PACE_MPS: f64 = 0.01;
 
 impl PathFollower {
     #[must_use]
@@ -52,7 +178,16 @@ impl PathFollower {
             angular_gain: 2.0,
             gentle_heading_gain: 0.5,
             arrival_profile: None,
+            tuning: LegTuning::default(),
+            origin: None,
+            aligned: false,
+            fault: None,
         }
+    }
+
+    /// Sets the model's settings for legs with an attitude rule.
+    pub fn set_leg_tuning(&mut self, tuning: LegTuning) {
+        self.tuning = tuning;
     }
 
     /// Set waypoints for the current navigation task.
@@ -62,7 +197,7 @@ impl PathFollower {
 
     /// Sets waypoints and hands back the previous buffer instead of freeing it.
     pub fn replace_waypoints(&mut self, waypoints: Vec<Waypoint>) -> Vec<Waypoint> {
-        self.current_index = 0;
+        self.reset_progress();
         std::mem::replace(&mut self.waypoints, waypoints)
     }
 
@@ -79,7 +214,7 @@ impl PathFollower {
     /// Clear all waypoints (task cancelled or completed).
     pub fn clear(&mut self) {
         self.waypoints.clear();
-        self.current_index = 0;
+        self.reset_progress();
     }
 
     /// Whether all waypoints have been reached.
@@ -94,6 +229,55 @@ impl PathFollower {
         self.waypoints.get(self.current_index)
     }
 
+    /// Why the current leg cannot be driven, once the follower has found it.
+    #[must_use]
+    pub fn fault(&self) -> Option<PathFault> {
+        self.fault
+    }
+
+    /// Checks before anything moves that every leg of `waypoints` can be driven
+    /// from the pose `(x, y, theta)`.
+    ///
+    /// A leg's heading at its start is known when the leg before it has an
+    /// attitude rule or a waypoint heading; a leg after one that ends with no
+    /// known heading is checked again when the robot reaches it.
+    ///
+    /// # Errors
+    /// The first leg the robot cannot drive.
+    pub fn check(
+        &self,
+        waypoints: &[Waypoint],
+        x: f64,
+        y: f64,
+        theta: f64,
+    ) -> Result<(), PathFault> {
+        let mut from = (x, y);
+        let mut heading = Some(theta);
+        for (leg, wp) in waypoints.iter().enumerate() {
+            let line = self
+                .line(from, wp)
+                .map_err(|fault| PathFault { leg, fault })?;
+            match line {
+                Some(line) => {
+                    if !wp.leg.turn_at_start
+                        && heading.is_some_and(|h| {
+                            kinematics::delta_theta(h, line.heading).abs() > self.tuning.depart_rad
+                        })
+                    {
+                        return Err(PathFault {
+                            leg,
+                            fault: LegFault::NoTurn,
+                        });
+                    }
+                    heading = Some(line.heading);
+                }
+                None => heading = wp.theta,
+            }
+            from = (wp.x, wp.y);
+        }
+        Ok(())
+    }
+
     /// Compute velocity command to reach the current waypoint.
     ///
     /// For Mecanum robots, uses omnidirectional control: decomposes the
@@ -101,6 +285,9 @@ impl PathFollower {
     /// the target without needing to turn first.
     ///
     /// For non-holonomic robots, uses turn-then-drive proportional control.
+    ///
+    /// A leg with an attitude rule turns on the spot until aligned, then follows
+    /// its line (see [`PathFollower`]).
     ///
     /// When an arrival profile is set, the output velocity is capped using
     /// physics-based deceleration so the robot can stop smoothly at the goal.
@@ -114,7 +301,219 @@ impl PathFollower {
         let Some(wp) = self.current_waypoint() else {
             return VelocityCommand::ZERO;
         };
+        if self.fault.is_some() {
+            return VelocityCommand::ZERO;
+        }
+        let origin = self.origin.unwrap_or((robot_x, robot_y));
+        match self.line(origin, wp) {
+            Ok(Some(line)) => self.leg_velocity(&line, wp.leg, robot_x, robot_y, robot_theta),
+            Ok(None) => self.free_velocity(wp, robot_x, robot_y, robot_theta),
+            Err(_) => VelocityCommand::ZERO,
+        }
+    }
 
+    /// Advance to the next waypoint if the current one has been reached.
+    ///
+    /// Checks both position (`arrival_threshold`) and heading
+    /// (`heading_threshold`, when the waypoint specifies a `theta`). A leg with
+    /// an attitude rule is reached once aligned and within `arrival_threshold`
+    /// of its end along the line, or [`LegTuning::stop_m`] for a precise one.
+    /// A leg found undrivable here sets [`Self::fault`].
+    ///
+    /// Returns `true` if advanced (or all waypoints are done).
+    pub fn advance_if_arrived(&mut self, robot_x: f64, robot_y: f64, robot_theta: f64) -> bool {
+        let Some(wp) = self.waypoints.get(self.current_index) else {
+            return true;
+        };
+        if self.fault.is_some() {
+            return false;
+        }
+        let origin = *self.origin.get_or_insert((robot_x, robot_y));
+        let line = match self.line(origin, wp) {
+            Ok(line) => line,
+            Err(fault) => {
+                self.fault = Some(PathFault {
+                    leg: self.current_index,
+                    fault,
+                });
+                return false;
+            }
+        };
+        let arrived = match line {
+            None => {
+                wp.distance_to(robot_x, robot_y) < self.arrival_threshold
+                    // If waypoint specifies heading, also check heading arrival.
+                    && wp.theta.is_none_or(|target_theta| {
+                        kinematics::delta_theta(robot_theta, target_theta).abs()
+                            <= self.heading_threshold
+                    })
+            }
+            Some(line) => {
+                if !self.aligned {
+                    let error = kinematics::delta_theta(robot_theta, line.heading).abs();
+                    if error <= self.tuning.align_rad
+                        || (!wp.leg.turn_at_start && error <= self.tuning.depart_rad)
+                    {
+                        self.aligned = true;
+                    } else if !wp.leg.turn_at_start {
+                        self.fault = Some(PathFault {
+                            leg: self.current_index,
+                            fault: LegFault::NoTurn,
+                        });
+                    }
+                }
+                let done_within = if wp.leg.precise {
+                    self.tuning.stop_m
+                } else {
+                    self.arrival_threshold
+                };
+                self.aligned && line.remaining(robot_x, robot_y) <= done_within
+            }
+        };
+        if !arrived {
+            return false;
+        }
+        self.origin = Some((wp.x, wp.y));
+        self.aligned = false;
+        self.current_index += 1;
+        true
+    }
+
+    /// Remaining waypoint count.
+    #[must_use]
+    pub fn remaining(&self) -> usize {
+        self.waypoints.len().saturating_sub(self.current_index)
+    }
+
+    // ── Private ────────────────────────────────────────────────────
+
+    fn reset_progress(&mut self) {
+        self.current_index = 0;
+        self.origin = None;
+        self.aligned = false;
+        self.fault = None;
+    }
+
+    /// The line the leg from `from` to `wp` follows, or `None` for a leg without
+    /// an attitude rule.
+    ///
+    /// A differential robot can only travel along its heading, so its
+    /// fixed-heading leg runs through the end along the heading: the robot is
+    /// pulled onto that axis on the way and arrives on it with the heading. A
+    /// tangent leg with no length has no direction and is reached where the
+    /// robot stands.
+    fn line(&self, from: (f64, f64), wp: &Waypoint) -> Result<Option<Line>, LegFault> {
+        let (dx, dy) = (wp.x - from.0, wp.y - from.1);
+        let length = dx.hypot(dy);
+        let direction = dy.atan2(dx);
+        let omni = self.kinematics == KinematicsModel::Mecanum;
+        let (ux, uy, heading) = match wp.leg.attitude {
+            Attitude::Free => return Ok(None),
+            Attitude::Tangent { offset } => {
+                if length < MIN_LEG_M {
+                    return Ok(None);
+                }
+                let offset = kinematics::normalize_angle(offset);
+                if !omni
+                    && offset.abs() > OFFSET_EPS
+                    && std::f64::consts::PI - offset.abs() > OFFSET_EPS
+                {
+                    return Err(LegFault::Kinematics);
+                }
+                (
+                    dx / length,
+                    dy / length,
+                    kinematics::normalize_angle(direction + offset),
+                )
+            }
+            Attitude::Fixed { heading } => {
+                if length < MIN_LEG_M {
+                    (heading.cos(), heading.sin(), heading)
+                } else if omni {
+                    (dx / length, dy / length, heading)
+                } else {
+                    let off_axis = kinematics::delta_theta(heading, direction);
+                    if off_axis.sin().abs() > self.tuning.depart_rad.sin() {
+                        return Err(LegFault::Kinematics);
+                    }
+                    let sign = off_axis.cos().signum();
+                    (sign * heading.cos(), sign * heading.sin(), heading)
+                }
+            }
+        };
+        Ok(Some(Line {
+            ux,
+            uy,
+            end_x: wp.x,
+            end_y: wp.y,
+            heading,
+        }))
+    }
+
+    /// Velocity along a leg with an attitude rule: a turn on the spot until
+    /// aligned, then the line held at the leg's speed.
+    fn leg_velocity(&self, line: &Line, leg: Leg, x: f64, y: f64, theta: f64) -> VelocityCommand {
+        let heading_error = kinematics::delta_theta(theta, line.heading);
+        let turn =
+            |error: f64| (error * self.angular_gain).clamp(-self.max_angular, self.max_angular);
+        let remaining = line.remaining(x, y);
+        let raw = if !self.aligned {
+            // advance_if_arrived ends the turn or faults a leg that allows none.
+            VelocityCommand::new(0.0, turn(heading_error))
+        } else if remaining <= 0.0 {
+            VelocityCommand::ZERO
+        } else {
+            let mut speed = remaining.min(self.max_linear);
+            if leg.precise && remaining <= self.tuning.approach_zone_m {
+                speed = speed.min(self.tuning.creep_mps).max(self.tuning.settle_mps);
+            }
+            let offset = line.offset(x, y);
+            if self.kinematics == KinematicsModel::Mecanum {
+                // World velocity along the line plus a pull back onto it, turned
+                // into the robot frame.
+                let pull =
+                    -(self.tuning.line_gain * offset).clamp(-self.max_linear, self.max_linear);
+                let wx = speed * line.ux - pull * line.uy;
+                let wy = speed * line.uy + pull * line.ux;
+                let (sin_t, cos_t) = theta.sin_cos();
+                VelocityCommand::new_3axis(
+                    wx * cos_t + wy * sin_t,
+                    -wx * sin_t + wy * cos_t,
+                    turn(heading_error),
+                )
+            } else {
+                // Steer the way of travel (the heading, or its reverse) toward the line.
+                let backward = line.backward();
+                let travel = if backward {
+                    theta + std::f64::consts::PI
+                } else {
+                    theta
+                };
+                let pace = speed.max(self.tuning.creep_mps).max(MIN_PACE_MPS);
+                let steer = (self.tuning.line_gain * offset / pace)
+                    .atan()
+                    .clamp(-self.tuning.depart_rad, self.tuning.depart_rad);
+                let want = line.uy.atan2(line.ux) - steer;
+                let error = kinematics::delta_theta(travel, want);
+                let along = speed * (1.0 - error.abs() / std::f64::consts::PI).max(0.0);
+                VelocityCommand::new(if backward { -along } else { along }, turn(error))
+            }
+        };
+        if let Some(ref profile) = self.arrival_profile {
+            motion::apply_arrival_limit(&raw, remaining.max(0.0), heading_error, profile)
+        } else {
+            raw
+        }
+    }
+
+    /// Velocity toward a waypoint reached by a leg without a rule.
+    fn free_velocity(
+        &self,
+        wp: &Waypoint,
+        robot_x: f64,
+        robot_y: f64,
+        robot_theta: f64,
+    ) -> VelocityCommand {
         let dx = wp.x - robot_x;
         let dy = wp.y - robot_y;
         let distance = (dx * dx + dy * dy).sqrt();
@@ -142,37 +541,6 @@ impl PathFollower {
             raw
         }
     }
-
-    /// Advance to the next waypoint if the current one has been reached.
-    ///
-    /// Checks both position (`arrival_threshold`) and heading
-    /// (`heading_threshold`, when the waypoint specifies a `theta`).
-    ///
-    /// Returns `true` if advanced (or all waypoints are done).
-    pub fn advance_if_arrived(&mut self, robot_x: f64, robot_y: f64, robot_theta: f64) -> bool {
-        if let Some(wp) = self.current_waypoint()
-            && wp.distance_to(robot_x, robot_y) < self.arrival_threshold
-        {
-            // If waypoint specifies heading, also check heading arrival.
-            if let Some(target_theta) = wp.theta {
-                let heading_err = kinematics::delta_theta(robot_theta, target_theta).abs();
-                if heading_err > self.heading_threshold {
-                    return false; // position reached but heading not yet
-                }
-            }
-            self.current_index += 1;
-            return true;
-        }
-        self.is_complete()
-    }
-
-    /// Remaining waypoint count.
-    #[must_use]
-    pub fn remaining(&self) -> usize {
-        self.waypoints.len().saturating_sub(self.current_index)
-    }
-
-    // ── Private ────────────────────────────────────────────────────
 
     /// Non-holonomic planner: turn first, then drive.
     fn compute_nonholonomic_velocity(
@@ -238,223 +606,4 @@ impl PathFollower {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::types::DriveMethod;
-
-    fn planner(model: KinematicsModel) -> PathFollower {
-        PathFollower::new(model, 1.5, 1.0)
-    }
-
-    #[test]
-    fn empty_planner_is_complete() {
-        let p = planner(KinematicsModel::Differential);
-        assert!(p.is_complete());
-        assert_eq!(p.remaining(), 0);
-        assert!(p.compute_velocity(0.0, 0.0, 0.0).is_stopped());
-    }
-
-    #[test]
-    fn set_waypoints_and_follow() {
-        let mut p = planner(KinematicsModel::Differential);
-        p.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
-        assert!(!p.is_complete());
-        assert_eq!(p.remaining(), 2);
-
-        // Robot at origin, facing +x → should produce forward velocity
-        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        assert!(cmd.linear > 0.0);
-    }
-
-    #[test]
-    fn advance_on_arrival() {
-        let mut p = planner(KinematicsModel::Differential);
-        p.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
-
-        // Robot very close to first waypoint
-        assert!(p.advance_if_arrived(1.0, 0.0, 0.0));
-        assert_eq!(p.remaining(), 1);
-        // RATIONALE: `Waypoint::new(2.0, …)` stores `x` bit-exact.
-        #[allow(clippy::float_cmp)]
-        {
-            assert_eq!(p.current_waypoint().unwrap().x, 2.0);
-        }
-    }
-
-    #[test]
-    fn all_waypoints_done() {
-        let mut p = planner(KinematicsModel::Differential);
-        p.set_waypoints(vec![Waypoint::new(0.0, 0.0)]);
-        p.advance_if_arrived(0.0, 0.0, 0.0);
-        assert!(p.is_complete());
-    }
-
-    #[test]
-    fn clear_resets() {
-        let mut p = planner(KinematicsModel::Differential);
-        p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
-        p.clear();
-        assert!(p.is_complete());
-        assert_eq!(p.remaining(), 0);
-    }
-
-    #[test]
-    fn turn_before_drive() {
-        let mut p = planner(KinematicsModel::Differential);
-        p.set_waypoints(vec![Waypoint::new(0.0, 10.0)]);
-        // Robot at origin facing +x (theta=0), target is +y → needs ~90° turn
-        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        // Angular should be significant, linear reduced due to sharp turn
-        assert!(cmd.angular.abs() > 0.1);
-    }
-
-    #[test]
-    fn stop_at_arrival_threshold() {
-        let mut p = planner(KinematicsModel::Differential);
-        p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
-        // Robot very close to waypoint (within threshold)
-        let cmd = p.compute_velocity(1.0, 0.05, 0.0);
-        assert!(cmd.is_stopped());
-    }
-
-    // ── Mecanum-specific tests ─────────────────────────────────────
-
-    #[test]
-    fn mecanum_strafe_to_lateral_target() {
-        let mut p = planner(KinematicsModel::Mecanum);
-        // Target is directly to the robot's left (+y in world, robot facing +x)
-        p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
-        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        // Should produce significant lateral velocity
-        assert!(
-            cmd.lateral.abs() > 0.1,
-            "Mecanum should strafe, got lateral={}",
-            cmd.lateral,
-        );
-        // Linear should be small since target is perpendicular
-        assert!(
-            cmd.lateral.abs() > cmd.linear.abs(),
-            "lateral ({}) should dominate linear ({})",
-            cmd.lateral,
-            cmd.linear,
-        );
-    }
-
-    #[test]
-    fn mecanum_forward_target_no_strafe() {
-        let mut p = planner(KinematicsModel::Mecanum);
-        // Target is directly ahead
-        p.set_waypoints(vec![Waypoint::new(2.0, 0.0)]);
-        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        assert!(cmd.linear > 0.5, "should drive forward");
-        assert!(cmd.lateral.abs() < 0.01, "no strafing needed");
-    }
-
-    #[test]
-    fn mecanum_diagonal_target() {
-        let mut p = planner(KinematicsModel::Mecanum);
-        // Target at 45° (forward + left)
-        p.set_waypoints(vec![Waypoint::new(2.0, 2.0)]);
-        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        // Both forward and lateral should be significant
-        assert!(cmd.linear > 0.1, "forward component needed");
-        assert!(cmd.lateral > 0.1, "lateral component needed");
-    }
-
-    #[test]
-    fn differential_ignores_lateral() {
-        let mut p = planner(KinematicsModel::Differential);
-        // Target is to the side — differential must turn, not strafe
-        p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
-        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        // RATIONALE: architectural contract — differential kinematics MUST
-        //            emit literal `0.0` for the lateral axis.
-        #[allow(clippy::float_cmp)]
-        {
-            assert_eq!(
-                cmd.lateral, 0.0,
-                "differential should never produce lateral"
-            );
-        }
-    }
-
-    // ── Arrival deceleration tests ─────────────────────────
-
-    #[test]
-    fn arrival_decel_reduces_speed_near_goal() {
-        let mut p = planner(KinematicsModel::Differential);
-        let profile = DriveProfile::for_method(DriveMethod::Straight);
-        p.set_arrival_profile(profile);
-        p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
-
-        // Far away — should not be limited much.
-        let far_cmd = p.compute_velocity(0.0, 0.0, 0.0);
-
-        // Close to goal — should be slower.
-        let near_cmd = p.compute_velocity(9.7, 0.0, 0.0);
-
-        assert!(
-            near_cmd.linear < far_cmd.linear,
-            "near goal ({}) should be slower than far ({})",
-            near_cmd.linear,
-            far_cmd.linear,
-        );
-    }
-
-    #[test]
-    fn arrival_decel_disabled_by_default() {
-        let mut p = planner(KinematicsModel::Differential);
-        p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
-
-        // Without arrival profile: close = at threshold → ZERO,
-        // but 0.3m away should still produce proportional velocity.
-        let cmd = p.compute_velocity(9.7, 0.0, 0.0);
-        // This just runs normal proportional control, no arrival cap.
-        assert!(
-            cmd.linear > 0.0,
-            "should produce velocity without arrival profile"
-        );
-    }
-
-    #[test]
-    fn arrival_decel_clear_profile() {
-        let mut p = planner(KinematicsModel::Differential);
-        let profile = DriveProfile::for_method(DriveMethod::Straight);
-        p.set_arrival_profile(profile);
-        p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
-
-        let with_profile = p.compute_velocity(9.7, 0.0, 0.0);
-
-        p.clear_arrival_profile();
-        let without_profile = p.compute_velocity(9.7, 0.0, 0.0);
-
-        // After clearing, velocity should be >= with profile.
-        assert!(
-            without_profile.linear >= with_profile.linear - 1e-9,
-            "without profile ({}) should be >= with profile ({})",
-            without_profile.linear,
-            with_profile.linear,
-        );
-    }
-
-    #[test]
-    fn arrival_decel_mecanum_lateral_capped() {
-        let mut p = planner(KinematicsModel::Mecanum);
-        let profile = DriveProfile::for_method(DriveMethod::Straight);
-        let decel = profile.linear_decel;
-        let min_speed = profile.min_linear_speed;
-        p.set_arrival_profile(profile);
-        // Target is directly to the side, close.
-        p.set_waypoints(vec![Waypoint::new(0.0, 0.3)]);
-
-        let cmd = p.compute_velocity(0.0, 0.0, 0.0);
-        // Lateral should be capped by arrival deceleration.
-        let limit = crate::motion::arrival_speed_limit(0.3, decel, min_speed);
-        assert!(
-            cmd.lateral.abs() <= limit + 1e-6,
-            "lateral ({}) should be <= limit ({})",
-            cmd.lateral.abs(),
-            limit,
-        );
-    }
-}
+mod tests;

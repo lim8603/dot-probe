@@ -83,3 +83,13 @@ id = 1
 max_speed_mps = 0.8
 protective_m = 0.75
 situations = ["forward"]
+
+# At equipment the stage of work picks the set, where a model gives it one: the
+# equipment stands inside the usual fields. "docking" while driving in on the
+# docking leg, "transfer" while standing docked, "undocking" (else docking's set)
+# while driving out. A stage without a set leaves the motion to pick (ADR-089).
+# [[safety_fields.sets]]
+# id = 2
+# max_speed_mps = 0.1
+# protective_m = 0.1
+# situations = ["docking", "transfer"]

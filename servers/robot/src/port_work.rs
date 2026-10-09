@@ -9,13 +9,26 @@
 //!
 //! # What the executor's orders become
 //!
-//! - **Drive into the dock** is a path to the port's docking pose; **back to the
-//!   contact node** is a path to where the robot stood when the handshake began,
-//!   since a handshake begins at the contact node and the dispatch names that node
-//!   by id only. A drive is done when the runtime reports the path completed, and
-//!   a docking is judged against the docking tolerance there. A path the runtime
-//!   never takes up, or drops without completing, is a drive the robot could not
-//!   carry out.
+//! - **Where the robot docks** is worked out here from the port and the robot
+//!   model: the dispatch's docking pose is the port's position and the way it
+//!   faces, and the robot stands with the transfer side that needs the least
+//!   turn against it ([`DockingModel`], ADR-089).
+//! - **Drive into the dock** is one straight leg to that docking pose with
+//!   the docking heading held: the robot turns, if at all, where it stands before
+//!   entering, and ends with the model's precise approach. **Back to the contact
+//!   node** is the same line driven the other way with the heading kept and no
+//!   turn, to where the robot stood when the handshake began (a handshake begins
+//!   at the contact node, and the dispatch names that node by id only), moved
+//!   onto the docking axis when it stood in front of or behind the dock, so the
+//!   robot never steers inside the equipment. A drive is done when the runtime
+//!   reports the path completed, and a docking is judged against the docking
+//!   tolerance there. A path the runtime refuses, never takes up, or drops
+//!   without completing is a drive the robot could not carry out.
+//! - **The stage of work** goes to the runtime, which picks the safety scanner's
+//!   field set for it: docking while the robot drives in, transfer from the moment
+//!   it stands docked until it leaves (the equipment is inside its usual fields
+//!   the whole time, whether or not a step moves the payload), undocking while it
+//!   drives out.
 //! - **Run the transfer device** starts the conveyor the way the payload goes:
 //!   forward to take it, in reverse to hand it over. The conveyor stops itself at
 //!   its goal; a conveyor that stops anywhere else, or faults, failed the transfer.
@@ -31,8 +44,8 @@ use probe_handshake::{
 };
 use probe_math::angle::delta_theta;
 use probe_robot::runtime::RuntimeEvent;
-use probe_robot::types::{Pose, Waypoint};
-use probe_robot::{RobotFaultState, RobotRunState};
+use probe_robot::types::{Attitude, Leg, Pose, TransferSide, Waypoint};
+use probe_robot::{RobotFaultState, RobotRunState, WorkStage};
 use probe_runtime::AsyncHandle;
 use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentRuntimeHandle};
 use probe_runtime::control_runtime::RuntimeMode;
@@ -87,6 +100,8 @@ pub struct Commands {
     pub cancel_navigation: bool,
     /// A command for the transfer device.
     pub transfer: Option<AttachmentCommand>,
+    /// The stage of work the step's action puts the robot in.
+    pub stage: Option<WorkStage>,
     /// The handshake is over: done, or failed as the Fleet reads it.
     pub finished: Option<Result<(), HandshakeFailure>>,
 }
@@ -120,10 +135,14 @@ pub struct PortWork {
     protocol: PinnedProtocol,
     receive: bool,
     dock: Pose,
-    contact: Pose,
+    /// Where the robot backs out to. See [`undock_goal`].
+    undock: Pose,
     tolerance: Option<DockTolerance>,
     drive: Option<Drive>,
     transfer: Option<Transfer>,
+    /// The robot stands docked: the docking drive is done and no drive out has
+    /// begun.
+    docked: bool,
     /// The PIO module's read count and when it last moved.
     reads: (u64, u64),
     events: Vec<Event>,
@@ -132,8 +151,8 @@ pub struct PortWork {
 impl PortWork {
     /// The handshake `step` asks for, begun at `now_ms` with the robot standing at
     /// `at`, the contact node; `None` when the robot runs none at the port. The
-    /// port's docking tolerance wins over `model_tolerance`, the robot model's; with
-    /// neither, a docking is not judged.
+    /// port's docking tolerance wins over the robot model's; with neither, a
+    /// docking is not judged.
     ///
     /// # Errors
     /// Why the protocol cannot run, for the robot to refuse the task with before
@@ -141,7 +160,7 @@ impl PortWork {
     pub fn start(
         step: &EquipmentStep,
         at: Pose,
-        model_tolerance: Option<DockTolerance>,
+        model: &DockingModel,
         now_ms: u64,
     ) -> Result<Option<Self>, String> {
         let plan = match dispatch::plan_for(step) {
@@ -154,19 +173,24 @@ impl PortWork {
         };
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        Ok(Some(Self {
-            executor,
-            protocol,
-            receive: step.direction == TransferDirection::Receive,
-            dock: Pose {
+        let dock = model.docking_pose(
+            Pose {
                 x: step.dock_pose.x,
                 y: step.dock_pose.y,
                 theta: step.dock_pose.theta,
             },
-            contact: at,
-            tolerance: step.dock_tolerance.or(model_tolerance),
+            at,
+        );
+        Ok(Some(Self {
+            executor,
+            protocol,
+            receive: step.direction == TransferDirection::Receive,
+            dock,
+            undock: undock_goal(dock, at),
+            tolerance: step.dock_tolerance.or(model.tolerance),
             drive: None,
             transfer: None,
+            docked: false,
             reads: (0, now_ms),
             events: Vec::new(),
         }))
@@ -204,31 +228,12 @@ impl PortWork {
             navigate: None,
             cancel_navigation: false,
             transfer: None,
+            stage: None,
             finished: None,
         };
         match out.drive {
             Some(order) if self.drive.is_none_or(|d| d.order != order.id) => {
-                let path = Uuid::new_v4();
-                let goal = match order.kind {
-                    DriveTo::Dock => self.dock,
-                    DriveTo::ContactNode => self.contact,
-                };
-                self.drive = Some(Drive {
-                    order: order.id,
-                    to: order.kind,
-                    path,
-                    since: now,
-                    taken_up: false,
-                    progress: Progress::Running,
-                });
-                commands.navigate = Some((
-                    path,
-                    vec![Waypoint {
-                        x: goal.x,
-                        y: goal.y,
-                        theta: Some(goal.theta),
-                    }],
-                ));
+                commands.navigate = Some(self.start_drive(order.id, order.kind, now));
             }
             Some(_) => {}
             None => {
@@ -270,6 +275,7 @@ impl PortWork {
                 Event::StepEntered(_) | Event::Retrying { .. } => {}
             }
         }
+        commands.stage = self.stage();
         commands
     }
 
@@ -300,17 +306,69 @@ impl PortWork {
         }
     }
 
+    /// Takes up drive order `order` to `to` at `now`: the path to start, one leg
+    /// with the docking heading held, a turn allowed only before entering.
+    fn start_drive(&mut self, order: u32, to: DriveTo, now: u64) -> (Uuid, Vec<Waypoint>) {
+        let path = Uuid::new_v4();
+        let goal = self.goal(to);
+        if to == DriveTo::ContactNode {
+            self.docked = false;
+        }
+        self.drive = Some(Drive {
+            order,
+            to,
+            path,
+            since: now,
+            taken_up: false,
+            progress: Progress::Running,
+        });
+        let leg = Leg {
+            attitude: Attitude::Fixed {
+                heading: self.dock.theta,
+            },
+            turn_at_start: to == DriveTo::Dock,
+            precise: true,
+        };
+        (
+            path,
+            vec![Waypoint {
+                x: goal.x,
+                y: goal.y,
+                theta: Some(goal.theta),
+                leg,
+            }],
+        )
+    }
+
+    /// The stage of work the robot is in, for its safety fields.
+    fn stage(&self) -> Option<WorkStage> {
+        match self.drive {
+            Some(drive) if drive.to == DriveTo::ContactNode => Some(WorkStage::Undocking),
+            Some(drive) if drive.to == DriveTo::Dock && drive.progress == Progress::Running => {
+                Some(WorkStage::Docking)
+            }
+            _ => self.docked.then_some(WorkStage::Transfer),
+        }
+    }
+
+    fn goal(&self, to: DriveTo) -> Pose {
+        match to {
+            DriveTo::Dock => self.dock,
+            DriveTo::ContactNode => self.undock,
+        }
+    }
+
     fn watch_drive(&mut self, sensed: &Sensed<'_>) {
+        let Some(to) = self.drive.map(|d| d.to) else {
+            return;
+        };
+        let goal = self.goal(to);
         let Some(drive) = &mut self.drive else {
             return;
         };
         if drive.progress != Progress::Running {
             return;
         }
-        let goal = match drive.to {
-            DriveTo::Dock => self.dock,
-            DriveTo::ContactNode => self.contact,
-        };
         let completed = sensed.completed.contains(&drive.path);
         if sensed.duty.task == Some(drive.path) {
             drive.taken_up = true;
@@ -335,6 +393,9 @@ impl PortWork {
         } else {
             Progress::Running
         };
+        if drive.to == DriveTo::Dock && drive.progress == Progress::Done {
+            self.docked = true;
+        }
     }
 
     fn watch_transfer(&mut self, sensed: &Sensed<'_>) {
@@ -369,6 +430,56 @@ impl PortWork {
     }
 }
 
+/// What a robot model brings to a docking. See ADR-089.
+#[derive(Debug, Clone, Default)]
+pub struct DockingModel {
+    /// The faces its transfer devices work through. None is one device at the
+    /// front, worked from the body centre ([`TransferSide::FRONT`]).
+    pub sides: Vec<TransferSide>,
+    /// Its own docking tolerance, where the port sets none.
+    pub tolerance: Option<DockTolerance>,
+}
+
+impl DockingModel {
+    /// Where a robot standing at `at` docks to work the port at `port`, which
+    /// faces `port.theta`: through the side whose docking heading needs the least
+    /// turn from `at`, the turn the robot makes before entering.
+    #[must_use]
+    pub fn docking_pose(&self, port: Pose, at: Pose) -> Pose {
+        let turn = |pose: &Pose| delta_theta(at.theta, pose.theta).abs();
+        self.sides
+            .iter()
+            .map(|side| side.docking_pose(port))
+            .min_by(|a, b| turn(a).total_cmp(&turn(b)))
+            .unwrap_or_else(|| TransferSide::FRONT.docking_pose(port))
+    }
+}
+
+/// Where a robot docked at `dock` backs out to, having begun at `contact`.
+///
+/// A robot that came in from in front of or behind the dock backs out along the
+/// docking axis, the line through the docking pose along its heading, to the
+/// point level with `contact`: a differential robot docked on that axis, and
+/// steering back to a contact node beside it would turn inside the equipment.
+/// One that came in from the side, sliding sideways, backs out to `contact`
+/// along the line it came in on. The robot keeps the docking heading either way.
+fn undock_goal(dock: Pose, contact: Pose) -> Pose {
+    let (sin_h, cos_h) = dock.theta.sin_cos();
+    let (dx, dy) = (contact.x - dock.x, contact.y - dock.y);
+    let along = dx * cos_h + dy * sin_h;
+    let across = dy * cos_h - dx * sin_h;
+    let (x, y) = if along.abs() >= across.abs() {
+        (dock.x + along * cos_h, dock.y + along * sin_h)
+    } else {
+        (contact.x, contact.y)
+    };
+    Pose {
+        x,
+        y,
+        theta: dock.theta,
+    }
+}
+
 /// Whether `pose` stands at `goal` within `tolerance`; anywhere does without one.
 fn within(pose: Pose, goal: Pose, tolerance: Option<DockTolerance>) -> bool {
     tolerance.is_none_or(|t| {
@@ -399,16 +510,17 @@ pub struct Robot<'a> {
 pub async fn run(
     robot: Robot<'_>,
     step: &EquipmentStep,
-    model_tolerance: Option<DockTolerance>,
+    model: &DockingModel,
 ) -> Result<Option<Result<(), HandshakeFailure>>, String> {
     let started = tokio::time::Instant::now();
     let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let at = robot.control.motion_rx.borrow().pose;
-    let Some(mut work) = PortWork::start(step, at, model_tolerance, now_ms())? else {
+    let Some(mut work) = PortWork::start(step, at, model, now_ms())? else {
         return Ok(None);
     };
     let mut events = robot.control.subscribe_events();
     let mut completed = Vec::new();
+    let mut stage = None;
     let mut ticker = tokio::time::interval(std::time::Duration::from_millis(CYCLE_MS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -449,6 +561,14 @@ pub async fn run(
             // A closed channel means the runtime is gone, and the path with it.
             let _ = robot.control.send(ControlCommand::CancelTask).await;
         }
+        // After the path it belongs to: starting a path does not clear it.
+        if commands.stage != stage {
+            stage = commands.stage;
+            let _ = robot
+                .control
+                .send(ControlCommand::SetWorkStage(stage))
+                .await;
+        }
         if let Some(command) = commands.transfer {
             match robot.transfer {
                 Some(device) if device.send(command).is_ok() => {}
@@ -456,6 +576,9 @@ pub async fn run(
             }
         }
         if let Some(result) = commands.finished {
+            if stage.is_some() {
+                let _ = robot.control.send(ControlCommand::SetWorkStage(None)).await;
+            }
             return Ok(Some(result));
         }
     }

@@ -594,20 +594,129 @@ pub struct ObstaclePoint {
 
 // ── Waypoint ────────────────────────────────────────────────────────────
 
-/// A navigation waypoint in 2D space.
+/// A navigation waypoint in 2D space, with the rule for the leg that ends at it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Waypoint {
     pub x: f64,
     pub y: f64,
-    /// Optional desired orientation at this waypoint.
+    /// Optional desired orientation at this waypoint. A leg with an attitude
+    /// rule takes its heading from the rule instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theta: Option<f64>,
+    /// How the robot drives the leg from the previous waypoint (or from where it
+    /// stands, for the first) to this one.
+    #[serde(default, skip_serializing_if = "Leg::is_free")]
+    pub leg: Leg,
+}
+
+/// How the robot drives one leg of a path. See ADR-089.
+///
+/// A leg with an [`Attitude`] other than [`Attitude::Free`] is a straight line
+/// driven with the heading the rule gives: the robot turns only at the start of
+/// the leg, and only when [`Leg::turn_at_start`] allows it. A docking leg is one
+/// such leg with a fixed heading and [`Leg::precise`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Leg {
+    /// The heading the robot keeps along the leg.
+    pub attitude: Attitude,
+    /// The robot may turn on the spot at the start of the leg to take the
+    /// attitude. Without it a heading off by more than the model's departure
+    /// tolerance makes the leg one the robot cannot drive.
+    pub turn_at_start: bool,
+    /// The leg ends with the model's precise approach: slow inside the approach
+    /// zone and a stop to the millimetre.
+    pub precise: bool,
+}
+
+impl Leg {
+    /// Turn toward the waypoint and drive, as a path without leg rules does.
+    pub const FREE: Self = Self {
+        attitude: Attitude::Free,
+        turn_at_start: true,
+        precise: false,
+    };
+
+    /// Whether this leg carries no rule.
+    #[must_use]
+    pub fn is_free(&self) -> bool {
+        *self == Self::FREE
+    }
+}
+
+impl Default for Leg {
+    fn default() -> Self {
+        Self::FREE
+    }
+}
+
+/// The heading rule of a [`Leg`]. Angles in radians, world frame
+/// counter-clockwise from +x.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Attitude {
+    /// No rule: a differential robot turns toward the waypoint and drives; an
+    /// omnidirectional one translates and gently faces the way it travels.
+    #[default]
+    Free,
+    /// The heading is the leg's direction plus `offset`: 0 drives forward, π
+    /// backward, ±π/2 sideways.
+    Tangent { offset: f64 },
+    /// The heading is `heading` for the whole leg, whichever way the leg runs.
+    Fixed { heading: f64 },
+}
+
+/// A face of the robot that a transfer device works through. See ADR-089.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TransferSide {
+    /// Which way the device faces on the body, counter-clockwise from the
+    /// robot's forward axis: front 0, left π/2, back π, right −π/2 (rad).
+    pub angle_rad: f64,
+    /// From the body centre to the transfer face, along `angle_rad` (m).
+    pub reach_m: f64,
+}
+
+impl TransferSide {
+    /// A device at the front, worked from the body centre: the robot drives
+    /// onto the port's position facing it.
+    pub const FRONT: Self = Self {
+        angle_rad: 0.0,
+        reach_m: 0.0,
+    };
+
+    /// Where the robot stands to work `port` through this side.
+    ///
+    /// `port.theta` is the way the port faces, toward the robots that come to
+    /// it. The robot's heading puts this side against the port, `h = facing +
+    /// π − angle`, and its centre stands `reach_m` out from the port along the
+    /// facing.
+    #[must_use]
+    pub fn docking_pose(&self, port: Pose) -> Pose {
+        let (sin_f, cos_f) = port.theta.sin_cos();
+        Pose::new(
+            port.x + self.reach_m * cos_f,
+            port.y + self.reach_m * sin_f,
+            crate::kinematics::normalize_angle(port.theta + std::f64::consts::PI - self.angle_rad),
+        )
+    }
 }
 
 impl Waypoint {
     #[must_use]
     pub fn new(x: f64, y: f64) -> Self {
-        Self { x, y, theta: None }
+        Self {
+            x,
+            y,
+            theta: None,
+            leg: Leg::FREE,
+        }
+    }
+
+    /// This waypoint reached by `leg`.
+    #[must_use]
+    pub fn with_leg(mut self, leg: Leg) -> Self {
+        self.leg = leg;
+        self
     }
 
     /// Distance to a point given by raw coordinates.
@@ -641,6 +750,40 @@ mod tests {
         let cmd = VelocityCommand::new(1.5, 0.3);
         assert!((cmd.speed() - 1.5).abs() < 1e-10);
         assert!(!cmd.is_stopped());
+    }
+
+    #[test]
+    fn a_transfer_side_stands_its_reach_out_from_the_port_and_faces_it() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let near = |a: Pose, b: Pose| {
+            (a.x - b.x).abs() < 1e-9
+                && (a.y - b.y).abs() < 1e-9
+                && crate::kinematics::delta_theta(a.theta, b.theta).abs() < 1e-9
+        };
+        // The port faces −x, toward robots coming from there.
+        let port = Pose::new(5.0, 2.0, PI);
+        let side = |angle_rad, reach_m| TransferSide { angle_rad, reach_m };
+
+        // A front device heads +x into the port.
+        assert!(near(
+            side(0.0, 0.4).docking_pose(port),
+            Pose::new(4.6, 2.0, 0.0)
+        ));
+        // A left one heads −y, so its left side points +x at the port.
+        assert!(near(
+            side(FRAC_PI_2, 0.3).docking_pose(port),
+            Pose::new(4.7, 2.0, -FRAC_PI_2)
+        ));
+        // A back one backs in, heading −x.
+        assert!(near(
+            side(PI, 0.4).docking_pose(port),
+            Pose::new(4.6, 2.0, PI)
+        ));
+        // With no side named, the robot drives onto the port facing it.
+        assert!(near(
+            TransferSide::FRONT.docking_pose(port),
+            Pose::new(5.0, 2.0, 0.0)
+        ));
     }
 
     #[test]
