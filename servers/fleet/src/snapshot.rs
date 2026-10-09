@@ -124,6 +124,11 @@ pub struct RobotSnapshot {
     /// [`fault`](Self::fault). Mirrored verbatim from the report each fold; the
     /// fleet reconciles it into its `AlarmManager` in `begin_tick`. See ADR-054.
     pub reported_alarms: Vec<ReportedAlarm>,
+    /// The robot's own load sensor as its latest report gives it: `Some(true)` a
+    /// payload on board, `Some(false)` none, `None` not reported. Replaced on
+    /// every fold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<bool>,
     /// The robot's side of the handover: its announcement and the handover
     /// fields of its latest frame. See ADR-088.
     #[serde(default)]
@@ -168,6 +173,7 @@ impl RobotSnapshot {
             reported_executing: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
+            load: None,
             handover: HandoverInput::default(),
         }
     }
@@ -229,6 +235,7 @@ impl RobotSnapshot {
         self.reported_mission = state.executing_mission;
         self.reported_executing = state.executing_task;
         self.reported_completed.clone_from(&state.completed_tasks);
+        self.load = state.load;
         // The robot's current alarm set, mirrored verbatim like `reported_completed`:
         // it is the robot's latest assertion of what is active, and the fleet
         // reconciles it against its `AlarmManager` each tick. An empty list means "no

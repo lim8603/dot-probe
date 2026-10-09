@@ -60,6 +60,7 @@ fn input_with_alarms(
         reported_completed: Vec::new(),
         reported_alarms: alarms,
         reported_fault,
+        reported_load: None,
         longer_side_m: None,
         handover: probe_fleet_server::robot_handover::HandoverInput::default(),
     }

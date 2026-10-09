@@ -247,8 +247,11 @@ pub(crate) const HANDOVER_STEPS: [&str; 2] = ["pick", "drop"];
 /// failed before reporting it had started them.
 ///
 /// The first leg goes to the pickup, so before it is done nothing was handed
-/// over. Standing at the pickup before the next leg moves, or inside a pick or
-/// drop step, it may be either side. Driving any later leg, it is aboard.
+/// over. Inside a pick or drop step it may be either side. Past one, the last
+/// pick or drop the robot finished says where the payload is: aboard after a
+/// pick, at the drop's place after a drop. A mission with no such step leaves
+/// the payload to people at the pickup: standing there before the next leg
+/// moves it may be either side, and driving any later leg it is aboard.
 #[must_use]
 pub fn judge<S: BuildHasher>(
     mission: &Mission,
@@ -268,6 +271,23 @@ pub fn judge<S: BuildHasher>(
     };
     if HANDOVER_STEPS.contains(&current.task_type()) {
         return (PayloadJudgement::Unknown, PayloadPlace::Unknown);
+    }
+    let handed = ordered
+        .iter()
+        .take_while(|t| t.id() != current.id())
+        .filter(|t| t.state() == TaskState::Completed && HANDOVER_STEPS.contains(&t.task_type()))
+        .last();
+    if let Some(step) = handed {
+        return if step.task_type() == "pick" {
+            (PayloadJudgement::Present, PayloadPlace::OnRobot { robot })
+        } else {
+            (
+                PayloadJudgement::Absent,
+                PayloadPlace::Destination {
+                    target: step.target().map(str::to_owned),
+                },
+            )
+        };
     }
     let moved = match current.state() {
         TaskState::Pending | TaskState::Assigned | TaskState::Dispatched => false,
@@ -467,6 +487,70 @@ mod tests {
         assert_eq!(
             judge(&mission, Uuid::new_v4(), &never_started).0,
             PayloadJudgement::Unknown
+        );
+    }
+
+    /// To the pickup, pick there, to the destination, drop there, then away.
+    fn handover_transport() -> Mission {
+        let go = Task::new("navigate").with_target("N-1");
+        let pick = Task::new("pick")
+            .with_target("P-1")
+            .with_dependency(go.id());
+        let carry = Task::new("navigate")
+            .with_target("N-4")
+            .with_dependency(pick.id());
+        let drop = Task::new("drop")
+            .with_target("P-4")
+            .with_dependency(carry.id());
+        let away = Task::new("navigate")
+            .with_target("N-9")
+            .with_dependency(drop.id());
+        let mut mission = Mission::new(
+            MissionSpec::new("m"),
+            TaskDag::new(vec![go, pick, carry, drop, away]).unwrap(),
+        );
+        mission.start().unwrap();
+        mission
+    }
+
+    /// A pick the robot reported done put the payload aboard, whether or not
+    /// the next leg has started to move.
+    #[test]
+    fn after_a_finished_pick_it_is_aboard() {
+        let robot = Uuid::new_v4();
+        for next_leg in [&[Task::assign, Task::dispatch][..], &[][..]] {
+            let mut mission = handover_transport();
+            drive(&mut mission, 0, &TO_DONE);
+            drive(&mut mission, 1, &TO_DONE);
+            drive(&mut mission, 2, next_leg);
+            assert_eq!(
+                judge(&mission, robot, &HashSet::new()),
+                (PayloadJudgement::Present, PayloadPlace::OnRobot { robot })
+            );
+        }
+    }
+
+    /// A drop the robot reported done left the payload at the drop's place,
+    /// however far the robot has driven on.
+    #[test]
+    fn after_a_finished_drop_it_is_at_the_drops_place() {
+        let mut mission = handover_transport();
+        for leg in 0..4 {
+            drive(&mut mission, leg, &TO_DONE);
+        }
+        drive(
+            &mut mission,
+            4,
+            &[Task::assign, Task::dispatch, Task::start],
+        );
+        assert_eq!(
+            judge(&mission, Uuid::new_v4(), &HashSet::new()),
+            (
+                PayloadJudgement::Absent,
+                PayloadPlace::Destination {
+                    target: Some("P-4".into())
+                }
+            )
         );
     }
 

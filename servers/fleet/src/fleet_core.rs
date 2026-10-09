@@ -951,6 +951,9 @@ pub struct RobotInput {
     /// (ADR-055). A report that breaks it (healthy yet alarming, or faulted
     /// with no alarm) is a `robot_state_mismatch` the control plane raises.
     pub reported_fault: RobotFaultState,
+    /// The robot's load sensor as its latest report gives it: `Some(true)` a
+    /// payload on board, `Some(false)` none, `None` not reported.
+    pub reported_load: Option<bool>,
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,
@@ -4482,6 +4485,7 @@ impl FleetCore {
         }
 
         self.fail_tripped_robots_work(inputs);
+        self.learn_load_of_holds(inputs);
         let resumed = self.watch_holds(inputs);
 
         // Per-hop traffic gating for robots already moving along a route, after
@@ -7405,24 +7409,73 @@ impl FleetCore {
             }
             return true;
         }
-        let Some(hold) = self.held.get_mut(&mission_id) else {
-            return true;
-        };
-        if hold.place != place {
-            hold.judgement = judgement;
-            hold.place = place.clone();
-            let cause = hold.cause;
-            let order = self
-                .orders
-                .records()
-                .iter()
-                .find(|r| r.missions().contains(&mission_id))
-                .map(|r| (r.order().id(), r.external_id().to_owned()));
-            if let Some((order_id, external_id)) = order {
-                self.report_held(&external_id, order_id, cause, place);
-            }
-        }
+        self.relocate_hold(mission_id, judgement, place);
         true
+    }
+
+    /// Moves `mission_id`'s hold to a payload now known to be at `place`, and
+    /// tells the upstream when that changes where it is.
+    fn relocate_hold(
+        &mut self,
+        mission_id: MissionId,
+        judgement: PayloadJudgement,
+        place: PayloadPlace,
+    ) {
+        let Some(hold) = self.held.get_mut(&mission_id) else {
+            return;
+        };
+        if hold.place == place {
+            return;
+        }
+        hold.judgement = judgement;
+        hold.place = place.clone();
+        let cause = hold.cause;
+        let order = self
+            .orders
+            .records()
+            .iter()
+            .find(|r| r.missions().contains(&mission_id))
+            .map(|r| (r.order().id(), r.external_id().to_owned()));
+        if let Some((order_id, external_id)) = order {
+            self.report_held(&external_id, order_id, cause, place);
+        }
+    }
+
+    /// Learns from a held robot's own load sensor that its payload is aboard
+    /// where the hold did not know it: a pick or drop withdrawn before its
+    /// handshake began, or a drop withdrawn on its way, leaves the payload on
+    /// the robot, which the mission's progress cannot tell from inside the step.
+    ///
+    /// Only a robot on no task is read: one still on its step may be mid
+    /// transfer, and its ending says more (see
+    /// [`take_late_ending`](Self::take_late_ending)). Only "aboard" is taken: an
+    /// empty reading does not close the hold, since a wrong one would end the
+    /// order with its payload unaccounted for; a person settles that.
+    fn learn_load_of_holds(&mut self, inputs: &[RobotInput]) {
+        let aboard: Vec<(MissionId, Uuid)> = self
+            .held
+            .iter()
+            .filter(|(_, hold)| hold.judgement == PayloadJudgement::Unknown)
+            .filter_map(|(mission, hold)| {
+                inputs
+                    .iter()
+                    .find(|i| {
+                        i.robot_id == hold.robot
+                            && !i.silent
+                            && i.reported_task.is_none()
+                            && i.reported_load == Some(true)
+                    })
+                    .map(|i| (*mission, i.robot_id))
+            })
+            .collect();
+        for (mission, robot) in aboard {
+            tracing::info!(%mission, %robot, "a held robot reports its payload aboard");
+            self.relocate_hold(
+                mission,
+                PayloadJudgement::Present,
+                PayloadPlace::OnRobot { robot },
+            );
+        }
     }
 
     /// Settle by hand an unfinished order the ledger kept but this fleet could
@@ -8296,6 +8349,7 @@ mod tests {
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
+            reported_load: None,
             longer_side_m: None,
             handover: HandoverInput::default(),
         }
@@ -9244,6 +9298,7 @@ mod tests {
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
+            reported_load: None,
             longer_side_m: None,
             handover: HandoverInput::default(),
         }
@@ -15666,6 +15721,51 @@ mod tests {
             .find_map(|m| m.dag().task(TaskId::from_uuid(task)))
             .map(Task::state)
             .expect("the step")
+    }
+
+    /// A drop withdrawn on its way to the destination: the robot takes the
+    /// cancel, stops on no task and reports its payload aboard, so the hold
+    /// learns where it is and tells the upstream.
+    #[test]
+    fn a_drop_withdrawn_on_its_way_learns_the_payload_is_aboard() {
+        let (mut core, host, robot, drop) = withdrawn_mid("drop");
+        let mut stopped = loader(robot, 0.0);
+        stopped.task_events = vec![RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: drop,
+            error: probe_fleet_interface::CANCELLED.into(),
+            handshake: None,
+            attempt: 0,
+        }];
+        stopped.reported_load = Some(true);
+        core.begin_tick(&[stopped]);
+        core.finish_tick();
+
+        let hold = core.held().values().next().expect("still held");
+        assert_eq!(hold.judgement, PayloadJudgement::Present);
+        assert_eq!(hold.place, PayloadPlace::OnRobot { robot });
+        assert_ne!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Cancelled),
+            "the order stays open while the payload is aboard"
+        );
+    }
+
+    /// A robot still on its step, or reading empty, changes nothing: the first
+    /// may be mid transfer and its ending will say, the second is a person's
+    /// to settle.
+    #[test]
+    fn a_held_robot_on_its_step_or_reading_empty_leaves_the_hold_unknown() {
+        for (on_step, load) in [(true, Some(true)), (false, Some(false)), (false, None)] {
+            let (mut core, _host, robot, drop) = withdrawn_mid("drop");
+            let mut tick = loader(robot, 0.0);
+            tick.reported_task = on_step.then_some(drop);
+            tick.reported_load = load;
+            core.begin_tick(&[tick]);
+            core.finish_tick();
+            let hold = core.held().values().next().expect("still held");
+            assert_eq!(hold.place, PayloadPlace::Unknown, "{on_step} {load:?}");
+        }
     }
 
     /// A pick withdrawn mid-step, sent out again as its next try and withdrawn
