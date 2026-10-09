@@ -639,6 +639,13 @@ pub const ROUTE_UNAVAILABLE_CODE: &str = "fleet_route_unavailable";
 /// for a world that carries the body.
 pub const PORT_PROTOCOL_MISSING_CODE: &str = "fleet_port_protocol_missing";
 
+/// Alarm code standing while a pick or drop is held back because the robot its
+/// mission is bound to lacks the PIO module the port's protocol medium asks
+/// for. A world swapped in after the robot was bound can bring a protocol it
+/// cannot run. The work is not handed to another robot: the payload may be
+/// aboard this one, so a person settles it.
+pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
+
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
@@ -681,6 +688,17 @@ pub struct WorldParts {
     pub planner: Box<dyn PlannerPort>,
     /// Charge stations.
     pub chargers: Vec<Box<dyn ChargerPort>>,
+}
+
+/// The tasks a tick held back instead of dispatching, by why.
+#[derive(Default)]
+struct HeldBack {
+    /// Drives no route reaches.
+    unroutable: Vec<(Uuid, PlanError)>,
+    /// Tasks at a port whose protocol body the world lacks.
+    unworkable: Vec<(Uuid, MissingProtocol)>,
+    /// Picks and drops whose robot lacks the port's PIO module.
+    unequipped: Vec<(Uuid, &'static str)>,
 }
 
 /// A world waiting to replace the current one (ADR-039 Amendment 4).
@@ -1138,6 +1156,9 @@ pub struct FleetCore {
     /// Tasks at an equipment port held back last tick because the world carries
     /// no body for the protocol the robot would run there.
     unworkable: HashSet<Uuid>,
+    /// Picks and drops held back last tick because their robot lacks the PIO
+    /// module the port asks for.
+    unequipped: HashSet<Uuid>,
     /// Orders accepted from the upstream system and their link to missions.
     orders: OrderManager,
     /// Job templates a `JobTemplate` order expands into.
@@ -1310,6 +1331,7 @@ impl FleetCore {
             sw_update_timeout_ms: DEFAULT_SW_UPDATE_TIMEOUT_MS,
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
+            unequipped: HashSet::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
             payload_deadlines: PayloadDeadlines::new(),
@@ -2127,15 +2149,19 @@ impl FleetCore {
     /// Whether `mission` stands still only for want of a protocol body, in a way
     /// the reserved world can end: nothing of it is out with a robot, a task of
     /// it is held back for the body, and the reserved world still has every
-    /// place it has left to go.
+    /// place it has left to go, each at the node it resolves to now.
     ///
     /// Such a mission must not block the swap. The alarm tells the operator to
     /// promote again so the body travels; the promoted world is reserved, and a
     /// swap that waited on this mission would wait forever. A reserved world
     /// that drops one of its places still waits: the swap would cancel a
-    /// mission that may already carry the payload. See ADR-085.
+    /// mission that may already carry the payload. So does one that moves a
+    /// port's contact node: the drive that brought the robot there is done, and
+    /// nothing would bring it to the new one before the work at the port went
+    /// out. See ADR-085.
     fn waits_for_the_reserved_body(&self, mission: &Mission) -> bool {
-        let Some(reserved) = self.reserved_world.as_ref() else {
+        let (Some(reserved), Some(current)) = (self.reserved_world.as_ref(), self.world.as_ref())
+        else {
             return false;
         };
         let tasks = mission.dag().tasks();
@@ -2151,7 +2177,10 @@ impl FleetCore {
                 .iter()
                 .filter(|t| !t.state().is_terminal())
                 .filter_map(Task::target)
-                .all(|place| reserved.world.knows_place(place))
+                .all(|place| {
+                    reserved.world.knows_place(place)
+                        && reserved.world.node_of(place) == current.node_of(place)
+                })
     }
 
     /// A mission is under way once any of its tasks has left `Pending`.
@@ -4274,7 +4303,7 @@ impl FleetCore {
 
         // Per-hop traffic gating for robots already moving along a route, after
         // the routes a restart lost are taken back.
-        let (mut interrupts, mut unroutable) = self.restore_routes(inputs);
+        let (mut interrupts, unroutable) = self.restore_routes(inputs);
         interrupts.extend(self.gate_traffic(inputs));
         interrupts.extend(self.release_ended_pauses());
         interrupts.extend(report_stops);
@@ -4315,17 +4344,14 @@ impl FleetCore {
         };
         allocations.extend(self.scheduler.allocate(&context));
 
-        let mut unworkable = Vec::new();
-        let mut signals = self.dispatch_allocations(
-            &allocations,
-            inputs,
-            &mut dispatches,
-            &mut unroutable,
-            &mut unworkable,
-        );
+        let mut held = HeldBack {
+            unroutable,
+            ..HeldBack::default()
+        };
+        let mut signals =
+            self.dispatch_allocations(&allocations, inputs, &mut dispatches, &mut held);
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
-        self.judge_unroutable(&unroutable, &planned);
-        self.judge_unworkable(&unworkable, &planned);
+        self.judge_held(&held, &planned);
         signals.extend(self.watch_software_updates());
 
         TickDecision {
@@ -5233,34 +5259,38 @@ impl FleetCore {
     /// Turns this tick's allocations into dispatches, each with its route, and
     /// returns the update-ready signals the dispatches raise.
     ///
-    /// A drive no route reaches is not sent: the task stays pending, is added to
-    /// `unroutable`, and is allocated and planned again next tick. A task at an
-    /// equipment port whose protocol body the world lacks is held the same way in
-    /// `unworkable`.
+    /// A drive no route reaches is not sent: the task stays pending, is held, and
+    /// is allocated and planned again next tick. A task at an
+    /// equipment port whose protocol body the world lacks is held the same way, and
+    /// so is a pick or drop whose robot lacks the port's PIO module; `held` sorts
+    /// them by why.
     fn dispatch_allocations(
         &mut self,
         allocations: &[Allocation],
         inputs: &[RobotInput],
         dispatches: &mut Vec<DispatchIntent>,
-        unroutable: &mut Vec<(Uuid, PlanError)>,
-        unworkable: &mut Vec<(Uuid, MissingProtocol)>,
+        held: &mut HeldBack,
     ) -> Vec<UpdateReadySignal> {
         let mut signals = Vec::new();
         for allocation in allocations {
             let spec = match self.pending_task_spec(allocation.task_id) {
                 None => continue,
                 Some(Err(missing)) => {
-                    unworkable.push((allocation.task_id, missing));
+                    held.unworkable.push((allocation.task_id, missing));
                     continue;
                 }
                 Some(Ok(spec)) => spec,
             };
+            if let Some(pio) = self.pio_missing(allocation, inputs) {
+                held.unequipped.push((allocation.task_id, pio));
+                continue;
+            }
             // The route is stored for per-hop gating and its waypoints ride on the spec.
             let (spec, failed) = self.try_plan_route(allocation.robot_id, spec, inputs);
             if let Some(why) = failed
                 && spec.task_type == NAVIGATE
             {
-                unroutable.push((allocation.task_id, why));
+                held.unroutable.push((allocation.task_id, why));
                 continue;
             }
             // A software-update hold task reaching dispatch means the robot has
@@ -5296,6 +5326,13 @@ impl FleetCore {
             });
         }
         signals
+    }
+
+    /// Settle what this tick held back: each kind keeps its tasks and its alarm.
+    fn judge_held(&mut self, held: &HeldBack, planned: &HashSet<Uuid>) {
+        self.judge_unroutable(&held.unroutable, planned);
+        self.judge_unworkable(&held.unworkable, planned);
+        self.judge_unequipped(&held.unequipped, planned);
     }
 
     /// Raises [`ROUTE_UNAVAILABLE_CODE`] while any drive is held back for want of
@@ -5374,6 +5411,64 @@ impl FleetCore {
         if let Some(t) = transition {
             self.emit_alarm_transition(t);
         }
+    }
+
+    /// Raises [`ROBOT_PIO_MISSING_CODE`] while any pick or drop is held back for
+    /// want of the robot's PIO module, and clears it when none is. Held tasks are
+    /// kept the way [`judge_unroutable`](Self::judge_unroutable) keeps held drives.
+    fn judge_unequipped(&mut self, held: &[(Uuid, &'static str)], planned: &HashSet<Uuid>) {
+        for (task, pio) in held {
+            if !self.unequipped.contains(task) {
+                tracing::warn!(
+                    %task,
+                    module = %pio,
+                    "task held: its robot lacks the PIO module the port's protocol asks for"
+                );
+            }
+        }
+        self.unequipped = self.still_held(&self.unequipped, held.iter().map(|(t, _)| *t), planned);
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if self.unequipped.is_empty() {
+            self.alarms
+                .clear(&AlarmCode::new(ROBOT_PIO_MISSING_CODE), "fleet", now_ms)
+        } else {
+            self.alarms.raise(
+                Alarm::new(
+                    ROBOT_PIO_MISSING_CODE,
+                    AlarmGrade::Warning,
+                    "a pick or drop waits: its robot lacks the PIO module the port's protocol \
+                     asks for — fit the module or settle the order; the payload may be aboard, \
+                     so the work does not move to another robot",
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Manual)
+                .with_origin(AlarmOrigin::Control),
+            )
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
+    /// The PIO module `allocation`'s robot lacks for its task: a pick or drop at
+    /// a port whose protocol the robot runs, against the world in force. `None`
+    /// when the robot carries it or the task needs none.
+    ///
+    /// Admission and the first allocation already ask for the module, but only
+    /// of the world in force then; a robot bound to the mission is not asked
+    /// again when a later world brings a protocol.
+    fn pio_missing(&self, allocation: &Allocation, inputs: &[RobotInput]) -> Option<&'static str> {
+        let world = self.world.as_ref()?;
+        let task_id = TaskId::from_uuid(allocation.task_id);
+        let task = self.missions.iter().find_map(|m| m.dag().task(task_id))?;
+        let acts = [StepKind::Pick, StepKind::Drop].map(StepKind::action_task_type);
+        if !acts.contains(&Some(task.task_type())) {
+            return None;
+        }
+        let pio = world.pio_capability_of(task.target()?)?;
+        let robot = inputs.iter().find(|i| i.robot_id == allocation.robot_id)?;
+        (!robot.capabilities.has(pio)).then_some(pio)
     }
 
     /// The tasks held after this tick: those `held` now, and those held before
@@ -10270,6 +10365,106 @@ mod tests {
         assert!(core.world_reserved(), "the swap waits on the mission");
         assert_eq!(core.missions().len(), 1);
         assert!(!core.missions()[0].state().is_terminal());
+    }
+
+    /// A pick at P-RACK in a world with no body for the port's protocol: the
+    /// robot `as_robot` builds has driven to the port, and the pick is held for
+    /// the body.
+    fn held_for_a_body(order: &str, as_robot: fn(Uuid, f64) -> RobotInput) -> (FleetCore, Uuid) {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), Vec::new());
+        steps_order(&mut core, order, vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[as_robot(robot, 0.0)]);
+        let drive = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(drive, robot);
+        core.finish_tick();
+        let mut arrived = as_robot(robot, 20.0);
+        arrived.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: drive,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: drive,
+            },
+        ];
+        let d2 = core.begin_tick(&[arrived]);
+        assert!(d2.dispatches.is_empty(), "the pick is held for the body");
+        core.finish_tick();
+        (core, robot)
+    }
+
+    /// The line world with P-RACK on `node`, carrying the body of its protocol.
+    fn world_with_the_body(node: &str) -> WorldParts {
+        let (graph, zones) = line_world();
+        let mut parts = parts_of(graph, zones);
+        let mut port = equipment_port(ProtocolExecutor::Robot);
+        port.node_id = node.to_owned();
+        parts.ports = vec![port];
+        parts.protocols = vec![pinned("p-1")];
+        parts
+    }
+
+    /// A mission waiting for a body holds off a reserved world that moves its
+    /// port to another contact node: the robot stands at the old one, and the
+    /// drive that brought it there is done.
+    #[test]
+    fn a_mission_waiting_for_a_body_holds_off_a_world_that_moves_its_port() {
+        let (mut core, robot) = held_for_a_body("MES-MS-MOVED", rf_loader);
+        let contact = equipment_port(ProtocolExecutor::Robot).node_id;
+        assert_ne!(contact, "A");
+
+        core.reserve_world(world_with_the_body("A"));
+        let next = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        core.finish_tick();
+
+        assert!(core.world_reserved(), "the swap waits on the mission");
+        assert!(next.dispatches.is_empty(), "{next:?}");
+        assert!(!core.missions()[0].state().is_terminal());
+
+        // The same body on the same contact node goes in.
+        core.reserve_world(world_with_the_body(&contact));
+        let next = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        assert!(!core.world_reserved());
+        assert_eq!(next.dispatches.len(), 1);
+    }
+
+    /// A world that brings the body can ask the bound robot for a PIO module it
+    /// does not carry: the pick waits with an alarm rather than going to it or
+    /// to another robot, and goes once the robot carries the module.
+    #[test]
+    fn a_bound_robot_without_the_ports_pio_module_is_not_sent_the_pick() {
+        let (mut core, robot) = held_for_a_body("MES-NO-RF", loader);
+        let alarm_up = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == ROBOT_PIO_MISSING_CODE)
+        };
+        let other = Uuid::new_v4();
+
+        let contact = equipment_port(ProtocolExecutor::Robot).node_id;
+        core.reserve_world(world_with_the_body(&contact));
+        let next = core.begin_tick(&[loader(robot, 20.0), rf_loader(other, 20.0)]);
+        core.finish_tick();
+        assert!(
+            !core.world_reserved(),
+            "the world with the body is in place"
+        );
+        assert!(next.dispatches.is_empty(), "{next:?}");
+        assert!(alarm_up(&core));
+        assert!(!core.missions()[0].state().is_terminal());
+
+        let still = core.begin_tick(&[loader(robot, 20.0), rf_loader(other, 20.0)]);
+        core.finish_tick();
+        assert!(still.dispatches.is_empty());
+        assert!(alarm_up(&core));
+
+        let fitted = core.begin_tick(&[rf_loader(robot, 20.0), rf_loader(other, 20.0)]);
+        assert_eq!(fitted.dispatches.len(), 1);
+        assert_eq!(fitted.dispatches[0].robot_id, robot);
+        core.finish_tick();
+        assert!(!alarm_up(&core));
     }
 
     /// A loader that also carries the RF PIO module the port's protocol asks for.
