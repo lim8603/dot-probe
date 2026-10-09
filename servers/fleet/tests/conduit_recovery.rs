@@ -45,8 +45,16 @@ fn a_conduit_robot_report_reconstructs_the_binding_after_a_restart() {
             .expect("adapter connects to the loopback conduit robot");
     let states = adapter.subscribe_state();
 
-    // 2. Dispatch a task; the robot will report it as executing.
-    let task_id = Uuid::new_v4();
+    // 2. Dispatch a task of a mission the fleet holds (the DAG a restart
+    //    restores); the robot will report it as executing.
+    let task = Task::new("navigate");
+    let task_id = task.id().as_uuid();
+    let mut core = restarted_core();
+    core.submit_mission(Mission::new(
+        MissionSpec::new("m"),
+        TaskDag::new(vec![task]).unwrap(),
+    ))
+    .unwrap();
     adapter
         .dispatch(&TaskSpec::new(task_id, "navigate"))
         .expect("dispatch reaches the robot over gRPC");
@@ -75,9 +83,8 @@ fn a_conduit_robot_report_reconstructs_the_binding_after_a_restart() {
         "a full-fidelity conduit robot recovers from its own report"
     );
 
-    // 5. A restarted fleet, remembering no dispatch, re-pins the binding from
-    //    that report alone.
-    let mut core = restarted_core();
+    // 5. A restarted fleet, holding the mission but remembering no dispatch,
+    //    re-pins the binding from that report alone.
     assert_eq!(
         core.robot_of_task(reported),
         None,

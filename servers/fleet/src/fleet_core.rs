@@ -5659,8 +5659,10 @@ impl FleetCore {
     /// is executing, this re-pins it — but **only fills a gap**: an existing
     /// binding is never moved, so a stale or lying report cannot steal a task the
     /// fleet already pinned at intake or dispatch (the same rule
-    /// [`confirm_dispatch`]'s `or_insert` keeps). Returns whether it reconstructed
-    /// a binding that was missing.
+    /// [`confirm_dispatch`]'s `or_insert` keeps). Nor does it bind a task that
+    /// has ended or that the fleet does not hold: a robot may keep naming a task
+    /// the fleet already failed, and binding it would hand the robot work that is
+    /// over. Returns whether it reconstructed a binding that was missing.
     ///
     /// [`reconcile_mission_progress`](Self::reconcile_mission_progress) calls it
     /// with the task the robot names in `RobotStateUpdated::executing_task`.
@@ -5668,7 +5670,14 @@ impl FleetCore {
     /// [`confirm_dispatch`]: Self::confirm_dispatch
     #[must_use]
     pub fn reconcile_binding(&mut self, task_uuid: Uuid, robot_id: Uuid) -> bool {
-        if self.task_robot.contains_key(&task_uuid) {
+        if self.task_robot.contains_key(&task_uuid)
+            || self.find_task_mut(task_uuid).is_none_or(|task| {
+                matches!(
+                    task.state(),
+                    TaskState::Completed | TaskState::Failed | TaskState::Cancelled
+                )
+            })
+        {
             return false;
         }
         self.task_robot.insert(task_uuid, robot_id);
@@ -12459,6 +12468,11 @@ mod tests {
             Some(robot),
             "the binding never moves"
         );
+
+        // A task the fleet does not hold is nobody's to bind.
+        let unknown = Uuid::new_v4();
+        assert!(!core.reconcile_binding(unknown, robot));
+        assert_eq!(core.robot_of_task(unknown), None);
     }
 
     /// The wiring end to end: a robot reporting the task it drives (through its
@@ -14052,6 +14066,41 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    /// A robot still naming a task that already ended, its mission held, does not
+    /// get the task bound to it again: the task is over, whether it completed or
+    /// failed, and a binding would leave the robot holding work the fleet ended.
+    #[test]
+    fn a_report_of_an_ended_task_does_not_bind_it_again() {
+        let (mut core, _host) = fail_handover("drop", None);
+        let mission = *core.held().keys().next().expect("held");
+        let robot = core.held()[&mission].robot;
+        let step = |core: &FleetCore, kind: &str| {
+            core.missions()
+                .iter()
+                .find(|m| m.id() == mission)
+                .and_then(|m| m.dag().tasks().iter().find(|t| t.task_type() == kind))
+                .map(|t| (t.id().as_uuid(), t.state()))
+                .expect("the step")
+        };
+        let (pick, picked) = step(&core, "pick");
+        let (drop, dropped) = step(&core, "drop");
+        assert_eq!((picked, dropped), (TaskState::Completed, TaskState::Failed));
+
+        for task in [pick, drop] {
+            assert_eq!(
+                core.robot_of_task(task),
+                None,
+                "precondition: ended unbound"
+            );
+            let mut stale = loader(robot, 0.0);
+            stale.reported_task = Some(task);
+            core.begin_tick(&[stale]);
+            core.finish_tick();
+            assert_eq!(core.robot_of_task(task), None);
+        }
+        assert!(core.held().contains_key(&mission), "still held");
     }
 
     /// A failure report that lands again while its mission is held says nothing
