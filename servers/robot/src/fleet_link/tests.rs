@@ -684,7 +684,7 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
     let orders = taken(link.take_init(&pb::InitRobot {
         emergency_stop: true,
         paused: true,
-        ..this_boot()
+        ..init(&boot().id.to_string(), "e2", 0)
     }));
     assert_eq!(
         orders.robot,
@@ -692,25 +692,64 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
     );
 
     link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
-    let verdict = |action: pb::ReclaimAction| pb::InitRobot {
+    // Each from a fleet run of its own: a copy of one taken sets no hold.
+    let verdict = |epoch: &str, action: pb::ReclaimAction| pb::InitRobot {
         reclaim: vec![pb::ReclaimVerdict {
             task_id: task(1),
             action: action.into(),
         }],
-        ..this_boot()
+        ..init(&boot().id.to_string(), epoch, 0)
     };
-    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Hold)));
+    let orders = taken(link.take_init(&verdict("e3", pb::ReclaimAction::Hold)));
     assert_eq!(orders.robot, [RobotOrder::Hold(true)], "a person decides");
     assert_eq!(orders.ended, None);
-    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Continue)));
+    let orders = taken(link.take_init(&verdict("e4", pb::ReclaimAction::Continue)));
     assert_eq!(orders.robot, [RobotOrder::Hold(false)]);
     assert_eq!(state(&link).executing_task, task(1), "carries on");
-    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Cancel)));
+    let orders = taken(link.take_init(&verdict("e5", pb::ReclaimAction::Cancel)));
     assert_eq!(
         orders.robot,
         [RobotOrder::CancelTask, RobotOrder::Hold(false)]
     );
     assert_eq!(orders.ended.unwrap().error, CANCELLED);
+}
+
+#[test]
+fn a_late_copy_of_the_handover_taken_leaves_the_hold_to_pause_and_resume() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::Pause, ""))
+        .unwrap();
+    assert_eq!(orders.robot, [RobotOrder::Hold(true)]);
+
+    let orders = taken(link.take_init(&this_boot()));
+    assert!(orders.robot.is_empty(), "the pause stands: {orders:?}");
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let orders = taken(link.take_init(&pb::InitRobot {
+        reclaim: vec![pb::ReclaimVerdict {
+            task_id: task(1),
+            action: pb::ReclaimAction::Hold.into(),
+        }],
+        ..this_boot()
+    }));
+    assert!(orders.robot.is_empty(), "nor a hold verdict: {orders:?}");
+    let orders = taken(link.take_init(&pb::InitRobot {
+        emergency_stop: true,
+        ..this_boot()
+    }));
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::EmergencyStop],
+        "an emergency stop still stops"
+    );
+
+    let orders = taken(link.take_init(&init(&boot().id.to_string(), "e2", 0)));
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::Hold(false)],
+        "another fleet run sets it"
+    );
 }
 
 #[test]
@@ -734,7 +773,7 @@ fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
     }));
     assert_eq!(
         (orders.robot.as_slice(), orders.ended),
-        (&[RobotOrder::Hold(false)][..], None),
+        (&[][..], None),
         "kept through a handover"
     );
     assert_eq!(state(&link).executing_task, task(1));
