@@ -29,6 +29,13 @@
 //! fleet offers a task again when its answer came late. A completion rides the
 //! state frame (the task joins the mission's finished ones); any other ending is
 //! also sent on its own, with the dispatch's attempt.
+//!
+//! A handshake with equipment, once begun, is not cancelled: the robot refuses
+//! the fleet's cancel and keeps the task through a handover that would cancel it,
+//! and the handshake ends on its own, done or failed by its stages' timeouts,
+//! with the payload where that ending says. Stopping it halfway would leave the
+//! equipment's lines and the payload in a state nobody reports. An emergency stop
+//! still stops the robot at once. See ADR-085.
 
 pub mod mqtt;
 
@@ -54,6 +61,11 @@ use crate::layout_store::{LayoutStore, PathRefusal};
 pub const CANCELLED: &str = "cancelled";
 /// The ending of a task an emergency stop from the fleet ended.
 pub const EMERGENCY_STOPPED: &str = "emergency_stop";
+/// The ending of a task whose handshake with equipment failed; the failure
+/// rides with it.
+pub const HANDSHAKE_FAILED: &str = "handshake";
+/// Why the robot refuses to cancel a task in a handshake with equipment.
+pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
 
 /// Who the robot is to its fleet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +191,8 @@ pub struct Link {
     frontier: Frontier,
     /// The attempt of the dispatch the robot is on.
     attempt: u32,
+    /// The task whose handshake with equipment is under way.
+    handshake: Option<Uuid>,
 }
 
 impl Link {
@@ -196,6 +210,7 @@ impl Link {
             layout_hash: None,
             frontier: Frontier::default(),
             attempt: 0,
+            handshake: None,
         }
     }
 
@@ -273,7 +288,7 @@ impl Link {
             .find(|v| v.task_id.to_string() == self.frontier.task)
             .map(|v| v.action);
         match verdict {
-            Some(ReclaimAction::Cancel) if orders.ended.is_none() => {
+            Some(ReclaimAction::Cancel) if orders.ended.is_none() && !self.in_handshake() => {
                 orders.robot.push(RobotOrder::CancelTask);
                 orders.ended = self.abandon(CANCELLED);
             }
@@ -422,6 +437,9 @@ impl Link {
             Ok(pb::InterruptKind::CancelTask) => {
                 // A task the robot is not on is already gone: nothing to end.
                 if !req.task_id.is_empty() && self.frontier.task == req.task_id {
+                    if self.in_handshake() {
+                        return Err(IN_HANDSHAKE.to_owned());
+                    }
                     orders.robot.push(RobotOrder::CancelTask);
                     orders.ended = self.abandon(CANCELLED);
                 }
@@ -437,6 +455,27 @@ impl Link {
             }
         }
         Ok(orders)
+    }
+
+    /// The handshake of task `task` begins. Returns `false`, beginning none, when
+    /// the robot is no longer on that task.
+    pub fn begin_handshake(&mut self, task: Uuid) -> bool {
+        let on_it = self.executing() == Some(task);
+        if on_it {
+            self.handshake = Some(task);
+        }
+        on_it
+    }
+
+    /// The handshake of task `task` is over.
+    pub fn end_handshake(&mut self, task: Uuid) {
+        if self.handshake == Some(task) {
+            self.handshake = None;
+        }
+    }
+
+    fn in_handshake(&self) -> bool {
+        self.handshake.is_some() && self.handshake == self.executing()
     }
 
     /// The task `task_id` completed: it joins the mission's finished ones, and

@@ -222,6 +222,8 @@ fn robot_on(
             events: handle.subscribe_events(),
             control: handle.sender(),
             transfer: None,
+            senses_load: false,
+            port: None,
         },
         Brokers {
             addrs: vec![("127.0.0.1".to_owned(), port)],

@@ -37,6 +37,7 @@ mod managed;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use probe_device::{PioCapability, PioMedium};
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
@@ -48,7 +49,7 @@ use probe_runtime::{
 };
 
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
-use probe_robot_server::fleet_link::mqtt::{Brokers, RobotFeed};
+use probe_robot_server::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use probe_robot_server::fleet_link::{Identity, Link};
 use probe_robot_server::{factory, log_queue};
 
@@ -236,10 +237,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (mut process, alarm_table) = spawn_robot(&config, robot_id)?;
 
     // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──
-    let roles = factory::attach_devices(&mut process, &config)?;
-    for (device, role) in config.devices.iter().zip(roles) {
+    let fitted = factory::attach_devices(&mut process, &config)?;
+    for (device, role) in config.devices.iter().zip(&fitted.roles) {
         tracing::info!("device '{}' ({}) attached: {role}", device.id, device.kind);
     }
+    let mut pio = fitted.pio;
 
     // ── 4b. --port-demo: simulated equipment the PIO module and the conveyor reach ──
     #[cfg(feature = "virtual")]
@@ -257,11 +259,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // ── 5. AttachmentFactory: attach the Direct-Control sub-runtime ──
     if let Some(att) = &config.attachment {
         #[cfg(feature = "virtual")]
-        let transfer_peer = port_demo
+        let demo_peer = port_demo
             .as_ref()
             .map(probe_robot_server::port_demo::PortDemo::transfer_peer);
         #[cfg(not(feature = "virtual"))]
-        let transfer_peer = None;
+        let demo_peer = None;
+        let transfer_peer = demo_peer.or_else(|| pio.as_mut().and_then(|p| p.transfer_peer.take()));
         let runtime = factory::build_attachment(att, transfer_peer)?;
         process.attach_attachment_runtime(
             runtime,
@@ -281,19 +284,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("port work: {}", ended?);
         return Ok(());
     }
-    #[cfg(not(feature = "virtual"))]
-    let _ = docking;
-    let fleet = fleet.map(|(robot_id, brokers)| FleetStart {
-        link: Link::new(
-            Identity {
-                robot_id,
-                model: config.robot.name.clone(),
-                capabilities: fitted_capabilities(&config),
-            },
+    let fleet = fleet.map(|(robot_id, brokers)| {
+        FleetStart::new(
+            &config,
+            (robot_id, brokers),
             boot,
             alarm_table.clone(),
-        ),
-        brokers,
+            pio,
+            docking,
+        )
     });
     match peer {
         Some(peer) => serve(process, peer, alarm_table, fleet).await,
@@ -305,6 +304,42 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 struct FleetStart {
     link: Link,
     brokers: Brokers,
+    /// The transfer device has a load sensor.
+    senses_load: bool,
+    /// How the robot works at equipment, when it has a PIO module.
+    port: Option<PortTools>,
+}
+
+impl FleetStart {
+    /// The link of the robot `config` builds, `fleet` naming its id and brokers,
+    /// for this `boot`; `pio` is its PIO module, if it has one.
+    fn new(
+        config: &ModelConfig,
+        (robot_id, brokers): (uuid::Uuid, Brokers),
+        boot: probe_robot_server::boot::Boot,
+        alarm_table: probe_robot::AlarmTable,
+        pio: Option<factory::FittedPio>,
+        docking: probe_robot_server::port_work::DockingModel,
+    ) -> Self {
+        Self {
+            link: Link::new(
+                Identity {
+                    robot_id,
+                    model: config.robot.name.clone(),
+                    capabilities: fitted_capabilities(config, pio.as_ref().map(|p| p.media)),
+                },
+                boot,
+                alarm_table,
+            ),
+            brokers,
+            senses_load: config.attachment.as_ref().is_some_and(factory::senses_load),
+            port: pio.map(|p| PortTools {
+                pio: tokio::sync::Mutex::new(p.handle),
+                docking,
+                set_up: p.set_up,
+            }),
+        }
+    }
 }
 
 /// `ROBOT_ID`: the robot's id in the fleet's roster, which names its broker
@@ -325,11 +360,23 @@ fn fleet_from_env() -> Result<Option<(uuid::Uuid, Brokers)>, String> {
 }
 
 /// What the model fits, by the fleet's capability names: what the robot
-/// announces, so the fleet gives it only work it can carry out.
-fn fitted_capabilities(config: &ModelConfig) -> Vec<String> {
+/// announces, so the fleet gives it only work it can carry out. `pio` is the
+/// media of its PIO module, if it has one.
+fn fitted_capabilities(config: &ModelConfig, pio: Option<PioCapability>) -> Vec<String> {
     let mut fitted = vec![capability::NAVIGATION.to_owned()];
-    if config.attachment.is_some() {
+    if let Some(attachment) = &config.attachment {
         fitted.push(capability::LOAD_HANDLING.to_owned());
+        if factory::senses_load(attachment) {
+            fitted.push(capability::PAYLOAD_PRESENCE_DETECTION.to_owned());
+        }
+    }
+    for (medium, name) in [
+        (PioMedium::Rf, capability::PIO_RF),
+        (PioMedium::Ir, capability::PIO_IR),
+    ] {
+        if pio.is_some_and(|media| media.speaks(medium)) {
+            fitted.push(name.to_owned());
+        }
     }
     fitted
 }
@@ -431,7 +478,9 @@ async fn serve(
             transfer: process
                 .attachment_handles()
                 .first()
-                .map(probe_runtime::attachment_runtime::AttachmentRuntimeHandle::shared_snapshot),
+                .map(probe_runtime::AttachmentRuntimeHandle::ends),
+            senses_load: fleet.senses_load,
+            port: fleet.port,
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",

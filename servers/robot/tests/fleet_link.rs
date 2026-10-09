@@ -137,6 +137,10 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
     assert!(state.handover.wall_clock_ms.is_some());
     assert!(state.handover.utc_offset_s.is_some());
     assert!(state.handover.layout_active.is_some(), "reported, if empty");
+    assert_eq!(
+        state.load, None,
+        "a lift senses no load, so none is reported"
+    );
 
     let first = TaskSpec::new(Uuid::new_v4(), "navigate");
     assert_eq!(

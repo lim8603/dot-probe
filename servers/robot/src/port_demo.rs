@@ -1,18 +1,15 @@
 //! `robot-serve --port-demo`: the robot runs one equipment handshake against
 //! simulated equipment, start to end, and says how it ended.
 //!
-//! The step is the one a dispatch would carry. The world holds just its port, with
-//! the payload where the task expects it: on the equipment for a pick, on the robot
-//! for a drop. With one robot and no world geometry, the robot faces its port from
-//! the start.
+//! The step is the one a dispatch would carry, and the robot works at it as a
+//! simulated robot in serve mode does ([`SimulatedEquipment`]): with one robot and
+//! no world geometry, it faces its port from the start.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use probe_device::PioCapability;
 use probe_device_pio_virtual::VirtualPio;
-use probe_device_pio_virtual::world::{EquipmentWorld, Facing, PortSpec};
-use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
+use probe_fleet_interface::equipment::EquipmentStep;
 use probe_handshake::Scenario;
 use probe_robot::RobotRunState;
 use probe_runtime::RobotProcess;
@@ -22,6 +19,7 @@ use probe_runtime::pio_binding::PioHandle;
 
 use crate::factory::TransferPeer;
 use crate::port_work::{self, DockingModel, Robot};
+use crate::sim_equipment::SimulatedEquipment;
 
 /// Reads of contact the virtual PIO module needs before a radio peer is heard.
 const PAIRING_READS: u32 = 2;
@@ -32,7 +30,7 @@ const START_UP: Duration = Duration::from_secs(30);
 pub struct PortDemo {
     step: EquipmentStep,
     pio: PioHandle,
-    facing: Facing,
+    equipment: SimulatedEquipment,
 }
 
 impl PortDemo {
@@ -51,32 +49,15 @@ impl PortDemo {
         let step: EquipmentStep =
             serde_json::from_str(step_json).map_err(|e| format!("the step: {e}"))?;
         let scenario: Scenario = equipment.parse()?;
-        let protocol = step
-            .protocol
-            .clone()
-            .ok_or("the step runs no handshake: it carries no protocol")?;
-        let world = Arc::new(
-            EquipmentWorld::new([PortSpec {
-                id: step.port.clone(),
-                protocol,
-                comm_id: step.comm_id.clone(),
-                material: step.direction == TransferDirection::Receive,
-            }])
-            .map_err(|e| e.to_string())?,
-        );
-        world.set_scenario(&step.port, scenario);
-        let robot = world.robot();
-        let facing = robot.facing();
-        if !facing.face(Some(&step.port)) {
-            return Err(format!("the world has no port {:?}", step.port));
-        }
+        let equipment = SimulatedEquipment::new(scenario);
+        equipment.set_up(&step)?;
         let pio = process
             .attach_pio(
                 VirtualPio::new(
                     "pio",
                     PioCapability::IR | PioCapability::RF,
                     PAIRING_READS,
-                    robot,
+                    equipment.responder(),
                 ),
                 DeviceTaskConfig {
                     device_id: "pio".into(),
@@ -86,14 +67,17 @@ impl PortDemo {
                 },
             )
             .map_err(|e| e.to_string())?;
-        Ok(Self { step, pio, facing })
+        Ok(Self {
+            step,
+            pio,
+            equipment,
+        })
     }
 
     /// Where the robot's virtual conveyor moves its payload: the port it faces.
     #[must_use]
     pub fn transfer_peer(&self) -> TransferPeer {
-        let facing = self.facing.clone();
-        Box::new(move || facing.material())
+        self.equipment.transfer_peer()
     }
 
     /// Starts the robot up, runs the handshake to its end and returns how it ended,
@@ -115,11 +99,11 @@ impl PortDemo {
             .await
             .map_err(|_| format!("the robot did not start up in {}s", START_UP.as_secs()))?
             .map_err(|e| e.to_string())?;
-        let robot = Robot {
-            control: &process.async_handle,
-            pio: &mut self.pio,
-            transfer: process.attachment_handles().first(),
-        };
+        let transfer = process
+            .attachment_handles()
+            .first()
+            .map(probe_runtime::AttachmentRuntimeHandle::ends);
+        let robot = Robot::of(&process.async_handle, &mut self.pio, transfer.as_ref());
         let ended = port_work::run(robot, &self.step, model).await?;
         let loaded = process
             .attachment_handles()

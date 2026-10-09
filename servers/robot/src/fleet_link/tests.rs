@@ -12,7 +12,8 @@ use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle,
 use uuid::Uuid;
 
 use super::{
-    CANCELLED, Dispatch, EMERGENCY_STOPPED, Handover, Identity, Link, Observed, Orders, RobotOrder,
+    CANCELLED, Dispatch, EMERGENCY_STOPPED, Handover, IN_HANDSHAKE, Identity, Link, Observed,
+    Orders, RobotOrder,
 };
 use crate::boot::Boot;
 
@@ -585,6 +586,67 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
         [RobotOrder::CancelTask, RobotOrder::Hold(false)]
     );
     assert_eq!(orders.ended.unwrap().error, CANCELLED);
+}
+
+#[test]
+fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let one = Uuid::parse_str(&task(1)).unwrap();
+    assert!(link.begin_handshake(one));
+
+    assert_eq!(
+        link.take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+            .unwrap_err(),
+        IN_HANDSHAKE
+    );
+    let orders = taken(link.take_init(&pb::InitRobot {
+        reclaim: vec![pb::ReclaimVerdict {
+            task_id: task(1),
+            action: pb::ReclaimAction::Cancel.into(),
+        }],
+        ..this_boot()
+    }));
+    assert_eq!(
+        (orders.robot.as_slice(), orders.ended),
+        (&[RobotOrder::Hold(false)][..], None),
+        "kept through a handover"
+    );
+    assert_eq!(state(&link).executing_task, task(1));
+
+    link.end_handshake(one);
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert_eq!(orders.robot, [RobotOrder::CancelTask]);
+    assert!(
+        !link.begin_handshake(one),
+        "no handshake for a task the robot left"
+    );
+}
+
+#[test]
+fn an_emergency_stop_ends_a_task_in_its_handshake() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let one = Uuid::parse_str(&task(1)).unwrap();
+    assert!(link.begin_handshake(one));
+
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
+        .unwrap();
+    assert_eq!(orders.robot, [RobotOrder::EmergencyStop]);
+    assert_eq!(orders.ended.unwrap().error, EMERGENCY_STOPPED);
+
+    // The handshake left running ends later; the next task is not taken for it.
+    link.take_dispatch(&navigate(&task(2), MISSION, &["A"], &on.0));
+    link.end_handshake(one);
+    assert!(
+        link.take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(2)))
+            .is_ok()
+    );
 }
 
 #[test]

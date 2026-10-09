@@ -11,6 +11,8 @@
 
 use std::fmt;
 
+use probe_device::PioCapability;
+use probe_fleet_interface::equipment::EquipmentStep;
 use probe_localization::{LocalizationPort, StubLocalization};
 use probe_navigation::{NavigationPort, StubNavigation};
 use probe_perception::{PerceptionPort, StubPerception};
@@ -21,6 +23,7 @@ use probe_runtime::config::{
     AlgoChoice, AttachmentSection, DeviceSection, ModelConfig, SimulationLevel,
 };
 use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
+use probe_runtime::pio_binding::PioHandle;
 
 /// Error assembling a plugin from config.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +107,10 @@ fn float_param(
 /// equipment the robot faces, if any.
 pub type TransferPeer =
     Box<dyn Fn() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> + Send + Sync>;
+
+/// What a simulated robot sets up from a task's step before its handshake: the
+/// equipment at the step's port.
+pub type PortSetUp = Box<dyn Fn(&EquipmentStep) -> Result<(), String> + Send + Sync>;
 
 // ── AlgoFactory ──────────────────────────────────────────────────────────
 
@@ -237,6 +244,8 @@ pub enum DeviceRole {
     Brake,
     /// The indicators: they show the robot's state and give the start warning.
     Indicator,
+    /// The PIO module: the robot's handshake with equipment runs through it.
+    Pio,
 }
 
 impl fmt::Display for DeviceRole {
@@ -248,6 +257,7 @@ impl fmt::Display for DeviceRole {
             Self::OperatingSwitch => "operating switch",
             Self::Brake => "brake",
             Self::Indicator => "indicator",
+            Self::Pio => "PIO module",
         })
     }
 }
@@ -262,8 +272,33 @@ pub fn takes_battery_from_device(config: &ModelConfig) -> bool {
     config.devices.iter().any(|d| d.kind == "virtual_battery")
 }
 
-/// Assembles every device of `config` and runs it in `process`, returning each one's
-/// role in declaration order.
+/// The devices of a model, running.
+pub struct Fitted {
+    /// Each device's role, in declaration order.
+    pub roles: Vec<DeviceRole>,
+    /// The PIO module, when the model fits one.
+    pub pio: Option<FittedPio>,
+}
+
+/// A PIO module, running.
+pub struct FittedPio {
+    /// The handshake's end of it.
+    pub handle: PioHandle,
+    /// The media it speaks.
+    pub media: PioCapability,
+    /// On a simulated robot, what puts the equipment of a task's port in front of
+    /// it.
+    pub set_up: Option<PortSetUp>,
+    /// On a simulated robot, where its transfer device moves a payload: the port
+    /// set up last.
+    pub transfer_peer: Option<TransferPeer>,
+}
+
+/// How often the PIO module reads its equipment, in ms: as often as the
+/// handshake runs.
+const PIO_CYCLE_MS: u64 = 20;
+
+/// Assembles every device of `config` and runs it in `process`.
 ///
 /// # Errors
 /// As [`attach_device`], and [`FactoryError::Incomplete`] when the model selects field
@@ -272,26 +307,130 @@ pub fn takes_battery_from_device(config: &ModelConfig) -> bool {
 pub fn attach_devices(
     process: &mut RobotProcess,
     config: &ModelConfig,
-) -> Result<Vec<DeviceRole>, FactoryError> {
+) -> Result<Fitted, FactoryError> {
     let mut roles = Vec::with_capacity(config.devices.len());
+    let mut pio = None;
     for device in &config.devices {
-        roles.push(attach_device(
-            process,
-            device,
-            DeviceTaskConfig {
-                device_id: device.id.clone(),
-                cycle_interval_ms: 50,
-                reconnect: ReconnectConfig::default(),
-                auto_connect: true,
-            },
-        )?);
+        let task = |cycle_interval_ms| DeviceTaskConfig {
+            device_id: device.id.clone(),
+            cycle_interval_ms,
+            reconnect: ReconnectConfig::default(),
+            auto_connect: true,
+        };
+        if device.kind == "virtual_pio" {
+            pio = Some(attach_pio(process, device, task(PIO_CYCLE_MS))?);
+            roles.push(DeviceRole::Pio);
+        } else {
+            roles.push(attach_device(process, device, task(50))?);
+        }
     }
     if config.safety_fields.is_some() && !roles.contains(&DeviceRole::ProtectiveStop) {
         return Err(FactoryError::Incomplete(
             "[safety_fields] needs a protective-stop device among [[devices]]",
         ));
     }
-    Ok(roles)
+    Ok(Fitted { roles, pio })
+}
+
+/// Assembles a virtual PIO module, `type = "virtual_pio"`, and runs it in
+/// `process`. It speaks the `media` listed (`"ir"`, `"rf"`; both when absent),
+/// hears a radio peer after `pairing_reads` reads in reach (2 when absent), and
+/// works at the port each task's step names, which behaves as `scenario` says
+/// (`"normal"` when absent, or `"stall:N"`, `"error:N"`, `"silent"`).
+///
+/// # Errors
+/// [`FactoryError::InvalidParam`] for a param it cannot read, and
+/// [`FactoryError::Attach`] when the process refuses a second PIO module.
+#[cfg(feature = "virtual")]
+fn attach_pio(
+    process: &mut RobotProcess,
+    section: &DeviceSection,
+    task: DeviceTaskConfig,
+) -> Result<FittedPio, FactoryError> {
+    let media = pio_media(section)?;
+    let scenario = match section.params.get("scenario") {
+        None => probe_handshake::Scenario::Normal,
+        Some(value) => value.as_str().and_then(|s| s.parse().ok()).ok_or_else(|| {
+            FactoryError::InvalidParam {
+                device: section.id.clone(),
+                key: "scenario",
+                expected: "normal, stall:N, error:N or silent",
+            }
+        })?,
+    };
+    let pairing_reads = int_param(section, "pairing_reads", 2, 0..=50)?;
+    let equipment = crate::sim_equipment::SimulatedEquipment::new(scenario);
+    let handle = process
+        .attach_pio(
+            probe_device_pio_virtual::VirtualPio::new(
+                section.id.clone(),
+                media,
+                u32::try_from(pairing_reads).unwrap_or(u32::MAX),
+                equipment.responder(),
+            ),
+            task,
+        )
+        .map_err(|e| FactoryError::Attach {
+            device: section.id.clone(),
+            reason: e.to_string(),
+        })?;
+    let transfer_peer = equipment.transfer_peer();
+    Ok(FittedPio {
+        handle,
+        media,
+        set_up: Some(Box::new(move |step| equipment.set_up(step))),
+        transfer_peer: Some(transfer_peer),
+    })
+}
+
+/// Stub when no virtual-device feature is compiled in.
+///
+/// # Errors
+/// Always [`FactoryError::FeatureDisabled`].
+#[cfg(not(feature = "virtual"))]
+fn attach_pio(
+    _process: &mut RobotProcess,
+    section: &DeviceSection,
+    _task: DeviceTaskConfig,
+) -> Result<FittedPio, FactoryError> {
+    Err(FactoryError::FeatureDisabled {
+        slot: "device",
+        kind: section.kind.clone(),
+        feature: "virtual",
+    })
+}
+
+/// The `media` param of a PIO module: both when absent.
+#[cfg(feature = "virtual")]
+fn pio_media(section: &DeviceSection) -> Result<PioCapability, FactoryError> {
+    let invalid = || FactoryError::InvalidParam {
+        device: section.id.clone(),
+        key: "media",
+        expected: "a list of \"ir\" and \"rf\"",
+    };
+    let Some(value) = section.params.get("media") else {
+        return Ok(PioCapability::IR | PioCapability::RF);
+    };
+    let mut media = PioCapability::empty();
+    for medium in value.as_array().ok_or_else(invalid)? {
+        media = media
+            | match medium.as_str() {
+                Some("ir") => PioCapability::IR,
+                Some("rf") => PioCapability::RF,
+                _ => return Err(invalid()),
+            };
+    }
+    if media == PioCapability::empty() {
+        return Err(invalid());
+    }
+    Ok(media)
+}
+
+/// Whether the transfer device `section` names has a load sensor of its own,
+/// which tells the fleet whether the robot carries a payload.
+#[must_use]
+pub fn senses_load(section: &AttachmentSection) -> bool {
+    section.kind == "virtual_conveyor"
 }
 
 /// Assembles the device `section` names and runs it in `process`, attached to the
@@ -691,7 +830,7 @@ situations = ["forward"]
             .expect("default model config parses");
         let mut process = spawn(&cfg);
         assert_eq!(
-            attach_devices(&mut process, &cfg).unwrap(),
+            attach_devices(&mut process, &cfg).unwrap().roles,
             vec![DeviceRole::Bms]
         );
         let att = cfg.attachment.expect("attachment section present");
@@ -709,7 +848,7 @@ situations = ["forward"]
         let cfg = model(&format!("{SWITCH}{BRAKE}{lamp}{warning}"), None);
         let mut process = spawn(&cfg);
         assert_eq!(
-            attach_devices(&mut process, &cfg).unwrap(),
+            attach_devices(&mut process, &cfg).unwrap().roles,
             vec![
                 DeviceRole::OperatingSwitch,
                 DeviceRole::Brake,
@@ -765,7 +904,7 @@ situations = ["forward"]
         let cfg = model(&format!("{SCANNER}{SWITCH}{BRAKE}"), Some("software"));
         let mut process = spawn(&cfg);
         assert_eq!(
-            attach_devices(&mut process, &cfg).unwrap(),
+            attach_devices(&mut process, &cfg).unwrap().roles,
             vec![
                 DeviceRole::ProtectiveStop,
                 DeviceRole::OperatingSwitch,
@@ -832,7 +971,7 @@ situations = ["forward"]
         assert!(takes_battery_from_device(&cfg));
         let mut process = spawn(&cfg);
         assert_eq!(
-            attach_devices(&mut process, &cfg).unwrap(),
+            attach_devices(&mut process, &cfg).unwrap().roles,
             vec![DeviceRole::Bms]
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -858,7 +997,7 @@ situations = ["forward"]
         let cfg = model(CONTACTOR, None);
         let mut process = spawn(&cfg);
         assert_eq!(
-            attach_devices(&mut process, &cfg).unwrap(),
+            attach_devices(&mut process, &cfg).unwrap().roles,
             vec![DeviceRole::Contactor]
         );
         // Silent for longer than its watch allows, it would be raised; a powered bank
@@ -909,7 +1048,7 @@ situations = ["forward"]
         let attach = |devices: &str, guard: Option<&str>| {
             let cfg = model(devices, guard);
             let mut process = spawn(&cfg);
-            attach_devices(&mut process, &cfg)
+            attach_devices(&mut process, &cfg).map(|fitted| fitted.roles)
         };
 
         assert!(matches!(

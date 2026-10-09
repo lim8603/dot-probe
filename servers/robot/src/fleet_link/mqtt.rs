@@ -18,6 +18,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
 use probe_fleet_interface::{PATH_DROPPED, PATH_FAILED, PATH_REFUSED};
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
@@ -27,14 +28,17 @@ use probe_fleet_interface_conduit::{
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
 use probe_runtime::ControlSender;
-use probe_runtime::attachment_runtime::SharedSnapshot;
+use probe_runtime::attachment_runtime::AttachmentEnds;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
+use probe_runtime::pio_binding::PioHandle;
 use prost::Message as _;
 use rumqttc::{AsyncClient, Event, Packet, QoS};
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
 
-use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder};
+use super::{Dispatch, HANDSHAKE_FAILED, Handover, Job, Link, Observed, Orders, RobotOrder};
+use crate::factory::PortSetUp;
+use crate::port_work::{self, DockingModel, Robot};
 
 /// How often the link looks for a change worth a state frame of its own.
 const CHANGE_POLL: Duration = Duration::from_millis(100);
@@ -112,9 +116,13 @@ pub struct RobotFeed {
     /// The runtime's events, for a task's path ending.
     pub events: broadcast::Receiver<RuntimeEvent>,
     pub control: ControlSender,
-    /// The transfer device's snapshot, whose load sensor the frame reports;
-    /// `None` on a robot without one.
-    pub transfer: Option<SharedSnapshot>,
+    /// The transfer device; `None` on a robot without one.
+    pub transfer: Option<AttachmentEnds>,
+    /// The transfer device has a load sensor, which the frame reports; without
+    /// one the robot's load goes unreported.
+    pub senses_load: bool,
+    /// How the robot works at equipment; `None` on a robot without a PIO module.
+    pub port: Option<PortTools>,
 }
 
 impl RobotFeed {
@@ -125,9 +133,49 @@ impl RobotFeed {
             pose: self.motion.borrow().pose,
             duty: *self.duty.borrow(),
             alarms: &alarms,
-            load: self.transfer.as_ref().map(|t| t.get().loaded),
+            load: self
+                .transfer
+                .as_ref()
+                .filter(|_| self.senses_load)
+                .map(|t| t.snapshot().loaded),
         };
         link.state(&seen, wall_ms())
+    }
+}
+
+/// How the robot works at equipment.
+pub struct PortTools {
+    /// The PIO module, held by one handshake at a time.
+    pub pio: tokio::sync::Mutex<PioHandle>,
+    /// How the robot docks.
+    pub docking: DockingModel,
+    /// On a simulated robot, puts the equipment of a task's port in front of it
+    /// before the handshake.
+    pub set_up: Option<PortSetUp>,
+}
+
+impl std::fmt::Debug for PortTools {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PortTools")
+            .field("docking", &self.docking)
+            .field("simulated", &self.set_up.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// How a task the robot carried out ended, when not done: the error and, when
+/// its handshake failed, how.
+struct Ending {
+    error: String,
+    handshake: Option<HandshakeFailure>,
+}
+
+impl Ending {
+    fn of(error: impl Into<String>) -> Self {
+        Self {
+            error: error.into(),
+            handshake: None,
+        }
     }
 }
 
@@ -278,14 +326,14 @@ impl Seat {
             tracing::info!("fleet link: took task {} ({})", job.task_id, msg.task_type);
             // Started here, in the order of what the fleet sends, so an interrupt
             // that follows reaches the runtime after the path it acts on.
-            let started = if job.equipment.is_none() && !job.path.is_empty() {
+            let started = if job.path.is_empty() {
+                true
+            } else {
                 let start = ControlCommand::StartNavigation {
                     task_id: job.task_id,
                     waypoints: job.path.clone(),
                 };
                 self.feed.control.send(start).await.is_ok()
-            } else {
-                true
             };
             self.report();
             tokio::spawn(Arc::clone(self).run(*job, started));
@@ -316,33 +364,81 @@ impl Seat {
         self.send(interrupt_ack_topic(self.robot()), &ack).await;
     }
 
-    /// Carries task `job` out to its end, unless the fleet ends it first; its
-    /// path, if any, is `started` already.
+    /// Carries task `job` out to its end, unless the fleet ends it first: its
+    /// path, `started` already if any, then the handshake at its end.
     async fn run(self: Arc<Self>, job: Job, started: bool) {
         let task = job.task_id;
-        let ended = if !started {
-            Err(PATH_REFUSED)
-        } else if job.equipment.is_some() {
-            // The link takes equipment work only from a robot that announced a PIO
-            // module, and this one is not given one yet.
-            Err("equipment work needs the robot's PIO module")
+        let driven = if !started {
+            Err(Ending::of(PATH_REFUSED))
         } else if job.path.is_empty() {
             Ok(())
         } else {
-            self.watch_drive(task).await
+            self.watch_drive(task).await.map_err(Ending::of)
+        };
+        let ended = match (driven, &job.equipment) {
+            (Ok(()), Some(step)) => self.work_at_port(task, step).await,
+            (driven, _) => driven,
         };
         match ended {
             Ok(()) => {
                 self.link().completed(task);
                 self.report();
             }
-            Err(error) => {
-                let ended = self.link().failed(task, error, None);
+            Err(ending) => {
+                let ended = self
+                    .link()
+                    .failed(task, &ending.error, ending.handshake.as_ref());
                 if let Some(ended) = ended {
                     self.report();
                     self.send(event_topic(self.robot()), &ended).await;
                 }
             }
+        }
+    }
+
+    /// Runs the handshake `step` asks for at the end of task `task`'s path.
+    /// Returns `Ok` without one when the fleet ended the task first.
+    async fn work_at_port(&self, task: Uuid, step: &EquipmentStep) -> Result<(), Ending> {
+        let Some(port) = &self.feed.port else {
+            // The link takes equipment work only from a robot with a PIO module.
+            return Err(Ending::of("equipment work needs the robot's PIO module"));
+        };
+        // Waits out a handshake an emergency stop left running; the task can
+        // still be cancelled meanwhile.
+        let mut pio = port.pio.lock().await;
+        if !self.link().begin_handshake(task) {
+            return Ok(());
+        }
+        let ended = self.handshake(port, &mut pio, step).await;
+        self.link().end_handshake(task);
+        ended
+    }
+
+    async fn handshake(
+        &self,
+        port: &PortTools,
+        pio: &mut PioHandle,
+        step: &EquipmentStep,
+    ) -> Result<(), Ending> {
+        if let Some(set_up) = &port.set_up {
+            set_up(step).map_err(Ending::of)?;
+        }
+        let robot = Robot {
+            control: self.feed.control.clone(),
+            motion: &self.feed.motion,
+            duty: &self.feed.duty,
+            events: self.feed.events.resubscribe(),
+            pio,
+            transfer: self.feed.transfer.as_ref(),
+        };
+        match port_work::run(robot, step, &port.docking).await {
+            Ok(Some(Ok(()))) => Ok(()),
+            Ok(Some(Err(failure))) => Err(Ending {
+                error: HANDSHAKE_FAILED.to_owned(),
+                handshake: Some(failure),
+            }),
+            Ok(None) => Err(Ending::of("equipment.protocol: none for the robot to run")),
+            Err(e) => Err(Ending::of(e)),
         }
     }
 

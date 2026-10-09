@@ -48,13 +48,14 @@ use probe_math::angle::delta_theta;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::types::{Attitude, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{RobotFaultState, RobotRunState, WorkStage};
-use probe_runtime::AsyncHandle;
-use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentRuntimeHandle};
+use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentEnds};
 use probe_runtime::control_runtime::RuntimeMode;
-use probe_runtime::control_thread::{ControlCommand, DutySample};
+use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle, PioHeard};
 use probe_runtime::teleop::AttachmentAction;
+use probe_runtime::{AsyncHandle, ControlSender};
 use probe_world::protocol::PinnedProtocol;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 /// How often the executor runs, in ms.
@@ -502,12 +503,38 @@ fn within(pose: Pose, goal: Pose, tolerance: Option<DockTolerance>) -> bool {
 
 /// The robot process's ends that a handshake drives.
 pub struct Robot<'a> {
-    /// The control side: paths, motion and duty.
-    pub control: &'a AsyncHandle,
+    /// Paths and stages of work.
+    pub control: ControlSender,
+    /// Where the robot stands.
+    pub motion: &'a watch::Receiver<MotionSample>,
+    /// What the robot's runtime is doing.
+    pub duty: &'a watch::Receiver<DutySample>,
+    /// The runtime's events, subscribed before the handshake begins.
+    pub events: broadcast::Receiver<RuntimeEvent>,
     /// The PIO module.
     pub pio: &'a mut PioHandle,
     /// The transfer device, if the robot has one.
-    pub transfer: Option<&'a AttachmentRuntimeHandle>,
+    pub transfer: Option<&'a AttachmentEnds>,
+}
+
+impl<'a> Robot<'a> {
+    /// The ends of the robot process behind `control`, with its PIO module and
+    /// transfer device.
+    #[must_use]
+    pub fn of(
+        control: &'a AsyncHandle,
+        pio: &'a mut PioHandle,
+        transfer: Option<&'a AttachmentEnds>,
+    ) -> Self {
+        Self {
+            control: control.sender(),
+            motion: &control.motion_rx,
+            duty: &control.duty_rx,
+            events: control.subscribe_events(),
+            pio,
+            transfer,
+        }
+    }
 }
 
 /// Runs the handshake `step` asks for on `robot`, from where the robot stands now,
@@ -520,17 +547,16 @@ pub struct Robot<'a> {
 /// # Errors
 /// Why the protocol cannot run; nothing has moved then.
 pub async fn run(
-    robot: Robot<'_>,
+    mut robot: Robot<'_>,
     step: &EquipmentStep,
     model: &DockingModel,
 ) -> Result<Option<Result<(), HandshakeFailure>>, String> {
     let started = tokio::time::Instant::now();
     let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let at = robot.control.motion_rx.borrow().pose;
+    let at = robot.motion.borrow().pose;
     let Some(mut work) = PortWork::start(step, at, model, now_ms())? else {
         return Ok(None);
     };
-    let mut events = robot.control.subscribe_events();
     let mut completed = Vec::new();
     let mut dropped = Vec::new();
     let mut stage = None;
@@ -541,7 +567,7 @@ pub async fn run(
         completed.clear();
         dropped.clear();
         loop {
-            match events.try_recv() {
+            match robot.events.try_recv() {
                 Ok(RuntimeEvent::NavigationCompleted { task_id }) => completed.push(task_id),
                 Ok(
                     RuntimeEvent::NavigationRefused { task_id }
@@ -555,11 +581,11 @@ pub async fn run(
             now_ms: now_ms(),
             pio: robot.pio.heard(),
             own_load: robot.transfer.map(|t| t.snapshot().loaded),
-            pose: robot.control.motion_rx.borrow().pose,
-            duty: *robot.control.duty_rx.borrow(),
+            pose: robot.motion.borrow().pose,
+            duty: *robot.duty.borrow(),
             completed: &completed,
             dropped: &dropped,
-            transfer_device: robot.transfer.map(AttachmentRuntimeHandle::mode),
+            transfer_device: robot.transfer.map(AttachmentEnds::mode),
         };
         let commands = work.cycle(&sensed);
         robot.pio.command(commands.pio);
