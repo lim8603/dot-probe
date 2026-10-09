@@ -179,14 +179,13 @@ async fn staging_reports_the_layer_inventory_without_persisting_anything() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM map_versions")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    // Rows are counted under a name of this run only: the other tests of this
+    // file publish versions at the same time.
+    let filename = format!("site-plan-{}.dxf", Uuid::new_v4());
 
-    let (status, body) = stage(&app, "site-plan.dxf", &drawing(None)).await;
+    let (status, body) = stage(&app, &filename, &drawing(None)).await;
     assert_eq!(status, StatusCode::CREATED, "{body:?}");
-    assert_eq!(body["source_filename"], "site-plan.dxf");
+    assert_eq!(body["source_filename"], filename.as_str());
     assert_eq!(body["source_format"], "DXF");
 
     let layers: Vec<&str> = body["layers"]
@@ -200,11 +199,13 @@ async fn staging_reports_the_layer_inventory_without_persisting_anything() {
     // An unclassified layer must be proposed as visible-only, never structure.
     assert_eq!(body["layers"][0]["suggested_semantic"], "drawing");
 
-    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM map_versions")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(before, after, "an abandoned wizard must leave no rows");
+    let kept: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM map_versions WHERE source_filename = $1")
+            .bind(&filename)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, 0, "an abandoned wizard must leave no rows");
 }
 
 #[tokio::test]
