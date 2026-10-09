@@ -294,6 +294,29 @@ fn a_precise_leg_that_reaches_its_end_off_its_line_or_heading_fails_instead_of_c
 }
 
 #[test]
+fn a_precise_leg_that_runs_past_its_end_fails_instead_of_completing() {
+    for model in [KinematicsModel::Differential, KinematicsModel::Mecanum] {
+        for end in [1.0, -1.0] {
+            for (past, missed) in [(0.10, true), (0.006, true), (0.004, false), (0.0, false)] {
+                let mut p = planner(model);
+                p.set_waypoints(vec![Waypoint::new(end, 0.0).with_leg(dock(0.0))]);
+                assert!(!p.advance_if_arrived(0.0, 0.0, 0.0), "aligned at the start");
+                let arrived = p.advance_if_arrived(end + end.signum() * past, 0.0, 0.0);
+                assert_eq!(
+                    (arrived, p.is_complete(), p.fault().map(|f| f.fault)),
+                    if missed {
+                        (false, false, Some(LegFault::Missed))
+                    } else {
+                        (true, true, None)
+                    },
+                    "{model:?} to {end}, {past} m past it"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_precise_leg_driven_backward_judges_its_end_the_same() {
     let mut p = planner(KinematicsModel::Differential);
     p.set_waypoints(vec![Waypoint::new(-1.0, 0.0).with_leg(dock(0.0))]);
