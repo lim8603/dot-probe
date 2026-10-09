@@ -1,0 +1,11 @@
+# REQ-051 Pulse `pulse/docking-motion` 뒷부분 — UTC 로그 큐 · 부팅 세대 · 로봇 레이아웃 저장소 · 경로 거절 즉시 보고
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청자 | Pulse(#266 마감 전달 · Master 경유). 메인 #268 이 작성 |
+| 범위 | `34f131fe..a54766a9` — 커밋 넷: `23414f8b` `robot-serve` 로그를 RFC 3339 UTC 로 · 한계 있는 큐 + 쓰기 전용 스레드(`servers/robot/src/log_queue.rs` · 큐 4096 줄 · 가득 차면 버리고 센다 · 끝날 때 2 초 비우기) · 기동 줄에 부팅 세대(부팅마다 새 UUID · `boot.rs`) · 현지 UTC 오프셋 · 런타임 경고가 처음으로 로그에 닿음 · `fbb9932c` 로봇 레이아웃 저장소(`layout_store.rs` · `probe_world::LayoutBundle` 을 해시 · 지도 · 판으로 검사해 받은 그대로 보관 · 관제의 `current` 는 쥔 태스크가 없을 때만 켬 · `next` 는 받아 둠 · 디스패치 경로를 켠 레이아웃으로 읽고 다른 레이아웃 · 레이아웃 없음 · 없는 노드면 거절 = `PathRefusal`) · `e9c69ae9` 런타임이 경로를 거절하면 `RuntimeEvent::NavigationRefused` 를 바로 내고 핸드셰이크가 1 초 대기(`DRIVE_TAKE_UP_MS`) 없이 그 주행을 실패로 끝냄(`port_work.rs`) · `a54766a9` IR 포트 끝까지 시험(주소 없이 바라봐서 수행 · 다른 로봇이 쥔 포트에서 시작한 둘째 로봇은 신호를 듣지 못하고 들어가지 않음) |
+| 렌즈 | Pulse 가 가장 의심하는 곳: **①** 로그 큐 — 실시간 스레드가 stdout 을 기다리지 않는가 · 줄마다 `Vec<u8>` 과 `tracing` 서식이 실시간 스레드에서 할당한다(TASK-195 `permit_alloc` 남은 예외 = 로그 하나와 같은 뜻인가) · 가득 찬 큐에서 버린 수가 다음 줄에 실리는가 · 끝날 때 비우기가 줄을 잃거나 2 초 넘게 막는 길 · 기동 실패 사유는 그대로 stderr **②** 레이아웃 저장소 — `current` 를 켜는 시점(쥔 태스크 0)과 디스패치 수용이 경합하는 길 · 켠 레이아웃이 바뀐 직후 옛 레이아웃으로 계획된 디스패치가 오는 순서 · 받은 꾸러미를 지우는 규칙(켬 · 원함 · 앞서 받음 밖) **③** 거절 즉시 보고 — 거절 · 주행 중 떨굼이 핸드셰이크의 다른 단계 시한과 겹칠 때 두 번 실패하거나 실패가 사라지는 길 **④** 바뀐 출력 형식 — 저장소 안에서 `robot-serve` 표준 출력을 읽던 곳(시험)을 모두 고쳤는가 |
+| 배경 | ADR-087(레이아웃 꾸러미 · D3 · D5) · ADR-088(관제 ↔ 로봇 인계 · D3 부팅 세대 · 시각) · ADR-078(실시간) · TASK-195 · REQ-049(바로 앞 Pulse 범위) · TASK-203 S1 계약(`3e6607b0` — 이 범위는 계약에 아직 연결하지 않았다 · 로봇 쪽 연결 = Pulse 다음 작업) |
+| 기준점 | 메인 #268 이 `a54766a9` 를 develop 에 merge 한 결과 — 범위 밖: merge 이전 develop 의 D1 변경(`height_mm` 등) |
+| 알려진 한계 | 꾸러미 내려받기 · 관제 연결은 계약 연결 때(TASK-203 · TASK-202 S3) · 거절 사유 셋은 아직 관제로 가지 않음(계약 연결 때). Pulse 게이트 = fmt · 워크스페이스 clippy `-D warnings` · `probe-robot` · `probe-runtime` · `probe-robot-server` · `probe-tests`. 메인 merge 게이트 = fmt · clippy 두 구성 · 로봇 서버 기능 끔 clippy · `cargo test --workspace`(`PROBE_REQUIRE_DB=1`) |
+| 재현 테스트 | 순서 · 경합이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `servers/robot/src/layout_store/tests.rs` · `servers/robot/src/port_work/tests.rs` · `servers/robot/tests/port_demo.rs` |

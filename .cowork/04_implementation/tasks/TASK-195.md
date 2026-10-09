@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#221) — P1~P4 Done · 리뷰 REQ-007** · 실물 PREEMPT_RT PC 는 Master 가 마련(P5 · P6 전제) |
+| 상태 | **In Progress — P1~P6 Done**(P1~P4 #221 · 리뷰 REQ-007 · P5 · P6 #240 ~ #249 · TPM = 장비마다 측정으로 판단 #249 Master) · **P7 장비 없이 되는 데까지 Done**(#250) · **남은 것 = P7 `ethercrab` 어댑터 + 실기 드릴**(트리거 = EtherCAT 장비 도착) · **P8 인증 자동화 · P9 설치 때 적용**(실물 PC · Pulse) |
 | 담당 | Forge + Sage |
 | Milestone | 미배정(MS-002 후속) |
 | Intent | INT-003 |
