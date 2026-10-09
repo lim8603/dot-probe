@@ -12,7 +12,8 @@
 //! - [`AttachmentProfile`] — the [`ControlProfile`] for an attachment model.
 //! - [`DirectActuator`] — the **device-binding seam**: maps the generic
 //!   [`AttachmentAction`] vocabulary onto a concrete attachment Port. One
-//!   adapter per category; [`LiftActuator`] is the reference implementation.
+//!   adapter per category; [`LiftActuator`] is the reference implementation and
+//!   [`ConveyorActuator`] drives a load / unload conveyor.
 //! - [`AttachmentRuntime`] — owns the actuator + a
 //!   [`ControlRuntime<AttachmentProfile>`], handles commands under a
 //!   [`TeleopInterlock`], and tracks lifecycle.
@@ -39,7 +40,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel as cbc;
-use probe_attachment::{AttachmentError, AttachmentState, AttachmentType, LiftMotion, LiftPort};
+use probe_attachment::{
+    AttachmentError, AttachmentState, AttachmentType, ConveyorMotion, ConveyorPort, LiftMotion,
+    LiftPort,
+};
 use probe_profile::{ControlProfile, ProfileFamily};
 
 use crate::control_runtime::{ControlRuntime, RuntimeMode};
@@ -179,6 +183,53 @@ impl<L: LiftPort + Send> DirectActuator for LiftActuator<L> {
     }
 }
 
+// ── ConveyorActuator ─────────────────────────────────────────────────────
+
+/// [`DirectActuator`] adapter over any [`ConveyorPort`].
+///
+/// A run forward loads and a run in reverse unloads; the conveyor stops itself once
+/// its load sensor reads what the run is for, so the runtime only starts it and,
+/// when told to, stops it.
+pub struct ConveyorActuator<C: ConveyorPort + Send> {
+    conveyor: C,
+}
+
+impl<C: ConveyorPort + Send> ConveyorActuator<C> {
+    /// Wraps `conveyor` as a Direct actuator.
+    pub fn new(conveyor: C) -> Self {
+        Self { conveyor }
+    }
+}
+
+impl<C: ConveyorPort + Send> DirectActuator for ConveyorActuator<C> {
+    fn attachment_type(&self) -> AttachmentType {
+        AttachmentType::Conveyor
+    }
+
+    fn state(&self) -> AttachmentState {
+        self.conveyor.state()
+    }
+
+    fn apply(&mut self, action: &AttachmentAction) -> Result<(), AttachmentError> {
+        match action {
+            AttachmentAction::ConveyorForward => self.conveyor.set_motion(ConveyorMotion::Forward),
+            AttachmentAction::ConveyorReverse => self.conveyor.set_motion(ConveyorMotion::Reverse),
+            _ => Err(AttachmentError::Unsupported),
+        }
+    }
+
+    fn cancel(&mut self) -> Result<(), AttachmentError> {
+        self.conveyor.cancel()
+    }
+
+    fn snapshot(&self) -> AttachmentSnapshot {
+        AttachmentSnapshot {
+            loaded: self.conveyor.is_loaded(),
+            ..AttachmentSnapshot::default()
+        }
+    }
+}
+
 // ── AttachmentCommand ────────────────────────────────────────────────────
 
 /// A command into an [`AttachmentRuntime`].
@@ -225,6 +276,19 @@ impl AttachmentRuntime {
         Self::new(
             AttachmentProfile::new(name, AttachmentType::Lift),
             Box::new(LiftActuator::new(lift)),
+        )
+    }
+
+    /// Convenience constructor: derives the [`AttachmentProfile`] name and
+    /// category from a [`ConveyorPort`], wrapping it in a [`ConveyorActuator`].
+    #[must_use]
+    pub fn conveyor<C: ConveyorPort + Send + 'static>(
+        name: impl Into<String>,
+        conveyor: C,
+    ) -> Self {
+        Self::new(
+            AttachmentProfile::new(name, AttachmentType::Conveyor),
+            Box::new(ConveyorActuator::new(conveyor)),
         )
     }
 
@@ -371,6 +435,48 @@ impl Default for SharedRuntimeMode {
     }
 }
 
+// ── SharedSnapshot ───────────────────────────────────────────────────────
+
+/// Lock-free [`AttachmentSnapshot`] published by the runtime task every cycle and
+/// read by its handle, so a reader outside the task, such as the handshake that
+/// waits for the carrier's load sensor, never takes a lock.
+#[derive(Debug, Clone, Default)]
+pub struct SharedSnapshot {
+    bits: Arc<AtomicU8>,
+}
+
+impl SharedSnapshot {
+    const AT_PORT_WITH_LOAD: u8 = 1 << 0;
+    const LOADED: u8 = 1 << 1;
+    const LIFT_UP_COMPLETE: u8 = 1 << 2;
+    const LIFT_DOWN_COMPLETE: u8 = 1 << 3;
+    const GRIPPED: u8 = 1 << 4;
+
+    /// Publish the latest snapshot (called by the runtime task).
+    pub fn set(&self, snapshot: AttachmentSnapshot) {
+        let bit = |on: bool, bit: u8| if on { bit } else { 0 };
+        let bits = bit(snapshot.at_port_with_load, Self::AT_PORT_WITH_LOAD)
+            | bit(snapshot.loaded, Self::LOADED)
+            | bit(snapshot.lift_up_complete, Self::LIFT_UP_COMPLETE)
+            | bit(snapshot.lift_down_complete, Self::LIFT_DOWN_COMPLETE)
+            | bit(snapshot.gripped, Self::GRIPPED);
+        self.bits.store(bits, Ordering::Release);
+    }
+
+    /// Read the latest snapshot (called by the handle).
+    #[must_use]
+    pub fn get(&self) -> AttachmentSnapshot {
+        let bits = self.bits.load(Ordering::Acquire);
+        AttachmentSnapshot {
+            at_port_with_load: bits & Self::AT_PORT_WITH_LOAD != 0,
+            loaded: bits & Self::LOADED != 0,
+            lift_up_complete: bits & Self::LIFT_UP_COMPLETE != 0,
+            lift_down_complete: bits & Self::LIFT_DOWN_COMPLETE != 0,
+            gripped: bits & Self::GRIPPED != 0,
+        }
+    }
+}
+
 // ── Config & handle ──────────────────────────────────────────────────────
 
 /// Configuration for an [`AttachmentRuntime`] task.
@@ -386,6 +492,7 @@ pub struct AttachmentRuntimeConfig {
 pub struct AttachmentRuntimeHandle {
     attachment_id: String,
     mode: SharedRuntimeMode,
+    snapshot: SharedSnapshot,
     heartbeat: Heartbeat,
     command_tx: cbc::Sender<AttachmentCommand>,
     join: Option<tokio::task::JoinHandle<()>>,
@@ -408,6 +515,19 @@ impl AttachmentRuntimeHandle {
     #[must_use]
     pub fn shared_mode(&self) -> SharedRuntimeMode {
         self.mode.clone()
+    }
+
+    /// The latest published interlock snapshot.
+    #[must_use]
+    pub fn snapshot(&self) -> AttachmentSnapshot {
+        self.snapshot.get()
+    }
+
+    /// The published snapshot itself, for a reader that outlives a borrow of this
+    /// handle.
+    #[must_use]
+    pub fn shared_snapshot(&self) -> SharedSnapshot {
+        self.snapshot.clone()
     }
 
     /// Heartbeat counter, advanced once per cycle.
@@ -491,21 +611,40 @@ pub fn spawn(
 ) -> AttachmentRuntimeHandle {
     let heartbeat = Heartbeat::new();
     let mode = SharedRuntimeMode::new();
+    let snapshot = SharedSnapshot::default();
+    snapshot.set(runtime.snapshot());
     let (command_tx, command_rx) = cbc::bounded::<AttachmentCommand>(64);
     let attachment_id = config.attachment_id.clone();
 
     let hb = heartbeat.clone();
-    let ms = mode.clone();
+    let published = Published {
+        mode: mode.clone(),
+        snapshot: snapshot.clone(),
+    };
     let join = tokio::spawn(attachment_loop(
-        runtime, interlock, config, command_rx, shutdown, hb, ms, robot,
+        runtime, interlock, config, command_rx, shutdown, hb, published, robot,
     ));
 
     AttachmentRuntimeHandle {
         attachment_id,
         mode,
+        snapshot,
         heartbeat,
         command_tx,
         join: Some(join),
+    }
+}
+
+/// What the runtime task publishes every cycle.
+struct Published {
+    mode: SharedRuntimeMode,
+    snapshot: SharedSnapshot,
+}
+
+impl Published {
+    fn publish(&self, runtime: &AttachmentRuntime) {
+        self.mode.set(runtime.mode());
+        self.snapshot.set(runtime.snapshot());
     }
 }
 
@@ -518,7 +657,7 @@ async fn attachment_loop(
     command_rx: cbc::Receiver<AttachmentCommand>,
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
-    mode: SharedRuntimeMode,
+    published: Published,
     robot: Option<RobotStop>,
 ) {
     let mut held_by_robot = false;
@@ -540,14 +679,14 @@ async fn attachment_loop(
             || command_rx.try_recv().ok(),
             &config.attachment_id,
         );
-        mode.set(runtime.mode());
+        published.publish(&runtime);
         heartbeat.beat();
         tokio::time::sleep(interval).await;
     }
 
     // Safe rest on shutdown.
     runtime.on_shutdown();
-    mode.set(runtime.mode());
+    published.publish(&runtime);
     tracing::info!(attachment = %config.attachment_id, "attachment runtime stopped");
 }
 
@@ -616,7 +755,7 @@ mod tests {
     use super::*;
     use crate::teleop::PermissiveInterlock;
     use crate::teleop_interlock::AttachmentInterlock;
-    use probe_attachment::{LiftCapability, StubLift};
+    use probe_attachment::{ConveyorCapability, LiftCapability, StubConveyor, StubLift};
 
     fn lift_runtime() -> AttachmentRuntime {
         AttachmentRuntime::lift("fork-1", StubLift::new("lift-1", LiftCapability::all()))
@@ -723,6 +862,118 @@ mod tests {
         assert_eq!(m.get(), RuntimeMode::Idle);
         m.set(RuntimeMode::Holding);
         assert_eq!(m.get(), RuntimeMode::Holding);
+    }
+
+    #[test]
+    fn conveyor_actions_run_the_port_and_its_load_sensor_feeds_the_snapshot() {
+        let mut conveyor = StubConveyor::new("conveyor-1", ConveyorCapability::LOAD_DETECTION);
+        conveyor.set_loaded(true);
+        let mut rt = AttachmentRuntime::conveyor("conveyor-1", conveyor);
+        assert_eq!(rt.attachment_type(), AttachmentType::Conveyor);
+        assert!(rt.snapshot().loaded);
+
+        for action in [
+            AttachmentAction::ConveyorForward,
+            AttachmentAction::ConveyorReverse,
+        ] {
+            rt.handle(&AttachmentCommand::Action(action), &PermissiveInterlock)
+                .unwrap();
+            assert_eq!(rt.mode(), RuntimeMode::Active);
+            rt.handle(&AttachmentCommand::Cancel, &PermissiveInterlock)
+                .unwrap();
+            assert_eq!(rt.mode(), RuntimeMode::Idle);
+        }
+        assert_eq!(
+            rt.handle(
+                &AttachmentCommand::Action(AttachmentAction::LiftUp),
+                &PermissiveInterlock,
+            )
+            .unwrap_err(),
+            AttachmentError::Unsupported
+        );
+    }
+
+    #[test]
+    fn shared_snapshot_carries_every_signal_on_its_own() {
+        let shared = SharedSnapshot::default();
+        assert_eq!(shared.get(), AttachmentSnapshot::default());
+        let one_each = [
+            AttachmentSnapshot {
+                at_port_with_load: true,
+                ..AttachmentSnapshot::default()
+            },
+            AttachmentSnapshot {
+                loaded: true,
+                ..AttachmentSnapshot::default()
+            },
+            AttachmentSnapshot {
+                lift_up_complete: true,
+                ..AttachmentSnapshot::default()
+            },
+            AttachmentSnapshot {
+                lift_down_complete: true,
+                ..AttachmentSnapshot::default()
+            },
+            AttachmentSnapshot {
+                gripped: true,
+                ..AttachmentSnapshot::default()
+            },
+        ];
+        for snapshot in one_each {
+            shared.set(snapshot);
+            assert_eq!(shared.get(), snapshot);
+        }
+    }
+
+    /// A load sensor the test flips while the runtime task runs.
+    struct LoadSensor(Arc<std::sync::atomic::AtomicBool>);
+
+    impl DirectActuator for LoadSensor {
+        fn attachment_type(&self) -> AttachmentType {
+            AttachmentType::Conveyor
+        }
+        fn state(&self) -> AttachmentState {
+            AttachmentState::Idle
+        }
+        fn apply(&mut self, _action: &AttachmentAction) -> Result<(), AttachmentError> {
+            Ok(())
+        }
+        fn cancel(&mut self) -> Result<(), AttachmentError> {
+            Ok(())
+        }
+        fn snapshot(&self) -> AttachmentSnapshot {
+            AttachmentSnapshot {
+                loaded: self.0.load(Ordering::Acquire),
+                ..AttachmentSnapshot::default()
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_handle_reads_the_snapshot_from_the_start_and_as_it_changes() {
+        let shutdown = ShutdownSignal::new();
+        let sensor = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let handle = spawn(
+            AttachmentRuntime::new(
+                AttachmentProfile::new("conveyor-1", AttachmentType::Conveyor),
+                Box::new(LoadSensor(Arc::clone(&sensor))),
+            ),
+            Box::new(PermissiveInterlock),
+            AttachmentRuntimeConfig {
+                attachment_id: "conveyor-1".into(),
+                cycle_interval_ms: 5,
+            },
+            shutdown.clone(),
+            None,
+        );
+        assert!(handle.snapshot().loaded, "published before the first cycle");
+
+        sensor.store(false, Ordering::Release);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!handle.snapshot().loaded, "published every cycle");
+
+        shutdown.trigger();
+        handle.join().await.unwrap();
     }
 
     #[tokio::test]

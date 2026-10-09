@@ -2813,6 +2813,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-attachment-conveyor-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-attachment",
+ "probe-device",
+]
+
+[[package]]
 name = "probe-attachment-lift-virtual"
 version = "0.1.0"
 dependencies = [
@@ -2895,6 +2903,10 @@ name = "probe-device-pio-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-handshake",
+ "probe-world",
+ "serde_json",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -3230,6 +3242,7 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "probe-attachment",
+ "probe-attachment-conveyor-virtual",
  "probe-attachment-lift-virtual",
  "probe-device",
  "probe-device-bms-virtual",
@@ -3237,15 +3250,20 @@ dependencies = [
  "probe-device-contactor-virtual",
  "probe-device-indicator-virtual",
  "probe-device-operating-switch-virtual",
+ "probe-device-pio-virtual",
  "probe-device-safety-scanner-virtual",
  "probe-fleet-interface",
+ "probe-handshake",
  "probe-localization",
  "probe-localization-reflector",
+ "probe-math",
  "probe-navigation",
  "probe-perception",
  "probe-proto",
  "probe-robot",
  "probe-runtime",
+ "probe-world",
+ "serde_json",
  "tokio",
  "toml",
  "tonic",

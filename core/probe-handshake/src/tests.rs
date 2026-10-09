@@ -1560,3 +1560,15 @@ fn a_retry_needs_the_equipments_material_role() {
     assert!(retried_after_a_failed_docking(&load, 0));
     assert!(!retried_after_a_failed_docking(&load, MAT));
 }
+
+#[test]
+fn an_equipment_scenario_reads_from_its_spec() {
+    assert_eq!("normal".parse(), Ok(Scenario::Normal));
+    assert_eq!("".parse(), Ok(Scenario::Normal));
+    assert_eq!(" silent ".parse(), Ok(Scenario::Silent));
+    assert_eq!("stall:3".parse(), Ok(Scenario::StallAt(3)));
+    assert_eq!("error:4".parse(), Ok(Scenario::ErrorAt(4)));
+    for bad in ["error", "error:x", "stall:-1", "jam:2", "loud"] {
+        assert!(bad.parse::<Scenario>().is_err(), "{bad}");
+    }
+}

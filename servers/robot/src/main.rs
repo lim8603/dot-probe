@@ -18,7 +18,9 @@
 //!
 //! The process stays up until the agent's `RequestStop` or an OS signal asks it to
 //! stop; both run the same sequence. `--demo` instead raises the lift once, prints the
-//! attachment mode for a moment and shuts down.
+//! attachment mode for a moment and shuts down. `--port-demo` runs one equipment
+//! handshake, a step as a dispatch carries it, against simulated equipment that
+//! behaves as `--equipment` says, prints how it ended and shuts down.
 //!
 //! Every device in the default model is virtual, so the binary
 //! boots with no hardware — the Simulation-First payoff: the *real* control,
@@ -27,10 +29,9 @@
 //! `models/virtual_default.toml` is used.
 //!
 //! ```text
-//! robot-serve [model.toml] [--demo]
+//! robot-serve [model.toml] [--demo | --port-demo <step.json> [--equipment <scenario>]]
 //! ```
 
-mod factory;
 mod managed;
 
 use std::net::SocketAddr;
@@ -47,6 +48,7 @@ use probe_runtime::{
 };
 
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
+use probe_robot_server::factory;
 
 /// Embedded default model — also the parse fixture for the factory tests.
 const DEFAULT_CONFIG: &str = include_str!("../models/virtual_default.toml");
@@ -94,26 +96,62 @@ async fn main() {
     }
 }
 
-/// `robot-serve [model.toml] [--demo]`: the model path, if any, and whether to demo.
-fn parse_args() -> Result<(Option<String>, bool), String> {
-    let mut demo = false;
+/// What `robot-serve` was asked to do.
+enum Mode {
+    /// Serve the agent until asked to stop.
+    Serve,
+    /// Raise the lift once and shut down.
+    Demo,
+    /// Run one equipment handshake against simulated equipment and shut down.
+    PortDemo {
+        /// Path to the step, as JSON.
+        step: String,
+        /// How the equipment behaves: `normal`, `stall:N`, `error:N` or `silent`.
+        equipment: String,
+    },
+}
+
+const USAGE: &str = "robot-serve [model.toml] [--demo | --port-demo <step.json> [--equipment <normal|stall:N|error:N|silent>]]";
+
+/// The model path, if any, and what to do.
+fn parse_args() -> Result<(Option<String>, Mode), String> {
+    let mut args = std::env::args().skip(1);
     let mut model_path = None;
-    for arg in std::env::args().skip(1) {
-        if arg == "--demo" {
-            demo = true;
-        } else if model_path.is_none() {
-            model_path = Some(arg);
-        } else {
-            return Err(format!(
-                "unexpected argument `{arg}` (robot-serve [model.toml] [--demo])"
-            ));
+    let mut mode = Mode::Serve;
+    let mut equipment = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--demo" => mode = Mode::Demo,
+            "--port-demo" => {
+                let step = args
+                    .next()
+                    .ok_or(format!("--port-demo needs a step ({USAGE})"))?;
+                mode = Mode::PortDemo {
+                    step,
+                    equipment: String::new(),
+                };
+            }
+            "--equipment" => {
+                equipment = Some(
+                    args.next()
+                        .ok_or(format!("--equipment needs a scenario ({USAGE})"))?,
+                );
+            }
+            _ if model_path.is_none() => model_path = Some(arg),
+            _ => return Err(format!("unexpected argument `{arg}` ({USAGE})")),
         }
     }
-    Ok((model_path, demo))
+    if let Some(scenario) = equipment {
+        let Mode::PortDemo { equipment, .. } = &mut mode else {
+            return Err(format!("--equipment goes with --port-demo ({USAGE})"));
+        };
+        *equipment = scenario;
+    }
+    Ok((model_path, mode))
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let (model_path, demo) = parse_args()?;
+    let (model_path, mode) = parse_args()?;
 
     // ── 1. Load the model config (path, else embedded default) ──
     let toml = match model_path {
@@ -132,8 +170,83 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!("[robot-server] realtime: {realtime}");
 
     // Read before any thread starts, so a bad address fails the start cleanly.
-    let peer = if demo { None } else { Some(peer_addr()?) };
+    let peer = match mode {
+        Mode::Serve => Some(peer_addr()?),
+        Mode::Demo | Mode::PortDemo { .. } => None,
+    };
+    let step_json = match &mode {
+        Mode::PortDemo { step, .. } => Some(std::fs::read_to_string(step)?),
+        Mode::Serve | Mode::Demo => None,
+    };
+    let dock_tolerance = config.dock_tolerance()?;
 
+    let (mut process, alarm_table) = spawn_robot(&config)?;
+
+    // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──
+    let roles = factory::attach_devices(&mut process, &config)?;
+    for (device, role) in config.devices.iter().zip(roles) {
+        println!(
+            "[robot-server] device '{}' ({}) attached: {role}",
+            device.id, device.kind
+        );
+    }
+
+    // ── 4b. --port-demo: simulated equipment the PIO module and the conveyor reach ──
+    #[cfg(feature = "virtual")]
+    let port_demo = match (&mode, &step_json) {
+        (Mode::PortDemo { equipment, .. }, Some(step)) => Some(
+            probe_robot_server::port_demo::PortDemo::set_up(&mut process, step, equipment)?,
+        ),
+        _ => None,
+    };
+    #[cfg(not(feature = "virtual"))]
+    if step_json.is_some() {
+        return Err("--port-demo needs the virtual feature".into());
+    }
+
+    // ── 5. AttachmentFactory: attach the Direct-Control sub-runtime ──
+    if let Some(att) = &config.attachment {
+        #[cfg(feature = "virtual")]
+        let transfer_peer = port_demo
+            .as_ref()
+            .map(probe_robot_server::port_demo::PortDemo::transfer_peer);
+        #[cfg(not(feature = "virtual"))]
+        let transfer_peer = None;
+        let runtime = factory::build_attachment(att, transfer_peer)?;
+        process.attach_attachment_runtime(
+            runtime,
+            Box::new(PermissiveInterlock),
+            AttachmentRuntimeConfig {
+                attachment_id: att.id.clone(),
+                cycle_interval_ms: 20,
+            },
+        );
+        println!(
+            "[robot-server] attachment '{}' ({}) attached",
+            att.id, att.kind
+        );
+    }
+
+    #[cfg(feature = "virtual")]
+    if let Some(port_demo) = port_demo {
+        let ended = port_demo.run(&process, dock_tolerance).await;
+        process.shutdown().await?;
+        println!("[robot-server] port work: {}", ended?);
+        return Ok(());
+    }
+    #[cfg(not(feature = "virtual"))]
+    let _ = dock_tolerance;
+    match peer {
+        Some(peer) => serve(process, peer, alarm_table).await,
+        None => demo_run(process).await,
+    }
+}
+
+/// Assembles the model's algorithm strategies and spawns the robot process on them;
+/// returns it with the alarm table it grades by.
+fn spawn_robot(
+    config: &ModelConfig,
+) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
     // ── 2. AlgoFactory: assemble the algorithm strategies ──
     let localization = factory::localization_for(
         &config.algorithms.localization,
@@ -168,42 +281,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(field_sets) = field_sets {
         process_config = process_config.with_field_sets(field_sets);
     }
-    if factory::takes_battery_from_device(&config) {
+    if factory::takes_battery_from_device(config) {
         process_config = process_config.with_battery_from_device();
     }
     process_config = process_config.with_start_warning(start_warning);
-    let mut process = RobotProcess::spawn(process_config, localization, navigation, perception);
-
-    // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──
-    let roles = factory::attach_devices(&mut process, &config)?;
-    for (device, role) in config.devices.iter().zip(roles) {
-        println!(
-            "[robot-server] device '{}' ({}) attached: {role}",
-            device.id, device.kind
-        );
-    }
-
-    // ── 5. AttachmentFactory: attach the Direct-Control sub-runtime ──
-    if let Some(att) = &config.attachment {
-        let runtime = factory::build_attachment(att)?;
-        process.attach_attachment_runtime(
-            runtime,
-            Box::new(PermissiveInterlock),
-            AttachmentRuntimeConfig {
-                attachment_id: att.id.clone(),
-                cycle_interval_ms: 20,
-            },
-        );
-        println!(
-            "[robot-server] attachment '{}' ({}) attached",
-            att.id, att.kind
-        );
-    }
-
-    match peer {
-        Some(peer) => serve(process, peer, alarm_table).await,
-        None => demo_run(process).await,
-    }
+    let process = RobotProcess::spawn(process_config, localization, navigation, perception);
+    Ok((process, alarm_table))
 }
 
 /// Opens the agent's lower axis, initializes the robot and runs until `RequestStop` or

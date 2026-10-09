@@ -1,0 +1,339 @@
+//! Whole handshakes run by the robot's executor through a virtual PIO module against
+//! the world's ports, on the standard protocols as the Solution seeds them.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use probe_device::{Connectable, DeviceDriver, PioAddress, PioCapability, PioPeer, PioPort};
+use probe_handshake::{
+    Cause, Direction, Event, Executor, Failure, Inputs, Payload, Phase, Plan, Progress, Report,
+    Scenario, TransferCommand,
+};
+use probe_world::protocol::{PinnedProtocol, ProtocolBody};
+
+use super::{EquipmentWorld, PortSpec, STALE_READS, WorldError, WorldPio};
+use crate::{PioResponder, VirtualPio};
+
+const CYCLE_MS: u64 = 20;
+/// Longer than any standard protocol's run, retries and all.
+const GIVE_UP_MS: u64 = 600_000;
+
+/// Transfer, load and bidirectional, as seeded.
+fn seeded_bodies() -> [ProtocolBody; 3] {
+    const SEED: &str = include_str!(
+        "../../../../../../servers/solution/migrations/0099_standard_protocols_v2.sql"
+    );
+    let bodies: Vec<ProtocolBody> = SEED
+        .split("$j$")
+        .skip(1)
+        .step_by(2)
+        .map(|json| serde_json::from_str(json).unwrap())
+        .collect();
+    bodies.try_into().unwrap()
+}
+
+fn protocol(body: ProtocolBody, medium: &str) -> PinnedProtocol {
+    PinnedProtocol::new("p-1".into(), 2, medium.into(), false, body)
+}
+
+fn radio(id: &str, body: ProtocolBody, address: &str, material: bool) -> PortSpec {
+    PortSpec {
+        id: id.into(),
+        protocol: protocol(body, "RF"),
+        comm_id: Some(address.into()),
+        material,
+    }
+}
+
+fn infrared(id: &str, body: ProtocolBody, material: bool) -> PortSpec {
+    PortSpec {
+        id: id.into(),
+        protocol: protocol(body, "IR"),
+        comm_id: None,
+        material,
+    }
+}
+
+fn rf(address: &str) -> PioPeer {
+    PioPeer::rf(PioAddress::new(address.as_bytes()).unwrap()).unwrap()
+}
+
+/// The robot's plan for `spec`, moving the payload `direction`.
+fn plan(spec: &PortSpec, direction: Direction) -> Plan {
+    Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), direction, 0).unwrap()
+}
+
+fn module(robot: WorldPio) -> VirtualPio<WorldPio> {
+    let mut pio = VirtualPio::new("pio", PioCapability::IR | PioCapability::RF, 2, robot);
+    pio.connect(Duration::ZERO).unwrap();
+    pio
+}
+
+/// Runs `plan` to its end with the robot's module `pio`: the module writes and reads
+/// once a cycle, a drive takes two cycles, and the transfer device moves the payload
+/// between the robot (`loaded`) and the port (`material`) in four. Returns how it
+/// ended.
+fn run(
+    pio: &mut VirtualPio<WorldPio>,
+    loaded: &mut bool,
+    material: &AtomicBool,
+    plan: Plan,
+) -> Result<(), Failure> {
+    let mut executor = Executor::new(plan, 0).unwrap();
+    let mut events = Vec::new();
+    let (mut drive, mut transfer): (Option<Report>, Option<Report>) = (None, None);
+    // (order id, cycles left)
+    let mut driving: Option<(u32, u32)> = None;
+    let mut moving: Option<(u32, u32)> = None;
+    let mut now = 0;
+    while now < GIVE_UP_MS {
+        pio.write().unwrap();
+        pio.read().unwrap();
+        let inputs = Inputs {
+            now_ms: now,
+            pio: pio.latest_sample(),
+            own_load: Some(*loaded),
+            drive,
+            transfer,
+            emergency_stop: false,
+        };
+        let out = executor.step(&inputs, &mut events);
+        if let Some(result) = events.iter().find_map(|e| match e {
+            Event::Finished(result) => Some(*result),
+            _ => None,
+        }) {
+            return result;
+        }
+        pio.select_peer(out.peer).unwrap();
+        pio.set_outputs(out.lines);
+        if let Some(order) = out.drive
+            && drive.is_none_or(|r| r.id != order.id)
+        {
+            driving = Some((order.id, 2));
+            drive = Some(Report {
+                id: order.id,
+                progress: Progress::Running,
+            });
+        }
+        if let Some(order) = out.transfer
+            && transfer.is_none_or(|r| r.id != order.id)
+        {
+            let run = order.kind == TransferCommand::Run;
+            moving = run.then_some((order.id, 4));
+            transfer = Some(Report {
+                id: order.id,
+                progress: if run {
+                    Progress::Running
+                } else {
+                    Progress::Done
+                },
+            });
+        }
+        if let Some((id, left)) = driving {
+            driving = left.checked_sub(1).map(|left| (id, left));
+            if left == 0 {
+                drive = Some(Report {
+                    id,
+                    progress: Progress::Done,
+                });
+            }
+        }
+        if let Some((id, left)) = moving {
+            if left == 2 {
+                *loaded = !*loaded;
+                material.store(!material.load(Ordering::Acquire), Ordering::Release);
+            }
+            moving = left.checked_sub(1).map(|left| (id, left));
+            if left == 0 {
+                transfer = Some(Report {
+                    id,
+                    progress: Progress::Done,
+                });
+            }
+        }
+        now += CYCLE_MS;
+    }
+    panic!("the handshake did not end in {GIVE_UP_MS} ms");
+}
+
+#[test]
+fn a_robot_takes_the_payload_a_radio_port_holds() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = radio("A1", transfer, "STK02A", true);
+    let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+    let material = world.material("A1").unwrap();
+    let mut loaded = false;
+
+    let result = run(
+        &mut module(world.robot()),
+        &mut loaded,
+        &material,
+        plan(&spec, Direction::Receive),
+    );
+
+    assert_eq!(result, Ok(()));
+    assert!(loaded);
+    assert!(!material.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_payload_one_robot_leaves_at_a_port_is_there_for_the_next() {
+    let [_, _, both] = seeded_bodies();
+    let spec = radio("B1", both, "STK02B", false);
+    let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+    let material = world.material("B1").unwrap();
+    let (mut first, mut second) = (module(world.robot()), module(world.robot()));
+    let (mut first_loaded, mut second_loaded) = (true, false);
+
+    let dropped = run(
+        &mut first,
+        &mut first_loaded,
+        &material,
+        plan(&spec, Direction::Deliver),
+    );
+    let picked = run(
+        &mut second,
+        &mut second_loaded,
+        &material,
+        plan(&spec, Direction::Receive),
+    );
+
+    assert_eq!((dropped, picked), (Ok(()), Ok(())));
+    assert!(!first_loaded);
+    assert!(second_loaded);
+    assert!(!material.load(Ordering::Acquire));
+}
+
+#[test]
+fn an_infrared_port_answers_only_the_robot_facing_it() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = infrared("C1", transfer.clone(), true);
+    let world =
+        Arc::new(EquipmentWorld::new([spec.clone(), infrared("C2", transfer, true)]).unwrap());
+    let mut robot = world.robot();
+    let facing = robot.facing();
+
+    assert!(!robot.respond(&PioPeer::ir(), 0).reachable, "faces nothing");
+    assert!(facing.face(Some("C1")));
+    assert!(robot.respond(&PioPeer::ir(), 0).reachable);
+    assert!(!facing.face(Some("nowhere")));
+    assert!(!robot.respond(&PioPeer::ir(), 0).reachable);
+
+    assert!(facing.face(Some("C1")));
+    let material = world.material("C1").unwrap();
+    let mut loaded = false;
+    let result = run(
+        &mut module(robot),
+        &mut loaded,
+        &material,
+        plan(&spec, Direction::Receive),
+    );
+    assert_eq!(result, Ok(()));
+    assert!(loaded);
+    assert!(
+        world.material("C2").unwrap().load(Ordering::Acquire),
+        "the port not faced keeps its payload"
+    );
+}
+
+#[test]
+fn a_radio_peer_reaches_the_port_on_its_address_only() {
+    let [transfer, _, _] = seeded_bodies();
+    let world =
+        Arc::new(EquipmentWorld::new([radio("A1", transfer.clone(), "STK02A", true)]).unwrap());
+    let mut robot = world.robot();
+    assert!(robot.respond(&rf("STK02A"), 0).reachable);
+    assert!(!robot.respond(&rf("STK99Z"), 0).reachable);
+    assert!(robot.facing().face(Some("A1")));
+    assert!(
+        !robot.respond(&PioPeer::ir(), 0).reachable,
+        "a radio port is not an infrared peer, even faced"
+    );
+}
+
+#[test]
+fn a_port_talks_to_one_robot_at_a_time_and_lets_a_silent_holder_go() {
+    let [transfer, _, _] = seeded_bodies();
+    let world = Arc::new(EquipmentWorld::new([radio("A1", transfer, "STK02A", true)]).unwrap());
+    let (mut holder, mut other) = (world.robot(), world.robot());
+    let peer = rf("STK02A");
+
+    assert!(
+        holder.respond(&peer, 0b10).reachable,
+        "raising its lines holds the port"
+    );
+    for read in 0..STALE_READS {
+        assert!(!other.respond(&peer, 0).reachable, "read {read}");
+    }
+    assert!(
+        other.respond(&peer, 0).reachable,
+        "the silent holder is let go"
+    );
+
+    assert!(other.respond(&peer, 0b10).reachable);
+    assert!(
+        !holder.respond(&peer, 0b10).reachable,
+        "now held by the other"
+    );
+    assert!(
+        other.respond(&peer, 0).reachable,
+        "dropping its lines lets go"
+    );
+    assert!(holder.respond(&peer, 0b10).reachable);
+}
+
+#[test]
+fn a_port_set_to_raise_its_error_fails_the_handshake_with_the_payload_still_on_it() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = radio("A1", transfer, "STK02A", true);
+    let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+    assert!(world.set_scenario("A1", Scenario::ErrorAt(4)));
+    assert!(!world.set_scenario("nowhere", Scenario::Silent));
+    let material = world.material("A1").unwrap();
+    let mut loaded = false;
+
+    let result = run(
+        &mut module(world.robot()),
+        &mut loaded,
+        &material,
+        plan(&spec, Direction::Receive),
+    );
+
+    let failure = result.unwrap_err();
+    assert_eq!(
+        (failure.phase, failure.cause, failure.payload),
+        (Phase::Before, Cause::Interlock, Payload::Equipment)
+    );
+    assert!(material.load(Ordering::Acquire));
+    assert!(!loaded);
+}
+
+#[test]
+fn a_world_refuses_a_repeated_port_or_a_shared_radio_address() {
+    let [transfer, load, _] = seeded_bodies();
+    assert_eq!(
+        EquipmentWorld::new([
+            radio("A1", transfer.clone(), "STK02A", true),
+            radio("A1", load.clone(), "STK02B", false),
+        ])
+        .unwrap_err(),
+        WorldError::DuplicatePort("A1".into())
+    );
+    assert_eq!(
+        EquipmentWorld::new([
+            radio("A1", transfer.clone(), "STK02A", true),
+            radio("A2", load, "STK02A", false),
+        ])
+        .unwrap_err(),
+        WorldError::SharedAddress("A1".into(), "A2".into())
+    );
+    assert!(
+        EquipmentWorld::new([
+            infrared("C1", transfer.clone(), true),
+            infrared("C2", transfer, true)
+        ])
+        .is_ok(),
+        "infrared ports carry no address to share"
+    );
+}

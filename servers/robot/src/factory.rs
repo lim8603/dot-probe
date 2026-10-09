@@ -100,6 +100,11 @@ fn float_param(
         .unwrap_or(default)
 }
 
+/// Where a virtual transfer device moves its payload: the material flag of the
+/// equipment the robot faces, if any.
+pub type TransferPeer =
+    Box<dyn Fn() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> + Send + Sync>;
+
 // ── AlgoFactory ──────────────────────────────────────────────────────────
 
 /// The localization a model runs: the simulated one for a robot simulated down to its
@@ -483,7 +488,12 @@ fn switch_position(section: &DeviceSection) -> Result<probe_device::SwitchPositi
 ///
 /// # Errors
 /// [`FactoryError`] if the selector is unknown or its feature is disabled.
-pub fn build_attachment(section: &AttachmentSection) -> Result<AttachmentRuntime, FactoryError> {
+pub fn build_attachment(
+    section: &AttachmentSection,
+    transfer_peer: Option<TransferPeer>,
+) -> Result<AttachmentRuntime, FactoryError> {
+    #[cfg(not(feature = "virtual"))]
+    drop(transfer_peer);
     match section.kind.as_str() {
         #[cfg(feature = "virtual")]
         "virtual_lift" => {
@@ -494,10 +504,43 @@ pub fn build_attachment(section: &AttachmentSection) -> Result<AttachmentRuntime
                 probe_attachment_lift_virtual::VirtualLift::new(section.id.clone(), rate, up),
             ))
         }
+        #[cfg(feature = "virtual")]
+        "virtual_conveyor" => {
+            let invalid = |key, expected| FactoryError::InvalidParam {
+                device: section.id.clone(),
+                key,
+                expected,
+            };
+            let transfer_ms = match section.params.get("transfer_ms") {
+                None => 2_000,
+                Some(value) => value
+                    .as_integer()
+                    .and_then(|ms| u64::try_from(ms).ok())
+                    .filter(|ms| (1..=600_000).contains(ms))
+                    .ok_or_else(|| {
+                        invalid("transfer_ms", "a whole number of ms from 1 to 600000")
+                    })?,
+            };
+            let loaded = match section.params.get("loaded") {
+                None => false,
+                Some(value) => value
+                    .as_bool()
+                    .ok_or_else(|| invalid("loaded", "true or false"))?,
+            };
+            Ok(AttachmentRuntime::conveyor(
+                section.id.clone(),
+                probe_attachment_conveyor_virtual::VirtualConveyor::new(
+                    section.id.clone(),
+                    transfer_ms,
+                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(loaded)),
+                    transfer_peer.unwrap_or_else(|| Box::new(|| None)),
+                ),
+            ))
+        }
         #[cfg(not(feature = "virtual"))]
-        "virtual_lift" => Err(FactoryError::FeatureDisabled {
+        "virtual_lift" | "virtual_conveyor" => Err(FactoryError::FeatureDisabled {
             slot: "attachment",
-            kind: "virtual_lift".to_string(),
+            kind: section.kind.clone(),
             feature: "virtual",
         }),
         other => Err(FactoryError::UnknownKind {
@@ -648,7 +691,7 @@ situations = ["forward"]
             vec![DeviceRole::Bms]
         );
         let att = cfg.attachment.expect("attachment section present");
-        let rt = build_attachment(&att).unwrap();
+        let rt = build_attachment(&att, None).unwrap();
         assert_eq!(rt.attachment_type(), probe_attachment::AttachmentType::Lift);
     }
 
