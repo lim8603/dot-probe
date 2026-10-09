@@ -266,6 +266,42 @@ fn dock(heading: f64) -> Leg {
     }
 }
 
+#[test]
+fn a_precise_leg_that_reaches_its_end_off_its_line_or_heading_fails_instead_of_completing() {
+    for model in [KinematicsModel::Differential, KinematicsModel::Mecanum] {
+        for (y, theta, missed) in [
+            (0.1, 0.2, true),
+            (0.0, 0.2, true),
+            (0.1, 0.0, true),
+            (0.004, 0.005, false),
+            (-0.004, -0.005, false),
+        ] {
+            let mut p = planner(model);
+            p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
+            assert!(!p.advance_if_arrived(0.0, 0.0, 0.0), "aligned at the start");
+            let arrived = p.advance_if_arrived(1.0, y, theta);
+            assert_eq!(
+                (arrived, p.is_complete(), p.fault().map(|f| f.fault)),
+                if missed {
+                    (false, false, Some(LegFault::Missed))
+                } else {
+                    (true, true, None)
+                },
+                "{model:?} at (1, {y}, {theta})"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_precise_leg_driven_backward_judges_its_end_the_same() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(-1.0, 0.0).with_leg(dock(0.0))]);
+    assert!(!p.advance_if_arrived(0.0, 0.0, 0.0));
+    assert!(!p.advance_if_arrived(-1.0, 0.0, 0.2));
+    assert_eq!(p.fault().map(|f| f.fault), Some(LegFault::Missed));
+}
+
 fn undock(heading: f64) -> Leg {
     Leg {
         attitude: Attitude::Fixed { heading },

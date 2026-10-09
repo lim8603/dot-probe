@@ -79,6 +79,11 @@ pub struct LegTuning {
     pub settle_mps: f64,
     /// A precise leg ends this close to its end, measured along the leg (m).
     pub stop_m: f64,
+    /// A precise leg that reaches its end farther than this off its line (m),
+    /// or with its heading off by more than [`Self::align_rad`], has missed: the
+    /// path fails rather than complete, since the robot does not correct
+    /// inside the equipment.
+    pub arrive_offset_m: f64,
     /// How fast the robot closes on the leg's line (1/s): an omnidirectional
     /// robot moves sideways at `line_gain · offset`, a differential one steers
     /// `atan(line_gain · offset / speed)` toward the line. Dividing by the speed
@@ -100,6 +105,7 @@ impl Default for LegTuning {
             creep_mps: 0.05,
             settle_mps: 0.01,
             stop_m: 0.002,
+            arrive_offset_m: 0.005,
             line_gain: 1.0,
         }
     }
@@ -124,6 +130,10 @@ pub enum LegFault {
     /// tolerance and no turn is allowed there.
     #[error("the heading at the start is off and no turn is allowed there")]
     NoTurn,
+    /// A precise leg reached its end off its line or its heading by more than
+    /// the tolerance.
+    #[error("the precise leg ended off its line or heading")]
+    Missed,
 }
 
 /// The straight line a leg with an attitude rule follows.
@@ -367,7 +377,18 @@ impl PathFollower {
                 } else {
                     self.arrival_threshold
                 };
-                self.aligned && line.remaining(robot_x, robot_y) <= done_within
+                let reached = self.aligned && line.remaining(robot_x, robot_y) <= done_within;
+                if reached
+                    && wp.leg.precise
+                    && !self.on_target(&line, robot_x, robot_y, robot_theta)
+                {
+                    self.fault = Some(PathFault {
+                        leg: self.current_index,
+                        fault: LegFault::Missed,
+                    });
+                    return false;
+                }
+                reached
             }
         };
         if !arrived {
@@ -448,6 +469,13 @@ impl PathFollower {
             end_y: wp.y,
             heading,
         }))
+    }
+
+    /// Whether a robot at `(x, y, theta)` stands on `line` with its heading,
+    /// within a precise leg's tolerance.
+    fn on_target(&self, line: &Line, x: f64, y: f64, theta: f64) -> bool {
+        line.offset(x, y).abs() <= self.tuning.arrive_offset_m
+            && kinematics::delta_theta(theta, line.heading).abs() <= self.tuning.align_rad
     }
 
     /// Velocity along a leg with an attitude rule: a turn on the spot until

@@ -175,6 +175,7 @@ pub struct PreciseDriveSection {
     pub creep_mps: Option<f64>,
     pub settle_mps: Option<f64>,
     pub stop_m: Option<f64>,
+    pub arrive_offset_m: Option<f64>,
     pub line_gain: Option<f64>,
 }
 
@@ -523,6 +524,11 @@ impl ModelConfig {
                 section.stop_m,
                 defaults.stop_m,
                 "stop_m must be a positive number",
+            )?,
+            arrive_offset_m: positive(
+                section.arrive_offset_m,
+                defaults.arrive_offset_m,
+                "arrive_offset_m must be a positive number",
             )?,
             line_gain: positive(
                 section.line_gain,
