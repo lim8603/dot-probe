@@ -1,0 +1,529 @@
+use super::*;
+use crate::types::DriveMethod;
+
+fn planner(model: KinematicsModel) -> PathFollower {
+    PathFollower::new(model, 1.5, 1.0)
+}
+
+#[test]
+fn empty_planner_is_complete() {
+    let p = planner(KinematicsModel::Differential);
+    assert!(p.is_complete());
+    assert_eq!(p.remaining(), 0);
+    assert!(p.compute_velocity(0.0, 0.0, 0.0).is_stopped());
+}
+
+#[test]
+fn set_waypoints_and_follow() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
+    assert!(!p.is_complete());
+    assert_eq!(p.remaining(), 2);
+
+    // Robot at origin, facing +x → should produce forward velocity
+    let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+    assert!(cmd.linear > 0.0);
+}
+
+#[test]
+fn advance_on_arrival() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0), Waypoint::new(2.0, 0.0)]);
+
+    // Robot very close to first waypoint
+    assert!(p.advance_if_arrived(1.0, 0.0, 0.0));
+    assert_eq!(p.remaining(), 1);
+    // RATIONALE: `Waypoint::new(2.0, …)` stores `x` bit-exact.
+    #[allow(clippy::float_cmp)]
+    {
+        assert_eq!(p.current_waypoint().unwrap().x, 2.0);
+    }
+}
+
+#[test]
+fn all_waypoints_done() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(0.0, 0.0)]);
+    p.advance_if_arrived(0.0, 0.0, 0.0);
+    assert!(p.is_complete());
+}
+
+#[test]
+fn clear_resets() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
+    p.clear();
+    assert!(p.is_complete());
+    assert_eq!(p.remaining(), 0);
+}
+
+#[test]
+fn turn_before_drive() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(0.0, 10.0)]);
+    // Robot at origin facing +x (theta=0), target is +y → needs ~90° turn
+    let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+    // Angular should be significant, linear reduced due to sharp turn
+    assert!(cmd.angular.abs() > 0.1);
+}
+
+#[test]
+fn stop_at_arrival_threshold() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0)]);
+    // Robot very close to waypoint (within threshold)
+    let cmd = p.compute_velocity(1.0, 0.05, 0.0);
+    assert!(cmd.is_stopped());
+}
+
+// ── Mecanum-specific tests ─────────────────────────────────────
+
+#[test]
+fn mecanum_strafe_to_lateral_target() {
+    let mut p = planner(KinematicsModel::Mecanum);
+    // Target is directly to the robot's left (+y in world, robot facing +x)
+    p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
+    let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+    // Should produce significant lateral velocity
+    assert!(
+        cmd.lateral.abs() > 0.1,
+        "Mecanum should strafe, got lateral={}",
+        cmd.lateral,
+    );
+    // Linear should be small since target is perpendicular
+    assert!(
+        cmd.lateral.abs() > cmd.linear.abs(),
+        "lateral ({}) should dominate linear ({})",
+        cmd.lateral,
+        cmd.linear,
+    );
+}
+
+#[test]
+fn mecanum_forward_target_no_strafe() {
+    let mut p = planner(KinematicsModel::Mecanum);
+    // Target is directly ahead
+    p.set_waypoints(vec![Waypoint::new(2.0, 0.0)]);
+    let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+    assert!(cmd.linear > 0.5, "should drive forward");
+    assert!(cmd.lateral.abs() < 0.01, "no strafing needed");
+}
+
+#[test]
+fn mecanum_diagonal_target() {
+    let mut p = planner(KinematicsModel::Mecanum);
+    // Target at 45° (forward + left)
+    p.set_waypoints(vec![Waypoint::new(2.0, 2.0)]);
+    let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+    // Both forward and lateral should be significant
+    assert!(cmd.linear > 0.1, "forward component needed");
+    assert!(cmd.lateral > 0.1, "lateral component needed");
+}
+
+#[test]
+fn differential_ignores_lateral() {
+    let mut p = planner(KinematicsModel::Differential);
+    // Target is to the side — differential must turn, not strafe
+    p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
+    let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+    // RATIONALE: architectural contract — differential kinematics MUST
+    //            emit literal `0.0` for the lateral axis.
+    #[allow(clippy::float_cmp)]
+    {
+        assert_eq!(
+            cmd.lateral, 0.0,
+            "differential should never produce lateral"
+        );
+    }
+}
+
+// ── Arrival deceleration tests ─────────────────────────
+
+#[test]
+fn arrival_decel_reduces_speed_near_goal() {
+    let mut p = planner(KinematicsModel::Differential);
+    let profile = DriveProfile::for_method(DriveMethod::Straight);
+    p.set_arrival_profile(profile);
+    p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
+
+    // Far away — should not be limited much.
+    let far_cmd = p.compute_velocity(0.0, 0.0, 0.0);
+
+    // Close to goal — should be slower.
+    let near_cmd = p.compute_velocity(9.7, 0.0, 0.0);
+
+    assert!(
+        near_cmd.linear < far_cmd.linear,
+        "near goal ({}) should be slower than far ({})",
+        near_cmd.linear,
+        far_cmd.linear,
+    );
+}
+
+#[test]
+fn arrival_decel_disabled_by_default() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
+
+    // Without arrival profile: close = at threshold → ZERO,
+    // but 0.3m away should still produce proportional velocity.
+    let cmd = p.compute_velocity(9.7, 0.0, 0.0);
+    // This just runs normal proportional control, no arrival cap.
+    assert!(
+        cmd.linear > 0.0,
+        "should produce velocity without arrival profile"
+    );
+}
+
+#[test]
+fn arrival_decel_clear_profile() {
+    let mut p = planner(KinematicsModel::Differential);
+    let profile = DriveProfile::for_method(DriveMethod::Straight);
+    p.set_arrival_profile(profile);
+    p.set_waypoints(vec![Waypoint::new(10.0, 0.0)]);
+
+    let with_profile = p.compute_velocity(9.7, 0.0, 0.0);
+
+    p.clear_arrival_profile();
+    let without_profile = p.compute_velocity(9.7, 0.0, 0.0);
+
+    // After clearing, velocity should be >= with profile.
+    assert!(
+        without_profile.linear >= with_profile.linear - 1e-9,
+        "without profile ({}) should be >= with profile ({})",
+        without_profile.linear,
+        with_profile.linear,
+    );
+}
+
+#[test]
+fn arrival_decel_mecanum_lateral_capped() {
+    let mut p = planner(KinematicsModel::Mecanum);
+    let profile = DriveProfile::for_method(DriveMethod::Straight);
+    let decel = profile.linear_decel;
+    let min_speed = profile.min_linear_speed;
+    p.set_arrival_profile(profile);
+    // Target is directly to the side, close.
+    p.set_waypoints(vec![Waypoint::new(0.0, 0.3)]);
+
+    let cmd = p.compute_velocity(0.0, 0.0, 0.0);
+    // Lateral should be capped by arrival deceleration.
+    let limit = crate::motion::arrival_speed_limit(0.3, decel, min_speed);
+    assert!(
+        cmd.lateral.abs() <= limit + 1e-6,
+        "lateral ({}) should be <= limit ({})",
+        cmd.lateral.abs(),
+        limit,
+    );
+}
+
+// ── Legs with an attitude rule ─────────────────────────────────
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+/// A robot pose: x, y (m), heading (rad).
+type RobotPose = (f64, f64, f64);
+
+/// Drives `p` from `pose` by integrating its commands exactly every 10 ms, until
+/// the path completes, faults, or `seconds` run out. Returns every pose with the
+/// command given there.
+fn drive(
+    p: &mut PathFollower,
+    mut pose: RobotPose,
+    seconds: f64,
+) -> Vec<(RobotPose, VelocityCommand)> {
+    let dt = 0.01;
+    let mut trace = Vec::new();
+    let mut t = 0.0;
+    while t < seconds {
+        p.advance_if_arrived(pose.0, pose.1, pose.2);
+        if p.is_complete() || p.fault().is_some() {
+            break;
+        }
+        let c = p.compute_velocity(pose.0, pose.1, pose.2);
+        trace.push((pose, c));
+        let (sin_t, cos_t) = pose.2.sin_cos();
+        pose = (
+            pose.0 + (c.linear * cos_t - c.lateral * sin_t) * dt,
+            pose.1 + (c.linear * sin_t + c.lateral * cos_t) * dt,
+            kinematics::normalize_angle(pose.2 + c.angular * dt),
+        );
+        t += dt;
+    }
+    trace.push((pose, VelocityCommand::ZERO));
+    trace
+}
+
+fn last(trace: &[(RobotPose, VelocityCommand)]) -> RobotPose {
+    trace.last().unwrap().0
+}
+
+fn dock(heading: f64) -> Leg {
+    Leg {
+        attitude: Attitude::Fixed { heading },
+        turn_at_start: true,
+        precise: true,
+    }
+}
+
+fn undock(heading: f64) -> Leg {
+    Leg {
+        attitude: Attitude::Fixed { heading },
+        turn_at_start: false,
+        precise: true,
+    }
+}
+
+#[test]
+fn a_differential_robot_docks_on_the_ports_axis_to_the_millimetre() {
+    let mut p = planner(KinematicsModel::Differential);
+    // The contact node 2 cm off the docking axis, the robot 3° off the heading.
+    let start = (0.0, 0.02, 3.0_f64.to_radians());
+    let path = vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))];
+    assert!(p.check(&path, start.0, start.1, start.2).is_ok());
+    p.set_waypoints(path);
+
+    let trace = drive(&mut p, start, 60.0);
+    let (x, y, theta) = last(&trace);
+
+    assert!(
+        p.is_complete(),
+        "the docking should end, stopped at {x}, {y}"
+    );
+    assert!((x - 1.0).abs() <= 0.003, "x {x}");
+    assert!(y.abs() <= 0.003, "y {y}");
+    assert!(theta.abs() <= 0.5_f64.to_radians(), "heading {theta}");
+    assert!(trace.iter().all(|(_, c)| c.linear >= 0.0), "never backward");
+}
+
+#[test]
+fn a_long_leg_at_full_speed_closes_on_its_line_without_swinging_across() {
+    let mut p = planner(KinematicsModel::Differential);
+    let leg = Leg {
+        attitude: Attitude::Fixed { heading: 0.0 },
+        turn_at_start: true,
+        precise: false,
+    };
+    p.set_waypoints(vec![Waypoint::new(6.0, 0.0).with_leg(leg)]);
+    let trace = drive(&mut p, (0.0, 0.3, 0.0), 60.0);
+
+    assert!(p.is_complete());
+    let overshoot = trace.iter().map(|((_, y, _), _)| -y).fold(0.0, f64::max);
+    assert!(overshoot <= 0.03, "swung {overshoot} m past the line");
+    let (_, y, _) = last(&trace);
+    assert!(y.abs() <= 0.005, "y {y}");
+}
+
+#[test]
+fn a_precise_leg_creeps_inside_the_approach_zone() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
+    let trace = drive(&mut p, (0.0, 0.0, 0.0), 60.0);
+    let tuning = LegTuning::default();
+    for ((x, _, _), c) in &trace {
+        if 1.0 - x <= tuning.approach_zone_m {
+            assert!(
+                c.linear <= tuning.creep_mps + 1e-9,
+                "{} m/s at {x}",
+                c.linear
+            );
+        }
+    }
+}
+
+#[test]
+fn a_differential_robot_leaves_backward_along_the_same_line_without_turning() {
+    let mut p = planner(KinematicsModel::Differential);
+    // Docked at (1, 0) facing +x; the contact node is behind it.
+    let start = (1.0, 0.0, 0.2_f64.to_radians());
+    let path = vec![Waypoint::new(0.0, 0.0).with_leg(undock(0.0))];
+    assert!(p.check(&path, start.0, start.1, start.2).is_ok());
+    p.set_waypoints(path);
+
+    let trace = drive(&mut p, start, 60.0);
+    let (x, y, _) = last(&trace);
+
+    assert!(p.is_complete());
+    assert!(x.abs() <= 0.003 && y.abs() <= 0.003, "stopped at {x}, {y}");
+    assert!(trace.iter().all(|(_, c)| c.linear <= 0.0), "only backward");
+    let worst = trace
+        .iter()
+        .map(|((_, _, t), _)| t.abs())
+        .fold(0.0, f64::max);
+    assert!(
+        worst <= 1.0_f64.to_radians(),
+        "the heading swung {worst} rad"
+    );
+}
+
+#[test]
+fn a_robot_allowed_to_turn_aligns_on_the_spot_before_it_moves() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
+    let trace = drive(&mut p, (0.0, 0.0, 0.5), 60.0);
+
+    let first_move = trace
+        .iter()
+        .position(|(_, c)| c.linear.abs() > 0.0)
+        .unwrap();
+    let ((x, y, theta), _) = trace[first_move];
+    assert!(x.abs() < 1e-12 && y.abs() < 1e-12, "turned on the spot");
+    assert!(
+        theta.abs() <= LegTuning::default().align_rad,
+        "aligned to {theta} first"
+    );
+    assert!(p.is_complete());
+}
+
+#[test]
+fn an_omnidirectional_robot_slides_in_sideways_keeping_its_heading() {
+    let mut p = planner(KinematicsModel::Mecanum);
+    // A side transfer: the robot faces +y and moves along +x into the dock.
+    let start = (0.0, 0.01, FRAC_PI_2);
+    let path = vec![Waypoint::new(1.0, 0.0).with_leg(dock(FRAC_PI_2))];
+    assert!(p.check(&path, start.0, start.1, start.2).is_ok());
+    p.set_waypoints(path);
+
+    let trace = drive(&mut p, start, 60.0);
+    let (x, y, theta) = last(&trace);
+
+    assert!(p.is_complete());
+    assert!(
+        (x - 1.0).abs() <= 0.003 && y.abs() <= 0.003,
+        "stopped at {x}, {y}"
+    );
+    let worst = trace
+        .iter()
+        .map(|((_, _, t), _)| kinematics::delta_theta(*t, FRAC_PI_2).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        worst <= 0.5_f64.to_radians(),
+        "the heading swung {worst} rad"
+    );
+    assert!((theta - FRAC_PI_2).abs() <= 0.5_f64.to_radians());
+}
+
+#[test]
+fn a_tangent_leg_drives_backward_with_the_offset_pi() {
+    let mut p = planner(KinematicsModel::Differential);
+    let leg = Leg {
+        attitude: Attitude::Tangent { offset: PI },
+        turn_at_start: false,
+        precise: false,
+    };
+    // Heading 0 and the leg runs toward −x: backward with no turn.
+    p.set_waypoints(vec![Waypoint::new(-2.0, 0.0).with_leg(leg)]);
+    let trace = drive(&mut p, (0.0, 0.0, 0.0), 60.0);
+    assert!(p.is_complete());
+    assert!(trace.iter().all(|(_, c)| c.linear <= 0.0));
+}
+
+#[test]
+fn a_differential_robot_refuses_a_leg_it_would_have_to_drive_sideways() {
+    let p = planner(KinematicsModel::Differential);
+    let sideways = Leg {
+        attitude: Attitude::Tangent { offset: FRAC_PI_2 },
+        ..Leg::FREE
+    };
+    let path = [Waypoint::new(1.0, 0.0).with_leg(sideways)];
+    assert_eq!(
+        p.check(&path, 0.0, 0.0, 0.0),
+        Err(PathFault {
+            leg: 0,
+            fault: LegFault::Kinematics,
+        })
+    );
+    // A fixed heading across the leg is the same leg.
+    let across = [
+        Waypoint::new(0.0, 1.0),
+        Waypoint::new(1.0, 1.0).with_leg(dock(FRAC_PI_2)),
+    ];
+    assert_eq!(
+        p.check(&across, 0.0, 0.0, 0.0),
+        Err(PathFault {
+            leg: 1,
+            fault: LegFault::Kinematics,
+        })
+    );
+    // An omnidirectional robot drives both.
+    let omni = planner(KinematicsModel::Mecanum);
+    assert!(omni.check(&path, 0.0, 0.0, 0.0).is_ok());
+    assert!(omni.check(&across, 0.0, 0.0, 0.0).is_ok());
+}
+
+#[test]
+fn a_leg_without_a_turn_is_refused_when_the_heading_is_off_at_its_start() {
+    let p = planner(KinematicsModel::Differential);
+    let path = [Waypoint::new(0.0, 1.0).with_leg(undock(FRAC_PI_2))];
+    assert_eq!(
+        p.check(&path, 0.0, 0.0, 0.0),
+        Err(PathFault {
+            leg: 0,
+            fault: LegFault::NoTurn,
+        })
+    );
+    // Inside the departure tolerance it goes.
+    assert!(p.check(&path, 0.0, 0.0, FRAC_PI_2 - 0.05).is_ok());
+    // The heading a leg ends with is the next leg's start.
+    let chained = [
+        Waypoint::new(1.0, 0.0).with_leg(undock(0.0)),
+        Waypoint::new(1.0, 1.0).with_leg(undock(FRAC_PI_2)),
+    ];
+    assert_eq!(
+        p.check(&chained, 0.0, 0.0, 0.0),
+        Err(PathFault {
+            leg: 1,
+            fault: LegFault::NoTurn,
+        })
+    );
+}
+
+#[test]
+fn a_heading_known_only_on_arrival_is_checked_there() {
+    let mut p = planner(KinematicsModel::Differential);
+    // A free leg toward +y ends facing about +y; the next leg allows no turn to +x.
+    let path = vec![
+        Waypoint::new(0.0, 1.0),
+        Waypoint::new(1.0, 1.0).with_leg(undock(0.0)),
+    ];
+    assert!(
+        p.check(&path, 0.0, 0.0, FRAC_PI_2).is_ok(),
+        "unknown before"
+    );
+    p.set_waypoints(path);
+    let trace = drive(&mut p, (0.0, 0.0, FRAC_PI_2), 60.0);
+    assert_eq!(
+        p.fault(),
+        Some(PathFault {
+            leg: 1,
+            fault: LegFault::NoTurn,
+        })
+    );
+    assert!(p.compute_velocity(0.0, 1.0, FRAC_PI_2).is_stopped());
+    let (_, y, _) = last(&trace);
+    assert!((y - 1.0).abs() < 0.2, "stopped where the leg starts");
+}
+
+#[test]
+fn a_new_path_clears_the_fault() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![
+        Waypoint::new(0.0, 1.0),
+        Waypoint::new(1.0, 1.0).with_leg(undock(0.0)),
+    ]);
+    drive(&mut p, (0.0, 0.0, FRAC_PI_2), 60.0);
+    assert!(p.fault().is_some());
+    p.set_waypoints(vec![Waypoint::new(0.0, 2.0)]);
+    assert!(p.fault().is_none());
+}
+
+#[test]
+fn a_leg_rule_round_trips_and_a_free_leg_is_not_written() {
+    let docked = Waypoint::new(1.0, 2.0).with_leg(dock(0.5));
+    let json = serde_json::to_string(&docked).unwrap();
+    assert_eq!(serde_json::from_str::<Waypoint>(&json).unwrap(), docked);
+    let free = serde_json::to_value(Waypoint::new(1.0, 2.0)).unwrap();
+    assert!(free.get("leg").is_none());
+    let old: Waypoint = serde_json::from_str(r#"{"x":1.0,"y":2.0}"#).unwrap();
+    assert!(old.leg.is_free());
+}

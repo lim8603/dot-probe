@@ -594,20 +594,94 @@ pub struct ObstaclePoint {
 
 // ── Waypoint ────────────────────────────────────────────────────────────
 
-/// A navigation waypoint in 2D space.
+/// A navigation waypoint in 2D space, with the rule for the leg that ends at it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Waypoint {
     pub x: f64,
     pub y: f64,
-    /// Optional desired orientation at this waypoint.
+    /// Optional desired orientation at this waypoint. A leg with an attitude
+    /// rule takes its heading from the rule instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theta: Option<f64>,
+    /// How the robot drives the leg from the previous waypoint (or from where it
+    /// stands, for the first) to this one.
+    #[serde(default, skip_serializing_if = "Leg::is_free")]
+    pub leg: Leg,
+}
+
+/// How the robot drives one leg of a path. See ADR-089.
+///
+/// A leg with an [`Attitude`] other than [`Attitude::Free`] is a straight line
+/// driven with the heading the rule gives: the robot turns only at the start of
+/// the leg, and only when [`Leg::turn_at_start`] allows it. A docking leg is one
+/// such leg with a fixed heading and [`Leg::precise`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Leg {
+    /// The heading the robot keeps along the leg.
+    pub attitude: Attitude,
+    /// The robot may turn on the spot at the start of the leg to take the
+    /// attitude. Without it a heading off by more than the model's departure
+    /// tolerance makes the leg one the robot cannot drive.
+    pub turn_at_start: bool,
+    /// The leg ends with the model's precise approach: slow inside the approach
+    /// zone and a stop to the millimetre.
+    pub precise: bool,
+}
+
+impl Leg {
+    /// Turn toward the waypoint and drive, as a path without leg rules does.
+    pub const FREE: Self = Self {
+        attitude: Attitude::Free,
+        turn_at_start: true,
+        precise: false,
+    };
+
+    /// Whether this leg carries no rule.
+    #[must_use]
+    pub fn is_free(&self) -> bool {
+        *self == Self::FREE
+    }
+}
+
+impl Default for Leg {
+    fn default() -> Self {
+        Self::FREE
+    }
+}
+
+/// The heading rule of a [`Leg`]. Angles in radians, world frame
+/// counter-clockwise from +x.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Attitude {
+    /// No rule: a differential robot turns toward the waypoint and drives; an
+    /// omnidirectional one translates and gently faces the way it travels.
+    #[default]
+    Free,
+    /// The heading is the leg's direction plus `offset`: 0 drives forward, π
+    /// backward, ±π/2 sideways.
+    Tangent { offset: f64 },
+    /// The heading is `heading` for the whole leg, whichever way the leg runs.
+    Fixed { heading: f64 },
 }
 
 impl Waypoint {
     #[must_use]
     pub fn new(x: f64, y: f64) -> Self {
-        Self { x, y, theta: None }
+        Self {
+            x,
+            y,
+            theta: None,
+            leg: Leg::FREE,
+        }
+    }
+
+    /// This waypoint reached by `leg`.
+    #[must_use]
+    pub fn with_leg(mut self, leg: Leg) -> Self {
+        self.leg = leg;
+        self
     }
 
     /// Distance to a point given by raw coordinates.

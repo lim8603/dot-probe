@@ -30,6 +30,10 @@ pub enum RobotError {
     #[error("no waypoints set")]
     NoWaypoints,
 
+    /// A leg of the path cannot be driven; refused before anything moved.
+    #[error("path cannot be driven: {0}")]
+    PathNotDrivable(crate::path_follower::PathFault),
+
     #[error("safety alarm: {0}")]
     SafetyAlarm(crate::types::AlarmGrade),
 

@@ -1168,6 +1168,87 @@ mod tests {
         handle.join().unwrap();
     }
 
+    /// Waits up to ten seconds for the task `task_id` to end and returns its last event.
+    fn task_end(handle: &mut ControlThreadHandle, task_id: uuid::Uuid) -> Option<RuntimeEvent> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            for e in drain(handle) {
+                match e {
+                    RuntimeEvent::NavigationCompleted { task_id: t }
+                    | RuntimeEvent::NavigationFailed { task_id: t, .. }
+                        if t == task_id =>
+                    {
+                        return Some(e);
+                    }
+                    _ => {}
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        None
+    }
+
+    /// A docking leg and a leg found undrivable on the way both run in the guarded
+    /// control loop, which aborts the test binary on any heap call.
+    #[test]
+    fn legs_with_an_attitude_rule_run_in_the_real_time_loop() {
+        use probe_robot::types::{Attitude, Leg};
+
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let mut handle = spawn(
+            test_config(),
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            crate::thread::health_channel().1,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        send(&mut handle, ControlCommand::Initialize);
+        let leg = |heading, turn_at_start| Leg {
+            attitude: Attitude::Fixed { heading },
+            turn_at_start,
+            precise: true,
+        };
+
+        let dock = uuid::Uuid::new_v4();
+        send(
+            &mut handle,
+            ControlCommand::StartNavigation {
+                task_id: dock,
+                waypoints: vec![Waypoint::new(0.05, 0.0).with_leg(leg(0.0, true))],
+            },
+        );
+        let end = task_end(&mut handle, dock);
+        assert!(
+            matches!(end, Some(RuntimeEvent::NavigationCompleted { .. })),
+            "{end:?}"
+        );
+
+        // The free leg ends facing +x; the next allows no turn to +y.
+        let stuck = uuid::Uuid::new_v4();
+        send(
+            &mut handle,
+            ControlCommand::StartNavigation {
+                task_id: stuck,
+                waypoints: vec![
+                    Waypoint::new(0.4, 0.0),
+                    Waypoint::new(0.4, 0.3).with_leg(leg(std::f64::consts::FRAC_PI_2, false)),
+                ],
+            },
+        );
+        let end = task_end(&mut handle, stuck);
+        assert!(
+            matches!(end, Some(RuntimeEvent::NavigationFailed { .. })),
+            "{end:?}"
+        );
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
     #[test]
     fn pose_published() {
         let shutdown = ShutdownSignal::new();

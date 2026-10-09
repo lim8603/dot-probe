@@ -9,7 +9,7 @@ use crate::kinematics;
 use crate::motion::VelocityShaper;
 use crate::motor::{MotorController, SteeringServo};
 use crate::odometry::OdometryEngine;
-use crate::path_follower::PathFollower;
+use crate::path_follower::{LegTuning, PathFault, PathFollower};
 use crate::pause::SafetyPause;
 use crate::safety::{SafetyMonitor, SafetySpeedLimit};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
@@ -48,6 +48,8 @@ pub struct RobotRuntimeConfig {
     pub field_sets: Option<FieldSetConfig>,
     /// The warning before an automatic start after a long standstill.
     pub start_warning: StartWarningConfig,
+    /// How this model drives legs with an attitude rule, docking included.
+    pub leg_tuning: LegTuning,
 }
 
 impl RobotRuntimeConfig {
@@ -68,6 +70,7 @@ impl RobotRuntimeConfig {
             battery_from_device: false,
             field_sets: None,
             start_warning: StartWarningConfig::default(),
+            leg_tuning: LegTuning::default(),
         }
     }
 
@@ -128,6 +131,13 @@ impl RobotRuntimeConfig {
         self.start_warning = start_warning;
         self
     }
+
+    /// Sets how this model drives legs with an attitude rule.
+    #[must_use]
+    pub fn with_leg_tuning(mut self, leg_tuning: LegTuning) -> Self {
+        self.leg_tuning = leg_tuning;
+        self
+    }
 }
 
 /// Events produced by the runtime.
@@ -162,6 +172,9 @@ pub enum RuntimeEvent {
     AlarmCleared { code: AlarmCode },
     /// Current navigation task completed (all waypoints reached).
     NavigationCompleted { task_id: Uuid },
+    /// The robot dropped the current navigation task at a leg it found it cannot
+    /// drive, standing where that leg starts.
+    NavigationFailed { task_id: Uuid, fault: PathFault },
     /// A pausing alarm stopped the robot; it keeps its task and path (ADR-079
     /// Amendment 2). `code` is the first pausing alarm in catalog order.
     SafetyPaused { code: AlarmCode },
@@ -256,8 +269,9 @@ impl RobotRuntime {
         motor.max_linear = config.max_linear;
         motor.max_angular = config.max_angular;
         motor.eccentric_offset = config.eccentric_offset;
-        let path_follower =
+        let mut path_follower =
             PathFollower::new(config.kinematics, config.max_linear, config.max_angular);
+        path_follower.set_leg_tuning(config.leg_tuning);
 
         let steering_servo = if config.kinematics == KinematicsModel::SingleSteer {
             Some(SteeringServo::new())
@@ -499,8 +513,10 @@ impl RobotRuntime {
     ///
     /// # Errors
     ///
-    /// [`RobotError::NotDispatchable`] if [`Self::can_dispatch`] is false, and
-    /// [`RobotError::NoWaypoints`] if `waypoints` is empty.
+    /// [`RobotError::NotDispatchable`] if [`Self::can_dispatch`] is false,
+    /// [`RobotError::NoWaypoints`] if `waypoints` is empty, and
+    /// [`RobotError::PathNotDrivable`] for a leg this robot cannot drive from where
+    /// it stands.
     pub fn start_navigation(
         &mut self,
         task: &TaskSpec,
@@ -528,6 +544,14 @@ impl RobotRuntime {
         }
         if waypoints.is_empty() {
             return (Err(RobotError::NoWaypoints), waypoints);
+        }
+        if let Err(fault) = self.path_follower.check(
+            &waypoints,
+            self.odometry.x(),
+            self.odometry.y(),
+            self.odometry.theta(),
+        ) {
+            return (Err(RobotError::PathNotDrivable(fault)), waypoints);
         }
         // Reset shaper to avoid stale velocity/accel from a prior navigation.
         self.shaper.stop();
@@ -751,21 +775,8 @@ impl RobotRuntime {
         let mut starting = false;
         match self.run {
             RobotRunState::Navigating => {
-                // Advance waypoint tracking
-                self.path_follower.advance_if_arrived(
-                    self.odometry.x(),
-                    self.odometry.y(),
-                    self.odometry.theta(),
-                );
-
-                if self.path_follower.is_complete() {
-                    // Navigation done
-                    self.current_velocity = VelocityCommand::ZERO;
-                    if let Some(task_id) = self.current_task_id.take() {
-                        self.pending_events
-                            .push(RuntimeEvent::NavigationCompleted { task_id });
-                    }
-                    let _ = self.transition(RobotRunState::Idle);
+                if self.step_path() {
+                    // The path ended: completed, or dropped at a leg it cannot drive.
                 } else if let Some(mode) =
                     pause_hold.or((!self.mode.is_automatic()).then_some(StopMode::Decelerate))
                 {
@@ -825,6 +836,35 @@ impl RobotRuntime {
             && (driving || !self.current_velocity.is_stopped());
 
         self.move_wheels(delta_ms, dt);
+    }
+
+    /// Advances along the path and ends the task once it is complete, or at a leg
+    /// the robot found it cannot drive. Returns whether the task ended.
+    fn step_path(&mut self) -> bool {
+        self.path_follower.advance_if_arrived(
+            self.odometry.x(),
+            self.odometry.y(),
+            self.odometry.theta(),
+        );
+        let event = if let Some(fault) = self.path_follower.fault() {
+            self.halt();
+            self.path_follower.clear();
+            self.current_task_id
+                .take()
+                .map(|task_id| RuntimeEvent::NavigationFailed { task_id, fault })
+        } else if self.path_follower.is_complete() {
+            self.current_velocity = VelocityCommand::ZERO;
+            self.current_task_id
+                .take()
+                .map(|task_id| RuntimeEvent::NavigationCompleted { task_id })
+        } else {
+            return false;
+        };
+        if let Some(event) = event {
+            self.pending_events.push(event);
+        }
+        let _ = self.transition(RobotRunState::Idle);
+        true
     }
 
     /// Runs this tick's velocity through the drive: inverse kinematics, the steering
@@ -918,6 +958,7 @@ mod tests {
     use super::*;
     use crate::alarm::codes;
     use probe_fleet_interface::types::capability;
+    use std::f64::consts::FRAC_PI_2;
 
     fn make_config() -> RobotRuntimeConfig {
         let mut caps = Capabilities::new();
@@ -2112,6 +2153,114 @@ mod tests {
         assert!(outer > 0.7);
         let nearest = peak_with(1);
         assert!((nearest - 0.3).abs() < 1e-6, "creep: {nearest}");
+    }
+
+    // ── Legs with an attitude rule ─────────────────────────────
+
+    fn docking_leg(heading: f64, turn_at_start: bool) -> crate::types::Leg {
+        crate::types::Leg {
+            attitude: crate::types::Attitude::Fixed { heading },
+            turn_at_start,
+            precise: true,
+        }
+    }
+
+    /// Ticks every 10 ms until the task ends; returns its last event.
+    fn run_to_end(rt: &mut RobotRuntime, seconds: u64) -> Option<RuntimeEvent> {
+        for _ in 0..seconds * 100 {
+            for e in rt.tick(10) {
+                if matches!(
+                    e,
+                    RuntimeEvent::NavigationCompleted { .. }
+                        | RuntimeEvent::NavigationFailed { .. }
+                ) {
+                    return Some(e);
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_docking_leg_ends_within_millimetres_through_the_drive() {
+        let mut rt = RobotRuntime::new(make_config().with_position(0.0, 0.02, 0.05));
+        rt.initialize().unwrap();
+        let task = TaskSpec::new(Uuid::new_v4(), "dock");
+        let path = vec![Waypoint::new(1.0, 0.0).with_leg(docking_leg(0.0, true))];
+        rt.start_navigation(&task, path).unwrap();
+
+        let end = run_to_end(&mut rt, 60);
+
+        assert!(
+            matches!(end, Some(RuntimeEvent::NavigationCompleted { task_id }) if task_id == task.task_id),
+            "{end:?}"
+        );
+        assert!((rt.x() - 1.0).abs() <= 0.003, "x {}", rt.x());
+        assert!(rt.y().abs() <= 0.003, "y {}", rt.y());
+        assert!(
+            rt.theta().abs() <= 0.5_f64.to_radians(),
+            "heading {}",
+            rt.theta()
+        );
+
+        // And straight back out, heading kept.
+        let back = TaskSpec::new(Uuid::new_v4(), "undock");
+        let path = vec![Waypoint::new(0.0, 0.0).with_leg(docking_leg(0.0, false))];
+        rt.start_navigation(&back, path).unwrap();
+        let end = run_to_end(&mut rt, 60);
+        assert!(
+            matches!(end, Some(RuntimeEvent::NavigationCompleted { .. })),
+            "{end:?}"
+        );
+        assert!(rt.x().abs() <= 0.003 && rt.y().abs() <= 0.003);
+        assert!(rt.theta().abs() <= 1.0_f64.to_radians());
+    }
+
+    #[test]
+    fn a_path_the_robot_cannot_drive_is_refused_before_anything_moves() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "dock");
+        // A differential robot facing +x, told to leave toward +y with no turn.
+        let path = vec![Waypoint::new(0.0, 1.0).with_leg(docking_leg(FRAC_PI_2, false))];
+        let refused = rt.start_navigation(&task, path);
+        assert!(
+            matches!(
+                refused,
+                Err(RobotError::PathNotDrivable(PathFault {
+                    leg: 0,
+                    fault: crate::path_follower::LegFault::NoTurn,
+                }))
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert_eq!(rt.current_task(), None);
+    }
+
+    #[test]
+    fn a_leg_found_undrivable_on_the_way_drops_the_task_and_stands() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "dock");
+        // The free leg ends facing about +x; the next allows no turn to +y.
+        let path = vec![
+            Waypoint::new(1.0, 0.0),
+            Waypoint::new(1.0, 1.0).with_leg(docking_leg(FRAC_PI_2, false)),
+        ];
+        rt.start_navigation(&task, path).unwrap();
+
+        let end = run_to_end(&mut rt, 60);
+
+        assert!(
+            matches!(
+                end,
+                Some(RuntimeEvent::NavigationFailed { task_id, fault: PathFault { leg: 1, .. } })
+                    if task_id == task.task_id
+            ),
+            "{end:?}"
+        );
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert_eq!(rt.current_task(), None);
+        assert!(rt.current_velocity().is_stopped());
     }
 
     #[test]

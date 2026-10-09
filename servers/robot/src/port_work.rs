@@ -227,6 +227,7 @@ impl PortWork {
                         x: goal.x,
                         y: goal.y,
                         theta: Some(goal.theta),
+                        leg: probe_robot::types::Leg::FREE,
                     }],
                 ));
             }

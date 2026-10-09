@@ -57,7 +57,7 @@ pub use mapping::{
 pub use motion::{VelocityShaper, apply_arrival_limit, arrival_speed_limit};
 pub use motor::{MotorController, SteeringReadiness, SteeringServo};
 pub use odometry::OdometryEngine;
-pub use path_follower::PathFollower;
+pub use path_follower::{LegFault, LegTuning, PathFault, PathFollower};
 pub use power_envelope::{
     DEFAULT_AMPERES_PER_MPS2, DEFAULT_MAX_ANGULAR_ACCEL, DEFAULT_MAX_LINEAR_ACCEL, DerateTable,
     PowerEnvelope, PowerEnvelopeConfig,
@@ -72,8 +72,8 @@ pub use start_warning::{StartWarning, StartWarningConfig};
 pub use state::{RobotFaultState, RobotModeState, RobotRunState};
 pub use transform::{StampedTransform, TransformTree, frame};
 pub use types::{
-    AlarmGrade, CameraIntrinsics, DepthImage, DoubleSteerMode, DriveMethod, DriveProfile,
-    GridMetadata, ImuCapability, ImuData, KinematicsModel, LaserScan2D, LocalizationStrategy,
+    AlarmGrade, Attitude, CameraIntrinsics, DepthImage, DoubleSteerMode, DriveMethod, DriveProfile,
+    GridMetadata, ImuCapability, ImuData, KinematicsModel, LaserScan2D, Leg, LocalizationStrategy,
     ObstaclePoint, Point3D, PointCloud3D, Pose, RobotVelocity, SafetyFieldStatus, ScanData,
     ScannerType, SensorHealth, SensorStatus, VelocityCommand, Waypoint, WheelVelocities,
     traversal_cost,
