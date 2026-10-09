@@ -66,8 +66,9 @@ pub struct LegTuning {
     /// A turn on the spot at a leg's start ends inside this heading error (rad).
     pub align_rad: f64,
     /// Without a turn allowed, a leg starts only inside this heading error (rad).
-    /// A differential robot's fixed-heading leg may also run at most this far off
-    /// its heading.
+    /// A differential robot also steers at most this far off a leg's line to
+    /// close on it, so near equipment its heading never swings wider; its
+    /// fixed-heading leg must therefore start inside this angle of the line.
     pub depart_rad: f64,
     /// A precise leg slows to [`Self::creep_mps`] this far from its end (m).
     pub approach_zone_m: f64,
@@ -489,7 +490,10 @@ impl PathFollower {
                     theta
                 };
                 let pace = speed.max(self.tuning.creep_mps).max(MIN_PACE_MPS);
-                let want = line.uy.atan2(line.ux) - (self.tuning.line_gain * offset / pace).atan();
+                let steer = (self.tuning.line_gain * offset / pace)
+                    .atan()
+                    .clamp(-self.tuning.depart_rad, self.tuning.depart_rad);
+                let want = line.uy.atan2(line.ux) - steer;
                 let error = kinematics::delta_theta(travel, want);
                 let along = speed * (1.0 - error.abs() / std::f64::consts::PI).max(0.0);
                 VelocityCommand::new(if backward { -along } else { along }, turn(error))

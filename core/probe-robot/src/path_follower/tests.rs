@@ -315,6 +315,28 @@ fn a_long_leg_at_full_speed_closes_on_its_line_without_swinging_across() {
 }
 
 #[test]
+fn closing_on_the_line_never_swings_the_heading_past_the_departure_angle() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
+    // Held within 5°, a robot closes at most 1 m · tan 5° ≈ 8.7 cm over the leg.
+    let trace = drive(&mut p, (0.0, 0.04, 0.0), 60.0);
+
+    let limit = LegTuning::default().depart_rad;
+    let worst = trace
+        .iter()
+        .map(|((_, _, t), _)| t.abs())
+        .fold(0.0, f64::max);
+    assert!(worst <= limit * 1.1, "the heading swung {worst} rad");
+    let (x, y, theta) = last(&trace);
+    assert!(p.is_complete());
+    assert!(
+        (x - 1.0).abs() <= 0.003 && y.abs() <= 0.003,
+        "stopped at {x}, {y}"
+    );
+    assert!(theta.abs() <= 0.5_f64.to_radians(), "heading {theta}");
+}
+
+#[test]
 fn a_precise_leg_creeps_inside_the_approach_zone() {
     let mut p = planner(KinematicsModel::Differential);
     p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_leg(dock(0.0))]);
