@@ -14,8 +14,8 @@ use probe_fleet_interface::equipment::{
     TransferDirection, TransferPhase,
 };
 use probe_handshake::Scenario;
-use probe_robot::RobotRunState;
 use probe_robot::types::{Attitude, Leg, Pose};
+use probe_robot::{RobotRunState, WorkStage};
 use probe_runtime::attachment_runtime::AttachmentCommand;
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::DutySample;
@@ -113,6 +113,8 @@ struct SimRobot {
     silent_while_moving: bool,
     /// The leg of every path the robot was told to drive, in order.
     legs: Vec<Leg>,
+    /// Every change of the stage of work, in order.
+    stages: Vec<Option<WorkStage>>,
 }
 
 impl SimRobot {
@@ -142,6 +144,7 @@ impl SimRobot {
             mode: RuntimeMode::Idle,
             dock_off_m: 0.0,
             legs: Vec::new(),
+            stages: Vec::new(),
             refuses_paths: false,
             loses_completions: false,
             conveyor_stalls: false,
@@ -195,6 +198,9 @@ impl SimRobot {
                 self.path = Some((id, goal, 3));
                 self.duty.task = Some(id);
                 self.duty.run = RobotRunState::Navigating;
+            }
+            if self.stages.last() != Some(&commands.stage) {
+                self.stages.push(commands.stage);
             }
             if commands.cancel_navigation {
                 self.path = None;
@@ -481,4 +487,27 @@ fn a_robot_with_two_sides_docks_with_the_one_that_needs_the_least_turn() {
     let right = model.docking_pose(port, at(FRAC_PI_2 - 0.1));
     assert!((right.theta - FRAC_PI_2).abs() < 1e-9, "{right:?}");
     assert!((right.x - 4.7).abs() < 1e-9 && (right.y - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_handshake_reports_each_stage_of_work_in_turn() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    // Docked from the end of the drive in to the start of the drive out, with no gap
+    // between the steps that move the payload. `run` clears the stage once the work
+    // ends.
+    assert_eq!(
+        robot.stages,
+        [
+            None,
+            Some(WorkStage::Docking),
+            Some(WorkStage::Transfer),
+            Some(WorkStage::Undocking),
+        ]
+    );
 }

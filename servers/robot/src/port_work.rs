@@ -24,6 +24,11 @@
 //!   reports the path completed, and a docking is judged against the docking
 //!   tolerance there. A path the runtime refuses, never takes up, or drops
 //!   without completing is a drive the robot could not carry out.
+//! - **The stage of work** goes to the runtime, which picks the safety scanner's
+//!   field set for it: docking while the robot drives in, transfer from the moment
+//!   it stands docked until it leaves (the equipment is inside its usual fields
+//!   the whole time, whether or not a step moves the payload), undocking while it
+//!   drives out.
 //! - **Run the transfer device** starts the conveyor the way the payload goes:
 //!   forward to take it, in reverse to hand it over. The conveyor stops itself at
 //!   its goal; a conveyor that stops anywhere else, or faults, failed the transfer.
@@ -40,7 +45,7 @@ use probe_handshake::{
 use probe_math::angle::delta_theta;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::types::{Attitude, Leg, Pose, TransferSide, Waypoint};
-use probe_robot::{RobotFaultState, RobotRunState};
+use probe_robot::{RobotFaultState, RobotRunState, WorkStage};
 use probe_runtime::AsyncHandle;
 use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentRuntimeHandle};
 use probe_runtime::control_runtime::RuntimeMode;
@@ -95,6 +100,8 @@ pub struct Commands {
     pub cancel_navigation: bool,
     /// A command for the transfer device.
     pub transfer: Option<AttachmentCommand>,
+    /// The stage of work the step's action puts the robot in.
+    pub stage: Option<WorkStage>,
     /// The handshake is over: done, or failed as the Fleet reads it.
     pub finished: Option<Result<(), HandshakeFailure>>,
 }
@@ -133,6 +140,9 @@ pub struct PortWork {
     tolerance: Option<DockTolerance>,
     drive: Option<Drive>,
     transfer: Option<Transfer>,
+    /// The robot stands docked: the docking drive is done and no drive out has
+    /// begun.
+    docked: bool,
     /// The PIO module's read count and when it last moved.
     reads: (u64, u64),
     events: Vec<Event>,
@@ -180,6 +190,7 @@ impl PortWork {
             tolerance: step.dock_tolerance.or(model.tolerance),
             drive: None,
             transfer: None,
+            docked: false,
             reads: (0, now_ms),
             events: Vec::new(),
         }))
@@ -217,35 +228,12 @@ impl PortWork {
             navigate: None,
             cancel_navigation: false,
             transfer: None,
+            stage: None,
             finished: None,
         };
         match out.drive {
             Some(order) if self.drive.is_none_or(|d| d.order != order.id) => {
-                let path = Uuid::new_v4();
-                let goal = self.goal(order.kind);
-                self.drive = Some(Drive {
-                    order: order.id,
-                    to: order.kind,
-                    path,
-                    since: now,
-                    taken_up: false,
-                    progress: Progress::Running,
-                });
-                commands.navigate = Some((
-                    path,
-                    vec![Waypoint {
-                        x: goal.x,
-                        y: goal.y,
-                        theta: Some(goal.theta),
-                        leg: Leg {
-                            attitude: Attitude::Fixed {
-                                heading: self.dock.theta,
-                            },
-                            turn_at_start: order.kind == DriveTo::Dock,
-                            precise: true,
-                        },
-                    }],
-                ));
+                commands.navigate = Some(self.start_drive(order.id, order.kind, now));
             }
             Some(_) => {}
             None => {
@@ -287,6 +275,7 @@ impl PortWork {
                 Event::StepEntered(_) | Event::Retrying { .. } => {}
             }
         }
+        commands.stage = self.stage();
         commands
     }
 
@@ -314,6 +303,51 @@ impl PortWork {
             None
         } else {
             heard.sample
+        }
+    }
+
+    /// Takes up drive order `order` to `to` at `now`: the path to start, one leg
+    /// with the docking heading held, a turn allowed only before entering.
+    fn start_drive(&mut self, order: u32, to: DriveTo, now: u64) -> (Uuid, Vec<Waypoint>) {
+        let path = Uuid::new_v4();
+        let goal = self.goal(to);
+        if to == DriveTo::ContactNode {
+            self.docked = false;
+        }
+        self.drive = Some(Drive {
+            order,
+            to,
+            path,
+            since: now,
+            taken_up: false,
+            progress: Progress::Running,
+        });
+        let leg = Leg {
+            attitude: Attitude::Fixed {
+                heading: self.dock.theta,
+            },
+            turn_at_start: to == DriveTo::Dock,
+            precise: true,
+        };
+        (
+            path,
+            vec![Waypoint {
+                x: goal.x,
+                y: goal.y,
+                theta: Some(goal.theta),
+                leg,
+            }],
+        )
+    }
+
+    /// The stage of work the robot is in, for its safety fields.
+    fn stage(&self) -> Option<WorkStage> {
+        match self.drive {
+            Some(drive) if drive.to == DriveTo::ContactNode => Some(WorkStage::Undocking),
+            Some(drive) if drive.to == DriveTo::Dock && drive.progress == Progress::Running => {
+                Some(WorkStage::Docking)
+            }
+            _ => self.docked.then_some(WorkStage::Transfer),
         }
     }
 
@@ -359,6 +393,9 @@ impl PortWork {
         } else {
             Progress::Running
         };
+        if drive.to == DriveTo::Dock && drive.progress == Progress::Done {
+            self.docked = true;
+        }
     }
 
     fn watch_transfer(&mut self, sensed: &Sensed<'_>) {
@@ -483,6 +520,7 @@ pub async fn run(
     };
     let mut events = robot.control.subscribe_events();
     let mut completed = Vec::new();
+    let mut stage = None;
     let mut ticker = tokio::time::interval(std::time::Duration::from_millis(CYCLE_MS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -523,6 +561,14 @@ pub async fn run(
             // A closed channel means the runtime is gone, and the path with it.
             let _ = robot.control.send(ControlCommand::CancelTask).await;
         }
+        // After the path it belongs to: starting a path does not clear it.
+        if commands.stage != stage {
+            stage = commands.stage;
+            let _ = robot
+                .control
+                .send(ControlCommand::SetWorkStage(stage))
+                .await;
+        }
         if let Some(command) = commands.transfer {
             match robot.transfer {
                 Some(device) if device.send(command).is_ok() => {}
@@ -530,6 +576,9 @@ pub async fn run(
             }
         }
         if let Some(result) = commands.finished {
+            if stage.is_some() {
+                let _ = robot.control.send(ControlCommand::SetWorkStage(None)).await;
+            }
             return Ok(Some(result));
         }
     }

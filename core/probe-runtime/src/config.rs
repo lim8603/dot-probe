@@ -1160,8 +1160,8 @@ warn_s = 1
         };
         let cfg = ModelConfig::from_toml_str(&extra("forward_fast", 1.8)).unwrap();
         let sets = cfg.field_sets().unwrap().unwrap();
-        assert_eq!(sets.set_for(Situation::ForwardFast).id, 2);
-        assert_eq!(sets.set_for(Situation::CurveLeft).id, 1);
+        assert_eq!(sets.set_for(Situation::ForwardFast).unwrap().id, 2);
+        assert_eq!(sets.set_for(Situation::CurveLeft).unwrap().id, 1);
         assert_eq!(
             sets.plan(2).unwrap().warnings(),
             9,

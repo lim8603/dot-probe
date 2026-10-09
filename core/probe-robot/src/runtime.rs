@@ -4,7 +4,7 @@ use uuid::Uuid;
 use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, WARNING_FIELDS, codes};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
-use crate::field_set::{FieldSetConfig, FieldSetSelector, cap_ground_speed};
+use crate::field_set::{FieldSetConfig, FieldSetSelector, WorkStage, cap_ground_speed};
 use crate::kinematics;
 use crate::motion::VelocityShaper;
 use crate::motor::{MotorController, SteeringServo};
@@ -221,6 +221,8 @@ pub struct RobotRuntime {
     pub(crate) pause: SafetyPause,
     pub(crate) battery_from_device: bool,
     pub(crate) fields: Option<FieldSetSelector>,
+    /// The stage of work at equipment the handshake last reported.
+    work_stage: Option<WorkStage>,
     /// The field set the scanner last confirmed and its breached warning fields, as the
     /// control loop passed them in.
     pub(crate) field_report: (Option<u8>, u16),
@@ -300,6 +302,7 @@ impl RobotRuntime {
             pause: SafetyPause::default(),
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
+            work_stage: None,
             field_report: (None, 0),
             brake_released: None,
             brake_release_wanted: false,
@@ -461,8 +464,36 @@ impl RobotRuntime {
     fn step_fields(&mut self, target: &VelocityCommand, delta_ms: u64) -> f64 {
         let speed = self.current_velocity.ground_speed();
         let (confirmed, warnings) = self.field_report;
+        let stage = self.field_stage();
         self.fields.as_mut().map_or(f64::INFINITY, |f| {
-            f.step(target, speed, confirmed, warnings, delta_ms)
+            f.step(target, stage, speed, confirmed, warnings, delta_ms)
+        })
+    }
+
+    /// Sets the stage of work at equipment the handshake is in, for choosing the
+    /// safety field set; `None` once the work is over.
+    ///
+    /// The stage is cleared whenever a path ends, is cancelled or stopped, so one
+    /// left behind cannot outlive the work.
+    pub fn set_work_stage(&mut self, stage: Option<WorkStage>) {
+        self.work_stage = stage;
+    }
+
+    /// The stage that picks the field set now. A docking stage counts only while
+    /// the robot drives a precise leg, a docking or undocking one, and the transfer
+    /// stage only while it is not driving: a field shaped around equipment never
+    /// guards a robot on an ordinary path.
+    fn field_stage(&self) -> Option<WorkStage> {
+        let navigating = self.run == RobotRunState::Navigating;
+        self.work_stage.filter(|stage| match stage {
+            WorkStage::Docking | WorkStage::Undocking => {
+                navigating
+                    && self
+                        .path_follower
+                        .current_waypoint()
+                        .is_some_and(|wp| wp.leg.precise)
+            }
+            WorkStage::Transfer => !navigating,
         })
     }
 
@@ -566,6 +597,7 @@ impl RobotRuntime {
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
         self.path_follower.clear();
+        self.work_stage = None;
         let _task_id = self.current_task_id.take();
         // Emergency stop is not a run state. The fault axis carries it and the run axis
         // drops to idle; neither fact hides the other.
@@ -612,6 +644,7 @@ impl RobotRuntime {
     /// Cancel current task and return to Idle.
     pub fn cancel_task(&mut self) {
         self.path_follower.clear();
+        self.work_stage = None;
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
         self.current_task_id = None;
@@ -863,6 +896,7 @@ impl RobotRuntime {
         if let Some(event) = event {
             self.pending_events.push(event);
         }
+        self.work_stage = None;
         let _ = self.transition(RobotRunState::Idle);
         true
     }
@@ -1892,6 +1926,73 @@ mod tests {
         rt.start_navigation(&task, vec![Waypoint::new(100.0, 0.0)])
             .unwrap();
         (rt, task.task_id)
+    }
+
+    /// Standing 0, forward 1, rotate 2, reverse 3, docking 5, transfer 6.
+    fn staged_runtime() -> RobotRuntime {
+        use crate::field_set::{FieldSet, FieldSetSpec, Situation};
+        let spec = |id, max_speed, situations: &[Situation]| FieldSetSpec {
+            set: FieldSet { id, max_speed },
+            situations: situations.to_vec(),
+            protective_m: None,
+        };
+        let sets = FieldSetConfig::new(
+            &[
+                spec(0, 0.0, &[Situation::Standing]),
+                spec(1, 0.6, &[Situation::Forward]),
+                spec(2, 0.2, &[Situation::Rotate]),
+                spec(3, 0.3, &[Situation::Reverse]),
+                spec(5, 0.1, &[Situation::Docking]),
+                spec(6, 0.0, &[Situation::Transfer]),
+            ],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let mut rt = RobotRuntime::new(make_config().with_field_sets(sets));
+        rt.initialize().unwrap();
+        rt
+    }
+
+    #[test]
+    fn a_stage_of_work_picks_its_field_set_only_where_it_belongs() {
+        let mut rt = staged_runtime();
+        let ticked = |rt: &mut RobotRuntime| {
+            rt.tick(10);
+            rt.requested_field_set()
+        };
+
+        // A docking stage left set does not reach an ordinary path.
+        rt.set_work_stage(Some(WorkStage::Docking));
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(5.0, 0.0)])
+            .unwrap();
+        assert_ne!(ticked(&mut rt), Some(5));
+        rt.cancel_task();
+
+        // On a docking leg it does; and it is gone once the leg ends.
+        let dock = TaskSpec::new(Uuid::new_v4(), "dock");
+        let leg = crate::types::Leg {
+            attitude: crate::types::Attitude::Fixed { heading: 0.0 },
+            turn_at_start: true,
+            precise: true,
+        };
+        rt.start_navigation(&dock, vec![Waypoint::new(0.1, 0.0).with_leg(leg)])
+            .unwrap();
+        rt.set_work_stage(Some(WorkStage::Docking));
+        assert_eq!(ticked(&mut rt), Some(5));
+        rt.set_field_report(Some(5), 0);
+        let end = run_to_end(&mut rt, 30);
+        assert!(
+            matches!(end, Some(RuntimeEvent::NavigationCompleted { .. })),
+            "{end:?}"
+        );
+        assert_eq!(ticked(&mut rt), Some(0), "standing again");
+
+        // Docked and standing: the transfer set.
+        rt.set_work_stage(Some(WorkStage::Transfer));
+        assert_eq!(ticked(&mut rt), Some(6));
     }
 
     #[test]

@@ -2,7 +2,9 @@
 //!
 //! A safety scanner keeps its fields in sets. The robot picks the set for its situation
 //! (standing, forward, reverse, a curve, rotating) and never drives faster than the set
-//! the scanner has confirmed was drawn for. A shorter set is requested only once the
+//! the scanner has confirmed was drawn for. At equipment the stage of the work
+//! (docking, transferring, undocking) picks the set instead, when the model gives
+//! that stage one, since the equipment itself stands inside the usual fields. A shorter set is requested only once the
 //! robot is already slow enough for it; until then the longer one stays and the robot
 //! slows down to the shorter one's speed. See ADR-079.
 
@@ -29,10 +31,19 @@ pub enum Situation {
     /// Moving more sideways than forward. Falls back to [`Self::Rotate`], the
     /// all-round field.
     Sideways,
+    /// Driving into equipment to dock ([`WorkStage::Docking`]). Without a set of
+    /// its own, the motion picks the set.
+    Docking,
+    /// Standing docked at equipment ([`WorkStage::Transfer`]). Without a set of
+    /// its own, the motion picks the set.
+    Transfer,
+    /// Driving out of equipment ([`WorkStage::Undocking`]). Falls back to
+    /// [`Self::Docking`].
+    Undocking,
 }
 
 impl Situation {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 11] = [
         Self::Standing,
         Self::Forward,
         Self::ForwardFast,
@@ -41,6 +52,9 @@ impl Situation {
         Self::Reverse,
         Self::Rotate,
         Self::Sideways,
+        Self::Docking,
+        Self::Transfer,
+        Self::Undocking,
     ];
 
     /// The name used in a model's configuration.
@@ -55,6 +69,9 @@ impl Situation {
             Self::Reverse => "reverse",
             Self::Rotate => "rotate",
             Self::Sideways => "sideways",
+            Self::Docking => "docking",
+            Self::Transfer => "transfer",
+            Self::Undocking => "undocking",
         }
     }
 
@@ -70,7 +87,43 @@ impl Situation {
         match self {
             Self::ForwardFast | Self::CurveLeft | Self::CurveRight => Some(Self::Forward),
             Self::Sideways => Some(Self::Rotate),
-            Self::Standing | Self::Forward | Self::Reverse | Self::Rotate => None,
+            Self::Undocking => Some(Self::Docking),
+            Self::Standing
+            | Self::Forward
+            | Self::Reverse
+            | Self::Rotate
+            | Self::Docking
+            | Self::Transfer => None,
+        }
+    }
+
+    /// A stage of work at equipment, which a model need not give a set.
+    fn is_stage(self) -> bool {
+        matches!(self, Self::Docking | Self::Transfer | Self::Undocking)
+    }
+}
+
+/// The stage of work at equipment the robot is in, as the handshake reports it.
+/// See ADR-089.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WorkStage {
+    /// Driving from the contact node into the docking pose.
+    Docking,
+    /// Standing docked, from the end of the docking drive until the drive out
+    /// begins, whether or not the payload is moving.
+    Transfer,
+    /// Driving from the docking pose back to the contact node.
+    Undocking,
+}
+
+impl WorkStage {
+    /// The situation this stage puts the robot in.
+    #[must_use]
+    pub fn situation(self) -> Situation {
+        match self {
+            Self::Docking => Situation::Docking,
+            Self::Transfer => Situation::Transfer,
+            Self::Undocking => Situation::Undocking,
         }
     }
 }
@@ -161,7 +214,8 @@ pub const DEFAULT_CONFIRM_TIMEOUT_MS: u64 = 200;
 /// it never allocates.
 #[derive(Debug, Clone)]
 pub struct FieldSetConfig {
-    by_situation: [FieldSet; Situation::ALL.len()],
+    /// `Some` for every situation but a stage the model gives no set.
+    by_situation: [Option<FieldSet>; Situation::ALL.len()],
     sets: Box<[FieldSet]>,
     /// The protective field drawn for each of `sets`, as the model gave it.
     protective_m: Box<[Option<f64>]>,
@@ -230,17 +284,18 @@ impl FieldSetConfig {
                 return Err(FieldSetError::NoThreshold(situation, name));
             }
         }
-        let mut by_situation = [FieldSet {
-            id: 0,
-            max_speed: 0.0,
-        }; Situation::ALL.len()];
+        let mut by_situation = [None; Situation::ALL.len()];
         for situation in Situation::ALL {
             let mut from = situation;
             by_situation[situation as usize] = loop {
                 if let Some(set) = given[from as usize] {
-                    break set;
+                    break Some(set);
                 }
-                from = from.fallback().ok_or(FieldSetError::Uncovered(situation))?;
+                match from.fallback() {
+                    Some(next) => from = next,
+                    None if situation.is_stage() => break None,
+                    None => return Err(FieldSetError::Uncovered(situation)),
+                }
             };
         }
         Ok(Self {
@@ -268,10 +323,20 @@ impl FieldSetConfig {
         self.speed_guard
     }
 
-    /// The set for `situation`.
+    /// The set for `situation`; `None` only for a stage the model gives no set.
     #[must_use]
-    pub fn set_for(&self, situation: Situation) -> FieldSet {
+    pub fn set_for(&self, situation: Situation) -> Option<FieldSet> {
         self.by_situation[situation as usize]
+    }
+
+    /// The situation the robot is in at `stage` with `target` commanded: the
+    /// stage's, when the model gives it a set, else the motion's.
+    #[must_use]
+    pub fn situation_at(&self, target: &VelocityCommand, stage: Option<WorkStage>) -> Situation {
+        stage
+            .map(WorkStage::situation)
+            .filter(|s| self.set_for(*s).is_some())
+            .unwrap_or_else(|| self.situation(target))
     }
 
     /// The situation a commanded velocity puts the robot in.
@@ -398,9 +463,9 @@ impl FieldSetSelector {
     }
 
     /// One tick: picks the set for `target` (the motion asked for, before any limit)
-    /// and returns the fastest ground speed allowed now, m/s. `speed` is the robot's
-    /// ground speed, `reported` the set the scanner last confirmed and `warnings` its
-    /// breached warning fields.
+    /// at `stage` and returns the fastest ground speed allowed now, m/s. `speed` is
+    /// the robot's ground speed, `reported` the set the scanner last confirmed and
+    /// `warnings` its breached warning fields.
     ///
     /// A shorter set (a lower speed) is requested only once `speed` is within it; until
     /// then the longer set stays requested and the returned speed is the shorter one's,
@@ -408,12 +473,20 @@ impl FieldSetSelector {
     pub fn step(
         &mut self,
         target: &VelocityCommand,
+        stage: Option<WorkStage>,
         speed: f64,
         reported: Option<u8>,
         warnings: u16,
         delta_ms: u64,
     ) -> f64 {
-        let wanted = self.config.set_for(self.config.situation(target));
+        // A motion situation always has a set; no set allows no motion.
+        let wanted = self
+            .config
+            .set_for(self.config.situation_at(target, stage))
+            .unwrap_or(FieldSet {
+                id: 0,
+                max_speed: 0.0,
+            });
         let still_too_fast = self
             .requested
             .is_some_and(|held| wanted.max_speed < held.max_speed && speed > wanted.max_speed);
@@ -546,8 +619,17 @@ mod tests {
     #[test]
     fn situations_without_a_set_fall_back() {
         let c = config();
-        assert_eq!(c.set_for(Situation::CurveLeft).id, 1, "curves use forward");
-        assert_eq!(c.set_for(Situation::Sideways).id, 4, "sideways uses rotate");
+        assert_eq!(
+            c.set_for(Situation::CurveLeft).unwrap().id,
+            1,
+            "curves use forward"
+        );
+        assert_eq!(
+            c.set_for(Situation::Sideways).unwrap().id,
+            4,
+            "sideways uses rotate"
+        );
+        assert_eq!(c.set_for(Situation::Docking), None, "a stage needs no set");
     }
 
     #[test]
@@ -598,15 +680,15 @@ mod tests {
         let mut s = FieldSetSelector::new(config());
         let fast = VelocityCommand::new(1.2, 0.0);
 
-        assert!(s.step(&VelocityCommand::ZERO, 0.0, None, 0, 20).abs() < 1e-12);
+        assert!(s.step(&VelocityCommand::ZERO, None, 0.0, None, 0, 20).abs() < 1e-12);
         assert_eq!(s.requested(), Some(0));
-        let cap = s.step(&fast, 0.0, Some(0), 0, 20);
+        let cap = s.step(&fast, None, 0.0, Some(0), 0, 20);
         assert_eq!(s.requested(), Some(2), "a longer set is safe to ask for");
         assert!(
             (cap - 0.3).abs() < 1e-12,
             "the standing set still holds: {cap}"
         );
-        let cap = s.step(&fast, 0.3, Some(2), 0, 20);
+        let cap = s.step(&fast, None, 0.3, Some(2), 0, 20);
         assert!((cap - 1.5).abs() < 1e-12, "confirmed: {cap}");
     }
 
@@ -615,17 +697,17 @@ mod tests {
         let mut s = FieldSetSelector::new(config());
         let fast = VelocityCommand::new(1.2, 0.0);
         let slow = VelocityCommand::new(0.5, 0.0);
-        s.step(&fast, 1.4, Some(2), 0, 20);
+        s.step(&fast, None, 1.4, Some(2), 0, 20);
         assert_eq!(s.requested(), Some(2));
 
-        let cap = s.step(&slow, 1.4, Some(2), 0, 20);
+        let cap = s.step(&slow, None, 1.4, Some(2), 0, 20);
         assert_eq!(s.requested(), Some(2), "too fast for the forward set");
         assert!(
             (cap - 0.8).abs() < 1e-12,
             "slow down to the shorter set: {cap}"
         );
 
-        let cap = s.step(&slow, 0.8, Some(2), 0, 20);
+        let cap = s.step(&slow, None, 0.8, Some(2), 0, 20);
         assert_eq!(s.requested(), Some(1), "slow enough: switch");
         assert!((cap - 0.8).abs() < 1e-12);
         assert!(!s.unconfirmed());
@@ -636,17 +718,17 @@ mod tests {
         let mut s = FieldSetSelector::new(config());
         let forward = VelocityCommand::new(0.5, 0.0);
         for _ in 0..DEFAULT_CONFIRM_TIMEOUT_MS / 20 {
-            let cap = s.step(&forward, 0.0, None, 0, 20);
+            let cap = s.step(&forward, None, 0.0, None, 0, 20);
             assert!(cap.abs() < 1e-12, "no confirmed set, no motion");
         }
         assert!(!s.unconfirmed(), "at the timeout, not past it");
-        s.step(&forward, 0.0, None, 0, 20);
+        s.step(&forward, None, 0.0, None, 0, 20);
         assert!(s.unconfirmed(), "past the timeout");
         assert!(
-            s.step(&forward, 0.0, Some(9), 0, 20).abs() < 1e-12,
+            s.step(&forward, None, 0.0, Some(9), 0, 20).abs() < 1e-12,
             "a set the model does not declare is as good as none"
         );
-        s.step(&forward, 0.0, Some(1), 0, 20);
+        s.step(&forward, None, 0.0, Some(1), 0, 20);
         assert!(!s.unconfirmed(), "confirmation clears it");
     }
 
@@ -654,14 +736,14 @@ mod tests {
     fn a_confirmed_set_slower_than_the_robot_is_an_overspeed() {
         let mut s = FieldSetSelector::new(config());
         let fast = VelocityCommand::new(1.2, 0.0);
-        s.step(&fast, 1.4, Some(2), 0, 20);
+        s.step(&fast, None, 1.4, Some(2), 0, 20);
         assert!(!s.overspeed());
         // The scanner switched to the forward set by itself while the robot runs at 1.4.
-        s.step(&fast, 1.4, Some(1), 0, 20);
+        s.step(&fast, None, 1.4, Some(1), 0, 20);
         assert!(s.overspeed(), "the forward set is drawn for 0.8 m/s");
-        s.step(&fast, 0.8, Some(1), 0, 20);
+        s.step(&fast, None, 0.8, Some(1), 0, 20);
         assert!(!s.overspeed(), "within the set");
-        s.step(&fast, 1.4, None, 0, 20);
+        s.step(&fast, None, 1.4, None, 0, 20);
         assert!(!s.overspeed(), "no confirmed set is the unconfirmed case");
     }
 
@@ -704,5 +786,45 @@ mod tests {
         for cap in [0.0, -0.1, f64::NAN] {
             assert!(cap_ground_speed(&spin, cap).is_stopped(), "cap {cap}");
         }
+    }
+
+    #[test]
+    fn a_stage_with_a_set_picks_it_and_one_without_leaves_the_motion_to_pick() {
+        let c = FieldSetConfig::new(
+            &[
+                spec(0, 0.3, &[Situation::Standing]),
+                spec(1, 0.8, &[Situation::Forward]),
+                spec(3, 0.3, &[Situation::Reverse]),
+                spec(4, 0.2, &[Situation::Rotate]),
+                spec(5, 0.1, &[Situation::Docking]),
+            ],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let forward = VelocityCommand::new(0.05, 0.0);
+        let backward = VelocityCommand::new(-0.05, 0.0);
+
+        assert_eq!(c.situation_at(&forward, None), Situation::Forward);
+        assert_eq!(
+            c.situation_at(&forward, Some(WorkStage::Docking)),
+            Situation::Docking
+        );
+        // Undocking has no set of its own and takes docking's.
+        assert_eq!(c.set_for(Situation::Undocking).unwrap().id, 5);
+        assert_eq!(
+            c.situation_at(&backward, Some(WorkStage::Undocking)),
+            Situation::Undocking
+        );
+        // Transfer has none: the robot standing still picks standing.
+        assert_eq!(
+            c.situation_at(&VelocityCommand::ZERO, Some(WorkStage::Transfer)),
+            Situation::Standing
+        );
+
+        let mut s = FieldSetSelector::new(c);
+        s.step(&forward, Some(WorkStage::Docking), 0.0, None, 0, 20);
+        assert_eq!(s.requested(), Some(5));
     }
 }

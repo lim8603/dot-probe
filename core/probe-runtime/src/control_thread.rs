@@ -81,6 +81,9 @@ pub enum ControlCommand {
     ClearEmergencyStop { through: Option<u64> },
     /// Cancel current task.
     CancelTask,
+    /// The stage of work at equipment the handshake is in, for choosing the
+    /// safety field set; `None` once the work is over.
+    SetWorkStage(Option<probe_robot::WorkStage>),
     /// Set navigation goal for `NavigationPort` plugin.
     SetGoal { goal: Pose },
     /// Cancel navigation goal.
@@ -759,6 +762,9 @@ fn handle_command(
         }
         ControlCommand::CancelTask => {
             runtime.cancel_task();
+        }
+        ControlCommand::SetWorkStage(stage) => {
+            runtime.set_work_stage(stage);
         }
         ControlCommand::SetGoal { goal } => {
             let _ = nav_goal_tx.push(NavGoalCommand::SetGoal(goal));

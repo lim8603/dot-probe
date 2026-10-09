@@ -42,6 +42,7 @@ pub use envelope::MotionEnvelope;
 pub use error::RobotError;
 pub use field_set::{
     FieldSet, FieldSetConfig, FieldSetError, FieldSetSelector, FieldSetSpec, Situation, SpeedGuard,
+    WorkStage,
 };
 pub use field_sizing::{FieldSizing, SizingError, WarningPlan};
 pub use health::{ChargeDemand, HealthDemand, ServiceDemand, SocThresholds, ThermalDemand};
