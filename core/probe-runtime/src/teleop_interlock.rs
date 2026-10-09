@@ -12,14 +12,16 @@ use crate::teleop::{AttachmentAction, TeleopInterlock};
 ///
 /// Built per tick from attachment port queries.
 // RATIONALE: each bool is an independent safety sensor signal (port-load /
-// lift-up / lift-down / grip) read from a distinct attachment Port query —
-// this is a flat sensor snapshot DTO, not state that should be an enum.
+// carrier-load / lift-up / lift-down / grip) read from a distinct attachment Port
+// query — this is a flat sensor snapshot DTO, not state that should be an enum.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AttachmentSnapshot {
     /// The carrier is at a transfer port with a load settled on it — the
     /// condition under which the load must be secured before driving.
     pub at_port_with_load: bool,
+    /// The robot's own load sensor reads a payload on the carrier.
+    pub loaded: bool,
     /// The lift has reached the fully-raised position.
     pub lift_up_complete: bool,
     /// The lift has reached the fully-lowered position.

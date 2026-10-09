@@ -2813,6 +2813,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-attachment-conveyor-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-attachment",
+ "probe-device",
+]
+
+[[package]]
 name = "probe-attachment-lift-virtual"
 version = "0.1.0"
 dependencies = [
