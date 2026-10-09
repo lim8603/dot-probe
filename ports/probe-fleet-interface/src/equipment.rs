@@ -174,6 +174,7 @@ mod tests {
                 retries_used: 0,
                 payload: PayloadHolder::Equipment,
             }),
+            attempt: 0,
         };
         let json = serde_json::to_value(&failed).unwrap();
         assert_eq!(

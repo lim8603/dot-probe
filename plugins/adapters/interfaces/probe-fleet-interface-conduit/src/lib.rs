@@ -57,6 +57,11 @@ pub const STATE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(
 
 mod equipment;
 pub use equipment::{equipment_from_pb, equipment_to_pb, handshake_to_pb, load_to_pb};
+mod handover;
+pub use handover::{
+    CONTRACT_VERSION, announce_from_pb, announce_to_pb, init_from_pb, init_to_pb, layout_from_pb,
+    layout_to_pb, mode_from_pb, mode_to_pb, report_from_pb, slot_to_pb, sync_from_pb, sync_to_pb,
+};
 mod port_work;
 use port_work::{Outcome, PortWork};
 /// How the MQTT stand-in robot's simulated equipment behaves at a port.
@@ -80,6 +85,7 @@ pub struct ConduitAdapter {
     client: ConduitClient<tonic::transport::Channel>,
     state_rx: Mutex<Option<mpsc::Receiver<RobotStateUpdated>>>,
     event_rx: Mutex<Option<mpsc::Receiver<RobotTaskEvent>>>,
+    announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
 }
 
 impl std::fmt::Debug for ConduitAdapter {
@@ -161,6 +167,27 @@ impl ConduitAdapter {
             });
         }
 
+        // The robot's announcements, one per connection. A robot that predates the
+        // handover answers `Unimplemented` and simply announces nothing.
+        let (announce_tx, announce_rx) = mpsc::channel();
+        let mut announce_client = client.clone();
+        let sub = pb::StateSubscribe {
+            robot_id: robot_id.to_string(),
+        };
+        if let Ok(response) = runtime.block_on(announce_client.stream_announce(sub)) {
+            let mut stream = response.into_inner();
+            runtime.spawn(async move {
+                while let Ok(Some(msg)) = stream.message().await {
+                    if let Some(mut announce) = announce_from_pb(&msg) {
+                        announce.robot_id = robot_id;
+                        if announce_tx.send(announce).is_err() {
+                            break; // receiver dropped
+                        }
+                    }
+                }
+            });
+        }
+
         Ok(Self {
             adapter_id: Uuid::new_v4(),
             robot_id,
@@ -171,6 +198,7 @@ impl ConduitAdapter {
             // Completion rides the state stream (`completed_tasks`); only endings
             // that are not completions arrive here.
             event_rx: Mutex::new(Some(event_rx)),
+            announce_rx: Mutex::new(Some(announce_rx)),
         })
     }
 }
@@ -198,6 +226,9 @@ fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
         external_id: task.external_id.clone().unwrap_or_default(),
         equipment: task.equipment.as_ref().map(equipment_to_pb),
         target: task.target.as_ref().map(target_to_pb),
+        attempt: task.attempt,
+        route: task.route.clone(),
+        layout: task.layout.as_ref().map(layout_to_pb),
     }
 }
 
@@ -273,6 +304,17 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     // A paused robot keeps its run state: it is still on the task.
     state.paused = msg.paused;
     state.load = equipment::load_from_pb(msg.load);
+    // A frame that does not say keeps the port's defaults, as before the handover.
+    if let Some(mode) = mode_from_pb(msg.mode) {
+        state.mode = mode;
+    }
+    if let Some(battery) = msg.battery {
+        state.battery = battery.clamp(0.0, 1.0);
+    }
+    if let Some(localized) = msg.localized {
+        state.localized = localized;
+    }
+    state.handover = report_from_pb(msg);
     state
 }
 
@@ -314,6 +356,7 @@ fn task_failed_from_pb(robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTask
             task_id,
             error: msg.error.clone(),
             handshake: msg.handshake.as_ref().map(equipment::handshake_from_pb),
+            attempt: msg.attempt,
         })
 }
 
@@ -432,6 +475,40 @@ impl FleetInterfacePort for ConduitAdapter {
             .take()
             .expect("subscribe_events called twice (exactly-once contract)")
     }
+
+    fn subscribe_announce(&self) -> Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
+        Some(
+            self.announce_rx
+                .lock()
+                .expect("poisoned")
+                .take()
+                .expect("subscribe_announce called twice (exactly-once contract)"),
+        )
+    }
+
+    fn init(
+        &mut self,
+        init: &probe_fleet_interface::InitRobot,
+    ) -> Result<AdapterAck, AdapterError> {
+        let ack = self
+            .runtime
+            .block_on(self.client.init(init_to_pb(init)))
+            .map_err(|e| AdapterError::NotConnected(format!("init: {e}")))?
+            .into_inner();
+        Ok(ack_of(ack.accepted, ack.reason))
+    }
+
+    fn sync(
+        &mut self,
+        sync: &probe_fleet_interface::SyncRobot,
+    ) -> Result<AdapterAck, AdapterError> {
+        let ack = self
+            .runtime
+            .block_on(self.client.sync(sync_to_pb(sync)))
+            .map_err(|e| AdapterError::NotConnected(format!("sync: {e}")))?
+            .into_inner();
+        Ok(ack_of(ack.accepted, ack.reason))
+    }
 }
 
 // ── Loopback robot (the conduit robot for the tracer) ────────────────────
@@ -470,6 +547,15 @@ pub struct ConduitRobotServer {
     /// Tasks this robot ended without completing, fanned out to every
     /// `StreamTaskEvents` subscriber.
     ended: tokio::sync::broadcast::Sender<pb::TaskFailed>,
+    /// The attempt of the dispatch the robot is on, given back when it ends it.
+    attempt: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// This boot: a new value for every server.
+    boot_id: String,
+    /// The boot of the last handover the robot took.
+    handover_boot: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// The layout the robot has switched on, when it is given one. A dispatch
+    /// planned on another is refused.
+    layout: Option<pb::LayoutRef>,
 }
 
 impl ConduitRobotServer {
@@ -488,7 +574,25 @@ impl ConduitRobotServer {
             alarms: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             paused: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             ended: tokio::sync::broadcast::channel(16).0,
+            attempt: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            boot_id: Uuid::new_v4().to_string(),
+            handover_boot: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            layout: None,
         }
+    }
+
+    /// The robot with `layout` switched on: it refuses a dispatch planned on
+    /// another and reports this one in its state.
+    #[must_use]
+    pub fn with_layout(mut self, layout: &probe_fleet_interface::handover::LayoutRef) -> Self {
+        self.layout = Some(layout_to_pb(layout));
+        self
+    }
+
+    /// This boot of the robot.
+    #[must_use]
+    pub fn boot_id(&self) -> &str {
+        &self.boot_id
     }
 
     /// Drops `task` and reports it ended with `error`. The state stream sees the
@@ -503,6 +607,7 @@ impl ConduitRobotServer {
             task_id: task.to_string(),
             error: error.to_owned(),
             handshake: None,
+            attempt: self.attempt.load(std::sync::atomic::Ordering::Relaxed),
         });
     }
 
@@ -581,7 +686,14 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let req = request.into_inner();
         let task_id = Uuid::parse_str(&req.task_id)
             .map_err(|e| tonic::Status::invalid_argument(format!("task_id: {e}")))?;
-        let refusal = equipment::unreadable_equipment(&req);
+        let refusal = equipment::unreadable_equipment(&req).or_else(|| {
+            self.layout
+                .as_ref()
+                .zip(req.layout.as_ref())
+                .filter(|(on, planned)| on.hash != planned.hash)
+                .map(|_| probe_fleet_interface::handover::LAYOUT_MISMATCH.to_owned())
+        });
+        let attempt = req.attempt;
         // Record the full dispatch (ADR-052 §4) — the mission grouping, DAG
         // dependencies, and verbatim source a flat VDA5050 dispatch could not
         // have carried.
@@ -594,6 +706,8 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
             }));
         }
         // The robot takes the task and now reports it as executing.
+        self.attempt
+            .store(attempt, std::sync::atomic::Ordering::Relaxed);
         let _ = self.executing.send(Some(task_id));
         Ok(tonic::Response::new(pb::DispatchAck {
             accepted: true,
@@ -673,6 +787,76 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         Ok(tonic::Response::new(Box::pin(stream)))
     }
 
+    type StreamAnnounceStream = std::pin::Pin<
+        Box<dyn tokio_stream::Stream<Item = Result<pb::RobotAnnounce, tonic::Status>> + Send>,
+    >;
+
+    // `tonic::Status` is the stream item's error type the trait mandates; its
+    // size is not ours to shrink.
+    #[allow(clippy::result_large_err)]
+    async fn stream_announce(
+        &self,
+        _request: tonic::Request<pb::StateSubscribe>,
+    ) -> Result<tonic::Response<Self::StreamAnnounceStream>, tonic::Status> {
+        // One announcement per connection; the stream stays open, as a robot's
+        // connection does, until the caller drops it.
+        let announce = pb::RobotAnnounce {
+            robot_id: self.robot_id.to_string(),
+            boot_id: self.boot_id.clone(),
+            software_version: env!("CARGO_PKG_VERSION").to_owned(),
+            contract_version: CONTRACT_VERSION,
+            model: "conduit-stand-in".to_owned(),
+            capabilities: Vec::new(),
+            announced_at_ms: wall_clock_ms(),
+        };
+        let stream = tokio_stream::once(Ok(announce)).chain(tokio_stream::pending());
+        Ok(tonic::Response::new(Box::pin(stream)))
+    }
+
+    async fn init(
+        &self,
+        request: tonic::Request<pb::InitRobot>,
+    ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
+        let reply = match init_from_pb(&request.into_inner()) {
+            Ok(init) if init.boot_id == self.boot_id => {
+                if let Ok(mut boot) = self.handover_boot.lock() {
+                    *boot = Some(init.boot_id);
+                }
+                self.executing.send_modify(|_| {});
+                pb::HandoverAck {
+                    accepted: true,
+                    reason: String::new(),
+                }
+            }
+            Ok(_) => pb::HandoverAck {
+                accepted: false,
+                reason: "init.boot_id: not this boot".to_owned(),
+            },
+            Err(reason) => pb::HandoverAck {
+                accepted: false,
+                reason,
+            },
+        };
+        Ok(tonic::Response::new(reply))
+    }
+
+    async fn sync(
+        &self,
+        request: tonic::Request<pb::SyncRobot>,
+    ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
+        let reply = match sync_from_pb(&request.into_inner()) {
+            Ok(_) => pb::HandoverAck {
+                accepted: true,
+                reason: String::new(),
+            },
+            Err(reason) => pb::HandoverAck {
+                accepted: false,
+                reason,
+            },
+        };
+        Ok(tonic::Response::new(reply))
+    }
+
     type StreamStateStream = std::pin::Pin<
         Box<dyn tokio_stream::Stream<Item = Result<pb::RobotState, tonic::Status>> + Send>,
     >;
@@ -688,6 +872,9 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let progress = self.progress.clone();
         let alarms = self.alarms.clone();
         let paused = self.paused.clone();
+        let boot_id = self.boot_id.clone();
+        let handover_boot = self.handover_boot.clone();
+        let layout = self.layout.clone();
         // Emit a RobotState every time the executing task changes (and once now),
         // and again every heartbeat while it does not. Each emission reads the
         // recovery frontier (mission + completed tasks) set by `report_recovery`; a
@@ -712,6 +899,15 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
                 paused: paused.load(std::sync::atomic::Ordering::Relaxed),
                 // A stand-in has no load sensor.
                 load: pb::LoadSense::Unknown.into(),
+                boot_id: boot_id.clone(),
+                handover_boot_id: handover_boot
+                    .lock()
+                    .ok()
+                    .and_then(|b| b.clone())
+                    .unwrap_or_default(),
+                wall_clock_ms: Some(wall_clock_ms()),
+                layout_active: layout.clone().map(|l| pb::LayoutSlot { layout: Some(l) }),
+                ..Default::default()
             })
         });
         Ok(tonic::Response::new(Box::pin(stream)))
@@ -719,6 +915,13 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
 }
 
 use tokio_stream::StreamExt as _;
+
+/// The wall clock, Unix ms, UTC.
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
 
 // ── MQTT transport (production transport, ADR-052 §D6) ──────────────────
 //
@@ -782,6 +985,26 @@ fn interrupt_ack_topic(robot_id: Uuid) -> String {
 /// The topic the robot reports a task it ended without completing on.
 fn event_topic(robot_id: Uuid) -> String {
     format!("/tenants/{}/conduit/event", tenant(robot_id))
+}
+
+/// The topic the robot announces itself on, retained: the fleet may subscribe
+/// after the robot connected.
+fn announce_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/announce", tenant(robot_id))
+}
+
+/// The topic the fleet hands a robot its handover on. Not retained: the fleet
+/// answers every announcement with a whole handover, and a robot announces on
+/// every connection, so a robot that was away gets the current one as it comes
+/// back.
+fn init_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/init", tenant(robot_id))
+}
+
+/// The topic the fleet sends a robot one scope of what changes on. Not retained,
+/// for the reason [`init_topic`] gives.
+fn sync_topic(robot_id: Uuid) -> String {
+    format!("/tenants/{}/conduit/sync", tenant(robot_id))
 }
 
 /// Waits up to `timeout` for the reply `verdict` recognises, skipping replies to
@@ -861,6 +1084,7 @@ pub struct MqttConduitAdapter {
     ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
     /// Interrupt replies, which `interrupt` blocks on the same way.
     interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
+    announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
     /// Dropped when the adapter drops — the I/O thread selects on it and stops,
     /// so the event loop does not linger reconnecting after the adapter is gone.
     _shutdown: tokio::sync::oneshot::Sender<()>,
@@ -874,6 +1098,18 @@ const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// on the I/O thread before giving up — the fail-fast bound the handshake needs.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The robot topics the fleet's dialing adapter listens on.
+fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 5] {
+    [
+        state_topic(robot_id),
+        ack_topic(robot_id),
+        interrupt_ack_topic(robot_id),
+        event_topic(robot_id),
+        announce_topic(robot_id),
+    ]
+    .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce))
+}
+
 /// Where the MQTT adapter's I/O thread hands what its robot publishes.
 struct Inbound {
     robot_id: Uuid,
@@ -881,6 +1117,7 @@ struct Inbound {
     ack: mpsc::Sender<pb::DispatchAck>,
     interrupt_ack: mpsc::Sender<pb::InterruptAck>,
     event: mpsc::Sender<RobotTaskEvent>,
+    announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
 }
 
 impl Inbound {
@@ -902,6 +1139,14 @@ impl Inbound {
                 .ok()
                 .and_then(|msg| task_failed_from_pb(self.robot_id, &msg))
                 .map(|event| self.event.send(event).is_ok()),
+            // The robot is the one the topic names, whatever the payload says.
+            Some("announce") => pb::RobotAnnounce::decode(payload)
+                .ok()
+                .and_then(|msg| announce_from_pb(&msg))
+                .map(|mut announce| {
+                    announce.robot_id = self.robot_id;
+                    self.announce.send(announce).is_ok()
+                }),
             _ => None,
         };
         sent.unwrap_or(true)
@@ -975,27 +1220,21 @@ impl MqttConduitAdapter {
         // Enqueue the subscriptions now; the I/O thread's event loop sends them
         // once connected and the same loop reports the SubAck back through `ready`.
         client
-            .try_subscribe_many(
-                [
-                    state_topic(robot_id),
-                    ack_topic(robot_id),
-                    interrupt_ack_topic(robot_id),
-                    event_topic(robot_id),
-                ]
-                .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce)),
-            )
+            .try_subscribe_many(report_filters(robot_id))
             .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
 
         let (state_tx, state_rx) = mpsc::channel();
         let (ack_tx, ack_rx) = mpsc::channel();
         let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
+        let (announce_tx, announce_rx) = mpsc::channel();
         let inbound = Inbound {
             robot_id,
             state: state_tx,
             ack: ack_tx,
             interrupt_ack: interrupt_ack_tx,
             event: event_tx,
+            announce: announce_tx,
         };
         // `ready` carries the handshake outcome back to `connect`: `Ok` on the
         // first SubAck (connected + subscribed), `Err` if the event loop dies
@@ -1084,6 +1323,7 @@ impl MqttConduitAdapter {
             event_rx: Mutex::new(Some(event_rx)),
             ack_rx: Mutex::new(ack_rx),
             interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
+            announce_rx: Mutex::new(Some(announce_rx)),
             _shutdown: shutdown_tx,
         })
     }
@@ -1153,6 +1393,48 @@ impl FleetInterfacePort for MqttConduitAdapter {
             .take()
             .expect("subscribe_events called twice (exactly-once contract)")
     }
+
+    fn subscribe_announce(&self) -> Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
+        Some(
+            self.announce_rx
+                .lock()
+                .expect("poisoned")
+                .take()
+                .expect("subscribe_announce called twice (exactly-once contract)"),
+        )
+    }
+
+    /// Accepted once the broker has it: the robot takes it by reporting the boot
+    /// back in its state.
+    fn init(
+        &mut self,
+        init: &probe_fleet_interface::InitRobot,
+    ) -> Result<AdapterAck, AdapterError> {
+        self.client
+            .try_publish(
+                init_topic(self.robot_id),
+                QoS::AtLeastOnce,
+                false,
+                init_to_pb(init).encode_to_vec(),
+            )
+            .map_err(|e| AdapterError::NotConnected(format!("init: {e}")))?;
+        Ok(AdapterAck::Accepted)
+    }
+
+    fn sync(
+        &mut self,
+        sync: &probe_fleet_interface::SyncRobot,
+    ) -> Result<AdapterAck, AdapterError> {
+        self.client
+            .try_publish(
+                sync_topic(self.robot_id),
+                QoS::AtLeastOnce,
+                false,
+                sync_to_pb(sync).encode_to_vec(),
+            )
+            .map_err(|e| AdapterError::NotConnected(format!("sync: {e}")))?;
+        Ok(AdapterAck::Accepted)
+    }
 }
 
 /// The robot's live execution frontier (ADR-051 D2): the task and mission it is
@@ -1214,6 +1496,14 @@ struct Live {
     drive_ms: Option<u64>,
     /// What is left of the executing task's drive, in ms.
     drive_left_ms: Option<u64>,
+    /// The attempt of the dispatch the robot is on, given back when it ends it.
+    attempt: u32,
+    /// This boot.
+    boot_id: String,
+    /// The boot of the last handover the robot took.
+    handover_boot: Option<String>,
+    /// The layout switched on, when the robot is given one.
+    layout: Option<pb::LayoutRef>,
 }
 
 /// How a task the robot carries out ended. A completion rides the state report
@@ -1260,6 +1550,7 @@ impl Live {
             task_id: std::mem::take(&mut self.frontier).executing_task,
             error: error.to_owned(),
             handshake: None,
+            attempt: self.attempt,
         }
     }
 
@@ -1279,6 +1570,27 @@ impl Live {
             alarms: self.alarms.clone(),
             paused: self.paused,
             load: load_to_pb(self.load).into(),
+            boot_id: self.boot_id.clone(),
+            handover_boot_id: self.handover_boot.clone().unwrap_or_default(),
+            wall_clock_ms: Some(wall_clock_ms()),
+            layout_active: self
+                .layout
+                .clone()
+                .map(|l| pb::LayoutSlot { layout: Some(l) }),
+            ..Default::default()
+        }
+    }
+
+    /// The robot's announcement of this boot.
+    fn announcement(&self, robot_id: Uuid) -> pb::RobotAnnounce {
+        pb::RobotAnnounce {
+            robot_id: robot_id.to_string(),
+            boot_id: self.boot_id.clone(),
+            software_version: env!("CARGO_PKG_VERSION").to_owned(),
+            contract_version: CONTRACT_VERSION,
+            model: "conduit-stand-in".to_owned(),
+            capabilities: Vec::new(),
+            announced_at_ms: wall_clock_ms(),
         }
     }
 
@@ -1383,6 +1695,23 @@ pub struct MqttConduitRobot {
     /// How long a task without a handshake takes, when the robot carries such
     /// tasks out.
     drive: Option<std::time::Duration>,
+    /// The layout switched on, when the robot is given one.
+    layout: Option<pb::LayoutRef>,
+    /// This boot: a new value for every robot built.
+    boot_id: String,
+    /// The boot of every handover the robot takes, in order.
+    handovers_seen: watch::Sender<Vec<String>>,
+}
+
+/// The topics a robot listens on for what the fleet sends it.
+fn command_filters(robot_id: Uuid) -> [SubscribeFilter; 4] {
+    [
+        cmd_topic(robot_id),
+        interrupt_topic(robot_id),
+        init_topic(robot_id),
+        sync_topic(robot_id),
+    ]
+    .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce))
 }
 
 /// A robot's MQTT options for one broker, over mTLS when `tls` is given.
@@ -1419,7 +1748,31 @@ impl MqttConduitRobot {
             muted: Arc::new(AtomicBool::new(false)),
             equipment: EquipmentScenario::Normal,
             drive: None,
+            layout: None,
+            boot_id: Uuid::new_v4().to_string(),
+            handovers_seen: watch::channel(Vec::new()).0,
         }
+    }
+
+    /// The robot with `layout` switched on: it refuses a dispatch planned on
+    /// another and reports this one in its state.
+    #[must_use]
+    pub fn with_layout(mut self, layout: &probe_fleet_interface::LayoutRef) -> Self {
+        self.layout = Some(layout_to_pb(layout));
+        self
+    }
+
+    /// This boot of the robot.
+    #[must_use]
+    pub fn boot_id(&self) -> &str {
+        &self.boot_id
+    }
+
+    /// Watch the boots of the handovers this robot takes. Take it before
+    /// [`serve`](Self::serve).
+    #[must_use]
+    pub fn handover_receiver(&self) -> watch::Receiver<Vec<String>> {
+        self.handovers_seen.subscribe()
     }
 
     /// Carry out a task without a handshake by taking `each` over it, then report
@@ -1574,10 +1927,7 @@ impl MqttConduitRobot {
             .ok_or_else(|| AdapterError::NotConnected("no broker address".to_owned()))?;
         let (client, mut eventloop) = AsyncClient::new(options(first), 32);
 
-        let commands = [
-            SubscribeFilter::new(cmd_topic(robot_id), QoS::AtLeastOnce),
-            SubscribeFilter::new(interrupt_topic(robot_id), QoS::AtLeastOnce),
-        ];
+        let commands = command_filters(robot_id);
         client
             .subscribe_many(commands.clone())
             .await
@@ -1604,8 +1954,11 @@ impl MqttConduitRobot {
                 drive_ms: self
                     .drive
                     .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                boot_id: self.boot_id,
+                layout: self.layout,
                 ..Live::default()
             }),
+            handovers_seen: self.handovers_seen,
             reject_reason: self.reject_reason,
             interrupt_refusal: self.interrupt_refusal,
             dispatch_seen: self.dispatch_seen,
@@ -1620,7 +1973,7 @@ impl MqttConduitRobot {
         // never be given a task. A robot seeded mid-flight announces its frontier
         // instead, so a fleet that restarted under it recovers the binding from this
         // report (ADR-051 D2).
-        reactor.announce().await;
+        reactor.introduce().await;
 
         let beating = Arc::clone(&reactor);
         tokio::spawn(async move {
@@ -1645,6 +1998,7 @@ impl MqttConduitRobot {
 
         let cmd_topic = cmd_topic(robot_id);
         let interrupt_topic = interrupt_topic(robot_id);
+        let init_topic = init_topic(robot_id);
         tokio::spawn(async move {
             let mut next = 1 % brokers.len();
             loop {
@@ -1661,13 +2015,16 @@ impl MqttConduitRobot {
                         // result"). On the very first connect this repeats the
                         // subscriptions made above, harmlessly.
                         let _ = client.subscribe_many(commands.clone()).await;
-                        reactor.announce().await;
+                        reactor.introduce().await;
                     }
                     Ok(Event::Incoming(Packet::Publish(p))) if p.topic == cmd_topic => {
                         reactor.on_dispatch(&p.payload).await;
                     }
                     Ok(Event::Incoming(Packet::Publish(p))) if p.topic == interrupt_topic => {
                         reactor.on_interrupt(&p.payload).await;
+                    }
+                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == init_topic => {
+                        reactor.on_init(&p.payload).await;
                     }
                     Ok(_) => {}
                     Err(_) => {
@@ -1702,6 +2059,7 @@ struct Reactor {
     interrupts_seen: watch::Sender<u32>,
     muted: Arc<AtomicBool>,
     equipment: EquipmentScenario,
+    handovers_seen: watch::Sender<Vec<String>>,
 }
 
 impl Reactor {
@@ -1730,6 +2088,43 @@ impl Reactor {
         let report = self.live().report(self.robot_id, self.pose);
         self.publish(state_topic(self.robot_id), true, report.encode_to_vec())
             .await;
+    }
+
+    /// Announces this boot, retained, then the current state: what a robot does
+    /// on every connection.
+    async fn introduce(&self) {
+        let announcement = self.live().announcement(self.robot_id);
+        self.publish(
+            announce_topic(self.robot_id),
+            true,
+            announcement.encode_to_vec(),
+        )
+        .await;
+        self.announce().await;
+    }
+
+    /// Takes a handover for this boot and reports the boot back; one for another
+    /// boot is an old one and is left.
+    async fn on_init(&self, payload: &[u8]) {
+        if self.in_shadow() {
+            return;
+        }
+        let Some(init) = pb::InitRobot::decode(payload)
+            .ok()
+            .and_then(|msg| init_from_pb(&msg).ok())
+        else {
+            return;
+        };
+        {
+            let mut live = self.live();
+            if init.boot_id != live.boot_id {
+                return;
+            }
+            live.handover_boot = Some(init.boot_id.clone());
+        }
+        self.handovers_seen
+            .send_modify(|seen| seen.push(init.boot_id));
+        self.announce().await;
     }
 
     /// Repeats the current state, retained like every report. It does not wait
@@ -1768,7 +2163,16 @@ impl Reactor {
             self.reject_reason
                 .clone()
                 .or_else(|| equipment::unreadable_equipment(&req))
+                .or_else(|| {
+                    let live = self.live();
+                    live.layout
+                        .as_ref()
+                        .zip(req.layout.as_ref())
+                        .filter(|(on, planned)| on.hash != planned.hash)
+                        .map(|_| probe_fleet_interface::LAYOUT_MISMATCH.to_owned())
+                })
         };
+        let attempt = req.attempt;
         // A protocol the executor cannot run is refused here, at the contact node,
         // before anything has moved.
         let mut work = None;
@@ -1803,6 +2207,7 @@ impl Reactor {
             {
                 let mut live = self.live();
                 live.frontier.advance(task_id, mission_id);
+                live.attempt = attempt;
                 live.take_up(work);
             }
             self.announce().await;
@@ -3463,5 +3868,179 @@ mod interrupt_tracer {
             assert!(live.interrupt(&req).is_err(), "kind {kind}");
         }
         assert!(!live.paused);
+    }
+}
+
+#[cfg(test)]
+mod handover_tracer {
+    //! The handover on every transport: the robot announces its boot, takes the
+    //! fleet's handover for that boot and reports it back, refuses a dispatch
+    //! planned on another layout, and gives back the attempt of the dispatch it
+    //! ends. See ADR-088.
+    use super::test_broker::{self, await_state};
+    use super::*;
+    use probe_fleet_interface::{InitRobot, LAYOUT_MISMATCH, LayoutRef};
+    use std::time::{Duration, Instant};
+
+    fn layout(hash: &str) -> LayoutRef {
+        LayoutRef {
+            map: "F1".into(),
+            hash: hash.into(),
+        }
+    }
+
+    fn handover(robot_id: Uuid, boot_id: &str) -> InitRobot {
+        InitRobot {
+            robot_id,
+            boot_id: boot_id.into(),
+            fleet_epoch: "epoch-1".into(),
+            reclaim: Vec::new(),
+            layout_current: None,
+            layout_next: None,
+            emergency_stop: false,
+            paused: false,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+        }
+    }
+
+    /// The handover contract against one adapter whose robot has layout `on`
+    /// switched on and boots as `boot_id`.
+    fn exercise(adapter: &mut dyn FleetInterfacePort, boot_id: &str) {
+        let robot_id = adapter.robot_id();
+        let states = adapter.subscribe_state();
+        let events = adapter.subscribe_events();
+        let announcements = adapter
+            .subscribe_announce()
+            .expect("a conduit robot announces itself");
+        let announce = announcements
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the robot's announcement");
+        assert_eq!(announce.robot_id, robot_id);
+        assert_eq!(announce.boot_id, boot_id);
+        assert_eq!(announce.contract_version, CONTRACT_VERSION);
+        await_state(&states, "reporting its boot and clock", |s| {
+            s.handover.boot_id.as_deref() == Some(boot_id) && s.handover.wall_clock_ms.is_some()
+        });
+
+        // A handover for another boot is an old one: the robot does not take it.
+        let _ = adapter.init(&handover(robot_id, "an-earlier-boot"));
+        let until = Instant::now() + Duration::from_millis(300);
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            if let Ok(state) = states.recv_timeout(left) {
+                assert_ne!(
+                    state.handover.handover_boot_id.as_deref(),
+                    Some("an-earlier-boot")
+                );
+            }
+        }
+        assert_eq!(
+            adapter.init(&handover(robot_id, boot_id)).unwrap(),
+            AdapterAck::Accepted
+        );
+        await_state(&states, "with this boot handed over", |s| {
+            s.handover.handover_boot_id.as_deref() == Some(boot_id)
+        });
+
+        let elsewhere =
+            TaskSpec::new(Uuid::new_v4(), "navigate").with_route(vec!["A".into()], layout("other"));
+        assert_eq!(
+            adapter.dispatch(&elsewhere).unwrap(),
+            AdapterAck::Rejected {
+                reason: LAYOUT_MISMATCH.to_owned()
+            }
+        );
+
+        let task_id = Uuid::new_v4();
+        let task = TaskSpec::new(task_id, "navigate")
+            .with_attempt(3)
+            .with_route(vec!["A".into()], layout("on"));
+        assert_eq!(adapter.dispatch(&task).unwrap(), AdapterAck::Accepted);
+        await_state(&states, "naming the dispatched task", |s| {
+            s.executing_task == Some(task_id)
+        });
+        assert_eq!(
+            adapter
+                .interrupt(&Interrupt::CancelTask { task_id })
+                .unwrap(),
+            AdapterAck::Accepted
+        );
+        match events.recv_timeout(Duration::from_secs(10)) {
+            Ok(RobotTaskEvent::TaskFailed { attempt, .. }) => assert_eq!(attempt, 3),
+            other => panic!("expected the cancelled task's ending, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_handover_round_trips_over_grpc() {
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let robot_id = Uuid::new_v4();
+        let robot = ConduitRobotServer::new(robot_id).with_layout(&layout("on"));
+        let boot_id = robot.boot_id().to_owned();
+        let addr =
+            boot.block_on(async { robot.serve("127.0.0.1:0".parse().unwrap()).await.unwrap() });
+        let mut adapter =
+            ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+                .unwrap();
+        exercise(&mut adapter, &boot_id);
+    }
+
+    #[test]
+    fn the_handover_round_trips_over_mqtt() {
+        let port = test_broker::start(None).0;
+        let robot_id = Uuid::new_v4();
+        let robot = MqttConduitRobot::new(robot_id).with_layout(&layout("on"));
+        let boot_id = robot.boot_id().to_owned();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(robot.serve("127.0.0.1".to_owned(), port))
+            .unwrap();
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .unwrap();
+        exercise(&mut adapter, &boot_id);
+    }
+
+    #[test]
+    fn the_handover_round_trips_through_the_hub() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let robot = MqttConduitRobot::new(robot_id).with_layout(&layout("on"));
+        let boot_id = robot.boot_id().to_owned();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(robot.serve("127.0.0.1".to_owned(), port))
+            .unwrap();
+        let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        exercise(&mut adapter, &boot_id);
+    }
+
+    /// The robot announces again each time it connects, with the same boot: a
+    /// fleet that comes back finds it and hands it over again.
+    #[test]
+    fn a_robot_announces_again_when_it_reconnects() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let robot = MqttConduitRobot::new(robot_id);
+        let boot_id = robot.boot_id().to_owned();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(robot.serve("127.0.0.1".to_owned(), port))
+            .unwrap();
+        let first = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        let heard = first.subscribe_announce().unwrap();
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(10)).unwrap().boot_id,
+            boot_id
+        );
+        drop(first);
+        // A fleet that opens the channel again gets the retained announcement.
+        let again = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        let heard = again.subscribe_announce().unwrap();
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(10)).unwrap().boot_id,
+            boot_id
+        );
     }
 }

@@ -8,6 +8,7 @@
 pub mod adapter;
 pub mod equipment;
 pub mod error;
+pub mod handover;
 pub mod state;
 pub mod types;
 
@@ -17,6 +18,10 @@ pub use equipment::{
     TransferDirection, TransferPhase,
 };
 pub use error::AdapterError;
+pub use handover::{
+    BundleNotice, HandoverReport, InitRobot, LAYOUT_MISMATCH, LayoutRef, LayoutSlot, ReclaimAction,
+    ReclaimVerdict, RobotAnnounce, SyncRobot, SyncScope,
+};
 pub use state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
     RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,

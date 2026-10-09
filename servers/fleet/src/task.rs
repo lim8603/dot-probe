@@ -88,6 +88,15 @@ pub struct Task {
     /// with one. Absent from older stored tasks, which read back empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     route: Vec<String>,
+    /// Which try of this task the next dispatch is: 1 the first, raised each time
+    /// the task goes out again after it went out once. Kept with the task, so a
+    /// restart numbers on. Older stored tasks read back as their first try.
+    #[serde(default = "first_attempt")]
+    attempt: u32,
+}
+
+const fn first_attempt() -> u32 {
+    1
 }
 
 impl Task {
@@ -103,6 +112,7 @@ impl Task {
             depends_on: Vec::new(),
             state: TaskState::Pending,
             route: Vec::new(),
+            attempt: first_attempt(),
         }
     }
 
@@ -223,7 +233,27 @@ impl Task {
             external_id: None,
             parameters: self.parameters.clone(),
             equipment: None,
+            attempt: self.attempt,
+            // The dispatch path adds the route and the layout it planned on.
+            route: Vec::new(),
+            layout: None,
         }
+    }
+
+    /// Which try of this task the next dispatch is.
+    #[must_use]
+    pub fn attempt(&self) -> u32 {
+        self.attempt
+    }
+
+    /// Put the task back to `Pending` to go out again. A task that had gone out
+    /// takes the next attempt, so a late report about the last one is told from a
+    /// report about this one.
+    pub fn go_again(&mut self) {
+        if self.state != TaskState::Pending {
+            self.attempt += 1;
+        }
+        self.state = TaskState::Pending;
     }
 
     /// Allocate a `Pending` task to a robot, or re-allocate a `Failed` one.
@@ -232,7 +262,12 @@ impl Task {
     /// Returns [`FleetDomainError::InvalidTaskTransition`] unless the task is
     /// `Pending` or `Failed`.
     pub fn assign(&mut self) -> Result<(), FleetDomainError> {
-        self.transition(TaskState::Assigned)
+        let again = self.state == TaskState::Failed;
+        self.transition(TaskState::Assigned)?;
+        if again {
+            self.attempt += 1;
+        }
+        Ok(())
     }
 
     /// Dispatch an `Assigned` task to its robot adapter.
@@ -497,6 +532,39 @@ impl TaskDag {
 
 #[cfg(test)]
 mod tests {
+    /// The next dispatch is the next try only once the task went out: a task put
+    /// back before it ever went keeps its first, and reassigning a failed one
+    /// takes the next.
+    #[test]
+    fn a_task_takes_the_next_try_only_after_it_went_out() {
+        let mut task = Task::new("navigate");
+        assert_eq!(task.attempt(), 1);
+        task.go_again();
+        assert_eq!(task.attempt(), 1, "never went out");
+
+        task.assign().unwrap();
+        task.dispatch().unwrap();
+        task.go_again();
+        assert_eq!(task.attempt(), 2);
+        assert_eq!(task.state(), TaskState::Pending);
+
+        task.assign().unwrap();
+        task.dispatch().unwrap();
+        task.fail().unwrap();
+        task.assign().unwrap();
+        assert_eq!(task.attempt(), 3, "a failed task given out again");
+        assert_eq!(task.to_task_spec(|p| TaskBinding::node(p)).attempt, 3);
+    }
+
+    /// A task stored before attempts were kept reads back as its first try.
+    #[test]
+    fn an_older_stored_task_is_its_first_try() {
+        let mut json = serde_json::to_value(Task::new("navigate")).unwrap();
+        json.as_object_mut().unwrap().remove("attempt");
+        let task: Task = serde_json::from_value(json).unwrap();
+        assert_eq!(task.attempt(), 1);
+    }
+
     use super::*;
 
     #[test]

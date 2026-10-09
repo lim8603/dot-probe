@@ -330,6 +330,10 @@ pub struct RobotStateUpdated {
     /// Optional extra fields (vendor-specific telemetry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Value>,
+    /// The robot's side of the handover (ADR-088). All `None` on a robot that
+    /// does not announce itself.
+    #[serde(default)]
+    pub handover: crate::handover::HandoverReport,
 }
 
 /// Serde default for [`RobotStateUpdated::localized`].
@@ -372,6 +376,7 @@ impl RobotStateUpdated {
             alarms: Vec::new(),
             load: None,
             extra: None,
+            handover: crate::handover::HandoverReport::default(),
         }
     }
 
@@ -419,6 +424,10 @@ pub enum RobotTaskEvent {
         /// task failed elsewhere, or the robot does not report it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handshake: Option<HandshakeFailure>,
+        /// The attempt of the dispatch this ends, as the robot gives it back. 0 =
+        /// not given: a robot or adapter that does not number attempts.
+        #[serde(default)]
+        attempt: u32,
     },
 }
 
@@ -664,6 +673,7 @@ mod tests {
                 task_id: tid,
                 error: "timeout".into(),
                 handshake: None,
+                attempt: 0,
             },
         ];
         for event in &events {

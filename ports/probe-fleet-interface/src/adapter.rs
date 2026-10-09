@@ -3,6 +3,7 @@ use std::sync::mpsc;
 use uuid::Uuid;
 
 use crate::error::AdapterError;
+use crate::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use crate::state::{RobotStateUpdated, RobotTaskEvent};
 use crate::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 
@@ -90,4 +91,41 @@ pub trait FleetInterfacePort: Send + Sync {
     /// uniformly without knowing whether the robot behind the port is real or
     /// simulated (BR-003 sim-agnostic).
     fn advance(&mut self, _dt_ms: u64) {}
+
+    /// Take the receiver of the robot's announcements: one each time it connects
+    /// and after each boot (ADR-088). `None` for a robot that does not announce
+    /// itself.
+    ///
+    /// # Panics
+    ///
+    /// Same exactly-once contract as
+    /// [`subscribe_state`](Self::subscribe_state): a second call that would hand
+    /// out another receiver must panic.
+    fn subscribe_announce(&self) -> Option<mpsc::Receiver<RobotAnnounce>> {
+        None
+    }
+
+    /// Hand the robot the fleet's handover for one boot (ADR-088). A robot that
+    /// takes no handover answers `Rejected`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError`] if the adapter is disconnected or the send fails.
+    fn init(&mut self, _init: &InitRobot) -> Result<AdapterAck, AdapterError> {
+        Ok(AdapterAck::Rejected {
+            reason: "this robot takes no handover".to_owned(),
+        })
+    }
+
+    /// Send the robot one scope of what changes while it runs (ADR-088). A robot
+    /// that takes no handover answers `Rejected`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError`] if the adapter is disconnected or the send fails.
+    fn sync(&mut self, _sync: &SyncRobot) -> Result<AdapterAck, AdapterError> {
+        Ok(AdapterAck::Rejected {
+            reason: "this robot takes no handover".to_owned(),
+        })
+    }
 }

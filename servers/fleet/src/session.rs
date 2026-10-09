@@ -350,6 +350,7 @@ mod tests {
                 task_id,
                 error: error.to_owned(),
                 handshake: None,
+                attempt: 0,
             })
             .unwrap();
         session.reconcile();
@@ -407,6 +408,7 @@ mod tests {
                 task_id: task,
                 error: "cancelled".to_owned(),
                 handshake: None,
+                attempt: 0,
             })
             .unwrap();
         session.reconcile();

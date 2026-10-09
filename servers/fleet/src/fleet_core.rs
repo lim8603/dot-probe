@@ -4339,7 +4339,7 @@ impl FleetCore {
 
         for input in inputs {
             for event in &input.task_events {
-                if self.is_cancel_answer(event) {
+                if self.is_cancel_answer(event) || self.is_stale_failure(event) {
                     continue;
                 }
                 if let RobotTaskEvent::TaskFailed {
@@ -5687,6 +5687,7 @@ impl FleetCore {
                 .map(|n| [n.position.x, n.position.y])
                 .collect()
         });
+        spec.route.clone_from(&plan.waypoints);
         spec.parameters
             .insert("route".to_string(), serde_json::json!(plan.waypoints));
         spec.parameters
@@ -6686,7 +6687,7 @@ impl FleetCore {
                 .collect();
             for task_id in stopped {
                 if let Some(task) = mission.dag_mut().task_mut(task_id) {
-                    task.reconcile_state(TaskState::Pending);
+                    task.go_again();
                 }
                 self.failed_unstarted.remove(&task_id.as_uuid());
             }
@@ -7362,11 +7363,51 @@ impl FleetCore {
                     {
                         spec = spec.with_equipment(step);
                     }
+                    // The layout the dispatch is planned on, also for a task that
+                    // does not drive: a robot with another switched on refuses it.
+                    // See ADR-087.
+                    spec.layout =
+                        self.world
+                            .as_ref()
+                            .and_then(WorldContext::layout)
+                            .map(|layout| probe_fleet_interface::LayoutRef {
+                                map: layout.map.clone(),
+                                hash: layout.hash.clone(),
+                            });
                     Ok(spec)
                 });
             }
         }
         None
+    }
+
+    /// Whether `event` is a robot's failure report on an earlier try of a task
+    /// that has gone out again since: that try is over, and a late copy of its
+    /// report (MQTT delivers at least once) says nothing of the one now under
+    /// way. A report that gives no attempt is taken: a robot that does not number
+    /// its tries cannot be told apart.
+    fn is_stale_failure(&self, event: &RobotTaskEvent) -> bool {
+        let RobotTaskEvent::TaskFailed {
+            task_id, attempt, ..
+        } = event
+        else {
+            return false;
+        };
+        let current = self
+            .missions
+            .iter()
+            .flat_map(|m| m.dag().tasks())
+            .find(|t| t.id().as_uuid() == *task_id)
+            .map(Task::attempt);
+        let stale = *attempt != 0 && current.is_some_and(|now| *attempt < now);
+        if stale {
+            tracing::info!(
+                task = %task_id,
+                attempt,
+                "a failure report of an earlier try is left: the task went out again since"
+            );
+        }
+        stale
     }
 
     /// Whether `event` is a robot's answer to a cancel of work the fleet no
@@ -8697,6 +8738,7 @@ mod tests {
                 task_id: charge_task,
                 error: "cancelled".into(),
                 handshake: None,
+                attempt: 0,
             }],
         )]);
 
@@ -8813,6 +8855,7 @@ mod tests {
                     task_id: charge,
                     error: "cancelled".into(),
                     handshake: None,
+                    attempt: 0,
                 }],
             ),
             charge_input(b, 0.0, 0.0, true, 0.1, vec![]),
@@ -8860,6 +8903,7 @@ mod tests {
                 task_id: task,
                 error: "refused".into(),
                 handshake: None,
+                attempt: 0,
             }],
         )]);
         core.finish_tick();
@@ -9089,6 +9133,7 @@ mod tests {
                     task_id: delivery,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 },
             ],
         );
@@ -9118,6 +9163,7 @@ mod tests {
                 task_id: delivery,
                 error: "refused".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         let hold = core.held().values().next().expect("held");
@@ -9179,6 +9225,7 @@ mod tests {
                 task_id: pickup,
                 error: "blocked".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         assert!(core.held().is_empty());
@@ -9202,6 +9249,7 @@ mod tests {
                 task_id: delivery,
                 error: "emergency stop".into(),
                 handshake: None,
+                attempt: 0,
             },
         ];
         core.begin_tick(&[stopped]);
@@ -9287,6 +9335,7 @@ mod tests {
                 task_id: delivery,
                 error: "blocked".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         assert!(core.swap_blockers().missions.is_empty());
@@ -9311,6 +9360,7 @@ mod tests {
                     task_id: delivery,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 },
             ],
         );
@@ -9507,6 +9557,7 @@ mod tests {
                     task_id,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 }
             });
         }
@@ -9566,6 +9617,7 @@ mod tests {
                 task_id,
                 error: "blocked".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         let hold = core.held().values().next().expect("held again");
@@ -9602,6 +9654,7 @@ mod tests {
                     task_id: delivery,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 },
             ],
         );
@@ -9761,6 +9814,7 @@ mod tests {
                     task_id: pickup,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 },
             ],
         );
@@ -11456,6 +11510,7 @@ mod tests {
                         task_id: update_task,
                         error: "install failed".into(),
                         handshake: None,
+                        attempt: 0,
                     },
                 ];
                 i
@@ -11717,6 +11772,7 @@ mod tests {
             task_id: task,
             error: CANCELLED_ENDING.into(),
             handshake: None,
+            attempt: 0,
         });
         report
     }
@@ -12788,6 +12844,7 @@ mod tests {
                 task_id: delivery,
                 error: "blocked".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         let before = core1.held().clone();
@@ -13761,6 +13818,7 @@ mod tests {
             task_id: leg1,
             error: "boom".into(),
             handshake: None,
+            attempt: 0,
         });
         core.begin_tick(&[failed]);
         core.finish_tick();
@@ -14153,6 +14211,7 @@ mod tests {
                         task_id,
                         error: "handshake failed".into(),
                         handshake: handshake.cloned(),
+                        attempt: 0,
                     });
                     failed = true;
                 } else {
@@ -14288,6 +14347,132 @@ mod tests {
         assert!(core.held().contains_key(&mission), "still held");
     }
 
+    /// The pick a held mission stopped at, its robot and the mission.
+    fn held_pick(core: &FleetCore) -> (MissionId, Uuid, Uuid) {
+        let mission = *core.held().keys().next().expect("held");
+        let robot = core.held()[&mission].robot;
+        let task = core
+            .missions()
+            .iter()
+            .find(|m| m.id() == mission)
+            .and_then(|m| m.dag().tasks().iter().find(|t| t.task_type() == "pick"))
+            .expect("the pick")
+            .id()
+            .as_uuid();
+        (mission, robot, task)
+    }
+
+    /// A late copy of the failure that held a mission, landing after a person
+    /// resumed it and the task went out again, does not end the new try: the copy
+    /// gives back the earlier attempt. A failure of the new try still holds it.
+    #[test]
+    fn a_failure_of_an_earlier_try_does_not_end_the_resumed_one() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let old = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+        let (mut core, _host) = fail_handover("pick", Some(&old));
+        let (mission, robot, task) = held_pick(&core);
+
+        core.resume_held(mission.as_uuid()).expect("resumable");
+        let next = core.begin_tick(&[loader(robot, 0.0)]);
+        let again = next
+            .dispatches
+            .iter()
+            .find(|d| d.task_uuid == task)
+            .expect("the pick goes out again");
+        assert_eq!(again.spec.attempt, 2, "the second try");
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let failure = |attempt| RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: "handshake failed".into(),
+            handshake: Some(old.clone()),
+            attempt,
+        };
+        let mut replay = loader(robot, 0.0);
+        replay.task_events.push(failure(1));
+        core.begin_tick(&[replay]);
+        core.finish_tick();
+        assert!(
+            !core.held().contains_key(&mission),
+            "the earlier try cannot end this one"
+        );
+
+        let mut failed = loader(robot, 0.0);
+        failed.task_events.push(failure(2));
+        core.begin_tick(&[failed]);
+        core.finish_tick();
+        assert!(
+            core.held().contains_key(&mission),
+            "this try's failure holds it again"
+        );
+    }
+
+    /// A robot that gives no attempt is taken at its word: it cannot be told
+    /// which try it reports on.
+    #[test]
+    fn a_failure_without_an_attempt_is_taken() {
+        let (mut core, _host) = fail_handover("pick", None);
+        let (mission, robot, task) = held_pick(&core);
+        core.resume_held(mission.as_uuid()).expect("resumable");
+        core.begin_tick(&[loader(robot, 0.0)]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut failed = loader(robot, 0.0);
+        failed.task_events.push(RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: "device failed".into(),
+            handshake: None,
+            attempt: 0,
+        });
+        core.begin_tick(&[failed]);
+        core.finish_tick();
+        assert!(core.held().contains_key(&mission));
+    }
+
+    /// A dispatch names the route as node ids and the layout it was planned on,
+    /// a task that does not drive the layout alone. See ADR-087.
+    #[test]
+    fn a_dispatch_names_its_route_and_layout() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut bare = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        steps_order(&mut bare, "MES-RN", vec![(Pick, "P-RACK")]);
+        let decision = bare.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+        assert_eq!(
+            decision.dispatches[0].spec.layout, None,
+            "a world with no map names none"
+        );
+
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(
+            WorldContext::with_ports(graph, zones, &[equipment_port(ProtocolExecutor::Robot)])
+                .with_protocols(vec![pinned("p-1")])
+                .on_map("F1"),
+        );
+        steps_order(&mut core, "MES-RL", vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[rf_loader(robot, 0.0)]);
+        let drive = &decision.dispatches[0].spec;
+        assert_eq!(drive.route.first().map(String::as_str), Some("A"));
+        assert_eq!(drive.route.last().map(String::as_str), Some("B"));
+        assert_eq!(drive.attempt, 1);
+        let layout = core.layout().expect("the world has a layout");
+        assert_eq!(
+            drive.layout,
+            Some(probe_fleet_interface::LayoutRef {
+                map: layout.map.clone(),
+                hash: layout.hash.clone(),
+            })
+        );
+        let pick = task_spec(&core, 1);
+        assert!(pick.route.is_empty(), "not planned yet");
+        assert_eq!(pick.layout, drive.layout);
+    }
+
     /// A failure report that lands again while its mission is held says nothing
     /// of the run a person resumes: when that run fails without a report, the
     /// payload's place is unknown, not where the old report put it.
@@ -14313,6 +14498,7 @@ mod tests {
             task_id: task,
             error: "handshake failed".into(),
             handshake: Some(old),
+            attempt: 0,
         });
         core.begin_tick(&[replay]);
         core.finish_tick();
@@ -14337,6 +14523,7 @@ mod tests {
                 task_id: task,
                 error: "device failed".into(),
                 handshake: None,
+                attempt: 0,
             },
         ];
         core.begin_tick(&[failed]);
