@@ -5084,6 +5084,37 @@ impl FleetCore {
             .is_some_and(|a| a.nav_task == task_uuid || a.charge_task == task_uuid)
     }
 
+    /// Whether `task` is one the fleet drives `robot_id` with outside any
+    /// mission: a step of its charge cycle, or its park move before a swap.
+    fn is_own_task(&self, robot_id: Uuid, task: Uuid) -> bool {
+        self.is_charge_task(robot_id, task)
+            || self
+                .park_moves
+                .get(&robot_id)
+                .is_some_and(|park| park.task == task)
+    }
+
+    /// Takes the fleet's own tasks a robot lists as finished on its state
+    /// stream, as the task event a robot of the other kind sends. Without this a
+    /// robot that reports completion only there never arrives at the charger
+    /// and never finishes a park move, so the cycle and the swap wait for good.
+    /// The list repeats every frame; a task taken once is no longer the fleet's
+    /// own or no longer awaited, so a repeat changes nothing.
+    fn take_own_task_endings(&mut self, input: &RobotInput) {
+        let finished: Vec<Uuid> = input
+            .reported_completed
+            .iter()
+            .copied()
+            .filter(|task| self.is_own_task(input.robot_id, *task))
+            .collect();
+        for task_id in finished {
+            self.apply_robot_event(&RobotTaskEvent::TaskCompleted {
+                robot_id: input.robot_id,
+                task_id,
+            });
+        }
+    }
+
     /// Fold a charge-task event into the energy state machine (arrival at the
     /// dock → command Charge; nav/charge failure or the stop ack → release +
     /// drop the assignment). Synthetic charge tasks never enter the mission
@@ -5096,9 +5127,16 @@ impl FleetCore {
         };
         let charger = assignment.charger.clone();
         let nav_task = assignment.nav_task;
+        let driving = matches!(
+            assignment.stage,
+            ChargeStage::Dispatching | ChargeStage::EnRoute
+        );
 
         match event {
             // Arrived at the dock → start delivering power and park the cycle.
+            // Only once: the arrival a robot repeats in its state frames is the
+            // same arrival.
+            RobotTaskEvent::TaskCompleted { .. } if task_id == nav_task && !driving => {}
             RobotTaskEvent::TaskCompleted { .. } if task_id == nav_task => {
                 let _ = self.command_charger(&charger, ChargeCommand::Charge);
                 if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
@@ -5956,6 +5994,7 @@ impl FleetCore {
     fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut stops = Vec::new();
         for input in inputs {
+            self.take_own_task_endings(input);
             stops.extend(self.judge_reported_task(input.robot_id, input.reported_task));
             self.reconcile_mission_progress(
                 input.robot_id,
@@ -6122,6 +6161,9 @@ impl FleetCore {
     /// that ended, `"taken"` for one another robot holds, `"unknown"` for one
     /// the fleet does not hold.
     fn reported_task_variant(&self, robot_id: Uuid, task: Uuid) -> Option<&'static str> {
+        if self.is_own_task(robot_id, task) {
+            return None;
+        }
         let task_id = TaskId::from_uuid(task);
         let live = self.missions.iter().find_map(|m| {
             m.dag()
@@ -8705,6 +8747,33 @@ mod tests {
         assert!(off_graph_alarm(&core, robot).is_none());
     }
 
+    /// A robot that reports on its state stream drives the park move as the task
+    /// it is on and lists it as finished there; the move is the fleet's own and
+    /// ends the same way.
+    #[test]
+    fn a_park_move_ends_on_the_robots_state_report() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let (graph, zones) = world_without_a("M");
+        core.reserve_world(parts_of(graph, zones));
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let park = decision.dispatches[0].task_uuid;
+        core.confirm_dispatch(park, robot);
+
+        let mut driving = input(robot, 5.0, 0.0, false);
+        driving.reported_task = Some(park);
+        driving.reported_executing = Some(park);
+        core.begin_tick(&[driving]);
+        assert_eq!(task_mismatch(&core, robot), None);
+
+        let mut arrived = input(robot, 10.0, 0.0, true);
+        arrived.reported_completed = vec![park];
+        core.begin_tick(&[arrived.clone()]);
+        assert!(core.swap_blockers().is_empty());
+        core.begin_tick(&[arrived]);
+        assert!(!core.world_reserved(), "the swap went ahead");
+    }
+
     /// A robot whose nearest node on the new network is past the park limit is
     /// not moved and does not hold the swap back; after the swap it stands off
     /// the graph for a person to deal with.
@@ -9116,6 +9185,48 @@ mod tests {
         assert_eq!(d6.dispatches.len(), 1);
         assert_eq!(d6.dispatches[0].robot_id, other);
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+    }
+
+    /// A robot that reports on its state stream (conduit) names the charge cycle's
+    /// tasks as the one it is on and lists them as finished there, with no task
+    /// event. The cycle moves on just the same, and the tasks are the fleet's own.
+    #[test]
+    fn a_charge_cycle_moves_on_the_robots_state_report() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, robot);
+
+        let mut driving = charge_input(robot, 10.0, 0.0, false, 0.2, vec![]);
+        driving.reported_task = Some(nav_task);
+        driving.reported_executing = Some(nav_task);
+        core.begin_tick(&[driving]);
+        assert_eq!(task_mismatch(&core, robot), None);
+
+        let mut arrived = charge_input(robot, 20.0, 0.0, true, 0.2, vec![]);
+        arrived.reported_completed = vec![nav_task];
+        let d3 = core.begin_tick(&[arrived]);
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
+        assert_eq!(d3.dispatches.len(), 1, "{:?}", d3.dispatches);
+        assert_eq!(d3.dispatches[0].spec.task_type, "charge");
+        let charge_task = d3.dispatches[0].task_uuid;
+        core.confirm_dispatch(charge_task, robot);
+
+        let mut charging = charge_input(robot, 20.0, 0.0, false, 0.5, vec![]);
+        charging.reported_task = Some(charge_task);
+        charging.reported_executing = Some(charge_task);
+        charging.reported_completed = vec![nav_task];
+        let d4 = core.begin_tick(&[charging]);
+        assert_eq!(task_mismatch(&core, robot), None);
+        assert!(d4.interrupts.is_empty(), "{:?}", d4.interrupts);
+        assert!(d4.dispatches.is_empty(), "{:?}", d4.dispatches);
+        assert!(core.charge_assignments.contains_key(&robot));
+        let started = event_names(&core)
+            .into_iter()
+            .filter(|name| *name == "ChargingStarted")
+            .count();
+        assert_eq!(started, 1, "the repeated arrival started the charge again");
     }
 
     #[test]
