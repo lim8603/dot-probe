@@ -18,6 +18,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use probe_fleet_interface::{PATH_DROPPED, PATH_FAILED, PATH_REFUSED};
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
     init_topic, interrupt_ack_topic, interrupt_topic, pb, robot_mqtt_options, state_topic,
@@ -397,14 +398,6 @@ const DRIVE_CYCLE: Duration = Duration::from_millis(20);
 const TAKE_UP: Duration = Duration::from_secs(1);
 /// How long a path may be gone from the runtime before its ending is missed.
 const ENDING_GRACE: Duration = Duration::from_millis(500);
-
-/// The robot's runtime did not take the task's path up.
-pub const PATH_REFUSED: &str = "path_refused";
-/// The robot could not drive the task's path to its end.
-pub const PATH_FAILED: &str = "path_failed";
-/// The task's path left the runtime without completing, as an emergency stop
-/// of the robot's own ends it.
-pub const PATH_DROPPED: &str = "path_dropped";
 
 /// Starts the link: it dials the first broker and keeps the robot connected
 /// for as long as the process runs.

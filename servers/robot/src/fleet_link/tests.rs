@@ -1,7 +1,7 @@
 use chrono::FixedOffset;
-use probe_fleet_interface::LAYOUT_MISMATCH;
 use probe_fleet_interface::equipment::{DockPose, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
+use probe_fleet_interface::{LAYOUT_MISMATCH, NO_HANDOVER, PATH_FAILED};
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_to_pb, pb};
 use probe_robot::alarm::codes;
 use probe_robot::types::Pose;
@@ -12,8 +12,7 @@ use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle,
 use uuid::Uuid;
 
 use super::{
-    CANCELLED, Dispatch, EMERGENCY_STOPPED, Handover, Identity, Link, NO_HANDOVER, Observed,
-    Orders, RobotOrder,
+    CANCELLED, Dispatch, EMERGENCY_STOPPED, Handover, Identity, Link, Observed, Orders, RobotOrder,
 };
 use crate::boot::Boot;
 
@@ -489,16 +488,14 @@ fn a_task_given_up_is_ended_once_with_its_attempt() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
     link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
-    let ended = link
-        .failed(Uuid::from_u128(1), "path_failed", None)
-        .unwrap();
+    let ended = link.failed(Uuid::from_u128(1), PATH_FAILED, None).unwrap();
     assert_eq!(
         (ended.task_id.as_str(), ended.error.as_str(), ended.attempt),
-        (task(1).as_str(), "path_failed", 2)
+        (task(1).as_str(), PATH_FAILED, 2)
     );
     assert_eq!(state(&link).executing_task, "");
     assert_eq!(
-        link.failed(Uuid::from_u128(1), "path_failed", None),
+        link.failed(Uuid::from_u128(1), PATH_FAILED, None),
         None,
         "no longer on it"
     );

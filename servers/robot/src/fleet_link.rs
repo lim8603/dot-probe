@@ -33,10 +33,10 @@
 pub mod mqtt;
 
 use probe_device::PioMedium;
-use probe_fleet_interface::LAYOUT_MISMATCH;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
 use probe_fleet_interface::handover::{BundleNotice, ReclaimAction, SyncOrder, SyncScope};
 use probe_fleet_interface::types::capability;
+use probe_fleet_interface::{LAYOUT_MISMATCH, NO_HANDOVER};
 use probe_fleet_interface_conduit::{
     CONTRACT_VERSION, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb,
     sync_from_pb,
@@ -54,8 +54,6 @@ use crate::layout_store::{LayoutStore, PathRefusal};
 pub const CANCELLED: &str = "cancelled";
 /// The ending of a task an emergency stop from the fleet ended.
 pub const EMERGENCY_STOPPED: &str = "emergency_stop";
-/// Why a robot refuses work before its boot has a handover.
-pub const NO_HANDOVER: &str = "no_handover";
 
 /// Who the robot is to its fleet.
 #[derive(Debug, Clone, PartialEq, Eq)]

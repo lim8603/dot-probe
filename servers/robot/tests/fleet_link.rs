@@ -12,7 +12,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
-use probe_fleet_interface::{FleetInterfacePort, InitRobot, RobotFaultState, RobotStateUpdated};
+use probe_fleet_interface::{
+    FleetInterfacePort, InitRobot, NO_HANDOVER, RobotFaultState, RobotStateUpdated,
+};
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, MqttConduitAdapter};
 use uuid::Uuid;
 
@@ -140,7 +142,7 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
     assert_eq!(
         fleet.dispatch(&first).unwrap(),
         AdapterAck::Rejected {
-            reason: "no_handover".into()
+            reason: NO_HANDOVER.into()
         },
         "no work before the handover"
     );
