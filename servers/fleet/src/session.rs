@@ -4,10 +4,12 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
-    AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotTaskEvent, TaskSpec,
+    AdapterError, Capabilities, FleetInterfacePort, InitRobot, Interrupt, RobotAnnounce,
+    RobotTaskEvent, TaskSpec,
 };
 use uuid::Uuid;
 
+use crate::robot_handover::next_announcement;
 use crate::snapshot::RobotSnapshot;
 
 /// The endings the contract gives a task the fleet stopped: a cancel (withdrawn
@@ -30,6 +32,9 @@ pub struct RobotSession {
     port: Box<dyn FleetInterfacePort>,
     state_rx: Receiver<probe_fleet_interface::RobotStateUpdated>,
     event_rx: Receiver<RobotTaskEvent>,
+    /// `None` for an adapter that carries no announcements: its robot is one
+    /// without a handover. See ADR-088.
+    announce_rx: Option<Receiver<RobotAnnounce>>,
     snapshot: RobotSnapshot,
     consecutive_failures: u32,
     /// The task the fleet itself ended with an interrupt the robot took. Its
@@ -63,10 +68,12 @@ impl RobotSession {
         let robot_id = port.robot_id();
         let state_rx = port.subscribe_state();
         let event_rx = port.subscribe_events();
+        let announce_rx = port.subscribe_announce();
         Self {
             port,
             state_rx,
             event_rx,
+            announce_rx,
             snapshot: RobotSnapshot::initial(robot_id),
             consecutive_failures: 0,
             ended_by_fleet: None,
@@ -157,6 +164,7 @@ impl RobotSession {
             match self.state_rx.try_recv() {
                 Ok(state) => {
                     self.snapshot.apply_state(&state);
+                    self.snapshot.handover.heard_wall_ms = Some(wall_clock_ms());
                     if let Some(task) = self.snapshot.current_task
                         && self.ended.contains(&task)
                     {
@@ -169,6 +177,13 @@ impl RobotSession {
                     self.link_closed = true;
                     break;
                 }
+            }
+        }
+
+        if let Some(announce_rx) = &self.announce_rx {
+            while let Ok(announce) = announce_rx.try_recv() {
+                self.snapshot.handover.announce = Some(announce);
+                self.snapshot.handover.announcement = next_announcement();
             }
         }
 
@@ -240,6 +255,15 @@ impl RobotSession {
         self.ended.push_back(task);
     }
 
+    /// Hand the robot the fleet's handover for one boot. Returns whether the
+    /// adapter took it on its way; only the robot's state frame says it arrived.
+    ///
+    /// # Errors
+    /// Propagates [`AdapterError`] from the underlying interface.
+    pub fn init(&mut self, init: &InitRobot) -> Result<bool, AdapterError> {
+        Ok(self.port.init(init)?.is_accepted())
+    }
+
     /// Send an interrupt (e.g. cancel) to the robot. Returns whether the robot
     /// took it; `false` or an error means it was not carried out.
     ///
@@ -268,6 +292,13 @@ impl RobotSession {
     pub fn advance(&mut self, dt_ms: u64) {
         self.port.advance(dt_ms);
     }
+}
+
+/// The fleet's wall clock, Unix ms. Before 1970 reads as 0.
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, TrafficContext,
 use crate::comms_config::CommsConfig;
 use crate::fleet_core::{FleetCore, RobotInput};
 use crate::mission::Mission;
+use crate::robot_handover::LayoutNotices;
 use crate::session::RobotSession;
 use crate::supervisor::RobotSupervisor;
 
@@ -35,6 +36,8 @@ pub struct FleetServer {
     core: FleetCore,
     supervisor: RobotSupervisor,
     comms: Arc<CommsConfig>,
+    /// This fleet run, for the handovers it sends. See ADR-088.
+    fleet_epoch: String,
 }
 
 impl std::fmt::Debug for FleetServer {
@@ -59,6 +62,7 @@ impl FleetServer {
             core: FleetCore::new(scheduler, planner, traffic),
             supervisor: RobotSupervisor::default(),
             comms: Arc::new(CommsConfig::default()),
+            fleet_epoch: Uuid::new_v4().to_string(),
         }
     }
 
@@ -201,6 +205,7 @@ impl FleetServer {
                     reported_alarms: snapshot.reported_alarms.clone(),
                     reported_fault: snapshot.fault,
                     longer_side_m: None,
+                    handover: snapshot.handover.clone(),
                 }
             })
             .collect();
@@ -209,6 +214,20 @@ impl FleetServer {
         for (robot, task) in &decision.released {
             if let Some(session) = self.supervisor.session_mut(*robot) {
                 session.forget_task(*task);
+            }
+        }
+
+        // This driver keeps no emergency stop latch, so no handover carries one.
+        let clock = i64::try_from(self.core.wall_ms()).unwrap_or(i64::MAX);
+        for intent in &decision.inits {
+            let init =
+                intent
+                    .clone()
+                    .into_init(&self.fleet_epoch, false, clock, LayoutNotices::default());
+            if let Some(session) = self.supervisor.session_mut(intent.robot_id)
+                && !matches!(session.init(&init), Ok(true))
+            {
+                tracing::warn!(robot = %intent.robot_id, "handover not delivered; sent again later");
             }
         }
 

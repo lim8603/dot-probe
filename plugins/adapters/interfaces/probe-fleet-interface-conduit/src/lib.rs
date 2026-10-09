@@ -375,6 +375,11 @@ fn ack_of(accepted: bool, reason: String) -> AdapterAck {
 /// it meanwhile.
 const INTERRUPT_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long a handover or a sync waits for the robot's reply. Short for the same
+/// reason as an interrupt's: the robot's session waits on it, and a handover that
+/// does not arrive is sent again.
+const HANDOVER_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The alarm code a conduit robot latches on an emergency stop from the fleet.
 const ESTOP_ALARM: &str = "estop_activated";
 
@@ -435,9 +440,14 @@ impl FleetInterfacePort for ConduitAdapter {
 
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
         let req = to_pb_dispatch(task);
+        let client = &mut self.client;
+        // The timer has to be made inside the runtime it runs on.
         let ack = self
             .runtime
-            .block_on(self.client.dispatch(req))
+            .block_on(async move {
+                tokio::time::timeout(DISPATCH_ACK_TIMEOUT, client.dispatch(req)).await
+            })
+            .map_err(|_| AdapterError::NotConnected("dispatch: no reply from the robot".into()))?
             .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?
             .into_inner();
         Ok(ack_of(ack.accepted, ack.reason))
@@ -490,9 +500,14 @@ impl FleetInterfacePort for ConduitAdapter {
         &mut self,
         init: &probe_fleet_interface::InitRobot,
     ) -> Result<AdapterAck, AdapterError> {
+        let req = init_to_pb(init);
+        let client = &mut self.client;
         let ack = self
             .runtime
-            .block_on(self.client.init(init_to_pb(init)))
+            .block_on(
+                async move { tokio::time::timeout(HANDOVER_ACK_TIMEOUT, client.init(req)).await },
+            )
+            .map_err(|_| AdapterError::NotConnected("init: no reply from the robot".into()))?
             .map_err(|e| AdapterError::NotConnected(format!("init: {e}")))?
             .into_inner();
         Ok(ack_of(ack.accepted, ack.reason))
@@ -502,9 +517,14 @@ impl FleetInterfacePort for ConduitAdapter {
         &mut self,
         sync: &probe_fleet_interface::SyncRobot,
     ) -> Result<AdapterAck, AdapterError> {
+        let req = sync_to_pb(sync);
+        let client = &mut self.client;
         let ack = self
             .runtime
-            .block_on(self.client.sync(sync_to_pb(sync)))
+            .block_on(
+                async move { tokio::time::timeout(HANDOVER_ACK_TIMEOUT, client.sync(req)).await },
+            )
+            .map_err(|_| AdapterError::NotConnected("sync: no reply from the robot".into()))?
             .map_err(|e| AdapterError::NotConnected(format!("sync: {e}")))?
             .into_inner();
         Ok(ack_of(ack.accepted, ack.reason))
@@ -2288,6 +2308,129 @@ impl Reactor {
 mod tracer {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// A robot that takes the connection and then answers nothing.
+    struct Mute;
+
+    type Pending<T> =
+        std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<T, tonic::Status>> + Send>>;
+
+    #[tonic::async_trait]
+    impl pb::conduit_server::Conduit for Mute {
+        async fn dispatch(
+            &self,
+            _: tonic::Request<pb::DispatchRequest>,
+        ) -> Result<tonic::Response<pb::DispatchAck>, tonic::Status> {
+            std::future::pending().await
+        }
+        type StreamStateStream = Pending<pb::RobotState>;
+        async fn stream_state(
+            &self,
+            _: tonic::Request<pb::StateSubscribe>,
+        ) -> Result<tonic::Response<Self::StreamStateStream>, tonic::Status> {
+            Ok(tonic::Response::new(Box::pin(tokio_stream::pending())))
+        }
+        async fn interrupt(
+            &self,
+            _: tonic::Request<pb::InterruptRequest>,
+        ) -> Result<tonic::Response<pb::InterruptAck>, tonic::Status> {
+            std::future::pending().await
+        }
+        type StreamTaskEventsStream = Pending<pb::TaskFailed>;
+        async fn stream_task_events(
+            &self,
+            _: tonic::Request<pb::StateSubscribe>,
+        ) -> Result<tonic::Response<Self::StreamTaskEventsStream>, tonic::Status> {
+            Ok(tonic::Response::new(Box::pin(tokio_stream::pending())))
+        }
+        type StreamAnnounceStream = Pending<pb::RobotAnnounce>;
+        async fn stream_announce(
+            &self,
+            _: tonic::Request<pb::StateSubscribe>,
+        ) -> Result<tonic::Response<Self::StreamAnnounceStream>, tonic::Status> {
+            Ok(tonic::Response::new(Box::pin(tokio_stream::pending())))
+        }
+        async fn init(
+            &self,
+            _: tonic::Request<pb::InitRobot>,
+        ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
+            std::future::pending().await
+        }
+        async fn sync(
+            &self,
+            _: tonic::Request<pb::SyncRobot>,
+        ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
+            std::future::pending().await
+        }
+    }
+
+    /// A robot that never answers does not hold the caller: a dispatch, an
+    /// interrupt, a handover and a sync each come back undelivered within their
+    /// wait, so the robot's session goes on polling.
+    #[test]
+    fn calls_to_a_robot_that_never_answers_come_back_undelivered() {
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let addr = boot.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
+            tokio::spawn(
+                tonic::transport::Server::builder()
+                    .add_service(pb::conduit_server::ConduitServer::new(Mute))
+                    .serve_with_incoming(incoming),
+            );
+            addr
+        });
+        let robot_id = Uuid::new_v4();
+        let mut adapter =
+            ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+                .expect("adapter connects");
+
+        let within =
+            |wait: Duration, call: &mut dyn FnMut() -> Result<AdapterAck, AdapterError>| {
+                let started = Instant::now();
+                let outcome = call();
+                assert!(
+                    matches!(outcome, Err(AdapterError::NotConnected(_))),
+                    "{outcome:?}"
+                );
+                assert!(
+                    started.elapsed() < wait + Duration::from_secs(1),
+                    "{:?}",
+                    started.elapsed()
+                );
+            };
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate".to_string());
+        within(DISPATCH_ACK_TIMEOUT, &mut || adapter.dispatch(&task));
+        within(INTERRUPT_ACK_TIMEOUT, &mut || {
+            adapter.interrupt(&Interrupt::Pause)
+        });
+        let init = probe_fleet_interface::InitRobot {
+            robot_id,
+            boot_id: "b".into(),
+            fleet_epoch: "e".into(),
+            reclaim: Vec::new(),
+            layout_current: None,
+            layout_next: None,
+            emergency_stop: false,
+            paused: false,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+            layout_generation: 0,
+        };
+        within(HANDOVER_ACK_TIMEOUT, &mut || adapter.init(&init));
+        let sync = probe_fleet_interface::SyncRobot {
+            robot_id,
+            hash: "h".into(),
+            scope: probe_fleet_interface::SyncScope::Layout {
+                current: None,
+                next: None,
+            },
+            fleet_epoch: "e".into(),
+            generation: 1,
+        };
+        within(HANDOVER_ACK_TIMEOUT, &mut || adapter.sync(&sync));
+    }
 
     /// The full-fidelity execution state round-trips over a real gRPC loopback:
     /// dispatch a task, and the robot's report (over the wire) names it as
