@@ -13,7 +13,9 @@ use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
 use uuid::Uuid;
 
-use super::{Dispatch, Handover, IN_HANDSHAKE, Identity, Link, Observed, Orders, RobotOrder, Run};
+use super::{
+    Dispatch, Handover, IN_HANDSHAKE, Identity, Link, Observed, Orders, RobotOrder, Run, bundle_ref,
+};
 use crate::boot::Boot;
 
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
@@ -419,6 +421,58 @@ fn a_layout_update_names_the_bundles_to_fetch_once_per_hash() {
         state(&link).layout_ready.unwrap().layout,
         Some(layout_ref(&next.0))
     );
+}
+
+#[test]
+fn a_bundle_is_fetched_once_from_where_the_latest_notice_says_while_it_is_wanted() {
+    let handover = |current: &BundleNotice| pb::InitRobot {
+        layout_current: Some(notice_pb(current)),
+        ..this_boot()
+    };
+    let on = layout("f1", 2.0);
+    let bundle = bundle_ref(&on.0);
+    let mut link = link();
+    let orders = taken(link.take_init(&handover(&on.0)));
+    assert!(link.start_fetch(&orders.fetch[0]));
+    assert!(!link.start_fetch(&on.0), "one fetch per bundle");
+    assert_eq!(link.fetch_next(&bundle), Some(on.0.clone()));
+
+    let moved = BundleNotice {
+        url: "https://standby/files".into(),
+        ..on.0.clone()
+    };
+    taken(link.take_init(&handover(&moved)));
+    assert_eq!(
+        link.fetch_next(&bundle).unwrap().url,
+        moved.url,
+        "from the listener of the fleet that took over"
+    );
+    link.receive_layout(&moved, &on.1).unwrap();
+    assert_eq!(link.fetch_next(&bundle), None, "received");
+
+    let next = layout("f1", 3.0);
+    taken(link.take_init(&handover(&next.0)));
+    assert!(link.start_fetch(&next.0));
+    taken(link.take_init(&handover(&layout("f1", 4.0).0)));
+    assert_eq!(
+        link.fetch_next(&bundle_ref(&next.0)),
+        None,
+        "the fleet let it go"
+    );
+    taken(link.take_init(&handover(&next.0)));
+    assert!(link.start_fetch(&next.0), "a later notice starts it again");
+
+    let nowhere = BundleNotice {
+        url: String::new(),
+        ..next.0.clone()
+    };
+    taken(link.take_init(&handover(&nowhere)));
+    assert_eq!(
+        link.fetch_next(&bundle_ref(&next.0)),
+        None,
+        "the fleet serves no bundles"
+    );
+    assert!(!link.start_fetch(&nowhere));
 }
 
 #[test]

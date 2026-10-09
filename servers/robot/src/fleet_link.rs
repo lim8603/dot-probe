@@ -200,6 +200,8 @@ pub struct Link {
     notices: Vec<BundleNotice>,
     /// The hash of the layout update last applied.
     layout_hash: Option<String>,
+    /// The hashes of the bundles being fetched.
+    fetching: Vec<String>,
     frontier: Frontier,
     /// The attempt of the dispatch the robot is on.
     attempt: u32,
@@ -223,6 +225,7 @@ impl Link {
             layouts: LayoutStore::new(),
             notices: Vec::new(),
             layout_hash: None,
+            fetching: Vec::new(),
             frontier: Frontier::default(),
             attempt: 0,
             takes: 0,
@@ -359,6 +362,32 @@ impl Link {
             .receive(&bundle_ref(notice), bytes)
             .map_err(|e| e.to_string())?;
         Ok(self.settle())
+    }
+
+    /// Whether to start fetching the bundle of `notice`: the notice names where,
+    /// and no fetch of that bundle runs already.
+    pub fn start_fetch(&mut self, notice: &BundleNotice) -> bool {
+        if notice.url.is_empty() || self.fetching.contains(&notice.hash) {
+            return false;
+        }
+        self.fetching.push(notice.hash.clone());
+        true
+    }
+
+    /// The fleet's latest notice of `bundle` while the robot still wants it and
+    /// the notice names where to fetch it: a fleet that took over names its own
+    /// listener. `None` ends the fetch, and a later notice starts it again.
+    pub fn fetch_next(&mut self, bundle: &BundleRef) -> Option<BundleNotice> {
+        let next = self
+            .notices
+            .iter()
+            .find(|n| bundle_ref(n) == *bundle && !n.url.is_empty())
+            .filter(|_| self.layouts.wants(bundle))
+            .cloned();
+        if next.is_none() {
+            self.fetching.retain(|hash| *hash != bundle.hash);
+        }
+        next
     }
 
     /// Switches the fleet's layout on once the robot holds no task. Returns

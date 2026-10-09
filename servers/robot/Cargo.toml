@@ -38,6 +38,11 @@ prost = { workspace = true }
 rumqttc = { workspace = true }
 rustls = { workspace = true }
 probe-tls = { path = "../../core/probe-tls", default-features = false }
+# Layout bundles are fetched from the fleet's bundle listener over the same mTLS.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio-rustls = { workspace = true }
 # The agent's lower axis (`proto/managed_sw.proto`).
 probe-proto = { path = "../../proto/probe-proto" }
 tonic = { workspace = true }
@@ -83,6 +88,8 @@ virtual = [
 # A broker in the test process, for the fleet link to reach the fleet's adapter through.
 rumqttd = { workspace = true }
 probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual" }
+# The bundle fetch is tried over real mTLS with certificates the tests issue.
+probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
 
 [lints]
 workspace = true

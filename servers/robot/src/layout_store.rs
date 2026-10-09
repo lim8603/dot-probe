@@ -180,6 +180,15 @@ impl LayoutStore {
             .collect()
     }
 
+    /// Whether the fleet names `id`, as current or next, and it is not received.
+    #[must_use]
+    pub fn wants(&self, id: &BundleRef) -> bool {
+        [&self.wanted, &self.ahead]
+            .into_iter()
+            .any(|w| w.as_ref() == Some(id))
+            && !self.holds(id)
+    }
+
     fn holds(&self, id: &BundleRef) -> bool {
         self.held.iter().any(|(held, _)| held == id)
     }

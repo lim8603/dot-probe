@@ -7,9 +7,11 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use chrono::FixedOffset;
-use probe_fleet_interface::handover::{BundleNotice, LayoutRef};
+use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
-use probe_fleet_interface::{CANCELLED, FleetInterfacePort, RobotStateUpdated, RobotTaskEvent};
+use probe_fleet_interface::{
+    CANCELLED, FleetInterfacePort, InitRobot, RobotStateUpdated, RobotTaskEvent,
+};
 use probe_fleet_interface_conduit::{MqttConduitAdapter, pb};
 use probe_localization::StubLocalization;
 use probe_navigation::StubNavigation;
@@ -20,6 +22,7 @@ use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::control_thread::ControlCommand;
 use probe_runtime::{RobotProcess, RobotProcessConfig};
 use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
 use super::{Brokers, RobotFeed, changed, spawn};
@@ -158,12 +161,13 @@ fn layout(bx: f64) -> (BundleNotice, Vec<u8>) {
     )
 }
 
-/// The robot process on stub strategies, initialized, and its link handed over
-/// for this boot and running on `on`, connected to the broker on `port`.
+/// The robot process on stub strategies, initialized, and its link connected to
+/// the broker on `port`: handed over for this boot and running on `on` when
+/// given, else waiting for the fleet's handover.
 fn robot_on(
     runtime: &tokio::runtime::Runtime,
     robot_id: Uuid,
-    on: &(BundleNotice, Vec<u8>),
+    on: Option<&(BundleNotice, Vec<u8>)>,
     port: u16,
 ) -> RobotProcess {
     let _inside = runtime.enter();
@@ -196,21 +200,23 @@ fn robot_on(
         boot,
         AlarmTable::catalog(),
     );
-    let notice = pb::BundleNotice {
-        kind: on.0.kind.clone(),
-        map: on.0.map.clone(),
-        hash: on.0.hash.clone(),
-        size: on.0.size,
-        url: String::new(),
-    };
-    link.take_init(&pb::InitRobot {
-        robot_id: robot_id.to_string(),
-        boot_id: boot.id.to_string(),
-        fleet_epoch: "e1".into(),
-        layout_current: Some(notice),
-        ..pb::InitRobot::default()
-    });
-    assert!(link.receive_layout(&on.0, &on.1).unwrap());
+    if let Some(on) = on {
+        let notice = pb::BundleNotice {
+            kind: on.0.kind.clone(),
+            map: on.0.map.clone(),
+            hash: on.0.hash.clone(),
+            size: on.0.size,
+            url: String::new(),
+        };
+        link.take_init(&pb::InitRobot {
+            robot_id: robot_id.to_string(),
+            boot_id: boot.id.to_string(),
+            fleet_epoch: "e1".into(),
+            layout_current: Some(notice),
+            ..pb::InitRobot::default()
+        });
+        assert!(link.receive_layout(&on.0, &on.1).unwrap());
+    }
 
     let handle = &process.async_handle;
     spawn(
@@ -240,7 +246,7 @@ fn a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let robot_id = Uuid::new_v4();
     let on = layout(2.0);
-    let process = robot_on(&runtime, robot_id, &on, port);
+    let process = robot_on(&runtime, robot_id, Some(&on), port);
     let mut fleet =
         MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
             .unwrap();
@@ -299,5 +305,101 @@ fn a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way() {
         None,
         "the runtime dropped the path"
     );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// Answers the robot's fetches over plaintext HTTP, as a fleet's listener does
+/// in a test build: first that it does not hold the bundle, then the bundle.
+async fn serve_bundle(files: tokio::net::TcpListener, bytes: Vec<u8>) {
+    for answer in 0.. {
+        let Ok((mut stream, _)) = files.accept().await else {
+            return;
+        };
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if stream.read(&mut byte).await.unwrap_or(0) == 0 {
+                break;
+            }
+            head.push(byte[0]);
+        }
+        let (status, body) = if answer == 0 {
+            ("404 Not Found", &[][..])
+        } else {
+            ("200 OK", bytes.as_slice())
+        };
+        let mut reply = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        reply.extend_from_slice(body);
+        let _ = stream.write_all(&reply).await;
+        let _ = stream.shutdown().await;
+    }
+}
+
+#[test]
+fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let files = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let url = format!(
+        "http://{}/files/v1/layout/{}",
+        files.local_addr().unwrap(),
+        on.0.hash
+    );
+    runtime.spawn(serve_bundle(files, on.1.clone()));
+    let process = robot_on(&runtime, robot_id, None, port);
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let announced = fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+
+    fleet
+        .init(&InitRobot {
+            robot_id,
+            boot_id: announced.boot_id,
+            fleet_epoch: "e1".into(),
+            reclaim: Vec::new(),
+            layout_current: Some(BundleNotice {
+                url,
+                ..on.0.clone()
+            }),
+            layout_next: None,
+            emergency_stop: false,
+            paused: false,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+            layout_generation: 0,
+        })
+        .unwrap();
+    let planned = LayoutRef {
+        map: on.0.map.clone(),
+        hash: on.0.hash.clone(),
+    };
+    await_state(&states, "on the layout fetched", |s| {
+        s.handover.layout_active
+            == Some(LayoutSlot {
+                layout: Some(planned.clone()),
+            })
+    });
+
+    let near =
+        TaskSpec::new(Uuid::new_v4(), "navigate").with_route(vec!["A".into(), "B".into()], planned);
+    assert_eq!(fleet.dispatch(&near).unwrap(), AdapterAck::Accepted);
+    let done = await_state(&states, "with the task done", |s| {
+        s.completed_tasks.contains(&near.task_id)
+    });
+    assert!((done.x - 2.0).abs() < 0.2, "at node B: {}", done.x);
     runtime.block_on(process.shutdown()).unwrap();
 }

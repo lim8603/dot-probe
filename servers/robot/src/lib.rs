@@ -2,6 +2,7 @@
 //! `robot-serve` binary and anything that runs many robots in one process.
 
 pub mod boot;
+pub mod bundle_fetch;
 pub mod factory;
 pub mod fleet_link;
 pub mod layout_store;
