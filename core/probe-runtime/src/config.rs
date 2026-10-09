@@ -326,6 +326,21 @@ pub struct FieldSetSection {
 #[serde(deny_unknown_fields)]
 pub struct SimulationSection {
     pub level: SimulationLevel,
+    /// Where the simulated robot stands when it starts; the origin when absent.
+    /// A robot that starts off the layout's graph plans no route the fleet gives
+    /// it, so a simulated site sets the node it starts on.
+    #[serde(default)]
+    pub start: Option<StartPose>,
+}
+
+/// A pose in the layout's frame: metres, and radians counter-clockwise.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartPose {
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub theta: f64,
 }
 
 /// How far down a simulated robot is simulated.

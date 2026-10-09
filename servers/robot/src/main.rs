@@ -388,10 +388,8 @@ fn spawn_robot(
     robot_id: uuid::Uuid,
 ) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
     // ── 2. AlgoFactory: assemble the algorithm strategies ──
-    let localization = factory::localization_for(
-        &config.algorithms.localization,
-        config.simulation.map(|s| s.level),
-    )?;
+    let localization =
+        factory::localization_for(&config.algorithms.localization, config.simulation)?;
     let navigation = factory::build_navigation(&config.algorithms.navigation)?;
     let perception = factory::build_perception(&config.algorithms.perception)?;
     tracing::info!(
@@ -405,8 +403,11 @@ fn spawn_robot(
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
     let (kinematics, wheelbase) = config.kinematics()?;
-    let robot_config =
+    let mut robot_config =
         RobotRuntimeConfig::new(robot_id, caps).with_kinematics(kinematics, wheelbase);
+    if let Some(start) = config.simulation.and_then(|s| s.start) {
+        robot_config = robot_config.with_position(start.x, start.y, start.theta);
+    }
     let alarm_table = config.alarm_table()?;
     let field_sets = config.field_sets()?;
     let start_warning = config.start_warning()?;

@@ -58,7 +58,7 @@ pub use attachment_runtime::{
 };
 pub use config::{
     AlgoChoice, AlgorithmsSection, AttachmentSection, ConfigError, DeviceSection, ModelConfig,
-    RobotSection, SimulationLevel, SimulationSection,
+    RobotSection, SimulationLevel, SimulationSection, StartPose,
 };
 pub use contactor_binding::ChargeContactor;
 pub use control_runtime::{ControlRuntime, RuntimeMode};
