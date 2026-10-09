@@ -268,7 +268,9 @@ fn spawn_robot(
     let alarm_table = config.alarm_table()?;
     let field_sets = config.field_sets()?;
     let start_warning = config.start_warning()?;
+    let leg_tuning = config.leg_tuning()?;
     let mut process_config = RobotProcessConfig::new(robot_config)
+        .with_leg_tuning(leg_tuning)
         .with_control_interval(config.robot.control_interval_ms)
         .with_alarm_table(alarm_table.clone())
         .with_initial_pose(InitialPose::Wait {

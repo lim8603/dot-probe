@@ -27,7 +27,7 @@ fn seeded_bodies() -> [ProtocolBody; 3] {
 }
 
 /// The default model with a conveyor, `loaded` or not, in place of its lift, and a
-/// docking tolerance wider than the path follower's arrival.
+/// docking tolerance as tight as real equipment asks for.
 fn model(loaded: bool) -> String {
     let (head, _) = MODEL
         .split_once("[attachment]")
@@ -40,8 +40,8 @@ transfer_ms = 400
 loaded = {loaded}
 
 [docking]
-tolerance_m = 0.3
-tolerance_rad = 0.2
+tolerance_m = 0.005
+tolerance_rad = 0.01
 "
     )
 }

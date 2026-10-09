@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use probe_robot::{
     AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, FieldSizing,
-    Situation, SpeedGuard, StartWarningConfig, StopMode,
+    LegTuning, Situation, SpeedGuard, StartWarningConfig, StopMode,
 };
 use serde::Deserialize;
 
@@ -58,6 +58,10 @@ pub enum ConfigError {
     /// A `[docking]` tolerance is not a positive, finite number.
     #[error("[docking] {0} must be a positive number")]
     Docking(&'static str),
+    /// A `[precise_drive]` value is not a positive, finite number, or out of order
+    /// with another.
+    #[error("[precise_drive] {0}")]
+    PreciseDrive(&'static str),
 }
 
 /// A complete per-model assembly configuration.
@@ -100,6 +104,36 @@ pub struct ModelConfig {
     /// where the port sets no tolerance of its own.
     #[serde(default)]
     pub docking: Option<DockingSection>,
+    /// How this model drives a leg with a held heading, docking included. Absent,
+    /// or a value left out, takes the defaults.
+    #[serde(default)]
+    pub precise_drive: Option<PreciseDriveSection>,
+}
+
+/// `[precise_drive]`: how the robot drives a leg with a held heading: the turn
+/// before entering, the slow approach and the stop. Every value is optional; the
+/// defaults are starting points to measure each model against. See ADR-089.
+///
+/// ```toml
+/// [precise_drive]
+/// align_rad = 0.0087       # turn before a leg until this close to its heading
+/// depart_rad = 0.087       # leave without a turn only this close
+/// approach_zone_m = 0.25   # slow down this far from a precise leg's end
+/// creep_mps = 0.05         # to this speed
+/// settle_mps = 0.01        # and no slower
+/// stop_m = 0.002           # stop this close to the end
+/// line_gain = 1.0          # how fast the robot closes on the leg's line, 1/s
+/// ```
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreciseDriveSection {
+    pub align_rad: Option<f64>,
+    pub depart_rad: Option<f64>,
+    pub approach_zone_m: Option<f64>,
+    pub creep_mps: Option<f64>,
+    pub settle_mps: Option<f64>,
+    pub stop_m: Option<f64>,
+    pub line_gain: Option<f64>,
 }
 
 /// `[docking]`: the model's own docking tolerance. A port's tolerance wins over it;
@@ -357,6 +391,73 @@ impl ModelConfig {
             standstill_ms: ms("standstill_s", section.standstill_s, defaults.standstill_ms)?,
             warning_ms: ms("warning_s", section.warning_s, defaults.warning_ms)?,
         })
+    }
+
+    /// How this model drives a leg with a held heading: `[precise_drive]`, the
+    /// defaults standing in for any value left out.
+    ///
+    /// # Errors
+    /// [`ConfigError::PreciseDrive`] for a value that is not a positive, finite
+    /// number, an alignment wider than the departure tolerance, or a settle speed
+    /// above the creep speed.
+    pub fn leg_tuning(&self) -> Result<LegTuning, ConfigError> {
+        let defaults = LegTuning::default();
+        let Some(section) = &self.precise_drive else {
+            return Ok(defaults);
+        };
+        let positive = |value: Option<f64>, default: f64, error: &'static str| match value {
+            None => Ok(default),
+            Some(v) if v.is_finite() && v > 0.0 => Ok(v),
+            Some(_) => Err(ConfigError::PreciseDrive(error)),
+        };
+        let tuning = LegTuning {
+            align_rad: positive(
+                section.align_rad,
+                defaults.align_rad,
+                "align_rad must be a positive number",
+            )?,
+            depart_rad: positive(
+                section.depart_rad,
+                defaults.depart_rad,
+                "depart_rad must be a positive number",
+            )?,
+            approach_zone_m: positive(
+                section.approach_zone_m,
+                defaults.approach_zone_m,
+                "approach_zone_m must be a positive number",
+            )?,
+            creep_mps: positive(
+                section.creep_mps,
+                defaults.creep_mps,
+                "creep_mps must be a positive number",
+            )?,
+            settle_mps: positive(
+                section.settle_mps,
+                defaults.settle_mps,
+                "settle_mps must be a positive number",
+            )?,
+            stop_m: positive(
+                section.stop_m,
+                defaults.stop_m,
+                "stop_m must be a positive number",
+            )?,
+            line_gain: positive(
+                section.line_gain,
+                defaults.line_gain,
+                "line_gain must be a positive number",
+            )?,
+        };
+        if tuning.align_rad > tuning.depart_rad {
+            return Err(ConfigError::PreciseDrive(
+                "align_rad must not exceed depart_rad",
+            ));
+        }
+        if tuning.settle_mps > tuning.creep_mps {
+            return Err(ConfigError::PreciseDrive(
+                "settle_mps must not exceed creep_mps",
+            ));
+        }
+        Ok(tuning)
     }
 
     /// The model's docking tolerance from `[docking]`, or `None` without one.
@@ -767,6 +868,49 @@ tolerance_rad = 0.02
             model("[docking]\ntolerance_m = 0.01\ntolerance_rad = -1\n"),
             Err(ConfigError::Docking("tolerance_rad"))
         ));
+    }
+
+    #[test]
+    fn precise_drive_takes_the_models_values_and_defaults_for_the_rest() {
+        let model = |section: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[robot]
+name = \"r\"
+{section}"
+            ))
+            .unwrap()
+            .leg_tuning()
+        };
+        assert_eq!(model("").unwrap(), LegTuning::default());
+        assert_eq!(
+            model("[precise_drive]\ncreep_mps = 0.03\nstop_m = 0.003\n").unwrap(),
+            LegTuning {
+                creep_mps: 0.03,
+                stop_m: 0.003,
+                ..LegTuning::default()
+            }
+        );
+        assert!(matches!(
+            model("[precise_drive]\nstop_m = 0\n"),
+            Err(ConfigError::PreciseDrive(_))
+        ));
+        assert!(matches!(
+            model("[precise_drive]\nalign_rad = 0.2\ndepart_rad = 0.1\n"),
+            Err(ConfigError::PreciseDrive(
+                "align_rad must not exceed depart_rad"
+            ))
+        ));
+        assert!(matches!(
+            model("[precise_drive]\nsettle_mps = 0.1\n"),
+            Err(ConfigError::PreciseDrive(
+                "settle_mps must not exceed creep_mps"
+            ))
+        ));
+        assert!(
+            ModelConfig::from_toml_str("[robot]\nname = \"r\"\n[precise_drive]\nspeed = 1\n")
+                .is_err(),
+            "an unknown key is refused"
+        );
     }
 
     #[test]

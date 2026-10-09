@@ -9,13 +9,17 @@
 //!
 //! # What the executor's orders become
 //!
-//! - **Drive into the dock** is a path to the port's docking pose; **back to the
-//!   contact node** is a path to where the robot stood when the handshake began,
-//!   since a handshake begins at the contact node and the dispatch names that node
-//!   by id only. A drive is done when the runtime reports the path completed, and
-//!   a docking is judged against the docking tolerance there. A path the runtime
-//!   never takes up, or drops without completing, is a drive the robot could not
-//!   carry out.
+//! - **Drive into the dock** is one straight leg to the port's docking pose with
+//!   the docking heading held: the robot turns, if at all, where it stands before
+//!   entering, and ends with the model's precise approach. **Back to the contact
+//!   node** is the same line driven the other way with the heading kept and no
+//!   turn, to where the robot stood when the handshake began (a handshake begins
+//!   at the contact node, and the dispatch names that node by id only), moved
+//!   onto the docking axis when it stood in front of or behind the dock, so the
+//!   robot never steers inside the equipment. A drive is done when the runtime
+//!   reports the path completed, and a docking is judged against the docking
+//!   tolerance there. A path the runtime refuses, never takes up, or drops
+//!   without completing is a drive the robot could not carry out.
 //! - **Run the transfer device** starts the conveyor the way the payload goes:
 //!   forward to take it, in reverse to hand it over. The conveyor stops itself at
 //!   its goal; a conveyor that stops anywhere else, or faults, failed the transfer.
@@ -31,7 +35,7 @@ use probe_handshake::{
 };
 use probe_math::angle::delta_theta;
 use probe_robot::runtime::RuntimeEvent;
-use probe_robot::types::{Pose, Waypoint};
+use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
 use probe_robot::{RobotFaultState, RobotRunState};
 use probe_runtime::AsyncHandle;
 use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentRuntimeHandle};
@@ -120,7 +124,8 @@ pub struct PortWork {
     protocol: PinnedProtocol,
     receive: bool,
     dock: Pose,
-    contact: Pose,
+    /// Where the robot backs out to. See [`undock_goal`].
+    undock: Pose,
     tolerance: Option<DockTolerance>,
     drive: Option<Drive>,
     transfer: Option<Transfer>,
@@ -154,16 +159,17 @@ impl PortWork {
         };
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
+        let dock = Pose {
+            x: step.dock_pose.x,
+            y: step.dock_pose.y,
+            theta: step.dock_pose.theta,
+        };
         Ok(Some(Self {
             executor,
             protocol,
             receive: step.direction == TransferDirection::Receive,
-            dock: Pose {
-                x: step.dock_pose.x,
-                y: step.dock_pose.y,
-                theta: step.dock_pose.theta,
-            },
-            contact: at,
+            dock,
+            undock: undock_goal(dock, at),
             tolerance: step.dock_tolerance.or(model_tolerance),
             drive: None,
             transfer: None,
@@ -209,10 +215,7 @@ impl PortWork {
         match out.drive {
             Some(order) if self.drive.is_none_or(|d| d.order != order.id) => {
                 let path = Uuid::new_v4();
-                let goal = match order.kind {
-                    DriveTo::Dock => self.dock,
-                    DriveTo::ContactNode => self.contact,
-                };
+                let goal = self.goal(order.kind);
                 self.drive = Some(Drive {
                     order: order.id,
                     to: order.kind,
@@ -227,7 +230,13 @@ impl PortWork {
                         x: goal.x,
                         y: goal.y,
                         theta: Some(goal.theta),
-                        leg: probe_robot::types::Leg::FREE,
+                        leg: Leg {
+                            attitude: Attitude::Fixed {
+                                heading: self.dock.theta,
+                            },
+                            turn_at_start: order.kind == DriveTo::Dock,
+                            precise: true,
+                        },
                     }],
                 ));
             }
@@ -301,17 +310,24 @@ impl PortWork {
         }
     }
 
+    fn goal(&self, to: DriveTo) -> Pose {
+        match to {
+            DriveTo::Dock => self.dock,
+            DriveTo::ContactNode => self.undock,
+        }
+    }
+
     fn watch_drive(&mut self, sensed: &Sensed<'_>) {
+        let Some(to) = self.drive.map(|d| d.to) else {
+            return;
+        };
+        let goal = self.goal(to);
         let Some(drive) = &mut self.drive else {
             return;
         };
         if drive.progress != Progress::Running {
             return;
         }
-        let goal = match drive.to {
-            DriveTo::Dock => self.dock,
-            DriveTo::ContactNode => self.contact,
-        };
         let completed = sensed.completed.contains(&drive.path);
         if sensed.duty.task == Some(drive.path) {
             drive.taken_up = true;
@@ -367,6 +383,31 @@ impl PortWork {
         } else {
             Progress::Failed(ActionFailure::Blocked)
         };
+    }
+}
+
+/// Where a robot docked at `dock` backs out to, having begun at `contact`.
+///
+/// A robot that came in from in front of or behind the dock backs out along the
+/// docking axis, the line through the docking pose along its heading, to the
+/// point level with `contact`: a differential robot docked on that axis, and
+/// steering back to a contact node beside it would turn inside the equipment.
+/// One that came in from the side, sliding sideways, backs out to `contact`
+/// along the line it came in on. The robot keeps the docking heading either way.
+fn undock_goal(dock: Pose, contact: Pose) -> Pose {
+    let (sin_h, cos_h) = dock.theta.sin_cos();
+    let (dx, dy) = (contact.x - dock.x, contact.y - dock.y);
+    let along = dx * cos_h + dy * sin_h;
+    let across = dy * cos_h - dx * sin_h;
+    let (x, y) = if along.abs() >= across.abs() {
+        (dock.x + along * cos_h, dock.y + along * sin_h)
+    } else {
+        (contact.x, contact.y)
+    };
+    Pose {
+        x,
+        y,
+        theta: dock.theta,
     }
 }
 

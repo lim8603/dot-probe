@@ -671,7 +671,9 @@ situations = ["forward"]
         if let Some(sets) = config.field_sets().unwrap() {
             process_config = process_config.with_field_sets(sets);
         }
-        process_config = process_config.with_start_warning(config.start_warning().unwrap());
+        process_config = process_config
+            .with_start_warning(config.start_warning().unwrap())
+            .with_leg_tuning(config.leg_tuning().unwrap());
         RobotProcess::spawn(
             process_config,
             Box::new(StubLocalization::new(Pose::ORIGIN)),

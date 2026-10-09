@@ -123,6 +123,13 @@ impl RobotProcessConfig {
         self.robot = self.robot.with_start_warning(start_warning);
         self
     }
+
+    /// How the robot drives a leg with a held heading, docking included.
+    #[must_use]
+    pub fn with_leg_tuning(mut self, leg_tuning: probe_robot::LegTuning) -> Self {
+        self.robot = self.robot.with_leg_tuning(leg_tuning);
+        self
+    }
 }
 
 /// How long a BMS, contactor or protective-stop device may stay silent before its values
