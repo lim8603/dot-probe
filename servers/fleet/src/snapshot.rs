@@ -102,6 +102,14 @@ pub struct RobotSnapshot {
     /// momentarily between tasks. Replaced on every fold. `None` when idle or the
     /// adapter does not report it (VDA5050 has no mission concept).
     pub reported_mission: Option<Uuid>,
+    /// The task the latest report names as executing, exactly as reported:
+    /// `None` when that report named none. Replaced on every fold.
+    ///
+    /// [`current_task`](Self::current_task) is filled from reports only where it
+    /// has a gap and is not cleared by a report of "nothing", so it cannot tell a
+    /// robot that came back without its work. See ADR-088.
+    #[serde(default)]
+    pub reported_executing: Option<Uuid>,
     /// Tasks of its current mission the robot reports it has already finished: the
     /// robot's latest assertion, replaced on every fold.
     ///
@@ -152,6 +160,7 @@ impl RobotSnapshot {
             health: RobotHealthSnapshot::offline(),
             current_task: None,
             reported_mission: None,
+            reported_executing: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
         }
@@ -212,6 +221,7 @@ impl RobotSnapshot {
         // back to idle. The fleet applies them idempotently, and an empty list simply
         // means "nothing new to reconcile this tick".
         self.reported_mission = state.executing_mission;
+        self.reported_executing = state.executing_task;
         self.reported_completed.clone_from(&state.completed_tasks);
         // The robot's current alarm set, mirrored verbatim like `reported_completed`:
         // it is the robot's latest assertion of what is active, and the fleet

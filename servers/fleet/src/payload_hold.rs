@@ -37,7 +37,8 @@ pub enum EndReason {
     EmergencyStop,
     /// The robot's circuit breaker tripped.
     CircuitBreaker,
-    /// No robot reclaimed the work after a fleet restart (ADR-051 Am.1).
+    /// No robot reclaimed the work: after a fleet restart (ADR-051 Am.1), or its
+    /// robot came back without it (ADR-088).
     RestoredUnclaimed,
     /// The solution stopped at once (IMMEDIATE), or stopped with work not yet
     /// started.

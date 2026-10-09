@@ -690,6 +690,12 @@ pub struct WorldParts {
     pub chargers: Vec<Box<dyn ChargerPort>>,
 }
 
+/// Why restored work no robot reclaimed failed.
+const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted";
+
+/// Why work its robot came back without failed.
+const LOST: &str = "the robot came back without this work";
+
 /// The tasks a tick held back instead of dispatching, by why.
 #[derive(Default)]
 struct HeldBack {
@@ -827,6 +833,13 @@ pub struct RobotInput {
     /// binding (ADR-051). `None` for an idle robot or an adapter that does not
     /// report it.
     pub reported_task: Option<Uuid>,
+    /// The task the robot's latest report names as executing, exactly as
+    /// reported: `None` when that report named none.
+    ///
+    /// [`reported_task`](Self::reported_task) is the fleet's memory of the
+    /// robot's task and is not cleared by a report of "nothing", so it cannot
+    /// tell a robot that came back without its work. See ADR-088.
+    pub reported_executing: Option<Uuid>,
     /// The mission the robot **reports** it is executing
     /// (`RobotStateUpdated::executing_mission`). See ADR-051.
     ///
@@ -919,6 +932,10 @@ pub struct TickDecision {
     /// Robots whose held work resumed by itself this tick: clear their circuit
     /// breakers.
     pub resumed: Vec<Uuid>,
+    /// Tasks the fleet ended this tick for a robot that no longer holds them, as
+    /// `(robot, task)`: the robot's session forgets each, or the robot would read
+    /// as busy with work it does not have.
+    pub released: Vec<(Uuid, Uuid)>,
 }
 
 /// What became of one inbound order after `FleetCore::process_order` judged
@@ -1159,6 +1176,12 @@ pub struct FleetCore {
     /// Picks and drops held back last tick because their robot lacks the PIO
     /// module the port asks for.
     unequipped: HashSet<Uuid>,
+    /// Missions whose robot reports none of their work, with the sim time that
+    /// was first seen. See [`watch_lost_work`](Self::watch_lost_work).
+    lost_work: HashMap<MissionId, u64>,
+    /// Tasks ended this tick for a robot that no longer holds them, handed out
+    /// in [`TickDecision::released`].
+    forgotten: Vec<(Uuid, Uuid)>,
     /// Orders accepted from the upstream system and their link to missions.
     orders: OrderManager,
     /// Job templates a `JobTemplate` order expands into.
@@ -1332,6 +1355,8 @@ impl FleetCore {
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
             unequipped: HashSet::new(),
+            lost_work: HashMap::new(),
+            forgotten: Vec::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
             payload_deadlines: PayloadDeadlines::new(),
@@ -1522,7 +1547,7 @@ impl FleetCore {
         let mut lost: Vec<(MissionId, Option<Uuid>)> = unclaimed.missions.into_iter().collect();
         lost.sort_unstable_by_key(|(mission, _)| mission.as_uuid());
         for (mission, robot) in lost {
-            self.fail_unclaimed_mission(mission, robot, inputs);
+            self.end_unclaimed_mission(mission, robot, inputs, UNCLAIMED);
         }
     }
 
@@ -1555,16 +1580,17 @@ impl FleetCore {
             })
     }
 
-    /// Fail a restored mission no robot reclaimed. The robot may still hold the
-    /// payload or stand on the route, so the work is not handed to another
-    /// robot: the mission fails and its order reports it upstream.
-    fn fail_unclaimed_mission(
+    /// End a mission no robot reclaimed: held for a person when the payload may
+    /// be aboard, failed otherwise. The robot may still hold the payload or stand
+    /// on the route, so the work is not handed to another robot: the order
+    /// reports how it ended upstream. `why` is the failure's error text.
+    fn end_unclaimed_mission(
         &mut self,
         mission: MissionId,
         robot: Option<Uuid>,
         inputs: &[RobotInput],
+        why: &str,
     ) {
-        const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted";
         let order = self.order_of_mission(mission.as_uuid());
         if self
             .try_hold(
@@ -1602,7 +1628,7 @@ impl FleetCore {
                 envelope,
                 task_id: task_uuid.to_string(),
                 robot_id: holder.to_string(),
-                error: UNCLAIMED.into(),
+                error: why.into(),
             });
         }
         // An absent robot's route is stale; a present one may already drive new work.
@@ -1617,11 +1643,11 @@ impl FleetCore {
             self.append(ProbeEvent::MissionFailed {
                 envelope,
                 mission_id: mission.to_string(),
-                error: UNCLAIMED.into(),
+                error: why.into(),
             });
             self.release_mission(mission, false);
         }
-        tracing::warn!(%mission, robot = ?robot, "no robot reclaimed restored work: mission failed");
+        tracing::warn!(%mission, robot = ?robot, why, "no robot reclaimed the work: mission failed");
     }
 
     /// How the restored work no robot reclaimed ended, by order, since boot.
@@ -4237,6 +4263,7 @@ impl FleetCore {
                 interrupts: Vec::new(),
                 signals: Vec::new(),
                 resumed: Vec::new(),
+                released: Vec::new(),
             };
         }
 
@@ -4361,6 +4388,7 @@ impl FleetCore {
             interrupts,
             signals,
             resumed,
+            released: std::mem::take(&mut self.forgotten),
         }
     }
 
@@ -5710,7 +5738,77 @@ impl FleetCore {
             );
         }
         self.settle_unclaimed_work(inputs);
+        self.watch_lost_work(inputs);
         stops
+    }
+
+    /// End the work a robot came back without (ADR-088): a mission bound to a
+    /// robot with a task out with it, while the robot reports none of the
+    /// mission, for a whole claim window. It ends the way restored work no robot
+    /// reclaims does (ADR-051 Amendment 1) — held for a person when the payload
+    /// may be aboard, failed and reported upstream otherwise — and the robot's
+    /// session forgets the lost tasks.
+    ///
+    /// Only a robot whose state is full fidelity counts: for any other, saying
+    /// nothing is not saying it holds nothing. The window absorbs the frames a
+    /// robot sends before it has taken a dispatch in.
+    fn watch_lost_work(&mut self, inputs: &[RobotInput]) {
+        if self.awaiting_handover {
+            return;
+        }
+        let now = self.clock.sim_time_ms();
+        let mut seen: HashSet<MissionId> = HashSet::new();
+        let mut lost: Vec<(MissionId, Uuid, Vec<Uuid>)> = Vec::new();
+        for input in inputs
+            .iter()
+            .filter(|i| !i.silent && i.capabilities.has(capability::FULL_FIDELITY_STATE))
+        {
+            for (mission_id, robot) in &self.mission_robot {
+                if *robot != input.robot_id || self.held.contains_key(mission_id) {
+                    continue;
+                }
+                let Some(mission) = self
+                    .missions
+                    .iter()
+                    .find(|m| m.id() == *mission_id && !m.state().is_terminal())
+                else {
+                    continue;
+                };
+                let out: Vec<Uuid> = mission
+                    .dag()
+                    .tasks()
+                    .iter()
+                    .filter(|t| matches!(t.state(), TaskState::Dispatched | TaskState::InProgress))
+                    .map(|t| t.id().as_uuid())
+                    .filter(|t| self.task_robot.get(t) == Some(robot))
+                    .collect();
+                if out.is_empty() {
+                    continue;
+                }
+                let of_mission = |task: &Uuid| self.mission_of_task(*task) == Some(*mission_id);
+                let knows = input.reported_mission == Some(mission_id.as_uuid())
+                    || input.reported_executing.iter().any(of_mission)
+                    || input.reported_completed.iter().any(of_mission);
+                if knows {
+                    continue;
+                }
+                seen.insert(*mission_id);
+                let since = *self.lost_work.entry(*mission_id).or_insert(now);
+                if now.saturating_sub(since) >= self.claim_window_ms {
+                    lost.push((*mission_id, input.robot_id, out));
+                }
+            }
+        }
+        self.lost_work.retain(|mission, _| seen.contains(mission));
+        lost.sort_unstable_by_key(|(mission, _, _)| mission.as_uuid());
+        for (mission, robot, tasks) in lost {
+            self.lost_work.remove(&mission);
+            tracing::warn!(%mission, %robot, "the robot came back without its work");
+            self.end_unclaimed_mission(mission, Some(robot), inputs, LOST);
+            self.forgotten
+                .extend(tasks.into_iter().map(|task| (robot, task)));
+            self.clear_route(robot);
+        }
     }
 
     /// Compare the task `robot_id` reports it is on with what the fleet holds,
@@ -7477,6 +7575,7 @@ mod tests {
             paused: false,
             task_events: Vec::new(),
             reported_task: None,
+            reported_executing: None,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -8396,6 +8495,7 @@ mod tests {
             paused: false,
             task_events: events,
             reported_task: None,
+            reported_executing: None,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -12853,6 +12953,134 @@ mod tests {
         core.end_handover();
         let decision = core.begin_tick(&robot);
         assert_eq!(decision.dispatches.len(), 1);
+    }
+
+    /// A robot whose state is full fidelity: saying it runs nothing means it
+    /// holds nothing.
+    fn full_fidelity(robot_id: Uuid, x: f64) -> RobotInput {
+        let mut robot = input(robot_id, x, 0.0, true);
+        robot.capabilities.add(capability::FULL_FIDELITY_STATE);
+        robot
+    }
+
+    /// `robot` back from a reboot: the fleet still remembers `task` as its
+    /// current one, while the robot reports executing nothing.
+    fn back_without(robot: Uuid, task: Uuid, x: f64) -> RobotInput {
+        let mut back = full_fidelity(robot, x);
+        back.reported_task = Some(task);
+        back.reported_executing = None;
+        back
+    }
+
+    /// Ticks up to `n` times with `inputs` and returns the tasks the fleet
+    /// released, stopping on the tick that releases any: the runtime hands them
+    /// to the sessions before the next tick, so later inputs would not carry
+    /// them.
+    fn released_over(core: &mut FleetCore, n: usize, inputs: &[RobotInput]) -> Vec<(Uuid, Uuid)> {
+        for _ in 0..n {
+            let released = core.begin_tick(inputs).released;
+            core.finish_tick();
+            if !released.is_empty() {
+                return released;
+            }
+        }
+        Vec::new()
+    }
+
+    /// A robot that rebooted while the fleet ran comes back without the work it
+    /// was given. Once a claim window passes without it reporting the work, the
+    /// mission fails, the order reports it, and the robot's session is told to
+    /// forget the task so the robot can take work again.
+    #[test]
+    fn work_its_robot_came_back_without_fails_after_the_claim_window() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[full_fidelity(robot, 0.0)]);
+        assert_eq!(d1.dispatches[0].task_uuid, task);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let back = [back_without(robot, task, 0.0)];
+        assert!(released_over(&mut core, 2, &back).is_empty());
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Running,
+            "inside the window the work waits for its robot"
+        );
+
+        let released = released_over(&mut core, 8, &back);
+        assert_eq!(core.missions()[0].state(), MissionState::Failed);
+        assert_eq!(released, vec![(robot, task)]);
+
+        // The session forgot the task, so the robot reads free and holds nothing.
+        let free = [full_fidelity(robot, 0.0)];
+        assert!(released_over(&mut core, 2, &free).is_empty());
+        assert_eq!(core.robot_of_task(task), None);
+        let (next, _) = nav_mission_to("A");
+        core.submit_mission(next).unwrap();
+        assert_eq!(
+            core.begin_tick(&free).dispatches.len(),
+            1,
+            "it takes work again"
+        );
+    }
+
+    /// A robot that reports the work again inside the window keeps it.
+    #[test]
+    fn work_its_robot_reports_again_inside_the_window_is_kept() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[full_fidelity(robot, 0.0)]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        assert!(released_over(&mut core, 3, &[back_without(robot, task, 0.0)]).is_empty());
+        let mut on_it = full_fidelity(robot, 0.0);
+        on_it.reported_task = Some(task);
+        on_it.reported_executing = Some(task);
+        assert!(released_over(&mut core, 3, &[on_it.clone()]).is_empty());
+        // The window starts over: a report of the work cleared the watch.
+        assert!(released_over(&mut core, 3, &[back_without(robot, task, 0.0)]).is_empty());
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+        assert_eq!(core.robot_of_task(task), Some(robot));
+    }
+
+    /// A robot whose state is not full fidelity reports nothing about its work
+    /// either way, so silence about the task is not taken as losing it.
+    #[test]
+    fn a_robot_that_does_not_report_its_work_is_not_judged_to_have_lost_it() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut quiet = input(robot, 0.0, 0.0, false);
+        quiet.reported_task = Some(task);
+        assert!(released_over(&mut core, 10, &[quiet]).is_empty());
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+    }
+
+    /// A carrier that lost its delivery leg may still carry the payload it
+    /// picked up: the work is held for a person, not failed.
+    #[test]
+    fn a_carrier_that_came_back_without_its_delivery_is_held() {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        core.set_claim_window_ms(1_000);
+
+        let released = released_over(&mut core, 10, &[back_without(carrier, delivery, 10.0)]);
+        let mission = core.missions()[0].id();
+        assert!(core.held().contains_key(&mission), "held for a person");
+        assert_eq!(released, vec![(carrier, delivery)]);
     }
 
     /// A robot that does not come back after a restart leaves its restored

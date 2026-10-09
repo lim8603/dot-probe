@@ -195,6 +195,7 @@ impl FleetServer {
                     paused: snapshot.paused,
                     task_events,
                     reported_task: snapshot.current_task,
+                    reported_executing: snapshot.reported_executing,
                     reported_mission: snapshot.reported_mission,
                     reported_completed: snapshot.reported_completed.clone(),
                     reported_alarms: snapshot.reported_alarms.clone(),
@@ -205,6 +206,11 @@ impl FleetServer {
             .collect();
 
         let decision = self.core.begin_tick(&inputs);
+        for (robot, task) in &decision.released {
+            if let Some(session) = self.supervisor.session_mut(*robot) {
+                session.forget_task(*task);
+            }
+        }
 
         for intent in &decision.interrupts {
             if let Some(session) = self.supervisor.session_mut(intent.robot_id)

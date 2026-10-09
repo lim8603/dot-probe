@@ -220,6 +220,19 @@ impl RobotSession {
         Ok(accepted)
     }
 
+    /// Forget `task`: the fleet ended it for a robot that no longer holds it.
+    ///
+    /// The snapshot's current task is cleared only by a report of the task's end,
+    /// which a robot that lost the task never sends; left standing, the robot
+    /// would read as busy with work it does not have. Remembered as ended, so a
+    /// late report of it does not fill the gap again.
+    pub fn forget_task(&mut self, task: Uuid) {
+        if self.snapshot.current_task == Some(task) {
+            self.snapshot.current_task = None;
+        }
+        self.remember_ended(task);
+    }
+
     fn remember_ended(&mut self, task: Uuid) {
         if self.ended.len() == ENDED_MEMORY {
             self.ended.pop_front();
@@ -341,6 +354,37 @@ mod tests {
             .unwrap();
         session.reconcile();
         assert_eq!(session.snapshot().current_task, None);
+    }
+
+    /// A task the fleet ended for a robot that lost it is forgotten: the robot
+    /// reads free again, and a late report naming it does not bring it back.
+    #[test]
+    fn a_forgotten_task_frees_the_robot_and_stays_forgotten() {
+        let (mut session, _events, states) = session();
+        let robot = session.robot_id();
+        let task = Uuid::new_v4();
+        assert!(session.dispatch(&TaskSpec::new(task, "navigate")).unwrap());
+        assert_eq!(session.snapshot().current_task, Some(task));
+
+        session.forget_task(task);
+        assert_eq!(session.snapshot().current_task, None);
+
+        let mut late = RobotStateUpdated::new(
+            robot,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Navigating,
+        );
+        late.executing_task = Some(task);
+        states.send(late).unwrap();
+        session.reconcile();
+        assert_eq!(session.snapshot().current_task, None);
+        assert_eq!(
+            session.snapshot().reported_executing,
+            Some(task),
+            "the raw report is still mirrored"
+        );
     }
 
     /// A state report sent before the task ended can arrive after its ending,

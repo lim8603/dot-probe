@@ -169,6 +169,8 @@ enum Command {
     Interrupt(Interrupt),
     /// Clear the circuit breaker: held work resumed on this robot.
     ResetBreaker,
+    /// Forget a task the fleet ended for a robot that no longer holds it.
+    ForgetTask(Uuid),
     /// Stop the Actor task.
     Shutdown,
 }
@@ -320,6 +322,7 @@ impl RobotActor {
                         }
                     }
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
+                    Some(Command::ForgetTask(task)) => self.session.forget_task(task),
                     Some(Command::Shutdown) | None => break,
                 },
                 // Fast Path: a fleet-wide safety interrupt is applied immediately,
@@ -1333,6 +1336,24 @@ impl FleetRuntime {
         self.core.held()
     }
 
+    async fn forget_task(&mut self, robot: Uuid, task: Uuid) {
+        let Some(command_tx) = self
+            .handles
+            .iter()
+            .find(|h| h.robot_id == robot)
+            .map(|h| h.command_tx.clone())
+        else {
+            return;
+        };
+        if command_tx
+            .send_timeout(Command::ForgetTask(task), INTERRUPT_SEND_TIMEOUT)
+            .await
+            .is_err()
+        {
+            tracing::warn!(%robot, %task, "ended task not forgotten: the robot's actor did not take the command");
+        }
+    }
+
     async fn reset_breaker(&mut self, robot: Uuid) {
         let Some(command_tx) = self
             .handles
@@ -2006,6 +2027,7 @@ impl FleetRuntime {
                     paused: report.snapshot.paused,
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
+                    reported_executing: report.snapshot.reported_executing,
                     reported_mission: report.snapshot.reported_mission,
                     reported_completed: report.snapshot.reported_completed.clone(),
                     reported_alarms: report.snapshot.reported_alarms.clone(),
@@ -2096,6 +2118,9 @@ impl FleetRuntime {
         self.settle_world_swap();
         for robot in &decision.resumed {
             self.reset_breaker(*robot).await;
+        }
+        for (robot, task) in &decision.released {
+            self.forget_task(*robot, *task).await;
         }
 
         // Hand any update-ready signals to Solution. Non-blocking and best-effort:
@@ -2616,6 +2641,7 @@ mod tests {
             paused: false,
             task_events: Vec::new(),
             reported_task: None,
+            reported_executing: None,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
@@ -2698,6 +2724,7 @@ mod tests {
             paused: false,
             task_events: Vec::new(),
             reported_task: None,
+            reported_executing: None,
             reported_mission: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),

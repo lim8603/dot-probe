@@ -55,6 +55,7 @@ fn input_with_alarms(
         paused: false,
         task_events: Vec::new(),
         reported_task: None,
+        reported_executing: None,
         reported_mission: None,
         reported_completed: Vec::new(),
         reported_alarms: alarms,
