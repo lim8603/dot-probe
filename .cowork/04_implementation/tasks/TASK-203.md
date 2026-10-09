@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#265) — S0 Done** · ADR-088 Accepted(Master 「이런 체계가 갖춰져 있다는게 중요하고 … 권고대로 처리」) |
+| 상태 | **In Progress (#267) — S0 · S1 Done · S3 걸쇠 Done(계약 없이 당김) · S2 의 시도 번호 대조 Done(리뷰 R3)** · ADR-088 Accepted(Master 「이런 체계가 갖춰져 있다는게 중요하고 … 권고대로 처리」) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -19,7 +19,9 @@
 - 관제의 `current_task` 기억이 로봇의 「실행 중 없음」 보고로 비지 않는 것을 이 판정이 덮는다(지금 비는 길은 완료 목록 · `TaskFailed` 뿐).
 - 시험: 디스패치 · 확인 → 로봇이 실행 중 없음을 계속 보고 → 유예 뒤 보류(받기 뒤) 또는 실패(받기 전) · 유예 안에 다시 보고하면 계속 · 끊김(침묵)은 기존 통신 두절 경로 그대로 · 스텁 로봇은 판정하지 않음.
 
-### S1. conduit 계약 (ADR-088 D1 · D8 · ADR-087 D3 · D5 · R3 — TASK-202 S2 를 흡수)
+### S1. conduit 계약 (ADR-088 D1 · D8 · ADR-087 D3 · D5 · R3 — TASK-202 S2 를 흡수) — ✅ Done (#267)
+- 결과: 계약 판 2 · `RobotAnnounce` · `InitRobot`(+ `ReclaimVerdict`) · `SyncRobot`(범위 `layout`) · `HandoverAck` · `LayoutRef` · `LayoutSlot` · `BundleNotice` · 상태 칸 아홉(`boot_id` · `handover_boot_id` · `wall_clock_ms` · `utc_offset_s` · `mode` · `battery` · `localized` · `layout_active` · `layout_ready`) · 디스패치 칸 셋(`attempt` · `route` · `layout`) · `TaskFailed.attempt`. 포트 `probe-fleet-interface::handover` · 트레이트 기본 구현 `subscribe_announce` · `init` · `sync` · `RobotStateUpdated.handover` · `TaskSpec.attempt/route/layout` · `RobotTaskEvent::TaskFailed.attempt`. 어댑터 넷(gRPC · MQTT · hub) · 대역 둘(신고 · 자기 세대 인계만 받음 · 시도 번호 되돌림 · `layout_mismatch`). **정정**(ADR-088 D8): gRPC 형제 = `StreamAnnounce` · `Init` · `Sync`(관제가 부름) · init/sync 는 retained 아님(모든 신고에 인계 전체로 답함).
+- 관제 코어: `Task.attempt`(원장에 함께 · 다시 나갈 때 = 재개 · 재배정 · 보내기에 올림) · 디스패치가 시도 번호 · 경로 노드 id · 레이아웃 참조를 싣는다 · **지난 시도의 `TaskFailed` 는 버린다**(번호 0 = 받음 · 섞인 버전) — 리뷰 R3 닫힘(S2 에서 당김). 완료 목록의 시도 번호는 싣지 않았다: 재개는 실패 뒤에만 오므로 지난 시도의 완료 사본이 새 시도에 닿을 길이 없다.
 - `conduit.proto`: `RobotAnnounce`(부팅 세대 · SW 버전 · 계약 판 · 모델 · 장착 능력 · 신고 시각) · `InitRobot`(부팅 세대 되돌림 · 관제 세션 · 재접속 판정 · 레이아웃 `current`/`next` · 걸린 비상정지 · 멈춤 · 관제 시각 · 투입 판정 사유) · `SyncRobot`(범위 oneof — 첫 범위 = `layout` · 해시).
 - `RobotState` 칸: 부팅 세대 · 받은 인계 세대 · UTC 벽시계(epoch ms) · 현지 UTC 오프셋 · 운전 모드 · 배터리 · 측위 여부 · 레이아웃 켠 것 · 받아 둔 것(메시지로 감싸 「칸 모름」과 「없음」 가름).
 - `DispatchRequest` 칸: 시도 번호 · 허락한 경로 노드 id · 레이아웃 참조. 태스크 보고(완료 목록 · `TaskFailed`)가 시도 번호를 되돌린다. 거절 사유 `layout_mismatch`.
@@ -27,7 +29,7 @@
 - 관제 쪽 Rust: 어댑터가 새 칸을 `RobotStateUpdated` · 신고 이벤트로 · `TaskSpec` 의 경로 · 참조 · 시도 번호를 타입 있는 칸으로.
 - 대역: 시험이 요구하는 만큼만(ADR-070 Am.4) — 신고 · 인계 수신 · 시도 번호 되돌림 · 레이아웃 참조 대조.
 
-### S2. 관제 인계 · 투입 판정 (ADR-088 D1 · D2 · D7)
+### S2. 관제 인계 · 투입 판정 (ADR-088 D1 · D2 · D7) — 시도 번호 대조는 S1 에서 끝남
 - 신고 수신 → 재접속 대조(Am.2 표 + 부팅 세대) → `InitRobot` 발행. 로봇이 상태에 받은 인계 세대를 되돌리면 「인계됨」.
 - 투입 판정(로봇마다 · 매 프레임): 인계 · 계약 판 · 레이아웃 · 시간 · 운전 모드 · 측위 · 능력 · 짐(ADR-035 판정 자리에 `load` 연결) → 할당 가드 + 사유 + 알람(카탈로그 · 로케일 셋).
 - 시도 번호: 사람이 재개할 때마다 올림 · 지난 번호의 보고 버림(리뷰 R3 초안 시나리오를 시험으로).
@@ -35,7 +37,7 @@
 - 관제 옵션: 시간 경고 · 오류 문턱(기본 = ADR-080 솔루션 허용 오차) — `/config` 관용구.
 - 시간 판정은 UTC 차이로(오류 문턱 = 출생 신고 직후 투입 불가) · 현지 오프셋이 관제 호스트와 다르면 알람만(써머타임 — Master #265 현장 경험). 시험: 꺼진 사이 전환이 지나간 로봇(UTC +1 h) = 불가 → 시간 서비스가 맞춘 뒤 투입 / UTC 같고 오프셋만 다름 = 알람 · 할당 유지.
 
-### S3. 걸쇠 · 재전송 (ADR-088 D5 · D6)
+### S3. 걸쇠 · 재전송 (ADR-088 D5 · D6) — 걸쇠 ✅ Done (#267 `7749dd3e` · 계약 없이) · 남은 것 = InitRobot 에 싣기(S2) · 교통 멈춤 재전송(D5)
 - 관제 비상정지 = 걸쇠 상태 · 콘솔 해제 조작(Administrator · 감사) · 걸린 동안 신고한 로봇의 InitRobot 에 실음.
 - 교통 멈춤 매 프레임 대조 · 다시 보내기(Pause · Resume 양쪽).
 
