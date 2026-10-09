@@ -31,6 +31,16 @@ service Conduit {
   // state stream (`completed_tasks`); an ending is an event, not state, so it is
   // not re-announced on reconnect.
   rpc StreamTaskEvents(StateSubscribe) returns (stream TaskFailed);
+
+  // The handover (ADR-088). The robot announces itself on every connection and
+  // after every boot; the fleet answers with the handover for that boot (Init)
+  // and keeps the robot current with one scope at a time (Sync). Over MQTT the
+  // announce, init and sync topics are retained; over gRPC the fleet dials the
+  // robot, so the robot streams its announcements and the fleet calls Init and
+  // Sync.
+  rpc StreamAnnounce(StateSubscribe) returns (stream RobotAnnounce);
+  rpc Init(InitRobot) returns (HandoverAck);
+  rpc Sync(SyncRobot) returns (HandoverAck);
 }
 
 message DispatchRequest {
@@ -46,6 +56,41 @@ message DispatchRequest {
   // The node or port the task works on, typed by the fleet against the world in
   // force when it dispatches (ADR-060). Absent for a task bound to no place.
   TaskTarget target = 8;
+  // Which try of this task the dispatch is: 1 the first, raised each time the work
+  // goes out again after it stopped. A report on the task gives it back, so the
+  // fleet tells a late report of an earlier try from one of this try. 0 = a fleet
+  // that does not number its tries.
+  uint32 attempt = 9;
+  // The route the fleet allows, as node ids of the layout `layout` names. No
+  // coordinates: the robot reads them from that layout. Empty for a task that
+  // does not drive.
+  repeated string route = 10;
+  // The layout the fleet planned with. A robot with another layout switched on
+  // refuses the dispatch with reason "layout_mismatch", as it does a route node
+  // its layout lacks. Absent = a fleet that names none.
+  LayoutRef layout = 11;
+}
+
+// A layout bundle by name: the map it draws and the SHA-256 (hex) of its bytes
+// (ADR-087).
+message LayoutRef {
+  string map = 1;
+  string hash = 2;
+}
+
+// A layout the robot reports. The message is there when the robot reports the
+// slot at all; `layout` absent inside it = the robot has none there.
+message LayoutSlot {
+  LayoutRef layout = 1;
+}
+
+// Where to fetch a bundle and what it must hash to (ADR-087).
+message BundleNotice {
+  string kind = 1;   // "layout"
+  string map = 2;
+  string hash = 3;   // SHA-256 of the bytes, hex
+  uint64 size = 4;   // bytes
+  string url = 5;
 }
 
 message TaskTarget {
@@ -72,7 +117,10 @@ message EquipmentStep {
   // undocking ends here, and a retry starts over from here.
   string contact_node = 3;
   optional int32 level = 4;  // the port's place in its node's stack, low to high; absent for a node with one port
-  DockPose dock_pose = 5;    // the port's pose, or the contact node's when the port has none
+  // Where the port is and which way it faces: theta points from the port toward
+  // the side robots come in from. The robot works out its own docking pose from
+  // this and the side its transfer device is on.
+  DockPose dock_pose = 5;
   DockTolerance dock_tolerance = 6;  // the port's own; absent = the robot model's
   TransferDirection direction = 7;
   // The handshake the robot runs. Absent when it runs none here: the port has no
@@ -80,13 +128,16 @@ message EquipmentStep {
   ResolvedProtocol protocol = 8;
   string comm_id = 9;        // the port's PIO radio address; empty for an infrared port
   uint32 retries = 10;       // how many times a failure before the transfer may start over; 0 = never, at most 255
+  // The port's height above its equipment's base, in mm: where the transfer
+  // device meets the equipment. Absent = never measured.
+  optional int32 height_mm = 11;
 }
 
-// Where docking ends, in the map frame.
+// A port's position and the way it faces, in the map frame.
 message DockPose {
   double x = 1;      // m
   double y = 2;      // m
-  double theta = 3;  // rad
+  double theta = 3;  // rad, toward the side robots come in from
 }
 
 // How far the docked robot may stand from its DockPose and still transfer.
@@ -153,6 +204,99 @@ message RobotState {
   // The robot's own load sensor. After a reset this is how the fleet learns
   // whether a failed transfer left the payload on the robot (ADR-085).
   LoadSense load = 10;
+  // The robot's side of the handover (ADR-088). Empty or absent on a robot that
+  // does not announce itself.
+  string boot_id = 11;           // this boot: a new value each time the robot starts
+  string handover_boot_id = 12;  // the boot the last InitRobot the robot took was for
+  optional int64 wall_clock_ms = 13;  // the robot's wall clock, Unix ms, UTC
+  optional int32 utc_offset_s = 14;   // the local offset from UTC it uses now, seconds east
+  OperatingMode mode = 15;
+  optional double battery = 16;  // state of charge, 0 to 1
+  optional bool localized = 17;
+  LayoutSlot layout_active = 18;  // the layout switched on
+  LayoutSlot layout_ready = 19;   // received and verified, not switched on yet
+}
+
+// Who drives the robot. Only AUTOMATIC opens work; UNSPECIFIED is "not reported",
+// never "automatic".
+enum OperatingMode {
+  OPERATING_MODE_UNSPECIFIED = 0;
+  OPERATING_MODE_AUTOMATIC = 1;
+  OPERATING_MODE_SEMI_AUTOMATIC = 2;
+  OPERATING_MODE_MANUAL = 3;
+  OPERATING_MODE_MAINTENANCE = 4;
+}
+
+// What the robot tells about itself whenever it connects and after it boots: the
+// facts that do not change while it runs (ADR-088). VDA5050 splits them over
+// `factsheet` and `connection`.
+message RobotAnnounce {
+  string robot_id = 1;
+  string boot_id = 2;           // a new value each boot
+  string software_version = 3;
+  uint32 contract_version = 4;  // the conduit contract it speaks
+  string model = 5;
+  repeated string capabilities = 6;  // what is actually fitted
+  int64 announced_at_ms = 7;    // its wall clock, Unix ms, UTC
+}
+
+// The fleet's handover for one boot of a robot (ADR-088). The robot takes the one
+// whose boot_id is its own and reports that boot back as handover_boot_id.
+message InitRobot {
+  string robot_id = 1;
+  string boot_id = 2;
+  // The fleet run that answers. It changes when the fleet restarts or its
+  // standby takes over, so the robot knows it was handed over again.
+  string fleet_epoch = 3;
+  // What becomes of each task the robot said it holds.
+  repeated ReclaimVerdict reclaim = 4;
+  BundleNotice layout_current = 5;  // the layout to switch on once no work is held
+  BundleNotice layout_next = 6;     // a layout to fetch and verify, not to switch on yet
+  bool emergency_stop = 7;          // the fleet's emergency stop latch stands
+  bool paused = 8;                  // the fleet holds the robot for traffic
+  int64 fleet_clock_ms = 9;         // the fleet's wall clock, Unix ms, UTC
+  // Why the fleet gives the robot no work, as reason codes; empty = ready.
+  repeated string not_ready = 10;
+  // The generation of the layout scope this handover carries. A SyncRobot of
+  // the layout scope applies only above it.
+  uint64 layout_generation = 11;
+}
+
+message ReclaimVerdict {
+  string task_id = 1;
+  ReclaimAction action = 2;
+}
+
+enum ReclaimAction {
+  RECLAIM_ACTION_UNSPECIFIED = 0;
+  RECLAIM_ACTION_CONTINUE = 1;  // carry on
+  RECLAIM_ACTION_CANCEL = 2;    // drop it
+  RECLAIM_ACTION_HOLD = 3;      // stand still: a person decides, the payload may be aboard
+}
+
+// One scope of what changes while the robot runs, whole (ADR-088). A robot
+// applies it only after it took the handover of its boot, only from the fleet
+// run of that handover (fleet_epoch), and only above the scope's generation it
+// holds: a late update of an earlier generation, or one of another fleet run,
+// is left. The same hash as the last one of the scope = nothing to do.
+message SyncRobot {
+  string robot_id = 1;
+  string hash = 2;
+  oneof scope {
+    LayoutSync layout = 3;
+  }
+  string fleet_epoch = 4;
+  uint64 generation = 5;  // per scope, rising within a fleet run
+}
+
+message LayoutSync {
+  BundleNotice current = 1;
+  BundleNotice next = 2;
+}
+
+message HandoverAck {
+  bool accepted = 1;
+  string reason = 2;  // set when accepted = false
 }
 
 enum LoadSense {
@@ -208,6 +352,7 @@ message TaskFailed {
   // Where and why the task's equipment handshake failed, so the fleet can decide
   // what happens to the payload (ADR-085). Absent when the task failed elsewhere.
   HandshakeFailure handshake = 3;
+  uint32 attempt = 4;  // the dispatch's attempt this ends; 0 = not given
 }
 
 message HandshakeFailure {

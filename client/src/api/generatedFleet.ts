@@ -80,6 +80,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/estop/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /estop/release` — ends the fleet's hold on its emergency stop.
+         *     Administrator.
+         */
+        post: operations["estop_release_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/missions/held": {
         parameters: {
             query?: never;
@@ -558,6 +578,13 @@ export interface components {
             active_alarms: number;
             /** @description This run's epoch: the run record's key and the `fleet-epoch` header. */
             epoch: string;
+            /**
+             * @description The fleet holds its emergency stop: nothing is dispatched or resumed and
+             *     a robot reporting no emergency stop is sent one again, until an
+             *     administrator releases it (`POST /estop/release`). Each robot is still
+             *     released at the vehicle.
+             */
+            estop_latched: boolean;
             /** @description The handover is past its deadline and the fleet still waits for it. */
             handover_overdue: boolean;
             /** @description The host it runs on. */
@@ -1597,6 +1624,45 @@ export interface operations {
             };
             /** @description The fleet database is configured but not reached */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    estop_release_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Released: dispatch resumes once each robot is released at the vehicle */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The role is below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No emergency stop is latched */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

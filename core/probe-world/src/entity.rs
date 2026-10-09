@@ -135,8 +135,12 @@ pub struct Port {
     /// rack, and inventing a number here would be a measurement we never took.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<i32>,
-    /// The port's own pose, when it differs from its node's. Absent means the
-    /// node's position stands for it.
+    /// Where the port is and which way it faces, on the site plane in metres and
+    /// radians. `theta` points from the port toward the side robots come in from;
+    /// a robot works out its docking pose from it and its own transfer side. For a
+    /// port with an [`offset`](Self::offset) the position follows from the offset
+    /// and its placement, and only `theta` is the port's own. Absent = the port
+    /// cannot be docked at: work there waits. See ADR-089.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose: Option<Pose>,
     /// Which way payloads move through this port: `In` receives, `Out`
@@ -170,7 +174,7 @@ pub struct Port {
     pub comm_id: Option<String>,
     /// Where this port sits on its equipment, from the equipment's origin in mm
     /// (ADR-066). A fact of the unit, so it follows the unit into every layout;
-    /// absent = never measured.
+    /// absent = never measured. See [`PortOffset`] for how it lands on the site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<PortOffset>,
     /// Workspace polygon around the port (optional).
@@ -185,6 +189,12 @@ pub struct Port {
 
 /// Where a port sits on its equipment, measured from the equipment's own
 /// origin (ADR-066).
+///
+/// `x` and `y` are measured with the equipment standing at 0 rad, so they read
+/// straight off a drawing of it; a placement at another angle turns them with
+/// it, and the port lands at the placement's position plus the turned offset.
+/// `z` is the port's height above the equipment's base, where the transfer
+/// device meets it, and does not turn.
 ///
 /// **Not [`Port::pose`].** That is a position on the site plane in metres; this
 /// is a fact of the machine in **millimetres**: the same stocker put on another

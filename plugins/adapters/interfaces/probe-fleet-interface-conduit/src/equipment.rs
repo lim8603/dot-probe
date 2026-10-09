@@ -50,6 +50,7 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
         }),
         comm_id: step.comm_id.clone().unwrap_or_default(),
         retries: u32::from(step.retries),
+        height_mm: step.height_mm,
     }
 }
 
@@ -106,6 +107,7 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
         protocol,
         comm_id: (!step.comm_id.is_empty()).then(|| step.comm_id.clone()),
         retries,
+        height_mm: step.height_mm,
     })
 }
 
@@ -236,6 +238,7 @@ pub(crate) mod tests {
             protocol: Some(bidirectional()),
             comm_id: Some("RF-0042".to_owned()),
             retries: 1,
+            height_mm: Some(850),
         }
     }
 
@@ -254,6 +257,7 @@ pub(crate) mod tests {
             protocol: None,
             comm_id: None,
             retries: 0,
+            height_mm: None,
             ..step()
         };
         assert_eq!(equipment_from_pb(&equipment_to_pb(&bare)), Ok(bare));

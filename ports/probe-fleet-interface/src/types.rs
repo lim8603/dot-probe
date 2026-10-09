@@ -390,6 +390,20 @@ pub struct TaskSpec {
     /// Task-specific parameters.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub parameters: HashMap<String, serde_json::Value>,
+    /// Which try of this task the dispatch is: 1 the first, raised each time the
+    /// work goes out again after it stopped. A report on the task gives it back,
+    /// so a late report of an earlier try is told from one of this try. 0 = not
+    /// numbered.
+    #[serde(default)]
+    pub attempt: u32,
+    /// The route the fleet allows, as node ids of [`layout`](Self::layout). Empty
+    /// for a task that does not drive, or a fleet that does not send one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route: Vec<String>,
+    /// The layout the route was planned on. A robot with another layout switched
+    /// on refuses the dispatch (ADR-087).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<crate::handover::LayoutRef>,
 }
 
 impl TaskSpec {
@@ -406,6 +420,9 @@ impl TaskSpec {
             external_id: None,
             equipment: None,
             parameters: HashMap::new(),
+            attempt: 0,
+            route: Vec::new(),
+            layout: None,
         }
     }
 
@@ -437,6 +454,21 @@ impl TaskSpec {
     #[must_use]
     pub fn with_equipment(mut self, equipment: EquipmentStep) -> Self {
         self.equipment = Some(equipment);
+        self
+    }
+
+    /// Number the try this dispatch is.
+    #[must_use]
+    pub fn with_attempt(mut self, attempt: u32) -> Self {
+        self.attempt = attempt;
+        self
+    }
+
+    /// Attach the route the fleet allows and the layout it was planned on.
+    #[must_use]
+    pub fn with_route(mut self, route: Vec<String>, layout: crate::handover::LayoutRef) -> Self {
+        self.route = route;
+        self.layout = Some(layout);
         self
     }
 
@@ -685,6 +717,7 @@ mod tests {
                 protocol: None,
                 comm_id: Some("RF-1".to_owned()),
                 retries: 1,
+                height_mm: None,
             })
             .with_param("speed", serde_json::json!(1.5));
         spec.required_capabilities = vec![CapabilityId::new(capability::DOCKING)];

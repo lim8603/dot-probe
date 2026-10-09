@@ -228,6 +228,7 @@ impl StubAdapter {
                         task_id,
                         error,
                         handshake: None,
+                        attempt: 0,
                     });
                 }
             }

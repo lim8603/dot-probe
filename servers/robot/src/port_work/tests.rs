@@ -78,6 +78,7 @@ fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> Equipment
         protocol: Some(spec.protocol.clone()),
         comm_id: spec.comm_id.clone(),
         retries,
+        height_mm: None,
     }
 }
 

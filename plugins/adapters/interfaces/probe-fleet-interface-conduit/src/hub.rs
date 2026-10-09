@@ -21,9 +21,10 @@ use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    ack_topic, await_ack, await_interrupt_ack, cmd_topic, event_topic, from_pb_state,
-    interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic, task_failed_from_pb,
-    tenant, to_pb_dispatch, to_pb_interrupt,
+    ack_topic, announce_from_pb, announce_topic, await_ack, await_interrupt_ack, cmd_topic,
+    event_topic, from_pb_state, init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic,
+    not_in_contract, pb, state_topic, sync_to_pb, sync_topic, task_failed_from_pb, tenant,
+    to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -55,15 +56,17 @@ struct Route {
     ack: mpsc::Sender<pb::DispatchAck>,
     interrupt_ack: mpsc::Sender<pb::InterruptAck>,
     event: mpsc::Sender<RobotTaskEvent>,
+    announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
 }
 
 /// The topics the fleet's link listens on for one robot.
-fn report_topics(robot_id: Uuid) -> [String; 4] {
+fn report_topics(robot_id: Uuid) -> [String; 5] {
     [
         state_topic(robot_id),
         ack_topic(robot_id),
         interrupt_ack_topic(robot_id),
         event_topic(robot_id),
+        announce_topic(robot_id),
     ]
 }
 
@@ -117,6 +120,7 @@ impl ConduitHub {
         let (ack_tx, ack_rx) = mpsc::channel();
         let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
+        let (announce_tx, announce_rx) = mpsc::channel();
 
         {
             // The routes stay locked until the subscriptions are pushed, so an older
@@ -133,6 +137,7 @@ impl ConduitHub {
                     ack: ack_tx,
                     interrupt_ack: interrupt_ack_tx,
                     event: event_tx,
+                    announce: announce_tx,
                 },
             );
             let mut tx = self.inner.tx();
@@ -159,6 +164,7 @@ impl ConduitHub {
             event_rx: Mutex::new(Some(event_rx)),
             ack_rx: Mutex::new(ack_rx),
             interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
+            announce_rx: Mutex::new(Some(announce_rx)),
         })
     }
 }
@@ -215,6 +221,15 @@ impl Inner {
                     let _ = route.event.send(event);
                 }
             }
+            "announce" => {
+                if let Some(mut announce) = pb::RobotAnnounce::decode(payload)
+                    .ok()
+                    .and_then(|msg| announce_from_pb(&msg))
+                {
+                    announce.robot_id = route.robot_id;
+                    let _ = route.announce.send(announce);
+                }
+            }
             _ => {}
         }
     }
@@ -260,6 +275,7 @@ pub struct HubConduitAdapter {
     ack_rx: Mutex<mpsc::Receiver<pb::DispatchAck>>,
     /// Interrupt replies the hub routes here.
     interrupt_ack_rx: Mutex<mpsc::Receiver<pb::InterruptAck>>,
+    announce_rx: Mutex<Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
 }
 
 impl std::fmt::Debug for HubConduitAdapter {
@@ -342,6 +358,40 @@ impl FleetInterfacePort for HubConduitAdapter {
             .expect("poisoned")
             .take()
             .expect("subscribe_events called twice (exactly-once contract)")
+    }
+
+    fn subscribe_announce(&self) -> Option<mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
+        Some(
+            self.announce_rx
+                .lock()
+                .expect("poisoned")
+                .take()
+                .expect("subscribe_announce called twice (exactly-once contract)"),
+        )
+    }
+
+    /// Accepted once the router has it: the robot takes it by reporting the boot
+    /// back in its state.
+    fn init(
+        &mut self,
+        init: &probe_fleet_interface::InitRobot,
+    ) -> Result<AdapterAck, AdapterError> {
+        self.hub
+            .tx()
+            .publish(init_topic(self.robot_id), init_to_pb(init).encode_to_vec())
+            .map_err(link_lost)?;
+        Ok(AdapterAck::Accepted)
+    }
+
+    fn sync(
+        &mut self,
+        sync: &probe_fleet_interface::SyncRobot,
+    ) -> Result<AdapterAck, AdapterError> {
+        self.hub
+            .tx()
+            .publish(sync_topic(self.robot_id), sync_to_pb(sync).encode_to_vec())
+            .map_err(link_lost)?;
+        Ok(AdapterAck::Accepted)
     }
 }
 

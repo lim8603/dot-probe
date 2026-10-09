@@ -74,6 +74,7 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
         )),
         comm_id: Some("STK02A".into()),
         retries: 0,
+        height_mm: None,
     }
 }
 

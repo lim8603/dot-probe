@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -201,6 +201,27 @@
           },
           "503": {
             "description": "The fleet database is configured but not reached"
+          }
+        }
+      }
+    },
+    "/estop/release": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /estop/release` — ends the fleet's hold on its emergency stop.\nAdministrator.",
+        "operationId": "estop_release_doc",
+        "responses": {
+          "200": {
+            "description": "Released: dispatch resumes once each robot is released at the vehicle"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "403": {
+            "description": "The role is below Administrator"
+          },
+          "409": {
+            "description": "No emergency stop is latched"
           }
         }
       }
@@ -1066,7 +1087,8 @@
           "version",
           "handover_overdue",
           "active_alarms",
-          "ledger_stalled"
+          "ledger_stalled",
+          "estop_latched"
         ],
         "properties": {
           "active_alarms": {
@@ -1077,6 +1099,10 @@
           "epoch": {
             "type": "string",
             "description": "This run's epoch: the run record's key and the `fleet-epoch` header."
+          },
+          "estop_latched": {
+            "type": "boolean",
+            "description": "The fleet holds its emergency stop: nothing is dispatched or resumed and\na robot reporting no emergency stop is sent one again, until an\nadministrator releases it (`POST /estop/release`). Each robot is still\nreleased at the vehicle."
           },
           "handover_overdue": {
             "type": "boolean",

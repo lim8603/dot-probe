@@ -9,6 +9,8 @@
 ## 상태
 **Accepted (#265)** — Master 「솔루션과 관제는 InitFleet, SyncFleet 으로 통신하고 관리하는 체계잖아. 마찬가지로 InitRobot, SyncRobot 처럼 관제와 로봇도 이런게 필요하지 않을까 … 이런 체계가 갖춰져 있다는게 중요하고, 그 안에서의 결정은 상식적인 선에서 하게되니까 너가 권고대로 처리해주면 될 것 같아」(#265). 체계 = Master 결정 · 세부 = AI 권고(아래 D1 ~ D9). 구현 = [TASK-203](../../04_implementation/tasks/TASK-203.md) · 로봇 쪽 = Pulse.
 
+**S1 계약 (#267)** — D8 의 gRPC 형제 · init/sync 보존 방식을 구현 사정으로 정정했다(D8 본문 「#267 정정」). 뜻(출생 신고 → 인계 → 범위별 동기화)은 그대로다.
+
 ## 날짜
 2026-10-09
 
@@ -81,8 +83,10 @@
 - VDA5050 로봇: 매퍼가 `connection` · `factsheet` 를 출생 신고로, 상태의 `operatingMode` · 배터리 · `localizationScore` 를 상태 칸으로 옮긴다. InitRobot · SyncRobot 은 VDA 에 대응이 없어 매퍼가 관제 쪽에서 소비한다(N6 정식 매핑 때 · 3.0 원문 대조 뒤).
 
 ### D8. 전송
-- MQTT: 로봇 tenant 안의 토픽 셋을 더한다 — `/tenants/{robot}/conduit/announce`(로봇 → · retained) · `/conduit/init`(관제 → · retained) · `/conduit/sync`(관제 → · 범위마다 retained). 브로커의 tenant 가둠(ADR-053 · TASK-200)은 그대로다.
-- gRPC 형제: `Announce(RobotAnnounce) returns (InitRobot)` · `StreamSync(StateSubscribe) returns (stream SyncRobot)`.
+- MQTT: 로봇 tenant 안의 토픽 셋을 더한다 — `/tenants/{robot}/conduit/announce`(로봇 → · retained) · `/conduit/init`(관제 →) · `/conduit/sync`(관제 →). 브로커의 tenant 가둠(ADR-053 · TASK-200)은 그대로다.
+  - **#267 정정 — init · sync 는 retained 가 아니다.** 내장 브로커의 관제 링크(`rumqttd` `LinkTx`)는 retained 로 발행할 수 없다. 대신 규칙 하나로 같은 효과를 낸다: **로봇은 연결할 때마다 신고하고(신고는 retained), 관제는 모든 신고에 인계 전체로 답한다.** 끊겨 있던 로봇은 돌아와 신고하는 순간 최신 인계를 받고, 직접 접속 어댑터와 내장 hub 가 같은 거동을 한다. 옛 부팅 세대의 인계가 브로커에 남는 일도 없다.
+- gRPC 형제: **#267 정정** — gRPC conduit 은 관제가 로봇(서버)에 접속하므로 「로봇이 부르는」 `Announce(RobotAnnounce) returns (InitRobot)` 는 성립하지 않는다. 같은 뜻을 관제가 부르는 모양으로 둔다: `StreamAnnounce(StateSubscribe) returns (stream RobotAnnounce)`(로봇이 연결마다 신고를 흘림) · `Init(InitRobot) returns (HandoverAck)` · `Sync(SyncRobot) returns (HandoverAck)`.
+- 계약 판 = 2(인계가 들어간 첫 판 · `CONTRACT_VERSION`). 로봇은 신고에 자기 판을 싣는다.
 - 상태 프레임에 더하는 칸: 부팅 세대 · 받은 인계의 세대 · UTC 벽시계 · 현지 UTC 오프셋 · 운전 모드 · 배터리 · 측위 여부 · 레이아웃 켠 것 · 받아 둔 것(ADR-087). 디스패치에 더하는 칸: 시도 번호(리뷰 2026-10-09 001 R3) · 허락한 경로 · 레이아웃 참조(ADR-087 D5). 모두 같은 계약 편집 하나로 한다.
 
 ### D9. 이 ADR 밖

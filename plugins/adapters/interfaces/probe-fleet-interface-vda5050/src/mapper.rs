@@ -282,6 +282,7 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         alarms: vec![],
         extra: None,
         load: None,
+        handover: probe_fleet_interface::HandoverReport::default(),
     }
 }
 
@@ -382,6 +383,7 @@ pub fn action_state_to_task_event(
                 .clone()
                 .unwrap_or_else(|| "action failed".into()),
             handshake: None,
+            attempt: 0,
         }),
         _ => None,
     }

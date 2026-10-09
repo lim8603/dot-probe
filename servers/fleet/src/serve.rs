@@ -372,6 +372,8 @@ pub struct FleetServerHandle {
     /// The run's software-update time limit, which the REST surface reads and
     /// writes.
     pub sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
+    /// The run's emergency stop latch, which the REST surface releases.
+    pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
 }
 
 /// Opens a conduit channel to one robot, addressed by its master-data id
@@ -441,6 +443,7 @@ pub fn spawn_fleet_loop(
     let (status_tx, status) = watch::channel(runtime.run_state());
     let comms = runtime.comms();
     let sw_update = runtime.sw_update_config();
+    let estop_latch = runtime.estop_latch();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
             let now = runtime.run_state();
@@ -669,6 +672,7 @@ pub fn spawn_fleet_loop(
         status,
         comms,
         sw_update,
+        estop_latch,
     }
 }
 
@@ -3115,6 +3119,8 @@ pub struct RunInfo {
     pub comms: Arc<crate::comms_config::CommsConfig>,
     /// The run's software-update time limit: `/config/sw-update`.
     pub sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
+    /// The run's emergency stop latch: `/estop/release`.
+    pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
 }
 
 impl Default for RunInfo {
@@ -3126,6 +3132,7 @@ impl Default for RunInfo {
             epoch: Uuid::nil(),
             comms: Arc::default(),
             sw_update: Arc::default(),
+            estop_latch: Arc::default(),
         }
     }
 }
@@ -3156,6 +3163,10 @@ pub fn ws_router(
     Router::new()
         .route("/ws", get(ws_handler))
         .route("/status", get(status_handler).options(rewind_preflight))
+        .route(
+            "/estop/release",
+            post(estop_release_handler).options(world_preflight),
+        )
         .route(
             "/rewind/manifest",
             get(rewind_manifest_handler).options(rewind_preflight),
@@ -3264,9 +3275,42 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
             handover_overdue: run.handover_overdue,
             active_alarms: run.active_alarms,
             ledger_stalled: run.ledger_stalled,
+            estop_latched: run.estop_latched,
         })
         .into_response(),
     )
+}
+
+/// `POST /estop/release` — ends the fleet's hold on its emergency stop: dispatch
+/// and resume go out again, and a robot released at the vehicle is no longer
+/// stopped again. It does not release any robot; each is released at the vehicle
+/// (ADR-079). Administrator, kept in the fleet database with who released it.
+async fn estop_release_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
+        return with_cors(
+            (
+                StatusCode::FORBIDDEN,
+                "releasing the emergency stop requires Administrator",
+            )
+                .into_response(),
+        );
+    }
+    let by = crate::estop_latch::Releaser {
+        sub: claims.sub.to_string(),
+        role: claims.role.clone(),
+    };
+    match state.run.estop_latch.release(by) {
+        Ok(()) => {
+            tracing::warn!(sub = %claims.sub, role = %claims.role, "emergency stop latch released");
+            with_cors(StatusCode::OK.into_response())
+        }
+        Err(e) => with_cors((StatusCode::CONFLICT, e.to_string()).into_response()),
+    }
 }
 
 /// CORS for the REST routes — the console is served from another origin (vite
@@ -5091,6 +5135,7 @@ pub async fn serve(
             epoch: orders.epoch,
             comms: Arc::clone(&handle.comms),
             sw_update: Arc::clone(&handle.sw_update),
+            estop_latch: Arc::clone(&handle.estop_latch),
         },
     );
 
@@ -5152,6 +5197,7 @@ pub async fn serve_standby_status(
                 handover_overdue: false,
                 active_alarms: 0,
                 ledger_stalled: false,
+                estop_latched: false,
             })
             .into_response(),
         )

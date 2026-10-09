@@ -1348,6 +1348,7 @@ fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection
         protocol,
         comm_id: Some("STK02A".into()),
         retries: 1,
+        height_mm: None,
     }
 }
 

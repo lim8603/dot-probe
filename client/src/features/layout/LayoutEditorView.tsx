@@ -51,6 +51,7 @@ import {
   isIdTaken,
   type LinkEnd,
   linkEndPatch,
+  moveEquipmentCommand,
   nextItemId,
   nextPortLevel,
   renameCommand,
@@ -536,7 +537,9 @@ export default function LayoutEditorView() {
       if (!before) return;
       // OL has already moved the point. Attached link lines derive from the document and follow at once.
       history.run(
-        { kind: 'move', collection: `${kind}s` as const, id: itemId, before, after },
+        kind === 'node'
+          ? { kind: 'move', collection: 'nodes', id: itemId, before, after }
+          : moveEquipmentCommand(current, itemId, before, after),
         { canvasAlreadyUpdated: true },
       );
     },

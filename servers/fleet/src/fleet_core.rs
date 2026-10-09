@@ -124,6 +124,19 @@ pub struct MissingProtocol {
     pub protocol_id: String,
 }
 
+/// Why a task at an equipment port cannot go out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unworkable {
+    /// The port has the robot run a protocol the world carries no body for.
+    Protocol(MissingProtocol),
+    /// The port has no pose, so neither where the robot docks nor which way the
+    /// port faces is known.
+    Pose {
+        /// The port.
+        port: String,
+    },
+}
+
 /// The site as the world IR declares it, before the live layer.
 #[derive(Debug, Clone, Default)]
 struct WorldDesign {
@@ -131,9 +144,11 @@ struct WorldDesign {
     zones: Vec<Zone>,
     ports: Vec<Port>,
     /// Equipment `enabled`, by placement id — a disabled placement takes all of
-    /// its ports with it. Only the flag is kept; the fleet has no other use for
-    /// the placement here.
+    /// its ports with it.
     equipment_enabled: HashMap<String, bool>,
+    /// Equipment placement poses, by placement id: where a port with an offset
+    /// sits on the site.
+    equipment_poses: HashMap<String, Pose>,
     /// The protocol versions the solution pinned, by protocol id: the bodies a
     /// robot runs at the ports that name them. See ADR-085.
     protocols: HashMap<String, PinnedProtocol>,
@@ -153,6 +168,7 @@ impl WorldContext {
                 zones,
                 ports: Vec::new(),
                 equipment_enabled: HashMap::new(),
+                equipment_poses: HashMap::new(),
                 protocols: HashMap::new(),
                 layout: None,
             },
@@ -169,6 +185,7 @@ impl WorldContext {
                 zones,
                 ports: ports.to_vec(),
                 equipment_enabled: HashMap::new(),
+                equipment_poses: HashMap::new(),
                 protocols: HashMap::new(),
                 layout: None,
             },
@@ -193,6 +210,10 @@ impl WorldContext {
                 equipment_enabled: equipments
                     .iter()
                     .map(|e| (e.id.clone(), e.enabled))
+                    .collect(),
+                equipment_poses: equipments
+                    .iter()
+                    .map(|e| (e.id.clone(), e.pose.clone()))
                     .collect(),
                 protocols: HashMap::new(),
                 layout: None,
@@ -317,35 +338,33 @@ impl WorldContext {
     }
 
     /// What a robot needs to work `place` moving the payload `direction`, as the
-    /// design says: the port's equipment and contact node, where docking ends, the
-    /// protocol the robot runs there with the port's stage timeouts written in,
-    /// and the port's radio address. See ADR-085.
+    /// design says: the port's equipment and contact node, where the port is and
+    /// which way it faces, its height on the equipment, the protocol the robot runs
+    /// there with the port's stage timeouts written in, and the port's radio
+    /// address. See ADR-085 and ADR-089.
     ///
-    /// Docking ends at the port's own pose, or at its contact node when the port
-    /// has none. `Ok(None)` when `place` is not a port of an equipment placement:
-    /// a node, or a floor spot where there is no equipment to work.
+    /// The port faces the way its pose's `theta` says: toward the side robots come
+    /// in from. It sits where its offset puts it on its equipment placement (the
+    /// offset is measured with the equipment at 0 and turns with the placement), or
+    /// at its pose's position when it has no offset. `Ok(None)` when `place` is not
+    /// a port of an equipment placement: a node, or a floor spot where there is no
+    /// equipment to work.
     ///
     /// # Errors
-    /// [`MissingProtocol`] when the port has the robot run a protocol this world
-    /// carries no body for. Such a task must not go out: the robot would enter the
-    /// equipment without the handshake the equipment waits for.
+    /// [`Unworkable::Protocol`] when the port has the robot run a protocol this
+    /// world carries no body for: the robot would enter the equipment without the
+    /// handshake the equipment waits for. [`Unworkable::Pose`] when the port has no
+    /// pose: the robot would not know which way to dock. Either way the task must
+    /// not go out.
     pub fn equipment_step(
         &self,
         place: &str,
         direction: TransferDirection,
-    ) -> Result<Option<EquipmentStep>, MissingProtocol> {
+    ) -> Result<Option<EquipmentStep>, Unworkable> {
         let Some(port) = self.design.ports.iter().find(|p| p.id == place) else {
             return Ok(None);
         };
         let Some(equipment_id) = port.equip_id.clone() else {
-            return Ok(None);
-        };
-        let Some(pose) = port.pose.as_ref().or_else(|| {
-            self.design
-                .graph
-                .get_node(&port.node_id)
-                .map(|n| &n.position)
-        }) else {
             return Ok(None);
         };
         let protocol = match &port.direct_comm {
@@ -353,13 +372,29 @@ impl WorldContext {
                 self.design
                     .protocols
                     .get(&dc.protocol_id)
-                    .ok_or_else(|| MissingProtocol {
-                        port: port.id.clone(),
-                        protocol_id: dc.protocol_id.clone(),
+                    .ok_or_else(|| {
+                        Unworkable::Protocol(MissingProtocol {
+                            port: port.id.clone(),
+                            protocol_id: dc.protocol_id.clone(),
+                        })
                     })?
                     .with_stage_timeouts(&dc.timeout_overrides),
             ),
             _ => None,
+        };
+        let pose = port.pose.as_ref().ok_or_else(|| Unworkable::Pose {
+            port: port.id.clone(),
+        })?;
+        let (x, y) = match (port.offset, self.design.equipment_poses.get(&equipment_id)) {
+            (Some(offset), Some(placement)) => {
+                let (dx, dy) = (f64::from(offset.x) / 1000.0, f64::from(offset.y) / 1000.0);
+                let (sin, cos) = placement.theta.sin_cos();
+                (
+                    placement.x + dx * cos - dy * sin,
+                    placement.y + dx * sin + dy * cos,
+                )
+            }
+            _ => (pose.x, pose.y),
         };
         Ok(Some(EquipmentStep {
             equipment_id,
@@ -367,10 +402,11 @@ impl WorldContext {
             contact_node: port.node_id.clone(),
             level: port.level,
             dock_pose: DockPose {
-                x: pose.x,
-                y: pose.y,
+                x,
+                y,
                 theta: pose.theta,
             },
+            height_mm: port.offset.map(|o| o.z),
             dock_tolerance: None,
             direction,
             protocol,
@@ -639,6 +675,11 @@ pub const ROUTE_UNAVAILABLE_CODE: &str = "fleet_route_unavailable";
 /// for a world that carries the body.
 pub const PORT_PROTOCOL_MISSING_CODE: &str = "fleet_port_protocol_missing";
 
+/// Alarm code standing while a task at an equipment port is held back because
+/// the port has no pose: without it the robot knows neither where the port is
+/// nor which way it faces, so it waits for a world that gives one.
+pub const PORT_POSE_MISSING_CODE: &str = "fleet_port_pose_missing";
+
 /// Alarm code standing while a pick or drop is held back because the robot its
 /// mission is bound to lacks the PIO module the port's protocol medium asks
 /// for. A world swapped in after the robot was bound can bring a protocol it
@@ -703,6 +744,8 @@ struct HeldBack {
     unroutable: Vec<(Uuid, PlanError)>,
     /// Tasks at a port whose protocol body the world lacks.
     unworkable: Vec<(Uuid, MissingProtocol)>,
+    /// Tasks at a port with no pose, by port.
+    undockable: Vec<(Uuid, String)>,
     /// Picks and drops whose robot lacks the port's PIO module.
     unequipped: Vec<(Uuid, &'static str)>,
 }
@@ -1173,6 +1216,9 @@ pub struct FleetCore {
     /// Tasks at an equipment port held back last tick because the world carries
     /// no body for the protocol the robot would run there.
     unworkable: HashSet<Uuid>,
+    /// Tasks at an equipment port held back last tick because the port has no
+    /// pose.
+    undockable: HashSet<Uuid>,
     /// Picks and drops held back last tick because their robot lacks the PIO
     /// module the port asks for.
     unequipped: HashSet<Uuid>,
@@ -1354,6 +1400,7 @@ impl FleetCore {
             sw_update_timeout_ms: DEFAULT_SW_UPDATE_TIMEOUT_MS,
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
+            undockable: HashSet::new(),
             unequipped: HashSet::new(),
             lost_work: HashMap::new(),
             forgotten: Vec::new(),
@@ -2204,8 +2251,18 @@ impl FleetCore {
                 .filter(|t| !t.state().is_terminal())
                 .filter_map(Task::target)
                 .all(|place| {
+                    let (now, then) = (reserved.world.node_of(place), current.node_of(place));
+                    // The same id is not the same node once it moved: the robot
+                    // stands where the old one was.
+                    let at = |world: &WorldContext, node: &str| {
+                        world
+                            .graph
+                            .get_node(node)
+                            .map(|n| (n.position.x, n.position.y))
+                    };
                     reserved.world.knows_place(place)
-                        && reserved.world.node_of(place) == current.node_of(place)
+                        && now == then
+                        && at(&reserved.world, now) == at(current, then)
                 })
     }
 
@@ -4292,7 +4349,7 @@ impl FleetCore {
 
         for input in inputs {
             for event in &input.task_events {
-                if self.is_cancel_answer(event) {
+                if self.is_cancel_answer(event) || self.is_stale_failure(event) {
                     continue;
                 }
                 if let RobotTaskEvent::TaskFailed {
@@ -5303,8 +5360,12 @@ impl FleetCore {
         for allocation in allocations {
             let spec = match self.pending_task_spec(allocation.task_id) {
                 None => continue,
-                Some(Err(missing)) => {
+                Some(Err(Unworkable::Protocol(missing))) => {
                     held.unworkable.push((allocation.task_id, missing));
+                    continue;
+                }
+                Some(Err(Unworkable::Pose { port })) => {
+                    held.undockable.push((allocation.task_id, port));
                     continue;
                 }
                 Some(Ok(spec)) => spec,
@@ -5360,6 +5421,7 @@ impl FleetCore {
     fn judge_held(&mut self, held: &HeldBack, planned: &HashSet<Uuid>) {
         self.judge_unroutable(&held.unroutable, planned);
         self.judge_unworkable(&held.unworkable, planned);
+        self.judge_undockable(&held.undockable, planned);
         self.judge_unequipped(&held.unequipped, planned);
     }
 
@@ -5429,6 +5491,43 @@ impl FleetCore {
                     "a task at an equipment port waits: the port has the robot run a protocol \
                      this world carries no body for — promote the solution again so the body \
                      travels with it; it clears once the world carries it",
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Manual)
+                .with_origin(AlarmOrigin::Control),
+            )
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
+    /// Raises [`PORT_POSE_MISSING_CODE`] while any task at an equipment port is
+    /// held back because the port has no pose, and clears it when none is. Held
+    /// tasks are kept the way [`judge_unroutable`](Self::judge_unroutable) keeps
+    /// held drives.
+    fn judge_undockable(&mut self, held: &[(Uuid, String)], planned: &HashSet<Uuid>) {
+        for (task, port) in held {
+            if !self.undockable.contains(task) {
+                tracing::warn!(
+                    %task,
+                    %port,
+                    "task held: its port has no pose, so which way to dock is not known"
+                );
+            }
+        }
+        self.undockable = self.still_held(&self.undockable, held.iter().map(|(t, _)| *t), planned);
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if self.undockable.is_empty() {
+            self.alarms
+                .clear(&AlarmCode::new(PORT_POSE_MISSING_CODE), "fleet", now_ms)
+        } else {
+            self.alarms.raise(
+                Alarm::new(
+                    PORT_POSE_MISSING_CODE,
+                    AlarmGrade::Warning,
+                    "a task at an equipment port waits: the port has no pose, so the robot                      would not know which way to dock — set the port's facing in the layout                      editor and promote the solution again",
                     "fleet",
                     now_ms,
                 )
@@ -5598,6 +5697,7 @@ impl FleetCore {
                 .map(|n| [n.position.x, n.position.y])
                 .collect()
         });
+        spec.route.clone_from(&plan.waypoints);
         spec.parameters
             .insert("route".to_string(), serde_json::json!(plan.waypoints));
         spec.parameters
@@ -5659,8 +5759,10 @@ impl FleetCore {
     /// is executing, this re-pins it — but **only fills a gap**: an existing
     /// binding is never moved, so a stale or lying report cannot steal a task the
     /// fleet already pinned at intake or dispatch (the same rule
-    /// [`confirm_dispatch`]'s `or_insert` keeps). Returns whether it reconstructed
-    /// a binding that was missing.
+    /// [`confirm_dispatch`]'s `or_insert` keeps). Nor does it bind a task that
+    /// has ended or that the fleet does not hold: a robot may keep naming a task
+    /// the fleet already failed, and binding it would hand the robot work that is
+    /// over. Returns whether it reconstructed a binding that was missing.
     ///
     /// [`reconcile_mission_progress`](Self::reconcile_mission_progress) calls it
     /// with the task the robot names in `RobotStateUpdated::executing_task`.
@@ -5668,7 +5770,14 @@ impl FleetCore {
     /// [`confirm_dispatch`]: Self::confirm_dispatch
     #[must_use]
     pub fn reconcile_binding(&mut self, task_uuid: Uuid, robot_id: Uuid) -> bool {
-        if self.task_robot.contains_key(&task_uuid) {
+        if self.task_robot.contains_key(&task_uuid)
+            || self.find_task_mut(task_uuid).is_none_or(|task| {
+                matches!(
+                    task.state(),
+                    TaskState::Completed | TaskState::Failed | TaskState::Cancelled
+                )
+            })
+        {
             return false;
         }
         self.task_robot.insert(task_uuid, robot_id);
@@ -5743,8 +5852,9 @@ impl FleetCore {
     }
 
     /// End the work a robot came back without (ADR-088): a mission bound to a
-    /// robot with a task out with it, while the robot reports none of the
-    /// mission, for a whole claim window. It ends the way restored work no robot
+    /// robot with a task out with it, while the robot is on none of the
+    /// mission's tasks and lists none of those out as finished, for a whole
+    /// claim window. It ends the way restored work no robot
     /// reclaims does (ADR-051 Amendment 1) — held for a person when the payload
     /// may be aboard, failed and reported upstream otherwise — and the robot's
     /// session forgets the lost tasks.
@@ -5785,10 +5895,12 @@ impl FleetCore {
                 if out.is_empty() {
                     continue;
                 }
+                // Known = the robot is on a task of the mission, or lists a task
+                // that is out as finished. A leg it finished earlier, or the mission
+                // id alone, says nothing of the task now out.
                 let of_mission = |task: &Uuid| self.mission_of_task(*task) == Some(*mission_id);
-                let knows = input.reported_mission == Some(mission_id.as_uuid())
-                    || input.reported_executing.iter().any(of_mission)
-                    || input.reported_completed.iter().any(of_mission);
+                let knows = input.reported_executing.iter().any(of_mission)
+                    || input.reported_completed.iter().any(|t| out.contains(t));
                 if knows {
                     continue;
                 }
@@ -6588,7 +6700,7 @@ impl FleetCore {
                 .collect();
             for task_id in stopped {
                 if let Some(task) = mission.dag_mut().task_mut(task_id) {
-                    task.reconcile_state(TaskState::Pending);
+                    task.go_again();
                 }
                 self.failed_unstarted.remove(&task_id.as_uuid());
             }
@@ -7222,7 +7334,7 @@ impl FleetCore {
     /// target bound to a node or a port, and a pick or drop at an equipment port
     /// carrying the work there. `Some(Err)` for a task at a port whose protocol
     /// body the world lacks, which must not go out.
-    fn pending_task_spec(&self, task_uuid: Uuid) -> Option<Result<TaskSpec, MissingProtocol>> {
+    fn pending_task_spec(&self, task_uuid: Uuid) -> Option<Result<TaskSpec, Unworkable>> {
         let task_id = TaskId::from_uuid(task_uuid);
         for mission in &self.missions {
             if let Some(task) = mission.dag().task(task_id) {
@@ -7264,11 +7376,51 @@ impl FleetCore {
                     {
                         spec = spec.with_equipment(step);
                     }
+                    // The layout the dispatch is planned on, also for a task that
+                    // does not drive: a robot with another switched on refuses it.
+                    // See ADR-087.
+                    spec.layout =
+                        self.world
+                            .as_ref()
+                            .and_then(WorldContext::layout)
+                            .map(|layout| probe_fleet_interface::LayoutRef {
+                                map: layout.map.clone(),
+                                hash: layout.hash.clone(),
+                            });
                     Ok(spec)
                 });
             }
         }
         None
+    }
+
+    /// Whether `event` is a robot's failure report on an earlier try of a task
+    /// that has gone out again since: that try is over, and a late copy of its
+    /// report (MQTT delivers at least once) says nothing of the one now under
+    /// way. A report that gives no attempt is taken: a robot that does not number
+    /// its tries cannot be told apart.
+    fn is_stale_failure(&self, event: &RobotTaskEvent) -> bool {
+        let RobotTaskEvent::TaskFailed {
+            task_id, attempt, ..
+        } = event
+        else {
+            return false;
+        };
+        let current = self
+            .missions
+            .iter()
+            .flat_map(|m| m.dag().tasks())
+            .find(|t| t.id().as_uuid() == *task_id)
+            .map(Task::attempt);
+        let stale = *attempt != 0 && current.is_some_and(|now| *attempt < now);
+        if stale {
+            tracing::info!(
+                task = %task_id,
+                attempt,
+                "a failure report of an earlier try is left: the task went out again since"
+            );
+        }
+        stale
     }
 
     /// Whether `event` is a robot's answer to a cancel of work the fleet no
@@ -8599,6 +8751,7 @@ mod tests {
                 task_id: charge_task,
                 error: "cancelled".into(),
                 handshake: None,
+                attempt: 0,
             }],
         )]);
 
@@ -8715,6 +8868,7 @@ mod tests {
                     task_id: charge,
                     error: "cancelled".into(),
                     handshake: None,
+                    attempt: 0,
                 }],
             ),
             charge_input(b, 0.0, 0.0, true, 0.1, vec![]),
@@ -8762,6 +8916,7 @@ mod tests {
                 task_id: task,
                 error: "refused".into(),
                 handshake: None,
+                attempt: 0,
             }],
         )]);
         core.finish_tick();
@@ -8991,6 +9146,7 @@ mod tests {
                     task_id: delivery,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 },
             ],
         );
@@ -9020,6 +9176,7 @@ mod tests {
                 task_id: delivery,
                 error: "refused".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         let hold = core.held().values().next().expect("held");
@@ -9081,6 +9238,7 @@ mod tests {
                 task_id: pickup,
                 error: "blocked".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         assert!(core.held().is_empty());
@@ -9104,6 +9262,7 @@ mod tests {
                 task_id: delivery,
                 error: "emergency stop".into(),
                 handshake: None,
+                attempt: 0,
             },
         ];
         core.begin_tick(&[stopped]);
@@ -9189,6 +9348,7 @@ mod tests {
                 task_id: delivery,
                 error: "blocked".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         assert!(core.swap_blockers().missions.is_empty());
@@ -9213,6 +9373,7 @@ mod tests {
                     task_id: delivery,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 },
             ],
         );
@@ -9409,6 +9570,7 @@ mod tests {
                     task_id,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 }
             });
         }
@@ -9468,6 +9630,7 @@ mod tests {
                 task_id,
                 error: "blocked".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         let hold = core.held().values().next().expect("held again");
@@ -9504,6 +9667,7 @@ mod tests {
                     task_id: delivery,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 },
             ],
         );
@@ -9663,6 +9827,7 @@ mod tests {
                     task_id: pickup,
                     error: "blocked".into(),
                     handshake: None,
+                    attempt: 0,
                 },
             ],
         );
@@ -10214,6 +10379,7 @@ mod tests {
         use probe_host_interface::HostStepKind::Pick;
         let mut port = labelled_port("P-RACK", "Rack A");
         port.equip_id = Some("EQ-1".to_owned());
+        port.pose = Some(Pose::new(21.0, 0.0, std::f64::consts::PI));
         let mut core = core_with_ports(&[port]);
         steps_order(&mut core, "MES-PB", vec![(Pick, "P-RACK")]);
 
@@ -10258,10 +10424,12 @@ mod tests {
         PinnedProtocol::new(id.to_owned(), 3, "RF".to_owned(), false, body)
     }
 
-    /// Port `P-RACK` on node B, level 2 of placement `EQ-1`, running protocol
-    /// `p-1` with its second stage set to 240 s, run by `executor`.
+    /// Port `P-RACK` a metre past node B, facing back at it, level 2 of
+    /// placement `EQ-1`, running protocol `p-1` with its second stage set to
+    /// 240 s, run by `executor`.
     fn equipment_port(executor: ProtocolExecutor) -> probe_world::Port {
         let mut port = labelled_port("P-RACK", "Rack A");
+        port.pose = Some(Pose::new(21.0, 0.0, std::f64::consts::PI));
         port.equip_id = Some("EQ-1".to_owned());
         port.level = Some(2);
         port.comm_id = Some("RF-7".to_owned());
@@ -10316,12 +10484,13 @@ mod tests {
         assert_eq!(
             step.dock_pose,
             DockPose {
-                x: 20.0,
+                x: 21.0,
                 y: 0.0,
-                theta: 0.0
+                theta: std::f64::consts::PI
             },
-            "a port with no pose of its own docks at its contact node"
+            "the port's position and the way it faces"
         );
+        assert_eq!(step.height_mm, None, "a port with no offset has no height");
         assert_eq!(step.direction, TransferDirection::Receive);
         assert_eq!(step.comm_id.as_deref(), Some("RF-7"));
         assert_eq!(step.retries, 2, "the port's own retry count");
@@ -10366,6 +10535,98 @@ mod tests {
         let step = task_spec(&core, 1).equipment.unwrap();
         assert_eq!(step.port, "P-RACK");
         assert_eq!(step.protocol, None);
+    }
+
+    /// A port with an offset sits where its equipment placement puts it: the
+    /// offset is measured with the equipment at 0 and turns with the placement,
+    /// and its height travels as it is. The way it faces is the port pose's.
+    #[test]
+    fn a_port_with_an_offset_sits_where_its_placement_puts_it() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut port = equipment_port(ProtocolExecutor::Robot);
+        port.pose = Some(Pose::new(0.0, 0.0, 1.0));
+        port.offset = Some(probe_world::PortOffset {
+            x: 1000,
+            y: 250,
+            z: 850,
+        });
+        let placement: probe_world::Equipment = serde_json::from_value(serde_json::json!({
+            "id": "EQ-1",
+            "equipment_type": "stocker",
+            "pose": { "x": 20.0, "y": 0.0, "theta": std::f64::consts::FRAC_PI_2 },
+        }))
+        .unwrap();
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(
+            WorldContext::with_ports_and_equipment(graph, zones, &[port], &[placement])
+                .with_protocols(vec![pinned("p-1")]),
+        );
+        steps_order(&mut core, "MES-OF", vec![(Pick, "P-RACK")]);
+        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+
+        let step = task_spec(&core, 1)
+            .equipment
+            .expect("the pick works the port");
+        assert!(
+            (step.dock_pose.x - 19.75).abs() < 1e-9,
+            "{:?}",
+            step.dock_pose
+        );
+        assert!(
+            (step.dock_pose.y - 1.0).abs() < 1e-9,
+            "{:?}",
+            step.dock_pose
+        );
+        assert!(
+            (step.dock_pose.theta - 1.0).abs() < 1e-9,
+            "the pose's facing"
+        );
+        assert_eq!(step.height_mm, Some(850));
+    }
+
+    /// A pick at an equipment port with no pose is not sent: the robot would not
+    /// know which way to dock. It waits with an alarm.
+    #[test]
+    fn a_pick_at_a_port_without_a_pose_waits_with_an_alarm() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut port = equipment_port(ProtocolExecutor::Robot);
+        port.pose = None;
+        let mut core = core_at_port(port, vec![pinned("p-1")]);
+        steps_order(&mut core, "MES-NP", vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let alarm_up = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == PORT_POSE_MISSING_CODE)
+        };
+
+        let d1 = core.begin_tick(&[rf_loader(robot, 0.0)]);
+        let drive = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(drive, robot);
+        core.finish_tick();
+        let mut arrived = rf_loader(robot, 20.0);
+        arrived.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: drive,
+        });
+        arrived.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: drive,
+        });
+        let d2 = core.begin_tick(&[arrived]);
+        assert!(d2.dispatches.is_empty(), "the pick is held");
+        assert!(alarm_up(&core));
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == PORT_PROTOCOL_MISSING_CODE),
+            "the body is there; only the pose is missing"
+        );
+        core.finish_tick();
+
+        let d3 = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        assert!(d3.dispatches.is_empty(), "still held");
+        assert!(alarm_up(&core));
     }
 
     /// A pick whose port runs a protocol the world has no body for is not sent:
@@ -10529,6 +10790,32 @@ mod tests {
         let next = core.begin_tick(&[rf_loader(robot, 20.0)]);
         assert!(!core.world_reserved());
         assert_eq!(next.dispatches.len(), 1);
+    }
+
+    /// A mission waiting for a body also holds off a world that keeps its contact
+    /// node's id but moves the node: the robot stands where the old one was.
+    #[test]
+    fn a_mission_waiting_for_a_body_holds_off_a_world_that_moves_its_contact_node() {
+        let (mut core, robot) = held_for_a_body("MES-MS-COORD", rf_loader);
+        let mut parts = world_with_the_body("B");
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("M", 10.0, 0.0),
+                node("B", 40.0, 0.0),
+            ],
+            &[two_way("AM", "A", "M"), two_way("MB", "M", "B")].concat(),
+        );
+        parts.graph = graph.clone();
+        parts.planner = Box::new(AstarRouter::new(graph));
+        core.reserve_world(parts);
+        let next = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        core.finish_tick();
+        assert!(
+            core.world_reserved(),
+            "the drive did not reach the moved node"
+        );
+        assert!(next.dispatches.is_empty(), "{next:?}");
     }
 
     /// A world that brings the body can ask the bound robot for a PIO module it
@@ -11262,6 +11549,7 @@ mod tests {
                         task_id: update_task,
                         error: "install failed".into(),
                         handshake: None,
+                        attempt: 0,
                     },
                 ];
                 i
@@ -11523,6 +11811,7 @@ mod tests {
             task_id: task,
             error: CANCELLED_ENDING.into(),
             handshake: None,
+            attempt: 0,
         });
         report
     }
@@ -12459,6 +12748,11 @@ mod tests {
             Some(robot),
             "the binding never moves"
         );
+
+        // A task the fleet does not hold is nobody's to bind.
+        let unknown = Uuid::new_v4();
+        assert!(!core.reconcile_binding(unknown, robot));
+        assert_eq!(core.robot_of_task(unknown), None);
     }
 
     /// The wiring end to end: a robot reporting the task it drives (through its
@@ -12589,6 +12883,7 @@ mod tests {
                 task_id: delivery,
                 error: "blocked".into(),
                 handshake: None,
+                attempt: 0,
             }],
         );
         let before = core1.held().clone();
@@ -13083,6 +13378,29 @@ mod tests {
         assert_eq!(released, vec![(carrier, delivery)]);
     }
 
+    /// A leg the robot finished earlier and still lists does not stand for the
+    /// leg it lost: only the work out with it counts as known.
+    #[test]
+    fn a_finished_earlier_leg_does_not_cover_the_lost_one() {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        core.set_claim_window_ms(1_000);
+        let mission = core.missions()[0].id();
+        let pickup = core.missions()[0]
+            .dag()
+            .tasks()
+            .iter()
+            .find(|t| t.state() == TaskState::Completed)
+            .expect("the pickup is done")
+            .id()
+            .as_uuid();
+        let mut back = back_without(carrier, delivery, 10.0);
+        back.reported_completed = vec![pickup];
+
+        let released = released_over(&mut core, 10, &[back]);
+        assert!(core.held().contains_key(&mission), "held for a person");
+        assert_eq!(released, vec![(carrier, delivery)]);
+    }
+
     /// A robot that does not come back after a restart leaves its restored
     /// mission bound forever: the order never ends and a world swap waits on it.
     /// Once the claim window closes the mission fails and the order reports it.
@@ -13562,6 +13880,7 @@ mod tests {
             task_id: leg1,
             error: "boom".into(),
             handshake: None,
+            attempt: 0,
         });
         core.begin_tick(&[failed]);
         core.finish_tick();
@@ -13954,6 +14273,7 @@ mod tests {
                         task_id,
                         error: "handshake failed".into(),
                         handshake: handshake.cloned(),
+                        attempt: 0,
                     });
                     failed = true;
                 } else {
@@ -14054,6 +14374,167 @@ mod tests {
         }
     }
 
+    /// A robot still naming a task that already ended, its mission held, does not
+    /// get the task bound to it again: the task is over, whether it completed or
+    /// failed, and a binding would leave the robot holding work the fleet ended.
+    #[test]
+    fn a_report_of_an_ended_task_does_not_bind_it_again() {
+        let (mut core, _host) = fail_handover("drop", None);
+        let mission = *core.held().keys().next().expect("held");
+        let robot = core.held()[&mission].robot;
+        let step = |core: &FleetCore, kind: &str| {
+            core.missions()
+                .iter()
+                .find(|m| m.id() == mission)
+                .and_then(|m| m.dag().tasks().iter().find(|t| t.task_type() == kind))
+                .map(|t| (t.id().as_uuid(), t.state()))
+                .expect("the step")
+        };
+        let (pick, picked) = step(&core, "pick");
+        let (drop, dropped) = step(&core, "drop");
+        assert_eq!((picked, dropped), (TaskState::Completed, TaskState::Failed));
+
+        for task in [pick, drop] {
+            assert_eq!(
+                core.robot_of_task(task),
+                None,
+                "precondition: ended unbound"
+            );
+            let mut stale = loader(robot, 0.0);
+            stale.reported_task = Some(task);
+            core.begin_tick(&[stale]);
+            core.finish_tick();
+            assert_eq!(core.robot_of_task(task), None);
+        }
+        assert!(core.held().contains_key(&mission), "still held");
+    }
+
+    /// The pick a held mission stopped at, its robot and the mission.
+    fn held_pick(core: &FleetCore) -> (MissionId, Uuid, Uuid) {
+        let mission = *core.held().keys().next().expect("held");
+        let robot = core.held()[&mission].robot;
+        let task = core
+            .missions()
+            .iter()
+            .find(|m| m.id() == mission)
+            .and_then(|m| m.dag().tasks().iter().find(|t| t.task_type() == "pick"))
+            .expect("the pick")
+            .id()
+            .as_uuid();
+        (mission, robot, task)
+    }
+
+    /// A late copy of the failure that held a mission, landing after a person
+    /// resumed it and the task went out again, does not end the new try: the copy
+    /// gives back the earlier attempt. A failure of the new try still holds it.
+    #[test]
+    fn a_failure_of_an_earlier_try_does_not_end_the_resumed_one() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let old = handshake_report(TransferPhase::After, PayloadHolder::Robot);
+        let (mut core, _host) = fail_handover("pick", Some(&old));
+        let (mission, robot, task) = held_pick(&core);
+
+        core.resume_held(mission.as_uuid()).expect("resumable");
+        let next = core.begin_tick(&[loader(robot, 0.0)]);
+        let again = next
+            .dispatches
+            .iter()
+            .find(|d| d.task_uuid == task)
+            .expect("the pick goes out again");
+        assert_eq!(again.spec.attempt, 2, "the second try");
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let failure = |attempt| RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: "handshake failed".into(),
+            handshake: Some(old.clone()),
+            attempt,
+        };
+        let mut replay = loader(robot, 0.0);
+        replay.task_events.push(failure(1));
+        core.begin_tick(&[replay]);
+        core.finish_tick();
+        assert!(
+            !core.held().contains_key(&mission),
+            "the earlier try cannot end this one"
+        );
+
+        let mut failed = loader(robot, 0.0);
+        failed.task_events.push(failure(2));
+        core.begin_tick(&[failed]);
+        core.finish_tick();
+        assert!(
+            core.held().contains_key(&mission),
+            "this try's failure holds it again"
+        );
+    }
+
+    /// A robot that gives no attempt is taken at its word: it cannot be told
+    /// which try it reports on.
+    #[test]
+    fn a_failure_without_an_attempt_is_taken() {
+        let (mut core, _host) = fail_handover("pick", None);
+        let (mission, robot, task) = held_pick(&core);
+        core.resume_held(mission.as_uuid()).expect("resumable");
+        core.begin_tick(&[loader(robot, 0.0)]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut failed = loader(robot, 0.0);
+        failed.task_events.push(RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: "device failed".into(),
+            handshake: None,
+            attempt: 0,
+        });
+        core.begin_tick(&[failed]);
+        core.finish_tick();
+        assert!(core.held().contains_key(&mission));
+    }
+
+    /// A dispatch names the route as node ids and the layout it was planned on,
+    /// a task that does not drive the layout alone. See ADR-087.
+    #[test]
+    fn a_dispatch_names_its_route_and_layout() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut bare = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        steps_order(&mut bare, "MES-RN", vec![(Pick, "P-RACK")]);
+        let decision = bare.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+        assert_eq!(
+            decision.dispatches[0].spec.layout, None,
+            "a world with no map names none"
+        );
+
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(
+            WorldContext::with_ports(graph, zones, &[equipment_port(ProtocolExecutor::Robot)])
+                .with_protocols(vec![pinned("p-1")])
+                .on_map("F1"),
+        );
+        steps_order(&mut core, "MES-RL", vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let decision = core.begin_tick(&[rf_loader(robot, 0.0)]);
+        let drive = &decision.dispatches[0].spec;
+        assert_eq!(drive.route.first().map(String::as_str), Some("A"));
+        assert_eq!(drive.route.last().map(String::as_str), Some("B"));
+        assert_eq!(drive.attempt, 1);
+        let layout = core.layout().expect("the world has a layout");
+        assert_eq!(
+            drive.layout,
+            Some(probe_fleet_interface::LayoutRef {
+                map: layout.map.clone(),
+                hash: layout.hash.clone(),
+            })
+        );
+        let pick = task_spec(&core, 1);
+        assert!(pick.route.is_empty(), "not planned yet");
+        assert_eq!(pick.layout, drive.layout);
+    }
+
     /// A failure report that lands again while its mission is held says nothing
     /// of the run a person resumes: when that run fails without a report, the
     /// payload's place is unknown, not where the old report put it.
@@ -14079,6 +14560,7 @@ mod tests {
             task_id: task,
             error: "handshake failed".into(),
             handshake: Some(old),
+            attempt: 0,
         });
         core.begin_tick(&[replay]);
         core.finish_tick();
@@ -14103,6 +14585,7 @@ mod tests {
                 task_id: task,
                 error: "device failed".into(),
                 handshake: None,
+                attempt: 0,
             },
         ];
         core.begin_tick(&[failed]);

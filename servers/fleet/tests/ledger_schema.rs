@@ -109,6 +109,7 @@ async fn migrations_create_the_ledger_tables() {
             "compat",
             "db_promotions",
             "db_rejoins",
+            "estop_latch",
             "fleet_lease",
             "fleet_runs",
             "fleet_settings",
