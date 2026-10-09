@@ -23,7 +23,9 @@
 //!   robot never steers inside the equipment. A drive is done when the runtime
 //!   reports the path completed, and a docking is judged against the docking
 //!   tolerance there. A path the runtime refuses, never takes up, or drops
-//!   without completing is a drive the robot could not carry out.
+//!   without completing is a drive the robot could not carry out; a robot
+//!   resting within the docking tolerance of the goal stands for a completion
+//!   the robot missed, and with no tolerance nothing does.
 //! - **The stage of work** goes to the runtime, which picks the safety scanner's
 //!   field set for it: docking while the robot drives in, transfer from the moment
 //!   it stands docked until it leaves (the equipment is inside its usual fields
@@ -382,9 +384,12 @@ impl PortWork {
         }
         drive.progress = if completed
             // The completion was missed, but the robot rests where the path ended.
+            // Only a tolerance can say so: without one, a path dropped short of its
+            // goal looks the same.
             || (drive.taken_up
                 && sensed.duty.task != Some(drive.path)
                 && sensed.duty.run == RobotRunState::Idle
+                && self.tolerance.is_some()
                 && within(sensed.pose, goal, self.tolerance))
         {
             if drive.to == DriveTo::Dock && !within(sensed.pose, goal, self.tolerance) {
