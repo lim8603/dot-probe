@@ -16,7 +16,7 @@
 |---|---|
 | 호스트 이름 | `lim8603-K12` |
 | 계정 | `lim8603`(설치 때 만든 관리자 · `sudo` 그룹) |
-| 주소 | **`192.168.0.137` 고정**(공유기 DHCP 예약 · Wi-Fi 5 GHz) · Windows 개발 머신 = `192.168.0.135` 고정 — §2-6 |
+| 주소 | **유선 `192.168.0.136` 고정**(#268 · 공유기 DHCP 예약 · `enp4s0` · 기본 경로) · 무선 `192.168.0.137` 고정(Wi-Fi 5 GHz · 예비 = ssh `rtpc-wifi`) · Windows 개발 머신 = `192.168.0.135` 고정 — §2-6 |
 | OS | Ubuntu 26.04.1 LTS (Resolute Raccoon) |
 | 설치 직후 커널 | `7.0.0-38-generic` — `PREEMPT_DYNAMIC`, 실시간 아님 |
 | 목표 커널 | `7.0.0-38-realtime` — 패키지 `linux-image-realtime` |
@@ -140,7 +140,7 @@ cat ~/.ssh/id_ed25519_rtpc.pub | ssh lim8603@192.168.0.137 'mkdir -p ~/.ssh && c
 
 ```
 Host rtpc
-    HostName 192.168.0.137
+    HostName 192.168.0.136
     User lim8603
     IdentityFile ~/.ssh/id_ed25519_rtpc
     IdentitiesOnly yes
@@ -165,6 +165,8 @@ ssh -t rtpc "sudo bash ~/<스크립트>.sh <인자>"
 - **유선 두 포트의 자리.** `enp4s0` = **EtherCAT 전용**(ADR-078 ⑥ · TASK-195 P7 — 버스 마스터는 NIC 하나를 통째로 쓴다). `eno1` = 비워 둔다 — 필요해지면(예: 무선 조건과 무관한 대용량 전송) 그때 쓴다. 어느 물리 포트가 어느 이름인지는 케이블을 꽂고 `ip -br link` 에서 `UP` 으로 바뀌는 쪽으로 확인한다.
 - **주소를 고정한다 — 공유기의 DHCP 예약으로.** 공유기 관리 화면에서 무선 MAC(`44:f7:9f:0d:93:1d`)에 지금 주소(`192.168.0.137`) 또는 새 주소를 예약한다. PC 설정은 DHCP 그대로 두므로, PC 를 다른 망으로 옮겨도 설정을 되돌릴 필요가 없다. 공유기를 만질 수 없는 망에서만 PC 쪽 고정(NetworkManager `ipv4.method manual`)을 쓴다.
 - 주소가 바뀌면 Windows 쪽 `~/.ssh/config` 의 `HostName` 과 §0 표를 고친다.
+
+**유선 (#268 · 2026-10-09).** 랜선을 더해 유선 `enp4s0` 을 공유기 DHCP 예약으로 `192.168.0.136` 에 고정했다. 기본 경로는 유선(metric 100)이고 무선(600)은 예비다 — `rtpc` = 유선 · `rtpc-wifi` = 무선(같은 키 · 같은 호스트 키). 빌드 결과 · DB 처럼 큰 전송은 유선으로 다닌다. 새 주소는 `known_hosts` 에 없으므로, 이미 검증된 연결로 `/etc/ssh/ssh_host_ed25519_key.pub` 을 읽어 그 주소로 등록한다(`ssh-keyscan` 으로 긁지 않는다).
 
 **실측 (2026-10-03).** Master 가 공유기에서 두 머신의 주소를 고정했다 — 타겟 PC `192.168.0.137`(PC 쪽 NetworkManager 는 `ipv4.method auto` 그대로) · Windows 개발 머신 `192.168.0.135`. 관제 · Solution 을 Windows 에서 띄우고 타겟 PC 의 주행 서버가 붙는 구성에서 양쪽 주소가 모두 바뀌지 않는다.
 
