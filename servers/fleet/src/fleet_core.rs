@@ -601,6 +601,12 @@ const ENDED_TASK_RETENTION: usize = 4096;
 /// for a person (sim ms).
 pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
 
+/// How long a robot may report holding still otherwise than traffic holds it
+/// before it is sent the hold again, and how often after that (sim ms): past
+/// the frame that may still precede a Pause or Resume just sent, sparse enough
+/// not to flood the log. See ADR-088 D5.
+const HOLD_RESEND_EVERY_MS: u64 = 1_000;
+
 /// Docking and undocking around a handshake a robot runs to its end after it
 /// was told to stop (sim ms), on top of the handshake's own longest run.
 const HANDSHAKE_STOP_MARGIN_MS: u64 = 60_000;
@@ -1167,6 +1173,9 @@ pub struct FleetCore {
     routes: HashMap<Uuid, Vec<String>>,
     /// Robots currently paused by traffic gating (so we only Pause/Resume on edges).
     paused: HashSet<Uuid>,
+    /// Since when (sim ms) each robot has reported holding still otherwise than
+    /// traffic holds it, or when it was last sent the hold again for that.
+    hold_mismatch_since: HashMap<Uuid, u64>,
     /// Robots whose route ended while traffic held them. The robot still holds
     /// that Pause and no later verdict would lift it (a next route granted at once
     /// sends no Resume), so each is sent one on the next tick unless traffic holds
@@ -1403,6 +1412,7 @@ impl FleetCore {
             routes: HashMap::new(),
             paused: HashSet::new(),
             released: BTreeSet::new(),
+            hold_mismatch_since: HashMap::new(),
             last_grant: HashMap::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
@@ -4430,7 +4440,7 @@ impl FleetCore {
         // Per-hop traffic gating for robots already moving along a route, after
         // the routes a restart lost are taken back.
         let (mut interrupts, unroutable) = self.restore_routes(inputs);
-        interrupts.extend(self.gate_traffic(inputs));
+        interrupts.extend(self.traffic(inputs));
         interrupts.extend(self.release_ended_pauses());
         interrupts.extend(report_stops);
         interrupts.extend(cancel_interrupts);
@@ -5246,6 +5256,68 @@ impl FleetCore {
     ///
     /// A held robot whose route asks for no zone this tick has nothing left to
     /// wait for and is resumed (ADR-051 Am.3), however it came to be held.
+    /// This tick's traffic interrupts: the gate's verdicts, and the hold sent
+    /// again to a robot that does not hold still as traffic holds it.
+    fn traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut interrupts = self.gate_traffic(inputs);
+        let again = self.reassert_holds(inputs, &interrupts);
+        interrupts.extend(again);
+        interrupts
+    }
+
+    /// Send the hold again to a robot whose report disagrees with it (ADR-088
+    /// D5): a Pause to one traffic holds that is not holding still, a Resume to
+    /// one traffic let go that still is. A Pause or Resume goes out only when
+    /// the hold changes, so one lost on the way, or a late copy of a handover
+    /// that carried another, would leave the robot driving into a zone it is
+    /// kept out of, or standing for good. It is sent once the robot has
+    /// disagreed for [`HOLD_RESEND_EVERY_MS`], and again at that pace, so the
+    /// frame that may still precede a hold just sent is not taken for a
+    /// refusal. A silent robot is left to the offline path: it cannot hear.
+    fn reassert_holds(
+        &mut self,
+        inputs: &[RobotInput],
+        sent: &[InterruptIntent],
+    ) -> Vec<InterruptIntent> {
+        let now_ms = self.clock.sim_time_ms();
+        self.hold_mismatch_since
+            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
+        let mut again = Vec::new();
+        for input in inputs {
+            let robot = input.robot_id;
+            let held = self.paused.contains(&robot);
+            let changing = self.released.contains(&robot)
+                || sent.iter().any(|i| {
+                    i.robot_id == robot
+                        && matches!(i.interrupt, Interrupt::Pause | Interrupt::Resume)
+                });
+            if held == input.paused || input.silent || changing {
+                self.hold_mismatch_since.remove(&robot);
+                continue;
+            }
+            match self.hold_mismatch_since.get(&robot) {
+                None => {
+                    self.hold_mismatch_since.insert(robot, now_ms);
+                }
+                Some(since) if now_ms.saturating_sub(*since) >= HOLD_RESEND_EVERY_MS => {
+                    self.hold_mismatch_since.insert(robot, now_ms);
+                    let interrupt = if held {
+                        Interrupt::Pause
+                    } else {
+                        Interrupt::Resume
+                    };
+                    tracing::warn!(%robot, ?interrupt, "a robot does not hold still as traffic holds it: sent again");
+                    again.push(InterruptIntent {
+                        robot_id: robot,
+                        interrupt,
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+        again
+    }
+
     fn gate_traffic(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         // Phase 1 — build occupancy + per-hop requests (immutable world borrow).
         // The guard and the borrow are the same statement, so there is no gap
@@ -15353,5 +15425,82 @@ mod tests {
             core.stop_grace_ms(robot, Uuid::new_v4()),
             ENDED_TASK_GRACE_MS
         );
+    }
+
+    // ── A robot that does not hold still as traffic holds it (ADR-088 D5) ──
+
+    /// A robot traffic holds that reports it is not holding still is paused
+    /// again: once it has reported so for a second, then once a second, not
+    /// every tick, and no more once it holds still.
+    #[test]
+    fn a_robot_traffic_holds_that_does_not_hold_still_is_paused_again() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        core.paused.insert(robot);
+        let moving = input(robot, 0.0, 0.0, false);
+        let per_second = HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS;
+        let mut pauses = Vec::new();
+        for tick in 0..=(2 * per_second) {
+            let decision = core.begin_tick(std::slice::from_ref(&moving));
+            core.finish_tick();
+            if sent_to(&decision, robot, &Interrupt::Pause) {
+                pauses.push(tick);
+            }
+        }
+        assert_eq!(
+            pauses,
+            vec![per_second, 2 * per_second],
+            "a second after it disagrees, then once a second"
+        );
+
+        let mut holding = moving;
+        holding.paused = true;
+        for _ in 0..=(2 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS) {
+            let decision = core.begin_tick(std::slice::from_ref(&holding));
+            core.finish_tick();
+            assert!(!sent_to(&decision, robot, &Interrupt::Pause));
+        }
+    }
+
+    /// A robot traffic let go that still holds still is resumed again, at the
+    /// same pace.
+    #[test]
+    fn a_robot_traffic_let_go_that_still_holds_still_is_resumed_again() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let mut holding = input(robot, 0.0, 0.0, false);
+        holding.paused = true;
+        let per_second = HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS;
+        let mut resumes = Vec::new();
+        for tick in 0..=(2 * per_second) {
+            let decision = core.begin_tick(std::slice::from_ref(&holding));
+            core.finish_tick();
+            if sent_to(&decision, robot, &Interrupt::Resume) {
+                resumes.push(tick);
+            }
+            assert!(!sent_to(&decision, robot, &Interrupt::Pause));
+        }
+        assert_eq!(resumes, vec![per_second, 2 * per_second]);
+    }
+
+    /// A silent robot cannot hear the hold, and a robot that holds still as
+    /// traffic holds it is sent nothing.
+    #[test]
+    fn a_silent_or_agreeing_robot_is_sent_nothing_again() {
+        let mut core = core_with_world();
+        let held = Uuid::new_v4();
+        let free = Uuid::new_v4();
+        core.paused.insert(held);
+        let mut silent = input(held, 0.0, 0.0, false);
+        silent.silent = true;
+        let driving = input(free, 0.0, 0.0, false);
+        for _ in 0..=(2 * HOLD_RESEND_EVERY_MS / DEFAULT_TICK_DT_MS) {
+            let decision = core.begin_tick(&[silent.clone(), driving.clone()]);
+            core.finish_tick();
+            for robot in [held, free] {
+                assert!(!sent_to(&decision, robot, &Interrupt::Pause));
+                assert!(!sent_to(&decision, robot, &Interrupt::Resume));
+            }
+        }
     }
 }
