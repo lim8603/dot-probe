@@ -50,6 +50,7 @@ const EXPECTED: &[&str] = &[
     "plugins/devices/indicators/probe-device-indicator-virtual",
     "plugins/devices/pio/probe-device-pio-virtual",
     "plugins/devices/attachments/probe-attachment-lift-virtual",
+    "plugins/devices/attachments/probe-attachment-conveyor-virtual",
 ];
 
 /// Workspace root — two levels above `core/probe-tests`.
