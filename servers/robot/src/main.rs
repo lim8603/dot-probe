@@ -48,6 +48,8 @@ use probe_runtime::{
 };
 
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
+use probe_robot_server::fleet_link::mqtt::{Brokers, RobotFeed};
+use probe_robot_server::fleet_link::{Identity, Link};
 use probe_robot_server::{factory, log_queue};
 
 /// Embedded default model — also the parse fixture for the factory tests.
@@ -215,6 +217,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Mode::Serve => Some(peer_addr()?),
         Mode::Demo | Mode::PortDemo { .. } => None,
     };
+    let fleet = match mode {
+        Mode::Serve => fleet_from_env()?,
+        Mode::Demo | Mode::PortDemo { .. } => None,
+    };
     let step_json = match &mode {
         Mode::PortDemo { step, .. } => Some(std::fs::read_to_string(step)?),
         Mode::Serve | Mode::Demo => None,
@@ -224,7 +230,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tolerance: config.dock_tolerance()?,
     };
 
-    let (mut process, alarm_table) = spawn_robot(&config)?;
+    let robot_id = fleet
+        .as_ref()
+        .map_or_else(uuid::Uuid::new_v4, |(id, _)| *id);
+    let (mut process, alarm_table) = spawn_robot(&config, robot_id)?;
 
     // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──
     let roles = factory::attach_devices(&mut process, &config)?;
@@ -274,16 +283,62 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(not(feature = "virtual"))]
     let _ = docking;
+    let fleet = fleet.map(|(robot_id, brokers)| FleetStart {
+        link: Link::new(
+            Identity {
+                robot_id,
+                model: config.robot.name.clone(),
+                capabilities: fitted_capabilities(&config),
+            },
+            boot,
+            alarm_table.clone(),
+        ),
+        brokers,
+    });
     match peer {
-        Some(peer) => serve(process, peer, alarm_table).await,
+        Some(peer) => serve(process, peer, alarm_table, fleet).await,
         None => demo_run(process).await,
     }
+}
+
+/// The robot's link to its fleet, ready to start.
+struct FleetStart {
+    link: Link,
+    brokers: Brokers,
+}
+
+/// `ROBOT_ID`: the robot's id in the fleet's roster, which names its broker
+/// tenant and topics; the brokers as [`Brokers::from_env`] reads them. Without
+/// `ROBOT_ID` the robot runs with no fleet link.
+fn fleet_from_env() -> Result<Option<(uuid::Uuid, Brokers)>, String> {
+    let Some(raw) = std::env::var("ROBOT_ID")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+    else {
+        tracing::info!("no ROBOT_ID: running without a fleet link");
+        return Ok(None);
+    };
+    let robot_id =
+        uuid::Uuid::parse_str(&raw).map_err(|e| format!("ROBOT_ID `{raw}` is not a uuid: {e}"))?;
+    Ok(Some((robot_id, Brokers::from_env()?)))
+}
+
+/// What the model fits, by the fleet's capability names: what the robot
+/// announces, so the fleet gives it only work it can carry out.
+fn fitted_capabilities(config: &ModelConfig) -> Vec<String> {
+    let mut fitted = vec![capability::NAVIGATION.to_owned()];
+    if config.attachment.is_some() {
+        fitted.push(capability::LOAD_HANDLING.to_owned());
+    }
+    fitted
 }
 
 /// Assembles the model's algorithm strategies and spawns the robot process on them;
 /// returns it with the alarm table it grades by.
 fn spawn_robot(
     config: &ModelConfig,
+    robot_id: uuid::Uuid,
 ) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
     // ── 2. AlgoFactory: assemble the algorithm strategies ──
     let localization = factory::localization_for(
@@ -304,7 +359,7 @@ fn spawn_robot(
     caps.add(capability::NAVIGATION);
     let (kinematics, wheelbase) = config.kinematics()?;
     let robot_config =
-        RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps).with_kinematics(kinematics, wheelbase);
+        RobotRuntimeConfig::new(robot_id, caps).with_kinematics(kinematics, wheelbase);
     let alarm_table = config.alarm_table()?;
     let field_sets = config.field_sets()?;
     let start_warning = config.start_warning()?;
@@ -331,10 +386,11 @@ fn spawn_robot(
     Ok((process, alarm_table))
 }
 
-/// Opens the agent's lower axis, initializes the robot and runs until `RequestStop` or
-/// an OS signal, then runs the shutdown sequence within the asker's grace. A runtime that
-/// stops on its own ends the process with [`RUNTIME_STOPPED_EXIT`], so the agent sees
-/// the death instead of a process that still answers.
+/// Opens the agent's lower axis, initializes the robot, starts its fleet link when
+/// it has one and runs until `RequestStop` or an OS signal, then runs the shutdown
+/// sequence within the asker's grace. A runtime that stops on its own ends the
+/// process with [`RUNTIME_STOPPED_EXIT`], so the agent sees the death instead of a
+/// process that still answers.
 ///
 /// # Errors
 /// [`RuntimeStopped`] when the runtime stopped on its own; otherwise the lower axis
@@ -343,6 +399,7 @@ async fn serve(
     process: RobotProcess,
     peer: SocketAddr,
     alarm_table: probe_robot::AlarmTable,
+    fleet: Option<FleetStart>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // ── 6. The agent's lower axis, then initialize ──
     // Bound before the robot initializes: the agent judges installs by `Alive`, and
@@ -364,6 +421,28 @@ async fn serve(
     drop(spawn_lower_axis(peer, robot, shutdown.clone())?);
     spawn_os_signal(shutdown.clone());
     process.send_command(ControlCommand::Initialize).await?;
+    if let Some(fleet) = fleet {
+        let feed = RobotFeed {
+            motion: process.async_handle.motion_rx.clone(),
+            duty: process.async_handle.duty_rx.clone(),
+            alarms: process.async_handle.alarms_rx.clone(),
+            transfer: process
+                .attachment_handles()
+                .first()
+                .map(probe_runtime::attachment_runtime::AttachmentRuntimeHandle::shared_snapshot),
+        };
+        tracing::info!(
+            "fleet link: robot {} via {:?}{}",
+            fleet.link.robot_id(),
+            fleet.brokers.addrs,
+            if fleet.brokers.tls.is_some() {
+                " over mutual TLS"
+            } else {
+                " in plaintext"
+            }
+        );
+        probe_robot_server::fleet_link::mqtt::spawn(fleet.link, feed, fleet.brokers)?;
+    }
     tracing::info!("running — waiting for RequestStop or a stop signal");
 
     // ── 7. Run until asked to stop, then the shutdown sequence ──

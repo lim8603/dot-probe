@@ -150,8 +150,9 @@ pub struct DutySample {
     /// not lost it since. A runtime that does not wait for a first pose counts as
     /// localized from the start.
     pub localized: bool,
-    /// The battery's state of charge, in `[0.0, 1.0]`.
-    pub battery: f32,
+    /// The battery's state of charge, in `[0.0, 1.0]`; `None` before the first
+    /// tick, when nothing has been read.
+    pub battery: Option<f32>,
 }
 
 impl DutySample {
@@ -163,7 +164,7 @@ impl DutySample {
         paused: false,
         mode: RobotModeState::Unknown,
         localized: false,
-        battery: 0.0,
+        battery: None,
     };
 }
 
@@ -664,7 +665,7 @@ fn control_loop(
                 paused: runtime.is_safety_paused(),
                 mode: runtime.mode(),
                 localized: (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost,
-                battery: safety_inputs.battery_status().preferred_soc,
+                battery: Some(safety_inputs.battery_status().preferred_soc),
             });
 
             // 7. Read latest algorithm outputs (not consumed yet)
@@ -1646,8 +1647,8 @@ mod tests {
         let duty = latest_duty(&mut robot);
         assert!(duty.localized);
         assert!(
-            duty.battery > 0.9 && duty.battery <= 1.0,
-            "the simulated battery, barely drained: {}",
+            duty.battery.is_some_and(|b| b > 0.9 && b <= 1.0),
+            "the simulated battery, barely drained: {:?}",
             duty.battery
         );
         assert_eq!(duty.mode, probe_robot::RobotModeState::Automatic);

@@ -133,6 +133,16 @@ impl LayoutStore {
         self.held.iter().map(|(id, _)| id)
     }
 
+    /// The layout received and checked that waits to be switched on: the
+    /// fleet's `current` while a task keeps it off, else its `next`.
+    #[must_use]
+    pub fn ready(&self) -> Option<&BundleRef> {
+        [&self.wanted, &self.ahead]
+            .into_iter()
+            .flatten()
+            .find(|id| self.active.as_ref() != Some(*id) && self.holds(id))
+    }
+
     /// The path through `nodes`, planned on `layout`, read on the layout switched
     /// on. A task without a path checks only the layout.
     ///
