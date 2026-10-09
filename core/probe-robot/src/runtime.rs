@@ -175,6 +175,9 @@ pub enum RuntimeEvent {
     /// The robot dropped the current navigation task at a leg it found it cannot
     /// drive, standing where that leg starts.
     NavigationFailed { task_id: Uuid, fault: PathFault },
+    /// The runtime refused to start this navigation task; nothing moved. The error
+    /// returned to the caller says why.
+    NavigationRefused { task_id: Uuid },
     /// A pausing alarm stopped the robot; it keeps its task and path (ADR-079
     /// Amendment 2). `code` is the first pausing alarm in catalog order.
     SafetyPaused { code: AlarmCode },
@@ -565,24 +568,29 @@ impl RobotRuntime {
         task_id: Uuid,
         waypoints: Vec<Waypoint>,
     ) -> (Result<(), RobotError>, Vec<Waypoint>) {
-        if !self.can_dispatch() {
-            let refused = RobotError::NotDispatchable {
+        let refused = if !self.can_dispatch() {
+            Some(RobotError::NotDispatchable {
                 mode: self.mode,
                 fault: self.fault,
                 run: self.run,
-            };
+            })
+        } else if waypoints.is_empty() {
+            Some(RobotError::NoWaypoints)
+        } else {
+            self.path_follower
+                .check(
+                    &waypoints,
+                    self.odometry.x(),
+                    self.odometry.y(),
+                    self.odometry.theta(),
+                )
+                .err()
+                .map(RobotError::PathNotDrivable)
+        };
+        if let Some(refused) = refused {
+            self.pending_events
+                .push(RuntimeEvent::NavigationRefused { task_id });
             return (Err(refused), waypoints);
-        }
-        if waypoints.is_empty() {
-            return (Err(RobotError::NoWaypoints), waypoints);
-        }
-        if let Err(fault) = self.path_follower.check(
-            &waypoints,
-            self.odometry.x(),
-            self.odometry.y(),
-            self.odometry.theta(),
-        ) {
-            return (Err(RobotError::PathNotDrivable(fault)), waypoints);
         }
         // Reset shaper to avoid stale velocity/accel from a prior navigation.
         self.shaper.stop();
@@ -2336,6 +2344,12 @@ mod tests {
         );
         assert_eq!(rt.run_state(), RobotRunState::Idle);
         assert_eq!(rt.current_task(), None);
+        assert!(
+            rt.drain_events()
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::NavigationRefused { task_id } if *task_id == task.task_id)),
+            "the refusal is reported"
+        );
     }
 
     #[test]

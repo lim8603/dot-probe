@@ -48,7 +48,7 @@ use probe_runtime::{
 };
 
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
-use probe_robot_server::factory;
+use probe_robot_server::{factory, log_queue};
 
 /// Embedded default model — also the parse fixture for the factory tests.
 const DEFAULT_CONFIG: &str = include_str!("../models/virtual_default.toml");
@@ -86,7 +86,21 @@ impl std::error::Error for RuntimeStopped {}
 
 #[tokio::main]
 async fn main() {
-    if let Err(e) = run().await {
+    let flush = match init_tracing() {
+        Ok(flush) => flush,
+        Err(e) => {
+            eprintln!("fatal: no log writer: {e}");
+            std::process::exit(1);
+        }
+    };
+    let result = run().await;
+    if let Err(e) = &result {
+        tracing::error!("fatal: {e}");
+    }
+    // Every line out before the process ends.
+    drop(flush);
+    if let Err(e) = result {
+        // The reason the process ends, where whoever started it reads it.
         eprintln!("[robot-server] fatal: {e}");
         std::process::exit(if e.is::<RuntimeStopped>() {
             RUNTIME_STOPPED_EXIT
@@ -94,6 +108,26 @@ async fn main() {
             1
         });
     }
+}
+
+/// Logs to stdout through the log queue, at info unless `RUST_LOG` says otherwise,
+/// every line stamped in UTC (RFC 3339, `Z`) and never in local time: a robot left
+/// off across a daylight-saving change, or one whose time zone rules are stale,
+/// would log hours apart from the fleet. The start line gives the local offset. See
+/// ADR-088.
+fn init_tracing() -> std::io::Result<log_queue::Flush> {
+    use std::io::IsTerminal;
+    let (writer, flush) = log_queue::start()?;
+    tracing_subscriber::fmt()
+        .with_writer(writer)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_timer(tracing_subscriber::fmt::time::SystemTime)
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
+    Ok(flush)
 }
 
 /// What `robot-serve` was asked to do.
@@ -151,6 +185,12 @@ fn parse_args() -> Result<(Option<String>, Mode), String> {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let boot = probe_robot_server::boot::Boot::start();
+    tracing::info!(
+        "starting: boot {} · local time is UTC{}",
+        boot.id,
+        boot.utc_offset
+    );
     let (model_path, mode) = parse_args()?;
 
     // ── 1. Load the model config (path, else embedded default) ──
@@ -159,15 +199,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => DEFAULT_CONFIG.to_string(),
     };
     let config = ModelConfig::from_toml_str(&toml)?;
-    println!(
-        "[robot-server] model='{}' control_interval={}ms",
-        config.robot.name, config.robot.control_interval_ms
+    tracing::info!(
+        "model='{}' control_interval={}ms",
+        config.robot.name,
+        config.robot.control_interval_ms
     );
 
     // A field robot's model sets `[realtime] mode = "required"`, so an error
     // here stops the start before any robot thread runs.
     let realtime = probe_runtime::realtime::prepare(&config.realtime)?;
-    println!("[robot-server] realtime: {realtime}");
+    tracing::info!("realtime: {realtime}");
 
     // Read before any thread starts, so a bad address fails the start cleanly.
     let peer = match mode {
@@ -188,10 +229,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──
     let roles = factory::attach_devices(&mut process, &config)?;
     for (device, role) in config.devices.iter().zip(roles) {
-        println!(
-            "[robot-server] device '{}' ({}) attached: {role}",
-            device.id, device.kind
-        );
+        tracing::info!("device '{}' ({}) attached: {role}", device.id, device.kind);
     }
 
     // ── 4b. --port-demo: simulated equipment the PIO module and the conveyor reach ──
@@ -224,17 +262,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cycle_interval_ms: 20,
             },
         );
-        println!(
-            "[robot-server] attachment '{}' ({}) attached",
-            att.id, att.kind
-        );
+        tracing::info!("attachment '{}' ({}) attached", att.id, att.kind);
     }
 
     #[cfg(feature = "virtual")]
     if let Some(port_demo) = port_demo {
         let ended = port_demo.run(&process, &docking).await;
         process.shutdown().await?;
-        println!("[robot-server] port work: {}", ended?);
+        tracing::info!("port work: {}", ended?);
         return Ok(());
     }
     #[cfg(not(feature = "virtual"))]
@@ -257,8 +292,8 @@ fn spawn_robot(
     )?;
     let navigation = factory::build_navigation(&config.algorithms.navigation)?;
     let perception = factory::build_perception(&config.algorithms.perception)?;
-    println!(
-        "[robot-server] algorithms: localization={} navigation={} perception={}",
+    tracing::info!(
+        "algorithms: localization={} navigation={} perception={}",
         config.algorithms.localization.kind,
         config.algorithms.navigation.kind,
         config.algorithms.perception.kind,
@@ -329,7 +364,7 @@ async fn serve(
     drop(spawn_lower_axis(peer, robot, shutdown.clone())?);
     spawn_os_signal(shutdown.clone());
     process.send_command(ControlCommand::Initialize).await?;
-    println!("[robot-server] running — waiting for RequestStop or a stop signal");
+    tracing::info!("running — waiting for RequestStop or a stop signal");
 
     // ── 7. Run until asked to stop, then the shutdown sequence ──
     let grace = tokio::select! {
@@ -339,10 +374,7 @@ async fn serve(
     let deadline = grace.map_or(DEFAULT_SHUTDOWN_DEADLINE, |g| {
         g.saturating_sub(SHUTDOWN_MARGIN)
     });
-    println!(
-        "[robot-server] shutting down (within {}s)",
-        deadline.as_secs()
-    );
+    tracing::info!("shutting down (within {}s)", deadline.as_secs());
     match tokio::time::timeout(deadline, process.shutdown()).await {
         Ok(done) => done?,
         Err(_) => {
@@ -353,7 +385,7 @@ async fn serve(
             .into());
         }
     }
-    println!("[robot-server] stopped cleanly");
+    tracing::info!("stopped cleanly");
     Ok(())
 }
 
@@ -380,7 +412,7 @@ async fn demo_run(mut process: RobotProcess) -> Result<(), Box<dyn std::error::E
     if has_attachment {
         process.attachment_handles()[0]
             .send(AttachmentCommand::Action(AttachmentAction::LiftUp))?;
-        println!("[robot-server] attachment command: LiftUp");
+        tracing::info!("attachment command: LiftUp");
     }
 
     for step in 0..6 {
@@ -397,17 +429,17 @@ async fn demo_run(mut process: RobotProcess) -> Result<(), Box<dyn std::error::E
             .attachment_handles()
             .first()
             .map_or_else(|| "—".to_string(), |h| h.mode().to_string());
-        println!(
-            "[robot-server] t={}ms devices={:?} attachment_mode={}",
+        tracing::info!(
+            "t={}ms devices={:?} attachment_mode={}",
             (step + 1) * 300,
             devices,
             attachment_mode,
         );
     }
 
-    println!("[robot-server] shutting down");
+    tracing::info!("shutting down");
     process.shutdown().await?;
-    println!("[robot-server] OK — booted from ModelConfig, ran, and shut down cleanly");
+    tracing::info!("OK — booted from ModelConfig, ran, and shut down cleanly");
     Ok(())
 }
 
@@ -447,7 +479,7 @@ fn spawn_lower_axis(
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| managed::DEFAULT_PACKAGE_NAME.to_owned());
-    println!("[robot-server] agent lower axis on http://{addr} as `{package}` (ROBOT_PEER_ADDR)");
+    tracing::info!("agent lower axis on http://{addr} as `{package}` (ROBOT_PEER_ADDR)");
     let surface = ManagedSurface::new(package, robot, shutdown);
     Ok(tokio::spawn(async move {
         let served = tonic::transport::Server::builder()

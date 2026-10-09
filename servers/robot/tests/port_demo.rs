@@ -104,7 +104,7 @@ fn port_demo(name: &str, loaded: bool, step: &EquipmentStep, equipment: &str) ->
     );
     stdout
         .lines()
-        .find_map(|line| line.strip_prefix("[robot-server] port work: "))
+        .find_map(|line| line.split_once("port work: ").map(|(_, ended)| ended))
         .unwrap_or_else(|| panic!("no port work line in:\n{stdout}"))
         .to_owned()
 }
@@ -118,6 +118,25 @@ fn a_pick_ends_with_the_payload_on_the_robot_back_at_the_contact_node() {
         &step(transfer, TransferDirection::Receive),
         "normal",
     );
+    assert!(ended.starts_with("done; loaded=Some(true)"), "{ended}");
+}
+
+#[test]
+fn an_infrared_port_is_worked_by_facing_it_with_no_address() {
+    let [transfer, _, _] = seeded_bodies();
+    let mut step = step(transfer, TransferDirection::Receive);
+    let rf = step.protocol.take().unwrap();
+    step.protocol = Some(PinnedProtocol::new(
+        rf.id.clone(),
+        rf.version,
+        "IR".into(),
+        false,
+        rf.body.clone(),
+    ));
+    step.comm_id = None;
+
+    let ended = port_demo("infrared", false, &step, "normal");
+
     assert!(ended.starts_with("done; loaded=Some(true)"), "{ended}");
 }
 

@@ -81,6 +81,9 @@ pub struct Sensed<'a> {
     pub duty: DutySample,
     /// Paths the runtime reported completed since the last cycle.
     pub completed: &'a [Uuid],
+    /// Paths the runtime refused, or dropped at a leg it cannot drive, since the
+    /// last cycle.
+    pub dropped: &'a [Uuid],
     /// The transfer device's mode, or `None` when the robot has none.
     pub transfer_device: Option<RuntimeMode>,
 }
@@ -369,6 +372,10 @@ impl PortWork {
         if drive.progress != Progress::Running {
             return;
         }
+        if sensed.dropped.contains(&drive.path) {
+            drive.progress = Progress::Failed(ActionFailure::Blocked);
+            return;
+        }
         let completed = sensed.completed.contains(&drive.path);
         if sensed.duty.task == Some(drive.path) {
             drive.taken_up = true;
@@ -520,15 +527,21 @@ pub async fn run(
     };
     let mut events = robot.control.subscribe_events();
     let mut completed = Vec::new();
+    let mut dropped = Vec::new();
     let mut stage = None;
     let mut ticker = tokio::time::interval(std::time::Duration::from_millis(CYCLE_MS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
         completed.clear();
+        dropped.clear();
         loop {
             match events.try_recv() {
                 Ok(RuntimeEvent::NavigationCompleted { task_id }) => completed.push(task_id),
+                Ok(
+                    RuntimeEvent::NavigationRefused { task_id }
+                    | RuntimeEvent::NavigationFailed { task_id, .. },
+                ) => dropped.push(task_id),
                 Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
                 Err(_) => break,
             }
@@ -540,6 +553,7 @@ pub async fn run(
             pose: robot.control.motion_rx.borrow().pose,
             duty: *robot.control.duty_rx.borrow(),
             completed: &completed,
+            dropped: &dropped,
             transfer_device: robot.transfer.map(AttachmentRuntimeHandle::mode),
         };
         let commands = work.cycle(&sensed);

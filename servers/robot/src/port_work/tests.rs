@@ -106,6 +106,11 @@ struct SimRobot {
     dock_off_m: f64,
     /// The runtime never takes a path up.
     refuses_paths: bool,
+    /// The runtime refuses every path and says so.
+    refuses_aloud: bool,
+    dropped: Vec<Uuid>,
+    /// When the handshake ended, ms.
+    ended_ms: u64,
     /// The runtime drops completion events.
     loses_completions: bool,
     /// The conveyor stops without the payload moving.
@@ -121,6 +126,11 @@ struct SimRobot {
 impl SimRobot {
     fn new(spec: &PortSpec, loaded: bool) -> Self {
         let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+        Self::in_world(world, spec, loaded)
+    }
+
+    /// A robot working at `spec` in a world other robots share.
+    fn in_world(world: Arc<EquipmentWorld>, spec: &PortSpec, loaded: bool) -> Self {
         let mut pio = VirtualPio::new(
             "pio",
             PioCapability::IR | PioCapability::RF,
@@ -147,6 +157,9 @@ impl SimRobot {
             legs: Vec::new(),
             stages: Vec::new(),
             refuses_paths: false,
+            refuses_aloud: false,
+            dropped: Vec::new(),
+            ended_ms: 0,
             loses_completions: false,
             conveyor_stalls: false,
             silent_while_moving: false,
@@ -157,11 +170,31 @@ impl SimRobot {
     /// raised.
     fn run(&mut self, step: &EquipmentStep) -> (Result<(), HandshakeFailure>, bool) {
         let mut now = 0;
-        let mut work = PortWork::start(step, self.pose, &DockingModel::default(), now)
-            .unwrap()
-            .unwrap();
+        let mut work = self.begin(step, now);
         let mut faulted = false;
         while now < GIVE_UP_MS {
+            if let Some(result) = self.cycle(&mut work, now, &mut faulted) {
+                return (result, faulted);
+            }
+            now += CYCLE_MS;
+        }
+        panic!("the handshake did not end in {GIVE_UP_MS} ms");
+    }
+
+    fn begin(&self, step: &EquipmentStep, now: u64) -> PortWork {
+        PortWork::start(step, self.pose, &DockingModel::default(), now)
+            .unwrap()
+            .unwrap()
+    }
+
+    /// One cycle at `now`; the handshake's result once it ends.
+    fn cycle(
+        &mut self,
+        work: &mut PortWork,
+        now: u64,
+        faulted: &mut bool,
+    ) -> Option<Result<(), HandshakeFailure>> {
+        {
             self.pio.write().unwrap();
             self.pio.read().unwrap();
             self.reads += 1;
@@ -176,17 +209,24 @@ impl SimRobot {
                 pose: self.pose,
                 duty: self.duty,
                 completed: &self.completed,
+                dropped: &self.dropped,
                 transfer_device: Some(self.mode),
             };
             let commands = work.cycle(&sensed);
             self.completed.clear();
-            faulted |= commands.transfer_fault;
+            self.dropped.clear();
+            *faulted |= commands.transfer_fault;
             if let Some(result) = commands.finished {
-                return (result, faulted);
+                self.ended_ms = now;
+                return Some(result);
             }
             self.pio.select_peer(commands.pio.peer).unwrap();
             self.pio.set_outputs(commands.pio.lines);
-            if let Some((id, waypoints)) = commands.navigate
+            if let Some((id, _)) = &commands.navigate
+                && self.refuses_aloud
+            {
+                self.dropped.push(*id);
+            } else if let Some((id, waypoints)) = commands.navigate
                 && !self.refuses_paths
             {
                 let goal = waypoints.last().unwrap();
@@ -220,9 +260,8 @@ impl SimRobot {
                 None => {}
             }
             self.advance();
-            now += CYCLE_MS;
         }
-        panic!("the handshake did not end in {GIVE_UP_MS} ms");
+        None
     }
 
     fn advance(&mut self) {
@@ -343,6 +382,23 @@ fn a_path_the_runtime_never_takes_up_fails_as_the_robots_own_action() {
     let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
 
     assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+}
+
+#[test]
+fn a_path_the_runtime_refuses_fails_at_once_not_after_the_take_up_wait() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.refuses_aloud = true;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+    assert!(
+        robot.ended_ms < super::DRIVE_TAKE_UP_MS,
+        "ended at {} ms",
+        robot.ended_ms
+    );
 }
 
 #[test]
@@ -511,4 +567,46 @@ fn the_handshake_reports_each_stage_of_work_in_turn() {
             Some(WorkStage::Undocking),
         ]
     );
+}
+
+#[test]
+fn a_port_another_robot_is_working_answers_nothing_and_the_second_robot_moves_nothing() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+    let mut first = SimRobot::in_world(Arc::clone(&world), &spec, false);
+    let mut second = SimRobot::in_world(Arc::clone(&world), &spec, false);
+    let step = step(&spec, TransferDirection::Receive, 0);
+
+    // The second robot starts while the first holds the port.
+    let late = 100;
+    let mut first_work = first.begin(&step, 0);
+    let mut second_work = None;
+    let (mut first_faulted, mut second_faulted) = (false, false);
+    let (mut first_result, mut second_result) = (None, None);
+    let mut now = 0;
+    while now < GIVE_UP_MS && (first_result.is_none() || second_result.is_none()) {
+        if first_result.is_none() {
+            first_result = first.cycle(&mut first_work, now, &mut first_faulted);
+        }
+        if now >= late && second_result.is_none() {
+            let work = second_work.get_or_insert_with(|| second.begin(&step, now));
+            second_result = second.cycle(work, now, &mut second_faulted);
+        }
+        now += CYCLE_MS;
+    }
+
+    assert_eq!(first_result, Some(Ok(())), "the first robot is undisturbed");
+    assert!(first.ended_ms > late, "the two overlapped");
+    assert!(first.loaded);
+    let refused = second_result
+        .expect("the second handshake ends")
+        .unwrap_err();
+    // It heard no signal: the port answered only the first robot, then had no payload
+    // to hand over.
+    assert_eq!(refused.cause, Some(HandshakeCause::NoSignal), "{refused:?}");
+    assert!(second.legs.is_empty(), "it never drove in");
+    assert!(!second.loaded);
+    assert!(!first_faulted && !second_faulted);
+    assert!(!first.material.load(Ordering::Acquire), "taken once");
 }
