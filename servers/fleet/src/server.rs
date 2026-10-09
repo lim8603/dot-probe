@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use probe_fleet_interface::TaskSpec;
+use probe_fleet_interface::{AdapterAck, TaskSpec};
 use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, TrafficContext, TrafficDecision};
 
 use crate::bundle_shelf::BundleShelf;
@@ -256,10 +256,17 @@ impl FleetServer {
 
         let mut dispatched = 0;
         for intent in &decision.dispatches {
-            if self.dispatch_to(intent.robot_id, &intent.spec) {
-                self.core
-                    .confirm_dispatch(intent.task_uuid, intent.robot_id);
-                dispatched += 1;
+            match self.dispatch_to(intent.robot_id, &intent.spec) {
+                Some(AdapterAck::Accepted) => {
+                    self.core
+                        .confirm_dispatch(intent.task_uuid, intent.robot_id);
+                    dispatched += 1;
+                }
+                Some(AdapterAck::Rejected { reason }) => {
+                    self.core
+                        .refuse_dispatch(intent.task_uuid, intent.robot_id, &reason);
+                }
+                _ => {}
             }
         }
 
@@ -273,11 +280,10 @@ impl FleetServer {
         }
     }
 
-    fn dispatch_to(&mut self, robot_uuid: Uuid, spec: &TaskSpec) -> bool {
+    fn dispatch_to(&mut self, robot_uuid: Uuid, spec: &TaskSpec) -> Option<AdapterAck> {
         self.supervisor
             .session_mut(robot_uuid)
-            .and_then(|session| session.dispatch(spec).ok())
-            .unwrap_or(false)
+            .and_then(|session| session.dispatch_answer(spec).ok())
     }
 }
 

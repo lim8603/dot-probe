@@ -4,8 +4,8 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
-    AdapterError, Capabilities, FleetInterfacePort, InitRobot, Interrupt, RobotAnnounce,
-    RobotTaskEvent, TaskSpec,
+    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, InitRobot, Interrupt,
+    RobotAnnounce, RobotTaskEvent, TaskSpec,
 };
 use uuid::Uuid;
 
@@ -231,14 +231,24 @@ impl RobotSession {
 
     /// Dispatch a task to the robot. Returns whether the adapter accepted it.
     ///
+    /// # Errors
+    /// As [`dispatch_answer`](Self::dispatch_answer).
+    pub fn dispatch(&mut self, spec: &TaskSpec) -> Result<bool, AdapterError> {
+        Ok(self.dispatch_answer(spec)?.is_accepted())
+    }
+
+    /// Dispatch a task to the robot and return its answer, which names the
+    /// reason when it refuses.
+    ///
     /// On acceptance the snapshot's `current_task` is set, so the robot is not offered
     /// work again until a `TaskCompleted` or `TaskFailed` event clears it, or a state
     /// report lists the task as completed.
     ///
     /// # Errors
     /// Propagates [`AdapterError`] from the underlying interface.
-    pub fn dispatch(&mut self, spec: &TaskSpec) -> Result<bool, AdapterError> {
-        let accepted = self.port.dispatch(spec)?.is_accepted();
+    pub fn dispatch_answer(&mut self, spec: &TaskSpec) -> Result<AdapterAck, AdapterError> {
+        let ack = self.port.dispatch(spec)?;
+        let accepted = ack.is_accepted();
         if accepted {
             self.snapshot.current_task = Some(spec.task_id);
             self.ended.retain(|t| *t != spec.task_id);
@@ -248,7 +258,7 @@ impl RobotSession {
             }
             self.attempts.push_back((spec.task_id, spec.attempt));
         }
-        Ok(accepted)
+        Ok(ack)
     }
 
     /// Whether a failure of `task` numbered `attempt` is of an earlier attempt

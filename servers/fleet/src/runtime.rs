@@ -41,7 +41,7 @@ use uuid::Uuid;
 use probe_event::EventLog;
 use probe_fleet_interface::capability::{self, Channel};
 use probe_fleet_interface::{
-    Capabilities, InitRobot, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec,
+    AdapterAck, Capabilities, InitRobot, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec,
 };
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
@@ -167,13 +167,14 @@ pub struct RobotReport {
 
 /// A command the tick sends to a Robot Session Actor.
 enum Command {
-    /// Dispatch a task; the Actor replies whether the adapter accepted it.
+    /// Dispatch a task; the Actor replies with the adapter's answer, or `None`
+    /// when the adapter could not be asked.
     ///
     /// Boxed: [`TaskSpec`] carries the full mission fidelity a conduit dispatch
     /// needs (ADR-052 §4), which would otherwise dwarf the other variants.
     Dispatch {
         spec: Box<TaskSpec>,
-        ack: oneshot::Sender<bool>,
+        ack: oneshot::Sender<Option<AdapterAck>>,
     },
     /// Intervene mid-task (cancel, pause, emergency stop, …).
     Interrupt(Interrupt),
@@ -327,10 +328,10 @@ impl RobotActor {
                 }
                 cmd = self.command_rx.recv() => match cmd {
                     Some(Command::Dispatch { spec, ack }) => {
-                        let accepted = self
-                            .guarded("dispatch", |actor| off_worker(|| actor.session.dispatch(&spec).unwrap_or(false)))
-                            .unwrap_or(false);
-                        let _ = ack.send(accepted);
+                        let answer = self
+                            .guarded("dispatch", |actor| off_worker(|| actor.session.dispatch_answer(&spec).ok()))
+                            .flatten();
+                        let _ = ack.send(answer);
                     }
                     Some(Command::Interrupt(interrupt)) => {
                         let taken = self
@@ -2328,48 +2329,7 @@ impl FleetRuntime {
                 continue;
             }
 
-            if let Some(extra) = intent
-                .spec
-                .parameters
-                .get(probe_fleet_interface::HOST_EXTRA_KEY)
-            {
-                // We never read this data — this is the only place an
-                // integrator can confirm it arrived (ADR-036).
-                tracing::debug!(
-                    task = %intent.task_uuid, robot = %intent.robot_id, %extra,
-                    "dispatching with upstream extra data",
-                );
-            }
-
-            // try_send: a full channel skips this robot for the tick. The task stays
-            // unconfirmed, so the core offers it again on a later tick.
-            let (ack_tx, ack_rx) = oneshot::channel();
-            match command_tx.try_send(Command::Dispatch {
-                spec: Box::new(intent.spec.clone()),
-                ack: ack_tx,
-            }) {
-                Ok(()) => {}
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    tracing::warn!(
-                        task = %intent.task_uuid, robot = %intent.robot_id,
-                        "dispatch skipped this tick: the robot's command channel is full",
-                    );
-                    wedged.push(intent.robot_id);
-                    continue;
-                }
-                Err(mpsc::error::TrySendError::Closed(_)) => {
-                    tracing::warn!(
-                        task = %intent.task_uuid, robot = %intent.robot_id,
-                        "dispatch not sent: the robot's actor has stopped",
-                    );
-                    continue;
-                }
-            }
-
-            let timeout = Duration::from_millis(self.ack_timeout_ms);
-            if let Ok(Ok(true)) = tokio::time::timeout(timeout, ack_rx).await {
-                self.core
-                    .confirm_dispatch(intent.task_uuid, intent.robot_id);
+            if self.send_dispatch(intent, &command_tx, &mut wedged).await {
                 dispatched += 1;
             }
         }
@@ -2381,6 +2341,72 @@ impl FleetRuntime {
             allocations: decision.allocations,
             dispatched,
             missions_completed,
+        }
+    }
+
+    /// Sends one dispatch to its robot's Actor and takes the answer: the core
+    /// confirms work the robot accepted and paces work it refused. Returns
+    /// whether the robot accepted. A robot whose command channel is full joins
+    /// `wedged`, so nothing more goes to it this tick.
+    async fn send_dispatch(
+        &mut self,
+        intent: &crate::fleet_core::DispatchIntent,
+        command_tx: &mpsc::Sender<Command>,
+        wedged: &mut Vec<Uuid>,
+    ) -> bool {
+        if let Some(extra) = intent
+            .spec
+            .parameters
+            .get(probe_fleet_interface::HOST_EXTRA_KEY)
+        {
+            // We never read this data — this is the only place an
+            // integrator can confirm it arrived (ADR-036).
+            tracing::debug!(
+                task = %intent.task_uuid, robot = %intent.robot_id, %extra,
+                "dispatching with upstream extra data",
+            );
+        }
+
+        // try_send: a full channel skips this robot for the tick. The task stays
+        // unconfirmed, so the core offers it again on a later tick.
+        let (ack_tx, ack_rx) = oneshot::channel();
+        match command_tx.try_send(Command::Dispatch {
+            spec: Box::new(intent.spec.clone()),
+            ack: ack_tx,
+        }) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                tracing::warn!(
+                    task = %intent.task_uuid, robot = %intent.robot_id,
+                    "dispatch skipped this tick: the robot's command channel is full",
+                );
+                wedged.push(intent.robot_id);
+                return false;
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                tracing::warn!(
+                    task = %intent.task_uuid, robot = %intent.robot_id,
+                    "dispatch not sent: the robot's actor has stopped",
+                );
+                return false;
+            }
+        }
+
+        // No answer in time, or none at all, is sent again next tick; a
+        // refusal is the robot's word and is paced by the core.
+        let timeout = Duration::from_millis(self.ack_timeout_ms);
+        match tokio::time::timeout(timeout, ack_rx).await {
+            Ok(Ok(Some(AdapterAck::Accepted))) => {
+                self.core
+                    .confirm_dispatch(intent.task_uuid, intent.robot_id);
+                true
+            }
+            Ok(Ok(Some(AdapterAck::Rejected { reason }))) => {
+                self.core
+                    .refuse_dispatch(intent.task_uuid, intent.robot_id, &reason);
+                false
+            }
+            _ => false,
         }
     }
 
@@ -4111,6 +4137,8 @@ mod tests {
         event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
         state_tx: std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
         _event_tx: std::sync::mpsc::Sender<RobotTaskEvent>,
+        /// Refuses every dispatch with this reason.
+        refuse: Option<&'static str>,
     }
 
     impl DeafPort {
@@ -4140,6 +4168,7 @@ mod tests {
                 event_rx: Mutex::new(Some(event_rx)),
                 state_tx,
                 _event_tx: event_tx,
+                refuse: None,
             }
         }
     }
@@ -4160,7 +4189,13 @@ mod tests {
         ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
         {
             self.sent.lock().unwrap().push("dispatch".to_owned());
-            Ok(probe_fleet_interface::AdapterAck::Accepted)
+            Ok(self
+                .refuse
+                .map_or(probe_fleet_interface::AdapterAck::Accepted, |reason| {
+                    probe_fleet_interface::AdapterAck::Rejected {
+                        reason: reason.to_owned(),
+                    }
+                }))
         }
         fn interrupt(
             &mut self,
@@ -4223,6 +4258,33 @@ mod tests {
             stops,
             "released: no more stops"
         );
+
+        runtime.shutdown().await;
+    }
+
+    /// A robot that refuses its work is not sent it again every tick: its
+    /// refusal reaches the core, which waits before offering the work again.
+    #[tokio::test]
+    async fn work_a_robot_refuses_is_not_sent_again_every_tick() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = runtime();
+        let mut port = DeafPort::new(Uuid::new_v4(), Arc::clone(&sent));
+        port.refuse = Some("drop without an equipment step");
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+
+        let ticks = 25;
+        for _ in 0..ticks {
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
+            runtime.tick().await;
+        }
+        let sends = sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "dispatch")
+            .count();
+        assert!((1..=4).contains(&sends), "{sends} sends in {ticks} ticks");
 
         runtime.shutdown().await;
     }

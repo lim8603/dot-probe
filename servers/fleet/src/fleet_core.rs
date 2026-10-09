@@ -728,6 +728,25 @@ pub const PORT_POSE_MISSING_CODE: &str = "fleet_port_pose_missing";
 /// aboard this one, so a person settles it.
 pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
 
+/// Raised for a robot that has kept refusing work sent to it for
+/// [`REFUSAL_ALARM_AFTER_MS`]: the work waits, and its order stays open, until the
+/// robot takes it or a person ends the order. Clears once nothing it refused is
+/// still offered to it.
+pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
+
+/// How long a robot may keep refusing work before [`DISPATCH_REFUSED_CODE`]
+/// stands: a robot taking its handover or fetching its layout refuses for a
+/// moment and then takes the work, which is not a person's matter.
+const REFUSAL_ALARM_AFTER_MS: u64 = 10_000;
+
+/// The wait before work a robot refused is sent to it again, doubling on each
+/// refusal up to [`REFUSAL_RETRY_MAX_MS`]: a robot that refuses for good is not
+/// asked several times a second.
+const REFUSAL_RETRY_FIRST_MS: u64 = 1_000;
+
+/// The longest wait between sends of refused work.
+const REFUSAL_RETRY_MAX_MS: u64 = 30_000;
+
 /// How many live (non-terminal) orders the fleet holds before refusing more
 /// (ADR-034 `QueueOverflow`), when the runner does not set its own limit.
 ///
@@ -1113,6 +1132,20 @@ enum ChargeStage {
     Releasing,
 }
 
+/// Work a robot refused, and when to offer it again.
+#[derive(Debug, Clone)]
+struct Refusal {
+    robot: Uuid,
+    /// The robot's reason, as it last gave it.
+    reason: String,
+    /// Sim time of the first refusal in this run of them.
+    since_ms: u64,
+    /// The wait after the last refusal.
+    wait_ms: u64,
+    /// Sim time the work may go out again.
+    next_ms: u64,
+}
+
 /// One robot's fleet-managed charging cycle.
 #[derive(Debug, Clone)]
 struct ChargeAssignment {
@@ -1283,6 +1316,10 @@ pub struct FleetCore {
     /// a protocol at their port this world carries no body for. They stand with
     /// the held tasks under the same alarm.
     unworkable_chargers: BTreeSet<String>,
+    /// Work a robot refused, by task. See [`refuse_dispatch`](Self::refuse_dispatch).
+    refusals: BTreeMap<Uuid, Refusal>,
+    /// Robots [`DISPATCH_REFUSED_CODE`] stands for.
+    refusing: BTreeSet<Uuid>,
     /// Chargers no charge cycle starts at this tick because their port has no
     /// pose, under the same alarm as the held tasks.
     undockable_chargers: BTreeSet<String>,
@@ -1478,6 +1515,8 @@ impl FleetCore {
             unworkable: HashSet::new(),
             undockable: HashSet::new(),
             unworkable_chargers: BTreeSet::new(),
+            refusals: BTreeMap::new(),
+            refusing: BTreeSet::new(),
             undockable_chargers: BTreeSet::new(),
             unequipped: HashSet::new(),
             lost_work: HashMap::new(),
@@ -4539,6 +4578,7 @@ impl FleetCore {
             self.dispatch_allocations(&allocations, inputs, &mut dispatches, &mut held);
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
         self.judge_held(&held, &planned);
+        self.pace_refused(&mut dispatches);
         signals.extend(self.watch_software_updates());
 
         TickDecision {
@@ -6046,6 +6086,7 @@ impl FleetCore {
     /// Confirm a dispatched task was accepted: move it `Pending → Assigned →
     /// Dispatched` and record which robot is executing it (for hard cancel).
     pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        self.refusals.remove(&task_uuid);
         if let Some(boot) = self.robot_boot.get(&robot_id) {
             self.task_boot.insert(task_uuid, boot.clone());
         }
@@ -8058,6 +8099,98 @@ impl FleetCore {
         }
     }
 
+    /// Notes that `robot_id` refused the dispatch of `task_uuid`, giving
+    /// `reason`. The work stays as it was, its order open: it is offered again
+    /// once the wait is over, the wait doubling with each refusal, and a robot
+    /// that keeps refusing raises [`DISPATCH_REFUSED_CODE`]. A robot refuses
+    /// what it cannot run as sent, so sending again at once only repeats the
+    /// refusal.
+    pub fn refuse_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid, reason: &str) {
+        let now = self.clock.sim_time_ms();
+        let refusal = match self.refusals.get(&task_uuid) {
+            Some(r) if r.robot == robot_id => Refusal {
+                reason: reason.to_owned(),
+                wait_ms: (r.wait_ms * 2).min(REFUSAL_RETRY_MAX_MS),
+                ..r.clone()
+            },
+            _ => {
+                tracing::warn!(robot = %robot_id, task = %task_uuid, %reason, "the robot refused the dispatch; offered again later");
+                Refusal {
+                    robot: robot_id,
+                    reason: reason.to_owned(),
+                    since_ms: now,
+                    wait_ms: REFUSAL_RETRY_FIRST_MS,
+                    next_ms: 0,
+                }
+            }
+        };
+        let next_ms = now + refusal.wait_ms;
+        self.refusals
+            .insert(task_uuid, Refusal { next_ms, ..refusal });
+    }
+
+    /// Holds back this tick's dispatches of work a robot refused until its
+    /// wait is over, and keeps [`DISPATCH_REFUSED_CODE`]. A refusal is forgotten
+    /// once its work is no longer offered to that robot: it went out, ended, or
+    /// went to another robot.
+    fn pace_refused(&mut self, dispatches: &mut Vec<DispatchIntent>) {
+        let now = self.clock.sim_time_ms();
+        let offered: HashMap<Uuid, Uuid> = dispatches
+            .iter()
+            .map(|d| (d.task_uuid, d.robot_id))
+            .collect();
+        self.refusals
+            .retain(|task, r| offered.get(task) == Some(&r.robot));
+        dispatches.retain(|d| {
+            self.refusals
+                .get(&d.task_uuid)
+                .is_none_or(|r| now >= r.next_ms)
+        });
+
+        let mut refusing: BTreeMap<Uuid, (Uuid, String)> = BTreeMap::new();
+        for (task, r) in &self.refusals {
+            if now.saturating_sub(r.since_ms) >= REFUSAL_ALARM_AFTER_MS {
+                refusing.insert(r.robot, (*task, r.reason.clone()));
+            }
+        }
+        let cleared: Vec<Uuid> = self
+            .refusing
+            .iter()
+            .filter(|robot| !refusing.contains_key(robot))
+            .copied()
+            .collect();
+        for robot in cleared {
+            if let Some(t) = self.alarms.clear(
+                &AlarmCode::new(DISPATCH_REFUSED_CODE),
+                &robot.to_string(),
+                now,
+            ) {
+                self.emit_alarm_transition(t);
+            }
+        }
+        for (robot, (task, reason)) in &refusing {
+            let raised = self.alarms.raise(
+                Alarm::new(
+                    DISPATCH_REFUSED_CODE,
+                    AlarmGrade::Warning,
+                    "the robot keeps refusing work sent to it — the work waits and its \
+                     order stays open until the robot takes it or a person ends the order",
+                    robot.to_string(),
+                    now,
+                )
+                .with_origin(AlarmOrigin::Control)
+                .with_params(alarm_params([
+                    ("task", task.to_string()),
+                    ("reason", reason.clone()),
+                ])),
+            );
+            if let Some(t) = raised {
+                self.emit_alarm_transition(t);
+            }
+        }
+        self.refusing = refusing.into_keys().collect();
+    }
+
     fn find_task_mut(&mut self, task_uuid: Uuid) -> Option<&mut Task> {
         let task_id = TaskId::from_uuid(task_uuid);
         for mission in &mut self.missions {
@@ -8467,6 +8600,86 @@ mod tests {
 
     /// Work that ended is still known once it leaves memory: a robot reporting
     /// it later is told to stop, not taken for a stranger.
+    fn refused_alarm(core: &FleetCore, robot: Uuid) -> Option<String> {
+        core.active_alarms()
+            .find(|a| a.code.as_str() == DISPATCH_REFUSED_CODE && a.source == robot.to_string())
+            .map(|a| a.params.get("reason").cloned().unwrap_or_default())
+    }
+
+    /// Work a robot refuses is offered to it again only once a wait is over, the
+    /// wait doubling with each refusal up to its cap; a robot that keeps refusing
+    /// is for a person, and the alarm goes once it takes the work. The work never
+    /// fails on its own: its order stays open.
+    #[test]
+    fn work_a_robot_refuses_is_offered_again_after_a_growing_wait() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let idle = input(robot, 0.0, 0.0, true);
+
+        let mut sends = Vec::new();
+        for tick in 0..(40_000 / DEFAULT_TICK_DT_MS) {
+            let decision = core.begin_tick(std::slice::from_ref(&idle));
+            if decision.dispatches.iter().any(|d| d.task_uuid == task) {
+                sends.push(tick * DEFAULT_TICK_DT_MS);
+                core.refuse_dispatch(task, robot, "no_handover");
+            }
+            core.finish_tick();
+        }
+        let gaps: Vec<u64> = sends.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(
+            gaps.windows(2).all(|w| w[1] >= w[0]),
+            "the wait never shrinks: {gaps:?}"
+        );
+        assert!(gaps[0] >= REFUSAL_RETRY_FIRST_MS, "{gaps:?}");
+        assert!(
+            gaps.iter()
+                .all(|g| *g <= REFUSAL_RETRY_MAX_MS + DEFAULT_TICK_DT_MS)
+        );
+        assert!(sends.len() <= 8, "sent {} times in 40 s", sends.len());
+        assert_eq!(refused_alarm(&core, robot).as_deref(), Some("no_handover"));
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+
+        // Taken at last: the alarm goes.
+        for _ in 0..=(REFUSAL_RETRY_MAX_MS / DEFAULT_TICK_DT_MS) {
+            let decision = core.begin_tick(std::slice::from_ref(&idle));
+            if decision.dispatches.iter().any(|d| d.task_uuid == task) {
+                core.confirm_dispatch(task, robot);
+            }
+            core.finish_tick();
+        }
+        core.begin_tick(std::slice::from_ref(&idle));
+        core.finish_tick();
+        assert_eq!(refused_alarm(&core, robot), None);
+    }
+
+    /// A robot that refuses for a moment, as while it takes its handover, takes
+    /// the work without an alarm.
+    #[test]
+    fn a_short_refusal_raises_no_alarm() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let idle = input(robot, 0.0, 0.0, true);
+        let mut refused = 0;
+        for _ in 0..(REFUSAL_ALARM_AFTER_MS / DEFAULT_TICK_DT_MS) {
+            let decision = core.begin_tick(std::slice::from_ref(&idle));
+            if decision.dispatches.iter().any(|d| d.task_uuid == task) {
+                if refused < 2 {
+                    core.refuse_dispatch(task, robot, "layout_mismatch");
+                    refused += 1;
+                } else {
+                    core.confirm_dispatch(task, robot);
+                }
+            }
+            core.finish_tick();
+            assert_eq!(refused_alarm(&core, robot), None);
+        }
+        assert_eq!(refused, 2);
+    }
+
     #[test]
     fn ended_work_is_remembered_after_it_leaves_memory() {
         let mut core = core_with_world();
