@@ -1124,6 +1124,11 @@ pub struct FleetRunStatus {
     /// The order ledger is not taking writes, or robot commands wait on it:
     /// new orders are refused `FleetNotReady` until it clears.
     pub ledger_stalled: bool,
+    /// The fleet holds its emergency stop: nothing is dispatched or resumed and
+    /// a robot reporting no emergency stop is sent one again, until an
+    /// administrator releases it (`POST /estop/release`). Each robot is still
+    /// released at the vehicle.
+    pub estop_latched: bool,
 }
 
 #[cfg(test)]

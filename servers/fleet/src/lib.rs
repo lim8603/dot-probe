@@ -24,6 +24,7 @@
 
 pub mod comms_config;
 pub mod error;
+pub mod estop_latch;
 pub mod fleet_core;
 #[cfg(feature = "serve")]
 pub mod fleet_settings;

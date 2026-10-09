@@ -856,8 +856,9 @@ fn spawn_retention_sweep(intake: &Intake, host: &QueuedHost) {
     }
 }
 
-/// Settings an administrator saved (offline threshold, retention) apply once
-/// the ledger is reached, so a standby that takes over runs with them.
+/// Settings an administrator saved (offline threshold, retention) and the
+/// emergency stop latch apply once the ledger is reached, so a standby that
+/// takes over runs with them.
 fn spawn_settings_restore(
     intake: &Intake,
     handle: &FleetServerHandle,
@@ -868,6 +869,10 @@ fn spawn_settings_restore(
         std::sync::Arc::clone(&handle.comms),
         std::sync::Arc::clone(&handle.sw_update),
         retention.cloned(),
+    );
+    probe_fleet_server::estop_latch::spawn_keeper(
+        intake,
+        std::sync::Arc::clone(&handle.estop_latch),
     );
 }
 

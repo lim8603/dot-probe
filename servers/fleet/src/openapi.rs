@@ -397,13 +397,28 @@ fn order_endings_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn status_doc() {}
 
+/// `POST /estop/release` — ends the fleet's hold on its emergency stop.
+/// Administrator.
+#[utoipa::path(
+    post,
+    path = "/estop/release",
+    responses(
+        (status = 200, description = "Released: dispatch resumes once each robot is released at the vehicle"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 403, description = "The role is below Administrator"),
+        (status = 409, description = "No emergency stop is latched")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn estop_release_doc() {}
+
 /// Aggregated contract for the realtime channel: the WebSocket fanout payloads
 /// plus the Live-Rewind replay reads.
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -427,7 +442,8 @@ fn status_doc() {}
         order_endings_doc,
         unreadable_orders_doc,
         settle_unreadable_doc,
-        status_doc
+        status_doc,
+        estop_release_doc
     ),
     components(schemas(
         wire::FleetUpdate,

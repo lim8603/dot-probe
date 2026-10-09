@@ -44,6 +44,7 @@ use probe_fleet_interface::{Capabilities, Interrupt, RobotFaultState, RobotTaskE
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
 use crate::comms_config::CommsConfig;
+use crate::estop_latch::{EstopLatch, LatchCause};
 use crate::fleet_core::{
     FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
 };
@@ -122,6 +123,11 @@ const SAFETY_BUFFER: usize = 256;
 /// so a buffer that stays full this long means the Actor is wedged — and an
 /// unbounded `send().await` there would wedge the caller's loop with it.
 const INTERRUPT_SEND_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How often a robot that reports no emergency stop while the fleet's latch
+/// stands is sent one again: soon enough to stop a robot that came back, sparse
+/// enough that one refusing it does not flood the log.
+const LATCH_RESEND_EVERY: Duration = Duration::from_secs(1);
 
 /// What kind of safety-critical condition the Fast Path observed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +298,14 @@ struct RobotActor {
     /// Watches the fault axis, not the mode: an emergency stop is an abnormality
     /// the robot reports as a fault, not an operating mode.
     last_fault: RobotFaultState,
+    /// The fleet's emergency stop latch: while it stands, a robot reporting no
+    /// emergency stop is sent one again.
+    latch: Arc<EstopLatch>,
+    /// When the latch last sent this robot a stop.
+    latch_sent: Option<Instant>,
+    /// The latch has just sent this robot a stop, so its coming into emergency
+    /// stop is the fleet's own stop and not a new one to broadcast.
+    latch_stopping: bool,
 }
 
 impl RobotActor {
@@ -399,16 +413,45 @@ impl RobotActor {
 
         // Fast Path: emit on the rising edge into emergency stop so we don't
         // re-fire every poll while latched.
-        let fault = self.session.snapshot().fault;
-        if matches!(fault, RobotFaultState::EmergencyStop)
-            && !matches!(self.last_fault, RobotFaultState::EmergencyStop)
-        {
-            let _ = self.safety_tx.try_send(SafetyEvent {
-                robot_id,
-                kind: SafetyKind::EmergencyStop,
-            });
+        let (fault, listening) = {
+            let snapshot = self.session.snapshot();
+            (snapshot.fault, snapshot.reported && !snapshot.silent)
+        };
+        let latched = self.latch.is_engaged();
+        if !latched {
+            self.latch_stopping = false;
+        }
+        let stopped = matches!(fault, RobotFaultState::EmergencyStop);
+        if stopped && !matches!(self.last_fault, RobotFaultState::EmergencyStop) {
+            if self.latch_stopping {
+                self.latch_stopping = false;
+            } else {
+                let _ = self.safety_tx.try_send(SafetyEvent {
+                    robot_id,
+                    kind: SafetyKind::EmergencyStop,
+                });
+            }
         }
         self.last_fault = fault;
+
+        // The latch: a robot that missed the broadcast, joined after it or was
+        // reset at the vehicle is stopped again. A silent robot is left to the
+        // offline path; sending to it would only wait on a robot that cannot hear.
+        if latched
+            && listening
+            && !stopped
+            && self
+                .latch_sent
+                .is_none_or(|at| at.elapsed() >= LATCH_RESEND_EVERY)
+        {
+            self.latch_sent = Some(Instant::now());
+            self.latch_stopping = true;
+            tracing::warn!(
+                robot = %robot_id,
+                "emergency stop latched: stopping a robot that reports none",
+            );
+            off_worker(|| self.interrupt(&Interrupt::EmergencyStop));
+        }
 
         for event in events {
             // try_send: events are bounded; on overflow the tick is far behind and
@@ -447,6 +490,10 @@ pub struct HeldAct<T> {
 
 /// The asynchronous Fleet runtime: a shared [`FleetCore`] plus one
 /// `RobotActor` per robot, driven by a 5 Hz tick (ADR-015 §1–§5).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "dispatch_held, latch_held, ledger_stalled and closing are independent     facts with different sources (the ledger gate, the emergency stop latch, the     ledger alarm, the shutdown sequence); an enum over them would enumerate their     product"
+)]
 pub struct FleetRuntime {
     core: FleetCore,
     handles: Vec<RobotActorHandle>,
@@ -459,6 +506,11 @@ pub struct FleetRuntime {
     /// Fleet-wide Fast Path interrupt bus — Actors subscribe, the Fast Path
     /// broadcasts an emergency stop on it.
     estop_tx: broadcast::Sender<Interrupt>,
+    /// Holds the fleet's emergency stop until a person releases it.
+    estop_latch: Arc<EstopLatch>,
+    /// Whether the last tick held its dispatches back for the latch, so the
+    /// change is logged once rather than every tick.
+    latch_held: bool,
     threshold: u32,
     poll_dt_ms: u64,
     ack_timeout_ms: u64,
@@ -633,6 +685,8 @@ pub struct RunState {
     pub active_alarms: usize,
     /// The order ledger is not taking writes, or robot commands wait on it.
     pub ledger_stalled: bool,
+    /// The fleet holds its emergency stop until a person releases it.
+    pub estop_latched: bool,
 }
 
 /// Alarm code of a fleet still waiting for its handover past the deadline.
@@ -762,10 +816,12 @@ impl FleetRuntime {
         let (safety_tx, safety_rx) = mpsc::channel(SAFETY_BUFFER);
         let safety_log = Arc::new(Mutex::new(Vec::new()));
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
+        let estop_latch = Arc::new(EstopLatch::default());
         let fast_path = tokio::spawn(fast_path_loop(
             safety_rx,
             Arc::clone(&safety_log),
             estop_tx.clone(),
+            Arc::clone(&estop_latch),
         ));
 
         Self {
@@ -778,6 +834,8 @@ impl FleetRuntime {
             safety_tx,
             safety_log,
             estop_tx,
+            estop_latch,
+            latch_held: false,
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
@@ -1390,7 +1448,11 @@ impl FleetRuntime {
             let pairs = self.core.begin_stop(immediate);
             self.deliver_cancels(pairs).await;
             if immediate {
-                // The fastest safe state: the same broadcast as a fleet E-stop.
+                // The fastest safe state: the same broadcast as a fleet E-stop,
+                // and held the same way.
+                self.estop_latch.engage(LatchCause::ImmediateStop {
+                    solution: owner.to_owned(),
+                });
                 let _ = self.estop_tx.send(Interrupt::EmergencyStop);
             }
         }
@@ -1587,6 +1649,7 @@ impl FleetRuntime {
             charging: blockers.charging.len(),
             active_alarms: self.active_alarms().count(),
             ledger_stalled: self.ledger_stalled,
+            estop_latched: self.estop_latch.is_engaged(),
         }
     }
 
@@ -1740,6 +1803,9 @@ impl FleetRuntime {
             comms: Arc::clone(&self.comms),
             panics: 0,
             last_fault: RobotFaultState::None,
+            latch: Arc::clone(&self.estop_latch),
+            latch_sent: None,
+            latch_stopping: false,
         };
         let join = tokio::spawn(actor.run());
 
@@ -1760,6 +1826,12 @@ impl FleetRuntime {
     #[must_use]
     pub fn comms(&self) -> Arc<CommsConfig> {
         Arc::clone(&self.comms)
+    }
+
+    /// The fleet's emergency stop latch, which the REST surface releases.
+    #[must_use]
+    pub fn estop_latch(&self) -> Arc<EstopLatch> {
+        Arc::clone(&self.estop_latch)
     }
 
     /// The live software-update time limit every tick applies; the REST surface
@@ -2142,9 +2214,11 @@ impl FleetRuntime {
         let held = self.held_back(ledger, &decision.dispatches).await;
         self.ledger_stalled = ledger_down || self.dispatch_held;
         self.core.judge_ledger(self.ledger_stalled);
+        let latched = self.hold_for_latch(!decision.dispatches.is_empty());
         let mut dispatched = 0;
         for (intent, held) in decision.dispatches.iter().zip(held) {
-            if held {
+            // Held back, not lost: the task stays unconfirmed and is offered again.
+            if held || latched {
                 continue;
             }
             // Clone the sender out so we don't hold a borrow of `self.handles`
@@ -2228,7 +2302,17 @@ impl FleetRuntime {
         interrupts: &[crate::fleet_core::InterruptIntent],
     ) -> Vec<Uuid> {
         let mut wedged: Vec<Uuid> = Vec::new();
+        let latched = self.estop_latch.is_engaged();
         for intent in interrupts {
+            // A resume under the latch would set a robot reset at the vehicle
+            // moving. Handed back like an undelivered one, the robot stays paused
+            // and the core decides it again on a later tick.
+            if latched && matches!(intent.interrupt, Interrupt::Resume) {
+                let _ = self
+                    .undelivered_tx
+                    .send((intent.robot_id, intent.interrupt.clone()));
+                continue;
+            }
             let command_tx = self
                 .handles
                 .iter()
@@ -2268,6 +2352,20 @@ impl FleetRuntime {
             }
         }
         wedged
+    }
+
+    /// Whether this tick's dispatches wait for the emergency stop latch to be
+    /// released, logging when that starts and ends.
+    fn hold_for_latch(&mut self, any: bool) -> bool {
+        let latched = self.estop_latch.is_engaged();
+        if latched && any && !self.latch_held {
+            tracing::warn!("dispatch held: the fleet's emergency stop is latched");
+            self.latch_held = true;
+        } else if !latched && self.latch_held {
+            tracing::info!("emergency stop latch released: dispatch resumes");
+            self.latch_held = false;
+        }
+        latched
     }
 
     /// Which of `dispatches` wait for a later tick because `ledger` does not
@@ -2361,9 +2459,13 @@ async fn fast_path_loop(
     mut safety_rx: mpsc::Receiver<SafetyEvent>,
     log: Arc<Mutex<Vec<SafetyEvent>>>,
     estop_tx: broadcast::Sender<Interrupt>,
+    latch: Arc<EstopLatch>,
 ) {
     while let Some(event) = safety_rx.recv().await {
         tracing::warn!(robot_id = %event.robot_id, kind = ?event.kind, "fast-path safety event → fleet emergency stop");
+        latch.engage(LatchCause::RobotEmergencyStop {
+            robot_id: event.robot_id,
+        });
         log.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(event);
@@ -2802,6 +2904,10 @@ mod tests {
         let outcome = rt.stop_for_solution("sol-a", true).await;
         assert!(outcome.released);
         assert!(!rt.core.is_stopping(), "sol-b still takes orders");
+        assert!(
+            !rt.estop_latch().is_engaged(),
+            "a stop the fleet does not take latches nothing"
+        );
         assert!(
             rt.core
                 .missions()
@@ -3773,6 +3879,260 @@ mod tests {
             Some(RobotFaultState::EmergencyStop),
             "the Fast Path should have emergency-stopped the whole fleet"
         );
+
+        runtime.shutdown().await;
+    }
+
+    fn fault_of(runtime: &FleetRuntime, robot: Uuid) -> Option<RobotFaultState> {
+        runtime
+            .robot_snapshots()
+            .into_iter()
+            .find(|s| s.robot_id == robot)
+            .map(|s| s.fault)
+    }
+
+    /// A robot's emergency stop latches the fleet, and a robot that joins after
+    /// the broadcast, which it never heard, is stopped too.
+    #[tokio::test]
+    async fn a_robot_estop_latches_the_fleet_and_stops_a_robot_that_joins_later() {
+        let first = Uuid::new_v4();
+        let mut a = StubAdapter::new(StubAdapterConfig::new(first, nav_caps(), 1));
+        a.interrupt(&Interrupt::EmergencyStop).expect("interrupt");
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(a)));
+        let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
+        for _ in 0..5 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        let latch = runtime.estop_latch().state();
+        assert!(latch.engaged);
+        assert_eq!(
+            latch.cause,
+            Some(LatchCause::RobotEmergencyStop { robot_id: first })
+        );
+        assert!(runtime.run_state().estop_latched);
+
+        let late = Uuid::new_v4();
+        let c = StubAdapter::new(StubAdapterConfig::new(late, nav_caps(), 3));
+        runtime.register_robot(RobotSession::new(Box::new(c)));
+        for _ in 0..10 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        assert_eq!(
+            fault_of(&runtime, late),
+            Some(RobotFaultState::EmergencyStop),
+            "a robot joining under the latch is stopped"
+        );
+        assert!(
+            !runtime.safety_events().iter().any(|e| e.robot_id == late),
+            "the latch's own stop is not a new one to broadcast"
+        );
+
+        runtime.shutdown().await;
+    }
+
+    /// The served solution's immediate stop is held like a robot's.
+    #[tokio::test]
+    async fn an_immediate_stop_latches_the_fleet() {
+        let mut rt = runtime();
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        rt.stop_for_solution("sol-1", true).await;
+        assert_eq!(
+            rt.estop_latch().state().cause,
+            Some(LatchCause::ImmediateStop {
+                solution: "sol-1".to_owned()
+            })
+        );
+    }
+
+    /// A robot that takes every command and never reports a stop: what the fleet
+    /// sends it is all that can be observed.
+    struct DeafPort {
+        robot_id: Uuid,
+        caps: Capabilities,
+        sent: Arc<Mutex<Vec<String>>>,
+        state_rx:
+            Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
+        event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
+        state_tx: std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
+        _event_tx: std::sync::mpsc::Sender<RobotTaskEvent>,
+    }
+
+    impl DeafPort {
+        fn new(robot_id: Uuid, sent: Arc<Mutex<Vec<String>>>) -> Self {
+            let port = Self::unheard(robot_id, sent);
+            port.state_tx
+                .send(probe_fleet_interface::RobotStateUpdated::new(
+                    robot_id,
+                    0.0,
+                    0.0,
+                    0.0,
+                    probe_fleet_interface::RobotRunState::Idle,
+                ))
+                .unwrap();
+            port
+        }
+
+        /// One that has not reported yet.
+        fn unheard(robot_id: Uuid, sent: Arc<Mutex<Vec<String>>>) -> Self {
+            let (state_tx, state_rx) = std::sync::mpsc::channel();
+            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            Self {
+                robot_id,
+                caps: nav_caps(),
+                sent,
+                state_rx: Mutex::new(Some(state_rx)),
+                event_rx: Mutex::new(Some(event_rx)),
+                state_tx,
+                _event_tx: event_tx,
+            }
+        }
+    }
+
+    impl FleetInterfacePort for DeafPort {
+        fn adapter_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn robot_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn capabilities(&self) -> &Capabilities {
+            &self.caps
+        }
+        fn dispatch(
+            &mut self,
+            _task: &TaskSpec,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.sent.lock().unwrap().push("dispatch".to_owned());
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn interrupt(
+            &mut self,
+            interrupt: &Interrupt,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.sent.lock().unwrap().push(format!("{interrupt:?}"));
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn subscribe_state(
+            &self,
+        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+            self.state_rx.lock().unwrap().take().expect("taken once")
+        }
+        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+            self.event_rx.lock().unwrap().take().expect("taken once")
+        }
+    }
+
+    /// Under the latch nothing is dispatched, and a robot that keeps reporting no
+    /// stop is sent one again about once a second, not every poll. Once released,
+    /// the work goes out.
+    #[tokio::test]
+    async fn nothing_is_dispatched_under_the_latch_and_a_robot_not_stopped_is_stopped_again() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = runtime();
+        runtime.estop_latch().engage(LatchCause::Unknown);
+        runtime.register_robot(RobotSession::new(Box::new(DeafPort::new(
+            Uuid::new_v4(),
+            Arc::clone(&sent),
+        ))));
+        runtime.submit_mission(nav_mission()).unwrap();
+
+        let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
+        let until = std::time::Instant::now() + Duration::from_millis(2500);
+        while std::time::Instant::now() < until {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        let under = sent.lock().unwrap().clone();
+        assert!(!under.iter().any(|c| c == "dispatch"), "{under:?}");
+        let stops = under.iter().filter(|c| *c == "EmergencyStop").count();
+        assert!((2..=4).contains(&stops), "about one a second: {under:?}");
+
+        runtime
+            .estop_latch()
+            .release(crate::estop_latch::Releaser {
+                sub: "u1".into(),
+                role: "administrator".into(),
+            })
+            .expect("engaged");
+        for _ in 0..5 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        let after = sent.lock().unwrap().clone();
+        assert!(after.iter().any(|c| c == "dispatch"), "{after:?}");
+        assert_eq!(
+            after.iter().filter(|c| *c == "EmergencyStop").count(),
+            stops,
+            "released: no more stops"
+        );
+
+        runtime.shutdown().await;
+    }
+
+    /// A robot that has not reported is left to the offline path: the latch does
+    /// not send to a robot it cannot know is not stopped.
+    #[tokio::test]
+    async fn the_latch_sends_nothing_to_a_robot_that_has_not_reported() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = runtime();
+        runtime.estop_latch().engage(LatchCause::Unknown);
+        runtime.register_robot(RobotSession::new(Box::new(DeafPort::unheard(
+            Uuid::new_v4(),
+            Arc::clone(&sent),
+        ))));
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
+            runtime.tick().await;
+        }
+        assert!(sent.lock().unwrap().is_empty());
+
+        runtime.shutdown().await;
+    }
+
+    /// Under the latch a traffic resume is not delivered but handed back, so the
+    /// robot stays paused and the core decides it again; a pause still goes out.
+    #[tokio::test]
+    async fn the_latch_holds_a_resume_back_and_lets_a_pause_through() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(DeafPort::new(
+            robot_id,
+            Arc::clone(&sent),
+        ))));
+        let intents = |interrupt| {
+            vec![crate::fleet_core::InterruptIntent {
+                robot_id,
+                interrupt,
+            }]
+        };
+        runtime.estop_latch().engage(LatchCause::Unknown);
+        runtime.deliver_traffic(&intents(Interrupt::Resume)).await;
+        runtime.deliver_traffic(&intents(Interrupt::Pause)).await;
+        assert!(matches!(
+            runtime.undelivered_rx.try_recv(),
+            Ok((id, Interrupt::Resume)) if id == robot_id
+        ));
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let under = sent.lock().unwrap().clone();
+        assert!(under.iter().any(|c| c == "Pause"), "{under:?}");
+        assert!(!under.iter().any(|c| c == "Resume"), "{under:?}");
+
+        runtime
+            .estop_latch()
+            .release(crate::estop_latch::Releaser {
+                sub: "u1".into(),
+                role: "administrator".into(),
+            })
+            .expect("engaged");
+        runtime.deliver_traffic(&intents(Interrupt::Resume)).await;
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        assert!(sent.lock().unwrap().iter().any(|c| c == "Resume"));
 
         runtime.shutdown().await;
     }
