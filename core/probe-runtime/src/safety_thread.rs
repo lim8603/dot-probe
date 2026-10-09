@@ -20,6 +20,15 @@
 //! any active charge-progress fault; the motion envelope is published
 //! directly; the health demand is assembled once per tick via
 //! [`HealthDemand::from_signals`].
+//!
+//! A charge contactor is a hazard only where nothing asked for it. While the
+//! charge sequence holds the contactor ([`SafetyInputs::want_charge`]) or it
+//! conducts, the envelope holds the robot still; a conducting contactor raises
+//! `INTERLOCK_CHARGE_CONTACTOR_CONDUCTING` only when the sequence has not asked
+//! for it closed and has not let it go within [`CHARGE_RELEASE_GRACE_MS`]: a
+//! normal charge neither latches the robot nor leaves it waiting for a person.
+//! A full stop opens the contactor at once, through the bank's device thread.
+//! See ADR-079.
 
 use std::thread::{self, JoinHandle};
 
@@ -153,7 +162,20 @@ pub struct SafetyInputs {
     /// The handshake reported a failure while its payload moved; it stands while the
     /// payload is still marked moving.
     transfer_fault: std::sync::atomic::AtomicBool,
+    /// The charge sequence's request for the charge contactor: the request's number
+    /// times two, plus one while it asks for the contactor closed. Written by the
+    /// sequence's owner, read by the safety loop and the contactor bank's device
+    /// thread. See [`want_charge`](Self::want_charge).
+    charge_request: std::sync::atomic::AtomicU64,
+    /// One past the number of the request a full stop cut, or 0 for none: written by
+    /// the contactor bank's device thread.
+    charge_cut: std::sync::atomic::AtomicU64,
 }
+
+/// How long a charge contactor may still conduct after the charge sequence let it
+/// go, in ms, before it reads as stuck: the bank's device thread writes the opening
+/// on its next cycle and the contacts part within the bank's own transition.
+pub const CHARGE_RELEASE_GRACE_MS: u64 = 1_000;
 
 /// The modes the control loop gives the indicators, one byte each. Anything else reads
 /// back as [`IndicatorMode::Emergency`], the most cautious.
@@ -336,6 +358,8 @@ impl SafetyInputs {
                 pio_link: std::sync::atomic::AtomicU8::new(encode_link(None)),
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
+                charge_request: std::sync::atomic::AtomicU64::new(0),
+                charge_cut: std::sync::atomic::AtomicU64::new(0),
             },
             SafetyFeeds {
                 battery: Some(battery),
@@ -610,6 +634,64 @@ impl SafetyInputs {
     pub fn report_transfer_fault(&self) {
         self.transfer_fault
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Asks for the charge contactor closed (`true`) or open: the charge sequence's
+    /// word. Asking again while it stands asks nothing new; asking after letting go is
+    /// a new request, which a full stop that cut the last one does not hold. Called
+    /// by the sequence's owner alone. Wait-free.
+    pub fn want_charge(&self, closed: bool) {
+        use std::sync::atomic::Ordering;
+        let request = self.charge_request.load(Ordering::Acquire);
+        let held = request & 1 == 1;
+        let next = match (held, closed) {
+            (false, true) => request.saturating_add(3),
+            (true, false) => request & !1,
+            _ => return,
+        };
+        self.charge_request.store(next, Ordering::Release);
+    }
+
+    /// Whether the charge sequence holds the charge contactor, cut by a full stop or
+    /// not: the robot stays still while it does.
+    #[must_use]
+    pub fn charge_held(&self) -> bool {
+        self.charge_request
+            .load(std::sync::atomic::Ordering::Acquire)
+            & 1
+            == 1
+    }
+
+    /// Whether the charge sequence asks for the charge contactor closed and no full
+    /// stop has cut that request.
+    #[must_use]
+    pub fn charge_requested(&self) -> bool {
+        let request = self
+            .charge_request
+            .load(std::sync::atomic::Ordering::Acquire);
+        request & 1 == 1
+            && self.charge_cut.load(std::sync::atomic::Ordering::Acquire) != (request >> 1) + 1
+    }
+
+    /// Whether the charge contactor is to close, for the bank's device thread: the
+    /// sequence asks for it and the last cycle demanded no full stop. A full stop cuts
+    /// the request it finds for good: the contactor stays open after a reset until
+    /// the sequence lets go and asks again.
+    pub(crate) fn charge_close_wanted(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        let request = self.charge_request.load(Ordering::Acquire);
+        if request & 1 == 0 {
+            return false;
+        }
+        let number = (request >> 1) + 1;
+        match self.stop_verdict.load(Ordering::Acquire) {
+            NO_VERDICT => false,
+            FULL_STOP => {
+                self.charge_cut.store(number, Ordering::Release);
+                false
+            }
+            _ => self.charge_cut.load(Ordering::Acquire) != number,
+        }
     }
 
     /// Raises the transfer fault while a payload moves and the PIO link is down, its
@@ -1022,6 +1104,8 @@ fn safety_loop(
     let soc_thresholds = config.soc_thresholds;
     let mut filter = AlarmFilter::new();
     let mut devices = DeviceWatch::new();
+    // When the charge sequence last asked for the charge contactor closed.
+    let mut charge_asked_ms: Option<u64> = None;
     let epoch = std::time::Instant::now();
 
     tracing::info!("SafetyThread started (interval={}ms)", config.interval_ms);
@@ -1045,11 +1129,26 @@ fn safety_loop(
             let estop_clears = inputs.estop_clears();
             let estop = inputs.is_estop_requested();
 
+            // Lossless: u64 milliseconds outlast any uptime.
+            #[allow(clippy::cast_possible_truncation)]
+            let now_ms = started.duration_since(epoch).as_millis() as u64;
+
             // Every source raises its codes; nothing grades on its own.
             let mut raw = ActiveAlarms::NONE;
             monitor.check_alarms(&battery, &contactor, estop, &mut raw);
+            if inputs.charge_requested() {
+                charge_asked_ms = Some(now_ms);
+            }
+            if charge_asked_ms.is_some_and(|at| now_ms.saturating_sub(at) < CHARGE_RELEASE_GRACE_MS)
+            {
+                raw.set(codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING, false);
+            }
             probe_robot::raise_field_alarms(&fields, &mut raw);
-            let envelope = power_envelope.compute(&battery);
+            let envelope = if inputs.charge_held() || contactor.charge_conducting() {
+                MotionEnvelope::FULL_STOP
+            } else {
+                power_envelope.compute(&battery)
+            };
             let progress_fault = charge_progress.update(&battery);
             if let Some(fault) = progress_fault {
                 raw.raise(fault.code());
@@ -1061,9 +1160,6 @@ fn safety_loop(
                 raw.raise(code);
             }
 
-            // Lossless: u64 milliseconds outlast any uptime.
-            #[allow(clippy::cast_possible_truncation)]
-            let now_ms = started.duration_since(epoch).as_millis() as u64;
             // A silent device's last values are not the device's: its code pauses.
             devices.check(inputs, now_ms, &mut raw);
             inputs.raise_transfer_fault(&mut raw);
@@ -1301,6 +1397,61 @@ mod tests {
         assert_eq!(
             handle.safety_grade(),
             Some(probe_robot::AlarmGrade::Emergency)
+        );
+
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_charge_contactor_the_sequence_holds_stops_the_robot_without_an_alarm() {
+        use probe_robot::alarm::codes;
+
+        let shutdown = ShutdownSignal::new();
+        let mut handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let mut feeds = handle.take_feeds().expect("feeds");
+        let closed = ContactorBankStatus {
+            charge_state: Some(ContactorState::Closed),
+            ..ContactorBankStatus::UNKNOWN
+        };
+        let cycles = || std::thread::sleep(std::time::Duration::from_millis(50));
+
+        handle.inputs.want_charge(true);
+        cycles();
+        assert_eq!(
+            handle.motion_envelope(),
+            MotionEnvelope::FULL_STOP,
+            "held still"
+        );
+        feeds.set_contactor_status(closed);
+        cycles();
+        assert_eq!(handle.safety_grade(), None, "a charge is no fault");
+        assert_eq!(handle.motion_envelope(), MotionEnvelope::FULL_STOP);
+
+        // Let go while the contacts still part: no alarm within the grace.
+        handle.inputs.want_charge(false);
+        cycles();
+        assert_eq!(handle.safety_grade(), None);
+        assert_eq!(
+            handle.motion_envelope(),
+            MotionEnvelope::FULL_STOP,
+            "still coupled"
+        );
+        // Still conducting past it: the contactor did not open.
+        std::thread::sleep(std::time::Duration::from_millis(CHARGE_RELEASE_GRACE_MS));
+        assert!(
+            handle
+                .health_snapshot()
+                .alarms
+                .contains(codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING)
+        );
+
+        feeds.set_contactor_status(ContactorBankStatus::UNKNOWN);
+        handle.inputs.clear_estop();
+        cycles();
+        assert!(
+            handle.motion_envelope().velocity_factor > 0.0,
+            "uncoupled, the robot may move"
         );
 
         shutdown.trigger();

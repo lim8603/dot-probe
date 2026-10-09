@@ -1042,6 +1042,72 @@ situations = ["forward"]
         assert!(main_open_until(&process, false).await, "closed again");
     }
 
+    /// Waits up to five seconds for `holds`.
+    #[cfg(feature = "virtual")]
+    async fn until(holds: impl Fn() -> bool) -> bool {
+        for _ in 0..100 {
+            if holds() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_charge_contactor_closes_on_request_without_latching_and_a_full_stop_opens_it() {
+        use probe_robot::alarm::codes;
+
+        let cfg = model(CONTACTOR, None);
+        let mut process = spawn(&cfg);
+        attach_devices(&mut process, &cfg).unwrap();
+        let charge = process.charge_contactor().unwrap();
+        let alarms = || *process.async_handle.alarms_rx.borrow();
+        let settled = std::time::Duration::from_millis(
+            probe_runtime::safety_thread::CHARGE_RELEASE_GRACE_MS + 500,
+        );
+
+        charge.want(true);
+        assert!(until(|| charge.conducting()).await, "closed on request");
+        tokio::time::sleep(settled).await;
+        for code in [
+            codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING,
+            codes::STOP_LATCHED,
+        ] {
+            assert!(!alarms().contains(code), "a charge raises no {code:?}");
+        }
+
+        charge.want(false);
+        assert!(until(|| !charge.conducting()).await, "opened when let go");
+        tokio::time::sleep(settled).await;
+        for code in [
+            codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING,
+            codes::STOP_LATCHED,
+        ] {
+            assert!(!alarms().contains(code), "letting go raises no {code:?}");
+        }
+
+        charge.want(true);
+        assert!(until(|| charge.conducting()).await);
+        process
+            .send_command(probe_runtime::ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(until(|| !charge.conducting()).await, "a full stop opens it");
+        assert!(!charge.requested());
+        process
+            .send_command(probe_runtime::ControlCommand::ClearEmergencyStop { through: None })
+            .await
+            .unwrap();
+        assert!(
+            until(|| !alarms().contains(codes::STOP_LATCHED)).await,
+            "reset"
+        );
+        tokio::time::sleep(settled).await;
+        assert!(!charge.conducting(), "a reset does not close it again");
+    }
+
     #[cfg(feature = "virtual")]
     #[tokio::test(flavor = "multi_thread")]
     async fn devices_the_model_cannot_use_stop_the_start() {

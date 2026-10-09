@@ -60,6 +60,7 @@ pub use config::{
     AlgoChoice, AlgorithmsSection, AttachmentSection, ConfigError, DeviceSection, ModelConfig,
     RobotSection, SimulationLevel, SimulationSection,
 };
+pub use contactor_binding::ChargeContactor;
 pub use control_runtime::{ControlRuntime, RuntimeMode};
 pub use control_thread::ControlCommand;
 pub use device_manager::DeviceManager;

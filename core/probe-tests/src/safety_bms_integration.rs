@@ -366,21 +366,16 @@ fn scenario_charge_stagnation_raises_charger_demand() {
 
 // ── Scenario 3: Charge contactor conducting ───────────────────────────
 
-/// With the charge contactor closed (the vehicle is electrically
-/// coupled to a charger), motion is interlocked regardless of battery
-/// state. This routes through the
-/// [`check_interlocks`](probe_robot::check_interlocks)
-/// `ChargeContactorConducting` rule and forces `Emergency`.
+/// With the charge contactor closed though no charge sequence asked for it
+/// (the vehicle is electrically coupled to a charger it should not be),
+/// motion is interlocked regardless of battery state. This routes through
+/// the `ChargeContactorConducting` rule and forces `Emergency`, and the
+/// envelope holds the robot still for as long as the contactor conducts.
 ///
-/// The battery is fully healthy here, which locks the interlock
-/// invariant: motion gating for a closed charge contactor rides on the
-/// [`AlarmGrade`](probe_robot::AlarmGrade) path alone. Neither the
-/// envelope (`PowerEnvelope` does not read contactor state) nor the
-/// `HealthDemand` axes (`HealthDemand::from_signals` does not read
-/// contactor state either) should see any effect. How the envelope then
-/// stops the robot is covered by `envelope_full_stop_freezes_navigation`
-/// and `envelope_does_not_delay_emergency_stop` in
-/// [`probe_robot::runtime`](probe_robot::runtime).
+/// The battery is fully healthy here: the `HealthDemand` axes
+/// (`HealthDemand::from_signals` does not read contactor state) must see
+/// no effect. A contactor the charge sequence closed holds the robot still
+/// without the alarm; the safety thread's own tests cover that. See ADR-079.
 #[test]
 fn scenario_charge_contactor_closed_forces_emergency() {
     let rig = SafetyTestRig::spawn();
@@ -400,11 +395,10 @@ fn scenario_charge_contactor_closed_forces_emergency() {
         HealthDemand::NONE,
         "interlock is an AlarmGrade concern only — every demand axis must stay clean",
     );
-    let env = rig.handle().motion_envelope();
-    assert!(
-        (env.velocity_factor - 1.0).abs() < 1e-6,
-        "PowerEnvelope does not read contactor state — factor must stay nominal, got {}",
-        env.velocity_factor,
+    assert_eq!(
+        rig.handle().motion_envelope(),
+        probe_robot::MotionEnvelope::FULL_STOP,
+        "a coupled robot is held still",
     );
 }
 

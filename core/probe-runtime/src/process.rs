@@ -737,6 +737,19 @@ impl RobotProcess {
         }
     }
 
+    /// The charge sequence's end of the robot's charge contactor. The contactor bank
+    /// carries the request out; without one, nothing closes.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] once the safety thread is gone.
+    pub fn charge_contactor(
+        &self,
+    ) -> Result<crate::contactor_binding::ChargeContactor, RuntimeError> {
+        Ok(crate::contactor_binding::ChargeContactor::new(
+            self.safety_inputs()?,
+        ))
+    }
+
     fn safety_inputs(
         &self,
     ) -> Result<std::sync::Arc<crate::safety_thread::SafetyInputs>, RuntimeError> {
