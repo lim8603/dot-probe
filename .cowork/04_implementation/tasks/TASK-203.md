@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#268) — S0 · S1 Done · S2 앞부분 Done(#268 `3d4c5945` · 신고 → InitRobot → 인계됨 · D4 빠른 길) · S3 걸쇠 Done · 리뷰 003 R1 ~ R6 Done(`ff2b3025`)** · 다음 = TASK-202 S3(url) → S2 뒷부분(투입 판정) · ADR-088 Accepted(Master 「이런 체계가 갖춰져 있다는게 중요하고 … 권고대로 처리」) |
+| 상태 | **In Progress (#271) — S0 · S1 Done · S2 앞부분 Done(#268 `3d4c5945` · 신고 → InitRobot → 인계됨 · D4 빠른 길) · S3 Done(걸쇠 #267 · D5 멈춤 다시 맞추기 #271 `c83f9623`) · 리뷰 003 R1 ~ R6 Done(`ff2b3025`)** · TASK-202 S3(url) Done #271 · 다음 = S2 뒷부분(투입 판정 — 충전 계약 ① 뒤 · Master #271 순서) · ADR-088 Accepted(Master 「이런 체계가 갖춰져 있다는게 중요하고 … 권고대로 처리」) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |

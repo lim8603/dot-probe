@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-09 (#268) |
-| 참조 세션 로그 | session_2026-10-09_005.md (#268) · session_2026-10-09_004.md (#267) · session_2026-10-09_002.md (#265) · Pulse = session_2026-10-09_006.md (#269) |
+| 마지막 갱신일 | 2026-10-09 (#271) |
+| 참조 세션 로그 | session_2026-10-09_008.md (#271) · session_2026-10-09_005.md (#268) · session_2026-10-09_004.md (#267) · Pulse = session_2026-10-09_007.md (#270) |
 
 ---
 
@@ -22,10 +22,10 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 Done · **N4 Done(#261 실패 처분 · Pulse 개발 스택 확인)** | 디자인 36 구현 · N2 게이트 · N5(Pulse) · N6 VDA |
+| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 Done · **N4 Done(#261 실패 처분 · Pulse 개발 스택 확인)** | **다음 = D11 충전 계약 ① + ②-a**(#271 Master 순서) · 디자인 36 구현 · N2 게이트 · N5(Pulse) · N6 VDA |
 | TASK-201 | 로봇 ↔ 운반물 참조 (ADR-086) | Planned (#261) — 설계 · ADR Accepted | 없음 — S1 부터(업무 선정 대기) |
-| TASK-203 | 관제 ↔ 로봇 인계 체계 (ADR-088) | In Progress (#268) — S0 · S1 · S2 앞부분 · S3 걸쇠 · 리뷰 003 Done | 없음 — **다음 = TASK-202 S3 뒤 S2 뒷부분 투입 판정** · 로봇 쪽 = Pulse(관제 링크 merge `f1b82493`) |
-| TASK-202 | 관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087) | In Progress (#268) — S1 Done · S2 = TASK-203 S1 | **다음 = S3 로봇용 mTLS 리스너**(시작 재료 = TASK-202.md §S3) · S4 · 로봇 쪽 = Pulse |
+| TASK-203 | 관제 ↔ 로봇 인계 체계 (ADR-088) | In Progress (#271) — S0 · S1 · S3 Done(걸쇠 · D5 멈춤 다시 맞추기) · S2 앞부분 · 리뷰 003 Done | 없음 — **다음 = S2 뒷부분 투입 판정**(충전 계약 ① 뒤) · 로봇 쪽 = Pulse |
+| TASK-202 | 관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087) | In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1 | 없음 — **다음 = S4 관제 판단** · 로봇 쪽 받기 = Pulse |
 | TASK-134 · 135 | 교통 막힘 (RSK-013) | Planned — 보류 (#233 Master) | 관제 정책 논의(마일스톤 후보) · 일정에서 자리 확인 뒤 재논의 |
 | TASK-142 | VDA5050 3.0 어댑터 실기능 | Planned | #233 방향 = 3.0 이상만 · rumqttd 그대로 · 타사 로봇은 로봇 곁 중계 쪽으로 고민 · 기본 토픽형 `/tenants/{로봇}/{topic}` |
 | TASK-197 | 에이전트 = 수행자 · 표준 동작 · 얼림 (ADR-083) | In Progress (#230) — A0 `Exec` · A1 옛 주 DB 판정 → 감시자 Done(드릴 34/34 #230) | TASK-193 §22 · M5 · R9 뒤 A2 · A2-w · A3(T4 전) · A4 · A5 |
@@ -49,7 +49,7 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#268 마감)** — ⓪ 시작 점검(REQ-049 · REQ-051 보고서 · 미푸시 · Windows `docker info`) → ① **TASK-202 S3 로봇용 mTLS 리스너**(TASK-202.md §S3 「시작 재료 (#268)」) → ② TASK-203 S2 뒷부분 투입 판정 → ③ ADR-089 D6 앞부분 → ④ D5. 리눅스 게이트 = RT PC(`/data/build/gate-run.sh` · 11 분). 다음 메인 = #270. Pulse 에 넘길 것 넷 = 세션 로그 #268.
+- **다음 세션(#271 마감)** — ⓪ 시작 점검(REQ-052 · REQ-053 보고서 · 미푸시 · Windows `docker info`) → ① **ADR-085 D11 충전 계약 ① + ②-a**(project_state §다음 시작점 — `executor` 해석은 착수 때 Master 확인 · B109 배터리 교체를 막지 않는지 먼저) → ② TASK-203 S2 뒷부분 투입 판정 → ③ ②-b 편집기 · 도움말 → ADR-089 D6 앞부분 · D5
 - 디자인 회신 대기 = **없음**(36 의 C4 한 줄 반입 #261) · 구현 몫 = 31 · 32 · 33 · 36 · 🧭 열셋 · 🧭 가상 주문(34 · 35 = 구현 완료 · 이관 대기).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
@@ -62,7 +62,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-09_008.md](session_logs/session_2026-10-09_008.md) (#271) — TASK-202 S3 로봇용 mTLS 리스너 · 안 B(ADR-085 §#271 거절된 취소) · ADR-088 D5 교통 멈춤 다시 맞추기 · Pulse merge · 리뷰 004 반입 · REQ-052 · 053 · B109
 - [session_2026-10-09_005.md](session_logs/session_2026-10-09_005.md) (#268) — Pulse merge 둘 · ADR-085 D11 · TASK-203 S2 앞부분 · 리뷰 003 R1 ~ R6 · RT PC 리눅스 게이트(Docker · 유선 IP)
 - [session_2026-10-09_004.md](session_logs/session_2026-10-09_004.md) (#267) — 대역 해석 · 끝난 태스크 재결속 · 관제 비상정지 걸쇠 · Pulse merge · ADR-089 D1(포트 자세 · 오프셋) · TASK-203 S1 인계 계약 · 리뷰 002 R4 ~ R7
-- [session_2026-10-09_002.md](session_logs/session_2026-10-09_002.md) (#265) — 0059 · TASK-202 S1 · 리뷰 2026-10-09 001 · ADR-070 Am.4 · 접속 동기화 조사 → ADR-088 · TASK-203 S0 · Pulse merge · REQ-047 · 048 · ADR-089
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
