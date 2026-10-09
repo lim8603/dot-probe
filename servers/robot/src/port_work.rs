@@ -1,0 +1,465 @@
+//! The robot's work at an equipment port: the handshake executor driven by the
+//! robot's own PIO module, drive and transfer device.
+//!
+//! [`PortWork`] is the whole decision, one cycle at a time and with no I/O: it
+//! takes what the robot senses ([`Sensed`]) and says what the robot should do
+//! ([`Commands`]). [`run`] carries that out against a running robot process every
+//! [`CYCLE_MS`]. A simulated robot and a real one differ only in the devices
+//! behind the process.
+//!
+//! # What the executor's orders become
+//!
+//! - **Drive into the dock** is a path to the port's docking pose; **back to the
+//!   contact node** is a path to where the robot stood when the handshake began,
+//!   since a handshake begins at the contact node and the dispatch names that node
+//!   by id only. A drive is done when the runtime reports the path completed, and
+//!   a docking is judged against the docking tolerance there. A path the runtime
+//!   never takes up, or drops without completing, is a drive the robot could not
+//!   carry out.
+//! - **Run the transfer device** starts the conveyor the way the payload goes:
+//!   forward to take it, in reverse to hand it over. The conveyor stops itself at
+//!   its goal; a conveyor that stops anywhere else, or faults, failed the transfer.
+//!
+//! See ADR-085.
+
+use probe_device::PioSample;
+use probe_fleet_interface::equipment::{
+    DockTolerance, EquipmentStep, HandshakeFailure, TransferDirection,
+};
+use probe_handshake::{
+    ActionFailure, DriveTo, Event, Executor, Inputs, Progress, Report, TransferCommand, dispatch,
+};
+use probe_math::angle::delta_theta;
+use probe_robot::runtime::RuntimeEvent;
+use probe_robot::types::{Pose, Waypoint};
+use probe_robot::{RobotFaultState, RobotRunState};
+use probe_runtime::AsyncHandle;
+use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentRuntimeHandle};
+use probe_runtime::control_runtime::RuntimeMode;
+use probe_runtime::control_thread::{ControlCommand, DutySample};
+use probe_runtime::pio_binding::{PioCommand, PioHandle, PioHeard};
+use probe_runtime::teleop::AttachmentAction;
+use probe_world::protocol::PinnedProtocol;
+use uuid::Uuid;
+
+/// How often the executor runs, in ms.
+pub const CYCLE_MS: u64 = 20;
+/// A PIO module whose read count stands still this long has fallen silent, in ms.
+pub const PIO_SILENT_MS: u64 = probe_runtime::process::DEVICE_STALE_MS as u64;
+/// How long the runtime may take to take up a path before the drive counts as
+/// refused, in ms.
+pub const DRIVE_TAKE_UP_MS: u64 = 1_000;
+/// How long the transfer device may take to start before a stopped device counts
+/// as having run, in ms. A run whose sensor already reads its goal never starts.
+pub const TRANSFER_START_MS: u64 = 500;
+
+/// What the robot senses on one cycle.
+#[derive(Debug, Clone, Copy)]
+pub struct Sensed<'a> {
+    /// Monotonic time, in ms.
+    pub now_ms: u64,
+    /// What the PIO module last heard.
+    pub pio: PioHeard,
+    /// The robot's own load sensor, or `None` when the robot has none.
+    pub own_load: Option<bool>,
+    /// Where the robot stands.
+    pub pose: Pose,
+    /// What the robot's runtime is doing.
+    pub duty: DutySample,
+    /// Paths the runtime reported completed since the last cycle.
+    pub completed: &'a [Uuid],
+    /// The transfer device's mode, or `None` when the robot has none.
+    pub transfer_device: Option<RuntimeMode>,
+}
+
+/// What the robot should do after one cycle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Commands {
+    /// The peer and lines for the PIO module.
+    pub pio: PioCommand,
+    /// The payload is moving: the safety thread stops the robot if the PIO link drops.
+    pub transferring: bool,
+    /// The payload was moving when the handshake failed: raise the emergency.
+    pub transfer_fault: bool,
+    /// A path to start.
+    pub navigate: Option<(Uuid, Vec<Waypoint>)>,
+    /// Stop the path in progress: no drive is ordered any more.
+    pub cancel_navigation: bool,
+    /// A command for the transfer device.
+    pub transfer: Option<AttachmentCommand>,
+    /// The handshake is over: done, or failed as the Fleet reads it.
+    pub finished: Option<Result<(), HandshakeFailure>>,
+}
+
+/// A drive order being carried out.
+#[derive(Debug, Clone, Copy)]
+struct Drive {
+    order: u32,
+    to: DriveTo,
+    path: Uuid,
+    since: u64,
+    /// The runtime has taken the path up.
+    taken_up: bool,
+    progress: Progress,
+}
+
+/// A transfer order being carried out.
+#[derive(Debug, Clone, Copy)]
+struct Transfer {
+    order: u32,
+    command: TransferCommand,
+    since: u64,
+    started: bool,
+    progress: Progress,
+}
+
+/// One handshake at one port. See the module documentation.
+#[derive(Debug)]
+pub struct PortWork {
+    executor: Executor,
+    protocol: PinnedProtocol,
+    receive: bool,
+    dock: Pose,
+    contact: Pose,
+    tolerance: Option<DockTolerance>,
+    drive: Option<Drive>,
+    transfer: Option<Transfer>,
+    /// The PIO module's read count and when it last moved.
+    reads: (u64, u64),
+    events: Vec<Event>,
+}
+
+impl PortWork {
+    /// The handshake `step` asks for, begun at `now_ms` with the robot standing at
+    /// `at`, the contact node; `None` when the robot runs none at the port. The
+    /// port's docking tolerance wins over `model_tolerance`, the robot model's; with
+    /// neither, a docking is not judged.
+    ///
+    /// # Errors
+    /// Why the protocol cannot run, for the robot to refuse the task with before
+    /// anything has moved.
+    pub fn start(
+        step: &EquipmentStep,
+        at: Pose,
+        model_tolerance: Option<DockTolerance>,
+        now_ms: u64,
+    ) -> Result<Option<Self>, String> {
+        let plan = match dispatch::plan_for(step) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => return Ok(None),
+            Err(e) => return Err(format!("equipment.protocol: {e}")),
+        };
+        let Some(protocol) = step.protocol.clone() else {
+            return Ok(None);
+        };
+        let executor =
+            Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
+        Ok(Some(Self {
+            executor,
+            protocol,
+            receive: step.direction == TransferDirection::Receive,
+            dock: Pose {
+                x: step.dock_pose.x,
+                y: step.dock_pose.y,
+                theta: step.dock_pose.theta,
+            },
+            contact: at,
+            tolerance: step.dock_tolerance.or(model_tolerance),
+            drive: None,
+            transfer: None,
+            reads: (0, now_ms),
+            events: Vec::new(),
+        }))
+    }
+
+    /// Runs one cycle. See the module documentation.
+    pub fn cycle(&mut self, sensed: &Sensed<'_>) -> Commands {
+        let now = sensed.now_ms;
+        self.watch_drive(sensed);
+        self.watch_transfer(sensed);
+        let inputs = Inputs {
+            now_ms: now,
+            pio: self.pio(sensed.pio, now),
+            own_load: sensed.own_load,
+            drive: self.drive.map(|d| Report {
+                id: d.order,
+                progress: d.progress,
+            }),
+            transfer: self.transfer.map(|t| Report {
+                id: t.order,
+                progress: t.progress,
+            }),
+            emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
+        };
+        self.events.clear();
+        let out = self.executor.step(&inputs, &mut self.events);
+
+        let mut commands = Commands {
+            pio: PioCommand {
+                peer: out.peer,
+                lines: out.lines,
+            },
+            transferring: out.transferring,
+            transfer_fault: false,
+            navigate: None,
+            cancel_navigation: false,
+            transfer: None,
+            finished: None,
+        };
+        match out.drive {
+            Some(order) if self.drive.is_none_or(|d| d.order != order.id) => {
+                let path = Uuid::new_v4();
+                let goal = match order.kind {
+                    DriveTo::Dock => self.dock,
+                    DriveTo::ContactNode => self.contact,
+                };
+                self.drive = Some(Drive {
+                    order: order.id,
+                    to: order.kind,
+                    path,
+                    since: now,
+                    taken_up: false,
+                    progress: Progress::Running,
+                });
+                commands.navigate = Some((
+                    path,
+                    vec![Waypoint {
+                        x: goal.x,
+                        y: goal.y,
+                        theta: Some(goal.theta),
+                    }],
+                ));
+            }
+            Some(_) => {}
+            None => {
+                if let Some(drive) = self.drive.take() {
+                    commands.cancel_navigation = sensed.duty.task == Some(drive.path);
+                }
+            }
+        }
+        if let Some(order) = out.transfer
+            && self.transfer.is_none_or(|t| t.order != order.id)
+        {
+            let run = order.kind == TransferCommand::Run;
+            self.transfer = Some(Transfer {
+                order: order.id,
+                command: order.kind,
+                since: now,
+                started: false,
+                progress: if run {
+                    Progress::Running
+                } else {
+                    Progress::Done
+                },
+            });
+            commands.transfer = Some(if !run {
+                AttachmentCommand::Cancel
+            } else if self.receive {
+                AttachmentCommand::Action(AttachmentAction::ConveyorForward)
+            } else {
+                AttachmentCommand::Action(AttachmentAction::ConveyorReverse)
+            });
+        }
+        for event in &self.events {
+            match event {
+                Event::TransferFault(_) => commands.transfer_fault = true,
+                Event::Finished(result) => {
+                    commands.finished =
+                        Some(result.map_err(|failure| dispatch::report(&failure, &self.protocol)));
+                }
+                Event::StepEntered(_) | Event::Retrying { .. } => {}
+            }
+        }
+        commands
+    }
+
+    /// The drive in progress could not be handed to the runtime.
+    pub fn drive_refused(&mut self) {
+        if let Some(drive) = &mut self.drive {
+            drive.progress = Progress::Failed(ActionFailure::Blocked);
+        }
+    }
+
+    /// The transfer order could not be handed to the transfer device.
+    pub fn transfer_refused(&mut self) {
+        if let Some(transfer) = &mut self.transfer {
+            transfer.progress = Progress::Failed(ActionFailure::Blocked);
+        }
+    }
+
+    /// The module's sample, or `None` once it has fallen silent or refused the peer.
+    fn pio(&mut self, heard: PioHeard, now: u64) -> Option<PioSample> {
+        if heard.reads != self.reads.0 {
+            self.reads = (heard.reads, now);
+        }
+        let silent = now.saturating_sub(self.reads.1) >= PIO_SILENT_MS;
+        if heard.refused || silent {
+            None
+        } else {
+            heard.sample
+        }
+    }
+
+    fn watch_drive(&mut self, sensed: &Sensed<'_>) {
+        let Some(drive) = &mut self.drive else {
+            return;
+        };
+        if drive.progress != Progress::Running {
+            return;
+        }
+        let goal = match drive.to {
+            DriveTo::Dock => self.dock,
+            DriveTo::ContactNode => self.contact,
+        };
+        let completed = sensed.completed.contains(&drive.path);
+        if sensed.duty.task == Some(drive.path) {
+            drive.taken_up = true;
+        }
+        drive.progress = if completed
+            // The completion was missed, but the robot rests where the path ended.
+            || (drive.taken_up
+                && sensed.duty.task != Some(drive.path)
+                && sensed.duty.run == RobotRunState::Idle
+                && within(sensed.pose, goal, self.tolerance))
+        {
+            if drive.to == DriveTo::Dock && !within(sensed.pose, goal, self.tolerance) {
+                Progress::Failed(ActionFailure::PoseTolerance)
+            } else {
+                Progress::Done
+            }
+        } else if (drive.taken_up && sensed.duty.task != Some(drive.path))
+            || (!drive.taken_up && sensed.now_ms.saturating_sub(drive.since) >= DRIVE_TAKE_UP_MS)
+        {
+            // Dropped without completing, or never taken up.
+            Progress::Failed(ActionFailure::Blocked)
+        } else {
+            Progress::Running
+        };
+    }
+
+    fn watch_transfer(&mut self, sensed: &Sensed<'_>) {
+        let Some(transfer) = &mut self.transfer else {
+            return;
+        };
+        if transfer.command != TransferCommand::Run || transfer.progress != Progress::Running {
+            return;
+        }
+        let Some(mode) = sensed.transfer_device else {
+            transfer.progress = Progress::Failed(ActionFailure::Blocked);
+            return;
+        };
+        if mode == RuntimeMode::Active {
+            transfer.started = true;
+            return;
+        }
+        let stopped = matches!(mode, RuntimeMode::Idle | RuntimeMode::Holding);
+        if !stopped {
+            transfer.progress = Progress::Failed(ActionFailure::Blocked);
+            return;
+        }
+        if !transfer.started && sensed.now_ms.saturating_sub(transfer.since) < TRANSFER_START_MS {
+            return;
+        }
+        let at_goal = sensed.own_load.is_none_or(|loaded| loaded == self.receive);
+        transfer.progress = if at_goal {
+            Progress::Done
+        } else {
+            Progress::Failed(ActionFailure::Blocked)
+        };
+    }
+}
+
+/// Whether `pose` stands at `goal` within `tolerance`; anywhere does without one.
+fn within(pose: Pose, goal: Pose, tolerance: Option<DockTolerance>) -> bool {
+    tolerance.is_none_or(|t| {
+        (pose.x - goal.x).hypot(pose.y - goal.y) <= t.position_m
+            && delta_theta(pose.theta, goal.theta).abs() <= t.heading_rad
+    })
+}
+
+/// The robot process's ends that a handshake drives.
+pub struct Robot<'a> {
+    /// The control side: paths, motion and duty.
+    pub control: &'a AsyncHandle,
+    /// The PIO module.
+    pub pio: &'a mut PioHandle,
+    /// The transfer device, if the robot has one.
+    pub transfer: Option<&'a AttachmentRuntimeHandle>,
+}
+
+/// Runs the handshake `step` asks for on `robot`, from where the robot stands now,
+/// to its end. Returns `Ok(None)` when the robot runs no handshake at the port.
+///
+/// A failure that leaves the robot halted for people, such as one while the payload
+/// moved, returns with the PIO lines and the payload marked moving exactly as the
+/// last cycle left them; whoever clears the robot lowers them.
+///
+/// # Errors
+/// Why the protocol cannot run; nothing has moved then.
+pub async fn run(
+    robot: Robot<'_>,
+    step: &EquipmentStep,
+    model_tolerance: Option<DockTolerance>,
+) -> Result<Option<Result<(), HandshakeFailure>>, String> {
+    let started = tokio::time::Instant::now();
+    let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let at = robot.control.motion_rx.borrow().pose;
+    let Some(mut work) = PortWork::start(step, at, model_tolerance, now_ms())? else {
+        return Ok(None);
+    };
+    let mut events = robot.control.subscribe_events();
+    let mut completed = Vec::new();
+    let mut ticker = tokio::time::interval(std::time::Duration::from_millis(CYCLE_MS));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        completed.clear();
+        loop {
+            match events.try_recv() {
+                Ok(RuntimeEvent::NavigationCompleted { task_id }) => completed.push(task_id),
+                Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => break,
+            }
+        }
+        let sensed = Sensed {
+            now_ms: now_ms(),
+            pio: robot.pio.heard(),
+            own_load: robot.transfer.map(|t| t.snapshot().loaded),
+            pose: robot.control.motion_rx.borrow().pose,
+            duty: *robot.control.duty_rx.borrow(),
+            completed: &completed,
+            transfer_device: robot.transfer.map(AttachmentRuntimeHandle::mode),
+        };
+        let commands = work.cycle(&sensed);
+        robot.pio.command(commands.pio);
+        robot.pio.set_transferring(commands.transferring);
+        if commands.transfer_fault {
+            robot.pio.report_transfer_fault();
+        }
+        if let Some((task_id, waypoints)) = commands.navigate
+            && robot
+                .control
+                .send(ControlCommand::StartNavigation { task_id, waypoints })
+                .await
+                .is_err()
+        {
+            work.drive_refused();
+        }
+        if commands.cancel_navigation {
+            // A closed channel means the runtime is gone, and the path with it.
+            let _ = robot.control.send(ControlCommand::CancelTask).await;
+        }
+        if let Some(command) = commands.transfer {
+            match robot.transfer {
+                Some(device) if device.send(command).is_ok() => {}
+                _ => work.transfer_refused(),
+            }
+        }
+        if let Some(result) = commands.finished {
+            return Ok(Some(result));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

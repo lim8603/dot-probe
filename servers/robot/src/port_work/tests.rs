@@ -1,0 +1,374 @@
+//! Whole handshakes through [`PortWork`] on a simulated robot: the robot's PIO
+//! module talks to the world's equipment, a path takes a few cycles, and the
+//! conveyor moves the payload in four, crossing halfway.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use probe_device::{Connectable, DeviceDriver, PioCapability, PioPort};
+use probe_device_pio_virtual::VirtualPio;
+use probe_device_pio_virtual::world::{EquipmentWorld, PortSpec, WorldPio};
+use probe_fleet_interface::equipment::{
+    DockPose, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
+    TransferDirection, TransferPhase,
+};
+use probe_handshake::Scenario;
+use probe_robot::RobotRunState;
+use probe_robot::types::Pose;
+use probe_runtime::attachment_runtime::AttachmentCommand;
+use probe_runtime::control_runtime::RuntimeMode;
+use probe_runtime::control_thread::DutySample;
+use probe_runtime::pio_binding::PioHeard;
+use probe_runtime::teleop::AttachmentAction;
+use probe_world::protocol::{PinnedProtocol, ProtocolBody};
+use uuid::Uuid;
+
+use super::{CYCLE_MS, PortWork, Sensed};
+
+/// Longer than any standard protocol's run, retries and all.
+const GIVE_UP_MS: u64 = 600_000;
+const CONTACT: Pose = Pose {
+    x: 0.0,
+    y: 0.0,
+    theta: 0.0,
+};
+const DOCK: DockPose = DockPose {
+    x: 1.5,
+    y: 0.0,
+    theta: 0.0,
+};
+const TIGHT: DockTolerance = DockTolerance {
+    position_m: 0.01,
+    heading_rad: 0.02,
+};
+
+/// Transfer, load and bidirectional, as seeded.
+fn seeded_bodies() -> [ProtocolBody; 3] {
+    const SEED: &str =
+        include_str!("../../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
+    let bodies: Vec<ProtocolBody> = SEED
+        .split("$j$")
+        .skip(1)
+        .step_by(2)
+        .map(|json| serde_json::from_str(json).unwrap())
+        .collect();
+    bodies.try_into().unwrap()
+}
+
+fn port(body: ProtocolBody, material: bool) -> PortSpec {
+    PortSpec {
+        id: "A1".into(),
+        protocol: PinnedProtocol::new("p-1".into(), 2, "RF".into(), false, body),
+        comm_id: Some("STK02A".into()),
+        material,
+    }
+}
+
+fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> EquipmentStep {
+    EquipmentStep {
+        equipment_id: "stocker-1".into(),
+        port: spec.id.clone(),
+        contact_node: "N1".into(),
+        level: None,
+        dock_pose: DOCK,
+        dock_tolerance: Some(TIGHT),
+        direction,
+        protocol: Some(spec.protocol.clone()),
+        comm_id: spec.comm_id.clone(),
+        retries,
+    }
+}
+
+/// A robot around [`PortWork`], with knobs for the ways its own parts fail.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each knob is an independent way a part fails"
+)]
+struct SimRobot {
+    pio: VirtualPio<WorldPio>,
+    reads: u64,
+    pose: Pose,
+    duty: DutySample,
+    loaded: bool,
+    /// The port's material.
+    material: Arc<AtomicBool>,
+    world: Arc<EquipmentWorld>,
+    /// The path in progress: its id, goal and cycles left.
+    path: Option<(Uuid, Pose, u32)>,
+    completed: Vec<Uuid>,
+    /// The conveyor's run: forward or not, and cycles left.
+    conveyor: Option<(bool, u32)>,
+    mode: RuntimeMode,
+    /// Lands this far off the docking pose along x.
+    dock_off_m: f64,
+    /// The runtime never takes a path up.
+    refuses_paths: bool,
+    /// The runtime drops completion events.
+    loses_completions: bool,
+    /// The conveyor stops without the payload moving.
+    conveyor_stalls: bool,
+    /// The equipment falls silent once the conveyor starts.
+    silent_while_moving: bool,
+}
+
+impl SimRobot {
+    fn new(spec: &PortSpec, loaded: bool) -> Self {
+        let world = Arc::new(EquipmentWorld::new([spec.clone()]).unwrap());
+        let mut pio = VirtualPio::new(
+            "pio",
+            PioCapability::IR | PioCapability::RF,
+            2,
+            world.robot(),
+        );
+        pio.connect(Duration::ZERO).unwrap();
+        Self {
+            pio,
+            reads: 0,
+            pose: CONTACT,
+            duty: DutySample {
+                run: RobotRunState::Idle,
+                ..DutySample::START
+            },
+            loaded,
+            material: world.material(&spec.id).unwrap(),
+            world,
+            path: None,
+            completed: Vec::new(),
+            conveyor: None,
+            mode: RuntimeMode::Idle,
+            dock_off_m: 0.0,
+            refuses_paths: false,
+            loses_completions: false,
+            conveyor_stalls: false,
+            silent_while_moving: false,
+        }
+    }
+
+    /// Runs `step` to its end; returns the result and whether the transfer fault was
+    /// raised.
+    fn run(&mut self, step: &EquipmentStep) -> (Result<(), HandshakeFailure>, bool) {
+        let mut now = 0;
+        let mut work = PortWork::start(step, self.pose, None, now)
+            .unwrap()
+            .unwrap();
+        let mut faulted = false;
+        while now < GIVE_UP_MS {
+            self.pio.write().unwrap();
+            self.pio.read().unwrap();
+            self.reads += 1;
+            let sensed = Sensed {
+                now_ms: now,
+                pio: PioHeard {
+                    sample: self.pio.latest_sample(),
+                    reads: self.reads,
+                    refused: false,
+                },
+                own_load: Some(self.loaded),
+                pose: self.pose,
+                duty: self.duty,
+                completed: &self.completed,
+                transfer_device: Some(self.mode),
+            };
+            let commands = work.cycle(&sensed);
+            self.completed.clear();
+            faulted |= commands.transfer_fault;
+            if let Some(result) = commands.finished {
+                return (result, faulted);
+            }
+            self.pio.select_peer(commands.pio.peer).unwrap();
+            self.pio.set_outputs(commands.pio.lines);
+            if let Some((id, waypoints)) = commands.navigate
+                && !self.refuses_paths
+            {
+                let goal = waypoints.last().unwrap();
+                let goal = Pose {
+                    x: goal.x,
+                    y: goal.y,
+                    theta: goal.theta.unwrap(),
+                };
+                self.path = Some((id, goal, 3));
+                self.duty.task = Some(id);
+                self.duty.run = RobotRunState::Navigating;
+            }
+            if commands.cancel_navigation {
+                self.path = None;
+                self.duty.task = None;
+                self.duty.run = RobotRunState::Idle;
+            }
+            match commands.transfer {
+                Some(AttachmentCommand::Action(AttachmentAction::ConveyorForward)) => {
+                    self.conveyor = Some((true, 4));
+                }
+                Some(AttachmentCommand::Action(AttachmentAction::ConveyorReverse)) => {
+                    self.conveyor = Some((false, 4));
+                }
+                Some(AttachmentCommand::Cancel) => self.conveyor = None,
+                Some(other) => panic!("unexpected transfer command {other:?}"),
+                None => {}
+            }
+            self.advance();
+            now += CYCLE_MS;
+        }
+        panic!("the handshake did not end in {GIVE_UP_MS} ms");
+    }
+
+    fn advance(&mut self) {
+        if let Some((id, goal, left)) = self.path {
+            if left == 0 {
+                self.pose = goal;
+                if (goal.x - DOCK.x).abs() < 1e-9 {
+                    self.pose.x += self.dock_off_m;
+                }
+                self.path = None;
+                self.duty.task = None;
+                self.duty.run = RobotRunState::Idle;
+                if !self.loses_completions {
+                    self.completed.push(id);
+                }
+            } else {
+                self.path = Some((id, goal, left - 1));
+            }
+        }
+        self.mode = if self.conveyor.is_some() {
+            RuntimeMode::Active
+        } else {
+            RuntimeMode::Idle
+        };
+        if let Some((forward, left)) = self.conveyor {
+            if self.silent_while_moving {
+                self.world.set_scenario("A1", Scenario::Silent);
+            }
+            if left == 2 && !self.conveyor_stalls && self.loaded != forward {
+                self.loaded = forward;
+                self.material.store(!forward, Ordering::Release);
+            }
+            self.conveyor = left.checked_sub(1).map(|left| (forward, left));
+        }
+    }
+}
+
+#[test]
+fn a_pick_docks_takes_the_payload_and_comes_back_to_the_contact_node() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+
+    let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    assert!(!faulted);
+    assert!(robot.loaded);
+    assert!(!robot.material.load(Ordering::Acquire));
+    assert_eq!(robot.pose, CONTACT);
+}
+
+#[test]
+fn a_drop_at_a_bidirectional_port_hands_the_payload_over() {
+    let [_, _, both] = seeded_bodies();
+    let spec = port(both, false);
+    let mut robot = SimRobot::new(&spec, true);
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Deliver, 0));
+
+    assert_eq!(result, Ok(()));
+    assert!(!robot.loaded);
+    assert!(robot.material.load(Ordering::Acquire));
+}
+
+#[test]
+fn equipment_raising_its_error_at_stage_four_fails_before_the_transfer_with_the_payload_on_it() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.world.set_scenario("A1", Scenario::ErrorAt(4));
+
+    let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, 2));
+
+    let failure = result.unwrap_err();
+    assert_eq!(
+        (
+            failure.phase,
+            failure.stage,
+            failure.cause,
+            failure.payload,
+            failure.retries_used
+        ),
+        (
+            TransferPhase::Before,
+            4,
+            Some(HandshakeCause::Interlock),
+            PayloadHolder::Equipment,
+            0
+        )
+    );
+    assert!(!faulted);
+    assert!(robot.material.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_docking_outside_the_tolerance_backs_out_and_fails_on_the_pose() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.dock_off_m = 0.05;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    let failure = result.unwrap_err();
+    assert_eq!(failure.cause, Some(HandshakeCause::PoseTolerance));
+    assert_eq!(failure.phase, TransferPhase::Before);
+    assert_eq!(robot.pose, CONTACT, "backed out to the contact node");
+}
+
+#[test]
+fn a_path_the_runtime_never_takes_up_fails_as_the_robots_own_action() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.refuses_paths = true;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+}
+
+#[test]
+fn a_missed_completion_still_counts_once_the_robot_rests_at_the_goal() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.loses_completions = true;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    assert!(robot.loaded);
+}
+
+#[test]
+fn a_conveyor_that_stops_short_of_its_goal_fails_the_transfer_as_the_robots_own_action() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.conveyor_stalls = true;
+
+    let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+    assert!(!faulted);
+    assert!(robot.material.load(Ordering::Acquire), "nothing moved");
+}
+
+#[test]
+fn equipment_falling_silent_while_the_payload_moves_raises_the_transfer_fault() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.silent_while_moving = true;
+
+    let (result, faulted) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().phase, TransferPhase::During);
+    assert!(faulted);
+}
