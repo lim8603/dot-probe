@@ -12,7 +12,7 @@ use std::time::Duration;
 use probe_device::PioCapability;
 use probe_device_pio_virtual::VirtualPio;
 use probe_device_pio_virtual::world::{EquipmentWorld, Facing, PortSpec};
-use probe_fleet_interface::equipment::{DockTolerance, EquipmentStep, TransferDirection};
+use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
 use probe_handshake::Scenario;
 use probe_robot::RobotRunState;
 use probe_runtime::RobotProcess;
@@ -21,7 +21,7 @@ use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::pio_binding::PioHandle;
 
 use crate::factory::TransferPeer;
-use crate::port_work::{self, Robot};
+use crate::port_work::{self, DockingModel, Robot};
 
 /// Reads of contact the virtual PIO module needs before a radio peer is heard.
 const PAIRING_READS: u32 = 2;
@@ -104,7 +104,7 @@ impl PortDemo {
     pub async fn run(
         mut self,
         process: &RobotProcess,
-        model_tolerance: Option<DockTolerance>,
+        model: &DockingModel,
     ) -> Result<String, String> {
         process
             .send_command(ControlCommand::Initialize)
@@ -120,7 +120,7 @@ impl PortDemo {
             pio: &mut self.pio,
             transfer: process.attachment_handles().first(),
         };
-        let ended = port_work::run(robot, &self.step, model_tolerance).await?;
+        let ended = port_work::run(robot, &self.step, model).await?;
         let loaded = process
             .attachment_handles()
             .first()

@@ -26,8 +26,9 @@ fn seeded_bodies() -> [ProtocolBody; 3] {
     bodies.try_into().unwrap()
 }
 
-/// The default model with a conveyor, `loaded` or not, in place of its lift, and a
-/// docking tolerance as tight as real equipment asks for.
+/// The default model with a conveyor, `loaded` or not, in place of its lift, at its
+/// front 0.4 m from the body centre, and a docking tolerance as tight as real
+/// equipment asks for.
 fn model(loaded: bool) -> String {
     let (head, _) = MODEL
         .split_once("[attachment]")
@@ -38,6 +39,10 @@ id = \"conveyor-1\"
 type = \"virtual_conveyor\"
 transfer_ms = 400
 loaded = {loaded}
+
+[[transfer_sides]]
+angle_rad = 0.0
+reach_m = 0.4
 
 [docking]
 tolerance_m = 0.005
@@ -52,10 +57,11 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
         port: "A1".into(),
         contact_node: "N1".into(),
         level: None,
+        // The port faces back toward the robot at the origin.
         dock_pose: DockPose {
             x: 1.0,
             y: 0.0,
-            theta: 0.0,
+            theta: std::f64::consts::PI,
         },
         dock_tolerance: None,
         direction,

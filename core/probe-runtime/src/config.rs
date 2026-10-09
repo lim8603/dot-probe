@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use probe_robot::{
     AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, FieldSizing,
-    LegTuning, Situation, SpeedGuard, StartWarningConfig, StopMode,
+    KinematicsModel, LegTuning, Situation, SpeedGuard, StartWarningConfig, StopMode, TransferSide,
 };
 use serde::Deserialize;
 
@@ -62,6 +62,13 @@ pub enum ConfigError {
     /// with another.
     #[error("[precise_drive] {0}")]
     PreciseDrive(&'static str),
+    /// The `[drive]` wheelbase is not a positive, finite number.
+    #[error("[drive] wheelbase_m must be a positive number")]
+    Wheelbase,
+    /// A `[[transfer_sides]]` entry (0-based) has an angle that is not a number or
+    /// a reach that is negative or not a number.
+    #[error("[[transfer_sides]] entry {0}: angle_rad must be a number and reach_m at least 0")]
+    TransferSide(usize),
 }
 
 /// A complete per-model assembly configuration.
@@ -108,6 +115,41 @@ pub struct ModelConfig {
     /// or a value left out, takes the defaults.
     #[serde(default)]
     pub precise_drive: Option<PreciseDriveSection>,
+    /// The drive's kinematics. Absent is a differential drive.
+    #[serde(default)]
+    pub drive: Option<DriveSection>,
+    /// The faces the robot's transfer devices work through, one entry a face.
+    /// None is one device at the front, worked from the body centre.
+    #[serde(default)]
+    pub transfer_sides: Vec<TransferSideSection>,
+}
+
+/// `[drive]`: the kinematics the robot drives with.
+///
+/// ```toml
+/// [drive]
+/// kinematics = "Mecanum"   # Differential | Mecanum | SingleSteer | DoubleSteer
+/// wheelbase_m = 0.6        # default 0.5
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriveSection {
+    pub kinematics: KinematicsModel,
+    pub wheelbase_m: Option<f64>,
+}
+
+/// `[[transfer_sides]]`: one face a transfer device works through. See ADR-089.
+///
+/// ```toml
+/// [[transfer_sides]]
+/// angle_rad = 1.5708   # front 0, left π/2, back π, right −π/2
+/// reach_m = 0.45       # from the body centre to the transfer face
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransferSideSection {
+    pub angle_rad: f64,
+    pub reach_m: f64,
 }
 
 /// `[precise_drive]`: how the robot drives a leg with a held heading: the turn
@@ -391,6 +433,47 @@ impl ModelConfig {
             standstill_ms: ms("standstill_s", section.standstill_s, defaults.standstill_ms)?,
             warning_ms: ms("warning_s", section.warning_s, defaults.warning_ms)?,
         })
+    }
+
+    /// The drive's kinematics and wheelbase (m): `[drive]`, or a differential drive
+    /// with a 0.5 m wheelbase.
+    ///
+    /// # Errors
+    /// [`ConfigError::Wheelbase`] for a wheelbase that is not a positive, finite
+    /// number.
+    pub fn kinematics(&self) -> Result<(KinematicsModel, f64), ConfigError> {
+        const WHEELBASE_M: f64 = 0.5;
+        let Some(drive) = &self.drive else {
+            return Ok((KinematicsModel::Differential, WHEELBASE_M));
+        };
+        match drive.wheelbase_m {
+            None => Ok((drive.kinematics, WHEELBASE_M)),
+            Some(w) if w.is_finite() && w > 0.0 => Ok((drive.kinematics, w)),
+            Some(_) => Err(ConfigError::Wheelbase),
+        }
+    }
+
+    /// The faces the robot's transfer devices work through: `[[transfer_sides]]`,
+    /// in order.
+    ///
+    /// # Errors
+    /// [`ConfigError::TransferSide`] for an entry whose angle is not a number or
+    /// whose reach is negative or not a number.
+    pub fn transfer_sides(&self) -> Result<Vec<TransferSide>, ConfigError> {
+        self.transfer_sides
+            .iter()
+            .enumerate()
+            .map(|(i, side)| {
+                if side.angle_rad.is_finite() && side.reach_m.is_finite() && side.reach_m >= 0.0 {
+                    Ok(TransferSide {
+                        angle_rad: side.angle_rad,
+                        reach_m: side.reach_m,
+                    })
+                } else {
+                    Err(ConfigError::TransferSide(i))
+                }
+            })
+            .collect()
     }
 
     /// How this model drives a leg with a held heading: `[precise_drive]`, the
@@ -867,6 +950,62 @@ tolerance_rad = 0.02
         assert!(matches!(
             model("[docking]\ntolerance_m = 0.01\ntolerance_rad = -1\n"),
             Err(ConfigError::Docking("tolerance_rad"))
+        ));
+    }
+
+    #[test]
+    fn the_drive_and_transfer_sides_come_from_the_model() {
+        let model = |section: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[robot]
+name = \"r\"
+{section}"
+            ))
+            .unwrap()
+        };
+        let plain = model("");
+        assert_eq!(
+            plain.kinematics().unwrap(),
+            (KinematicsModel::Differential, 0.5)
+        );
+        assert_eq!(plain.transfer_sides().unwrap(), []);
+
+        let omni = model(
+            "[drive]
+kinematics = \"Mecanum\"
+wheelbase_m = 0.6
+
+[[transfer_sides]]
+angle_rad = 1.5
+reach_m = 0.45
+
+[[transfer_sides]]
+angle_rad = -1.5
+reach_m = 0.45
+",
+        );
+        assert_eq!(omni.kinematics().unwrap(), (KinematicsModel::Mecanum, 0.6));
+        assert_eq!(
+            omni.transfer_sides().unwrap(),
+            [
+                TransferSide {
+                    angle_rad: 1.5,
+                    reach_m: 0.45,
+                },
+                TransferSide {
+                    angle_rad: -1.5,
+                    reach_m: 0.45,
+                },
+            ]
+        );
+
+        assert!(matches!(
+            model("[drive]\nkinematics = \"Differential\"\nwheelbase_m = 0\n").kinematics(),
+            Err(ConfigError::Wheelbase)
+        ));
+        assert!(matches!(
+            model("[[transfer_sides]]\nangle_rad = 0\nreach_m = -0.1\n").transfer_sides(),
+            Err(ConfigError::TransferSide(0))
         ));
     }
 

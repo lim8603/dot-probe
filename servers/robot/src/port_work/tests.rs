@@ -24,7 +24,7 @@ use probe_runtime::teleop::AttachmentAction;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use uuid::Uuid;
 
-use super::{CYCLE_MS, PortWork, Sensed, undock_goal};
+use super::{CYCLE_MS, DockingModel, PortWork, Sensed, undock_goal};
 
 /// Longer than any standard protocol's run, retries and all.
 const GIVE_UP_MS: u64 = 600_000;
@@ -33,10 +33,11 @@ const CONTACT: Pose = Pose {
     y: 0.0,
     theta: 0.0,
 };
+/// The port, facing the contact node: a robot docks there heading +x.
 const DOCK: DockPose = DockPose {
     x: 1.5,
     y: 0.0,
-    theta: 0.0,
+    theta: std::f64::consts::PI,
 };
 const TIGHT: DockTolerance = DockTolerance {
     position_m: 0.01,
@@ -152,7 +153,7 @@ impl SimRobot {
     /// raised.
     fn run(&mut self, step: &EquipmentStep) -> (Result<(), HandshakeFailure>, bool) {
         let mut now = 0;
-        let mut work = PortWork::start(step, self.pose, None, now)
+        let mut work = PortWork::start(step, self.pose, &DockingModel::default(), now)
             .unwrap()
             .unwrap();
         let mut faulted = false;
@@ -386,9 +387,7 @@ fn the_robot_docks_on_a_fixed_heading_and_backs_out_on_it_without_turning() {
     let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
 
     assert_eq!(result, Ok(()));
-    let held = Attitude::Fixed {
-        heading: DOCK.theta,
-    };
+    let held = Attitude::Fixed { heading: 0.0 };
     assert_eq!(
         robot.legs,
         [
@@ -444,4 +443,42 @@ fn a_robot_backs_out_along_the_docking_axis_or_the_side_it_came_in_from() {
             theta: dock.theta,
         }
     ));
+}
+
+#[test]
+fn a_robot_with_two_sides_docks_with_the_one_that_needs_the_least_turn() {
+    use probe_robot::types::TransferSide;
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    let model = DockingModel {
+        sides: vec![
+            TransferSide {
+                angle_rad: FRAC_PI_2,
+                reach_m: 0.3,
+            },
+            TransferSide {
+                angle_rad: -FRAC_PI_2,
+                reach_m: 0.3,
+            },
+        ],
+        tolerance: None,
+    };
+    let port = Pose {
+        x: 5.0,
+        y: 2.0,
+        theta: PI,
+    };
+    let at = |theta| Pose {
+        x: 4.7,
+        y: 0.0,
+        theta,
+    };
+
+    // Heading about −y: the left side goes against the port.
+    let left = model.docking_pose(port, at(-FRAC_PI_2 + 0.1));
+    assert!((left.theta + FRAC_PI_2).abs() < 1e-9, "{left:?}");
+    // Heading about +y: the right side does.
+    let right = model.docking_pose(port, at(FRAC_PI_2 - 0.1));
+    assert!((right.theta - FRAC_PI_2).abs() < 1e-9, "{right:?}");
+    assert!((right.x - 4.7).abs() < 1e-9 && (right.y - 2.0).abs() < 1e-9);
 }

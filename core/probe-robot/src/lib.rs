@@ -75,6 +75,6 @@ pub use types::{
     AlarmGrade, Attitude, CameraIntrinsics, DepthImage, DoubleSteerMode, DriveMethod, DriveProfile,
     GridMetadata, ImuCapability, ImuData, KinematicsModel, LaserScan2D, Leg, LocalizationStrategy,
     ObstaclePoint, Point3D, PointCloud3D, Pose, RobotVelocity, SafetyFieldStatus, ScanData,
-    ScannerType, SensorHealth, SensorStatus, VelocityCommand, Waypoint, WheelVelocities,
-    traversal_cost,
+    ScannerType, SensorHealth, SensorStatus, TransferSide, VelocityCommand, Waypoint,
+    WheelVelocities, traversal_cost,
 };

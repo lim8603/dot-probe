@@ -178,7 +178,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Mode::PortDemo { step, .. } => Some(std::fs::read_to_string(step)?),
         Mode::Serve | Mode::Demo => None,
     };
-    let dock_tolerance = config.dock_tolerance()?;
+    let docking = probe_robot_server::port_work::DockingModel {
+        sides: config.transfer_sides()?,
+        tolerance: config.dock_tolerance()?,
+    };
 
     let (mut process, alarm_table) = spawn_robot(&config)?;
 
@@ -229,13 +232,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(feature = "virtual")]
     if let Some(port_demo) = port_demo {
-        let ended = port_demo.run(&process, dock_tolerance).await;
+        let ended = port_demo.run(&process, &docking).await;
         process.shutdown().await?;
         println!("[robot-server] port work: {}", ended?);
         return Ok(());
     }
     #[cfg(not(feature = "virtual"))]
-    let _ = dock_tolerance;
+    let _ = docking;
     match peer {
         Some(peer) => serve(process, peer, alarm_table).await,
         None => demo_run(process).await,
@@ -264,7 +267,9 @@ fn spawn_robot(
     // ── 3. Spawn the robot process (RT threads + tokio tasks) ──
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
-    let robot_config = RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
+    let (kinematics, wheelbase) = config.kinematics()?;
+    let robot_config =
+        RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps).with_kinematics(kinematics, wheelbase);
     let alarm_table = config.alarm_table()?;
     let field_sets = config.field_sets()?;
     let start_warning = config.start_warning()?;

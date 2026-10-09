@@ -9,7 +9,11 @@
 //!
 //! # What the executor's orders become
 //!
-//! - **Drive into the dock** is one straight leg to the port's docking pose with
+//! - **Where the robot docks** is worked out here from the port and the robot
+//!   model: the dispatch's docking pose is the port's position and the way it
+//!   faces, and the robot stands with the transfer side that needs the least
+//!   turn against it ([`DockingModel`], ADR-089).
+//! - **Drive into the dock** is one straight leg to that docking pose with
 //!   the docking heading held: the robot turns, if at all, where it stands before
 //!   entering, and ends with the model's precise approach. **Back to the contact
 //!   node** is the same line driven the other way with the heading kept and no
@@ -35,7 +39,7 @@ use probe_handshake::{
 };
 use probe_math::angle::delta_theta;
 use probe_robot::runtime::RuntimeEvent;
-use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
+use probe_robot::types::{Attitude, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{RobotFaultState, RobotRunState};
 use probe_runtime::AsyncHandle;
 use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentRuntimeHandle};
@@ -137,8 +141,8 @@ pub struct PortWork {
 impl PortWork {
     /// The handshake `step` asks for, begun at `now_ms` with the robot standing at
     /// `at`, the contact node; `None` when the robot runs none at the port. The
-    /// port's docking tolerance wins over `model_tolerance`, the robot model's; with
-    /// neither, a docking is not judged.
+    /// port's docking tolerance wins over the robot model's; with neither, a
+    /// docking is not judged.
     ///
     /// # Errors
     /// Why the protocol cannot run, for the robot to refuse the task with before
@@ -146,7 +150,7 @@ impl PortWork {
     pub fn start(
         step: &EquipmentStep,
         at: Pose,
-        model_tolerance: Option<DockTolerance>,
+        model: &DockingModel,
         now_ms: u64,
     ) -> Result<Option<Self>, String> {
         let plan = match dispatch::plan_for(step) {
@@ -159,18 +163,21 @@ impl PortWork {
         };
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        let dock = Pose {
-            x: step.dock_pose.x,
-            y: step.dock_pose.y,
-            theta: step.dock_pose.theta,
-        };
+        let dock = model.docking_pose(
+            Pose {
+                x: step.dock_pose.x,
+                y: step.dock_pose.y,
+                theta: step.dock_pose.theta,
+            },
+            at,
+        );
         Ok(Some(Self {
             executor,
             protocol,
             receive: step.direction == TransferDirection::Receive,
             dock,
             undock: undock_goal(dock, at),
-            tolerance: step.dock_tolerance.or(model_tolerance),
+            tolerance: step.dock_tolerance.or(model.tolerance),
             drive: None,
             transfer: None,
             reads: (0, now_ms),
@@ -386,6 +393,31 @@ impl PortWork {
     }
 }
 
+/// What a robot model brings to a docking. See ADR-089.
+#[derive(Debug, Clone, Default)]
+pub struct DockingModel {
+    /// The faces its transfer devices work through. None is one device at the
+    /// front, worked from the body centre ([`TransferSide::FRONT`]).
+    pub sides: Vec<TransferSide>,
+    /// Its own docking tolerance, where the port sets none.
+    pub tolerance: Option<DockTolerance>,
+}
+
+impl DockingModel {
+    /// Where a robot standing at `at` docks to work the port at `port`, which
+    /// faces `port.theta`: through the side whose docking heading needs the least
+    /// turn from `at`, the turn the robot makes before entering.
+    #[must_use]
+    pub fn docking_pose(&self, port: Pose, at: Pose) -> Pose {
+        let turn = |pose: &Pose| delta_theta(at.theta, pose.theta).abs();
+        self.sides
+            .iter()
+            .map(|side| side.docking_pose(port))
+            .min_by(|a, b| turn(a).total_cmp(&turn(b)))
+            .unwrap_or_else(|| TransferSide::FRONT.docking_pose(port))
+    }
+}
+
 /// Where a robot docked at `dock` backs out to, having begun at `contact`.
 ///
 /// A robot that came in from in front of or behind the dock backs out along the
@@ -441,12 +473,12 @@ pub struct Robot<'a> {
 pub async fn run(
     robot: Robot<'_>,
     step: &EquipmentStep,
-    model_tolerance: Option<DockTolerance>,
+    model: &DockingModel,
 ) -> Result<Option<Result<(), HandshakeFailure>>, String> {
     let started = tokio::time::Instant::now();
     let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let at = robot.control.motion_rx.borrow().pose;
-    let Some(mut work) = PortWork::start(step, at, model_tolerance, now_ms())? else {
+    let Some(mut work) = PortWork::start(step, at, model, now_ms())? else {
         return Ok(None);
     };
     let mut events = robot.control.subscribe_events();

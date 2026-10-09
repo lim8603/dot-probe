@@ -663,7 +663,9 @@ situations = ["forward"]
 
         let mut caps = Capabilities::new();
         caps.add(capability::NAVIGATION);
-        let robot = probe_robot::runtime::RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps);
+        let (kinematics, wheelbase) = config.kinematics().unwrap();
+        let robot = probe_robot::runtime::RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps)
+            .with_kinematics(kinematics, wheelbase);
         let mut process_config = probe_runtime::RobotProcessConfig::new(robot);
         if takes_battery_from_device(config) {
             process_config = process_config.with_battery_from_device();
