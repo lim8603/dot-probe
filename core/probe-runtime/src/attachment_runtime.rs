@@ -530,6 +530,17 @@ impl AttachmentRuntimeHandle {
         self.snapshot.clone()
     }
 
+    /// The ends a task that outlives a borrow of this handle drives the runtime
+    /// by: its mode, its snapshot and its commands.
+    #[must_use]
+    pub fn ends(&self) -> AttachmentEnds {
+        AttachmentEnds {
+            mode: self.mode.clone(),
+            snapshot: self.snapshot.clone(),
+            command_tx: self.command_tx.clone(),
+        }
+    }
+
     /// Heartbeat counter, advanced once per cycle.
     #[must_use]
     pub fn heartbeat(&self) -> &Heartbeat {
@@ -561,6 +572,39 @@ impl AttachmentRuntimeHandle {
         } else {
             Ok(())
         }
+    }
+}
+
+/// An attachment runtime's mode, snapshot and commands, cloneable: see
+/// [`AttachmentRuntimeHandle::ends`].
+#[derive(Debug, Clone)]
+pub struct AttachmentEnds {
+    mode: SharedRuntimeMode,
+    snapshot: SharedSnapshot,
+    command_tx: cbc::Sender<AttachmentCommand>,
+}
+
+impl AttachmentEnds {
+    /// As [`AttachmentRuntimeHandle::mode`].
+    #[must_use]
+    pub fn mode(&self) -> RuntimeMode {
+        self.mode.get()
+    }
+
+    /// As [`AttachmentRuntimeHandle::snapshot`].
+    #[must_use]
+    pub fn snapshot(&self) -> AttachmentSnapshot {
+        self.snapshot.get()
+    }
+
+    /// As [`AttachmentRuntimeHandle::send`].
+    ///
+    /// # Errors
+    /// [`RuntimeError::ChannelClosed`] once the runtime task has stopped.
+    pub fn send(&self, cmd: AttachmentCommand) -> Result<(), RuntimeError> {
+        self.command_tx
+            .try_send(cmd)
+            .map_err(|_| RuntimeError::ChannelClosed("attachment-command".into()))
     }
 }
 
