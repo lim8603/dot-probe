@@ -121,6 +121,25 @@ fn a_pick_ends_with_the_payload_on_the_robot_back_at_the_contact_node() {
 }
 
 #[test]
+fn an_infrared_port_is_worked_by_facing_it_with_no_address() {
+    let [transfer, _, _] = seeded_bodies();
+    let mut step = step(transfer, TransferDirection::Receive);
+    let rf = step.protocol.take().unwrap();
+    step.protocol = Some(PinnedProtocol::new(
+        rf.id.clone(),
+        rf.version,
+        "IR".into(),
+        false,
+        rf.body.clone(),
+    ));
+    step.comm_id = None;
+
+    let ended = port_demo("infrared", false, &step, "normal");
+
+    assert!(ended.starts_with("done; loaded=Some(true)"), "{ended}");
+}
+
+#[test]
 fn a_drop_ends_with_the_payload_handed_over() {
     let [_, load, _] = seeded_bodies();
     let ended = port_demo(
