@@ -426,6 +426,8 @@ async fn serve(
             motion: process.async_handle.motion_rx.clone(),
             duty: process.async_handle.duty_rx.clone(),
             alarms: process.async_handle.alarms_rx.clone(),
+            events: process.async_handle.subscribe_events(),
+            control: process.async_handle.sender(),
             transfer: process
                 .attachment_handles()
                 .first()

@@ -1,6 +1,7 @@
 //! The real `robot-serve` binary, given a robot id and a broker, links to its
 //! fleet: the fleet's own conduit adapter hears it announce this boot, reads its
-//! state as it is, and sees the handover of this boot taken.
+//! state as it is, sees the handover of this boot taken, gives it work, holds it
+//! and stops it.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -10,8 +11,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::types::Capabilities;
-use probe_fleet_interface::{FleetInterfacePort, InitRobot, RobotStateUpdated};
+use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
+use probe_fleet_interface::{FleetInterfacePort, InitRobot, RobotFaultState, RobotStateUpdated};
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, MqttConduitAdapter};
 use uuid::Uuid;
 
@@ -95,7 +96,7 @@ fn await_state(
 }
 
 #[test]
-fn robot_serve_announces_reports_and_takes_its_handover() {
+fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
     let port = broker();
     let robot_id = Uuid::new_v4();
     let mut robot = Robot(
@@ -135,6 +136,15 @@ fn robot_serve_announces_reports_and_takes_its_handover() {
     assert!(state.handover.utc_offset_s.is_some());
     assert!(state.handover.layout_active.is_some(), "reported, if empty");
 
+    let first = TaskSpec::new(Uuid::new_v4(), "navigate");
+    assert_eq!(
+        fleet.dispatch(&first).unwrap(),
+        AdapterAck::Rejected {
+            reason: "no_handover".into()
+        },
+        "no work before the handover"
+    );
+
     let _ = fleet.init(&InitRobot {
         robot_id,
         boot_id: boot.clone(),
@@ -150,5 +160,40 @@ fn robot_serve_announces_reports_and_takes_its_handover() {
     });
     await_state(&states, &mut robot, "with this boot handed over", |s| {
         s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
+    });
+
+    // A task that starts where the robot stands is done at once.
+    let here = TaskSpec::new(Uuid::new_v4(), "navigate");
+    assert_eq!(fleet.dispatch(&here).unwrap(), AdapterAck::Accepted);
+    let done = await_state(&states, &mut robot, "with the task done", |s| {
+        s.completed_tasks.contains(&here.task_id)
+    });
+    assert_eq!(done.executing_task, None);
+
+    assert_eq!(
+        fleet.interrupt(&Interrupt::Pause).unwrap(),
+        AdapterAck::Accepted
+    );
+    await_state(&states, &mut robot, "held", |s| s.paused);
+    assert_eq!(
+        fleet.interrupt(&Interrupt::Resume).unwrap(),
+        AdapterAck::Accepted
+    );
+    await_state(&states, &mut robot, "let go", |s| !s.paused);
+    assert_eq!(
+        fleet
+            .interrupt(&Interrupt::CancelTask {
+                task_id: Uuid::new_v4()
+            })
+            .unwrap(),
+        AdapterAck::Accepted,
+        "a task the robot is not on is gone already"
+    );
+    assert_eq!(
+        fleet.interrupt(&Interrupt::EmergencyStop).unwrap(),
+        AdapterAck::Accepted
+    );
+    await_state(&states, &mut robot, "stopped", |s| {
+        s.fault == RobotFaultState::EmergencyStop
     });
 }

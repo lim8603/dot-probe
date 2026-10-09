@@ -1,8 +1,10 @@
 //! The robot's link to its fleet over conduit: what the robot announces about
-//! itself, what its state frame reports, and the handover it takes.
+//! itself, what its state frame reports, the handover it takes, and the work and
+//! interrupts the fleet sends it.
 //!
 //! [`Link`] holds the decisions and does no I/O, so a test drives it with plain
-//! messages; [`mqtt`] carries them over the fleet's broker.
+//! messages; [`mqtt`] carries them over the fleet's broker and carries the work
+//! out on the robot.
 //!
 //! On every connection the robot announces this boot and reports its state. The
 //! fleet answers each announcement with the whole handover for the boot it
@@ -13,19 +15,47 @@
 //!
 //! The state frame reports what holds, never a default: a fleet reads a mode,
 //! battery or localization the frame leaves out as automatic, full and found.
+//!
+//! # Work
+//!
+//! A robot whose boot has no handover yet takes no work: a fleet that never
+//! hands over cannot have told it its layout, its emergency stop or its hold.
+//! Work is taken one task at a time. The robot reads the task's route on the
+//! layout switched on and refuses one planned on another layout, on none, or
+//! through a node it lacks (ADR-087). It moves a payload only through its own
+//! handshake, so it refuses equipment work where it runs none, whose protocol
+//! cannot run, or that needs a PIO module it does not carry. A dispatch it already holds,
+//! running or done within the mission, is answered and not taken again: the
+//! fleet offers a task again when its answer came late. A completion rides the
+//! state frame (the task joins the mission's finished ones); any other ending is
+//! also sent on its own, with the dispatch's attempt.
 
 pub mod mqtt;
 
-use probe_fleet_interface::handover::SyncOrder;
-use probe_fleet_interface_conduit::{CONTRACT_VERSION, init_from_pb, load_to_pb, pb, sync_from_pb};
-use probe_robot::types::Pose;
+use probe_device::PioMedium;
+use probe_fleet_interface::LAYOUT_MISMATCH;
+use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
+use probe_fleet_interface::handover::{BundleNotice, ReclaimAction, SyncOrder, SyncScope};
+use probe_fleet_interface::types::capability;
+use probe_fleet_interface_conduit::{
+    CONTRACT_VERSION, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb,
+    sync_from_pb,
+};
+use probe_robot::types::{Pose, Waypoint};
 use probe_robot::{ActiveAlarms, AlarmGrade, AlarmTable, RobotModeState};
 use probe_runtime::control_thread::DutySample;
-use probe_world::BundleRef;
+use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef};
 use uuid::Uuid;
 
 use crate::boot::Boot;
-use crate::layout_store::LayoutStore;
+use crate::layout_store::{LayoutStore, PathRefusal};
+
+/// The ending of a task the fleet cancelled.
+pub const CANCELLED: &str = "cancelled";
+/// The ending of a task an emergency stop from the fleet ended.
+pub const EMERGENCY_STOPPED: &str = "emergency_stop";
+/// Why a robot refuses work before its boot has a handover.
+pub const NO_HANDOVER: &str = "no_handover";
 
 /// Who the robot is to its fleet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,15 +79,88 @@ pub struct Observed<'a> {
     pub load: Option<bool>,
 }
 
+/// What the robot is to do to itself on the fleet's word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RobotOrder {
+    /// Stop the task's work and drop its path.
+    CancelTask,
+    /// Raise the robot's own emergency stop, which a person releases at the
+    /// robot (ADR-079).
+    EmergencyStop,
+    /// Hold still for traffic, or go on.
+    Hold(bool),
+}
+
+/// What a message from the fleet asks the robot to do now.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Orders {
+    /// Carried out in order.
+    pub robot: Vec<RobotOrder>,
+    /// The task the robot ended, to report after the state that no longer names
+    /// it.
+    pub ended: Option<pb::TaskFailed>,
+    /// Layout bundles to fetch and hand to [`Link::receive_layout`].
+    pub fetch: Vec<BundleNotice>,
+}
+
 /// What became of a handover the fleet sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Handover {
-    /// The handover of this boot, now taken.
-    Taken,
+    /// The handover of this boot, now taken, and what it asks of the robot.
+    Taken(Orders),
     /// One for another boot of the robot: an old one, left.
     OtherBoot,
     /// One the robot cannot read, left.
     Unreadable(String),
+}
+
+/// A task the robot took up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    pub task_id: Uuid,
+    /// The path to drive first, read on the layout switched on; empty when the
+    /// robot stands where the task starts.
+    pub path: Vec<Waypoint>,
+    /// The handshake to run at the end of the path: a pick or a drop.
+    pub equipment: Option<EquipmentStep>,
+}
+
+/// The robot's answer to a dispatch.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Dispatch {
+    /// A copy of a task the robot holds: accepted, nothing to take up.
+    Held,
+    /// Taken up.
+    Take(Box<Job>),
+    /// Refused, with why.
+    Refuse(String),
+}
+
+/// The robot's live execution frontier (ADR-051): the task and mission it is on
+/// and the tasks of that mission it finished. Empty strings when idle, as the
+/// wire carries them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Frontier {
+    task: String,
+    mission: String,
+    completed: Vec<String>,
+}
+
+impl Frontier {
+    fn holds(&self, task: &str, mission: &str) -> bool {
+        !task.is_empty()
+            && self.mission == mission
+            && (self.task == task || self.completed.iter().any(|t| t == task))
+    }
+
+    /// Takes up `task` of `mission`: a new mission starts its finished list over.
+    fn take(&mut self, task: String, mission: String) {
+        if self.mission != mission {
+            self.completed.clear();
+        }
+        self.task = task;
+        self.mission = mission;
+    }
 }
 
 /// The robot's side of the conversation with its fleet. See the module
@@ -71,6 +174,13 @@ pub struct Link {
     handover_boot: Option<String>,
     sync_order: SyncOrder,
     layouts: LayoutStore,
+    /// The fleet's layout notices by the bundle they name, to fetch from.
+    notices: Vec<BundleNotice>,
+    /// The hash of the layout update last applied.
+    layout_hash: Option<String>,
+    frontier: Frontier,
+    /// The attempt of the dispatch the robot is on.
+    attempt: u32,
 }
 
 impl Link {
@@ -84,12 +194,22 @@ impl Link {
             handover_boot: None,
             sync_order: SyncOrder::default(),
             layouts: LayoutStore::new(),
+            notices: Vec::new(),
+            layout_hash: None,
+            frontier: Frontier::default(),
+            attempt: 0,
         }
     }
 
     #[must_use]
     pub fn robot_id(&self) -> Uuid {
         self.identity.robot_id
+    }
+
+    /// The task the robot is on, if any.
+    #[must_use]
+    pub fn executing(&self) -> Option<Uuid> {
+        Uuid::parse_str(&self.frontier.task).ok()
     }
 
     /// This boot, announced at `wall_ms` (Unix ms, UTC).
@@ -114,11 +234,11 @@ impl Link {
             x: seen.pose.x,
             y: seen.pose.y,
             theta: seen.pose.theta,
-            executing_task: String::new(),
-            executing_mission: String::new(),
-            completed_tasks: Vec::new(),
+            executing_task: self.frontier.task.clone(),
+            executing_mission: self.frontier.mission.clone(),
+            completed_tasks: self.frontier.completed.clone(),
             alarms: seen.alarms.iter().map(|code| self.alarm(code)).collect(),
-            paused: false,
+            paused: seen.duty.held,
             load: load_to_pb(seen.load).into(),
             boot_id: self.boot.id.to_string(),
             handover_boot_id: self.handover_boot.clone().unwrap_or_default(),
@@ -132,7 +252,8 @@ impl Link {
         }
     }
 
-    /// Takes the fleet's handover when it is for this boot.
+    /// Takes the fleet's handover when it is for this boot: the fleet's emergency
+    /// stop, its hold, its word on the task the robot holds, and its layouts.
     pub fn take_init(&mut self, init: &pb::InitRobot) -> Handover {
         let init = match init_from_pb(init) {
             Ok(init) => init,
@@ -142,23 +263,251 @@ impl Link {
             return Handover::OtherBoot;
         }
         self.sync_order.take_init(&init);
-        self.handover_boot = Some(init.boot_id);
-        Handover::Taken
+        self.handover_boot = Some(init.boot_id.clone());
+        let mut orders = Orders::default();
+        if init.emergency_stop {
+            orders.robot.push(RobotOrder::EmergencyStop);
+            orders.ended = self.abandon(EMERGENCY_STOPPED);
+        }
+        let verdict = init
+            .reclaim
+            .iter()
+            .find(|v| v.task_id.to_string() == self.frontier.task)
+            .map(|v| v.action);
+        match verdict {
+            Some(ReclaimAction::Cancel) if orders.ended.is_none() => {
+                orders.robot.push(RobotOrder::CancelTask);
+                orders.ended = self.abandon(CANCELLED);
+            }
+            // A person decides: the robot stands, its task kept.
+            Some(ReclaimAction::Hold) => orders.robot.push(RobotOrder::Hold(true)),
+            _ => {}
+        }
+        if verdict != Some(ReclaimAction::Hold) {
+            orders.robot.push(RobotOrder::Hold(init.paused));
+        }
+        orders.fetch = self.notice(init.layout_current, init.layout_next);
+        Handover::Taken(orders)
     }
 
-    /// Whether the fleet's update is to be applied: one the robot cannot read,
-    /// one before this boot's handover, from another fleet run, or not above the
-    /// generation held is left.
-    pub fn take_sync(&mut self, sync: &pb::SyncRobot) -> bool {
-        sync_from_pb(sync).is_ok_and(|sync| self.sync_order.take(&sync))
+    /// Takes the fleet's update when it is to be applied; one the robot cannot
+    /// read, one before this boot's handover, from another fleet run, or not
+    /// above the generation held is left (`None`).
+    pub fn take_sync(&mut self, sync: &pb::SyncRobot) -> Option<Orders> {
+        let sync = sync_from_pb(sync).ok()?;
+        if !self.sync_order.take(&sync) {
+            return None;
+        }
+        let mut orders = Orders::default();
+        match sync.scope {
+            SyncScope::Layout { current, next } => {
+                if self.layout_hash.as_deref() != Some(sync.hash.as_str()) {
+                    self.layout_hash = Some(sync.hash);
+                    orders.fetch = self.notice(current, next);
+                }
+            }
+        }
+        Some(orders)
+    }
+
+    /// Checks the bytes fetched for `notice` and keeps them, then switches the
+    /// fleet's layout on if the robot holds no task. Returns whether the layout
+    /// switched on changed.
+    ///
+    /// # Errors
+    /// Why the bytes were not kept; the robot fetches them again.
+    pub fn receive_layout(&mut self, notice: &BundleNotice, bytes: &[u8]) -> Result<bool, String> {
+        self.layouts
+            .receive(&bundle_ref(notice), bytes)
+            .map_err(|e| e.to_string())?;
+        Ok(self.settle())
+    }
+
+    /// Switches the fleet's layout on once the robot holds no task. Returns
+    /// whether the layout switched on changed.
+    pub fn settle(&mut self) -> bool {
+        self.layouts.settle(!self.frontier.task.is_empty())
+    }
+
+    /// Answers a dispatch. See the module documentation.
+    pub fn take_dispatch(&mut self, msg: &pb::DispatchRequest) -> Dispatch {
+        if self.frontier.holds(&msg.task_id, &msg.mission_id) {
+            return Dispatch::Held;
+        }
+        match self.job(msg) {
+            Ok(job) => {
+                self.frontier
+                    .take(msg.task_id.clone(), msg.mission_id.clone());
+                self.attempt = msg.attempt;
+                Dispatch::Take(Box::new(job))
+            }
+            Err(reason) => Dispatch::Refuse(reason),
+        }
+    }
+
+    fn job(&self, msg: &pb::DispatchRequest) -> Result<Job, String> {
+        let task_id =
+            Uuid::parse_str(&msg.task_id).map_err(|e| format!("task_id `{}`: {e}", msg.task_id))?;
+        if !self.frontier.task.is_empty() {
+            return Err(format!("busy with task {}", self.frontier.task));
+        }
+        if self.handover_boot.as_deref() != Some(self.boot.id.to_string().as_str()) {
+            return Err(NO_HANDOVER.to_owned());
+        }
+        let equipment = match msg.task_type.as_str() {
+            "navigate" => None,
+            "pick" | "drop" => {
+                let step = msg
+                    .equipment
+                    .as_ref()
+                    .ok_or_else(|| "equipment: the task names no equipment step".to_owned())
+                    .and_then(equipment_from_pb)?;
+                self.check_equipment(&step)?;
+                Some(step)
+            }
+            other => {
+                return Err(format!(
+                    "task_type `{other}`: this robot does not carry it out"
+                ));
+            }
+        };
+        let layout = msg.layout.as_ref().map(|l| BundleRef {
+            kind: BUNDLE_KIND_LAYOUT.to_owned(),
+            map: l.map.clone(),
+            hash: l.hash.clone(),
+        });
+        let path =
+            self.layouts
+                .path(layout.as_ref(), &msg.route)
+                .map_err(|refusal| match refusal {
+                    PathRefusal::LayoutMismatch
+                    | PathRefusal::UnknownNode(_)
+                    | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
+                })?;
+        Ok(Job {
+            task_id,
+            path,
+            equipment,
+        })
+    }
+
+    /// Refuses equipment work whose protocol cannot run, that needs a PIO module
+    /// this robot does not carry, or where the robot runs no handshake: the robot
+    /// moves a payload only through its own handshake, and a task done without
+    /// moving it would be reported as done.
+    fn check_equipment(&self, step: &EquipmentStep) -> Result<(), String> {
+        let Some(plan) = probe_handshake::dispatch::plan_for(step)
+            .map_err(|e| format!("equipment.protocol: {e}"))?
+        else {
+            return Err("equipment.protocol: none for the robot to run".to_owned());
+        };
+        let needs = match plan.peer.medium() {
+            PioMedium::Rf => capability::PIO_RF,
+            PioMedium::Ir => capability::PIO_IR,
+        };
+        if self.identity.capabilities.iter().any(|c| c == needs) {
+            Ok(())
+        } else {
+            Err(format!(
+                "equipment.protocol: needs {needs}, which this robot lacks"
+            ))
+        }
+    }
+
+    /// Answers an interrupt: what the robot is to do, or why it will not.
+    ///
+    /// # Errors
+    /// An interrupt kind this robot does not know.
+    pub fn take_interrupt(&mut self, req: &pb::InterruptRequest) -> Result<Orders, String> {
+        let mut orders = Orders::default();
+        match pb::InterruptKind::try_from(req.kind) {
+            Ok(pb::InterruptKind::CancelTask) => {
+                // A task the robot is not on is already gone: nothing to end.
+                if !req.task_id.is_empty() && self.frontier.task == req.task_id {
+                    orders.robot.push(RobotOrder::CancelTask);
+                    orders.ended = self.abandon(CANCELLED);
+                }
+            }
+            Ok(pb::InterruptKind::EmergencyStop) => {
+                orders.robot.push(RobotOrder::EmergencyStop);
+                orders.ended = self.abandon(EMERGENCY_STOPPED);
+            }
+            Ok(pb::InterruptKind::Pause) => orders.robot.push(RobotOrder::Hold(true)),
+            Ok(pb::InterruptKind::Resume) => orders.robot.push(RobotOrder::Hold(false)),
+            Ok(pb::InterruptKind::Unspecified) | Err(_) => {
+                return Err("unknown interrupt kind".to_owned());
+            }
+        }
+        Ok(orders)
+    }
+
+    /// The task `task_id` completed: it joins the mission's finished ones, and
+    /// the fleet's layout may now switch on.
+    pub fn completed(&mut self, task_id: Uuid) {
+        if self.frontier.task == task_id.to_string() {
+            let done = std::mem::take(&mut self.frontier.task);
+            self.frontier.completed.push(done);
+            self.settle();
+        }
+    }
+
+    /// The robot gave task `task_id` up, for `error` and, when its handshake
+    /// failed, `handshake`. Returns the ending to report; `None` when the robot
+    /// is no longer on that task.
+    pub fn failed(
+        &mut self,
+        task_id: Uuid,
+        error: &str,
+        handshake: Option<&HandshakeFailure>,
+    ) -> Option<pb::TaskFailed> {
+        if self.frontier.task != task_id.to_string() {
+            return None;
+        }
+        let mut ended = self.abandon(error)?;
+        ended.handshake = handshake.map(handshake_to_pb);
+        Some(ended)
+    }
+
+    /// Leaves the task and its mission, back to idle, and names the task ended;
+    /// `None` when the robot was on none.
+    fn abandon(&mut self, error: &str) -> Option<pb::TaskFailed> {
+        if self.frontier.task.is_empty() {
+            return None;
+        }
+        let ended = pb::TaskFailed {
+            task_id: std::mem::take(&mut self.frontier).task,
+            error: error.to_owned(),
+            handshake: None,
+            attempt: self.attempt,
+        };
+        self.settle();
+        Some(ended)
+    }
+
+    /// Takes the fleet's layout notice; returns the bundles to fetch.
+    fn notice(
+        &mut self,
+        current: Option<BundleNotice>,
+        next: Option<BundleNotice>,
+    ) -> Vec<BundleNotice> {
+        let wanted = self.layouts.notice(
+            current.as_ref().map(bundle_ref),
+            next.as_ref().map(bundle_ref),
+        );
+        self.notices = [current, next].into_iter().flatten().collect();
+        self.settle();
+        self.notices
+            .iter()
+            .filter(|n| wanted.contains(&bundle_ref(n)))
+            .cloned()
+            .collect()
     }
 
     /// The alarm as the fleet reads it. An emergency stop is released by a person
     /// at the robot and a critical fault needs service, so both send a person;
     /// every lower grade clears once its cause does. See ADR-079.
     fn alarm(&self, code: probe_robot::AlarmCode) -> pb::Alarm {
-        let grade = self.table.grade(code);
-        let (grade_name, recovery) = match grade {
+        let (grade, recovery) = match self.table.grade(code) {
             AlarmGrade::Caution => ("Caution", "Auto"),
             AlarmGrade::Warning => ("Warning", "Auto"),
             AlarmGrade::Danger => ("Danger", "Auto"),
@@ -167,10 +516,18 @@ impl Link {
         };
         pb::Alarm {
             code: code.name().to_owned(),
-            grade: grade_name.to_owned(),
+            grade: grade.to_owned(),
             message: String::new(),
             recovery: recovery.to_owned(),
         }
+    }
+}
+
+fn bundle_ref(notice: &BundleNotice) -> BundleRef {
+    BundleRef {
+        kind: notice.kind.clone(),
+        map: notice.map.clone(),
+        hash: notice.hash.clone(),
     }
 }
 

@@ -9,22 +9,31 @@
 //! least every [`STATE_HEARTBEAT`]: the fleet takes a robot it no longer hears for
 //! lost. A frame that cannot go out at once is dropped, not queued; the next one
 //! says what holds then.
+//!
+//! What the fleet sends is handled one message at a time, in the order it came,
+//! and a task's path is started there, so an interrupt reaches the runtime after
+//! the path it acts on. An answer or an ending waits for the request queue, and
+//! goes out after the state frame it follows.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use probe_fleet_interface_conduit::{
-    STATE_HEARTBEAT, announce_topic, command_filters, init_topic, pb, robot_mqtt_options,
-    state_topic, sync_topic,
+    STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
+    init_topic, interrupt_ack_topic, interrupt_topic, pb, robot_mqtt_options, state_topic,
+    sync_topic,
 };
 use probe_robot::ActiveAlarms;
+use probe_robot::runtime::RuntimeEvent;
+use probe_runtime::ControlSender;
 use probe_runtime::attachment_runtime::SharedSnapshot;
-use probe_runtime::control_thread::{DutySample, MotionSample};
+use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use prost::Message as _;
 use rumqttc::{AsyncClient, Event, Packet, QoS};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, mpsc, watch};
+use uuid::Uuid;
 
-use super::{Handover, Link, Observed};
+use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder};
 
 /// How often the link looks for a change worth a state frame of its own.
 const CHANGE_POLL: Duration = Duration::from_millis(100);
@@ -93,12 +102,15 @@ fn parse_addr(var: &str, addr: &str) -> Result<(String, u16), String> {
     Ok((host.to_owned(), port))
 }
 
-/// What the link reads off the running robot.
-#[derive(Debug, Clone)]
+/// What the link reads off the running robot, and its way to command it.
+#[derive(Debug)]
 pub struct RobotFeed {
     pub motion: watch::Receiver<MotionSample>,
     pub duty: watch::Receiver<DutySample>,
     pub alarms: watch::Receiver<ActiveAlarms>,
+    /// The runtime's events, for a task's path ending.
+    pub events: broadcast::Receiver<RuntimeEvent>,
+    pub control: ControlSender,
     /// The transfer device's snapshot, whose load sensor the frame reports;
     /// `None` on a robot without one.
     pub transfer: Option<SharedSnapshot>,
@@ -135,10 +147,23 @@ impl Seat {
         self.link.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn robot(&self) -> Uuid {
+        self.link().robot_id()
+    }
+
+    /// Publishes `msg` on `topic`, queued behind what went before: an answer or
+    /// an ending must reach the fleet, and after the state it follows.
+    async fn send(&self, topic: String, msg: &impl prost::Message) {
+        let _ = self
+            .client
+            .publish(topic, QoS::AtLeastOnce, false, msg.encode_to_vec())
+            .await;
+    }
+
     /// Announces this boot and reports the state: what the robot does on every
     /// connection.
     async fn introduce(&self) {
-        let robot = self.link().robot_id();
+        let robot = self.robot();
         let _ = self
             .client
             .subscribe_many(command_filters(robot).to_vec())
@@ -171,30 +196,215 @@ impl Seat {
         frame
     }
 
-    fn on_init(&self, payload: &[u8]) {
+    /// Carries out what the fleet asked, reports the state that follows, then
+    /// the task it ended, if any.
+    async fn carry_out(&self, orders: Orders) {
+        for order in orders.robot {
+            let command = match order {
+                RobotOrder::CancelTask => ControlCommand::CancelTask,
+                RobotOrder::EmergencyStop => ControlCommand::EmergencyStop,
+                RobotOrder::Hold(held) => ControlCommand::Hold(held),
+            };
+            if self.feed.control.send(command).await.is_err() {
+                tracing::error!("fleet link: the robot's runtime is gone");
+            }
+        }
+        for notice in &orders.fetch {
+            // TODO: fetch the bundle over the fleet's HTTPS listener once it serves bundles.
+            tracing::warn!(
+                "fleet link: layout {} ({}) is wanted, and this robot cannot fetch bundles yet",
+                notice.hash,
+                notice.map
+            );
+        }
+        self.report();
+        if let Some(ended) = orders.ended {
+            self.send(event_topic(self.robot()), &ended).await;
+        }
+    }
+
+    async fn on_init(&self, payload: &[u8]) {
         let taken = match pb::InitRobot::decode(payload) {
             Ok(init) => self.link().take_init(&init),
             Err(e) => Handover::Unreadable(e.to_string()),
         };
         match taken {
-            Handover::Taken => {
+            Handover::Taken(orders) => {
                 tracing::info!("fleet link: took the handover of this boot");
-                self.report();
+                self.carry_out(orders).await;
             }
             Handover::OtherBoot => tracing::debug!("fleet link: left a handover of another boot"),
             Handover::Unreadable(e) => tracing::warn!("fleet link: unreadable handover: {e}"),
         }
     }
 
-    fn on_sync(&self, payload: &[u8]) {
-        let taken = pb::SyncRobot::decode(payload).is_ok_and(|sync| self.link().take_sync(&sync));
-        if !taken {
+    async fn on_sync(&self, payload: &[u8]) {
+        let taken = pb::SyncRobot::decode(payload)
+            .ok()
+            .and_then(|sync| self.link().take_sync(&sync));
+        if let Some(orders) = taken {
+            self.carry_out(orders).await;
+        } else {
             tracing::debug!(
                 "fleet link: left an update that is late, of another fleet run or unreadable"
             );
         }
     }
+
+    async fn on_dispatch(self: &Arc<Self>, payload: &[u8]) {
+        let Ok(msg) = pb::DispatchRequest::decode(payload) else {
+            tracing::warn!("fleet link: unreadable dispatch");
+            return;
+        };
+        let answer = self.link().take_dispatch(&msg);
+        let (accepted, reason) = match &answer {
+            Dispatch::Held | Dispatch::Take(_) => (true, String::new()),
+            Dispatch::Refuse(reason) => {
+                tracing::info!("fleet link: refused task {}: {reason}", msg.task_id);
+                (false, reason.clone())
+            }
+        };
+        self.send(
+            ack_topic(self.robot()),
+            &pb::DispatchAck {
+                accepted,
+                reason,
+                task_id: msg.task_id.clone(),
+            },
+        )
+        .await;
+        if let Dispatch::Take(job) = answer {
+            tracing::info!("fleet link: took task {} ({})", job.task_id, msg.task_type);
+            // Started here, in the order of what the fleet sends, so an interrupt
+            // that follows reaches the runtime after the path it acts on.
+            let started = if job.equipment.is_none() && !job.path.is_empty() {
+                let start = ControlCommand::StartNavigation {
+                    task_id: job.task_id,
+                    waypoints: job.path.clone(),
+                };
+                self.feed.control.send(start).await.is_ok()
+            } else {
+                true
+            };
+            self.report();
+            tokio::spawn(Arc::clone(self).run(*job, started));
+        }
+    }
+
+    async fn on_interrupt(&self, payload: &[u8]) {
+        let Ok(req) = pb::InterruptRequest::decode(payload) else {
+            tracing::warn!("fleet link: unreadable interrupt");
+            return;
+        };
+        let taken = self.link().take_interrupt(&req);
+        let ack = match taken {
+            Ok(orders) => {
+                self.carry_out(orders).await;
+                pb::InterruptAck {
+                    request_id: req.request_id,
+                    accepted: true,
+                    reason: String::new(),
+                }
+            }
+            Err(reason) => pb::InterruptAck {
+                request_id: req.request_id,
+                accepted: false,
+                reason,
+            },
+        };
+        self.send(interrupt_ack_topic(self.robot()), &ack).await;
+    }
+
+    /// Carries task `job` out to its end, unless the fleet ends it first; its
+    /// path, if any, is `started` already.
+    async fn run(self: Arc<Self>, job: Job, started: bool) {
+        let task = job.task_id;
+        let ended = if !started {
+            Err(PATH_REFUSED)
+        } else if job.equipment.is_some() {
+            // The link takes equipment work only from a robot that announced a PIO
+            // module, and this one is not given one yet.
+            Err("equipment work needs the robot's PIO module")
+        } else if job.path.is_empty() {
+            Ok(())
+        } else {
+            self.watch_drive(task).await
+        };
+        match ended {
+            Ok(()) => {
+                self.link().completed(task);
+                self.report();
+            }
+            Err(error) => {
+                let ended = self.link().failed(task, error, None);
+                if let Some(ended) = ended {
+                    self.report();
+                    self.send(event_topic(self.robot()), &ended).await;
+                }
+            }
+        }
+    }
+
+    /// Watches the path of task `task` to its end. Returns how it ended, or `Ok`
+    /// early when the fleet ended the task meanwhile, whose ending is already
+    /// told and whose path the fleet's order dropped.
+    async fn watch_drive(&self, task: Uuid) -> Result<(), &'static str> {
+        let mut events = self.feed.events.resubscribe();
+        let started = Instant::now();
+        let mut taken_up = false;
+        let mut gone_since = None;
+        let mut cycle = tokio::time::interval(DRIVE_CYCLE);
+        loop {
+            cycle.tick().await;
+            if self.link().executing() != Some(task) {
+                return Ok(());
+            }
+            loop {
+                match events.try_recv() {
+                    Ok(RuntimeEvent::NavigationCompleted { task_id }) if task_id == task => {
+                        return Ok(());
+                    }
+                    Ok(RuntimeEvent::NavigationRefused { task_id }) if task_id == task => {
+                        return Err(PATH_REFUSED);
+                    }
+                    Ok(RuntimeEvent::NavigationFailed { task_id, .. }) if task_id == task => {
+                        return Err(PATH_FAILED);
+                    }
+                    Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                    Err(_) => break,
+                }
+            }
+            let on_it = self.feed.duty.borrow().task == Some(task);
+            if on_it {
+                taken_up = true;
+                gone_since = None;
+            } else if taken_up {
+                // The ending event may trail the duty sample by a bridge drain.
+                let since = *gone_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= ENDING_GRACE {
+                    return Err(PATH_DROPPED);
+                }
+            } else if started.elapsed() >= TAKE_UP {
+                return Err(PATH_REFUSED);
+            }
+        }
+    }
 }
+
+/// How often a task's drive is watched.
+const DRIVE_CYCLE: Duration = Duration::from_millis(20);
+/// How long the runtime may take to take a path up.
+const TAKE_UP: Duration = Duration::from_secs(1);
+/// How long a path may be gone from the runtime before its ending is missed.
+const ENDING_GRACE: Duration = Duration::from_millis(500);
+
+/// The robot's runtime did not take the task's path up.
+pub const PATH_REFUSED: &str = "path_refused";
+/// The robot could not drive the task's path to its end.
+pub const PATH_FAILED: &str = "path_failed";
+/// The task's path left the runtime without completing, as an emergency stop
+/// of the robot's own ends it.
+pub const PATH_DROPPED: &str = "path_dropped";
 
 /// Starts the link: it dials the first broker and keeps the robot connected
 /// for as long as the process runs.
@@ -234,8 +444,30 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
 
-    let init = init_topic(robot);
-    let sync = sync_topic(robot);
+    // What the fleet sends is handled in order on a task of its own, so the
+    // event loop keeps polling while an answer waits for the request queue.
+    let (inbox, mut incoming) = mpsc::unbounded_channel::<Inbound>();
+    let handling = Arc::clone(&seat);
+    tokio::spawn(async move {
+        let topics = Topics::of(robot);
+        while let Some(inbound) = incoming.recv().await {
+            match inbound {
+                Inbound::Connected => handling.introduce().await,
+                Inbound::Publish(topic, payload) => {
+                    if topic == topics.cmd {
+                        handling.on_dispatch(&payload).await;
+                    } else if topic == topics.interrupt {
+                        handling.on_interrupt(&payload).await;
+                    } else if topic == topics.init {
+                        handling.on_init(&payload).await;
+                    } else if topic == topics.sync {
+                        handling.on_sync(&payload).await;
+                    }
+                }
+            }
+        }
+    });
+
     let addrs = brokers.addrs;
     tokio::spawn(async move {
         let mut next = 1 % addrs.len();
@@ -243,13 +475,10 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     tracing::info!("fleet link: connected");
-                    seat.introduce().await;
+                    let _ = inbox.send(Inbound::Connected);
                 }
-                Ok(Event::Incoming(Packet::Publish(p))) if p.topic == init => {
-                    seat.on_init(&p.payload);
-                }
-                Ok(Event::Incoming(Packet::Publish(p))) if p.topic == sync => {
-                    seat.on_sync(&p.payload);
+                Ok(Event::Incoming(Packet::Publish(p))) => {
+                    let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -264,6 +493,32 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         }
     });
     Ok(())
+}
+
+/// What the event loop hands the link.
+enum Inbound {
+    /// (Re)connected to a broker.
+    Connected,
+    Publish(String, Vec<u8>),
+}
+
+/// The topics the robot listens on.
+struct Topics {
+    cmd: String,
+    interrupt: String,
+    init: String,
+    sync: String,
+}
+
+impl Topics {
+    fn of(robot: Uuid) -> Self {
+        Self {
+            cmd: cmd_topic(robot),
+            interrupt: interrupt_topic(robot),
+            init: init_topic(robot),
+            sync: sync_topic(robot),
+        }
+    }
 }
 
 /// Whether `now` says something `last` did not, beyond where the robot stands,
