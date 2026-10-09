@@ -295,7 +295,7 @@ impl Link {
         if init.boot_id != self.boot.id.to_string() {
             return Handover::OtherBoot;
         }
-        self.sync_order.take_init(&init);
+        let current = self.sync_order.take_init(&init);
         self.handover_boot = Some(init.boot_id.clone());
         let mut orders = Orders::default();
         if init.emergency_stop {
@@ -319,7 +319,12 @@ impl Link {
         if verdict != Some(ReclaimAction::Hold) {
             orders.robot.push(RobotOrder::Hold(init.paused));
         }
-        orders.fetch = self.notice(init.layout_current, init.layout_next);
+        // A handover behind the update applied would bring its layouts back.
+        if current {
+            // What the handover carries replaces the scope an update set.
+            self.layout_hash = None;
+            orders.fetch = self.notice(init.layout_current, init.layout_next);
+        }
         Handover::Taken(orders)
     }
 

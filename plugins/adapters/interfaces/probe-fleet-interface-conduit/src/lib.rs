@@ -843,7 +843,8 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         let reply = match init_from_pb(&request.into_inner()) {
             Ok(init) if init.boot_id == self.boot_id => {
                 if let Ok(mut order) = self.sync_order.lock() {
-                    order.take_init(&init);
+                    // The stand-in switches no layout on, current or not.
+                    let _ = order.take_init(&init);
                 }
                 if let Ok(mut boot) = self.handover_boot.lock() {
                     *boot = Some(init.boot_id);
@@ -2194,7 +2195,8 @@ impl Reactor {
             if init.boot_id != live.boot_id {
                 return;
             }
-            live.sync_order.take_init(&init);
+            // The stand-in switches no layout on, current or not.
+            let _ = live.sync_order.take_init(&init);
             live.handover_boot = Some(init.boot_id.clone());
         }
         self.handovers_seen

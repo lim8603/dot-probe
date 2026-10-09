@@ -815,6 +815,72 @@ fn equipment_work_needs_the_robots_own_handshake_and_pio() {
 }
 
 #[test]
+fn a_late_handover_cannot_bring_back_the_layouts_an_update_replaced() {
+    let a = layout("f1", 2.0);
+    let b = layout("f1", 5.0);
+    let scope = |current: &(BundleNotice, Vec<u8>), next: &(BundleNotice, Vec<u8>)| {
+        Some(pb::sync_robot::Scope::Layout(pb::LayoutSync {
+            current: Some(notice_pb(&current.0)),
+            next: Some(notice_pb(&next.0)),
+        }))
+    };
+    let mut link = ready(&a);
+    let old = pb::InitRobot {
+        layout_current: Some(notice_pb(&a.0)),
+        layout_next: Some(notice_pb(&b.0)),
+        ..this_boot()
+    };
+    taken(link.take_init(&old));
+    link.receive_layout(&b.0, &b.1).unwrap();
+    link.take_sync(&pb::SyncRobot {
+        hash: "scope-b".into(),
+        scope: scope(&b, &a),
+        ..sync("e1", 2)
+    })
+    .unwrap();
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&b.0))
+    );
+
+    let orders = taken(link.take_init(&old));
+    assert!(orders.fetch.is_empty(), "nothing of the old scope fetched");
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&b.0)),
+        "a late handover cannot roll back the scope applied"
+    );
+
+    // A new fleet run's handover is current, and the next update with the scope
+    // seen before is applied again.
+    let rerun = pb::InitRobot {
+        fleet_epoch: "e2".into(),
+        layout_current: Some(notice_pb(&a.0)),
+        ..this_boot()
+    };
+    taken(link.take_init(&rerun));
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&a.0))
+    );
+    let orders = link
+        .take_sync(&pb::SyncRobot {
+            hash: "scope-b".into(),
+            scope: scope(&b, &a),
+            ..sync("e2", 1)
+        })
+        .unwrap();
+    for notice in &orders.fetch {
+        link.receive_layout(notice, &b.1).unwrap();
+    }
+    assert_eq!(
+        state(&link).layout_active.unwrap().layout,
+        Some(layout_ref(&b.0)),
+        "the hash of a scope the handover replaced does not skip it"
+    );
+}
+
+#[test]
 fn a_new_layout_switches_on_only_once_the_task_is_done() {
     let on = layout("f1", 2.0);
     let new = layout("f1", 5.0);

@@ -149,15 +149,21 @@ pub struct SyncOrder {
 
 impl SyncOrder {
     /// Takes the handover of the robot's boot: its fleet run and the generations
-    /// of what it carries. A handover of the run already held never lowers a
-    /// generation: a late or repeated one would let an older update through
-    /// again. One of another run starts its generations over.
-    pub fn take_init(&mut self, init: &InitRobot) {
+    /// of what it carries. Returns whether what it carries for its scopes is
+    /// current, to be applied: always for another run, which starts its
+    /// generations over; for the run already held, only when it is not behind
+    /// the generation held. A late or repeated handover of that run never
+    /// lowers a generation, nor brings back the scope an update replaced.
+    #[must_use]
+    pub fn take_init(&mut self, init: &InitRobot) -> bool {
         if self.epoch.as_deref() == Some(init.fleet_epoch.as_str()) {
+            let current = init.layout_generation >= self.layout;
             self.layout = self.layout.max(init.layout_generation);
+            current
         } else {
             self.epoch = Some(init.fleet_epoch.clone());
             self.layout = init.layout_generation;
+            true
         }
     }
 
@@ -219,14 +225,17 @@ mod tests {
         let mut order = SyncOrder::default();
         assert!(!order.take(&sync("e2", 5)), "no handover taken yet");
 
-        order.take_init(&init("e2", 2));
+        assert!(order.take_init(&init("e2", 2)));
         assert!(!order.take(&sync("e1", 9)), "another fleet run");
         assert!(!order.take(&sync("e2", 2)), "what the handover carried");
         assert!(order.take(&sync("e2", 3)));
         assert!(!order.take(&sync("e2", 3)), "the same update again");
         assert!(!order.take(&sync("e2", 1)), "an earlier generation");
 
-        order.take_init(&init("e3", 1));
+        assert!(
+            order.take_init(&init("e3", 1)),
+            "a new fleet run is current"
+        );
         assert!(order.take(&sync("e3", 2)), "a new fleet run starts over");
     }
 
@@ -235,13 +244,17 @@ mod tests {
     #[test]
     fn a_repeated_handover_of_the_run_does_not_lower_a_generation() {
         let mut order = SyncOrder::default();
-        order.take_init(&init("e2", 2));
+        assert!(order.take_init(&init("e2", 2)));
         assert!(order.take(&sync("e2", 4)));
-        order.take_init(&init("e2", 2));
+        assert!(
+            !order.take_init(&init("e2", 2)),
+            "behind the update applied: its scope is not current"
+        );
         assert!(
             !order.take(&sync("e2", 3)),
             "a repeated init cannot lower the scope"
         );
+        assert!(order.take_init(&init("e2", 4)), "level with it: current");
         assert!(!order.take(&sync("e2", 4)), "already applied");
         assert!(order.take(&sync("e2", 5)));
     }
