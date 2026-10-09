@@ -13,7 +13,9 @@ use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
 use uuid::Uuid;
 
-use super::{Dispatch, Handover, IN_HANDSHAKE, Identity, Link, Observed, Orders, RobotOrder, Run};
+use super::{
+    Dispatch, Handover, IN_HANDSHAKE, Identity, Link, Observed, Orders, RobotOrder, Run, bundle_ref,
+};
 use crate::boot::Boot;
 
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
@@ -422,6 +424,58 @@ fn a_layout_update_names_the_bundles_to_fetch_once_per_hash() {
 }
 
 #[test]
+fn a_bundle_is_fetched_once_from_where_the_latest_notice_says_while_it_is_wanted() {
+    let handover = |current: &BundleNotice| pb::InitRobot {
+        layout_current: Some(notice_pb(current)),
+        ..this_boot()
+    };
+    let on = layout("f1", 2.0);
+    let bundle = bundle_ref(&on.0);
+    let mut link = link();
+    let orders = taken(link.take_init(&handover(&on.0)));
+    assert!(link.start_fetch(&orders.fetch[0]));
+    assert!(!link.start_fetch(&on.0), "one fetch per bundle");
+    assert_eq!(link.fetch_next(&bundle), Some(on.0.clone()));
+
+    let moved = BundleNotice {
+        url: "https://standby/files".into(),
+        ..on.0.clone()
+    };
+    taken(link.take_init(&handover(&moved)));
+    assert_eq!(
+        link.fetch_next(&bundle).unwrap().url,
+        moved.url,
+        "from the listener of the fleet that took over"
+    );
+    link.receive_layout(&moved, &on.1).unwrap();
+    assert_eq!(link.fetch_next(&bundle), None, "received");
+
+    let next = layout("f1", 3.0);
+    taken(link.take_init(&handover(&next.0)));
+    assert!(link.start_fetch(&next.0));
+    taken(link.take_init(&handover(&layout("f1", 4.0).0)));
+    assert_eq!(
+        link.fetch_next(&bundle_ref(&next.0)),
+        None,
+        "the fleet let it go"
+    );
+    taken(link.take_init(&handover(&next.0)));
+    assert!(link.start_fetch(&next.0), "a later notice starts it again");
+
+    let nowhere = BundleNotice {
+        url: String::new(),
+        ..next.0.clone()
+    };
+    taken(link.take_init(&handover(&nowhere)));
+    assert_eq!(
+        link.fetch_next(&bundle_ref(&next.0)),
+        None,
+        "the fleet serves no bundles"
+    );
+    assert!(!link.start_fetch(&nowhere));
+}
+
+#[test]
 fn work_waits_for_the_handover_of_this_boot() {
     let on = layout("f1", 2.0);
     let mut link = link();
@@ -684,7 +738,7 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
     let orders = taken(link.take_init(&pb::InitRobot {
         emergency_stop: true,
         paused: true,
-        ..this_boot()
+        ..init(&boot().id.to_string(), "e2", 0)
     }));
     assert_eq!(
         orders.robot,
@@ -692,25 +746,64 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
     );
 
     link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
-    let verdict = |action: pb::ReclaimAction| pb::InitRobot {
+    // Each from a fleet run of its own: a copy of one taken sets no hold.
+    let verdict = |epoch: &str, action: pb::ReclaimAction| pb::InitRobot {
         reclaim: vec![pb::ReclaimVerdict {
             task_id: task(1),
             action: action.into(),
         }],
-        ..this_boot()
+        ..init(&boot().id.to_string(), epoch, 0)
     };
-    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Hold)));
+    let orders = taken(link.take_init(&verdict("e3", pb::ReclaimAction::Hold)));
     assert_eq!(orders.robot, [RobotOrder::Hold(true)], "a person decides");
     assert_eq!(orders.ended, None);
-    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Continue)));
+    let orders = taken(link.take_init(&verdict("e4", pb::ReclaimAction::Continue)));
     assert_eq!(orders.robot, [RobotOrder::Hold(false)]);
     assert_eq!(state(&link).executing_task, task(1), "carries on");
-    let orders = taken(link.take_init(&verdict(pb::ReclaimAction::Cancel)));
+    let orders = taken(link.take_init(&verdict("e5", pb::ReclaimAction::Cancel)));
     assert_eq!(
         orders.robot,
         [RobotOrder::CancelTask, RobotOrder::Hold(false)]
     );
     assert_eq!(orders.ended.unwrap().error, CANCELLED);
+}
+
+#[test]
+fn a_late_copy_of_the_handover_taken_leaves_the_hold_to_pause_and_resume() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::Pause, ""))
+        .unwrap();
+    assert_eq!(orders.robot, [RobotOrder::Hold(true)]);
+
+    let orders = taken(link.take_init(&this_boot()));
+    assert!(orders.robot.is_empty(), "the pause stands: {orders:?}");
+    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    let orders = taken(link.take_init(&pb::InitRobot {
+        reclaim: vec![pb::ReclaimVerdict {
+            task_id: task(1),
+            action: pb::ReclaimAction::Hold.into(),
+        }],
+        ..this_boot()
+    }));
+    assert!(orders.robot.is_empty(), "nor a hold verdict: {orders:?}");
+    let orders = taken(link.take_init(&pb::InitRobot {
+        emergency_stop: true,
+        ..this_boot()
+    }));
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::EmergencyStop],
+        "an emergency stop still stops"
+    );
+
+    let orders = taken(link.take_init(&init(&boot().id.to_string(), "e2", 0)));
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::Hold(false)],
+        "another fleet run sets it"
+    );
 }
 
 #[test]
@@ -734,7 +827,7 @@ fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
     }));
     assert_eq!(
         (orders.robot.as_slice(), orders.ended),
-        (&[RobotOrder::Hold(false)][..], None),
+        (&[][..], None),
         "kept through a handover"
     );
     assert_eq!(state(&link).executing_task, task(1));

@@ -31,6 +31,9 @@ control_interval_ms = 20
 # run that algorithm on simulated sensors; no simulated scanner exists yet.
 [simulation]
 level = "localization"
+# Where the simulated robot starts, in the layout's frame (m, rad); the origin when
+# absent. Set it on a node of the layout, or the fleet's routes cannot start.
+# start = { x = 14.0, y = 30.0, theta = 0.0 }
 
 [algorithms.localization]
 type = "reflector"          # builtin reflector strategy (feature = "reflector")

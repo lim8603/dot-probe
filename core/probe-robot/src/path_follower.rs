@@ -79,10 +79,11 @@ pub struct LegTuning {
     pub settle_mps: f64,
     /// A precise leg ends this close to its end, measured along the leg (m).
     pub stop_m: f64,
-    /// A precise leg that reaches its end farther than this off its line (m),
-    /// or with its heading off by more than [`Self::align_rad`], has missed: the
-    /// path fails rather than complete, since the robot does not correct
-    /// inside the equipment.
+    /// A precise leg that reaches its end farther than this off its line or past
+    /// its end (m), or with its heading off by more than [`Self::align_rad`], has
+    /// missed: the path fails rather than complete, since the robot does not
+    /// correct inside the equipment. Short of the end it is bounded by
+    /// [`Self::stop_m`] already.
     pub arrive_offset_m: f64,
     /// How fast the robot closes on the leg's line (1/s): an omnidirectional
     /// robot moves sideways at `line_gain · offset`, a differential one steers
@@ -471,10 +472,12 @@ impl PathFollower {
         }))
     }
 
-    /// Whether a robot at `(x, y, theta)` stands on `line` with its heading,
-    /// within a precise leg's tolerance.
+    /// Whether a robot at `(x, y, theta)` stands at `line`'s end with its heading,
+    /// within a precise leg's tolerance: on the line, not past the end, and
+    /// headed along it.
     fn on_target(&self, line: &Line, x: f64, y: f64, theta: f64) -> bool {
         line.offset(x, y).abs() <= self.tuning.arrive_offset_m
+            && -line.remaining(x, y) <= self.tuning.arrive_offset_m
             && kinematics::delta_theta(theta, line.heading).abs() <= self.tuning.align_rad
     }
 

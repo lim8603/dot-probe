@@ -333,6 +333,71 @@ mod tests {
     }
 
     #[test]
+    fn a_full_stop_the_device_never_saw_still_cuts_the_request() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let running = ShutdownSignal::new();
+        let mut b = bank(&[ContactorId::Charge]);
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        inputs.want_charge(true);
+        assert_eq!(
+            charge(&inputs, &mut b, &running),
+            Some(RequestableState::Closed)
+        );
+
+        inputs.request_estop();
+        inputs.decide_full_stop(true, inputs.estop_clears());
+        assert!(
+            !inputs.charge_requested(),
+            "cut as the full stop is decided"
+        );
+        // The bank's device thread reads nothing until after the person resets.
+        inputs.clear_estop();
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        assert!(
+            !inputs.charge_requested(),
+            "the full stop cut the request itself"
+        );
+        assert_eq!(
+            charge(&inputs, &mut b, &running),
+            Some(RequestableState::Open)
+        );
+
+        inputs.want_charge(false);
+        inputs.want_charge(true);
+        assert_eq!(
+            charge(&inputs, &mut b, &running),
+            Some(RequestableState::Closed),
+            "asked anew"
+        );
+    }
+
+    #[test]
+    fn a_request_made_while_a_full_stop_stands_is_cut_with_it() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let running = ShutdownSignal::new();
+        let mut b = bank(&[ContactorId::Charge]);
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        inputs.request_estop();
+        inputs.decide_full_stop(true, inputs.estop_clears());
+        inputs.want_charge(true);
+        inputs.clear_estop();
+        inputs.decide_full_stop(false, inputs.estop_clears());
+        assert!(!inputs.charge_requested(), "asked under the full stop");
+        assert_eq!(
+            charge(&inputs, &mut b, &running),
+            Some(RequestableState::Open)
+        );
+
+        inputs.want_charge(false);
+        inputs.want_charge(true);
+        assert_eq!(
+            charge(&inputs, &mut b, &running),
+            Some(RequestableState::Closed),
+            "asked after the reset"
+        );
+    }
+
+    #[test]
     fn stopping_the_process_opens_the_charge_contactor() {
         let (inputs, _feeds) = SafetyInputs::new(1.0);
         let stopping = ShutdownSignal::new();

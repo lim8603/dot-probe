@@ -370,3 +370,18 @@ fn a_failed_handshake_ends_the_task_with_where_it_failed() {
     let idle = linked.await_state("idle again", |s| s.executing_task.is_none());
     assert_eq!(idle.load, Some(false));
 }
+
+#[test]
+fn a_simulated_robot_starts_where_its_model_says() {
+    let plain = model(100, "normal");
+    let placed = plain.replace(
+        "level = \"localization\"\n",
+        "level = \"localization\"\nstart = { x = 14.0, y = 30.0, theta = 1.5 }\n",
+    );
+    assert_ne!(placed, plain, "the model's simulation section");
+    let mut linked = Linked::start("start", &placed);
+    let at = linked.await_state("at its start pose", |s| {
+        (s.x - 14.0).abs() < 1e-6 && (s.y - 30.0).abs() < 1e-6
+    });
+    assert!((at.theta - 1.5).abs() < 1e-6, "heading {}", at.theta);
+}

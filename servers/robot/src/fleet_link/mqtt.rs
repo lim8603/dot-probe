@@ -14,6 +14,12 @@
 //! and a task's path is started there, so an interrupt reaches the runtime after
 //! the path it acts on. An answer or an ending waits for the request queue, and
 //! goes out after the state frame it follows.
+//!
+//! A layout the fleet names is fetched from the fleet's bundle listener on a task
+//! of its own, so the link keeps answering meanwhile. A failed fetch is tried
+//! again, resuming after the bytes that arrived, for as long as the fleet's
+//! latest notice still names the bundle; a robot on a weak wireless link gets
+//! there in the end.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -31,12 +37,14 @@ use probe_runtime::ControlSender;
 use probe_runtime::attachment_runtime::AttachmentEnds;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::PioHandle;
+use probe_world::BundleRef;
 use prost::Message as _;
 use rumqttc::{AsyncClient, Event, Packet, QoS};
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
 
-use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run};
+use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
+use crate::bundle_fetch;
 use crate::factory::PortSetUp;
 use crate::port_work::{self, DockingModel, Robot};
 
@@ -45,6 +53,11 @@ const CHANGE_POLL: Duration = Duration::from_millis(100);
 
 /// How long the link rests before dialling again when no broker answers.
 const REDIAL_PAUSE: Duration = Duration::from_millis(500);
+
+/// How long a failed fetch rests before the first try again; the rest doubles
+/// on every failure up to [`FETCH_PAUSE_MAX`].
+const FETCH_PAUSE: Duration = Duration::from_secs(1);
+const FETCH_PAUSE_MAX: Duration = Duration::from_secs(30);
 
 /// Where the fleet's brokers are and how to reach them.
 #[derive(Debug, Clone)]
@@ -190,6 +203,8 @@ struct Seat {
     link: Mutex<Link>,
     client: AsyncClient,
     feed: RobotFeed,
+    /// The robot's mutual TLS, for the bundle listener as for the broker.
+    tls: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl Seat {
@@ -248,7 +263,7 @@ impl Seat {
 
     /// Carries out what the fleet asked, reports the state that follows, then
     /// the task it ended, if any.
-    async fn carry_out(&self, orders: Orders) {
+    async fn carry_out(self: &Arc<Self>, orders: Orders) {
         for order in orders.robot {
             let command = match order {
                 RobotOrder::CancelTask => ControlCommand::CancelTask,
@@ -260,12 +275,15 @@ impl Seat {
             }
         }
         for notice in &orders.fetch {
-            // TODO: fetch the bundle over the fleet's HTTPS listener once it serves bundles.
-            tracing::warn!(
-                "fleet link: layout {} ({}) is wanted, and this robot cannot fetch bundles yet",
-                notice.hash,
-                notice.map
-            );
+            if notice.url.is_empty() {
+                tracing::warn!(
+                    "fleet link: layout {} ({}) is wanted, and the fleet serves no bundles",
+                    notice.hash,
+                    notice.map
+                );
+            } else if self.link().start_fetch(notice) {
+                tokio::spawn(Arc::clone(self).fetch(bundle_ref(notice)));
+            }
         }
         self.report();
         if let Some(ended) = orders.ended {
@@ -273,7 +291,7 @@ impl Seat {
         }
     }
 
-    async fn on_init(&self, payload: &[u8]) {
+    async fn on_init(self: &Arc<Self>, payload: &[u8]) {
         let taken = match pb::InitRobot::decode(payload) {
             Ok(init) => self.link().take_init(&init),
             Err(e) => Handover::Unreadable(e.to_string()),
@@ -288,7 +306,7 @@ impl Seat {
         }
     }
 
-    async fn on_sync(&self, payload: &[u8]) {
+    async fn on_sync(self: &Arc<Self>, payload: &[u8]) {
         let taken = pb::SyncRobot::decode(payload)
             .ok()
             .and_then(|sync| self.link().take_sync(&sync));
@@ -344,7 +362,7 @@ impl Seat {
         }
     }
 
-    async fn on_interrupt(&self, payload: &[u8]) {
+    async fn on_interrupt(self: &Arc<Self>, payload: &[u8]) {
         let Ok(req) = pb::InterruptRequest::decode(payload) else {
             tracing::warn!("fleet link: unreadable interrupt");
             return;
@@ -366,6 +384,56 @@ impl Seat {
             },
         };
         self.send(interrupt_ack_topic(self.robot()), &ack).await;
+    }
+
+    /// Fetches `bundle` until the robot receives it or no longer wants it, from
+    /// where the fleet's latest notice of it says, and reports the state once it
+    /// is received.
+    async fn fetch(self: Arc<Self>, bundle: BundleRef) {
+        let mut bytes = Vec::new();
+        let mut pause = FETCH_PAUSE;
+        let mut failed = false;
+        loop {
+            if failed {
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(FETCH_PAUSE_MAX);
+            }
+            let Some(notice) = self.link().fetch_next(&bundle) else {
+                return;
+            };
+            let fetched =
+                bundle_fetch::fetch(self.tls.as_ref(), &notice.url, notice.size, &mut bytes).await;
+            failed = true;
+            if let Err(e) = fetched {
+                tracing::warn!("fleet link: fetching layout {}: {e}", bundle.hash);
+                continue;
+            }
+            let received = {
+                let mut link = self.link();
+                // Checked again under the lock: a notice meanwhile may have let
+                // the bundle go, and one received then would be kept for nothing.
+                if link.fetch_next(&bundle).is_none() {
+                    return;
+                }
+                link.receive_layout(&notice, &bytes)
+            };
+            match received {
+                Ok(switched) => {
+                    tracing::info!(
+                        "fleet link: received layout {} ({}){}",
+                        bundle.hash,
+                        bundle.map,
+                        if switched { ", switched on" } else { "" }
+                    );
+                    self.report();
+                    failed = false;
+                }
+                Err(e) => {
+                    tracing::warn!("fleet link: layout {} fetched: {e}", bundle.hash);
+                    bytes.clear();
+                }
+            }
+        }
     }
 
     /// Carries task `job` out to its end, unless the robot leaves it first: its
@@ -393,10 +461,20 @@ impl Seat {
         };
         match ended {
             Ok(()) => {
+                tracing::info!("fleet link: task {} done", job.task_id);
                 self.link().completed(run);
                 self.report();
             }
             Err(ending) => {
+                tracing::warn!(
+                    "fleet link: task {} failed: {}{}",
+                    job.task_id,
+                    ending.error,
+                    ending
+                        .handshake
+                        .as_ref()
+                        .map_or(String::new(), |h| format!(" ({h:?})"))
+                );
                 let ended = self
                     .link()
                     .failed(run, &ending.error, ending.handshake.as_ref());
@@ -536,6 +614,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<(), String
         link: Mutex::new(link),
         client,
         feed,
+        tls: brokers.tls.clone(),
     });
 
     let beating = Arc::clone(&seat);

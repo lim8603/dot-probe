@@ -192,12 +192,16 @@ pub struct Link {
     table: AlarmTable,
     /// The boot of the last handover taken.
     handover_boot: Option<String>,
+    /// The fleet run of the last handover taken.
+    handover_epoch: Option<String>,
     sync_order: SyncOrder,
     layouts: LayoutStore,
     /// The fleet's layout notices by the bundle they name, to fetch from.
     notices: Vec<BundleNotice>,
     /// The hash of the layout update last applied.
     layout_hash: Option<String>,
+    /// The hashes of the bundles being fetched.
+    fetching: Vec<String>,
     frontier: Frontier,
     /// The attempt of the dispatch the robot is on.
     attempt: u32,
@@ -216,10 +220,12 @@ impl Link {
             boot,
             table,
             handover_boot: None,
+            handover_epoch: None,
             sync_order: SyncOrder::default(),
             layouts: LayoutStore::new(),
             notices: Vec::new(),
             layout_hash: None,
+            fetching: Vec::new(),
             frontier: Frontier::default(),
             attempt: 0,
             takes: 0,
@@ -280,6 +286,10 @@ impl Link {
 
     /// Takes the fleet's handover when it is for this boot: the fleet's emergency
     /// stop, its hold, its word on the task the robot holds, and its layouts.
+    ///
+    /// Another copy of the handover already taken, from the same fleet run, does
+    /// not set the hold again: from that handover on, only the fleet's pause and
+    /// resume move it, and a late copy would undo the pause sent after it.
     pub fn take_init(&mut self, init: &pb::InitRobot) -> Handover {
         let init = match init_from_pb(init) {
             Ok(init) => init,
@@ -289,7 +299,9 @@ impl Link {
             return Handover::OtherBoot;
         }
         let current = self.sync_order.take_init(&init);
+        let again = self.handover_epoch.as_deref() == Some(init.fleet_epoch.as_str());
         self.handover_boot = Some(init.boot_id.clone());
+        self.handover_epoch = Some(init.fleet_epoch.clone());
         let mut orders = Orders::default();
         if init.emergency_stop {
             orders.robot.push(RobotOrder::EmergencyStop);
@@ -300,17 +312,15 @@ impl Link {
             .iter()
             .find(|v| v.task_id.to_string() == self.frontier.task)
             .map(|v| v.action);
-        match verdict {
-            Some(ReclaimAction::Cancel) if orders.ended.is_none() && !self.in_handshake() => {
-                orders.robot.push(RobotOrder::CancelTask);
-                orders.ended = self.abandon(CANCELLED);
-            }
-            // A person decides: the robot stands, its task kept.
-            Some(ReclaimAction::Hold) => orders.robot.push(RobotOrder::Hold(true)),
-            _ => {}
+        if verdict == Some(ReclaimAction::Cancel) && orders.ended.is_none() && !self.in_handshake()
+        {
+            orders.robot.push(RobotOrder::CancelTask);
+            orders.ended = self.abandon(CANCELLED);
         }
-        if verdict != Some(ReclaimAction::Hold) {
-            orders.robot.push(RobotOrder::Hold(init.paused));
+        if !again {
+            // On a hold verdict a person decides: the robot stands, its task kept.
+            let held = init.paused || verdict == Some(ReclaimAction::Hold);
+            orders.robot.push(RobotOrder::Hold(held));
         }
         // A handover behind the update applied would bring its layouts back.
         if current {
@@ -352,6 +362,32 @@ impl Link {
             .receive(&bundle_ref(notice), bytes)
             .map_err(|e| e.to_string())?;
         Ok(self.settle())
+    }
+
+    /// Whether to start fetching the bundle of `notice`: the notice names where,
+    /// and no fetch of that bundle runs already.
+    pub fn start_fetch(&mut self, notice: &BundleNotice) -> bool {
+        if notice.url.is_empty() || self.fetching.contains(&notice.hash) {
+            return false;
+        }
+        self.fetching.push(notice.hash.clone());
+        true
+    }
+
+    /// The fleet's latest notice of `bundle` while the robot still wants it and
+    /// the notice names where to fetch it: a fleet that took over names its own
+    /// listener. `None` ends the fetch, and a later notice starts it again.
+    pub fn fetch_next(&mut self, bundle: &BundleRef) -> Option<BundleNotice> {
+        let next = self
+            .notices
+            .iter()
+            .find(|n| bundle_ref(n) == *bundle && !n.url.is_empty())
+            .filter(|_| self.layouts.wants(bundle))
+            .cloned();
+        if next.is_none() {
+            self.fetching.retain(|hash| *hash != bundle.hash);
+        }
+        next
     }
 
     /// Switches the fleet's layout on once the robot holds no task. Returns

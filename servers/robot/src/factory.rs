@@ -20,7 +20,7 @@ use probe_robot::Pose;
 use probe_runtime::RobotProcess;
 use probe_runtime::attachment_runtime::AttachmentRuntime;
 use probe_runtime::config::{
-    AlgoChoice, AttachmentSection, DeviceSection, ModelConfig, SimulationLevel,
+    AlgoChoice, AttachmentSection, DeviceSection, ModelConfig, SimulationLevel, SimulationSection,
 };
 use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::pio_binding::PioHandle;
@@ -115,18 +115,21 @@ pub type PortSetUp = Box<dyn Fn(&EquipmentStep) -> Result<(), String> + Send + S
 // ── AlgoFactory ──────────────────────────────────────────────────────────
 
 /// The localization a model runs: the simulated one for a robot simulated down to its
-/// localization, else the configured algorithm (ADR-011).
+/// localization, from its start pose, else the configured algorithm (ADR-011).
 ///
 /// # Errors
 /// [`FactoryError::NotImplemented`] for sensor-level simulation, which has no simulated
 /// scanner yet; otherwise as [`build_localization`].
 pub fn localization_for(
     choice: &AlgoChoice,
-    simulation: Option<SimulationLevel>,
+    simulation: Option<SimulationSection>,
 ) -> Result<Box<dyn LocalizationPort>, FactoryError> {
-    match simulation {
-        Some(SimulationLevel::Localization) => Ok(Box::new(StubLocalization::new(Pose::ORIGIN))),
-        Some(SimulationLevel::Sensor) => Err(FactoryError::NotImplemented(
+    match simulation.map(|s| (s.level, s.start)) {
+        Some((SimulationLevel::Localization, start)) => {
+            let at = start.map_or(Pose::ORIGIN, |p| Pose::new(p.x, p.y, p.theta));
+            Ok(Box::new(StubLocalization::new(at)))
+        }
+        Some((SimulationLevel::Sensor, _)) => Err(FactoryError::NotImplemented(
             "sensor-level simulation: no simulated scanner feeds the localization yet; \
              use [simulation] level = \"localization\"",
         )),
@@ -703,12 +706,19 @@ mod tests {
 
     #[test]
     fn a_simulated_localization_replaces_the_configured_one() {
-        let simulated =
-            localization_for(&choice("reflector"), Some(SimulationLevel::Localization)).unwrap();
-        assert_eq!(simulated.name(), "StubLocalization");
-        let err = localization_for(&choice("reflector"), Some(SimulationLevel::Sensor))
-            .err()
-            .expect("sensor-level simulation is refused");
+        let simulated = |level, start| Some(SimulationSection { level, start });
+        let localization = localization_for(
+            &choice("reflector"),
+            simulated(SimulationLevel::Localization, None),
+        )
+        .unwrap();
+        assert_eq!(localization.name(), "StubLocalization");
+        let err = localization_for(
+            &choice("reflector"),
+            simulated(SimulationLevel::Sensor, None),
+        )
+        .err()
+        .expect("sensor-level simulation is refused");
         assert!(err.to_string().contains("not implemented yet"), "{err}");
         assert!(localization_for(&choice("stub"), None).is_ok());
     }

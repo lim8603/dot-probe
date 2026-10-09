@@ -167,8 +167,8 @@ pub struct SafetyInputs {
     /// sequence's owner, read by the safety loop and the contactor bank's device
     /// thread. See [`want_charge`](Self::want_charge).
     charge_request: std::sync::atomic::AtomicU64,
-    /// One past the number of the request a full stop cut, or 0 for none: written by
-    /// the contactor bank's device thread.
+    /// One past the number of the last request a full stop cut, or 0 for none:
+    /// written by the safety loop as it decides, never lowered.
     charge_cut: std::sync::atomic::AtomicU64,
 }
 
@@ -482,8 +482,15 @@ impl SafetyInputs {
     /// stays held and the main contactor's cut stays asked for. A reset while the cause
     /// still stands lifts nothing either, because the cycle that sees the cause again
     /// becomes the one a reset must follow. Called by the safety loop alone.
+    ///
+    /// A verdict that demands a full stop, and the one that lifts it, cut the charge
+    /// request standing then, before the verdict is published: the cut does not wait
+    /// on the contactor bank's device thread reading the full stop, which a slow or
+    /// reconnecting device would miss, and a request asked while the stop stood is
+    /// cut with it.
     pub(crate) fn decide_full_stop(&self, full_stop: bool, clears: u64) {
         use std::sync::atomic::Ordering;
+        let was_stopped = self.stop_verdict.load(Ordering::Acquire) == FULL_STOP;
         let verdict = if full_stop {
             self.cut_clears.store(clears, Ordering::Release);
             FULL_STOP
@@ -494,7 +501,21 @@ impl SafetyInputs {
         } else {
             clears.saturating_add(2)
         };
+        if verdict == FULL_STOP || was_stopped {
+            self.cut_charge();
+        }
         self.stop_verdict.store(verdict, Ordering::Release);
+    }
+
+    /// Cuts the charge request standing now, if any. Request numbers only grow, so
+    /// the cut never moves back to an older request.
+    fn cut_charge(&self) {
+        use std::sync::atomic::Ordering;
+        let request = self.charge_request.load(Ordering::Acquire);
+        if request & 1 == 1 {
+            self.charge_cut
+                .fetch_max((request >> 1) + 1, Ordering::AcqRel);
+        }
     }
 
     /// Demands a full stop whatever the last cycle decided, for good: a panic, or
@@ -502,6 +523,7 @@ impl SafetyInputs {
     pub(crate) fn demand_full_stop(&self) {
         self.cut_clears
             .store(u64::MAX, std::sync::atomic::Ordering::Release);
+        self.cut_charge();
         self.stop_verdict
             .store(FULL_STOP, std::sync::atomic::Ordering::Release);
     }
@@ -638,8 +660,9 @@ impl SafetyInputs {
 
     /// Asks for the charge contactor closed (`true`) or open: the charge sequence's
     /// word. Asking again while it stands asks nothing new; asking after letting go is
-    /// a new request, which a full stop that cut the last one does not hold. Called
-    /// by the sequence's owner alone. Wait-free.
+    /// a new request, which a full stop that cut the last one does not hold. A request
+    /// standing when a full stop lifts is cut with it, so the sequence asks anew once
+    /// safety lets the robot run. Called by the sequence's owner alone. Wait-free.
     pub fn want_charge(&self, closed: bool) {
         use std::sync::atomic::Ordering;
         let request = self.charge_request.load(Ordering::Acquire);
@@ -674,8 +697,8 @@ impl SafetyInputs {
     }
 
     /// Whether the charge contactor is to close, for the bank's device thread: the
-    /// sequence asks for it and the last cycle demanded no full stop. A full stop cuts
-    /// the request it finds for good: the contactor stays open after a reset until
+    /// sequence asks for it, the last cycle demanded no full stop, and no full stop
+    /// cut the request. A cut request keeps the contactor open after a reset until
     /// the sequence lets go and asks again.
     pub(crate) fn charge_close_wanted(&self) -> bool {
         use std::sync::atomic::Ordering;
@@ -683,14 +706,9 @@ impl SafetyInputs {
         if request & 1 == 0 {
             return false;
         }
-        let number = (request >> 1) + 1;
         match self.stop_verdict.load(Ordering::Acquire) {
-            NO_VERDICT => false,
-            FULL_STOP => {
-                self.charge_cut.store(number, Ordering::Release);
-                false
-            }
-            _ => self.charge_cut.load(Ordering::Acquire) != number,
+            NO_VERDICT | FULL_STOP => false,
+            _ => self.charge_cut.load(Ordering::Acquire) != (request >> 1) + 1,
         }
     }
 
