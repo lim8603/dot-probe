@@ -597,12 +597,18 @@ const TASK_MISMATCH_CODE: &str = "robot_task_mismatch";
 /// Ended tasks remembered after their work leaves memory.
 const ENDED_TASK_RETENTION: usize = 4096;
 
-/// The ending a robot reports for a task it stopped on a cancel (ADR-052).
-const CANCELLED_ENDING: &str = "cancelled";
-
 /// How long a robot may still report a task it was told to stop before it is
 /// for a person (sim ms).
 pub const ENDED_TASK_GRACE_MS: u64 = 5_000;
+
+/// Docking and undocking around a handshake a robot runs to its end after it
+/// was told to stop (sim ms), on top of the handshake's own longest run.
+const HANDSHAKE_STOP_MARGIN_MS: u64 = 60_000;
+
+/// How long a robot may run a handshake to its end after it was told to stop
+/// when the fleet cannot read the port's protocol (sim ms): longer than any
+/// transfer the standard protocols allow.
+const HANDSHAKE_STOP_FALLBACK_MS: u64 = 15 * 60_000;
 
 /// A robot stands farther from the route network than its tolerance, so the
 /// fleet cannot route it and holds it out of assignment. The control plane
@@ -4382,7 +4388,10 @@ impl FleetCore {
 
         for input in inputs {
             for event in &input.task_events {
-                if self.is_cancel_answer(event) || self.is_stale_failure(event) {
+                if self.take_late_event(input.robot_id, event)
+                    || self.is_cancel_answer(event)
+                    || self.is_stale_failure(event)
+                {
                     continue;
                 }
                 if let RobotTaskEvent::TaskFailed {
@@ -5993,7 +6002,7 @@ impl FleetCore {
                     };
                     (None, Some(stop))
                 }
-                Some(told) if now_ms.saturating_sub(*told) > ENDED_TASK_GRACE_MS => {
+                Some(told) if now_ms.saturating_sub(*told) > self.stop_grace_ms(robot_id, task) => {
                     (Some("ended_kept"), None)
                 }
                 Some(_) => (None, None),
@@ -6160,6 +6169,10 @@ impl FleetCore {
         // Tasks the robot finished during the outage: advance the frontier. One
         // pinned to another robot is not this robot's to finish.
         for &task_uuid in completed {
+            if self.take_late_ending(robot_id, task_uuid, None) {
+                changed = true;
+                continue;
+            }
             if self
                 .task_robot
                 .get(&task_uuid)
@@ -6944,31 +6957,177 @@ impl FleetCore {
             return Err(HoldError::NotHeld);
         }
         let place = self.settled_place(missions[0], settlement);
+        let delivered = *settlement == Settlement::Delivered;
+        self.close_hold(&missions, order_id, place.clone(), delivered);
+        tracing::info!(%order_id, ?place, "held order settled");
+        Ok(place)
+    }
+
+    /// End the held `missions` of `order_id` with the payload at `place`.
+    /// Delivered completes the order; otherwise it ends as it would have when
+    /// it was held, and a withdrawn or overdue order ends as such.
+    fn close_hold(
+        &mut self,
+        missions: &[MissionId],
+        order_id: OrderId,
+        place: PayloadPlace,
+        delivered: bool,
+    ) {
         let Hold { outcome, cause, .. } = self.held[&missions[0]];
-        for mission in &missions {
+        for mission in missions {
             self.held.remove(mission);
         }
-        let delivered = *settlement == Settlement::Delivered;
         let ending = Ending {
             reason: Some(if delivered {
                 EndReason::SettledByPerson
             } else {
                 cause
             }),
-            place: place.clone(),
+            place,
             equipment: None,
         };
-        // An order withdrawn or overdue ends as such unless it was delivered.
         if !delivered {
             self.close_withdrawn_or_overdue(order_id, outcome, &ending);
         }
         self.endings.insert(order_id, ending);
-        for mission_id in missions {
+        for &mission_id in missions {
             self.end_settled_mission(mission_id, delivered);
         }
         self.endings.remove(&order_id);
-        tracing::info!(%order_id, ?place, "held order settled");
-        Ok(place)
+    }
+
+    /// The pick or drop `task` of a held mission whose robot is `robot`, as the
+    /// hold cancelled it: the step a robot keeps while its handshake runs to
+    /// its end. See ADR-085.
+    fn held_handover_step(&self, robot: Uuid, task: Uuid) -> Option<(MissionId, &Task)> {
+        let task_id = TaskId::from_uuid(task);
+        self.missions.iter().find_map(|mission| {
+            let step = mission.dag().task(task_id)?;
+            let hold = self.held.get(&mission.id())?;
+            (hold.robot == robot
+                && step.state() == TaskState::Cancelled
+                && crate::payload_hold::HANDOVER_STEPS.contains(&step.task_type()))
+            .then_some((mission.id(), step))
+        })
+    }
+
+    /// How long `robot` may keep reporting `task` after it was told to stop it
+    /// before a person is called (sim ms). A held mission's pick or drop runs
+    /// its handshake to the end first (ADR-085): the longest pass of the port's
+    /// protocol, as many times as the port lets it start over, and the docking
+    /// around it.
+    fn stop_grace_ms(&self, robot: Uuid, task: Uuid) -> u64 {
+        let Some((_, step)) = self.held_handover_step(robot, task) else {
+            return ENDED_TASK_GRACE_MS;
+        };
+        let direction = if step.task_type() == "pick" {
+            TransferDirection::Receive
+        } else {
+            TransferDirection::Deliver
+        };
+        step.target()
+            .and_then(|place| {
+                self.world
+                    .as_ref()?
+                    .equipment_step(place, direction)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|equipment| {
+                let passes = u64::from(equipment.retries) + 1;
+                equipment
+                    .protocol
+                    .map(|p| p.body.longest_pass_s() * passes * 1000)
+            })
+            .map_or(HANDSHAKE_STOP_FALLBACK_MS, |run| {
+                run + HANDSHAKE_STOP_MARGIN_MS
+            })
+    }
+
+    /// [`take_late_ending`](Self::take_late_ending) for a task event: a step
+    /// finished, or a failed handshake with its report.
+    fn take_late_event(&mut self, robot: Uuid, event: &RobotTaskEvent) -> bool {
+        match event {
+            RobotTaskEvent::TaskCompleted { task_id, .. } => {
+                self.take_late_ending(robot, *task_id, None)
+            }
+            RobotTaskEvent::TaskFailed {
+                task_id,
+                handshake: Some(report),
+                ..
+            } => self.take_late_ending(robot, *task_id, Some(report)),
+            _ => false,
+        }
+    }
+
+    /// Take the ending `robot` reports for a pick or drop of a held mission it
+    /// was told to stop and ran to the end of its handshake (ADR-085): the
+    /// ending says where the payload is, which the hold did not know. A
+    /// finished pick leaves it aboard and a finished drop at the destination;
+    /// a failed handshake (`failure`) is judged by its report. The hold closes
+    /// once the payload is known not to be aboard; otherwise the upstream
+    /// hears the new place. Returns whether the ending was taken.
+    fn take_late_ending(
+        &mut self,
+        robot: Uuid,
+        task: Uuid,
+        failure: Option<&HandshakeFailure>,
+    ) -> bool {
+        let Some((mission_id, (judgement, place))) =
+            self.held_handover_step(robot, task).map(|(mission, step)| {
+                let judged = match failure {
+                    Some(report) => crate::payload_hold::judge_handshake(step, report, robot),
+                    None if step.task_type() == "pick" => {
+                        (PayloadJudgement::Present, PayloadPlace::OnRobot { robot })
+                    }
+                    None => (
+                        PayloadJudgement::Absent,
+                        PayloadPlace::Destination {
+                            target: step.target().map(str::to_owned),
+                        },
+                    ),
+                };
+                (mission, judged)
+            })
+        else {
+            return false;
+        };
+        // Done is done: a person who resumes the work goes on from the next
+        // step rather than picking up again.
+        if failure.is_none()
+            && let Some(step) = self.find_task_mut(task)
+        {
+            step.reconcile_state(TaskState::Completed);
+        }
+        tracing::info!(%robot, %task, %mission_id, ?place, "a held mission's robot ended the step it was told to stop");
+        if judgement == PayloadJudgement::Absent {
+            if let Some(order_id) = self
+                .order_of_mission(mission_id.as_uuid())
+                .map(OrderId::from_uuid)
+            {
+                let missions = self.hold_scope(mission_id);
+                self.close_hold(&missions, order_id, place, false);
+            }
+            return true;
+        }
+        let Some(hold) = self.held.get_mut(&mission_id) else {
+            return true;
+        };
+        if hold.place != place {
+            hold.judgement = judgement;
+            hold.place = place.clone();
+            let cause = hold.cause;
+            let order = self
+                .orders
+                .records()
+                .iter()
+                .find(|r| r.missions().contains(&mission_id))
+                .map(|r| (r.order().id(), r.external_id().to_owned()));
+            if let Some((order_id, external_id)) = order {
+                self.report_held(&external_id, order_id, cause, place);
+            }
+        }
+        true
     }
 
     /// Settle by hand an unfinished order the ledger kept but this fleet could
@@ -7541,7 +7700,7 @@ impl FleetCore {
         let RobotTaskEvent::TaskFailed { task_id, error, .. } = event else {
             return false;
         };
-        if error != CANCELLED_ENDING {
+        if error != probe_fleet_interface::CANCELLED {
             return false;
         }
         let id = TaskId::from_uuid(*task_id);
@@ -11937,7 +12096,7 @@ mod tests {
         report.task_events.push(RobotTaskEvent::TaskFailed {
             robot_id: robot,
             task_id: task,
-            error: CANCELLED_ENDING.into(),
+            error: probe_fleet_interface::CANCELLED.into(),
             handshake: None,
             attempt: 0,
         });
@@ -14902,5 +15061,297 @@ mod tests {
             core.finish_tick();
         }
         assert_eq!(core.held().len(), 1, "still held");
+    }
+
+    // ── A cancel the robot refuses until its handshake ends ──────────────
+
+    /// Drive `MES-H` with `robot` (fitted by `fit`) until its `kind` step is
+    /// under way, then withdraw it upstream: the mission is held, the step
+    /// cancelled, and the robot, refusing the cancel, still reports the step.
+    /// Returns the step.
+    fn withdrawn_mid_step(
+        core: &mut FleetCore,
+        host: &crate::host_queue::QueuedHost,
+        robot: Uuid,
+        fit: fn(Uuid, f64) -> RobotInput,
+        kind: &str,
+    ) -> Uuid {
+        let mut pending: Vec<RobotTaskEvent> = Vec::new();
+        for _ in 0..12 {
+            let mut tick = fit(robot, 0.0);
+            tick.task_events = std::mem::take(&mut pending);
+            let decision = core.begin_tick(&[tick]);
+            for dispatch in &decision.dispatches {
+                core.confirm_dispatch(dispatch.task_uuid, robot);
+            }
+            core.finish_tick();
+            for dispatch in &decision.dispatches {
+                let task_id = dispatch.task_uuid;
+                let is_step = core
+                    .missions()
+                    .iter()
+                    .flat_map(|m| m.dag().tasks())
+                    .any(|t| t.id().as_uuid() == task_id && t.task_type() == kind);
+                pending.push(RobotTaskEvent::TaskStarted {
+                    robot_id: robot,
+                    task_id,
+                });
+                if !is_step {
+                    pending.push(RobotTaskEvent::TaskCompleted {
+                        robot_id: robot,
+                        task_id,
+                    });
+                    continue;
+                }
+                let mut started = fit(robot, 0.0);
+                started.task_events = std::mem::take(&mut pending);
+                started.reported_task = Some(task_id);
+                core.begin_tick(&[started]);
+                core.finish_tick();
+                host.cancel("MES-H");
+                let mut refusing = fit(robot, 0.0);
+                refusing.reported_task = Some(task_id);
+                core.begin_tick(&[refusing]);
+                core.finish_tick();
+                assert_eq!(core.held().len(), 1, "held for the {kind}");
+                return task_id;
+            }
+        }
+        panic!("the {kind} step was never dispatched");
+    }
+
+    /// A pick at `P-SRC` then a drop at `P-DST`, withdrawn while the `kind`
+    /// step runs. `(core, host, robot, step)`.
+    fn withdrawn_mid(kind: &str) -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut core = core_with_ports(&[
+            labelled_port("P-SRC", "Source"),
+            labelled_port("P-DST", "Destination"),
+        ]);
+        let host = steps_order(&mut core, "MES-H", vec![(Pick, "P-SRC"), (Drop, "P-DST")]);
+        let robot = Uuid::new_v4();
+        let step = withdrawn_mid_step(&mut core, &host, robot, loader, kind);
+        (core, host, robot, step)
+    }
+
+    fn ends(core: &mut FleetCore, robot: Uuid, events: Vec<RobotTaskEvent>) {
+        let mut tick = loader(robot, 0.0);
+        tick.task_events = events;
+        core.begin_tick(&[tick]);
+        core.finish_tick();
+    }
+
+    fn step_state(core: &FleetCore, task: Uuid) -> TaskState {
+        core.missions()
+            .iter()
+            .find_map(|m| m.dag().task(TaskId::from_uuid(task)))
+            .map(Task::state)
+            .expect("the step")
+    }
+
+    /// A pick the robot finished after it was told to stop leaves the payload
+    /// aboard: the hold stays, now knowing so, and the pick counts as done for
+    /// a person who sends the work on.
+    #[test]
+    fn a_pick_finished_after_the_cancel_holds_the_payload_on_the_robot() {
+        let (mut core, host, robot, pick) = withdrawn_mid("pick");
+        assert_eq!(
+            core.held().values().next().map(|h| h.place.clone()),
+            Some(PayloadPlace::Unknown)
+        );
+
+        ends(
+            &mut core,
+            robot,
+            vec![RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: pick,
+            }],
+        );
+
+        let hold = core.held().values().next().expect("still held");
+        assert_eq!(hold.judgement, PayloadJudgement::Present);
+        assert_eq!(hold.place, PayloadPlace::OnRobot { robot });
+        assert_eq!(step_state(&core, pick), TaskState::Completed);
+        assert_ne!(
+            host.status_of("MES-H").map(|r| r.state),
+            Some(HostOrderState::Cancelled),
+            "the order stays open while the payload is aboard"
+        );
+    }
+
+    /// A drop the robot finished after it was told to stop, as a conduit robot
+    /// reports it on its state, put the payload at the destination: the hold
+    /// closes and the order ends withdrawn, with the payload there.
+    #[test]
+    fn a_drop_finished_after_the_cancel_closes_the_hold_at_the_destination() {
+        let (mut core, host, robot, drop) = withdrawn_mid("drop");
+
+        let mut done = loader(robot, 0.0);
+        done.reported_completed = vec![drop];
+        core.begin_tick(&[done]);
+        core.finish_tick();
+
+        assert!(core.held().is_empty(), "nothing aboard, nothing held");
+        let (state, reason, place) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Cancelled);
+        assert_eq!(reason, Some(HostEndReason::UpstreamCancel));
+        assert_eq!(
+            place,
+            Some(HostPayloadLocation::Destination {
+                target: Some("P-DST".into())
+            })
+        );
+    }
+
+    /// A pick whose handshake failed after the cancel, the payload still on the
+    /// equipment, left it at the pickup: the hold closes there.
+    #[test]
+    fn a_pick_failed_after_the_cancel_with_the_payload_on_the_equipment_closes_at_the_pickup() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let (mut core, host, robot, pick) = withdrawn_mid("pick");
+
+        ends(
+            &mut core,
+            robot,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: pick,
+                error: probe_fleet_interface::HANDSHAKE.into(),
+                handshake: Some(handshake_report(
+                    TransferPhase::Before,
+                    PayloadHolder::Equipment,
+                )),
+                attempt: 0,
+            }],
+        );
+
+        assert!(core.held().is_empty());
+        let (state, reason, place) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Cancelled);
+        assert_eq!(reason, Some(HostEndReason::UpstreamCancel));
+        assert_eq!(
+            place,
+            Some(HostPayloadLocation::Origin {
+                target: Some("P-SRC".into())
+            })
+        );
+    }
+
+    /// A handshake that failed while the payload moved says nothing of where it
+    /// is: the hold stays not knowing, for a person.
+    #[test]
+    fn a_failure_mid_transfer_after_the_cancel_keeps_the_hold_not_knowing() {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        let (mut core, _host, robot, drop) = withdrawn_mid("drop");
+
+        ends(
+            &mut core,
+            robot,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: drop,
+                error: probe_fleet_interface::HANDSHAKE.into(),
+                handshake: Some(handshake_report(
+                    TransferPhase::During,
+                    PayloadHolder::Unknown,
+                )),
+                attempt: 0,
+            }],
+        );
+
+        let hold = core.held().values().next().expect("still held");
+        assert_eq!(hold.place, PayloadPlace::Unknown);
+        assert_eq!(step_state(&core, drop), TaskState::Cancelled);
+    }
+
+    /// A robot that took the cancel and stopped, as one that never refuses
+    /// does, leaves the hold as it was.
+    #[test]
+    fn a_robot_that_took_the_cancel_leaves_the_hold_as_it_was() {
+        let (mut core, _host, robot, pick) = withdrawn_mid("pick");
+
+        ends(
+            &mut core,
+            robot,
+            vec![RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: pick,
+                error: probe_fleet_interface::CANCELLED.into(),
+                handshake: None,
+                attempt: 0,
+            }],
+        );
+
+        let hold = core.held().values().next().expect("still held");
+        assert_eq!(hold.place, PayloadPlace::Unknown);
+        assert_eq!(step_state(&core, pick), TaskState::Cancelled);
+    }
+
+    /// Once a person settled the order, an ending that comes later changes
+    /// nothing: the person's word stands.
+    #[test]
+    fn an_ending_after_a_person_settled_changes_nothing() {
+        let (mut core, host, robot, drop) = withdrawn_mid("drop");
+        let mission = *core.held().keys().next().expect("held");
+        core.settle_held(mission.as_uuid(), &Settlement::ReturnedToOrigin)
+            .expect("settled");
+        let settled = ending_of(&host);
+
+        ends(
+            &mut core,
+            robot,
+            vec![RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: drop,
+            }],
+        );
+
+        assert_eq!(ending_of(&host), settled);
+        assert_eq!(step_state(&core, drop), TaskState::Cancelled);
+    }
+
+    /// A robot running its handshake to the end is not for a person while the
+    /// port's protocol may still be running: here two stages of 30 s and 240 s,
+    /// three passes, and a minute of docking. Past that it is.
+    #[test]
+    fn a_robot_finishing_its_handshake_is_for_a_person_only_past_the_protocols_time() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        let host = steps_order(&mut core, "MES-H", vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let pick = withdrawn_mid_step(&mut core, &host, robot, rf_loader, "pick");
+
+        let grace_ms = (30 + 240) * 3 * 1000 + HANDSHAKE_STOP_MARGIN_MS;
+        assert_eq!(core.stop_grace_ms(robot, pick), grace_ms);
+        let mut on_it = rf_loader(robot, 0.0);
+        on_it.reported_task = Some(pick);
+        for _ in 0..(ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS + 2) {
+            core.begin_tick(std::slice::from_ref(&on_it));
+            core.finish_tick();
+        }
+        assert_eq!(task_mismatch(&core, robot), None, "past the plain grace");
+        for _ in 0..(grace_ms / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&on_it));
+            core.finish_tick();
+        }
+        assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
+    }
+
+    /// A port whose protocol the fleet cannot read gets the long default; a
+    /// task that is not a held handover keeps the plain grace.
+    #[test]
+    fn a_stop_grace_without_a_protocol_is_the_long_default() {
+        let (core, _host, robot, pick) = withdrawn_mid("pick");
+        assert_eq!(core.stop_grace_ms(robot, pick), HANDSHAKE_STOP_FALLBACK_MS);
+        assert_eq!(
+            core.stop_grace_ms(Uuid::new_v4(), pick),
+            ENDED_TASK_GRACE_MS,
+            "another robot"
+        );
+        assert_eq!(
+            core.stop_grace_ms(robot, Uuid::new_v4()),
+            ENDED_TASK_GRACE_MS
+        );
     }
 }

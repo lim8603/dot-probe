@@ -240,7 +240,7 @@ pub struct Redirect {
 }
 
 /// The pick and drop step kinds, during which the payload is changing hands.
-const HANDOVER_STEPS: [&str; 2] = ["pick", "drop"];
+pub(crate) const HANDOVER_STEPS: [&str; 2] = ["pick", "drop"];
 
 /// Judge from `mission`'s progress whether `robot` carries its payload, and
 /// where the payload is. `never_started` names the failed tasks the robot
@@ -354,6 +354,18 @@ pub fn judge_reported<S: BuildHasher, R: BuildHasher>(
     let Some((step, report)) = reported_handshake(mission, reports) else {
         return judge(mission, robot, never_started);
     };
+    judge_handshake(step, report, robot)
+}
+
+/// Where the payload is after the failed handshake `report` of `step`, a pick
+/// or a drop of `robot`'s: the robot's load sensor and the equipment's
+/// material signal say it. See ADR-085.
+#[must_use]
+pub fn judge_handshake(
+    step: &Task,
+    report: &HandshakeFailure,
+    robot: Uuid,
+) -> (PayloadJudgement, PayloadPlace) {
     let target = step.target().map(str::to_owned);
     match (report.phase, report.payload) {
         (TransferPhase::During, _) | (_, PayloadHolder::Unknown) => {
