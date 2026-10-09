@@ -749,7 +749,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
             Ok(pb::InterruptKind::CancelTask) => {
                 // A task the robot is not on is already gone: nothing to end.
                 if let Some(task) = executing.filter(|t| t.to_string() == req.task_id) {
-                    self.abandon(task, "cancelled");
+                    self.abandon(task, probe_fleet_interface::CANCELLED);
                 }
                 true
             }
@@ -760,7 +760,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
                     a.push(estop_alarm());
                 }
                 match executing {
-                    Some(task) => self.abandon(task, "emergency_stop"),
+                    Some(task) => self.abandon(task, probe_fleet_interface::EMERGENCY_STOP),
                     None => self.executing.send_modify(|_| {}),
                 }
                 true
@@ -1567,14 +1567,14 @@ impl Live {
             Ok(pb::InterruptKind::CancelTask) => {
                 // A task the robot is not on is already gone: nothing to end.
                 let on_it = !req.task_id.is_empty() && self.frontier.executing_task == req.task_id;
-                Ok(on_it.then(|| self.abandon("cancelled")))
+                Ok(on_it.then(|| self.abandon(probe_fleet_interface::CANCELLED)))
             }
             Ok(pb::InterruptKind::EmergencyStop) => {
                 if !self.alarms.iter().any(|a| a.code == ESTOP_ALARM) {
                     self.alarms.push(estop_alarm());
                 }
                 let busy = !self.frontier.executing_task.is_empty();
-                Ok(busy.then(|| self.abandon("emergency_stop")))
+                Ok(busy.then(|| self.abandon(probe_fleet_interface::EMERGENCY_STOP)))
             }
             Ok(pb::InterruptKind::Pause) => {
                 self.paused = true;
@@ -1674,7 +1674,7 @@ impl Live {
                 Some(self.complete())
             }
             Outcome::Failed(handshake) => {
-                let mut ended = self.abandon("handshake");
+                let mut ended = self.abandon(probe_fleet_interface::HANDSHAKE);
                 ended.handshake = Some(handshake);
                 Some(Ended::Failed(ended))
             }

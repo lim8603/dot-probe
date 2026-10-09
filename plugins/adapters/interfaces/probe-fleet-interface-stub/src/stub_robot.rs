@@ -174,7 +174,7 @@ impl StubRobot {
                 if let Some(task) = self.current_task.take() {
                     self.pending_events.push(SimEvent::TaskFailed {
                         task_id: task.task_id,
-                        error: "emergency_stop".into(),
+                        error: probe_fleet_interface::EMERGENCY_STOP.into(),
                     });
                 }
             }
@@ -188,7 +188,7 @@ impl StubRobot {
                     self.run_state = RobotRunState::Idle;
                     self.pending_events.push(SimEvent::TaskFailed {
                         task_id: tid,
-                        error: "cancelled".into(),
+                        error: probe_fleet_interface::CANCELLED.into(),
                     });
                 }
             }

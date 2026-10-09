@@ -171,6 +171,23 @@ pub struct ProtocolBody {
     pub branches: Vec<Branch>,
 }
 
+impl ProtocolBody {
+    /// The longest one pass of the handshake may take before a stage times
+    /// out, in seconds: the shared stages and the slowest branch. Past it the
+    /// robot has ended the pass on its own, done or failed.
+    #[must_use]
+    pub fn longest_pass_s(&self) -> u64 {
+        let sum = |stages: &[Stage]| stages.iter().map(|s| u64::from(s.timeout_s)).sum::<u64>();
+        let slowest_branch = self
+            .branches
+            .iter()
+            .map(|b| sum(&b.stages))
+            .max()
+            .unwrap_or(0);
+        sum(&self.stages) + slowest_branch
+    }
+}
+
 /// A protocol version as promotion pinned it, carried in the world IR so the
 /// Fleet runs exactly the body the solution went live with. See ADR-085.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,6 +312,29 @@ mod tests {
         assert_eq!(resolved.body.branches[1].stages[0].timeout_s, 240);
         assert_eq!(resolved.digest, pinned.digest);
         assert_eq!(pinned.with_stage_timeouts(&BTreeMap::new()), pinned);
+    }
+
+    #[test]
+    fn the_longest_pass_is_the_shared_stages_and_the_slowest_branch() {
+        assert_eq!(body(10).longest_pass_s(), 10);
+        let mut forked = body(10);
+        forked.stages.extend(body(5).stages);
+        forked.branches = vec![
+            Branch {
+                key: "load".into(),
+                name: "load".into(),
+                when: Vec::new(),
+                stages: [body(60).stages, body(30).stages].concat(),
+            },
+            Branch {
+                key: "transfer".into(),
+                name: "transfer".into(),
+                when: Vec::new(),
+                stages: body(70).stages,
+            },
+        ];
+        assert_eq!(forked.longest_pass_s(), 15 + 90);
+        assert_eq!(ProtocolBody::default().longest_pass_s(), 0);
     }
 
     /// The digest is a function of the body alone, and the canonical form does

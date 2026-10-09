@@ -22,10 +22,10 @@ use uuid::Uuid;
 use probe_fleet_interface::TaskSpec;
 use probe_orchestration::{ExecutionPlan, PlanError, PlanRequest, TrafficContext, TrafficDecision};
 
+use crate::bundle_shelf::BundleShelf;
 use crate::comms_config::CommsConfig;
 use crate::fleet_core::{FleetCore, RobotInput};
 use crate::mission::Mission;
-use crate::robot_handover::LayoutNotices;
 use crate::session::RobotSession;
 use crate::supervisor::RobotSupervisor;
 
@@ -38,6 +38,9 @@ pub struct FleetServer {
     comms: Arc<CommsConfig>,
     /// This fleet run, for the handovers it sends. See ADR-088.
     fleet_epoch: String,
+    /// The layouts the handovers name. Nothing serves their bytes from this
+    /// driver, so the notices carry no URL.
+    bundles: BundleShelf,
 }
 
 impl std::fmt::Debug for FleetServer {
@@ -63,6 +66,7 @@ impl FleetServer {
             supervisor: RobotSupervisor::default(),
             comms: Arc::new(CommsConfig::default()),
             fleet_epoch: Uuid::new_v4().to_string(),
+            bundles: BundleShelf::default(),
         }
     }
 
@@ -219,11 +223,16 @@ impl FleetServer {
 
         // This driver keeps no emergency stop latch, so no handover carries one.
         let clock = i64::try_from(self.core.wall_ms()).unwrap_or(i64::MAX);
+        let core = &self.core;
+        self.bundles
+            .refresh(core.layout(), core.reserved_layout(), |hash| {
+                core.layout_bundle(hash).map(|b| b.to_bytes())
+            });
+        let layout = self.bundles.notices();
         for intent in &decision.inits {
-            let init =
-                intent
-                    .clone()
-                    .into_init(&self.fleet_epoch, false, clock, LayoutNotices::default());
+            let init = intent
+                .clone()
+                .into_init(&self.fleet_epoch, false, clock, layout.clone());
             if let Some(session) = self.supervisor.session_mut(intent.robot_id)
                 && !matches!(session.init(&init), Ok(true))
             {

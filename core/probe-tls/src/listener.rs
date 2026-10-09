@@ -139,3 +139,45 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TcpL
         Self(*stream.remote_addr())
     }
 }
+
+/// The peer address and the certificate the peer presented, extracted as
+/// `ConnectInfo<TlsPeer>`.
+///
+/// A handler that tells callers apart by certificate reads it here: the handshake
+/// only proves the certificate chains to our CA, and every site service shares that
+/// CA. Over plaintext there is no certificate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsPeer {
+    pub addr: SocketAddr,
+    /// The peer's end-entity certificate, DER.
+    pub certificate: Option<Vec<u8>>,
+}
+
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TlsListener>>
+    for TlsPeer
+{
+    fn connect_info(stream: axum::serve::IncomingStream<'_, TlsListener>) -> Self {
+        let certificate = stream
+            .io()
+            .get_ref()
+            .1
+            .peer_certificates()
+            .and_then(<[_]>::first)
+            .map(|c| c.as_ref().to_vec());
+        Self {
+            addr: *stream.remote_addr(),
+            certificate,
+        }
+    }
+}
+
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TcpListener>>
+    for TlsPeer
+{
+    fn connect_info(stream: axum::serve::IncomingStream<'_, TcpListener>) -> Self {
+        Self {
+            addr: *stream.remote_addr(),
+            certificate: None,
+        }
+    }
+}

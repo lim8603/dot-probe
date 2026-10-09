@@ -138,6 +138,16 @@ robot its own certificate (`probe-cert-issue --robot <id>`, repeatable). A robot
 that reaches for another robot's topic is disconnected by the broker, and the
 fleet log names the client and the topic.
 
+Robots fetch the layout they drive on from the fleet's bundle listener
+(ADR-087): `CONDUIT_FILES_LISTEN` binds it (the local stack uses
+`127.0.0.1:8443` with `-Conduit`) and every handover names
+`<base>/files/v1/layout/<sha256>`. The base is the bound address unless
+`CONDUIT_FILES_URL` names the one robots reach (required when binding `0.0.0.0`
+or `::`; in a redundant pair each fleet names its own). Over TLS it requires
+`PROBE_TLS_CLIENT_CA` like the broker and serves only robot certificates
+(Organization = the robot's tenant); a service certificate gets 403. `Range`
+resumes a broken fetch. A standby fleet does not open it.
+
 #### An equipment port end to end (ADR-085)
 
 A pick at a port where the robot runs the port's protocol needs a world that

@@ -26,11 +26,78 @@ pub fn carries_role(cert_der: &[u8], role: &str) -> bool {
         .any(|name| matches!(name, GeneralName::URI(uri) if *uri == role))
 }
 
+/// The robot a DER client certificate belongs to: its broker tenant, the subject
+/// Organization a robot certificate names (`issue::new_robot_leaf`). `None` for a
+/// certificate that names no robot, such as a service caller's, and for anything
+/// unparsable.
+///
+/// Reads the first Organization, as the conduit broker does, so the two never
+/// take one certificate for different robots.
+#[must_use]
+pub fn robot_tenant_of(cert_der: &[u8]) -> Option<String> {
+    let (_, cert) = X509Certificate::from_der(cert_der).ok()?;
+    let tenant = cert.subject().iter_organization().next()?.as_str().ok()?;
+    let is_tenant = tenant.len() == 32
+        && tenant
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+    is_tenant.then(|| tenant.to_owned())
+}
+
 #[cfg(all(test, feature = "issue"))]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
     use super::*;
-    use crate::issue::{LeafKind, new_ca, new_leaf};
+    use crate::issue::{LeafKind, new_ca, new_leaf, new_robot_leaf};
+
+    #[test]
+    fn a_robot_certificate_names_its_tenant_and_no_other_does() {
+        let ca = new_ca("test", 30).unwrap();
+        let robot = new_robot_leaf(
+            &ca.cert_pem,
+            &ca.key_pem,
+            "1B4E28BA-2FA1-11D2-883F-0016D3CCA427",
+            7,
+        )
+        .unwrap();
+        assert_eq!(
+            robot_tenant_of(&der(&robot.cert_pem)).as_deref(),
+            Some("1b4e28ba2fa111d2883f0016d3cca427")
+        );
+        for kind in [LeafKind::Client, LeafKind::SolutionClient, LeafKind::Server] {
+            let other = new_leaf(
+                &ca.cert_pem,
+                &ca.key_pem,
+                kind,
+                &["localhost".to_owned()],
+                7,
+            )
+            .unwrap();
+            assert_eq!(robot_tenant_of(&der(&other.cert_pem)), None, "{kind:?}");
+        }
+        assert_eq!(robot_tenant_of(b"not a certificate"), None);
+    }
+
+    #[test]
+    fn an_organization_that_is_not_a_tenant_names_no_robot() {
+        let with = |organization: &str| {
+            let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            params
+                .distinguished_name
+                .push(rcgen::DnType::OrganizationName, organization);
+            let key = rcgen::KeyPair::generate().unwrap();
+            params.self_signed(&key).unwrap().der().to_vec()
+        };
+        let tenant = "1b4e28ba2fa111d2883f0016d3cca427";
+        assert_eq!(robot_tenant_of(&with(tenant)).as_deref(), Some(tenant));
+        assert_eq!(robot_tenant_of(&with("Probe Site")), None);
+        assert_eq!(
+            robot_tenant_of(&with("1B4E28BA2FA111D2883F0016D3CCA427")),
+            None,
+            "a tenant is lowercase"
+        );
+        assert_eq!(robot_tenant_of(&with(&tenant[..31])), None);
+    }
 
     fn der(pem: &str) -> Vec<u8> {
         x509_parser::pem::parse_x509_pem(pem.as_bytes())

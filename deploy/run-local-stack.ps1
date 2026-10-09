@@ -298,6 +298,9 @@ function Get-FleetEnv {
         # competing with simulated ones for the DEMO_PATROL missions.
         $e["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
         $e["CONDUIT_MQTT_ROBOTS"] = $conduitRobotId
+        # The listener robots fetch their layout bundle from (ADR-087); the
+        # handover names https://127.0.0.1:8443/files/v1/layout/<hash>.
+        $e["CONDUIT_FILES_LISTEN"] = "127.0.0.1:8443"
         $e["FLEET_STUB_ROBOTS"]   = "0"
         # The robot waits for orders instead of patrolling, so an order reaches it.
         if ($NoPatrol) { $e.Remove("DEMO_PATROL") }

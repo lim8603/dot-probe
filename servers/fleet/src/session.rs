@@ -14,7 +14,10 @@ use crate::snapshot::RobotSnapshot;
 
 /// The endings the contract gives a task the fleet stopped: a cancel (withdrawn
 /// order, charge release) and an emergency stop. See ADR-052.
-const FLEET_ENDINGS: [&str; 2] = ["cancelled", "emergency_stop"];
+const FLEET_ENDINGS: [&str; 2] = [
+    probe_fleet_interface::CANCELLED,
+    probe_fleet_interface::EMERGENCY_STOP,
+];
 
 /// Ended tasks a session remembers, so a state report that was on its way before
 /// the ending cannot bring one back.

@@ -3048,6 +3048,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-rustls 0.26.4",
  "tokio-tungstenite 0.26.2",
  "tonic",
  "tower-http",

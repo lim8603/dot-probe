@@ -24,6 +24,20 @@ pub const PATH_FAILED: &str = "path_failed";
 /// robot's own emergency stop ends it.
 pub const PATH_DROPPED: &str = "path_dropped";
 
+/// A task's ending: the robot stopped it on the fleet's cancel.
+pub const CANCELLED: &str = "cancelled";
+
+/// A task's ending: an emergency stop ended it.
+pub const EMERGENCY_STOP: &str = "emergency_stop";
+
+/// A task's ending: its handshake with the equipment failed. The failure
+/// report rides with it. See ADR-085.
+pub const HANDSHAKE: &str = "handshake";
+
+/// A task's ending: the robot's safety policy stopped a charge, after the
+/// separation the charger protocol runs. See ADR-085 and ADR-079.
+pub const CHARGE_STOPPED: &str = "charge_stopped";
+
 /// A layout bundle by name: the map it draws and the SHA-256 (hex) of its bytes.
 /// See ADR-087.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +65,8 @@ pub struct BundleNotice {
     pub hash: String,
     /// Bytes.
     pub size: u64,
+    /// Where the active fleet serves the bytes to the robot's client
+    /// certificate; empty when it serves none.
     pub url: String,
 }
 
