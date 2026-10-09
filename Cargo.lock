@@ -2895,6 +2895,10 @@ name = "probe-device-pio-virtual"
 version = "0.1.0"
 dependencies = [
  "probe-device",
+ "probe-handshake",
+ "probe-world",
+ "serde_json",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

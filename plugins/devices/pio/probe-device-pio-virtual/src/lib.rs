@@ -8,6 +8,10 @@
 //! Timing follows the device cycle: a command takes effect on the next write, and
 //! the equipment's answer to it arrives on the read after that. A radio peer is
 //! heard only after a few reads of contact, like a module that must pair first.
+//!
+//! [`world`] holds equipment that outlives a handshake and is shared by many robots.
+
+pub mod world;
 
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, PioCapability, PioCommandError,
