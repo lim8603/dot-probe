@@ -122,21 +122,8 @@ fn equipment_from_env() -> Result<EquipmentScenario, BoxErr> {
     let Ok(spec) = std::env::var("CONDUIT_ROBOT_EQUIPMENT") else {
         return Ok(EquipmentScenario::Normal);
     };
-    let spec = spec.trim();
-    let step = |n: &str| -> Result<u16, BoxErr> {
-        n.parse()
-            .map_err(|e| format!("CONDUIT_ROBOT_EQUIPMENT `{spec}`: {e}").into())
-    };
-    match spec.split_once(':') {
-        None if spec.is_empty() || spec == "normal" => Ok(EquipmentScenario::Normal),
-        None if spec == "silent" => Ok(EquipmentScenario::Silent),
-        Some(("stall", n)) => Ok(EquipmentScenario::StallAt(step(n)?)),
-        Some(("error", n)) => Ok(EquipmentScenario::ErrorAt(step(n)?)),
-        _ => Err(format!(
-            "CONDUIT_ROBOT_EQUIPMENT `{spec}`: expected normal, stall:N, error:N or silent"
-        )
-        .into()),
-    }
+    spec.parse()
+        .map_err(|e| format!("CONDUIT_ROBOT_EQUIPMENT: {e}").into())
 }
 
 /// The brokers to dial: `CONDUIT_BROKER_ADDRS` (`host:port`, a redundant fleet
