@@ -4443,9 +4443,11 @@ impl FleetCore {
 
         for input in inputs {
             for event in &input.task_events {
-                if self.take_late_event(input.robot_id, event)
+                // An earlier try's report is dropped first: it says nothing of
+                // the try out now, nor of the hold that try may stand under.
+                if self.is_stale_failure(event)
+                    || self.take_late_event(input.robot_id, event)
                     || self.is_cancel_answer(event)
-                    || self.is_stale_failure(event)
                 {
                     continue;
                 }
@@ -15664,6 +15666,70 @@ mod tests {
             .find_map(|m| m.dag().task(TaskId::from_uuid(task)))
             .map(Task::state)
             .expect("the step")
+    }
+
+    /// A pick withdrawn mid-step, sent out again as its next try and withdrawn
+    /// again: the hold now stands for that later try. Returns the earlier try's
+    /// number and the try now out.
+    fn withdrawn_on_a_later_try() -> (FleetCore, Uuid, Uuid, u32, u32) {
+        let (mut core, _host, robot, pick) = withdrawn_mid("pick");
+        let step = core.find_task_mut(pick).expect("the pick");
+        let earlier = step.attempt();
+        step.go_again();
+        step.assign().unwrap();
+        step.dispatch().unwrap();
+        step.start().unwrap();
+        step.cancel().unwrap();
+        let later = step.attempt();
+        assert!(later > earlier);
+        (core, robot, pick, earlier, later)
+    }
+
+    fn failed_before_transfer(robot: Uuid, task: Uuid, attempt: u32) -> RobotTaskEvent {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: probe_fleet_interface::HANDSHAKE.into(),
+            handshake: Some(handshake_report(
+                TransferPhase::Before,
+                PayloadHolder::Equipment,
+            )),
+            attempt,
+        }
+    }
+
+    /// A late copy of an earlier try's failure says nothing of the try a hold
+    /// stands for now: it cannot close that hold, though it reads as the payload
+    /// never having left the equipment.
+    #[test]
+    fn an_earlier_trys_late_failure_does_not_settle_the_later_hold() {
+        let (mut core, robot, pick, earlier, _) = withdrawn_on_a_later_try();
+        let before = core.held().clone();
+        assert!(!before.is_empty());
+        ends(
+            &mut core,
+            robot,
+            vec![failed_before_transfer(robot, pick, earlier)],
+        );
+        assert_eq!(
+            core.held(),
+            &before,
+            "an earlier try cannot settle the later hold"
+        );
+    }
+
+    /// The same failure from the try the hold stands for is taken: the payload
+    /// never left the equipment, so the hold closes.
+    #[test]
+    fn the_held_trys_late_failure_still_settles_the_hold() {
+        let (mut core, robot, pick, _, later) = withdrawn_on_a_later_try();
+        ends(
+            &mut core,
+            robot,
+            vec![failed_before_transfer(robot, pick, later)],
+        );
+        assert!(core.held().is_empty(), "the payload is on the equipment");
     }
 
     /// A pick the robot finished after it was told to stop leaves the payload
