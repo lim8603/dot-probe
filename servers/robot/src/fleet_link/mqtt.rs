@@ -461,10 +461,20 @@ impl Seat {
         };
         match ended {
             Ok(()) => {
+                tracing::info!("fleet link: task {} done", job.task_id);
                 self.link().completed(run);
                 self.report();
             }
             Err(ending) => {
+                tracing::warn!(
+                    "fleet link: task {} failed: {}{}",
+                    job.task_id,
+                    ending.error,
+                    ending
+                        .handshake
+                        .as_ref()
+                        .map_or(String::new(), |h| format!(" ({h:?})"))
+                );
                 let ended = self
                     .link()
                     .failed(run, &ending.error, ending.handshake.as_ref());
