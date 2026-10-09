@@ -38,7 +38,10 @@ use probe_orchestration::{
     SchedulerPort, TaskView, TrafficContext, TrafficDecision, TrafficPort, ZoneOccupancy,
     ZoneRequest,
 };
-use probe_world::{Equipment, PinnedProtocol, Port, Pose, ProtocolExecutor, RouteGraph, Zone};
+use probe_world::{
+    BundleRef, Equipment, LayoutBundle, PinnedProtocol, Port, Pose, ProtocolExecutor, RouteGraph,
+    Zone,
+};
 
 use crate::overrides::{OverrideKind, Overrides};
 use uuid::Uuid;
@@ -134,6 +137,10 @@ struct WorldDesign {
     /// The protocol versions the solution pinned, by protocol id: the bodies a
     /// robot runs at the ports that name them. See ADR-085.
     protocols: HashMap<String, PinnedProtocol>,
+    /// What the robots on this world must have switched on: the layout bundle
+    /// of `graph`, worked out once when the world is built. The bytes are not
+    /// kept; [`WorldContext::layout_bundle`] makes them again. See ADR-087.
+    layout: Option<BundleRef>,
 }
 
 impl WorldContext {
@@ -147,6 +154,7 @@ impl WorldContext {
                 ports: Vec::new(),
                 equipment_enabled: HashMap::new(),
                 protocols: HashMap::new(),
+                layout: None,
             },
             Overrides::default(),
         )
@@ -162,6 +170,7 @@ impl WorldContext {
                 ports: ports.to_vec(),
                 equipment_enabled: HashMap::new(),
                 protocols: HashMap::new(),
+                layout: None,
             },
             Overrides::default(),
         )
@@ -186,6 +195,7 @@ impl WorldContext {
                     .map(|e| (e.id.clone(), e.enabled))
                     .collect(),
                 protocols: HashMap::new(),
+                layout: None,
             },
             Overrides::default(),
         )
@@ -196,6 +206,28 @@ impl WorldContext {
     pub fn with_protocols(mut self, protocols: Vec<PinnedProtocol>) -> Self {
         self.design.protocols = protocols.into_iter().map(|p| (p.id.clone(), p)).collect();
         self
+    }
+
+    /// Name the map this world's network is drawn on, which gives the world
+    /// its layout bundle.
+    #[must_use]
+    pub fn on_map(mut self, map: &str) -> Self {
+        self.design.layout = Some(LayoutBundle::from_graph(map, &self.design.graph).identity());
+        self
+    }
+
+    /// The layout bundle robots must have switched on to drive this world;
+    /// `None` until the world is given its map.
+    #[must_use]
+    pub fn layout(&self) -> Option<&BundleRef> {
+        self.design.layout.as_ref()
+    }
+
+    /// The bundle [`layout`](Self::layout) names, made again from the design.
+    #[must_use]
+    pub fn layout_bundle(&self) -> Option<LayoutBundle> {
+        let layout = self.design.layout.as_ref()?;
+        Some(LayoutBundle::from_graph(&layout.map, &self.design.graph))
     }
 
     /// Replace the live layer and rebuild the derived view.
@@ -643,6 +675,8 @@ pub struct WorldParts {
     pub equipments: Vec<Equipment>,
     /// The protocol versions the solution pinned.
     pub protocols: Vec<PinnedProtocol>,
+    /// The map `graph` is drawn on.
+    pub map: String,
     /// Planner built on `graph`.
     pub planner: Box<dyn PlannerPort>,
     /// Charge stations.
@@ -1978,7 +2012,8 @@ impl FleetCore {
             &parts.ports,
             &parts.equipments,
         )
-        .with_protocols(parts.protocols);
+        .with_protocols(parts.protocols)
+        .on_map(&parts.map);
         world.set_overrides(self.overrides.clone());
         self.reserved_world = Some(ReservedWorld {
             world,
@@ -1997,6 +2032,32 @@ impl FleetCore {
     #[must_use]
     pub fn world_reserved(&self) -> bool {
         self.reserved_world.is_some()
+    }
+
+    /// The layout bundle of the current world.
+    #[must_use]
+    pub fn layout(&self) -> Option<&BundleRef> {
+        self.world.as_ref()?.layout()
+    }
+
+    /// The layout bundle of the world reserved to replace the current one.
+    #[must_use]
+    pub fn reserved_layout(&self) -> Option<&BundleRef> {
+        self.reserved_world.as_ref()?.world.layout()
+    }
+
+    /// The bundle with this hash, current or reserved: a robot fetches the
+    /// reserved one ahead of the swap. `None` for any other hash.
+    #[must_use]
+    pub fn layout_bundle(&self, hash: &str) -> Option<LayoutBundle> {
+        [
+            self.world.as_ref(),
+            self.reserved_world.as_ref().map(|r| &r.world),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|w| w.layout().is_some_and(|l| l.hash == hash))
+        .and_then(WorldContext::layout_bundle)
     }
 
     /// What still runs on the current world.
@@ -7905,6 +7966,7 @@ mod tests {
             ports: Vec::new(),
             equipments: Vec::new(),
             protocols: Vec::new(),
+            map: "m1".to_owned(),
             chargers: Vec::new(),
         }
     }
@@ -8050,6 +8112,57 @@ mod tests {
             "swapped once nothing ran on the old world"
         );
         assert_eq!(d4.dispatches.len(), 1, "the waiting mission starts: {d4:?}");
+    }
+
+    #[test]
+    fn a_reserved_world_brings_its_layout_to_the_swap_and_a_live_override_leaves_it_alone() {
+        let (mut core, r1, leg, _) = core_with_work_under_way();
+        assert_eq!(core.layout(), None, "a world given no map has no layout");
+        let (graph, zones) = line_world();
+        core.reserve_world(parts_of(graph, zones));
+        let next = core
+            .reserved_layout()
+            .cloned()
+            .expect("a reserved world drawn on a map has a layout");
+        assert_eq!(next.map, "m1");
+
+        // The bytes are made again from the world, and they are what the hash names.
+        let bundle = core
+            .layout_bundle(&next.hash)
+            .expect("the reserved bundle is served ahead of the swap");
+        assert_eq!(bundle.identity(), next);
+        assert!(core.layout_bundle("not-a-hash").is_none());
+
+        core.set_overrides(Overrides::from_wire([("node", "A", false)]));
+        assert_eq!(
+            core.reserved_layout(),
+            Some(&next),
+            "a live override stays out of the bundle"
+        );
+
+        let mut done = input(r1, 10.0, 0.0, true);
+        done.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: r1,
+            task_id: leg,
+        });
+        done.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: r1,
+            task_id: leg,
+        });
+        core.begin_tick(&[done]);
+        core.finish_tick();
+        core.begin_tick(&[input(r1, 10.0, 0.0, true)]);
+        assert!(!core.world_reserved());
+        assert_eq!(
+            core.layout(),
+            Some(&next),
+            "the layout swapped in with its world"
+        );
+        assert_eq!(core.reserved_layout(), None);
+        assert_eq!(
+            core.layout_bundle(&next.hash).map(|b| b.identity()),
+            Some(next)
+        );
     }
 
     #[test]

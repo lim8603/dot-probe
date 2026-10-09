@@ -39,6 +39,9 @@ pub enum WorldError {
     #[error("invalid world pack: {0}")]
     InvalidWorldPack(String),
 
+    #[error("invalid layout bundle: {0}")]
+    InvalidLayoutBundle(String),
+
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -97,6 +100,10 @@ mod tests {
             (
                 WorldError::InvalidWorldPack("bad".into()),
                 "invalid world pack: bad",
+            ),
+            (
+                WorldError::InvalidLayoutBundle("bad".into()),
+                "invalid layout bundle: bad",
             ),
         ];
         for (err, expected) in cases {

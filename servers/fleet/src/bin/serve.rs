@@ -72,7 +72,7 @@ use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
 use probe_fleet_server::wire::BootPhase;
 use probe_fleet_server::witness::{self, HaDb, Witness};
-use probe_fleet_server::world_install::world_install;
+use probe_fleet_server::world_install::{BOOT_WORLD_MAP, world_install};
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_fleet_server::{ledger_outbox, ledger_restore, ledger_retention, ledger_stream};
 use probe_host_interface::HostSystem;
@@ -1559,7 +1559,7 @@ fn init_tracing() {
 /// Install the boot world — the same path a world delivered by `InitFleet`
 /// takes (ADR-039) — and say what was wired.
 fn wire_world(runtime: &mut FleetRuntime, model: &WorldModel) {
-    runtime.install_world(world_install(model, None));
+    runtime.install_world(world_install(model, None, BOOT_WORLD_MAP));
     // Ports are in the banner because nothing else would show them missing:
     // only a real run shows an unwired world, as orders naming a port coming
     // back `DestinationUnavailable`.

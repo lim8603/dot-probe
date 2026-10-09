@@ -562,6 +562,10 @@ pub struct WorldStatus {
     pub reserved: bool,
     /// Hash of the reserved world, when it came with one.
     pub reserved_hash: Option<String>,
+    /// The layout bundle robots must have switched on for the current world.
+    pub layout: Option<probe_world::BundleRef>,
+    /// The layout bundle of the reserved world.
+    pub reserved_layout: Option<probe_world::BundleRef>,
     /// What holds the swap back.
     pub blockers: crate::fleet_core::SwapBlockers,
 }
@@ -804,6 +808,26 @@ impl FleetRuntime {
         self.world_hash.as_deref()
     }
 
+    /// The layout bundle robots must have switched on to drive the current
+    /// world. See ADR-087.
+    #[must_use]
+    pub fn layout(&self) -> Option<&probe_world::BundleRef> {
+        self.core.layout()
+    }
+
+    /// The layout bundle of the world reserved to replace the current one.
+    #[must_use]
+    pub fn reserved_layout(&self) -> Option<&probe_world::BundleRef> {
+        self.core.reserved_layout()
+    }
+
+    /// The layout bundle with this hash, current or reserved, made again from
+    /// its world.
+    #[must_use]
+    pub fn layout_bundle(&self, hash: &str) -> Option<probe_world::LayoutBundle> {
+        self.core.layout_bundle(hash)
+    }
+
     /// Put `world` in place of the current one (ADR-039 Amendment 4): at once
     /// when nothing runs, otherwise reserved until the work under way ends. A
     /// mission routed on the old graph, or a robot docked at an old charger,
@@ -847,6 +871,8 @@ impl FleetRuntime {
             current: self.world_hash.clone(),
             reserved: self.core.world_reserved(),
             reserved_hash: self.reserved_hash.clone(),
+            layout: self.core.layout().cloned(),
+            reserved_layout: self.core.reserved_layout().cloned(),
             blockers: self.core.swap_blockers(),
         }
     }
@@ -2386,7 +2412,7 @@ mod tests {
             "../../../deploy/examples/demo-world.ir.json"
         ))
         .expect("demo world");
-        crate::world_install::world_install(&model, Some(hash.to_owned()))
+        crate::world_install::world_install(&model, Some(hash.to_owned()), "m1")
     }
 
     fn overdue_alarms(rt: &mut FleetRuntime) -> usize {
@@ -2513,6 +2539,48 @@ mod tests {
 
         assert_eq!(rt.install_world(demo_world("h2")), WorldOutcome::Installed);
         assert_eq!(rt.core.charger_count(), chargers, "replaced, not appended");
+    }
+
+    /// The layout a robot downloads follows the route network only: a world
+    /// that changes its equipment or protocols keeps it, a moved node does not,
+    /// and a boot world with no pack hash still has one.
+    #[tokio::test]
+    async fn a_world_has_the_layout_of_its_route_network_alone() {
+        let model = probe_world::WorldModel::from_json(include_str!(
+            "../../../deploy/examples/demo-world.ir.json"
+        ))
+        .expect("demo world");
+        let layout_of = |model: &probe_world::WorldModel, hash: Option<&str>, map: &str| {
+            let mut rt = runtime();
+            rt.install_world(crate::world_install::world_install(
+                model,
+                hash.map(str::to_owned),
+                map,
+            ));
+            rt.layout()
+                .cloned()
+                .expect("an installed world has a layout")
+        };
+        let base = layout_of(&model, Some("h1"), "m1");
+
+        let mut station_work = model.clone();
+        station_work.semantic.equipments.pop();
+        station_work.semantic.ports.clear();
+        assert!(!model.semantic.equipments.is_empty());
+        assert_eq!(
+            layout_of(&station_work, Some("h2"), "m1"),
+            base,
+            "equipment and ports are not in the layout"
+        );
+
+        let mut moved = model.clone();
+        moved.navigation.route_nodes[0].position.y += 0.5;
+        moved.build_route_graph();
+        assert_ne!(layout_of(&moved, Some("h3"), "m1").hash, base.hash);
+
+        let boot = layout_of(&model, None, crate::world_install::BOOT_WORLD_MAP);
+        assert_eq!(boot.map, crate::world_install::BOOT_WORLD_MAP);
+        assert_ne!(boot.hash, base.hash, "the map is part of the bundle");
     }
 
     /// A mission that has not started does not hold a swap back: it starts on

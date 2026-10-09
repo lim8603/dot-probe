@@ -2242,8 +2242,9 @@ impl FleetGrpc {
         scope: Option<&SessionScope>,
         model: &probe_world::WorldModel,
         hash: String,
+        map: &str,
     ) -> Result<(), Status> {
-        let install = crate::world_install::world_install(model, Some(hash.clone()));
+        let install = crate::world_install::world_install(model, Some(hash.clone()), map);
         match self
             .call(scope, |reply| ServerCommand::InstallWorld {
                 world: Box::new(install),
@@ -2471,10 +2472,7 @@ fn session_scope(
 ///
 /// The receiver judges: the hash is recomputed from the content, not taken from
 /// the sender (the same discipline as ADR-047).
-fn world_from_wire(
-    bytes: &[u8],
-    claimed: &str,
-) -> Result<Option<(probe_world::WorldModel, String)>, Status> {
+fn world_from_wire(bytes: &[u8], claimed: &str) -> Result<Option<DeliveredWorld>, Status> {
     if bytes.is_empty() {
         return Ok(None);
     }
@@ -2489,7 +2487,20 @@ fn world_from_wire(
     let model = pack
         .load_world_model()
         .map_err(|e| Status::invalid_argument(format!("world_pack {hash}: {e}")))?;
-    Ok(Some((model, hash)))
+    Ok(Some(DeliveredWorld {
+        model,
+        hash,
+        map: pack.manifest.layout_id,
+    }))
+}
+
+/// A world pack read off the wire and checked against its hash.
+struct DeliveredWorld {
+    model: probe_world::WorldModel,
+    hash: String,
+    /// The manifest's `layout_id`: the map id of the background the world is
+    /// drawn on.
+    map: String,
 }
 
 /// Read a wire roster into declarations, refusing anything the catalogue does
@@ -2809,8 +2820,9 @@ impl FleetService for FleetGrpc {
             .await?
             .map_err(Status::failed_precondition)?;
 
-        if let Some((model, hash)) = world {
-            self.install_world(scope, &model, hash).await?;
+        if let Some(world) = world {
+            self.install_world(scope, &world.model, world.hash, &world.map)
+                .await?;
         }
 
         // No hash: a lifecycle event always applies. The fleet may be a fresh
@@ -6326,6 +6338,16 @@ mod tests {
         rx.await.expect("reply").current
     }
 
+    async fn world_layout(handle: &FleetServerHandle) -> Option<probe_world::BundleRef> {
+        let (tx, rx) = oneshot::channel();
+        handle
+            .commands
+            .send(ServerCommand::WorldStatus { reply: tx })
+            .await
+            .expect("send");
+        rx.await.expect("reply").layout
+    }
+
     #[tokio::test]
     async fn init_fleet_installs_the_world_it_carries() {
         let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
@@ -6335,6 +6357,11 @@ mod tests {
             .await
             .expect("init ok");
         assert_eq!(world_hash(&handle).await, Some(hash.clone()));
+        let layout = world_layout(&handle).await.expect("the world has a layout");
+        assert_eq!(
+            layout.map, "demo",
+            "the map is the pack manifest's layout id"
+        );
 
         // A start without a world keeps the one the fleet runs on.
         grpc.init_fleet(Request::new(init_with_world(Vec::new(), String::new())))

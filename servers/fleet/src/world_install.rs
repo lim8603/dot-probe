@@ -12,15 +12,19 @@ use crate::runtime::WorldInstall;
 /// Rated power of a stub charge station, W.
 pub const STUB_CHARGER_POWER_W: f64 = 7_400.0;
 
-/// Everything `model` brings: its topology, an A* planner on its graph, and a
-/// stub charge station per `charger` equipment.
+/// The map a boot world is drawn on. A world IR file names no map, unlike a
+/// world pack, whose manifest carries the background's map id.
+pub const BOOT_WORLD_MAP: &str = "boot";
+
+/// Everything `model` brings: its topology drawn on `map`, an A* planner on its
+/// graph, and a stub charge station per `charger` equipment.
 ///
 /// Chargers take the equipment's id, so the fanout's `ChargerLive.charger_id`
 /// joins the console's equipment markers without a mapping table. Master data
 /// writes `Charger` and the world constant is `charger`, hence the
 /// case-insensitive match.
 #[must_use]
-pub fn world_install(model: &WorldModel, hash: Option<String>) -> WorldInstall {
+pub fn world_install(model: &WorldModel, hash: Option<String>, map: &str) -> WorldInstall {
     let graph = model
         .route_graph()
         .cloned()
@@ -50,6 +54,7 @@ pub fn world_install(model: &WorldModel, hash: Option<String>) -> WorldInstall {
             ports: model.semantic.ports.clone(),
             equipments: model.semantic.equipments.clone(),
             protocols: model.protocols.clone(),
+            map: map.to_owned(),
             chargers,
         },
     }

@@ -71,6 +71,8 @@ async fn serve_world() -> u16 {
                         current: Some("h1".to_owned()),
                         reserved: on,
                         reserved_hash: on.then(|| "h2".to_owned()),
+                        layout: None,
+                        reserved_layout: None,
                         blockers: SwapBlockers {
                             missions: if on { vec![mission] } else { Vec::new() },
                             charging: Vec::new(),

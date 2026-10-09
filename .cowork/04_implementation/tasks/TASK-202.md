@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#263)** — ADR-087 Accepted(Master 「모두 권고대로, 상한 시간은 관제 옵션 설정으로 변경 가능하도록」) |
+| 상태 | **In Progress (#265) — S1 Done** · ADR-087 Accepted(#263 · Master 「모두 권고대로, 상한 시간은 관제 옵션 설정으로 변경 가능하도록」) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -13,7 +13,10 @@
 
 각 조각은 시험 먼저 · 이웃 경계 시험 · 변이 확인. 계약이 바뀌는 조각(S2)은 관제 · conduit 대역을 같은 커밋 범위에.
 
-### S1. 레이아웃 꾸러미 (D1 · D2)
+### S1. 레이아웃 꾸러미 (D1 · D2) — ✅ Done (#265)
+- 결과: 형식 = `probe-world::layout_bundle`(관제 · 로봇 공용) — JSON `{format: "probe.layout.v1", map, frame: "cad", nodes, links}` · 노드 = id · x · y · theta · z? · constraints(정렬 · 중복 제거) · service_point · enabled(설계값) · 링크 = id · from · to · speed_limit? · cost? · enabled. 라벨 · 포즈별 map_id 는 뺐다. 정체성 `BundleRef` · 읽기 `LayoutBundle::from_bytes`(형식 판이 다르면 거절).
+- 관제: 정체성은 `WorldDesign.layout`(설계값 자리 — 실시간 덮어쓰기 무관 · 교체 때 월드와 함께) · `FleetCore`/`FleetRuntime` `layout` · `reserved_layout` · `layout_bundle(hash)`(현재 · 예약에서 다시 만든다 — S3 이 쓴다) · `WorldStatus.{layout, reserved_layout}`(S4 · S5 가 읽는다).
+- 지도 id: `InitFleet` = 팩 매니페스트 `layout_id`(관제가 그동안 버리던 값) · 부팅 월드 = `BOOT_WORLD_MAP = "boot"`.
 - 관제가 설치한 월드에서 한 지도의 경로망을 **결정적으로 직렬화**한다: `format` · 지도 id(IR `layout_id` = 배경 `map_id`) · 좌표계 · 노드(id 순) · 링크(id 순). 구역 · 설비 · 포트 · 규약은 넣지 않는다.
 - 정체성 `{kind: layout, map, hash = SHA-256(바이트)}` 를 월드 설치 · 예약 때 계산해 둔다(바이트는 보관하지 않고 요청 때 다시 만든다 — 같은 월드 → 같은 바이트를 시험으로 고정).
 - 시험: 규약 · 설비만 다른 두 월드 = 같은 해시 · 노드 좌표 하나 다름 = 다른 해시 · 순서만 다른 입력 = 같은 바이트 · 해시 없는 개발용 부팅 월드에도 해시.
@@ -42,6 +45,7 @@
 - 기본값 = S1 레이아웃 실측(데모 · 큰 현장 크기 가정)으로 정한다.
 
 ### S6. 대역 로봇 · 끝에서 끝 (D3 · D5)
+- 대역에는 이 드릴이 요구하는 만큼만 넣는다 — 로봇 쪽 정본은 로봇 서버(ADR-070 Am.4 · #264). 로봇 서버가 개발 스택에서 N4 경로를 통과해 `run-local-stack` 이 `robot-serve` 로 바뀌었으면 드릴도 로봇 서버로.
 - `MqttConduitRobot`: 알림 수신 → 받기 · SHA-256 검증 → 켜기 · 받아 두기 → 상태 보고 → 디스패치 참조 대조 · 경로 노드 확인 · 불일치 거절.
 - 개발 스택(`run-local-stack`) 드릴: 연결 → 받기 → 디스패치 / 다른 솔루션 시작(`InitFleet`) → 예약 → 받기 → 교체 → 켜기.
 

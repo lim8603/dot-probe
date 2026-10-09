@@ -8,6 +8,7 @@ pub mod cell_array;
 pub mod entity;
 pub mod error;
 pub mod layer;
+pub mod layout_bundle;
 pub mod protocol;
 pub mod route_graph;
 pub mod types;
@@ -27,6 +28,10 @@ pub use error::WorldError;
 pub use layer::{
     GeometryLayer, NavigationLayer, Obstacle, OperationalLayer, Reservation, SemanticLayer,
     Structure, WalkableArea,
+};
+pub use layout_bundle::{
+    BUNDLE_KIND_LAYOUT, BundleRef, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink,
+    LayoutNode,
 };
 pub use protocol::{PinnedProtocol, ProtocolBody, SignalRole, StageAction};
 pub use route_graph::{PathResult, RouteGraph};
