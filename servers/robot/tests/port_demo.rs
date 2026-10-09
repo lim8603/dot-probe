@@ -103,7 +103,7 @@ fn port_demo(name: &str, loaded: bool, step: &EquipmentStep, equipment: &str) ->
     );
     stdout
         .lines()
-        .find_map(|line| line.strip_prefix("[robot-server] port work: "))
+        .find_map(|line| line.split_once("port work: ").map(|(_, ended)| ended))
         .unwrap_or_else(|| panic!("no port work line in:\n{stdout}"))
         .to_owned()
 }

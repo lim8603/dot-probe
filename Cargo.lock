@@ -3241,6 +3241,7 @@ name = "probe-robot-server"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "chrono",
  "probe-attachment",
  "probe-attachment-conveyor-virtual",
  "probe-attachment-lift-virtual",
@@ -3268,6 +3269,7 @@ dependencies = [
  "toml",
  "tonic",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
