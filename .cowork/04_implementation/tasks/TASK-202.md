@@ -22,6 +22,7 @@
 - 시험: 규약 · 설비만 다른 두 월드 = 같은 해시 · 노드 좌표 하나 다름 = 다른 해시 · 순서만 다른 입력 = 같은 바이트 · 해시 없는 개발용 부팅 월드에도 해시.
 
 ### S2. conduit 계약 (D3 · D5 · D7)
+- **→ TASK-203 S1 이 흡수(#265 · ADR-088)** — 레이아웃 보고 · 알림 · 디스패치 참조는 출생 신고 · InitRobot · SyncRobot 과 같은 conduit 편집 하나로 한다. 레이아웃 알림의 전달은 InitRobot(`current` · `next`) · SyncRobot 범위 `layout` 이다. 아래는 그 편집이 담을 레이아웃 몫이다.
 - `conduit.proto`: `RobotState` 11 = 레이아웃 보고 메시지(켠 것 · 받아 둔 것 — 각각 `{kind, map, hash}` · 메시지로 감싸 「칸 모름」과 「없음」 가름) · `DispatchRequest` 9 = 허락한 경로 노드 id 목록 · 10 = 레이아웃 참조 `{map, hash}` · 꾸러미 알림 메시지 `{current, next}` 각 `{kind, map, hash, size, url}`.
 - 알림 전송: MQTT 는 로봇 tenant 의 retained 토픽(`/tenants/{robot}/conduit/…` · TASK-200 격리 안) · gRPC 형제는 서버 스트림. 디스패치 거절 사유 `layout_mismatch`.
 - 관제 쪽 Rust: `TaskSpec` 의 경로 · 참조(지금 `parameters` 의 `route` 를 타입 있는 칸으로) · 어댑터가 보고한 레이아웃을 `RobotInput` 으로.
