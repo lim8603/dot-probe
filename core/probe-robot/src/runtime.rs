@@ -226,6 +226,8 @@ pub struct RobotRuntime {
     pub(crate) fields: Option<FieldSetSelector>,
     /// The stage of work at equipment the handshake last reported.
     work_stage: Option<WorkStage>,
+    /// The fleet holds the robot still for traffic.
+    held: bool,
     /// The field set the scanner last confirmed and its breached warning fields, as the
     /// control loop passed them in.
     pub(crate) field_report: (Option<u8>, u16),
@@ -306,6 +308,7 @@ impl RobotRuntime {
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
             work_stage: None,
+            held: false,
             field_report: (None, 0),
             brake_released: None,
             brake_release_wanted: false,
@@ -480,6 +483,20 @@ impl RobotRuntime {
     /// left behind cannot outlive the work.
     pub fn set_work_stage(&mut self, stage: Option<WorkStage>) {
         self.work_stage = stage;
+    }
+
+    /// The fleet holds the robot still for traffic, or lets it go on. A held robot
+    /// stands on its path the usual way and keeps its task, as when a person turns
+    /// the operating switch off automatic; one given a path while held takes it
+    /// and waits.
+    pub fn set_held(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// Whether the fleet holds the robot still.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.held
     }
 
     /// The stage that picks the field set now. A docking stage counts only while
@@ -818,12 +835,13 @@ impl RobotRuntime {
             RobotRunState::Navigating => {
                 if self.step_path() {
                     // The path ended: completed, or dropped at a leg it cannot drive.
-                } else if let Some(mode) =
-                    pause_hold.or((!self.mode.is_automatic()).then_some(StopMode::Decelerate))
+                } else if let Some(mode) = pause_hold
+                    .or((!self.mode.is_automatic() || self.held).then_some(StopMode::Decelerate))
                 {
-                    // Paused, or a person turned the operating switch off automatic to
-                    // halt the robot: stand still on the path, task kept, and go on once
-                    // the pause clears and the switch is back on automatic.
+                    // Paused, a person turned the operating switch off automatic, or
+                    // the fleet holds the robot for traffic: stand still on the path,
+                    // task kept, and go on once the pause clears, the switch is back
+                    // on automatic and the fleet lets it go.
                     match mode {
                         StopMode::Immediate => self.halt(),
                         StopMode::Decelerate => {
@@ -2068,6 +2086,34 @@ mod tests {
             drive(&mut rt, &ActiveAlarms::NONE, 4_000);
             assert!(rt.current_velocity().speed() < 1e-9, "{mode} holds it too");
         }
+    }
+
+    #[test]
+    fn a_robot_the_fleet_holds_stands_on_its_path_and_goes_on_when_let_go() {
+        let (mut rt, task_id) = navigating();
+        drive(&mut rt, &ActiveAlarms::NONE, 2_000);
+        let cruising = rt.current_velocity().speed();
+        assert!(cruising > 1.0);
+
+        rt.set_held(true);
+        drive(&mut rt, &ActiveAlarms::NONE, 20);
+        let first = rt.current_velocity().speed();
+        assert!(
+            first > 0.0 && first < cruising,
+            "slows down the usual way, not at once: {first}"
+        );
+        drive(&mut rt, &ActiveAlarms::NONE, 3_000);
+        assert!(rt.current_velocity().speed() < 1e-9, "stands still");
+        assert_eq!(rt.run_state(), RobotRunState::Navigating);
+        assert_eq!(rt.current_task(), Some(task_id), "the task is kept");
+        let held_at = rt.x();
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!((rt.x() - held_at).abs() < 1e-9, "does not creep while held");
+
+        rt.set_held(false);
+        drive(&mut rt, &ActiveAlarms::NONE, 4_000);
+        assert!(rt.x() > held_at, "goes on");
+        assert!(!rt.is_held());
     }
 
     #[test]

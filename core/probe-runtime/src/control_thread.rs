@@ -81,6 +81,8 @@ pub enum ControlCommand {
     ClearEmergencyStop { through: Option<u64> },
     /// Cancel current task.
     CancelTask,
+    /// The fleet holds the robot still for traffic (`true`) or lets it go on.
+    Hold(bool),
     /// The stage of work at equipment the handshake is in, for choosing the
     /// safety field set; `None` once the work is over.
     SetWorkStage(Option<probe_robot::WorkStage>),
@@ -144,6 +146,8 @@ pub struct DutySample {
     pub task: Option<Uuid>,
     /// A pausing alarm holds the robot still, counting its resume hold.
     pub paused: bool,
+    /// The fleet holds the robot still for traffic.
+    pub held: bool,
     /// The operating mode a person set.
     pub mode: RobotModeState,
     /// The robot knows where it stands: the localization found the pose and has
@@ -162,6 +166,7 @@ impl DutySample {
         fault: RobotFaultState::None,
         task: None,
         paused: false,
+        held: false,
         mode: RobotModeState::Unknown,
         localized: false,
         battery: None,
@@ -663,6 +668,7 @@ fn control_loop(
                 fault: runtime.fault(),
                 task: runtime.current_task(),
                 paused: runtime.is_safety_paused(),
+                held: runtime.is_held(),
                 mode: runtime.mode(),
                 localized: (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost,
                 battery: Some(safety_inputs.battery_status().preferred_soc),
@@ -778,6 +784,7 @@ fn handle_command(
         ControlCommand::CancelTask => {
             runtime.cancel_task();
         }
+        ControlCommand::Hold(held) => runtime.set_held(held),
         ControlCommand::SetWorkStage(stage) => {
             runtime.set_work_stage(stage);
         }
