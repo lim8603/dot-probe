@@ -556,6 +556,8 @@ pub struct ConduitRobotServer {
     /// The layout the robot has switched on, when it is given one. A dispatch
     /// planned on another is refused.
     layout: Option<pb::LayoutRef>,
+    /// Tells a current sync from a late one.
+    sync_order: std::sync::Arc<std::sync::Mutex<probe_fleet_interface::SyncOrder>>,
 }
 
 impl ConduitRobotServer {
@@ -578,6 +580,7 @@ impl ConduitRobotServer {
             boot_id: Uuid::new_v4().to_string(),
             handover_boot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             layout: None,
+            sync_order: std::sync::Arc::default(),
         }
     }
 
@@ -819,6 +822,9 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
     ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
         let reply = match init_from_pb(&request.into_inner()) {
             Ok(init) if init.boot_id == self.boot_id => {
+                if let Ok(mut order) = self.sync_order.lock() {
+                    order.take_init(&init);
+                }
                 if let Ok(mut boot) = self.handover_boot.lock() {
                     *boot = Some(init.boot_id);
                 }
@@ -845,9 +851,15 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
         request: tonic::Request<pb::SyncRobot>,
     ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
         let reply = match sync_from_pb(&request.into_inner()) {
+            Ok(sync) if self.sync_order.lock().is_ok_and(|mut o| o.take(&sync)) => {
+                pb::HandoverAck {
+                    accepted: true,
+                    reason: String::new(),
+                }
+            }
             Ok(_) => pb::HandoverAck {
-                accepted: true,
-                reason: String::new(),
+                accepted: false,
+                reason: "sync: not newer than what the robot holds".to_owned(),
             },
             Err(reason) => pb::HandoverAck {
                 accepted: false,
@@ -3901,6 +3913,7 @@ mod handover_tracer {
             paused: false,
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
+            layout_generation: 0,
         }
     }
 
@@ -4015,6 +4028,57 @@ mod handover_tracer {
             .unwrap();
         let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
         exercise(&mut adapter, &boot_id);
+    }
+
+    /// A sync applies only after the handover, from its fleet run, above the
+    /// generation held: a late one is left and the robot says so.
+    #[test]
+    fn a_late_sync_is_left_over_grpc() {
+        use probe_fleet_interface::{SyncRobot, SyncScope};
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let robot_id = Uuid::new_v4();
+        let robot = ConduitRobotServer::new(robot_id);
+        let boot_id = robot.boot_id().to_owned();
+        let addr =
+            boot.block_on(async { robot.serve("127.0.0.1:0".parse().unwrap()).await.unwrap() });
+        let mut adapter =
+            ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+                .unwrap();
+        let sync = |epoch: &str, generation| SyncRobot {
+            robot_id,
+            hash: format!("h{generation}"),
+            scope: SyncScope::Layout {
+                current: None,
+                next: None,
+            },
+            fleet_epoch: epoch.into(),
+            generation,
+        };
+        let left = |ack: AdapterAck| matches!(ack, AdapterAck::Rejected { .. });
+
+        assert!(
+            left(adapter.sync(&sync("epoch-1", 1)).unwrap()),
+            "before the handover"
+        );
+        let mut init = handover(robot_id, &boot_id);
+        init.layout_generation = 2;
+        assert_eq!(adapter.init(&init).unwrap(), AdapterAck::Accepted);
+        assert!(
+            left(adapter.sync(&sync("epoch-0", 9)).unwrap()),
+            "another fleet run"
+        );
+        assert!(
+            left(adapter.sync(&sync("epoch-1", 2)).unwrap()),
+            "what the handover carried"
+        );
+        assert_eq!(
+            adapter.sync(&sync("epoch-1", 3)).unwrap(),
+            AdapterAck::Accepted
+        );
+        assert!(
+            left(adapter.sync(&sync("epoch-1", 1)).unwrap()),
+            "an earlier generation"
+        );
     }
 
     /// The robot announces again each time it connects, with the same boot: a

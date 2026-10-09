@@ -257,6 +257,9 @@ message InitRobot {
   int64 fleet_clock_ms = 9;         // the fleet's wall clock, Unix ms, UTC
   // Why the fleet gives the robot no work, as reason codes; empty = ready.
   repeated string not_ready = 10;
+  // The generation of the layout scope this handover carries. A SyncRobot of
+  // the layout scope applies only above it.
+  uint64 layout_generation = 11;
 }
 
 message ReclaimVerdict {
@@ -271,14 +274,19 @@ enum ReclaimAction {
   RECLAIM_ACTION_HOLD = 3;      // stand still: a person decides, the payload may be aboard
 }
 
-// One scope of what changes while the robot runs, whole (ADR-088). The same
-// hash as the last one of the scope = nothing to do.
+// One scope of what changes while the robot runs, whole (ADR-088). A robot
+// applies it only after it took the handover of its boot, only from the fleet
+// run of that handover (fleet_epoch), and only above the scope's generation it
+// holds: a late update of an earlier generation, or one of another fleet run,
+// is left. The same hash as the last one of the scope = nothing to do.
 message SyncRobot {
   string robot_id = 1;
   string hash = 2;
   oneof scope {
     LayoutSync layout = 3;
   }
+  string fleet_epoch = 4;
+  uint64 generation = 5;  // per scope, rising within a fleet run
 }
 
 message LayoutSync {

@@ -511,6 +511,10 @@ pub struct FleetRuntime {
     /// Whether the last tick held its dispatches back for the latch, so the
     /// change is logged once rather than every tick.
     latch_held: bool,
+    /// Session cleanups (robot, task) a robot's actor did not take: sent again
+    /// each tick until it does, since the core hands each out once and a lost
+    /// one would leave the session holding a task the fleet ended.
+    unforgotten: Vec<(Uuid, Uuid)>,
     threshold: u32,
     poll_dt_ms: u64,
     ack_timeout_ms: u64,
@@ -836,6 +840,7 @@ impl FleetRuntime {
             estop_tx,
             estop_latch,
             latch_held: false,
+            unforgotten: Vec::new(),
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             poll_dt_ms: DEFAULT_POLL_DT_MS,
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
@@ -1408,7 +1413,26 @@ impl FleetRuntime {
             .await
             .is_err()
         {
-            tracing::warn!(%robot, %task, "ended task not forgotten: the robot's actor did not take the command");
+            tracing::warn!(%robot, %task, "ended task not forgotten yet: the robot's actor did not take the command; sent again next tick");
+            self.unforgotten.push((robot, task));
+        }
+    }
+
+    /// Sends the session cleanups an actor did not take again, without waiting
+    /// on a queue still full. One whose task went out again under the same id
+    /// since is dropped: it would end the new run.
+    fn forget_again(&mut self) {
+        for (robot, task) in std::mem::take(&mut self.unforgotten) {
+            if self.core.robot_of_task(task).is_some() {
+                continue;
+            }
+            let Some(handle) = self.handles.iter().find(|h| h.robot_id == robot) else {
+                continue;
+            };
+            match handle.command_tx.try_send(Command::ForgetTask(task)) {
+                Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
+                Err(mpsc::error::TrySendError::Full(_)) => self.unforgotten.push((robot, task)),
+            }
         }
     }
 
@@ -2191,6 +2215,7 @@ impl FleetRuntime {
         for robot in &decision.resumed {
             self.reset_breaker(*robot).await;
         }
+        self.forget_again();
         for (robot, task) in &decision.released {
             self.forget_task(*robot, *task).await;
         }
@@ -3655,6 +3680,58 @@ mod tests {
             runtime.undelivered_rx.try_recv(),
             Ok((robot, Interrupt::Pause)) if robot == robot_id
         ));
+    }
+
+    /// A session cleanup the actor did not take is sent again once its queue
+    /// frees up, and dropped when the task went out again under the same id.
+    #[tokio::test]
+    async fn a_session_cleanup_the_actor_did_not_take_is_sent_again() {
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+            StubAdapterConfig::new(robot_id, nav_caps(), 7),
+        ))));
+        let task = Uuid::new_v4();
+
+        let (full_tx, mut full_rx) = mpsc::channel(1);
+        full_tx.try_send(Command::ResetBreaker).unwrap();
+        runtime.handles[0].command_tx = full_tx;
+        runtime.forget_task(robot_id, task).await;
+        assert!(matches!(full_rx.recv().await, Some(Command::ResetBreaker)));
+
+        runtime.tick().await;
+        let mut sent = false;
+        while let Ok(command) = full_rx.try_recv() {
+            sent |= matches!(command, Command::ForgetTask(t) if t == task);
+        }
+        assert!(
+            sent,
+            "a cleanup that did not get through is kept until it does"
+        );
+        assert!(runtime.unforgotten.is_empty());
+
+        // A cleanup whose task is out again is left: it would end the new run.
+        let (mission, task) = {
+            let task = Task::new("navigate").with_capability(capability::NAVIGATION);
+            let id = task.id().as_uuid();
+            (
+                Mission::new(MissionSpec::new("m"), TaskDag::new(vec![task]).unwrap()),
+                id,
+            )
+        };
+        runtime.core.submit_mission(mission).unwrap();
+        assert!(runtime.core.reconcile_binding(task, robot_id));
+        let (full_tx, mut full_rx) = mpsc::channel(1);
+        full_tx.try_send(Command::ResetBreaker).unwrap();
+        runtime.handles[0].command_tx = full_tx;
+        runtime.forget_task(robot_id, task).await;
+        let _ = full_rx.recv().await;
+        runtime.forget_again();
+        assert!(
+            full_rx.try_recv().is_err(),
+            "nothing sent for a task out again"
+        );
+        assert!(runtime.unforgotten.is_empty());
     }
 
     /// However many failures wait for the next tick, a traffic interrupt that did not

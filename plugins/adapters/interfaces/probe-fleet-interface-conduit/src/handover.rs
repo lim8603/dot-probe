@@ -156,6 +156,7 @@ pub fn init_to_pb(init: &InitRobot) -> pb::InitRobot {
         paused: init.paused,
         fleet_clock_ms: init.fleet_clock_ms,
         not_ready: init.not_ready.clone(),
+        layout_generation: init.layout_generation,
     }
 }
 
@@ -197,6 +198,7 @@ pub fn init_from_pb(msg: &pb::InitRobot) -> Result<InitRobot, String> {
         paused: msg.paused,
         fleet_clock_ms: msg.fleet_clock_ms,
         not_ready: msg.not_ready.clone(),
+        layout_generation: msg.layout_generation,
     })
 }
 
@@ -211,6 +213,8 @@ pub fn sync_to_pb(sync: &SyncRobot) -> pb::SyncRobot {
                 next: next.as_ref().map(notice_to_pb),
             }),
         }),
+        fleet_epoch: sync.fleet_epoch.clone(),
+        generation: sync.generation,
     }
 }
 
@@ -232,6 +236,8 @@ pub fn sync_from_pb(msg: &pb::SyncRobot) -> Result<SyncRobot, String> {
         robot_id,
         hash: msg.hash.clone(),
         scope,
+        fleet_epoch: msg.fleet_epoch.clone(),
+        generation: msg.generation,
     })
 }
 
@@ -268,6 +274,7 @@ mod tests {
             paused: false,
             fleet_clock_ms: 1_791_000_000_000,
             not_ready: vec!["layout".into()],
+            layout_generation: 4,
         };
         let wire = init_to_pb(&init).encode_to_vec();
         assert_eq!(
@@ -282,6 +289,8 @@ mod tests {
                 current: Some(notice("aa")),
                 next: None,
             },
+            fleet_epoch: "epoch-1".into(),
+            generation: 5,
         };
         let wire = sync_to_pb(&sync).encode_to_vec();
         assert_eq!(
@@ -322,6 +331,7 @@ mod tests {
             paused: false,
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
+            layout_generation: 0,
         });
         msg.reclaim[0].action = pb::ReclaimAction::Unspecified.into();
         assert!(init_from_pb(&msg).unwrap_err().starts_with("init.reclaim"));

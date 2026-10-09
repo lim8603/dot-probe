@@ -2251,8 +2251,18 @@ impl FleetCore {
                 .filter(|t| !t.state().is_terminal())
                 .filter_map(Task::target)
                 .all(|place| {
+                    let (now, then) = (reserved.world.node_of(place), current.node_of(place));
+                    // The same id is not the same node once it moved: the robot
+                    // stands where the old one was.
+                    let at = |world: &WorldContext, node: &str| {
+                        world
+                            .graph
+                            .get_node(node)
+                            .map(|n| (n.position.x, n.position.y))
+                    };
                     reserved.world.knows_place(place)
-                        && reserved.world.node_of(place) == current.node_of(place)
+                        && now == then
+                        && at(&reserved.world, now) == at(current, then)
                 })
     }
 
@@ -5842,8 +5852,9 @@ impl FleetCore {
     }
 
     /// End the work a robot came back without (ADR-088): a mission bound to a
-    /// robot with a task out with it, while the robot reports none of the
-    /// mission, for a whole claim window. It ends the way restored work no robot
+    /// robot with a task out with it, while the robot is on none of the
+    /// mission's tasks and lists none of those out as finished, for a whole
+    /// claim window. It ends the way restored work no robot
     /// reclaims does (ADR-051 Amendment 1) — held for a person when the payload
     /// may be aboard, failed and reported upstream otherwise — and the robot's
     /// session forgets the lost tasks.
@@ -5884,10 +5895,12 @@ impl FleetCore {
                 if out.is_empty() {
                     continue;
                 }
+                // Known = the robot is on a task of the mission, or lists a task
+                // that is out as finished. A leg it finished earlier, or the mission
+                // id alone, says nothing of the task now out.
                 let of_mission = |task: &Uuid| self.mission_of_task(*task) == Some(*mission_id);
-                let knows = input.reported_mission == Some(mission_id.as_uuid())
-                    || input.reported_executing.iter().any(of_mission)
-                    || input.reported_completed.iter().any(of_mission);
+                let knows = input.reported_executing.iter().any(of_mission)
+                    || input.reported_completed.iter().any(|t| out.contains(t));
                 if knows {
                     continue;
                 }
@@ -10779,6 +10792,32 @@ mod tests {
         assert_eq!(next.dispatches.len(), 1);
     }
 
+    /// A mission waiting for a body also holds off a world that keeps its contact
+    /// node's id but moves the node: the robot stands where the old one was.
+    #[test]
+    fn a_mission_waiting_for_a_body_holds_off_a_world_that_moves_its_contact_node() {
+        let (mut core, robot) = held_for_a_body("MES-MS-COORD", rf_loader);
+        let mut parts = world_with_the_body("B");
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("M", 10.0, 0.0),
+                node("B", 40.0, 0.0),
+            ],
+            &[two_way("AM", "A", "M"), two_way("MB", "M", "B")].concat(),
+        );
+        parts.graph = graph.clone();
+        parts.planner = Box::new(AstarRouter::new(graph));
+        core.reserve_world(parts);
+        let next = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        core.finish_tick();
+        assert!(
+            core.world_reserved(),
+            "the drive did not reach the moved node"
+        );
+        assert!(next.dispatches.is_empty(), "{next:?}");
+    }
+
     /// A world that brings the body can ask the bound robot for a PIO module it
     /// does not carry: the pick waits with an alarm rather than going to it or
     /// to another robot, and goes once the robot carries the module.
@@ -13335,6 +13374,29 @@ mod tests {
 
         let released = released_over(&mut core, 10, &[back_without(carrier, delivery, 10.0)]);
         let mission = core.missions()[0].id();
+        assert!(core.held().contains_key(&mission), "held for a person");
+        assert_eq!(released, vec![(carrier, delivery)]);
+    }
+
+    /// A leg the robot finished earlier and still lists does not stand for the
+    /// leg it lost: only the work out with it counts as known.
+    #[test]
+    fn a_finished_earlier_leg_does_not_cover_the_lost_one() {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        core.set_claim_window_ms(1_000);
+        let mission = core.missions()[0].id();
+        let pickup = core.missions()[0]
+            .dag()
+            .tasks()
+            .iter()
+            .find(|t| t.state() == TaskState::Completed)
+            .expect("the pickup is done")
+            .id()
+            .as_uuid();
+        let mut back = back_without(carrier, delivery, 10.0);
+        back.reported_completed = vec![pickup];
+
+        let released = released_over(&mut core, 10, &[back]);
         assert!(core.held().contains_key(&mission), "held for a person");
         assert_eq!(released, vec![(carrier, delivery)]);
     }

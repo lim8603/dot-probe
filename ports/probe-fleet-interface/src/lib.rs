@@ -20,7 +20,7 @@ pub use equipment::{
 pub use error::AdapterError;
 pub use handover::{
     BundleNotice, HandoverReport, InitRobot, LAYOUT_MISMATCH, LayoutRef, LayoutSlot, ReclaimAction,
-    ReclaimVerdict, RobotAnnounce, SyncRobot, SyncScope,
+    ReclaimVerdict, RobotAnnounce, SyncOrder, SyncRobot, SyncScope,
 };
 pub use state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,
