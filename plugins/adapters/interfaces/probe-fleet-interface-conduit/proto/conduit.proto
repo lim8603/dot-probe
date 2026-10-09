@@ -34,10 +34,11 @@ service Conduit {
 
   // The handover (ADR-088). The robot announces itself on every connection and
   // after every boot; the fleet answers with the handover for that boot (Init)
-  // and keeps the robot current with one scope at a time (Sync). Over MQTT the
-  // announce, init and sync topics are retained; over gRPC the fleet dials the
-  // robot, so the robot streams its announcements and the fleet calls Init and
-  // Sync.
+  // and keeps the robot current with one scope at a time (Sync). Over MQTT only
+  // the announcement is retained: init and sync are not, and the fleet answers
+  // every announcement with the whole handover, so a robot that comes back gets
+  // the latest one. Over gRPC the fleet dials the robot, so the robot streams its
+  // announcements and the fleet calls Init and Sync.
   rpc StreamAnnounce(StateSubscribe) returns (stream RobotAnnounce);
   rpc Init(InitRobot) returns (HandoverAck);
   rpc Sync(SyncRobot) returns (HandoverAck);
@@ -67,7 +68,8 @@ message DispatchRequest {
   repeated string route = 10;
   // The layout the fleet planned with. A robot with another layout switched on
   // refuses the dispatch with reason "layout_mismatch", as it does a route node
-  // its layout lacks. Absent = a fleet that names none.
+  // its layout lacks and a route that names no layout. Absent = a fleet that
+  // names none.
   LayoutRef layout = 11;
 }
 
@@ -170,7 +172,10 @@ message ResolvedProtocol {
 
 message DispatchAck {
   bool accepted = 1;
-  string reason = 2;          // set when accepted = false
+  // Set when accepted = false. "no_handover": the robot has not taken the
+  // handover of this boot yet (ADR-088); "layout_mismatch": see
+  // DispatchRequest.layout.
+  string reason = 2;
   string task_id = 3;         // uuid — the dispatch this acks; correlates a reply over MQTT's pub/sub (gRPC needs no correlation, its reply is synchronous)
 }
 
@@ -347,7 +352,10 @@ message InterruptAck {
 message TaskFailed {
   string task_id = 1;  // uuid
   // Why. "cancelled" (a CANCEL_TASK) and "emergency_stop" (an EMERGENCY_STOP) are
-  // the fleet's own; anything else is the robot giving up on the task.
+  // the fleet's own; anything else is the robot giving up on the task:
+  // "path_refused" (its runtime did not take the route up), "path_failed" (it
+  // could not drive the route to its end) and "path_dropped" (the route left the
+  // runtime unfinished, as the robot's own emergency stop ends it).
   string error = 2;
   // Where and why the task's equipment handshake failed, so the fleet can decide
   // what happens to the payload (ADR-085). Absent when the task failed elsewhere.

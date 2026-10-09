@@ -10,8 +10,11 @@
 //! The latch outlives a restart and a takeover by the standby: every engage and
 //! release is a row in the fleet database, and the last row is read back once the
 //! database is reached. A restore only ever engages, so a row lost or read late
-//! never releases a stop.
+//! never releases a stop. Until the stored latch is read, the fleet does not know
+//! whether a stop stands, so it holds as if one did: nothing is dispatched or
+//! resumed. It sends no stop for it, though: an unread latch is not a stop.
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -73,7 +76,13 @@ pub struct NotEngaged;
 pub struct EstopLatch {
     /// Read on every actor poll; mirrors `state.engaged`.
     engaged: AtomicBool,
+    /// The stored latch is read, or there is none to read.
+    read: AtomicBool,
     state: Mutex<LatchState>,
+    /// Every engage and release of this run not kept yet, oldest first: each one
+    /// is a row of its own, so a release made while the database was away is
+    /// not lost under the engage that followed it.
+    unkept: Mutex<VecDeque<LatchState>>,
     changed: watch::Sender<u64>,
 }
 
@@ -81,7 +90,9 @@ impl Default for EstopLatch {
     fn default() -> Self {
         Self {
             engaged: AtomicBool::new(false),
+            read: AtomicBool::new(true),
             state: Mutex::new(LatchState::default()),
+            unkept: Mutex::new(VecDeque::new()),
             changed: watch::channel(0).0,
         }
     }
@@ -92,6 +103,25 @@ impl EstopLatch {
     #[must_use]
     pub fn is_engaged(&self) -> bool {
         self.engaged.load(Ordering::Acquire)
+    }
+
+    /// Whether dispatch and resume wait: the latch is engaged, or the stored one
+    /// is not read yet.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.is_engaged() || !self.read.load(Ordering::Acquire)
+    }
+
+    /// Whether a stored latch is still to be read.
+    #[must_use]
+    pub fn is_unread(&self) -> bool {
+        !self.read.load(Ordering::Acquire)
+    }
+
+    /// Marks a stored latch as still to be read. Called before the fleet starts
+    /// work, so its first tick already holds.
+    pub fn await_stored(&self) {
+        self.read.store(false, Ordering::Release);
     }
 
     /// The latch as it stands.
@@ -113,7 +143,7 @@ impl EstopLatch {
         state.released_by = None;
         state.generation += 1;
         self.engaged.store(true, Ordering::Release);
-        self.changed.send_replace(state.generation);
+        self.keep(&state);
         true
     }
 
@@ -132,7 +162,7 @@ impl EstopLatch {
         state.released_by = Some(by);
         state.generation += 1;
         self.engaged.store(false, Ordering::Release);
-        self.changed.send_replace(state.generation);
+        self.keep(&state);
         Ok(())
     }
 
@@ -150,10 +180,43 @@ impl EstopLatch {
         self.engaged.store(true, Ordering::Release);
     }
 
+    /// The stored latch is read: applied by [`restore`](Self::restore) when it
+    /// was engaged. Dispatch no longer waits on it.
+    pub fn mark_read(&self) {
+        self.read.store(true, Ordering::Release);
+    }
+
     /// Ticks once per engage and release, for the writer that keeps them.
     #[must_use]
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
+    }
+
+    /// The oldest engage or release not kept yet.
+    #[must_use]
+    pub fn next_unkept(&self) -> Option<LatchState> {
+        self.unkept_lock().front().cloned()
+    }
+
+    /// The oldest engage or release not kept yet is kept now.
+    pub fn kept(&self, generation: u64) {
+        let mut unkept = self.unkept_lock();
+        if unkept.front().is_some_and(|s| s.generation == generation) {
+            unkept.pop_front();
+        }
+    }
+
+    /// Queues `state` for the writer, under the state lock so the queue keeps
+    /// the order of the transitions.
+    fn keep(&self, state: &LatchState) {
+        self.unkept_lock().push_back(state.clone());
+        self.changed.send_replace(state.generation);
+    }
+
+    fn unkept_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<LatchState>> {
+        self.unkept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LatchState> {
@@ -170,7 +233,7 @@ fn now_ms() -> u64 {
 }
 
 #[cfg(feature = "serve")]
-pub use store::spawn_keeper;
+pub use store::{await_stored, spawn_keeper};
 
 #[cfg(feature = "serve")]
 mod store {
@@ -181,6 +244,14 @@ mod store {
 
     use super::{EstopLatch, LatchCause, LatchState};
     use crate::ledger::{Intake, Ledger};
+
+    /// Marks `latch` unread when `intake` has a database to read it from. Called
+    /// before the fleet starts work, so no tick runs on a latch it has not read.
+    pub fn await_stored(intake: &Intake, latch: &EstopLatch) {
+        if matches!(intake, Intake::Ledger(_) | Intake::Connecting(_)) {
+            latch.await_stored();
+        }
+    }
 
     /// How long a read or write that failed waits before trying again.
     const RETRY: Duration = Duration::from_secs(5);
@@ -213,6 +284,7 @@ mod store {
                         if let Some((cause, since_ms)) = stored {
                             latch.restore(cause, since_ms);
                         }
+                        latch.mark_read();
                         break;
                     }
                     Err(e) => {
@@ -221,10 +293,8 @@ mod store {
                     }
                 }
             }
-            let mut written = 0;
             loop {
-                let state = latch.state();
-                if state.generation != written {
+                while let Some(state) = latch.next_unkept() {
                     if let Err(e) = save(&ledger, &state).await {
                         tracing::error!(
                             "emergency stop latch not kept ({e}); a restart would not see it yet"
@@ -232,7 +302,7 @@ mod store {
                         tokio::time::sleep(RETRY).await;
                         continue;
                     }
-                    written = state.generation;
+                    latch.kept(state.generation);
                 }
                 if changes.changed().await.is_err() {
                     return;
@@ -284,6 +354,56 @@ mod store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An unread latch holds without being engaged; read, it holds only if what
+    /// was stored was engaged.
+    #[test]
+    fn an_unread_latch_holds_until_read() {
+        let latch = EstopLatch::default();
+        assert!(!latch.holds(), "nothing stored to read");
+        latch.await_stored();
+        assert!(latch.holds() && !latch.is_engaged());
+        latch.mark_read();
+        assert!(!latch.holds());
+
+        let stored = EstopLatch::default();
+        stored.await_stored();
+        stored.restore(LatchCause::Unknown, 1);
+        stored.mark_read();
+        assert!(stored.holds() && stored.is_engaged());
+    }
+
+    /// Every engage and release waits to be kept on its own, in order, however
+    /// many come before the writer gets to them.
+    #[test]
+    fn every_transition_is_kept_in_order() {
+        let latch = EstopLatch::default();
+        latch.engage(LatchCause::Unknown);
+        latch.release(admin()).unwrap();
+        latch.engage(LatchCause::ImmediateStop {
+            solution: "B".into(),
+        });
+        let mut kept = Vec::new();
+        while let Some(state) = latch.next_unkept() {
+            kept.push((state.engaged, state.released_by.map(|b| b.sub)));
+            latch.kept(state.generation);
+        }
+        assert_eq!(
+            kept,
+            vec![(true, None), (false, Some("u1".into())), (true, None)]
+        );
+        assert_eq!(latch.next_unkept(), None);
+    }
+
+    /// Keeping a generation that is not the oldest unkept leaves the queue.
+    #[test]
+    fn keeping_out_of_order_changes_nothing() {
+        let latch = EstopLatch::default();
+        latch.engage(LatchCause::Unknown);
+        latch.release(admin()).unwrap();
+        latch.kept(2);
+        assert_eq!(latch.next_unkept().map(|s| s.generation), Some(1));
+    }
 
     fn admin() -> Releaser {
         Releaser {

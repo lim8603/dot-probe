@@ -2187,7 +2187,7 @@ impl FleetCore {
             .filter(|m| {
                 Self::under_way(m)
                     && !self.held.contains_key(&m.id())
-                    && !self.waits_for_the_reserved_body(m)
+                    && !self.waits_on_the_reserved_world(m)
             })
             .map(|m| m.id().as_uuid())
             .collect();
@@ -2242,20 +2242,21 @@ impl FleetCore {
             .collect()
     }
 
-    /// Whether `mission` stands still only for want of a protocol body, in a way
-    /// the reserved world can end: nothing of it is out with a robot, a task of
-    /// it is held back for the body, and the reserved world still has every
-    /// place it has left to go, each at the node it resolves to now.
+    /// Whether `mission` stands still only for want of a protocol body or a port
+    /// pose, in a way the reserved world can end: nothing of it is out with a
+    /// robot, a task of it is held back for the body or the pose, and the
+    /// reserved world still has every place it has left to go, each at the node
+    /// it resolves to now.
     ///
     /// Such a mission must not block the swap. The alarm tells the operator to
-    /// promote again so the body travels; the promoted world is reserved, and a
-    /// swap that waited on this mission would wait forever. A reserved world
+    /// promote again so the body or the pose travels; the promoted world is
+    /// reserved, and a swap that waited on this mission would wait forever. A reserved world
     /// that drops one of its places still waits: the swap would cancel a
     /// mission that may already carry the payload. So does one that moves a
     /// port's contact node: the drive that brought the robot there is done, and
     /// nothing would bring it to the new one before the work at the port went
     /// out. See ADR-085.
-    fn waits_for_the_reserved_body(&self, mission: &Mission) -> bool {
+    fn waits_on_the_reserved_world(&self, mission: &Mission) -> bool {
         let (Some(reserved), Some(current)) = (self.reserved_world.as_ref(), self.world.as_ref())
         else {
             return false;
@@ -2266,27 +2267,27 @@ impl FleetCore {
                 t.state(),
                 TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
             )
+        }) && tasks.iter().any(|t| {
+            let task = t.id().as_uuid();
+            self.unworkable.contains(&task) || self.undockable.contains(&task)
         }) && tasks
             .iter()
-            .any(|t| self.unworkable.contains(&t.id().as_uuid()))
-            && tasks
-                .iter()
-                .filter(|t| !t.state().is_terminal())
-                .filter_map(Task::target)
-                .all(|place| {
-                    let (now, then) = (reserved.world.node_of(place), current.node_of(place));
-                    // The same id is not the same node once it moved: the robot
-                    // stands where the old one was.
-                    let at = |world: &WorldContext, node: &str| {
-                        world
-                            .graph
-                            .get_node(node)
-                            .map(|n| (n.position.x, n.position.y))
-                    };
-                    reserved.world.knows_place(place)
-                        && now == then
-                        && at(&reserved.world, now) == at(current, then)
-                })
+            .filter(|t| !t.state().is_terminal())
+            .filter_map(Task::target)
+            .all(|place| {
+                let (now, then) = (reserved.world.node_of(place), current.node_of(place));
+                // The same id is not the same node once it moved: the robot
+                // stands where the old one was.
+                let at = |world: &WorldContext, node: &str| {
+                    world
+                        .graph
+                        .get_node(node)
+                        .map(|n| (n.position.x, n.position.y))
+                };
+                reserved.world.knows_place(place)
+                    && now == then
+                    && at(&reserved.world, now) == at(current, then)
+            })
     }
 
     /// A mission is under way once any of its tasks has left `Pending`.
@@ -10738,6 +10739,22 @@ mod tests {
         let d3 = core.begin_tick(&[rf_loader(robot, 20.0)]);
         assert!(d3.dispatches.is_empty(), "still held");
         assert!(alarm_up(&core));
+        core.finish_tick();
+
+        // The world promoted again gives the port its pose at the same contact
+        // node. The waiting mission does not hold it off, and the pick goes.
+        let (graph, zones) = line_world();
+        let mut parts = parts_of(graph, zones);
+        parts.ports = vec![equipment_port(ProtocolExecutor::Robot)];
+        parts.protocols = vec![pinned("p-1")];
+        core.reserve_world(parts);
+        let d4 = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        assert!(
+            !core.world_reserved(),
+            "the world with the pose is in place"
+        );
+        assert!(d4.dispatches.iter().any(|d| d.spec.task_type == "pick"));
+        assert!(!alarm_up(&core));
     }
 
     /// A pick whose port runs a protocol the world has no body for is not sent:

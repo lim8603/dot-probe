@@ -6,8 +6,23 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// The reason a robot refuses a dispatch planned on a layout other than the one
-/// it has switched on, or naming a route node its layout lacks (ADR-087).
+/// it has switched on, naming a route node its layout lacks, or naming no
+/// layout (ADR-087).
 pub const LAYOUT_MISMATCH: &str = "layout_mismatch";
+
+/// The reason a robot refuses a dispatch before it took the handover of its
+/// boot (ADR-088).
+pub const NO_HANDOVER: &str = "no_handover";
+
+/// A task's ending: the robot's runtime did not take its route up.
+pub const PATH_REFUSED: &str = "path_refused";
+
+/// A task's ending: the robot could not drive its route to the end.
+pub const PATH_FAILED: &str = "path_failed";
+
+/// A task's ending: the route left the robot's runtime unfinished, as the
+/// robot's own emergency stop ends it.
+pub const PATH_DROPPED: &str = "path_dropped";
 
 /// A layout bundle by name: the map it draws and the SHA-256 (hex) of its bytes.
 /// See ADR-087.
@@ -134,10 +149,16 @@ pub struct SyncOrder {
 
 impl SyncOrder {
     /// Takes the handover of the robot's boot: its fleet run and the generations
-    /// of what it carries.
+    /// of what it carries. A handover of the run already held never lowers a
+    /// generation: a late or repeated one would let an older update through
+    /// again. One of another run starts its generations over.
     pub fn take_init(&mut self, init: &InitRobot) {
-        self.epoch = Some(init.fleet_epoch.clone());
-        self.layout = init.layout_generation;
+        if self.epoch.as_deref() == Some(init.fleet_epoch.as_str()) {
+            self.layout = self.layout.max(init.layout_generation);
+        } else {
+            self.epoch = Some(init.fleet_epoch.clone());
+            self.layout = init.layout_generation;
+        }
     }
 
     /// Whether `sync` is to be applied: it comes after a handover, from that
@@ -207,6 +228,22 @@ mod tests {
 
         order.take_init(&init("e3", 1));
         assert!(order.take(&sync("e3", 2)), "a new fleet run starts over");
+    }
+
+    /// A handover of the same fleet run received again, late or repeated, does
+    /// not lower what the robot holds.
+    #[test]
+    fn a_repeated_handover_of_the_run_does_not_lower_a_generation() {
+        let mut order = SyncOrder::default();
+        order.take_init(&init("e2", 2));
+        assert!(order.take(&sync("e2", 4)));
+        order.take_init(&init("e2", 2));
+        assert!(
+            !order.take(&sync("e2", 3)),
+            "a repeated init cannot lower the scope"
+        );
+        assert!(!order.take(&sync("e2", 4)), "already applied");
+        assert!(order.take(&sync("e2", 5)));
     }
 }
 

@@ -2371,7 +2371,7 @@ impl FleetRuntime {
         interrupts: &[crate::fleet_core::InterruptIntent],
     ) -> Vec<Uuid> {
         let mut wedged: Vec<Uuid> = Vec::new();
-        let latched = self.estop_latch.is_engaged();
+        let latched = self.estop_latch.holds();
         for intent in interrupts {
             // A resume under the latch would set a robot reset at the vehicle
             // moving. Handed back like an undelivered one, the robot stays paused
@@ -2426,9 +2426,13 @@ impl FleetRuntime {
     /// Whether this tick's dispatches wait for the emergency stop latch to be
     /// released, logging when that starts and ends.
     fn hold_for_latch(&mut self, any: bool) -> bool {
-        let latched = self.estop_latch.is_engaged();
+        let latched = self.estop_latch.holds();
         if latched && any && !self.latch_held {
-            tracing::warn!("dispatch held: the fleet's emergency stop is latched");
+            if self.estop_latch.is_unread() {
+                tracing::warn!("dispatch held: the stored emergency stop latch is not read yet");
+            } else {
+                tracing::warn!("dispatch held: the fleet's emergency stop is latched");
+            }
             self.latch_held = true;
         } else if !latched && self.latch_held {
             tracing::info!("emergency stop latch released: dispatch resumes");
@@ -4256,6 +4260,48 @@ mod tests {
         runtime.deliver_traffic(&intents(Interrupt::Resume)).await;
         tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
         assert!(sent.lock().unwrap().iter().any(|c| c == "Resume"));
+
+        runtime.shutdown().await;
+    }
+
+    /// Until the stored latch is read, nothing is dispatched and no resume goes
+    /// out, as if a stop stood; but no stop is sent for it. Once it is read
+    /// released, the work goes out.
+    #[tokio::test]
+    async fn an_unread_latch_holds_dispatch_and_resume_and_sends_no_stop() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.estop_latch().await_stored();
+        runtime.register_robot(RobotSession::new(Box::new(DeafPort::new(
+            robot_id,
+            Arc::clone(&sent),
+        ))));
+        runtime.submit_mission(nav_mission()).unwrap();
+
+        let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
+        for _ in 0..8 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        runtime
+            .deliver_traffic(&[crate::fleet_core::InterruptIntent {
+                robot_id,
+                interrupt: Interrupt::Resume,
+            }])
+            .await;
+        tokio::time::sleep(poll).await;
+        let under = sent.lock().unwrap().clone();
+        assert!(!under.iter().any(|c| c == "dispatch"), "{under:?}");
+        assert!(!under.iter().any(|c| c == "Resume"), "{under:?}");
+        assert!(!under.iter().any(|c| c == "EmergencyStop"), "{under:?}");
+
+        runtime.estop_latch().mark_read();
+        for _ in 0..5 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        assert!(sent.lock().unwrap().iter().any(|c| c == "dispatch"));
 
         runtime.shutdown().await;
     }

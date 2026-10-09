@@ -19,8 +19,9 @@ pub use equipment::{
 };
 pub use error::AdapterError;
 pub use handover::{
-    BundleNotice, HandoverReport, InitRobot, LAYOUT_MISMATCH, LayoutRef, LayoutSlot, ReclaimAction,
-    ReclaimVerdict, RobotAnnounce, SyncOrder, SyncRobot, SyncScope,
+    BundleNotice, HandoverReport, InitRobot, LAYOUT_MISMATCH, LayoutRef, LayoutSlot, NO_HANDOVER,
+    PATH_DROPPED, PATH_FAILED, PATH_REFUSED, ReclaimAction, ReclaimVerdict, RobotAnnounce,
+    SyncOrder, SyncRobot, SyncScope,
 };
 pub use state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,

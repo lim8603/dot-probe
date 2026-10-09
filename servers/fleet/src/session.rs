@@ -45,6 +45,10 @@ pub struct RobotSession {
     /// Tasks that ended on this robot, newest last. State and endings arrive on
     /// separate streams, so a report naming one of these is older than its end.
     ended: std::collections::VecDeque<Uuid>,
+    /// The attempt of each task the robot took, newest last. A failure report of
+    /// an earlier attempt is a late copy: it neither ends the attempt under way
+    /// nor counts toward the circuit breaker. See ADR-088.
+    attempts: std::collections::VecDeque<(Uuid, u32)>,
     serial_number: Option<String>,
     /// When the adapter last delivered a report (monotonic). `None` before the first.
     last_heard: Option<Instant>,
@@ -78,6 +82,7 @@ impl RobotSession {
             consecutive_failures: 0,
             ended_by_fleet: None,
             ended: std::collections::VecDeque::new(),
+            attempts: std::collections::VecDeque::new(),
             serial_number: None,
             last_heard: None,
             link_closed: false,
@@ -198,6 +203,9 @@ impl RobotSession {
                     self.consecutive_failures = 0;
                     self.remember_ended(*task_id);
                 }
+                RobotTaskEvent::TaskFailed {
+                    task_id, attempt, ..
+                } if self.is_earlier_attempt(*task_id, *attempt) => {}
                 RobotTaskEvent::TaskFailed { task_id, error, .. } => {
                     self.snapshot.current_task = None;
                     self.remember_ended(*task_id);
@@ -231,8 +239,24 @@ impl RobotSession {
         if accepted {
             self.snapshot.current_task = Some(spec.task_id);
             self.ended.retain(|t| *t != spec.task_id);
+            self.attempts.retain(|(t, _)| *t != spec.task_id);
+            if self.attempts.len() == ENDED_MEMORY {
+                self.attempts.pop_front();
+            }
+            self.attempts.push_back((spec.task_id, spec.attempt));
         }
         Ok(accepted)
+    }
+
+    /// Whether a failure of `task` numbered `attempt` is of an earlier attempt
+    /// than the one the robot took last. Attempt 0 is a robot that does not
+    /// number its reports, never earlier.
+    fn is_earlier_attempt(&self, task: Uuid, attempt: u32) -> bool {
+        attempt != 0
+            && self
+                .attempts
+                .iter()
+                .any(|(t, taken)| *t == task && attempt < *taken)
     }
 
     /// Forget `task`: the fleet ended it for a robot that no longer holds it.
@@ -356,6 +380,40 @@ mod tests {
             event_rx: Mutex::new(Some(event_rx)),
         };
         (RobotSession::new(Box::new(port)), event_tx, state_tx)
+    }
+
+    /// Late failure reports of an earlier attempt leave the attempt under way
+    /// held and the circuit breaker untouched; a failure of this attempt ends
+    /// it and counts.
+    #[test]
+    fn a_failure_of_an_earlier_attempt_leaves_the_one_under_way() {
+        let (mut session, events, _states) = session();
+        let task = Uuid::new_v4();
+        assert!(
+            session
+                .dispatch(&TaskSpec::new(task, "drop").with_attempt(2))
+                .unwrap()
+        );
+        let robot_id = session.robot_id();
+        let failed = |attempt| RobotTaskEvent::TaskFailed {
+            robot_id,
+            task_id: task,
+            error: "handshake failed".into(),
+            handshake: None,
+            attempt,
+        };
+        for _ in 0..3 {
+            events.send(failed(1)).unwrap();
+        }
+        let late = session.reconcile();
+        assert_eq!(late.len(), 3, "still handed on: the core leaves them too");
+        assert_eq!(session.snapshot().current_task, Some(task));
+        assert_eq!(session.consecutive_failures(), 0);
+
+        events.send(failed(2)).unwrap();
+        session.reconcile();
+        assert_eq!(session.snapshot().current_task, None);
+        assert_eq!(session.consecutive_failures(), 1);
     }
 
     /// Runs a task on the robot and ends it: the fleet's `interrupt` first when
