@@ -570,6 +570,85 @@ fn broker_dial_addr(listen: std::net::SocketAddr) -> std::net::SocketAddr {
     std::net::SocketAddr::new(ip, listen.port())
 }
 
+/// What robots reach the fleet through: the conduit broker and its robots (see
+/// [`wire_conduit_robots`]) and the bundle listener (see [`wire_bundle_files`]),
+/// whose serving future is returned for the caller to run beside the other
+/// listeners.
+async fn wire_robot_links(
+    runtime: &mut FleetRuntime,
+) -> Result<(Option<ConduitConnector>, Listening), Box<dyn std::error::Error + Send + Sync>> {
+    let conduit = wire_conduit_robots(runtime)?;
+    let shelf = runtime.bundle_shelf();
+    let files: Listening = match wire_bundle_files(&shelf).await? {
+        Some((listener, transport)) => Box::pin(
+            probe_fleet_server::bundle_files::serve_bundle_files(listener, transport, shelf),
+        ),
+        None => Box::pin(std::future::pending()),
+    };
+    Ok((conduit, files))
+}
+
+/// A listener serving until it fails.
+type Listening = std::pin::Pin<
+    Box<
+        dyn std::future::Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>
+            + Send,
+    >,
+>;
+
+/// The listener robots fetch layout bundles from (ADR-087), bound when
+/// `CONDUIT_FILES_LISTEN` names an address (e.g. `0.0.0.0:8443`), under the same
+/// transport rule as the other listeners plus the client CA the broker requires.
+/// Names its base URL on `shelf` before any handover can, so no robot is told a
+/// bundle without where to fetch it. `None` when unset: handovers then name
+/// bundles with no URL, and a robot can switch on only one it already holds.
+async fn wire_bundle_files(
+    shelf: &probe_fleet_server::bundle_shelf::BundleShelf,
+) -> Result<
+    Option<(tokio::net::TcpListener, probe_tls::ServerTransport)>,
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    let Ok(listen) = std::env::var("CONDUIT_FILES_LISTEN") else {
+        return Ok(None);
+    };
+    let addr = bind_addr("CONDUIT_FILES_LISTEN", Some(&listen), "")?;
+    let transport = probe_tls::server_transport()?;
+    let base_url = files_base_url(
+        addr,
+        std::env::var("CONDUIT_FILES_URL").ok().as_deref(),
+        transport.http_scheme(),
+    )?;
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("bundle listener cannot listen on {addr}: {e}"))?;
+    shelf.set_base_url(&base_url);
+    println!("bundle files for robots on {addr}, fetched at {base_url} (CONDUIT_FILES_LISTEN)");
+    Ok(Some((listener, transport)))
+}
+
+/// The base URL robots fetch bundles at: `CONDUIT_FILES_URL` when set, else the
+/// bound address itself. A robot cannot dial an unspecified address (`0.0.0.0`,
+/// `::`), so such a bind needs the URL; one whose scheme the listener does not
+/// speak would send every robot to a fetch that fails.
+fn files_base_url(
+    listen: std::net::SocketAddr,
+    url: Option<&str>,
+    scheme: &str,
+) -> Result<String, String> {
+    match url.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(url) if url.starts_with(&format!("{scheme}://")) => {
+            Ok(url.trim_end_matches('/').to_owned())
+        }
+        Some(url) => Err(format!(
+            "CONDUIT_FILES_URL `{url}` must start with {scheme}:// — the bundle listener              speaks {scheme}"
+        )),
+        None if listen.ip().is_unspecified() => Err(format!(
+            "CONDUIT_FILES_LISTEN `{listen}` binds every interface, so robots cannot be told              where it is — set CONDUIT_FILES_URL to the address they reach it at"
+        )),
+        None => Ok(format!("{scheme}://{listen}")),
+    }
+}
+
 /// Development override: robot ids to connect over conduit MQTT without a roster
 /// declaring them, from `CONDUIT_MQTT_ROBOTS` (comma-separated UUIDs). Unset/empty =
 /// none. The regular source is the roster: a robot that declares the `conduit`
@@ -2146,7 +2225,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Conduit MQTT robots (ADR-053): out-of-process robots that reach the fleet
     // through the embedded broker. Off unless `CONDUIT_MQTT_LISTEN` names a broker to
     // embed.
-    let conduit = wire_conduit_robots(&mut runtime)?;
+    let (conduit, files) = wire_robot_links(&mut runtime).await?;
 
     // Before the restore, so the claim window of restored work starts at the
     // handover.
@@ -2240,9 +2319,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         transport,
     );
     // The listeners are not drained: a WebSocket client would hold the process
-    // open. Once the sequence is done, the process ends.
+    // open. Once the sequence is done, the process ends. Every listener serves
+    // until it fails, so the join ends on the first failure.
     tokio::select! {
-        served = serving => served,
+        served = futures_util::future::try_join(serving, files) => served.map(drop),
         _ = finished => Ok(()),
     }
 }
@@ -2500,6 +2580,44 @@ mod tests {
             assert!(require_client_auth("127.0.0.1:21061".parse().unwrap(), &tls(false)).is_ok());
             assert!(require_client_auth("[::1]:21061".parse().unwrap(), &tls(false)).is_ok());
             assert!(require_client_auth("0.0.0.0:21061".parse().unwrap(), &tls(true)).is_ok());
+        }
+    }
+
+    mod files_base_url {
+        use super::super::files_base_url;
+
+        #[test]
+        fn a_bound_address_is_its_own_url_unless_one_is_set() {
+            let listen = "10.0.0.5:8443".parse().unwrap();
+            assert_eq!(
+                files_base_url(listen, None, "https").unwrap(),
+                "https://10.0.0.5:8443"
+            );
+            assert_eq!(
+                files_base_url("[fd00::5]:8443".parse().unwrap(), None, "https").unwrap(),
+                "https://[fd00::5]:8443"
+            );
+            assert_eq!(
+                files_base_url(listen, Some("https://fleet-a.site:8443/"), "https").unwrap(),
+                "https://fleet-a.site:8443"
+            );
+        }
+
+        #[test]
+        fn an_unspecified_bind_needs_the_url_robots_reach() {
+            for listen in ["0.0.0.0:8443", "[::]:8443"] {
+                let err = files_base_url(listen.parse().unwrap(), None, "https").unwrap_err();
+                assert!(err.contains("CONDUIT_FILES_URL"), "{err}");
+                let err = files_base_url(listen.parse().unwrap(), Some(" "), "https").unwrap_err();
+                assert!(err.contains("CONDUIT_FILES_URL"), "blank = unset: {err}");
+            }
+        }
+
+        #[test]
+        fn a_url_in_another_scheme_than_the_listener_speaks_is_refused() {
+            let listen = "10.0.0.5:8443".parse().unwrap();
+            let err = files_base_url(listen, Some("http://fleet-a:8443"), "https").unwrap_err();
+            assert!(err.contains("https://"), "{err}");
         }
     }
 

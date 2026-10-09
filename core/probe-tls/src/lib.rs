@@ -39,11 +39,11 @@ mod material;
 pub mod role;
 
 pub use expiry::{WARN_WITHIN_DAYS, days_until_expiry};
-pub use listener::{PeerAddr, TlsListener};
+pub use listener::{PeerAddr, TlsListener, TlsPeer};
 pub use material::{
     ClientTlsMaterial, ENV_AGENT_CLIENT_CA, ENV_CA, ENV_CERT, ENV_CLIENT_CA, ENV_CLIENT_CERT,
     ENV_CLIENT_KEY, ENV_KEY, ServerTlsMaterial, ServerTransport, client_material, env_path,
     rustls_client_config, rustls_server_config, server_transport, server_transport_from_paths,
     server_transport_with_client_ca,
 };
-pub use role::{ROLE_SOLUTION, carries_role};
+pub use role::{ROLE_SOLUTION, carries_role, robot_tenant_of};

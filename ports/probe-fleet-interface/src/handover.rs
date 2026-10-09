@@ -51,6 +51,8 @@ pub struct BundleNotice {
     pub hash: String,
     /// Bytes.
     pub size: u64,
+    /// Where the active fleet serves the bytes to the robot's client
+    /// certificate; empty when it serves none.
     pub url: String,
 }
 

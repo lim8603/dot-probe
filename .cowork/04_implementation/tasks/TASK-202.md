@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#268) — S1 Done · S2 = TASK-203 S1 에서 끝남 · 다음 = S3**(#268 Master 순서: TASK-203 S2 앞 → **S3** → TASK-203 S2 뒤) · ADR-087 Accepted(#263 · Master 「모두 권고대로, 상한 시간은 관제 옵션 설정으로 변경 가능하도록」) |
+| 상태 | **In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1 에서 끝남 · 다음 = S4 관제 판단**(#268 Master 순서: TASK-203 S2 앞 → S3 → **TASK-203 S2 뒤**) · ADR-087 Accepted(#263 · Master 「모두 권고대로, 상한 시간은 관제 옵션 설정으로 변경 가능하도록」) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -29,18 +29,16 @@
 - 섞인 버전(D7): 상태에 칸이 없는 로봇 = 「레이아웃을 모르는 로봇」 — 대조 없이 디스패치 · 연결마다 경고 한 번 · 교체 받기 대기에서 뺌.
 - **시도 번호**(리뷰 2026-10-09 001 R3 · Master #265 「권고대로」): `DispatchRequest` 에 시도 번호 · 로봇이 태스크 보고(시작 · 완료 · 실패)에 되돌려 준다 · 관제는 사람이 재개할 때마다 그 태스크의 번호를 올리고, 지난 번호의 보고를 버린다(재개 뒤 늦게 온 옛 `TaskFailed` 사본이 새 실행을 보류시키지 않게). 번호 칸이 없는 옛 로봇(0) = 지금처럼. 시험 = 리뷰의 재현 초안(재개 · 재디스패치 · 확인 뒤 옛 사본 → 보류 아님) + 새 실행의 실패는 수용.
 
-### S3. 로봇용 HTTPS 리스너 (D6)
-- **시작 재료 (#268 조사 · 다음 세션이 바로 쓴다)**
-  - **왜 지금**: 관제는 디스패치마다 레이아웃 참조를 싣고(`fleet_core.rs` `spec.layout`) 경로는 노드 id 뿐이다. 로봇(`robot-serve` 의 `LayoutStore` · Pulse `e67576ff`)은 켠 레이아웃이 없으면 모든 경로를 `layout_mismatch` 로 거절한다 → 로봇이 받을 길(url)이 없으면 실제 로봇은 일을 하나도 못 한다.
-  - **url 을 채울 자리**: 런타임 `send_inits` 가 `LayoutNotices::default()` 를 넘긴다(`runtime.rs` · `robot_handover::LayoutNotices{current, next, generation}`) — 여기서 `BundleNotice{kind: "layout", map, hash, size, url}` 를 만든다. 동기 구동기(`server.rs`)도 같은 자리. 재료 = `FleetCore::layout()` · `reserved_layout()`(`BundleRef` = map · hash) · 크기 = `layout_bundle(hash)` 의 `to_bytes().len()`(매번 만들지 말고 해시별로 캐시) · `generation` = 아직 셀 자리가 없다(S4 `SyncRobot` 과 함께 · 선례 `overrides_generation`).
-  - **mTLS 재료**: 브로커와 같은 재료 = `probe_tls::ENV_CERT` · `ENV_KEY` · `ENV_CLIENT_CA`(`bin/serve.rs` `broker_tls` · `server_transport_from_paths`) → `probe_tls::rustls_server_config`(`client_ca_pem` 이 있으면 클라이언트 인증서 필수) → `probe_tls::TlsListener::from_listener`. 콘솔 JWT 리스너(`ws_router`)와 섞지 않는다.
-  - **로봇 확인**: 인증서 Organization = 로봇 tenant(`probe_tls::robot_tenant(robot_id)` = 하이픈 없는 소문자 UUID). 피어 인증서에서 Organization 을 읽는 런타임 도우미는 아직 없다(`issue.rs` 의 `organization` 은 시험용) → `x509-parser`(워크스페이스 의존성 · `probe-tls` 가 이미 씀)로 `probe-tls` 에 하나 둔다. 리스너가 피어 인증서를 요청에 넘기는 길(`PeerAddr` 처럼 `ConnectInfo`)도 함께.
-  - **대기 관제**: 활성만 답한다(ADR-081) — 대기 관제가 리스너를 아예 열지 않을지, 열고 503 일지 정한다(브로커 · 증인 선례를 먼저 본다).
-  - **시험 재료**: `probe_tls::issue::{new_ca, new_leaf, new_robot_leaf}` 로 CA · 서버 · 로봇 인증서를 만든다(다른 CA = 거절 시험). 로봇 쪽 받기 · 해시 검증 = Pulse(`LayoutStore::receive` 가 해시 · 지도 · 판을 검사).
-  - **리눅스 게이트**: RT PC(`ssh rtpc` · `/data/build/gate-run.sh` · 11 분 · DB 포함)로 크로스 OS 를 CI 없이 본다(#268).
-- 따로 여는 mTLS 리스너(클라이언트 인증서 필수 · 브로커와 같은 CA · `probe_tls` 의 `client_ca_pem` 경로) · 인증서 Organization(tenant) → 로봇 확인 · 콘솔 JWT 리스너와 분리.
-- `GET /files/v1/{kind}/{sha256}` · `Range` 이어 받기 · 모르는 해시 = 404 · 대기 관제는 답하지 않음(활성만 · ADR-081).
-- 시험: 인증서 없음 · 다른 CA = 거절 · 이어 받기 · 짝이 같은 월드로 같은 바이트.
+### S3. 로봇용 HTTPS 리스너 (D6) — ✅ Done (#271)
+- 결과:
+  - **리스너** = `servers/fleet/src/bundle_files.rs` — `GET /files/v1/{kind}/{sha256}` · 콘솔 리스너와 따로 · TLS 면 `PROBE_TLS_CLIENT_CA` 필수(없으면 기동 거절 — 브로커와 같은 규칙) · 인증서 Organization 이 로봇 테넌트가 아니면 403 · 모르는 해시 · 종류 = 404 · `Range`(한 구간 · 접미 · 끝 열림) = 206 / 416 · 여러 구간 · 못 읽는 값 = 200 전체(RFC 9110) · `ETag` = 해시 · `immutable`.
+  - **바이트** = `bundle_shelf.rs` 공유 선반 — 현재 · 예약 레이아웃 둘만 · 해시마다 한 번 만든다 · 관제 루프를 거치지 않는다(선례 = `SwUpdateConfig`). 런타임은 매 틱 `send_inits` 머리에서 갱신(인계 없는 틱에도) · 동기 구동기(`server.rs`)도 같은 선반(URL 없음).
+  - **알림** = `InitRobot.layout_current` · `layout_next` 에 `{kind, map, hash, size, url}` · 세대 = 0(로봇은 인계마다 알림을 처리 · 세는 일 = S4 `SyncRobot`).
+  - **로봇 확인** = `probe_tls::robot_tenant_of`(첫 Organization — 브로커 rumqttd 와 같은 규칙 · 32 자리 소문자 16 진) · 피어 인증서 = `probe_tls::TlsPeer`(`ConnectInfo`).
+  - **배선** = `CONDUIT_FILES_LISTEN`(바인드) · `CONDUIT_FILES_URL`(로봇이 닿는 주소 · `0.0.0.0` · `::` 바인드면 필수 · 리스너와 다른 스킴이면 기동 거절) · 브로커와 같은 자리 = 리스를 쥔 뒤(대기 관제는 열지 않는다) · 기본 URL 은 첫 인계 전에 정한다. 로컬 스택 `-Conduit` = `127.0.0.1:8443`.
+  - **시험**: 선반 4 · Range 3 · 테넌트 2 · 기본 URL 3 · 런타임 인계 1 · 실 mTLS 통합 4(로봇 = 200 · 206 · 416 · 404 / 서비스 인증서 = 403 / 인증서 없음 · 다른 CA = 응답 없음 / CA 없는 TLS = 기동 거절). 변이 7 모두 잡힘. 실 바이너리(`fleet-serve` TLS · 데모 월드) + Python `ssl` = 받은 4,650 B 의 SHA-256 = 알림 해시.
+  - 「짝이 같은 월드로 같은 바이트」 = S1 결정성 시험(같은 월드 → 같은 바이트)이 이미 고정.
+- 남김: 콘솔 · 원장에 레이아웃 해시를 드러내는 길은 없다(S5 콘솔 때) · 받기 알람 · 순서 = S4.
 
 ### S4. 관제 판단 (D4)
 - 로봇마다 알림 관리: 연결 때 `current` · 예약 때 `next`.

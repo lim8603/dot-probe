@@ -138,6 +138,9 @@ rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }
 tracing-subscriber = { workspace = true }
 tokio-tungstenite = { workspace = true }
 futures-util = { workspace = true }
+# The bundle listener test dials it over real mTLS with certificates it issues.
+probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
+tokio-rustls = { workspace = true }
 
 [[bin]]
 name = "fleet-serve"

@@ -22,6 +22,9 @@
 //! `OrderReceived`, …) are not redefined here; they are the shared kernel's
 //! [`probe_event::ProbeEvent`], recorded by [`FleetCore`] as the tick runs.
 
+#[cfg(feature = "serve")]
+pub mod bundle_files;
+pub mod bundle_shelf;
 pub mod comms_config;
 pub mod error;
 pub mod estop_latch;

@@ -45,13 +45,14 @@ use probe_fleet_interface::{
 };
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
+use crate::bundle_shelf::BundleShelf;
 use crate::comms_config::CommsConfig;
 use crate::estop_latch::{EstopLatch, LatchCause};
 use crate::fleet_core::{
     FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
 };
 use crate::mission::Mission;
-use crate::robot_handover::{InitIntent, LayoutNotices};
+use crate::robot_handover::InitIntent;
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
 use crate::supervisor::DEFAULT_CIRCUIT_BREAKER_THRESHOLD;
@@ -540,6 +541,9 @@ pub struct FleetRuntime {
     /// How long a held software update may wait for an outcome, which the REST
     /// surface writes and every tick applies.
     sw_update: Arc<crate::sw_update_config::SwUpdateConfig>,
+    /// The bundles robots fetch, which every tick keeps and the bundle listener
+    /// serves.
+    bundles: Arc<BundleShelf>,
     /// Whether the last gated tick held its robot commands back, so the change
     /// is logged once rather than every tick.
     dispatch_held: bool,
@@ -863,6 +867,7 @@ impl FleetRuntime {
             ack_timeout_ms: DEFAULT_ACK_TIMEOUT_MS,
             comms: Arc::new(CommsConfig::default()),
             sw_update: Arc::default(),
+            bundles: Arc::default(),
             dispatch_held: false,
             commit_wait: CommitWait::Open,
             ledger_stalled: false,
@@ -1453,25 +1458,36 @@ impl FleetRuntime {
         }
     }
 
+    /// Keeps the bundles of the current and the reserved layout on the shelf.
+    fn keep_bundles(&self) {
+        self.bundles
+            .refresh(self.core.layout(), self.core.reserved_layout(), |hash| {
+                self.core.layout_bundle(hash).map(|b| b.to_bytes())
+            });
+    }
+
     /// Completes each handover the core decided into an `InitRobot` and hands
     /// it to the robot's actor. Not waited on: a handover that does not get
     /// through is not reported taken, and the core sends it again. See ADR-088.
+    ///
+    /// Keeps the shelf first, every tick, so the bundle listener holds a
+    /// reserved layout before any handover names it.
     fn send_inits(&self, inits: &[InitIntent]) {
+        self.keep_bundles();
         if inits.is_empty() {
             return;
         }
         let emergency_stop = self.estop_latch.is_engaged();
         let clock = i64::try_from(self.core.wall_ms()).unwrap_or(i64::MAX);
+        let layout = self.bundles.notices();
         for intent in inits {
             let Some(handle) = self.handles.iter().find(|h| h.robot_id == intent.robot_id) else {
                 continue;
             };
-            let init = intent.clone().into_init(
-                &self.fleet_epoch,
-                emergency_stop,
-                clock,
-                LayoutNotices::default(),
-            );
+            let init =
+                intent
+                    .clone()
+                    .into_init(&self.fleet_epoch, emergency_stop, clock, layout.clone());
             if let Err(e) = handle.command_tx.try_send(Command::Init(Box::new(init))) {
                 tracing::warn!(robot = %intent.robot_id, error = %e, "handover not handed to the robot's actor; sent again later");
             }
@@ -1905,6 +1921,13 @@ impl FleetRuntime {
     #[must_use]
     pub fn sw_update_config(&self) -> Arc<crate::sw_update_config::SwUpdateConfig> {
         Arc::clone(&self.sw_update)
+    }
+
+    /// The bundles robots fetch, kept by every tick; the bundle listener serves
+    /// them and names its base URL here.
+    #[must_use]
+    pub fn bundle_shelf(&self) -> Arc<BundleShelf> {
+        Arc::clone(&self.bundles)
     }
 
     /// Number of registered robots.
@@ -4302,6 +4325,160 @@ mod tests {
             runtime.tick().await;
         }
         assert!(sent.lock().unwrap().iter().any(|c| c == "dispatch"));
+
+        runtime.shutdown().await;
+    }
+
+    /// A robot that announces one boot and records the handovers it is sent.
+    struct AnnouncingPort {
+        robot_id: Uuid,
+        caps: Capabilities,
+        inits: Arc<Mutex<Vec<InitRobot>>>,
+        state_rx:
+            Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated>>>,
+        event_rx: Mutex<Option<std::sync::mpsc::Receiver<RobotTaskEvent>>>,
+        announce_rx: Mutex<Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotAnnounce>>>,
+        _senders: (
+            std::sync::mpsc::Sender<probe_fleet_interface::RobotStateUpdated>,
+            std::sync::mpsc::Sender<RobotTaskEvent>,
+            std::sync::mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
+        ),
+    }
+
+    impl AnnouncingPort {
+        fn new(robot_id: Uuid, inits: Arc<Mutex<Vec<InitRobot>>>) -> Self {
+            let (state_tx, state_rx) = std::sync::mpsc::channel();
+            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            let (announce_tx, announce_rx) = std::sync::mpsc::channel();
+            state_tx
+                .send(probe_fleet_interface::RobotStateUpdated::new(
+                    robot_id,
+                    0.0,
+                    0.0,
+                    0.0,
+                    probe_fleet_interface::RobotRunState::Idle,
+                ))
+                .unwrap();
+            announce_tx
+                .send(probe_fleet_interface::RobotAnnounce {
+                    robot_id,
+                    boot_id: "boot-1".to_owned(),
+                    software_version: "1.0.0".to_owned(),
+                    contract_version: 1,
+                    model: "m".to_owned(),
+                    capabilities: vec![capability::NAVIGATION.to_owned()],
+                    announced_at_ms: 0,
+                })
+                .unwrap();
+            Self {
+                robot_id,
+                caps: nav_caps(),
+                inits,
+                state_rx: Mutex::new(Some(state_rx)),
+                event_rx: Mutex::new(Some(event_rx)),
+                announce_rx: Mutex::new(Some(announce_rx)),
+                _senders: (state_tx, event_tx, announce_tx),
+            }
+        }
+    }
+
+    impl FleetInterfacePort for AnnouncingPort {
+        fn adapter_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn robot_id(&self) -> Uuid {
+            self.robot_id
+        }
+        fn capabilities(&self) -> &Capabilities {
+            &self.caps
+        }
+        fn dispatch(
+            &mut self,
+            _task: &TaskSpec,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn interrupt(
+            &mut self,
+            _interrupt: &Interrupt,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+        fn subscribe_state(
+            &self,
+        ) -> std::sync::mpsc::Receiver<probe_fleet_interface::RobotStateUpdated> {
+            self.state_rx.lock().unwrap().take().expect("taken once")
+        }
+        fn subscribe_events(&self) -> std::sync::mpsc::Receiver<RobotTaskEvent> {
+            self.event_rx.lock().unwrap().take().expect("taken once")
+        }
+        fn subscribe_announce(
+            &self,
+        ) -> Option<std::sync::mpsc::Receiver<probe_fleet_interface::RobotAnnounce>> {
+            self.announce_rx.lock().unwrap().take()
+        }
+        fn init(
+            &mut self,
+            init: &InitRobot,
+        ) -> Result<probe_fleet_interface::AdapterAck, probe_fleet_interface::AdapterError>
+        {
+            self.inits.lock().unwrap().push(init.clone());
+            Ok(probe_fleet_interface::AdapterAck::Accepted)
+        }
+    }
+
+    /// A handover names the layout of the world the fleet runs on, the bytes
+    /// the bundle listener serves for it, and where to fetch them.
+    #[tokio::test]
+    async fn a_handover_names_the_layout_and_where_to_fetch_it() {
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = runtime();
+        assert_eq!(
+            runtime.install_world(demo_world("w1")),
+            WorldOutcome::Installed
+        );
+        let layout = runtime.layout().cloned().expect("a world on a map");
+        let shelf = runtime.bundle_shelf();
+        shelf.set_base_url("https://fleet-a:8443");
+        runtime.register_robot(RobotSession::new(Box::new(AnnouncingPort::new(
+            Uuid::new_v4(),
+            Arc::clone(&inits),
+        ))));
+
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
+            runtime.tick().await;
+            if !inits.lock().unwrap().is_empty() {
+                break;
+            }
+        }
+        let init = inits.lock().unwrap().first().cloned().expect("handed over");
+        let current = init.layout_current.expect("the current layout");
+        assert_eq!(
+            (
+                current.kind.as_str(),
+                current.map.as_str(),
+                current.hash.as_str()
+            ),
+            (
+                layout.kind.as_str(),
+                layout.map.as_str(),
+                layout.hash.as_str()
+            )
+        );
+        assert_eq!(
+            current.url,
+            format!("https://fleet-a:8443/files/v1/layout/{}", layout.hash)
+        );
+        let served = shelf.get(&layout.kind, &layout.hash).expect("served");
+        assert_eq!(
+            served.as_ref(),
+            runtime.layout_bundle(&layout.hash).unwrap().to_bytes()
+        );
+        assert_eq!(current.size, served.len() as u64);
+        assert_eq!(init.layout_next, None, "nothing reserved");
 
         runtime.shutdown().await;
     }
