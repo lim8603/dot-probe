@@ -72,7 +72,10 @@ message EquipmentStep {
   // undocking ends here, and a retry starts over from here.
   string contact_node = 3;
   optional int32 level = 4;  // the port's place in its node's stack, low to high; absent for a node with one port
-  DockPose dock_pose = 5;    // the port's pose, or the contact node's when the port has none
+  // Where the port is and which way it faces: theta points from the port toward
+  // the side robots come in from. The robot works out its own docking pose from
+  // this and the side its transfer device is on.
+  DockPose dock_pose = 5;
   DockTolerance dock_tolerance = 6;  // the port's own; absent = the robot model's
   TransferDirection direction = 7;
   // The handshake the robot runs. Absent when it runs none here: the port has no
@@ -80,13 +83,16 @@ message EquipmentStep {
   ResolvedProtocol protocol = 8;
   string comm_id = 9;        // the port's PIO radio address; empty for an infrared port
   uint32 retries = 10;       // how many times a failure before the transfer may start over; 0 = never, at most 255
+  // The port's height above its equipment's base, in mm: where the transfer
+  // device meets the equipment. Absent = never measured.
+  optional int32 height_mm = 11;
 }
 
-// Where docking ends, in the map frame.
+// A port's position and the way it faces, in the map frame.
 message DockPose {
   double x = 1;      // m
   double y = 2;      // m
-  double theta = 3;  // rad
+  double theta = 3;  // rad, toward the side robots come in from
 }
 
 // How far the docked robot may stand from its DockPose and still transfer.

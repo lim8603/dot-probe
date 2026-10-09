@@ -19,7 +19,10 @@ pub enum TransferDirection {
     Deliver,
 }
 
-/// Where docking ends, in the map frame: metres and radians.
+/// A port's position and the way it faces, in the map frame: metres and
+/// radians. `theta` points from the port toward the side robots come in from;
+/// the robot works out its own docking pose from it and the side its transfer
+/// device is on. See ADR-089.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DockPose {
     pub x: f64,
@@ -50,7 +53,7 @@ pub struct EquipmentStep {
     /// node carries a single port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<i32>,
-    /// The port's pose, or the contact node's when the port has none.
+    /// Where the port is and which way it faces.
     pub dock_pose: DockPose,
     /// The port's own docking tolerance. `None` = the robot model's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,6 +73,10 @@ pub struct EquipmentStep {
     /// How many times a failure before the transfer may start over. 0 = never.
     #[serde(default)]
     pub retries: u8,
+    /// The port's height above its equipment's base, in mm: where the transfer
+    /// device meets the equipment. `None` = never measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_mm: Option<i32>,
 }
 
 /// Where a handshake stood when it failed, measured by the payload.
@@ -193,6 +200,7 @@ mod tests {
             protocol: None,
             comm_id: None,
             retries: 0,
+            height_mm: None,
         });
         let json = serde_json::to_value(&task).unwrap();
         assert_eq!(json["equipment"]["direction"], "receive");

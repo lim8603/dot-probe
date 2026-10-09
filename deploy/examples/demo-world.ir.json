@@ -178,25 +178,45 @@
         "id": "P-WH-N-1F",
         "label": "창고 북 랙 1층",
         "node_id": "N-WH-N",
-        "level": 1
+        "level": 1,
+        "pose": {
+          "x": 14,
+          "y": 30,
+          "theta": 1.5707963267948966
+        }
       },
       {
         "id": "P-WH-N-2F",
         "label": "창고 북 랙 2층",
         "node_id": "N-WH-N",
-        "level": 2
+        "level": 2,
+        "pose": {
+          "x": 14,
+          "y": 30,
+          "theta": 1.5707963267948966
+        }
       },
       {
         "id": "P-WH-S",
         "label": "창고 남 포트",
         "node_id": "N-WH-S",
-        "level": 1
+        "level": 1,
+        "pose": {
+          "x": 14,
+          "y": 10,
+          "theta": -1.5707963267948968
+        }
       },
       {
         "id": "P-SHIP",
         "label": "출하 포트",
         "node_id": "N-SHIP",
-        "level": 1
+        "level": 1,
+        "pose": {
+          "x": 55.5,
+          "y": 32.5,
+          "theta": 3.141592653589793
+        }
       }
     ]
   },

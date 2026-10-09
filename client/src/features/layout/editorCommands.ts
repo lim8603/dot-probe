@@ -13,6 +13,7 @@ import type {
   OverlayLink,
   OverlayNode,
   OverlayPort,
+  OverlayPortOffset,
   OverlayPose,
   OverlayZone,
   Vertex,
@@ -259,6 +260,41 @@ export function deleteEquipmentCommand(
     index: working.equipments.findIndex((e) => e.id === equipment.id),
   });
 
+  return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
+}
+
+/**
+ * Where a port with an offset sits on the site: the placement's position plus the offset turned by
+ * the placement's angle. The offset is in mm, measured with the equipment at 0°.
+ */
+export function portSitePosition(placement: OverlayPose, offset: OverlayPortOffset): { x: number; y: number } {
+  const dx = offset.x / 1000;
+  const dy = offset.y / 1000;
+  const cos = Math.cos(placement.theta);
+  const sin = Math.sin(placement.theta);
+  return { x: placement.x + dx * cos - dy * sin, y: placement.y + dx * sin + dy * cos };
+}
+
+/**
+ * Moves or turns an equipment placement together with its ports' poses, as one history entry: a
+ * port with an offset keeps its place on the equipment, and every port of the placement turns with
+ * it so it keeps facing the same side.
+ */
+export function moveEquipmentCommand(
+  doc: OverlayDocument,
+  id: string,
+  before: OverlayPose,
+  after: OverlayPose,
+): EditorCommand {
+  const commands: EditorCommand[] = [{ kind: 'move', collection: 'equipments', id, before, after }];
+  const turn = after.theta - before.theta;
+  for (const port of doc.ports) {
+    if (port.equip_id !== id || !port.pose) continue;
+    const at = port.offset ? portSitePosition(after, port.offset) : port.pose;
+    const pose = { x: at.x, y: at.y, theta: Math.atan2(Math.sin(port.pose.theta + turn), Math.cos(port.pose.theta + turn)) };
+    if (pose.x === port.pose.x && pose.y === port.pose.y && turn === 0) continue;
+    commands.push({ kind: 'edit', collection: 'ports', id: port.id, before: { pose: port.pose }, after: { pose } });
+  }
   return commands.length === 1 ? commands[0] : { kind: 'batch', commands };
 }
 

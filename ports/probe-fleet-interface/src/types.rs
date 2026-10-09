@@ -685,6 +685,7 @@ mod tests {
                 protocol: None,
                 comm_id: Some("RF-1".to_owned()),
                 retries: 1,
+                height_mm: None,
             })
             .with_param("speed", serde_json::json!(1.5));
         spec.required_capabilities = vec![CapabilityId::new(capability::DOCKING)];

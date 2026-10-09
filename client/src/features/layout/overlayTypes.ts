@@ -107,8 +107,8 @@ export interface OverlayLink extends Switchable {
 export { PORT_DIRECTIONS, isPortDirection };
 export type { PortDirection };
 /**
- * probe-world `PortOffset` (mm from the equipment origin); not the placement's `pose` (site
- * metres).
+ * probe-world `PortOffset` (mm from the equipment origin, measured with the equipment at 0°; a
+ * placement at another angle turns x and y with it); not the placement's `pose` (site metres).
  */
 export type OverlayPortOffset = PortOffset;
 
@@ -132,7 +132,11 @@ export interface OverlayPort extends Switchable {
   node_id?: string;
   /** Order within the node's stack (lower level first). Absent for a single port. */
   level?: number;
-  /** The port's own pose when it differs from the contact node; absent means the node position. */
+  /**
+   * Where the port is and which way it faces (`theta`: toward the side robots come in from). With an
+   * offset the position follows from the offset and the placement, and only `theta` is the port's
+   * own. Absent: the port cannot be docked at, and work there waits.
+   */
   pose?: OverlayPose;
   /**
    * Load pass-through side. Absent means `Both`, the canonical default. On a reference port this

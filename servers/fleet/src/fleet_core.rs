@@ -124,6 +124,19 @@ pub struct MissingProtocol {
     pub protocol_id: String,
 }
 
+/// Why a task at an equipment port cannot go out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unworkable {
+    /// The port has the robot run a protocol the world carries no body for.
+    Protocol(MissingProtocol),
+    /// The port has no pose, so neither where the robot docks nor which way the
+    /// port faces is known.
+    Pose {
+        /// The port.
+        port: String,
+    },
+}
+
 /// The site as the world IR declares it, before the live layer.
 #[derive(Debug, Clone, Default)]
 struct WorldDesign {
@@ -131,9 +144,11 @@ struct WorldDesign {
     zones: Vec<Zone>,
     ports: Vec<Port>,
     /// Equipment `enabled`, by placement id — a disabled placement takes all of
-    /// its ports with it. Only the flag is kept; the fleet has no other use for
-    /// the placement here.
+    /// its ports with it.
     equipment_enabled: HashMap<String, bool>,
+    /// Equipment placement poses, by placement id: where a port with an offset
+    /// sits on the site.
+    equipment_poses: HashMap<String, Pose>,
     /// The protocol versions the solution pinned, by protocol id: the bodies a
     /// robot runs at the ports that name them. See ADR-085.
     protocols: HashMap<String, PinnedProtocol>,
@@ -153,6 +168,7 @@ impl WorldContext {
                 zones,
                 ports: Vec::new(),
                 equipment_enabled: HashMap::new(),
+                equipment_poses: HashMap::new(),
                 protocols: HashMap::new(),
                 layout: None,
             },
@@ -169,6 +185,7 @@ impl WorldContext {
                 zones,
                 ports: ports.to_vec(),
                 equipment_enabled: HashMap::new(),
+                equipment_poses: HashMap::new(),
                 protocols: HashMap::new(),
                 layout: None,
             },
@@ -193,6 +210,10 @@ impl WorldContext {
                 equipment_enabled: equipments
                     .iter()
                     .map(|e| (e.id.clone(), e.enabled))
+                    .collect(),
+                equipment_poses: equipments
+                    .iter()
+                    .map(|e| (e.id.clone(), e.pose.clone()))
                     .collect(),
                 protocols: HashMap::new(),
                 layout: None,
@@ -317,35 +338,33 @@ impl WorldContext {
     }
 
     /// What a robot needs to work `place` moving the payload `direction`, as the
-    /// design says: the port's equipment and contact node, where docking ends, the
-    /// protocol the robot runs there with the port's stage timeouts written in,
-    /// and the port's radio address. See ADR-085.
+    /// design says: the port's equipment and contact node, where the port is and
+    /// which way it faces, its height on the equipment, the protocol the robot runs
+    /// there with the port's stage timeouts written in, and the port's radio
+    /// address. See ADR-085 and ADR-089.
     ///
-    /// Docking ends at the port's own pose, or at its contact node when the port
-    /// has none. `Ok(None)` when `place` is not a port of an equipment placement:
-    /// a node, or a floor spot where there is no equipment to work.
+    /// The port faces the way its pose's `theta` says: toward the side robots come
+    /// in from. It sits where its offset puts it on its equipment placement (the
+    /// offset is measured with the equipment at 0 and turns with the placement), or
+    /// at its pose's position when it has no offset. `Ok(None)` when `place` is not
+    /// a port of an equipment placement: a node, or a floor spot where there is no
+    /// equipment to work.
     ///
     /// # Errors
-    /// [`MissingProtocol`] when the port has the robot run a protocol this world
-    /// carries no body for. Such a task must not go out: the robot would enter the
-    /// equipment without the handshake the equipment waits for.
+    /// [`Unworkable::Protocol`] when the port has the robot run a protocol this
+    /// world carries no body for: the robot would enter the equipment without the
+    /// handshake the equipment waits for. [`Unworkable::Pose`] when the port has no
+    /// pose: the robot would not know which way to dock. Either way the task must
+    /// not go out.
     pub fn equipment_step(
         &self,
         place: &str,
         direction: TransferDirection,
-    ) -> Result<Option<EquipmentStep>, MissingProtocol> {
+    ) -> Result<Option<EquipmentStep>, Unworkable> {
         let Some(port) = self.design.ports.iter().find(|p| p.id == place) else {
             return Ok(None);
         };
         let Some(equipment_id) = port.equip_id.clone() else {
-            return Ok(None);
-        };
-        let Some(pose) = port.pose.as_ref().or_else(|| {
-            self.design
-                .graph
-                .get_node(&port.node_id)
-                .map(|n| &n.position)
-        }) else {
             return Ok(None);
         };
         let protocol = match &port.direct_comm {
@@ -353,13 +372,29 @@ impl WorldContext {
                 self.design
                     .protocols
                     .get(&dc.protocol_id)
-                    .ok_or_else(|| MissingProtocol {
-                        port: port.id.clone(),
-                        protocol_id: dc.protocol_id.clone(),
+                    .ok_or_else(|| {
+                        Unworkable::Protocol(MissingProtocol {
+                            port: port.id.clone(),
+                            protocol_id: dc.protocol_id.clone(),
+                        })
                     })?
                     .with_stage_timeouts(&dc.timeout_overrides),
             ),
             _ => None,
+        };
+        let pose = port.pose.as_ref().ok_or_else(|| Unworkable::Pose {
+            port: port.id.clone(),
+        })?;
+        let (x, y) = match (port.offset, self.design.equipment_poses.get(&equipment_id)) {
+            (Some(offset), Some(placement)) => {
+                let (dx, dy) = (f64::from(offset.x) / 1000.0, f64::from(offset.y) / 1000.0);
+                let (sin, cos) = placement.theta.sin_cos();
+                (
+                    placement.x + dx * cos - dy * sin,
+                    placement.y + dx * sin + dy * cos,
+                )
+            }
+            _ => (pose.x, pose.y),
         };
         Ok(Some(EquipmentStep {
             equipment_id,
@@ -367,10 +402,11 @@ impl WorldContext {
             contact_node: port.node_id.clone(),
             level: port.level,
             dock_pose: DockPose {
-                x: pose.x,
-                y: pose.y,
+                x,
+                y,
                 theta: pose.theta,
             },
+            height_mm: port.offset.map(|o| o.z),
             dock_tolerance: None,
             direction,
             protocol,
@@ -639,6 +675,11 @@ pub const ROUTE_UNAVAILABLE_CODE: &str = "fleet_route_unavailable";
 /// for a world that carries the body.
 pub const PORT_PROTOCOL_MISSING_CODE: &str = "fleet_port_protocol_missing";
 
+/// Alarm code standing while a task at an equipment port is held back because
+/// the port has no pose: without it the robot knows neither where the port is
+/// nor which way it faces, so it waits for a world that gives one.
+pub const PORT_POSE_MISSING_CODE: &str = "fleet_port_pose_missing";
+
 /// Alarm code standing while a pick or drop is held back because the robot its
 /// mission is bound to lacks the PIO module the port's protocol medium asks
 /// for. A world swapped in after the robot was bound can bring a protocol it
@@ -703,6 +744,8 @@ struct HeldBack {
     unroutable: Vec<(Uuid, PlanError)>,
     /// Tasks at a port whose protocol body the world lacks.
     unworkable: Vec<(Uuid, MissingProtocol)>,
+    /// Tasks at a port with no pose, by port.
+    undockable: Vec<(Uuid, String)>,
     /// Picks and drops whose robot lacks the port's PIO module.
     unequipped: Vec<(Uuid, &'static str)>,
 }
@@ -1173,6 +1216,9 @@ pub struct FleetCore {
     /// Tasks at an equipment port held back last tick because the world carries
     /// no body for the protocol the robot would run there.
     unworkable: HashSet<Uuid>,
+    /// Tasks at an equipment port held back last tick because the port has no
+    /// pose.
+    undockable: HashSet<Uuid>,
     /// Picks and drops held back last tick because their robot lacks the PIO
     /// module the port asks for.
     unequipped: HashSet<Uuid>,
@@ -1354,6 +1400,7 @@ impl FleetCore {
             sw_update_timeout_ms: DEFAULT_SW_UPDATE_TIMEOUT_MS,
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
+            undockable: HashSet::new(),
             unequipped: HashSet::new(),
             lost_work: HashMap::new(),
             forgotten: Vec::new(),
@@ -5303,8 +5350,12 @@ impl FleetCore {
         for allocation in allocations {
             let spec = match self.pending_task_spec(allocation.task_id) {
                 None => continue,
-                Some(Err(missing)) => {
+                Some(Err(Unworkable::Protocol(missing))) => {
                     held.unworkable.push((allocation.task_id, missing));
+                    continue;
+                }
+                Some(Err(Unworkable::Pose { port })) => {
+                    held.undockable.push((allocation.task_id, port));
                     continue;
                 }
                 Some(Ok(spec)) => spec,
@@ -5360,6 +5411,7 @@ impl FleetCore {
     fn judge_held(&mut self, held: &HeldBack, planned: &HashSet<Uuid>) {
         self.judge_unroutable(&held.unroutable, planned);
         self.judge_unworkable(&held.unworkable, planned);
+        self.judge_undockable(&held.undockable, planned);
         self.judge_unequipped(&held.unequipped, planned);
     }
 
@@ -5429,6 +5481,43 @@ impl FleetCore {
                     "a task at an equipment port waits: the port has the robot run a protocol \
                      this world carries no body for — promote the solution again so the body \
                      travels with it; it clears once the world carries it",
+                    "fleet",
+                    now_ms,
+                )
+                .with_recovery(AlarmRecovery::Manual)
+                .with_origin(AlarmOrigin::Control),
+            )
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
+    /// Raises [`PORT_POSE_MISSING_CODE`] while any task at an equipment port is
+    /// held back because the port has no pose, and clears it when none is. Held
+    /// tasks are kept the way [`judge_unroutable`](Self::judge_unroutable) keeps
+    /// held drives.
+    fn judge_undockable(&mut self, held: &[(Uuid, String)], planned: &HashSet<Uuid>) {
+        for (task, port) in held {
+            if !self.undockable.contains(task) {
+                tracing::warn!(
+                    %task,
+                    %port,
+                    "task held: its port has no pose, so which way to dock is not known"
+                );
+            }
+        }
+        self.undockable = self.still_held(&self.undockable, held.iter().map(|(t, _)| *t), planned);
+        let now_ms = self.clock.sim_time_ms();
+        let transition = if self.undockable.is_empty() {
+            self.alarms
+                .clear(&AlarmCode::new(PORT_POSE_MISSING_CODE), "fleet", now_ms)
+        } else {
+            self.alarms.raise(
+                Alarm::new(
+                    PORT_POSE_MISSING_CODE,
+                    AlarmGrade::Warning,
+                    "a task at an equipment port waits: the port has no pose, so the robot                      would not know which way to dock — set the port's facing in the layout                      editor and promote the solution again",
                     "fleet",
                     now_ms,
                 )
@@ -7231,7 +7320,7 @@ impl FleetCore {
     /// target bound to a node or a port, and a pick or drop at an equipment port
     /// carrying the work there. `Some(Err)` for a task at a port whose protocol
     /// body the world lacks, which must not go out.
-    fn pending_task_spec(&self, task_uuid: Uuid) -> Option<Result<TaskSpec, MissingProtocol>> {
+    fn pending_task_spec(&self, task_uuid: Uuid) -> Option<Result<TaskSpec, Unworkable>> {
         let task_id = TaskId::from_uuid(task_uuid);
         for mission in &self.missions {
             if let Some(task) = mission.dag().task(task_id) {
@@ -10223,6 +10312,7 @@ mod tests {
         use probe_host_interface::HostStepKind::Pick;
         let mut port = labelled_port("P-RACK", "Rack A");
         port.equip_id = Some("EQ-1".to_owned());
+        port.pose = Some(Pose::new(21.0, 0.0, std::f64::consts::PI));
         let mut core = core_with_ports(&[port]);
         steps_order(&mut core, "MES-PB", vec![(Pick, "P-RACK")]);
 
@@ -10267,10 +10357,12 @@ mod tests {
         PinnedProtocol::new(id.to_owned(), 3, "RF".to_owned(), false, body)
     }
 
-    /// Port `P-RACK` on node B, level 2 of placement `EQ-1`, running protocol
-    /// `p-1` with its second stage set to 240 s, run by `executor`.
+    /// Port `P-RACK` a metre past node B, facing back at it, level 2 of
+    /// placement `EQ-1`, running protocol `p-1` with its second stage set to
+    /// 240 s, run by `executor`.
     fn equipment_port(executor: ProtocolExecutor) -> probe_world::Port {
         let mut port = labelled_port("P-RACK", "Rack A");
+        port.pose = Some(Pose::new(21.0, 0.0, std::f64::consts::PI));
         port.equip_id = Some("EQ-1".to_owned());
         port.level = Some(2);
         port.comm_id = Some("RF-7".to_owned());
@@ -10325,12 +10417,13 @@ mod tests {
         assert_eq!(
             step.dock_pose,
             DockPose {
-                x: 20.0,
+                x: 21.0,
                 y: 0.0,
-                theta: 0.0
+                theta: std::f64::consts::PI
             },
-            "a port with no pose of its own docks at its contact node"
+            "the port's position and the way it faces"
         );
+        assert_eq!(step.height_mm, None, "a port with no offset has no height");
         assert_eq!(step.direction, TransferDirection::Receive);
         assert_eq!(step.comm_id.as_deref(), Some("RF-7"));
         assert_eq!(step.retries, 2, "the port's own retry count");
@@ -10375,6 +10468,98 @@ mod tests {
         let step = task_spec(&core, 1).equipment.unwrap();
         assert_eq!(step.port, "P-RACK");
         assert_eq!(step.protocol, None);
+    }
+
+    /// A port with an offset sits where its equipment placement puts it: the
+    /// offset is measured with the equipment at 0 and turns with the placement,
+    /// and its height travels as it is. The way it faces is the port pose's.
+    #[test]
+    fn a_port_with_an_offset_sits_where_its_placement_puts_it() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut port = equipment_port(ProtocolExecutor::Robot);
+        port.pose = Some(Pose::new(0.0, 0.0, 1.0));
+        port.offset = Some(probe_world::PortOffset {
+            x: 1000,
+            y: 250,
+            z: 850,
+        });
+        let placement: probe_world::Equipment = serde_json::from_value(serde_json::json!({
+            "id": "EQ-1",
+            "equipment_type": "stocker",
+            "pose": { "x": 20.0, "y": 0.0, "theta": std::f64::consts::FRAC_PI_2 },
+        }))
+        .unwrap();
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(
+            WorldContext::with_ports_and_equipment(graph, zones, &[port], &[placement])
+                .with_protocols(vec![pinned("p-1")]),
+        );
+        steps_order(&mut core, "MES-OF", vec![(Pick, "P-RACK")]);
+        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+
+        let step = task_spec(&core, 1)
+            .equipment
+            .expect("the pick works the port");
+        assert!(
+            (step.dock_pose.x - 19.75).abs() < 1e-9,
+            "{:?}",
+            step.dock_pose
+        );
+        assert!(
+            (step.dock_pose.y - 1.0).abs() < 1e-9,
+            "{:?}",
+            step.dock_pose
+        );
+        assert!(
+            (step.dock_pose.theta - 1.0).abs() < 1e-9,
+            "the pose's facing"
+        );
+        assert_eq!(step.height_mm, Some(850));
+    }
+
+    /// A pick at an equipment port with no pose is not sent: the robot would not
+    /// know which way to dock. It waits with an alarm.
+    #[test]
+    fn a_pick_at_a_port_without_a_pose_waits_with_an_alarm() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut port = equipment_port(ProtocolExecutor::Robot);
+        port.pose = None;
+        let mut core = core_at_port(port, vec![pinned("p-1")]);
+        steps_order(&mut core, "MES-NP", vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let alarm_up = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == PORT_POSE_MISSING_CODE)
+        };
+
+        let d1 = core.begin_tick(&[rf_loader(robot, 0.0)]);
+        let drive = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(drive, robot);
+        core.finish_tick();
+        let mut arrived = rf_loader(robot, 20.0);
+        arrived.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: drive,
+        });
+        arrived.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: drive,
+        });
+        let d2 = core.begin_tick(&[arrived]);
+        assert!(d2.dispatches.is_empty(), "the pick is held");
+        assert!(alarm_up(&core));
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == PORT_PROTOCOL_MISSING_CODE),
+            "the body is there; only the pose is missing"
+        );
+        core.finish_tick();
+
+        let d3 = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        assert!(d3.dispatches.is_empty(), "still held");
+        assert!(alarm_up(&core));
     }
 
     /// A pick whose port runs a protocol the world has no body for is not sent:

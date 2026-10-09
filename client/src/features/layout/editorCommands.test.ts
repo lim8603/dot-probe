@@ -5,8 +5,10 @@ import {
   deleteItemsCommand,
   deleteNodeCommand,
   isIdTaken,
+  moveEquipmentCommand,
   nextItemId,
   nextPortLevel,
+  portSitePosition,
   renameCommand,
   revertCommand,
   shortId,
@@ -245,5 +247,49 @@ describe('shortId', () => {
   it('shortId keeps the first 8 characters of a UUID and readable ids as is', () => {
     expect(shortId('0f8e0c52-1d2b-4c1a-9b7a-3a5c2d1e0f00')).toBe('0f8e0c52');
     expect(shortId('P-WH-N-1F')).toBe('P-WH-N-1F');
+  });
+});
+
+describe('equipment moves carry their ports', () => {
+  const placement = { id: 'pl-1', equipment_type: 'stocker', pose: pose(20, 10, 0) };
+  const withOffset = { id: 'p1', equip_id: 'pl-1', offset: { x: 300, y: 1200, z: 850 }, pose: pose(20.3, 11.2, Math.PI / 2) };
+  const noOffset = { id: 'p2', equip_id: 'pl-1', pose: pose(25, 10, 0) };
+  const other = { id: 'p3', equip_id: 'pl-2', pose: pose(1, 1, 0) };
+  const doc = docWith({
+    equipments: [placement] as OverlayDocument['equipments'],
+    ports: [withOffset, noOffset, other] as OverlayDocument['ports'],
+  });
+  const near = (a: number, b: number) => expect(a).toBeCloseTo(b, 9);
+
+  it('puts a port at its placement plus the offset turned by the placement', () => {
+    const at0 = portSitePosition(pose(20, 10, 0), { x: 300, y: 1200, z: 850 });
+    near(at0.x, 20.3);
+    near(at0.y, 11.2);
+    const at90 = portSitePosition(pose(20, 10, Math.PI / 2), { x: 300, y: 1200, z: 850 });
+    near(at90.x, 18.8);
+    near(at90.y, 10.3);
+  });
+
+  it('turns every port of the placement and keeps an offset port on the equipment, as one entry', () => {
+    const command = moveEquipmentCommand(doc, 'pl-1', placement.pose, pose(20, 10, Math.PI / 2));
+    const moved = applyCommand(doc, command);
+    const p1 = moved.ports.find((p) => p.id === 'p1')!.pose!;
+    near(p1.x, 18.8);
+    near(p1.y, 10.3);
+    near(p1.theta, Math.PI);
+    const p2 = moved.ports.find((p) => p.id === 'p2')!.pose!;
+    expect([p2.x, p2.y]).toEqual([25, 10]);
+    near(p2.theta, Math.PI / 2);
+    expect(moved.ports.find((p) => p.id === 'p3')!.pose).toEqual(other.pose);
+    expect(revertCommand(moved, command)).toEqual(doc);
+  });
+
+  it('moves an offset port along with a plain move, and leaves the others', () => {
+    const command = moveEquipmentCommand(doc, 'pl-1', placement.pose, pose(25, 10, 0));
+    const moved = applyCommand(doc, command);
+    const p1 = moved.ports.find((p) => p.id === 'p1')!.pose!;
+    near(p1.x, 25.3);
+    near(p1.theta, Math.PI / 2);
+    expect(moved.ports.find((p) => p.id === 'p2')!.pose).toEqual(noOffset.pose);
   });
 });

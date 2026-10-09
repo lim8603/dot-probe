@@ -96,8 +96,10 @@ pub struct EquipmentPort {
     /// **mm** (ADR-066) — the same machine put on another drawing has its doors
     /// in the same places. Absent = never measured.
     ///
+    /// Measured with the equipment at 0 rad; a placement at another angle turns
+    /// `x` and `y` with it, and `z` is the height above the equipment's base.
     /// ⚠ Not the overlay port's `pose`, which is a position on the site plane in
-    /// metres. Joining the two is out of scope.
+    /// metres and the way the port faces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<PortOffset>,
     /// How this port talks to a robot (ADR-063): the protocol it runs, plus

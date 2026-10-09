@@ -51,7 +51,14 @@ import { type CellArray, listGeometryOf } from '../../components/master/cellArra
 import { directionOf, type StageTimeout } from '../../components/master/equipmentPortList';
 import PortLayout from '../../components/master/PortLayout';
 import { PortDirectionField, PortOffsetField } from '../../components/master/portFields';
-import { type EditorCommand, type LinkEnd, linkEndPatch, portsOnNode } from './editorCommands';
+import {
+  type EditorCommand,
+  type LinkEnd,
+  linkEndPatch,
+  moveEquipmentCommand,
+  portSitePosition,
+  portsOnNode,
+} from './editorCommands';
 import { ALIGN_HOWS, type AlignHow, alignNodesCommand } from './nodeAlignment';
 import {
   ZONE_TAXONOMY,
@@ -891,6 +898,83 @@ export function ZoneCard({
 
 /* ───────────────────────── Port ───────────────────────── */
 
+/**
+ * The port's pose in this layout: which way it faces, and where it is. A port with an offset sits
+ * where its placement puts it, so its position shows without an input and only the facing is
+ * entered. A pose is written once all three values are given, and clearing one clears it: without
+ * a pose the port cannot be docked at (ADR-089).
+ */
+function PortPoseRows({
+  port,
+  doc,
+  readOnly,
+  run,
+}: {
+  port: OverlayPort;
+  doc: OverlayDocument;
+  readOnly: boolean;
+  run: Run;
+}) {
+  const { t } = useTranslation('solution');
+  const placement = doc.equipments.find((e) => e.id === port.equip_id);
+  const site = port.offset && placement ? portSitePosition(placement.pose, port.offset) : null;
+  const [draft, setDraft] = useState<Partial<OverlayPose>>({});
+  const current: Partial<OverlayPose> = { ...draft, ...port.pose, ...site };
+
+  const write = (key: keyof OverlayPose, value: number | null) => {
+    const next: Partial<OverlayPose> = { ...current };
+    if (value === null) delete next[key];
+    else next[key] = value;
+    const { x, y, theta } = next;
+    if (x !== undefined && y !== undefined && theta !== undefined) {
+      setDraft({});
+      run({ kind: 'edit', collection: 'ports', id: port.id, before: { pose: port.pose }, after: { pose: { x, y, theta } } });
+      return;
+    }
+    setDraft(next);
+    if (port.pose) {
+      run({ kind: 'edit', collection: 'ports', id: port.id, before: { pose: port.pose }, after: { pose: undefined } });
+    }
+  };
+  const axis = (key: 'x' | 'y', label: string) => (
+    <Row label={label}>
+      <NumberField
+        key={`${port.id}-${key}`}
+        value={current[key] === undefined ? null : mmOf(current[key])}
+        unit="mm"
+        readOnly={readOnly || site !== null}
+        testId={`port-pos-${key}`}
+        ariaLabel={label}
+        onCommit={(mm) => write(key, mm === null ? null : metersOf(mm))}
+      />
+    </Row>
+  );
+
+  return (
+    <>
+      {axis('x', t('layoutEditor.properties.posX'))}
+      {axis('y', t('layoutEditor.properties.posY'))}
+      <Row
+        label={
+          <Tooltip title={t('layoutEditor.properties.portFacingHint')}>
+            <span>{t('layoutEditor.properties.portFacing')}</span>
+          </Tooltip>
+        }
+      >
+        <NumberField
+          key={`${port.id}-theta`}
+          value={current.theta === undefined ? null : degOf(current.theta)}
+          unit="°"
+          readOnly={readOnly}
+          testId="port-pos-theta"
+          ariaLabel={t('layoutEditor.properties.portFacing')}
+          onCommit={(deg) => write('theta', deg === null ? null : radOf(deg))}
+        />
+      </Row>
+    </>
+  );
+}
+
 export function PortCard({
   port,
   doc,
@@ -923,6 +1007,7 @@ export function PortCard({
   const warnings = [
     ...(!port.node_id && port.enabled !== false ? [t('layoutEditor.properties.contactNodeMissing')] : []),
     ...(!unit && !port.equip_id ? [t('layoutEditor.properties.portOwnerMissingShort')] : []),
+    ...(port.equip_id && !port.pose && port.enabled !== false ? [t('layoutEditor.properties.portPoseMissing')] : []),
   ];
 
   const commIdRow = (
@@ -1116,6 +1201,7 @@ export function PortCard({
           </Row>
         </>
       )}
+      <PortPoseRows key={port.id} port={port} doc={doc} readOnly={readOnly} run={run} />
       {/*
        * Contact node: unit ports arrive without one, so it is set here (ADR-066; type to search).
        * Empty means the tray (no contact node); the promotion gate rejects an enabled port without
@@ -1220,8 +1306,7 @@ export function EquipmentCard({
 }) {
   const { t } = useTranslation('solution');
   const unitRef = !!equipment.equipment_id;
-  const move = (after: OverlayPose) =>
-    run({ kind: 'move', collection: 'equipments', id: equipment.id, before: equipment.pose, after });
+  const move = (after: OverlayPose) => run(moveEquipmentCommand(doc, equipment.id, equipment.pose, after));
   const typeText = equipment.type_is_system
     ? t('layoutEditor.properties.instanceGeneric')
     : (equipment.type_name ?? '');

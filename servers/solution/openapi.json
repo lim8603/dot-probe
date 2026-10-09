@@ -1053,7 +1053,7 @@
               },
               {
                 "$ref": "#/components/schemas/PortOffset",
-                "description": "Where this port sits on the equipment, from the equipment's own origin in\n**mm** (ADR-066) — the same machine put on another drawing has its doors\nin the same places. Absent = never measured.\n\n⚠ Not the overlay port's `pose`, which is a position on the site plane in\nmetres. Joining the two is out of scope."
+                "description": "Where this port sits on the equipment, from the equipment's own origin in\n**mm** (ADR-066) — the same machine put on another drawing has its doors\nin the same places. Absent = never measured.\n\nMeasured with the equipment at 0 rad; a placement at another angle turns\n`x` and `y` with it, and `z` is the height above the equipment's base.\n⚠ Not the overlay port's `pose`, which is a position on the site plane in\nmetres and the way the port faces."
               }
             ]
           }
