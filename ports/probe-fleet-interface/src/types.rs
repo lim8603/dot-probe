@@ -713,7 +713,7 @@ mod tests {
                     theta: 0.5,
                 },
                 dock_tolerance: None,
-                direction: crate::equipment::TransferDirection::Receive,
+                direction: Some(crate::equipment::TransferDirection::Receive),
                 protocol: None,
                 comm_id: Some("RF-1".to_owned()),
                 retries: 1,

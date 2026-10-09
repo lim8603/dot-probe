@@ -55,6 +55,12 @@ pub enum ConvertError {
     /// The plan built is refused.
     #[error(transparent)]
     Plan(#[from] PlanError),
+    /// The work moves no payload, and this executor runs transfers only.
+    #[error("the step moves no payload, and this executor runs transfers only")]
+    NoTransfer,
+    /// A stage asks for an action this executor does not run.
+    #[error("stage action {0:?} is not one this executor runs")]
+    Action(StageAction),
 }
 
 /// One direction's signal map.
@@ -112,12 +118,18 @@ impl Builder<'_> {
                 | self.equipment.bits(&stage.expect_off)?,
             outputs: self.robot.bits(&stage.output)?,
             timeout_ms: u64::from(stage.timeout_s) * 1000,
-            action: stage.action.map(|action| match action {
-                StageAction::Dock => StepAction::Dock,
-                StageAction::Transfer => StepAction::Transfer,
-                StageAction::TransferDone => StepAction::TransferDone,
-                StageAction::Undock => StepAction::Undock,
-            }),
+            action: stage
+                .action
+                .map(|action| match action {
+                    StageAction::Dock => Ok(StepAction::Dock),
+                    StageAction::Transfer => Ok(StepAction::Transfer),
+                    StageAction::TransferDone => Ok(StepAction::TransferDone),
+                    StageAction::Undock => Ok(StepAction::Undock),
+                    StageAction::ChargeConnect | StageAction::ChargeDisconnect => {
+                        Err(ConvertError::Action(action))
+                    }
+                })
+                .transpose()?,
         })
     }
 

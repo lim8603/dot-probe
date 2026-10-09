@@ -74,7 +74,7 @@ fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> Equipment
         level: None,
         dock_pose: DOCK,
         dock_tolerance: Some(TIGHT),
-        direction,
+        direction: Some(direction),
         protocol: Some(spec.protocol.clone()),
         comm_id: spec.comm_id.clone(),
         retries,

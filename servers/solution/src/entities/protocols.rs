@@ -265,6 +265,12 @@ fn validate_stages(
 /// so the executor never waits for a device it did not run. A path that starts
 /// the transfer also awaits it: a run ends reporting the payload arrived, which
 /// only the awaiting stage establishes.
+///
+/// A path moves a payload or charges, never both. One that closes the charge
+/// contactor opens it again before it ends, and opens only what it closed: a
+/// robot never drives away still wired to the charger. The contactor opens once
+/// the charger's output is off, which only a signal with the `charging` role
+/// says, so a body that charges carries one.
 fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
     let shared = body
         .stages
@@ -290,15 +296,19 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
                 })
                 .collect()
         };
+    let mut charges = false;
     for path in paths {
         let mut last: Option<StageAction> = None;
+        let mut moved = false;
         let mut unawaited: Option<String> = None;
+        let mut connected: Option<String> = None;
         for (at, action) in path {
             let Some(action) = action else { continue };
             if last.is_some_and(|l| l >= action) {
                 return Err(validation(format!(
-                    "{at}.action: a run does each of dock, transfer, transfer_done and \
-                     undock at most once and in that order"
+                    "{at}.action: a run does each of dock, transfer, transfer_done, \
+                     charge_connect, charge_disconnect and undock at most once and in that \
+                     order"
                 )));
             }
             if action == StageAction::TransferDone && last.is_none_or(|l| l < StageAction::Transfer)
@@ -307,9 +317,31 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
                     "{at}.action: transfer_done waits for a transfer the run has not started"
                 )));
             }
+            let charging = matches!(
+                action,
+                StageAction::ChargeConnect | StageAction::ChargeDisconnect
+            );
+            if charging && moved {
+                return Err(validation(format!(
+                    "{at}.action: a run moves a payload or charges, never both"
+                )));
+            }
+            if action == StageAction::ChargeDisconnect && connected.is_none() {
+                return Err(validation(format!(
+                    "{at}.action: charge_disconnect opens a contactor the run has not closed"
+                )));
+            }
             match action {
-                StageAction::Transfer => unawaited = Some(at),
+                StageAction::Transfer => {
+                    moved = true;
+                    unawaited = Some(at);
+                }
                 StageAction::TransferDone => unawaited = None,
+                StageAction::ChargeConnect => {
+                    charges = true;
+                    connected = Some(at);
+                }
+                StageAction::ChargeDisconnect => connected = None,
                 StageAction::Dock | StageAction::Undock => {}
             }
             last = Some(action);
@@ -320,6 +352,24 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
                  transfer_done stage awaiting it"
             )));
         }
+        if let Some(at) = connected {
+            return Err(validation(format!(
+                "{at}.action: the run closes the charge contactor and ends without a \
+                 charge_disconnect stage opening it"
+            )));
+        }
+    }
+    if charges
+        && !body
+            .signals
+            .equipment_to_robot
+            .iter()
+            .any(|s| s.role == Some(SignalRole::Charging))
+    {
+        return Err(validation(
+            "signals.equipment_to_robot: a run that charges needs a signal with the charging \
+             role — the contactor opens only once the charger's output is off",
+        ));
     }
     Ok(())
 }
@@ -476,8 +526,8 @@ fn validate_direction<'a>(signals: &'a [Signal], direction: &str) -> ApiResult<H
 
 /// A role names a signal the executor reads by meaning, so it must sit on the
 /// side that sends it and on a signal that behaves that way: the robot has
-/// only its own error to send, the payload sensor mirrors a state, and pause
-/// and error are faults.
+/// only its own error to send, the payload sensor and the charger's output
+/// mirror a state, and pause and error are faults.
 fn validate_role(role: SignalRole, signal: &Signal, direction: &str, path: &str) -> ApiResult<()> {
     if direction == "robot_to_equipment" && role != SignalRole::Error {
         return Err(validation(format!(
@@ -485,7 +535,7 @@ fn validate_role(role: SignalRole, signal: &Signal, direction: &str, path: &str)
         )));
     }
     let behavior = match role {
-        SignalRole::Material => "STATE_MIRROR",
+        SignalRole::Material | SignalRole::Charging => "STATE_MIRROR",
         SignalRole::Pause | SignalRole::Error => "FAULT",
     };
     if signal.behavior != behavior {
@@ -1028,6 +1078,72 @@ mod tests {
         let mut docks_twice = forked;
         docks_twice.branches[1].stages.insert(1, acting(Dock));
         assert!(validate_body(&docks_twice).is_err());
+    }
+
+    /// A body that charges, with the charger's output marked by its role.
+    fn charging(stages: Vec<Stage>) -> ProtocolBody {
+        let mut b = body(stages);
+        b.signals.equipment_to_robot.push(Signal {
+            bit: 2,
+            name: "CHARGING".to_owned(),
+            behavior: "STATE_MIRROR".to_owned(),
+            role: Some(SignalRole::Charging),
+        });
+        b
+    }
+
+    /// A run that closes the charge contactor opens it before it ends, opens
+    /// only what it closed, never also moves a payload, and knows the charger's
+    /// output by its role: a robot never leaves still wired to the charger, nor
+    /// breaks a live current.
+    #[test]
+    fn a_run_that_charges_opens_what_it_closed_and_moves_no_payload() {
+        use StageAction::{ChargeConnect, ChargeDisconnect, Dock, Transfer, TransferDone, Undock};
+        let ordered = || {
+            vec![
+                acting(Dock),
+                acting(ChargeConnect),
+                acting(ChargeDisconnect),
+                acting(Undock),
+            ]
+        };
+        assert!(validate_body(&charging(ordered())).is_ok());
+
+        assert!(
+            refusal(&charging(vec![acting(Dock), acting(ChargeConnect)]))
+                .contains("without a charge_disconnect")
+        );
+        assert!(refusal(&charging(vec![acting(ChargeDisconnect)])).contains("has not closed"));
+        assert!(
+            validate_body(&charging(vec![
+                acting(ChargeDisconnect),
+                acting(ChargeConnect)
+            ]))
+            .is_err()
+        );
+        assert!(
+            refusal(&charging(vec![
+                acting(Transfer),
+                acting(TransferDone),
+                acting(ChargeConnect),
+                acting(ChargeDisconnect),
+            ]))
+            .contains("never both")
+        );
+        assert!(refusal(&body(ordered())).contains("charging role"));
+
+        let mut robot_side = charging(ordered());
+        robot_side.signals.equipment_to_robot.pop();
+        robot_side.signals.robot_to_equipment.push(Signal {
+            bit: 2,
+            name: "CHARGING".to_owned(),
+            behavior: "STATE_MIRROR".to_owned(),
+            role: Some(SignalRole::Charging),
+        });
+        assert!(validate_body(&robot_side).is_err());
+        let mut level = charging(ordered());
+        level.signals.equipment_to_robot[2].behavior = "LEVEL_HOLD".to_owned();
+        assert!(refusal(&level).contains("STATE_MIRROR"));
     }
 
     /// A path that starts the transfer awaits it before the run ends, or the run

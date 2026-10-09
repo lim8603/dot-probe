@@ -76,7 +76,7 @@ impl PortWork {
         let Some(protocol) = step.protocol.clone() else {
             return Ok(None);
         };
-        let receive = step.direction == TransferDirection::Receive;
+        let receive = step.direction == Some(TransferDirection::Receive);
         let on_equipment = Arc::new(AtomicBool::new(receive));
         let mut equipment =
             SimEquipment::new(&plan, Arc::clone(&on_equipment)).with_scenario(scenario);

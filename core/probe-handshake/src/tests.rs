@@ -1344,7 +1344,7 @@ fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection
             theta: 0.0,
         },
         dock_tolerance: None,
-        direction,
+        direction: Some(direction),
         protocol,
         comm_id: Some("STK02A".into()),
         retries: 1,
@@ -1372,6 +1372,27 @@ fn a_dispatch_gives_the_plan_or_no_handshake() {
             Ok(Some(radio_plan(&both, direction, 1).unwrap()))
         );
     }
+
+    let no_payload = EquipmentStep {
+        direction: None,
+        ..equipment_step(Some(pinned(both, "RF")), TransferDirection::Receive)
+    };
+    assert_eq!(
+        dispatch::plan_for(&no_payload),
+        Err(ConvertError::NoTransfer)
+    );
+}
+
+#[test]
+fn a_protocol_with_a_charge_action_is_refused() {
+    use probe_world::protocol::StageAction;
+    let [mut charging, _, _] = seeded_bodies();
+    charging.stages[5].action = Some(StageAction::ChargeConnect);
+    let step = equipment_step(Some(pinned(charging, "RF")), TransferDirection::Receive);
+    assert_eq!(
+        dispatch::plan_for(&step),
+        Err(ConvertError::Action(StageAction::ChargeConnect))
+    );
 }
 
 #[test]
