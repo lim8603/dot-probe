@@ -46,6 +46,9 @@ probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/prob
 probe-attachment-conveyor-virtual = { path = "../../plugins/devices/attachments/probe-attachment-conveyor-virtual", optional = true }
 probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual", optional = true }
 serde_json.workspace = true
+hex = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
 tracing = { workspace = true }
