@@ -105,6 +105,11 @@ struct SimRobot {
     dock_off_m: f64,
     /// The runtime never takes a path up.
     refuses_paths: bool,
+    /// The runtime refuses every path and says so.
+    refuses_aloud: bool,
+    dropped: Vec<Uuid>,
+    /// When the handshake ended, ms.
+    ended_ms: u64,
     /// The runtime drops completion events.
     loses_completions: bool,
     /// The conveyor stops without the payload moving.
@@ -146,6 +151,9 @@ impl SimRobot {
             legs: Vec::new(),
             stages: Vec::new(),
             refuses_paths: false,
+            refuses_aloud: false,
+            dropped: Vec::new(),
+            ended_ms: 0,
             loses_completions: false,
             conveyor_stalls: false,
             silent_while_moving: false,
@@ -175,17 +183,24 @@ impl SimRobot {
                 pose: self.pose,
                 duty: self.duty,
                 completed: &self.completed,
+                dropped: &self.dropped,
                 transfer_device: Some(self.mode),
             };
             let commands = work.cycle(&sensed);
             self.completed.clear();
+            self.dropped.clear();
             faulted |= commands.transfer_fault;
             if let Some(result) = commands.finished {
+                self.ended_ms = now;
                 return (result, faulted);
             }
             self.pio.select_peer(commands.pio.peer).unwrap();
             self.pio.set_outputs(commands.pio.lines);
-            if let Some((id, waypoints)) = commands.navigate
+            if let Some((id, _)) = &commands.navigate
+                && self.refuses_aloud
+            {
+                self.dropped.push(*id);
+            } else if let Some((id, waypoints)) = commands.navigate
                 && !self.refuses_paths
             {
                 let goal = waypoints.last().unwrap();
@@ -342,6 +357,23 @@ fn a_path_the_runtime_never_takes_up_fails_as_the_robots_own_action() {
     let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
 
     assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+}
+
+#[test]
+fn a_path_the_runtime_refuses_fails_at_once_not_after_the_take_up_wait() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.refuses_aloud = true;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+    assert!(
+        robot.ended_ms < super::DRIVE_TAKE_UP_MS,
+        "ended at {} ms",
+        robot.ended_ms
+    );
 }
 
 #[test]
