@@ -698,6 +698,9 @@ async fn restore_from_ledger(
     order_host: &QueuedHost,
     epoch: Uuid,
 ) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
+    // The latch is read later, by its keeper; until then no tick may take it for
+    // released.
+    probe_fleet_server::estop_latch::await_stored(intake, &runtime.estop_latch());
     let claim_s = wire_claim_window(runtime)?;
     let mut last_solution = None;
     let mut before = None;

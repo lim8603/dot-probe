@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use probe_fleet_server::estop_latch::{EstopLatch, LatchCause, Releaser, spawn_keeper};
+use probe_fleet_server::estop_latch::{
+    EstopLatch, LatchCause, Releaser, await_stored, spawn_keeper,
+};
 use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::serve::{ReplaySources, RunInfo, ws_router};
 use probe_fleet_server::ws_auth::WsAuth;
@@ -232,4 +234,57 @@ async fn the_latch_outlives_a_restart() {
     spawn_keeper(&Intake::Ledger(ledger.clone()), Arc::clone(&third));
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!third.is_engaged(), "released stays released");
+
+    // A fleet whose database comes late holds as unread until it is reached,
+    // and keeps every engage and release made meanwhile, each in its own row.
+    sqlx::query("DELETE FROM ledger.estop_latch")
+        .execute(ledger.pool())
+        .await
+        .unwrap();
+    let late = Arc::new(EstopLatch::default());
+    let (reached, waiting) = tokio::sync::watch::channel(None);
+    let intake = Intake::Connecting(waiting);
+    await_stored(&intake, &late);
+    spawn_keeper(&intake, Arc::clone(&late));
+    assert!(late.holds() && !late.is_engaged(), "unread while away");
+    late.engage(LatchCause::ImmediateStop {
+        solution: "A".to_owned(),
+    });
+    late.release(Releaser {
+        sub: "admin-2".to_owned(),
+        role: "Administrator".to_owned(),
+    })
+    .unwrap();
+    late.engage(LatchCause::ImmediateStop {
+        solution: "B".to_owned(),
+    });
+    reached.send_replace(Some(ledger.clone()));
+    assert!(
+        eventually(async || all_rows(&ledger).await.len() == 3).await,
+        "every transition kept"
+    );
+    assert_eq!(
+        all_rows(&ledger).await,
+        vec![
+            (true, Some("A".to_owned()), None),
+            (false, None, Some("admin-2".to_owned())),
+            (true, Some("B".to_owned()), None),
+        ]
+    );
+    assert!(
+        eventually(async || !late.is_unread()).await,
+        "read once reached"
+    );
+    assert!(late.holds(), "engaged by B");
+}
+
+/// Every row of `ledger.estop_latch` in order: engaged, the solution of an
+/// immediate stop, and the releaser.
+async fn all_rows(ledger: &Ledger) -> Vec<(bool, Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT engaged, cause->>'solution', actor_sub FROM ledger.estop_latch ORDER BY id",
+    )
+    .fetch_all(ledger.pool())
+    .await
+    .unwrap()
 }

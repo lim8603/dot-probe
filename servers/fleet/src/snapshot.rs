@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::health::{HealthGrade, RobotHealthSnapshot};
+use crate::robot_handover::HandoverInput;
 
 /// The latest server-side view of a robot, folded from each state report the session drains.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -123,6 +124,10 @@ pub struct RobotSnapshot {
     /// [`fault`](Self::fault). Mirrored verbatim from the report each fold; the
     /// fleet reconciles it into its `AlarmManager` in `begin_tick`. See ADR-054.
     pub reported_alarms: Vec<ReportedAlarm>,
+    /// The robot's side of the handover: its announcement and the handover
+    /// fields of its latest frame. See ADR-088.
+    #[serde(default)]
+    pub handover: HandoverInput,
 }
 
 impl RobotSnapshot {
@@ -163,6 +168,7 @@ impl RobotSnapshot {
             reported_executing: None,
             reported_completed: Vec::new(),
             reported_alarms: Vec::new(),
+            handover: HandoverInput::default(),
         }
     }
 
@@ -229,6 +235,7 @@ impl RobotSnapshot {
         // active alarms now", a real fact the reconcile must see (it clears stale
         // ones).
         self.reported_alarms.clone_from(&state.alarms);
+        self.handover.report.clone_from(&state.handover);
     }
 
     /// Whether the key has just come back to automatic.

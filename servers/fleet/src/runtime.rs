@@ -40,7 +40,9 @@ use uuid::Uuid;
 
 use probe_event::EventLog;
 use probe_fleet_interface::capability::{self, Channel};
-use probe_fleet_interface::{Capabilities, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec};
+use probe_fleet_interface::{
+    Capabilities, InitRobot, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec,
+};
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
 use crate::comms_config::CommsConfig;
@@ -49,6 +51,7 @@ use crate::fleet_core::{
     FleetCore, ProcessOutcome, RobotInput, TickReport, UnstartedOnStop, UpdateReadySignal,
 };
 use crate::mission::Mission;
+use crate::robot_handover::{InitIntent, LayoutNotices};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
 use crate::supervisor::DEFAULT_CIRCUIT_BREAKER_THRESHOLD;
@@ -177,6 +180,8 @@ enum Command {
     ResetBreaker,
     /// Forget a task the fleet ended for a robot that no longer holds it.
     ForgetTask(Uuid),
+    /// Hand the robot the fleet's handover for one boot. See ADR-088.
+    Init(Box<InitRobot>),
     /// Stop the Actor task.
     Shutdown,
 }
@@ -337,6 +342,14 @@ impl RobotActor {
                     }
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
                     Some(Command::ForgetTask(task)) => self.session.forget_task(task),
+                    Some(Command::Init(init)) => {
+                        let robot = self.session.robot_id();
+                        match self.guarded("init", |actor| off_worker(|| actor.session.init(&init))) {
+                            Some(Ok(true)) | None => {}
+                            Some(Ok(false)) => tracing::warn!(%robot, "the adapter refused the handover; sent again later"),
+                            Some(Err(e)) => tracing::warn!(%robot, error = %e, "handover not delivered; sent again later"),
+                        }
+                    }
                     Some(Command::Shutdown) | None => break,
                 },
                 // Fast Path: a fleet-wide safety interrupt is applied immediately,
@@ -508,6 +521,9 @@ pub struct FleetRuntime {
     estop_tx: broadcast::Sender<Interrupt>,
     /// Holds the fleet's emergency stop until a person releases it.
     estop_latch: Arc<EstopLatch>,
+    /// This fleet run: new on every start, so a robot handed over again after a
+    /// restart or a takeover knows it. See ADR-088.
+    fleet_epoch: String,
     /// Whether the last tick held its dispatches back for the latch, so the
     /// change is logged once rather than every tick.
     latch_held: bool,
@@ -839,6 +855,7 @@ impl FleetRuntime {
             safety_log,
             estop_tx,
             estop_latch,
+            fleet_epoch: Uuid::new_v4().to_string(),
             latch_held: false,
             unforgotten: Vec::new(),
             threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
@@ -1432,6 +1449,31 @@ impl FleetRuntime {
             match handle.command_tx.try_send(Command::ForgetTask(task)) {
                 Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
                 Err(mpsc::error::TrySendError::Full(_)) => self.unforgotten.push((robot, task)),
+            }
+        }
+    }
+
+    /// Completes each handover the core decided into an `InitRobot` and hands
+    /// it to the robot's actor. Not waited on: a handover that does not get
+    /// through is not reported taken, and the core sends it again. See ADR-088.
+    fn send_inits(&self, inits: &[InitIntent]) {
+        if inits.is_empty() {
+            return;
+        }
+        let emergency_stop = self.estop_latch.is_engaged();
+        let clock = i64::try_from(self.core.wall_ms()).unwrap_or(i64::MAX);
+        for intent in inits {
+            let Some(handle) = self.handles.iter().find(|h| h.robot_id == intent.robot_id) else {
+                continue;
+            };
+            let init = intent.clone().into_init(
+                &self.fleet_epoch,
+                emergency_stop,
+                clock,
+                LayoutNotices::default(),
+            );
+            if let Err(e) = handle.command_tx.try_send(Command::Init(Box::new(init))) {
+                tracing::warn!(robot = %intent.robot_id, error = %e, "handover not handed to the robot's actor; sent again later");
             }
         }
     }
@@ -2132,6 +2174,7 @@ impl FleetRuntime {
                         .serial_number()
                         .and_then(|serial| self.declared_sizes.get(serial))
                         .copied(),
+                    handover: report.snapshot.handover.clone(),
                 }
             })
             .collect()
@@ -2234,6 +2277,7 @@ impl FleetRuntime {
         // so nothing more is sent to them until the next tick: one wedged Actor must
         // not hold up every other robot's commands.
         let mut wedged = self.deliver_traffic(&decision.interrupts).await;
+        self.send_inits(&decision.inits);
 
         let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
         let held = self.held_back(ledger, &decision.dispatches).await;
@@ -2327,7 +2371,7 @@ impl FleetRuntime {
         interrupts: &[crate::fleet_core::InterruptIntent],
     ) -> Vec<Uuid> {
         let mut wedged: Vec<Uuid> = Vec::new();
-        let latched = self.estop_latch.is_engaged();
+        let latched = self.estop_latch.holds();
         for intent in interrupts {
             // A resume under the latch would set a robot reset at the vehicle
             // moving. Handed back like an undelivered one, the robot stays paused
@@ -2382,9 +2426,13 @@ impl FleetRuntime {
     /// Whether this tick's dispatches wait for the emergency stop latch to be
     /// released, logging when that starts and ends.
     fn hold_for_latch(&mut self, any: bool) -> bool {
-        let latched = self.estop_latch.is_engaged();
+        let latched = self.estop_latch.holds();
         if latched && any && !self.latch_held {
-            tracing::warn!("dispatch held: the fleet's emergency stop is latched");
+            if self.estop_latch.is_unread() {
+                tracing::warn!("dispatch held: the stored emergency stop latch is not read yet");
+            } else {
+                tracing::warn!("dispatch held: the fleet's emergency stop is latched");
+            }
             self.latch_held = true;
         } else if !latched && self.latch_held {
             tracing::info!("emergency stop latch released: dispatch resumes");
@@ -2774,6 +2822,7 @@ mod tests {
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             longer_side_m: None,
+            handover: crate::robot_handover::HandoverInput::default(),
         }]);
         rt.core
             .confirm_dispatch(decision.dispatches[0].task_uuid, robot);
@@ -2857,6 +2906,7 @@ mod tests {
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             longer_side_m: None,
+            handover: crate::robot_handover::HandoverInput::default(),
         };
         let task = rt
             .core
@@ -4210,6 +4260,48 @@ mod tests {
         runtime.deliver_traffic(&intents(Interrupt::Resume)).await;
         tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
         assert!(sent.lock().unwrap().iter().any(|c| c == "Resume"));
+
+        runtime.shutdown().await;
+    }
+
+    /// Until the stored latch is read, nothing is dispatched and no resume goes
+    /// out, as if a stop stood; but no stop is sent for it. Once it is read
+    /// released, the work goes out.
+    #[tokio::test]
+    async fn an_unread_latch_holds_dispatch_and_resume_and_sends_no_stop() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let robot_id = Uuid::new_v4();
+        let mut runtime = runtime();
+        runtime.estop_latch().await_stored();
+        runtime.register_robot(RobotSession::new(Box::new(DeafPort::new(
+            robot_id,
+            Arc::clone(&sent),
+        ))));
+        runtime.submit_mission(nav_mission()).unwrap();
+
+        let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
+        for _ in 0..8 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        runtime
+            .deliver_traffic(&[crate::fleet_core::InterruptIntent {
+                robot_id,
+                interrupt: Interrupt::Resume,
+            }])
+            .await;
+        tokio::time::sleep(poll).await;
+        let under = sent.lock().unwrap().clone();
+        assert!(!under.iter().any(|c| c == "dispatch"), "{under:?}");
+        assert!(!under.iter().any(|c| c == "Resume"), "{under:?}");
+        assert!(!under.iter().any(|c| c == "EmergencyStop"), "{under:?}");
+
+        runtime.estop_latch().mark_read();
+        for _ in 0..5 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        assert!(sent.lock().unwrap().iter().any(|c| c == "dispatch"));
 
         runtime.shutdown().await;
     }

@@ -26,8 +26,8 @@ use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::equipment::HandshakeFailure;
 use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId,
-    DockPose, EquipmentStep, Interrupt, ReportedAlarm, RobotFaultState, RobotTaskEvent,
-    TaskBinding, TaskSpec, TransferDirection, capability,
+    DockPose, EquipmentStep, Interrupt, ReclaimAction, ReclaimVerdict, ReportedAlarm,
+    RobotFaultState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -62,6 +62,7 @@ use crate::payload_hold::{
     Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
+use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{ExceptionReport, HeldOnStop, SitePolicy, TargetNaming};
 use crate::task::{Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
@@ -913,6 +914,8 @@ pub struct RobotInput {
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,
+    /// The robot's side of the handover. See ADR-088.
+    pub handover: HandoverInput,
 }
 
 /// A task the core decided to dispatch this tick, for the I/O layer to deliver.
@@ -979,6 +982,9 @@ pub struct TickDecision {
     /// `(robot, task)`: the robot's session forgets each, or the robot would read
     /// as busy with work it does not have.
     pub released: Vec<(Uuid, Uuid)>,
+    /// Handovers to send, at most one per robot. The runtime completes each into
+    /// an `InitRobot`. See ADR-088.
+    pub inits: Vec<InitIntent>,
 }
 
 /// What became of one inbound order after `FleetCore::process_order` judged
@@ -1225,6 +1231,14 @@ pub struct FleetCore {
     /// Missions whose robot reports none of their work, with the sim time that
     /// was first seen. See [`watch_lost_work`](Self::watch_lost_work).
     lost_work: HashMap<MissionId, u64>,
+    /// Which announcement each robot was answered for. See ADR-088.
+    handovers: HandoverTracker,
+    /// The boot each robot last reported running.
+    robot_boot: HashMap<Uuid, String>,
+    /// The boot each dispatched task went out to: a robot that has booted since
+    /// cannot hold it, so its loss is known without waiting out the claim
+    /// window.
+    task_boot: HashMap<Uuid, String>,
     /// Tasks ended this tick for a robot that no longer holds them, handed out
     /// in [`TickDecision::released`].
     forgotten: Vec<(Uuid, Uuid)>,
@@ -1403,6 +1417,9 @@ impl FleetCore {
             undockable: HashSet::new(),
             unequipped: HashSet::new(),
             lost_work: HashMap::new(),
+            handovers: HandoverTracker::default(),
+            robot_boot: HashMap::new(),
+            task_boot: HashMap::new(),
             forgotten: Vec::new(),
             orders: OrderManager::new(),
             templates: TemplateRegistry::new(),
@@ -1421,6 +1438,12 @@ impl FleetCore {
     }
 
     /// Replace the wall clock (tests pin it).
+    /// The fleet's wall clock now, Unix ms.
+    #[must_use]
+    pub fn wall_ms(&self) -> u64 {
+        (self.wall_clock)()
+    }
+
     pub fn set_wall_clock(&mut self, clock: fn() -> u64) {
         self.wall_clock = clock;
     }
@@ -2164,7 +2187,7 @@ impl FleetCore {
             .filter(|m| {
                 Self::under_way(m)
                     && !self.held.contains_key(&m.id())
-                    && !self.waits_for_the_reserved_body(m)
+                    && !self.waits_on_the_reserved_world(m)
             })
             .map(|m| m.id().as_uuid())
             .collect();
@@ -2219,20 +2242,21 @@ impl FleetCore {
             .collect()
     }
 
-    /// Whether `mission` stands still only for want of a protocol body, in a way
-    /// the reserved world can end: nothing of it is out with a robot, a task of
-    /// it is held back for the body, and the reserved world still has every
-    /// place it has left to go, each at the node it resolves to now.
+    /// Whether `mission` stands still only for want of a protocol body or a port
+    /// pose, in a way the reserved world can end: nothing of it is out with a
+    /// robot, a task of it is held back for the body or the pose, and the
+    /// reserved world still has every place it has left to go, each at the node
+    /// it resolves to now.
     ///
     /// Such a mission must not block the swap. The alarm tells the operator to
-    /// promote again so the body travels; the promoted world is reserved, and a
-    /// swap that waited on this mission would wait forever. A reserved world
+    /// promote again so the body or the pose travels; the promoted world is
+    /// reserved, and a swap that waited on this mission would wait forever. A reserved world
     /// that drops one of its places still waits: the swap would cancel a
     /// mission that may already carry the payload. So does one that moves a
     /// port's contact node: the drive that brought the robot there is done, and
     /// nothing would bring it to the new one before the work at the port went
     /// out. See ADR-085.
-    fn waits_for_the_reserved_body(&self, mission: &Mission) -> bool {
+    fn waits_on_the_reserved_world(&self, mission: &Mission) -> bool {
         let (Some(reserved), Some(current)) = (self.reserved_world.as_ref(), self.world.as_ref())
         else {
             return false;
@@ -2243,27 +2267,27 @@ impl FleetCore {
                 t.state(),
                 TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
             )
+        }) && tasks.iter().any(|t| {
+            let task = t.id().as_uuid();
+            self.unworkable.contains(&task) || self.undockable.contains(&task)
         }) && tasks
             .iter()
-            .any(|t| self.unworkable.contains(&t.id().as_uuid()))
-            && tasks
-                .iter()
-                .filter(|t| !t.state().is_terminal())
-                .filter_map(Task::target)
-                .all(|place| {
-                    let (now, then) = (reserved.world.node_of(place), current.node_of(place));
-                    // The same id is not the same node once it moved: the robot
-                    // stands where the old one was.
-                    let at = |world: &WorldContext, node: &str| {
-                        world
-                            .graph
-                            .get_node(node)
-                            .map(|n| (n.position.x, n.position.y))
-                    };
-                    reserved.world.knows_place(place)
-                        && now == then
-                        && at(&reserved.world, now) == at(current, then)
-                })
+            .filter(|t| !t.state().is_terminal())
+            .filter_map(Task::target)
+            .all(|place| {
+                let (now, then) = (reserved.world.node_of(place), current.node_of(place));
+                // The same id is not the same node once it moved: the robot
+                // stands where the old one was.
+                let at = |world: &WorldContext, node: &str| {
+                    world
+                        .graph
+                        .get_node(node)
+                        .map(|n| (n.position.x, n.position.y))
+                };
+                reserved.world.knows_place(place)
+                    && now == then
+                    && at(&reserved.world, now) == at(current, then)
+            })
     }
 
     /// A mission is under way once any of its tasks has left `Pending`.
@@ -4301,6 +4325,20 @@ impl FleetCore {
         self.alarms.highest_grade_for_source(&robot_id.to_string())
     }
 
+    /// The decision of a tick on a paused clock: nothing but the handovers.
+    fn frozen_tick(&self, inits: Vec<InitIntent>) -> TickDecision {
+        TickDecision {
+            sim_time_ms: self.clock.sim_time_ms(),
+            allocations: 0,
+            dispatches: Vec::new(),
+            interrupts: Vec::new(),
+            signals: Vec::new(),
+            resumed: Vec::new(),
+            released: Vec::new(),
+            inits,
+        }
+    }
+
     /// Decision half of a tick (ADR-015): advance the clock, fold robot
     /// events into the mission domain (Reconcile), arbitrate per-hop traffic for
     /// robots already en route, then allocate ready tasks to available robots
@@ -4309,19 +4347,14 @@ impl FleetCore {
     /// interrupts; tasks are *not* marked dispatched until the caller confirms
     /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
     pub fn begin_tick(&mut self, inputs: &[RobotInput]) -> TickDecision {
+        // Handovers are answered even while the clock is paused: a robot that
+        // connects then still learns the fleet's state.
+        let inits = self.plan_handovers(inputs);
         // Advance sim time by one tick. A paused clock returns `Err` and does
         // not advance: the fleet is frozen — no reconcile, decide, or dispatch
         // this tick (so pause() freezes every driver, not just the serve loop).
         if self.clock.tick().is_err() {
-            return TickDecision {
-                sim_time_ms: self.clock.sim_time_ms(),
-                allocations: 0,
-                dispatches: Vec::new(),
-                interrupts: Vec::new(),
-                signals: Vec::new(),
-                resumed: Vec::new(),
-                released: Vec::new(),
-            };
+            return self.frozen_tick(inits);
         }
 
         let report_stops = self.reconcile_reports(inputs);
@@ -4446,6 +4479,7 @@ impl FleetCore {
             signals,
             resumed,
             released: std::mem::take(&mut self.forgotten),
+            inits,
         }
     }
 
@@ -5708,6 +5742,9 @@ impl FleetCore {
     /// Confirm a dispatched task was accepted: move it `Pending → Assigned →
     /// Dispatched` and record which robot is executing it (for hard cancel).
     pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        if let Some(boot) = self.robot_boot.get(&robot_id) {
+            self.task_boot.insert(task_uuid, boot.clone());
+        }
         if let Some(park) = self.park_moves.get_mut(&robot_id)
             && park.task == task_uuid
         {
@@ -5906,12 +5943,18 @@ impl FleetCore {
                 }
                 seen.insert(*mission_id);
                 let since = *self.lost_work.entry(*mission_id).or_insert(now);
-                if now.saturating_sub(since) >= self.claim_window_ms {
+                let booted_since = input.handover.report.boot_id.as_ref().is_some_and(|boot| {
+                    out.iter()
+                        .any(|task| self.task_boot.get(task).is_some_and(|sent| sent != boot))
+                });
+                if booted_since || now.saturating_sub(since) >= self.claim_window_ms {
                     lost.push((*mission_id, input.robot_id, out));
                 }
             }
         }
         self.lost_work.retain(|mission, _| seen.contains(mission));
+        let bound = &self.task_robot;
+        self.task_boot.retain(|task, _| bound.contains_key(task));
         lost.sort_unstable_by_key(|(mission, _, _)| mission.as_uuid());
         for (mission, robot, tasks) in lost {
             self.lost_work.remove(&mission);
@@ -5939,23 +5982,7 @@ impl FleetCore {
         let source = robot_id.to_string();
         self.ended_stops
             .retain(|(robot, task), _| *robot != robot_id || Some(*task) == executing);
-        let variant = executing.and_then(|task| {
-            let task_id = TaskId::from_uuid(task);
-            let live = self.missions.iter().find_map(|m| {
-                m.dag()
-                    .task(task_id)
-                    .map(|t| !t.state().is_terminal() && !m.state().is_terminal())
-            });
-            match live {
-                Some(true) => match self.task_robot.get(&task) {
-                    Some(holder) if *holder != robot_id => Some("taken"),
-                    _ => None,
-                },
-                Some(false) => Some("ended"),
-                None if self.ended_tasks.1.contains(&task) => Some("ended"),
-                None => Some("unknown"),
-            }
-        });
+        let variant = executing.and_then(|task| self.reported_task_variant(robot_id, task));
         let (variant, stop) = match (variant, executing) {
             (Some("ended"), Some(task)) => match self.ended_stops.get(&(robot_id, task)) {
                 None => {
@@ -6007,6 +6034,89 @@ impl FleetCore {
             self.emit_alarm_transition(t);
         }
         stop
+    }
+
+    /// What is wrong with `task` as the one `robot_id` reports it holds: `None`
+    /// for its own live task or a live one bound to no robot, `"ended"` for one
+    /// that ended, `"taken"` for one another robot holds, `"unknown"` for one
+    /// the fleet does not hold.
+    fn reported_task_variant(&self, robot_id: Uuid, task: Uuid) -> Option<&'static str> {
+        let task_id = TaskId::from_uuid(task);
+        let live = self.missions.iter().find_map(|m| {
+            m.dag()
+                .task(task_id)
+                .map(|t| !t.state().is_terminal() && !m.state().is_terminal())
+        });
+        match live {
+            Some(true) => match self.task_robot.get(&task) {
+                Some(holder) if *holder != robot_id => Some("taken"),
+                _ => None,
+            },
+            Some(false) => Some("ended"),
+            None if self.ended_tasks.1.contains(&task) => Some("ended"),
+            None => Some("unknown"),
+        }
+    }
+
+    /// Decides the handovers to send this tick: every announcement is answered,
+    /// and one a robot has not taken is sent again. Notes the boot each robot
+    /// runs, for [`watch_lost_work`](Self::watch_lost_work). See ADR-088.
+    ///
+    /// The verdict on the task the robot holds follows the reconnect table
+    /// (ADR-051): its own live task carries on, one that ended is dropped, and
+    /// one the fleet does not hold or another robot holds is held for a person.
+    /// A frame of another boot than the announced one says nothing of what this
+    /// boot holds, so it gives no verdict.
+    fn plan_handovers(&mut self, inputs: &[RobotInput]) -> Vec<InitIntent> {
+        let now = self.clock.sim_time_ms();
+        let robots: HashSet<Uuid> = inputs.iter().map(|i| i.robot_id).collect();
+        self.handovers.retain(&robots);
+        self.robot_boot.retain(|robot, _| robots.contains(robot));
+        let mut inits = Vec::new();
+        for input in inputs {
+            let handover = &input.handover;
+            if let Some(boot) = &handover.report.boot_id {
+                self.robot_boot.insert(input.robot_id, boot.clone());
+            }
+            let heard = !input.silent && handover.heard_wall_ms.is_some();
+            if self
+                .handovers
+                .warn_unannounced(input.robot_id, handover, heard)
+            {
+                tracing::warn!(
+                    robot = %input.robot_id,
+                    "the robot does not announce itself: it runs without a handover",
+                );
+            }
+            if !self.handovers.due(input.robot_id, handover, heard, now) {
+                continue;
+            }
+            let Some(announce) = &handover.announce else {
+                continue;
+            };
+            let this_boot = handover.report.boot_id.as_deref() == Some(announce.boot_id.as_str());
+            let reclaim = input
+                .reported_executing
+                .filter(|_| this_boot)
+                .map(|task| ReclaimVerdict {
+                    task_id: task,
+                    action: match self.reported_task_variant(input.robot_id, task) {
+                        None => ReclaimAction::Continue,
+                        Some("ended") => ReclaimAction::Cancel,
+                        Some(_) => ReclaimAction::Hold,
+                    },
+                })
+                .into_iter()
+                .collect();
+            inits.push(InitIntent {
+                robot_id: input.robot_id,
+                boot_id: announce.boot_id.clone(),
+                reclaim,
+                paused: self.paused.contains(&input.robot_id),
+                not_ready: Vec::new(),
+            });
+        }
+        inits
     }
 
     /// Reconstruct a robot's mission **execution progress** from its recovery
@@ -7733,6 +7843,7 @@ mod tests {
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             longer_side_m: None,
+            handover: HandoverInput::default(),
         }
     }
 
@@ -8653,6 +8764,7 @@ mod tests {
             reported_alarms: Vec::new(),
             reported_fault: RobotFaultState::None,
             longer_side_m: None,
+            handover: HandoverInput::default(),
         }
     }
 
@@ -10627,6 +10739,22 @@ mod tests {
         let d3 = core.begin_tick(&[rf_loader(robot, 20.0)]);
         assert!(d3.dispatches.is_empty(), "still held");
         assert!(alarm_up(&core));
+        core.finish_tick();
+
+        // The world promoted again gives the port its pose at the same contact
+        // node. The waiting mission does not hold it off, and the pick goes.
+        let (graph, zones) = line_world();
+        let mut parts = parts_of(graph, zones);
+        parts.ports = vec![equipment_port(ProtocolExecutor::Robot)];
+        parts.protocols = vec![pinned("p-1")];
+        core.reserve_world(parts);
+        let d4 = core.begin_tick(&[rf_loader(robot, 20.0)]);
+        assert!(
+            !core.world_reserved(),
+            "the world with the pose is in place"
+        );
+        assert!(d4.dispatches.iter().any(|d| d.spec.task_type == "pick"));
+        assert!(!alarm_up(&core));
     }
 
     /// A pick whose port runs a protocol the world has no body for is not sent:
@@ -13399,6 +13527,136 @@ mod tests {
         let released = released_over(&mut core, 10, &[back]);
         assert!(core.held().contains_key(&mission), "held for a person");
         assert_eq!(released, vec![(carrier, delivery)]);
+    }
+
+    /// `robot` reporting `boot` in its frame, having taken the handover of
+    /// `taken`.
+    fn on_boot(mut robot: RobotInput, boot: &str, taken: Option<&str>) -> RobotInput {
+        robot.handover.report.boot_id = Some(boot.into());
+        robot.handover.report.handover_boot_id = taken.map(Into::into);
+        robot.handover.heard_wall_ms = Some(0);
+        robot
+    }
+
+    /// `robot` having announced `boot`.
+    fn announcing(mut robot: RobotInput, boot: &str) -> RobotInput {
+        robot.handover.announce = Some(probe_fleet_interface::RobotAnnounce {
+            robot_id: robot.robot_id,
+            boot_id: boot.into(),
+            software_version: "1".into(),
+            contract_version: 2,
+            model: "m".into(),
+            capabilities: Vec::new(),
+            announced_at_ms: 0,
+        });
+        robot.handover.announcement = crate::robot_handover::next_announcement();
+        robot
+    }
+
+    /// A robot that booted again since its work went out cannot hold it: the
+    /// work ends at once, without waiting out the claim window. One back on the
+    /// same boot still has the window.
+    #[test]
+    fn work_its_robot_booted_since_ends_without_the_claim_window() {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(600_000);
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[on_boot(full_fidelity(robot, 0.0), "b1", Some("b1"))]);
+        assert_eq!(d1.dispatches[0].task_uuid, task);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let same_boot = [on_boot(back_without(robot, task, 0.0), "b1", Some("b1"))];
+        assert!(
+            released_over(&mut core, 3, &same_boot).is_empty(),
+            "the window holds"
+        );
+        assert_eq!(core.missions()[0].state(), MissionState::Running);
+
+        let rebooted = [on_boot(back_without(robot, task, 0.0), "b2", None)];
+        assert_eq!(released_over(&mut core, 1, &rebooted), vec![(robot, task)]);
+        assert_eq!(core.missions()[0].state(), MissionState::Failed);
+    }
+
+    /// An announcement is answered once with the handover of its boot; a robot
+    /// that reports it taken is not sent it again, and one that does not is,
+    /// at the resend pace.
+    #[test]
+    fn an_announcement_is_answered_with_the_handover_of_its_boot() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let announced = announcing(on_boot(input(robot, 0.0, 0.0, true), "b1", None), "b1");
+        let first = core.begin_tick(std::slice::from_ref(&announced));
+        core.finish_tick();
+        assert_eq!(first.inits.len(), 1);
+        assert_eq!(first.inits[0].robot_id, robot);
+        assert_eq!(first.inits[0].boot_id, "b1");
+        assert!(first.inits[0].reclaim.is_empty());
+
+        let mut again = Vec::new();
+        for _ in 0..60 {
+            again.extend(core.begin_tick(std::slice::from_ref(&announced)).inits);
+            core.finish_tick();
+        }
+        assert!(!again.is_empty(), "not taken: sent again");
+        assert!(
+            again.len() < 10,
+            "at the resend pace, not every tick: {}",
+            again.len()
+        );
+
+        let mut taken = announced.clone();
+        taken.handover.report.handover_boot_id = Some("b1".into());
+        for _ in 0..60 {
+            assert!(
+                core.begin_tick(std::slice::from_ref(&taken))
+                    .inits
+                    .is_empty()
+            );
+            core.finish_tick();
+        }
+    }
+
+    /// The handover gives its word on the task the robot reports: its own live
+    /// task carries on, one the fleet does not hold waits for a person. A frame
+    /// of an earlier boot gives none.
+    #[test]
+    fn the_handover_judges_the_task_the_robot_reports() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[on_boot(full_fidelity(robot, 0.0), "b1", Some("b1"))]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let mut driving = on_boot(full_fidelity(robot, 0.0), "b1", Some("b1"));
+        driving.reported_task = Some(task);
+        driving.reported_executing = Some(task);
+        let inits = core.begin_tick(&[announcing(driving.clone(), "b1")]).inits;
+        core.finish_tick();
+        assert_eq!(
+            inits[0].reclaim,
+            vec![ReclaimVerdict {
+                task_id: task,
+                action: ReclaimAction::Continue
+            }]
+        );
+
+        let stranger = Uuid::new_v4();
+        let mut odd = driving.clone();
+        odd.reported_task = Some(stranger);
+        odd.reported_executing = Some(stranger);
+        let inits = core.begin_tick(&[announcing(odd, "b1")]).inits;
+        core.finish_tick();
+        assert_eq!(inits[0].reclaim[0].action, ReclaimAction::Hold);
+
+        let inits = core.begin_tick(&[announcing(driving, "b2")]).inits;
+        core.finish_tick();
+        assert_eq!(inits[0].boot_id, "b2");
+        assert!(inits[0].reclaim.is_empty(), "the frame is of the last boot");
     }
 
     /// A robot that does not come back after a restart leaves its restored

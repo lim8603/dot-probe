@@ -375,6 +375,11 @@ fn ack_of(accepted: bool, reason: String) -> AdapterAck {
 /// it meanwhile.
 const INTERRUPT_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long a handover or a sync waits for the robot's reply. Short for the same
+/// reason as an interrupt's: the robot's session waits on it, and a handover that
+/// does not arrive is sent again.
+const HANDOVER_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The alarm code a conduit robot latches on an emergency stop from the fleet.
 const ESTOP_ALARM: &str = "estop_activated";
 
@@ -435,9 +440,14 @@ impl FleetInterfacePort for ConduitAdapter {
 
     fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
         let req = to_pb_dispatch(task);
+        let client = &mut self.client;
+        // The timer has to be made inside the runtime it runs on.
         let ack = self
             .runtime
-            .block_on(self.client.dispatch(req))
+            .block_on(async move {
+                tokio::time::timeout(DISPATCH_ACK_TIMEOUT, client.dispatch(req)).await
+            })
+            .map_err(|_| AdapterError::NotConnected("dispatch: no reply from the robot".into()))?
             .map_err(|e| AdapterError::NotConnected(format!("dispatch: {e}")))?
             .into_inner();
         Ok(ack_of(ack.accepted, ack.reason))
@@ -490,9 +500,14 @@ impl FleetInterfacePort for ConduitAdapter {
         &mut self,
         init: &probe_fleet_interface::InitRobot,
     ) -> Result<AdapterAck, AdapterError> {
+        let req = init_to_pb(init);
+        let client = &mut self.client;
         let ack = self
             .runtime
-            .block_on(self.client.init(init_to_pb(init)))
+            .block_on(
+                async move { tokio::time::timeout(HANDOVER_ACK_TIMEOUT, client.init(req)).await },
+            )
+            .map_err(|_| AdapterError::NotConnected("init: no reply from the robot".into()))?
             .map_err(|e| AdapterError::NotConnected(format!("init: {e}")))?
             .into_inner();
         Ok(ack_of(ack.accepted, ack.reason))
@@ -502,9 +517,14 @@ impl FleetInterfacePort for ConduitAdapter {
         &mut self,
         sync: &probe_fleet_interface::SyncRobot,
     ) -> Result<AdapterAck, AdapterError> {
+        let req = sync_to_pb(sync);
+        let client = &mut self.client;
         let ack = self
             .runtime
-            .block_on(self.client.sync(sync_to_pb(sync)))
+            .block_on(
+                async move { tokio::time::timeout(HANDOVER_ACK_TIMEOUT, client.sync(req)).await },
+            )
+            .map_err(|_| AdapterError::NotConnected("sync: no reply from the robot".into()))?
             .map_err(|e| AdapterError::NotConnected(format!("sync: {e}")))?
             .into_inner();
         Ok(ack_of(ack.accepted, ack.reason))
@@ -1526,6 +1546,9 @@ struct Live {
     handover_boot: Option<String>,
     /// The layout switched on, when the robot is given one.
     layout: Option<pb::LayoutRef>,
+    /// Which syncs the robot takes: those after its handover, from that
+    /// handover's fleet run, above the generation held.
+    sync_order: probe_fleet_interface::SyncOrder,
 }
 
 /// How a task the robot carries out ended. A completion rides the state report
@@ -1723,6 +1746,17 @@ pub struct MqttConduitRobot {
     boot_id: String,
     /// The boot of every handover the robot takes, in order.
     handovers_seen: watch::Sender<Vec<String>>,
+    /// Every sync the robot received, in order.
+    syncs_seen: watch::Sender<Vec<SyncSeen>>,
+}
+
+/// A sync the MQTT stand-in received and what it made of it, for a test to
+/// watch: whether it was taken by the robot's [`SyncOrder`](probe_fleet_interface::SyncOrder).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncSeen {
+    pub fleet_epoch: String,
+    pub generation: u64,
+    pub taken: bool,
 }
 
 /// The topics a robot listens on for what the fleet sends it.
@@ -1775,6 +1809,7 @@ impl MqttConduitRobot {
             layout: None,
             boot_id: Uuid::new_v4().to_string(),
             handovers_seen: watch::channel(Vec::new()).0,
+            syncs_seen: watch::channel(Vec::new()).0,
         }
     }
 
@@ -1797,6 +1832,13 @@ impl MqttConduitRobot {
     #[must_use]
     pub fn handover_receiver(&self) -> watch::Receiver<Vec<String>> {
         self.handovers_seen.subscribe()
+    }
+
+    /// Watch the syncs this robot receives and whether it took each. Take it
+    /// before [`serve`](Self::serve).
+    #[must_use]
+    pub fn sync_receiver(&self) -> watch::Receiver<Vec<SyncSeen>> {
+        self.syncs_seen.subscribe()
     }
 
     /// Carry out a task without a handshake by taking `each` over it, then report
@@ -1983,6 +2025,7 @@ impl MqttConduitRobot {
                 ..Live::default()
             }),
             handovers_seen: self.handovers_seen,
+            syncs_seen: self.syncs_seen,
             reject_reason: self.reject_reason,
             interrupt_refusal: self.interrupt_refusal,
             dispatch_seen: self.dispatch_seen,
@@ -2020,9 +2063,6 @@ impl MqttConduitRobot {
             }
         });
 
-        let cmd_topic = cmd_topic(robot_id);
-        let interrupt_topic = interrupt_topic(robot_id);
-        let init_topic = init_topic(robot_id);
         tokio::spawn(async move {
             let mut next = 1 % brokers.len();
             loop {
@@ -2041,14 +2081,8 @@ impl MqttConduitRobot {
                         let _ = client.subscribe_many(commands.clone()).await;
                         reactor.introduce().await;
                     }
-                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == cmd_topic => {
-                        reactor.on_dispatch(&p.payload).await;
-                    }
-                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == interrupt_topic => {
-                        reactor.on_interrupt(&p.payload).await;
-                    }
-                    Ok(Event::Incoming(Packet::Publish(p))) if p.topic == init_topic => {
-                        reactor.on_init(&p.payload).await;
+                    Ok(Event::Incoming(Packet::Publish(p))) => {
+                        reactor.on_publish(&p.topic, &p.payload).await;
                     }
                     Ok(_) => {}
                     Err(_) => {
@@ -2084,9 +2118,25 @@ struct Reactor {
     muted: Arc<AtomicBool>,
     equipment: EquipmentScenario,
     handovers_seen: watch::Sender<Vec<String>>,
+    syncs_seen: watch::Sender<Vec<SyncSeen>>,
 }
 
 impl Reactor {
+    /// Hands a message from the fleet to the step for its topic; one on any
+    /// other topic is left.
+    async fn on_publish(&self, topic: &str, payload: &[u8]) {
+        let robot = self.robot_id;
+        if topic == cmd_topic(robot) {
+            self.on_dispatch(payload).await;
+        } else if topic == interrupt_topic(robot) {
+            self.on_interrupt(payload).await;
+        } else if topic == init_topic(robot) {
+            self.on_init(payload).await;
+        } else if topic == sync_topic(robot) {
+            self.on_sync(payload);
+        }
+    }
+
     fn live(&self) -> std::sync::MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -2144,11 +2194,34 @@ impl Reactor {
             if init.boot_id != live.boot_id {
                 return;
             }
+            live.sync_order.take_init(&init);
             live.handover_boot = Some(init.boot_id.clone());
         }
         self.handovers_seen
             .send_modify(|seen| seen.push(init.boot_id));
         self.announce().await;
+    }
+
+    /// Takes a sync by the rule every robot keeps and records what it made of
+    /// it. The stand-in applies nothing more: it switches no layout on.
+    fn on_sync(&self, payload: &[u8]) {
+        if self.in_shadow() {
+            return;
+        }
+        let Some(sync) = pb::SyncRobot::decode(payload)
+            .ok()
+            .and_then(|msg| sync_from_pb(&msg).ok())
+        else {
+            return;
+        };
+        let taken = self.live().sync_order.take(&sync);
+        self.syncs_seen.send_modify(|seen| {
+            seen.push(SyncSeen {
+                fleet_epoch: sync.fleet_epoch,
+                generation: sync.generation,
+                taken,
+            });
+        });
     }
 
     /// Repeats the current state, retained like every report. It does not wait
@@ -2300,6 +2373,129 @@ impl Reactor {
 mod tracer {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// A robot that takes the connection and then answers nothing.
+    struct Mute;
+
+    type Pending<T> =
+        std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<T, tonic::Status>> + Send>>;
+
+    #[tonic::async_trait]
+    impl pb::conduit_server::Conduit for Mute {
+        async fn dispatch(
+            &self,
+            _: tonic::Request<pb::DispatchRequest>,
+        ) -> Result<tonic::Response<pb::DispatchAck>, tonic::Status> {
+            std::future::pending().await
+        }
+        type StreamStateStream = Pending<pb::RobotState>;
+        async fn stream_state(
+            &self,
+            _: tonic::Request<pb::StateSubscribe>,
+        ) -> Result<tonic::Response<Self::StreamStateStream>, tonic::Status> {
+            Ok(tonic::Response::new(Box::pin(tokio_stream::pending())))
+        }
+        async fn interrupt(
+            &self,
+            _: tonic::Request<pb::InterruptRequest>,
+        ) -> Result<tonic::Response<pb::InterruptAck>, tonic::Status> {
+            std::future::pending().await
+        }
+        type StreamTaskEventsStream = Pending<pb::TaskFailed>;
+        async fn stream_task_events(
+            &self,
+            _: tonic::Request<pb::StateSubscribe>,
+        ) -> Result<tonic::Response<Self::StreamTaskEventsStream>, tonic::Status> {
+            Ok(tonic::Response::new(Box::pin(tokio_stream::pending())))
+        }
+        type StreamAnnounceStream = Pending<pb::RobotAnnounce>;
+        async fn stream_announce(
+            &self,
+            _: tonic::Request<pb::StateSubscribe>,
+        ) -> Result<tonic::Response<Self::StreamAnnounceStream>, tonic::Status> {
+            Ok(tonic::Response::new(Box::pin(tokio_stream::pending())))
+        }
+        async fn init(
+            &self,
+            _: tonic::Request<pb::InitRobot>,
+        ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
+            std::future::pending().await
+        }
+        async fn sync(
+            &self,
+            _: tonic::Request<pb::SyncRobot>,
+        ) -> Result<tonic::Response<pb::HandoverAck>, tonic::Status> {
+            std::future::pending().await
+        }
+    }
+
+    /// A robot that never answers does not hold the caller: a dispatch, an
+    /// interrupt, a handover and a sync each come back undelivered within their
+    /// wait, so the robot's session goes on polling.
+    #[test]
+    fn calls_to_a_robot_that_never_answers_come_back_undelivered() {
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        let addr = boot.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
+            tokio::spawn(
+                tonic::transport::Server::builder()
+                    .add_service(pb::conduit_server::ConduitServer::new(Mute))
+                    .serve_with_incoming(incoming),
+            );
+            addr
+        });
+        let robot_id = Uuid::new_v4();
+        let mut adapter =
+            ConduitAdapter::connect(format!("http://{addr}"), robot_id, Capabilities::new())
+                .expect("adapter connects");
+
+        let within =
+            |wait: Duration, call: &mut dyn FnMut() -> Result<AdapterAck, AdapterError>| {
+                let started = Instant::now();
+                let outcome = call();
+                assert!(
+                    matches!(outcome, Err(AdapterError::NotConnected(_))),
+                    "{outcome:?}"
+                );
+                assert!(
+                    started.elapsed() < wait + Duration::from_secs(1),
+                    "{:?}",
+                    started.elapsed()
+                );
+            };
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate".to_string());
+        within(DISPATCH_ACK_TIMEOUT, &mut || adapter.dispatch(&task));
+        within(INTERRUPT_ACK_TIMEOUT, &mut || {
+            adapter.interrupt(&Interrupt::Pause)
+        });
+        let init = probe_fleet_interface::InitRobot {
+            robot_id,
+            boot_id: "b".into(),
+            fleet_epoch: "e".into(),
+            reclaim: Vec::new(),
+            layout_current: None,
+            layout_next: None,
+            emergency_stop: false,
+            paused: false,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+            layout_generation: 0,
+        };
+        within(HANDOVER_ACK_TIMEOUT, &mut || adapter.init(&init));
+        let sync = probe_fleet_interface::SyncRobot {
+            robot_id,
+            hash: "h".into(),
+            scope: probe_fleet_interface::SyncScope::Layout {
+                current: None,
+                next: None,
+            },
+            fleet_epoch: "e".into(),
+            generation: 1,
+        };
+        within(HANDOVER_ACK_TIMEOUT, &mut || adapter.sync(&sync));
+    }
 
     /// The full-fidelity execution state round-trips over a real gRPC loopback:
     /// dispatch a task, and the robot's report (over the wire) names it as
@@ -4040,6 +4236,101 @@ mod handover_tracer {
             .unwrap();
         let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
         exercise(&mut adapter, &boot_id);
+    }
+
+    /// The sync rule on an MQTT robot: nothing before the handover, then only
+    /// syncs of the handover's fleet run above the generation held. The
+    /// adapter's own ack says only that the broker took the message, so the
+    /// robot's verdicts are what is checked.
+    fn exercise_syncs(
+        adapter: &mut dyn FleetInterfacePort,
+        boot_id: &str,
+        seen: &watch::Receiver<Vec<SyncSeen>>,
+    ) {
+        use probe_fleet_interface::{SyncRobot, SyncScope};
+        let robot_id = adapter.robot_id();
+        let states = adapter.subscribe_state();
+        let sync = |epoch: &str, generation| SyncRobot {
+            robot_id,
+            hash: format!("h{generation}"),
+            scope: SyncScope::Layout {
+                current: None,
+                next: None,
+            },
+            fleet_epoch: epoch.into(),
+            generation,
+        };
+        let verdict = |n: usize| {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(v) = seen.borrow().get(n) {
+                    return (v.fleet_epoch.clone(), v.generation, v.taken);
+                }
+                assert!(Instant::now() < until, "the robot never saw sync {n}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let _ = adapter.sync(&sync("epoch-1", 1));
+        assert_eq!(
+            verdict(0),
+            ("epoch-1".into(), 1, false),
+            "before the handover"
+        );
+
+        let mut init = handover(robot_id, boot_id);
+        init.layout_generation = 2;
+        adapter.init(&init).unwrap();
+        await_state(&states, "with this boot handed over", |s| {
+            s.handover.handover_boot_id.as_deref() == Some(boot_id)
+        });
+        let _ = adapter.sync(&sync("epoch-1", 3));
+        assert_eq!(verdict(1), ("epoch-1".into(), 3, true));
+        let _ = adapter.sync(&sync("epoch-1", 2));
+        assert_eq!(
+            verdict(2),
+            ("epoch-1".into(), 2, false),
+            "not above what is held"
+        );
+        let _ = adapter.sync(&sync("epoch-0", 9));
+        assert_eq!(
+            verdict(3),
+            ("epoch-0".into(), 9, false),
+            "another fleet run"
+        );
+    }
+
+    #[test]
+    fn the_sync_rule_holds_over_mqtt() {
+        let port = test_broker::start(None).0;
+        let robot_id = Uuid::new_v4();
+        let robot = MqttConduitRobot::new(robot_id);
+        let boot_id = robot.boot_id().to_owned();
+        let seen = robot.sync_receiver();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(robot.serve("127.0.0.1".to_owned(), port))
+            .unwrap();
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .unwrap();
+        exercise_syncs(&mut adapter, &boot_id, &seen);
+    }
+
+    #[test]
+    fn the_sync_rule_holds_through_the_hub() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let robot = MqttConduitRobot::new(robot_id);
+        let boot_id = robot.boot_id().to_owned();
+        let seen = robot.sync_receiver();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(robot.serve("127.0.0.1".to_owned(), port))
+            .unwrap();
+        let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        exercise_syncs(&mut adapter, &boot_id, &seen);
     }
 
     /// A sync applies only after the handover, from its fleet run, above the
