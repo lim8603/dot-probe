@@ -15,7 +15,7 @@
 각 조각은 시험 먼저 · 이웃 경계 시험 · 변이 확인. 계약이 바뀌는 조각(2 · 3)은 Solution · 관제를 같은 커밋 범위에.
 
 ### S1. Solution 기준정보 (P1 · P2 · P6)
-- 마이그레이션 `0100`: 운반물 이름 유일(겹치면 이관을 멈추는 사전 검사 · 개발 · 시험 DB 겹침 0 확인 #261).
+- 마이그레이션 `0101`(#273 — `0100` = 표준 충전기 v2): 운반물 이름 유일(겹치면 이관을 멈추는 사전 검사 · 개발 · 시험 DB 겹침 0 확인 #261).
 - `core/probe-world/src/cell_array.rs` `Cell.payload_ids`(비면 직렬화하지 않음 — 옛 값 그대로 읽힘).
 - 검증: `servers/solution/src/entities/robot_models.rs`(있는 운반물만) · `equipment_types.rs`(타입 포트에 값이 있으면 거절) · `payloads.rs`(이름 겹침 = 409). OpenAPI 재생성 · `npm run gen:api`.
 

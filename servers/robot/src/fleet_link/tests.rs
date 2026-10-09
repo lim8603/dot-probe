@@ -221,7 +221,7 @@ fn pick(task: &str, protocol: Option<PinnedProtocol>, on: &BundleNotice) -> pb::
             theta: std::f64::consts::PI,
         },
         dock_tolerance: None,
-        direction: TransferDirection::Receive,
+        direction: Some(TransferDirection::Receive),
         protocol,
         comm_id: Some("STK02A".into()),
         retries: 0,

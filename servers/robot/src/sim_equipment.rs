@@ -95,7 +95,7 @@ impl SimulatedEquipment {
                 id: step.port.clone(),
                 protocol,
                 comm_id: step.comm_id.clone(),
-                material: step.direction == TransferDirection::Receive,
+                material: step.direction == Some(TransferDirection::Receive),
             }])
             .map_err(|e| e.to_string())?,
         );

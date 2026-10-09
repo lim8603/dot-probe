@@ -44,6 +44,10 @@ pub enum SignalRole {
     /// The side's own fault (`FAULT`): the equipment's fails the handshake at
     /// once; the robot raises its own while it is in an emergency stop.
     Error,
+    /// The charger is delivering power (`STATE_MIRROR`). The robot opens its
+    /// charge contactor only once this is off, so the contactor never breaks a
+    /// live current, whether the charge ended normally or was stopped.
+    Charging,
 }
 
 /// The two directions' signal maps — bit layouts differ per direction.
@@ -99,7 +103,7 @@ pub struct Stage {
 }
 
 /// What the robot does in a stage. A run passes each at most once, in this
-/// order. See ADR-085.
+/// order, and either moves a payload or charges, never both. See ADR-085.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -113,6 +117,16 @@ pub enum StageAction {
     /// No motion: the stage's outputs wait until the transfer device has
     /// stopped with the robot's load sensor at its goal.
     TransferDone,
+    /// No motion: once the stage's expected signals are on (the charger's
+    /// contacts touch the robot), close the robot's charge contactor; the
+    /// stage's outputs wait until it reads closed, so the charger is asked for
+    /// power only into a closed circuit.
+    ChargeConnect,
+    /// No motion: once the charger's output (the signal with the `charging`
+    /// role) is off, open the charge contactor; the stage's outputs wait until
+    /// it reads open. Stopping a charge early comes here too: the robot drops
+    /// its request for power and the run goes on from this stage.
+    ChargeDisconnect,
     /// Drive from the port pose back to the contact node.
     Undock,
 }

@@ -64,7 +64,7 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
             theta: std::f64::consts::PI,
         },
         dock_tolerance: None,
-        direction,
+        direction: Some(direction),
         protocol: Some(PinnedProtocol::new(
             "p-1".into(),
             2,

@@ -1,6 +1,6 @@
 # ADR-085 D11 — 충전 PIO 직접 경로 설계 메모 (Pulse #270)
 
-> 상태: **결정 끝(#270 Master — Q1 ~ Q7)** → ADR-085 §#270 보강 · ADR-079 Amendment 7. 남은 것 = 계약(메인 · §4) · 로봇 구현(Pulse · §5). 근거 = ADR-085 §#268 보강(D11 결정) · ADR-079 Am.5(충전 컨택터) · TASK-199_S10_design.md §D11 · 마이그레이션 0042 「프로브 표준 충전기」.
+> 상태: **결정 끝(#270 Master — Q1 ~ Q7)** → ADR-085 §#270 보강 · ADR-079 Amendment 7. 남은 것 = ~~계약(메인 · §4)~~ ✅ #273 · 로봇 구현(Pulse · §5). 근거 = ADR-085 §#268 보강(D11 결정) · ADR-079 Am.5(충전 컨택터) · TASK-199_S10_design.md §D11 · 마이그레이션 0042 「프로브 표준 충전기」.
 > 이 메모는 로봇 쪽 직접 경로를 세우기 전에 정할 것을 모은다. 관제 중계 계약은 메인 몫이라 다루지 않는다.
 
 ## 1. 지금 있는 것
@@ -68,6 +68,8 @@
 - **Q7 = 권고대로 + 덧붙임** — *"BMS가 이상하거나 전류, 전압, 온도가 이상일때 로봇은 안전감지로 충전 해제를 하고 E-Stop을 할 수있음."* → 안전 감지(전원 범주 Emergency · Critical 과 그 밖의 전체 정지 등급) = 분리 절차 없이 즉시 컨택터 뗌 + E-Stop. 그 밖의 충전 이상(Warning · Danger · 규약 실패) = 분리 절차 뒤 `charge_stopped`.
 
 ## 4. 계약 · 메인 몫 (Master 답 뒤 메인에 넘김)
+
+> **#273 메인 Done** — ① ② 를 세웠다(③ = 로봇 MMI 입력이 생길 때). 정본 = ADR-085 §#273 보강. 이 메모의 초안과 달라진 것: 방향 없음은 proto `UNSPECIFIED`(0) 가 아니라 새 값 `TRANSFER_DIRECTION_NONE = 3`(0 = 칸 유실 → 거절 유지) · 신호 역할은 `charging` 하나(`CHG_DONE` 은 단계가 이름으로 기다리므로 역할이 필요 없다) · Solution 검증 = 한 실행은 이재 또는 충전 · 붙인 것만 떼고 붙였으면 뗀 뒤 끝 · 충전 본문은 `charging` 역할 필수. **Pulse 가 넘겨받을 것**: 실행기의 거절 둘(`ConvertError::NoTransfer` · `Action`)을 걷고 §5 를 구현 — 블록의 `direction = None` · 동작 `charge_connect` / `charge_disconnect` 의 뜻은 `probe_world::protocol::StageAction` 문서 주석.
 
 1. **`charge` 디스패치에 충전기 포트 단계** — `EquipmentStep` 재사용(방향 없음을 허용) 또는 `ChargeStep` 신설. 관제는 충전 포트의 신호 경로가 「직접 PIO」일 때 이 단계를 싣고 `ChargerPort::set_desired(Charge)` 는 보내지 않는다(충전기는 PIO 로 켜진다). 「관제 중계」 포트는 지금처럼 + 중계 계약(메인).
 2. **충전기 규약 v2** — 신호 `role`(예: `CHARGING` = charging · `CHG_DONE` = done) · 단계 `action`: 1 `dock` · 2 `charge_connect`(컨택터 붙임 뒤 출력) · 4 `charge_disconnect`(출력 꺼짐 확인 뒤 뗌) · 6 `undock`. 새 동작 둘은 ADR-085 D13 의 동작 목록 확장(편집기 칸 · 검증 · 도움말).

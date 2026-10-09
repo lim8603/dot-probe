@@ -190,7 +190,7 @@ impl PortWork {
         Ok(Some(Self {
             executor,
             protocol,
-            receive: step.direction == TransferDirection::Receive,
+            receive: step.direction == Some(TransferDirection::Receive),
             dock,
             undock: undock_goal(dock, at),
             tolerance: step.dock_tolerance.or(model.tolerance),

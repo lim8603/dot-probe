@@ -365,6 +365,34 @@ impl WorldContext {
         let Some(port) = self.design.ports.iter().find(|p| p.id == place) else {
             return Ok(None);
         };
+        self.step_at(port, Some(direction))
+    }
+
+    /// What a robot needs to charge at `charger`, an equipment placement: the
+    /// step at its first port where the robot runs a protocol, the same block a
+    /// pick or drop carries with no payload direction. `Ok(None)` when no port of
+    /// the charger has the robot run one: the fleet commands such a charger
+    /// itself. See ADR-085.
+    ///
+    /// # Errors
+    /// As [`equipment_step`](Self::equipment_step).
+    pub fn charger_step(&self, charger: &str) -> Result<Option<EquipmentStep>, Unworkable> {
+        let Some(port) = self.design.ports.iter().find(|p| {
+            p.equip_id.as_deref() == Some(charger)
+                && p.direct_comm
+                    .as_ref()
+                    .is_some_and(|dc| dc.executor == ProtocolExecutor::Robot)
+        }) else {
+            return Ok(None);
+        };
+        self.step_at(port, None)
+    }
+
+    fn step_at(
+        &self,
+        port: &Port,
+        direction: Option<TransferDirection>,
+    ) -> Result<Option<EquipmentStep>, Unworkable> {
         let Some(equipment_id) = port.equip_id.clone() else {
             return Ok(None);
         };
@@ -1099,6 +1127,14 @@ struct ChargeAssignment {
     dock_node: Option<String>,
     /// Charger world position (nav `target_x`/`target_y` for the sim).
     dock_xy: (f64, f64),
+    /// The charger's port, when the robot works it over its own PIO and runs
+    /// the charger's protocol there. The fleet then never commands the charger
+    /// to charge: the protocol asks for power. `None` for a charger the fleet
+    /// commands. Resolved once, when the cycle starts: no world goes in while a
+    /// cycle runs. See ADR-085.
+    step: Option<EquipmentStep>,
+    /// Sim time the fleet told the robot to stop, once in `Releasing`.
+    releasing_since_ms: Option<u64>,
 }
 
 /// Why an order ended and where its payload is. No reason on a
@@ -1240,6 +1276,13 @@ pub struct FleetCore {
     /// Tasks at an equipment port held back last tick because the port has no
     /// pose.
     undockable: HashSet<Uuid>,
+    /// Chargers no charge cycle starts at this tick because the robot would run
+    /// a protocol at their port this world carries no body for. They stand with
+    /// the held tasks under the same alarm.
+    unworkable_chargers: BTreeSet<String>,
+    /// Chargers no charge cycle starts at this tick because their port has no
+    /// pose, under the same alarm as the held tasks.
+    undockable_chargers: BTreeSet<String>,
     /// Picks and drops held back last tick because their robot lacks the PIO
     /// module the port asks for.
     unequipped: HashSet<Uuid>,
@@ -1431,6 +1474,8 @@ impl FleetCore {
             unroutable: HashSet::new(),
             unworkable: HashSet::new(),
             undockable: HashSet::new(),
+            unworkable_chargers: BTreeSet::new(),
+            undockable_chargers: BTreeSet::new(),
             unequipped: HashSet::new(),
             lost_work: HashMap::new(),
             handovers: HandoverTracker::default(),
@@ -4398,9 +4443,11 @@ impl FleetCore {
 
         for input in inputs {
             for event in &input.task_events {
-                if self.take_late_event(input.robot_id, event)
+                // An earlier try's report is dropped first: it says nothing of
+                // the try out now, nor of the hold that try may stand under.
+                if self.is_stale_failure(event)
+                    || self.take_late_event(input.robot_id, event)
                     || self.is_cancel_answer(event)
-                    || self.is_stale_failure(event)
                 {
                     continue;
                 }
@@ -4871,6 +4918,7 @@ impl FleetCore {
     ) -> (Vec<DispatchIntent>, Vec<InterruptIntent>) {
         let mut dispatches = Vec::new();
         let mut interrupts = Vec::new();
+        self.judge_charger_ports();
         if self.chargers.is_empty() {
             return (dispatches, interrupts);
         }
@@ -4922,8 +4970,10 @@ impl FleetCore {
                         // `Releasing` so the robot's CancelTask event is absorbed
                         // by `apply_charge_event` rather than read as a failure.
                         let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
+                        let now_ms = self.clock.sim_time_ms();
                         if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
                             a.stage = ChargeStage::Releasing;
+                            a.releasing_since_ms = Some(now_ms);
                         }
                         let envelope = self.envelope();
                         self.append(ProbeEvent::ChargingCompleted {
@@ -4939,13 +4989,11 @@ impl FleetCore {
                         });
                     }
                 }
-                // EnRoute waits for the arrival event; Releasing waits for the
-                // CancelTask ack — both handled in `apply_charge_event`.
-                //
-                // TODO: Releasing has no watchdog. If the stop ack never arrives (robot
-                // offline / dropped event) the assignment is stranded and the robot stays
-                // excluded from operator work; a tick-count timeout would release it.
-                ChargeStage::EnRoute | ChargeStage::Releasing => {}
+                // Releasing waits for the robot to end the charge task, in
+                // `apply_charge_event`; one that never does is let go here.
+                ChargeStage::Releasing => self.watch_release(robot_id, &assignment),
+                // EnRoute waits for the arrival, in `apply_charge_event`.
+                ChargeStage::EnRoute => {}
             }
         }
 
@@ -4955,10 +5003,14 @@ impl FleetCore {
         if self.reserved_world.is_some() || self.stopping || self.awaiting_handover {
             return (dispatches, interrupts);
         }
+        self.start_charge_cycles(inputs, &mut dispatches);
+        (dispatches, interrupts)
+    }
 
-        // 2) Start cycles for idle, healthy, low-`SoC` robots without one. A
-        // robot between the legs of a mission, or held, may carry its payload
-        // and does not leave for the charger with it.
+    /// Starts cycles for idle, healthy, low-`SoC` robots without one, while a
+    /// free charger is left. A robot between the legs of a mission, or held, may
+    /// carry its payload and does not leave for the charger with it.
+    fn start_charge_cycles(&mut self, inputs: &[RobotInput], dispatches: &mut Vec<DispatchIntent>) {
         let carrying = self.carrying_robots();
         for input in inputs {
             if self.charge_assignments.contains_key(&input.robot_id)
@@ -4975,10 +5027,13 @@ impl FleetCore {
             {
                 continue;
             }
-            let Some(charger) = self.reserve_free_charger() else {
+            let Some((charger, step)) = self.reserve_free_charger() else {
                 break; // no free charger — try again next tick.
             };
-            let (dock_node, dock_xy) = self.charger_dock(&charger);
+            let (dock_node, dock_xy) = match &step {
+                Some(step) => self.contact_node_dock(step),
+                None => self.charger_dock(&charger),
+            };
             let assignment = ChargeAssignment {
                 charger,
                 stage: ChargeStage::Dispatching,
@@ -4987,6 +5042,8 @@ impl FleetCore {
                 target_soc: self.target_soc,
                 dock_node,
                 dock_xy,
+                step,
+                releasing_since_ms: None,
             };
             let spec = self.charge_nav_spec(&assignment, input.robot_id, inputs);
             dispatches.push(DispatchIntent {
@@ -4996,28 +5053,123 @@ impl FleetCore {
             });
             self.charge_assignments.insert(input.robot_id, assignment);
         }
-
-        (dispatches, interrupts)
     }
 
-    /// Reserve the first free charger, commanding it `Reserve`. Returns its id,
-    /// or `None` if none is free.
+    /// Reserve the first free charger, commanding it `Reserve`. Returns its id
+    /// and the step at its port when the robot works it over its own PIO, or
+    /// `None` if none is free.
     ///
     /// A charger is free only if it reports assignable **and** no active
     /// assignment still references it: a robot in `Releasing` has commanded its
     /// charger `Idle` but may still be physically docked, so the freshly-`Idle`
-    /// station must not be re-reserved for another robot in the same tick.
-    fn reserve_free_charger(&self) -> Option<ChargerId> {
-        let charger = self.chargers.iter().find(|c| {
-            c.readout().status.is_assignable()
+    /// station must not be re-reserved for another robot in the same tick. A
+    /// charger whose port cannot be worked is passed over
+    /// ([`judge_charger_ports`](Self::judge_charger_ports)).
+    fn reserve_free_charger(&self) -> Option<(ChargerId, Option<EquipmentStep>)> {
+        let (charger, step) = self.chargers.iter().find_map(|c| {
+            let free = c.readout().status.is_assignable()
                 && !self
                     .charge_assignments
                     .values()
-                    .any(|a| a.charger == *c.id())
+                    .any(|a| a.charger == *c.id());
+            if !free {
+                return None;
+            }
+            let step = self
+                .world
+                .as_ref()
+                .map_or(Ok(None), |w| w.charger_step(c.id().as_str()))
+                .ok()?;
+            Some((c, step))
         })?;
         // Reserve it (best-effort; a driver that rejects is skipped next tick).
         charger.set_desired(ChargeCommand::Reserve).ok()?;
-        Some(charger.id().clone())
+        Some((charger.id().clone(), step))
+    }
+
+    /// Sorts the chargers by whether a cycle can start at their port, for
+    /// [`judge_unworkable`](Self::judge_unworkable) and
+    /// [`judge_undockable`](Self::judge_undockable) to alarm on along with the
+    /// held tasks. A charger whose port has the robot run a protocol this world
+    /// carries no body for would send the robot in without the handshake the
+    /// charger waits for; one whose port has no pose leaves the robot not
+    /// knowing where to dock. Each is logged once when it starts to be passed
+    /// over.
+    fn judge_charger_ports(&mut self) {
+        let mut unworkable = BTreeSet::new();
+        let mut undockable = BTreeSet::new();
+        if let Some(world) = &self.world {
+            for charger in &self.chargers {
+                let id = charger.id().as_str();
+                match world.charger_step(id) {
+                    Err(Unworkable::Protocol(_)) => {
+                        unworkable.insert(id.to_owned());
+                    }
+                    Err(Unworkable::Pose { .. }) => {
+                        undockable.insert(id.to_owned());
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
+        for charger in unworkable.difference(&self.unworkable_chargers) {
+            tracing::warn!(
+                %charger,
+                "charger passed over: the world carries no body for the protocol its port runs"
+            );
+        }
+        for charger in undockable.difference(&self.undockable_chargers) {
+            tracing::warn!(
+                %charger,
+                "charger passed over: its port has no pose, so which way to dock is not known"
+            );
+        }
+        self.unworkable_chargers = unworkable;
+        self.undockable_chargers = undockable;
+    }
+
+    /// The contact node of a charger's port and its position: where the robot
+    /// drives to before the protocol docks it.
+    fn contact_node_dock(&self, step: &EquipmentStep) -> (Option<String>, (f64, f64)) {
+        let xy = self
+            .world
+            .as_ref()
+            .and_then(|w| w.graph.get_node(&step.contact_node))
+            .map_or((step.dock_pose.x, step.dock_pose.y), |n| {
+                (n.position.x, n.position.y)
+            });
+        (Some(step.contact_node.clone()), xy)
+    }
+
+    /// Lets go of a cycle whose robot was told to stop and has not ended the
+    /// charge task within the time the stop can take: a robot charging over its
+    /// own PIO first runs the charger's protocol to its end, so the bound is the
+    /// longest pass of it; any other answers at once, and a margin covers a slow
+    /// link. The charger is released, and the task counts as ended: a robot
+    /// still on it is told to stop again and then left for a person, as with
+    /// any task it keeps after being told to stop.
+    fn watch_release(&mut self, robot_id: Uuid, assignment: &ChargeAssignment) {
+        let Some(since) = assignment.releasing_since_ms else {
+            return;
+        };
+        let bound = assignment
+            .step
+            .as_ref()
+            .and_then(|step| step.protocol.as_ref())
+            .map_or(0, |p| p.body.longest_pass_s() * 1000)
+            + HANDSHAKE_STOP_MARGIN_MS;
+        if self.clock.sim_time_ms().saturating_sub(since) <= bound {
+            return;
+        }
+        tracing::warn!(
+            robot = %robot_id,
+            charger = %assignment.charger,
+            "the robot did not end its charge after being told to stop: the charger is let go"
+        );
+        let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
+        self.charge_assignments.remove(&robot_id);
+        self.clear_route(robot_id);
+        self.note_ended_tasks([assignment.charge_task]);
     }
 
     /// The dock node (nearest route node, if a world is configured) and world
@@ -5052,9 +5204,20 @@ impl FleetCore {
         self.plan_and_attach_route(robot_id, spec, inputs)
     }
 
-    /// Build the parked-charge spec.
+    /// Build the parked-charge spec. At a charger the robot works over its own
+    /// PIO it carries the port's step, bound to the port, and the robot runs the
+    /// charger's protocol from the contact node.
     fn charge_task_spec(assignment: &ChargeAssignment) -> TaskSpec {
-        TaskSpec::new(assignment.charge_task, "charge")
+        let spec = TaskSpec::new(assignment.charge_task, "charge");
+        match &assignment.step {
+            Some(step) => spec
+                .with_target(TaskBinding::Port {
+                    equipment_id: Some(step.equipment_id.clone()),
+                    port: step.port.clone(),
+                })
+                .with_equipment(step.clone()),
+            None => spec,
+        }
     }
 
     /// Command a charger by id (interior-mutable `&self`).
@@ -5084,6 +5247,37 @@ impl FleetCore {
             .is_some_and(|a| a.nav_task == task_uuid || a.charge_task == task_uuid)
     }
 
+    /// Whether `task` is one the fleet drives `robot_id` with outside any
+    /// mission: a step of its charge cycle, or its park move before a swap.
+    fn is_own_task(&self, robot_id: Uuid, task: Uuid) -> bool {
+        self.is_charge_task(robot_id, task)
+            || self
+                .park_moves
+                .get(&robot_id)
+                .is_some_and(|park| park.task == task)
+    }
+
+    /// Takes the fleet's own tasks a robot lists as finished on its state
+    /// stream, as the task event a robot of the other kind sends. Without this a
+    /// robot that reports completion only there never arrives at the charger
+    /// and never finishes a park move, so the cycle and the swap wait for good.
+    /// The list repeats every frame; a task taken once is no longer the fleet's
+    /// own or no longer awaited, so a repeat changes nothing.
+    fn take_own_task_endings(&mut self, input: &RobotInput) {
+        let finished: Vec<Uuid> = input
+            .reported_completed
+            .iter()
+            .copied()
+            .filter(|task| self.is_own_task(input.robot_id, *task))
+            .collect();
+        for task_id in finished {
+            self.apply_robot_event(&RobotTaskEvent::TaskCompleted {
+                robot_id: input.robot_id,
+                task_id,
+            });
+        }
+    }
+
     /// Fold a charge-task event into the energy state machine (arrival at the
     /// dock → command Charge; nav/charge failure or the stop ack → release +
     /// drop the assignment). Synthetic charge tasks never enter the mission
@@ -5096,11 +5290,24 @@ impl FleetCore {
         };
         let charger = assignment.charger.clone();
         let nav_task = assignment.nav_task;
+        let direct = assignment.step.is_some();
+        let assignment = assignment.clone();
+        let driving = matches!(
+            assignment.stage,
+            ChargeStage::Dispatching | ChargeStage::EnRoute
+        );
 
         match event {
             // Arrived at the dock → start delivering power and park the cycle.
+            // Only once: the arrival a robot repeats in its state frames is the
+            // same arrival.
+            RobotTaskEvent::TaskCompleted { .. } if task_id == nav_task && !driving => {}
             RobotTaskEvent::TaskCompleted { .. } if task_id == nav_task => {
-                let _ = self.command_charger(&charger, ChargeCommand::Charge);
+                // A charger the robot works over its own PIO is asked for power
+                // by the protocol, not by the fleet.
+                if !direct {
+                    let _ = self.command_charger(&charger, ChargeCommand::Charge);
+                }
                 if let Some(a) = self.charge_assignments.get_mut(&robot_id) {
                     a.stage = ChargeStage::Docking;
                 }
@@ -5116,9 +5323,21 @@ impl FleetCore {
                 });
             }
             // The robot freed itself (the stop ack, or a nav/charge failure):
-            // release the charger and end the cycle. A successful completion was
-            // already recorded when the fleet decided to stop (`ChargingCompleted`).
+            // release the charger and end the cycle. A completion the fleet
+            // decided on was recorded when it told the robot to stop; one the
+            // charger decided on (it reported done) is recorded here.
             RobotTaskEvent::TaskFailed { .. } | RobotTaskEvent::TaskCompleted { .. } => {
+                if matches!(event, RobotTaskEvent::TaskCompleted { .. })
+                    && task_id == assignment.charge_task
+                    && assignment.stage == ChargeStage::Charging
+                {
+                    let envelope = self.envelope();
+                    self.append(ProbeEvent::ChargingCompleted {
+                        envelope,
+                        robot_id: robot_id.to_string(),
+                        charger_id: charger.to_string(),
+                    });
+                }
                 let _ = self.command_charger(&charger, ChargeCommand::Idle);
                 self.charge_assignments.remove(&robot_id);
                 self.clear_route(robot_id);
@@ -5595,7 +5814,7 @@ impl FleetCore {
         }
         self.unworkable = self.still_held(&self.unworkable, held.iter().map(|(t, _)| *t), planned);
         let now_ms = self.clock.sim_time_ms();
-        let transition = if self.unworkable.is_empty() {
+        let transition = if self.unworkable.is_empty() && self.unworkable_chargers.is_empty() {
             self.alarms
                 .clear(&AlarmCode::new(PORT_PROTOCOL_MISSING_CODE), "fleet", now_ms)
         } else {
@@ -5634,7 +5853,7 @@ impl FleetCore {
         }
         self.undockable = self.still_held(&self.undockable, held.iter().map(|(t, _)| *t), planned);
         let now_ms = self.clock.sim_time_ms();
-        let transition = if self.undockable.is_empty() {
+        let transition = if self.undockable.is_empty() && self.undockable_chargers.is_empty() {
             self.alarms
                 .clear(&AlarmCode::new(PORT_POSE_MISSING_CODE), "fleet", now_ms)
         } else {
@@ -5956,6 +6175,7 @@ impl FleetCore {
     fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut stops = Vec::new();
         for input in inputs {
+            self.take_own_task_endings(input);
             stops.extend(self.judge_reported_task(input.robot_id, input.reported_task));
             self.reconcile_mission_progress(
                 input.robot_id,
@@ -6122,6 +6342,9 @@ impl FleetCore {
     /// that ended, `"taken"` for one another robot holds, `"unknown"` for one
     /// the fleet does not hold.
     fn reported_task_variant(&self, robot_id: Uuid, task: Uuid) -> Option<&'static str> {
+        if self.is_own_task(robot_id, task) {
+            return None;
+        }
         let task_id = TaskId::from_uuid(task);
         let live = self.missions.iter().find_map(|m| {
             m.dag()
@@ -8705,6 +8928,33 @@ mod tests {
         assert!(off_graph_alarm(&core, robot).is_none());
     }
 
+    /// A robot that reports on its state stream drives the park move as the task
+    /// it is on and lists it as finished there; the move is the fleet's own and
+    /// ends the same way.
+    #[test]
+    fn a_park_move_ends_on_the_robots_state_report() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let (graph, zones) = world_without_a("M");
+        core.reserve_world(parts_of(graph, zones));
+        let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let park = decision.dispatches[0].task_uuid;
+        core.confirm_dispatch(park, robot);
+
+        let mut driving = input(robot, 5.0, 0.0, false);
+        driving.reported_task = Some(park);
+        driving.reported_executing = Some(park);
+        core.begin_tick(&[driving]);
+        assert_eq!(task_mismatch(&core, robot), None);
+
+        let mut arrived = input(robot, 10.0, 0.0, true);
+        arrived.reported_completed = vec![park];
+        core.begin_tick(&[arrived.clone()]);
+        assert!(core.swap_blockers().is_empty());
+        core.begin_tick(&[arrived]);
+        assert!(!core.world_reserved(), "the swap went ahead");
+    }
+
     /// A robot whose nearest node on the new network is past the park limit is
     /// not moved and does not hold the swap back; after the swap it stands off
     /// the graph for a person to deal with.
@@ -9118,6 +9368,48 @@ mod tests {
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
     }
 
+    /// A robot that reports on its state stream (conduit) names the charge cycle's
+    /// tasks as the one it is on and lists them as finished there, with no task
+    /// event. The cycle moves on just the same, and the tasks are the fleet's own.
+    #[test]
+    fn a_charge_cycle_moves_on_the_robots_state_report() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        let nav_task = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav_task, robot);
+
+        let mut driving = charge_input(robot, 10.0, 0.0, false, 0.2, vec![]);
+        driving.reported_task = Some(nav_task);
+        driving.reported_executing = Some(nav_task);
+        core.begin_tick(&[driving]);
+        assert_eq!(task_mismatch(&core, robot), None);
+
+        let mut arrived = charge_input(robot, 20.0, 0.0, true, 0.2, vec![]);
+        arrived.reported_completed = vec![nav_task];
+        let d3 = core.begin_tick(&[arrived]);
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
+        assert_eq!(d3.dispatches.len(), 1, "{:?}", d3.dispatches);
+        assert_eq!(d3.dispatches[0].spec.task_type, "charge");
+        let charge_task = d3.dispatches[0].task_uuid;
+        core.confirm_dispatch(charge_task, robot);
+
+        let mut charging = charge_input(robot, 20.0, 0.0, false, 0.5, vec![]);
+        charging.reported_task = Some(charge_task);
+        charging.reported_executing = Some(charge_task);
+        charging.reported_completed = vec![nav_task];
+        let d4 = core.begin_tick(&[charging]);
+        assert_eq!(task_mismatch(&core, robot), None);
+        assert!(d4.interrupts.is_empty(), "{:?}", d4.interrupts);
+        assert!(d4.dispatches.is_empty(), "{:?}", d4.dispatches);
+        assert!(core.charge_assignments.contains_key(&robot));
+        let started = event_names(&core)
+            .into_iter()
+            .filter(|name| *name == "ChargingStarted")
+            .count();
+        assert_eq!(started, 1, "the repeated arrival started the charge again");
+    }
+
     #[test]
     fn charging_robot_is_excluded_from_operator_work() {
         let mut core = charge_core();
@@ -9158,6 +9450,161 @@ mod tests {
         let d2 = core.begin_tick(&[tripped]);
         assert_eq!(dock_status(&core), ChargerStatus::Available);
         assert!(d2.dispatches.is_empty());
+    }
+
+    /// The line world with charger `EQ-1`, whose port `P-RACK` (contact node B)
+    /// runs protocol `p-1`, by `executor`, with `protocols` carried.
+    fn direct_charge_core(executor: ProtocolExecutor, protocols: Vec<PinnedProtocol>) -> FleetCore {
+        core_at_port(equipment_port(executor), protocols)
+            .with_charger(Box::new(StubCharger::new("EQ-1", (21.0, 0.0), 7_000.0)))
+            .with_energy_policy(0.3, 0.9)
+    }
+
+    /// Drives a low robot's cycle at the direct charger up to the accepted
+    /// charge task. Returns the charge task.
+    fn charging_at_direct_charger(core: &mut FleetCore, robot: Uuid) -> TaskSpec {
+        let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        let nav = &d1.dispatches[0];
+        assert_eq!(nav.spec.target.as_ref().map(TaskBinding::place), Some("B"));
+        assert_eq!(nav.spec.parameters["target_x"], serde_json::json!(20.0));
+        core.confirm_dispatch(nav.task_uuid, robot);
+        let arrived = RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: nav.task_uuid,
+        };
+        let d2 = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![arrived])]);
+        let charge = d2.dispatches[0].spec.clone();
+        core.confirm_dispatch(charge.task_id, robot);
+        charge
+    }
+
+    /// At a charger the robot works over its own PIO, the robot drives to the
+    /// port's contact node and takes the charge with the port's step, no payload
+    /// direction, bound to the port; the protocol asks for power, so the fleet
+    /// never commands the charger to charge. The charger ending the charge ends
+    /// the cycle.
+    #[test]
+    fn a_charger_worked_over_the_robots_pio_is_asked_for_power_by_the_protocol() {
+        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+        let robot = Uuid::new_v4();
+        let charge = charging_at_direct_charger(&mut core, robot);
+
+        assert_eq!(charge.task_type, "charge");
+        assert_eq!(
+            charge.target,
+            Some(TaskBinding::Port {
+                equipment_id: Some("EQ-1".to_owned()),
+                port: "P-RACK".to_owned(),
+            })
+        );
+        let step = charge.equipment.expect("the charge works the port");
+        assert_eq!(step.direction, None, "charging moves no payload");
+        assert_eq!(step.contact_node, "B");
+        assert_eq!(step.comm_id.as_deref(), Some("RF-7"));
+        assert_eq!(
+            step.protocol.expect("the robot runs it").body.stages[1].timeout_s,
+            240
+        );
+        assert_eq!(
+            dock_status(&core),
+            ChargerStatus::Reserved,
+            "never told to charge"
+        );
+        assert!(event_names(&core).contains(&"ChargingStarted"));
+
+        let done = RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: charge.task_id,
+        };
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.6, vec![done])]);
+        assert!(!core.charge_assignments.contains_key(&robot));
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+        assert!(event_names(&core).contains(&"ChargingCompleted"));
+    }
+
+    /// A charger whose port the fleet works, or a charger with no port the robot
+    /// works, is charged the way it always was: the fleet commands it.
+    #[test]
+    fn a_charger_the_fleet_works_is_commanded_as_before() {
+        let mut core = direct_charge_core(ProtocolExecutor::Fleet, vec![pinned("p-1")]);
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.confirm_dispatch(d1.dispatches[0].task_uuid, robot);
+        let arrived = RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: d1.dispatches[0].task_uuid,
+        };
+        let d2 = core.begin_tick(&[charge_input(robot, 21.0, 0.0, true, 0.2, vec![arrived])]);
+        assert_eq!(dock_status(&core), ChargerStatus::Charging);
+        assert_eq!(d2.dispatches[0].spec.equipment, None);
+        assert_eq!(d2.dispatches[0].spec.target, None);
+    }
+
+    /// A charger whose port has the robot run a protocol the world carries no
+    /// body for starts no cycle, under the alarm held tasks raise for it; it
+    /// clears once the world carries the body.
+    #[test]
+    fn a_charger_without_its_protocols_body_starts_no_cycle() {
+        let mut core = direct_charge_core(ProtocolExecutor::Robot, Vec::new());
+        let robot = Uuid::new_v4();
+        let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        assert!(d1.dispatches.is_empty(), "{:?}", d1.dispatches);
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+        let raised = |core: &FleetCore| {
+            core.active_alarms()
+                .any(|a| a.code.as_str() == PORT_PROTOCOL_MISSING_CODE)
+        };
+        assert!(raised(&core));
+
+        let (graph, zones) = line_world();
+        core.install_world(
+            WorldContext::with_ports(graph, zones, &[equipment_port(ProtocolExecutor::Robot)])
+                .with_protocols(vec![pinned("p-1")]),
+        );
+        let d2 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d2.dispatches.len(), 1);
+        assert!(!raised(&core));
+    }
+
+    /// A robot told to stop charging over its own PIO runs the charger's
+    /// protocol to its end first, so the fleet waits that long for the charge
+    /// task to end, and no longer: past it the charger is let go and a robot
+    /// still on the task is told to stop again, then left for a person.
+    #[test]
+    fn a_robot_that_never_ends_its_stopped_charge_lets_the_charger_go() {
+        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+        let robot = Uuid::new_v4();
+        let charge = charging_at_direct_charger(&mut core, robot);
+
+        let mut full = charge_input(robot, 20.0, 0.0, false, 0.95, vec![]);
+        full.reported_task = Some(charge.task_id);
+        let stop = core.begin_tick(std::slice::from_ref(&full));
+        assert!(stop_sent(&stop, robot, charge.task_id));
+
+        // Two stages of 30 s and 240 s, and the margin.
+        let bound_ms = (30 + 240) * 1000 + HANDSHAKE_STOP_MARGIN_MS;
+        for _ in 0..(bound_ms / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&full));
+        }
+        assert!(
+            core.charge_assignments.contains_key(&robot),
+            "within the bound"
+        );
+        assert_eq!(task_mismatch(&core, robot), None);
+
+        core.begin_tick(std::slice::from_ref(&full));
+        assert!(!core.charge_assignments.contains_key(&robot));
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+        // The report is judged before the cycle is let go, so the next tick.
+        let again = core.begin_tick(std::slice::from_ref(&full));
+        assert!(
+            stop_sent(&again, robot, charge.task_id),
+            "told to stop again"
+        );
+        for _ in 0..=(ENDED_TASK_GRACE_MS / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&full));
+        }
+        assert_eq!(task_mismatch(&core, robot).as_deref(), Some("ended_kept"));
     }
 
     #[test]
@@ -10834,7 +11281,7 @@ mod tests {
             "the port's position and the way it faces"
         );
         assert_eq!(step.height_mm, None, "a port with no offset has no height");
-        assert_eq!(step.direction, TransferDirection::Receive);
+        assert_eq!(step.direction, Some(TransferDirection::Receive));
         assert_eq!(step.comm_id.as_deref(), Some("RF-7"));
         assert_eq!(step.retries, 2, "the port's own retry count");
         let protocol = step.protocol.expect("the robot runs the port's protocol");
@@ -10855,7 +11302,7 @@ mod tests {
         core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
 
         let step = task_spec(&core, 1).equipment.unwrap();
-        assert_eq!(step.direction, TransferDirection::Deliver);
+        assert_eq!(step.direction, Some(TransferDirection::Deliver));
         assert_eq!(
             step.dock_pose,
             DockPose {
@@ -15219,6 +15666,70 @@ mod tests {
             .find_map(|m| m.dag().task(TaskId::from_uuid(task)))
             .map(Task::state)
             .expect("the step")
+    }
+
+    /// A pick withdrawn mid-step, sent out again as its next try and withdrawn
+    /// again: the hold now stands for that later try. Returns the earlier try's
+    /// number and the try now out.
+    fn withdrawn_on_a_later_try() -> (FleetCore, Uuid, Uuid, u32, u32) {
+        let (mut core, _host, robot, pick) = withdrawn_mid("pick");
+        let step = core.find_task_mut(pick).expect("the pick");
+        let earlier = step.attempt();
+        step.go_again();
+        step.assign().unwrap();
+        step.dispatch().unwrap();
+        step.start().unwrap();
+        step.cancel().unwrap();
+        let later = step.attempt();
+        assert!(later > earlier);
+        (core, robot, pick, earlier, later)
+    }
+
+    fn failed_before_transfer(robot: Uuid, task: Uuid, attempt: u32) -> RobotTaskEvent {
+        use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+        RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: probe_fleet_interface::HANDSHAKE.into(),
+            handshake: Some(handshake_report(
+                TransferPhase::Before,
+                PayloadHolder::Equipment,
+            )),
+            attempt,
+        }
+    }
+
+    /// A late copy of an earlier try's failure says nothing of the try a hold
+    /// stands for now: it cannot close that hold, though it reads as the payload
+    /// never having left the equipment.
+    #[test]
+    fn an_earlier_trys_late_failure_does_not_settle_the_later_hold() {
+        let (mut core, robot, pick, earlier, _) = withdrawn_on_a_later_try();
+        let before = core.held().clone();
+        assert!(!before.is_empty());
+        ends(
+            &mut core,
+            robot,
+            vec![failed_before_transfer(robot, pick, earlier)],
+        );
+        assert_eq!(
+            core.held(),
+            &before,
+            "an earlier try cannot settle the later hold"
+        );
+    }
+
+    /// The same failure from the try the hold stands for is taken: the payload
+    /// never left the equipment, so the hold closes.
+    #[test]
+    fn the_held_trys_late_failure_still_settles_the_hold() {
+        let (mut core, robot, pick, _, later) = withdrawn_on_a_later_try();
+        ends(
+            &mut core,
+            robot,
+            vec![failed_before_transfer(robot, pick, later)],
+        );
+        assert!(core.held().is_empty(), "the payload is on the equipment");
     }
 
     /// A pick the robot finished after it was told to stop leaves the payload

@@ -34,8 +34,9 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
             heading_rad: t.heading_rad,
         }),
         direction: match step.direction {
-            TransferDirection::Receive => pb::TransferDirection::Receive,
-            TransferDirection::Deliver => pb::TransferDirection::Deliver,
+            Some(TransferDirection::Receive) => pb::TransferDirection::Receive,
+            Some(TransferDirection::Deliver) => pb::TransferDirection::Deliver,
+            None => pb::TransferDirection::None,
         }
         .into(),
         protocol: step.protocol.as_ref().map(|p| pb::ResolvedProtocol {
@@ -57,12 +58,13 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
 /// A robot's reading of a dispatch's work at a port.
 ///
 /// # Errors
-/// Why the block cannot be run: no direction or docking goal, more retries than
-/// the contract allows, or a protocol body that does not parse.
+/// Why the block cannot be run: an unreadable direction or no docking goal, more
+/// retries than the contract allows, or a protocol body that does not parse.
 pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, String> {
     let direction = match pb::TransferDirection::try_from(step.direction) {
-        Ok(pb::TransferDirection::Receive) => TransferDirection::Receive,
-        Ok(pb::TransferDirection::Deliver) => TransferDirection::Deliver,
+        Ok(pb::TransferDirection::Receive) => Some(TransferDirection::Receive),
+        Ok(pb::TransferDirection::Deliver) => Some(TransferDirection::Deliver),
+        Ok(pb::TransferDirection::None) => None,
         Ok(pb::TransferDirection::Unspecified) | Err(_) => {
             return Err("equipment.direction: which way the payload moves is not given".to_owned());
         }
@@ -234,7 +236,7 @@ pub(crate) mod tests {
                 position_m: 0.02,
                 heading_rad: 0.01,
             }),
-            direction: TransferDirection::Receive,
+            direction: Some(TransferDirection::Receive),
             protocol: Some(bidirectional()),
             comm_id: Some("RF-0042".to_owned()),
             retries: 1,
@@ -253,7 +255,7 @@ pub(crate) mod tests {
         let bare = EquipmentStep {
             level: None,
             dock_tolerance: None,
-            direction: TransferDirection::Deliver,
+            direction: Some(TransferDirection::Deliver),
             protocol: None,
             comm_id: None,
             retries: 0,
@@ -261,6 +263,14 @@ pub(crate) mod tests {
             ..step()
         };
         assert_eq!(equipment_from_pb(&equipment_to_pb(&bare)), Ok(bare));
+
+        let charger = EquipmentStep {
+            direction: None,
+            ..step()
+        };
+        let wire = equipment_to_pb(&charger);
+        assert_eq!(wire.direction, pb::TransferDirection::None as i32);
+        assert_eq!(equipment_from_pb(&wire), Ok(charger));
     }
 
     /// A block the robot cannot run is refused with the reason, not guessed at.

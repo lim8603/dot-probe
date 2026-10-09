@@ -3944,7 +3944,8 @@
         "enum": [
           "material",
           "pause",
-          "error"
+          "error",
+          "charging"
         ]
       },
       "SimulationJob": {
@@ -4395,11 +4396,13 @@
       },
       "StageAction": {
         "type": "string",
-        "description": "What the robot does in a stage. A run passes each at most once, in this\norder. See ADR-085.",
+        "description": "What the robot does in a stage. A run passes each at most once, in this\norder, and either moves a payload or charges, never both. See ADR-085.",
         "enum": [
           "dock",
           "transfer",
           "transfer_done",
+          "charge_connect",
+          "charge_disconnect",
           "undock"
         ]
       },

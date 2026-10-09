@@ -58,7 +58,11 @@ pub struct EquipmentStep {
     /// The port's own docking tolerance. `None` = the robot model's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dock_tolerance: Option<DockTolerance>,
-    pub direction: TransferDirection,
+    /// Which way the payload moves. `None` when the work moves no payload: a
+    /// charger. What the robot does there is the task's kind and the protocol's
+    /// stage actions; this block holds nothing particular to charging.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<TransferDirection>,
     /// The handshake the robot runs, with the port's stage timeout overrides
     /// already written into the body. `digest` stays the pinned body's, so it
     /// names the version rather than this copy.
@@ -197,7 +201,7 @@ mod tests {
                 theta: 0.0,
             },
             dock_tolerance: None,
-            direction: TransferDirection::Receive,
+            direction: Some(TransferDirection::Receive),
             protocol: None,
             comm_id: None,
             retries: 0,

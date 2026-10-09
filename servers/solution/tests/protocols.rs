@@ -226,13 +226,9 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     );
     for row in page["items"].as_array().unwrap() {
         assert_eq!(row["is_system"], true);
-        // The handshakes the robot executes are at version 2 (0099); door and
-        // charger have not changed since they were seeded.
-        let expected = if row["template"] == "door" || row["template"] == "charger" {
-            1
-        } else {
-            2
-        };
+        // The handshakes the robot executes are at version 2; the door has not
+        // changed since it was seeded.
+        let expected = if row["template"] == "door" { 1 } else { 2 };
         assert_eq!(row["version"], expected, "{}", row["name"]);
         assert_eq!(row["referenced_by_count"], 0);
         assert!(row["organization_id"].is_null());
@@ -290,6 +286,32 @@ async fn standard_templates_are_seeded_read_only_and_cloneable() {
     assert_eq!(load_branch["stages"][1]["action"], "dock");
     assert_eq!(load_branch["stages"][3]["expect_off"], json!(["MAT"]));
     assert!(load_branch["stages"][4].get("expect_off").is_none());
+
+    // The charger's version 2 says when the robot docks, closes and opens its
+    // charge contactor and leaves, and which signal is the charger's output.
+    let charger = system_protocol(app, "프로브 표준 충전기").await;
+    let charger_actions: Vec<_> = charger["body"]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|st| st["action"].clone())
+        .collect();
+    assert_eq!(
+        charger_actions,
+        [
+            Value::Null,
+            json!("dock"),
+            json!("charge_connect"),
+            Value::Null,
+            json!("charge_disconnect"),
+            Value::Null,
+            json!("undock"),
+        ]
+    );
+    assert_eq!(
+        charger["body"]["signals"]["equipment_to_robot"][1],
+        json!({"bit": 1, "name": "CHARGING", "behavior": "STATE_MIRROR", "role": "charging"})
+    );
 
     // Version 1 is kept as it was, so a solution that pinned it still runs it.
     let seeded_id = transfer["id"].as_str().unwrap();

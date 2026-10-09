@@ -152,11 +152,14 @@ message DockTolerance {
 }
 
 // Which way the payload moves, from the robot's side. A robot refuses a dispatch
-// whose direction it cannot read rather than guess it.
+// whose direction it cannot read rather than guess it. Unspecified is a field
+// that went missing, never "no payload": that is said with NONE, so a damaged
+// pick or drop cannot read as work that moves nothing.
 enum TransferDirection {
   TRANSFER_DIRECTION_UNSPECIFIED = 0;
   TRANSFER_DIRECTION_RECEIVE = 1;  // the robot takes the payload from the equipment (a pick)
   TRANSFER_DIRECTION_DELIVER = 2;  // the robot hands the payload to the equipment (a drop)
+  TRANSFER_DIRECTION_NONE = 3;     // the work moves no payload (a charger)
 }
 
 // A protocol version pinned by the solution, as the robot runs it at this port.
