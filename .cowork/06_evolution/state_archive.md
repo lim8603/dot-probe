@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #281 | 2026-10-10 | **관제 충전 몫**(ADR-085 §#281 — `charge_stopped` 뒤 대기 · 다른 충전기 먼저 · `moved_off` + `robot_pulled_off_charger` · `charge_contactor` 거름 + `robot_charge_held_unfit` · 충전 PIO 매체 거름) | §#281 하베스트 이관분 | session_2026-10-10_008.md |
 | #280 | 2026-10-10 | 리뷰 003 메인 R2 · R5 · R6 · Pulse merge `1db43199` · REQ-057 · 리뷰 004 반입(Pulse 몫만) · **TASK-195 P9a**(`memory_protected` · ADR-048 Am.7 · WSL OOM 드릴 · `OOMPolicy=stop` 발견) · P9c 에이전트 보고(스왑 · PSI) · **WSL 리눅스 게이트**(정리 · 클론 · `*_wsl_test` · 12 분) · `dev_environment_guide.md` 정리 | §#280 하베스트 이관분 | session_2026-10-10_007.md |
 | #279 | 2026-10-10 | 디자인 회신 37 반입 · **TASK-205 S5 · 화면**(상태 프레임 짐 기억 · 센서 · 작업양식 `starts_with_drop` · 팝업 「짐」 · 확인 대화 · 지도 · 목록 표지 · 작업양식 지목 로봇 · 팝업 지도 옮김) · Pulse #278 merge(리뷰 002 처리 · 첫 전체 인증) · ADR-085 §#278 · ADR-088 D2 정정 · REQ-056 · TASK-195 P9 메인 몫 | [#279 하베스트 이관분](#279-하베스트-이관분) | session_2026-10-10_006.md |
 | #277 | 2026-10-10 | **TASK-205 S2 – S4**(주문의 로봇 지정 · `DropWithoutRobot` · 기억 ↔ 감지 불일치 · 지정된 일도 투입 판정 · 짐 기억 원장 `0014` · 사람의 확인 REST · 재시작 복원) · 배정 결함(미션 첫 태스크) · TASK-206 · 207 등재 · Pulse merge 셋 · ADR-085 §#276 · ADR-035 Am.2 정정 · REQ-054 · 055 · 디자인 요청 37 | [#277 하베스트 이관분](#277-하베스트-이관분) | session_2026-10-10_004.md |
@@ -5849,3 +5850,17 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 **▶ 다음 (#280 · 2026-10-10)** — ① **리뷰**: `review_2026-10-10_003` 처리 끝(메인 R2 · R5 · R6 `5df361ba` · `1a63538c` · Pulse R1 · R3 · R4 merge `1db43199`) · **열린 요청 = REQ-057**(Pulse 스크립트 렌즈 ① – ⑤ + 메인 ⑥ – ⑧) — 보고서가 오면 판정 · 처리. **Pulse 다음** = 고친 `certify.sh` 로 인증 재실행(약 50 분 · RT PC 조용히) · P8 주행 부하는 관제 드릴과 함께 · 메인 P9 뒤 RT PC 확인 드릴. RT PC = 체크아웃 `7dc2cfd0` · root 사본 = `431ae3b7` 과 같음(재설치 불필요) · 데이터 계층 멈춤 · 시험 잔여물 `~/r3test-1010/` · `~/rt-cert/2026-10-10-r1-check/` ② **관제 충전 몫**(Pulse #276 요청): 관제가 `charge_stopped` 를 충전 주기의 끝으로 읽기 · 끌려감 전용 `HandshakeCause` + 관제 알람 · 충전 컨택터 없는 로봇을 직접 충전기에 보내지 않기 ③ **TASK-195 P9** ◐ #280 — P9a(`memory_protected` · ADR-048 Am.7) · P9c 에이전트 보고 Done(WSL 드릴) · 남음 = P9b 에이전트 유닛(`OOMPolicy=continue` 필수 — 드릴 발견 · TASK-193 R9 와 함께) · P9c Solution 판정 · 경고 · 화면(결정 필요) · Pulse RT PC 확인 드릴 ④ **TASK-206 · 207 계획**(부팅 자가 검증 — 현장 물리 절차는 Master 에게 묻기 · 로봇 누적 데이터) → 뒤 = TASK-203 시계 문턱 관제 옵션 · ②-b 편집기 동작 칸 · 도움말(B105) · ADR-089 D6 앞부분 · D5 관제 쪽(로봇과 같은 `probe_robot::LegTuning::holds_heading` · 모델 `[drive] kinematics` · 이재 면 · `depart_rad`) · TASK-202 S4 이후 · TASK-201 S1(Solution 마이그레이션 **0101**) · ADR-085 D11 관제 중계 계약. TASK-205 남음 = 짐 기억 원장 행 보존 정리(이월 — 주문 보존 정리와 함께). **게이트** = Windows 만(RT PC = Pulse · 데이터 계층 컨테이너 멈춤) · CI = 11/1 정기.
 
 **📨 Pulse 에 전할 말 (#279)** — 〔#280 Master 가 Pulse 에 전함〕 ① merge 받음 `f3ff178a`(develop `014b4389`) · 리뷰 = REQ-056(`86e23e3d..f3ff178a` · 렌즈 ① – ⑤ 마감판 그대로 + 메인 ⑥ – ⑨) ② ADR-085 §#278 보강(V1 · V2 · 시드는 마이그레이션이라 그대로) · `StageAction::ChargeDisconnect` 문서에 V1 갈래(전원 요청 전 · 출력을 기다리지 않음 · 놓아줄 때까지 도킹 자리) ③ TASK-195 P9 = 메인 몫으로 등재(에이전트 OOM 보호) — 구현 뒤 RT PC 확인 드릴을 부탁 ④ 관제 상태 프레임이 `payload_aboard`(관제 기억) · `load`(로봇 센서)를 싣고 콘솔이 짐 기억 · 사람의 확인을 보인다 · 작업양식에 `starts_with_drop` ⑤ RT PC 상태(데이터 계층 멈춤 · `/etc/sudoers.d/probe-rt-measure` · `/usr/local/lib/probe-rt/` · `~/rt-cert/`) 기록함.
+
+## #281 하베스트 이관분
+
+> #281 때 `project_state.md` 에서 옮긴 원문(R1 — 최근 3 세션만 본문).
+
+### 한 줄 상태 — #280
+
+**Build Phase — #280(2026-10-10): 리뷰 003 양쪽 처리 · 004 = Pulse 몫만 · TASK-195 P9a(OOM 보호) · P9c 에이전트 보고 Done · WSL 리눅스 게이트 구축(12 분 한 바퀴). 다음 = 관제 충전 몫(Master 「다음 세션에서 충전 몫으로」) · P9b · P9c Solution 판정(결정 필요) · TASK-206 · 207 계획.**
+
+### 현재 작업 스트림 #277 · 다음 시작점 (#280 마감)
+
+- **#277** — 브리핑 → Pulse #276 전할 말 확인 · 스케줄 판정 → Master 「권고대로」 → **TASK-206 · 207 등재** → **TASK-205 S2** `29aca2d7` (〔발견〕 기존 시험의 지정 없는 놓기 · 〔실수〕 변이 스크립트를 못 쓴 채 두 번 「돌림」 → 원인 확인 · M1 – M6) → Pulse merge `6622e786` → 게이트 Windows · RT PC → REQ-054 → Pulse merge `dd56cb14`(D5) → **S3a** `71c648c4`(〔발견 · 고침〕 지정된 일이 투입 판정을 안 봄 · N1 – N6) → ADR-085 §#276 · ADR-079 한 줄 → Master 「권장대로」 S3b + S4 설계 · 「RT PC 는 Pulse」 · 「REQ-054 는 리뷰 중」 → REQ-055 로 → Pulse merge `4550685e` → **S3b + S4** `5116aed8` · 〔발견 · 고침〕 배정 결함 `77584eda`(원장 시험이 두 로봇에서 멈춤) → 디자인 요청 37. 상세 = session_2026-10-10_004.md.
+
+**▶ 다음 (#280 마감 · 2026-10-10)** — ① **관제 충전 몫**(Master 「다음 세션에서 충전 몫으로 가자」 · Pulse #276 요청): 관제가 `charge_stopped` 를 충전 주기의 끝으로 읽기 · 끌려감 전용 `HandshakeCause` + 관제 알람 · 충전 컨택터 없는 로봇을 직접 충전기에 보내지 않기(배정에서 거름) ② **리뷰 004 = Pulse 몫**(R1 `certify.sh` 앞 단계 trap · R2 `load_seconds` 형식 검사 — Pulse 가 `> 처리 =` 로 처리 · 메인 처리 없음) ③ **TASK-195 P9 남음** = P9b 에이전트 유닛(`OOMPolicy=continue` · `OOMScoreAdjust=-900` · `ManagedOOMPreference=omit` — TASK-193 R9 와 함께) · P9c Solution 판정 · 경고 · 화면(어디에 보일지 = Master 결정) · Pulse RT PC 확인 드릴 · 주행 서버 매니페스트 템플릿(Pulse · 모델 경로 `/etc/probe/robot/model.toml` = Master 「권고대로」) ④ **TASK-206 · 207 계획**(현장 물리 절차는 Master 에게) → 뒤 = TASK-203 시계 문턱 관제 옵션 · TASK-202 S4 · TASK-201 S1(마이그레이션 0101) · ADR-085 D11 관제 중계 계약. **게이트** = Windows + **WSL 리눅스 게이트**(`dev_environment_guide.md` §3-3 · RT PC = Pulse) · CI = 11/1 정기.

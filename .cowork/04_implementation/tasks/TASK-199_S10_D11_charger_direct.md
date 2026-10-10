@@ -85,6 +85,13 @@
 | V1 | 접점이 붙은 뒤(`READY`) 로봇이 전원을 요청하지 않은 채 `COMPT` 를 보낸다 — 충전 시작 전에 관제 취소 · 사람 전환 · 로봇 안전 정책으로 멈춘 경우(리뷰 002 R2) | 접점을 거두고 `HO_AVBL` 을 올린다. 전원 요청 뒤에 멈춘 경우와 같은 꼬리다 | 컨택터를 연 채 도킹 자리에 서서 기다린다. 분리 단계 시한이 지나면 정지해 사람을 부른다(이탈 주행 없음) |
 | V2 | 로봇이 `CHG_REQ` 를 내렸는데 출력이 꺼지지 않는다(Q2) | 요청이 내려가면 출력을 끈다(`CHARGING` 내림) | 분리 단계 시한 뒤 통전 중이라도 컨택터를 연다(승인된 Q2 정책) |
 
+### 3-6. 관제 몫 (#281 Master 「권고대로」)
+
+§3-4 의 관제 쪽 남은 일 셋 — 정본 = ADR-085 §#281 보강.
+- `charge_stopped` 뒤 그 로봇은 5 분 · 두 배 · 최대 30 분 기다린 뒤 다른 빈 충전기부터 다시 보낸다 · 알람 `robot_charge_stopped` 은 다음 충전이 끝까지 가면 내림.
+- 끌려감 = 원인 `moved_off`(계약 · conduit 7) · 알람 `robot_pulled_off_charger` · 옛 로봇의 「충전 + `PoseTolerance` + `During`」도 같은 알람.
+- 능력 `charge_contactor` — 직접 PIO 충전기는 컨택터 + 포트 매체 PIO 능력을 가진 로봇에게만 · 맞는 충전기가 월드에 없으면 `robot_charge_held_unfit`.
+
 ## 4. 계약 · 메인 몫 (Master 답 뒤 메인에 넘김)
 
 > **#273 메인 Done** — ① ② 를 세웠다(③ = 로봇 MMI 입력이 생길 때). 정본 = ADR-085 §#273 보강. 이 메모의 초안과 달라진 것: 방향 없음은 proto `UNSPECIFIED`(0) 가 아니라 새 값 `TRANSFER_DIRECTION_NONE = 3`(0 = 칸 유실 → 거절 유지) · 신호 역할은 `charging` 하나(`CHG_DONE` 은 단계가 이름으로 기다리므로 역할이 필요 없다) · Solution 검증 = 한 실행은 이재 또는 충전 · 붙인 것만 떼고 붙였으면 뗀 뒤 끝 · 충전 본문은 `charging` 역할 필수. **Pulse 가 넘겨받을 것**: 실행기의 거절 둘(`ConvertError::NoTransfer` · `Action`)을 걷고 §5 를 구현 — 블록의 `direction = None` · 동작 `charge_connect` / `charge_disconnect` 의 뜻은 `probe_world::protocol::StageAction` 문서 주석.
