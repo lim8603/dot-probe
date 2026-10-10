@@ -1004,10 +1004,29 @@ impl Executor {
         }));
     }
 
+    /// Whether the robot is driving in or out, or about to: it does not stand
+    /// docked, whatever the step's signals say.
+    fn driving(&self, inputs: &Inputs) -> bool {
+        match self.state {
+            State::Retreat { .. } => self.away,
+            State::Run { index, .. } => {
+                match self.plan.step(index, self.branch).and_then(|s| s.action) {
+                    Some(StepAction::Dock) => self.drive_progress(inputs) != Some(Progress::Done),
+                    Some(StepAction::Undock) => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     fn outputs(&self, inputs: &Inputs) -> Outputs {
         let mut bits = self.bits;
         if self.wind != Wind::Running {
             bits &= !self.plan.power_request();
+        }
+        if self.driving(inputs) {
+            bits &= !self.plan.roles.robot_mirror;
         }
         if inputs.emergency_stop && self.peer.is_some() {
             bits |= self.plan.roles.robot_error;

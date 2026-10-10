@@ -108,6 +108,9 @@ pub struct Roles {
     pub robot_error: u8,
     /// The charger's output signal: on while it delivers power.
     pub charging: u8,
+    /// The robot's state-mirror signals. They tell the equipment the robot stands
+    /// docked, so they stay off while it drives in or out.
+    pub robot_mirror: u8,
 }
 
 /// Why a plan was refused.

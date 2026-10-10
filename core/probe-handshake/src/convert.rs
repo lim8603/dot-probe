@@ -92,9 +92,14 @@ impl Side<'_> {
 
     /// The signals that are off wherever a stage does not list them.
     fn off_unless_listed(&self) -> Result<u8, ConvertError> {
+        self.behaving(&["REQ", "LEVEL_HOLD"])
+    }
+
+    /// The signals of any of `behaviors`.
+    fn behaving(&self, behaviors: &[&str]) -> Result<u8, ConvertError> {
         self.0
             .iter()
-            .filter(|s| matches!(s.behavior.as_str(), "REQ" | "LEVEL_HOLD"))
+            .filter(|s| behaviors.contains(&s.behavior.as_str()))
             .try_fold(0, |bits, s| Ok(bits | Self::mask(s)?))
     }
 }
@@ -183,6 +188,7 @@ impl Plan {
             error: equipment.role(SignalRole::Error)?,
             robot_error: robot.role(SignalRole::Error)?,
             charging: equipment.role(SignalRole::Charging)?,
+            robot_mirror: robot.behaving(&["STATE_MIRROR"])?,
         };
         let builder = Builder {
             off_unless_listed: equipment.off_unless_listed()?,

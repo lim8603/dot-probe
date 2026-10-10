@@ -147,6 +147,13 @@ impl Bench {
             "released with the contactor closed at {} ms",
             self.now
         );
+        let docked = self.drives.last() == Some(&DriveTo::Dock)
+            && self.drive.is_some_and(|r| r.progress == Progress::Done);
+        assert!(
+            out.lines & DOCKED == 0 || docked,
+            "docked shown off the dock at {} ms",
+            self.now
+        );
         self.apply(&out);
         self.now += TICK_MS;
         out
@@ -231,6 +238,7 @@ fn the_standard_charger_body_is_a_charge() {
     assert_eq!(plan.direction, None);
     assert_eq!(plan.roles.charging, CHARGING);
     assert_eq!(plan.power_request(), CHG_REQ);
+    assert_eq!(plan.roles.robot_mirror, DOCKED);
     assert_eq!(plan.action_index(StepAction::ChargeConnect, None), Some(2));
     assert_eq!(
         plan.action_index(StepAction::ChargeDisconnect, None),

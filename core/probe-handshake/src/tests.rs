@@ -64,6 +64,7 @@ fn roles() -> Roles {
         error: E_ERROR,
         robot_error: R_ERROR,
         charging: 0,
+        robot_mirror: 0,
     }
 }
 
