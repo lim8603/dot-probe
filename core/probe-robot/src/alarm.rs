@@ -549,6 +549,26 @@ impl AlarmTable {
                 .unwrap_or_else(|| self.grade(code) >= AlarmGrade::Danger)
     }
 
+    /// The first raised alarm in `active` on which the robot ends a charge itself,
+    /// through the charger's separation: a power alarm from Warning up, other than
+    /// the state-of-charge bands, which are why the robot charges. A stop grade
+    /// needs no word here as well: safety opens the contactor itself. See ADR-079
+    /// Amendment 7.
+    #[must_use]
+    pub fn stops_charge(&self, active: &ActiveAlarms) -> Option<AlarmCode> {
+        const CHARGE_BANDS: [AlarmCode; 4] = [
+            codes::BATTERY_SOC_CAUTION,
+            codes::BATTERY_SOC_WARNING,
+            codes::BATTERY_SOC_DANGER,
+            codes::BATTERY_SOC_EMERGENCY,
+        ];
+        active.iter().find(|&code| {
+            !CHARGE_BANDS.contains(&code)
+                && code.spec().category == AlarmCategory::Power
+                && self.grade(code) >= AlarmGrade::Warning
+        })
+    }
+
     /// The raised code that refuses new work, `None` when none does: the first in catalog
     /// order among those of the worst grade, as [`Self::representative`] picks.
     #[must_use]
@@ -814,5 +834,38 @@ mod tests {
             held.contains(BMS_SENSOR_FAULT),
             "raised to a stop by the model"
         );
+    }
+
+    /// A charge ends at the robot's word on a power alarm from Warning up, but not on
+    /// the state-of-charge bands it charges for, nor on another category's alarm.
+    #[test]
+    fn a_power_alarm_from_warning_up_stops_a_charge_and_the_charge_bands_do_not() {
+        let table = AlarmTable::catalog();
+        let raised = |codes: &[AlarmCode]| {
+            let mut active = ActiveAlarms::NONE;
+            for code in codes {
+                active.raise(*code);
+            }
+            table.stops_charge(&active)
+        };
+        assert_eq!(raised(&[]), None);
+        assert_eq!(
+            raised(&[codes::BATTERY_SOC_WARNING, codes::BATTERY_SOC_DANGER]),
+            None
+        );
+        assert_eq!(raised(&[codes::LOCALIZATION_LOST]), None, "not power");
+        assert_eq!(
+            raised(&[codes::BATTERY_SOC_WARNING, codes::CHARGE_NO_CURRENT]),
+            Some(codes::CHARGE_NO_CURRENT)
+        );
+        assert_eq!(
+            raised(&[codes::BATTERY_TEMP_WARNING]),
+            Some(codes::BATTERY_TEMP_WARNING)
+        );
+        let lowered =
+            AlarmTable::catalog().with_grade(codes::CHARGE_NO_CURRENT, AlarmGrade::Caution);
+        let mut active = ActiveAlarms::NONE;
+        active.raise(codes::CHARGE_NO_CURRENT);
+        assert_eq!(lowered.stops_charge(&active), None, "a model may lower it");
     }
 }

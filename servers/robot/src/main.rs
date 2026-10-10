@@ -337,6 +337,7 @@ impl FleetStart {
         ),
         docking: probe_robot_server::port_work::DockingModel,
     ) -> Self {
+        let table = alarm_table.clone();
         Self {
             link: Link::new(
                 Identity {
@@ -355,6 +356,7 @@ impl FleetStart {
                 docking,
                 set_up: p.set_up,
                 charge,
+                alarm_table: table,
             }),
         }
     }

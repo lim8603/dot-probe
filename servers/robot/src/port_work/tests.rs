@@ -127,6 +127,8 @@ struct SimRobot {
     charge_closed: bool,
     /// The work holds the robot at a charger.
     held: bool,
+    /// An alarm on which the robot ends a charge itself.
+    stops_charge: Option<probe_robot::AlarmCode>,
 }
 
 impl SimRobot {
@@ -172,6 +174,7 @@ impl SimRobot {
             silent_while_moving: false,
             charge_closed: false,
             held: false,
+            stops_charge: None,
         }
     }
 
@@ -221,6 +224,7 @@ impl SimRobot {
                 dropped: &self.dropped,
                 transfer_device: Some(self.mode),
                 charge_contactor: Some(self.charge_closed),
+                stops_charge: self.stops_charge,
             };
             let commands = work.cycle(&sensed);
             self.completed.clear();
@@ -479,6 +483,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             dropped: &[],
             transfer_device: Some(RuntimeMode::Idle),
             charge_contactor: None,
+            stops_charge: None,
         });
         assert_eq!(
             work.drive.unwrap().progress,

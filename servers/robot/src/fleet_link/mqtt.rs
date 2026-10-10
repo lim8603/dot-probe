@@ -25,7 +25,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
-use probe_fleet_interface::{CANCELLED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED};
+use probe_fleet_interface::{
+    CANCELLED, CHARGE_STOPPED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
+};
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
     init_topic, interrupt_ack_topic, interrupt_topic, pb, robot_mqtt_options, state_topic,
@@ -46,7 +48,7 @@ use uuid::Uuid;
 use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
 use crate::bundle_fetch;
 use crate::factory::PortSetUp;
-use crate::port_work::{self, DockingModel, Robot};
+use crate::port_work::{self, ChargeStop, DockingModel, Robot};
 
 /// How often the link looks for a change worth a state frame of its own.
 const CHANGE_POLL: Duration = Duration::from_millis(100);
@@ -168,6 +170,8 @@ pub struct PortTools {
     pub set_up: Option<PortSetUp>,
     /// The charge contactor, on a robot that charges over its own PIO module.
     pub charge: Option<ChargeContactor>,
+    /// How this model grades its alarms, for the ones that end a charge.
+    pub alarm_table: probe_robot::AlarmTable,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -531,17 +535,29 @@ impl Seat {
             transfer: self.feed.transfer.as_ref(),
             charge: port.charge.clone(),
             stop: charge_stop,
+            alarms: Some((&self.feed.alarms, &port.alarm_table)),
         };
         match port_work::run(robot, step, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
-            Ok(Some(ended)) => match ended.result {
-                Ok(()) if ended.stopped.is_some() => Err(Ending::of(CANCELLED)),
-                Ok(()) => Ok(()),
-                Err(failure) => Err(Ending {
-                    error: HANDSHAKE.to_owned(),
-                    handshake: Some(failure),
-                }),
-            },
+            Ok(Some(ended)) => {
+                if ended.moved_off {
+                    tracing::warn!("charge: the robot was pulled off the charger while charging");
+                }
+                match (ended.result, ended.stopped) {
+                    (Ok(()), Some(ChargeStop::Robot(code))) => {
+                        tracing::warn!("charge: stopped by the robot on {}", code.name());
+                        Err(Ending::of(CHARGE_STOPPED))
+                    }
+                    (Ok(()), Some(ChargeStop::Fleet | ChargeStop::Person)) => {
+                        Err(Ending::of(CANCELLED))
+                    }
+                    (Ok(()), None) => Ok(()),
+                    (Err(failure), _) => Err(Ending {
+                        error: HANDSHAKE.to_owned(),
+                        handshake: Some(failure),
+                    }),
+                }
+            }
             Ok(None) => Err(Ending::of("equipment.protocol: none for the robot to run")),
             Err(e) => Err(Ending::of(e)),
         }

@@ -138,6 +138,27 @@ fn people_taking_the_robot_out_of_automatic_stop_the_charge_and_get_the_robot() 
     assert!(!robot.charge_closed);
 }
 
+/// A power alarm ends the charge at the robot's own word, the usual way out with
+/// the robot driving out once released.
+#[test]
+fn a_power_alarm_ends_the_charge_the_usual_way_out() {
+    use probe_robot::alarm::codes;
+
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |r, _, powered| {
+        if powered == 10 {
+            r.stops_charge = Some(codes::CHARGE_NO_CURRENT);
+        }
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(
+        run.work.stopped(),
+        Some(ChargeStop::Robot(codes::CHARGE_NO_CURRENT))
+    );
+    assert_eq!(robot.legs.len(), 2, "in and out");
+    assert!(!robot.charge_closed);
+}
+
 /// A robot pulled off the charger while charging ends the charge at once: the
 /// contactor opens and nothing drives.
 #[test]

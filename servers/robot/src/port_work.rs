@@ -56,7 +56,9 @@ use probe_handshake::{
 use probe_math::angle::delta_theta;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::types::{Attitude, Leg, Pose, TransferSide, Waypoint};
-use probe_robot::{RobotFaultState, RobotModeState, RobotRunState, WorkStage};
+use probe_robot::{
+    ActiveAlarms, AlarmCode, AlarmTable, RobotFaultState, RobotModeState, RobotRunState, WorkStage,
+};
 use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentEnds};
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
@@ -105,6 +107,9 @@ pub struct Sensed<'a> {
     /// The robot's charge contactor reads closed (`true`) or open; `None` when the
     /// robot has none.
     pub charge_contactor: Option<bool>,
+    /// A raised alarm on which the robot ends a charge itself
+    /// ([`AlarmTable::stops_charge`]).
+    pub stops_charge: Option<AlarmCode>,
 }
 
 /// What the robot should do after one cycle.
@@ -146,6 +151,8 @@ pub enum ChargeStop {
     Fleet,
     /// People at the robot took it out of automatic.
     Person,
+    /// The robot's safety policy, on this alarm.
+    Robot(AlarmCode),
 }
 
 /// How a charge in progress is watched.
@@ -262,7 +269,7 @@ impl PortWork {
         {
             watch.stopped = Some(by);
             match by {
-                ChargeStop::Fleet => self.executor.stop_charge(),
+                ChargeStop::Fleet | ChargeStop::Robot(_) => self.executor.stop_charge(),
                 ChargeStop::Person => self.executor.stop_charge_for_people(),
             }
         }
@@ -289,6 +296,9 @@ impl PortWork {
         };
         if sensed.duty.mode != RobotModeState::Automatic {
             self.stop_charge(ChargeStop::Person);
+        }
+        if let Some(code) = sensed.stops_charge {
+            self.stop_charge(ChargeStop::Robot(code));
         }
         let off_dock = watch.at_charger
             && self.tolerance.is_some()
@@ -630,6 +640,9 @@ pub struct Robot<'a> {
     pub charge: Option<ChargeContactor>,
     /// Set by the fleet's cancel to stop the charge under way.
     pub stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The robot's raised alarms and how this model grades them, for the alarms on
+    /// which it ends a charge itself.
+    pub alarms: Option<(&'a watch::Receiver<ActiveAlarms>, &'a AlarmTable)>,
 }
 
 /// How a handshake ended.
@@ -661,7 +674,16 @@ impl<'a> Robot<'a> {
             transfer,
             charge: None,
             stop: None,
+            alarms: None,
         }
+    }
+}
+
+/// Asks `charge`, if the robot has one, for what `command` says.
+fn apply_charger(charge: Option<&ChargeContactor>, command: ChargerCommand) {
+    if let Some(charge) = charge {
+        charge.want(command.close);
+        charge.hold(command.hold);
     }
 }
 
@@ -734,12 +756,12 @@ pub async fn run(
             dropped: &dropped,
             transfer_device: robot.transfer.map(AttachmentEnds::mode),
             charge_contactor: robot.charge.as_ref().map(ChargeContactor::conducting),
+            stops_charge: robot
+                .alarms
+                .and_then(|(alarms, table)| table.stops_charge(&alarms.borrow())),
         };
         let commands = work.cycle(&sensed);
-        if let Some(charge) = &robot.charge {
-            charge.want(commands.charger.close);
-            charge.hold(commands.charger.hold);
-        }
+        apply_charger(robot.charge.as_ref(), commands.charger);
         robot.pio.command(commands.pio);
         robot.pio.set_transferring(commands.transferring);
         if commands.transfer_fault {
