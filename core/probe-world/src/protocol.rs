@@ -127,7 +127,11 @@ pub enum StageAction {
     /// it reads open. Stopping a charge early comes through here too: the robot
     /// drops its request for power, opens the contactor once the output is off,
     /// and goes on to the next stage without waiting for the charger's end of
-    /// charge this stage would otherwise wait for.
+    /// charge this stage would otherwise wait for. A charge stopped after the
+    /// contacts touched but before power was asked for ends the same way, with
+    /// no output to wait for: the charger, given the robot's completion,
+    /// withdraws its contacts and says the robot may leave, and the robot stays
+    /// docked until it does. See ADR-085.
     ChargeDisconnect,
     /// Drive from the port pose back to the contact node.
     Undock,
