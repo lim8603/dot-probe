@@ -724,7 +724,10 @@ impl RobotRuntime {
     ///
     /// # Errors
     ///
-    /// [`RobotError::SafetyAlarm`] if residual alarm conditions prevent safe resumption.
+    /// [`RobotError::SafetyAlarm`] if residual alarm conditions prevent safe
+    /// resumption: with [`AlarmGrade::Emergency`] the emergency stop stays latched;
+    /// with [`AlarmGrade::Critical`] the emergency stop is cleared and the fault
+    /// stands, so whoever asked for the stop must take its request back too.
     pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
         // Residual = everything still raised except the E-Stop latch being cleared.
         let estop = self.safety.is_estop_active() || self.fault == RobotFaultState::EmergencyStop;
