@@ -29,6 +29,26 @@ lives here. The step-by-step guide with the measured results of each platform is
 | 6 | `setup-3-memory.sh` | sudo | no | disk swap off, zram swap |
 | 7 | `measure-latency.sh` · `trace-latency.sh` | | — | measure the final configuration |
 | 8 | `measure-latency.sh <out> 30m` with the TPM on, then off in the BIOS | user | yes, between | platform check: whether this board's firmware TPM brings SMIs |
+| 9 | `certify.sh <out> [10m]` | user | — | the platform record: steps 2, 3 and 7 in one run, plus the drive server's own real-time threads, judged (`profile.md`) |
+
+### Certification and installation check
+
+`certify.sh` runs the measurements of a configured target in one go and judges them
+into `<out>/profile.md`, for the guide's platform section:
+
+- cyclictest idle and under load, judged as `platform-check.py` judges a run;
+- the kernel's tracers (`trace-latency.sh`) when `sudo -n` works, otherwise the record
+  says they were skipped;
+- the drive server under the same load, started from `$ROBOT_SERVE` (default
+  `/data/build/target/release/robot-serve`, a release build) on
+  `virtual_safety_fields.toml` with real time required, reporting each real-time
+  thread's ticks (`PROBE_TICK_REPORT`). C1: the threads' worst execution times over
+  their periods take at most half a core. C2: the safety thread's worst response
+  stays within 500 us and the control thread's within 1 ms;
+- the drive server at rest, for how busy the housekeeping CPUs are (shown, not judged).
+
+`certify.sh <out> --quick` is a robot's installation check after the profile is
+applied: cyclictest and the drive server under load only, 2m30s each.
 
 ### Platform check — TPM on and off
 
@@ -60,3 +80,4 @@ timers until the next reboot, which is closer to a headless robot.
 | `rt-cpus.py [cores]` | prints `<isolated> <housekeeping>` CPU lists for the core rule |
 | `summarize-timerlat.py <hist> [isolated]` | per-CPU table from an `rtla timerlat hist` file |
 | `platform-check.py <out>[=label] ...` | `measure-latency.sh` runs side by side with a verdict, for the platform profile |
+| `certify-report.py <out>` | judges a `certify.sh` run and prints its record (`certify.sh` writes it to `profile.md`) |

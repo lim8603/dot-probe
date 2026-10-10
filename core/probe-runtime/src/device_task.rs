@@ -494,7 +494,7 @@ fn device_task_loop<D: Connectable + ?Sized>(
     switch: &mut dyn RealtimeSwitch,
 ) {
     let mut realtime = OnRealtime { switch, on: false };
-    let mut timer = TickTimer::from_ms(config.cycle_interval_ms);
+    let mut timer = TickTimer::from_ms(config.cycle_interval_ms).recording(heartbeat.ticks());
     let connect_timeout = Duration::from_millis(config.reconnect.connect_timeout_ms);
     let disconnect_timeout = Duration::from_millis(config.reconnect.disconnect_timeout_ms);
     let mut connect_failures: u32 = 0;
@@ -525,6 +525,7 @@ fn device_task_loop<D: Connectable + ?Sized>(
                     state.set(DeviceState::Running);
                     tracing::info!(device = %config.device_id, "connected");
                     realtime.enter(shutdown);
+                    timer.restart();
                 }
                 Err(e) => {
                     match connect_failed(

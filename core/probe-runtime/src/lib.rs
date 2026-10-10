@@ -49,6 +49,7 @@ pub mod supervisor;
 pub mod teleop;
 pub mod teleop_interlock;
 pub mod thread;
+pub mod tick_stats;
 
 pub use async_bridge::{AsyncHandle, ControlSender, SwitchFitted};
 pub use attachment_runtime::{
