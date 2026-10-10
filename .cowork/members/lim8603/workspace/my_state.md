@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-10 (#279) |
-| 참조 세션 로그 | session_2026-10-10_006.md (#279) · session_2026-10-10_004.md (#277) · session_2026-10-10_002.md (#275) · Pulse = session_2026-10-10_005.md (#278) |
+| 마지막 갱신일 | 2026-10-10 (#280) |
+| 참조 세션 로그 | session_2026-10-10_007.md (#280) · session_2026-10-10_006.md (#279) · session_2026-10-10_004.md (#277) · Pulse = session_2026-10-10_005.md (#278) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 · N4 Done · D11 충전 계약 ① ②-a Done(#273) · 로봇 쪽 충전 순서 = Pulse #276 Done | **관제 충전 몫**(`charge_stopped` · 끌려감 원인 · 컨택터 없는 로봇) — project_state §다음 시작점 ② |
+| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 · N4 Done · D11 충전 계약 ① ②-a Done(#273) · 로봇 쪽 충전 순서 = Pulse #276 Done | **관제 충전 몫**(`charge_stopped` · 끌려감 원인 · 컨택터 없는 로봇) — **다음 세션 첫 작업(Master #280)** · project_state §다음 시작점 ① |
 | TASK-201 | 로봇 ↔ 운반물 참조 (ADR-086) | Planned (#261) — 설계 · ADR Accepted | 없음 — S1 부터(업무 선정 대기) |
 | TASK-205 | 주문 사이의 짐 기억 · 단위동작 (ADR-035 Am.2) | In Progress (#279) — S1 – S5 · 화면 Done | 남음 = 짐 기억 원장 행 보존 정리(이월 · 주문 보존 정리와 함께) |
 | TASK-206 | 로봇 부팅 자가 검증 단계 | Planned (#277) | 계획 = TASK-205 뒤 · 현장 물리 절차는 Master 에게 |
@@ -35,7 +35,7 @@
 | TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081 · ADR-082) | In Progress (#231) — R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c Done · B90 M1~M4 Done · §22 N1~N4 Done · R15 ◐(K1~K4 · K6) | §22 콘솔 L11(회신 35 반입 #232 · 계약 없음) · 관제 모니터 스펙 G2 정합 · M5 드릴 → R9 → R17 `docs/manual/` 설명서 · R13 · R14 · R5 · R6 · R15 남음(K5 안내 · 짝 관리 화면 · 「B 만 새 버전」 드릴) |
 | PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D1 · D2 · D3 Done (#220 · #219) | D4 tracer · D6 = 이중화 때 |
 | TASK-194 | 시간 동기화 (ADR-080) | In Progress (#221) — T0 · T1 · T3 Done | T2 화면(회신 32 반입 #222 · 계약 `stale_after_ms`) · T4 실 서비스 드릴 |
-| TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress — P1~P4 Done · P5 · P6 진행 · **#243 부터 Pulse 좌석**(worktree `dot-probe-rt` · `pulse/task-195`) | #244 = 격리 측정 · 메모리 정책 · SMI 원인 = TPM(정황) · merge `db81d701` · REQ-034 → TPM 끔 확정 시험(2 시간) → TPM 처리 방식(Master) → P7 · P8 · P9 — 끝나면 메인이 merge |
+| TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress — P1~P6 Done · P7 장치 쪽 · P8 = Pulse · **P9a · P9c 에이전트 보고 Done(#280)** | P9b 에이전트 유닛(`OOMPolicy=continue` 필수 · TASK-193 R9 와 함께) · P9c Solution 판정 · 화면(Master 결정) · Pulse RT PC 확인 드릴 · 주행 서버 매니페스트(Pulse) |
 | TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | In Progress (#221) — S0~S6 Done · 백엔드 전부 | 화면 둘(회신 31 반입 #222 · 계약 `redirect`) |
 | PROP-003 | 프로토콜 적합 · 배선 공백 (D1~D5 구현) | In Progress (#216) — 남은 것 = 정지 순서 둘째 조각(에이전트 우회) · 콘솔 표시 | 에이전트 하트비트 · 관제 SW 목록(Master 계획) |
 | TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | 없음 — PROP-003 뒤 |
@@ -52,7 +52,7 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#279)** — project_state §다음 시작점 「▶ 다음 (#279)」: ① REQ-055 · 056 보고서 처리 ② 관제 충전 몫 ③ TASK-195 P9 메인 몫(에이전트 OOM 보호) ④ TASK-206 · 207 계획.
+- **다음 세션(#280 마감)** — Master 「다음 세션에서 충전 몫으로 가자」 = project_state §다음 시작점 ① 관제 충전 몫. 리눅스 확인 = WSL 클론(`dev_environment_guide.md` §3-3).
 - 디자인 회신 대기 = **없음** — 37 은 반입(`35cc4a8f`) · 구현(`52418037` #279) · 구현 몫 = 31 · 32 · 33 · 36 · 🧭 열셋 · 🧭 가상 주문.
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
@@ -65,7 +65,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-10_007.md](session_logs/session_2026-10-10_007.md) (#280) — 리뷰 003 메인 R2 · R5 · R6 · Pulse merge · REQ-057 · 리뷰 004 반입 · TASK-195 P9a · P9c 에이전트 보고 · WSL 리눅스 게이트 · 가이드 정리
 - [session_2026-10-10_006.md](session_logs/session_2026-10-10_006.md) (#279) — 디자인 회신 37 반입 · TASK-205 S5 · 화면 · 팝업 지도 옮김 · Pulse #278 merge · ADR-085 §#278 · ADR-088 D2 정정 · REQ-056 · TASK-195 P9 메인 몫
 - [session_2026-10-10_004.md](session_logs/session_2026-10-10_004.md) (#277) — TASK-205 S2 – S4 · 배정 결함 · TASK-206 · 207 등재 · Pulse merge 셋 · ADR-085 §#276 · ADR-035 Am.2 정정 · REQ-054 · 055 · 디자인 요청 37
-- [session_2026-10-10_002.md](session_logs/session_2026-10-10_002.md) (#275) — TASK-203 S2 투입 판정 · 리뷰 2026-10-10 001 R1 ~ R4 · ADR-035 Amendment 2 · TASK-205 S1 · 짐 든 로봇 충전 알람
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

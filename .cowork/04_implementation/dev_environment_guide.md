@@ -8,19 +8,20 @@
 
 ## 0. 기준 스냅샷
 
-2026-07-31 실측. 버전을 올릴 때는 게이트 통과 후 **단독 커밋**으로 올리고 이 표를 함께 갱신한다.
+2026-10-10 실측. 버전을 올릴 때는 게이트 통과 후 **단독 커밋**으로 올리고 이 표를 함께 갱신한다.
 
 | 도구 | 기준 버전 | 고정 방식 |
 |------|-----------|-----------|
 | Git | 2.55+ | 부동 (최신 무방) |
 | VSCode | 최신 | 부동 · 확장은 `.vscode/extensions.json` 추천 |
 | Rust | **1.96.0** (stable) | **`rust-toolchain.toml`** (rustup 이 자동 설치) |
-| protoc | 35.1 (winget) | 부동 — `proto/probe-proto` build.rs 가 요구 (§1-4 함정 필독) |
-| Node.js | **24.x** | `client/package.json` `engines` (advisory) |
-| Docker Desktop | 29.x | 부동 — **이미지 태그는 compose 에서 고정** |
+| protoc | 36.0 (winget) | 부동 — `proto/probe-proto` build.rs 가 요구 (§1-4 함정 필독) |
+| Node.js | **24.x** (Windows 24.18 · WSL 24.21) | `client/package.json` `engines` `>=24` (advisory — 어기면 `npm ci` 가 `EBADENGINE` 경고만 낸다) |
+| Docker Desktop | 29.7 (WSL2 엔진) | 부동 — **이미지 태그는 compose 에서 고정** |
 | Playwright | 1.59.1 + chromium 번들 | `client/package-lock.json` |
-| gh CLI | 2.97+ | 부동 (선택 — PR/이슈 작업 시) |
+| gh CLI | 2.100+ | 부동 (선택 — PR/이슈 작업 시) |
 | PowerShell | 5.1 (Windows 내장) | doctor 스크립트가 5.1 호환 |
+| WSL | Ubuntu 24.04 · 커널 6.18 · systemd | 리눅스 게이트 자리(§1-8 · §3-3) — 툴체인은 위와 같은 판 + wasm32 + wasm-pack 0.13.1 |
 
 ---
 
@@ -99,11 +100,29 @@ winget install OpenJS.NodeJS
 winget install Docker.DockerDesktop
 ```
 
-WSL2 백엔드 필요(설치가 재부팅을 요구할 수 있다). **라이선스 주의**: 개인 사용은 무료(Personal), 일정 규모 이상 기업 설비에서는 유료 — 회사 환경이면 Podman 등 대안 검토.
+WSL2 백엔드 필요(설치가 재부팅을 요구할 수 있다) — 엔진은 Docker Desktop 전용 배포판 `docker-desktop` 안에서 돈다(`settings-store.json` `WslEngineEnabled`). 게시 포트(5432 · 5433 · 6379 …)는 Windows 와 WSL 배포판 양쪽의 `127.0.0.1` 에서 닿는다. 배포판 안에서 `docker` 명령을 쓰려면 Settings → Resources → WSL integration 에서 그 배포판을 켠다(엔진은 하나 그대로 — 배포판에 엔진을 따로 설치하지 않는다). **라이선스 주의**: 개인 사용은 무료(Personal), 일정 규모 이상 기업 설비에서는 유료 — 회사 환경이면 Podman 등 대안 검토.
 
 ### 1-7. 브라우저
 
 **E2E 용 별도 설치 불요** — Playwright 가 chromium 을 번들로 받는다(§2-2). 수동 확인용 브라우저는 아무거나.
+
+### 1-8. WSL (리눅스 게이트 · 리눅스 전용 동작)
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+배포판 안(일반 사용자 — root 로 운용하지 않는다. root 는 드릴처럼 권한이 필요할 때 `wsl -u root` 로만):
+
+```bash
+sudo apt-get install -y build-essential pkg-config libudev-dev protobuf-compiler python3
+curl https://sh.rustup.rs -sSf | sh -s -- -y          # rust-toolchain.toml 이 1.96.0 을 가져온다
+rustup target add wasm32-unknown-unknown --toolchain 1.96.0
+curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh   # CI 의 wasm 잡과 같은 설치
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo bash - && sudo apt-get install -y nodejs
+```
+
+`/etc/wsl.conf` 의 `[boot] systemd=true` 를 확인한다(systemd · `systemd-run` 이 리눅스 전용 동작 검증에 필요). 배포판에 Redis · Postgres 를 따로 설치하지 않는다 — 데이터 계층은 Docker 의 것 하나다(포트가 겹치면 배포판 서비스는 매 부팅 실패만 남긴다).
 
 ---
 
@@ -146,7 +165,13 @@ cargo run -p probe-solution-server --bin solution-migrate
 # 통합 테스트 전용 DB (없으면 통합 스위트가 개발 DB 를 오염시키지 않고 실패한다)
 docker compose exec postgres psql -U probe -d probe_solution \
   -c 'CREATE DATABASE probe_solution_test OWNER probe;'
+# 관제 원장 스위트용 probe_fleet_test(5433)는 빈 볼륨 첫 기동 때 초기화 스크립트(deploy/timescale/010_*)가 만든다
+# WSL 리눅스 게이트(§3-3)는 따로 — Windows 와 같은 DB 를 동시에 쓰면 서로의 데이터를 지운다
+docker compose exec postgres  psql -U probe -d postgres -c 'CREATE DATABASE probe_solution_wsl_test;'
+docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE probe_fleet_wsl_test;'
 ```
+
+시험 DB 이름은 `_test` 로 끝나야 한다 — 관제 원장 스위트는 다른 이름을 거부한다(개발 DB 보호). 마이그레이션은 시험이 접속할 때 스스로 적용한다.
 
 ---
 
@@ -169,22 +194,24 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 | 빼면 | 무슨 일이 나나 |
 |---|---|
 | `PROBE_REQUIRE_DB=1` | 통합 테스트가 **스킵되는데 `passed` 로 세어진다.** DB 없이 돌리면 **78건**이 그렇게 지나간다 |
-| `--features serve` | agent 의 **아래 축·설치·mDNS 스위트가 통째로 안 돈다**(51 vs 72+13) |
+| `--features serve` | agent 의 **아래 축·설치·mDNS 스위트**와 관제의 원장 스위트가 **통째로 안 돈다** |
 | `tsc -b` 대신 `tsc --noEmit` | **파일을 하나도 안 본다**(프로젝트 레퍼런스라 맨 형식은 아무것도 로드하지 않는다). `--listFiles` 로 확인하면 매치 0 |
 
 ```bash
 # 서버 (통합 스위트 — 전용 DB, skip-그린 방지 플래그 필수)
 export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
-# 관제 원장 스위트(ADR-077) — probe-timescale(5433) 의 전용 DB. 빈 볼륨 첫 기동 때 초기화 스크립트가 만든다
+# 관제 원장 스위트(ADR-077) — probe-timescale(5433) 의 전용 DB(§2-4)
 export TEST_FLEET_DATABASE_URL=postgresql://probe:probe@localhost:5433/probe_fleet_test
 # 관제 재시작 복구 = 원장(ADR-077 ⑧). FLEET_PERSIST_PATH(옛 SQLite 저장소)는 은퇴 — 설정돼 있으면 관제가 기동을 거절한다
 # 멀티캐스트(mDNS) 발견 테스트는 PROBE_REQUIRE_DB=1(아래) 이 서면 함께 돈다 — 그때 방화벽이 한 번 묻는다.
 # 깃발 없이 돌리면 그 한 건만 `skipping` 을 찍고 건너뛴다(#209). 그 한 건만 켜려면 PROBE_TEST_MDNS=1.
 export PROBE_REQUIRE_DB=1
 cargo test -p probe-solution-server --tests
-cargo test -p probe-fleet-server --features serve   # serve 없이는 원장 스위트(ledger_schema · ledger_intake · ledger_restart · ledger_retention)가 안 잡힌다
+# serve 없이는 원장 스위트(ledger_schema · ledger_intake · ledger_restart · ledger_retention)가 안 잡힌다 ·
+# insecure-plaintext 없이는 로컬 스택 바이너리가 TLS 전용으로 덮인다(§4) — gates.py 와 같은 꼬리표
+cargo test -p probe-fleet-server --features serve,insecure-plaintext --no-fail-fast
 # agent 는 `serve` 가 기본 feature 가 아니다 — 빼면 통합 스위트가 안 잡힌다
-cargo test -p probe-agent-server --features serve
+cargo test -p probe-agent-server --features serve,insecure-plaintext --no-fail-fast
 
 # 워크스페이스 린트 (CI 와 같은 선)
 cargo fmt --all -- --check
@@ -193,8 +220,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 # 설치 = cargo install cargo-deny --locked. 의존성(Cargo.toml · Cargo.lock)을 바꾼 커밋 앞에서 돌린다
 cargo deny check licenses bans sources
 
-# Linux 검증(실행 티어 빌더 · 주행 서버 실시간 경로를 바꿨을 때) — deploy/README.md §Execution tier
-docker compose -f deploy/docker-compose.execution.yml run --rm linux-build cargo test -p probe-runtime
+# Linux 검증 = §3-3 WSL 리눅스 게이트
 
 # 클라이언트 (`--noEmit` 이 아니라 `-b` — 위 표 참조)
 cd client
@@ -215,6 +241,45 @@ npm run e2e
 - 긴 스위트는 한 번 돌려 출력을 파일로 받고 여러 번 읽는다(같은 스위트를 파이프만 바꿔 다시 돌리지 않는다). 수정 뒤 재검증은 영향 크레이트만(`-p`).
 - 포트를 여는 실행(서버 스위트 · 로컬 스택 · e2e · 드릴)은 Windows 방화벽 허용 창이 뜰 수 있다 — 시작 전에 알리고 묶어서 한 번에 돌린다. 창이 계속 뜨면 네트워크 프로필(`Get-NetFirewallProfile | select Name,NotifyOnListen`)을 확인한다(Public 은 따로 꺼야 한다 — 관리자).
 
+### 3-3. 리눅스 게이트 (WSL)
+
+리눅스에서 확인할 일은 자리가 넷이다. 상세는 각 자리의 문서가 정본이다.
+
+| 자리 | 하는 일 | 하지 않는 일 |
+|---|---|---|
+| Windows (이 저장소) | 매일의 게이트(`gates.py`) · e2e · 로컬 스택 | 리눅스 전용 코드의 판정 |
+| **WSL 클론** `~/src/dot-probe` | 리눅스 게이트(워크스페이스 전체 · wasm) · 리눅스 전용 동작(OOM 점수 · PSI · systemd) · root 드릴 | 실시간 지연 측정(PREEMPT_RT 커널이 아니다) |
+| 실행 계층 `linux-build` 컨테이너 | 고정 이미지가 필요할 때의 리눅스 빌드 · 시험 · 이중화 드릴(`deploy/README.md` §Execution tier) | 매일의 게이트 |
+| RT PC | PREEMPT_RT 지연 측정 · 플랫폼 인증 · 실기 드릴(`rt_target_pc_guide.md`) | 메인의 게이트 — Pulse 전용, 쓰려면 먼저 묻는다 |
+
+**클론 (1회)** — 원격은 GitHub 가 아니라 Windows 저장소다(인증 불필요 · 푸시 안 한 커밋도 가져온다). 푸시는 막는다.
+
+```bash
+mkdir -p ~/src && cd ~/src && git clone /mnt/d/GitHub/lim8603/dot-probe dot-probe
+cd dot-probe && git remote rename origin win && git remote set-url --push win NO_PUSH
+(cd client && npm ci)        # 리눅스용 node_modules — Windows 사본(/mnt/d/.../client)에서는 npm 을 돌리지 않는다
+```
+
+**한 바퀴** — 커밋된 상태를 잰다. 미커밋 변경은 오지 않는다(재기 전에 커밋하거나 아래 「빠른 확인」).
+
+```bash
+cd ~/src/dot-probe && git fetch win && git checkout -q --detach win/develop
+export TEST_DATABASE_URL=postgresql://probe:probe@127.0.0.1:5432/probe_solution_wsl_test
+export TEST_FLEET_DATABASE_URL=postgresql://probe:probe@127.0.0.1:5433/probe_fleet_wsl_test
+export PROBE_REQUIRE_DB=1
+python3 .cowork/tools/gates.py                          # fmt · clippy 둘 · Solution · agent · fleet · tsc · eslint · vitest
+cargo test --workspace --no-fail-fast                    # 로봇 · 런타임 · 장치 크레이트(gates.py 에 없다)
+cargo clippy -p probe-robot-server --no-default-features --all-targets -- -D warnings
+cargo clippy -p probe-world --target wasm32-unknown-unknown --features wasm -- -D warnings
+wasm-pack build core/probe-world --target web --features wasm && wasm-pack build core/probe-event --target web --features wasm
+```
+
+- **시간** — 첫 바퀴(빈 `target/` · `npm ci` 포함) 12 분(#280): Solution 2 분 · 관제 2.4 분 · agent 0.7 분. Windows 의 같은 묶음 33 분보다 짧다. `target/` 은 약 27 GB(배포판 안 ext4).
+- **빠른 확인(미커밋)** — 한 크레이트를 커밋 전에 리눅스로 볼 때만 `/mnt/d` 소스를 직접 빌드한다: `cd /mnt/d/GitHub/lim8603/dot-probe && CARGO_TARGET_DIR=~/probe-target-wsl cargo test -p <crate>`. 다른 세션이 편집 중인 파일까지 잡힌다 — 판정은 클론에서.
+- **root 드릴** — 빌드한 시험 바이너리만 root 로 돌린다(root 툴체인은 두지 않는다): `cargo test -p <crate> --test <t> --no-run` 이 찍는 경로를 `wsl -u root -e systemd-run --scope -p MemoryMax=… <바이너리> --ignored --exact <시험>` 으로. 메모리 상한 드릴은 `-p OOMPolicy=continue` 를 준다 — 기본 `stop` 은 스코프 안의 OOM 정리 하나에 스코프 전체를 멈춘다.
+- **DB** — Windows 게이트와 동시에 돌려도 되도록 `*_wsl_test` 를 쓴다(§2-4). 같은 DB 로 동시에 돌리지 않는다.
+- **알려진 빨강** — `probe-robot-server` `lower_axis` `robot_serve_answers_the_agent_and_stops_when_asked`: 빠른 리눅스에서는 정지 전에 안전 스레드가 정확히 10 틱만 돌아 `> 10` 단언에 걸린다(시간에 기대는 단언 · Pulse 몫 · #280 보고).
+
 ---
 
 ## 4. 함정 모음 (전부 실측 이력 — 세션 번호는 세션 로그 참조)
@@ -224,7 +289,6 @@ npm run e2e
 | protoc PATH 차단 (4551) | rust-analyzer 침묵 사망 · 빌드 실패 | §1-4 명시 경로 |
 | vite 잔류 프로세스 | 5173 점유 시 **말없이 5174+ 로 이동** → Playwright 가 옛 코드를 테스트 | 기동 전 `netstat -ano \| grep :517` 후 잔존 프로세스 종료 |
 | vite 는 IPv6 바인딩 | `curl 127.0.0.1:5173` 거부 → "안 떴다" 오판 | `localhost:5173` 으로 확인 |
-| `PROBE_REQUIRE_DB` 누락 | 통합 테스트가 전부 skip 되고 **그린으로 보고** | 항상 `=1` 로 실행 |
 | E2E 를 `solution-serve` 로 기동 | 셋업 실패로 전 spec 미실행 (의도된 fail-closed) | `solution-serve-test --features test-support,insecure-plaintext` |
 | **`insecure-plaintext` 누락** (#129) | 서버가 *"PROBE_TLS_CERT and PROBE_TLS_KEY must be set"* 로 **기동 거부** | 로컬은 `--features …,insecure-plaintext`, 또는 `probe-cert-issue` 로 인증서를 만들어 `PROBE_TLS_CERT`/`_KEY` 설정 (ADR-041) |
 | `PROBE_TLS_CA` + `http://` gRPC | 기동 거부 (의도) — 인증서를 갖춰 놓고 평문으로 나가지 않게 | `FLEET_GRPC_URL` 을 `https://` 로, 또는 TLS 변수를 비운다 |
@@ -234,7 +298,7 @@ npm run e2e
 | Redis 미기동 | `/rewind` 503 (나머지 정상) | `docker compose up -d redis` |
 | 릴리즈 빌드 `--all-features` | 테스트 뒷문이 출하 바이너리에 포함 | 기본 feature set 으로 빌드 |
 | **바이너리가 마지막 feature 빌드로 덮인다** | `cargo test -p probe-fleet-server --features serve`(평문 기능 없이) 뒤 `run-local-stack.ps1 -NoBuild -Plaintext` 가 *"PROBE_TLS_CERT … must be set"* 로 즉시 크래시. `agent-serve.exe` 도 같다 | `-Plaintext` 는 `-NoBuild` 를 빼고 다시 빌드시킨다. 드릴 · 스택 스크립트는 바이너리를 재사용하지 말고 자기 feature 로 빌드한다 |
-| 실행 중인 exe 가 `target/` 을 잠금 | 빌드가 os error 5 · 옛 바이너리가 다시 뜬다 | **kill → build → start**. 별도 `CARGO_TARGET_DIR` 을 만들지 않는다(수십 GB 곱절) · 이미 생긴 큰 빌드 디렉터리는 크기와 함께 묻고 지운다 |
+| 실행 중인 exe 가 `target/` 을 잠금 | 빌드가 os error 5 · 옛 바이너리가 다시 뜬다 | **kill → build → start**. Windows 안에서 별도 `CARGO_TARGET_DIR` 을 만들지 않는다(수십 GB 곱절 — WSL 클론의 리눅스 `target/` 은 OS 가 달라 따로다 · §3-3) · 이미 생긴 큰 빌드 디렉터리는 크기와 함께 묻고 지운다 |
 | `run-local-stack.ps1` 을 Bash 에서 부름 | 스택이 떠도 명령이 끝나지 않는다(자식이 파이프를 쥔다) | 백그라운드 + 출력 리다이렉트로 띄우고 `storages/local-stack/{fleet,solution,order-sim}.log` · `*.err.log`(관제 배너 · 알람) 로 기동 확인. `-RestartFleet` 도 `fleet.log` 로 간다. 다음 빌드 전 `-Stop` |
 | mTLS 로컬 스택 API 를 셸로 부름 | Windows curl(schannel)은 PEM 클라이언트 키를 못 읽어 exit 58 · Git Bash 가 `/solutions/…` 인자를 Windows 경로로 바꾼다(`MSYS_NO_PATHCONV=1` 은 이번엔 스크립트 경로를 깬다) | 시나리오 전체를 Python 파일 하나로(ssl + urllib · `deploy/certs/ca.crt` + `client.crt`/`.key` · 토큰 캐시) |
 | 드릴 판정이 환경에 속는다 | Docker Desktop `network disconnect` 가 **게시 포트까지** 끊는다 · Git Bash 가 `taskkill /F` 의 `/F` 를 경로로 바꿔 아무것도 안 죽인다 · 로그 문자열에 ANSI 색 코드가 끼어 있다 · 에이전트가 띄운 자식이 상속 가능 소켓을 쥔다 · URL 의 `localhost` 는 새 연결마다 약 2 s(`::1` 먼저) | 끊긴 동안은 `docker logs --timestamps` 로 판정 · `MSYS_NO_PATHCONV=1` 또는 Python `subprocess` · `\x1b\[[0-9;]*m` 을 먼저 걷는다 · 새 소켓은 `socket2` 로 상속 끔 · 드릴 URL 은 `127.0.0.1`. 단 지연이 제품 결함을 드러낼 수도 있다 — 환경 탓으로 넘기기 전에 제품이 견뎌야 하는지 묻는다 |
@@ -277,4 +341,4 @@ npm run e2e
 - `deploy/README.md` — 인프라 정책 원문 · 테스트 데이터 위생 · 데모 월드 기동
 - `04_implementation/rt_target_pc_guide.md` — 실시간 타겟 PC(Linux + PREEMPT_RT) 구축 · 이 머신에서 SSH 로 붙어 쓴다
 - `04_implementation/coding_convention.md` — 코드/커밋 규칙, 바이너리 명명(`<서버>-<동사>`)
-- `06_evolution/project_state.md` §환경 메모 — 세션별 최신 운영 메모(이 문서보다 최신일 수 있음)
+- `06_evolution/project_state.md` — 활성 작업 · 제약(RT PC 사용 · CI 정기 실행)의 최신 상태
