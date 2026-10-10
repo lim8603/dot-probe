@@ -8294,20 +8294,29 @@ impl FleetCore {
                 .map(Task::id)
                 .collect();
             // The robot that takes a mission's first task is held to the rest of
-            // it, so it must carry every PIO module the mission's ports ask for.
-            let pio = if self.mission_robot.contains_key(&mission.id()) {
+            // it, so it must field everything the rest asks for: a robot that can
+            // drive but not lift, given the drive to a pick, would hold the pick
+            // no one else may take. The PIO modules its ports ask for count too.
+            let rest: Vec<CapabilityId> = if self.mission_robot.contains_key(&mission.id()) {
                 Vec::new()
             } else {
-                self.mission_pio(mission)
+                mission
+                    .dag()
+                    .tasks()
+                    .iter()
+                    .filter(|t| t.state() == TaskState::Pending)
+                    .flat_map(|t| t.required_capabilities().iter().cloned())
+                    .chain(self.mission_pio(mission).into_iter().map(CapabilityId::new))
+                    .collect()
             };
             for task_id in mission.dag().ready_tasks(&completed) {
                 if let Some(task) = mission.dag().task(task_id)
                     && task.state() == TaskState::Pending
                 {
                     let mut required = task.required_capabilities().to_vec();
-                    for cap in &pio {
-                        if !required.iter().any(|c| c.as_str() == *cap) {
-                            required.push(CapabilityId::new(*cap));
+                    for cap in &rest {
+                        if !required.iter().any(|c| c.as_str() == cap.as_str()) {
+                            required.push(cap.clone());
                         }
                     }
                     views.push(TaskView {
@@ -13336,6 +13345,21 @@ mod tests {
 
         core.begin_tick(&[sensing(robot, 0.0, Some(true))]);
         assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_some());
+    }
+
+    /// The robot that takes a mission's first leg is held to all of it, so a
+    /// robot that can drive but not lift is not given the drive to a pick, even
+    /// standing nearer; a robot that can do the whole mission is.
+    #[test]
+    fn a_mission_goes_to_a_robot_that_can_do_all_of_it() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_with_world();
+        let driver = Uuid::new_v4();
+        let lifter = Uuid::new_v4();
+        steps_order(&mut core, "MES-P", vec![(Pick, "B")]);
+        let decision = core.begin_tick(&[input(driver, 10.0, 0.0, true), loader(lifter, 0.0)]);
+        let robots: Vec<Uuid> = decision.dispatches.iter().map(|d| d.robot_id).collect();
+        assert_eq!(robots, [lifter], "{:?}", decision.dispatches);
     }
 
     /// A software update goes to its robot even while the fleet gives that robot
