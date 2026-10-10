@@ -62,7 +62,7 @@
   - **남은 것 = `ethercrab` 어댑터 + 실기 드릴** — 트리거 = EtherCAT 장비(슬레이브 · 전용 NIC) 도착. 어댑터 = `plugins/devices/` 에 `FieldbusPort` 구현(비동기 `tx_rx` 를 버스 스레드 안에서 · 슬레이브 상태 → `slave_ok`) · 드릴 = 버스 주기 지터(C3) · B 코어 실측.
 - **P8 진행 (#278 · Pulse)** — 인증 자동화 코드 Done · 실물 PC 한 번에 돌아 기록이 나옴.
   - `0d77e434` 실시간 스레드 틱 계측(`probe_runtime::tick_stats` — 깨어남 · 실행 · 응답 시간 · 무잠금 · 무할당 히스토그램 · `TickTimer` 한 곳 · 안전 · 제어 · 장치 · 버스 마스터) + `robot-serve` `PROBE_TICK_REPORT`. `4ee15229` · `86e23e3d` · `8e61f458` `deploy/rt-target/certify.sh`(cyclictest 무부하 · 부하 → 추적(sudo 되면) → 주행 서버 무부하 · 부하 · `--quick` = 설치 확인 5 분 · 컨테이너가 떠 있으면 거부) + `certify-report.py`(C1 · C2 판정 · 플랫폼 식별 → `profile.md`).
-  - 실물: `--quick` 합격(15:01) · 전체 `2026-10-10-full` 합격 — 숫자 = [rt_target_pc_guide.md](../rt_target_pc_guide.md) §0-4. 무부하 B 코어 쌍 99.9 % 125 – 136 µs 는 원인 미확인 관찰.
+  - 실물: `--quick` 합격(15:01) · 전체 `2026-10-10-full` 합격 → **`2026-10-10-full2` 합격이 대신한다**(추적 단계까지 무인 · 모든 부하 단계 같은 부하 · 리뷰 003 · 004 고침 뒤) — 숫자 = [rt_target_pc_guide.md](../rt_target_pc_guide.md) §0-4. 무부하 B 코어 쌍 99.9 % 125 – 136 µs 는 그 뒤 두 번 재현되지 않은 관찰.
   - 남은 것: 추적 단계를 sudo 암호 없이 돌리는 방법(지금은 기록에 「건너뜀」) · 주행 부하(관제 작업을 받아 달리는 동안)의 측정 · 알고리즘 실부하 전에는 잡무 CPU 사용률이 의미 없음(A5).
 - **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(`ethercrab` 어댑터 · 실기 드릴 — 장비 도착 뒤).
 - **P9 진행 (#280)** — Master 「그렇게 가자」(분할 = P9a 지금 · P9c 에이전트 보고 지금 · P9b · P9c Solution 판정은 등재만).
