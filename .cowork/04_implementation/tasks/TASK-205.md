@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#277)** — S1 Done(`0c38630f`) · S2 Done(#277) · S3a Done(#277) · 다음 = S3b + S4(짐 기억 원장 · 사람 정리 · 재시작 복원) · Master 「권고대로」 · 결정 = [ADR-035 Amendment 2](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)(정본) |
+| 상태 | **In Progress (#277)** — S1 Done(`0c38630f`) · S2 · S3a · S3b · S4 Done(#277) · 다음 = S5 문서 · 화면 = 디자인 요청 37 · Master 「권고대로」 · 결정 = [ADR-035 Amendment 2](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)(정본) |
 | 담당 | Forge + Sage · 로봇 쪽 검토 = Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-007 |
@@ -36,7 +36,10 @@
 - `readiness` 에 짐 사유: 기억 없음 · 감지 있음 / 기억 있음 · 감지 없음 → 투입 불가 + 알람(로캘 셋). 감지 능력(`payload_presence_detection`)이 없는 로봇은 기억만.
 - 사람이 정리하는 조작: 관제 REST(감사 기록) — 기존 예외 대기 정리 관용구. 화면 칸은 그다음(디자인 필요 여부 대조).
 
-### S4. 재시작 복원 (A2-6)
+### S4. 재시작 복원 (A2-6) — ✅ S3b 와 함께 (#277 `5116aed8`)
+- **결과(S3b + S4)**: 관제 마이그레이션 `0014_robot_payload.sql`(덧붙이기만 · 로봇 id · 있음/없음 · 주문 id · 누가 · 언제 · `(robot_id, id DESC)` 색인) · 코어 `PayloadMark`(주문이 끝나 기억이 **실제로 바뀐** 것만 · 받기만 하는 주문 = 있음 · 놓기 · 사람의 보류 정리 = 없음) → 틱 루프 `offer_tick` 이 그 틱의 주문 행과 한 트랜잭션으로(outbox `Payload` · 주문별 재시도 때는 짐 행만 따로) · 원장 없는 관제와 `FleetServer` 는 비움. 복원 = `Ledger::laden_robots`(로봇마다 마지막 행) → `FleetPersistSnapshot.laden` → `FleetCore::restore`. 사람 = `POST /robots/{id}/payload {aboard}`(200 · 202 · 404 · 409 진행 중 / 보류 · 400 · 누가 = 원장 · 200 은 원장이 쥔 뒤) · OpenAPI · `generatedFleet.ts`. 시험 여덟(코어 넷 · 원장 둘 = outbox 직접 + 실제 관제 루프의 받기만 주문 · HTTP 하나 · 스키마 표 목록) · 변이 P1 – P6 모두 잡힘.
+- 〔발견 · 고침 `77584eda`〕 **묶이지 않은 미션의 첫 태스크는 그 태스크의 능력만 봤다** — 주행만 하는 로봇이 더 가까우면 받기 미션의 첫 주행을 가져가 미션이 묶이고, 받기는 아무도 못 해 멈췄다(원장 시험을 쓰다 재현 · 코어 시험으로 확인). 이제 첫 태스크의 로봇에게 미션의 남은 태스크 능력 전부를 요구한다(PIO 모듈을 이미 그렇게 했다 · 접수 판정과 같은 규칙). 변이 P7 잡힘.
+- 남음: 상태 프레임에 「관제가 기억하는 짐」 칸 · 화면(디자인 요청 37) · 원장 행 보존 정리(행이 쌓이기만 한다 — 주문 보존 정리와 함께 볼 것).
 - 원장의 마지막 보고 「로봇 위」 → 기억 복원 · 로봇 감지와 대조(S3 규칙).
 
 ### S5. 문서
