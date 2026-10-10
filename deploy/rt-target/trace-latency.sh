@@ -34,12 +34,17 @@ WORK=$(mktemp -d)
 # Hands what was written over to <out-dir>, as the user: system.txt is appended to,
 # as runs with other phases share one directory.
 hand_over() {
+  local status=$? handed=1
   load_stop
   cd /
-  "${AS_USER[@]}" sh -c 'cat >> "$1/system.txt"' sh "$OUT" < "$WORK/system.txt" || true
+  "${AS_USER[@]}" sh -c 'cat >> "$1/system.txt"' sh "$OUT" < "$WORK/system.txt" || handed=
   rm -f "$WORK/system.txt"
-  tar -C "$WORK" -cf - . | "${AS_USER[@]}" tar -C "$OUT" --no-overwrite-dir -xf - || true
+  tar -C "$WORK" -cf - . | "${AS_USER[@]}" tar -C "$OUT" --no-overwrite-dir -xf - || handed=
   rm -rf "$WORK"
+  if [[ -z $handed ]]; then
+    echo "trace: results not handed over to $OUT" >&2
+    exit $((status ? status : 1))
+  fi
 }
 trap hand_over EXIT
 trap 'exit 130' INT
