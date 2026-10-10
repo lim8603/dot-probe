@@ -24,12 +24,13 @@ lives here. The step-by-step guide with the measured results of each platform is
 | 1 | `setup-1-root.sh <build-part> <db-part>` | sudo | yes | data disks, PREEMPT_RT kernel, measuring and build tools, `realtime` group limits |
 | 2 | `measure-latency.sh <out> [10m] [idle,load]` | user | — | untuned baseline (cyclictest) |
 | 3 | `trace-latency.sh <out> [10m] [300] [1,2,3,4]` | sudo | — | hardware noise, timerlat histograms, cause of the first late wakeup |
-| 4 | `setup-2-isolate.sh [cores]` | sudo | yes | isolates the real-time cores on the kernel command line |
+| 4 | `setup-2-isolate.sh [cores]` | sudo | yes | isolates the real-time cores on the kernel command line (`setup-2-unisolate.sh` undoes it) |
 | 5 | `measure-latency.sh` · `trace-latency.sh` | | — | measure again with isolation |
 | 6 | `setup-3-memory.sh` | sudo | no | disk swap off, zram swap |
 | 7 | `measure-latency.sh` · `trace-latency.sh` | | — | measure the final configuration |
 | 8 | `measure-latency.sh <out> 30m` with the TPM on, then off in the BIOS | user | yes, between | platform check: whether this board's firmware TPM brings SMIs |
-| 9 | `certify.sh <out> [10m]` | user | — | the platform record: steps 2, 3 and 7 in one run, plus the drive server's own real-time threads, judged (`profile.md`) |
+| 9 | `setup-5-measure-sudo.sh` | sudo | no | lets the measuring user run a root-owned copy of `trace-latency.sh` without a password, for step 10 |
+| 10 | `certify.sh <out> [10m]` | user | — | the platform record: steps 2, 3 and 7 in one run, plus the drive server's own real-time threads, judged (`profile.md`) |
 
 ### Certification and installation check
 
@@ -37,8 +38,9 @@ lives here. The step-by-step guide with the measured results of each platform is
 into `<out>/profile.md`, for the guide's platform section:
 
 - cyclictest idle and under load, judged as `platform-check.py` judges a run;
-- the kernel's tracers (`trace-latency.sh`) when `sudo -n` works, otherwise the record
-  says they were skipped;
+- the kernel's tracers, through the root-owned copy `setup-5-measure-sudo.sh` installs
+  while it matches the repository (run it again after changing `trace-latency.sh`),
+  otherwise the record says why they were skipped;
 - the drive server under the same load, started from `$ROBOT_SERVE` (default
   `/data/build/target/release/robot-serve`, a release build) on
   `virtual_safety_fields.toml` with real time required, reporting each real-time
@@ -80,6 +82,7 @@ timers until the next reboot, which is closer to a headless robot.
 | File | Does |
 |---|---|
 | `quiet-for-measure.sh` | (sudo) stops the desktop, background services and timers until the next reboot |
+| `setup-2-unisolate.sh` | (sudo) undoes `setup-2-isolate.sh`: every CPU back in ordinary use after the reboot |
 | `rt-cpus.py [cores]` | prints `<isolated> <housekeeping>` CPU lists for the core rule |
 | `summarize-timerlat.py <hist> [isolated]` | per-CPU table from an `rtla timerlat hist` file |
 | `platform-check.py <out>[=label] ...` | `measure-latency.sh` runs side by side with a verdict, for the platform profile |

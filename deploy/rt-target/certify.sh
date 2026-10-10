@@ -75,13 +75,23 @@ else
   bash "$HERE/measure-latency.sh" "$OUT/cyclictest" "$DUR" idle,load
 fi
 
-# 2. The kernel's tracers, when sudo needs no password; otherwise the record says so.
+# 2. The kernel's tracers, through the root-owned copy setup-5-measure-sudo.sh
+#    installs, while it matches the repository; otherwise the record says why not.
+TRACE=/usr/local/lib/probe-rt/trace-latency.sh
 if [[ -z $QUICK ]]; then
-  if sudo -n true 2> /dev/null; then
-    sudo -n bash "$HERE/trace-latency.sh" "$OUT/trace" "$DUR"
+  skipped=
+  if [[ ! -x $TRACE ]]; then
+    skipped="no $TRACE (setup-5-measure-sudo.sh)"
+  elif ! cmp -s "$TRACE" "$HERE/trace-latency.sh" \
+    || ! cmp -s "$(dirname "$TRACE")/summarize-timerlat.py" "$HERE/summarize-timerlat.py"; then
+    skipped="$TRACE differs from the repository (run setup-5-measure-sudo.sh again)"
+  elif ! sudo -n -l "$TRACE" > /dev/null 2>&1; then
+    skipped="sudo asks for a password for $TRACE (setup-5-measure-sudo.sh)"
+  fi
+  if [[ -z $skipped ]]; then
+    sudo -n "$TRACE" "$OUT/trace" "$DUR"
   else
-    echo "trace: skipped (sudo asks for a password; run trace-latency.sh by hand)" \
-      > "$OUT/trace-skipped.txt"
+    echo "trace: skipped ($skipped)" > "$OUT/trace-skipped.txt"
   fi
 fi
 
