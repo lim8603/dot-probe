@@ -278,7 +278,7 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 - **빠른 확인(미커밋)** — 한 크레이트를 커밋 전에 리눅스로 볼 때만 `/mnt/d` 소스를 직접 빌드한다: `cd /mnt/d/GitHub/lim8603/dot-probe && CARGO_TARGET_DIR=~/probe-target-wsl cargo test -p <crate>`. 다른 세션이 편집 중인 파일까지 잡힌다 — 판정은 클론에서.
 - **root 드릴** — 빌드한 시험 바이너리만 root 로 돌린다(root 툴체인은 두지 않는다): `cargo test -p <crate> --test <t> --no-run` 이 찍는 경로를 `wsl -u root -e systemd-run --scope -p MemoryMax=… <바이너리> --ignored --exact <시험>` 으로. 메모리 상한 드릴은 `-p OOMPolicy=continue` 를 준다 — 기본 `stop` 은 스코프 안의 OOM 정리 하나에 스코프 전체를 멈춘다.
 - **DB** — Windows 게이트와 동시에 돌려도 되도록 `*_wsl_test` 를 쓴다(§2-4). 같은 DB 로 동시에 돌리지 않는다.
-- **알려진 빨강** — `probe-robot-server` `lower_axis` `robot_serve_answers_the_agent_and_stops_when_asked`: 빠른 리눅스에서는 정지 전에 안전 스레드가 정확히 10 틱만 돌아 `> 10` 단언에 걸린다(시간에 기대는 단언 · Pulse 몫 · #280 보고).
+- **알려진 빨강** — 없음. `lower_axis` `robot_serve_answers_the_agent_and_stops_when_asked` 의 10 틱 실패(빠른 리눅스에서 준비 직후 정지 → 정지 절차의 틱만 남음)는 Pulse `badb172f` 로 닫혔다(주기 기록이 스레드마다 10 틱을 넘은 뒤 정지 요청 · WSL 5/5).
 
 ---
 
