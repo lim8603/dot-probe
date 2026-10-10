@@ -957,6 +957,17 @@ pub struct RobotPayloadSettled {
     pub aboard: bool,
 }
 
+/// `POST /robots/{id}/payload` refusal (409): the robot's own work says where
+/// its payload is, and which work that is.
+#[derive(Clone, Debug, serde::Serialize, ToSchema)]
+pub struct PayloadSettleRefused {
+    /// Why, in English.
+    pub error: String,
+    /// `held` when a mission of the robot is held, so the hold is settled on
+    /// the hold; `under_way` when it has work under way.
+    pub reason_code: String,
+}
+
 /// `GET /orders/unreadable` row: an unfinished order the ledger holds whose
 /// record this fleet version cannot read, so nobody drives it.
 /// `POST /orders/{id}/settle-unreadable` ends it the way a person found it.

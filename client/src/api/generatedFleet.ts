@@ -853,6 +853,19 @@ export interface components {
             /** @description The pickup's or destination's node or port, for `origin` and `destination`. */
             target?: string | null;
         };
+        /**
+         * @description `POST /robots/{id}/payload` refusal (409): the robot's own work says where
+         *     its payload is, and which work that is.
+         */
+        PayloadSettleRefused: {
+            /** @description Why, in English. */
+            error: string;
+            /**
+             * @description `held` when a mission of the robot is held, so the hold is settled on
+             *     the hold; `under_way` when it has work under way.
+             */
+            reason_code: string;
+        };
         /** @description `POST /missions/{id}/redirect` body: where the payload goes instead. */
         RedirectHeldMission: {
             /**
@@ -2223,7 +2236,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PayloadSettleRefused"];
+                };
             };
             /** @description The fleet loop is not running */
             503: {

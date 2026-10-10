@@ -56,7 +56,7 @@ import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
-import type { RobotPayload } from './payloadMemory';
+import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot } from './fleetTypes';
 
@@ -79,7 +79,7 @@ export interface FleetMapProps {
   selectedRobotAlarm?: AlarmLive | null;
   /** The selected robot's payload memory and sensor (ADR-035); see `RobotPopup`. */
   selectedRobotPayload?: RobotPayload | null;
-  onSettlePayload?: (aboard: boolean) => Promise<'settled' | 'busy'>;
+  onSettlePayload?: (aboard: boolean) => Promise<PayloadSettleResult>;
   payloadBlockedReason?: string;
   /** Opens the order lane, where a robot's work under way is. */
   onOpenOrders?: () => void;

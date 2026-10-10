@@ -325,7 +325,7 @@ fn settle_held_doc() {}
         (status = 400, description = "Malformed body"),
         (status = 401, description = "Missing, invalid, or non-access bearer token"),
         (status = 404, description = "No such robot in this fleet"),
-        (status = 409, description = "The robot has work under way or held: settle that work instead"),
+        (status = 409, description = "The robot has work under way or held: settle that work instead", body = wire::PayloadSettleRefused),
         (status = 503, description = "The fleet loop is not running")
     )
 )]
@@ -503,6 +503,7 @@ fn estop_release_doc() {}
         wire::HeldActCount,
         wire::HeldMissionSettled,
         wire::RobotPayloadSettled,
+        wire::PayloadSettleRefused,
         wire::HeldMissionResumed,
         wire::UnreadableOrder,
         wire::BootPhase,
@@ -556,6 +557,7 @@ mod tests {
             "HeldActCount",
             "HeldMissionSettled",
             "RobotPayloadSettled",
+            "PayloadSettleRefused",
             "HeldMissionResumed",
             "UnreadableOrder",
             "BootPhase",

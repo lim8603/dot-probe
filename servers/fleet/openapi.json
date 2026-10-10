@@ -662,7 +662,14 @@
             "description": "No such robot in this fleet"
           },
           "409": {
-            "description": "The robot has work under way or held: settle that work instead"
+            "description": "The robot has work under way or held: settle that work instead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadSettleRefused"
+                }
+              }
+            }
           },
           "503": {
             "description": "The fleet loop is not running"
@@ -1602,6 +1609,24 @@
               "null"
             ],
             "description": "The pickup's or destination's node or port, for `origin` and `destination`."
+          }
+        }
+      },
+      "PayloadSettleRefused": {
+        "type": "object",
+        "description": "`POST /robots/{id}/payload` refusal (409): the robot's own work says where\nits payload is, and which work that is.",
+        "required": [
+          "error",
+          "reason_code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Why, in English."
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "`held` when a mission of the robot is held, so the hold is settled on\nthe hold; `under_way` when it has work under way."
           }
         }
       },

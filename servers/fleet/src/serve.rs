@@ -3803,9 +3803,16 @@ async fn settle_payload_handler(
         Ok(Err(e @ crate::runtime::SettlePayloadError::UnknownRobot)) => {
             with_cors((StatusCode::NOT_FOUND, e.to_string()).into_response())
         }
-        Ok(Err(e @ crate::runtime::SettlePayloadError::Busy)) => {
-            with_cors((StatusCode::CONFLICT, e.to_string()).into_response())
-        }
+        Ok(Err(crate::runtime::SettlePayloadError::Busy(busy))) => with_cors(
+            (
+                StatusCode::CONFLICT,
+                axum::Json(crate::wire::PayloadSettleRefused {
+                    error: busy.to_string(),
+                    reason_code: busy.code().to_owned(),
+                }),
+            )
+                .into_response(),
+        ),
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
         ),

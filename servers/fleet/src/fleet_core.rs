@@ -1101,11 +1101,28 @@ pub struct PayloadMark {
     pub order: Uuid,
 }
 
-/// A robot's payload cannot be settled by hand now: it has work under way or
-/// held, whose own evidence says where its payload is.
+/// A robot's payload cannot be settled by hand now: its work's own evidence
+/// says where the payload is, so a person settles that work instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the robot has work under way or held; settle that work instead")]
-pub struct PayloadBusy;
+pub enum PayloadBusy {
+    /// A mission of the robot is held: the hold is settled on the hold.
+    #[error("the robot's work is held; settle the hold instead")]
+    Held,
+    /// The robot has work under way.
+    #[error("the robot has work under way, which says where its payload is")]
+    UnderWay,
+}
+
+impl PayloadBusy {
+    /// The refusal's code, for a console to word it and to point at the work.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::UnderWay => "under_way",
+        }
+    }
+}
 
 /// A robot the fleet parked for a software update is ready, for the I/O layer to
 /// hand to Solution. See ADR-048.
@@ -7268,12 +7285,13 @@ impl FleetCore {
     /// own evidence says where its payload is, and a hold is settled on the
     /// hold. See ADR-035 Amendment 2.
     pub fn settle_payload(&mut self, robot: Uuid, aboard: bool) -> Result<(), PayloadBusy> {
-        let held = self.held.values().any(|h| h.robot == robot);
-        let under_way = self.missions.iter().any(|mission| {
+        if self.held.values().any(|h| h.robot == robot) {
+            return Err(PayloadBusy::Held);
+        }
+        if self.missions.iter().any(|mission| {
             self.mission_robot.get(&mission.id()) == Some(&robot) && Self::under_way(mission)
-        });
-        if held || under_way {
-            return Err(PayloadBusy);
+        }) {
+            return Err(PayloadBusy::UnderWay);
         }
         tracing::info!(%robot, aboard, "a person settled the payload aboard a robot");
         self.remember_payload(robot, aboard, None);
@@ -13473,7 +13491,7 @@ mod tests {
         }
         core.finish_tick();
         assert!(!decision.dispatches.is_empty());
-        assert_eq!(core.settle_payload(robot, true), Err(PayloadBusy));
+        assert_eq!(core.settle_payload(robot, true), Err(PayloadBusy::UnderWay));
     }
 
     /// A restart brings back the robots the ledger last left carrying a payload:
@@ -17305,12 +17323,14 @@ mod tests {
         assert_eq!(step_state(&core, pick), TaskState::Cancelled);
     }
 
-    /// A person settling a held order says the payload is off the robot, and
-    /// the ledger hears it with the order.
+    /// A held robot's payload is settled on its hold, not on the robot. A
+    /// person settling the hold says the payload is off the robot, and the
+    /// ledger hears it with the order.
     #[test]
     fn a_settled_hold_marks_the_robot_empty() {
         let (mut core, _host, robot, _drop) = withdrawn_mid("drop");
         core.take_payload_marks();
+        assert_eq!(core.settle_payload(robot, true), Err(PayloadBusy::Held));
         let mission = *core.held().keys().next().expect("held");
         let order = core.order_of_mission(mission.as_uuid()).expect("an order");
         core.settle_held(mission.as_uuid(), &Settlement::ReturnedToOrigin)

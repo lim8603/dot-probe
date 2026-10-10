@@ -18,7 +18,7 @@ import type { AlarmLive, Robot } from './fleetTypes';
 import type { HeldMission } from './heldApi';
 import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
-import type { RobotPayload } from './payloadMemory';
+import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
@@ -78,7 +78,7 @@ export interface RobotPopupProps {
    * A person settles the memory; without it the buttons are not shown. Not hidden by role: the fleet
    * takes any token, since it is whoever stands at the robot who knows.
    */
-  onSettlePayload?: (aboard: boolean) => Promise<'settled' | 'busy'>;
+  onSettlePayload?: (aboard: boolean) => Promise<PayloadSettleResult>;
   /** Why the memory cannot be settled now (rewind); the buttons stay visible and disabled. */
   payloadBlockedReason?: string;
   /** Where a refused settlement sends the person when the robot's work is under way, not held. */

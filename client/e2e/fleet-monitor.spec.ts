@@ -808,8 +808,11 @@ const PAYLOAD_MISSING_ALARM = {
   params: { variant: 'missing' },
 };
 
-/** Answers `POST /robots/{id}/payload` with `status` and returns the bodies the popup sent. */
-async function stubPayloadSettle(page: Page, status: number): Promise<unknown[]> {
+/**
+ * Answers `POST /robots/{id}/payload` with `status` and returns the bodies the popup sent. A 409 names
+ * the robot's work as `reason`, as the fleet does.
+ */
+async function stubPayloadSettle(page: Page, status: number, reason = 'under_way'): Promise<unknown[]> {
   const posts: unknown[] = [];
   await page.route(`**/robots/${READY_ROBOT.robot_id}/payload`, async (route) => {
     const cors = {
@@ -824,8 +827,8 @@ async function stubPayloadSettle(page: Page, status: number): Promise<unknown[]>
     posts.push(route.request().postDataJSON());
     await route.fulfill({
       status,
-      headers: { ...cors, 'content-type': status === 200 ? 'application/json' : 'text/plain' },
-      body: status === 200 ? JSON.stringify({ aboard: false }) : 'the robot has work under way or held',
+      headers: { ...cors, 'content-type': 'application/json' },
+      body: JSON.stringify(status === 200 ? { aboard: false } : { error: 'busy', reason_code: reason }),
     });
   });
   return posts;
@@ -870,6 +873,34 @@ test('monitor - a payload mismatch shows memory and sensor, and a refused settle
   expect(posts).toEqual([{ aboard: false }]);
 });
 
+// The held list is polled and may be behind the fleet: a refusal follows the work the fleet names.
+test('monitor - a refused settlement points to the hold the fleet names, ahead of the held list', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  await stubPayloadSettle(page, 409, 'held');
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [{ ...READY_ROBOT, ...INSIDE_SITE, payload_aboard: true, load: false }],
+      alarms: [PAYLOAD_MISSING_ALARM],
+    }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  await page.locator('[data-popup-payload="missing"] [data-payload-confirm="empty"]').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: ko.payload.confirm }).click();
+
+  await expect(dialog.locator('[data-payload-busy]')).toHaveText(ko.payload.busyHeld);
+  await expect(dialog.getByRole('button', { name: ko.payload.goHeld })).toBeVisible();
+});
+
 test('monitor - a laden robot without a sensor is marked, and confirming the same side only records it', async ({
   page,
   request,
@@ -899,6 +930,20 @@ test('monitor - a laden robot without a sensor is marked, and confirming the sam
   expect(posts).toEqual([{ aboard: true }]);
 
   // The popup's head, where its close button is, was panned into view with the rest of it.
+  await page.getByRole('button', { name: ko.popup.close }).click();
+  await expect(section).toHaveCount(0);
+
+  // A person fits the map to the site again; the same robot shown again is a new popup and pans
+  // into view again.
+  await page.getByRole('button', { name: ko.map.fit }).click();
+  await page.locator('[data-chip="robot"]').click();
+  await row.click();
+  await expect(section).toBeVisible();
+  const viewport = (await page.locator('.ol-viewport').first().boundingBox())!;
+  await expect(async () => {
+    const head = (await page.getByRole('button', { name: ko.popup.close }).boundingBox())!;
+    expect(head.y).toBeGreaterThanOrEqual(viewport.y);
+  }).toPass();
   await page.getByRole('button', { name: ko.popup.close }).click();
   await expect(section).toHaveCount(0);
 });

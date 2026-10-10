@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { Info as InfoIcon } from '../../components/icons';
 import { fs } from '../../theme/tokens';
-import type { RobotPayload } from './payloadMemory';
+import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 
 export interface PayloadSettleDialogProps {
   /** Display name of the robot. */
@@ -13,9 +13,12 @@ export interface PayloadSettleDialogProps {
   payload: RobotPayload;
   /** What the person says is aboard. */
   aboard: boolean;
-  /** Whether the robot has a held mission: a refusal then sends the person to the held list. */
+  /**
+   * Whether the console's held list names the robot. Only a refusal that does not say which work it
+   * is falls back on it: the list is polled and may be behind the fleet.
+   */
   held: boolean;
-  onSettle: (aboard: boolean) => Promise<'settled' | 'busy'>;
+  onSettle: (aboard: boolean) => Promise<PayloadSettleResult>;
   onOpenHeld: () => void;
   onOpenOrders: () => void;
   onClose: () => void;
@@ -27,7 +30,7 @@ export interface PayloadSettleDialogProps {
  *
  * The same side as the memory is a confirmation too: someone on site saying "I looked" is worth a
  * record. A refusal (409) is not a failure: the robot has work under way or held, whose own evidence
- * says where its payload is, so the dialog turns into directions to that work.
+ * says where its payload is, so the dialog turns into directions to that work, the one the fleet named.
  */
 export default function PayloadSettleDialog({
   robot,
@@ -41,12 +44,14 @@ export default function PayloadSettleDialog({
 }: PayloadSettleDialogProps) {
   const { t } = useTranslation('fleet');
   const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState(false);
+  /** The work a refusal points to; `null` until one. */
+  const [refused, setRefused] = useState<'held' | 'work' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const word = (v: boolean) => t(v ? 'payload.aboard' : 'payload.empty');
   const title = t(aboard ? 'payload.confirmAboardTitle' : 'payload.confirmEmptyTitle');
 
   if (refused) {
+    const toHeld = refused === 'held';
     return (
       <FormDialogFrame
         open
@@ -56,15 +61,15 @@ export default function PayloadSettleDialog({
         onSubmit={(e) => {
           e.preventDefault();
           onClose();
-          if (held) onOpenHeld();
+          if (toHeld) onOpenHeld();
           else onOpenOrders();
         }}
         onClose={onClose}
         cancelLabel={t('payload.close')}
-        submitLabel={t(held ? 'payload.goHeld' : 'payload.goOrders')}
+        submitLabel={t(toHeld ? 'payload.goHeld' : 'payload.goOrders')}
       >
         <Alert severity="info" icon={<InfoIcon fontSize="inherit" />} data-payload-busy>
-          {t(held ? 'payload.busyHeld' : 'payload.busyWork')}
+          {t(toHeld ? 'payload.busyHeld' : 'payload.busyWork')}
         </Alert>
       </FormDialogFrame>
     );
@@ -94,7 +99,11 @@ export default function PayloadSettleDialog({
         setBusy(true);
         setError(null);
         onSettle(aboard)
-          .then((result) => (result === 'busy' ? setRefused(true) : onClose()))
+          .then((result) => {
+            if (result === 'settled') onClose();
+            else if (result === 'refused') setRefused(held ? 'held' : 'work');
+            else setRefused(result === 'held' ? 'held' : 'work');
+          })
           .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
           .finally(() => setBusy(false));
       }}

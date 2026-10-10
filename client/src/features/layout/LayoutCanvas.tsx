@@ -324,9 +324,10 @@ export interface LayoutCanvasProps {
   /** Site coordinate the popup attaches to. `null` hides it. */
   popupAt?: number[] | null;
   /**
-   * What the popup shows. When it changes the map pans once so the whole popup is in view: a popup
-   * taller than half the map clips off its edge whichever side it attaches to. Only on a change, so
-   * a moving target never pulls the view back from where a person panned it.
+   * What the popup shows. When it changes, or the popup opens again, the map pans once so the whole
+   * popup is in view: a popup taller than half the map clips off its edge whichever side it
+   * attaches to. Only then, so a moving target never pulls the view back from where a person panned
+   * it.
    */
   popupKey?: string | null;
 }
@@ -1419,6 +1420,8 @@ export default function LayoutCanvas({
     if (!overlay) return;
     if (!popupAt) {
       overlay.setPosition(undefined);
+      // Shown again later, even for the same target, it is a new popup and pans again.
+      pannedForRef.current = null;
       return;
     }
     const pixel = map?.getPixelFromCoordinate(popupAt);

@@ -1,3 +1,4 @@
+import type { components } from '../../api/generatedFleet';
 import type { AlarmLive, Robot } from './fleetTypes';
 import { FleetRequestError, fleetRequest as send } from './fleetRest';
 
@@ -57,17 +58,37 @@ export function payloadMark(payload: RobotPayload | null): 'laden' | 'mismatch' 
 }
 
 /**
+ * How a person's settlement ended. A refusal names the robot's work that says where its payload is,
+ * so the person settles it there: `held` = a held mission, settled on the hold · `under_way` = work
+ * under way · `refused` = a fleet that does not say which.
+ */
+export type PayloadSettleResult = 'settled' | 'held' | 'under_way' | 'refused';
+
+type PayloadSettleRefused = components['schemas']['PayloadSettleRefused'];
+
+/** Which work a 409 body names; an older fleet answers in plain text and names none. */
+function refusalOf(body: string): PayloadSettleResult {
+  try {
+    const { reason_code: code } = JSON.parse(body) as Partial<PayloadSettleRefused>;
+    if (code === 'held' || code === 'under_way') return code;
+  } catch {
+    // Plain text: no reason to read.
+  }
+  return 'refused';
+}
+
+/**
  * A person says whether a payload is aboard `robotId`; recorded with who did it.
  *
- * @returns `busy` when the robot has work under way or held: that work says where its payload is,
- *   so the person settles it there.
+ * @returns `settled`, or the refusal the fleet answered when the robot's own work says where its
+ *   payload is.
  * @throws `Error` with the server's reason for anything else (404 = the fleet holds no such robot).
  */
 export async function settleRobotPayload(
   robotId: string,
   aboard: boolean,
   token: string,
-): Promise<'settled' | 'busy'> {
+): Promise<PayloadSettleResult> {
   try {
     await send(`/robots/${encodeURIComponent(robotId)}/payload`, token, {
       method: 'POST',
@@ -76,7 +97,7 @@ export async function settleRobotPayload(
     });
     return 'settled';
   } catch (err) {
-    if (err instanceof FleetRequestError && err.status === 409) return 'busy';
+    if (err instanceof FleetRequestError && err.status === 409) return refusalOf(err.message);
     throw err;
   }
 }

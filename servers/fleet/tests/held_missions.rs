@@ -13,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+use probe_fleet_server::fleet_core::PayloadBusy;
 use probe_fleet_server::payload_hold::{EndReason, HoldError, PayloadPlace, Settlement};
 use probe_fleet_server::runtime::{HeldAct, SettlePayloadError};
 use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ServerCommand, ws_router};
@@ -212,7 +213,7 @@ fn payload_answer(robot_id: Uuid, failed: Uuid, robot: Uuid) -> Result<(), Settl
     if robot_id == robot {
         Ok(())
     } else if robot_id == failed {
-        Err(SettlePayloadError::Busy)
+        Err(SettlePayloadError::Busy(PayloadBusy::UnderWay))
     } else {
         Err(SettlePayloadError::UnknownRobot)
     }
@@ -382,8 +383,10 @@ async fn a_person_settles_the_payload_aboard_a_robot() {
     assert_eq!(json["aboard"], false);
 
     let busy = format!("/robots/{}/payload", known.failed);
-    let (status, _) = call(port, "POST", &busy, r#"{"aboard":true}"#, Some(&token)).await;
+    let (status, body) = call(port, "POST", &busy, r#"{"aboard":true}"#, Some(&token)).await;
     assert_eq!(status, 409);
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json["reason_code"], "under_way", "{body}");
     let stranger = format!("/robots/{}/payload", Uuid::new_v4());
     let (status, _) = call(port, "POST", &stranger, r#"{"aboard":true}"#, Some(&token)).await;
     assert_eq!(status, 404);

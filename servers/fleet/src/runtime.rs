@@ -498,8 +498,8 @@ pub enum SettlePayloadError {
     UnknownRobot,
     /// The robot has work under way or held, whose own evidence says where its
     /// payload is.
-    #[error("the robot has work under way or held; settle that work instead")]
-    Busy,
+    #[error("{0}")]
+    Busy(crate::fleet_core::PayloadBusy),
 }
 
 /// A person's act on a held mission, as the runtime carried it out: what it
@@ -1395,7 +1395,7 @@ impl FleetRuntime {
         }
         self.core
             .settle_payload(robot, aboard)
-            .map_err(|_| SettlePayloadError::Busy)
+            .map_err(SettlePayloadError::Busy)
     }
 
     /// Settle a held mission the way a person found it. Returns where the

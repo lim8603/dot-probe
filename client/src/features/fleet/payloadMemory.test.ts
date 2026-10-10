@@ -74,9 +74,15 @@ describe('settleRobotPayload', () => {
   });
 
   // A refusal is the normal way to the robot's own work, not a failure.
-  it('answers busy on 409', async () => {
+  it.each(['held', 'under_way'])('answers the work a 409 names: %s', async (code) => {
+    const body = JSON.stringify({ error: 'busy', reason_code: code });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => body }));
+    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe(code);
+  });
+
+  it('answers refused on a 409 that names no work', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text: async () => 'busy' }));
-    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('busy');
+    await expect(settleRobotPayload('r1', true, 'tok')).resolves.toBe('refused');
   });
 
   it('throws the server reason on anything else', async () => {
