@@ -90,6 +90,7 @@
 | 55 | rumqtt(conduit MQTT) 배선 함정 | INT-004 | MS-005 | rumqttc 는 `default-features=false` + `use-rustls-no-provider`(기본은 aws-lc 강제 · ring 일원화 ADR-041) · rumqttd 의 mTLS 는 `verify-client-cert` 기능 뒤(안 켜면 무집행 — 무인증서 거부 테스트로만 잡힌다) · 서버 설정은 파일 경로 + ring 기본 provider 설치 필요 · `validate-tenant-prefix` = 인증서 Organization 이 테넌트 · 로컬 링크는 `start` 전에(테넌트 없음 = 전체 토픽) · 링크 버퍼가 차면 `ready()` 전까지 멈춤 · 재구독은 retained 를 다시 안 준다 · TLS 파일은 연결마다 읽는다. 앱 레벨 ack 은 ack 토픽 + `task_id` 상관. | ADR-052 · ADR-053 Am.1 · #163 · #233 | 2026-09-30 |
 | 56 | 드리프트 가드 스캐너는 fail-closed | 전 Intent | 전 Milestone | 목록 · 형식을 훑어 어긋남을 잡는 가드는 인식 못 하는 형식을 만나면 실패해야 한다 — 조용히 건너뛰면 실패보다 나쁘다(가드가 있다는 믿음만 남는다). | #116 | 2026-07 |
 | 57 | 회고 리포트 재현법 | 전 Intent | 전 Milestone | `06_evolution/ai_defect_retrospective_2026-08-11*` · `code_comment_growth_2026-08-11*`(KO/EN · md + html). 결함 = 세션 로그를 구간별 서브에이전트 병렬 추출(유형 × 원인 코드) → 파이썬 집계 · 주석 = 주차별 커밋 스냅샷에서 `git cat-file --batch` 로 주석 전용 줄. 차트는 인라인 SVG · 렌더 확인은 `msedge --headless=new --screenshot`. 합계 · 부제 숫자는 스크립트로 검산 후 게재. | #152 | 2026-08-11 |
+| 58 | systemd `OOMPolicy=stop` 은 유닛 전체를 멈춘다 | INT-003, INT-006 | MS-008 | 커널이 유닛(cgroup) 안의 프로세스 하나를 OOM 으로 정리하면 systemd 기본 `OOMPolicy=stop` 이 **유닛 전체**를 멈춘다 → 자식을 자기 cgroup 에 띄우는 감독자(에이전트)의 유닛은 `OOMPolicy=continue` + `OOMScoreAdjust=-900` + `ManagedOOMPreference=omit`. 자식의 `oom_score_adj` 는 부모 값을 물려받으므로 보통 자식에는 0 을 명시해 쓴다. 0 아래로 내리기 = `CAP_SYS_RESOURCE`. 드릴 = `systemd-run --scope -p MemoryMax=… -p OOMPolicy=continue`. | #280 TASK-195 P9 · ADR-048 Am.7 | 2026-10-10 |
 
 ---
 
