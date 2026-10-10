@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#274)** — Master 「권고대로, 구현순서도 TASK로 등록해서 진행」 · 결정 = ADR-079 Amendment 8(정본) · S1 – S4 Done · 다음 = S5(문서) |
+| 상태 | **Done (#274)** — Master 「권고대로, 구현순서도 TASK로 등록해서 진행」 · 결정 = ADR-079 Amendment 8(정본) · S1 – S5 Done · 남김 = TASK-203 S2 의 나머지 투입 판정 항목 |
 | 담당 | Forge + Sage · 로봇 쪽 검토 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 |
@@ -132,7 +132,8 @@ flowchart TD
 - TASK-203 S2 의 투입 판정 항목에 「작업을 막는 알람 · 일시정지 · 실행 축」을 더한다 → 배정 가드 + 사유.
 - 콘솔: `fleet_dispatch_refused` 사유 코드의 화면 문구(로캘 셋).
 
-### S5. 문서
+### S5. 문서 — ✅ Done (#274)
+- 결과: ADR-079 Amendment 8(D8-1 · D8-2 · D8-5 문구는 구현에서 정한 세부까지) · ADR-055 범위 정정 · 레지스트리 둘. 로봇 쪽 검토는 Pulse 전달(이번 수정 묶음 뒤 한 번에 — Master #274).
 - ADR-079 Amendment 8(§2) · ADR-055 불변식과의 관계 확인 · 로봇 쪽 문서(Pulse 검토).
 
 ## 5. 범위 밖 · 확인할 것
