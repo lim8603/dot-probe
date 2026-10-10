@@ -156,6 +156,10 @@ def main():
     print()
     for key in ("cpu", "board", "bios", "kernel", "phase length", "drive server", "model"):
         print(f"- {key}: {platform.get(key, 'unknown')}")
+    log = out / "robot-load" / "robot-serve.log"
+    realtime = next((line.split("robot_serve: ", 1)[-1] for line in log.read_text().splitlines()
+                     if "realtime:" in line), None) if log.exists() else None
+    print(f"- drive server {realtime or 'realtime: not in its log'}")
     trace = out / "trace-skipped.txt"
     if trace.exists():
         print(f"- {trace.read_text().strip()}")

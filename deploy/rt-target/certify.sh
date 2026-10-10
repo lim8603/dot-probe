@@ -52,7 +52,8 @@ dmi() { cat "/sys/class/dmi/id/$1" 2> /dev/null || echo unknown; }
 {
   echo "mode: $([[ -n $QUICK ]] && echo installation check || echo platform certification)"
   echo "phase length: $DUR"
-  echo "cpu: $(lscpu | sed -n 's/^Model name: *//p' | head -1)"
+  # /proc/cpuinfo rather than lscpu, whose labels follow the locale.
+  echo "cpu: $(sed -n 's/^model name[[:space:]]*: *//p' /proc/cpuinfo | head -1)"
   echo "board: $(dmi board_vendor) $(dmi board_name)"
   echo "bios: $(dmi bios_vendor) $(dmi bios_version) ($(dmi bios_date))"
   echo "kernel: $(uname -r)"
@@ -106,7 +107,9 @@ serve() {
   PROBE_TICK_REPORT="$dir/ticks.json" ROBOT_PEER_ADDR="127.0.0.1:$port" \
     "$ROBOT_SERVE" "$MODEL" > "$dir/robot-serve.log" 2>&1 &
   local robot=$!
-  # Start-up (devices connecting, real time taking hold) is not the steady state.
+  # The CPU times start once devices have connected and real time has taken hold;
+  # the tick report counts from the first tick, start-up included, so its maxima
+  # are no kinder than the steady state's.
   sleep 10
   kill -0 "$robot" 2> /dev/null || { echo "$name: robot-serve exited, see $dir/robot-serve.log" >&2; exit 1; }
   cpu_times > "$dir/cpu.before"
