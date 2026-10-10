@@ -143,6 +143,11 @@ fn runtime(speed: f64) -> FleetRuntime {
 
 /// The three-node line with one stub robot of `caps` at `x`.
 fn runtime_with(speed: f64, caps: Capabilities, x: f64) -> FleetRuntime {
+    runtime_of(Uuid::new_v4(), speed, caps, x)
+}
+
+/// The three-node line with the stub robot `robot` of `caps` at `x`.
+fn runtime_of(robot: Uuid, speed: f64, caps: Capabilities, x: f64) -> FleetRuntime {
     let graph = RouteGraph::from_nodes_and_links(
         vec![node("A", 0.0), node("M", 10.0), node("B", 20.0)],
         &[link("AM", "A", "M"), link("MB", "M", "B")].concat(),
@@ -158,7 +163,7 @@ fn runtime_with(speed: f64, caps: Capabilities, x: f64) -> FleetRuntime {
         Box::new(BasicTrafficManager::new()),
     )
     .with_world(graph, zones);
-    let cfg = StubAdapterConfig::new(Uuid::new_v4(), caps, 7)
+    let cfg = StubAdapterConfig::new(robot, caps, 7)
         .with_position(x, 0.0, 0.0)
         .with_max_velocity(speed);
     rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(cfg))));
@@ -1102,6 +1107,158 @@ async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
     .unwrap();
     assert_eq!(sub.as_deref(), Some("person-1"));
     assert_eq!(order, None);
+}
+
+/// Turns `order_id`'s mission into a hold on its robot and writes that robot
+/// laden, as a fleet that held it would have left the ledger. Returns the
+/// mission and the robot.
+async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
+    use probe_fleet_server::order::CancelKind;
+    use probe_fleet_server::payload_hold::{
+        EndReason, HeldOutcome, Hold, PayloadJudgement, PayloadPlace,
+    };
+
+    let (mission, robot): (String, String) = sqlx::query_as(
+        "SELECT key, value #>> '{}' FROM ledger.orders, jsonb_each(bindings->'missions') \
+          WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let (mission, robot) = (
+        Uuid::from_str(&mission).unwrap(),
+        Uuid::from_str(&robot).unwrap(),
+    );
+    let hold = Hold {
+        robot,
+        cause: EndReason::UpstreamCancel,
+        judgement: PayloadJudgement::Present,
+        place: PayloadPlace::OnRobot { robot },
+        outcome: HeldOutcome::Cancelled {
+            stage: CancelKind::InFlight,
+        },
+        since_ms: 0,
+        resumable: false,
+    };
+    sqlx::query("UPDATE ledger.orders SET bindings = jsonb_set(bindings, '{holds}', $2) WHERE order_id = $1")
+        .bind(order_id)
+        .bind(serde_json::json!({ mission.to_string(): hold }))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO ledger.robot_payload (robot_id, aboard, order_id) VALUES ($1, true, $2)",
+    )
+    .bind(robot)
+    .bind(order_id)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    (mission, robot)
+}
+
+/// A person saying a robot carries a payload, taken in between the same two
+/// ticks as the settlement of the hold that left it empty, is the ledger's last
+/// word on that robot: a restart reads back what the fleet remembers.
+#[tokio::test]
+async fn a_person_settling_a_payload_after_a_hold_is_the_ledgers_last_word() {
+    use probe_fleet_server::payload_hold::Settlement;
+    use probe_fleet_server::serve::{ActRecord, ServerCommand};
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let left = fleet_a_goes_away(&pool, &ledger).await;
+    let order_id = left.under_way_id;
+
+    let (mission, robot) = hold_on_a_laden_robot(&pool, order_id).await;
+
+    let mut host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let mut rt = runtime_of(robot, 8.0, caps, 0.0);
+    rt.set_host(Box::new(port));
+    ledger_restore::restore_at_boot(&ledger, &mut rt, &mut host)
+        .await
+        .expect("restore");
+    assert!(
+        rt.held().values().any(|h| h.robot == robot),
+        "the robot is held"
+    );
+
+    // The loop takes its commands only after its first sleep, and this test's
+    // runtime runs one task at a time: both land between the same two ticks.
+    let handle = spawn_fleet_loop(
+        rt,
+        Duration::from_millis(50),
+        None,
+        None,
+        None,
+        Some(outbox),
+    );
+    let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+    let (payload_tx, payload_rx) = tokio::sync::oneshot::channel();
+    let (done, recorded) = tokio::sync::oneshot::channel();
+    handle
+        .commands
+        .try_send(ServerCommand::SettleHeld {
+            mission_id: mission,
+            settlement: Settlement::ReturnedToOrigin,
+            record: None,
+            reply: held_tx,
+        })
+        .unwrap();
+    handle
+        .commands
+        .try_send(ServerCommand::SettlePayload {
+            robot_id: robot,
+            aboard: true,
+            record: Some(ActRecord {
+                actor: probe_fleet_server::ledger::Actor {
+                    sub: "person-1".to_owned(),
+                    role: "Operator".to_owned(),
+                },
+                done,
+            }),
+            reply: payload_tx,
+        })
+        .unwrap();
+    assert!(held_rx.await.unwrap().is_ok());
+    assert!(payload_rx.await.unwrap().is_ok());
+    tokio::time::timeout(WAIT, recorded)
+        .await
+        .expect("confirmed once committed")
+        .unwrap();
+    wait_for_row(
+        &pool,
+        "the hold's settlement to empty the robot",
+        "SELECT COALESCE(bool_or(NOT aboard), false) FROM ledger.robot_payload WHERE order_id = $1",
+        order_id,
+    )
+    .await;
+
+    let last: (bool, Option<String>) = sqlx::query_as(
+        "SELECT aboard, actor_sub FROM ledger.robot_payload \
+          WHERE robot_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(robot)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(last, (true, Some("person-1".to_owned())));
+    assert!(
+        Ledger::from_pool(pool.clone())
+            .laden_robots()
+            .await
+            .unwrap()
+            .contains(&robot)
+    );
+    drop(handle);
 }
 
 /// Two runs that died young in a row name the unfinished order both were

@@ -1078,6 +1078,9 @@ fn apply_settle_command(
             if done.is_ok()
                 && let (Some(outbox), Some(ActRecord { actor, done })) = (outbox, record)
             {
+                // Behind what the core marked before it, so the robot's last
+                // row is the memory the core now holds.
+                hand_over_payload_marks(outbox, runtime);
                 outbox.payload(crate::ledger_outbox::PayloadRow {
                     robot_id,
                     aboard,
@@ -3377,6 +3380,16 @@ fn offer_tick(
     outbox: &mut crate::ledger_outbox::OutboxHandle,
     runtime: &mut crate::runtime::FleetRuntime,
 ) {
+    hand_over_payload_marks(outbox, runtime);
+    outbox.offer(runtime.order_ledger_rows());
+}
+
+/// Hand the ledger writer the changes ending orders made to the robots'
+/// payload memory since the last call, oldest first.
+fn hand_over_payload_marks(
+    outbox: &mut crate::ledger_outbox::OutboxHandle,
+    runtime: &mut crate::runtime::FleetRuntime,
+) {
     for mark in runtime.take_payload_marks() {
         outbox.payload(crate::ledger_outbox::PayloadRow {
             robot_id: mark.robot,
@@ -3386,7 +3399,6 @@ fn offer_tick(
             done: None,
         });
     }
-    outbox.offer(runtime.order_ledger_rows());
 }
 
 /// CORS for the REST routes — the console is served from another origin (vite
