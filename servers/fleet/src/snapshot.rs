@@ -1,8 +1,9 @@
 //! The Fleet's digital-twin view of a robot. See ADR-015.
 
 use probe_fleet_interface::{
-    EmergencyStopRelease, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState,
-    RobotStateUpdated,
+    BUSY, EMERGENCY_STOP, EmergencyStopRelease, FAULT, INITIALIZING, NO_HANDOVER, NOT_AUTOMATIC,
+    ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
+    alarm_refusal,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -255,12 +256,16 @@ impl RobotSnapshot {
         self.mode.is_automatic() && !self.prev_mode.is_automatic()
     }
 
-    /// Whether this robot may be assigned work right now.
+    /// Whether this robot may be assigned work right now: no reason in
+    /// [`not_ready`](Self::not_ready).
     ///
-    /// **Three positive facts, no exception list**: the key is on automatic, the
-    /// robot reports nothing wrong, and its hands are free. Every other state simply
-    /// fails to qualify, so a variant added to either `#[non_exhaustive]` axis lands
-    /// on the safe side without anyone remembering to extend a filter.
+    /// **Positive facts, no exception list**: heard from, handed over, started up,
+    /// the key on automatic, no fault, hands free, and no alarm the robot says keeps
+    /// work away. Every other state simply fails to qualify, so a variant added to a
+    /// `#[non_exhaustive]` axis lands on the safe side without anyone remembering to
+    /// extend a filter. The robot judges the same at the moment work arrives and has
+    /// the last word; this keeps the fleet from sending what it would refuse (ADR-079
+    /// Amendment 8).
     ///
     /// The stakes are not convenience. ISO 3691-4 permits personnel detection to
     /// be **overridden in manual and maintenance modes**: a person may be
@@ -290,12 +295,83 @@ impl RobotSnapshot {
     /// in our state type.
     #[must_use]
     pub fn is_available(&self) -> bool {
-        !self.silent
-            && self.mode.is_automatic()
-            && self.fault.is_clear()
-            && self.current_task.is_none()
+        self.not_ready().is_none()
+    }
+
+    /// Why this robot takes no new work now, the first reason that applies; `None`
+    /// when it may. After the fleet's own reasons (silent, not handed over) the
+    /// order is the robot's: starting up, mode, fault, busy, alarm.
+    ///
+    /// A robot that never announced itself is not held to the handover, and one
+    /// that does not report a reason's input reads as it did before that input
+    /// existed: what it does not say is not judged.
+    #[must_use]
+    pub fn not_ready(&self) -> Option<NotReady> {
+        if self.silent {
+            return Some(NotReady::Silent);
+        }
+        if self.handover.announce.is_some() && !self.handover.handed_over() {
+            return Some(NotReady::NoHandover);
+        }
+        if self.run_state == RobotRunState::Initializing && self.reported {
+            return Some(NotReady::Initializing);
+        }
+        if !self.mode.is_automatic() {
+            return Some(NotReady::NotAutomatic);
+        }
+        if !self.fault.is_clear() {
+            return Some(NotReady::Fault(self.fault));
+        }
+        if self.current_task.is_some() {
+            return Some(NotReady::Busy);
+        }
+        self.reported_alarms
+            .iter()
+            .filter(|alarm| alarm.refuses_work())
+            .max_by_key(|alarm| alarm.grade)
+            .map(|alarm| NotReady::Alarm(alarm.code.clone()))
     }
 }
+
+/// Why the fleet gives a robot no new work. See [`RobotSnapshot::not_ready`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotReady {
+    /// Heard from before and quiet past the offline threshold.
+    Silent,
+    /// Announced itself but has not taken the handover of that boot.
+    NoHandover,
+    /// Still starting up.
+    Initializing,
+    /// Not under automatic control.
+    NotAutomatic,
+    /// The fault axis is set.
+    Fault(RobotFaultState),
+    /// Holds a task.
+    Busy,
+    /// An alarm the robot says keeps work away, by its code.
+    Alarm(String),
+}
+
+impl NotReady {
+    /// The reason code, the one the robot gives when it refuses work for the same
+    /// reason.
+    #[must_use]
+    pub fn code(&self) -> String {
+        match self {
+            Self::Silent => SILENT.to_owned(),
+            Self::NoHandover => NO_HANDOVER.to_owned(),
+            Self::Initializing => INITIALIZING.to_owned(),
+            Self::NotAutomatic => NOT_AUTOMATIC.to_owned(),
+            Self::Fault(RobotFaultState::EmergencyStop) => EMERGENCY_STOP.to_owned(),
+            Self::Fault(_) => FAULT.to_owned(),
+            Self::Busy => BUSY.to_owned(),
+            Self::Alarm(code) => alarm_refusal(code),
+        }
+    }
+}
+
+/// The reason code for a robot the fleet no longer hears from.
+pub const SILENT: &str = "silent";
 
 /// Map a robot's reported fault and battery to a Fleet health grade.
 ///
@@ -599,5 +675,89 @@ mod tests {
         snap.apply_state(&report);
         assert_eq!(snap.mode, RobotModeState::Manual);
         assert_eq!(snap.run_state, RobotRunState::Working);
+    }
+
+    fn alarm(grade: probe_fleet_interface::AlarmGrade, blocks_work: Option<bool>) -> ReportedAlarm {
+        ReportedAlarm {
+            code: format!("{grade:?}_CODE"),
+            grade,
+            message: String::new(),
+            recovery: probe_fleet_interface::AlarmRecovery::Auto,
+            blocks_work,
+        }
+    }
+
+    /// The fleet holds back what the robot would refuse, for the same reason and
+    /// under the same code.
+    #[test]
+    fn work_waits_for_what_the_robot_would_refuse_it_for() {
+        use probe_fleet_interface::AlarmGrade;
+
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        snap.apply_state(&state(RobotRunState::Initializing, 0.9));
+        assert_eq!(snap.not_ready(), Some(NotReady::Initializing));
+        assert_eq!(snap.not_ready().unwrap().code(), INITIALIZING);
+
+        let mut slowed = state(RobotRunState::Idle, 0.9);
+        slowed.alarms = vec![
+            alarm(AlarmGrade::Caution, None),
+            alarm(AlarmGrade::Warning, None),
+        ];
+        snap.apply_state(&slowed);
+        assert!(snap.is_available(), "caution and warning let work in");
+
+        let mut paused = slowed.clone();
+        paused.alarms.push(alarm(AlarmGrade::Danger, None));
+        snap.apply_state(&paused);
+        assert_eq!(
+            snap.not_ready(),
+            Some(NotReady::Alarm("Danger_CODE".into()))
+        );
+        assert_eq!(snap.not_ready().unwrap().code(), "alarm:Danger_CODE");
+
+        let mut its_word = slowed.clone();
+        its_word.alarms = vec![
+            alarm(AlarmGrade::Danger, Some(false)),
+            alarm(AlarmGrade::Warning, Some(true)),
+        ];
+        snap.apply_state(&its_word);
+        assert_eq!(
+            snap.not_ready(),
+            Some(NotReady::Alarm("Warning_CODE".into())),
+            "the robot's own table wins over the grade"
+        );
+    }
+
+    /// A robot that announced itself takes work only once it took the handover of
+    /// that boot; one that never announces is not held to it.
+    #[test]
+    fn an_announced_robot_waits_for_its_handover() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        snap.apply_state(&state(RobotRunState::Idle, 0.9));
+        assert!(snap.is_available(), "never announced");
+
+        snap.handover.announce = Some(probe_fleet_interface::RobotAnnounce {
+            robot_id: snap.robot_id,
+            boot_id: "boot-1".into(),
+            software_version: String::new(),
+            contract_version: 2,
+            model: String::new(),
+            capabilities: Vec::new(),
+            announced_at_ms: 0,
+        });
+        assert_eq!(snap.not_ready(), Some(NotReady::NoHandover));
+        snap.handover.report.handover_boot_id = Some("boot-1".into());
+        assert!(snap.is_available());
+    }
+
+    #[test]
+    fn the_fleets_reasons_come_before_the_robots() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut report = state_in_mode(RobotModeState::Manual, 0.9);
+        report.run_state = RobotRunState::Initializing;
+        snap.apply_state(&report);
+        assert_eq!(snap.not_ready(), Some(NotReady::Initializing));
+        snap.silent = true;
+        assert_eq!(snap.not_ready(), Some(NotReady::Silent));
     }
 }

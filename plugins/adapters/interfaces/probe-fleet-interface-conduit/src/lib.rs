@@ -282,12 +282,12 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .filter_map(|s| Uuid::parse_str(s).ok())
         .collect();
     state.alarms = msg.alarms.iter().map(alarm_from_pb).collect();
-    // Derive the one-bit fault summary from the robot's own alarm report (ADR-054
-    // D5: `fault == Fault ⟺ active alarm ≥ 1`). This is not the fleet inventing a
-    // status — it completes the contract from what the robot reported, so a robot
-    // that reports an E-stop cannot read as "Ready" downstream. An Emergency-grade
-    // alarm is an emergency stop (released at the vehicle, or remotely when the
-    // recovery is automatic); any other active alarm is a plain fault.
+    // Derive the one-bit fault summary from the robot's own alarm report: an alarm
+    // that stops the robot sets it, so a robot that reports an E-stop cannot read as
+    // "Ready" downstream. An Emergency is an emergency stop (released at the
+    // vehicle, or remotely when the recovery is automatic), a Critical a fault.
+    // Below a stop the robot still runs, slowed or paused: it is not faulted, and
+    // whether it takes work is each alarm's own word (ADR-079 Amendment 8).
     if let Some(estop) = state
         .alarms
         .iter()
@@ -298,7 +298,7 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
             AlarmRecovery::Auto => EmergencyStopRelease::Remote,
             _ => EmergencyStopRelease::Manual,
         });
-    } else if !state.alarms.is_empty() {
+    } else if state.alarms.iter().any(|a| a.grade == AlarmGrade::Critical) {
         state.fault = RobotFaultState::Fault;
     }
     if let Some(run) = run_state_from_pb(msg.run_state) {
@@ -2393,6 +2393,30 @@ impl Reactor {
 mod tracer {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// Only an alarm that stops the robot faults it: below a stop the robot still
+    /// runs, slowed or paused.
+    #[test]
+    fn only_an_alarm_that_stops_the_robot_faults_it() {
+        let with = |grade: &str| {
+            from_pb_state(&pb::RobotState {
+                alarms: vec![pb::Alarm {
+                    code: "c".into(),
+                    grade: grade.into(),
+                    message: String::new(),
+                    recovery: "Manual".into(),
+                    blocks_work: None,
+                }],
+                ..Default::default()
+            })
+            .fault
+        };
+        for grade in ["Caution", "Warning", "Danger"] {
+            assert_eq!(with(grade), RobotFaultState::None, "{grade}");
+        }
+        assert_eq!(with("Critical"), RobotFaultState::Fault);
+        assert_eq!(with("Emergency"), RobotFaultState::EmergencyStop);
+    }
 
     /// The robot's run state and its word on which alarms keep work away reach the
     /// fleet; a robot that says neither reads as before, from its task and grades.

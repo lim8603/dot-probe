@@ -4145,8 +4145,11 @@ impl FleetCore {
     }
 
     /// Check each robot's report against the invariant the contract only
-    /// *declares* — `alarms` non-empty ⟺ `fault` ≠ `None` — and raise/clear a
-    /// `Control`-origin [`robot_state_mismatch`](MISMATCH_CODE). See ADR-055.
+    /// *declares* — an alarm that stops the robot (Emergency, Critical) ⟺ `fault` ≠
+    /// `None` — and raise/clear a `Control`-origin
+    /// [`robot_state_mismatch`](MISMATCH_CODE). Below a stop the robot still runs,
+    /// so a slowing or pausing alarm with no fault is consistent. See ADR-055 and
+    /// ADR-079 Amendment 8.
     ///
     /// A robot reading healthy while an emergency-stop alarm stands (or a fault
     /// with no alarm to explain it) is a contradiction the control plane must
@@ -4160,7 +4163,12 @@ impl FleetCore {
         let now_ms = self.clock.sim_time_ms();
         for input in inputs {
             let source = input.robot_id.to_string();
-            let has_alarms = !input.reported_alarms.is_empty();
+            let has_alarms = input.reported_alarms.iter().any(|a| {
+                matches!(
+                    a.grade,
+                    WireAlarmGrade::Emergency | WireAlarmGrade::Critical
+                )
+            });
             let has_fault = !input.reported_fault.is_clear();
             if has_alarms == has_fault {
                 // Report is self-consistent — retire any standing mismatch.
@@ -4174,7 +4182,7 @@ impl FleetCore {
             }
             let (detail, variant) = if has_alarms {
                 (
-                    "The robot reported no fault (fault=None) with active alarms — check it",
+                    "The robot reported no fault (fault=None) with an alarm that stops it — check it",
                     "alarms_without_fault",
                 )
             } else {
@@ -8563,6 +8571,22 @@ mod tests {
                 .active_alarms()
                 .any(|a| a.code.as_str() == MISMATCH_CODE),
             "the mismatch clears once the report agrees with itself"
+        );
+
+        // An alarm below a stop leaves the robot running, so no fault agrees with it.
+        let mut paused = input(robot, 0.0, 0.0, true);
+        paused.reported_alarms = vec![ReportedAlarm {
+            code: "LOCALIZATION_LOST".into(),
+            grade: WireAlarmGrade::Danger,
+            ..estop()
+        }];
+        paused.reported_fault = RobotFaultState::None;
+        core.begin_tick(&[paused]);
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == MISMATCH_CODE),
+            "a pausing alarm with no fault is consistent"
         );
     }
 
