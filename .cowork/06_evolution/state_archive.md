@@ -63,6 +63,9 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #277 | 2026-10-10 | **TASK-205 S2 – S4**(주문의 로봇 지정 · `DropWithoutRobot` · 기억 ↔ 감지 불일치 · 지정된 일도 투입 판정 · 짐 기억 원장 `0014` · 사람의 확인 REST · 재시작 복원) · 배정 결함(미션 첫 태스크) · TASK-206 · 207 등재 · Pulse merge 셋 · ADR-085 §#276 · ADR-035 Am.2 정정 · REQ-054 · 055 · 디자인 요청 37 | [#277 하베스트 이관분](#277-하베스트-이관분) | session_2026-10-10_004.md |
+| #278 | 2026-10-10 | (Pulse) C2b 가상 배터리 충전 · C4 충전 드릴 넷 · ADR-089 D5 로봇 쪽 · RT 스레드 틱 계측 · `certify.sh`(TASK-195 P8) — merge `6622e786` · `dd56cb14` · `4550685e` #277 | — | session_2026-10-10_005.md |
+| #276 | 2026-10-10 | (Pulse) P1 규약 방향 거절 · Critical 구분(재기동으로만) · D11 충전 순서 C1 – C3 · DOCKED 결함 · 로봇 쪽 짐 수락 판정 · 계획 요청 둘(→ TASK-206 · 207) — merge `6622e786` #277 | — | session_2026-10-10_003.md |
 | #275 | 2026-10-10 | **TASK-203 S2 투입 판정**(계약 판 · 레이아웃 · 시간 · 부착물 능력) · 리뷰 2026-10-10 001 R1 ~ R4 수정(링크 관통 구역 · 끝난 작업 사본 · A* 휴리스틱 · 도달 불가 첫 로봇) · Master 「단위동작을 열어 준다」 → **ADR-035 Amendment 2 · TASK-205 S1**(주문 사이 짐 기억 · 완료 보고 = 로봇 위 · 짐 든 로봇 = 지정 주문만 · 충전 대신 등급이 오르는 알람) | [#275 하베스트 이관분](#275-하베스트-이관분) | session_2026-10-10_002.md |
 | #274 | 2026-10-10 | #273 시험 수정 마무리(모의 설비 따라잡기 · 시험 포트 · 알람 대기) · **ADR-079 Amendment 8 작업 수락 판정 · TASK-204 Done**(로봇 판정 · 거절 사유 코드 · conduit `blocks_work` · `run_state` · 관제 `not_ready` · 정지 등급만 고장 · ADR-055 범위 정정) · 관제 MQTT 어댑터 루프 결함 · Pulse 통합본 | [#274 하베스트 이관분](#274-하베스트-이관분) | session_2026-10-10_001.md |
 | #273 | 2026-10-10 | **ADR-085 D11 충전 직접 경로 계약**(방향 없음 · `charging` · 충전 동작 · 표준 충전기 v2 0100) · 관제 합성 태스크 상태 보고 · 리뷰 005 R1 · Pulse 드릴 발견 F1 ~ F3(거절 사유 · 짐 위치 `load` · `PortDirectionMismatch`) · Pulse merge `e920a444` · 실패 시험 수정 미커밋 | [#273 하베스트 이관분](#273-하베스트-이관분) | session_2026-10-09_010.md |
@@ -5770,3 +5773,34 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 > 메인 #273: Pulse e2ca1980 merge = `e920a444`(충돌 없음 · 합친 트리 게이트 결과는 메인 세션 로그 #273). 드릴 발견 셋 커밋: F3 `a2ecf7ff`(관제가 로봇 `load` 를 읽어 태스크 없는 로봇의 「짐 있음」으로 대기를 「로봇에 있음」으로) · F1 `929ab667`(거절 사유가 코어로 · 재전송 1 s → 30 s · 10 s 넘으면 `fleet_dispatch_refused`) · F2 `d0bdb4ae`(입구 `PortDirectionMismatch`). **P1 에 쓸 함수가 develop 에 있다**: `probe_world::protocol::ProtocolBody::payload_ways()` → `.allows(to_robot)`(방향을 말하지 않는 본문 = 거르지 않음). 로봇은 `plan_for` 에서 이것으로 접점 노드 거절 — 관제 F1 이 그 거절을 받는다. 다음 Pulse = P1 → D11 충전 순서(R2 전제 · 충전 계약 `eb90df1a` · ADR-085 §#273 — 실행기의 `NoTransfer` · `Action` 거절을 걷는다).
 
 〔#273 미해결 둘 → #274 메인에서 해결〕 ① MQTT 주행 시험 = 초기화 중 수락이 원인 → 판정 계층(TASK-204 S2) ② 리눅스 `port_demo` = 모의 설비가 지나간 단계를 따라잡지 못함 → `dd9ba967`(RT PC 10/10). Pulse 몫 확인 항목 = 런타임이 Critical 도 고장 축을 `EmergencyStop` 으로 잠금(ADR-079 D3 의 구분과 어긋남 · 판정 결과는 같음).
+
+## #277 하베스트 이관분
+
+> #277 마감 때 `project_state.md` 에서 옮긴 원문(R1 — 최근 3 세션만 본문).
+
+### 핵심 필드 「상태」 셀 (#275)
+
+| 상태 | **Green — #275(2026-10-10)**: TASK-203 S2 투입 판정 `cc45c6b5` · 리뷰 2026-10-10 001 R1 ~ R4 (`ff475eb3` · `3746d1fe` · `abf039e2` · `be047cef`) · **ADR-035 Amendment 2 · TASK-205 S1**(`0c38630f` · `9e9104d4`) · 문서 `d3ea8c8b` · `becb7c9e` · `1045c773`. 게이트(`ff475eb3`) = Windows gates.py 전부(Solution 519 · 에이전트 169 · 관제 802) · 로봇 no-default clippy · 워크스페이스 3,526 / 0 · 클라이언트 vitest 439 · tsc + RT PC 리눅스 전부(같은 수 · 워크스페이스 0 실패). TASK-205 S1 뒤(`9e9104d4`) = 관제 스위트 807 / 0 · clippy 세 구성 · fmt · 변이 열(전체 게이트는 다음 코드 묶음과 함께) / #274 = [state_archive.md](state_archive.md) §#275 하베스트 이관분 · 세션 색인 |
+
+### 한 줄 상태 (#275)
+
+**Build Phase — #275(2026-10-10): TASK-203 S2 투입 판정(계약 판 · 레이아웃 · 시간 · 부착물 능력) · 리뷰 2026-10-10 001 네 건 수정 · Master 「단위동작을 열어 준다」 → ADR-035 Amendment 2(주문 사이의 짐 기억) · TASK-205 S1(짐 기억 · 완료 보고 = 로봇 위 · 짐 든 로봇 = 지정 주문만 · 충전 대신 등급이 오르는 알람). 다음 = TASK-205 S2(상위 로봇 지정 칸 · 놓기 주문의 지정 요구).**
+
+### 현재 작업 스트림 #273
+
+- **#273** — 브리핑 → 충전 ① + ②-a 착수 조사(`executor` 해석 = 「로봇이 규약을 실행하는 포트」 · Master 「권고대로」 · B109 ⓐ = 막지 않음) → 〔발견〕 상태 보고 로봇의 합성 태스크(충전 · 대기 이동) `67c0546b` → **충전 계약 `eb90df1a`**(방향 없음 = proto `NONE = 3` · 역할 `charging` · 동작 둘 · Solution 검증 넷 · 마이그레이션 0100 · 관제 직접 충전 · `Releasing` 감시 시한) → 〔실수〕 커밋 전 0100 이 공유 시험 DB 에 올라 Pulse Solution 스위트 막힘(메모리 기록) → 리뷰 005 R1 `6d018119` · R2 · R3 = Pulse → Pulse 드릴 발견 F3 `a2ecf7ff`(로봇 `load` 로 대기 짐 위치 · 〔정정〕 첫 설명 틀림) · F1 `929ab667`(거절 사유 · 재전송 간격 · `fleet_dispatch_refused`) · F2 `d0bdb4ae`(`payload_ways` · `PortDirectionMismatch`) → Pulse merge `e920a444` → 합친 게이트(Windows · RT PC gates.py 전부 통과 · 워크스페이스 실패 = 기존 결함) → 실패 시험 원인 조사 · 수정 중 마감(미커밋 · §다음 시작점 ①). 상세 = session_2026-10-09_010.md.
+
+### 다음 시작점 — #275 블록 · Pulse #276 수신 · Pulse 에 전할 말 (#275)
+
+**▶ 진행 (#277 · 2026-10-10)** — TASK-205 S2 ✅ `29aca2d7` · Pulse merge `6622e786`(`bc35220a`) · 합친 게이트 Windows · RT PC 전부 초록 · REQ-054 · Pulse merge `dd56cb14`(`8f4949c8` **ADR-089 D5 로봇 쪽** — 게이트는 S3 와 함께 · REQ-054 범위 `4235f118..8f4949c8` · 렌즈 ⑥ D5 두 자리). **관제 D5 를 만들 때** 로봇과 같은 판정 = `probe_robot::LegTuning::holds_heading`(로봇 모델 `[drive] kinematics` · 이재 면 · 다리 설정 `depart_rad` — 관제는 출생 신고로 모델을 안다 · ADR-088 D1). **다음** = TASK-205 S3(기억 ↔ 감지 불일치 — 로봇 쪽 짐 수락 판정 `63e9cbc7` 들어옴) · 메인 몫 ② – ⑥(아래 📥) · TASK-206 · 207 계획(TASK-205 뒤).
+
+**▶ 다음 (#275 · 2026-10-10)** — TASK-203 S2 ✅(`cc45c6b5` — 남음 = 시계 문턱 관제 옵션 `/config`) · 리뷰 2026-10-10 001 ✅(R1 ~ R4) · **ADR-035 Amendment 2 · TASK-205 S1 ✅**(`0c38630f` · `9e9104d4`). **다음** = ① **TASK-205 S2** — 상위 gRPC 주문 계약에 로봇 지정 칸(`SubmitOrderRequest` 에 지금 없음 · `robots` 칸은 SW 업데이트 잔재) · `HostOrder` 로 · `pinned_robot()` 이 함께 봄 · 놓기로 시작하는 주문은 지정 없으면 접수 거절(새 사유 · 로캘 셋) · order-sim · `interface_contract.md` → ② S3 기억 ↔ 감지 불일치(TASK-203 S2 짐 항목) → ③ S4 재시작 복원(원장) → ④ S5 문서 → 뒤 = TASK-203 시계 문턱 관제 옵션 · ②-b 편집기 동작 칸 · 도움말(B105) · ADR-089 D6 앞부분 · D5 · TASK-202 S4 이후 · TASK-201 S1(마이그레이션 **0101**) · ADR-085 D11 관제 중계 계약. **전체 게이트** = TASK-205 S1 뒤 아직(관제 스위트만) — S2 와 함께 한 번. CI = 11/1 정기.
+
+**📥 Pulse #276 → 메인 (확정 · #277 수신)** — Pulse 커밋 `4235f118..63e9cbc7`(develop `9acefa99` 위 · 미푸시 · 그 뒤 `85ff6aad` develop 합침 · #277 12:49 기준 RT 트리에 미커밋 5 파일 = Pulse 진행 중): P1 방향 거절 · Critical 구분(Critical 만 = Fault · 재기동으로만 해제 · 관제 어댑터가 고장으로 읽음) · D11 충전 순서(링크가 `charge` + 방향 없는 단계 수락 · 충전 중 취소 · 수동 전환 = 분리 절차 → `cancelled` · 로봇 안전 정책 = `charge_stopped` · 끌려감 = `PoseTolerance`/During 실패 · 접점 구간 = 안전 봉투 FULL_STOP) · DOCKED 결함 · **#275 ④ 로봇 쪽 짐 수락 판정**(적재 센서가 있는 로봇은 짐 든 채 받기 · 짐 없이 놓기 거절). 메인 파일 = conduit 모의 로봇 `port_work.rs` 가드 한 줄. **메인 몫** = ① merge(Pulse 트리가 깨끗해진 뒤) + 합친 게이트(S2 게이트와 한 번) ② ADR-085 「#276 보강」 + ADR-079 Am.7 한 줄(정본 `TASK-199_S10_D11_charger_direct.md` §3-4) ③ 관제가 `charge_stopped` 를 읽게 ④ 끌려감 전용 `HandshakeCause` 값 + 관제 알람 ⑤ 컨택터 없는 로봇을 관제가 미리 거를지 ⑥ 〔확인〕 `ChargeDisconnect` 문서 「goes on from this stage」(실행기 = Q3 대로 조기 중단 때 `COMPT` 단계로) ⑦ 리뷰 REQ(merge 뒤 · **범위 `4235f118..bc35220a`**(#278 확장) · 렌즈 = `clear_emergency_stop` 래치 복원 · 실행기 관문 순서와 앞질러 읽기 가드 · `WindDown` 시한 뒤 컨택터 뗌 · 끌려감 판정 1 s · 허용 오차 없으면 판정 안 함 · ⑤ `CircuitSupply::powered` 의 `try_lock` 넘겨받기 — 장치 스레드가 옛 충전기를 버리지 않는지). **Pulse #278 추가분**(`session_2026-10-10_005.md`): `c5b51db3` 문서 링크 · `34b1dcc3` C2b 가상 배터리 충전 · `bc35220a` C4 `robot-serve` 충전 드릴 넷 — 공유 크레이트 변경 없음 · Pulse 트리 깨끗(13:0x) → merge 요청. 계획 요청 둘 = **TASK-206 부팅 자가 검증 · TASK-207 로봇 누적 데이터**(#277 등재 · 계획 = TASK-205 뒤). TASK-205 S3 는 merge 뒤(로봇 쪽 짐 수락 판정과 맞춤).
+
+**📨 Pulse 에 전할 말 (#275)** — 메인 #275: ① 관제가 InitRobot `not_ready` 에 투입 불가 사유를 싣기 시작했다(`contract_unsupported` · `layout_mismatch` · `clock_off` — 전엔 늘 빈 목록 · 로봇 화면 · 로그에 쓸 수 있음) ② 계약 판 상수가 포트 `probe_fleet_interface::CONTRACT_VERSION` 으로 옮겼고 conduit 은 다시 내보낸다(로봇 코드 변경 불필요) · 관제는 `ACCEPTED_CONTRACTS`(2..=2) 밖이면 일을 주지 않는다 ③ 관제는 로봇 신고의 장착 능력 중 **부착물(`load_handling` · `payload_presence_detection` · `pio_rf` · `pio_ir`)만** 로스터와 대조한다(`capability::FITTED`) ④ **ADR-035 Amendment 2**: 받기로 끝난 주문의 짐을 관제가 로봇별로 기억하고 짐 든 로봇에는 지정 주문만 준다 — 로봇 쪽 수락 판정(짐을 든 채 받기 · 짐 없이 놓기를 거절할지)은 Pulse 몫으로 남겼다(지금 로봇은 짐 유무로 거절하지 않음).
+
+### AI 핸드오프 메모 #268
+
+- **#268 (2026-10-09)** — merge `ba1501fb` · `f1b82493`(Pulse) · 코드 `3d4c5945`(S2 앞부분) · `ff2b3025`(리뷰 003) · `11ccc763`(시험 격리) · 기록 `f6516f94` · `ebace98e` · `a0d720e9` · 리뷰 반입 `fb919158`. **미푸시**(마감 커밋까지 — 푸시 · CI 여부는 Master 에게 묻는 중). RT PC 리눅스 게이트 = `/data/build/gate-run.sh`(worktree `/data/build/gate` · 브랜치 `gate/develop` 을 밀어 넣고 분리 체크아웃 · `CARGO_TARGET_DIR=/data/build/gate-target` · 데이터 계층 compose 가 RT PC 에 떠 있음). Windows Docker Desktop 이 마감 무렵 꺼져 있었다(다음 세션 시작 때 `docker info`).
+
