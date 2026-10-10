@@ -105,9 +105,10 @@ const ENDED_TASK_SEED: i64 = 4096;
 
 /// Read everything a restore brings back and shape it for
 /// [`FleetCore::restore`](crate::FleetCore::restore): every unfinished order,
-/// the withdrawals `host_system` asked for that no tick carried out, and the
-/// tasks of orders that ended lately. Both restore paths read through here, so
-/// neither brings back less than the other.
+/// the withdrawals `host_system` asked for that no tick carried out, the
+/// tasks of orders that ended lately, and the robots left carrying a payload.
+/// Both restore paths read through here, so neither brings back less than the
+/// other.
 ///
 /// # Errors
 ///
@@ -142,6 +143,7 @@ pub async fn load(
     snapshot.ended_tasks = ledger
         .recently_ended_tasks(ENDED_TASK_WINDOW, ENDED_TASK_SEED)
         .await?;
+    snapshot.laden = ledger.laden_robots().await?;
     Ok((snapshot, unreadable))
 }
 

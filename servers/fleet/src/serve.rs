@@ -241,6 +241,17 @@ pub enum ServerCommand {
             Result<HeldAct<crate::payload_hold::PayloadPlace>, crate::payload_hold::HoldError>,
         >,
     },
+    /// A person says whether a robot carries a payload (ADR-035 Amendment 2).
+    SettlePayload {
+        /// The robot.
+        robot_id: Uuid,
+        /// Whether a payload is aboard.
+        aboard: bool,
+        /// Who acts, when this fleet keeps a ledger.
+        record: Option<ActRecord>,
+        /// Done, or why not.
+        reply: oneshot::Sender<Result<(), crate::runtime::SettlePayloadError>>,
+    },
     /// Settle by hand an order the ledger kept but this fleet cannot read.
     SettleUnreadable {
         /// Its order id.
@@ -511,7 +522,7 @@ pub fn spawn_fleet_loop(
                         runtime.begin_closing();
                         publish_status(&runtime);
                         if let Some(outbox) = &mut outbox {
-                            outbox.offer(runtime.order_ledger_rows());
+                            offer_tick(outbox, &mut runtime);
                         }
                         closed_reply = Some(reply);
                         break 'run;
@@ -534,7 +545,7 @@ pub fn spawn_fleet_loop(
             // Paused: keep serving commands/fanout but freeze sim ticking.
             if runtime.is_paused() {
                 if let Some(outbox) = &mut outbox {
-                    outbox.offer(runtime.order_ledger_rows());
+                    offer_tick(outbox, &mut runtime);
                 }
                 continue;
             }
@@ -543,8 +554,10 @@ pub fn spawn_fleet_loop(
             for _ in 1..ticks {
                 report = runtime.tick_gated(outbox.as_mut()).await;
             }
-            if let Some(outbox) = &mut outbox {
-                outbox.offer(runtime.order_ledger_rows());
+            match &mut outbox {
+                Some(outbox) => offer_tick(outbox, &mut runtime),
+                // No ledger: the payload memory lives in the core alone.
+                None => drop(runtime.take_payload_marks()),
             }
             publish_status(&runtime);
 
@@ -999,6 +1012,18 @@ async fn apply_hold_command(
             }
             let _ = reply.send(done);
         }
+        _ => {}
+    }
+}
+
+/// A person settling where a payload is: on a held mission, on an order this
+/// fleet cannot read, or aboard a robot between orders.
+fn apply_settle_command(
+    runtime: &mut FleetRuntime,
+    command: ServerCommand,
+    outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
+) {
+    match command {
         ServerCommand::SettleHeld {
             mission_id,
             settlement,
@@ -1039,6 +1064,26 @@ async fn apply_hold_command(
                         "cause": "unreadable_record"
                     }),
                 );
+            }
+            let _ = reply.send(done);
+        }
+        ServerCommand::SettlePayload {
+            robot_id,
+            aboard,
+            record,
+            reply,
+        } => {
+            let done = runtime.settle_payload(robot_id, aboard);
+            if done.is_ok()
+                && let (Some(outbox), Some(ActRecord { actor, done })) = (outbox, record)
+            {
+                outbox.payload(crate::ledger_outbox::PayloadRow {
+                    robot_id,
+                    aboard,
+                    order_id: None,
+                    actor: Some(actor),
+                    done: Some(done),
+                });
             }
             let _ = reply.send(done);
         }
@@ -1223,10 +1268,13 @@ async fn apply_command(
         command @ (ServerCommand::HeldMissions { .. }
         | ServerCommand::ResumeHeld { .. }
         | ServerCommand::RedirectHeld { .. }
-        | ServerCommand::SettleHeld { .. }
-        | ServerCommand::SettleUnreadable { .. }
         | ServerCommand::SetSitePolicy { .. }) => {
             apply_hold_command(runtime, command, outbox).await;
+        }
+        command @ (ServerCommand::SettleHeld { .. }
+        | ServerCommand::SettleUnreadable { .. }
+        | ServerCommand::SettlePayload { .. }) => {
+            apply_settle_command(runtime, command, outbox);
         }
         ServerCommand::UnconnectedChannels { reply } => {
             let _ = reply.send(runtime.unconnected_channels());
@@ -3231,6 +3279,10 @@ pub fn ws_router(
             post(settle_held_handler).options(orders_preflight),
         )
         .route(
+            "/robots/{id}/payload",
+            post(settle_payload_handler).options(orders_preflight),
+        )
+        .route(
             "/missions/{id}/redirect",
             post(redirect_held_handler).options(orders_preflight),
         )
@@ -3316,6 +3368,24 @@ async fn estop_release_handler(State(state): State<WsState>, headers: HeaderMap)
         }
         Err(e) => with_cors((StatusCode::CONFLICT, e.to_string()).into_response()),
     }
+}
+
+/// Hand the ledger what the commands and ticks since the last offer changed:
+/// the robots' payload memory, then the order rows, which mark the tick's end.
+fn offer_tick(
+    outbox: &mut crate::ledger_outbox::OutboxHandle,
+    runtime: &mut crate::runtime::FleetRuntime,
+) {
+    for mark in runtime.take_payload_marks() {
+        outbox.payload(crate::ledger_outbox::PayloadRow {
+            robot_id: mark.robot,
+            aboard: mark.aboard,
+            order_id: Some(mark.order),
+            actor: None,
+            done: None,
+        });
+    }
+    outbox.offer(runtime.order_ledger_rows());
 }
 
 /// CORS for the REST routes — the console is served from another origin (vite
@@ -3663,6 +3733,66 @@ async fn settle_held_handler(
                 .into_response(),
         ),
         Ok(Err(e)) => hold_refusal(e),
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
+/// `POST /robots/{id}/payload` — a person says whether a payload is aboard
+/// the robot: for a robot with no load sensor, the only way the fleet forgets
+/// one, and for one whose sensor and the fleet's memory disagree, how they are
+/// put back in line. Refused while the robot has work under way or held. Any
+/// access token. See ADR-035 Amendment 2.
+async fn settle_payload_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::SettleRobotPayload>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    let aboard = match body {
+        Ok(axum::Json(body)) => body.aboard,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    let (record, recorded) = act_record(&state.intake, &claims);
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::SettlePayload {
+            robot_id,
+            aboard,
+            record,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Ok(())) => with_cors(
+            (
+                recorded_status(recorded, robot_id).await,
+                axum::Json(crate::wire::RobotPayloadSettled { aboard }),
+            )
+                .into_response(),
+        ),
+        Ok(Err(e @ crate::runtime::SettlePayloadError::UnknownRobot)) => {
+            with_cors((StatusCode::NOT_FOUND, e.to_string()).into_response())
+        }
+        Ok(Err(e @ crate::runtime::SettlePayloadError::Busy)) => {
+            with_cors((StatusCode::CONFLICT, e.to_string()).into_response())
+        }
         Err(_) => with_cors(
             (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
         ),

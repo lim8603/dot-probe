@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"
@@ -608,6 +608,64 @@
           },
           "503": {
             "description": "Rewind recording not configured"
+          }
+        }
+      }
+    },
+    "/robots/{id}/payload": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /robots/{id}/payload` — a person says whether a payload is aboard the\nrobot; the fleet remembers it between orders (ADR-035 Amendment 2). Any\naccess token.",
+        "operationId": "settle_payload_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Robot id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleRobotPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Settled; what the fleet now remembers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RobotPayloadSettled"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
+          },
+          "400": {
+            "description": "Malformed body"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token"
+          },
+          "404": {
+            "description": "No such robot in this fleet"
+          },
+          "409": {
+            "description": "The robot has work under way or held: settle that work instead"
+          },
+          "503": {
+            "description": "The fleet loop is not running"
           }
         }
       }
@@ -1873,6 +1931,19 @@
           }
         }
       },
+      "RobotPayloadSettled": {
+        "type": "object",
+        "description": "`POST /robots/{id}/payload` response: what the fleet now remembers aboard\nthe robot.",
+        "required": [
+          "aboard"
+        ],
+        "properties": {
+          "aboard": {
+            "type": "boolean",
+            "description": "Whether the fleet remembers a payload aboard."
+          }
+        }
+      },
       "RobotStatus": {
         "type": "string",
         "description": "What a robot is doing, as the console roster groups it.\n\nThe console names four operator-facing states (ready, working, charging,\nfault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into ready or fault would misreport a dead session.\n\n**The operating mode is not in here.** Folding it in (mode outranking fault\noutranking activity) collapses two facts the operator needs at once: a robot\nsomeone holds *while it carries a task* would lose the word for what it is\ndoing. The console draws them as two marks instead (a band and a tag for the\nmode, the chip for this value), so precedence is carried by placement. The\nmode itself rides the frame as [`RobotLive::mode`].",
@@ -1901,6 +1972,19 @@
               "null"
             ],
             "description": "Where, for `elsewhere`: a port, an equipment or free text."
+          }
+        }
+      },
+      "SettleRobotPayload": {
+        "type": "object",
+        "description": "`POST /robots/{id}/payload` body: whether a person found a payload aboard\nthe robot.",
+        "required": [
+          "aboard"
+        ],
+        "properties": {
+          "aboard": {
+            "type": "boolean",
+            "description": "`true`: a payload is aboard, and the robot takes only work pinned to\nit. `false`: the robot is empty and takes any work."
           }
         }
       },

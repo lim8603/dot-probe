@@ -215,6 +215,9 @@ impl FleetServer {
             })
             .collect();
 
+        // This driver keeps no ledger: what an ending order left aboard a robot
+        // stays in the core's memory alone.
+        drop(self.core.take_payload_marks());
         let decision = self.core.begin_tick(&inputs);
         for (robot, task) in &decision.released {
             if let Some(session) = self.supervisor.session_mut(*robot) {

@@ -12,7 +12,9 @@
 //! It hands back the finished orders whose final snapshot it committed
 //! ([`OutboxHandle::take_committed`]); only those may leave the core's memory.
 //! A person's act on an order ([`OutboxHandle::act`]) commits in the same
-//! transaction as the tick that carried it out, and is confirmed only then.
+//! transaction as the tick that carried it out, and is confirmed only then; so
+//! does a change to what the fleet remembers aboard a robot
+//! ([`OutboxHandle::payload`]).
 //!
 //! The writer also says how far it has got ([`Committed`]): a robot command
 //! waits for that ([`OutboxHandle::settle`]), so nothing is sent to a robot that
@@ -55,6 +57,8 @@ enum Message {
     Row(Box<OrderLedgerRow>),
     /// A person's act on an order.
     Act(Box<Act>),
+    /// A change to what the fleet remembers aboard a robot.
+    Payload(Box<PayloadRow>),
     /// Everything sent before this belongs to finished ticks, this one the
     /// numbered tick.
     TickEnd(u64),
@@ -84,6 +88,21 @@ pub struct Act {
     pub actor: Actor,
     /// Hears once the act and the tick that carried it out are committed.
     pub done: tokio::sync::oneshot::Sender<()>,
+}
+
+/// A change to what the fleet remembers aboard a robot, made by an order's
+/// ending or settled by a person. See ADR-035 Amendment 2.
+pub struct PayloadRow {
+    /// The robot.
+    pub robot_id: Uuid,
+    /// Whether it carries a payload from here on.
+    pub aboard: bool,
+    /// The order whose ending made the change.
+    pub order_id: Option<Uuid>,
+    /// The person who settled it.
+    pub actor: Option<Actor>,
+    /// Hears once the row and the tick that carried it out are committed.
+    pub done: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 /// The host port the core reports through when the ledger is on.
@@ -181,6 +200,15 @@ impl OutboxHandle {
         self.backlog.fetch_add(1, Ordering::Relaxed);
         if self.tx.send(Message::Act(Box::new(act))).is_err() {
             tracing::warn!("order ledger writer stopped; a person's act is not recorded");
+        }
+    }
+
+    /// Hand over a change to a robot's payload memory, made since the last
+    /// offer: it commits with the next offer's rows.
+    pub fn payload(&mut self, row: PayloadRow) {
+        self.backlog.fetch_add(1, Ordering::Relaxed);
+        if self.tx.send(Message::Payload(Box::new(row))).is_err() {
+            tracing::warn!("order ledger writer stopped; a robot's payload memory is not recorded");
         }
     }
 
@@ -371,11 +399,17 @@ struct Batch {
     events: Vec<OrderStatusReport>,
     /// People's acts, in the order they were carried out.
     acts: Vec<Act>,
+    /// Robot payload memory changes, in the order they were made. They belong
+    /// to no order, so a per-order retry commits them on their own.
+    payloads: Vec<PayloadRow>,
 }
 
 impl Batch {
     fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.events.is_empty() && self.acts.is_empty()
+        self.rows.is_empty()
+            && self.events.is_empty()
+            && self.acts.is_empty()
+            && self.payloads.is_empty()
     }
 
     fn push(&mut self, message: Message) {
@@ -414,6 +448,7 @@ impl Batch {
             }
             Message::TickEnd(_) => {}
             Message::Act(act) => self.acts.push(*act),
+            Message::Payload(row) => self.payloads.push(*row),
             Message::Row(row) => {
                 let OrderLedgerRow {
                     order_id,
@@ -469,10 +504,11 @@ impl Batch {
         self.rows.extend(other.rows);
         self.events.extend(other.events);
         self.acts.extend(other.acts);
+        self.payloads.extend(other.payloads);
     }
 
     fn message_count(&self) -> usize {
-        self.rows.len() + self.events.len() + self.acts.len()
+        self.rows.len() + self.events.len() + self.acts.len() + self.payloads.len()
     }
 
     /// Every order this batch touches, in row order first.
@@ -490,6 +526,19 @@ impl Batch {
     fn confirm_acts(&mut self) {
         for act in self.acts.drain(..) {
             let _ = act.done.send(());
+        }
+        for row in self.payloads.drain(..) {
+            if let Some(done) = row.done {
+                let _ = done.send(());
+            }
+        }
+    }
+
+    /// Split off the robot payload rows, which belong to no order.
+    fn take_payloads(&mut self) -> Self {
+        Self {
+            payloads: std::mem::take(&mut self.payloads),
+            ..Self::default()
         }
     }
 
@@ -592,6 +641,18 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
     for act in &batch.acts {
         crate::ledger::insert_act(&mut tx, act.order_id, act.kind, &act.body, &act.actor).await?;
     }
+    for row in &batch.payloads {
+        sqlx::query(
+            "INSERT INTO ledger.robot_payload (robot_id, aboard, order_id, actor_sub, actor_role)              VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(row.robot_id)
+        .bind(row.aboard)
+        .bind(row.order_id)
+        .bind(row.actor.as_ref().map(|a| a.sub.as_str()))
+        .bind(row.actor.as_ref().map(|a| a.role.as_str()))
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(seqs)
 }
@@ -639,8 +700,12 @@ async fn flush(
             let ids = batch.order_ids();
             let mut failed = Batch::default();
             let mut last = None;
-            for id in ids {
-                let mut part = batch.take_order(id);
+            let payloads = batch.take_payloads();
+            let parts = ids
+                .into_iter()
+                .map(|id| (Some(id), batch.take_order(id)))
+                .chain((!payloads.is_empty()).then_some((None, payloads)));
+            for (id, mut part) in parts.collect::<Vec<_>>() {
                 match commit(pool, &part, system).await {
                     Ok(seqs) => {
                         publish(pool, host, &part, &seqs).await;
@@ -648,9 +713,15 @@ async fn flush(
                         part.confirm_acts();
                     }
                     Err(e) => {
-                        tracing::error!(
-                            "order ledger: order {id} cannot be written and is held: {e}"
-                        );
+                        if let Some(id) = id {
+                            tracing::error!(
+                                "order ledger: order {id} cannot be written and is held: {e}"
+                            );
+                        } else {
+                            tracing::error!(
+                                "order ledger: robot payload memory cannot be written and is held: {e}"
+                            );
+                        }
                         last = Some(e);
                         failed.absorb(part);
                     }

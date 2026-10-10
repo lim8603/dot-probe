@@ -1089,6 +1089,24 @@ pub struct DispatchIntent {
     pub spec: TaskSpec,
 }
 
+/// A change an ending order made to what the fleet remembers aboard a robot,
+/// for the robot payload ledger. See ADR-035 Amendment 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PayloadMark {
+    /// The robot.
+    pub robot: Uuid,
+    /// Whether it carries a payload from here on.
+    pub aboard: bool,
+    /// The order whose ending made the change.
+    pub order: Uuid,
+}
+
+/// A robot's payload cannot be settled by hand now: it has work under way or
+/// held, whose own evidence says where its payload is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the robot has work under way or held; settle that work instead")]
+pub struct PayloadBusy;
+
 /// A robot the fleet parked for a software update is ready, for the I/O layer to
 /// hand to Solution. See ADR-048.
 ///
@@ -1436,6 +1454,10 @@ pub struct FleetCore {
     /// a person settles it, and take only work pinned to them meanwhile. See
     /// ADR-035 Amendment 2.
     laden: HashSet<Uuid>,
+    /// Changes an ending order made to [`laden`](Self::laden) since the last
+    /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
+    /// ledger a restart reads back.
+    payload_marks: Vec<PayloadMark>,
     /// This tick's judgement of each robot by what it announced and reports.
     /// See [`judge_readiness`](Self::judge_readiness).
     readiness: HashMap<Uuid, Readiness>,
@@ -1642,6 +1664,7 @@ impl FleetCore {
             handovers: HandoverTracker::default(),
             robot_boot: HashMap::new(),
             laden: HashSet::new(),
+            payload_marks: Vec::new(),
             readiness: HashMap::new(),
             clock_tolerance: ClockTolerance::default(),
             clock_frames: HashMap::new(),
@@ -1726,8 +1749,10 @@ impl FleetCore {
             received,
             withdrawals,
             ended_tasks,
+            laden,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
+        self.laden.extend(laden);
         for external_id in withdrawals {
             if !self.waiting_withdrawals.contains(&external_id) {
                 self.waiting_withdrawals.push(external_id);
@@ -7196,15 +7221,55 @@ impl FleetCore {
     /// leaves the robot as it was: a robot carrying a payload keeps it through
     /// work that does not take it off.
     fn note_payload_left(&mut self, mission_id: MissionId, robot: Uuid) {
-        match self.last_handover(mission_id) {
-            Some(true) => {
-                self.laden.insert(robot);
-            }
-            Some(false) => {
-                self.laden.remove(&robot);
-            }
-            None => {}
+        if let Some(aboard) = self.last_handover(mission_id) {
+            let order = self.order_of_mission(mission_id.as_uuid());
+            self.remember_payload(robot, aboard, order);
         }
+    }
+
+    /// Remembers whether `robot` carries a payload, marking a change that
+    /// `order`'s ending made for the ledger.
+    fn remember_payload(&mut self, robot: Uuid, aboard: bool, order: Option<Uuid>) {
+        let changed = if aboard {
+            self.laden.insert(robot)
+        } else {
+            self.laden.remove(&robot)
+        };
+        if changed && let Some(order) = order {
+            self.payload_marks.push(PayloadMark {
+                robot,
+                aboard,
+                order,
+            });
+        }
+    }
+
+    /// The changes ending orders made to what the fleet remembers aboard its
+    /// robots since the last call, oldest first.
+    pub fn take_payload_marks(&mut self) -> Vec<PayloadMark> {
+        std::mem::take(&mut self.payload_marks)
+    }
+
+    /// A person says whether `robot` carries a payload: for a robot with no
+    /// load sensor, the only way its memory is cleared, and for one whose
+    /// sensor and memory disagree, how they are put back in line. The caller
+    /// records the act with its author.
+    ///
+    /// # Errors
+    /// [`PayloadBusy`] while the robot has work under way or held: that work's
+    /// own evidence says where its payload is, and a hold is settled on the
+    /// hold. See ADR-035 Amendment 2.
+    pub fn settle_payload(&mut self, robot: Uuid, aboard: bool) -> Result<(), PayloadBusy> {
+        let held = self.held.values().any(|h| h.robot == robot);
+        let under_way = self.missions.iter().any(|mission| {
+            self.mission_robot.get(&mission.id()) == Some(&robot) && Self::under_way(mission)
+        });
+        if held || under_way {
+            return Err(PayloadBusy);
+        }
+        tracing::info!(%robot, aboard, "a person settled the payload aboard a robot");
+        self.remember_payload(robot, aboard, None);
+        Ok(())
     }
 
     /// Whether the last pick or drop `mission_id` finished was a pick; `None`
@@ -7906,7 +7971,7 @@ impl FleetCore {
         }
         self.endings.remove(&order_id);
         // A person settled where the payload is: not on the robot.
-        self.laden.remove(&robot);
+        self.remember_payload(robot, false, Some(order_id.as_uuid()));
     }
 
     /// The pick or drop `task` of a held mission whose robot is `robot`, as the
@@ -13347,6 +13412,77 @@ mod tests {
         assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_some());
     }
 
+    /// An order's ending marks what it left aboard for the ledger, once per
+    /// change and with the order: a pick-only order marks the payload aboard, a
+    /// move pinned to the robot marks nothing, a drop pinned to it marks it off.
+    #[test]
+    fn an_ending_order_marks_the_payload_it_left() {
+        use probe_host_interface::HostStepKind::{Drop, Move};
+        let robot = Uuid::new_v4();
+        let (mut core, host) = laden_core(robot);
+        let order = host.status_of("MES-PICK").expect("a report").order_id;
+        assert_eq!(
+            core.take_payload_marks(),
+            [PayloadMark {
+                robot,
+                aboard: true,
+                order
+            }]
+        );
+
+        pinned_steps_order(&mut core, "MES-MOVE", "R-1", vec![(Move, "B")]);
+        run_dispatches(&mut core, &[with_serial(loader(robot, 10.0), "R-1")]);
+        assert!(
+            core.take_payload_marks().is_empty(),
+            "a move takes nothing off"
+        );
+
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "M")]);
+        run_dispatches(&mut core, &[with_serial(loader(robot, 20.0), "R-1")]);
+        let marks = core.take_payload_marks();
+        assert_eq!(marks.iter().map(|m| m.aboard).collect::<Vec<_>>(), [false]);
+    }
+
+    /// A person settles what a robot carries while it has no work under way;
+    /// the caller records the act with its author, so the core marks nothing.
+    /// A robot with work under way is refused.
+    #[test]
+    fn a_person_settles_a_robots_payload_between_orders() {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        core.take_payload_marks();
+        core.settle_payload(robot, false).expect("settled");
+        assert!(!core.carrying_robots().contains(&robot));
+        assert!(core.take_payload_marks().is_empty());
+
+        steps_order(&mut core, "MES-PD", vec![(Pick, "M"), (Drop, "B")]);
+        let decision = core.begin_tick(&[with_serial(loader(robot, 10.0), "R-1")]);
+        for d in &decision.dispatches {
+            core.confirm_dispatch(d.task_uuid, d.robot_id);
+        }
+        core.finish_tick();
+        assert!(!decision.dispatches.is_empty());
+        assert_eq!(core.settle_payload(robot, true), Err(PayloadBusy));
+    }
+
+    /// A restart brings back the robots the ledger last left carrying a payload:
+    /// they take only work pinned to them, as before it.
+    #[test]
+    fn a_restart_brings_back_the_robots_left_laden() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        core.restore(FleetPersistSnapshot {
+            laden: vec![robot],
+            ..FleetPersistSnapshot::default()
+        });
+        assert!(core.carrying_robots().contains(&robot));
+        steps_order(&mut core, "MES-PICK", vec![(Pick, "M")]);
+        let decision = core.begin_tick(&[with_serial(loader(robot, 10.0), "R-1")]);
+        assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+    }
+
     /// The robot that takes a mission's first leg is held to all of it, so a
     /// robot that can drive but not lift is not given the drive to a pick, even
     /// standing nearer; a robot that can do the whole mission is.
@@ -17157,6 +17293,27 @@ mod tests {
         let hold = core.held().values().next().expect("still held");
         assert_eq!(hold.place, PayloadPlace::Unknown);
         assert_eq!(step_state(&core, pick), TaskState::Cancelled);
+    }
+
+    /// A person settling a held order says the payload is off the robot, and
+    /// the ledger hears it with the order.
+    #[test]
+    fn a_settled_hold_marks_the_robot_empty() {
+        let (mut core, _host, robot, _drop) = withdrawn_mid("drop");
+        core.take_payload_marks();
+        let mission = *core.held().keys().next().expect("held");
+        let order = core.order_of_mission(mission.as_uuid()).expect("an order");
+        core.settle_held(mission.as_uuid(), &Settlement::ReturnedToOrigin)
+            .expect("settled");
+        assert_eq!(
+            core.take_payload_marks().last(),
+            Some(&PayloadMark {
+                robot,
+                aboard: false,
+                order
+            })
+        );
+        assert!(!core.carrying_robots().contains(&robot));
     }
 
     /// Once a person settled the order, an ending that comes later changes

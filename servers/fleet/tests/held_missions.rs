@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use probe_fleet_server::payload_hold::{EndReason, HoldError, PayloadPlace, Settlement};
-use probe_fleet_server::runtime::HeldAct;
+use probe_fleet_server::runtime::{HeldAct, SettlePayloadError};
 use probe_fleet_server::serve::{FleetUpdate, ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::wire::{HeldMission, PayloadPlaceWire};
 use probe_fleet_server::ws_auth::WsAuth;
@@ -170,6 +170,17 @@ async fn stand_in_tick(
                     })
                 });
             }
+            ServerCommand::SettlePayload {
+                robot_id,
+                record,
+                reply,
+                ..
+            } => {
+                if let Some(record) = record {
+                    let _ = record.done.send(());
+                }
+                let _ = reply.send(payload_answer(robot_id, failed, robot));
+            }
             ServerCommand::SettleHeld {
                 mission_id,
                 settlement,
@@ -191,6 +202,19 @@ async fn stand_in_tick(
             }
             _ => {}
         }
+    }
+}
+
+/// The stand-in's answer to a payload settlement: `robot` takes one, `failed`
+/// stands in for a robot with work under way, and any other id is no robot of
+/// this fleet.
+fn payload_answer(robot_id: Uuid, failed: Uuid, robot: Uuid) -> Result<(), SettlePayloadError> {
+    if robot_id == robot {
+        Ok(())
+    } else if robot_id == failed {
+        Err(SettlePayloadError::Busy)
+    } else {
+        Err(SettlePayloadError::UnknownRobot)
     }
 }
 
@@ -238,6 +262,7 @@ async fn every_path_needs_an_access_token() {
         ("POST", format!("/missions/{failed}/resume")),
         ("POST", format!("/missions/{failed}/settle")),
         ("POST", format!("/missions/{failed}/redirect")),
+        ("POST", format!("/robots/{}/payload", known.robot)),
     ] {
         let (status, _) = call(port, method, &path, "{}", None).await;
         assert_eq!(status, 401, "{method} {path}");
@@ -338,6 +363,31 @@ async fn settling_names_where_the_payload_went() {
     assert_eq!(json["place"]["place"], "P-7");
 
     for bad in [r#"{"outcome":"elsewhere"}"#, r#"{"outcome":"lost"}"#, "{}"] {
+        let (status, _) = call(port, "POST", &path, bad, Some(&token)).await;
+        assert_eq!(status, 400, "{bad}");
+    }
+}
+
+/// A person says whether a payload is aboard a robot: the fleet answers what
+/// it now remembers, a robot with work under way is refused, and an id that
+/// names no robot is not found.
+#[tokio::test]
+async fn a_person_settles_the_payload_aboard_a_robot() {
+    let (port, known) = serve().await;
+    let token = token();
+    let path = format!("/robots/{}/payload", known.robot);
+    let (status, body) = call(port, "POST", &path, r#"{"aboard":false}"#, Some(&token)).await;
+    assert_eq!(status, 200, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(json["aboard"], false);
+
+    let busy = format!("/robots/{}/payload", known.failed);
+    let (status, _) = call(port, "POST", &busy, r#"{"aboard":true}"#, Some(&token)).await;
+    assert_eq!(status, 409);
+    let stranger = format!("/robots/{}/payload", Uuid::new_v4());
+    let (status, _) = call(port, "POST", &stranger, r#"{"aboard":true}"#, Some(&token)).await;
+    assert_eq!(status, 404);
+    for bad in ["{}", r#"{"aboard":"yes"}"#] {
         let (status, _) = call(port, "POST", &path, bad, Some(&token)).await;
         assert_eq!(status, 400, "{bad}");
     }
