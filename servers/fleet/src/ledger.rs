@@ -329,6 +329,20 @@ impl Ledger {
         .await
     }
 
+    /// The robots whose last robot payload row leaves them carrying a payload.
+    /// See ADR-035 Amendment 2.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn laden_robots(&self) -> Result<Vec<Uuid>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT robot_id FROM (SELECT DISTINCT ON (robot_id) robot_id, aboard                                     FROM ledger.robot_payload                                    ORDER BY robot_id, id DESC) latest               WHERE aboard ORDER BY robot_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// The tasks of orders that finished within `within`, newest first, at most
     /// `limit`: work a robot may still be on after a restart, to be told to
     /// stop rather than taken for a stranger.

@@ -740,6 +740,13 @@ pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 /// See ADR-035 Amendment 2.
 pub const CHARGE_HELD_LADEN_CODE: &str = "robot_charge_held_laden";
 
+/// A robot's load sensor reads the opposite of the payload the fleet expects
+/// aboard it, while it has no work under way: a payload the fleet does not know
+/// of (`unexpected`), or none where it remembers one (`missing`). It is given no
+/// new work, pinned or not, and clears once the two agree. See ADR-035
+/// Amendment 2.
+pub const PAYLOAD_MISMATCH_CODE: &str = "robot_payload_mismatch";
+
 /// The charge (0.0–1.0) at which [`CHARGE_HELD_LADEN_CODE`] becomes a `Danger`:
 /// where a robot by default starts driving at half speed for its battery.
 pub const CHARGE_HELD_DANGER_SOC: f64 = 0.15;
@@ -1081,6 +1088,24 @@ pub struct DispatchIntent {
     /// The dispatch DTO to hand to the robot's interface.
     pub spec: TaskSpec,
 }
+
+/// A change an ending order made to what the fleet remembers aboard a robot,
+/// for the robot payload ledger. See ADR-035 Amendment 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PayloadMark {
+    /// The robot.
+    pub robot: Uuid,
+    /// Whether it carries a payload from here on.
+    pub aboard: bool,
+    /// The order whose ending made the change.
+    pub order: Uuid,
+}
+
+/// A robot's payload cannot be settled by hand now: it has work under way or
+/// held, whose own evidence says where its payload is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the robot has work under way or held; settle that work instead")]
+pub struct PayloadBusy;
 
 /// A robot the fleet parked for a software update is ready, for the I/O layer to
 /// hand to Solution. See ADR-048.
@@ -1429,6 +1454,10 @@ pub struct FleetCore {
     /// a person settles it, and take only work pinned to them meanwhile. See
     /// ADR-035 Amendment 2.
     laden: HashSet<Uuid>,
+    /// Changes an ending order made to [`laden`](Self::laden) since the last
+    /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
+    /// ledger a restart reads back.
+    payload_marks: Vec<PayloadMark>,
     /// This tick's judgement of each robot by what it announced and reports.
     /// See [`judge_readiness`](Self::judge_readiness).
     readiness: HashMap<Uuid, Readiness>,
@@ -1635,6 +1664,7 @@ impl FleetCore {
             handovers: HandoverTracker::default(),
             robot_boot: HashMap::new(),
             laden: HashSet::new(),
+            payload_marks: Vec::new(),
             readiness: HashMap::new(),
             clock_tolerance: ClockTolerance::default(),
             clock_frames: HashMap::new(),
@@ -1719,8 +1749,10 @@ impl FleetCore {
             received,
             withdrawals,
             ended_tasks,
+            laden,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
+        self.laden.extend(laden);
         for external_id in withdrawals {
             if !self.waiting_withdrawals.contains(&external_id) {
                 self.waiting_withdrawals.push(external_id);
@@ -3155,14 +3187,12 @@ impl FleetCore {
         if matches!(host_order.intent, OrderIntent::SoftwareUpdate { .. }) {
             return self.intake_software_update(source, &host_order, inputs);
         }
-        // If the order names a robot (a move order's `robot`), bind the missions to
-        // it as soon as they stand. Waiting for `mission_robot` to fill at the first
+        // If the order names a robot, bind the missions to it as soon as they stand. Waiting for `mission_robot` to fill at the first
         // dispatch would let any robot take the work in between and make the pin
         // meaningless. The name (serial) is resolved to a session id here and
         // pre-bound below. `admit` already rejects an unresolved robot, so a named
         // robot is `Some` here.
         let pinned = host_order
-            .intent
             .pinned_robot()
             .and_then(|serial| Self::resolve_robot(serial, inputs));
         let HostOrder {
@@ -3513,17 +3543,9 @@ impl FleetCore {
                     return Err(RejectionReason::NoRoute);
                 }
             }
-            OrderIntent::Move { destination, robot } => {
+            OrderIntent::Move { destination, .. } => {
                 if !judged_by_steps && world.place_node(destination).is_none() {
                     return Err(RejectionReason::DestinationUnavailable);
-                }
-                // A named robot that is not in the fleet is refused. Silently handing the
-                // work to any robot would make the pin meaningless while the ledger claims
-                // it was honoured. With no robot named (`None`), the fleet chooses.
-                if let Some(serial) = robot
-                    && Self::resolve_robot(serial, inputs).is_none()
-                {
-                    return Err(RejectionReason::UnknownRobot);
                 }
             }
             OrderIntent::SoftwareUpdate { robots, .. } => {
@@ -3536,10 +3558,19 @@ impl FleetCore {
             // A transport with steps and a job template were judged on their steps above.
             _ => {}
         }
+        // A named robot that is not in the fleet is refused. Silently handing the
+        // work to any robot would make the pin meaningless while the ledger claims
+        // it was honoured. With no robot named, the fleet chooses.
+        if let Some(serial) = order.pinned_robot()
+            && Self::resolve_robot(serial, inputs).is_none()
+        {
+            return Err(RejectionReason::UnknownRobot);
+        }
         // One robot must field all of it, not one each: a mission's legs cannot
         // be split across robots (`mission_robot`), so "someone can drive,
         // someone else can lift" is not an answer to whether this can run.
         let mut needed = Self::required_capabilities(&order.steps);
+        let mut handed_over = false;
         for step in &order.steps {
             // Only a pick or a drop runs the port's handshake; a work instruction
             // at the same port does not, as dispatch and `mission_pio` agree.
@@ -3548,6 +3579,16 @@ impl FleetCore {
             if hands_over && !world.port_takes(&step.target, kind == StepKind::Pick) {
                 return Err(RejectionReason::PortDirectionMismatch);
             }
+            // The first pick or drop being a drop means the payload is already
+            // aboard a robot. Which one only the upstream knows (ADR-035 A2-4).
+            if hands_over
+                && kind == StepKind::Drop
+                && !handed_over
+                && order.pinned_robot().is_none()
+            {
+                return Err(RejectionReason::DropWithoutRobot);
+            }
+            handed_over |= hands_over;
             if let Some(pio) = world.pio_capability_of(&step.target).filter(|_| hands_over)
                 && !needed.contains(&pio)
             {
@@ -4556,15 +4597,46 @@ impl FleetCore {
         self.readiness = inputs
             .iter()
             .map(|input| {
-                let judged = crate::readiness::judge(
+                let mut judged = crate::readiness::judge(
                     &input.handover,
                     &input.capabilities,
                     layout.as_ref(),
                     tolerance,
                 );
+                judged.unready.extend(crate::readiness::judge_payload(
+                    self.expected_payload(input),
+                    input.reported_load,
+                ));
                 (input.robot_id, judged)
             })
             .collect();
+    }
+
+    /// Whether the fleet expects a payload aboard `input`'s robot, to read its
+    /// load sensor against; `None` while it has work under way, where the two
+    /// part for a moment by design and the work's own evidence speaks (ADR-085).
+    ///
+    /// A finished order left it carrying, or an order pinned to it waits to
+    /// start with a drop: its upstream says the payload is aboard.
+    fn expected_payload(&self, input: &RobotInput) -> Option<bool> {
+        let robot = input.robot_id;
+        if input.reported_task.is_some() || self.held.values().any(|h| h.robot == robot) {
+            return None;
+        }
+        let mut drop_first = false;
+        for mission in &self.missions {
+            if mission.state().is_terminal()
+                || self.mission_robot.get(&mission.id()) != Some(&robot)
+            {
+                continue;
+            }
+            if Self::under_way(mission) {
+                return None;
+            }
+            drop_first |= crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                == PayloadJudgement::Present;
+        }
+        Some(self.laden.contains(&robot) || drop_first)
     }
 
     /// Whether this tick's judgement lets the fleet give `robot` new work.
@@ -4647,6 +4719,25 @@ impl FleetCore {
                 )]))
             });
             self.stand_alarm(CAPABILITY_MISSING_CODE, &source, alarm);
+
+            let expected = readiness.unready.iter().find_map(|u| match u {
+                Unready::Payload { expected } => Some(*expected),
+                _ => None,
+            });
+            let alarm = expected.map(|expected| {
+                Alarm::new(
+                    PAYLOAD_MISMATCH_CODE,
+                    AlarmGrade::Warning,
+                    "the robot's load sensor disagrees with the payload the fleet expects                      aboard — it is given no new work until a person settles it",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([(
+                    "variant",
+                    if expected { "missing" } else { "unexpected" }.to_owned(),
+                )]))
+            });
+            self.stand_alarm(PAYLOAD_MISMATCH_CODE, &source, alarm);
         }
     }
 
@@ -7130,15 +7221,55 @@ impl FleetCore {
     /// leaves the robot as it was: a robot carrying a payload keeps it through
     /// work that does not take it off.
     fn note_payload_left(&mut self, mission_id: MissionId, robot: Uuid) {
-        match self.last_handover(mission_id) {
-            Some(true) => {
-                self.laden.insert(robot);
-            }
-            Some(false) => {
-                self.laden.remove(&robot);
-            }
-            None => {}
+        if let Some(aboard) = self.last_handover(mission_id) {
+            let order = self.order_of_mission(mission_id.as_uuid());
+            self.remember_payload(robot, aboard, order);
         }
+    }
+
+    /// Remembers whether `robot` carries a payload, marking a change that
+    /// `order`'s ending made for the ledger.
+    fn remember_payload(&mut self, robot: Uuid, aboard: bool, order: Option<Uuid>) {
+        let changed = if aboard {
+            self.laden.insert(robot)
+        } else {
+            self.laden.remove(&robot)
+        };
+        if changed && let Some(order) = order {
+            self.payload_marks.push(PayloadMark {
+                robot,
+                aboard,
+                order,
+            });
+        }
+    }
+
+    /// The changes ending orders made to what the fleet remembers aboard its
+    /// robots since the last call, oldest first.
+    pub fn take_payload_marks(&mut self) -> Vec<PayloadMark> {
+        std::mem::take(&mut self.payload_marks)
+    }
+
+    /// A person says whether `robot` carries a payload: for a robot with no
+    /// load sensor, the only way its memory is cleared, and for one whose
+    /// sensor and memory disagree, how they are put back in line. The caller
+    /// records the act with its author.
+    ///
+    /// # Errors
+    /// [`PayloadBusy`] while the robot has work under way or held: that work's
+    /// own evidence says where its payload is, and a hold is settled on the
+    /// hold. See ADR-035 Amendment 2.
+    pub fn settle_payload(&mut self, robot: Uuid, aboard: bool) -> Result<(), PayloadBusy> {
+        let held = self.held.values().any(|h| h.robot == robot);
+        let under_way = self.missions.iter().any(|mission| {
+            self.mission_robot.get(&mission.id()) == Some(&robot) && Self::under_way(mission)
+        });
+        if held || under_way {
+            return Err(PayloadBusy);
+        }
+        tracing::info!(%robot, aboard, "a person settled the payload aboard a robot");
+        self.remember_payload(robot, aboard, None);
+        Ok(())
     }
 
     /// Whether the last pick or drop `mission_id` finished was a pick; `None`
@@ -7840,7 +7971,7 @@ impl FleetCore {
         }
         self.endings.remove(&order_id);
         // A person settled where the payload is: not on the robot.
-        self.laden.remove(&robot);
+        self.remember_payload(robot, false, Some(order_id.as_uuid()));
     }
 
     /// The pick or drop `task` of a held mission whose robot is `robot`, as the
@@ -8228,20 +8359,29 @@ impl FleetCore {
                 .map(Task::id)
                 .collect();
             // The robot that takes a mission's first task is held to the rest of
-            // it, so it must carry every PIO module the mission's ports ask for.
-            let pio = if self.mission_robot.contains_key(&mission.id()) {
+            // it, so it must field everything the rest asks for: a robot that can
+            // drive but not lift, given the drive to a pick, would hold the pick
+            // no one else may take. The PIO modules its ports ask for count too.
+            let rest: Vec<CapabilityId> = if self.mission_robot.contains_key(&mission.id()) {
                 Vec::new()
             } else {
-                self.mission_pio(mission)
+                mission
+                    .dag()
+                    .tasks()
+                    .iter()
+                    .filter(|t| t.state() == TaskState::Pending)
+                    .flat_map(|t| t.required_capabilities().iter().cloned())
+                    .chain(self.mission_pio(mission).into_iter().map(CapabilityId::new))
+                    .collect()
             };
             for task_id in mission.dag().ready_tasks(&completed) {
                 if let Some(task) = mission.dag().task(task_id)
                     && task.state() == TaskState::Pending
                 {
                     let mut required = task.required_capabilities().to_vec();
-                    for cap in &pio {
-                        if !required.iter().any(|c| c.as_str() == *cap) {
-                            required.push(CapabilityId::new(*cap));
+                    for cap in &rest {
+                        if !required.iter().any(|c| c.as_str() == cap.as_str()) {
+                            required.push(cap.clone());
                         }
                     }
                     views.push(TaskView {
@@ -8286,6 +8426,30 @@ impl FleetCore {
             .map(Mission::id)
     }
 
+    /// Whether a pinned task goes to its robot even while the fleet gives that
+    /// robot no new work: its mission is under way, and work a robot holds goes
+    /// on, or it is a software update, which is how a robot the fleet holds
+    /// back for its software is put right.
+    fn goes_on_regardless(&self, task_uuid: Uuid) -> bool {
+        let Some(mission_id) = self.mission_of_task(task_uuid) else {
+            return false;
+        };
+        let under_way = self
+            .missions
+            .iter()
+            .find(|m| m.id() == mission_id)
+            .is_some_and(Self::under_way);
+        under_way
+            || self
+                .orders
+                .records()
+                .iter()
+                .find(|r| r.missions().contains(&mission_id))
+                .is_some_and(|r| {
+                    matches!(r.order().spec().intent, OrderIntent::SoftwareUpdate { .. })
+                })
+    }
+
     /// The robot a task's mission is bound to, if that binding exists.
     fn pinned_robot(&self, task_uuid: Uuid) -> Option<Uuid> {
         let mission_id = self.mission_of_task(task_uuid)?;
@@ -8318,6 +8482,9 @@ impl FleetCore {
             let Some(robot_id) = self.pinned_robot(view.task_id) else {
                 continue;
             };
+            if !self.takes_work(robot_id) && !self.goes_on_regardless(view.task_id) {
+                continue;
+            }
             let free = inputs.iter().any(|input| {
                 input.robot_id == robot_id
                     && input.available
@@ -12125,8 +12292,9 @@ mod tests {
         let mut port = equipment_port(ProtocolExecutor::Robot);
         port.pose = Some(Pose::new(21.0, 0.5, 1.5));
         let mut core = core_at_port(port, vec![pinned("p-1")]);
-        steps_order(&mut core, "MES-DR", vec![(Drop, "P-RACK")]);
-        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+        // A drop first names the robot holding the payload (ADR-035 A2-4).
+        pinned_steps_order(&mut core, "MES-DR", "R-1", vec![(Drop, "P-RACK")]);
+        core.begin_tick(&[with_serial(rf_loader(Uuid::new_v4(), 0.0), "R-1")]);
 
         let step = task_spec(&core, 1).equipment.unwrap();
         assert_eq!(step.direction, Some(TransferDirection::Deliver));
@@ -13020,6 +13188,347 @@ mod tests {
             HostRejectionReason::UnknownRobot
         );
         assert!(core.missions().is_empty());
+    }
+
+    /// An order whose first pick or drop is a drop names the robot holding its
+    /// payload, or it is refused: with no robot named the fleet would have to
+    /// guess whose payload to unload. A move before the drop does not change
+    /// that, and an order that picks before it drops needs no robot.
+    #[test]
+    fn an_order_starting_with_a_drop_must_name_its_robot() {
+        use probe_host_interface::HostStepKind::{Drop, Move, Pick};
+        let mut core = core_with_world();
+        let robot = with_serial(loader(Uuid::new_v4(), 0.0), "R-1");
+
+        let host = steps_order(&mut core, "MES-DROP", vec![(Drop, "B")]);
+        core.begin_tick(std::slice::from_ref(&robot));
+        assert_eq!(
+            refusal(&host, "MES-DROP"),
+            HostRejectionReason::DropWithoutRobot
+        );
+
+        let host = steps_order(&mut core, "MES-MOVE-DROP", vec![(Move, "M"), (Drop, "B")]);
+        core.begin_tick(std::slice::from_ref(&robot));
+        assert_eq!(
+            refusal(&host, "MES-MOVE-DROP"),
+            HostRejectionReason::DropWithoutRobot
+        );
+        assert!(core.missions().is_empty());
+
+        let host = steps_order(&mut core, "MES-PICK-DROP", vec![(Pick, "M"), (Drop, "B")]);
+        core.begin_tick(std::slice::from_ref(&robot));
+        assert_ne!(
+            host.status_of("MES-PICK-DROP").map(|r| r.state),
+            Some(HostOrderState::Rejected)
+        );
+        assert_eq!(core.missions().len(), 1, "a pick first needs no robot");
+    }
+
+    /// A transport pinned on the order, not in its intent, binds the robot the
+    /// same way a pinned move does: the laden robot unloads, and another free
+    /// robot is not offered the work.
+    #[test]
+    fn a_transport_pinned_to_a_robot_drops_from_that_robot() {
+        use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind::Drop};
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let mut order =
+            HostOrder::new("MES-T-DROP", "M", "B", "pallet").pinned_to(Some("R-1".to_owned()));
+        order.steps = vec![HostOrderStep::new(Drop, "B")];
+        host.submit(order);
+
+        let other = Uuid::new_v4();
+        let sent = run_dispatches(
+            &mut core,
+            &[with_serial(loader(robot, 10.0), "R-1"), loader(other, 0.0)],
+        );
+        assert!(sent.iter().all(|d| d.robot_id == robot), "{sent:?}");
+        assert!(sent.iter().any(|d| d.spec.task_type == "drop"), "{sent:?}");
+        let report = host.status_of("MES-T-DROP").expect("a report");
+        assert_eq!(report.state, HostOrderState::Completed);
+        assert!(!core.carrying_robots().contains(&robot));
+    }
+
+    /// A pin on any kind of order names a robot the fleet must have; a serial no
+    /// connected robot carries is refused rather than handed to another.
+    #[test]
+    fn a_transport_pinned_to_an_unknown_robot_is_refused() {
+        use probe_host_interface::HostOrder;
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(
+            HostOrder::new("MES-T-GHOST", "M", "B", "pallet").pinned_to(Some("GHOST".to_owned())),
+        );
+
+        core.begin_tick(&[with_serial(loader(Uuid::new_v4(), 0.0), "R-1")]);
+
+        assert_eq!(
+            refusal(&host, "MES-T-GHOST"),
+            HostRejectionReason::UnknownRobot
+        );
+        assert!(core.missions().is_empty());
+    }
+
+    /// `robot`, named `R-1`, at `x` with its load sensor reading `load`.
+    fn sensing(robot: Uuid, x: f64, load: Option<bool>) -> RobotInput {
+        let mut input = with_serial(loader(robot, x), "R-1");
+        input.reported_load = load;
+        input
+    }
+
+    /// A robot the fleet remembers laden whose sensor reads it empty takes no
+    /// work, not even a drop pinned to it: a person finds the payload first.
+    /// Once the sensor reads it aboard again, the drop goes out.
+    #[test]
+    fn a_laden_robot_whose_sensor_reads_empty_takes_no_pinned_drop() {
+        use probe_host_interface::HostStepKind::Drop;
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+
+        for _ in 0..2 {
+            let decision = core.begin_tick(&[sensing(robot, 10.0, Some(false))]);
+            core.finish_tick();
+            assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+        }
+        let alarm = standing(&core, PAYLOAD_MISMATCH_CODE, robot).expect("raised");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.params["variant"], "missing");
+
+        let decision = core.begin_tick(&[sensing(robot, 10.0, Some(true))]);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+    }
+
+    /// A payload the fleet does not know of holds the robot back from work no
+    /// one pinned to it, and its handover says why. A drop pinned to it says the
+    /// upstream knows the payload is aboard; the sensor agreeing, it goes out.
+    #[test]
+    fn a_payload_the_fleet_does_not_know_holds_the_robot_back() {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let at = || handed_over(sensing(robot, 0.0, Some(true)), 2, &[]);
+        steps_order(&mut core, "MES-PICK", vec![(Pick, "M")]);
+        let decision = core.begin_tick(&[at()]);
+        core.finish_tick();
+        assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+        let init = decision
+            .inits
+            .iter()
+            .find(|i| i.robot_id == robot)
+            .expect("an init");
+        assert_eq!(init.not_ready, [crate::readiness::PAYLOAD_MISMATCH]);
+        let alarm = standing(&core, PAYLOAD_MISMATCH_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["variant"], "unexpected");
+
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+        let mut sent = Vec::new();
+        for _ in 0..2 {
+            sent.extend(core.begin_tick(&[at()]).dispatches);
+            core.finish_tick();
+        }
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].spec.external_id.as_deref(), Some("MES-DROP"));
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+    }
+
+    /// Runs a pick-then-drop order on a robot whose sensor reads `after_pick`
+    /// once the pick is done, and checks after every tick that no payload
+    /// mismatch stands. Returns the kinds of work sent and the order's host.
+    fn run_sensed_order(after_pick: bool) -> (Vec<String>, crate::host_queue::QueuedHost) {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let host = steps_order(&mut core, "MES-PD", vec![(Pick, "M"), (Drop, "B")]);
+        let mut load = Some(false);
+        let mut done: Vec<RobotTaskEvent> = Vec::new();
+        let mut kinds = Vec::new();
+        for _ in 0..20 {
+            let mut at = sensing(robot, 10.0, load);
+            at.task_events = std::mem::take(&mut done);
+            let decision = core.begin_tick(&[at]);
+            core.finish_tick();
+            assert!(
+                standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none(),
+                "after {kinds:?}"
+            );
+            for d in &decision.dispatches {
+                core.confirm_dispatch(d.task_uuid, d.robot_id);
+                done.push(RobotTaskEvent::TaskCompleted {
+                    robot_id: d.robot_id,
+                    task_id: d.task_uuid,
+                });
+                match d.spec.task_type.as_str() {
+                    "pick" => load = Some(after_pick),
+                    "drop" => load = Some(false),
+                    _ => {}
+                }
+                kinds.push(d.spec.task_type.clone());
+            }
+            if decision.dispatches.is_empty() && done.is_empty() {
+                break;
+            }
+        }
+        (kinds, host)
+    }
+
+    /// Between the steps of its own order a robot's sensor reads what the order
+    /// just did, ahead of what the fleet remembers: it is not judged, and the
+    /// order runs through.
+    #[test]
+    fn a_robot_between_the_steps_of_its_order_is_not_judged() {
+        let (kinds, host) = run_sensed_order(true);
+        assert!(kinds.contains(&"drop".to_owned()), "{kinds:?}");
+        let report = host.status_of("MES-PD").expect("a report");
+        assert_eq!(report.state, HostOrderState::Completed);
+    }
+
+    /// A sensor that reads the payload gone in the middle of an order is the
+    /// order's to answer at its drop, not a mismatch between orders.
+    #[test]
+    fn a_sensor_reading_mid_order_is_left_to_the_order() {
+        let (kinds, _) = run_sensed_order(false);
+        assert!(kinds.contains(&"drop".to_owned()), "{kinds:?}");
+    }
+
+    /// A robot that reports a step under way, even one the fleet holds no
+    /// mission for, may be mid-transfer: its sensor is not read against the
+    /// fleet's memory until it reports none.
+    #[test]
+    fn a_robot_reporting_a_step_under_way_is_not_judged() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let mut busy = sensing(robot, 0.0, Some(true));
+        busy.reported_task = Some(Uuid::new_v4());
+        core.begin_tick(&[busy]);
+        core.finish_tick();
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+
+        core.begin_tick(&[sensing(robot, 0.0, Some(true))]);
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_some());
+    }
+
+    /// An order's ending marks what it left aboard for the ledger, once per
+    /// change and with the order: a pick-only order marks the payload aboard, a
+    /// move pinned to the robot marks nothing, a drop pinned to it marks it off.
+    #[test]
+    fn an_ending_order_marks_the_payload_it_left() {
+        use probe_host_interface::HostStepKind::{Drop, Move};
+        let robot = Uuid::new_v4();
+        let (mut core, host) = laden_core(robot);
+        let order = host.status_of("MES-PICK").expect("a report").order_id;
+        assert_eq!(
+            core.take_payload_marks(),
+            [PayloadMark {
+                robot,
+                aboard: true,
+                order
+            }]
+        );
+
+        pinned_steps_order(&mut core, "MES-MOVE", "R-1", vec![(Move, "B")]);
+        run_dispatches(&mut core, &[with_serial(loader(robot, 10.0), "R-1")]);
+        assert!(
+            core.take_payload_marks().is_empty(),
+            "a move takes nothing off"
+        );
+
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "M")]);
+        run_dispatches(&mut core, &[with_serial(loader(robot, 20.0), "R-1")]);
+        let marks = core.take_payload_marks();
+        assert_eq!(marks.iter().map(|m| m.aboard).collect::<Vec<_>>(), [false]);
+    }
+
+    /// A person settles what a robot carries while it has no work under way;
+    /// the caller records the act with its author, so the core marks nothing.
+    /// A robot with work under way is refused.
+    #[test]
+    fn a_person_settles_a_robots_payload_between_orders() {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        core.take_payload_marks();
+        core.settle_payload(robot, false).expect("settled");
+        assert!(!core.carrying_robots().contains(&robot));
+        assert!(core.take_payload_marks().is_empty());
+
+        steps_order(&mut core, "MES-PD", vec![(Pick, "M"), (Drop, "B")]);
+        let decision = core.begin_tick(&[with_serial(loader(robot, 10.0), "R-1")]);
+        for d in &decision.dispatches {
+            core.confirm_dispatch(d.task_uuid, d.robot_id);
+        }
+        core.finish_tick();
+        assert!(!decision.dispatches.is_empty());
+        assert_eq!(core.settle_payload(robot, true), Err(PayloadBusy));
+    }
+
+    /// A restart brings back the robots the ledger last left carrying a payload:
+    /// they take only work pinned to them, as before it.
+    #[test]
+    fn a_restart_brings_back_the_robots_left_laden() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        core.restore(FleetPersistSnapshot {
+            laden: vec![robot],
+            ..FleetPersistSnapshot::default()
+        });
+        assert!(core.carrying_robots().contains(&robot));
+        steps_order(&mut core, "MES-PICK", vec![(Pick, "M")]);
+        let decision = core.begin_tick(&[with_serial(loader(robot, 10.0), "R-1")]);
+        assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+    }
+
+    /// The robot that takes a mission's first leg is held to all of it, so a
+    /// robot that can drive but not lift is not given the drive to a pick, even
+    /// standing nearer; a robot that can do the whole mission is.
+    #[test]
+    fn a_mission_goes_to_a_robot_that_can_do_all_of_it() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_with_world();
+        let driver = Uuid::new_v4();
+        let lifter = Uuid::new_v4();
+        steps_order(&mut core, "MES-P", vec![(Pick, "B")]);
+        let decision = core.begin_tick(&[input(driver, 10.0, 0.0, true), loader(lifter, 0.0)]);
+        let robots: Vec<Uuid> = decision.dispatches.iter().map(|d| d.robot_id).collect();
+        assert_eq!(robots, [lifter], "{:?}", decision.dispatches);
+    }
+
+    /// A software update goes to its robot even while the fleet gives that robot
+    /// no new work for its software, as the update is how it is put right; a
+    /// move pinned to another robot held back the same way waits.
+    #[test]
+    fn a_software_update_reaches_a_robot_held_back_for_its_contract() {
+        use probe_fleet_interface::CONTRACT_VERSION;
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-1",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-42".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+        host.submit(HostOrder::moving("MV-1", "B").pinned_to(Some("AMR-2".to_owned())));
+        let r1 = Uuid::new_v4();
+        let r2 = Uuid::new_v4();
+        let behind = |robot, x, serial| {
+            with_serial(
+                handed_over(input(robot, x, 0.0, true), CONTRACT_VERSION + 1, &[]),
+                serial,
+            )
+        };
+        let decision = core.begin_tick(&[behind(r1, 0.0, "AMR-1"), behind(r2, 20.0, "AMR-2")]);
+
+        assert_eq!(core.missions().len(), 2);
+        let robots: Vec<Uuid> = decision.dispatches.iter().map(|d| d.robot_id).collect();
+        assert_eq!(robots, [r1], "{:?}", decision.dispatches);
     }
 
     // ── Software-update orders ──────────────────────────────────────────────
@@ -16784,6 +17293,27 @@ mod tests {
         let hold = core.held().values().next().expect("still held");
         assert_eq!(hold.place, PayloadPlace::Unknown);
         assert_eq!(step_state(&core, pick), TaskState::Cancelled);
+    }
+
+    /// A person settling a held order says the payload is off the robot, and
+    /// the ledger hears it with the order.
+    #[test]
+    fn a_settled_hold_marks_the_robot_empty() {
+        let (mut core, _host, robot, _drop) = withdrawn_mid("drop");
+        core.take_payload_marks();
+        let mission = *core.held().keys().next().expect("held");
+        let order = core.order_of_mission(mission.as_uuid()).expect("an order");
+        core.settle_held(mission.as_uuid(), &Settlement::ReturnedToOrigin)
+            .expect("settled");
+        assert_eq!(
+            core.take_payload_marks().last(),
+            Some(&PayloadMark {
+                robot,
+                aboard: false,
+                order
+            })
+        );
+        assert!(!core.carrying_robots().contains(&robot));
     }
 
     /// Once a person settled the order, an ending that comes later changes

@@ -136,6 +136,13 @@ fn zone(id: &str, x0: f64, x1: f64) -> Zone {
 /// `A(0) — M(10) — B(20)` with one nav-only stub robot at `A` moving at
 /// `speed` m/s. Nav-only: its binding is one the ledger keeps (ADR-052).
 fn runtime(speed: f64) -> FleetRuntime {
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    runtime_with(speed, caps, 0.0)
+}
+
+/// The three-node line with one stub robot of `caps` at `x`.
+fn runtime_with(speed: f64, caps: Capabilities, x: f64) -> FleetRuntime {
     let graph = RouteGraph::from_nodes_and_links(
         vec![node("A", 0.0), node("M", 10.0), node("B", 20.0)],
         &[link("AM", "A", "M"), link("MB", "M", "B")].concat(),
@@ -151,10 +158,8 @@ fn runtime(speed: f64) -> FleetRuntime {
         Box::new(BasicTrafficManager::new()),
     )
     .with_world(graph, zones);
-    let mut caps = Capabilities::new();
-    caps.add(capability::NAVIGATION);
     let cfg = StubAdapterConfig::new(Uuid::new_v4(), caps, 7)
-        .with_position(0.0, 0.0, 0.0)
+        .with_position(x, 0.0, 0.0)
         .with_max_velocity(speed);
     rt.register_robot(RobotSession::new(Box::new(StubAdapter::new(cfg))));
     rt
@@ -968,6 +973,135 @@ async fn closing_the_outbox_waits_for_its_writer() {
         .await
         .expect("closed once the writer is done")
         .unwrap();
+}
+
+/// A running fleet writes what an ending order left aboard its robot to the
+/// ledger: a pick-only order leaves its robot carrying the payload.
+#[tokio::test]
+async fn a_pick_only_order_leaves_its_robot_laden_in_the_ledger() {
+    let _serial = SERIAL.lock().await;
+    let Some((url, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&url).await.unwrap();
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, outbox) = ledger_outbox::spawn(&ledger, host.clone());
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    caps.add(capability::LOAD_HANDLING);
+    let mut rt = runtime_with(5.0, caps, 10.0);
+    rt.set_host(Box::new(port));
+    let handle = spawn_fleet_loop(
+        rt,
+        Duration::from_millis(50),
+        None,
+        None,
+        None,
+        Some(outbox),
+    );
+    let grpc = OrderGrpc::new(host.clone(), Intake::Ledger(ledger.clone()));
+    let picked = external_id();
+    let mut request = transport(&picked, "M");
+    request.source_zone_id = "M".to_owned();
+    request.steps = vec![probe_proto::order::OrderStep {
+        kind: probe_proto::order::StepKind::StepPick as i32,
+        target: "M".to_owned(),
+    }];
+    assert!(
+        grpc.submit_order(Request::new(request))
+            .await
+            .unwrap()
+            .into_inner()
+            .success
+    );
+    wait_until("the pick-only order to complete", || {
+        host.status_of(&picked)
+            .is_some_and(|r| r.state == HostOrderState::Completed)
+    })
+    .await;
+    let order_id = host.status_of(&picked).unwrap().order_id;
+    wait_for_row(
+        &pool,
+        "the robot's payload row",
+        "SELECT bool_and(aboard) FROM ledger.robot_payload WHERE order_id = $1",
+        order_id,
+    )
+    .await;
+    let carrier: Uuid =
+        sqlx::query_scalar("SELECT robot_id FROM ledger.robot_payload WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        Ledger::from_pool(pool.clone())
+            .laden_robots()
+            .await
+            .unwrap()
+            .contains(&carrier)
+    );
+    drop(handle);
+}
+
+/// What ending orders and a person leave aboard robots reaches the ledger with
+/// the tick that carried it; a person's act is confirmed once committed, with
+/// who did it; and a restart reads back the robots whose last row leaves them
+/// carrying a payload.
+#[tokio::test]
+async fn a_restart_reads_back_the_robots_left_carrying_a_payload() {
+    let _serial = SERIAL.lock().await;
+    let Some((url, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&url).await.unwrap();
+    let (reach, reached) = watch::channel(None);
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (_port, mut outbox) = ledger_outbox::spawn_when_connected(reached, host);
+    reach.send(Some(ledger)).unwrap();
+
+    let (laden, emptied) = (Uuid::new_v4(), Uuid::new_v4());
+    let by_order = |robot_id, aboard| ledger_outbox::PayloadRow {
+        robot_id,
+        aboard,
+        order_id: Some(Uuid::new_v4()),
+        actor: None,
+        done: None,
+    };
+    outbox.payload(by_order(laden, true));
+    outbox.payload(by_order(emptied, true));
+    let (done, confirmed) = tokio::sync::oneshot::channel();
+    outbox.payload(ledger_outbox::PayloadRow {
+        robot_id: emptied,
+        aboard: false,
+        order_id: None,
+        actor: Some(probe_fleet_server::ledger::Actor {
+            sub: "person-1".to_owned(),
+            role: "Operator".to_owned(),
+        }),
+        done: Some(done),
+    });
+    outbox.offer(Vec::new());
+    tokio::time::timeout(WAIT, confirmed)
+        .await
+        .expect("confirmed once committed")
+        .unwrap();
+
+    let ledger = Ledger::from_pool(pool.clone());
+    let robots = ledger.laden_robots().await.unwrap();
+    assert!(robots.contains(&laden));
+    assert!(!robots.contains(&emptied), "its last row empties it");
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    assert!(snapshot.laden.contains(&laden));
+    assert!(!snapshot.laden.contains(&emptied));
+    let (sub, order): (Option<String>, Option<Uuid>) = sqlx::query_as(
+        "SELECT actor_sub, order_id FROM ledger.robot_payload           WHERE robot_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(emptied)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sub.as_deref(), Some("person-1"));
+    assert_eq!(order, None);
 }
 
 /// Two runs that died young in a row name the unfinished order both were

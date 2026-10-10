@@ -1,6 +1,7 @@
 //! Whether the fleet gives a robot new work by what the robot announced and
 //! reports against what the fleet holds: the conduit contract it speaks, the
-//! layout it has switched on, its clock and the attachments it carries.
+//! layout it has switched on, its clock, the attachments it carries and the
+//! payload its load sensor reads against the one the fleet remembers.
 //!
 //! These are the fleet's own reasons, beside the robot's state reasons in
 //! [`RobotSnapshot::not_ready`](crate::snapshot::RobotSnapshot::not_ready). A
@@ -20,6 +21,10 @@ pub const CONTRACT_UNSUPPORTED: &str = "contract_unsupported";
 
 /// The reason code for a robot whose clock is past the error tolerance.
 pub const CLOCK_OFF: &str = "clock_off";
+
+/// The reason code for a robot whose load sensor disagrees with the payload the
+/// fleet expects aboard it.
+pub const PAYLOAD_MISMATCH: &str = "payload_mismatch";
 
 /// How far a robot's clock may stand from the fleet's, either way, in ms.
 ///
@@ -72,6 +77,11 @@ pub enum Unready {
     Layout,
     /// Its clock is this far from the fleet's (ms), past the error tolerance.
     Clock(i64),
+    /// Its load sensor reads the opposite of what the fleet expects aboard it:
+    /// `expected` is the fleet's side. Either way a person settles it: a payload
+    /// the fleet does not know was loaded by hand, and a remembered one that is
+    /// gone was taken off by hand or fell (ADR-035 Amendment 2, A2-5).
+    Payload { expected: bool },
 }
 
 impl Unready {
@@ -82,6 +92,7 @@ impl Unready {
             Self::Contract(_) => CONTRACT_UNSUPPORTED,
             Self::Layout => LAYOUT_MISMATCH,
             Self::Clock(_) => CLOCK_OFF,
+            Self::Payload { .. } => PAYLOAD_MISMATCH,
         }
     }
 }
@@ -178,6 +189,18 @@ pub fn judge(
         readiness.offset_mismatch = Some((robot, fleet));
     }
     readiness
+}
+
+/// The payload the fleet expects aboard a robot against what its load sensor
+/// reads. `expected` is `None` while the robot is in the middle of work, where
+/// the two part for a moment by design; `sensed` is `None` for a robot that
+/// reports no load sensor, which runs on the fleet's memory alone.
+#[must_use]
+pub fn judge_payload(expected: Option<bool>, sensed: Option<bool>) -> Option<Unready> {
+    match (expected, sensed) {
+        (Some(expected), Some(sensed)) if expected != sensed => Some(Unready::Payload { expected }),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -375,5 +398,24 @@ mod tests {
 
         h.heard_utc_offset_s = Some(3_600);
         assert_eq!(judged(&h).offset_mismatch, None);
+    }
+
+    /// Only a reading against an expectation is judged: a robot in the middle
+    /// of work, or one with no load sensor, is not.
+    #[test]
+    fn a_load_reading_against_the_expected_payload_is_judged() {
+        assert_eq!(
+            judge_payload(Some(true), Some(false)),
+            Some(Unready::Payload { expected: true })
+        );
+        assert_eq!(
+            judge_payload(Some(false), Some(true)),
+            Some(Unready::Payload { expected: false })
+        );
+        assert_eq!(judge_payload(Some(true), Some(true)), None);
+        assert_eq!(judge_payload(Some(false), Some(false)), None);
+        assert_eq!(judge_payload(None, Some(true)), None);
+        assert_eq!(judge_payload(Some(true), None), None);
+        assert_eq!(Unready::Payload { expected: true }.code(), PAYLOAD_MISMATCH);
     }
 }

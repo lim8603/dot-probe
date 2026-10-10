@@ -532,6 +532,8 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
         // Transport only: no software update.
         release_id: String::new(),
         robots: Vec::new(),
+        // A reservation pins no robot: the fleet decides who goes.
+        robot: String::new(),
     }
 }
 
@@ -677,15 +679,17 @@ fn rejection_reason(raw: i32) -> Option<RejectionReason> {
         ProtoRejectionReason::RejectionNoCapableRobot => Some(RejectionReason::NoCapableRobot),
         ProtoRejectionReason::RejectionPositionUnknown => Some(RejectionReason::PositionUnknown),
         // Job-template, robot-targeting and no-service-point refusals cannot reach this
-        // simulator, which issues transport orders only. If one arrives anyway it is treated
-        // like `UNSPECIFIED`: counted as a refusal but kept out of the distribution, so no
-        // bar appears for a reason it has no label for.
+        // simulator, which issues transport orders only; a port-direction or unpinned-drop
+        // refusal answers a reservation's steps. Any of them is treated like `UNSPECIFIED`:
+        // counted as a refusal but kept out of the distribution, so no bar appears for a
+        // reason it has no label for.
         ProtoRejectionReason::RejectionUnspecified
         | ProtoRejectionReason::RejectionUnknownJobTemplate
         | ProtoRejectionReason::RejectionUnboundTemplateBinding
         | ProtoRejectionReason::RejectionUnknownRobot
         | ProtoRejectionReason::RejectionNoServicePoint
-        | ProtoRejectionReason::RejectionPortDirectionMismatch => None,
+        | ProtoRejectionReason::RejectionPortDirectionMismatch
+        | ProtoRejectionReason::RejectionDropWithoutRobot => None,
     }
 }
 

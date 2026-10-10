@@ -77,6 +77,9 @@ pub struct FleetPersistSnapshot {
     /// stop rather than taken for a stranger (ADR-051). Filled in like
     /// [`withdrawals`](Self::withdrawals).
     pub ended_tasks: Vec<Uuid>,
+    /// Robots the robot payload ledger last left carrying a payload. Filled in
+    /// like [`withdrawals`](Self::withdrawals). See ADR-035 Amendment 2.
+    pub laden: Vec<Uuid>,
 }
 
 /// One unfinished `ledger.orders` row as a restart reads it back.

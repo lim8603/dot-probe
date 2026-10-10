@@ -490,6 +490,18 @@ impl RobotActor {
     }
 }
 
+/// Why a person's payload settlement on a robot was not carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SettlePayloadError {
+    /// This fleet holds no robot with that id.
+    #[error("no such robot")]
+    UnknownRobot,
+    /// The robot has work under way or held, whose own evidence says where its
+    /// payload is.
+    #[error("the robot has work under way or held; settle that work instead")]
+    Busy,
+}
+
 /// A person's act on a held mission, as the runtime carried it out: what it
 /// returned, the mission's order and what had held it, which the ledger
 /// records beside who acted.
@@ -1362,6 +1374,28 @@ impl FleetRuntime {
             .order_of_mission(mission)
             .ok_or(crate::payload_hold::HoldError::NotHeld)?;
         Ok((order, hold.cause))
+    }
+
+    /// The changes ending orders made to the robots' payload memory since the
+    /// last call. See [`FleetCore::take_payload_marks`].
+    pub fn take_payload_marks(&mut self) -> Vec<crate::fleet_core::PayloadMark> {
+        self.core.take_payload_marks()
+    }
+
+    /// A person says whether `robot` carries a payload. See
+    /// [`FleetCore::settle_payload`].
+    ///
+    /// # Errors
+    /// [`SettlePayloadError::UnknownRobot`] for a robot this fleet does not
+    /// hold, and [`SettlePayloadError::Busy`] as
+    /// [`FleetCore::settle_payload`] refuses.
+    pub fn settle_payload(&mut self, robot: Uuid, aboard: bool) -> Result<(), SettlePayloadError> {
+        if !self.handles.iter().any(|h| h.robot_id == robot) {
+            return Err(SettlePayloadError::UnknownRobot);
+        }
+        self.core
+            .settle_payload(robot, aboard)
+            .map_err(|_| SettlePayloadError::Busy)
     }
 
     /// Settle a held mission the way a person found it. Returns where the

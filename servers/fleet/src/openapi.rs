@@ -311,6 +311,27 @@ fn resume_held_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn settle_held_doc() {}
 
+/// `POST /robots/{id}/payload` — a person says whether a payload is aboard the
+/// robot; the fleet remembers it between orders (ADR-035 Amendment 2). Any
+/// access token.
+#[utoipa::path(
+    post,
+    path = "/robots/{id}/payload",
+    params(("id" = String, Path, description = "Robot id")),
+    request_body = wire::SettleRobotPayload,
+    responses(
+        (status = 200, description = "Settled; what the fleet now remembers.", body = wire::RobotPayloadSettled),
+        (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
+        (status = 400, description = "Malformed body"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token"),
+        (status = 404, description = "No such robot in this fleet"),
+        (status = 409, description = "The robot has work under way or held: settle that work instead"),
+        (status = 503, description = "The fleet loop is not running")
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn settle_payload_doc() {}
+
 /// `POST /missions/{id}/redirect` — the payload is still aboard and goes to
 /// another place: the same robot drives there and its circuit breaker is
 /// cleared; on arrival the order ends as a settlement there would end it
@@ -418,7 +439,7 @@ fn estop_release_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). Every REST path takes the access token as an `Authorization: Bearer` header.",
         version = "0.1.0"
     ),
     paths(
@@ -438,6 +459,7 @@ fn estop_release_doc() {}
         held_missions_doc,
         resume_held_doc,
         settle_held_doc,
+        settle_payload_doc,
         redirect_held_doc,
         order_endings_doc,
         unreadable_orders_doc,
@@ -474,11 +496,13 @@ fn estop_release_doc() {}
         wire::PayloadPlaceWire,
         wire::HeldMission,
         wire::SettleHeldMission,
+        wire::SettleRobotPayload,
         wire::RedirectHeldMission,
         wire::OrderEndingTally,
         wire::OrderEndingCount,
         wire::HeldActCount,
         wire::HeldMissionSettled,
+        wire::RobotPayloadSettled,
         wire::HeldMissionResumed,
         wire::UnreadableOrder,
         wire::BootPhase,
@@ -525,11 +549,13 @@ mod tests {
             "PayloadPlaceWire",
             "HeldMission",
             "SettleHeldMission",
+            "SettleRobotPayload",
             "RedirectHeldMission",
             "OrderEndingTally",
             "OrderEndingCount",
             "HeldActCount",
             "HeldMissionSettled",
+            "RobotPayloadSettled",
             "HeldMissionResumed",
             "UnreadableOrder",
             "BootPhase",
@@ -558,6 +584,7 @@ mod tests {
             "/missions/held",
             "/missions/{id}/resume",
             "/missions/{id}/settle",
+            "/robots/{id}/payload",
             "/missions/{id}/redirect",
             "/orders/endings",
             "/orders/unreadable",

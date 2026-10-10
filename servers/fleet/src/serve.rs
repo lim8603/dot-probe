@@ -241,6 +241,17 @@ pub enum ServerCommand {
             Result<HeldAct<crate::payload_hold::PayloadPlace>, crate::payload_hold::HoldError>,
         >,
     },
+    /// A person says whether a robot carries a payload (ADR-035 Amendment 2).
+    SettlePayload {
+        /// The robot.
+        robot_id: Uuid,
+        /// Whether a payload is aboard.
+        aboard: bool,
+        /// Who acts, when this fleet keeps a ledger.
+        record: Option<ActRecord>,
+        /// Done, or why not.
+        reply: oneshot::Sender<Result<(), crate::runtime::SettlePayloadError>>,
+    },
     /// Settle by hand an order the ledger kept but this fleet cannot read.
     SettleUnreadable {
         /// Its order id.
@@ -511,7 +522,7 @@ pub fn spawn_fleet_loop(
                         runtime.begin_closing();
                         publish_status(&runtime);
                         if let Some(outbox) = &mut outbox {
-                            outbox.offer(runtime.order_ledger_rows());
+                            offer_tick(outbox, &mut runtime);
                         }
                         closed_reply = Some(reply);
                         break 'run;
@@ -534,7 +545,7 @@ pub fn spawn_fleet_loop(
             // Paused: keep serving commands/fanout but freeze sim ticking.
             if runtime.is_paused() {
                 if let Some(outbox) = &mut outbox {
-                    outbox.offer(runtime.order_ledger_rows());
+                    offer_tick(outbox, &mut runtime);
                 }
                 continue;
             }
@@ -543,8 +554,10 @@ pub fn spawn_fleet_loop(
             for _ in 1..ticks {
                 report = runtime.tick_gated(outbox.as_mut()).await;
             }
-            if let Some(outbox) = &mut outbox {
-                outbox.offer(runtime.order_ledger_rows());
+            match &mut outbox {
+                Some(outbox) => offer_tick(outbox, &mut runtime),
+                // No ledger: the payload memory lives in the core alone.
+                None => drop(runtime.take_payload_marks()),
             }
             publish_status(&runtime);
 
@@ -999,6 +1012,18 @@ async fn apply_hold_command(
             }
             let _ = reply.send(done);
         }
+        _ => {}
+    }
+}
+
+/// A person settling where a payload is: on a held mission, on an order this
+/// fleet cannot read, or aboard a robot between orders.
+fn apply_settle_command(
+    runtime: &mut FleetRuntime,
+    command: ServerCommand,
+    outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
+) {
+    match command {
         ServerCommand::SettleHeld {
             mission_id,
             settlement,
@@ -1039,6 +1064,26 @@ async fn apply_hold_command(
                         "cause": "unreadable_record"
                     }),
                 );
+            }
+            let _ = reply.send(done);
+        }
+        ServerCommand::SettlePayload {
+            robot_id,
+            aboard,
+            record,
+            reply,
+        } => {
+            let done = runtime.settle_payload(robot_id, aboard);
+            if done.is_ok()
+                && let (Some(outbox), Some(ActRecord { actor, done })) = (outbox, record)
+            {
+                outbox.payload(crate::ledger_outbox::PayloadRow {
+                    robot_id,
+                    aboard,
+                    order_id: None,
+                    actor: Some(actor),
+                    done: Some(done),
+                });
             }
             let _ = reply.send(done);
         }
@@ -1223,10 +1268,13 @@ async fn apply_command(
         command @ (ServerCommand::HeldMissions { .. }
         | ServerCommand::ResumeHeld { .. }
         | ServerCommand::RedirectHeld { .. }
-        | ServerCommand::SettleHeld { .. }
-        | ServerCommand::SettleUnreadable { .. }
         | ServerCommand::SetSitePolicy { .. }) => {
             apply_hold_command(runtime, command, outbox).await;
+        }
+        command @ (ServerCommand::SettleHeld { .. }
+        | ServerCommand::SettleUnreadable { .. }
+        | ServerCommand::SettlePayload { .. }) => {
+            apply_settle_command(runtime, command, outbox);
         }
         ServerCommand::UnconnectedChannels { reply } => {
             let _ = reply.send(runtime.unconnected_channels());
@@ -1729,8 +1777,7 @@ impl OrderService for OrderGrpc {
                 require("dest_zone_id", &req.dest_zone_id)?;
                 probe_host_interface::OrderIntent::Move {
                     destination: req.dest_zone_id,
-                    // The upstream does not pick the robot; the fleet decides who goes (see
-                    // `HostOrder`: an upstream that picks robots is doing the fleet's job).
+                    // Set below with every other kind's pin.
                     robot: None,
                 }
             }
@@ -1767,8 +1814,12 @@ impl OrderService for OrderGrpc {
             }
         };
 
+        // Usually empty: the fleet decides who goes. A pin is for work only one robot
+        // can do, such as unloading the payload it carries (ADR-035 Amendment 2).
+        let robot = Some(req.robot).filter(|serial| !serial.is_empty());
         let mut order = probe_host_interface::HostOrder::from_intent(external_id.clone(), intent)
-            .with_priority(order_priority(req.priority));
+            .with_priority(order_priority(req.priority))
+            .pinned_to(robot);
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
 
@@ -2067,6 +2118,7 @@ fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReas
         Some(R::UnknownRobot) => ProtoRejectionReason::RejectionUnknownRobot,
         Some(R::NoServicePoint) => ProtoRejectionReason::RejectionNoServicePoint,
         Some(R::PortDirectionMismatch) => ProtoRejectionReason::RejectionPortDirectionMismatch,
+        Some(R::DropWithoutRobot) => ProtoRejectionReason::RejectionDropWithoutRobot,
         _ => ProtoRejectionReason::RejectionUnspecified,
     };
     r as i32
@@ -3227,6 +3279,10 @@ pub fn ws_router(
             post(settle_held_handler).options(orders_preflight),
         )
         .route(
+            "/robots/{id}/payload",
+            post(settle_payload_handler).options(orders_preflight),
+        )
+        .route(
             "/missions/{id}/redirect",
             post(redirect_held_handler).options(orders_preflight),
         )
@@ -3312,6 +3368,24 @@ async fn estop_release_handler(State(state): State<WsState>, headers: HeaderMap)
         }
         Err(e) => with_cors((StatusCode::CONFLICT, e.to_string()).into_response()),
     }
+}
+
+/// Hand the ledger what the commands and ticks since the last offer changed:
+/// the robots' payload memory, then the order rows, which mark the tick's end.
+fn offer_tick(
+    outbox: &mut crate::ledger_outbox::OutboxHandle,
+    runtime: &mut crate::runtime::FleetRuntime,
+) {
+    for mark in runtime.take_payload_marks() {
+        outbox.payload(crate::ledger_outbox::PayloadRow {
+            robot_id: mark.robot,
+            aboard: mark.aboard,
+            order_id: Some(mark.order),
+            actor: None,
+            done: None,
+        });
+    }
+    outbox.offer(runtime.order_ledger_rows());
 }
 
 /// CORS for the REST routes — the console is served from another origin (vite
@@ -3665,6 +3739,66 @@ async fn settle_held_handler(
     }
 }
 
+/// `POST /robots/{id}/payload` — a person says whether a payload is aboard
+/// the robot: for a robot with no load sensor, the only way the fleet forgets
+/// one, and for one whose sensor and the fleet's memory disagree, how they are
+/// put back in line. Refused while the robot has work under way or held. Any
+/// access token. See ADR-035 Amendment 2.
+async fn settle_payload_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::SettleRobotPayload>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+    };
+    let aboard = match body {
+        Ok(axum::Json(body)) => body.aboard,
+        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+    };
+    let (record, recorded) = act_record(&state.intake, &claims);
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::SettlePayload {
+            robot_id,
+            aboard,
+            record,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        );
+    }
+    match rx.await {
+        Ok(Ok(())) => with_cors(
+            (
+                recorded_status(recorded, robot_id).await,
+                axum::Json(crate::wire::RobotPayloadSettled { aboard }),
+            )
+                .into_response(),
+        ),
+        Ok(Err(e @ crate::runtime::SettlePayloadError::UnknownRobot)) => {
+            with_cors((StatusCode::NOT_FOUND, e.to_string()).into_response())
+        }
+        Ok(Err(e @ crate::runtime::SettlePayloadError::Busy)) => {
+            with_cors((StatusCode::CONFLICT, e.to_string()).into_response())
+        }
+        Err(_) => with_cors(
+            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        ),
+    }
+}
+
 /// How a person found the payload, from a settle body; a 400 when the body
 /// does not say.
 fn settlement_of(
@@ -3986,7 +4120,9 @@ struct SubmitOrderBody {
     /// Transport: what is carried. Required for transport.
     #[serde(default)]
     payload_type: String,
-    /// Move: an optional robot to pin the move to (usually the fleet chooses).
+    /// Every kind but a software update: an optional robot to pin the order to
+    /// (usually the fleet chooses). A job template whose first pick or drop is a
+    /// drop needs one.
     #[serde(default)]
     robot: Option<String>,
     /// Job-template: which template to run. Required for job-template.
@@ -4026,6 +4162,12 @@ fn build_console_order(
 ) -> Result<probe_host_interface::HostOrder, &'static str> {
     // The console mints the correlation id; the receipt hands it back as
     // `order_id` so the operator can find the order in the live view.
+    // A software update names its targets in `robots` instead.
+    let pin = body
+        .robot
+        .clone()
+        .filter(|serial| !serial.is_empty())
+        .filter(|_| !matches!(body.kind, ConsoleOrderKind::SoftwareUpdate));
     let intent = match body.kind {
         ConsoleOrderKind::Transport => {
             if body.origin.is_empty() {
@@ -4049,7 +4191,7 @@ fn build_console_order(
             }
             probe_host_interface::OrderIntent::Move {
                 destination: body.destination,
-                robot: body.robot,
+                robot: None,
             }
         }
         ConsoleOrderKind::JobTemplate => {
@@ -4074,10 +4216,10 @@ fn build_console_order(
             }
         }
     };
-    Ok(probe_host_interface::HostOrder::from_intent(
-        Uuid::new_v4().to_string(),
-        intent,
-    ))
+    Ok(
+        probe_host_interface::HostOrder::from_intent(Uuid::new_v4().to_string(), intent)
+            .pinned_to(pin),
+    )
 }
 
 /// The console's refusal of an order the ledger cannot take now: the same
@@ -5419,6 +5561,7 @@ mod order_stream_tests {
                 template_bindings: std::collections::HashMap::new(),
                 release_id: String::new(),
                 robots: Vec::new(),
+                robot: String::new(),
             })
         };
 
@@ -5455,6 +5598,7 @@ mod order_stream_tests {
                 template_bindings,
                 release_id: String::new(),
                 robots: Vec::new(),
+                robot: String::new(),
             }))
             .await
             .expect("a job template order is accepted");
@@ -5470,6 +5614,70 @@ mod order_stream_tests {
                 template_id: "JT-01".to_owned(),
                 bindings: expected,
             }
+        );
+    }
+
+    /// The wire's `robot` pins any kind of order. A move keeps it in its intent,
+    /// where the console's move pin has always been; another kind keeps it on
+    /// the order. Empty pins nothing.
+    #[tokio::test]
+    async fn the_robot_field_pins_an_order_whatever_its_kind() {
+        let (host, service) = service();
+        let order = |kind: ProtoOrderKind, robot: &str| {
+            Request::new(SubmitOrderRequest {
+                kind: kind as i32,
+                source_zone_id: "M".to_owned(),
+                dest_zone_id: "B".to_owned(),
+                payload_type: "pallet".to_owned(),
+                robot: robot.to_owned(),
+                ..Default::default()
+            })
+        };
+        for request in [
+            order(ProtoOrderKind::Transport, "R-1"),
+            order(ProtoOrderKind::Move, "R-2"),
+            order(ProtoOrderKind::Transport, ""),
+        ] {
+            service.submit_order(request).await.expect("taken");
+        }
+
+        let orders = host.clone().poll_orders().expect("poll");
+        let pins: Vec<_> = orders.iter().map(|o| o.pinned_robot()).collect();
+        assert_eq!(pins, [Some("R-1"), Some("R-2"), None]);
+        assert_eq!(orders[0].robot.as_deref(), Some("R-1"));
+        assert!(matches!(
+            &orders[1].intent,
+            probe_host_interface::OrderIntent::Move { robot: Some(r), .. } if r == "R-2"
+        ));
+        assert_eq!(orders[1].robot, None);
+    }
+
+    /// The console pins any kind but a software update, whose targets are its
+    /// own `robots`; an empty serial pins nothing.
+    #[test]
+    fn the_console_pins_every_kind_but_a_software_update() {
+        let pin = |body: serde_json::Value| {
+            let body: SubmitOrderBody = serde_json::from_value(body).expect("a body");
+            let order = build_console_order(body).expect("an order");
+            (order.pinned_robot().map(str::to_owned), order.robot)
+        };
+        assert_eq!(
+            pin(serde_json::json!({"kind": "job_template", "template_id": "JT", "robot": "R-1"})),
+            (Some("R-1".to_owned()), Some("R-1".to_owned()))
+        );
+        assert_eq!(
+            pin(serde_json::json!({"kind": "move", "destination": "B", "robot": "R-2"})),
+            (Some("R-2".to_owned()), None)
+        );
+        assert_eq!(
+            pin(serde_json::json!({"kind": "move", "destination": "B", "robot": ""})),
+            (None, None)
+        );
+        assert_eq!(
+            pin(serde_json::json!({
+                "kind": "software_update", "release_id": "rel", "robots": ["R-3"], "robot": "R-3"
+            })),
+            (None, None)
         );
     }
 
@@ -5493,6 +5701,7 @@ mod order_stream_tests {
                 template_bindings: std::collections::HashMap::new(),
                 release_id: String::new(),
                 robots: Vec::new(),
+                robot: String::new(),
             }))
             .await;
         assert_eq!(
@@ -5522,6 +5731,7 @@ mod order_stream_tests {
                 template_bindings: std::collections::HashMap::new(),
                 release_id: "rel-42".to_owned(),
                 robots: vec!["AMR-1".to_owned()],
+                robot: String::new(),
             }))
             .await;
         assert_eq!(

@@ -291,6 +291,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/robots/{id}/payload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /robots/{id}/payload` — a person says whether a payload is aboard the
+         *     robot; the fleet remembers it between orders (ADR-035 Amendment 2). Any
+         *     access token.
+         */
+        post: operations["settle_payload_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/status": {
         parameters: {
             query?: never;
@@ -1113,6 +1134,14 @@ export interface components {
             y: number;
         };
         /**
+         * @description `POST /robots/{id}/payload` response: what the fleet now remembers aboard
+         *     the robot.
+         */
+        RobotPayloadSettled: {
+            /** @description Whether the fleet remembers a payload aboard. */
+            aboard: boolean;
+        };
+        /**
          * @description What a robot is doing, as the console roster groups it.
          *
          *     The console names four operator-facing states (ready, working, charging,
@@ -1138,6 +1167,17 @@ export interface components {
             outcome: string;
             /** @description Where, for `elsewhere`: a port, an equipment or free text. */
             place?: string | null;
+        };
+        /**
+         * @description `POST /robots/{id}/payload` body: whether a person found a payload aboard
+         *     the robot.
+         */
+        SettleRobotPayload: {
+            /**
+             * @description `true`: a payload is aboard, and the robot takes only work pinned to
+             *     it. `false`: the robot is empty and takes any work.
+             */
+            aboard: boolean;
         };
         /**
          * @description `GET /config/sw-update` response (also what a successful `PUT` echoes): how
@@ -2098,6 +2138,75 @@ export interface operations {
                 content?: never;
             };
             /** @description Rewind recording not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    settle_payload_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Robot id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleRobotPayload"];
+            };
+        };
+        responses: {
+            /** @description Settled; what the fleet now remembers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RobotPayloadSettled"];
+                };
+            };
+            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such robot in this fleet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The robot has work under way or held: settle that work instead */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The fleet loop is not running */
             503: {
                 headers: {
                     [name: string]: unknown;

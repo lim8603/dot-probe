@@ -914,6 +914,23 @@ pub struct SettleHeldMission {
     pub place: Option<String>,
 }
 
+/// `POST /robots/{id}/payload` body: whether a person found a payload aboard
+/// the robot.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct SettleRobotPayload {
+    /// `true`: a payload is aboard, and the robot takes only work pinned to
+    /// it. `false`: the robot is empty and takes any work.
+    pub aboard: bool,
+}
+
+/// `POST /robots/{id}/payload` response: what the fleet now remembers aboard
+/// the robot.
+#[derive(Clone, Copy, Debug, serde::Serialize, ToSchema)]
+pub struct RobotPayloadSettled {
+    /// Whether the fleet remembers a payload aboard.
+    pub aboard: bool,
+}
+
 /// `GET /orders/unreadable` row: an unfinished order the ledger holds whose
 /// record this fleet version cannot read, so nobody drives it.
 /// `POST /orders/{id}/settle-unreadable` ends it the way a person found it.

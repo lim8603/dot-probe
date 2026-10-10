@@ -164,7 +164,9 @@ impl OrderIntent {
 /// *what the upstream wants*, never which robot or route does it: that is the
 /// Fleet's decision, and an upstream that could name a robot would be doing
 /// the Fleet's job. The one exception is an explicit pin
-/// ([`OrderIntent::Move`]'s `robot`), which the Fleet honours or refuses.
+/// ([`HostOrder::pinned_robot`]), which the Fleet honours or refuses. An order
+/// whose first pick or drop is a drop must carry one: its payload is already on
+/// a robot, and only the upstream knows which (ADR-035 Amendment 2).
 ///
 /// `#[non_exhaustive]`: fields can be added without breaking implementors.
 ///
@@ -198,6 +200,12 @@ pub struct HostOrder {
     /// order in. Never the upstream's to set: the gRPC surface has no field for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_id: Option<Uuid>,
+    /// The robot the order is pinned to, by serial, for a kind whose intent has
+    /// no place for one. A move keeps its pin in [`OrderIntent::Move`]; set
+    /// either through [`pinned_to`](Self::pinned_to) and read both through
+    /// [`pinned_robot`](Self::pinned_robot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub robot: Option<String>,
 }
 
 impl HostOrder {
@@ -211,6 +219,7 @@ impl HostOrder {
             extra_json: None,
             steps: Vec::new(),
             order_id: None,
+            robot: None,
         }
     }
 
@@ -256,6 +265,25 @@ impl HostOrder {
     pub fn with_extra_json(mut self, extra: serde_json::Value) -> Self {
         self.extra_json = Some(extra);
         self
+    }
+
+    /// Pin the order to the robot with serial `robot`; `None` leaves the choice
+    /// to the Fleet. A move keeps the pin in its intent, as a move pinned at the
+    /// console always has, so one move reads the same whichever door it came
+    /// through; any other kind keeps it on the order.
+    #[must_use]
+    pub fn pinned_to(mut self, robot: Option<String>) -> Self {
+        match &mut self.intent {
+            OrderIntent::Move { robot: pin, .. } => *pin = robot,
+            _ => self.robot = robot,
+        }
+        self
+    }
+
+    /// The robot this order is pinned to, if it names one.
+    #[must_use]
+    pub fn pinned_robot(&self) -> Option<&str> {
+        self.intent.pinned_robot().or(self.robot.as_deref())
     }
 
     /// Dictate the job sequence rather than leaving it to the Fleet's default.
@@ -351,7 +379,7 @@ pub enum HostRejectionReason {
     /// template exists; the order under-specified it.
     UnboundTemplateBinding,
     /// The order pinned a robot the fleet does not have. An order that names
-    /// a robot ([`OrderIntent::Move`]'s `robot`) is refused, not diverted to
+    /// a robot ([`HostOrder::pinned_robot`]) is refused, not diverted to
     /// whoever is free: the upstream's fix is to name a robot that is connected,
     /// not to re-issue and hope.
     UnknownRobot,
@@ -363,6 +391,10 @@ pub enum HostRejectionReason {
     /// A pick or drop names a port whose protocol moves payloads only the other
     /// way. The upstream's fix is the step's kind or the port, not a resend.
     PortDirectionMismatch,
+    /// The order's first pick or drop is a drop, but it names no robot. Its
+    /// payload is already aboard some robot and only the upstream knows which;
+    /// the Fleet will not guess and unload the wrong one (ADR-035 Amendment 2).
+    DropWithoutRobot,
 }
 
 /// How far an order had got when the upstream withdrew it (ADR-034).
