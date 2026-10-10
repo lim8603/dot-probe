@@ -63,7 +63,7 @@ fn rf(address: &str) -> PioPeer {
 
 /// The robot's plan for `spec`, moving the payload `direction`.
 fn plan(spec: &PortSpec, direction: Direction) -> Plan {
-    Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), direction, 0).unwrap()
+    Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), Some(direction), 0).unwrap()
 }
 
 /// A world with `ports` on a clock the test moves, in ms.
@@ -107,6 +107,7 @@ fn run(
             drive,
             transfer,
             emergency_stop: false,
+            charge_contactor: None,
         };
         let out = executor.step(&inputs, &mut events);
         if let Some(result) = events.iter().find_map(|e| match e {

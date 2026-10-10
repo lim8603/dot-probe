@@ -220,6 +220,7 @@ impl PortWork {
                 progress: t.progress,
             }),
             emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
+            charge_contactor: None,
         };
         self.events.clear();
         let out = self.executor.step(&inputs, &mut self.events);

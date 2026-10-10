@@ -264,11 +264,12 @@ fn equipment(
     direction: Direction,
     material: &Arc<AtomicBool>,
 ) -> Result<Option<(PioPeer, SimEquipment)>, ConvertError> {
-    let plan = match Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), direction, 0) {
-        Ok(plan) => plan,
-        Err(ConvertError::Plan(PlanError::NoBranchForDirection)) => return Ok(None),
-        Err(e) => return Err(e),
-    };
+    let plan =
+        match Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), Some(direction), 0) {
+            Ok(plan) => plan,
+            Err(ConvertError::Plan(PlanError::NoBranchForDirection)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
     let mut side = SimEquipment::new(&plan, Arc::clone(material));
     if let Some(ours) = plan.branches.iter().position(|b| !b.opposite) {
         side = side.with_branch(ours);

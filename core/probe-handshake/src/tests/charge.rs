@@ -1,0 +1,420 @@
+//! Charges against a scripted charger keeping the standard charger's protocol.
+//!
+//! The simulated equipment follows the robot's lines, and a robot asking for power
+//! shows the same lines through three steps in a row, so the charger here is
+//! scripted from what the standard charger does instead: its contacts come out once
+//! the robot has docked, its output comes on at the request and goes off when the
+//! charge is done or the request drops, and it lets the robot go on its completion.
+
+use probe_device::{PioLink, PioSample};
+use probe_fleet_interface::equipment::TransferDirection;
+use probe_world::protocol::{ProtocolBody, SignalRole, StageAction};
+
+use super::{TICK_MS, equipment_step, pinned};
+use crate::convert::ConvertError;
+use crate::dispatch;
+use crate::executor::{Cause, DriveTo, Event, Executor, Failure, Inputs, Outputs, Phase, Report};
+use crate::plan::{Direction, Plan, PlanError};
+use crate::{Progress, StepAction};
+
+// Robot → charger.
+const DOCKED: u8 = 1 << 1;
+const CHG_REQ: u8 = 1 << 2;
+const COMPT: u8 = 1 << 3;
+// Charger → robot.
+const READY: u8 = 1 << 0;
+const CHARGING: u8 = 1 << 1;
+const CHG_DONE: u8 = 1 << 2;
+const HO_AVBL: u8 = 1 << 3;
+
+/// How long the scripted charger charges, in ms.
+const CHARGE_MS: u64 = 2_000;
+/// Longer than any run here may take, in ms.
+const LIMIT_MS: u64 = 300_000;
+
+/// The standard charger, version 2, as the Solution seeds it.
+fn charger_body() -> ProtocolBody {
+    const SEED: &str =
+        include_str!("../../../../servers/solution/migrations/0100_standard_charger_v2.sql");
+    serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap()
+}
+
+fn plan_of(body: ProtocolBody, direction: Option<TransferDirection>) -> Result<Plan, ConvertError> {
+    let mut step = equipment_step(Some(pinned(body, "RF")), TransferDirection::Receive);
+    step.direction = direction;
+    dispatch::plan_for(&step).map(Option::unwrap)
+}
+
+fn charge_plan() -> Plan {
+    plan_of(charger_body(), None).unwrap()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Charger {
+    Idle,
+    /// Its contacts touch the robot.
+    Ready,
+    /// Its output is on.
+    Charging {
+        since: u64,
+    },
+    /// It finished the charge.
+    Done,
+    /// The robot dropped its request before the charge was done.
+    Stopped,
+    /// Its contacts are back: the robot may go.
+    Released,
+}
+
+/// How the scripted charger departs from the protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quirk {
+    None,
+    /// It never lets the robot go.
+    Holds,
+    /// It keeps its output on whatever the robot asks.
+    Deaf,
+}
+
+/// A charger, the robot's charge contactor and its drive, one cycle at a time.
+struct Bench {
+    now: u64,
+    charger: Charger,
+    seen: Vec<Charger>,
+    quirk: Quirk,
+    /// Safety holds the contactor open.
+    cut: bool,
+    /// The contactor reads closed.
+    closed: bool,
+    /// The contactor opened while the charger's output was on.
+    broke_live: bool,
+    /// The robot's lines on the last cycle.
+    lines: u8,
+    drive: Option<Report>,
+    drives: Vec<DriveTo>,
+    events: Vec<Event>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        Self {
+            now: 0,
+            charger: Charger::Idle,
+            seen: vec![Charger::Idle],
+            quirk: Quirk::None,
+            cut: false,
+            closed: false,
+            broke_live: false,
+            lines: 0,
+            drive: None,
+            drives: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+
+    fn bits(&self) -> u8 {
+        match self.charger {
+            Charger::Idle | Charger::Stopped => 0,
+            Charger::Ready => READY,
+            Charger::Charging { .. } => CHARGING,
+            Charger::Done => CHG_DONE,
+            Charger::Released => HO_AVBL,
+        }
+    }
+
+    fn cycle(&mut self, executor: &mut Executor) -> Outputs {
+        let inputs = Inputs {
+            now_ms: self.now,
+            pio: Some(PioSample {
+                inputs: self.bits(),
+                link: PioLink::Connected,
+            }),
+            own_load: Some(false),
+            drive: self.drive,
+            transfer: None,
+            emergency_stop: false,
+            charge_contactor: Some(self.closed),
+        };
+        let out = executor.step(&inputs, &mut self.events);
+        assert!(
+            out.lines & !self.lines & CHG_REQ == 0 || self.closed,
+            "power asked for into an open circuit at {} ms",
+            self.now
+        );
+        self.lines = out.lines;
+        assert!(
+            out.lines & COMPT == 0 || !self.closed,
+            "released with the contactor closed at {} ms",
+            self.now
+        );
+        self.apply(&out);
+        self.now += TICK_MS;
+        out
+    }
+
+    fn apply(&mut self, out: &Outputs) {
+        let closed = out.charge && !self.cut;
+        if self.closed && !closed && matches!(self.charger, Charger::Charging { .. }) {
+            self.broke_live = true;
+        }
+        self.closed = closed;
+
+        // A drive is done one cycle after it is ordered.
+        match (out.drive, &mut self.drive) {
+            (Some(order), Some(report)) if report.id == order.id => {
+                report.progress = Progress::Done;
+            }
+            (Some(order), _) => {
+                self.drives.push(order.kind);
+                self.drive = Some(Report {
+                    id: order.id,
+                    progress: Progress::Running,
+                });
+            }
+            (None, _) => {}
+        }
+
+        let lines = out.lines;
+        let next = match self.charger {
+            Charger::Idle if lines & DOCKED != 0 => Charger::Ready,
+            Charger::Ready if lines & CHG_REQ != 0 => Charger::Charging { since: self.now },
+            Charger::Ready if lines & DOCKED == 0 => Charger::Idle,
+            Charger::Charging { .. } if self.quirk == Quirk::Deaf => self.charger,
+            Charger::Charging { .. } if lines & CHG_REQ == 0 => Charger::Stopped,
+            Charger::Charging { since } if self.now >= since + CHARGE_MS => Charger::Done,
+            Charger::Done | Charger::Stopped
+                if lines & COMPT != 0 && self.quirk != Quirk::Holds =>
+            {
+                Charger::Released
+            }
+            Charger::Released if lines & COMPT == 0 => Charger::Idle,
+            other => other,
+        };
+        if next != self.charger {
+            self.charger = next;
+            self.seen.push(next);
+        }
+    }
+
+    fn finished(&self) -> Option<Result<(), Failure>> {
+        self.events.iter().rev().find_map(|e| match e {
+            Event::Finished(result) => Some(*result),
+            _ => None,
+        })
+    }
+
+    /// Runs until `stop` holds, the run finishes or the limit passes.
+    fn run_until(&mut self, executor: &mut Executor, stop: impl Fn(&Self) -> bool) -> Outputs {
+        let mut out = self.cycle(executor);
+        while !stop(self) && self.finished().is_none() && self.now < LIMIT_MS {
+            out = self.cycle(executor);
+        }
+        out
+    }
+
+    fn run(&mut self, executor: &mut Executor) -> Outputs {
+        self.run_until(executor, |_| false)
+    }
+
+    fn charging(&self) -> bool {
+        matches!(self.charger, Charger::Charging { .. })
+    }
+}
+
+fn start() -> (Executor, Bench) {
+    (Executor::new(charge_plan(), 0).unwrap(), Bench::new())
+}
+
+#[test]
+fn the_standard_charger_body_is_a_charge() {
+    let plan = charge_plan();
+    assert_eq!(plan.direction, None);
+    assert_eq!(plan.roles.charging, CHARGING);
+    assert_eq!(plan.power_request(), CHG_REQ);
+    assert_eq!(plan.action_index(StepAction::ChargeConnect, None), Some(2));
+    assert_eq!(
+        plan.action_index(StepAction::ChargeDisconnect, None),
+        Some(4)
+    );
+}
+
+/// The contactor closes on the charger's contacts and before power is asked for,
+/// opens once the output is off and before the robot asks to be released, and the
+/// robot leaves only once released.
+#[test]
+fn a_charge_runs_from_docking_to_leaving() {
+    let (mut executor, mut bench) = start();
+    let out = bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(bench.seen.contains(&Charger::Done));
+    assert!(bench.seen.contains(&Charger::Released));
+    assert!(!bench.broke_live);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+    assert!(!out.charge && !bench.closed);
+    assert_eq!(out.lines, 0);
+}
+
+/// A stop while charging drops the request, opens the contactor once the output is
+/// off and goes out through the charger's release without waiting for it to finish.
+#[test]
+fn a_charge_stopped_while_charging_is_released_before_the_robot_leaves() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge();
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(bench.seen.contains(&Charger::Stopped));
+    assert!(!bench.seen.contains(&Charger::Done));
+    assert!(bench.seen.contains(&Charger::Released));
+    assert!(!bench.broke_live);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+}
+
+/// Before the charger's contacts touch, a stop backs out like a failure would, and
+/// the contactor is never asked for.
+#[test]
+fn a_charge_stopped_before_the_contacts_touch_backs_out() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, |b| !b.drives.is_empty());
+    executor.stop_charge();
+    let mut asked = false;
+    while bench.finished().is_none() && bench.now < LIMIT_MS {
+        asked |= bench.cycle(&mut executor).charge;
+    }
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(!asked);
+    assert!(
+        !bench
+            .seen
+            .iter()
+            .any(|c| matches!(c, Charger::Charging { .. }))
+    );
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+}
+
+/// Safety opening the contactor under the charge fails it, and the robot still goes
+/// out only through the charger's release.
+#[test]
+fn a_contactor_opened_under_the_charge_fails_it_after_the_release() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, Bench::charging);
+    bench.cut = true;
+    bench.run(&mut executor);
+    let Some(Err(failure)) = bench.finished() else {
+        panic!("a cut charge fails: {:?}", bench.events);
+    };
+    assert_eq!(failure.cause, Cause::RobotAction);
+    assert_eq!(failure.phase, Phase::During);
+    assert_eq!(failure.step, 3);
+    assert!(bench.seen.contains(&Charger::Released));
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+}
+
+/// A charger that never lets the robot go keeps it docked with its lines held, for
+/// people: the robot never drives off from contacts that may still be out.
+#[test]
+fn a_charger_that_never_releases_keeps_the_robot_docked() {
+    let (mut executor, mut bench) = start();
+    bench.quirk = Quirk::Holds;
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge();
+    let out = bench.run(&mut executor);
+    let Some(Err(failure)) = bench.finished() else {
+        panic!("an unreleased robot fails: {:?}", bench.events);
+    };
+    assert_eq!(failure.step, 5);
+    assert!(executor.is_over());
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
+    assert_ne!(out.lines & COMPT, 0, "the lines stay as they were");
+    assert!(!bench.closed);
+}
+
+/// A charger whose output stays on after the request drops: the contactor opens
+/// anyway once the disconnecting step's time has run out.
+#[test]
+fn an_output_that_stays_on_opens_the_contactor_once_the_disconnecting_step_runs_out() {
+    let (mut executor, mut bench) = start();
+    bench.quirk = Quirk::Deaf;
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge();
+    let stopped = bench.now;
+    bench.run_until(&mut executor, |b| !b.closed);
+    assert!(
+        bench.now >= stopped + 60_000,
+        "opened at {} ms",
+        bench.now - stopped
+    );
+    assert!(bench.broke_live);
+}
+
+/// A robot pulled off the charger while charging ends the charge at once: the
+/// contactor opens, the lines drop and nothing drives.
+#[test]
+fn a_robot_moved_off_the_charger_ends_the_charge_at_once() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, Bench::charging);
+    executor.moved_off();
+    let out = bench.cycle(&mut executor);
+    let Some(Err(failure)) = bench.finished() else {
+        panic!("a robot moved off fails the charge: {:?}", bench.events);
+    };
+    assert_eq!(failure.cause, Cause::PoseTolerance);
+    assert_eq!(failure.phase, Phase::During);
+    assert!(!out.charge && out.lines == 0 && out.peer.is_none() && out.drive.is_none());
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
+}
+
+/// Before the charger's contacts touch, a robot moved off is no charge to end.
+#[test]
+fn a_robot_moved_before_the_contacts_touch_changes_nothing() {
+    let (mut executor, mut bench) = start();
+    bench.cycle(&mut executor);
+    executor.moved_off();
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+}
+
+#[test]
+fn a_run_either_moves_a_payload_or_charges() {
+    assert_eq!(
+        plan_of(charger_body(), Some(TransferDirection::Receive)),
+        Err(ConvertError::Plan(PlanError::WorkMismatch))
+    );
+
+    let mut no_signal = charger_body();
+    for signal in &mut no_signal.signals.equipment_to_robot {
+        if signal.role == Some(SignalRole::Charging) {
+            signal.role = None;
+        }
+    }
+    assert_eq!(
+        plan_of(no_signal, None),
+        Err(ConvertError::Plan(PlanError::NoChargingSignal))
+    );
+
+    let mut left_closed = charger_body();
+    for stage in &mut left_closed.stages {
+        if stage.action == Some(StageAction::ChargeDisconnect) {
+            stage.action = None;
+        }
+    }
+    assert_eq!(
+        plan_of(left_closed, None),
+        Err(ConvertError::Plan(PlanError::ChargeLeftClosed))
+    );
+
+    let mut no_charge = charger_body();
+    for stage in &mut no_charge.stages {
+        if matches!(
+            stage.action,
+            Some(StageAction::ChargeConnect | StageAction::ChargeDisconnect)
+        ) {
+            stage.action = None;
+        }
+    }
+    assert_eq!(plan_of(no_charge, None), Err(ConvertError::NoTransfer));
+
+    let mut plan = charge_plan();
+    plan.direction = Some(Direction::Receive);
+    assert_eq!(plan.check(), Err(PlanError::WorkMismatch));
+}
