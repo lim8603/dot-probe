@@ -301,18 +301,31 @@ pub struct FittedPio {
 /// handshake runs.
 const PIO_CYCLE_MS: u64 = 20;
 
+/// What a simulated robot's battery, charge contactor and PIO module share: the
+/// charger the PIO module works at charges the battery through the contactor.
+#[cfg(feature = "virtual")]
+type Circuit = crate::sim_equipment::ChargeCircuit;
+/// Nothing to share without virtual devices.
+#[cfg(not(feature = "virtual"))]
+#[derive(Default)]
+struct Circuit {
+    _nothing: (),
+}
+
 /// Assembles every device of `config` and runs it in `process`.
 ///
 /// # Errors
-/// As [`attach_device`], and [`FactoryError::Incomplete`] when the model selects field
-/// sets and no device is a protective-stop device: no set would ever be confirmed and
-/// the robot would never move.
+/// [`FactoryError`] for a device it cannot assemble or the process refuses, and
+/// [`FactoryError::Incomplete`] when the model selects field sets and no device is a
+/// protective-stop device: no set would ever be confirmed and the robot would never
+/// move.
 pub fn attach_devices(
     process: &mut RobotProcess,
     config: &ModelConfig,
 ) -> Result<Fitted, FactoryError> {
     let mut roles = Vec::with_capacity(config.devices.len());
     let mut pio = None;
+    let circuit = Circuit::default();
     for device in &config.devices {
         let task = |cycle_interval_ms| DeviceTaskConfig {
             device_id: device.id.clone(),
@@ -321,10 +334,10 @@ pub fn attach_devices(
             auto_connect: true,
         };
         if device.kind == "virtual_pio" {
-            pio = Some(attach_pio(process, device, task(PIO_CYCLE_MS))?);
+            pio = Some(attach_pio(process, device, task(PIO_CYCLE_MS), &circuit)?);
             roles.push(DeviceRole::Pio);
         } else {
-            roles.push(attach_device(process, device, task(50))?);
+            roles.push(attach_device(process, device, task(50), &circuit)?);
         }
     }
     if config.safety_fields.is_some() && !roles.contains(&DeviceRole::ProtectiveStop) {
@@ -339,7 +352,8 @@ pub fn attach_devices(
 /// `process`. It speaks the `media` listed (`"ir"`, `"rf"`; both when absent),
 /// hears a radio peer after `pairing_reads` reads in reach (2 when absent), and
 /// works at the port each task's step names, which behaves as `scenario` says
-/// (`"normal"` when absent, or `"stall:N"`, `"error:N"`, `"silent"`).
+/// (`"normal"` when absent, or `"stall:N"`, `"error:N"`, `"silent"`). A charger it
+/// works at is wired into `circuit`.
 ///
 /// # Errors
 /// [`FactoryError::InvalidParam`] for a param it cannot read, and
@@ -349,6 +363,7 @@ fn attach_pio(
     process: &mut RobotProcess,
     section: &DeviceSection,
     task: DeviceTaskConfig,
+    circuit: &Circuit,
 ) -> Result<FittedPio, FactoryError> {
     let media = pio_media(section)?;
     let scenario = match section.params.get("scenario") {
@@ -362,7 +377,8 @@ fn attach_pio(
         })?,
     };
     let pairing_reads = int_param(section, "pairing_reads", 2, 0..=50)?;
-    let equipment = crate::sim_equipment::SimulatedEquipment::new(scenario);
+    let equipment =
+        crate::sim_equipment::SimulatedEquipment::new(scenario).charging(circuit.clone());
     let handle = process
         .attach_pio(
             probe_device_pio_virtual::VirtualPio::new(
@@ -395,6 +411,7 @@ fn attach_pio(
     _process: &mut RobotProcess,
     section: &DeviceSection,
     _task: DeviceTaskConfig,
+    _circuit: &Circuit,
 ) -> Result<FittedPio, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
@@ -437,17 +454,19 @@ pub fn senses_load(section: &AttachmentSection) -> bool {
 }
 
 /// Assembles the device `section` names and runs it in `process`, attached to the
-/// safety thread its port feeds.
+/// safety thread its port feeds. A virtual battery charges, and a virtual
+/// contactor bank's charge contactor connects it, through `circuit`.
 ///
 /// # Errors
 /// [`FactoryError`] if the selector is unknown or its feature is disabled, a parameter
 /// has the wrong type or value, or the process refuses the device (a second device of
 /// the same role, or a protective-stop device without what the model's field sets need).
 #[cfg(feature = "virtual")]
-pub fn attach_device(
+fn attach_device(
     process: &mut RobotProcess,
     section: &DeviceSection,
     task: DeviceTaskConfig,
+    circuit: &Circuit,
 ) -> Result<DeviceRole, FactoryError> {
     let refused = |e: probe_runtime::RuntimeError| FactoryError::Attach {
         device: section.id.clone(),
@@ -457,14 +476,17 @@ pub fn attach_device(
         "virtual_battery" => {
             let soc = ratio_param(section, "initial_soc", 0.9)?;
             let drain = ratio_param(section, "drain_per_cycle", 0.000_01)?;
+            let charge = ratio_param(section, "charge_per_cycle", drain)?;
             #[allow(clippy::cast_possible_truncation)]
-            // RATIONALE: SOC / drain are [0, 1] ratios; the f64→f32 narrowing
-            // for the VirtualBattery API loses no meaningful precision.
+            // RATIONALE: SOC / drain / charge are [0, 1] ratios; the f64→f32
+            // narrowing for the VirtualBattery API loses no meaningful precision.
             let battery = probe_device_bms_virtual::VirtualBattery::new(
                 section.id.clone(),
                 soc as f32,
                 drain as f32,
-            );
+            )
+            .with_charge_rate(charge as f32)
+            .with_supply(Box::new(circuit.supply()));
             process.attach_bms(battery, task).map_err(refused)?;
             Ok(DeviceRole::Bms)
         }
@@ -473,7 +495,8 @@ pub fn attach_device(
             let bank = probe_device_contactor_virtual::VirtualContactorBank::new(
                 section.id.clone(),
                 u32::try_from(transition_cycles).unwrap_or(u32::MAX),
-            );
+            )
+            .with_charge_mirror(circuit.contactor());
             process.attach_contactor(bank, task).map_err(refused)?;
             Ok(DeviceRole::Contactor)
         }
@@ -528,10 +551,11 @@ pub fn attach_device(
 /// # Errors
 /// Always [`FactoryError::FeatureDisabled`].
 #[cfg(not(feature = "virtual"))]
-pub fn attach_device(
+fn attach_device(
     _process: &mut RobotProcess,
     section: &DeviceSection,
     _task: DeviceTaskConfig,
+    _circuit: &Circuit,
 ) -> Result<DeviceRole, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",

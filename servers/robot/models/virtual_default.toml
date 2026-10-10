@@ -46,8 +46,9 @@ type = "stub"               # mppi assembly is a follow-up (complex constructor)
 type = "stub"               # no traversal-grid PerceptionPort plugin yet
 
 # The robot's BMS: the safety thread grades the battery from its frames. It drains
-# 0.001 % a device cycle (50 ms), about 50 minutes from here to the caution band;
-# nothing charges it yet.
+# 0.001 % a device cycle (50 ms), about 50 minutes from here to the caution band.
+# It charges at a charger only on a model that also fits a virtual_contactor and a
+# virtual_pio, gaining charge_per_cycle a cycle (its drain when absent).
 [[devices]]
 id = "battery_main"
 type = "virtual_battery"
