@@ -730,6 +730,25 @@ pub const UTC_OFFSET_MISMATCH_CODE: &str = "robot_utc_offset_mismatch";
 /// robot is put right.
 pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 
+/// A robot a finished order left carrying its payload is down to the charge at
+/// which the fleet sends a robot to charge, and is not sent: it does not dock at
+/// a charger with a payload aboard. A drop pinned to it, or a person taking the
+/// payload off, lets it charge. It clears once the robot is charged or empty.
+///
+/// A `Warning` at first, it rises as the charge falls: a `Danger` at
+/// [`CHARGE_HELD_DANGER_SOC`], an `Emergency` at [`CHARGE_HELD_EMERGENCY_SOC`].
+/// See ADR-035 Amendment 2.
+pub const CHARGE_HELD_LADEN_CODE: &str = "robot_charge_held_laden";
+
+/// The charge (0.0–1.0) at which [`CHARGE_HELD_LADEN_CODE`] becomes a `Danger`:
+/// where a robot by default starts driving at half speed for its battery.
+pub const CHARGE_HELD_DANGER_SOC: f64 = 0.15;
+
+/// The charge (0.0–1.0) at which [`CHARGE_HELD_LADEN_CODE`] becomes an
+/// `Emergency`: where a robot by default refuses new work and crawls for its
+/// battery, so the payload can soon no longer be taken anywhere by it.
+pub const CHARGE_HELD_EMERGENCY_SOC: f64 = 0.08;
+
 /// Alarm code standing on a robot held at its service point because its software
 /// update failed. A person installs again or gives the update up.
 pub const SW_UPDATE_FAILED_CODE: &str = "sw_update_failed";
@@ -4673,6 +4692,49 @@ impl FleetCore {
         self.stand_alarm(CLOCK_OFF_CODE, source, Some(alarm));
     }
 
+    /// Raises [`CHARGE_HELD_LADEN_CODE`] for each robot left carrying a payload
+    /// whose charge is down to where it would be sent to charge, and clears it
+    /// for any other. A silent robot's stands as it is.
+    ///
+    /// The grade only rises while the alarm stands: a robot carrying a payload
+    /// is not charging, so a reading that climbs back is the sensor's noise, and
+    /// a grade that fell back on it would ring again on the next reading.
+    fn signal_charge_held(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        for input in inputs.iter().filter(|i| !i.silent) {
+            let source = input.robot_id.to_string();
+            let low = input.battery.is_finite() && input.battery <= self.low_soc;
+            let grade = if input.battery <= CHARGE_HELD_EMERGENCY_SOC {
+                AlarmGrade::Emergency
+            } else if input.battery <= CHARGE_HELD_DANGER_SOC {
+                AlarmGrade::Danger
+            } else {
+                AlarmGrade::Warning
+            };
+            let standing = self
+                .alarms
+                .active_alarms()
+                .find(|a| a.code.as_str() == CHARGE_HELD_LADEN_CODE && a.source == source)
+                .map(|a| a.grade);
+            let grade = standing.map_or(grade, |g| g.max(grade));
+            let alarm = (low && self.laden.contains(&input.robot_id)).then(|| {
+                Alarm::new(
+                    CHARGE_HELD_LADEN_CODE,
+                    grade,
+                    "the robot needs charging and carries a payload, so it is not sent \
+                     to a charger — send a drop pinned to it or take the payload off",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([(
+                    "battery",
+                    format!("{:.0}", input.battery * 100.0),
+                )]))
+            });
+            self.stand_alarm(CHARGE_HELD_LADEN_CODE, &source, alarm);
+        }
+    }
+
     /// Raises `alarm` for `source` under `code` from the control plane, or
     /// clears what stands there when there is none.
     fn stand_alarm(&mut self, code: &str, source: &str, alarm: Option<Alarm>) {
@@ -4819,6 +4881,7 @@ impl FleetCore {
         // idle low-`SoC` robots. Runs before allocation so a robot just sent to
         // charge is excluded from operator work this tick.
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
+        self.signal_charge_held(inputs);
         interrupts.extend(energy_interrupts);
         // Before a reserved swap, idle robots the new network would leave off the
         // graph are moved onto it, and the swap waits for them.
@@ -17498,5 +17561,57 @@ mod tests {
         core.settle_held(mission, &Settlement::ReturnedToOrigin)
             .expect("settled");
         assert!(!core.carrying_robots().contains(&robot));
+    }
+
+    /// A robot a finished order left carrying its payload does not leave for a
+    /// charger with it; once its charge falls to where it would, an alarm calls
+    /// a person, rising as the charge falls, and clears when the robot is
+    /// charged or empty again.
+    #[test]
+    fn a_laden_robot_low_on_charge_raises_an_alarm_instead_of_charging() {
+        use probe_host_interface::HostStepKind::Drop;
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        let at = |battery: f64| {
+            let mut r = with_serial(loader(robot, 10.0), "R-1");
+            r.battery = battery;
+            r
+        };
+        let decision = core.begin_tick(&[at(0.2)]);
+        core.finish_tick();
+        assert!(
+            decision.dispatches.is_empty(),
+            "no charge with the payload aboard"
+        );
+        let alarm = standing(&core, CHARGE_HELD_LADEN_CODE, robot).expect("raised");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        for (battery, grade) in [
+            (0.15, AlarmGrade::Danger),
+            (0.16, AlarmGrade::Danger),
+            (0.08, AlarmGrade::Emergency),
+            (0.12, AlarmGrade::Emergency),
+        ] {
+            core.begin_tick(&[at(battery)]);
+            core.finish_tick();
+            let alarm = standing(&core, CHARGE_HELD_LADEN_CODE, robot).expect("raised");
+            assert_eq!(
+                alarm.grade, grade,
+                "at {battery}: it rises, never falls back"
+            );
+        }
+
+        core.begin_tick(&[at(0.8)]);
+        core.finish_tick();
+        assert!(standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_none());
+
+        core.begin_tick(&[at(0.2)]);
+        core.finish_tick();
+        assert!(standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_some());
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+        run_dispatches(&mut core, &[at(0.2)]);
+        assert!(
+            standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_none(),
+            "empty again: it charges as any robot"
+        );
     }
 }
