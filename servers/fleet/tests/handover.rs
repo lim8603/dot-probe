@@ -63,10 +63,11 @@ impl FleetSignalService for NothingRuns {
 }
 
 fn free_addr() -> std::net::SocketAddr {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
+    (
+        [127, 0, 0, 1],
+        probe_fleet_interface_conduit::test_port::loopback_test_port(),
+    )
+        .into()
 }
 
 #[tokio::test]

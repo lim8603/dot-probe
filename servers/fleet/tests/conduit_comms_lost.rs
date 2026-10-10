@@ -30,10 +30,7 @@ use uuid::Uuid;
 /// Starts a plaintext broker on a free loopback port with the fleet's hub linked
 /// to it, the way the fleet links its own.
 fn start_broker() -> (u16, ConduitHub) {
-    let port = {
-        let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        sock.local_addr().unwrap().port()
-    };
+    let port = probe_fleet_interface_conduit::test_port::loopback_test_port();
     let server = rumqttd::ServerSettings {
         name: "v4".to_owned(),
         listen: format!("127.0.0.1:{port}").parse().unwrap(),
@@ -223,7 +220,13 @@ async fn a_robot_in_a_radio_shadow_goes_offline_keeps_its_task_and_comes_back() 
         after >= Duration::from_millis(2_500),
         "offline after {after:?}, before the 3 s threshold"
     );
-    assert!(comms_alarm(&rt, carrier), "no robot_comms_lost alarm");
+    // A snapshot judges silence when it is read, the core when it ticks: the
+    // alarm follows within a tick of the robot reading as offline.
+    let alarmed = drive_until(&mut rt, Duration::from_millis(500), |rt| {
+        comms_alarm(rt, carrier)
+    })
+    .await;
+    assert!(alarmed, "no robot_comms_lost alarm");
     assert!(!snapshot(&rt, carrier).is_available());
 
     // The task waits for its robot; the spare gets nothing.

@@ -29,10 +29,7 @@ use uuid::Uuid;
 /// Starts a plaintext broker on a free loopback port with the fleet's hub linked
 /// to it, the way the fleet links its own.
 fn start_broker() -> (u16, ConduitHub) {
-    let port = {
-        let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        sock.local_addr().unwrap().port()
-    };
+    let port = probe_fleet_interface_conduit::test_port::loopback_test_port();
     let server = rumqttd::ServerSettings {
         name: "v4".to_owned(),
         listen: format!("127.0.0.1:{port}").parse().unwrap(),

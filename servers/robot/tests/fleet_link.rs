@@ -28,11 +28,7 @@ impl Drop for Robot {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr")
-        .port()
+    probe_fleet_interface_conduit::test_port::loopback_test_port()
 }
 
 /// Starts a plaintext MQTT broker on a free loopback port and returns the port.

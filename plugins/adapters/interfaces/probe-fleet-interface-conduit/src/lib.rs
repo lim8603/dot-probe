@@ -67,6 +67,8 @@ use port_work::{Outcome, PortWork};
 /// How the MQTT stand-in robot's simulated equipment behaves at a port.
 pub use probe_handshake::Scenario as EquipmentScenario;
 
+pub mod test_port;
+
 #[cfg(feature = "embedded-broker")]
 mod hub;
 #[cfg(feature = "embedded-broker")]
@@ -2706,12 +2708,7 @@ mod test_broker {
         // workspace is ring-only (ADR-041), so install ring as the default here.
         let _ = rustls::crypto::ring::default_provider().install_default();
 
-        // A small TOCTOU window remains between releasing the port and the broker
-        // binding it, acceptable for a loopback test.
-        let port = {
-            let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            sock.local_addr().unwrap().port()
-        };
+        let port = crate::test_port::loopback_test_port();
 
         let path = |p: &PathBuf| p.to_string_lossy().into_owned();
         let server = rumqttd::ServerSettings {

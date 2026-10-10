@@ -110,11 +110,7 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr")
-        .port()
+    probe_fleet_interface_conduit::test_port::loopback_test_port()
 }
 
 /// Starts a plaintext MQTT broker on a free loopback port and returns the port.
@@ -241,16 +237,29 @@ impl Linked {
         wanted: impl Fn(&RobotStateUpdated) -> bool,
     ) -> RobotStateUpdated {
         let deadline = Instant::now() + Duration::from_secs(30);
+        let mut frames = 0;
+        let mut last = None;
         loop {
             assert!(
                 self.robot.child.try_wait().expect("child").is_none(),
                 "robot-serve exited"
             );
-            assert!(Instant::now() <= deadline, "no state {what} arrived");
-            if let Ok(state) = self.states.recv_timeout(Duration::from_millis(200))
-                && wanted(&state)
-            {
-                return state;
+            assert!(
+                Instant::now() <= deadline,
+                "no state {what} arrived; {frames} frames, the last {last:?}"
+            );
+            if let Ok(state) = self.states.recv_timeout(Duration::from_millis(200)) {
+                if wanted(&state) {
+                    return state;
+                }
+                frames += 1;
+                last = Some((
+                    state.handover.handover_boot_id.clone(),
+                    state.x,
+                    state.load,
+                    state.executing_task,
+                    state.completed_tasks.clone(),
+                ));
             }
         }
     }
