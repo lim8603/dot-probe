@@ -199,6 +199,20 @@ pub struct ReportedAlarm {
     /// How it clears — what the operator must do.
     #[serde(default)]
     pub recovery: AlarmRecovery,
+    /// Whether the robot refuses new work while this alarm is raised, as its own
+    /// alarm table says; `None` when the robot does not say. See
+    /// [`refuses_work`](Self::refuses_work).
+    #[serde(default)]
+    pub blocks_work: Option<bool>,
+}
+
+impl ReportedAlarm {
+    /// Whether this alarm keeps work from the robot: what the robot says, or from
+    /// [`AlarmGrade::Danger`] up when it does not (ADR-079 Amendment 8).
+    #[must_use]
+    pub fn refuses_work(&self) -> bool {
+        self.blocks_work.unwrap_or(self.grade >= AlarmGrade::Danger)
+    }
 }
 
 // ── RobotStateUpdated ───────────────────────────────────────────────────
@@ -642,6 +656,7 @@ mod tests {
             grade: AlarmGrade::Emergency,
             message: "emergency stop pressed".into(),
             recovery: AlarmRecovery::Manual,
+            blocks_work: Some(true),
         }];
         state.extra = Some(serde_json::json!({"vendor": "x"}));
         let json = serde_json::to_string(&state).unwrap();
@@ -724,5 +739,21 @@ mod tests {
         let json = serde_json::to_string(&event).unwrap();
         let parsed: RobotTaskEvent = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, event);
+    }
+
+    #[test]
+    fn an_alarm_keeps_work_away_as_the_robot_says_or_from_danger_up() {
+        let alarm = |grade, blocks_work| ReportedAlarm {
+            code: "c".into(),
+            grade,
+            message: String::new(),
+            recovery: AlarmRecovery::Auto,
+            blocks_work,
+        };
+        assert!(!alarm(AlarmGrade::Warning, None).refuses_work());
+        assert!(alarm(AlarmGrade::Danger, None).refuses_work());
+        assert!(alarm(AlarmGrade::Critical, None).refuses_work());
+        assert!(alarm(AlarmGrade::Warning, Some(true)).refuses_work());
+        assert!(!alarm(AlarmGrade::Danger, Some(false)).refuses_work());
     }
 }

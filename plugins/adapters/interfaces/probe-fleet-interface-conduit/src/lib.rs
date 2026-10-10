@@ -60,7 +60,8 @@ pub use equipment::{equipment_from_pb, equipment_to_pb, handshake_to_pb, load_to
 mod handover;
 pub use handover::{
     CONTRACT_VERSION, announce_from_pb, announce_to_pb, init_from_pb, init_to_pb, layout_from_pb,
-    layout_to_pb, mode_from_pb, mode_to_pb, report_from_pb, slot_to_pb, sync_from_pb, sync_to_pb,
+    layout_to_pb, mode_from_pb, mode_to_pb, report_from_pb, run_state_from_pb, run_state_to_pb,
+    slot_to_pb, sync_from_pb, sync_to_pb,
 };
 mod port_work;
 use port_work::{Outcome, PortWork};
@@ -268,8 +269,8 @@ pub fn target_from_pb(target: &pb::TaskTarget) -> Option<TaskBinding> {
 /// mission progress from after a restart (ADR-051 D2).
 ///
 /// Empty or unparsable id strings map to `None` / nothing — an idle robot reports
-/// nothing to reconcile. A robot with an executing task reads as `Navigating`,
-/// otherwise `Idle`.
+/// nothing to reconcile. The run state is the robot's own; a robot that does not
+/// report one reads as `Navigating` with an executing task, otherwise `Idle`.
 fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     let robot_id = Uuid::parse_str(&msg.robot_id).unwrap_or_default();
     let mut state = RobotStateUpdated::new(robot_id, msg.x, msg.y, msg.theta, RobotRunState::Idle);
@@ -300,7 +301,9 @@ fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     } else if !state.alarms.is_empty() {
         state.fault = RobotFaultState::Fault;
     }
-    if state.executing_task.is_some() {
+    if let Some(run) = run_state_from_pb(msg.run_state) {
+        state.run_state = run;
+    } else if state.executing_task.is_some() {
         state.run_state = RobotRunState::Navigating;
     }
     // A paused robot keeps its run state: it is still on the task.
@@ -393,6 +396,7 @@ fn estop_alarm() -> pb::Alarm {
         grade: "Emergency".to_owned(),
         message: "emergency stop from the fleet".to_owned(),
         recovery: "Manual".to_owned(),
+        blocks_work: None,
     }
 }
 
@@ -420,6 +424,7 @@ fn alarm_from_pb(a: &pb::Alarm) -> ReportedAlarm {
         grade,
         message: a.message.clone(),
         recovery,
+        blocks_work: a.blocks_work,
     }
 }
 
@@ -2378,6 +2383,48 @@ mod tracer {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// The robot's run state and its word on which alarms keep work away reach the
+    /// fleet; a robot that says neither reads as before, from its task and grades.
+    #[test]
+    fn the_robots_run_state_and_alarm_word_reach_the_fleet() {
+        let lost = |blocks_work| pb::Alarm {
+            code: "LOCALIZATION_LOST".into(),
+            grade: "Danger".into(),
+            message: String::new(),
+            recovery: "Auto".into(),
+            blocks_work,
+        };
+        let task = Uuid::new_v4().to_string();
+        let said = from_pb_state(&pb::RobotState {
+            run_state: pb::RunState::Working.into(),
+            executing_task: task.clone(),
+            alarms: vec![lost(Some(false))],
+            ..Default::default()
+        });
+        assert_eq!(said.run_state, RobotRunState::Working);
+        assert!(!said.alarms[0].refuses_work(), "the robot's table wins");
+
+        let unsaid = from_pb_state(&pb::RobotState {
+            executing_task: task,
+            alarms: vec![lost(None)],
+            ..Default::default()
+        });
+        assert_eq!(unsaid.run_state, RobotRunState::Navigating);
+        assert!(unsaid.alarms[0].refuses_work(), "danger, by its grade");
+        assert_eq!(
+            from_pb_state(&pb::RobotState::default()).run_state,
+            RobotRunState::Idle
+        );
+        assert_eq!(
+            from_pb_state(&pb::RobotState {
+                run_state: pb::RunState::Initializing.into(),
+                ..Default::default()
+            })
+            .run_state,
+            RobotRunState::Initializing
+        );
+    }
+
     /// A robot that takes the connection and then answers nothing.
     struct Mute;
 
@@ -3070,6 +3117,7 @@ mod mqtt_tracer {
                     grade: "Emergency".to_owned(),
                     message: "emergency stop latched on the vehicle".to_owned(),
                     recovery: "Manual".to_owned(),
+                    blocks_work: None,
                 }])
                 .serve("127.0.0.1".to_owned(), port)
                 .await

@@ -58,7 +58,9 @@ use probe_fleet_interface_conduit::{
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::types::{Pose, Waypoint};
-use probe_robot::{ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState};
+use probe_robot::{
+    ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState,
+};
 use probe_runtime::control_thread::DutySample;
 use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef};
 use uuid::Uuid;
@@ -302,6 +304,22 @@ impl Link {
             localized: Some(seen.duty.localized),
             layout_active: Some(slot(self.layouts.active())),
             layout_ready: Some(slot(self.layouts.ready())),
+            run_state: self.run_state(seen.duty.run).into(),
+        }
+    }
+
+    /// What the robot is doing, as the fleet's run axis says it: the runtime's run
+    /// state, except that between the drives of a task the runtime rests while the
+    /// robot is still on the task — working at the port during a handshake, and
+    /// otherwise on its way.
+    fn run_state(&self, run: RobotRunState) -> pb::RunState {
+        match run {
+            RobotRunState::Initializing => pb::RunState::Initializing,
+            RobotRunState::Navigating | RobotRunState::Avoiding => pb::RunState::Navigating,
+            RobotRunState::Working => pb::RunState::Working,
+            RobotRunState::Idle if self.handshake.is_some() => pb::RunState::Working,
+            RobotRunState::Idle if !self.frontier.task.is_empty() => pb::RunState::Navigating,
+            _ => pb::RunState::Idle,
         }
     }
 
@@ -655,6 +673,7 @@ impl Link {
             grade: grade.to_owned(),
             message: String::new(),
             recovery: recovery.to_owned(),
+            blocks_work: Some(self.table.blocks_work(code)),
         }
     }
 }

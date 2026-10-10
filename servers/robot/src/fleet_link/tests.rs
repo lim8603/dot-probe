@@ -332,6 +332,61 @@ fn the_state_frame_reports_what_holds_and_never_a_default() {
 }
 
 #[test]
+fn the_state_frame_says_what_the_robot_is_doing_and_which_alarms_keep_work_away() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let at = |link: &Link, run| {
+        frame(
+            link,
+            DutySample {
+                run,
+                ..idle_automatic()
+            },
+            &ActiveAlarms::NONE,
+        )
+        .run_state()
+    };
+    let mut raised = ActiveAlarms::NONE;
+    raised.raise(codes::LOCALIZATION_LOST);
+    raised.raise(codes::BATTERY_SOC_WARNING);
+    let words = frame(&link, idle_automatic(), &raised)
+        .alarms
+        .into_iter()
+        .map(|a| (a.code, a.blocks_work))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        words,
+        [
+            ("BATTERY_SOC_WARNING".to_owned(), Some(false)),
+            ("LOCALIZATION_LOST".to_owned(), Some(true)),
+        ]
+    );
+
+    assert_eq!(
+        at(&link, RobotRunState::Initializing),
+        pb::RunState::Initializing
+    );
+    assert_eq!(at(&link, RobotRunState::Idle), pb::RunState::Idle);
+    assert_eq!(at(&link, RobotRunState::Avoiding), pb::RunState::Navigating);
+    let run = take(&mut link, &pick(&task(1), Some(rf_protocol()), &on.0));
+    assert_eq!(
+        at(&link, RobotRunState::Idle),
+        pb::RunState::Navigating,
+        "on the task between its drives"
+    );
+    assert!(link.begin_handshake(run));
+    assert_eq!(
+        at(&link, RobotRunState::Idle),
+        pb::RunState::Working,
+        "at the port, in the handshake"
+    );
+    assert_eq!(
+        at(&link, RobotRunState::Navigating),
+        pb::RunState::Navigating
+    );
+}
+
+#[test]
 fn before_the_first_tick_the_battery_is_not_reported() {
     let state = frame(&link(), DutySample::START, &ActiveAlarms::default());
     assert_eq!(

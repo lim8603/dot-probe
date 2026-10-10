@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#274)** — Master 「권고대로, 구현순서도 TASK로 등록해서 진행」 · 결정 = ADR-079 Amendment 8(정본) · S1 · S2 Done · 다음 = S3 |
+| 상태 | **In Progress (#274)** — Master 「권고대로, 구현순서도 TASK로 등록해서 진행」 · 결정 = ADR-079 Amendment 8(정본) · S1 · S2 · S3 Done · 다음 = S4(TASK-203 S2 와 함께) |
 | 담당 | Forge + Sage · 로봇 쪽 검토 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 |
@@ -121,7 +121,8 @@ flowchart TD
 - 거절 사유 상수를 `probe-fleet-interface` 에(D8-4).
 - 시험: MQTT 시험 — 초기화 중 · 수동 모드 · 비상정지 중 · Danger 알람 중 디스패치 = 거절 · 사유 / 풀리면 관제 재전송으로 받음(F1 왕복). 설비 작업이 초기화 중 거절되는 시험.
 
-### S3. 알람 보고에 작업 차단 표시 · 실행 축 보고 (계약)
+### S3. 알람 보고에 작업 차단 표시 · 실행 축 보고 (계약) — ✅ Done (#274 · 게이트 대기)
+- 결과: conduit `Alarm.blocks_work`(optional · 5) · `RobotState.run_state`(`RunState` enum · 20) — 칸 추가만이라 계약 판(2) 유지 · 말하지 않는 로봇은 이전 읽기(태스크 있으면 주행 중 · 등급으로 차단 판정). 포트 `ReportedAlarm.blocks_work` + `refuses_work()`(로봇 말 · 없으면 Danger 이상). 어댑터 `run_state_to_pb` · `run_state_from_pb` · `alarm_from_pb` 가 표시를 옮김. 로봇 링크 = 알람마다 자기 표의 `blocks_work` · 실행 축은 런타임 축을 합성(주행 구간 사이 핸드셰이크 = Working · 태스크를 쥔 채 쉼 = Navigating — 관제가 지금까지 읽던 값). 관제는 실행 축을 표시 · 내보내기에만 쓴다(판단 없음 — 확인함). 대역 알람은 `None`. 시험 = 포트 1 · 어댑터 1 · 링크 1. 변이 4/4.
 - `ReportedAlarm` · conduit `Alarm` 에 「작업을 막음」 · conduit `RobotState` 에 실행 축(D8-5 · D8-6). 어댑터 넷 · 대역.
 
 ### S4. 관제 투입 판정에 더한다 (TASK-203 S2 와 함께)

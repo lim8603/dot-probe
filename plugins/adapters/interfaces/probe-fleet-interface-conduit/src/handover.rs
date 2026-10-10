@@ -6,7 +6,7 @@ use probe_fleet_interface::handover::{
     BundleNotice, HandoverReport, InitRobot, LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict,
     RobotAnnounce, SyncRobot, SyncScope,
 };
-use probe_fleet_interface::state::RobotModeState;
+use probe_fleet_interface::state::{RobotModeState, RobotRunState};
 use uuid::Uuid;
 
 use crate::pb;
@@ -85,6 +85,29 @@ pub fn mode_from_pb(mode: i32) -> Option<RobotModeState> {
         Ok(pb::OperatingMode::Manual) => Some(RobotModeState::Manual),
         Ok(pb::OperatingMode::Maintenance) => Some(RobotModeState::Maintenance),
         Ok(pb::OperatingMode::Unspecified) | Err(_) => None,
+    }
+}
+
+#[must_use]
+pub fn run_state_to_pb(run: RobotRunState) -> pb::RunState {
+    match run {
+        RobotRunState::Initializing => pb::RunState::Initializing,
+        RobotRunState::Idle => pb::RunState::Idle,
+        RobotRunState::Navigating => pb::RunState::Navigating,
+        RobotRunState::Working => pb::RunState::Working,
+        _ => pb::RunState::Unspecified,
+    }
+}
+
+/// `None` when the frame does not say: the reader judges from what else it holds.
+#[must_use]
+pub fn run_state_from_pb(run: i32) -> Option<RobotRunState> {
+    match pb::RunState::try_from(run) {
+        Ok(pb::RunState::Initializing) => Some(RobotRunState::Initializing),
+        Ok(pb::RunState::Idle) => Some(RobotRunState::Idle),
+        Ok(pb::RunState::Navigating) => Some(RobotRunState::Navigating),
+        Ok(pb::RunState::Working) => Some(RobotRunState::Working),
+        Ok(pb::RunState::Unspecified) | Err(_) => None,
     }
 }
 

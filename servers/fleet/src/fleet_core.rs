@@ -8527,6 +8527,7 @@ mod tests {
             grade: WireAlarmGrade::Emergency,
             message: "E-stop".into(),
             recovery: WireAlarmRecovery::Manual,
+            blocks_work: None,
         };
         let mut core = core_with_world();
         let robot = Uuid::new_v4();

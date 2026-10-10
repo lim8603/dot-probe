@@ -234,6 +234,7 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_stops_with_the
             grade: "Emergency".to_owned(),
             message: "pressed on the vehicle".to_owned(),
             recovery: "Manual".to_owned(),
+            blocks_work: None,
         }])
     })
     .await;
