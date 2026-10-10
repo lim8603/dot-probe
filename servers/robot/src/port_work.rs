@@ -34,6 +34,15 @@
 //! - **Run the transfer device** starts the conveyor the way the payload goes:
 //!   forward to take it, in reverse to hand it over. The conveyor stops itself at
 //!   its goal; a conveyor that stops anywhere else, or faults, failed the transfer.
+//! - **Charge** asks for the robot's charge contactor closed or open. From the
+//!   touch of the charger's contacts until it lets the robot go, the robot is
+//!   held at the charger whatever its mode. People taking the robot out of
+//!   automatic there stop the charge, which ends the usual way out short of the
+//!   robot driving anywhere, as they move it now; a robot
+//!   found outside the docking tolerance for [`MOVED_OFF_MS`] was pulled off the
+//!   charger, and its charge ends at once with nothing driven. Without a docking
+//!   tolerance that cannot be told, and the charger's own loss of contact ends the
+//!   charge instead.
 //!
 //! See ADR-085.
 
@@ -47,7 +56,7 @@ use probe_handshake::{
 use probe_math::angle::delta_theta;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::types::{Attitude, Leg, Pose, TransferSide, Waypoint};
-use probe_robot::{RobotFaultState, RobotRunState, WorkStage};
+use probe_robot::{RobotFaultState, RobotModeState, RobotRunState, WorkStage};
 use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentEnds};
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
@@ -68,6 +77,10 @@ pub const DRIVE_TAKE_UP_MS: u64 = 1_000;
 /// How long the transfer device may take to start before a stopped device counts
 /// as having run, in ms. A run whose sensor already reads its goal never starts.
 pub const TRANSFER_START_MS: u64 = 500;
+/// How long a robot held at a charger may stand outside the docking tolerance
+/// before it counts as pulled off the charger, in ms: longer than the pose
+/// estimate jumps.
+pub const MOVED_OFF_MS: u64 = 1_000;
 
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
@@ -89,6 +102,9 @@ pub struct Sensed<'a> {
     pub dropped: &'a [Uuid],
     /// The transfer device's mode, or `None` when the robot has none.
     pub transfer_device: Option<RuntimeMode>,
+    /// The robot's charge contactor reads closed (`true`) or open; `None` when the
+    /// robot has none.
+    pub charge_contactor: Option<bool>,
 }
 
 /// What the robot should do after one cycle.
@@ -110,6 +126,38 @@ pub struct Commands {
     pub stage: Option<WorkStage>,
     /// The handshake is over: done, or failed as the Fleet reads it.
     pub finished: Option<Result<(), HandshakeFailure>>,
+    /// What the robot's charge contactor and its hold at a charger should be.
+    pub charger: ChargerCommand,
+}
+
+/// What a charge asks of the robot on one cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChargerCommand {
+    /// Ask for the charge contactor closed.
+    pub close: bool,
+    /// The charger's contacts may be out against the robot: hold it still.
+    pub hold: bool,
+}
+
+/// Who stopped a charge before the charger ended it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChargeStop {
+    /// The fleet cancelled the task.
+    Fleet,
+    /// People at the robot took it out of automatic.
+    Person,
+}
+
+/// How a charge in progress is watched.
+#[derive(Debug, Clone, Copy, Default)]
+struct ChargeWatch {
+    /// The charger's contacts may be out, as of the last cycle.
+    at_charger: bool,
+    /// Since when the robot has stood outside the docking tolerance there.
+    off_dock_since: Option<u64>,
+    stopped: Option<ChargeStop>,
+    /// The robot was pulled off the charger.
+    moved_off: bool,
 }
 
 /// A drive order being carried out.
@@ -152,6 +200,8 @@ pub struct PortWork {
     /// The PIO module's read count and when it last moved.
     reads: (u64, u64),
     events: Vec<Event>,
+    /// `None` for work that moves a payload.
+    charge: Option<ChargeWatch>,
 }
 
 impl PortWork {
@@ -199,7 +249,59 @@ impl PortWork {
             docked: false,
             reads: (0, now_ms),
             events: Vec::new(),
+            charge: step.direction.is_none().then(ChargeWatch::default),
         }))
+    }
+
+    /// Stops the charge early, if this work charges and nobody stopped it yet. The
+    /// robot drives itself out for the fleet, and nowhere for people. See
+    /// [`Executor::stop_charge`].
+    pub fn stop_charge(&mut self, by: ChargeStop) {
+        if let Some(watch) = &mut self.charge
+            && watch.stopped.is_none()
+        {
+            watch.stopped = Some(by);
+            match by {
+                ChargeStop::Fleet => self.executor.stop_charge(),
+                ChargeStop::Person => self.executor.stop_charge_for_people(),
+            }
+        }
+    }
+
+    /// Who stopped the charge before the charger ended it, if anyone did.
+    #[must_use]
+    pub fn stopped(&self) -> Option<ChargeStop> {
+        self.charge.and_then(|watch| watch.stopped)
+    }
+
+    /// Whether the robot was pulled off the charger.
+    #[must_use]
+    pub fn moved_off(&self) -> bool {
+        self.charge.is_some_and(|watch| watch.moved_off)
+    }
+
+    /// Stops the charge once people take the robot out of automatic, and ends it
+    /// once the robot has stood outside the docking tolerance at the charger for
+    /// [`MOVED_OFF_MS`].
+    fn watch_charge(&mut self, sensed: &Sensed<'_>) {
+        let Some(watch) = self.charge else {
+            return;
+        };
+        if sensed.duty.mode != RobotModeState::Automatic {
+            self.stop_charge(ChargeStop::Person);
+        }
+        let off_dock = watch.at_charger
+            && self.tolerance.is_some()
+            && !within(sensed.pose, self.dock, self.tolerance);
+        let since = off_dock.then(|| watch.off_dock_since.unwrap_or(sensed.now_ms));
+        let moved = since.is_some_and(|t| sensed.now_ms.saturating_sub(t) >= MOVED_OFF_MS);
+        if moved && !watch.moved_off {
+            self.executor.moved_off();
+        }
+        if let Some(watch) = &mut self.charge {
+            watch.off_dock_since = since;
+            watch.moved_off |= moved;
+        }
     }
 
     /// Runs one cycle. See the module documentation.
@@ -207,6 +309,7 @@ impl PortWork {
         let now = sensed.now_ms;
         self.watch_drive(sensed);
         self.watch_transfer(sensed);
+        self.watch_charge(sensed);
         let inputs = Inputs {
             now_ms: now,
             pio: self.pio(sensed.pio, now),
@@ -220,7 +323,7 @@ impl PortWork {
                 progress: t.progress,
             }),
             emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
-            charge_contactor: None,
+            charge_contactor: sensed.charge_contactor,
         };
         self.events.clear();
         let out = self.executor.step(&inputs, &mut self.events);
@@ -237,7 +340,14 @@ impl PortWork {
             transfer: None,
             stage: None,
             finished: None,
+            charger: ChargerCommand {
+                close: out.charge,
+                hold: out.at_charger,
+            },
         };
+        if let Some(watch) = &mut self.charge {
+            watch.at_charger = out.at_charger;
+        }
         match out.drive {
             Some(order) if self.drive.is_none_or(|d| d.order != order.id) => {
                 commands.navigate = Some(self.start_drive(order.id, order.kind, now));
@@ -587,6 +697,7 @@ pub async fn run(
             completed: &completed,
             dropped: &dropped,
             transfer_device: robot.transfer.map(AttachmentEnds::mode),
+            charge_contactor: None,
         };
         let commands = work.cycle(&sensed);
         robot.pio.command(commands.pio);

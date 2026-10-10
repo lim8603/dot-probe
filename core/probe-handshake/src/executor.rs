@@ -196,6 +196,10 @@ pub struct Outputs {
     pub action: Option<StepAction>,
     /// Asks for the robot's charge contactor closed.
     pub charge: bool,
+    /// The charger's contacts may be out against the robot: from their touch until
+    /// the robot leaves on the charger's release, or for good once the run halts
+    /// there. Nothing may move the robot meanwhile.
+    pub at_charger: bool,
 }
 
 /// Something that happened on a cycle.
@@ -278,8 +282,8 @@ enum Contact {
 /// What the caller asks of a charge between two cycles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ask {
-    /// Stop it early.
-    Stop,
+    /// Stop it early; `drive` says whether the robot drives itself out.
+    Stop { drive: bool },
     /// The robot was moved off the charger.
     MovedOff,
 }
@@ -289,8 +293,9 @@ enum Ask {
 enum Wind {
     /// The charge runs its course.
     Running,
-    /// Stopped: the request for power is dropped and the run ends as done.
-    Stopped,
+    /// Stopped: the request for power is dropped and the run ends as done; `drive`
+    /// says whether the robot drives itself out once released.
+    Stopped { drive: bool },
     /// A step failed: the request for power is dropped and the run ends with the
     /// failure.
     Failed(Failure),
@@ -378,7 +383,17 @@ impl Executor {
     /// on the way out anyway.
     pub fn stop_charge(&mut self) {
         if self.plan.direction.is_none() && self.asked.is_none() {
-            self.asked = Some(Ask::Stop);
+            self.asked = Some(Ask::Stop { drive: true });
+        }
+    }
+
+    /// Stops a charge early for people who took the robot over: as
+    /// [`stop_charge`](Self::stop_charge), but the robot drives nowhere. It does
+    /// not back out before the charger's contacts touch, and once the charger lets
+    /// it go it leaves the robot where it stands, for people to move.
+    pub fn stop_charge_for_people(&mut self) {
+        if self.plan.direction.is_none() && self.asked.is_none() {
+            self.asked = Some(Ask::Stop { drive: false });
         }
     }
 
@@ -405,7 +420,7 @@ impl Executor {
         let seen = self.see(inputs);
         self.watch_load(inputs, seen);
         match self.asked.take() {
-            Some(Ask::Stop) => self.take_stop(inputs, seen, events),
+            Some(Ask::Stop { drive }) => self.take_stop(inputs, seen, drive, events),
             Some(Ask::MovedOff) => self.take_moved_off(inputs, seen, events),
             None => {}
         }
@@ -662,6 +677,13 @@ impl Executor {
                         Some(Progress::Running) | None => ready = false,
                     }
                 } else {
+                    if ready
+                        && action == StepAction::Undock
+                        && self.wind == (Wind::Stopped { drive: false })
+                    {
+                        // Released: the people who took the robot over move it.
+                        return self.finish(Ok(()), events);
+                    }
                     if ready {
                         if action == StepAction::Dock {
                             self.away = true;
@@ -755,7 +777,7 @@ impl Executor {
 
     /// Takes up a stop of the charge: before the charger's contacts touch, backs out;
     /// after, winds down. A run already past the disconnecting step goes on as it is.
-    fn take_stop(&mut self, inputs: &Inputs, seen: Seen, events: &mut Vec<Event>) {
+    fn take_stop(&mut self, inputs: &Inputs, seen: Seen, drive: bool, events: &mut Vec<Event>) {
         let index = match self.state {
             State::Connect { .. } => return self.finish(Ok(()), events),
             State::Run { index, .. } => index,
@@ -765,11 +787,14 @@ impl Executor {
         if disconnect.is_none_or(|d| index >= d) {
             return;
         }
-        if self.contact == Contact::Apart {
+        if self.contact == Contact::Apart && !drive {
+            self.drive = None;
+            self.finish(Ok(()), events);
+        } else if self.contact == Contact::Apart {
             let failure = self.failure(inputs, seen, index, Cause::RobotAction);
             self.back_out(failure, Then::Stop, inputs.now_ms);
         } else {
-            self.wind = Wind::Stopped;
+            self.wind = Wind::Stopped { drive };
             self.state = State::WindDown {
                 since: inputs.now_ms,
             };
@@ -780,7 +805,7 @@ impl Executor {
     const fn ending(&self) -> Option<Failure> {
         match self.wind {
             Wind::Failed(failure) => Some(failure),
-            Wind::Running | Wind::Stopped => None,
+            Wind::Running | Wind::Stopped { .. } => None,
         }
     }
 
@@ -1051,6 +1076,9 @@ impl Executor {
             step,
             action,
             charge: self.charge,
+            at_charger: self.contact != Contact::Apart
+                && self.state != State::Finished
+                && action != Some(StepAction::Undock),
         }
     }
 }

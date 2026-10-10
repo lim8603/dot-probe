@@ -123,6 +123,10 @@ struct SimRobot {
     legs: Vec<Leg>,
     /// Every change of the stage of work, in order.
     stages: Vec<Option<WorkStage>>,
+    /// The charge contactor reads closed: it follows the request a cycle later.
+    charge_closed: bool,
+    /// The work holds the robot at a charger.
+    held: bool,
 }
 
 impl SimRobot {
@@ -166,6 +170,8 @@ impl SimRobot {
             stops_short: false,
             conveyor_stalls: false,
             silent_while_moving: false,
+            charge_closed: false,
+            held: false,
         }
     }
 
@@ -214,11 +220,14 @@ impl SimRobot {
                 completed: &self.completed,
                 dropped: &self.dropped,
                 transfer_device: Some(self.mode),
+                charge_contactor: Some(self.charge_closed),
             };
             let commands = work.cycle(&sensed);
             self.completed.clear();
             self.dropped.clear();
             *faulted |= commands.transfer_fault;
+            self.charge_closed = commands.charger.close;
+            self.held = commands.charger.hold;
             if let Some(result) = commands.finished {
                 self.ended_ms = now;
                 return Some(result);
@@ -469,6 +478,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             completed: &[],
             dropped: &[],
             transfer_device: Some(RuntimeMode::Idle),
+            charge_contactor: None,
         });
         assert_eq!(
             work.drive.unwrap().progress,
@@ -689,3 +699,5 @@ fn a_port_another_robot_is_working_answers_nothing_and_the_second_robot_moves_no
     assert!(!first_faulted && !second_faulted);
     assert!(!first.material.load(Ordering::Acquire), "taken once");
 }
+
+mod charge;

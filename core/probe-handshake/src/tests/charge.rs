@@ -355,6 +355,32 @@ fn an_output_that_stays_on_opens_the_contactor_once_the_disconnecting_step_runs_
     assert!(bench.broke_live);
 }
 
+/// People who took the robot over get it where it stands: once the charger lets it
+/// go, the robot does not drive out.
+#[test]
+fn a_charge_stopped_for_people_ends_on_the_release_without_driving_out() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge_for_people();
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(bench.seen.contains(&Charger::Released));
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
+}
+
+/// Before the charger's contacts touch, people taking the robot over end the run
+/// where the robot stands: it does not back out.
+#[test]
+fn a_charge_stopped_for_people_before_the_contacts_touch_ends_at_once() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, |b| !b.drives.is_empty());
+    executor.stop_charge_for_people();
+    let out = bench.cycle(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(out.drive.is_none() && out.lines == 0);
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
+}
+
 /// A robot pulled off the charger while charging ends the charge at once: the
 /// contactor opens, the lines drop and nothing drives.
 #[test]
