@@ -1059,6 +1059,15 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > 그래서 이 플래그 없이는 "위치를 모른다"와 "(0,0) 에 있다"가 구분되지 않는다.
 > 콘솔은 `false` 인 좌표를 그리지 않고 운영자가 지정한 시드 위치
 > (`robot_instances.seed_pose`)로 대체한다.
+>
+> **`payload_aboard` · `load`(ADR-035 Am.2 · TASK-205)** — 두 칸은 같은 질문의
+> 다른 저자다. `payload_aboard` = 관제가 주문 사이에 기억하는 짐(받기로 끝난 주문이
+> 남겼거나 사람이 `POST /robots/{id}/payload` 로 정함 · 있으면 지정 주문만 받고
+> 충전하러 가지 않음) · `load` = 로봇 적재 센서의 읽음(`null` = 센서 없음 → 관제는
+> 기억만 쓴다). **어긋남은 이 두 칸을 비교해 정하지 않는다** — 관제가 일이 없는
+> 로봇만 판정해 `robot_payload_mismatch` 알람(`params.variant` = `unexpected` ·
+> `missing`)으로 세우고, 콘솔은 그 알람을 읽는다(일하는 로봇의 센서는 단계보다
+> 앞서 읽는다). 되감기의 옛 프레임에는 두 칸이 없다.
 
 #### 6.3.2 솔루션 관리 서버 WebSocket 채널
 
