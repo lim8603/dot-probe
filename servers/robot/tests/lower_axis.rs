@@ -46,6 +46,16 @@ async fn connect(port: u16, robot: &mut Robot) -> ManagedSoftwareServiceClient<C
     }
 }
 
+/// Each thread's tick count in the report at `path`, by thread name, once it can be read.
+fn tick_counts(path: &std::path::Path) -> Option<Vec<(String, u64)>> {
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    report["threads"]
+        .as_array()?
+        .iter()
+        .map(|t| Some((t["name"].as_str()?.to_owned(), t["ticks"].as_u64()?)))
+        .collect()
+}
+
 #[tokio::test]
 async fn robot_serve_answers_the_agent_and_stops_when_asked() {
     let port = free_port();
@@ -97,6 +107,24 @@ async fn robot_serve_answers_the_agent_and_stops_when_asked() {
         .into_inner();
     assert!(verdict.safe, "{verdict:?}");
 
+    // On a fast host the robot is ready within a few ticks, and a stop asked for at once
+    // leaves only the ticks of the shutdown sequence itself. Asking once the running
+    // report shows more than that makes the counts below a property of the run.
+    let running = loop {
+        if let Some(counts) = tick_counts(&report)
+            && counts.len() == 3
+            && counts.iter().all(|(_, ticks)| *ticks > 10)
+        {
+            break counts;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the tick report never passed ten ticks: {:?}",
+            tick_counts(&report)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+
     let ack = client
         .request_stop(pb::StopRequest {
             request_id: "s".to_owned(),
@@ -128,8 +156,10 @@ async fn robot_serve_answers_the_agent_and_stops_when_asked() {
     let threads = ticks["threads"].as_array().expect("threads");
     let names: Vec<&str> = threads.iter().filter_map(|t| t["name"].as_str()).collect();
     assert_eq!(names, ["SafetyThread", "ControlThread", "battery_main"]);
-    for thread in threads {
-        assert!(thread["ticks"].as_u64() > Some(10), "{thread}");
+    for (thread, (name, before)) in threads.iter().zip(&running) {
+        assert_eq!(thread["name"].as_str(), Some(name.as_str()));
+        // The report left at the stop is no older than the one read before asking.
+        assert!(thread["ticks"].as_u64() >= Some(*before), "{thread}");
         assert!(thread["exec"]["samples"].as_u64() > Some(10), "{thread}");
     }
 }
