@@ -86,6 +86,9 @@ enum RejectionReason {
   // A pick or drop names a port whose protocol moves payloads only the other way: a
   // drop at a port that only hands payloads out, or a pick at one that only takes them in.
   REJECTION_PORT_DIRECTION_MISMATCH = 13;
+  // The order's first pick or drop is a drop, but `robot` is empty. Its payload is
+  // already aboard some robot and only the upstream knows which one.
+  REJECTION_DROP_WITHOUT_ROBOT = 14;
 }
 
 // What the order wants.
@@ -250,6 +253,13 @@ message SubmitOrderRequest {
   // The console order carries the same pair (release, target serials).
   string release_id = 12;
   repeated string robots = 13;
+
+  // The robot to run the order, by serial, whatever its kind. Empty is the normal
+  // case: the fleet decides who goes. A robot carrying a payload takes only orders
+  // pinned to it, and an order whose first pick or drop is a drop must name the robot
+  // that holds its payload (`REJECTION_DROP_WITHOUT_ROBOT`). A serial no connected
+  // robot carries is `REJECTION_UNKNOWN_ROBOT`, never another robot.
+  string robot = 14;
 }
 
 // What happens at one node. VDA5050 action names — task_type reaches the

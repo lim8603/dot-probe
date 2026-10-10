@@ -285,6 +285,8 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
         return t('order.reject.noServicePoint');
       case 'PortDirectionMismatch':
         return t('order.reject.portDirectionMismatch');
+      case 'DropWithoutRobot':
+        return t('order.reject.dropWithoutRobot');
       case 'UnknownRobot':
         return t('order.reject.unknownRobotServer');
       case 'FleetNotReady':

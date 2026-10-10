@@ -146,6 +146,10 @@ pub enum RejectionReason {
     /// only takes them in. Sent, it would wait out the handshake's stages and
     /// fail.
     PortDirectionMismatch,
+    /// The order's first pick or drop is a drop, but it names no robot. Its
+    /// payload is aboard some robot already, and with two laden robots a guess
+    /// would unload the wrong payload (ADR-035 Amendment 2).
+    DropWithoutRobot,
 }
 
 impl RejectionReason {
@@ -165,6 +169,7 @@ impl RejectionReason {
             Self::UnknownRobot => "UnknownRobot",
             Self::NoServicePoint => "NoServicePoint",
             Self::PortDirectionMismatch => "PortDirectionMismatch",
+            Self::DropWithoutRobot => "DropWithoutRobot",
         }
     }
 }
@@ -217,6 +222,7 @@ impl From<RejectionReason> for probe_host_interface::HostRejectionReason {
             RejectionReason::UnknownRobot => Self::UnknownRobot,
             RejectionReason::NoServicePoint => Self::NoServicePoint,
             RejectionReason::PortDirectionMismatch => Self::PortDirectionMismatch,
+            RejectionReason::DropWithoutRobot => Self::DropWithoutRobot,
         }
     }
 }

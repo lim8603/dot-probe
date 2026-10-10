@@ -3155,14 +3155,12 @@ impl FleetCore {
         if matches!(host_order.intent, OrderIntent::SoftwareUpdate { .. }) {
             return self.intake_software_update(source, &host_order, inputs);
         }
-        // If the order names a robot (a move order's `robot`), bind the missions to
-        // it as soon as they stand. Waiting for `mission_robot` to fill at the first
+        // If the order names a robot, bind the missions to it as soon as they stand. Waiting for `mission_robot` to fill at the first
         // dispatch would let any robot take the work in between and make the pin
         // meaningless. The name (serial) is resolved to a session id here and
         // pre-bound below. `admit` already rejects an unresolved robot, so a named
         // robot is `Some` here.
         let pinned = host_order
-            .intent
             .pinned_robot()
             .and_then(|serial| Self::resolve_robot(serial, inputs));
         let HostOrder {
@@ -3513,17 +3511,9 @@ impl FleetCore {
                     return Err(RejectionReason::NoRoute);
                 }
             }
-            OrderIntent::Move { destination, robot } => {
+            OrderIntent::Move { destination, .. } => {
                 if !judged_by_steps && world.place_node(destination).is_none() {
                     return Err(RejectionReason::DestinationUnavailable);
-                }
-                // A named robot that is not in the fleet is refused. Silently handing the
-                // work to any robot would make the pin meaningless while the ledger claims
-                // it was honoured. With no robot named (`None`), the fleet chooses.
-                if let Some(serial) = robot
-                    && Self::resolve_robot(serial, inputs).is_none()
-                {
-                    return Err(RejectionReason::UnknownRobot);
                 }
             }
             OrderIntent::SoftwareUpdate { robots, .. } => {
@@ -3536,10 +3526,19 @@ impl FleetCore {
             // A transport with steps and a job template were judged on their steps above.
             _ => {}
         }
+        // A named robot that is not in the fleet is refused. Silently handing the
+        // work to any robot would make the pin meaningless while the ledger claims
+        // it was honoured. With no robot named, the fleet chooses.
+        if let Some(serial) = order.pinned_robot()
+            && Self::resolve_robot(serial, inputs).is_none()
+        {
+            return Err(RejectionReason::UnknownRobot);
+        }
         // One robot must field all of it, not one each: a mission's legs cannot
         // be split across robots (`mission_robot`), so "someone can drive,
         // someone else can lift" is not an answer to whether this can run.
         let mut needed = Self::required_capabilities(&order.steps);
+        let mut handed_over = false;
         for step in &order.steps {
             // Only a pick or a drop runs the port's handshake; a work instruction
             // at the same port does not, as dispatch and `mission_pio` agree.
@@ -3548,6 +3547,16 @@ impl FleetCore {
             if hands_over && !world.port_takes(&step.target, kind == StepKind::Pick) {
                 return Err(RejectionReason::PortDirectionMismatch);
             }
+            // The first pick or drop being a drop means the payload is already
+            // aboard a robot. Which one only the upstream knows (ADR-035 A2-4).
+            if hands_over
+                && kind == StepKind::Drop
+                && !handed_over
+                && order.pinned_robot().is_none()
+            {
+                return Err(RejectionReason::DropWithoutRobot);
+            }
+            handed_over |= hands_over;
             if let Some(pio) = world.pio_capability_of(&step.target).filter(|_| hands_over)
                 && !needed.contains(&pio)
             {
@@ -12125,8 +12134,9 @@ mod tests {
         let mut port = equipment_port(ProtocolExecutor::Robot);
         port.pose = Some(Pose::new(21.0, 0.5, 1.5));
         let mut core = core_at_port(port, vec![pinned("p-1")]);
-        steps_order(&mut core, "MES-DR", vec![(Drop, "P-RACK")]);
-        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+        // A drop first names the robot holding the payload (ADR-035 A2-4).
+        pinned_steps_order(&mut core, "MES-DR", "R-1", vec![(Drop, "P-RACK")]);
+        core.begin_tick(&[with_serial(rf_loader(Uuid::new_v4(), 0.0), "R-1")]);
 
         let step = task_spec(&core, 1).equipment.unwrap();
         assert_eq!(step.direction, Some(TransferDirection::Deliver));
@@ -13017,6 +13027,88 @@ mod tests {
 
         assert_eq!(
             refusal(&host, "MES-MV-GHOST"),
+            HostRejectionReason::UnknownRobot
+        );
+        assert!(core.missions().is_empty());
+    }
+
+    /// An order whose first pick or drop is a drop names the robot holding its
+    /// payload, or it is refused: with no robot named the fleet would have to
+    /// guess whose payload to unload. A move before the drop does not change
+    /// that, and an order that picks before it drops needs no robot.
+    #[test]
+    fn an_order_starting_with_a_drop_must_name_its_robot() {
+        use probe_host_interface::HostStepKind::{Drop, Move, Pick};
+        let mut core = core_with_world();
+        let robot = with_serial(loader(Uuid::new_v4(), 0.0), "R-1");
+
+        let host = steps_order(&mut core, "MES-DROP", vec![(Drop, "B")]);
+        core.begin_tick(std::slice::from_ref(&robot));
+        assert_eq!(
+            refusal(&host, "MES-DROP"),
+            HostRejectionReason::DropWithoutRobot
+        );
+
+        let host = steps_order(&mut core, "MES-MOVE-DROP", vec![(Move, "M"), (Drop, "B")]);
+        core.begin_tick(std::slice::from_ref(&robot));
+        assert_eq!(
+            refusal(&host, "MES-MOVE-DROP"),
+            HostRejectionReason::DropWithoutRobot
+        );
+        assert!(core.missions().is_empty());
+
+        let host = steps_order(&mut core, "MES-PICK-DROP", vec![(Pick, "M"), (Drop, "B")]);
+        core.begin_tick(std::slice::from_ref(&robot));
+        assert_ne!(
+            host.status_of("MES-PICK-DROP").map(|r| r.state),
+            Some(HostOrderState::Rejected)
+        );
+        assert_eq!(core.missions().len(), 1, "a pick first needs no robot");
+    }
+
+    /// A transport pinned on the order, not in its intent, binds the robot the
+    /// same way a pinned move does: the laden robot unloads, and another free
+    /// robot is not offered the work.
+    #[test]
+    fn a_transport_pinned_to_a_robot_drops_from_that_robot() {
+        use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind::Drop};
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let mut order =
+            HostOrder::new("MES-T-DROP", "M", "B", "pallet").pinned_to(Some("R-1".to_owned()));
+        order.steps = vec![HostOrderStep::new(Drop, "B")];
+        host.submit(order);
+
+        let other = Uuid::new_v4();
+        let sent = run_dispatches(
+            &mut core,
+            &[with_serial(loader(robot, 10.0), "R-1"), loader(other, 0.0)],
+        );
+        assert!(sent.iter().all(|d| d.robot_id == robot), "{sent:?}");
+        assert!(sent.iter().any(|d| d.spec.task_type == "drop"), "{sent:?}");
+        let report = host.status_of("MES-T-DROP").expect("a report");
+        assert_eq!(report.state, HostOrderState::Completed);
+        assert!(!core.carrying_robots().contains(&robot));
+    }
+
+    /// A pin on any kind of order names a robot the fleet must have; a serial no
+    /// connected robot carries is refused rather than handed to another.
+    #[test]
+    fn a_transport_pinned_to_an_unknown_robot_is_refused() {
+        use probe_host_interface::HostOrder;
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(
+            HostOrder::new("MES-T-GHOST", "M", "B", "pallet").pinned_to(Some("GHOST".to_owned())),
+        );
+
+        core.begin_tick(&[with_serial(loader(Uuid::new_v4(), 0.0), "R-1")]);
+
+        assert_eq!(
+            refusal(&host, "MES-T-GHOST"),
             HostRejectionReason::UnknownRobot
         );
         assert!(core.missions().is_empty());

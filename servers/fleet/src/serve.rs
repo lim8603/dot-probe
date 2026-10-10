@@ -1729,8 +1729,7 @@ impl OrderService for OrderGrpc {
                 require("dest_zone_id", &req.dest_zone_id)?;
                 probe_host_interface::OrderIntent::Move {
                     destination: req.dest_zone_id,
-                    // The upstream does not pick the robot; the fleet decides who goes (see
-                    // `HostOrder`: an upstream that picks robots is doing the fleet's job).
+                    // Set below with every other kind's pin.
                     robot: None,
                 }
             }
@@ -1767,8 +1766,12 @@ impl OrderService for OrderGrpc {
             }
         };
 
+        // Usually empty: the fleet decides who goes. A pin is for work only one robot
+        // can do, such as unloading the payload it carries (ADR-035 Amendment 2).
+        let robot = Some(req.robot).filter(|serial| !serial.is_empty());
         let mut order = probe_host_interface::HostOrder::from_intent(external_id.clone(), intent)
-            .with_priority(order_priority(req.priority));
+            .with_priority(order_priority(req.priority))
+            .pinned_to(robot);
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
 
@@ -2067,6 +2070,7 @@ fn proto_rejection_reason(reason: Option<probe_host_interface::HostRejectionReas
         Some(R::UnknownRobot) => ProtoRejectionReason::RejectionUnknownRobot,
         Some(R::NoServicePoint) => ProtoRejectionReason::RejectionNoServicePoint,
         Some(R::PortDirectionMismatch) => ProtoRejectionReason::RejectionPortDirectionMismatch,
+        Some(R::DropWithoutRobot) => ProtoRejectionReason::RejectionDropWithoutRobot,
         _ => ProtoRejectionReason::RejectionUnspecified,
     };
     r as i32
@@ -3986,7 +3990,9 @@ struct SubmitOrderBody {
     /// Transport: what is carried. Required for transport.
     #[serde(default)]
     payload_type: String,
-    /// Move: an optional robot to pin the move to (usually the fleet chooses).
+    /// Every kind but a software update: an optional robot to pin the order to
+    /// (usually the fleet chooses). A job template whose first pick or drop is a
+    /// drop needs one.
     #[serde(default)]
     robot: Option<String>,
     /// Job-template: which template to run. Required for job-template.
@@ -4026,6 +4032,12 @@ fn build_console_order(
 ) -> Result<probe_host_interface::HostOrder, &'static str> {
     // The console mints the correlation id; the receipt hands it back as
     // `order_id` so the operator can find the order in the live view.
+    // A software update names its targets in `robots` instead.
+    let pin = body
+        .robot
+        .clone()
+        .filter(|serial| !serial.is_empty())
+        .filter(|_| !matches!(body.kind, ConsoleOrderKind::SoftwareUpdate));
     let intent = match body.kind {
         ConsoleOrderKind::Transport => {
             if body.origin.is_empty() {
@@ -4049,7 +4061,7 @@ fn build_console_order(
             }
             probe_host_interface::OrderIntent::Move {
                 destination: body.destination,
-                robot: body.robot,
+                robot: None,
             }
         }
         ConsoleOrderKind::JobTemplate => {
@@ -4074,10 +4086,10 @@ fn build_console_order(
             }
         }
     };
-    Ok(probe_host_interface::HostOrder::from_intent(
-        Uuid::new_v4().to_string(),
-        intent,
-    ))
+    Ok(
+        probe_host_interface::HostOrder::from_intent(Uuid::new_v4().to_string(), intent)
+            .pinned_to(pin),
+    )
 }
 
 /// The console's refusal of an order the ledger cannot take now: the same
@@ -5419,6 +5431,7 @@ mod order_stream_tests {
                 template_bindings: std::collections::HashMap::new(),
                 release_id: String::new(),
                 robots: Vec::new(),
+                robot: String::new(),
             })
         };
 
@@ -5455,6 +5468,7 @@ mod order_stream_tests {
                 template_bindings,
                 release_id: String::new(),
                 robots: Vec::new(),
+                robot: String::new(),
             }))
             .await
             .expect("a job template order is accepted");
@@ -5470,6 +5484,70 @@ mod order_stream_tests {
                 template_id: "JT-01".to_owned(),
                 bindings: expected,
             }
+        );
+    }
+
+    /// The wire's `robot` pins any kind of order. A move keeps it in its intent,
+    /// where the console's move pin has always been; another kind keeps it on
+    /// the order. Empty pins nothing.
+    #[tokio::test]
+    async fn the_robot_field_pins_an_order_whatever_its_kind() {
+        let (host, service) = service();
+        let order = |kind: ProtoOrderKind, robot: &str| {
+            Request::new(SubmitOrderRequest {
+                kind: kind as i32,
+                source_zone_id: "M".to_owned(),
+                dest_zone_id: "B".to_owned(),
+                payload_type: "pallet".to_owned(),
+                robot: robot.to_owned(),
+                ..Default::default()
+            })
+        };
+        for request in [
+            order(ProtoOrderKind::Transport, "R-1"),
+            order(ProtoOrderKind::Move, "R-2"),
+            order(ProtoOrderKind::Transport, ""),
+        ] {
+            service.submit_order(request).await.expect("taken");
+        }
+
+        let orders = host.clone().poll_orders().expect("poll");
+        let pins: Vec<_> = orders.iter().map(|o| o.pinned_robot()).collect();
+        assert_eq!(pins, [Some("R-1"), Some("R-2"), None]);
+        assert_eq!(orders[0].robot.as_deref(), Some("R-1"));
+        assert!(matches!(
+            &orders[1].intent,
+            probe_host_interface::OrderIntent::Move { robot: Some(r), .. } if r == "R-2"
+        ));
+        assert_eq!(orders[1].robot, None);
+    }
+
+    /// The console pins any kind but a software update, whose targets are its
+    /// own `robots`; an empty serial pins nothing.
+    #[test]
+    fn the_console_pins_every_kind_but_a_software_update() {
+        let pin = |body: serde_json::Value| {
+            let body: SubmitOrderBody = serde_json::from_value(body).expect("a body");
+            let order = build_console_order(body).expect("an order");
+            (order.pinned_robot().map(str::to_owned), order.robot)
+        };
+        assert_eq!(
+            pin(serde_json::json!({"kind": "job_template", "template_id": "JT", "robot": "R-1"})),
+            (Some("R-1".to_owned()), Some("R-1".to_owned()))
+        );
+        assert_eq!(
+            pin(serde_json::json!({"kind": "move", "destination": "B", "robot": "R-2"})),
+            (Some("R-2".to_owned()), None)
+        );
+        assert_eq!(
+            pin(serde_json::json!({"kind": "move", "destination": "B", "robot": ""})),
+            (None, None)
+        );
+        assert_eq!(
+            pin(serde_json::json!({
+                "kind": "software_update", "release_id": "rel", "robots": ["R-3"], "robot": "R-3"
+            })),
+            (None, None)
         );
     }
 
@@ -5493,6 +5571,7 @@ mod order_stream_tests {
                 template_bindings: std::collections::HashMap::new(),
                 release_id: String::new(),
                 robots: Vec::new(),
+                robot: String::new(),
             }))
             .await;
         assert_eq!(
@@ -5522,6 +5601,7 @@ mod order_stream_tests {
                 template_bindings: std::collections::HashMap::new(),
                 release_id: "rel-42".to_owned(),
                 robots: vec!["AMR-1".to_owned()],
+                robot: String::new(),
             }))
             .await;
         assert_eq!(

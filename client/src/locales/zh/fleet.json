@@ -521,6 +521,7 @@
       "unknownRobotServer": "有目标不在机队中。",
       "noServicePoint": "有目标没有可达的维护点。",
       "portDirectionMismatch": "该端口的协议只按相反方向交接 — 在送出货物的端口取货，在接收货物的端口放货。",
+      "dropWithoutRobot": "以放货开始的订单必须指定载有货物的机器人。",
       "fleetNotReady": "管控当前无法接收订单 — 请稍后重新提交。",
       "refused": "订单被拒绝（{{reason}}）。",
       "noSession": "会话已过期 — 请重新登录。",
