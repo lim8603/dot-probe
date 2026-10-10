@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use probe_robot::{HealthDemand, MotionEnvelope};
 
+use crate::tick_stats::TickStats;
+
 // ── Shutdown Signal ────────────────────────────────────────────────────
 
 /// Cooperative shutdown flag shared across all threads.
@@ -81,10 +83,13 @@ impl Liveness {
 /// Atomic heartbeat counter — each thread increments on every cycle.
 ///
 /// The supervisor checks that the counter advances within the expected
-/// interval. If it stalls, the thread is presumed hung or panicked.
+/// interval. If it stalls, the thread is presumed hung or panicked. A periodic
+/// thread's timer also records how each cycle kept its deadline here
+/// ([`TickTimer::recording`]), so whoever watches a thread can measure it too.
 #[derive(Debug, Clone)]
 pub struct Heartbeat {
     counter: Arc<AtomicU64>,
+    ticks: Arc<TickStats>,
 }
 
 impl Heartbeat {
@@ -92,7 +97,14 @@ impl Heartbeat {
     pub fn new() -> Self {
         Self {
             counter: Arc::new(AtomicU64::new(0)),
+            ticks: Arc::new(TickStats::new()),
         }
+    }
+
+    /// How the thread's cycles kept their deadlines.
+    #[must_use]
+    pub fn ticks(&self) -> &Arc<TickStats> {
+        &self.ticks
     }
 
     /// Called by the owning thread at the end of each cycle.
@@ -337,6 +349,9 @@ pub struct TickTimer {
     interval: std::time::Duration,
     next: Option<crate::realtime::MonoTime>,
     overruns: u64,
+    /// The deadline the tick under way was due at; `None` on the first.
+    due: Option<crate::realtime::MonoTime>,
+    stats: Option<Arc<TickStats>>,
 }
 
 impl TickTimer {
@@ -352,7 +367,17 @@ impl TickTimer {
             interval: std::time::Duration::from_millis(ms),
             next: None,
             overruns: 0,
+            due: None,
+            stats: None,
         }
+    }
+
+    /// Records how every tick keeps its deadline in `stats`.
+    #[must_use]
+    pub fn recording(mut self, stats: &Arc<TickStats>) -> Self {
+        stats.set_interval(self.interval);
+        self.stats = Some(Arc::clone(stats));
+        self
     }
 
     /// Begin a tick cycle. Returns the instant it started.
@@ -371,8 +396,18 @@ impl TickTimer {
         let deadline = self
             .next
             .unwrap_or_else(|| now.saturating_sub(started.elapsed()) + self.interval);
+        if let Some(stats) = &self.stats {
+            stats.ticked(
+                started.elapsed(),
+                self.due.map(|due| now.saturating_since(due)),
+                now >= deadline,
+            );
+        }
         if now < deadline {
             crate::realtime::sleep_until(deadline);
+            if let Some(stats) = &self.stats {
+                stats.woke(crate::realtime::MonoTime::now().saturating_since(deadline));
+            }
         } else {
             self.overruns += 1;
             if self.overruns == 1 {
@@ -382,12 +417,21 @@ impl TickTimer {
                 );
             }
         }
+        self.due = Some(deadline);
         self.next = Some(next_deadline(
             deadline,
             crate::realtime::MonoTime::now(),
             self.interval,
         ));
         started.elapsed()
+    }
+
+    /// Starts the ticks afresh from the next one, as after a pause: its deadline
+    /// is one interval after it begins, and no overrun or response is counted
+    /// for the time between.
+    pub fn restart(&mut self) {
+        self.next = None;
+        self.due = None;
     }
 
     /// How many ticks overran their deadline.
@@ -695,6 +739,30 @@ mod tests {
         let timer = TickTimer::from_ms(20);
         assert_eq!(timer.interval_ms(), 20);
         assert_eq!(timer.interval(), std::time::Duration::from_millis(20));
+    }
+
+    #[test]
+    fn a_recording_timer_records_every_tick_and_a_restart_counts_no_gap() {
+        let stats = Arc::new(TickStats::new());
+        let mut timer = TickTimer::from_ms(2).recording(&stats);
+        for _ in 0..5 {
+            let started = timer.begin();
+            timer.wait(started);
+        }
+        let s = stats.summary();
+        assert_eq!((s.interval_us, s.ticks), (2_000, 5));
+        assert_eq!(s.response.samples, 4, "the first tick had no deadline");
+        assert_eq!(s.wake.samples, 5 - s.overruns);
+
+        // A pause far past the deadlines, as a device reconnects.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        timer.restart();
+        let started = timer.begin();
+        timer.wait(started);
+        let after = stats.summary();
+        assert_eq!(after.overruns, s.overruns, "no overrun for the pause");
+        assert_eq!(after.response.samples, 4, "no response across the pause");
+        assert!(after.response.max_us < 20_000, "{after:?}");
     }
 
     /// Deadlines are arithmetic, so assert the arithmetic: measuring sleeps

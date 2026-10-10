@@ -1,5 +1,6 @@
 //! The real `robot-serve` binary answers the agent's lower axis and stops on its own
-//! sequence when asked.
+//! sequence when asked, leaving the report of its real-time threads' ticks it was
+//! asked for.
 //!
 //! The process is started as the agent would start it: the surface and the robot are
 //! one process, so a stop that only ended the gRPC task would leave the child running
@@ -48,9 +49,13 @@ async fn connect(port: u16, robot: &mut Robot) -> ManagedSoftwareServiceClient<C
 #[tokio::test]
 async fn robot_serve_answers_the_agent_and_stops_when_asked() {
     let port = free_port();
+    let report =
+        std::env::temp_dir().join(format!("robot-serve-ticks-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&report);
     let mut robot = Robot(
         Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{port}"))
+            .env("PROBE_TICK_REPORT", &report)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -116,4 +121,15 @@ async fn robot_serve_answers_the_agent_and_stops_when_asked() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
     assert!(status.success(), "the shutdown sequence failed: {status}");
+
+    let ticks: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&report).expect("the tick report")).unwrap();
+    let _ = std::fs::remove_file(&report);
+    let threads = ticks["threads"].as_array().expect("threads");
+    let names: Vec<&str> = threads.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, ["SafetyThread", "ControlThread", "battery_main"]);
+    for thread in threads {
+        assert!(thread["ticks"].as_u64() > Some(10), "{thread}");
+        assert!(thread["exec"]["samples"].as_u64() > Some(10), "{thread}");
+    }
 }

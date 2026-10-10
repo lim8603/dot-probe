@@ -548,7 +548,7 @@ fn control_loop(
     mut nav_goal_tx: rtrb::Producer<NavGoalCommand>,
     pose_timeout_ms: Option<u64>,
 ) {
-    let mut timer = TickTimer::from_ms(config.interval_ms);
+    let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
     let mut runtime = RobotRuntime::new(config.robot_config);
 
     tracing::info!("ControlThread started (interval={}ms)", config.interval_ms);

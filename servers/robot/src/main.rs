@@ -51,7 +51,7 @@ use probe_runtime::{
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
 use probe_robot_server::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use probe_robot_server::fleet_link::{Identity, Link};
-use probe_robot_server::{factory, log_queue};
+use probe_robot_server::{factory, log_queue, tick_report};
 
 /// Embedded default model — also the parse fixture for the factory tests.
 const DEFAULT_CONFIG: &str = include_str!("../models/virtual_default.toml");
@@ -491,6 +491,11 @@ async fn serve(
     );
     drop(spawn_lower_axis(peer, robot, shutdown.clone())?);
     spawn_os_signal(shutdown.clone());
+    let tick_report = tick_report::path_from_env().map(|path| {
+        let threads = process.tick_stats();
+        let task = tick_report::spawn(path.clone(), threads.clone());
+        (path, threads, task)
+    });
     process.send_command(ControlCommand::Initialize).await?;
     if let Some(fleet) = fleet {
         let feed = RobotFeed {
@@ -537,6 +542,12 @@ async fn serve(
                 deadline.as_secs()
             )
             .into());
+        }
+    }
+    if let Some((path, threads, task)) = tick_report {
+        task.abort();
+        if let Err(e) = tick_report::write(&path, &threads) {
+            tracing::warn!("tick report: cannot write {}: {e}", path.display());
         }
     }
     tracing::info!("stopped cleanly");

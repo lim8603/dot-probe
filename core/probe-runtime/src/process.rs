@@ -168,6 +168,8 @@ pub struct RobotProcess {
     /// Who holds the robot to its field set's top speed, when the model selects field
     /// sets; its protective-stop device must then take them.
     field_speed_guard: Option<probe_robot::SpeedGuard>,
+    /// The real-time threads by name, whose heartbeats record their ticks.
+    real_time: Vec<(String, crate::thread::Heartbeat)>,
     pub async_handle: AsyncHandle,
 }
 
@@ -254,14 +256,12 @@ impl RobotProcess {
         );
 
         // 4. Supervisor
-        let supervisor_handle = crate::supervisor::spawn(
-            config.supervisor,
-            vec![
-                ("SafetyThread".into(), safety_handle.heartbeat.clone()),
-                ("ControlThread".into(), control_handle.heartbeat.clone()),
-            ],
-            shutdown.clone(),
-        );
+        let real_time = vec![
+            ("SafetyThread".to_owned(), safety_handle.heartbeat.clone()),
+            ("ControlThread".to_owned(), control_handle.heartbeat.clone()),
+        ];
+        let supervisor_handle =
+            crate::supervisor::spawn(config.supervisor, real_time.clone(), shutdown.clone());
 
         Self {
             shutdown,
@@ -273,6 +273,7 @@ impl RobotProcess {
             attachment_handles: Vec::new(),
             recording_handle: None,
             maintenance_handle: None,
+            real_time,
             battery_feed,
             contactor_feed,
             field_feed,
@@ -691,11 +692,16 @@ impl RobotProcess {
         for slave in &slaves {
             self.watch_heartbeat(slave.heartbeat(), slave.code())?;
         }
-        Ok(self.device_manager.add_fieldbus(
+        let name = config.device_id.clone();
+        let index = self.device_manager.add_fieldbus(
             crate::fieldbus::ServedBus::new(bus, slaves),
             config,
             crate::fieldbus::ServedBus::serve,
-        ))
+        );
+        if let Some(heartbeat) = self.device_manager.device_heartbeat(index) {
+            self.real_time.push((name, heartbeat));
+        }
+        Ok(index)
     }
 
     /// Runs `driver` on its own device thread with `publish` after every good cycle,
@@ -711,12 +717,25 @@ impl RobotProcess {
         D: Connectable + Send + 'static,
         P: FnMut(&mut D) + Send + 'static,
     {
+        let name = config.device_id.clone();
         let index = self.device_manager.add_publishing(driver, config, publish);
         let heartbeat = self.device_manager.device_heartbeat(index).ok_or_else(|| {
             RuntimeError::DeviceFeed("the device task just added is missing".into())
         })?;
+        self.real_time.push((name, heartbeat.clone()));
         self.watch_heartbeat(heartbeat, code)?;
         Ok(index)
+    }
+
+    /// How each real-time thread keeps its deadlines, by name: the safety and
+    /// control threads and every device thread attached so far, a bus master's
+    /// included. A reader takes these once and reads them off the real-time path.
+    #[must_use]
+    pub fn tick_stats(&self) -> Vec<(String, std::sync::Arc<crate::tick_stats::TickStats>)> {
+        self.real_time
+            .iter()
+            .map(|(name, heartbeat)| (name.clone(), std::sync::Arc::clone(heartbeat.ticks())))
+            .collect()
     }
 
     fn watch_heartbeat(
@@ -1543,6 +1562,30 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_real_time_thread_records_how_its_ticks_keep_their_deadlines() {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        process.attach_bms(TestBms::new().0, bms_task()).unwrap();
+        let stats = process.tick_stats();
+        let names: Vec<&str> = stats.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["SafetyThread", "ControlThread", "bms"]);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        for (name, ticks) in &stats {
+            let s = ticks.summary();
+            assert!(s.ticks > 3, "{name}: {s:?}");
+            assert!(s.interval_us > 0, "{name}: {s:?}");
+            assert_eq!(s.exec.samples, s.ticks, "{name}");
+            assert!(s.response.samples + 1 >= s.ticks, "{name}: {s:?}");
+            assert!(s.wake.samples > 0, "{name}: {s:?}");
+        }
+        process.shutdown().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

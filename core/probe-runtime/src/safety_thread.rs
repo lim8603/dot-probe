@@ -1124,7 +1124,7 @@ fn safety_loop(
     inputs: &SafetyInputs,
     mut readers: SafetyReaders,
 ) {
-    let mut timer = TickTimer::from_ms(config.interval_ms);
+    let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
     let mut monitor = SafetyMonitor::new();
     if let Err(e) = monitor.set_battery_thresholds(
         config.battery_caution,

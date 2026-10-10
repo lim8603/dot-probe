@@ -12,3 +12,4 @@ pub mod port_demo;
 pub mod port_work;
 #[cfg(feature = "virtual")]
 pub mod sim_equipment;
+pub mod tick_report;
