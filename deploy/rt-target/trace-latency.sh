@@ -33,16 +33,25 @@ cd "$OUT"
   date -Is
 } >> system.txt
 
+# The same load as measure-latency.sh: disk writes at a steady 8 MB/s with fsync, as
+# stress-ng --hdd has no rate limit and wears the SSD without changing the result.
 load_start() {
   mkdir -p /data/build/stress
-  stress-ng --cpu 16 --vm 4 --vm-bytes 4G --hdd 2 --temp-path /data/build/stress \
-    --sock 2 --timeout "$DUR" --quiet &
+  stress-ng --cpu 16 --vm 4 --vm-bytes 4G --sock 2 --timeout "$DUR" --quiet &
   STRESS=$!
+  (
+    while kill -0 "$STRESS" 2> /dev/null; do
+      dd if=/dev/zero of=/data/build/stress/write bs=1M count=8 conv=fsync status=none
+      sleep 1
+    done
+  ) &
+  WRITER=$!
 }
 
 load_stop() {
   kill "$STRESS" 2>/dev/null || true
   wait "$STRESS" 2>/dev/null || true
+  wait "$WRITER" 2>/dev/null || true
   rm -rf /data/build/stress
 }
 

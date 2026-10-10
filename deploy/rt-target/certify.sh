@@ -46,18 +46,25 @@ mkdir -p "$OUT"
 ONLINE=$(cat /sys/devices/system/cpu/online)
 ISOLATED=$(cat /sys/devices/system/cpu/isolated)
 [[ -n $ISOLATED ]] || { echo "no isolated CPU (setup-2-isolate.sh)" >&2; exit 1; }
+# Containers (a gate's data tier, say) load the housekeeping CPUs the record judges.
+if command -v docker > /dev/null && [[ -n $(docker ps -q 2> /dev/null) ]] && [[ -z ${CERTIFY_ALLOW_CONTAINERS:-} ]]; then
+  echo "containers are running; stop them first (docker ps), or set CERTIFY_ALLOW_CONTAINERS=1" >&2
+  exit 1
+fi
 
 # What the platform is: CPU model, board, BIOS and kernel (ADR-078 Amendment 1, A1).
 dmi() { cat "/sys/class/dmi/id/$1" 2> /dev/null || echo unknown; }
 {
   echo "mode: $([[ -n $QUICK ]] && echo installation check || echo platform certification)"
   echo "phase length: $DUR"
-  echo "cpu: $(lscpu | sed -n 's/^Model name: *//p' | head -1)"
+  # /proc/cpuinfo rather than lscpu, whose labels follow the locale.
+  echo "cpu: $(sed -n 's/^model name[[:space:]]*: *//p' /proc/cpuinfo | head -1)"
   echo "board: $(dmi board_vendor) $(dmi board_name)"
   echo "bios: $(dmi bios_vendor) $(dmi bios_version) ($(dmi bios_date))"
   echo "kernel: $(uname -r)"
   echo "drive server: $ROBOT_SERVE ($(stat -c %y "$ROBOT_SERVE" | cut -d. -f1))"
   echo "model: $CERTIFY_MODEL"
+  echo "containers: $(docker ps --format '{{.Names}}' 2> /dev/null | paste -sd ' ' - || true)"
   date -Is
 } > "$OUT/platform.txt"
 
@@ -68,13 +75,23 @@ else
   bash "$HERE/measure-latency.sh" "$OUT/cyclictest" "$DUR" idle,load
 fi
 
-# 2. The kernel's tracers, when sudo needs no password; otherwise the record says so.
+# 2. The kernel's tracers, through the root-owned copy setup-5-measure-sudo.sh
+#    installs, while it matches the repository; otherwise the record says why not.
+TRACE=/usr/local/lib/probe-rt/trace-latency.sh
 if [[ -z $QUICK ]]; then
-  if sudo -n true 2> /dev/null; then
-    sudo -n bash "$HERE/trace-latency.sh" "$OUT/trace" "$DUR"
+  skipped=
+  if [[ ! -x $TRACE ]]; then
+    skipped="no $TRACE (setup-5-measure-sudo.sh)"
+  elif ! cmp -s "$TRACE" "$HERE/trace-latency.sh" \
+    || ! cmp -s "$(dirname "$TRACE")/summarize-timerlat.py" "$HERE/summarize-timerlat.py"; then
+    skipped="$TRACE differs from the repository (run setup-5-measure-sudo.sh again)"
+  elif ! sudo -n -l "$TRACE" > /dev/null 2>&1; then
+    skipped="sudo asks for a password for $TRACE (setup-5-measure-sudo.sh)"
+  fi
+  if [[ -z $skipped ]]; then
+    sudo -n "$TRACE" "$OUT/trace" "$DUR"
   else
-    echo "trace: skipped (sudo asks for a password; run trace-latency.sh by hand)" \
-      > "$OUT/trace-skipped.txt"
+    echo "trace: skipped ($skipped)" > "$OUT/trace-skipped.txt"
   fi
 fi
 
@@ -106,7 +123,9 @@ serve() {
   PROBE_TICK_REPORT="$dir/ticks.json" ROBOT_PEER_ADDR="127.0.0.1:$port" \
     "$ROBOT_SERVE" "$MODEL" > "$dir/robot-serve.log" 2>&1 &
   local robot=$!
-  # Start-up (devices connecting, real time taking hold) is not the steady state.
+  # The CPU times start once devices have connected and real time has taken hold;
+  # the tick report counts from the first tick, start-up included, so its maxima
+  # are no kinder than the steady state's.
   sleep 10
   kill -0 "$robot" 2> /dev/null || { echo "$name: robot-serve exited, see $dir/robot-serve.log" >&2; exit 1; }
   cpu_times > "$dir/cpu.before"

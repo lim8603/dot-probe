@@ -154,11 +154,23 @@ def main():
 
     print(f"## Platform record — {platform.get('mode', '?')}: {verdict}")
     print()
-    for key in ("cpu", "board", "bios", "kernel", "phase length", "drive server", "model"):
+    for key in ("cpu", "board", "bios", "kernel", "phase length", "drive server", "model",
+                "containers"):
         print(f"- {key}: {platform.get(key, 'unknown')}")
+    log = out / "robot-load" / "robot-serve.log"
+    realtime = next((line.split("robot_serve: ", 1)[-1] for line in log.read_text().splitlines()
+                     if "realtime:" in line), None) if log.exists() else None
+    print(f"- drive server {realtime or 'realtime: not in its log'}")
     trace = out / "trace-skipped.txt"
     if trace.exists():
         print(f"- {trace.read_text().strip()}")
+    elif (out / "trace" / "done").exists():
+        files = sorted(p.name for p in (out / "trace").iterdir() if p.name != "done")
+        print(f"- trace: recorded in trace/ ({', '.join(files)})")
+        cause = out / "trace" / "cause.txt"
+        if cause.exists():
+            lines = [l.strip() for l in cause.read_text().splitlines() if l.strip()]
+            print(f"- trace, first wake-up past the threshold: {lines[-1] if lines else 'none'}")
     print()
     print(f"### cyclictest (isolated CPUs within {args.budget_us} us)")
     print()

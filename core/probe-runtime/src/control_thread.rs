@@ -772,6 +772,17 @@ fn handle_command(
                         safety_inputs.clear_estop_through(through);
                         *clears_seen = safety_inputs.estop_clears();
                     }
+                    // The stop is cleared and a Critical fault stands, for a restart:
+                    // left raised, the request would stop the robot again next cycle.
+                    Err(probe_robot::RobotError::SafetyAlarm(
+                        probe_robot::AlarmGrade::Critical,
+                    )) => {
+                        safety_inputs.clear_estop_through(through);
+                        *clears_seen = safety_inputs.estop_clears();
+                        permit_alloc(|| {
+                            tracing::warn!("ClearEmergencyStop: cleared; a Critical fault stands");
+                        });
+                    }
                     Err(e) => {
                         permit_alloc(|| tracing::warn!("ClearEmergencyStop failed: {e}"));
                     }
@@ -990,6 +1001,69 @@ mod tests {
     fn drain(handle: &mut ControlThreadHandle) -> Vec<RuntimeEvent> {
         let events = &mut link(handle).events;
         std::iter::from_fn(|| events.try_recv()).collect()
+    }
+
+    /// A reset under a Critical fault and a software emergency stop clears the stop
+    /// and its request to the safety thread, and leaves the fault for a restart; a
+    /// stop asked after the reset still stands.
+    #[test]
+    fn a_reset_under_a_critical_fault_clears_the_emergency_stop_request_too() {
+        use probe_robot::alarm::codes;
+        let mut rt = RobotRuntime::new(test_config().robot_config);
+        rt.initialize().unwrap();
+        let (inputs, _feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let (mut goals, _goal_reader) = rtrb::RingBuffer::new(8);
+        let (mut retire, _retired_reader) = rtrb::RingBuffer::new(8);
+        let mut clears = inputs.estop_clears();
+        handle_command(
+            &mut rt,
+            ControlCommand::EmergencyStop,
+            &mut goals,
+            &mut retire,
+            &inputs,
+            &mut clears,
+        );
+        let mut active = ActiveAlarms::NONE;
+        active.raise(codes::BMS_INTERNAL_FAULT);
+        active.raise(codes::ESTOP_REQUESTED);
+        rt.full_stop(&active);
+        rt.tick_into(20, MotionEnvelope::FULL_STOP, &active, |_| {});
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+
+        handle_command(
+            &mut rt,
+            ControlCommand::ClearEmergencyStop { through: None },
+            &mut goals,
+            &mut retire,
+            &inputs,
+            &mut clears,
+        );
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        assert!(
+            !inputs.is_estop_requested(),
+            "the stop's request is cleared"
+        );
+        assert_eq!(clears, inputs.estop_clears());
+        assert!(clears > 0);
+
+        // The next safety cycle carries the Critical cause alone: still a fault.
+        let mut next = ActiveAlarms::NONE;
+        next.raise(codes::BMS_INTERNAL_FAULT);
+        rt.full_stop(&next);
+        rt.tick_into(20, MotionEnvelope::FULL_STOP, &next, |_| {});
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
+
+        // A stop asked after the reset stands.
+        handle_command(
+            &mut rt,
+            ControlCommand::EmergencyStop,
+            &mut goals,
+            &mut retire,
+            &inputs,
+            &mut clears,
+        );
+        assert!(inputs.is_estop_requested());
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
     fn test_config() -> ControlThreadConfig {
