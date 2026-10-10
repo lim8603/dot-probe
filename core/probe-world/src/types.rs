@@ -103,6 +103,57 @@ impl Polygon {
         }
         inside
     }
+
+    /// How far along the segment from `from` to `to` it first lies in the
+    /// polygon, as a fraction of its length (0 at `from`, 1 at `to`); `None` when
+    /// it never does.
+    ///
+    /// 0 when `from` is inside. Otherwise the nearest crossing or touch of an edge:
+    /// a segment that only grazes a corner counts as entering, which is the
+    /// cautious reading for a zone a robot must ask to enter.
+    #[must_use]
+    pub fn entry_along(&self, from: [f64; 2], to: [f64; 2]) -> Option<f64> {
+        const EPS: f64 = 1e-12;
+        if self.contains_point(from[0], from[1]) {
+            return Some(0.0);
+        }
+        let dir = [to[0] - from[0], to[1] - from[1]];
+        let len2 = dir[0].mul_add(dir[0], dir[1] * dir[1]);
+        if len2 == 0.0 {
+            return None;
+        }
+        let n = self.vertices.len();
+        let mut first: Option<f64> = None;
+        for i in 0..n {
+            let v0 = self.vertices[i];
+            let v1 = self.vertices[(i + 1) % n];
+            let edge = [v1[0] - v0[0], v1[1] - v0[1]];
+            let rel = [v0[0] - from[0], v0[1] - from[1]];
+            let denom = dir[0].mul_add(edge[1], -(dir[1] * edge[0]));
+            let along = if denom.abs() < EPS {
+                // Parallel: only an edge on the segment's own line can touch it.
+                if rel[0].mul_add(dir[1], -(rel[1] * dir[0])).abs() > EPS {
+                    continue;
+                }
+                let t0 = rel[0].mul_add(dir[0], rel[1] * dir[1]) / len2;
+                let t1 = (v1[0] - from[0]).mul_add(dir[0], (v1[1] - from[1]) * dir[1]) / len2;
+                let (lo, hi) = (t0.min(t1), t0.max(t1));
+                if hi < 0.0 || lo > 1.0 {
+                    continue;
+                }
+                lo.max(0.0)
+            } else {
+                let along = rel[0].mul_add(edge[1], -(rel[1] * edge[0])) / denom;
+                let on_edge = rel[0].mul_add(dir[1], -(rel[1] * dir[0])) / denom;
+                if !(0.0..=1.0).contains(&along) || !(0.0..=1.0).contains(&on_edge) {
+                    continue;
+                }
+                along
+            };
+            first = Some(first.map_or(along, |nearest| nearest.min(along)));
+        }
+        first
+    }
 }
 
 /// Proper intersection test for two line segments (a1-a2) and (b1-b2).
@@ -191,6 +242,28 @@ mod tests {
         let poly = Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
         assert!(poly.contains_point(0.5, 0.5));
         assert!(!poly.contains_point(2.0, 2.0));
+    }
+
+    /// A segment through a square enters it where it crosses the near edge; one
+    /// starting inside enters at once; one passing by, or stopping short, never.
+    #[test]
+    fn a_segment_enters_a_polygon_where_it_first_meets_it() {
+        let square = Polygon::new(vec![[4.0, -5.0], [6.0, -5.0], [6.0, 5.0], [4.0, 5.0]]);
+        let through = square.entry_along([0.0, 0.0], [10.0, 0.0]).unwrap();
+        assert!((through - 0.4).abs() < 1e-9, "{through}");
+        let back = square.entry_along([10.0, 0.0], [0.0, 0.0]).unwrap();
+        assert!((back - 0.4).abs() < 1e-9, "{back}");
+        assert_eq!(square.entry_along([5.0, 0.0], [10.0, 0.0]), Some(0.0));
+        assert_eq!(square.entry_along([0.0, 6.0], [10.0, 6.0]), None);
+        assert_eq!(square.entry_along([0.0, 0.0], [3.0, 0.0]), None);
+        assert_eq!(square.entry_along([0.0, 0.0], [0.0, 0.0]), None);
+        let along_edge = square.entry_along([0.0, 5.0], [10.0, 5.0]).unwrap();
+        assert!(
+            (along_edge - 0.4).abs() < 1e-9,
+            "an edge on the line: {along_edge}"
+        );
+        let corner = square.entry_along([3.0, 6.0], [5.0, 4.0]).unwrap();
+        assert!(corner > 0.0 && corner < 1.0);
     }
 
     #[test]

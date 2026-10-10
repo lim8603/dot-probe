@@ -533,9 +533,13 @@ impl WorldContext {
         self.graph.nearest_node(x, y).map(|n| n.id.as_str())
     }
 
-    /// The next zone along `route` a robot at `(x, y)` would enter: the first
-    /// route node, at or beyond the robot's current position, whose zone differs
-    /// from `cur_zone`. `None` if the robot is already in its final zone.
+    /// The next zone other than `cur_zone` a robot at `(x, y)` would enter
+    /// driving the rest of `route`. `None` if it enters none.
+    ///
+    /// The way is walked as the robot drives it, straight from where it stands
+    /// to the node it drives to next and on from node to node, and a zone counts
+    /// where that line first meets it. A zone a link runs through stands in the
+    /// way though neither end of the link is in it.
     fn next_hop_zone(
         &self,
         route: &[String],
@@ -543,24 +547,51 @@ impl WorldContext {
         y: f64,
         cur_zone: Option<&str>,
     ) -> Option<String> {
-        let here = Pose::new(x, y, 0.0);
-        let start = route
+        let points: Vec<[f64; 2]> = route
+            .iter()
+            .filter_map(|id| self.graph.get_node(id))
+            .map(|n| [n.position.x, n.position.y])
+            .collect();
+        let here = [x, y];
+        let nearest = points
             .iter()
             .enumerate()
-            .filter_map(|(i, id)| self.graph.get_node(id).map(|n| (i, n)))
-            .min_by(|(_, a), (_, b)| {
-                a.position
-                    .distance_to(&here)
-                    .total_cmp(&b.position.distance_to(&here))
-            })
+            .min_by(|(_, a), (_, b)| distance(a, &here).total_cmp(&distance(b, &here)))
             .map_or(0, |(i, _)| i);
+        // Past the nearest node toward the one after it, the robot drives to that
+        // one; short of it, to the nearest.
+        let next = match points.get(nearest + 1) {
+            Some(after) if heads_past(points[nearest], *after, here) => nearest + 1,
+            _ => nearest,
+        };
 
-        route[start..].iter().find_map(|node_id| {
-            let node = self.graph.get_node(node_id)?;
-            let zone = self.zone_of(node.position.x, node.position.y);
-            (zone != cur_zone).then(|| zone.map(str::to_string))?
-        })
+        let mut from = here;
+        for to in points.get(next..).unwrap_or_default() {
+            let entered = self
+                .zones
+                .iter()
+                .filter(|z| Some(z.id.as_str()) != cur_zone)
+                .filter_map(|z| z.polygon.entry_along(from, *to).map(|t| (t, z)))
+                .min_by(|(a, _), (b, _)| a.total_cmp(b));
+            if let Some((_, zone)) = entered {
+                return Some(zone.id.clone());
+            }
+            from = *to;
+        }
+        None
     }
+}
+
+fn distance(a: &[f64; 2], b: &[f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Whether `here` lies beyond `from` on the way to `to`: its projection on the
+/// segment falls after `from`.
+fn heads_past(from: [f64; 2], to: [f64; 2], here: [f64; 2]) -> bool {
+    let d = [to[0] - from[0], to[1] - from[1]];
+    let h = [here[0] - from[0], here[1] - from[1]];
+    h[0].mul_add(d[0], h[1] * d[1]) > 0.0
 }
 
 /// One zone's live occupancy and reservation, as [`FleetCore::zone_states`]
@@ -17148,5 +17179,68 @@ mod tests {
         let decision = core.begin_tick(&inputs);
         assert_eq!(decision.dispatches.len(), 1, "{:?}", decision.dispatches);
         assert_eq!(decision.dispatches[0].robot_id, reachable);
+    }
+
+    /// A zone a link runs through stands in the way even with neither end in
+    /// it: a robot about to cross it waits while another robot holds it, goes
+    /// when it is free, and once past it is not held for it.
+    #[test]
+    fn a_zone_a_link_runs_through_is_asked_for_before_entering() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+            &[link("AB", "A", "B")],
+        );
+        let core_on = || {
+            FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph.clone(), vec![square_zone("Z", 4.0, 6.0)])
+        };
+        let (robot, holder) = (Uuid::new_v4(), Uuid::new_v4());
+        let paused = |verdicts: &[InterruptIntent]| {
+            verdicts
+                .iter()
+                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause))
+        };
+
+        let mut core = core_on();
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[
+            input(robot, 0.0, 0.0, false),
+            input(holder, 5.0, 0.0, false),
+        ]);
+        assert!(
+            paused(&verdicts),
+            "held out of the zone it is about to cross"
+        );
+
+        let mut core = core_on();
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[input(robot, 0.0, 0.0, false)]);
+        assert!(!paused(&verdicts), "a free zone is granted");
+
+        let mut core = core_on();
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[
+            input(robot, 8.0, 0.0, false),
+            input(holder, 5.0, 0.0, false),
+        ]);
+        assert!(!paused(&verdicts), "a zone behind it is not in its way");
+
+        // Past A toward B, a zone between A and the robot is behind it too.
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph.clone(), vec![square_zone("W", 1.0, 2.0)]);
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[
+            input(robot, 3.0, 0.0, false),
+            input(holder, 1.5, 0.0, false),
+        ]);
+        assert!(!paused(&verdicts), "a zone it has driven past");
     }
 }
