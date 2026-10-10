@@ -102,6 +102,7 @@ impl SimEquipment {
         if robot == 0 {
             self.at = 0;
         }
+        self.at = self.caught_up(robot, on_equipment);
         while let Some(next) = self.plan.step(self.at + 1, self.branch) {
             let stalled =
                 matches!(self.scenario, Scenario::StallAt(n) if self.at + 1 >= usize::from(n));
@@ -122,6 +123,26 @@ impl SimEquipment {
             bits |= roles.error;
         }
         Some(self.plan.to_lines(bits))
+    }
+
+    /// The first step ahead whose lines the robot shows, or where the equipment
+    /// stands when none does. A robot that finds a step already answered can leave
+    /// it before the equipment looks again; equipment keeping the protocol reads
+    /// where the robot is rather than waiting to see every step it passed. It does
+    /// not pass a step the payload is not ready for, nor one its scenario stalls at.
+    fn caught_up(&self, robot: u8, on_equipment: bool) -> usize {
+        let mut k = self.at + 1;
+        while let Some(step) = self.plan.step(k, self.branch) {
+            let stalled = matches!(self.scenario, Scenario::StallAt(n) if k >= usize::from(n));
+            if stalled || !self.can_show(step, on_equipment) {
+                break;
+            }
+            if step.outputs == robot {
+                return k;
+            }
+            k += 1;
+        }
+        self.at
     }
 
     /// Whether the payload is where `step` expects the material signal to say.

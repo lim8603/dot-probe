@@ -1594,3 +1594,34 @@ fn an_equipment_scenario_reads_from_its_spec() {
         assert!(bad.parse::<Scenario>().is_err(), "{bad}");
     }
 }
+
+/// Equipment that did not look while the robot passed a step still follows the
+/// robot: a robot that finds a step already answered can leave it before the
+/// equipment looks again, and equipment keeping the protocol reads where the robot
+/// is, not every step it went through on the way.
+#[test]
+fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let [transfer, _, _] = seeded_bodies();
+    let plan = radio_plan(&transfer, Direction::Receive, 0).unwrap();
+    let material = std::sync::Arc::new(AtomicBool::new(true));
+    let mut equipment = SimEquipment::new(&plan, std::sync::Arc::clone(&material));
+    for step in &plan.steps[..=6] {
+        equipment.respond(plan.to_lines(step.outputs));
+    }
+    // The payload has moved onto the robot.
+    material.store(false, Ordering::Release);
+    equipment.respond(plan.to_lines(plan.steps[6].outputs));
+
+    let seen = equipment
+        .respond(plan.to_lines(plan.steps[8].outputs))
+        .map(|lines| plan.from_lines(lines))
+        .unwrap();
+    let finish = &plan.steps[9];
+    assert_eq!(seen & finish.must_on, finish.must_on, "{seen:#010b}");
+    assert_eq!(
+        seen & finish.must_off,
+        0,
+        "the equipment let go: {seen:#010b}"
+    );
+}
