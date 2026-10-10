@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#271) — S0 · S1 Done · S2 앞부분 Done(#268 `3d4c5945` · 신고 → InitRobot → 인계됨 · D4 빠른 길) · S3 Done(걸쇠 #267 · D5 멈춤 다시 맞추기 #271 `c83f9623`) · 리뷰 003 R1 ~ R6 Done(`ff2b3025`)** · TASK-202 S3(url) Done #271 · 다음 = S2 뒷부분(투입 판정 — 충전 계약 ① 뒤 · Master #271 순서) · ADR-088 Accepted(Master 「이런 체계가 갖춰져 있다는게 중요하고 … 권고대로 처리」) |
+| 상태 | **In Progress (#275) — S0 · S1 Done · S2 Done(#268 앞부분 · #274 상태 사유 = TASK-204 S4 · #275 `cc45c6b5` 계약 판 · 레이아웃 · 시간 · 능력 — 남음 = 시계 문턱 관제 옵션 · 짐 항목은 TASK-205 S3) · S3 Done(걸쇠 #267 · D5 멈춤 다시 맞추기 #271 `c83f9623`) · 리뷰 003 R1 ~ R6 Done(`ff2b3025`)** · TASK-202 S3(url) Done #271 · 다음 = S2 남은 둘 → S5 콘솔(투입 조건 표시) · ADR-088 Accepted(Master 「이런 체계가 갖춰져 있다는게 중요하고 … 권고대로 처리」) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 · INT-004 |
@@ -33,7 +33,14 @@
 - **앞부분 결과 (#268)**: 세션이 `subscribe_announce` 를 받아 스냅샷 `handover`(`robot_handover::HandoverInput` = 최신 신고 · 신고 번호(전역 카운터 — 다시 등록돼도 겹치지 않음) · 프레임의 인계 칸 · 수신 순간의 관제 벽시계)에 담는다 · 코어 `plan_handovers` = 모든 신고에 한 번 답하고, 받았다는 프레임(`handover_boot_id`)이 없으면 그 부팅의 프레임이 들리는 동안 5 초마다 다시 보냄 · 재접속 판정(자기 일 = 계속 · 끝난 일 = 취소 · 모르는 일 · 남의 일 = 보류 — `judge_reported_task` 의 판정을 함수로 뗌 · 다른 부팅의 프레임이면 판정 없음) · 교통 멈춤 · 시계가 멈춘 틱에도 답함 · 신고 없는 로봇 = 연결마다 경고 한 번 · **D4 빠른 길**(디스패치 때의 부팅과 지금 부팅이 다르면 유예 없이 잃은 일 처리) · 런타임 `Command::Init` + `send_inits`(관제 세대 = 실행마다 새 UUID · 걸쇠 · 관제 벽시계) · 동기 구동기도 같이. 레이아웃 알림 · `layout_generation` 은 비어 있다(→ TASK-202 S3 뒤 · Master #268 순서). 시험 = 코어 3 · 모듈 5 · 통합 `conduit_handover.rs`(hub + 대역 · 한 번만 받음).
 - 신고 수신 → 재접속 대조(Am.2 표 + 부팅 세대) → `InitRobot` 발행. 로봇이 상태에 받은 인계 세대를 되돌리면 「인계됨」.
 - 투입 판정(로봇마다 · 매 프레임): 인계 · 계약 판 · 레이아웃 · 시간 · 운전 모드 · 측위 · 능력 · 짐(ADR-035 판정 자리에 `load` 연결) → 할당 가드 + 사유 + 알람(카탈로그 · 로케일 셋).
-  - ✅ **인계 · 초기화 · 모드 · 고장 · 바쁨 · 작업을 막는 알람**(ADR-079 Am.8 D8-5) = TASK-204 S4 Done(#274) — `RobotSnapshot::not_ready()` 가 투입 판정의 자리다. 남은 항목(계약 판 · 레이아웃 · 시간 · 능력 · 짐)은 그 함수에 사유로 더한다.
+  - ✅ **인계 · 초기화 · 모드 · 고장 · 바쁨 · 작업을 막는 알람**(ADR-079 Am.8 D8-5) = TASK-204 S4 Done(#274) — `RobotSnapshot::not_ready()`(로봇 상태 사유).
+  - ✅ **계약 판 · 레이아웃 · 시간 · 능력**(#275 `cc45c6b5`) — 관제가 든 기준값(레이아웃 · 로스터 · 시계)이 필요해 스냅숏이 아니라 코어에서 판정한다: `servers/fleet/src/readiness.rs`(순수 판정) → `FleetCore::judge_readiness` · `takes_work`. 적용 = **새 일 할당 · 보류 재개**(D2 「충전 이외」 그대로 — 충전 · 주차 · 결속된 미션의 다음 태스크는 막지 않는다). InitRobot `not_ready` 에 관제 사유(`contract_unsupported` · `layout_mismatch` · `clock_off`).
+    - 계약 판 = 포트 `ACCEPTED_CONTRACTS`(2..=`CONTRACT_VERSION`) · 알람 `robot_contract_unsupported`.
+    - 레이아웃 = 로봇이 `layout_active` 를 보고하고 관제에 현재 레이아웃이 있을 때만 · 알람 없음(맞추지 못한 시한 알람 = TASK-202 S4).
+    - 시간 = 프레임 수신 순간의 관제 벽시계와의 차 · 문턱 기본 1 s / 5 s · 오류 = 한 프레임에 투입 불가 · 알람 `robot_clock_off` 는 두 프레임 연속(경고 Caution · 오류 Warning) · 오프셋 = 세션이 프레임마다 관제 호스트 오프셋을 찍고 다르면 `robot_utc_offset_mismatch`(Caution · 할당 무관).
+    - 능력 = **부착물 능력만**(포트 `capability::FITTED`) 대조 — 로봇은 장착한 것만 신고하고 로스터에는 소프트웨어 · 채널 능력도 있다. 빠진 능력이 필요한 일만 그 로봇에서 제외(접수 판정은 로스터 그대로 = 주문은 기다린다) · `robot_capability_missing`.
+  - ➡ **짐** — ADR-037 은 받기로 끝나는 주문을 허용한다 → 관제가 주문 사이 짐을 기억해야 판정이 선다. Master #275 「단위동작을 열어 준다」 → ADR-035 Amendment 2 · **TASK-205 S3** 로 옮김.
+  - ⏳ **시계 문턱 관제 옵션** — 코어는 `set_clock_tolerance` 로 받는다. `/config` 관용구(DB · REST · OpenAPI · 콘솔 칸)는 다음 조각.
 - 시도 번호: 사람이 재개할 때마다 올림 · 지난 번호의 보고 버림(리뷰 R3 초안 시나리오를 시험으로).
 - 섞인 버전: 신고 없는 로봇 = 「인계 없는 로봇」 · 연결마다 경고 한 번 · 로봇이 알려야 하는 항목은 판정하지 않음.
 - 관제 옵션: 시간 경고 · 오류 문턱(기본 = ADR-080 솔루션 허용 오차) — `/config` 관용구.

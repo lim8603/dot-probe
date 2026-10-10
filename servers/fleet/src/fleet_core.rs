@@ -62,6 +62,7 @@ use crate::payload_hold::{
     Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
+use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{ExceptionReport, HeldOnStop, SitePolicy, TargetNaming};
 use crate::task::{Task, TaskDag, TaskState};
@@ -532,9 +533,13 @@ impl WorldContext {
         self.graph.nearest_node(x, y).map(|n| n.id.as_str())
     }
 
-    /// The next zone along `route` a robot at `(x, y)` would enter: the first
-    /// route node, at or beyond the robot's current position, whose zone differs
-    /// from `cur_zone`. `None` if the robot is already in its final zone.
+    /// The next zone other than `cur_zone` a robot at `(x, y)` would enter
+    /// driving the rest of `route`. `None` if it enters none.
+    ///
+    /// The way is walked as the robot drives it, straight from where it stands
+    /// to the node it drives to next and on from node to node, and a zone counts
+    /// where that line first meets it. A zone a link runs through stands in the
+    /// way though neither end of the link is in it.
     fn next_hop_zone(
         &self,
         route: &[String],
@@ -542,24 +547,51 @@ impl WorldContext {
         y: f64,
         cur_zone: Option<&str>,
     ) -> Option<String> {
-        let here = Pose::new(x, y, 0.0);
-        let start = route
+        let points: Vec<[f64; 2]> = route
+            .iter()
+            .filter_map(|id| self.graph.get_node(id))
+            .map(|n| [n.position.x, n.position.y])
+            .collect();
+        let here = [x, y];
+        let nearest = points
             .iter()
             .enumerate()
-            .filter_map(|(i, id)| self.graph.get_node(id).map(|n| (i, n)))
-            .min_by(|(_, a), (_, b)| {
-                a.position
-                    .distance_to(&here)
-                    .total_cmp(&b.position.distance_to(&here))
-            })
+            .min_by(|(_, a), (_, b)| distance(a, &here).total_cmp(&distance(b, &here)))
             .map_or(0, |(i, _)| i);
+        // Past the nearest node toward the one after it, the robot drives to that
+        // one; short of it, to the nearest.
+        let next = match points.get(nearest + 1) {
+            Some(after) if heads_past(points[nearest], *after, here) => nearest + 1,
+            _ => nearest,
+        };
 
-        route[start..].iter().find_map(|node_id| {
-            let node = self.graph.get_node(node_id)?;
-            let zone = self.zone_of(node.position.x, node.position.y);
-            (zone != cur_zone).then(|| zone.map(str::to_string))?
-        })
+        let mut from = here;
+        for to in points.get(next..).unwrap_or_default() {
+            let entered = self
+                .zones
+                .iter()
+                .filter(|z| Some(z.id.as_str()) != cur_zone)
+                .filter_map(|z| z.polygon.entry_along(from, *to).map(|t| (t, z)))
+                .min_by(|(a, _), (b, _)| a.total_cmp(b));
+            if let Some((_, zone)) = entered {
+                return Some(zone.id.clone());
+            }
+            from = *to;
+        }
+        None
     }
+}
+
+fn distance(a: &[f64; 2], b: &[f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Whether `here` lies beyond `from` on the way to `to`: its projection on the
+/// segment falls after `from`.
+fn heads_past(from: [f64; 2], to: [f64; 2], here: [f64; 2]) -> bool {
+    let d = [to[0] - from[0], to[1] - from[1]];
+    let h = [here[0] - from[0], here[1] - from[1]];
+    h[0].mul_add(d[0], h[1] * d[1]) > 0.0
 }
 
 /// One zone's live occupancy and reservation, as [`FleetCore::zone_states`]
@@ -679,6 +711,43 @@ const OFF_GRAPH_CODE: &str = "off_graph";
 /// handing a loaded robot's mission to another would lose where the load is.
 /// It clears on its own with the next report.
 const COMMS_LOST_CODE: &str = "robot_comms_lost";
+
+/// A robot announced a conduit contract version this fleet gives no work to.
+/// It clears once the robot announces one it does. See ADR-088.
+pub const CONTRACT_UNSUPPORTED_CODE: &str = "robot_contract_unsupported";
+
+/// A robot's clock stands past the warning tolerance from the fleet's: a
+/// `Caution` while it keeps its work, a `Warning` past the error tolerance,
+/// where it is given none. It clears with a frame inside the tolerance.
+pub const CLOCK_OFF_CODE: &str = "robot_clock_off";
+
+/// A robot keeps local time at another offset from UTC than the fleet host.
+/// Nothing is held back: every judgement runs on UTC.
+pub const UTC_OFFSET_MISMATCH_CODE: &str = "robot_utc_offset_mismatch";
+
+/// The roster gives a robot a fitted capability its announcement does not
+/// list. Work that needs it is not given to the robot until the roster or the
+/// robot is put right.
+pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
+
+/// A robot a finished order left carrying its payload is down to the charge at
+/// which the fleet sends a robot to charge, and is not sent: it does not dock at
+/// a charger with a payload aboard. A drop pinned to it, or a person taking the
+/// payload off, lets it charge. It clears once the robot is charged or empty.
+///
+/// A `Warning` at first, it rises as the charge falls: a `Danger` at
+/// [`CHARGE_HELD_DANGER_SOC`], an `Emergency` at [`CHARGE_HELD_EMERGENCY_SOC`].
+/// See ADR-035 Amendment 2.
+pub const CHARGE_HELD_LADEN_CODE: &str = "robot_charge_held_laden";
+
+/// The charge (0.0–1.0) at which [`CHARGE_HELD_LADEN_CODE`] becomes a `Danger`:
+/// where a robot by default starts driving at half speed for its battery.
+pub const CHARGE_HELD_DANGER_SOC: f64 = 0.15;
+
+/// The charge (0.0–1.0) at which [`CHARGE_HELD_LADEN_CODE`] becomes an
+/// `Emergency`: where a robot by default refuses new work and crawls for its
+/// battery, so the payload can soon no longer be taken anywhere by it.
+pub const CHARGE_HELD_EMERGENCY_SOC: f64 = 0.08;
 
 /// Alarm code standing on a robot held at its service point because its software
 /// update failed. A person installs again or gives the update up.
@@ -1355,6 +1424,20 @@ pub struct FleetCore {
     handovers: HandoverTracker,
     /// The boot each robot last reported running.
     robot_boot: HashMap<Uuid, String>,
+    /// Robots a finished mission left carrying its payload: its last pick or
+    /// drop was a pick. They keep it between orders until a drop takes it off or
+    /// a person settles it, and take only work pinned to them meanwhile. See
+    /// ADR-035 Amendment 2.
+    laden: HashSet<Uuid>,
+    /// This tick's judgement of each robot by what it announced and reports.
+    /// See [`judge_readiness`](Self::judge_readiness).
+    readiness: HashMap<Uuid, Readiness>,
+    /// How far a robot's clock may stand from the fleet's.
+    clock_tolerance: ClockTolerance,
+    /// Per robot, the last frame whose clock was judged and how far off it was:
+    /// an alarm takes two frames in a row, so one frame that waited on its way
+    /// raises none.
+    clock_frames: HashMap<Uuid, ClockFrame>,
     /// The boot each dispatched task went out to: a robot that has booted since
     /// cannot hold it, so its loss is known without waiting out the claim
     /// window.
@@ -1420,6 +1503,13 @@ type OffGraphText = (String, BTreeMap<String, String>);
 #[must_use]
 pub fn alarm_params<const N: usize>(pairs: [(&str, String); N]) -> BTreeMap<String, String> {
     pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
+/// An offset from UTC in seconds east as a person reads it: `+09:00`.
+fn utc_offset_text(seconds: i32) -> String {
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.unsigned_abs() / 60;
+    format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// Translate a robot's reported alarm (contract types) into the domain [`Alarm`]
@@ -1544,6 +1634,10 @@ impl FleetCore {
             lost_work: HashMap::new(),
             handovers: HandoverTracker::default(),
             robot_boot: HashMap::new(),
+            laden: HashSet::new(),
+            readiness: HashMap::new(),
+            clock_tolerance: ClockTolerance::default(),
+            clock_frames: HashMap::new(),
             task_boot: HashMap::new(),
             forgotten: Vec::new(),
             orders: OrderManager::new(),
@@ -2017,6 +2111,12 @@ impl FleetCore {
     /// before it fails. Takes effect at the next [`restore`](Self::restore).
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
         self.claim_window_ms = window_ms;
+    }
+
+    /// How far a robot's clock may stand from the fleet's; the next tick
+    /// judges by it.
+    pub fn set_clock_tolerance(&mut self, tolerance: ClockTolerance) {
+        self.clock_tolerance = tolerance;
     }
 
     /// The robots that rebuild their own bindings from their reports after a
@@ -2617,6 +2717,7 @@ impl FleetCore {
     /// its first leg, or held.
     fn carrying_robots(&self) -> HashSet<Uuid> {
         let mut robots = self.held_robots();
+        robots.extend(self.laden.iter().copied());
         for mission in &self.missions {
             if mission.state().is_terminal() {
                 continue;
@@ -4445,6 +4546,212 @@ impl FleetCore {
         }
     }
 
+    /// Judges each robot by what it announced and reports against what the
+    /// fleet holds: the contract, the layout, the clock and the fitted
+    /// capabilities. New work and the resumption of held work read it; work a
+    /// robot already holds goes on. See [`crate::readiness`].
+    fn judge_readiness(&mut self, inputs: &[RobotInput]) {
+        let layout = self.layout().cloned();
+        let tolerance = self.clock_tolerance;
+        self.readiness = inputs
+            .iter()
+            .map(|input| {
+                let judged = crate::readiness::judge(
+                    &input.handover,
+                    &input.capabilities,
+                    layout.as_ref(),
+                    tolerance,
+                );
+                (input.robot_id, judged)
+            })
+            .collect();
+    }
+
+    /// Whether this tick's judgement lets the fleet give `robot` new work.
+    fn takes_work(&self, robot: Uuid) -> bool {
+        self.readiness.get(&robot).is_none_or(Readiness::takes_work)
+    }
+
+    /// Raises and clears the alarms of this tick's judgement. A silent robot's
+    /// stand as they are: what the fleet holds of it is the last thing it said.
+    fn signal_readiness(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        let robots: HashSet<Uuid> = inputs.iter().map(|i| i.robot_id).collect();
+        self.clock_frames.retain(|robot, _| robots.contains(robot));
+        for input in inputs {
+            if input.silent {
+                continue;
+            }
+            let Some(readiness) = self.readiness.get(&input.robot_id).cloned() else {
+                continue;
+            };
+            let source = input.robot_id.to_string();
+
+            let contract = readiness.unready.iter().find_map(|u| match u {
+                Unready::Contract(version) => Some(*version),
+                _ => None,
+            });
+            let alarm = contract.map(|version| {
+                Alarm::new(
+                    CONTRACT_UNSUPPORTED_CODE,
+                    AlarmGrade::Warning,
+                    "the robot speaks a conduit contract this fleet gives no work to \
+                     — update the robot or the fleet so they match",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("contract", version.to_string()),
+                    (
+                        "accepted",
+                        format!(
+                            "{}-{}",
+                            probe_fleet_interface::ACCEPTED_CONTRACTS.start(),
+                            probe_fleet_interface::ACCEPTED_CONTRACTS.end()
+                        ),
+                    ),
+                ]))
+            });
+            self.stand_alarm(CONTRACT_UNSUPPORTED_CODE, &source, alarm);
+
+            self.signal_clock(input.robot_id, &readiness, &source);
+
+            let alarm = readiness.offset_mismatch.map(|(robot, fleet)| {
+                Alarm::new(
+                    UTC_OFFSET_MISMATCH_CODE,
+                    AlarmGrade::Caution,
+                    "the robot keeps local time at another UTC offset than the fleet host \
+                     — its logs read off by the difference; set its time zone",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("robot", utc_offset_text(robot)),
+                    ("fleet", utc_offset_text(fleet)),
+                ]))
+            });
+            self.stand_alarm(UTC_OFFSET_MISMATCH_CODE, &source, alarm);
+
+            let alarm = (!readiness.missing.is_empty()).then(|| {
+                Alarm::new(
+                    CAPABILITY_MISSING_CODE,
+                    AlarmGrade::Warning,
+                    "the roster gives the robot a fitted capability it does not announce \
+                     — work that needs it waits; fit it or correct the roster",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([(
+                    "capabilities",
+                    readiness.missing.join(", "),
+                )]))
+            });
+            self.stand_alarm(CAPABILITY_MISSING_CODE, &source, alarm);
+        }
+    }
+
+    /// Raises or clears the clock alarm of `robot` on a new frame, and leaves
+    /// it as it stands on the frame already judged.
+    ///
+    /// The alarm takes a level on two frames in a row. One frame that waited on
+    /// its way, such as a retained one met on connecting, reads as a clock off by
+    /// that wait, and the next frame says otherwise. Holding the robot back from
+    /// work takes one frame, as the next one releases it.
+    fn signal_clock(&mut self, robot: Uuid, readiness: &Readiness, source: &str) {
+        let Some(reading) = readiness.clock else {
+            self.clock_frames.remove(&robot);
+            self.stand_alarm(CLOCK_OFF_CODE, source, None);
+            return;
+        };
+        let previous = self.clock_frames.insert(robot, reading);
+        if previous.is_some_and(|p| p.heard_ms == reading.heard_ms) {
+            return;
+        }
+        let level = previous.map_or(ClockLevel::Ok, |p| p.level.min(reading.level));
+        let (grade, variant) = match level {
+            ClockLevel::Ok => {
+                self.stand_alarm(CLOCK_OFF_CODE, source, None);
+                return;
+            }
+            ClockLevel::Warn => (AlarmGrade::Caution, "warn"),
+            ClockLevel::Error => (AlarmGrade::Warning, "error"),
+        };
+        let alarm = Alarm::new(
+            CLOCK_OFF_CODE,
+            grade,
+            "the robot's clock stands off the fleet's \
+                 — have its host's time service set it; past the error tolerance it \
+                 is given no new work",
+            source,
+            self.clock.sim_time_ms(),
+        )
+        .with_params(alarm_params([
+            ("variant", variant.to_owned()),
+            ("offset_ms", reading.skew_ms.to_string()),
+        ]));
+        self.stand_alarm(CLOCK_OFF_CODE, source, Some(alarm));
+    }
+
+    /// Raises [`CHARGE_HELD_LADEN_CODE`] for each robot left carrying a payload
+    /// whose charge is down to where it would be sent to charge, and clears it
+    /// for any other. A silent robot's stands as it is.
+    ///
+    /// The grade only rises while the alarm stands: a robot carrying a payload
+    /// is not charging, so a reading that climbs back is the sensor's noise, and
+    /// a grade that fell back on it would ring again on the next reading.
+    fn signal_charge_held(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        for input in inputs.iter().filter(|i| !i.silent) {
+            let source = input.robot_id.to_string();
+            let low = input.battery.is_finite() && input.battery <= self.low_soc;
+            let grade = if input.battery <= CHARGE_HELD_EMERGENCY_SOC {
+                AlarmGrade::Emergency
+            } else if input.battery <= CHARGE_HELD_DANGER_SOC {
+                AlarmGrade::Danger
+            } else {
+                AlarmGrade::Warning
+            };
+            let standing = self
+                .alarms
+                .active_alarms()
+                .find(|a| a.code.as_str() == CHARGE_HELD_LADEN_CODE && a.source == source)
+                .map(|a| a.grade);
+            let grade = standing.map_or(grade, |g| g.max(grade));
+            let alarm = (low && self.laden.contains(&input.robot_id)).then(|| {
+                Alarm::new(
+                    CHARGE_HELD_LADEN_CODE,
+                    grade,
+                    "the robot needs charging and carries a payload, so it is not sent \
+                     to a charger — send a drop pinned to it or take the payload off",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([(
+                    "battery",
+                    format!("{:.0}", input.battery * 100.0),
+                )]))
+            });
+            self.stand_alarm(CHARGE_HELD_LADEN_CODE, &source, alarm);
+        }
+    }
+
+    /// Raises `alarm` for `source` under `code` from the control plane, or
+    /// clears what stands there when there is none.
+    fn stand_alarm(&mut self, code: &str, source: &str, alarm: Option<Alarm>) {
+        let now = self.clock.sim_time_ms();
+        let transition = match alarm {
+            Some(alarm) => self.alarms.raise(
+                alarm
+                    .with_recovery(AlarmRecovery::Auto)
+                    .with_origin(AlarmOrigin::Control),
+            ),
+            None => self.alarms.clear(&AlarmCode::new(code), source, now),
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
     /// The standing active-alarm set across the fleet — what the always-on alarm
     /// panel shows. Borrowed for the wire layer to project into
     /// `FleetUpdate.alarms`. See ADR-054.
@@ -4482,7 +4789,9 @@ impl FleetCore {
     /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
     pub fn begin_tick(&mut self, inputs: &[RobotInput]) -> TickDecision {
         // Handovers are answered even while the clock is paused: a robot that
-        // connects then still learns the fleet's state.
+        // connects then still learns the fleet's state, and why it is given no
+        // work.
+        self.judge_readiness(inputs);
         let inits = self.plan_handovers(inputs);
         // Advance sim time by one tick. A paused clock returns `Err` and does
         // not advance: the fleet is frozen — no reconcile, decide, or dispatch
@@ -4502,6 +4811,7 @@ impl FleetCore {
         self.try_swap_world(inputs);
         self.detect_off_graph(inputs);
         self.detect_comms_lost(inputs);
+        self.signal_readiness(inputs);
 
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
@@ -4571,11 +4881,38 @@ impl FleetCore {
         // idle low-`SoC` robots. Runs before allocation so a robot just sent to
         // charge is excluded from operator work this tick.
         let (mut dispatches, energy_interrupts) = self.energy_tick(inputs);
+        self.signal_charge_held(inputs);
         interrupts.extend(energy_interrupts);
         // Before a reserved swap, idle robots the new network would leave off the
         // graph are moved onto it, and the swap waits for them.
         dispatches.extend(self.park_for_swap(inputs));
 
+        let (allocations, mut signals) = self.allocate(inputs, &mut dispatches, unroutable);
+        self.pace_refused(&mut dispatches);
+        signals.extend(self.watch_software_updates());
+
+        TickDecision {
+            sim_time_ms: self.clock.sim_time_ms(),
+            allocations,
+            dispatches,
+            interrupts,
+            signals,
+            resumed,
+            released: std::mem::take(&mut self.forgotten),
+            inits,
+        }
+    }
+
+    /// Allocates this tick's work and turns it into dispatches, each with its
+    /// route; settles what is held back. Returns how many allocations were made
+    /// and the update-ready signals the dispatches raise. `unroutable` = drives
+    /// whose restored route found no way.
+    fn allocate(
+        &mut self,
+        inputs: &[RobotInput],
+        dispatches: &mut Vec<DispatchIntent>,
+        unroutable: Vec<(Uuid, PlanError)>,
+    ) -> (usize, Vec<UpdateReadySignal>) {
         // A mission already under way keeps its robot: the second leg of a
         // transport carries what the first leg picked up. Those tasks never
         // reach the scheduler — first-fit would hand them to whichever robot is
@@ -4591,8 +4928,9 @@ impl FleetCore {
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
 
+        let free_tasks = self.hold_back_unstarted(free_tasks);
         let context = AllocationContext {
-            tasks: self.hold_back_unstarted(free_tasks),
+            tasks: free_tasks.clone(),
             robots: self
                 .gather_robot_views(inputs)
                 .into_iter()
@@ -4605,23 +4943,17 @@ impl FleetCore {
             unroutable,
             ..HeldBack::default()
         };
-        let mut signals =
-            self.dispatch_allocations(&allocations, inputs, &mut dispatches, &mut held);
+        let mut signals = self.dispatch_allocations(&allocations, inputs, dispatches, &mut held);
+        signals.extend(self.offer_elsewhere(
+            &free_tasks,
+            inputs,
+            &mut allocations,
+            dispatches,
+            &mut held,
+        ));
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
         self.judge_held(&held, &planned);
-        self.pace_refused(&mut dispatches);
-        signals.extend(self.watch_software_updates());
-
-        TickDecision {
-            sim_time_ms: self.clock.sim_time_ms(),
-            allocations: allocations.len(),
-            dispatches,
-            interrupts,
-            signals,
-            resumed,
-            released: std::mem::take(&mut self.forgotten),
-            inits,
-        }
+        (allocations.len(), signals)
     }
 
     /// Build the update-ready signal for a dispatched `software-update` hold
@@ -5826,6 +6158,78 @@ impl FleetCore {
         signals
     }
 
+    /// Offers unbound work that no route reaches from the robot it was given to
+    /// the robots left, one at a time, until one reaches it or none is left.
+    ///
+    /// The scheduler does not plan routes, so it gives a task to the first robot
+    /// that can perform it. Without this a robot listed first that stands where
+    /// no route begins would take the same work every tick and never reach it,
+    /// while a robot that can stands idle. Work bound to a robot is not offered:
+    /// its payload is on that robot.
+    fn offer_elsewhere(
+        &mut self,
+        free: &[TaskView],
+        inputs: &[RobotInput],
+        allocations: &mut Vec<Allocation>,
+        dispatches: &mut Vec<DispatchIntent>,
+        held: &mut HeldBack,
+    ) -> Vec<UpdateReadySignal> {
+        let unreached =
+            |held: &HeldBack, task: Uuid| held.unroutable.iter().any(|(t, _)| *t == task);
+        // The robots each task was given and could not reach it from. Every
+        // other robot given work this tick is busy.
+        let mut tried: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        for allocation in allocations.iter() {
+            if free.iter().any(|v| v.task_id == allocation.task_id)
+                && unreached(held, allocation.task_id)
+            {
+                tried
+                    .entry(allocation.task_id)
+                    .or_default()
+                    .insert(allocation.robot_id);
+            }
+        }
+        let mut signals = Vec::new();
+        for view in free {
+            while unreached(held, view.task_id) {
+                let Some(tried_here) = tried.get(&view.task_id) else {
+                    break;
+                };
+                let busy: HashSet<Uuid> = allocations
+                    .iter()
+                    .filter(|a| {
+                        !tried
+                            .get(&a.task_id)
+                            .is_some_and(|r| r.contains(&a.robot_id))
+                    })
+                    .map(|a| a.robot_id)
+                    .collect();
+                let robots: Vec<RobotView> = self
+                    .gather_robot_views(inputs)
+                    .into_iter()
+                    .filter(|r| !busy.contains(&r.robot_id) && !tried_here.contains(&r.robot_id))
+                    .collect();
+                let context = AllocationContext {
+                    tasks: vec![view.clone()],
+                    robots,
+                };
+                let Some(allocation) = self.scheduler.allocate(&context).into_iter().next() else {
+                    break;
+                };
+                held.unroutable.retain(|(t, _)| *t != view.task_id);
+                signals.extend(self.dispatch_allocations(&[allocation], inputs, dispatches, held));
+                allocations.push(allocation);
+                if unreached(held, view.task_id) {
+                    tried
+                        .entry(view.task_id)
+                        .or_default()
+                        .insert(allocation.robot_id);
+                }
+            }
+        }
+        signals
+    }
+
     /// Settle what this tick held back: each kind keeps its tasks and its alarm.
     fn judge_held(&mut self, held: &HeldBack, planned: &HashSet<Uuid>) {
         self.judge_unroutable(&held.unroutable, planned);
@@ -6493,7 +6897,11 @@ impl FleetCore {
                 boot_id: announce.boot_id.clone(),
                 reclaim,
                 paused: self.paused.contains(&input.robot_id),
-                not_ready: Vec::new(),
+                not_ready: self
+                    .readiness
+                    .get(&input.robot_id)
+                    .map(|r| r.unready.iter().map(|u| u.code().to_owned()).collect())
+                    .unwrap_or_default(),
             });
         }
         inits
@@ -6708,10 +7116,46 @@ impl FleetCore {
     /// A mission reached a terminal state: drop its robot binding and, if it
     /// belonged to an order, resolve that order when it was the last one.
     fn release_mission(&mut self, mission_id: MissionId, ok: bool) {
-        self.mission_robot.remove(&mission_id);
-        if let Some(outcome) = self.orders.note_mission_finished(mission_id, ok) {
-            self.end_order(mission_id, None, &outcome);
+        let carrier = self.mission_robot.remove(&mission_id);
+        if let Some(robot) = carrier {
+            self.note_payload_left(mission_id, robot);
         }
+        if let Some(outcome) = self.orders.note_mission_finished(mission_id, ok) {
+            self.end_order(mission_id, carrier, &outcome);
+        }
+    }
+
+    /// Notes what `mission`, ending, leaves on `robot`: its payload after a last
+    /// pick, nothing after a last drop. A mission that handed nothing over
+    /// leaves the robot as it was: a robot carrying a payload keeps it through
+    /// work that does not take it off.
+    fn note_payload_left(&mut self, mission_id: MissionId, robot: Uuid) {
+        match self.last_handover(mission_id) {
+            Some(true) => {
+                self.laden.insert(robot);
+            }
+            Some(false) => {
+                self.laden.remove(&robot);
+            }
+            None => {}
+        }
+    }
+
+    /// Whether the last pick or drop `mission_id` finished was a pick; `None`
+    /// when it finished neither.
+    fn last_handover(&self, mission_id: MissionId) -> Option<bool> {
+        let mission = self.missions.iter().find(|m| m.id() == mission_id)?;
+        let dag = mission.dag();
+        dag.topological_order()
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .filter_map(|id| dag.task(id))
+            .find(|t| {
+                t.state() == TaskState::Completed
+                    && crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type())
+            })
+            .map(|t| t.task_type() == "pick")
     }
 
     /// A mission was cancelled: drop its robot binding and, if it was the last
@@ -6720,6 +7164,9 @@ impl FleetCore {
     /// robot had any of them.
     fn release_cancelled_mission(&mut self, mission_id: MissionId) {
         let carrier = self.mission_robot.remove(&mission_id);
+        if let Some(robot) = carrier {
+            self.note_payload_left(mission_id, robot);
+        }
         if let Some(outcome) = self
             .orders
             .note_mission_cancelled(mission_id, carrier.is_some())
@@ -6819,18 +7266,7 @@ impl FleetCore {
         };
         let ending = self.endings.remove(&outcome.order_id);
         let ending = if outcome.state == OrderState::Completed {
-            // Completed by the robots, or by a person who carried it there.
-            ending
-                .filter(|e| e.reason == Some(EndReason::SettledByPerson))
-                .or_else(|| {
-                    Some(Ending {
-                        reason: None,
-                        place: PayloadPlace::Destination {
-                            target: self.end_targets(mission_id).1,
-                        },
-                        equipment: None,
-                    })
-                })
+            self.completed_ending(mission_id, carrier, ending)
         } else {
             ending
         };
@@ -6841,6 +7277,32 @@ impl FleetCore {
             None,
             ending,
         );
+    }
+
+    /// How an order that completed with `mission_id`, run by `carrier`, ended:
+    /// as a person settled it, or by the robots, with its payload at the
+    /// destination, or aboard when the last handover was a pick.
+    fn completed_ending(
+        &self,
+        mission_id: MissionId,
+        carrier: Option<Uuid>,
+        ending: Option<Ending>,
+    ) -> Option<Ending> {
+        let place = match carrier {
+            Some(robot) if self.last_handover(mission_id) == Some(true) => {
+                PayloadPlace::OnRobot { robot }
+            }
+            _ => PayloadPlace::Destination {
+                target: self.end_targets(mission_id).1,
+            },
+        };
+        ending
+            .filter(|e| e.reason == Some(EndReason::SettledByPerson))
+            .or(Some(Ending {
+                reason: None,
+                place,
+                equipment: None,
+            }))
     }
 
     /// Hold `mission` instead of ending it when its robot may carry the payload
@@ -6869,12 +7331,19 @@ impl FleetCore {
             .records()
             .iter()
             .find(|r| r.missions().contains(&mission_id))?;
-        // A move or a software update carries no payload: nothing to hold.
-        if matches!(
-            record.order().spec().intent,
-            OrderIntent::Move { .. } | OrderIntent::SoftwareUpdate { .. }
-        ) {
-            return None;
+        // A software update carries no payload, nor does a move without a pick
+        // or drop: nothing to hold. A move pinned to a robot can carry steps
+        // that take a payload off it.
+        let handles_payload = record
+            .order()
+            .spec()
+            .steps
+            .iter()
+            .any(|step| matches!(step.kind, StepKind::Pick | StepKind::Drop));
+        match record.order().spec().intent {
+            OrderIntent::SoftwareUpdate { .. } => return None,
+            OrderIntent::Move { .. } if !handles_payload => return None,
+            _ => {}
         }
         let order = (record.order().id(), record.external_id().to_owned());
         let idx = self.missions.iter().position(|m| m.id() == mission_id)?;
@@ -7344,7 +7813,12 @@ impl FleetCore {
         place: PayloadPlace,
         delivered: bool,
     ) {
-        let Hold { outcome, cause, .. } = self.held[&missions[0]];
+        let Hold {
+            outcome,
+            cause,
+            robot,
+            ..
+        } = self.held[&missions[0]];
         for mission in missions {
             self.held.remove(mission);
         }
@@ -7365,6 +7839,8 @@ impl FleetCore {
             self.end_settled_mission(mission_id, delivered);
         }
         self.endings.remove(&order_id);
+        // A person settled where the payload is: not on the robot.
+        self.laden.remove(&robot);
     }
 
     /// The pick or drop `task` of a held mission whose robot is `robot`, as the
@@ -7716,6 +8192,7 @@ impl FleetCore {
                         && i.available
                         && !i.tripped
                         && i.reported_fault == RobotFaultState::None
+                        && self.takes_work(i.robot_id)
                 });
                 (*mission, back)
             })
@@ -7896,6 +8373,20 @@ impl FleetCore {
             .collect()
     }
 
+    /// Drops a robot's route as its `task` ends, unless the robot is bound to
+    /// other work now: then the route is that work's, and the report is a late
+    /// copy of an earlier ending (MQTT delivers at least once).
+    fn end_route(&mut self, robot_id: Uuid, task: Uuid) {
+        if self
+            .task_robot
+            .iter()
+            .any(|(other, robot)| *robot == robot_id && *other != task)
+        {
+            return;
+        }
+        self.clear_route(robot_id);
+    }
+
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
     fn clear_route(&mut self, robot_id: Uuid) {
         self.routes.remove(&robot_id);
@@ -7926,8 +8417,10 @@ impl FleetCore {
     }
 
     fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {
-        // A held mission's robot may carry its payload: no other work.
-        let locked = self.held_robots();
+        // A held mission's robot may carry its payload: no other work. A robot
+        // a finished order left carrying takes only work pinned to it.
+        let mut locked = self.held_robots();
+        locked.extend(self.laden.iter().copied());
         inputs
             .iter()
             // Exclude tripped robots, any robot in a fleet-managed charge cycle
@@ -7939,10 +8432,14 @@ impl FleetCore {
                     && !self.park_moves.contains_key(&input.robot_id)
                     && !locked.contains(&input.robot_id)
                     && self.robot_in_service(input)
+                    && self.takes_work(input.robot_id)
             })
             .map(|input| RobotView {
                 robot_id: input.robot_id,
-                capabilities: input.capabilities.clone(),
+                capabilities: self.readiness.get(&input.robot_id).map_or_else(
+                    || input.capabilities.clone(),
+                    |r| r.capabilities(&input.capabilities),
+                ),
                 available: input.available,
             })
             .collect()
@@ -7991,7 +8488,7 @@ impl FleetCore {
                     let _ = task.complete();
                 }
                 self.task_robot.remove(task_id);
-                self.clear_route(robot_uuid);
+                self.end_route(robot_uuid, *task_id);
                 let envelope = self.envelope();
                 self.append(ProbeEvent::TaskCompleted {
                     envelope,
@@ -8004,7 +8501,7 @@ impl FleetCore {
                     let _ = task.fail();
                 }
                 self.task_robot.remove(task_id);
-                self.clear_route(robot_uuid);
+                self.end_route(robot_uuid, *task_id);
                 let envelope = self.envelope();
                 self.append(ProbeEvent::TaskFailed {
                     envelope,
@@ -10999,6 +11496,20 @@ mod tests {
         let mut faulted = input(carrier, 20.0, 0.0, false);
         faulted.reported_fault = RobotFaultState::Fault;
         core.begin_tick(&[faulted]);
+        assert!(core.held().values().all(|h| !h.resumable));
+    }
+
+    /// A hold whose robot is back but given no new work, here on a contract
+    /// the fleet does not take, waits as well: resuming it is new work.
+    #[test]
+    fn a_hold_waits_while_the_fleet_gives_its_robot_no_work() {
+        let (mut core, _host, carrier, _order) = held_transport();
+        let unsupported = handed_over(
+            input(carrier, 20.0, 0.0, true),
+            probe_fleet_interface::CONTRACT_VERSION + 1,
+            &[],
+        );
+        core.begin_tick(&[unsupported]);
         assert!(core.held().values().all(|h| !h.resumable));
     }
 
@@ -16417,5 +16928,690 @@ mod tests {
                 assert!(!sent_to(&decision, robot, &Interrupt::Resume));
             }
         }
+    }
+
+    /// `robot` announced on `contract` with `fitted` attachments, having taken
+    /// the handover of its boot.
+    fn handed_over(robot: RobotInput, contract: u32, fitted: &[&str]) -> RobotInput {
+        let mut robot = announcing(on_boot(robot, "b1", Some("b1")), "b1");
+        let announce = robot.handover.announce.as_mut().expect("announced");
+        announce.contract_version = contract;
+        announce.capabilities = fitted.iter().map(|c| (*c).to_owned()).collect();
+        robot
+    }
+
+    fn standing<'a>(core: &'a FleetCore, alarm_code: &str, robot: Uuid) -> Option<&'a Alarm> {
+        core.active_alarms()
+            .find(|a| a.code.as_str() == alarm_code && a.source == robot.to_string())
+    }
+
+    /// A robot on a contract the fleet does not take is given no work, its
+    /// handover says why and an alarm stands; the work goes to a robot that
+    /// qualifies. Once it announces a contract the fleet takes, the alarm clears.
+    #[test]
+    fn a_robot_on_an_unsupported_contract_is_given_no_work() {
+        use probe_fleet_interface::CONTRACT_VERSION;
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let newer = Uuid::new_v4();
+        let current = Uuid::new_v4();
+        let robots = [
+            handed_over(input(newer, 0.0, 0.0, true), CONTRACT_VERSION + 1, &[]),
+            handed_over(input(current, 5.0, 0.0, true), CONTRACT_VERSION, &[]),
+        ];
+        let decision = core.begin_tick(&robots);
+        core.finish_tick();
+        assert_eq!(decision.dispatches.len(), 1);
+        assert_eq!(decision.dispatches[0].robot_id, current);
+        assert_eq!(decision.dispatches[0].task_uuid, task);
+        let init = |robot| decision.inits.iter().find(|i| i.robot_id == robot).unwrap();
+        assert_eq!(
+            init(newer).not_ready,
+            [crate::readiness::CONTRACT_UNSUPPORTED]
+        );
+        assert!(init(current).not_ready.is_empty());
+        let alarm = standing(&core, CONTRACT_UNSUPPORTED_CODE, newer).expect("raised");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.params["contract"], (CONTRACT_VERSION + 1).to_string());
+        assert!(standing(&core, CONTRACT_UNSUPPORTED_CODE, current).is_none());
+
+        let updated = handed_over(input(newer, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
+        core.begin_tick(&[updated]);
+        assert!(standing(&core, CONTRACT_UNSUPPORTED_CODE, newer).is_none());
+    }
+
+    /// A robot that has switched on another layout than the fleet's, or none,
+    /// is given no work, as it would refuse a dispatch planned on the fleet's;
+    /// once it switches the fleet's on, the work goes out.
+    #[test]
+    fn a_robot_on_another_layout_is_given_no_work_until_it_switches() {
+        use probe_fleet_interface::{CONTRACT_VERSION, LAYOUT_MISMATCH, LayoutRef, LayoutSlot};
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(WorldContext::new(graph, zones).on_map("F1"));
+        let layout = core.layout().expect("the world has a layout").clone();
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let on = |hash: Option<&str>| {
+            let mut r = handed_over(input(robot, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
+            r.handover.report.layout_active = Some(LayoutSlot {
+                layout: hash.map(|hash| LayoutRef {
+                    map: layout.map.clone(),
+                    hash: hash.into(),
+                }),
+            });
+            r
+        };
+        for active in [Some("an-older-hash"), None] {
+            let decision = core.begin_tick(&[on(active)]);
+            core.finish_tick();
+            assert!(decision.dispatches.is_empty(), "{active:?}");
+            if let Some(init) = decision.inits.first() {
+                assert_eq!(init.not_ready, [LAYOUT_MISMATCH]);
+            }
+        }
+        let decision = core.begin_tick(&[on(Some(&layout.hash))]);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert_eq!(decision.dispatches[0].task_uuid, task);
+    }
+
+    /// `robot` whose frame heard at `heard` carries a clock `skew` ms off.
+    fn clocked(robot: Uuid, heard: i64, skew: i64) -> RobotInput {
+        let mut r = handed_over(
+            input(robot, 0.0, 0.0, true),
+            probe_fleet_interface::CONTRACT_VERSION,
+            &[],
+        );
+        r.handover.heard_wall_ms = Some(heard);
+        r.handover.report.wall_clock_ms = Some(heard + skew);
+        r
+    }
+
+    /// Past the error tolerance a robot takes no new work from its first frame;
+    /// the alarm stands once a second frame agrees, at the level both reach,
+    /// and clears with a frame inside the tolerance.
+    #[test]
+    fn a_robot_whose_clock_is_off_is_given_no_work_and_reported() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+
+        let first = core.begin_tick(&[clocked(robot, 10_000, 6_000)]);
+        core.finish_tick();
+        assert!(first.dispatches.is_empty(), "past the error tolerance");
+        assert!(
+            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
+            "one frame"
+        );
+        let same_frame = core.begin_tick(&[clocked(robot, 10_000, 6_000)]);
+        core.finish_tick();
+        assert!(same_frame.dispatches.is_empty());
+        assert!(
+            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
+            "still one frame"
+        );
+
+        core.begin_tick(&[clocked(robot, 11_000, 6_000)]);
+        core.finish_tick();
+        let alarm = standing(&core, CLOCK_OFF_CODE, robot).expect("two frames");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.params["variant"], "error");
+        assert_eq!(alarm.params["offset_ms"], "6000");
+
+        let warned = core.begin_tick(&[clocked(robot, 12_000, -2_000)]);
+        core.finish_tick();
+        assert_eq!(warned.dispatches.len(), 1, "inside the error tolerance");
+        assert_eq!(warned.dispatches[0].task_uuid, task);
+        let alarm = standing(&core, CLOCK_OFF_CODE, robot).expect("still off");
+        assert_eq!(alarm.grade, AlarmGrade::Caution);
+        assert_eq!(alarm.params["variant"], "warn");
+
+        core.begin_tick(&[clocked(robot, 13_000, 0)]);
+        assert!(standing(&core, CLOCK_OFF_CODE, robot).is_none());
+    }
+
+    /// One frame that waited on its way raises nothing: the next one, on time,
+    /// says the clock is right.
+    #[test]
+    fn one_late_frame_raises_no_clock_alarm() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[clocked(robot, 10_000, -1_500)]);
+        core.finish_tick();
+        core.begin_tick(&[clocked(robot, 11_000, 20)]);
+        core.finish_tick();
+        assert!(standing(&core, CLOCK_OFF_CODE, robot).is_none());
+        core.begin_tick(&[clocked(robot, 12_000, -1_500)]);
+        core.finish_tick();
+        assert!(
+            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
+            "a late frame after one on time"
+        );
+    }
+
+    /// A robot keeping local time at another offset than the fleet host is
+    /// reported and still given work.
+    #[test]
+    fn another_local_offset_is_reported_and_holds_nothing_back() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let mut r = clocked(robot, 10_000, 0);
+        r.handover.report.utc_offset_s = Some(3_600);
+        r.handover.heard_utc_offset_s = Some(32_400);
+        let decision = core.begin_tick(&[r]);
+        assert_eq!(decision.dispatches.len(), 1);
+        let alarm = standing(&core, UTC_OFFSET_MISMATCH_CODE, robot).expect("raised");
+        assert_eq!(alarm.grade, AlarmGrade::Caution);
+        assert_eq!(alarm.params["robot"], "+01:00");
+        assert_eq!(alarm.params["fleet"], "+09:00");
+    }
+
+    /// A PIO module on the roster that the robot does not announce keeps the
+    /// work that needs it away from the robot, under an alarm; fitted, the work
+    /// goes out and the alarm clears.
+    #[test]
+    fn a_fitted_capability_the_robot_lacks_keeps_the_work_that_needs_it_away() {
+        use probe_fleet_interface::CONTRACT_VERSION;
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        steps_order(&mut core, "MES-FIT", vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let unfitted = handed_over(
+            rf_loader(robot, 0.0),
+            CONTRACT_VERSION,
+            &[capability::LOAD_HANDLING],
+        );
+        let decision = core.begin_tick(&[unfitted]);
+        core.finish_tick();
+        assert!(decision.dispatches.is_empty());
+        let alarm = standing(&core, CAPABILITY_MISSING_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["capabilities"], capability::PIO_RF);
+
+        let fitted = handed_over(
+            rf_loader(robot, 0.0),
+            CONTRACT_VERSION,
+            &[capability::LOAD_HANDLING, capability::PIO_RF],
+        );
+        let decision = core.begin_tick(&[fitted]);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert!(standing(&core, CAPABILITY_MISSING_CODE, robot).is_none());
+    }
+
+    /// `+09:00` for nine hours east, `-03:30` for three and a half west.
+    #[test]
+    fn utc_offsets_read_as_a_person_writes_them() {
+        assert_eq!(utc_offset_text(32_400), "+09:00");
+        assert_eq!(utc_offset_text(-12_600), "-03:30");
+        assert_eq!(utc_offset_text(0), "+00:00");
+    }
+
+    /// A copy of the failure that ended a robot's earlier task, landing while the
+    /// robot drives another, leaves the work under way, its route and its traffic
+    /// state as they are.
+    #[test]
+    fn a_late_copy_of_an_ended_tasks_failure_leaves_the_next_task_alone() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let idle = input(robot, 0.0, 0.0, true);
+        let failed = |task| RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: "navigation_failed".into(),
+            handshake: None,
+            attempt: 0,
+        };
+        let (first, t1) = nav_mission_to("B");
+        core.submit_mission(first).unwrap();
+        let decision = core.begin_tick(std::slice::from_ref(&idle));
+        assert!(decision.dispatches.iter().any(|d| d.task_uuid == t1));
+        core.confirm_dispatch(t1, robot);
+        core.finish_tick();
+        let mut end = input(robot, 0.0, 0.0, true);
+        end.task_events = vec![failed(t1)];
+        core.begin_tick(&[end]);
+        core.finish_tick();
+
+        let (second, t2) = nav_mission_to("M");
+        core.submit_mission(second).unwrap();
+        let decision = core.begin_tick(std::slice::from_ref(&idle));
+        assert!(decision.dispatches.iter().any(|d| d.task_uuid == t2));
+        core.confirm_dispatch(t2, robot);
+        core.finish_tick();
+        let before = core
+            .route_of(robot)
+            .expect("the second task drives")
+            .to_vec();
+
+        let mut replay = input(robot, 0.0, 0.0, false);
+        replay.task_events = vec![failed(t1)];
+        let decision = core.begin_tick(&[replay]);
+        assert_eq!(core.robot_of_task(t2), Some(robot));
+        assert_eq!(core.route_of(robot), Some(before.as_slice()));
+        assert!(
+            !decision
+                .interrupts
+                .iter()
+                .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::Resume)),
+            "no release of a hold the route still needs"
+        );
+    }
+
+    /// Unbound work that the robot listed first cannot reach goes to one that
+    /// can, rather than waiting on the first for good; bound work keeps its
+    /// robot, and with no robot able to reach it the work waits under its alarm.
+    #[test]
+    fn unbound_work_the_first_robot_cannot_reach_goes_to_one_that_can() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MOVE-ROUTABLE",
+            OrderIntent::Move {
+                destination: "B".into(),
+                robot: None,
+            },
+        ));
+        let (stranded, reachable) = (Uuid::new_v4(), Uuid::new_v4());
+        let inputs = [
+            input(stranded, 100.0, 0.0, true),
+            input(reachable, 0.0, 0.0, true),
+        ];
+        let decision = core.begin_tick(&inputs);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert_eq!(decision.dispatches[0].robot_id, reachable);
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE),
+            "the work found a robot: nothing is held"
+        );
+
+        let decision = core.begin_tick(&[input(stranded, 100.0, 0.0, true)]);
+        assert!(decision.dispatches.is_empty(), "the other robot has it");
+    }
+
+    /// With no robot that reaches it, unbound work waits under the route alarm.
+    #[test]
+    fn unbound_work_no_robot_reaches_waits_under_its_alarm() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        nodes.push(node("J", 200.0, 0.0));
+        let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MOVE-NOWHERE",
+            OrderIntent::Move {
+                destination: "B".into(),
+                robot: None,
+            },
+        ));
+        let inputs = [
+            input(Uuid::new_v4(), 100.0, 0.0, true),
+            input(Uuid::new_v4(), 200.0, 0.0, true),
+        ];
+        for _ in 0..2 {
+            assert!(core.begin_tick(&inputs).dispatches.is_empty());
+            core.finish_tick();
+        }
+        assert!(
+            core.active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)
+        );
+    }
+
+    /// Two pieces of unbound work their first robots cannot reach do not both go
+    /// to the one robot that can: it takes one, and the other waits.
+    #[test]
+    fn a_robot_given_unreached_work_is_not_given_more_in_the_same_tick() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        nodes.push(node("J", 200.0, 0.0));
+        let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        for (id, to) in [("MOVE-1", "B"), ("MOVE-2", "M")] {
+            host.submit(HostOrder::from_intent(
+                id,
+                OrderIntent::Move {
+                    destination: to.into(),
+                    robot: None,
+                },
+            ));
+        }
+        let reachable = Uuid::new_v4();
+        let inputs = [
+            input(Uuid::new_v4(), 100.0, 0.0, true),
+            input(Uuid::new_v4(), 200.0, 0.0, true),
+            input(reachable, 0.0, 0.0, true),
+        ];
+        let decision = core.begin_tick(&inputs);
+        assert_eq!(decision.dispatches.len(), 1, "{:?}", decision.dispatches);
+        assert_eq!(decision.dispatches[0].robot_id, reachable);
+    }
+
+    /// A zone a link runs through stands in the way even with neither end in
+    /// it: a robot about to cross it waits while another robot holds it, goes
+    /// when it is free, and once past it is not held for it.
+    #[test]
+    fn a_zone_a_link_runs_through_is_asked_for_before_entering() {
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("A", 0.0, 0.0), node("B", 10.0, 0.0)],
+            &[link("AB", "A", "B")],
+        );
+        let core_on = || {
+            FleetCore::new(
+                Box::new(GreedyScheduler::new()),
+                Box::new(AstarRouter::new(graph.clone())),
+                Box::new(BasicTrafficManager::new()),
+            )
+            .with_world(graph.clone(), vec![square_zone("Z", 4.0, 6.0)])
+        };
+        let (robot, holder) = (Uuid::new_v4(), Uuid::new_v4());
+        let paused = |verdicts: &[InterruptIntent]| {
+            verdicts
+                .iter()
+                .any(|v| v.robot_id == robot && matches!(v.interrupt, Interrupt::Pause))
+        };
+
+        let mut core = core_on();
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[
+            input(robot, 0.0, 0.0, false),
+            input(holder, 5.0, 0.0, false),
+        ]);
+        assert!(
+            paused(&verdicts),
+            "held out of the zone it is about to cross"
+        );
+
+        let mut core = core_on();
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[input(robot, 0.0, 0.0, false)]);
+        assert!(!paused(&verdicts), "a free zone is granted");
+
+        let mut core = core_on();
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[
+            input(robot, 8.0, 0.0, false),
+            input(holder, 5.0, 0.0, false),
+        ]);
+        assert!(!paused(&verdicts), "a zone behind it is not in its way");
+
+        // Past A toward B, a zone between A and the robot is behind it too.
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph.clone(), vec![square_zone("W", 1.0, 2.0)]);
+        core.routes.insert(robot, vec!["A".into(), "B".into()]);
+        let verdicts = core.gate_traffic(&[
+            input(robot, 3.0, 0.0, false),
+            input(holder, 1.5, 0.0, false),
+        ]);
+        assert!(!paused(&verdicts), "a zone it has driven past");
+    }
+
+    /// Ticks with `robots` as they stand, taking every dispatch and reporting
+    /// it done on the next tick, until a tick sends nothing. Returns what was
+    /// sent, in order.
+    fn run_dispatches(core: &mut FleetCore, robots: &[RobotInput]) -> Vec<DispatchIntent> {
+        let mut sent = Vec::new();
+        let mut done: Vec<RobotTaskEvent> = Vec::new();
+        for _ in 0..20 {
+            let inputs: Vec<RobotInput> = robots
+                .iter()
+                .map(|r| {
+                    let mut r = r.clone();
+                    r.task_events = done
+                        .iter()
+                        .filter(|e| e.robot_id() == r.robot_id)
+                        .cloned()
+                        .collect();
+                    r
+                })
+                .collect();
+            let reported = !done.is_empty();
+            done.clear();
+            let decision = core.begin_tick(&inputs);
+            for d in &decision.dispatches {
+                core.confirm_dispatch(d.task_uuid, d.robot_id);
+                done.push(RobotTaskEvent::TaskStarted {
+                    robot_id: d.robot_id,
+                    task_id: d.task_uuid,
+                });
+                done.push(RobotTaskEvent::TaskCompleted {
+                    robot_id: d.robot_id,
+                    task_id: d.task_uuid,
+                });
+            }
+            core.finish_tick();
+            if decision.dispatches.is_empty() && !reported {
+                break;
+            }
+            sent.extend(decision.dispatches);
+        }
+        sent
+    }
+
+    /// An order of `steps` pinned to the robot named `serial`.
+    fn pinned_steps_order(
+        core: &mut FleetCore,
+        external_id: &str,
+        serial: &str,
+        steps: Vec<(probe_host_interface::HostStepKind, &str)>,
+    ) -> crate::host_queue::QueuedHost {
+        use probe_host_interface::{HostOrder, HostOrderStep, OrderIntent};
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let destination = steps
+            .last()
+            .map(|(_, t)| (*t).to_owned())
+            .unwrap_or_default();
+        let mut order = HostOrder::from_intent(
+            external_id,
+            OrderIntent::Move {
+                destination,
+                robot: Some(serial.to_owned()),
+            },
+        );
+        order.steps = steps
+            .into_iter()
+            .map(|(kind, target)| HostOrderStep::new(kind, target))
+            .collect();
+        host.submit(order);
+        host
+    }
+
+    /// `robot`, named `R-1`, having run an order that only picks up at M.
+    fn laden_core(robot: Uuid) -> (FleetCore, crate::host_queue::QueuedHost) {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_with_world();
+        let host = steps_order(&mut core, "MES-PICK", vec![(Pick, "M")]);
+        let sent = run_dispatches(&mut core, &[with_serial(loader(robot, 0.0), "R-1")]);
+        assert!(sent.iter().any(|d| d.spec.task_type == "pick"), "{sent:?}");
+        (core, host)
+    }
+
+    /// An order that only picks up ends with its payload on the robot, and the
+    /// fleet keeps that: the robot does not leave for a charger with it, and
+    /// work no one pinned to it goes to an empty robot.
+    #[test]
+    fn a_pick_only_order_leaves_its_payload_on_the_robot() {
+        use probe_host_interface::HostStepKind::Pick;
+        let robot = Uuid::new_v4();
+        let (mut core, host) = laden_core(robot);
+        let report = host.status_of("MES-PICK").expect("a report");
+        assert_eq!(report.state, HostOrderState::Completed);
+        assert_eq!(
+            report.payload_location,
+            Some(HostPayloadLocation::OnRobot { robot_id: robot })
+        );
+        assert!(core.carrying_robots().contains(&robot));
+
+        let empty = Uuid::new_v4();
+        steps_order(&mut core, "MES-NEXT", vec![(Pick, "B")]);
+        let decision =
+            core.begin_tick(&[with_serial(loader(robot, 10.0), "R-1"), loader(empty, 0.0)]);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert_eq!(decision.dispatches[0].robot_id, empty);
+    }
+
+    /// A drop pinned to the laden robot takes its payload off: the order ends
+    /// with the payload at the drop, and the robot takes any work again.
+    #[test]
+    fn a_drop_order_pinned_to_the_laden_robot_takes_the_payload_off() {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        let host = pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+        let sent = run_dispatches(&mut core, &[with_serial(loader(robot, 10.0), "R-1")]);
+        assert!(sent.iter().any(|d| d.spec.task_type == "drop"), "{sent:?}");
+        let report = host.status_of("MES-DROP").expect("a report");
+        assert_eq!(report.state, HostOrderState::Completed);
+        assert_eq!(
+            report.payload_location,
+            Some(HostPayloadLocation::Destination {
+                target: Some("B".into())
+            })
+        );
+        assert!(!core.carrying_robots().contains(&robot));
+
+        steps_order(&mut core, "MES-AGAIN", vec![(Pick, "M")]);
+        let decision = core.begin_tick(&[with_serial(loader(robot, 20.0), "R-1")]);
+        assert_eq!(
+            decision.dispatches.len(),
+            1,
+            "empty again, it takes any work"
+        );
+    }
+
+    /// A robot carrying a payload goes where the order pinned to it says,
+    /// payload aboard: moving does not take the payload off.
+    #[test]
+    fn a_laden_robot_moves_with_its_payload_when_pinned() {
+        use probe_host_interface::HostStepKind::Move;
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        pinned_steps_order(&mut core, "MES-MOVE", "R-1", vec![(Move, "B")]);
+        let sent = run_dispatches(&mut core, &[with_serial(loader(robot, 10.0), "R-1")]);
+        assert_eq!(sent.len(), 1);
+        assert!(core.carrying_robots().contains(&robot), "still aboard");
+    }
+
+    /// A drop that fails on its way holds the payload on the robot for a
+    /// person, rather than ending as if nothing was aboard; once a person
+    /// settles it the robot is empty.
+    #[test]
+    fn a_drop_failing_on_its_way_is_held_with_the_payload_aboard() {
+        use probe_host_interface::HostStepKind::Drop;
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+        let decision = core.begin_tick(&[with_serial(loader(robot, 10.0), "R-1")]);
+        let leg = decision.dispatches[0].task_uuid;
+        core.confirm_dispatch(leg, robot);
+        core.finish_tick();
+        let mut failed = with_serial(loader(robot, 12.0), "R-1");
+        failed.task_events = vec![RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: leg,
+            error: "blocked".into(),
+            handshake: None,
+            attempt: 0,
+        }];
+        core.begin_tick(&[failed]);
+        core.finish_tick();
+        let (mission, hold) = core.held().iter().next().expect("held");
+        assert_eq!(hold.place, PayloadPlace::OnRobot { robot });
+        let mission = mission.as_uuid();
+
+        core.settle_held(mission, &Settlement::ReturnedToOrigin)
+            .expect("settled");
+        assert!(!core.carrying_robots().contains(&robot));
+    }
+
+    /// A robot a finished order left carrying its payload does not leave for a
+    /// charger with it; once its charge falls to where it would, an alarm calls
+    /// a person, rising as the charge falls, and clears when the robot is
+    /// charged or empty again.
+    #[test]
+    fn a_laden_robot_low_on_charge_raises_an_alarm_instead_of_charging() {
+        use probe_host_interface::HostStepKind::Drop;
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        let at = |battery: f64| {
+            let mut r = with_serial(loader(robot, 10.0), "R-1");
+            r.battery = battery;
+            r
+        };
+        let decision = core.begin_tick(&[at(0.2)]);
+        core.finish_tick();
+        assert!(
+            decision.dispatches.is_empty(),
+            "no charge with the payload aboard"
+        );
+        let alarm = standing(&core, CHARGE_HELD_LADEN_CODE, robot).expect("raised");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        for (battery, grade) in [
+            (0.15, AlarmGrade::Danger),
+            (0.16, AlarmGrade::Danger),
+            (0.08, AlarmGrade::Emergency),
+            (0.12, AlarmGrade::Emergency),
+        ] {
+            core.begin_tick(&[at(battery)]);
+            core.finish_tick();
+            let alarm = standing(&core, CHARGE_HELD_LADEN_CODE, robot).expect("raised");
+            assert_eq!(
+                alarm.grade, grade,
+                "at {battery}: it rises, never falls back"
+            );
+        }
+
+        core.begin_tick(&[at(0.8)]);
+        core.finish_tick();
+        assert!(standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_none());
+
+        core.begin_tick(&[at(0.2)]);
+        core.finish_tick();
+        assert!(standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_some());
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+        run_dispatches(&mut core, &[at(0.2)]);
+        assert!(
+            standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_none(),
+            "empty again: it charges as any robot"
+        );
     }
 }

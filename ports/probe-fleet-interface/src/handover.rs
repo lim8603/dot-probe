@@ -2,8 +2,19 @@
 //! itself, what the fleet hands it for that boot, and what changes while it runs.
 //! See ADR-088.
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+/// The conduit contract version this build speaks. A robot announces the one it
+/// speaks; 2 is the first with the handover.
+pub const CONTRACT_VERSION: u32 = 2;
+
+/// The conduit contract versions a fleet of this build gives work to: from the
+/// first with the handover up to its own. A robot announcing another is not
+/// given work. See ADR-088.
+pub const ACCEPTED_CONTRACTS: RangeInclusive<u32> = 2..=CONTRACT_VERSION;
 
 /// The reason a robot refuses a dispatch planned on a layout other than the one
 /// it has switched on, naming a route node its layout lacks, or naming no

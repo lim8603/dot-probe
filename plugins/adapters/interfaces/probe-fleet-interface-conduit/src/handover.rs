@@ -11,9 +11,7 @@ use uuid::Uuid;
 
 use crate::pb;
 
-/// The conduit contract version this crate speaks. A robot announces the one it
-/// speaks; 2 is the first with the handover.
-pub const CONTRACT_VERSION: u32 = 2;
+pub use probe_fleet_interface::handover::CONTRACT_VERSION;
 
 #[must_use]
 pub fn layout_to_pb(layout: &LayoutRef) -> pb::LayoutRef {

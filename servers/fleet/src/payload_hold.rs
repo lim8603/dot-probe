@@ -247,7 +247,9 @@ pub(crate) const HANDOVER_STEPS: [&str; 2] = ["pick", "drop"];
 /// failed before reporting it had started them.
 ///
 /// The first leg goes to the pickup, so before it is done nothing was handed
-/// over. Inside a pick or drop step it may be either side. Past one, the last
+/// over, unless the mission's first pick or drop is a drop: then it starts with
+/// its payload aboard, left there by an earlier order. Inside a pick or drop
+/// step it may be either side. Past one, the last
 /// pick or drop the robot finished says where the payload is: aboard after a
 /// pick, at the drop's place after a drop. A mission with no such step leaves
 /// the payload to people at the pickup: standing there before the next leg
@@ -262,6 +264,13 @@ pub fn judge<S: BuildHasher>(
     let Some(first) = ordered.first() else {
         return (PayloadJudgement::Absent, PayloadPlace::Unknown);
     };
+    let starts_laden = ordered
+        .iter()
+        .find(|t| HANDOVER_STEPS.contains(&t.task_type()))
+        .is_some_and(|t| t.task_type() == "drop");
+    if starts_laden && first.state() != TaskState::Completed {
+        return (PayloadJudgement::Present, PayloadPlace::OnRobot { robot });
+    }
     if first.state() != TaskState::Completed {
         let target = first.target().map(str::to_owned);
         return (PayloadJudgement::Absent, PayloadPlace::Origin { target });
@@ -288,6 +297,9 @@ pub fn judge<S: BuildHasher>(
                 },
             )
         };
+    }
+    if starts_laden {
+        return (PayloadJudgement::Present, PayloadPlace::OnRobot { robot });
     }
     let moved = match current.state() {
         TaskState::Pending | TaskState::Assigned | TaskState::Dispatched => false,

@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-10 (#274) |
-| 참조 세션 로그 | session_2026-10-10_001.md (#274) · session_2026-10-09_010.md (#273) · session_2026-10-09_008.md (#271) · Pulse = session_2026-10-09_009.md (#272) |
+| 마지막 갱신일 | 2026-10-10 (#275) |
+| 참조 세션 로그 | session_2026-10-10_002.md (#275) · session_2026-10-10_001.md (#274) · session_2026-10-09_010.md (#273) · Pulse = session_2026-10-09_009.md (#272) |
 
 ---
 
@@ -22,10 +22,10 @@
 
 | Task ID | 제목 | 상태 | 블로커 |
 |---------|------|------|--------|
-| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 · N4 Done · **D11 충전 계약 ① ②-a Done(#273 `eb90df1a`)** | **다음 = TASK-203 S2 나머지 투입 판정 항목**(project_state §다음 시작점 #274) · 충전 순서 = Pulse · 디자인 36 구현 · N2 게이트 · N5(Pulse) · N6 VDA |
+| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 · N4 Done · **D11 충전 계약 ① ②-a Done(#273 `eb90df1a`)** | **다음 = TASK-205 S2**(project_state §다음 시작점 #275) · 충전 순서 = Pulse · 디자인 36 구현 · N2 게이트 · N5(Pulse) · N6 VDA |
 | TASK-201 | 로봇 ↔ 운반물 참조 (ADR-086) | Planned (#261) — 설계 · ADR Accepted | 없음 — S1 부터(업무 선정 대기) |
-| TASK-204 | 로봇의 작업 수락 판정 (ADR-079 Am.8) | **Done (#274)** — S1 ~ S5 | 없음 — 남은 투입 판정 항목은 TASK-203 S2 |
-| TASK-203 | 관제 ↔ 로봇 인계 체계 (ADR-088) | In Progress — S0 · S1 · S3 Done · S2 앞부분 · 리뷰 003 Done · S2 투입 판정 중 인계 · 초기화 · 모드 · 고장 · 작업 차단 알람 = TASK-204 S4(#274) | 없음 — **다음 = S2 나머지 항목**(계약 판 · 레이아웃 · 시간 · 능력 · 짐 → `RobotSnapshot::not_ready()`) · 로봇 쪽 = Pulse |
+| TASK-205 | 주문 사이의 짐 기억 · 단위동작 (ADR-035 Am.2) | In Progress (#275) — S1 Done(`0c38630f` · `9e9104d4`) | 없음 — **다음 = S2 상위 로봇 지정 칸 · 놓기 주문의 지정 요구** → S3 기억 ↔ 감지 → S4 재시작 복원 → S5 문서 |
+| TASK-203 | 관제 ↔ 로봇 인계 체계 (ADR-088) | In Progress — S0 · S1 · S2 · S3 Done(S2 #275 `cc45c6b5` 계약 판 · 레이아웃 · 시간 · 부착물 능력) · 리뷰 003 Done | 없음 — 남음 = 시계 문턱 관제 옵션(`/config`) · S4 SyncRobot · S5 콘솔 · S6 드릴 · 짐 항목 = TASK-205 S3 · 로봇 쪽 = Pulse |
 | TASK-202 | 관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087) | In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1 | 없음 — **다음 = S4 관제 판단** · 로봇 쪽 받기 = Pulse |
 | TASK-134 · 135 | 교통 막힘 (RSK-013) | Planned — 보류 (#233 Master) | 관제 정책 논의(마일스톤 후보) · 일정에서 자리 확인 뒤 재논의 |
 | TASK-142 | VDA5050 3.0 어댑터 실기능 | Planned | #233 방향 = 3.0 이상만 · rumqttd 그대로 · 타사 로봇은 로봇 곁 중계 쪽으로 고민 · 기본 토픽형 `/tenants/{로봇}/{topic}` |
@@ -50,7 +50,7 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#274 마감)** — project_state §다음 시작점 「▶ 다음 (#274)」: ① TASK-203 S2 나머지 투입 판정 항목 → ② ②-b 편집기 동작 칸 · 도움말(B105). Pulse 통합본은 #274 마감 보고에 있다(Master 가 전달).
+- **다음 세션(#275 마감)** — project_state §다음 시작점 「▶ 다음 (#275)」: ① TASK-205 S2(상위 로봇 지정 칸 · 놓기 주문 지정 요구) → S3 → S4 → S5 · 전체 게이트는 S2 와 함께 한 번. Pulse 에 전할 말 = project_state 「📨 Pulse 에 전할 말 (#275)」.
 - 디자인 회신 대기 = **없음**(36 의 C4 한 줄 반입 #261) · 구현 몫 = 31 · 32 · 33 · 36 · 🧭 열셋 · 🧭 가상 주문(34 · 35 = 구현 완료 · 이관 대기).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
@@ -63,7 +63,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-10_002.md](session_logs/session_2026-10-10_002.md) (#275) — TASK-203 S2 투입 판정 · 리뷰 2026-10-10 001 R1 ~ R4 · ADR-035 Amendment 2 · TASK-205 S1 · 짐 든 로봇 충전 알람
 - [session_2026-10-10_001.md](session_logs/session_2026-10-10_001.md) (#274) — #273 시험 수정 마무리 · ADR-079 Amendment 8 작업 수락 판정 · TASK-204 S1 ~ S5 · 관제 MQTT 어댑터 루프 결함 · Pulse 통합본
 - [session_2026-10-09_010.md](session_logs/session_2026-10-09_010.md) (#273) — ADR-085 D11 충전 계약 · 합성 태스크 상태 보고 · 리뷰 005 R1 · Pulse 드릴 F1 ~ F3 · Pulse merge · 실패 시험 수정(#274 에 커밋)
-- [session_2026-10-09_008.md](session_logs/session_2026-10-09_008.md) (#271) — TASK-202 S3 로봇용 mTLS 리스너 · 안 B(ADR-085 §#271 거절된 취소) · ADR-088 D5 교통 멈춤 다시 맞추기 · Pulse merge · 리뷰 004 반입 · REQ-052 · 053 · B109
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

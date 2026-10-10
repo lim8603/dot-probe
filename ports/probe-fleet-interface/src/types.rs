@@ -77,6 +77,14 @@ pub mod capability {
     /// sight (IR); the IR counterpart of [`PIO_RF`].
     pub const PIO_IR: &str = "pio_ir";
 
+    /// Capabilities one unit of a model may carry and another may lack, which a
+    /// robot that announces itself lists when they are fitted.
+    ///
+    /// Only these are compared with the roster: a robot announces what is bolted
+    /// on, not what its software or its channel can do, so a roster entry outside
+    /// this list says nothing the announcement could contradict. See ADR-088.
+    pub const FITTED: &[&str] = &[LOAD_HANDLING, PAYLOAD_PRESENCE_DETECTION, PIO_RF, PIO_IR];
+
     /// The PIO capability a protocol's medium (`IR` or `RF`) asks of a robot.
     #[must_use]
     pub fn pio_for_medium(medium: &str) -> Option<&'static str> {
