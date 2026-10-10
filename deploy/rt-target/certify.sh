@@ -38,6 +38,8 @@ fi
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
+# shellcheck source=load.sh
+source "$HERE/load.sh"
 ROBOT_SERVE=${ROBOT_SERVE:-/data/build/target/release/robot-serve}
 CERTIFY_MODEL=${CERTIFY_MODEL:-$REPO/servers/robot/models/virtual_safety_fields.toml}
 [[ -x $ROBOT_SERVE ]] || { echo "no drive server at $ROBOT_SERVE (set ROBOT_SERVE)" >&2; exit 1; }
@@ -83,7 +85,8 @@ if [[ -z $QUICK ]]; then
   if [[ ! -x $TRACE ]]; then
     skipped="no $TRACE (setup-5-measure-sudo.sh)"
   elif ! cmp -s "$TRACE" "$HERE/trace-latency.sh" \
-    || ! cmp -s "$(dirname "$TRACE")/summarize-timerlat.py" "$HERE/summarize-timerlat.py"; then
+    || ! cmp -s "$(dirname "$TRACE")/summarize-timerlat.py" "$HERE/summarize-timerlat.py" \
+    || ! cmp -s "$(dirname "$TRACE")/load.sh" "$HERE/load.sh"; then
     skipped="$TRACE differs from the repository (run setup-5-measure-sudo.sh again)"
   elif ! sudo -n -l "$TRACE" > /dev/null 2>&1; then
     skipped="sudo asks for a password for $TRACE (setup-5-measure-sudo.sh)"
@@ -109,37 +112,65 @@ cpu_times() {
   awk '$1 ~ /^cpu[0-9]+$/ {busy = $2 + $3 + $4 + $7 + $8 + $9; print $1, busy, busy + $5 + $6}' /proc/stat
 }
 
+# A drive server still running when the script ends, however it ends, is stopped
+# with its load; the steps before this one end their own loads by a time limit.
+ROBOT=
+PAUSE=
+stop_all() {
+  if [[ -n $PAUSE ]]; then
+    kill "$PAUSE" 2> /dev/null || true
+  fi
+  if [[ -n $ROBOT ]]; then
+    kill -TERM "$ROBOT" 2> /dev/null || true
+    for _ in {1..10}; do
+      kill -0 "$ROBOT" 2> /dev/null || break
+      sleep 1
+    done
+    kill -KILL "$ROBOT" 2> /dev/null || true
+    wait "$ROBOT" 2> /dev/null || true
+    ROBOT=
+  fi
+  load_stop
+}
+trap stop_all EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# A wait a signal cuts short: bash runs a trap only once the foreground command ends.
+pause() {
+  sleep "$1" &
+  PAUSE=$!
+  wait "$PAUSE"
+  PAUSE=
+}
+
 # Runs the drive server for the phase length, with the load if $2 says so, and
 # keeps its tick report, its log, and each CPU's and its own CPU time over the run.
 serve() {
-  local name=$1 load=$2 dir="$OUT/$1" port stress=
+  local name=$1 load=$2 dir="$OUT/$1" port
   mkdir -p "$dir"
   port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
   if [[ $load == load ]]; then
-    mkdir -p /data/build/stress
-    stress-ng --cpu 16 --vm 4 --vm-bytes 4G --sock 2 --quiet &
-    stress=$!
+    # Long enough for start-up and the run, so a script that dies leaves it briefly.
+    load_start /data/build/stress "$(($(load_seconds "$DUR") + 40))s"
   fi
   PROBE_TICK_REPORT="$dir/ticks.json" ROBOT_PEER_ADDR="127.0.0.1:$port" \
     "$ROBOT_SERVE" "$MODEL" > "$dir/robot-serve.log" 2>&1 &
-  local robot=$!
+  ROBOT=$!
   # The CPU times start once devices have connected and real time has taken hold;
   # the tick report counts from the first tick, start-up included, so its maxima
   # are no kinder than the steady state's.
-  sleep 10
-  kill -0 "$robot" 2> /dev/null || { echo "$name: robot-serve exited, see $dir/robot-serve.log" >&2; exit 1; }
+  pause 10
+  kill -0 "$ROBOT" 2> /dev/null || { echo "$name: robot-serve exited, see $dir/robot-serve.log" >&2; exit 1; }
   cpu_times > "$dir/cpu.before"
-  awk '{print $14 + $15}' "/proc/$robot/stat" > "$dir/robot.before"
-  sleep "$DUR"
+  awk '{print $14 + $15}' "/proc/$ROBOT/stat" > "$dir/robot.before"
+  pause "$DUR"
   cpu_times > "$dir/cpu.after"
-  awk '{print $14 + $15}' "/proc/$robot/stat" > "$dir/robot.after"
-  kill -TERM "$robot"
-  wait "$robot" || { echo "$name: robot-serve did not stop cleanly, see $dir/robot-serve.log" >&2; exit 1; }
-  if [[ -n $stress ]]; then
-    kill "$stress" 2> /dev/null || true
-    wait "$stress" 2> /dev/null || true
-    rm -rf /data/build/stress
-  fi
+  awk '{print $14 + $15}' "/proc/$ROBOT/stat" > "$dir/robot.after"
+  kill -TERM "$ROBOT"
+  wait "$ROBOT" || { echo "$name: robot-serve did not stop cleanly, see $dir/robot-serve.log" >&2; exit 1; }
+  ROBOT=
+  load_stop
   {
     echo "isolated: $ISOLATED"
     echo "online: $ONLINE"
