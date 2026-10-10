@@ -4,12 +4,14 @@
 #
 #   sudo bash setup-5-measure-sudo.sh
 #
-# What may run as root is a root-owned copy of trace-latency.sh and its helper in
+# What may run as root is a root-owned copy of trace-latency.sh and its helpers in
 # /usr/local/lib/probe-rt, never the repository's files: those belong to the user,
 # who could otherwise edit them into anything and run it as root. The sudoers rule
-# names that one path. Run this again whenever trace-latency.sh or
-# summarize-timerlat.py changes; certify.sh uses the copy only while it matches the
-# repository and says so in the record otherwise. See ADR-078.
+# names that one path, with any arguments; the tracer writes as root only in a
+# directory it makes for itself and hands the results over as the user. Run this
+# again whenever trace-latency.sh, summarize-timerlat.py or load.sh changes;
+# certify.sh uses the copy only while it matches the repository and says so in the
+# record otherwise. See ADR-078.
 set -euo pipefail
 
 USER_NAME=${SUDO_USER:?run through sudo, as the user who measures}
@@ -21,6 +23,7 @@ echo "== [1/2] root-owned copy in $LIB"
 install -d -o root -g root -m 0755 "$LIB"
 install -o root -g root -m 0755 "$HERE/trace-latency.sh" "$LIB/trace-latency.sh"
 install -o root -g root -m 0644 "$HERE/summarize-timerlat.py" "$LIB/summarize-timerlat.py"
+install -o root -g root -m 0644 "$HERE/load.sh" "$LIB/load.sh"
 ls -l "$LIB"
 
 echo "== [2/2] sudoers rule $RULE"

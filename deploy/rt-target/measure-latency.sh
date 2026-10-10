@@ -20,6 +20,12 @@ OUT=${1:?output directory}
 DUR=${2:-10m}
 PHASES=${3:-idle,load}
 ONLINE=$(cat /sys/devices/system/cpu/online)
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=load.sh
+source "$HERE/load.sh"
+trap load_stop EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -p "$OUT"
 
 # AMD names the SMI counter ls_smi_rx, Intel msr/smi/.
@@ -128,22 +134,9 @@ fi
 
 if [[ $PHASES == *load* ]]; then
   echo "== load ($DUR): cpu, memory, disk, sockets on the non-isolated CPUs"
-  mkdir -p /data/build/stress
-  stress-ng --cpu 16 --vm 4 --vm-bytes 4G --sock 2 --timeout "$DUR" --quiet &
-  STRESS=$!
-  # Disk writes at a steady 8 MB/s with fsync: stress-ng --hdd has no rate limit and
-  # wrote about 375 MB/s, wearing the SSD without changing what the measurement shows.
-  (
-    while kill -0 "$STRESS" 2> /dev/null; do
-      dd if=/dev/zero of=/data/build/stress/write bs=1M count=8 conv=fsync status=none
-      sleep 1
-    done
-  ) &
-  WRITER=$!
+  load_start /data/build/stress "$DUR"
   latency load
-  wait "$STRESS" || true
-  wait "$WRITER" || true
-  rm -rf /data/build/stress
+  load_stop
   { summarize load; counters load; } | tee "$OUT/load.summary" || true
 fi
 

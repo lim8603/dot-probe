@@ -39,9 +39,11 @@ into `<out>/profile.md`, for the guide's platform section:
 
 - cyclictest idle and under load, judged as `platform-check.py` judges a run;
 - the kernel's tracers, through the root-owned copy `setup-5-measure-sudo.sh` installs
-  while it matches the repository (run it again after changing `trace-latency.sh`),
+  while it matches the repository (run it again after changing `trace-latency.sh`,
+  `summarize-timerlat.py` or `load.sh`),
   otherwise the record says why they were skipped;
-- the drive server under the same load, started from `$ROBOT_SERVE` (default
+- the drive server under the same load (`load.sh`: CPU, memory, sockets and 8 MB/s of
+  disk writes), started from `$ROBOT_SERVE` (default
   `/data/build/target/release/robot-serve`, a release build) on
   `virtual_safety_fields.toml` with real time required, reporting each real-time
   thread's ticks (`PROBE_TICK_REPORT`). C1: the threads' worst execution times over
@@ -54,6 +56,8 @@ applied: cyclictest and the drive server under load only, 2m30s each.
 
 It refuses to start while containers run (a gate's data tier loads the housekeeping
 CPUs); `CERTIFY_ALLOW_CONTAINERS=1` measures anyway and the record lists them.
+Stopped or failing, it stops the drive server and its load on the way out; a cyclictest
+or tracer step under way ends within its phase length.
 
 ### Platform check — TPM on and off
 
@@ -85,5 +89,6 @@ timers until the next reboot, which is closer to a headless robot.
 | `setup-2-unisolate.sh` | (sudo) undoes `setup-2-isolate.sh`: every CPU back in ordinary use after the reboot |
 | `rt-cpus.py [cores]` | prints `<isolated> <housekeeping>` CPU lists for the core rule |
 | `summarize-timerlat.py <hist> [isolated]` | per-CPU table from an `rtla timerlat hist` file |
+| `load.sh` | the measurement load, sourced by `measure-latency.sh`, `trace-latency.sh` and `certify.sh` |
 | `platform-check.py <out>[=label] ...` | `measure-latency.sh` runs side by side with a verdict, for the platform profile |
 | `certify-report.py <out>` | judges a `certify.sh` run and prints its record (`certify.sh` writes it to `profile.md`) |

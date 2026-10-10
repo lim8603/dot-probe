@@ -21,8 +21,38 @@ PHASES=${4:-1,2,3,4}
 HERE=$(cd "$(dirname "$0")" && pwd)
 USER_NAME=${SUDO_USER:?run through sudo so the results belong to the invoking user}
 
-mkdir -p "$OUT"
-cd "$OUT"
+# Root writes only in a directory of its own; whatever touches <out-dir> or the load's
+# directory runs as the invoking user, so no argument makes root write, or hand over,
+# anything the user could not already. sudoers lets that user run this script with
+# any arguments (setup-5-measure-sudo.sh).
+AS_USER=(setpriv --reuid="$USER_NAME" --regid="$(id -g "$USER_NAME")" --init-groups --)
+LOAD_AS=("${AS_USER[@]}")
+# shellcheck source=load.sh
+source "$HERE/load.sh"
+WORK=$(mktemp -d)
+
+# Hands what was written over to <out-dir>, as the user: system.txt is appended to,
+# as runs with other phases share one directory.
+hand_over() {
+  local status=$? handed=1
+  load_stop
+  cd /
+  "${AS_USER[@]}" sh -c 'cat >> "$1/system.txt"' sh "$OUT" < "$WORK/system.txt" || handed=
+  rm -f "$WORK/system.txt"
+  tar -C "$WORK" -cf - . | "${AS_USER[@]}" tar -C "$OUT" --no-overwrite-dir -xf - || handed=
+  rm -rf "$WORK"
+  if [[ -z $handed ]]; then
+    echo "trace: results not handed over to $OUT" >&2
+    exit $((status ? status : 1))
+  fi
+}
+trap hand_over EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+"${AS_USER[@]}" mkdir -p "$OUT"
+OUT=$("${AS_USER[@]}" realpath "$OUT")
+
+cd "$WORK"
 {
   echo "phases $PHASES"
   uname -rv
@@ -31,29 +61,7 @@ cd "$OUT"
   swapon --show --noheadings
   cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
   date -Is
-} >> system.txt
-
-# The same load as measure-latency.sh: disk writes at a steady 8 MB/s with fsync, as
-# stress-ng --hdd has no rate limit and wears the SSD without changing the result.
-load_start() {
-  mkdir -p /data/build/stress
-  stress-ng --cpu 16 --vm 4 --vm-bytes 4G --sock 2 --timeout "$DUR" --quiet &
-  STRESS=$!
-  (
-    while kill -0 "$STRESS" 2> /dev/null; do
-      dd if=/dev/zero of=/data/build/stress/write bs=1M count=8 conv=fsync status=none
-      sleep 1
-    done
-  ) &
-  WRITER=$!
-}
-
-load_stop() {
-  kill "$STRESS" 2>/dev/null || true
-  wait "$STRESS" 2>/dev/null || true
-  wait "$WRITER" 2>/dev/null || true
-  rm -rf /data/build/stress
-}
+} > system.txt
 
 histogram() {
   rtla timerlat hist -P f:95 -d "$DUR" -E 2000 -b 1 --no-aa > "$1.hist" 2>&1 || true
@@ -74,18 +82,17 @@ fi
 
 if [[ $PHASES == *3* ]]; then
   echo "== [3/4] timerlat histogram, load ($DUR)"
-  load_start
+  load_start /data/build/stress "$DUR"
   histogram load
   load_stop
 fi
 
 if [[ $PHASES == *4* ]]; then
   echo "== [4/4] timerlat auto analysis, load, until a ${THRESHOLD} us wakeup (at most $DUR)"
-  load_start
+  load_start /data/build/stress "$DUR"
   rtla timerlat top -P f:95 -a "$THRESHOLD" -d "$DUR" -q > cause.txt 2>&1 || true
   load_stop
   cat cause.txt
 fi
 
 touch done
-chown -R "$USER_NAME:$USER_NAME" "$OUT"
