@@ -238,6 +238,9 @@ pub struct Link {
     /// Set to stop the charge that handshake runs: the fleet's cancel of a charge
     /// winds it down instead of being refused.
     charge_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// What the robot's load sensor read when work was last offered; `None` on a
+    /// robot without one. See [`sense_load`](Self::sense_load).
+    load: Option<bool>,
 }
 
 impl Link {
@@ -260,6 +263,7 @@ impl Link {
             takes: 0,
             handshake: None,
             charge_stop: None,
+            load: None,
         }
     }
 
@@ -499,6 +503,16 @@ impl Link {
                         step.direction
                     ));
                 }
+                // A pick onto a payload the robot carries would push two together.
+                match (kind, self.load) {
+                    ("pick", Some(true)) => {
+                        return Err("load: the robot already carries a payload".to_owned());
+                    }
+                    ("drop", Some(false)) => {
+                        return Err("load: the robot carries no payload to hand over".to_owned());
+                    }
+                    _ => {}
+                }
                 self.check_equipment(&step)?;
                 Some(step)
             }
@@ -623,6 +637,14 @@ impl Link {
             self.handshake = Some(run);
         }
         on_it
+    }
+
+    /// What the robot's load sensor reads, for the work offered next: a pick while
+    /// the robot carries a payload, or a drop while it carries none, is refused
+    /// before the robot moves. A robot without a load sensor cannot tell, and its
+    /// work is not judged on it.
+    pub fn sense_load(&mut self, load: Option<bool>) {
+        self.load = load;
     }
 
     /// What the fleet's cancel sets to stop the charge the handshake under way runs.

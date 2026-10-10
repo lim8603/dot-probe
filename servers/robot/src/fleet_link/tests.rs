@@ -1133,6 +1133,44 @@ fn a_step_must_fit_its_task_and_a_charge_needs_a_charge_contactor() {
     ));
 }
 
+/// A robot that senses its load refuses a pick while it carries a payload and a
+/// drop while it carries none, before it moves; one without a load sensor is not
+/// judged on it.
+#[test]
+fn a_robot_refuses_a_pick_while_laden_and_a_drop_while_empty() {
+    const SEED: &str =
+        include_str!("../../../../servers/solution/migrations/0099_standard_protocols_v2.sql");
+    let both: ProtocolBody =
+        serde_json::from_str(SEED.split("$j$").skip(1).step_by(2).nth(2).unwrap()).unwrap();
+    let both = || {
+        Some(PinnedProtocol::new(
+            "b-1".into(),
+            2,
+            "RF".into(),
+            false,
+            both.clone(),
+        ))
+    };
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+
+    link.sense_load(Some(true));
+    assert!(matches!(
+        link.offer(&pick(&task(1), both(), &on.0)),
+        Dispatch::Refuse(reason) if reason.contains("already carries a payload")
+    ));
+    link.sense_load(Some(false));
+    assert!(matches!(
+        link.offer(&port_task(&task(1), TransferDirection::Deliver, both(), &on.0)),
+        Dispatch::Refuse(reason) if reason.contains("carries no payload")
+    ));
+    link.sense_load(None);
+    assert!(matches!(
+        link.offer(&pick(&task(1), both(), &on.0)),
+        Dispatch::Take(_)
+    ));
+}
+
 #[test]
 fn an_emergency_stop_ends_a_task_in_its_handshake() {
     let on = layout("f1", 2.0);

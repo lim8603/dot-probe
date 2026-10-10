@@ -141,6 +141,14 @@ pub struct RobotFeed {
 }
 
 impl RobotFeed {
+    /// What the transfer device's load sensor reads; `None` without one.
+    fn load(&self) -> Option<bool> {
+        self.transfer
+            .as_ref()
+            .filter(|_| self.senses_load)
+            .map(|t| t.snapshot().loaded)
+    }
+
     /// The state frame for what holds now.
     fn frame(&self, link: &Link) -> pb::RobotState {
         let alarms = *self.alarms.borrow();
@@ -148,11 +156,7 @@ impl RobotFeed {
             pose: self.motion.borrow().pose,
             duty: *self.duty.borrow(),
             alarms: &alarms,
-            load: self
-                .transfer
-                .as_ref()
-                .filter(|_| self.senses_load)
-                .map(|t| t.snapshot().loaded),
+            load: self.load(),
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
         };
         link.state(&seen, wall_ms())
@@ -332,7 +336,11 @@ impl Seat {
         };
         let duty = *self.feed.duty.borrow();
         let alarms = *self.feed.alarms.borrow();
-        let answer = self.link().take_dispatch(&msg, &duty, &alarms);
+        let answer = {
+            let mut link = self.link();
+            link.sense_load(self.feed.load());
+            link.take_dispatch(&msg, &duty, &alarms)
+        };
         let (accepted, reason) = match &answer {
             Dispatch::Held | Dispatch::Take(_) => (true, String::new()),
             Dispatch::Refuse(reason) => {
