@@ -8,6 +8,7 @@ import {
   MenuItem,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
@@ -24,7 +25,9 @@ import { usePermission } from '../auth/usePermission';
 import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/types';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
-import type { Robot } from './fleetTypes';
+import type { AlarmLive, Robot } from './fleetTypes';
+import PayloadChip from './PayloadChip';
+import { payloadMark, robotPayload } from './payloadMemory';
 import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
 import { fs } from '../../theme/tokens';
@@ -56,8 +59,171 @@ const ORDER_KINDS = ['carry', 'move', 'job', 'sw'] as const;
 type OrderKind = (typeof ORDER_KINDS)[number];
 
 /** Form field label: bold caption. */
-function FieldLabel({ text }: { text: string }) {
-  return <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary' }}>{text}</Typography>;
+function FieldLabel({ text, tag }: { text: string; tag?: string }) {
+  const label = <Typography sx={{ fontSize: fs.label, fontWeight: 700, color: 'text.secondary' }}>{text}</Typography>;
+  if (!tag) return label;
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75}>
+      {label}
+      <Box
+        component="span"
+        data-field-tag
+        sx={{
+          px: 0.625,
+          height: 17,
+          lineHeight: '15px',
+          borderRadius: 0.75,
+          fontSize: fs.badge,
+          fontWeight: 700,
+          color: 'text.secondary',
+          border: '1px solid',
+          borderColor: 'divider',
+        }}
+      >
+        {tag}
+      </Box>
+    </Stack>
+  );
+}
+
+const NO_ALARMS: AlarmLive[] = [];
+
+/**
+ * A robot to name, as one choice among the roster with "none" first: the fleet then picks. A row
+ * carries the robot's mode, status and payload mark, the facts that decide whether to name it.
+ */
+function RobotPinList({
+  label,
+  tag,
+  value,
+  onChange,
+  roster,
+  alarms,
+  noneBlocked,
+  dataAttr,
+}: {
+  label: string;
+  tag?: string;
+  /** The named serial; `''` = none. */
+  value: string;
+  onChange: (serial: string) => void;
+  roster: Array<Robot & { serialNumber: string }>;
+  alarms: AlarmLive[];
+  /** Why "none" cannot be chosen; the row then stays visible and disabled. */
+  noneBlocked?: string;
+  dataAttr: string;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  return (
+    <Stack spacing={0.875}>
+      <FieldLabel text={label} tag={tag} />
+      <Box
+        role="radiogroup"
+        aria-label={label}
+        sx={{
+          maxHeight: 208,
+          overflowY: 'auto',
+          border: '1px solid',
+          borderColor: 'divider',
+          borderRadius: 2,
+        }}
+      >
+        {[{ serial: '' }, ...roster].map((row) => {
+          const rowSerial = 'robotId' in row ? row.serialNumber : row.serial;
+          const isNone = rowSerial === '';
+          const blocked = isNone && noneBlocked !== undefined;
+          const on = value === rowSerial && !blocked;
+          const robot = 'robotId' in row ? row : null;
+          const tone = robot?.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
+          const mark = robot && modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
+          const markColor = mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
+          const payload = robot ? payloadMark(robotPayload(robot, alarms)) : null;
+          return (
+            <Tooltip key={rowSerial || '__none__'} title={blocked ? noneBlocked : ''}>
+              <Stack
+                role="radio"
+                aria-checked={on}
+                aria-disabled={blocked || undefined}
+                {...{ [dataAttr]: rowSerial || 'none' }}
+                direction="row"
+                alignItems="center"
+                spacing={1.125}
+                onClick={() => {
+                  if (!blocked) onChange(rowSerial);
+                }}
+                sx={{
+                  px: 1.25,
+                  py: 1,
+                  cursor: blocked ? 'not-allowed' : 'pointer',
+                  opacity: blocked ? 0.45 : 1,
+                  borderBottom: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: on ? alpha(theme.palette.primary.main, 0.1) : 'transparent',
+                  '&:last-of-type': { borderBottom: 'none' },
+                }}
+              >
+                <Box
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 16,
+                    height: 16,
+                    flex: 'none',
+                    borderRadius: '50%',
+                    border: '1px solid',
+                    borderColor: on ? 'primary.main' : 'divider',
+                  }}
+                >
+                  {on && <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main' }} />}
+                </Box>
+                {isNone || !robot ? (
+                  <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>
+                    {t('order.move.pinNone')}
+                  </Typography>
+                ) : (
+                  <>
+                    <Typography
+                      sx={{ fontSize: fs.label, fontWeight: 700, fontVariantNumeric: 'tabular-nums', flex: 'none' }}
+                    >
+                      {robot.serialNumber}
+                    </Typography>
+                    {mark && markColor && (
+                      <Box
+                        component="span"
+                        sx={{
+                          flex: 'none',
+                          px: 0.625,
+                          height: 16,
+                          lineHeight: '16px',
+                          borderRadius: 0.75,
+                          fontSize: fs.badge,
+                          fontWeight: 600,
+                          bgcolor: markColor,
+                          color: '#fff',
+                        }}
+                      >
+                        {t(mark.labelKey)}
+                      </Box>
+                    )}
+                    {payload && <PayloadChip mark={payload} />}
+                    <Box sx={{ flex: 1 }} />
+                    <Chip
+                      label={robot.status ? t(`status.${robot.status}`) : t('status.unknown')}
+                      color={tone === 'disabled' ? 'default' : tone}
+                      variant={tone === 'disabled' ? 'outlined' : 'filled'}
+                      sx={{ flex: 'none', height: 20, fontSize: fs.badge }}
+                    />
+                  </>
+                )}
+              </Stack>
+            </Tooltip>
+          );
+        })}
+      </Box>
+    </Stack>
+  );
 }
 
 /** Location select: picks one place from the mixed zone and equipment list. */
@@ -109,6 +275,8 @@ export interface OrderDialogProps {
   solutionId: string | null;
   /** Called on a successful submit with a one-line notice for the operations panel. */
   onSubmitted: (notice: string) => void;
+  /** Standing alarms; a robot row reads its payload mismatch from them. */
+  alarms?: AlarmLive[];
 }
 
 /**
@@ -120,7 +288,14 @@ export interface OrderDialogProps {
  * Rejections are decided by the server on submit and shown in place, while omissions the screen
  * already knows (an empty placeholder, for example) are caught without a round trip.
  */
-export default function OrderDialog({ open, onClose, robots, solutionId, onSubmitted }: OrderDialogProps) {
+export default function OrderDialog({
+  open,
+  onClose,
+  robots,
+  solutionId,
+  onSubmitted,
+  alarms = NO_ALARMS,
+}: OrderDialogProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
 
@@ -146,6 +321,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
   // Job template tab
   const [jobTemplateId, setJobTemplateId] = useState('');
   const [jobBindings, setJobBindings] = useState<Record<string, string>>({});
+  const [jobRobot, setJobRobot] = useState(''); // '' = no robot named (Fleet assigns one)
   // Shared
   const [rejects, setRejects] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -195,6 +371,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     setCarryPayload('');
     setJobTemplateId('');
     setJobBindings({});
+    setJobRobot('');
     setRejects([]);
   }, [defaultKind]);
 
@@ -333,10 +510,17 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
       for (const name of jobPlaceholders) {
         if (!(jobBindings[name] ?? '').trim()) local.push(t('order.reject.bindingRequired', { name }));
       }
+      // Fleet refuses it as DropWithoutRobot; the screen already knows (ADR-035).
+      if (currentJobTemplate?.starts_with_drop && !jobRobot) local.push(t('order.reject.dropWithoutRobot'));
       if (local.length === 0) {
         const filled: Record<string, string> = {};
         for (const name of jobPlaceholders) filled[name] = jobBindings[name].trim();
-        body = { kind: 'job_template', template_id: jobTemplateId, bindings: filled };
+        body = {
+          kind: 'job_template',
+          template_id: jobTemplateId,
+          bindings: filled,
+          robot: jobRobot || undefined,
+        };
       }
     }
 
@@ -399,6 +583,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
     jobTemplateId,
     jobPlaceholders,
     jobBindings,
+    jobRobot,
     currentJobTemplate,
     locLabel,
     onClose,
@@ -732,119 +917,17 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                 </Stack>
 
                 {/* Named robot = radio (single), with "none" first as the default */}
-                <Stack spacing={0.875}>
-                  <FieldLabel text={t('order.move.pin')} />
-                  <Box
-                    role="radiogroup"
-                    aria-label={t('order.move.pin')}
-                    sx={{
-                      maxHeight: 208,
-                      overflowY: 'auto',
-                      border: '1px solid',
-                      borderColor: 'divider',
-                      borderRadius: 2,
-                    }}
-                  >
-                    {[{ serial: '' }, ...roster].map((row) => {
-                      const rowSerial = 'robotId' in row ? row.serialNumber : row.serial;
-                      const on = moveRobot === rowSerial;
-                      const isNone = rowSerial === '';
-                      const robot = 'robotId' in row ? row : null;
-                      const tone = robot?.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
-                      const mark =
-                        robot && modeIsTrustworthy(robot.runState) ? modeMark(robot.mode) : null;
-                      const markColor =
-                        mark && (theme.palette.mode === 'dark' ? mark.colorDark : mark.color);
-                      return (
-                        <Stack
-                          key={rowSerial || '__none__'}
-                          role="radio"
-                          aria-checked={on}
-                          data-order-move-robot={rowSerial || 'none'}
-                          direction="row"
-                          alignItems="center"
-                          spacing={1.125}
-                          onClick={() => {
-                            setMoveRobot(rowSerial);
-                            setRejects([]);
-                          }}
-                          sx={{
-                            px: 1.25,
-                            py: 1,
-                            cursor: 'pointer',
-                            borderBottom: '1px solid',
-                            borderColor: 'divider',
-                            bgcolor: on ? alpha(theme.palette.primary.main, 0.1) : 'transparent',
-                            '&:last-of-type': { borderBottom: 'none' },
-                          }}
-                        >
-                          <Box
-                            sx={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              width: 16,
-                              height: 16,
-                              flex: 'none',
-                              borderRadius: '50%',
-                              border: '1px solid',
-                              borderColor: on ? 'primary.main' : 'divider',
-                            }}
-                          >
-                            {on && (
-                              <Box
-                                sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main' }}
-                              />
-                            )}
-                          </Box>
-                          {isNone ? (
-                            <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>
-                              {t('order.move.pinNone')}
-                            </Typography>
-                          ) : (
-                            <>
-                              <Typography
-                                sx={{
-                                  fontSize: fs.label,
-                                  fontWeight: 700,
-                                  fontVariantNumeric: 'tabular-nums',
-                                  flex: 'none',
-                                }}
-                              >
-                                {robot!.serialNumber}
-                              </Typography>
-                              {mark && markColor && (
-                                <Box
-                                  component="span"
-                                  sx={{
-                                    flex: 'none',
-                                    px: 0.625,
-                                    height: 16,
-                                    lineHeight: '16px',
-                                    borderRadius: 0.75,
-                                    fontSize: fs.badge,
-                                    fontWeight: 600,
-                                    bgcolor: markColor,
-                                    color: '#fff',
-                                  }}
-                                >
-                                  {t(mark.labelKey)}
-                                </Box>
-                              )}
-                              <Box sx={{ flex: 1 }} />
-                              <Chip
-                                label={robot!.status ? t(`status.${robot!.status}`) : t('status.unknown')}
-                                color={tone === 'disabled' ? 'default' : tone}
-                                variant={tone === 'disabled' ? 'outlined' : 'filled'}
-                                sx={{ flex: 'none', height: 20, fontSize: fs.badge }}
-                              />
-                            </>
-                          )}
-                        </Stack>
-                      );
-                    })}
-                  </Box>
-                </Stack>
+                <RobotPinList
+                  label={t('order.move.pin')}
+                  value={moveRobot}
+                  onChange={(serial) => {
+                    setMoveRobot(serial);
+                    setRejects([]);
+                  }}
+                  roster={roster}
+                  alarms={alarms}
+                  dataAttr="data-order-move-robot"
+                />
               </>
             )}
 
@@ -932,6 +1015,7 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                     onChange={(e) => {
                       setJobTemplateId(e.target.value);
                       setJobBindings({});
+                      setJobRobot('');
                       setRejects([]);
                     }}
                     slotProps={{ select: { displayEmpty: true }, htmlInput: { 'data-order-template': true } }}
@@ -980,6 +1064,26 @@ export default function OrderDialog({ open, onClose, robots, solutionId, onSubmi
                       {t('order.job.noBindings')}
                     </Typography>
                   ))}
+
+                {/*
+                 * Named robot, last: the list grows with the fleet. A template whose first pick or drop is
+                 * a drop carries a payload already aboard some robot, so naming it is required.
+                 */}
+                {currentJobTemplate && (
+                  <RobotPinList
+                    label={t('order.move.pin')}
+                    tag={t(currentJobTemplate.starts_with_drop ? 'order.job.pinRequired' : 'order.job.pinOptional')}
+                    value={jobRobot}
+                    onChange={(serial) => {
+                      setJobRobot(serial);
+                      setRejects([]);
+                    }}
+                    roster={roster}
+                    alarms={alarms}
+                    noneBlocked={currentJobTemplate.starts_with_drop ? t('payload.pinRequired') : undefined}
+                    dataAttr="data-order-job-robot"
+                  />
+                )}
               </>
             )}
           </>

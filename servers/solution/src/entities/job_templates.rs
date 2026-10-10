@@ -72,6 +72,14 @@ pub struct JobTemplate {
     #[sqlx(default)]
     #[serde(default)]
     pub placeholders: Vec<String>,
+    /// Whether the template's first pick or drop is a drop: its payload is
+    /// then already aboard some robot, which only the one ordering knows, so
+    /// an order from it must name its robot (ADR-035). Computed on read from
+    /// the steps the fleet is given, so the console asks for the robot by the
+    /// rule the fleet refuses by.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub starts_with_drop: bool,
 }
 
 /// One frozen version of a template, with who saved it and whether it came
@@ -299,6 +307,23 @@ fn skeleton_placeholders(skeleton: &Value) -> Vec<String> {
     out
 }
 
+/// Whether a skeleton's first pick or drop, as the fleet is given its steps,
+/// is a drop.
+fn skeleton_starts_with_drop(skeleton: &Value) -> bool {
+    use probe_proto::order::StepKind;
+    crate::fleet_client::skeleton_steps(skeleton)
+        .iter()
+        .map(|step| step.kind)
+        .find(|kind| *kind == StepKind::StepPick as i32 || *kind == StepKind::StepDrop as i32)
+        == Some(StepKind::StepDrop as i32)
+}
+
+/// Fill the fields a template row derives from its skeleton.
+fn derive_from_skeleton(row: &mut JobTemplate) {
+    row.placeholders = skeleton_placeholders(&row.mission_skeleton);
+    row.starts_with_drop = skeleton_starts_with_drop(&row.mission_skeleton);
+}
+
 /// `/job-templates` CRUD routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -322,7 +347,7 @@ async fn fetch(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<JobTemplate> {
         .fetch_optional(pool)
         .await?
         .ok_or(ApiError::NotFound)?;
-    row.placeholders = skeleton_placeholders(&row.mission_skeleton);
+    derive_from_skeleton(&mut row);
     Ok(row)
 }
 
@@ -375,7 +400,7 @@ async fn list(
     let params = PageParams::from_query(&raw)?;
     let mut page: Paged<JobTemplate> = fetch_page(&state.pool, &SPEC, &params, None).await?;
     for row in &mut page.items {
-        row.placeholders = skeleton_placeholders(&row.mission_skeleton);
+        derive_from_skeleton(row);
     }
     Ok(Json(page))
 }
@@ -580,6 +605,23 @@ mod tests {
 
     /// Placeholders are the distinct `{name}` tokens across step targets, in
     /// first-appearance order — the exact bindings the console must prompt for.
+    #[test]
+    fn a_template_whose_first_handover_is_a_drop_starts_with_a_drop() {
+        let step = |action: &str, target: &str| json!({"kind": "Primitive", "action": action, "target": target});
+        let drop_first = json!([
+            step("move", "{dock}"),
+            step("drop", "{dock}"),
+            step("pick", "B")
+        ]);
+        assert!(skeleton_starts_with_drop(&drop_first));
+        let pick_first = json!([step("pick", "A"), step("drop", "B")]);
+        assert!(!skeleton_starts_with_drop(&pick_first));
+        // A work instruction at a port runs no handover, so it does not count.
+        let pack_then_drop = json!([{"kind": "PackRef", "target": "A"}, step("drop", "B")]);
+        assert!(skeleton_starts_with_drop(&pack_then_drop));
+        assert!(!skeleton_starts_with_drop(&json!([step("move", "A")])));
+    }
+
     #[test]
     fn placeholders_are_distinct_targets_in_order() {
         let skeleton = json!([

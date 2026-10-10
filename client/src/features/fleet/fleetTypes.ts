@@ -175,6 +175,13 @@ export interface Robot {
    * collapsed to `false`; nothing could be disabled back then.
    */
   enabled?: boolean;
+  /**
+   * Whether the fleet remembers a payload aboard between orders (ADR-035); a person can
+   * settle it. `undefined` marks a rewind segment recorded before the field existed.
+   */
+  payloadAboard?: boolean;
+  /** The robot's own load sensor; `null` = it reports none, so the fleet runs on its memory alone. */
+  load?: boolean | null;
   /** Id of the task being executed. */
   currentTask: string | null;
   /**

@@ -1687,6 +1687,10 @@
             "format": "int64",
             "description": "Solutions that pin this template at any version."
           },
+          "starts_with_drop": {
+            "type": "boolean",
+            "description": "Whether the template's first pick or drop is a drop: its payload is\nthen already aboard some robot, which only the one ordering knows, so\nan order from it must name its robot (ADR-035). Computed on read from\nthe steps the fleet is given, so the console asks for the robot by the\nrule the fleet refuses by."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"

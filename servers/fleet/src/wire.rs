@@ -147,6 +147,21 @@ pub struct RobotLive {
     /// coordinates deliberately do not ride here, so the wire and the screen share
     /// one geometry source (the overlay).
     pub route: Vec<String>,
+    /// Whether the fleet remembers a payload aboard this robot between orders
+    /// (ADR-035): a robot so remembered takes only work pinned to it and does
+    /// not leave for a charger.
+    ///
+    /// The fleet's memory, which a person can settle, kept apart from
+    /// [`load`](Self::load), the robot's own sensor: the console shows both
+    /// because a disagreement between them is what a person settles. `None` on
+    /// rewind frames recorded before this field existed.
+    pub payload_aboard: Option<bool>,
+    /// The robot's own load sensor: `Some(true)` a payload on board,
+    /// `Some(false)` none, `None` when the robot reports no load sensor, so the
+    /// fleet runs on its memory alone. Whether the two disagree is not judged
+    /// here but by the fleet, which raises `robot_payload_mismatch` only for a
+    /// robot with no work under way.
+    pub load: Option<bool>,
 }
 
 impl RobotLive {
@@ -183,6 +198,8 @@ impl RobotLive {
             enabled: None,
             alarm_grade: None,
             route: Vec::new(),
+            payload_aboard: None,
+            load: snapshot.load,
         }
     }
 
@@ -210,6 +227,15 @@ impl RobotLive {
     #[must_use]
     pub fn with_alarm_grade(mut self, grade: Option<String>) -> Self {
         self.alarm_grade = grade;
+        self
+    }
+
+    /// Attach whether the fleet remembers a payload aboard this robot (ADR-035).
+    /// Builder form for the reason the alarm grade is one: the memory lives in
+    /// [`crate::fleet_core`], not in the robot's report.
+    #[must_use]
+    pub fn with_payload_aboard(mut self, aboard: bool) -> Self {
+        self.payload_aboard = Some(aboard);
         self
     }
 }
@@ -1240,6 +1266,21 @@ mod tests {
         let live = RobotLive::from_snapshot(&snap, None, false);
         assert!((live.battery - 0.05).abs() < f64::EPSILON);
         assert_eq!(live.status, RobotStatus::Ready);
+    }
+
+    /// The fleet's memory and the robot's sensor ride as two fields, so a
+    /// person sees both when they disagree; a robot with no sensor says so.
+    #[test]
+    fn payload_memory_and_load_sensor_ride_apart() {
+        let mut snap = snapshot(RobotRunState::Idle, 0.9);
+        let bare = RobotLive::from_snapshot(&snap, None, false);
+        assert_eq!(bare.payload_aboard, None);
+        assert_eq!(bare.load, None);
+
+        snap.load = Some(false);
+        let live = RobotLive::from_snapshot(&snap, None, false).with_payload_aboard(true);
+        assert_eq!(live.payload_aboard, Some(true));
+        assert_eq!(live.load, Some(false));
     }
 
     #[test]

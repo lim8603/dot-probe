@@ -2006,6 +2006,13 @@ impl FleetRuntime {
         self.core.charging_robots()
     }
 
+    /// Whether the fleet remembers a payload aboard `robot` between orders, for
+    /// the console. See [`FleetCore::remembers_payload`].
+    #[must_use]
+    pub fn remembers_payload(&self, robot: Uuid) -> bool {
+        self.core.remembers_payload(robot)
+    }
+
     /// The planned node chain for a robot's in-flight routed task, for the fanout.
     #[must_use]
     pub fn route_of(&self, robot_id: Uuid) -> Option<&[String]> {

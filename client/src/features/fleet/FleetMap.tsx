@@ -56,6 +56,7 @@ import { EMPTY_OVERLAY } from '../layout/overlayTypes';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup from './RobotPopup';
+import type { RobotPayload } from './payloadMemory';
 import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot } from './fleetTypes';
 
@@ -76,6 +77,12 @@ export interface FleetMapProps {
   /** Opens the held list in the operations panel. */
   onOpenHeld?: () => void;
   selectedRobotAlarm?: AlarmLive | null;
+  /** The selected robot's payload memory and sensor (ADR-035); see `RobotPopup`. */
+  selectedRobotPayload?: RobotPayload | null;
+  onSettlePayload?: (aboard: boolean) => Promise<'settled' | 'busy'>;
+  payloadBlockedReason?: string;
+  /** Opens the order lane, where a robot's work under way is. */
+  onOpenOrders?: () => void;
   /** Zone id to occupancy; zones absent from the frame stay empty. */
   zoneStates?: Record<string, ZoneOccupancy>;
   /** Equipment id to live state (chargers, mainly). */
@@ -213,6 +220,10 @@ export default function FleetMap({
   selectedRobotAlarm = null,
   selectedRobotHeld = null,
   onOpenHeld,
+  selectedRobotPayload = null,
+  onSettlePayload,
+  payloadBlockedReason,
+  onOpenOrders,
   zoneStates,
   equipmentStates,
   onSelectRobot,
@@ -695,6 +706,7 @@ export default function FleetMap({
         onPickPoint={onSeedPoint}
         onViewReady={setView}
         popupAt={popupAnchor}
+        popupKey={objectCard ? `${objectCard.kind}:${objectCard.id}` : selectedRobotId}
         popup={
           objectCard ? (
             <MapObjectPopup
@@ -738,6 +750,10 @@ export default function FleetMap({
               alarm={selectedRobotAlarm}
               held={selectedRobotHeld}
               onOpenHeld={onOpenHeld}
+              payload={selectedRobotPayload}
+              onSettlePayload={onSettlePayload}
+              payloadBlockedReason={payloadBlockedReason}
+              onOpenOrders={onOpenOrders}
               onClose={() => onSelectRobot(null)}
               onStartSeeding={onStartSeeding}
               onClearSeed={onClearSeed}

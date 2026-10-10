@@ -820,6 +820,7 @@ fn build_update(runtime: &FleetRuntime, sim_time_ms: u64, events: Vec<FleetEvent
                 .with_route(route)
                 .with_alarm_grade(alarm_grade)
                 .with_enabled(in_service)
+                .with_payload_aboard(runtime.remembers_payload(snapshot.robot_id))
         })
         .collect();
 

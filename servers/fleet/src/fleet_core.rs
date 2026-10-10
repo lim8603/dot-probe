@@ -2638,6 +2638,14 @@ impl FleetCore {
         self.charge_assignments.keys().copied().collect()
     }
 
+    /// Whether the fleet remembers a payload aboard `robot` between orders: left
+    /// there by an order that ended on a pick, or put there by a person. See
+    /// ADR-035.
+    #[must_use]
+    pub fn remembers_payload(&self, robot: Uuid) -> bool {
+        self.laden.contains(&robot)
+    }
+
     /// The planned node chain for a robot's in-flight routed task, for the fanout.
     #[must_use]
     pub fn route_of(&self, robot_id: Uuid) -> Option<&[String]> {
@@ -13451,8 +13459,10 @@ mod tests {
         use probe_host_interface::HostStepKind::{Drop, Pick};
         let robot = Uuid::new_v4();
         let (mut core, _) = laden_core(robot);
+        assert!(core.remembers_payload(robot));
         core.take_payload_marks();
         core.settle_payload(robot, false).expect("settled");
+        assert!(!core.remembers_payload(robot));
         assert!(!core.carrying_robots().contains(&robot));
         assert!(core.take_payload_marks().is_empty());
 

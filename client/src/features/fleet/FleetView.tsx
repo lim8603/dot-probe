@@ -96,6 +96,7 @@ import { pickLive, useLiveSolutions } from './useLiveSolutions';
 import LifecycleChip from '../solution/LifecycleChip';
 import { useSeedPoses } from './useSeedPoses';
 import { robotTopAlarm } from './robotStatus';
+import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { toRobotStatus, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
 
@@ -260,6 +261,9 @@ export default function FleetView() {
       battery: r.battery,
       velocity: typeof r.velocity === 'number' ? r.velocity : null,
       mode: r.mode,
+      // The recorded memory is shown as it was; settling it is a live act.
+      payloadAboard: r.payload_aboard ?? undefined,
+      load: r.load ?? null,
       currentTask: r.current_task ?? null,
       route: Array.isArray(r.route) ? r.route : [],
       trail: r.robot_id === selectedRobotId ? rewindTrail : [],
@@ -589,10 +593,11 @@ export default function FleetView() {
             // before this field existed and reads as enabled.
             inService: robot.enabled !== false,
             payloadHold: heldByRobot.has(robot.robotId),
+            payload: payloadMark(robotPayload(robot, displayAlarms)),
           },
         ];
       }),
-    [displayRobots, heldByRobot],
+    [displayRobots, heldByRobot, displayAlarms],
   );
 
   // Full state for the popup; markers carry only what drawing needs, so they lack battery and mode.
@@ -603,6 +608,20 @@ export default function FleetView() {
   const selectedRobotAlarm = useMemo(
     () => (selectedRobot ? robotTopAlarm(displayAlarms, selectedRobot.robotId) : null),
     [displayAlarms, selectedRobot],
+  );
+  const selectedRobotPayload = useMemo(
+    () => (selectedRobot ? robotPayload(selectedRobot, displayAlarms) : null),
+    [displayAlarms, selectedRobot],
+  );
+  const selectedRobotUuid = selectedRobot?.robotId ?? null;
+  // The answer comes back on the next frame, which carries the settled memory.
+  const settlePayload = useCallback(
+    async (aboard: boolean) => {
+      const token = currentAuthToken();
+      if (!token || !selectedRobotUuid) throw new Error('no session');
+      return settleRobotPayload(selectedRobotUuid, aboard, token);
+    },
+    [selectedRobotUuid],
   );
 
   // Zone occupancy: resolves the frame's robot ids to display names (serial first) and builds the
@@ -797,6 +816,10 @@ export default function FleetView() {
   const openHeld = useCallback(() => {
     dispatch(feedFilterChanged('order'));
     dispatch(statusFilterToggled('held'));
+    if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
+  }, [dispatch, opsPanelCollapsed]);
+  const openOrders = useCallback(() => {
+    dispatch(feedFilterChanged('order'));
     if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
   }, [dispatch, opsPanelCollapsed]);
   // The fleet server itself is stopping (not a solution): it refuses new orders, so the console says so
@@ -1019,6 +1042,10 @@ export default function FleetView() {
             selectedRobotAlarm={selectedRobotAlarm}
             selectedRobotHeld={selectedRobot ? (heldByRobot.get(selectedRobot.robotId) ?? null) : null}
             onOpenHeld={openHeld}
+            selectedRobotPayload={selectedRobotPayload}
+            onSettlePayload={live ? settlePayload : undefined}
+            payloadBlockedReason={frame ? t('payload.rewindBlocked') : undefined}
+            onOpenOrders={openOrders}
             zoneStates={zoneStates}
             equipmentStates={equipmentStates}
             onSelectRobot={handleSelectRobot}
@@ -1168,6 +1195,7 @@ export default function FleetView() {
         robots={displayRobots}
         solutionId={live?.id ?? null}
         onSubmitted={(notice) => setOrderNotice(notice)}
+        alarms={displayAlarms}
       />
       <FleetSettings
         open={retentionOpen}

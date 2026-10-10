@@ -313,6 +313,8 @@ const fleetSlice = createSlice({
               // `enabled` also keeps `undefined` (ADR-068); it separates segments recorded before the field
               // existed from "the site disabled it".
               enabled: r.enabled ?? undefined,
+              payloadAboard: r.payload_aboard ?? undefined,
+              load: r.load ?? null,
               currentTask: r.current_task ?? null,
               route: Array.isArray(r.route) ? r.route : [],
               // The trail joins measured poses only; placeholder coordinates would draw a fake tail from the origin.
@@ -360,6 +362,8 @@ const fleetSlice = createSlice({
         fault: existing?.fault,
         estopRelease: existing?.estopRelease ?? null,
         enabled: existing?.enabled,
+        payloadAboard: existing?.payloadAboard,
+        load: existing?.load,
         currentTask: existing?.currentTask ?? null,
         route: existing?.route ?? [],
         trail: existing?.trail ?? [],

@@ -786,6 +786,123 @@ test('monitor - a disabled robot stays listed with an "unavailable" chip beside 
   await expect(page.locator('[data-robot-off-note]')).toHaveText(ko.override.robotNote);
 });
 
+/**
+ * A pose at the middle of the seeded site: the view keeps to the site, so a popup anchored on a robot
+ * off the site could never be panned into view.
+ */
+const INSIDE_SITE = { x: 5, y: 3 };
+/**
+ * A pose below the middle of the seeded site: the popup then attaches above the robot, and it is
+ * taller than the room there, so its head is in view only once the map pans for it.
+ */
+const BELOW_MIDDLE = { x: 5, y: 2 };
+
+/** The fleet's standing mismatch on a robot whose sensor reads none where it remembers a payload. */
+const PAYLOAD_MISSING_ALARM = {
+  code: 'robot_payload_mismatch',
+  grade: 'Warning',
+  message: 'payload mismatch',
+  raised_at_ms: 4100,
+  recovery: 'None',
+  source: READY_ROBOT.robot_id,
+  params: { variant: 'missing' },
+};
+
+/** Answers `POST /robots/{id}/payload` with `status` and returns the bodies the popup sent. */
+async function stubPayloadSettle(page: Page, status: number): Promise<unknown[]> {
+  const posts: unknown[] = [];
+  await page.route(`**/robots/${READY_ROBOT.robot_id}/payload`, async (route) => {
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'POST, OPTIONS',
+      'access-control-allow-headers': 'authorization, content-type',
+    };
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    posts.push(route.request().postDataJSON());
+    await route.fulfill({
+      status,
+      headers: { ...cors, 'content-type': status === 200 ? 'application/json' : 'text/plain' },
+      body: status === 200 ? JSON.stringify({ aboard: false }) : 'the robot has work under way or held',
+    });
+  });
+  return posts;
+}
+
+test('monitor - a payload mismatch shows memory and sensor, and a refused settlement points to the work', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const posts = await stubPayloadSettle(page, 409);
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [{ ...READY_ROBOT, ...INSIDE_SITE, payload_aboard: true, load: false }],
+      alarms: [PAYLOAD_MISSING_ALARM],
+    }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-chip="robot"]').click();
+  const row = page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number });
+  await expect(row.locator('[data-payload-chip="mismatch"]')).toHaveText(ko.payload.mismatchChip);
+  await row.click();
+
+  const section = page.locator('[data-popup-payload="missing"]');
+  await expect(section.locator('[data-payload-memory]')).toHaveText(ko.payload.aboard);
+  await expect(section.locator('[data-payload-sensor]')).toHaveText(ko.payload.empty);
+  await expect(section).toContainText(ko.payload.missingLine);
+
+  await section.locator('[data-payload-confirm="empty"]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-payload-change]')).toHaveText(`${ko.payload.aboard} → ${ko.payload.empty}`);
+  await expect(dialog.locator('[data-payload-sensor-line]')).toHaveText(ko.payload.sensorClears);
+  await dialog.getByRole('button', { name: ko.payload.confirm }).click();
+
+  // A refusal is not a failure: the robot's own work says where its payload is.
+  await expect(dialog.locator('[data-payload-busy]')).toHaveText(ko.payload.busyWork);
+  await expect(dialog.getByRole('button', { name: ko.payload.goOrders })).toBeVisible();
+  expect(posts).toEqual([{ aboard: false }]);
+});
+
+test('monitor - a laden robot without a sensor is marked, and confirming the same side only records it', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const posts = await stubPayloadSettle(page, 200);
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE, payload_aboard: true, load: null }] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+
+  await page.locator('[data-chip="robot"]').click();
+  const row = page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number });
+  await expect(row.locator('[data-payload-chip="laden"]')).toHaveText(ko.payload.ladenChip);
+  await row.click();
+
+  const section = page.locator('[data-popup-payload="laden"]');
+  await expect(section.locator('[data-payload-sensor]')).toHaveText(ko.payload.noSensor);
+  await section.locator('[data-payload-confirm="aboard"]').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-payload-change]')).toHaveText(
+    ko.payload.unchanged.replace('{{value}}', ko.payload.aboard),
+  );
+  await expect(dialog.locator('[data-payload-sensor-line]')).toHaveText(ko.payload.sensorNone);
+  await dialog.getByRole('button', { name: ko.payload.confirm }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toEqual([{ aboard: true }]);
+
+  // The popup's head, where its close button is, was panned into view with the rest of it.
+  await page.getByRole('button', { name: ko.popup.close }).click();
+  await expect(section).toHaveCount(0);
+});
+
 test('monitor view - with a live solution the map canvas stays inside its own slot', async ({
   page,
   request,

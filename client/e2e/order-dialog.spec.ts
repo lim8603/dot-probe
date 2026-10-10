@@ -163,10 +163,22 @@ const JOB_TEMPLATES = {
       version: 1,
       placeholders: [],
     },
+    {
+      id: 'jt-3',
+      name: '반납 놓기',
+      description: null,
+      mission_skeleton: [],
+      organization_id: null,
+      created_at: '2026-08-14T00:00:00Z',
+      updated_at: '2026-08-14T00:00:00Z',
+      version: 1,
+      placeholders: [],
+      starts_with_drop: true,
+    },
   ],
   page: 0,
   page_size: 200,
-  total: 2,
+  total: 3,
 };
 
 /** Mocks the job template list (source of templates and placeholders for the job tab). */
@@ -349,6 +361,47 @@ test('order dialog - job tab: a missing template or placeholder is caught on scr
   await page.locator('[data-order-submit]').click();
   await expect(dialog.locator('[data-order-rejects]')).toBeVisible();
   expect(posts).toHaveLength(0);
+});
+
+test('order dialog - job tab: a template that starts with a drop requires a named robot', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-6', mission_count: 1 });
+  await openDialogJobs(page);
+  const dialog = page.getByRole('dialog');
+
+  await dialog.locator('[data-order-kind="job"]').click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '반납 놓기' }).click();
+  // Its payload is already aboard some robot, which only the one ordering knows.
+  await expect(dialog.locator('[data-field-tag]')).toHaveText(ko.order.job.pinRequired);
+  await expect(dialog.locator('[data-order-job-robot="none"]')).toHaveAttribute('aria-disabled', 'true');
+
+  await page.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toContainText(ko.order.reject.dropWithoutRobot);
+  expect(posts).toHaveLength(0);
+
+  await dialog.locator('[data-order-job-robot="E2E-AMR-001"]').click();
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([
+    { kind: 'job_template', template_id: 'jt-3', bindings: {}, robot: 'E2E-AMR-001' },
+  ]);
+});
+
+test('order dialog - job tab: any template may name its robot, and none is the default', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-7', mission_count: 1 });
+  await openDialogJobs(page);
+  const dialog = page.getByRole('dialog');
+
+  await dialog.locator('[data-order-kind="job"]').click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '고정 순찰' }).click();
+  await expect(dialog.locator('[data-field-tag]')).toHaveText(ko.order.job.pinOptional);
+  await expect(dialog.locator('[data-order-job-robot="none"]')).toHaveAttribute('aria-checked', 'true');
+  await dialog.locator('[data-order-job-robot="E2E-AMR-002"]').click();
+
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([{ kind: 'job_template', template_id: 'jt-2', bindings: {}, robot: 'E2E-AMR-002' }]);
 });
 
 test('order dialog - carry tab: origin equal to destination is flagged inline, distinct points submit', async ({ page }) => {

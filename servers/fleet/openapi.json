@@ -1864,6 +1864,13 @@
             ],
             "description": "Reported abnormality (`RobotFaultState` discriminant name). `None` on\nrewind frames recorded before this field existed."
           },
+          "load": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The robot's own load sensor: `Some(true)` a payload on board,\n`Some(false)` none, `None` when the robot reports no load sensor, so the\nfleet runs on its memory alone. Whether the two disagree is not judged\nhere but by the fleet, which raises `robot_payload_mismatch` only for a\nrobot with no work under way."
+          },
           "localized": {
             "type": "boolean",
             "description": "Whether `x`/`y`/`theta` are resolved against the site map.\n\n`false` means the robot has not localized: the coordinates above are\nplaceholders, not a pose at the origin. The console must not draw them —\nit falls back to the operator's seed pose instead\n(`robot_instances.seed_pose`), which is the whole point of seeding one.\n\nThe flag travels alongside the coordinates rather than making them\noptional because that is how VDA5050 itself models it\n(`agvPosition.localized`), and because the runtime frame guard on the\nconsole requires `x`/`y`/`theta` to be present numbers."
@@ -1878,6 +1885,13 @@
               "null"
             ],
             "description": "Whether the robot is held. `None` on rewind frames recorded before this\nfield existed."
+          },
+          "payload_aboard": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the fleet remembers a payload aboard this robot between orders\n(ADR-035): a robot so remembered takes only work pinned to it and does\nnot leave for a charger.\n\nThe fleet's memory, which a person can settle, kept apart from\n[`load`](Self::load), the robot's own sensor: the console shows both\nbecause a disagreement between them is what a person settles. `None` on\nrewind frames recorded before this field existed."
           },
           "robot_id": {
             "type": "string",

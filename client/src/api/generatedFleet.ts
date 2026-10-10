@@ -1058,6 +1058,14 @@ export interface components {
              */
             fault?: string | null;
             /**
+             * @description The robot's own load sensor: `Some(true)` a payload on board,
+             *     `Some(false)` none, `None` when the robot reports no load sensor, so the
+             *     fleet runs on its memory alone. Whether the two disagree is not judged
+             *     here but by the fleet, which raises `robot_payload_mismatch` only for a
+             *     robot with no work under way.
+             */
+            load?: boolean | null;
+            /**
              * @description Whether `x`/`y`/`theta` are resolved against the site map.
              *
              *     `false` means the robot has not localized: the coordinates above are
@@ -1078,6 +1086,17 @@ export interface components {
              *     field existed.
              */
             paused?: boolean | null;
+            /**
+             * @description Whether the fleet remembers a payload aboard this robot between orders
+             *     (ADR-035): a robot so remembered takes only work pinned to it and does
+             *     not leave for a charger.
+             *
+             *     The fleet's memory, which a person can settle, kept apart from
+             *     [`load`](Self::load), the robot's own sensor: the console shows both
+             *     because a disagreement between them is what a person settles. `None` on
+             *     rewind frames recorded before this field existed.
+             */
+            payload_aboard?: boolean | null;
             /**
              * Format: uuid
              * @description Runtime robot id.

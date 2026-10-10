@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Box, Button, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
@@ -7,6 +8,7 @@ import {
   Inventory2 as PackageIcon,
   Map as ZoneIcon,
   MyLocation as SeedIcon,
+  WarningAmber as WarningIcon,
   Wifi as WifiIcon,
   WifiOff as WifiOffIcon,
 } from '../../components/icons';
@@ -15,6 +17,8 @@ import { useTranslation } from 'react-i18next';
 import type { AlarmLive, Robot } from './fleetTypes';
 import type { HeldMission } from './heldApi';
 import OverrideSwitch from './OverrideSwitch';
+import PayloadSettleDialog from './PayloadSettleDialog';
+import type { RobotPayload } from './payloadMemory';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
@@ -65,6 +69,20 @@ export interface RobotPopupProps {
   onToggleOverride?: (enabled: boolean) => void;
   onSetOverrideReason?: (reason: string) => void;
   onRevertOverride?: () => void;
+  /**
+   * What the fleet remembers aboard and what the robot's sensor reads (ADR-035); `null`
+   * hides the section (a rewind frame recorded before the fleet sent its memory).
+   */
+  payload?: RobotPayload | null;
+  /**
+   * A person settles the memory; without it the buttons are not shown. Not hidden by role: the fleet
+   * takes any token, since it is whoever stands at the robot who knows.
+   */
+  onSettlePayload?: (aboard: boolean) => Promise<'settled' | 'busy'>;
+  /** Why the memory cannot be settled now (rewind); the buttons stay visible and disabled. */
+  payloadBlockedReason?: string;
+  /** Where a refused settlement sends the person when the robot's work is under way, not held. */
+  onOpenOrders?: () => void;
 }
 
 /**
@@ -93,9 +111,14 @@ export default function RobotPopup({
   onToggleOverride,
   onSetOverrideReason,
   onRevertOverride,
+  payload = null,
+  onSettlePayload,
+  payloadBlockedReason,
+  onOpenOrders,
 }: RobotPopupProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  const [settling, setSettling] = useState<boolean | null>(null);
   const tone = robot.status ? (STATUS_TONE[robot.status] ?? 'disabled') : 'disabled';
   const battery = robot.battery === null ? null : Math.round(robot.battery * 100);
   const batteryColor =
@@ -274,6 +297,13 @@ export default function RobotPopup({
             {poseKnown ? (zoneLabel ?? '—') : t('popup.poseUnknown')}
           </Typography>
         </Stack>
+        {payload && (
+          <PayloadSection
+            payload={payload}
+            blockedReason={payloadBlockedReason}
+            onConfirm={onSettlePayload ? setSettling : undefined}
+          />
+        )}
         {/* Locked by a held mission: the robot takes no other work until a person acts on it there. */}
         {held && (
           <Tooltip title={onOpenHeld ? t('held.view') : ''}>
@@ -391,6 +421,127 @@ export default function RobotPopup({
           </Stack>
         )}
       </Stack>
+      {payload && onSettlePayload && settling !== null && (
+        <PayloadSettleDialog
+          robot={robot.serialNumber ?? robot.robotId.slice(0, 8)}
+          payload={payload}
+          aboard={settling}
+          held={held !== null}
+          onSettle={onSettlePayload}
+          onOpenHeld={() => onOpenHeld?.()}
+          onOpenOrders={() => onOpenOrders?.()}
+          onClose={() => setSettling(null)}
+        />
+      )}
     </Paper>
+  );
+}
+
+/**
+ * The payload section: the fleet's memory beside the robot's sensor, a disagreement in words, and a
+ * person's settlement. A mismatch is the fleet's alarm, not a comparison made here.
+ */
+function PayloadSection({
+  payload,
+  blockedReason,
+  onConfirm,
+}: {
+  payload: RobotPayload;
+  blockedReason?: string;
+  onConfirm?: (aboard: boolean) => void;
+}) {
+  const { t } = useTranslation('fleet');
+  const theme = useTheme();
+  const word = (v: boolean) => t(v ? 'payload.aboard' : 'payload.empty');
+  const mismatch = payload.mismatch !== null;
+  return (
+    <Stack
+      spacing={0.75}
+      data-popup-payload={payload.mismatch ?? (payload.aboard ? 'laden' : 'empty')}
+      sx={{
+        px: 1.1,
+        py: 1,
+        mx: -0.25,
+        borderRadius: 1.5,
+        border: 1,
+        borderColor: mismatch ? 'warning.dark' : 'divider',
+        bgcolor: mismatch
+          ? alpha(theme.palette.warning.main, theme.palette.mode === 'dark' ? 0.12 : 0.06)
+          : 'transparent',
+      }}
+    >
+      <Stack direction="row" alignItems="center" spacing={0.75}>
+        <PackageIcon sx={{ fontSize: 15, color: 'probe.textFaint' }} />
+        <Typography sx={{ fontSize: fs.caption, fontWeight: 600, color: 'text.secondary', flex: 1 }}>
+          {t('payload.title')}
+        </Typography>
+        {mismatch && (
+          <Box
+            component="span"
+            sx={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 0.375,
+              px: 0.625,
+              height: 17,
+              borderRadius: 0.75,
+              fontSize: fs.badge,
+              fontWeight: 700,
+              color: 'warning.dark',
+              border: '1px solid',
+              borderColor: 'warning.dark',
+            }}
+          >
+            <WarningIcon sx={{ fontSize: 11 }} />
+            {t('payload.mismatch')}
+          </Box>
+        )}
+      </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.25, rowGap: 0.375 }}>
+        <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('payload.memory')}</Typography>
+        <Typography sx={{ fontSize: fs.caption, fontWeight: 600, textAlign: 'right' }} data-payload-memory>
+          {word(payload.aboard)}
+        </Typography>
+        <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('payload.sensor')}</Typography>
+        <Tooltip title={payload.sensor === null ? t('payload.noSensorTip') : ''}>
+          <Typography
+            data-payload-sensor
+            sx={{
+              fontSize: fs.caption,
+              fontWeight: 600,
+              textAlign: 'right',
+              color: payload.sensor === null ? 'probe.textFaint' : undefined,
+            }}
+          >
+            {payload.sensor === null ? t('payload.noSensor') : word(payload.sensor)}
+          </Typography>
+        </Tooltip>
+      </Box>
+      {payload.mismatch && (
+        <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'warning.dark' }}>
+          {t(payload.mismatch === 'unexpected' ? 'payload.unexpectedLine' : 'payload.missingLine')}
+        </Typography>
+      )}
+      {onConfirm && (
+        <Tooltip title={blockedReason ?? t('payload.confirmTip')}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0.75 }}>
+            {[true, false].map((aboard) => (
+              <Button
+                key={String(aboard)}
+                variant="outlined"
+                color="inherit"
+                size="small"
+                disabled={blockedReason !== undefined}
+                onClick={() => onConfirm(aboard)}
+                data-payload-confirm={aboard ? 'aboard' : 'empty'}
+                sx={{ fontSize: fs.help, px: 0.5, minWidth: 0, whiteSpace: 'nowrap' }}
+              >
+                {t(aboard ? 'payload.confirmAboard' : 'payload.confirmEmpty')}
+              </Button>
+            ))}
+          </Box>
+        </Tooltip>
+      )}
+    </Stack>
   );
 }

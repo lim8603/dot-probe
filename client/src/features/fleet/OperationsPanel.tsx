@@ -50,6 +50,8 @@ import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark
 import { alarmSentence, eventDetail } from './alarmText';
 import { HeldList } from './HeldMissions';
 import type { HeldMission, SettleOutcome } from './heldApi';
+import PayloadChip from './PayloadChip';
+import { payloadMark, robotPayload } from './payloadMemory';
 
 /** Chip order: all, orders, missions, robots, alarms. */
 const FILTERS: FeedFilter[] = ['all', 'order', 'mission', 'robot', 'alarm'];
@@ -593,6 +595,7 @@ export default function OperationsPanel({
             selectedRobotId={selectedRobotId}
             onSelectRobot={onSelectRobot}
             heldRobots={heldRobots}
+            alarms={activeAlarms}
             onOpenHeld={() => {
               onFilterChange('order');
               onStatusFilterToggle('held');
@@ -1049,6 +1052,7 @@ function RobotRoster({
   selectedRobotId,
   onSelectRobot,
   heldRobots,
+  alarms,
   onOpenHeld,
 }: {
   robots: Robot[];
@@ -1056,6 +1060,8 @@ function RobotRoster({
   onSelectRobot: (robotId: string | null) => void;
   /** Robots locked by a held mission (TASK-169). */
   heldRobots: Set<string>;
+  /** Standing alarms, where a payload mismatch is read from. */
+  alarms: AlarmLive[];
   onOpenHeld: () => void;
 }) {
   const { t } = useTranslation('fleet');
@@ -1091,6 +1097,9 @@ function RobotRoster({
             : battery >= 20
               ? theme.palette.warning.main
               : theme.palette.error.main;
+        // A payload hold already says the robot carries something, and is the one to act on.
+        const held = heldRobots.has(robot.robotId);
+        const payload = held ? null : payloadMark(robotPayload(robot, alarms));
         return (
           <Stack
             key={robot.robotId}
@@ -1129,7 +1138,8 @@ function RobotRoster({
                   {robot.serialNumber ?? robot.robotId.slice(0, 8)}
                 </Typography>
                 {mark && <ModeTag mark={mark} color={markColor} />}
-                {heldRobots.has(robot.robotId) && (
+                {payload && <PayloadChip mark={payload} />}
+                {held && (
                   <Tooltip title={t('held.view')}>
                     <Box
                       component="span"

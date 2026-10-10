@@ -75,6 +75,33 @@ export type CanvasTool =
  * outside the extent. It goes in as view padding, so the margin is the same at any map size.
  */
 const FIT_MARGIN_PX = 28;
+/** Gap kept between a popup panned into view and the map's edge. */
+const POPUP_PAN_MARGIN_PX = 16;
+
+/**
+ * Pans the view by the least that brings `element` inside the map, clear of the band
+ * `bottomClearance` covers. Where it cannot fit, its top and left edges win: that is where a popup
+ * names what it shows. `Overlay.panIntoView` keeps one margin on every side, which either leaves the
+ * popup under the band or wastes that much at the top.
+ */
+function panIntoView(map: OlMap, element: HTMLElement | undefined, bottomClearance: number) {
+  const target = map.getTargetElement();
+  const size = map.getSize();
+  const center = map.getView().getCenter();
+  if (!element || !target || !size || !center) return;
+  const box = target.getBoundingClientRect();
+  const pop = element.getBoundingClientRect();
+  const m = POPUP_PAN_MARGIN_PX;
+  // How far the content must move toward the top-left (negative = bottom-right) on one axis.
+  const shift = (lo: number, hi: number, min: number, max: number) =>
+    lo < min ? lo - min : hi > max ? Math.min(hi - max, lo - min) : 0;
+  const dx = shift(pop.left, pop.right, box.left + m, box.right - m);
+  const dy = shift(pop.top, pop.bottom, box.top + m, box.bottom - m - bottomClearance);
+  if (dx === 0 && dy === 0) return;
+  const pixel = map.getPixelFromCoordinate(center);
+  const next = map.getCoordinateFromPixel([pixel[0] + dx, pixel[1] + dy]);
+  map.getView().animate({ center: next, duration: 200 });
+}
 
 /** Minimap box size; the CSS and the overview resolution calculation read the same constant. */
 const MINIMAP_SIZE = { width: 168, height: 126 };
@@ -160,6 +187,12 @@ export interface RobotMarker {
    * resumes or settles it (TASK-169). Drawn as a corner badge; the popup says it in words.
    */
   payloadHold?: boolean;
+  /**
+   * What the fleet remembers aboard between orders (ADR-035): `laden` a payload,
+   * `mismatch` the robot's sensor disagrees with that memory. Drawn as a corner badge, which a payload
+   * hold outranks: the hold already says the robot carries something and is the one to act on.
+   */
+  payload?: 'laden' | 'mismatch' | null;
 }
 
 /**
@@ -290,6 +323,12 @@ export interface LayoutCanvasProps {
   popup?: ReactNode;
   /** Site coordinate the popup attaches to. `null` hides it. */
   popupAt?: number[] | null;
+  /**
+   * What the popup shows. When it changes the map pans once so the whole popup is in view: a popup
+   * taller than half the map clips off its edge whichever side it attaches to. Only on a change, so
+   * a moving target never pulls the view back from where a person panned it.
+   */
+  popupKey?: string | null;
 }
 
 /** Map control handle for the map toolbar. */
@@ -467,19 +506,29 @@ const PACKAGE_PATHS = [
   'M20 2H4c-1 0-2 .9-2 2v3.01c0 .72.43 1.34 1 1.69V20c0 1.1 1.1 2 2 2h14c.9 0 2-.9 2-2V8.7c.57-.35 1-.97 1-1.69V4c0-1.1-1-2-2-2m-1 18H5V9h14zm1-13H4V4h16z',
   'M9 12h6v2H9z',
 ];
+/** Glyph of `alert-triangle` (`WarningAmberOutlined`), the mismatch mark. */
+const ALERT_PATHS = ['M12 5.99 19.53 19H4.47zM12 2 1 21h22zm1 14h-2v2h2zm0-6h-2v4h2z'];
 const PAYLOAD_BADGE_GRID = 30;
 const payloadBadgeCache = new Map<string, string>();
 
-/** Payload-hold corner badge: the `package` glyph on a warning square with the marker's edge colour. */
-function payloadBadgeSrc(fill: string, edge: string): string {
-  const key = `${fill}|${edge}`;
+/**
+ * A robot's corner badge: a glyph on a rounded square. A payload hold is `package` on warning, a
+ * remembered payload `package` on blue-grey, a payload mismatch `alert-triangle` outlined in warning.
+ */
+function payloadBadgeSrc(
+  fill: string,
+  edge: string,
+  glyph: readonly string[] = PACKAGE_PATHS,
+  ink = '#fff',
+): string {
+  const key = `${fill}|${edge}|${glyph[0]}|${ink}`;
   const cached = payloadBadgeCache.get(key);
   if (cached) return cached;
   const g = PAYLOAD_BADGE_GRID;
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${g}" height="${g}" viewBox="0 0 ${g} ${g}">` +
     `<rect x="1.5" y="1.5" width="${g - 3}" height="${g - 3}" rx="8" fill="${fill}" stroke="${edge}" stroke-width="3"/>` +
-    `<g transform="translate(6 6) scale(0.75)">${PACKAGE_PATHS.map((d) => `<path d="${d}" fill="#fff"/>`).join('')}</g>` +
+    `<g transform="translate(6 6) scale(0.75)">${glyph.map((d) => `<path d="${d}" fill="${ink}"/>`).join('')}</g>` +
     `</svg>`;
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   payloadBadgeCache.set(key, src);
@@ -524,6 +573,7 @@ export default function LayoutCanvas({
   onViewReady,
   popup,
   popupAt,
+  popupKey = null,
 }: LayoutCanvasProps) {
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -550,6 +600,7 @@ export default function LayoutCanvas({
   const overviewTileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const popupOverlayRef = useRef<Overlay | null>(null);
+  const pannedForRef = useRef<string | null>(null);
   // Robot markers update at 5 Hz; clearing and re-adding every tick makes OL rebuild the features.
   // Keep them by id and move only the coordinates.
   const robotFeaturesRef = useRef<Map<string, Feature>>(new Map());
@@ -1193,11 +1244,28 @@ export default function LayoutCanvas({
           }),
         }),
       ];
-      if (marker.payloadHold) {
+      const badgeSrc = marker.payloadHold
+        ? payloadBadgeSrc(theme.palette.warning.main, dark ? '#1e1e1e' : '#fff')
+        : marker.payload === 'mismatch'
+          ? payloadBadgeSrc(
+              theme.palette.background.paper,
+              theme.palette.warning.dark,
+              ALERT_PATHS,
+              theme.palette.warning.dark,
+            )
+          : marker.payload === 'laden'
+            ? payloadBadgeSrc(
+                dark ? '#90A4AE' : '#455A64',
+                dark ? '#1e1e1e' : '#fff',
+                PACKAGE_PATHS,
+                dark ? '#121212' : '#fff',
+              )
+            : null;
+      if (badgeSrc) {
         styles.push(
           new Style({
             image: new Icon({
-              src: payloadBadgeSrc(theme.palette.warning.main, dark ? '#1e1e1e' : '#fff'),
+              src: badgeSrc,
               // 15 px on screen, at the disc's upper-right edge.
               scale: 0.5,
               displacement: [discSize / 2, discSize / 2],
@@ -1370,7 +1438,20 @@ export default function LayoutCanvas({
       overlay.setOffset([right ? -14 : 14, bottom ? -14 : 14]);
     }
     overlay.setPosition(popupAt);
-  }, [popupAt, extent]);
+    if (popupKey !== pannedForRef.current) {
+      pannedForRef.current = popupKey;
+      // Measured after the next render: the overlay's pixel is the last frame's until then, and a
+      // view still fitting the site would move it again.
+      if (map) {
+        const settle = () => {
+          if (map.getView().getAnimating()) map.once('postrender', settle);
+          else panIntoView(map, overlay.getElement(), bottomClearance);
+        };
+        map.once('postrender', settle);
+        map.render();
+      }
+    }
+  }, [popupAt, popupKey, extent, bottomClearance]);
 
   // Layer visibility mirrors the panel toggles.
   useEffect(() => {

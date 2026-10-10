@@ -875,6 +875,14 @@ export interface components {
              * @description Solutions that pin this template at any version.
              */
             referenced_by_count: number;
+            /**
+             * @description Whether the template's first pick or drop is a drop: its payload is
+             *     then already aboard some robot, which only the one ordering knows, so
+             *     an order from it must name its robot (ADR-035). Computed on read from
+             *     the steps the fleet is given, so the console asks for the robot by the
+             *     rule the fleet refuses by.
+             */
+            starts_with_drop?: boolean;
             /** Format: date-time */
             updated_at: string;
             /**

@@ -40,7 +40,7 @@ export type ConsoleOrderBody =
   | { kind: 'software_update'; release_id: string; robots: string[] }
   | { kind: 'transport'; origin: string; destination: string; payload_type: string }
   | { kind: 'move'; destination: string; robot?: string }
-  | { kind: 'job_template'; template_id: string; bindings: Record<string, string> };
+  | { kind: 'job_template'; template_id: string; bindings: Record<string, string>; robot?: string };
 
 /** `POST /orders` response: the server's verdict on the order. */
 export interface SubmitOrderReceipt {
