@@ -4,7 +4,8 @@
 //! Linux only. The drill (`ignored`) needs root and a memory limit around the test binary:
 //!
 //! ```text
-//! systemd-run --scope -p MemoryMax=500M -p MemorySwapMax=0 <test binary> --ignored --exact \
+//! systemd-run --scope -p MemoryMax=500M -p MemorySwapMax=0 -p OOMPolicy=continue \
+//!     <test binary> --ignored --exact \
 //!     a_protected_program_outlives_a_hog_when_memory_runs_out
 //! ```
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -87,8 +88,13 @@ async fn a_protected_program_is_spared_or_runs_unprotected() {
 }
 
 /// Which of `holder` (300 MB held) and `hog` (grows until memory runs out) the kernel kills
-/// first under the limit around this binary.
-async fn first_killed(holder_protected: bool) -> &'static str {
+/// under the limit around this binary, from the first death the agent sees to a second
+/// after it, in the order the agent saw them.
+///
+/// Not "the first one killed": the agent reaps by package name, and a real-time kernel can
+/// kill a second process a millisecond after the first, before the first one's memory is
+/// freed, so two deaths may come from one reap.
+async fn killed(holder_protected: bool) -> Vec<String> {
     let holder = "import time; b = b'a' * (300 * 2**20); time.sleep(120)";
     let hog = "import time\nl = []\nwhile True:\n    l.append(b'x' * 2**20); time.sleep(0.002)";
     let supervisor = supervisor(vec![
@@ -100,30 +106,32 @@ async fn first_killed(holder_protected: bool) -> &'static str {
     tokio::time::sleep(Duration::from_secs(2)).await;
     supervisor.start("hog").await.expect("hog");
     let deadline = Instant::now() + Duration::from_mins(1);
-    let killed = loop {
-        assert!(Instant::now() < deadline, "nothing was killed");
-        let deaths = supervisor.reap().await;
-        if let Some(death) = deaths.first() {
-            break if death.package_name == "holder" {
-                "holder"
-            } else {
-                "hog"
-            };
+    let mut killed: Vec<String> = Vec::new();
+    let mut until = None;
+    loop {
+        killed.extend(supervisor.reap().await.into_iter().map(|d| d.package_name));
+        let now = Instant::now();
+        match until {
+            None if !killed.is_empty() => until = Some(now + Duration::from_secs(1)),
+            None => assert!(now < deadline, "nothing was killed"),
+            Some(end) if now >= end => break,
+            Some(_) => {}
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
-    };
+    }
     let _ = supervisor.force_stop("holder").await;
     let _ = supervisor.force_stop("hog").await;
     killed
 }
 
 /// Under memory pressure the kernel kills the biggest process unless it is protected: the
-/// unprotected holder of 300 MB goes first, the protected one outlives the hog.
+/// unprotected holder of 300 MB is killed, the protected one outlives the hog.
 #[tokio::test]
 #[ignore = "drill — root, inside a memory limit (see the module docs)"]
 async fn a_protected_program_outlives_a_hog_when_memory_runs_out() {
     assert!(is_root(), "the drill lowers scores, which needs root");
     oom::protect_self();
-    assert_eq!(first_killed(false).await, "holder");
-    assert_eq!(first_killed(true).await, "hog");
+    let unprotected = killed(false).await;
+    assert!(unprotected.iter().any(|p| p == "holder"), "{unprotected:?}");
+    assert_eq!(killed(true).await, ["hog"]);
 }

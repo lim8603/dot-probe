@@ -483,6 +483,16 @@ mod tests {
         assert!(!Manifest::parse(raw).unwrap().memory_protected);
     }
 
+    /// The drive server's release manifest parses and is memory protected. It starts on the
+    /// robot's own model file, kept outside the package so an update or a rollback leaves it
+    /// alone; without that file the drive server refuses to start.
+    #[test]
+    fn the_drive_server_manifest_is_protected_and_names_the_robot_model() {
+        let manifest = Manifest::parse(include_bytes!("../../robot/probe-manifest.json")).unwrap();
+        assert!(manifest.memory_protected);
+        assert_eq!(manifest.args, ["/etc/probe/robot/model.toml"]);
+    }
+
     /// A program lists the codes that ask for a restart; 0 is never one of them.
     #[test]
     fn respawn_exit_codes_are_read_and_zero_is_refused() {

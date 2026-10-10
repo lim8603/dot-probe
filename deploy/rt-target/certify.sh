@@ -40,9 +40,33 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 # shellcheck source=load.sh
 source "$HERE/load.sh"
+SECONDS_PER_PHASE=$(phase_seconds "$DUR") || { echo "phase length $DUR: whole seconds, minutes or hours (150s, 10m)" >&2; exit 1; }
+DUR=${SECONDS_PER_PHASE}s
+
+# However the script ends, the step under way is stopped (each stops its own tool and
+# load on a signal, so no later phase of it starts), and a drive server still running
+# is stopped with its load.
+ROBOT=
+stop_all() {
+  stop_tool
+  if [[ -n $ROBOT ]]; then
+    kill -TERM "$ROBOT" 2> /dev/null || true
+    for _ in {1..10}; do
+      kill -0 "$ROBOT" 2> /dev/null || break
+      sleep 1
+    done
+    kill -KILL "$ROBOT" 2> /dev/null || true
+    wait "$ROBOT" 2> /dev/null || true
+    ROBOT=
+  fi
+  load_stop
+}
+trap stop_all EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 ROBOT_SERVE=${ROBOT_SERVE:-/data/build/target/release/robot-serve}
 CERTIFY_MODEL=${CERTIFY_MODEL:-$REPO/servers/robot/models/virtual_safety_fields.toml}
-[[ $(load_seconds "$DUR") =~ ^[0-9]+$ ]] || { echo "phase length $DUR: whole seconds, minutes or hours (150s, 10m)" >&2; exit 1; }
 [[ -x $ROBOT_SERVE ]] || { echo "no drive server at $ROBOT_SERVE (set ROBOT_SERVE)" >&2; exit 1; }
 [[ -f $CERTIFY_MODEL ]] || { echo "no model at $CERTIFY_MODEL" >&2; exit 1; }
 mkdir -p "$OUT"
@@ -73,9 +97,9 @@ dmi() { cat "/sys/class/dmi/id/$1" 2> /dev/null || echo unknown; }
 
 # 1. cyclictest: the platform's wake-up latency on every CPU.
 if [[ -n $QUICK ]]; then
-  bash "$HERE/measure-latency.sh" "$OUT/cyclictest" "$DUR" load
+  run_tool bash "$HERE/measure-latency.sh" "$OUT/cyclictest" "$DUR" load
 else
-  bash "$HERE/measure-latency.sh" "$OUT/cyclictest" "$DUR" idle,load
+  run_tool bash "$HERE/measure-latency.sh" "$OUT/cyclictest" "$DUR" idle,load
 fi
 
 # 2. The kernel's tracers, through the root-owned copy setup-5-measure-sudo.sh
@@ -93,7 +117,7 @@ if [[ -z $QUICK ]]; then
     skipped="sudo asks for a password for $TRACE (setup-5-measure-sudo.sh)"
   fi
   if [[ -z $skipped ]]; then
-    sudo -n "$TRACE" "$OUT/trace" "$DUR"
+    run_tool sudo -n "$TRACE" "$OUT/trace" "$DUR"
   else
     echo "trace: skipped ($skipped)" > "$OUT/trace-skipped.txt"
   fi
@@ -113,38 +137,6 @@ cpu_times() {
   awk '$1 ~ /^cpu[0-9]+$/ {busy = $2 + $3 + $4 + $7 + $8 + $9; print $1, busy, busy + $5 + $6}' /proc/stat
 }
 
-# A drive server still running when the script ends, however it ends, is stopped
-# with its load; the steps before this one end their own loads by a time limit.
-ROBOT=
-PAUSE=
-stop_all() {
-  if [[ -n $PAUSE ]]; then
-    kill "$PAUSE" 2> /dev/null || true
-  fi
-  if [[ -n $ROBOT ]]; then
-    kill -TERM "$ROBOT" 2> /dev/null || true
-    for _ in {1..10}; do
-      kill -0 "$ROBOT" 2> /dev/null || break
-      sleep 1
-    done
-    kill -KILL "$ROBOT" 2> /dev/null || true
-    wait "$ROBOT" 2> /dev/null || true
-    ROBOT=
-  fi
-  load_stop
-}
-trap stop_all EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-# A wait a signal cuts short: bash runs a trap only once the foreground command ends.
-pause() {
-  sleep "$1" &
-  PAUSE=$!
-  wait "$PAUSE"
-  PAUSE=
-}
-
 # Runs the drive server for the phase length, with the load if $2 says so, and
 # keeps its tick report, its log, and each CPU's and its own CPU time over the run.
 serve() {
@@ -153,7 +145,7 @@ serve() {
   port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
   if [[ $load == load ]]; then
     # Long enough for start-up and the run, so a script that dies leaves it briefly.
-    load_start /data/build/stress "$(($(load_seconds "$DUR") + 40))s"
+    load_start /data/build/stress "$((SECONDS_PER_PHASE + 40))s"
   fi
   PROBE_TICK_REPORT="$dir/ticks.json" ROBOT_PEER_ADDR="127.0.0.1:$port" \
     "$ROBOT_SERVE" "$MODEL" > "$dir/robot-serve.log" 2>&1 &
@@ -161,11 +153,11 @@ serve() {
   # The CPU times start once devices have connected and real time has taken hold;
   # the tick report counts from the first tick, start-up included, so its maxima
   # are no kinder than the steady state's.
-  pause 10
+  run_tool sleep 10
   kill -0 "$ROBOT" 2> /dev/null || { echo "$name: robot-serve exited, see $dir/robot-serve.log" >&2; exit 1; }
   cpu_times > "$dir/cpu.before"
   awk '{print $14 + $15}' "/proc/$ROBOT/stat" > "$dir/robot.before"
-  pause "$DUR"
+  run_tool sleep "$DUR"
   cpu_times > "$dir/cpu.after"
   awk '{print $14 + $15}' "/proc/$ROBOT/stat" > "$dir/robot.after"
   kill -TERM "$ROBOT"
