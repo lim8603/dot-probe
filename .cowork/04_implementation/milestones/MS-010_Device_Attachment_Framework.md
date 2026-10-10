@@ -229,7 +229,7 @@ TASK-089 은 **인프라(Port + Task + 실드라이버)만** 완성. 데이터�
 | 생산자 | 선행 의존 | 결선 트리거 |
 |--------|-----------|-------------|
 | **Recording** (control tick → pose/속도/센서 RecordPoint) | 시계열을 볼 소비자 = 로컬 InfluxDB + Grafana 스택 | Docker 데이터 티어 구성 시점 (**MS-003 인프라** / 모니터링 도입 시) |
-| **Maintenance** (device `maintenance()` 폴링 → MaintenanceRecord) | ① 카운터를 실제로 채우는 디바이스 (현 가상 디바이스는 `MaintenanceCounters::ZERO` default만 반환 → override 필요) ② 임계치 보고 소비자 = Fleet | **MS-005 (Fleet Server)** 와 묶어 — 가상 디바이스 카운터 누적 + Fleet 보고 동시 |
+| **Maintenance** (device `maintenance()` 폴링 → MaintenanceRecord) | ① 카운터를 실제로 채우는 디바이스 (현 가상 디바이스는 `MaintenanceCounters::ZERO` default만 반환 → override 필요) ② 임계치 보고 소비자 = Fleet | **MS-005 (Fleet Server)** 와 묶어 — 가상 디바이스 카운터 누적 + Fleet 보고 동시 · → **TASK-207**(#277 등재 · 로봇 누적 데이터로 흡수) |
 
 각 생산자는 해당 milestone의 첫 슬라이스로 처리한다. (런타임 경로 자체는 TASK-110 통합테스트에서 MemorySink/실 SQLite로 검증 완료.)
 
