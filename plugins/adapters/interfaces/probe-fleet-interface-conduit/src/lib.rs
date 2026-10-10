@@ -1171,35 +1171,48 @@ struct Inbound {
 }
 
 impl Inbound {
-    /// Decodes one publish on the robot's topics and passes it on. Returns `false`
-    /// once the adapter reading it is gone; a payload that does not decode is
+    /// Decodes one publish on the robot's topics and passes it on. What comes on a
+    /// stream nobody reads is dropped and the other streams go on: a consumer that
+    /// let go of one stream must not cut the robot's state and replies off. The
+    /// loop ends only when the adapter is dropped. A payload that does not decode is
     /// dropped.
-    fn deliver(&self, topic: &str, payload: &[u8]) -> bool {
-        let sent = match topic.rsplit_once("/conduit/").map(|(_, leaf)| leaf) {
-            Some("state") => pb::RobotState::decode(payload)
-                .ok()
-                .map(|msg| self.state.send(from_pb_state(&msg)).is_ok()),
-            Some("ack") => pb::DispatchAck::decode(payload)
-                .ok()
-                .map(|ack| self.ack.send(ack).is_ok()),
-            Some("interrupt_ack") => pb::InterruptAck::decode(payload)
-                .ok()
-                .map(|ack| self.interrupt_ack.send(ack).is_ok()),
-            Some("event") => pb::TaskFailed::decode(payload)
-                .ok()
-                .and_then(|msg| task_failed_from_pb(self.robot_id, &msg))
-                .map(|event| self.event.send(event).is_ok()),
+    fn deliver(&self, topic: &str, payload: &[u8]) {
+        match topic.rsplit_once("/conduit/").map(|(_, leaf)| leaf) {
+            Some("state") => {
+                if let Ok(msg) = pb::RobotState::decode(payload) {
+                    let _ = self.state.send(from_pb_state(&msg));
+                }
+            }
+            Some("ack") => {
+                if let Ok(ack) = pb::DispatchAck::decode(payload) {
+                    let _ = self.ack.send(ack);
+                }
+            }
+            Some("interrupt_ack") => {
+                if let Ok(ack) = pb::InterruptAck::decode(payload) {
+                    let _ = self.interrupt_ack.send(ack);
+                }
+            }
+            Some("event") => {
+                if let Some(event) = pb::TaskFailed::decode(payload)
+                    .ok()
+                    .and_then(|msg| task_failed_from_pb(self.robot_id, &msg))
+                {
+                    let _ = self.event.send(event);
+                }
+            }
             // The robot is the one the topic names, whatever the payload says.
-            Some("announce") => pb::RobotAnnounce::decode(payload)
-                .ok()
-                .and_then(|msg| announce_from_pb(&msg))
-                .map(|mut announce| {
+            Some("announce") => {
+                if let Some(mut announce) = pb::RobotAnnounce::decode(payload)
+                    .ok()
+                    .and_then(|msg| announce_from_pb(&msg))
+                {
                     announce.robot_id = self.robot_id;
-                    self.announce.send(announce).is_ok()
-                }),
-            _ => None,
-        };
-        sent.unwrap_or(true)
+                    let _ = self.announce.send(announce);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -1326,9 +1339,7 @@ impl MqttConduitAdapter {
                                 }
                             }
                             Ok(Event::Incoming(Packet::Publish(p))) => {
-                                if !inbound.deliver(&p.topic, &p.payload) {
-                                    break; // the adapter is gone
-                                }
+                                inbound.deliver(&p.topic, &p.payload);
                             }
                             Ok(_) => {}
                             Err(e) => {
@@ -3038,6 +3049,60 @@ mod mqtt_tracer {
     /// Start an embedded plaintext broker on a free port and return the port.
     fn start_broker() -> u16 {
         test_broker::start(None).0
+    }
+
+    /// A stream nobody reads does not cut the robot off: an announcement that comes
+    /// after the fleet let go of the announce stream is dropped, and the robot's
+    /// state still arrives. The announce topic is retained, so one connection can
+    /// bring the same announcement twice.
+    #[test]
+    fn a_stream_nobody_reads_does_not_cut_the_robot_off() {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+        let adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .unwrap();
+        let states = adapter.subscribe_state();
+        drop(adapter.subscribe_announce());
+
+        let (client, _seen) = test_broker::raw_client("robot", port, None);
+        let announce = announce_to_pb(&probe_fleet_interface::RobotAnnounce {
+            robot_id,
+            boot_id: "boot-1".into(),
+            software_version: String::new(),
+            contract_version: CONTRACT_VERSION,
+            model: String::new(),
+            capabilities: Vec::new(),
+            announced_at_ms: 0,
+        });
+        client
+            .publish(
+                announce_topic(robot_id),
+                QoS::AtLeastOnce,
+                false,
+                announce.encode_to_vec(),
+            )
+            .unwrap();
+        let task_id = Uuid::new_v4();
+        let report = pb::RobotState {
+            executing_task: task_id.to_string(),
+            ..Default::default()
+        };
+        client
+            .publish(
+                state_topic(robot_id),
+                QoS::AtLeastOnce,
+                false,
+                report.encode_to_vec(),
+            )
+            .unwrap();
+        test_broker::await_state(&states, "after an announcement nobody read", |s| {
+            s.executing_task == Some(task_id)
+        });
     }
 
     /// The full-fidelity execution state round-trips over a real MQTT broker: a
