@@ -232,6 +232,15 @@ fn transfer_protocol() -> ProtocolBody {
 }
 
 fn pick(task: &str, protocol: Option<PinnedProtocol>, on: &BundleNotice) -> pb::DispatchRequest {
+    port_task(task, TransferDirection::Receive, protocol, on)
+}
+
+fn port_task(
+    task: &str,
+    direction: TransferDirection,
+    protocol: Option<PinnedProtocol>,
+    on: &BundleNotice,
+) -> pb::DispatchRequest {
     let step = EquipmentStep {
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
@@ -243,14 +252,18 @@ fn pick(task: &str, protocol: Option<PinnedProtocol>, on: &BundleNotice) -> pb::
             theta: std::f64::consts::PI,
         },
         dock_tolerance: None,
-        direction: Some(TransferDirection::Receive),
+        direction: Some(direction),
         protocol,
         comm_id: Some("STK02A".into()),
         retries: 0,
         height_mm: None,
     };
     pb::DispatchRequest {
-        task_type: "pick".into(),
+        task_type: match direction {
+            TransferDirection::Receive => "pick",
+            TransferDirection::Deliver => "drop",
+        }
+        .into(),
         equipment: Some(equipment_to_pb(&step)),
         ..navigate(task, MISSION, &["A", "B"], on)
     }
@@ -1098,6 +1111,22 @@ fn equipment_work_needs_the_robots_own_handshake_and_pio() {
         panic!("a robot with an RF module takes it");
     };
     assert_eq!(job.equipment.unwrap().port, "A1");
+}
+
+/// The seeded transfer protocol only hands a payload to the robot: a drop there
+/// is refused before the robot moves, and a pick is taken.
+#[test]
+fn work_against_the_way_its_protocol_moves_payloads_is_refused() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    assert!(matches!(
+        link.offer(&port_task(&task(1), TransferDirection::Deliver, Some(rf_protocol()), &on.0)),
+        Dispatch::Refuse(reason) if reason == "equipment.protocol: moves no payload to the equipment"
+    ));
+    assert!(matches!(
+        link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
+        Dispatch::Take(_)
+    ));
 }
 
 #[test]

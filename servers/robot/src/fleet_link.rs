@@ -45,7 +45,7 @@
 pub mod mqtt;
 
 use probe_device::PioMedium;
-use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
+use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
 use probe_fleet_interface::handover::{BundleNotice, ReclaimAction, SyncOrder, SyncScope};
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -514,16 +514,31 @@ impl Link {
         })
     }
 
-    /// Refuses equipment work whose protocol cannot run, that needs a PIO module
-    /// this robot does not carry, or where the robot runs no handshake: the robot
-    /// moves a payload only through its own handshake, and a task done without
-    /// moving it would be reported as done.
+    /// Refuses equipment work whose protocol cannot run, moves payloads only the
+    /// other way, needs a PIO module this robot does not carry, or where the robot
+    /// runs no handshake: the robot moves a payload only through its own
+    /// handshake, and a task done without moving it would be reported as done.
     fn check_equipment(&self, step: &EquipmentStep) -> Result<(), String> {
         let Some(plan) = probe_handshake::dispatch::plan_for(step)
             .map_err(|e| format!("equipment.protocol: {e}"))?
         else {
             return Err("equipment.protocol: none for the robot to run".to_owned());
         };
+        // The executor would find this only at the stage naming the material,
+        // docked; a fleet on an older world can still send it.
+        let to_robot = step.direction == Some(TransferDirection::Receive);
+        let fits = step
+            .protocol
+            .as_ref()
+            .is_none_or(|p| p.body.payload_ways().allows(to_robot));
+        if !fits {
+            let way = if to_robot {
+                "to the robot"
+            } else {
+                "to the equipment"
+            };
+            return Err(format!("equipment.protocol: moves no payload {way}"));
+        }
         let needs = match plan.peer.medium() {
             PioMedium::Rf => capability::PIO_RF,
             PioMedium::Ir => capability::PIO_IR,
