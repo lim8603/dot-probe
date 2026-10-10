@@ -70,6 +70,14 @@ impl IoBackend {
     }
 }
 
+/// The `some avg10` share of a Linux PSI file (`/proc/pressure/<resource>`) as a `[0.0, 1.0]`
+/// fraction; `None` without PSI or on a malformed file.
+#[cfg(target_os = "linux")]
+pub(crate) fn psi_some_fraction(path: &str) -> Option<f64> {
+    let content = std::fs::read_to_string(path).ok()?;
+    Some((linux_psi::parse_some_avg10(&content)? / 100.0).clamp(0.0, 1.0))
+}
+
 #[cfg(target_os = "linux")]
 mod linux_psi {
     use crate::IoIndicators;
@@ -284,6 +292,17 @@ mod tests {
     #[test]
     fn new_never_panics() {
         let _b = IoBackend::new();
+    }
+
+    /// A kernel with PSI gives a fraction; one without gives nothing rather than a 0.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn psi_fraction_is_in_unit_interval_or_absent() {
+        if std::path::Path::new("/proc/pressure/memory").exists() {
+            let v = psi_some_fraction("/proc/pressure/memory").expect("PSI is there");
+            assert!((0.0..=1.0).contains(&v), "{v}");
+        }
+        assert_eq!(psi_some_fraction("/proc/pressure/no-such-resource"), None);
     }
 
     #[test]

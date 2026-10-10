@@ -116,6 +116,12 @@ pub struct MemoryIndicators {
     /// denominator is the current maximum — treat the ratio as a live
     /// pressure signal rather than a fixed-capacity gauge.
     pub swap_in_use_ratio: Option<f64>,
+
+    /// Share of the last 10 s in which some task waited for memory. Range `[0.0, 1.0]`. It rises
+    /// before anything is killed, so it is the early sign of a host running short. Linux:
+    /// `/proc/pressure/memory` (`some avg10`). `None` elsewhere or without PSI.
+    #[serde(default)]
+    pub pressure: Option<f64>,
 }
 
 /// Per-mount disk indicators.
@@ -228,6 +234,7 @@ mod tests {
                 swap_total_bytes: 8 * 1024 * 1024 * 1024,
                 swap_used_bytes: 0,
                 swap_in_use_ratio: Some(0.0),
+                pressure: Some(0.0),
             }),
             disks: Some(vec![DiskIndicators {
                 mount_point: "/".to_string(),
@@ -291,6 +298,7 @@ mod tests {
             swap_total_bytes: 0,
             swap_used_bytes: 0,
             swap_in_use_ratio: None,
+            pressure: None,
         };
         assert!(m.swap_in_use_ratio.is_none());
     }
@@ -333,6 +341,7 @@ mod tests {
             swap_total_bytes: 0,
             swap_used_bytes: 0,
             swap_in_use_ratio: None,
+            pressure: None,
         };
         assert!(m.available_ratio >= 0.0 && m.available_ratio <= 1.0);
     }

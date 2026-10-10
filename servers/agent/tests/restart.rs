@@ -61,6 +61,7 @@ fn entry(package: &str, live_ms: u64, code: i32, restart: RestartPolicy) -> Mana
         stop_grace_secs: None,
         restart,
         respawn_exit_codes: Vec::new(),
+        memory_protected: false,
         sw_instance_id: None,
     }
 }

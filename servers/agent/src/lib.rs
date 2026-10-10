@@ -34,6 +34,7 @@ pub mod identity;
 #[cfg(feature = "serve")]
 pub mod install;
 pub mod manifest;
+pub mod oom;
 pub mod peers;
 #[cfg(feature = "serve")]
 pub mod reporting;

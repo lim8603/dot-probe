@@ -118,6 +118,10 @@ pub struct Manifest {
     /// is an end the agent does not override.
     #[serde(default)]
     pub respawn_exit_codes: Vec<i32>,
+    /// A program the robot cannot do without, such as the drive server: the kernel's
+    /// out-of-memory killer spares it as it spares the agent. See [`crate::oom`].
+    #[serde(default)]
+    pub memory_protected: bool,
 }
 
 impl Manifest {
@@ -439,6 +443,7 @@ pub fn to_entry(
         stop_grace_secs: manifest.stop_grace_secs,
         restart: crate::supervise::RestartPolicy::default(),
         respawn_exit_codes: manifest.respawn_exit_codes.clone(),
+        memory_protected: manifest.memory_protected,
         sw_instance_id: None,
     })
 }
@@ -465,7 +470,17 @@ mod tests {
             peer_port: 51091,
             stop_grace_secs: None,
             respawn_exit_codes: Vec::new(),
+            memory_protected: false,
         }
+    }
+
+    /// A program says it is one the robot cannot do without; one that says nothing is not.
+    #[test]
+    fn memory_protection_is_read_and_off_unless_asked() {
+        let raw = br#"{ "schema_version": 1, "executable": "bin/app", "memory_protected": true }"#;
+        assert!(Manifest::parse(raw).unwrap().memory_protected);
+        let raw = br#"{ "schema_version": 1, "executable": "bin/app" }"#;
+        assert!(!Manifest::parse(raw).unwrap().memory_protected);
     }
 
     /// A program lists the codes that ask for a restart; 0 is never one of them.

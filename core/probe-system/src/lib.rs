@@ -20,6 +20,7 @@
 //! | [`CpuIndicators::pressure`] | "Is demand exceeding capacity?" | `[0.0, ∞)` | Unix: `max(0, load_avg.one / core - 1.0)`; Windows: `cpu_queue / core`. |
 //! | [`MemoryIndicators::available_ratio`] | "How much headroom is left?" | `[0.0, 1.0]` | `available / total` from sysinfo. |
 //! | [`MemoryIndicators::swap_in_use_ratio`] | "Are we thrashing?" | `Option<[0.0, 1.0]>` | `swap_used / swap_total` (`None` if no swap). |
+//! | [`MemoryIndicators::pressure`] | "Are tasks waiting for memory?" | `Option<[0.0, 1.0]>` | Linux: `/proc/pressure/memory` (`some avg10`). Others: `None`. |
 //! | [`DiskIndicators::available_ratio`] | "Is this mount filling up?" | `[0.0, 1.0]` | `available / total` per mount. |
 //! | [`IoIndicators::saturation`] | "Is storage keeping up?" | `[0.0, 1.0]` | Linux: `/proc/pressure/io` (`some avg10`). Windows: PDH `\PhysicalDisk(_Total)\% Disk Time`. macOS / other: `None`. |
 //!

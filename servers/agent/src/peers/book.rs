@@ -121,6 +121,7 @@ mod tests {
             stop_grace_secs: None,
             restart: crate::supervise::RestartPolicy::default(),
             respawn_exit_codes: Vec::new(),
+            memory_protected: false,
             sw_instance_id: None,
         }
     }

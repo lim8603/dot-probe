@@ -164,6 +164,7 @@ mod tests {
                 swap_total_bytes: 0,
                 swap_used_bytes: 0,
                 swap_in_use_ratio: None,
+                pressure: None,
             }),
             disks: Some(vec![]),
             io: None,

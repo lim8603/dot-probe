@@ -1168,6 +1168,7 @@ mod tests {
             stop_grace_secs: None,
             restart: RestartPolicy::OnFailureRollback,
             respawn_exit_codes: Vec::new(),
+            memory_protected: false,
             sw_instance_id: None,
         };
         let registry = Registry::from_entries(vec![entry], std::path::Path::new("test")).unwrap();

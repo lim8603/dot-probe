@@ -212,6 +212,7 @@ fn linger_entry(
         stop_grace_secs: None,
         restart: probe_agent_server::supervise::RestartPolicy::default(),
         respawn_exit_codes: Vec::new(),
+        memory_protected: false,
         sw_instance_id: None,
     }
 }

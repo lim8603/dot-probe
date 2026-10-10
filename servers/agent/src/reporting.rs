@@ -48,6 +48,8 @@ fn host_to_proto(host: &HostIndicators) -> pb::HostIndicators {
         cpu_utilization: host.cpu_utilization,
         memory_used_bytes: host.memory_used_bytes,
         disk_free_bytes: host.disk_free_bytes,
+        swap_in_use_ratio: host.swap_in_use_ratio,
+        memory_pressure: host.memory_pressure,
         host_uptime_secs: host.host_uptime_secs,
         degraded_reason: host.degraded_reason.clone(),
         host_info_revision: host.host_info_revision.clone(),
@@ -252,6 +254,19 @@ mod tests {
         // A managed program receiving 0 reads *the host is idle* and takes on more.
         assert!(!should_push_down(&HostIndicators::degraded("no backend")));
         assert!(should_push_down(&usable()));
+    }
+
+    #[test]
+    fn swap_and_memory_pressure_go_upward_as_read() {
+        let host = HostIndicators {
+            swap_in_use_ratio: Some(0.25),
+            memory_pressure: Some(0.4),
+            ..usable()
+        };
+        let frame = host_to_proto(&host);
+        assert_eq!(frame.swap_in_use_ratio, Some(0.25));
+        assert_eq!(frame.memory_pressure, Some(0.4));
+        assert_eq!(host_to_proto(&usable()).memory_pressure, None);
     }
 
     #[test]

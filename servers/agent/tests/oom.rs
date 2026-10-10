@@ -1,0 +1,129 @@
+//! The agent sets the out-of-memory score of every program it starts: a protected one is
+//! spared, any other starts at the kernel's default whatever the agent's own score.
+//!
+//! Linux only. The drill (`ignored`) needs root and a memory limit around the test binary:
+//!
+//! ```text
+//! systemd-run --scope -p MemoryMax=500M -p MemorySwapMax=0 <test binary> --ignored --exact \
+//!     a_protected_program_outlives_a_hog_when_memory_runs_out
+//! ```
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![cfg(all(feature = "serve", target_os = "linux"))]
+
+use std::time::{Duration, Instant};
+
+use probe_agent_server::oom::{self, ORDINARY_OOM_SCORE_ADJ, PROTECTED_OOM_SCORE_ADJ};
+use probe_agent_server::supervise::{
+    ManagedEntry, Registry, RestartPolicy, SoftwareState, Supervisor,
+};
+use uuid::Uuid;
+
+fn entry(package: &str, protected: bool, program: &str, args: &[&str]) -> ManagedEntry {
+    ManagedEntry {
+        package_name: package.to_owned(),
+        version: "0.1.0".to_owned(),
+        executable: program.into(),
+        args: args.iter().map(|a| (*a).to_owned()).collect(),
+        env: std::collections::BTreeMap::new(),
+        working_dir: None,
+        peer_port: 0,
+        peer_host: "127.0.0.1".to_owned(),
+        peer_url: None,
+        stop_grace_secs: Some(1),
+        restart: RestartPolicy::default(),
+        respawn_exit_codes: Vec::new(),
+        memory_protected: protected,
+        sw_instance_id: None,
+    }
+}
+
+fn supervisor(entries: Vec<ManagedEntry>) -> Supervisor {
+    let registry = Registry::from_entries(entries, std::path::Path::new("test")).expect("registry");
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-oom-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    Supervisor::new(registry, &data_dir)
+}
+
+fn is_root() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("Uid:"))
+                .and_then(|l| l.split_whitespace().nth(2).map(|euid| euid == "0"))
+        })
+        .unwrap_or(false)
+}
+
+/// A program the agent starts does not inherit the agent's score: raised here, as a protected
+/// agent's lowered score would otherwise spread the same way.
+#[tokio::test]
+async fn an_ordinary_program_starts_at_the_default_score_whatever_the_agents() {
+    oom::set_score_adj(None, 300).expect("raising needs no privilege");
+    let supervisor = supervisor(vec![entry("extra", false, "sleep", &["30"])]);
+    supervisor.start("extra").await.expect("start");
+    let pid = supervisor.persisted_pid("extra").expect("pid");
+    assert_eq!(oom::score_adj_of(Some(pid)), Some(ORDINARY_OOM_SCORE_ADJ));
+    supervisor.force_stop("extra").await.expect("stop");
+}
+
+/// A protected program is spared when the agent may lower its score, and runs all the same when
+/// it may not.
+#[tokio::test]
+async fn a_protected_program_is_spared_or_runs_unprotected() {
+    let supervisor = supervisor(vec![entry("drive", true, "sleep", &["30"])]);
+    supervisor.start("drive").await.expect("start");
+    let pid = supervisor.persisted_pid("drive").expect("pid");
+    let adj = oom::score_adj_of(Some(pid));
+    if is_root() {
+        assert_eq!(adj, Some(PROTECTED_OOM_SCORE_ADJ));
+    } else {
+        assert_eq!(
+            supervisor.tracked_state("drive").await,
+            SoftwareState::Running
+        );
+    }
+    supervisor.force_stop("drive").await.expect("stop");
+}
+
+/// Which of `holder` (300 MB held) and `hog` (grows until memory runs out) the kernel kills
+/// first under the limit around this binary.
+async fn first_killed(holder_protected: bool) -> &'static str {
+    let holder = "import time; b = b'a' * (300 * 2**20); time.sleep(120)";
+    let hog = "import time\nl = []\nwhile True:\n    l.append(b'x' * 2**20); time.sleep(0.002)";
+    let supervisor = supervisor(vec![
+        entry("holder", holder_protected, "python3", &["-c", holder]),
+        entry("hog", false, "python3", &["-c", hog]),
+    ]);
+    supervisor.start("holder").await.expect("holder");
+    // The holder has its memory before the hog starts growing.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    supervisor.start("hog").await.expect("hog");
+    let deadline = Instant::now() + Duration::from_mins(1);
+    let killed = loop {
+        assert!(Instant::now() < deadline, "nothing was killed");
+        let deaths = supervisor.reap().await;
+        if let Some(death) = deaths.first() {
+            break if death.package_name == "holder" {
+                "holder"
+            } else {
+                "hog"
+            };
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let _ = supervisor.force_stop("holder").await;
+    let _ = supervisor.force_stop("hog").await;
+    killed
+}
+
+/// Under memory pressure the kernel kills the biggest process unless it is protected: the
+/// unprotected holder of 300 MB goes first, the protected one outlives the hog.
+#[tokio::test]
+#[ignore = "drill — root, inside a memory limit (see the module docs)"]
+async fn a_protected_program_outlives_a_hog_when_memory_runs_out() {
+    assert!(is_root(), "the drill lowers scores, which needs root");
+    oom::protect_self();
+    assert_eq!(first_killed(false).await, "holder");
+    assert_eq!(first_killed(true).await, "hog");
+}

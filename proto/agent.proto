@@ -559,6 +559,14 @@ message HostIndicators {
   // Valid even when `degraded_reason` is set: a broken indicator read and the machine's
   // specification are different facts.
   string host_info_revision = 9;
+
+  // 0.0 to 1.0, a ratio like `cpu_utilization`, so a reader needs no swap total. Absent when
+  // the host has no swap.
+  optional double swap_in_use_ratio = 10;
+  // Share of the last 10 s in which some task waited for memory (Linux PSI `some avg10`),
+  // 0.0 to 1.0. It rises before anything is killed: the early sign of a host running short.
+  // Absent where the platform does not measure it.
+  optional double memory_pressure = 11;
 }
 
 // Sent once when the stream closes. The agent sets the reporting interval; unlike the

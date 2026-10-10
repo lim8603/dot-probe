@@ -70,6 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         version = %identity.agent_version,
         "probe-agent starting"
     );
+    probe_agent_server::oom::protect_self();
 
     // What this host manages. No file means an empty ledger: a freshly placed agent passes
     // through that state normally, and failing here would make it impossible to place an agent

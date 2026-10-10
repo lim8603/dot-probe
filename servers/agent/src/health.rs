@@ -29,6 +29,11 @@ pub struct HostIndicators {
     pub memory_total_bytes: u64,
     /// In use.
     pub memory_used_bytes: u64,
+    /// Share of swap in use, 0.0 to 1.0; `None` without swap.
+    pub swap_in_use_ratio: Option<f64>,
+    /// Share of the last 10 s in which some task waited for memory, 0.0 to 1.0; `None` where
+    /// the platform does not measure it.
+    pub memory_pressure: Option<f64>,
     /// Sum over all mounts. Lower axis only; not sent upward.
     pub disk_total_bytes: u64,
     /// Sum of what is free.
@@ -131,6 +136,9 @@ pub fn indicators_from(snapshot: &SystemSnapshot) -> HostIndicators {
         "memory",
         &mut missing,
     );
+    // Optional by nature: a host without swap or PSI is not a failed reading.
+    let swap_in_use_ratio = snapshot.memory.and_then(|m| m.swap_in_use_ratio);
+    let memory_pressure = snapshot.memory.and_then(|m| m.pressure);
 
     // An empty list is not a failure: enumeration worked and there are no mounts
     // (`probe-system` already separates the two as `Option` and an empty `Vec`).
@@ -151,6 +159,8 @@ pub fn indicators_from(snapshot: &SystemSnapshot) -> HostIndicators {
         cpu_utilization,
         memory_total_bytes,
         memory_used_bytes,
+        swap_in_use_ratio,
+        memory_pressure,
         disk_total_bytes,
         disk_free_bytes,
         core_count: u32::try_from(snapshot.core_count).unwrap_or(u32::MAX),
@@ -201,6 +211,7 @@ mod tests {
             swap_total_bytes: 0,
             swap_used_bytes: 0,
             swap_in_use_ratio: None,
+            pressure: None,
         }
     }
 
@@ -239,6 +250,29 @@ mod tests {
         ));
         assert_eq!(indicators.disk_total_bytes, 300);
         assert_eq!(indicators.disk_free_bytes, 50);
+    }
+
+    /// Swap and memory pressure ride along when the host has them; a host without them is not a
+    /// failed reading.
+    #[test]
+    fn swap_and_memory_pressure_are_carried_when_the_host_has_them() {
+        let mut pressed = memory(16, 8);
+        pressed.swap_in_use_ratio = Some(0.25);
+        pressed.pressure = Some(0.4);
+        let indicators = indicators_from(&snapshot(None, Some(pressed), Some(Vec::new())));
+        assert_eq!(indicators.swap_in_use_ratio, Some(0.25));
+        assert_eq!(indicators.memory_pressure, Some(0.4));
+
+        let plain = indicators_from(&snapshot(None, Some(memory(16, 8)), Some(Vec::new())));
+        assert_eq!(
+            (plain.swap_in_use_ratio, plain.memory_pressure),
+            (None, None)
+        );
+        assert!(
+            !plain.degraded_reason.contains("memory"),
+            "{}",
+            plain.degraded_reason
+        );
     }
 
     #[test]

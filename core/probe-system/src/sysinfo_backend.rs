@@ -105,6 +105,7 @@ impl SysinfoBackend {
             swap_total_bytes: swap_total,
             swap_used_bytes: swap_used,
             swap_in_use_ratio,
+            pressure: memory_pressure(),
         })
     }
 
@@ -256,6 +257,18 @@ fn exe_name_matches(process: &sysinfo::Process, exe_name: &str) -> bool {
             || process.name().eq_ignore_ascii_case(exe_name),
             |name| name.eq_ignore_ascii_case(exe_name),
         )
+}
+
+/// Memory pressure where the platform measures it. See [`MemoryIndicators::pressure`].
+fn memory_pressure() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::io_backend::psi_some_fraction("/proc/pressure/memory")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 #[cfg(test)]

@@ -82,6 +82,10 @@ pub struct ManagedEntry {
     /// (ADR-048 Am.4).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub respawn_exit_codes: Vec<i32>,
+    /// Spared by the kernel's out-of-memory killer as the agent is. Manifest data; see
+    /// [`crate::oom`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory_protected: bool,
     /// This install's id on Solution's ledger, sent with `Configure`. The program gets it as
     /// [`SW_INSTANCE_ID_ENV`], so it can name its install to Solution without its host name,
     /// which changes and is shared by every install on the host.
@@ -644,6 +648,15 @@ impl Supervisor {
         children.insert(package_name.to_owned(), Slot::Running(Box::new(child)));
         if let Some(pid) = pid {
             self.record_pid(package_name, pid);
+            let adj = crate::oom::score_adj(entry.memory_protected);
+            if let Err(e) = crate::oom::set_score_adj(Some(pid), adj) {
+                tracing::warn!(
+                    package = package_name,
+                    adj,
+                    error = %e,
+                    "the program runs without its out-of-memory score"
+                );
+            }
         }
         Ok(true)
     }
@@ -920,6 +933,7 @@ mod tests {
             restart: RestartPolicy::default(),
             env: BTreeMap::new(),
             respawn_exit_codes: Vec::new(),
+            memory_protected: false,
             sw_instance_id: None,
         }
     }
