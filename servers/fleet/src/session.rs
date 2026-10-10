@@ -199,6 +199,13 @@ impl RobotSession {
         let mut events = Vec::new();
         while let Ok(event) = self.event_rx.try_recv() {
             match &event {
+                // A late copy of a report on a task already over (MQTT delivers at
+                // least once) says nothing of the task under way now. The core
+                // still hears it: a late ending can tell where a held payload is.
+                RobotTaskEvent::TaskStarted { task_id, .. }
+                | RobotTaskEvent::TaskCompleted { task_id, .. }
+                | RobotTaskEvent::TaskFailed { task_id, .. }
+                    if self.ended.contains(task_id) => {}
                 RobotTaskEvent::TaskStarted { task_id, .. } => {
                     self.snapshot.current_task = Some(*task_id);
                 }
@@ -401,6 +408,52 @@ mod tests {
             event_rx: Mutex::new(Some(event_rx)),
         };
         (RobotSession::new(Box::new(port)), event_tx, state_tx)
+    }
+
+    /// A copy of the report that ended an earlier task, landing while the robot
+    /// runs another, leaves the one under way and the circuit breaker as they
+    /// are; the copy still goes to the core, which judges late endings itself.
+    /// A late start or completion of the ended task does not touch them either.
+    #[test]
+    fn a_late_copy_of_an_ended_tasks_report_leaves_the_task_under_way() {
+        let (mut s, events, _states) = session();
+        let (old, current) = (Uuid::new_v4(), Uuid::new_v4());
+        let failed = RobotTaskEvent::TaskFailed {
+            robot_id: s.robot_id(),
+            task_id: old,
+            error: "navigation_failed".into(),
+            handshake: None,
+            attempt: 1,
+        };
+        assert!(
+            s.dispatch(&TaskSpec::new(old, "navigate").with_attempt(1))
+                .unwrap()
+        );
+        events.send(failed.clone()).unwrap();
+        s.reconcile();
+        assert!(
+            s.dispatch(&TaskSpec::new(current, "navigate").with_attempt(1))
+                .unwrap()
+        );
+        let failures = s.consecutive_failures();
+
+        events.send(failed).unwrap();
+        events
+            .send(RobotTaskEvent::TaskStarted {
+                robot_id: s.robot_id(),
+                task_id: old,
+            })
+            .unwrap();
+        events
+            .send(RobotTaskEvent::TaskCompleted {
+                robot_id: s.robot_id(),
+                task_id: old,
+            })
+            .unwrap();
+        let forwarded = s.reconcile();
+        assert_eq!(forwarded.len(), 3, "the core still hears them");
+        assert_eq!(s.snapshot().current_task, Some(current));
+        assert_eq!(s.consecutive_failures(), failures);
     }
 
     /// Late failure reports of an earlier attempt leave the attempt under way

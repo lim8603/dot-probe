@@ -8111,6 +8111,20 @@ impl FleetCore {
             .collect()
     }
 
+    /// Drops a robot's route as its `task` ends, unless the robot is bound to
+    /// other work now: then the route is that work's, and the report is a late
+    /// copy of an earlier ending (MQTT delivers at least once).
+    fn end_route(&mut self, robot_id: Uuid, task: Uuid) {
+        if self
+            .task_robot
+            .iter()
+            .any(|(other, robot)| *robot == robot_id && *other != task)
+        {
+            return;
+        }
+        self.clear_route(robot_id);
+    }
+
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
     fn clear_route(&mut self, robot_id: Uuid) {
         self.routes.remove(&robot_id);
@@ -8210,7 +8224,7 @@ impl FleetCore {
                     let _ = task.complete();
                 }
                 self.task_robot.remove(task_id);
-                self.clear_route(robot_uuid);
+                self.end_route(robot_uuid, *task_id);
                 let envelope = self.envelope();
                 self.append(ProbeEvent::TaskCompleted {
                     envelope,
@@ -8223,7 +8237,7 @@ impl FleetCore {
                     let _ = task.fail();
                 }
                 self.task_robot.remove(task_id);
-                self.clear_route(robot_uuid);
+                self.end_route(robot_uuid, *task_id);
                 let envelope = self.envelope();
                 self.append(ProbeEvent::TaskFailed {
                     envelope,
@@ -16870,5 +16884,56 @@ mod tests {
         assert_eq!(utc_offset_text(32_400), "+09:00");
         assert_eq!(utc_offset_text(-12_600), "-03:30");
         assert_eq!(utc_offset_text(0), "+00:00");
+    }
+
+    /// A copy of the failure that ended a robot's earlier task, landing while the
+    /// robot drives another, leaves the work under way, its route and its traffic
+    /// state as they are.
+    #[test]
+    fn a_late_copy_of_an_ended_tasks_failure_leaves_the_next_task_alone() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let idle = input(robot, 0.0, 0.0, true);
+        let failed = |task| RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: "navigation_failed".into(),
+            handshake: None,
+            attempt: 0,
+        };
+        let (first, t1) = nav_mission_to("B");
+        core.submit_mission(first).unwrap();
+        let decision = core.begin_tick(std::slice::from_ref(&idle));
+        assert!(decision.dispatches.iter().any(|d| d.task_uuid == t1));
+        core.confirm_dispatch(t1, robot);
+        core.finish_tick();
+        let mut end = input(robot, 0.0, 0.0, true);
+        end.task_events = vec![failed(t1)];
+        core.begin_tick(&[end]);
+        core.finish_tick();
+
+        let (second, t2) = nav_mission_to("M");
+        core.submit_mission(second).unwrap();
+        let decision = core.begin_tick(std::slice::from_ref(&idle));
+        assert!(decision.dispatches.iter().any(|d| d.task_uuid == t2));
+        core.confirm_dispatch(t2, robot);
+        core.finish_tick();
+        let before = core
+            .route_of(robot)
+            .expect("the second task drives")
+            .to_vec();
+
+        let mut replay = input(robot, 0.0, 0.0, false);
+        replay.task_events = vec![failed(t1)];
+        let decision = core.begin_tick(&[replay]);
+        assert_eq!(core.robot_of_task(t2), Some(robot));
+        assert_eq!(core.route_of(robot), Some(before.as_slice()));
+        assert!(
+            !decision
+                .interrupts
+                .iter()
+                .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::Resume)),
+            "no release of a hold the route still needs"
+        );
     }
 }
