@@ -180,6 +180,15 @@ impl LayoutStore {
             .collect()
     }
 
+    /// Where node `id` stands on `layout`, when `layout` is the one switched on
+    /// and has the node.
+    #[must_use]
+    pub fn node(&self, layout: Option<&BundleRef>, id: &str) -> Option<(f64, f64)> {
+        let layout = layout.filter(|l| self.active.as_ref() == Some(*l))?;
+        let (_, bundle) = self.held.iter().find(|(held, _)| held == layout)?;
+        bundle.nodes.iter().find(|n| n.id == id).map(|n| (n.x, n.y))
+    }
+
     /// Whether the fleet names `id`, as current or next, and it is not received.
     #[must_use]
     pub fn wants(&self, id: &BundleRef) -> bool {

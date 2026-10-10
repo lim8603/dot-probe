@@ -618,7 +618,7 @@ fn a_robot_with_two_sides_docks_with_the_one_that_needs_the_least_turn() {
                 reach_m: 0.3,
             },
         ],
-        tolerance: None,
+        ..DockingModel::default()
     };
     let port = Pose {
         x: 5.0,
@@ -632,12 +632,83 @@ fn a_robot_with_two_sides_docks_with_the_one_that_needs_the_least_turn() {
     };
 
     // Heading about −y: the left side goes against the port.
-    let left = model.docking_pose(port, at(-FRAC_PI_2 + 0.1));
+    let left = model.docking_pose(port, at(-FRAC_PI_2 + 0.1)).unwrap();
     assert!((left.theta + FRAC_PI_2).abs() < 1e-9, "{left:?}");
     // Heading about +y: the right side does.
-    let right = model.docking_pose(port, at(FRAC_PI_2 - 0.1));
+    let right = model.docking_pose(port, at(FRAC_PI_2 - 0.1)).unwrap();
     assert!((right.theta - FRAC_PI_2).abs() < 1e-9, "{right:?}");
     assert!((right.x - 4.7).abs() < 1e-9 && (right.y - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_robot_docks_only_through_a_side_its_kinematics_drives_straight_into() {
+    use probe_robot::types::{KinematicsModel, TransferSide};
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    let left = TransferSide {
+        angle_rad: FRAC_PI_2,
+        reach_m: 0.3,
+    };
+    let port = Pose {
+        x: 5.0,
+        y: 0.0,
+        theta: PI,
+    };
+    // In front of the port, facing it.
+    let at = Pose {
+        x: 3.0,
+        y: 0.0,
+        theta: -FRAC_PI_2,
+    };
+    let sideways = DockingModel {
+        sides: vec![left],
+        ..DockingModel::default()
+    };
+    assert_eq!(
+        sideways.docking_pose(port, at),
+        None,
+        "a differential robot"
+    );
+    assert!(!sideways.can_dock(port, (at.x, at.y)));
+    let omni = DockingModel {
+        kinematics: KinematicsModel::Mecanum,
+        ..sideways.clone()
+    };
+    assert!(omni.can_dock(port, (at.x, at.y)), "slides sideways in");
+
+    // The left side needs the least turn from this heading, but only the front
+    // can be driven into.
+    let both = DockingModel {
+        sides: vec![left, TransferSide::FRONT],
+        ..DockingModel::default()
+    };
+    let dock = both.docking_pose(port, at).unwrap();
+    assert!(
+        dock.theta.abs() < 1e-9 && (dock.x - 5.0).abs() < 1e-9,
+        "{dock:?}"
+    );
+}
+
+#[test]
+fn a_port_the_robot_cannot_drive_into_from_where_it_stands_is_refused() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut beside = step(&spec, TransferDirection::Receive, 0);
+    beside.dock_pose.theta = std::f64::consts::FRAC_PI_2;
+    let at = Pose {
+        x: 0.0,
+        y: 0.0,
+        theta: 0.0,
+    };
+    assert_eq!(
+        PortWork::start(&beside, at, &DockingModel::default(), 0).err(),
+        Some(super::CANNOT_DOCK.to_owned())
+    );
+    let ahead = step(&spec, TransferDirection::Receive, 0);
+    assert!(matches!(
+        PortWork::start(&ahead, at, &DockingModel::default(), 0),
+        Ok(Some(_))
+    ));
 }
 
 #[test]

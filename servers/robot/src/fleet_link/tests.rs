@@ -37,6 +37,7 @@ fn link_with(capabilities: &[&str]) -> Link {
             model: "virtual-amr".into(),
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
             charges: true,
+            docking: crate::port_work::DockingModel::default(),
         },
         boot(),
         AlarmTable::catalog(),
@@ -1339,4 +1340,27 @@ fn a_new_layout_switches_on_only_once_the_task_is_done() {
         state(&link).layout_active.unwrap().layout,
         Some(layout_ref(&new.0))
     );
+}
+
+/// A port beside the contact node, facing along the line through it: a robot
+/// whose only transfer side is at the front would have to slide sideways in.
+#[test]
+fn a_port_no_side_of_the_robot_drives_straight_into_is_refused_before_it_moves() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let mut beside = pick(&task(1), Some(rf_protocol()), &on.0);
+    let pose = beside
+        .equipment
+        .as_mut()
+        .and_then(|e| e.dock_pose.as_mut())
+        .unwrap();
+    pose.theta = std::f64::consts::FRAC_PI_2;
+    assert!(matches!(
+        link.offer(&beside),
+        Dispatch::Refuse(reason) if reason == crate::port_work::CANNOT_DOCK
+    ));
+    assert!(matches!(
+        link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
+        Dispatch::Take(_)
+    ));
 }

@@ -229,6 +229,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let docking = probe_robot_server::port_work::DockingModel {
         sides: config.transfer_sides()?,
         tolerance: config.dock_tolerance()?,
+        kinematics: config.kinematics()?.0,
+        tuning: config.leg_tuning()?,
     };
 
     let robot_id = fleet
@@ -345,6 +347,7 @@ impl FleetStart {
                     model: config.robot.name.clone(),
                     capabilities: fitted_capabilities(config, pio.as_ref().map(|p| p.media)),
                     charges: charge.is_some(),
+                    docking: docking.clone(),
                 },
                 boot,
                 alarm_table,
