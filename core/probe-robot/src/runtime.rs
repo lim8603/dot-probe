@@ -362,9 +362,7 @@ impl RobotRuntime {
     #[must_use]
     pub fn indicator_mode(&self) -> probe_device::IndicatorMode {
         use probe_device::IndicatorMode;
-        if self.fault == RobotFaultState::EmergencyStop
-            || self.grade.is_some_and(AlarmGrade::is_full_stop)
-        {
+        if !self.fault.is_clear() || self.grade.is_some_and(AlarmGrade::is_full_stop) {
             IndicatorMode::Emergency
         } else if self.start_warning.is_warning() {
             IndicatorMode::StartWarning
@@ -634,32 +632,102 @@ impl RobotRuntime {
 
     /// Trigger emergency stop from any state.
     pub fn emergency_stop(&mut self) {
-        self.safety.activate_estop();
+        self.stop_and_latch(RobotFaultState::EmergencyStop);
+    }
+
+    /// Stops the robot for the full-stop alarms raised in `alarms`, as
+    /// [`full_stop_due`](Self::full_stop_due) grades them: an emergency stop, or a
+    /// fault when only Critical ones stand. A stop already latched is never lowered.
+    pub fn full_stop(&mut self, alarms: &ActiveAlarms) {
+        let Some(due) = self.full_stop_due(alarms) else {
+            return;
+        };
+        self.latch_critical(alarms);
+        if self.stop_rises_to(due) {
+            self.stop_and_latch(due);
+        }
+    }
+
+    /// Latches the fault a Critical alarm in `active` calls for, also under an
+    /// emergency stop that hides it on the fault axis: a reset of that stop must not
+    /// let the fault go with it.
+    fn latch_critical(&mut self, active: &ActiveAlarms) {
+        if self.alarm_table.worst(active) == Some(AlarmGrade::Critical) {
+            self.latch(RobotFaultState::Fault);
+        }
+    }
+
+    /// Ends all motion and work and latches `fault` until a person's reset.
+    fn stop_and_latch(&mut self, fault: RobotFaultState) {
+        self.latch(fault);
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
         self.path_follower.clear();
         self.work_stage = None;
         let _task_id = self.current_task_id.take();
-        // Emergency stop is not a run state. The fault axis carries it and the run axis
-        // drops to idle; neither fact hides the other.
-        self.set_fault(RobotFaultState::EmergencyStop);
+        // A stop is not a run state. The fault axis carries it and the run axis drops
+        // to idle; neither fact hides the other.
+        self.set_fault(fault);
         if self.run.is_active() {
             let _ = self.transition(RobotRunState::Idle);
         }
     }
 
-    /// Clears the emergency stop on the fault axis.
+    /// Raises the alarm that keeps `fault` standing once its cause goes away:
+    /// `STOP_LATCHED` for an emergency stop, `CRITICAL_FAULT` for a fault. The robot
+    /// reports it, so a latched fault is never one with no alarm to explain it.
+    fn latch(&mut self, fault: RobotFaultState) {
+        match fault {
+            RobotFaultState::EmergencyStop => self.safety.activate_estop(),
+            RobotFaultState::Fault => self.safety.report_critical_fault(),
+            RobotFaultState::None => {}
+        }
+    }
+
+    /// The stop the full-stop alarms in `active` call for. Critical is the worse
+    /// grade, but while any Emergency alarm stands the robot is emergency-stopped:
+    /// that is what people must know first, and a person's reset can clear it,
+    /// while a Critical cause usually needs a part replaced. See ADR-079.
+    fn full_stop_due(&self, active: &ActiveAlarms) -> Option<RobotFaultState> {
+        if active
+            .iter()
+            .any(|code| self.alarm_table.grade(code) == AlarmGrade::Emergency)
+        {
+            Some(RobotFaultState::EmergencyStop)
+        } else if self.alarm_table.worst(active) == Some(AlarmGrade::Critical) {
+            Some(RobotFaultState::Fault)
+        } else {
+            None
+        }
+    }
+
+    /// Whether latching `due` raises the fault axis: a fault over none, an
+    /// emergency stop over anything else.
+    fn stop_rises_to(&self, due: RobotFaultState) -> bool {
+        match due {
+            RobotFaultState::EmergencyStop => self.fault != RobotFaultState::EmergencyStop,
+            RobotFaultState::Fault => self.fault.is_clear(),
+            RobotFaultState::None => false,
+        }
+    }
+
+    /// Clears a latched emergency stop: a person's reset.
     ///
-    /// The run axis is already `Idle` after an emergency stop. Before clearing, verifies
-    /// that no other alarm condition (battery, the safety thread's inputs as of the last
-    /// tick) still requires Emergency or Critical; if one does, the E-Stop stays active
-    /// and an error is returned.
+    /// The run axis is already `Idle` after a stop. Before clearing, verifies that no
+    /// cause (battery, the safety thread's inputs as of the last tick) still requires
+    /// Emergency; if one does, the stop stays latched and an error is returned.
+    ///
+    /// A fault is not cleared here, and refuses the reset. A Critical cause is a part
+    /// to be replaced, and the software cannot know how the hardware was dealt with:
+    /// only a restart, which starts the robot's checks over, clears it. A reset under
+    /// both clears the emergency stop and leaves the fault.
     ///
     /// # Errors
     ///
     /// [`RobotError::SafetyAlarm`] if residual alarm conditions prevent safe resumption.
     pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
-        // Residual = everything still raised except the stop being cleared.
+        // Residual = everything still raised except the E-Stop latch being cleared.
+        let estop = self.safety.is_estop_active() || self.fault == RobotFaultState::EmergencyStop;
         self.safety.clear_estop();
         let mut residual = self.alarms;
         residual.set(codes::ESTOP_REQUESTED, false);
@@ -670,16 +738,24 @@ impl RobotRuntime {
             false,
             &mut residual,
         );
-        if let Some(grade @ (AlarmGrade::Emergency | AlarmGrade::Critical)) =
-            self.alarm_table.worst(&residual)
-        {
-            // Unsafe to resume — re-activate E-Stop.
-            self.safety.activate_estop();
-            return Err(RobotError::SafetyAlarm(grade));
+        match self.full_stop_due(&residual) {
+            Some(RobotFaultState::EmergencyStop) => {
+                if estop {
+                    self.latch(RobotFaultState::EmergencyStop);
+                }
+                Err(RobotError::SafetyAlarm(AlarmGrade::Emergency))
+            }
+            Some(_) => {
+                // The fault rides through: the reset lowers the axis to it.
+                self.stop_and_latch(RobotFaultState::Fault);
+                Err(RobotError::SafetyAlarm(AlarmGrade::Critical))
+            }
+            None => {
+                // Clearing touches only the fault axis; the run axis is already `Idle`.
+                self.set_fault(RobotFaultState::None);
+                Ok(())
+            }
         }
-        // Clearing touches only the fault axis; the run axis is already `Idle`.
-        self.set_fault(RobotFaultState::None);
-        Ok(())
     }
 
     /// Cancel current task and return to Idle.
@@ -824,16 +900,18 @@ impl RobotRuntime {
         let alarm = self.alarm_table.worst(&active);
         self.grade = alarm;
         self.brake_release_wanted = false;
-        if alarm.is_some_and(AlarmGrade::is_full_stop)
-            && self.fault != RobotFaultState::EmergencyStop
-        {
-            self.start_warning.stand();
-            self.halt();
-            self.set_fault(RobotFaultState::EmergencyStop);
-            if self.run.is_active() {
-                let _ = self.transition(RobotRunState::Idle);
+        if let Some(due) = self.full_stop_due(&active) {
+            self.latch_critical(&active);
+            if self.stop_rises_to(due) {
+                self.start_warning.stand();
+                self.halt();
+                self.latch(due);
+                self.set_fault(due);
+                if self.run.is_active() {
+                    let _ = self.transition(RobotRunState::Idle);
+                }
+                return;
             }
-            return;
         }
 
         let pause_hold = self.step_pause(&active, delta_ms);
@@ -1283,6 +1361,88 @@ mod tests {
         );
     }
 
+    /// Ticks `rt` once under `safety`.
+    fn tick_under(rt: &mut RobotRuntime, safety: &[AlarmCode]) {
+        let mut active = ActiveAlarms::NONE;
+        for code in safety {
+            active.raise(*code);
+        }
+        rt.tick_into(20, MotionEnvelope::default(), &active, |_| {});
+    }
+
+    /// A Critical cause is a part to replace: it faults the robot rather than
+    /// emergency-stopping it, the fault outlives its cause, and a reset is refused.
+    #[test]
+    fn a_critical_alarm_latches_a_fault_that_only_a_restart_clears() {
+        let mut rt = make_runtime();
+        tick_under(&mut rt, &[codes::BMS_INTERNAL_FAULT]);
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        assert_eq!(rt.indicator_mode(), probe_device::IndicatorMode::Emergency);
+
+        tick_under(&mut rt, &[]);
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        assert!(rt.active_alarms().contains(codes::CRITICAL_FAULT));
+        assert!(!rt.active_alarms().contains(codes::STOP_LATCHED));
+        assert!(matches!(
+            rt.clear_emergency_stop(),
+            Err(RobotError::SafetyAlarm(AlarmGrade::Critical))
+        ));
+        tick_under(&mut rt, &[]);
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        assert_eq!(rt.indicator_mode(), probe_device::IndicatorMode::Emergency);
+    }
+
+    /// An Emergency beside a Critical alarm is what people must know first; a reset
+    /// once both causes are gone clears the emergency stop and leaves the fault.
+    #[test]
+    fn an_emergency_beside_a_critical_alarm_stops_first_and_a_reset_leaves_the_fault() {
+        let mut rt = make_runtime();
+        tick_under(
+            &mut rt,
+            &[codes::BMS_INTERNAL_FAULT, codes::INTERLOCK_ESTOP_INPUT],
+        );
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+
+        tick_under(&mut rt, &[]);
+        assert!(matches!(
+            rt.clear_emergency_stop(),
+            Err(RobotError::SafetyAlarm(AlarmGrade::Critical))
+        ));
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        tick_under(&mut rt, &[]);
+        assert!(rt.active_alarms().contains(codes::CRITICAL_FAULT));
+        assert!(!rt.active_alarms().contains(codes::STOP_LATCHED));
+    }
+
+    /// A fault standing does not hide an emergency stop that comes after it.
+    #[test]
+    fn an_emergency_after_a_fault_raises_the_axis_to_an_emergency_stop() {
+        let mut rt = make_runtime();
+        tick_under(&mut rt, &[codes::CONTACTOR_WELD_DETECTED]);
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        tick_under(&mut rt, &[codes::INTERLOCK_ESTOP_INPUT]);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+    }
+
+    /// The control loop's entry for the safety thread's alarms grades them the same.
+    #[test]
+    fn a_full_stop_from_the_safety_thread_faults_on_critical_alone() {
+        let mut rt = make_runtime();
+        let task = TaskSpec::new(Uuid::new_v4(), "navigate");
+        rt.start_navigation(&task, vec![Waypoint::new(10.0, 0.0)])
+            .unwrap();
+        let mut alarms = ActiveAlarms::NONE;
+        alarms.raise(codes::BRAKE_ENGAGE_TIMEOUT);
+        rt.full_stop(&alarms);
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert!(rt.current_velocity().is_stopped());
+
+        alarms.raise(codes::INTERLOCK_ESTOP_INPUT);
+        rt.full_stop(&alarms);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+    }
+
     #[test]
     fn cancel_task_returns_to_idle() {
         let mut rt = make_runtime();
@@ -1562,7 +1722,7 @@ mod tests {
 
     #[test]
     fn envelope_does_not_delay_emergency_stop() {
-        // Even under an UNRESTRICTED envelope, a Critical BMS fault
+        // Even under an UNRESTRICTED envelope, an Emergency battery alarm
         // must snap the runtime into EmergencyStop without waiting on
         // any ramp. Regression guard for the envelope path: the alarm
         // short-circuit must not consult the envelope.

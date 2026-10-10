@@ -213,9 +213,11 @@ catalog! {
     INTERLOCK_BATTERY_STATE = Emergency, Power;
     /// A software E-Stop was requested and not yet cleared.
     ESTOP_REQUESTED = Emergency, SafetySensor;
-    /// The runtime latched a stop (E-Stop or a full-stop alarm) and waits for a clear command.
+    /// The runtime latched an emergency stop (an E-Stop or an Emergency alarm) and waits
+    /// for a person's reset.
     STOP_LATCHED = Emergency, System;
-    /// A hardware fault was reported; cleared only after inspection.
+    /// A Critical alarm or a reported hardware fault latched a fault. A reset does not
+    /// clear it; only a restart does.
     CRITICAL_FAULT = Critical, System;
     /// `SoC` failed to rise while charging.
     CHARGE_SOC_STAGNANT = Warning, Power;
