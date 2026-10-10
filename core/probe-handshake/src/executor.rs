@@ -336,6 +336,9 @@ pub struct Executor {
     charge: bool,
     contact: Contact,
     wind: Wind,
+    /// People took the robot over: once the charger lets it go, the run ends
+    /// with no drive out, whoever stopped the charge and however it ends.
+    handed_over: bool,
     /// What the caller asked for and the next cycle takes up.
     asked: Option<Ask>,
 }
@@ -372,6 +375,7 @@ impl Executor {
             charge: false,
             contact: Contact::Apart,
             wind: Wind::Running,
+            handed_over: false,
             asked: None,
         })
     }
@@ -390,9 +394,15 @@ impl Executor {
     /// Stops a charge early for people who took the robot over: as
     /// [`stop_charge`](Self::stop_charge), but the robot drives nowhere. It does
     /// not back out before the charger's contacts touch, and once the charger lets
-    /// it go it leaves the robot where it stands, for people to move.
+    /// it go it leaves the robot where it stands, for people to move. That holds
+    /// however the charge is ending already, stopped by someone else first or past
+    /// its disconnecting step, as long as the drive out has not been ordered.
     pub fn stop_charge_for_people(&mut self) {
-        if self.plan.direction.is_none() && self.asked.is_none() {
+        if self.plan.direction.is_some() || self.handed_over {
+            return;
+        }
+        self.handed_over = true;
+        if self.asked.is_none() {
             self.asked = Some(Ask::Stop { drive: false });
         }
     }
@@ -419,6 +429,7 @@ impl Executor {
     pub fn step(&mut self, inputs: &Inputs, events: &mut Vec<Event>) -> Outputs {
         let seen = self.see(inputs);
         self.watch_load(inputs, seen);
+        self.note_touch(inputs, seen);
         match self.asked.take() {
             Some(Ask::Stop { drive }) => self.take_stop(inputs, seen, drive, events),
             Some(Ask::MovedOff) => self.take_moved_off(inputs, seen, events),
@@ -456,6 +467,28 @@ impl Executor {
                 bits: 0,
                 link_up: false,
             },
+        }
+    }
+
+    /// Marks the charger's contacts touching the robot as soon as the robot, docked,
+    /// sees the charger's answer to its docking: from then on a stop or a failure
+    /// waits for the charger's release, even on the cycle that first sees the
+    /// answer, before the step closing the contactor has been entered.
+    fn note_touch(&mut self, inputs: &Inputs, seen: Seen) {
+        if self.contact != Contact::Apart || !seen.link_up {
+            return;
+        }
+        let State::Run { index, .. } = self.state else {
+            return;
+        };
+        let Some(connect) = self.plan.action_index(StepAction::ChargeConnect, None) else {
+            return;
+        };
+        if index + 1 == connect
+            && !self.driving(inputs)
+            && self.plan.steps[connect].matches(seen.bits)
+        {
+            self.contact = Contact::Touched;
         }
     }
 
@@ -679,7 +712,7 @@ impl Executor {
                 } else {
                     if ready
                         && action == StepAction::Undock
-                        && self.wind == (Wind::Stopped { drive: false })
+                        && (self.handed_over || self.wind == (Wind::Stopped { drive: false }))
                     {
                         // Released: the people who took the robot over move it.
                         return self.finish(Ok(()), events);
@@ -1034,10 +1067,10 @@ impl Executor {
     fn driving(&self, inputs: &Inputs) -> bool {
         match self.state {
             State::Retreat { .. } => self.away,
-            State::Run { index, .. } => {
+            State::Run { index, acted, .. } => {
                 match self.plan.step(index, self.branch).and_then(|s| s.action) {
                     Some(StepAction::Dock) => self.drive_progress(inputs) != Some(Progress::Done),
-                    Some(StepAction::Undock) => true,
+                    Some(StepAction::Undock) => acted,
                     _ => false,
                 }
             }
@@ -1056,12 +1089,13 @@ impl Executor {
         if inputs.emergency_stop && self.peer.is_some() {
             bits |= self.plan.roles.robot_error;
         }
-        let (step, action) = match self.state {
-            State::Run { index, .. } => (
+        let (step, action, acted) = match self.state {
+            State::Run { index, acted, .. } => (
                 Some(number(index)),
                 self.plan.step(index, self.branch).and_then(|s| s.action),
+                acted,
             ),
-            _ => (None, None),
+            _ => (None, None, false),
         };
         Outputs {
             peer: self.peer,
@@ -1076,9 +1110,11 @@ impl Executor {
             step,
             action,
             charge: self.charge,
+            // At the charger until the drive out is ordered, which waits for
+            // the charger's release, not merely until the undocking step begins.
             at_charger: self.contact != Contact::Apart
                 && self.state != State::Finished
-                && action != Some(StepAction::Undock),
+                && !(action == Some(StepAction::Undock) && acted),
         }
     }
 }

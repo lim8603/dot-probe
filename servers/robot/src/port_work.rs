@@ -258,18 +258,22 @@ impl PortWork {
         }))
     }
 
-    /// Stops the charge early, if this work charges and nobody stopped it yet. The
-    /// robot drives itself out for the fleet, and nowhere for people. See
-    /// [`Executor::stop_charge`].
+    /// Stops the charge early, if this work charges. The robot drives itself out for
+    /// the fleet, and nowhere for people. The first to stop it is who stopped it, as
+    /// reported; people taking the robot over later still keep it from driving out.
+    /// See [`Executor::stop_charge`].
     pub fn stop_charge(&mut self, by: ChargeStop) {
-        if let Some(watch) = &mut self.charge
-            && watch.stopped.is_none()
-        {
+        let Some(watch) = &mut self.charge else {
+            return;
+        };
+        let first = watch.stopped.is_none();
+        if first {
             watch.stopped = Some(by);
-            match by {
-                ChargeStop::Fleet | ChargeStop::Robot(_) => self.executor.stop_charge(),
-                ChargeStop::Person => self.executor.stop_charge_for_people(),
-            }
+        }
+        match by {
+            ChargeStop::Person => self.executor.stop_charge_for_people(),
+            ChargeStop::Fleet | ChargeStop::Robot(_) if first => self.executor.stop_charge(),
+            ChargeStop::Fleet | ChargeStop::Robot(_) => {}
         }
     }
 

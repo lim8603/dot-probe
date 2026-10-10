@@ -185,6 +185,8 @@ impl Bench {
         let next = match self.charger {
             Charger::Idle if lines & DOCKED != 0 => Charger::Ready,
             Charger::Ready if lines & CHG_REQ != 0 => Charger::Charging { since: self.now },
+            // Asked to let go before any power was asked for.
+            Charger::Ready if lines & COMPT != 0 && self.quirk != Quirk::Holds => Charger::Released,
             Charger::Ready if lines & DOCKED == 0 => Charger::Idle,
             Charger::Charging { .. } if self.quirk == Quirk::Deaf => self.charger,
             Charger::Charging { .. } if lines & CHG_REQ == 0 => Charger::Stopped,
@@ -534,4 +536,91 @@ fn a_run_either_moves_a_payload_or_charges() {
     let mut plan = charge_plan();
     plan.direction = Some(Direction::Receive);
     assert_eq!(plan.check(), Err(PlanError::WorkMismatch));
+}
+
+/// A stop on the very cycle that first sees the charger's contacts touch is a stop
+/// after the touch: no back-out, the release tail, the contactor never asked for.
+#[test]
+fn a_stop_on_the_cycle_the_contacts_touch_waits_for_the_release() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, |b| b.charger == Charger::Ready);
+    executor.stop_charge();
+    let out = bench.cycle(&mut executor);
+    assert!(out.at_charger, "held from the touch");
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
+    assert!(bench.finished().is_none());
+    let mut asked = false;
+    while bench.finished().is_none() && bench.now < LIMIT_MS {
+        asked |= bench.cycle(&mut executor).charge;
+    }
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(!asked, "no contactor for a charge that never began");
+    assert!(bench.seen.contains(&Charger::Released));
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+
+    // People taking the robot over then: released, and no drive out.
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, |b| b.charger == Charger::Ready);
+    executor.stop_charge_for_people();
+    assert!(bench.cycle(&mut executor).at_charger);
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(bench.seen.contains(&Charger::Released));
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
+}
+
+/// A protocol that waits for the release in its undocking step keeps the robot at
+/// the charger until the release comes, not from the moment the step begins.
+#[test]
+fn a_release_awaited_in_the_undocking_step_holds_the_robot_until_it_comes() {
+    let mut body = charger_body();
+    body.stages[5].action = Some(StageAction::Undock);
+    body.stages.pop();
+    let plan = plan_of(body, None).unwrap();
+
+    let mut executor = Executor::new(plan.clone(), 0).unwrap();
+    let mut bench = Bench::new();
+    bench.quirk = Quirk::Holds;
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge();
+    let out = bench.run_until(&mut executor, |b| b.lines & COMPT != 0);
+    assert_eq!(out.step, Some(5));
+    assert!(!bench.closed);
+    assert!(out.at_charger, "no release yet");
+    for _ in 0..50 {
+        assert!(bench.cycle(&mut executor).at_charger);
+    }
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
+
+    // Released: then it leaves.
+    let mut executor = Executor::new(plan, 0).unwrap();
+    let mut bench = Bench::new();
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge();
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+}
+
+/// People taking the robot over while a charge already ends, stopped by the fleet
+/// first or past its disconnecting step, still get it where it stands once released.
+#[test]
+fn people_taking_over_a_charge_already_ending_get_the_robot_where_it_stands() {
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, Bench::charging);
+    executor.stop_charge();
+    bench.cycle(&mut executor);
+    executor.stop_charge_for_people();
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(bench.seen.contains(&Charger::Released));
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
+
+    let (mut executor, mut bench) = start();
+    bench.run_until(&mut executor, |b| b.charger == Charger::Done);
+    executor.stop_charge_for_people();
+    bench.run(&mut executor);
+    assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+    assert!(bench.seen.contains(&Charger::Released));
+    assert_eq!(bench.drives, vec![DriveTo::Dock]);
 }

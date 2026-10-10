@@ -201,3 +201,20 @@ fn a_moment_off_the_dock_is_no_pull() {
     assert_eq!(run.result, Ok(()));
     assert!(!run.work.moved_off());
 }
+
+/// People taking the robot out of automatic after the fleet stopped the charge
+/// still get it where it stands; the fleet stays the one that stopped it.
+#[test]
+fn people_taking_over_after_the_fleet_stopped_the_charge_get_the_robot() {
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |r, work, powered| {
+        if powered == 10 {
+            work.stop_charge(ChargeStop::Fleet);
+            r.duty.mode = RobotModeState::Manual;
+        }
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.work.stopped(), Some(ChargeStop::Fleet));
+    assert_eq!(robot.legs.len(), 1, "in only: people move it out");
+    assert!(!robot.charge_closed);
+}
