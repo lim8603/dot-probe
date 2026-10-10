@@ -4786,6 +4786,32 @@ impl FleetCore {
         // graph are moved onto it, and the swap waits for them.
         dispatches.extend(self.park_for_swap(inputs));
 
+        let (allocations, mut signals) = self.allocate(inputs, &mut dispatches, unroutable);
+        self.pace_refused(&mut dispatches);
+        signals.extend(self.watch_software_updates());
+
+        TickDecision {
+            sim_time_ms: self.clock.sim_time_ms(),
+            allocations,
+            dispatches,
+            interrupts,
+            signals,
+            resumed,
+            released: std::mem::take(&mut self.forgotten),
+            inits,
+        }
+    }
+
+    /// Allocates this tick's work and turns it into dispatches, each with its
+    /// route; settles what is held back. Returns how many allocations were made
+    /// and the update-ready signals the dispatches raise. `unroutable` = drives
+    /// whose restored route found no way.
+    fn allocate(
+        &mut self,
+        inputs: &[RobotInput],
+        dispatches: &mut Vec<DispatchIntent>,
+        unroutable: Vec<(Uuid, PlanError)>,
+    ) -> (usize, Vec<UpdateReadySignal>) {
         // A mission already under way keeps its robot: the second leg of a
         // transport carries what the first leg picked up. Those tasks never
         // reach the scheduler — first-fit would hand them to whichever robot is
@@ -4801,8 +4827,9 @@ impl FleetCore {
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
 
+        let free_tasks = self.hold_back_unstarted(free_tasks);
         let context = AllocationContext {
-            tasks: self.hold_back_unstarted(free_tasks),
+            tasks: free_tasks.clone(),
             robots: self
                 .gather_robot_views(inputs)
                 .into_iter()
@@ -4815,23 +4842,17 @@ impl FleetCore {
             unroutable,
             ..HeldBack::default()
         };
-        let mut signals =
-            self.dispatch_allocations(&allocations, inputs, &mut dispatches, &mut held);
+        let mut signals = self.dispatch_allocations(&allocations, inputs, dispatches, &mut held);
+        signals.extend(self.offer_elsewhere(
+            &free_tasks,
+            inputs,
+            &mut allocations,
+            dispatches,
+            &mut held,
+        ));
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
         self.judge_held(&held, &planned);
-        self.pace_refused(&mut dispatches);
-        signals.extend(self.watch_software_updates());
-
-        TickDecision {
-            sim_time_ms: self.clock.sim_time_ms(),
-            allocations: allocations.len(),
-            dispatches,
-            interrupts,
-            signals,
-            resumed,
-            released: std::mem::take(&mut self.forgotten),
-            inits,
-        }
+        (allocations.len(), signals)
     }
 
     /// Build the update-ready signal for a dispatched `software-update` hold
@@ -6032,6 +6053,78 @@ impl FleetCore {
                 task_uuid: allocation.task_id,
                 spec,
             });
+        }
+        signals
+    }
+
+    /// Offers unbound work that no route reaches from the robot it was given to
+    /// the robots left, one at a time, until one reaches it or none is left.
+    ///
+    /// The scheduler does not plan routes, so it gives a task to the first robot
+    /// that can perform it. Without this a robot listed first that stands where
+    /// no route begins would take the same work every tick and never reach it,
+    /// while a robot that can stands idle. Work bound to a robot is not offered:
+    /// its payload is on that robot.
+    fn offer_elsewhere(
+        &mut self,
+        free: &[TaskView],
+        inputs: &[RobotInput],
+        allocations: &mut Vec<Allocation>,
+        dispatches: &mut Vec<DispatchIntent>,
+        held: &mut HeldBack,
+    ) -> Vec<UpdateReadySignal> {
+        let unreached =
+            |held: &HeldBack, task: Uuid| held.unroutable.iter().any(|(t, _)| *t == task);
+        // The robots each task was given and could not reach it from. Every
+        // other robot given work this tick is busy.
+        let mut tried: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        for allocation in allocations.iter() {
+            if free.iter().any(|v| v.task_id == allocation.task_id)
+                && unreached(held, allocation.task_id)
+            {
+                tried
+                    .entry(allocation.task_id)
+                    .or_default()
+                    .insert(allocation.robot_id);
+            }
+        }
+        let mut signals = Vec::new();
+        for view in free {
+            while unreached(held, view.task_id) {
+                let Some(tried_here) = tried.get(&view.task_id) else {
+                    break;
+                };
+                let busy: HashSet<Uuid> = allocations
+                    .iter()
+                    .filter(|a| {
+                        !tried
+                            .get(&a.task_id)
+                            .is_some_and(|r| r.contains(&a.robot_id))
+                    })
+                    .map(|a| a.robot_id)
+                    .collect();
+                let robots: Vec<RobotView> = self
+                    .gather_robot_views(inputs)
+                    .into_iter()
+                    .filter(|r| !busy.contains(&r.robot_id) && !tried_here.contains(&r.robot_id))
+                    .collect();
+                let context = AllocationContext {
+                    tasks: vec![view.clone()],
+                    robots,
+                };
+                let Some(allocation) = self.scheduler.allocate(&context).into_iter().next() else {
+                    break;
+                };
+                held.unroutable.retain(|(t, _)| *t != view.task_id);
+                signals.extend(self.dispatch_allocations(&[allocation], inputs, dispatches, held));
+                allocations.push(allocation);
+                if unreached(held, view.task_id) {
+                    tried
+                        .entry(view.task_id)
+                        .or_default()
+                        .insert(allocation.robot_id);
+                }
+            }
         }
         signals
     }
@@ -16935,5 +17028,125 @@ mod tests {
                 .any(|i| i.robot_id == robot && matches!(i.interrupt, Interrupt::Resume)),
             "no release of a hold the route still needs"
         );
+    }
+
+    /// Unbound work that the robot listed first cannot reach goes to one that
+    /// can, rather than waiting on the first for good; bound work keeps its
+    /// robot, and with no robot able to reach it the work waits under its alarm.
+    #[test]
+    fn unbound_work_the_first_robot_cannot_reach_goes_to_one_that_can() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MOVE-ROUTABLE",
+            OrderIntent::Move {
+                destination: "B".into(),
+                robot: None,
+            },
+        ));
+        let (stranded, reachable) = (Uuid::new_v4(), Uuid::new_v4());
+        let inputs = [
+            input(stranded, 100.0, 0.0, true),
+            input(reachable, 0.0, 0.0, true),
+        ];
+        let decision = core.begin_tick(&inputs);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert_eq!(decision.dispatches[0].robot_id, reachable);
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE),
+            "the work found a robot: nothing is held"
+        );
+
+        let decision = core.begin_tick(&[input(stranded, 100.0, 0.0, true)]);
+        assert!(decision.dispatches.is_empty(), "the other robot has it");
+    }
+
+    /// With no robot that reaches it, unbound work waits under the route alarm.
+    #[test]
+    fn unbound_work_no_robot_reaches_waits_under_its_alarm() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        nodes.push(node("J", 200.0, 0.0));
+        let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "MOVE-NOWHERE",
+            OrderIntent::Move {
+                destination: "B".into(),
+                robot: None,
+            },
+        ));
+        let inputs = [
+            input(Uuid::new_v4(), 100.0, 0.0, true),
+            input(Uuid::new_v4(), 200.0, 0.0, true),
+        ];
+        for _ in 0..2 {
+            assert!(core.begin_tick(&inputs).dispatches.is_empty());
+            core.finish_tick();
+        }
+        assert!(
+            core.active_alarms()
+                .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)
+        );
+    }
+
+    /// Two pieces of unbound work their first robots cannot reach do not both go
+    /// to the one robot that can: it takes one, and the other waits.
+    #[test]
+    fn a_robot_given_unreached_work_is_not_given_more_in_the_same_tick() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<_> = graph.nodes().cloned().collect();
+        nodes.push(node("I", 100.0, 0.0));
+        nodes.push(node("J", 200.0, 0.0));
+        let graph = RouteGraph::from_nodes_and_links(nodes, graph.links());
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, zones);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        for (id, to) in [("MOVE-1", "B"), ("MOVE-2", "M")] {
+            host.submit(HostOrder::from_intent(
+                id,
+                OrderIntent::Move {
+                    destination: to.into(),
+                    robot: None,
+                },
+            ));
+        }
+        let reachable = Uuid::new_v4();
+        let inputs = [
+            input(Uuid::new_v4(), 100.0, 0.0, true),
+            input(Uuid::new_v4(), 200.0, 0.0, true),
+            input(reachable, 0.0, 0.0, true),
+        ];
+        let decision = core.begin_tick(&inputs);
+        assert_eq!(decision.dispatches.len(), 1, "{:?}", decision.dispatches);
+        assert_eq!(decision.dispatches[0].robot_id, reachable);
     }
 }
