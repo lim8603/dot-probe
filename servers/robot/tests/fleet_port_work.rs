@@ -19,7 +19,7 @@ use probe_fleet_interface::equipment::{
 };
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_fleet_interface::{
-    FleetInterfacePort, HANDSHAKE, InitRobot, RobotStateUpdated, RobotTaskEvent,
+    FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated, RobotTaskEvent,
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
@@ -264,11 +264,22 @@ impl Linked {
         }
     }
 
-    /// Dispatches a `kind` task working at `step`, accepted.
+    /// Dispatches a `kind` task working at `step` until the robot takes it, as the
+    /// fleet offers refused work again: a robot still starting up refuses work as
+    /// `initializing`.
     fn work(&mut self, kind: &str, step: EquipmentStep) -> Uuid {
         let task = TaskSpec::new(Uuid::new_v4(), kind).with_equipment(step);
-        assert_eq!(self.fleet.dispatch(&task).unwrap(), AdapterAck::Accepted);
-        task.task_id
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match self.fleet.dispatch(&task).unwrap() {
+                AdapterAck::Accepted => return task.task_id,
+                AdapterAck::Rejected { reason } if reason == INITIALIZING => {
+                    assert!(Instant::now() <= deadline, "the robot never started up");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                other => panic!("the robot refused the work: {other:?}"),
+            }
+        }
     }
 
     /// Waits for task `task` to be done, and returns what the robot then reports.

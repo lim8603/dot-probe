@@ -2,12 +2,13 @@ use chrono::FixedOffset;
 use probe_fleet_interface::equipment::{DockPose, EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
 use probe_fleet_interface::{
-    CANCELLED, EMERGENCY_STOP, LAYOUT_MISMATCH, NO_HANDOVER, PATH_FAILED, PATH_REFUSED,
+    BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
+    PATH_FAILED, PATH_REFUSED,
 };
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_to_pb, pb};
 use probe_robot::alarm::codes;
 use probe_robot::types::Pose;
-use probe_robot::{ActiveAlarms, AlarmTable, RobotModeState, RobotRunState};
+use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState};
 use probe_runtime::control_thread::DutySample;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
@@ -52,6 +53,27 @@ fn duty() -> DutySample {
         localized: true,
         battery: Some(0.42),
         ..DutySample::START
+    }
+}
+
+/// A runtime ready for work: idle, automatic, no fault.
+fn idle_automatic() -> DutySample {
+    DutySample {
+        run: RobotRunState::Idle,
+        mode: RobotModeState::Automatic,
+        localized: true,
+        ..DutySample::START
+    }
+}
+
+/// Offers a dispatch to a robot whose runtime is ready for work with nothing raised.
+trait Offer {
+    fn offer(&mut self, msg: &pb::DispatchRequest) -> Dispatch;
+}
+
+impl Offer for Link {
+    fn offer(&mut self, msg: &pb::DispatchRequest) -> Dispatch {
+        self.take_dispatch(msg, &idle_automatic(), &ActiveAlarms::NONE)
     }
 }
 
@@ -187,7 +209,7 @@ fn task(n: u128) -> String {
 
 /// Takes `msg` up and returns the take.
 fn take(link: &mut Link, msg: &pb::DispatchRequest) -> Run {
-    match link.take_dispatch(msg) {
+    match link.offer(msg) {
         Dispatch::Take(job) => job.run,
         other => panic!("expected the task taken, got {other:?}"),
     }
@@ -480,10 +502,130 @@ fn work_waits_for_the_handover_of_this_boot() {
     let on = layout("f1", 2.0);
     let mut link = link();
     assert_eq!(
-        link.take_dispatch(&navigate(&task(1), MISSION, &[], &on.0)),
+        link.offer(&navigate(&task(1), MISSION, &[], &on.0)),
         Dispatch::Refuse(NO_HANDOVER.to_owned())
     );
     assert_eq!(state(&link).executing_task, "");
+}
+
+#[test]
+fn work_waits_for_the_robots_state_and_alarms_with_a_reason_for_each() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let mut lost = ActiveAlarms::NONE;
+    lost.raise(codes::LOCALIZATION_LOST);
+    let mut slowed = ActiveAlarms::NONE;
+    slowed.raise(codes::LOCALIZATION_DEGRADED);
+    slowed.raise(codes::BATTERY_SOC_WARNING);
+    let work = navigate(&task(1), MISSION, &["A", "B"], &on.0);
+
+    for (duty, alarms, reason) in [
+        (
+            DutySample {
+                run: RobotRunState::Initializing,
+                ..idle_automatic()
+            },
+            ActiveAlarms::NONE,
+            INITIALIZING,
+        ),
+        (
+            DutySample {
+                mode: RobotModeState::Manual,
+                ..idle_automatic()
+            },
+            ActiveAlarms::NONE,
+            NOT_AUTOMATIC,
+        ),
+        (
+            DutySample {
+                fault: RobotFaultState::EmergencyStop,
+                ..idle_automatic()
+            },
+            ActiveAlarms::NONE,
+            EMERGENCY_STOP,
+        ),
+        (
+            DutySample {
+                run: RobotRunState::Navigating,
+                ..idle_automatic()
+            },
+            ActiveAlarms::NONE,
+            BUSY,
+        ),
+        (idle_automatic(), lost, "alarm:LOCALIZATION_LOST"),
+    ] {
+        assert_eq!(
+            link.take_dispatch(&work, &duty, &alarms),
+            Dispatch::Refuse(reason.to_owned())
+        );
+        assert_eq!(state(&link).executing_task, "", "{reason}: nothing taken");
+    }
+    assert!(
+        matches!(
+            link.take_dispatch(&work, &idle_automatic(), &slowed),
+            Dispatch::Take(_)
+        ),
+        "caution and warning let work in"
+    );
+}
+
+#[test]
+fn the_links_own_reasons_come_before_the_robots_state() {
+    let on = layout("f1", 2.0);
+    let starting = DutySample {
+        run: RobotRunState::Initializing,
+        ..idle_automatic()
+    };
+    assert_eq!(
+        link().take_dispatch(
+            &navigate(&task(1), MISSION, &["A", "B"], &on.0),
+            &starting,
+            &ActiveAlarms::NONE
+        ),
+        Dispatch::Refuse(NO_HANDOVER.to_owned())
+    );
+}
+
+#[test]
+fn work_at_a_port_with_no_route_waits_for_the_robot_as_a_drive_does() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let at_the_port = pb::DispatchRequest {
+        route: Vec::new(),
+        ..pick(&task(1), Some(rf_protocol()), &on.0)
+    };
+    let starting = DutySample {
+        run: RobotRunState::Initializing,
+        ..idle_automatic()
+    };
+    assert_eq!(
+        link.take_dispatch(&at_the_port, &starting, &ActiveAlarms::NONE),
+        Dispatch::Refuse(INITIALIZING.to_owned()),
+        "the docking drive needs the runtime too"
+    );
+    let Dispatch::Take(job) = link.offer(&at_the_port) else {
+        panic!("taken once started");
+    };
+    assert!(job.path.is_empty() && job.equipment.is_some());
+}
+
+#[test]
+fn a_copy_of_the_task_held_is_answered_whatever_the_robot_is_doing() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let work = navigate(&task(1), MISSION, &["A", "B"], &on.0);
+    take(&mut link, &work);
+    let mut lost = ActiveAlarms::NONE;
+    lost.raise(codes::LOCALIZATION_LOST);
+    let driving = DutySample {
+        run: RobotRunState::Navigating,
+        ..idle_automatic()
+    };
+    assert_eq!(
+        link.take_dispatch(&work, &driving, &lost),
+        Dispatch::Held,
+        "the fleet's late copy is not new work"
+    );
 }
 
 #[test]
@@ -494,7 +636,7 @@ fn a_task_is_read_on_the_layout_switched_on_and_taken_once() {
 
     for (route, layout) in [(&["A", "B"][..], &other.0), (&["A", "Z"][..], &on.0)] {
         assert_eq!(
-            link.take_dispatch(&navigate(&task(1), MISSION, route, layout)),
+            link.offer(&navigate(&task(1), MISSION, route, layout)),
             Dispatch::Refuse(LAYOUT_MISMATCH.to_owned()),
             "{route:?}"
         );
@@ -504,13 +646,12 @@ fn a_task_is_read_on_the_layout_switched_on_and_taken_once() {
         ..navigate(&task(1), MISSION, &["A"], &on.0)
     };
     assert_eq!(
-        link.take_dispatch(&unplanned),
+        link.offer(&unplanned),
         Dispatch::Refuse(LAYOUT_MISMATCH.to_owned()),
         "a path planned on no layout"
     );
 
-    let Dispatch::Take(job) = link.take_dispatch(&navigate(&task(1), MISSION, &["A", "B"], &on.0))
-    else {
+    let Dispatch::Take(job) = link.offer(&navigate(&task(1), MISSION, &["A", "B"], &on.0)) else {
         panic!("the task is taken");
     };
     assert_eq!(job.task_id, Uuid::from_u128(1));
@@ -530,13 +671,13 @@ fn a_task_is_read_on_the_layout_switched_on_and_taken_once() {
     );
 
     assert_eq!(
-        link.take_dispatch(&navigate(&task(1), MISSION, &["A", "B"], &on.0)),
+        link.offer(&navigate(&task(1), MISSION, &["A", "B"], &on.0)),
         Dispatch::Held,
         "a copy is answered, not taken again"
     );
     assert!(matches!(
-        link.take_dispatch(&navigate(&task(2), MISSION, &["B"], &on.0)),
-        Dispatch::Refuse(reason) if reason.starts_with("busy")
+        link.offer(&navigate(&task(2), MISSION, &["B"], &on.0)),
+        Dispatch::Refuse(reason) if reason == BUSY
     ));
 }
 
@@ -551,7 +692,7 @@ fn a_completed_task_joins_its_missions_finished_ones() {
     assert_eq!(after.executing_mission, MISSION, "kept for its next task");
     assert_eq!(after.completed_tasks, [task(1)]);
     assert_eq!(
-        link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0)),
+        link.offer(&navigate(&task(1), MISSION, &["B"], &on.0)),
         Dispatch::Held,
         "a finished task offered again"
     );
@@ -560,7 +701,7 @@ fn a_completed_task_joins_its_missions_finished_ones() {
     assert_eq!(state(&link).completed_tasks, [task(1)]);
     link.completed(two);
     let other_mission = "00000000-0000-0000-0000-00000000bbbb";
-    link.take_dispatch(&navigate(&task(3), other_mission, &["B"], &on.0));
+    link.offer(&navigate(&task(3), other_mission, &["B"], &on.0));
     assert!(
         state(&link).completed_tasks.is_empty(),
         "a new mission starts over"
@@ -640,8 +781,7 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
         ),
     ] {
         let mut link = ready(&on);
-        let Dispatch::Take(job) = link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0))
-        else {
+        let Dispatch::Take(job) = link.offer(&navigate(&task(1), MISSION, &["B"], &on.0)) else {
             panic!("taken");
         };
         let (events_tx, events) = tokio::sync::broadcast::channel(8);
@@ -685,7 +825,7 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
 fn interrupts_cancel_stop_and_hold() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
-    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    link.offer(&navigate(&task(1), MISSION, &["B"], &on.0));
 
     let orders = link
         .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(9)))
@@ -703,7 +843,7 @@ fn interrupts_cancel_stop_and_hold() {
     let ended = orders.ended.unwrap();
     assert_eq!((ended.error.as_str(), ended.attempt), (CANCELLED, 2));
 
-    link.take_dispatch(&navigate(&task(2), MISSION, &["A"], &on.0));
+    link.offer(&navigate(&task(2), MISSION, &["A"], &on.0));
     let orders = link
         .take_interrupt(&interrupt(pb::InterruptKind::EmergencyStop, ""))
         .unwrap();
@@ -745,7 +885,7 @@ fn a_handover_brings_the_fleets_stop_hold_and_word_on_the_task_held() {
         [RobotOrder::EmergencyStop, RobotOrder::Hold(true)]
     );
 
-    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    link.offer(&navigate(&task(1), MISSION, &["B"], &on.0));
     // Each from a fleet run of its own: a copy of one taken sets no hold.
     let verdict = |epoch: &str, action: pb::ReclaimAction| pb::InitRobot {
         reclaim: vec![pb::ReclaimVerdict {
@@ -779,7 +919,7 @@ fn a_late_copy_of_the_handover_taken_leaves_the_hold_to_pause_and_resume() {
 
     let orders = taken(link.take_init(&this_boot()));
     assert!(orders.robot.is_empty(), "the pause stands: {orders:?}");
-    link.take_dispatch(&navigate(&task(1), MISSION, &["B"], &on.0));
+    link.offer(&navigate(&task(1), MISSION, &["B"], &on.0));
     let orders = taken(link.take_init(&pb::InitRobot {
         reclaim: vec![pb::ReclaimVerdict {
             task_id: task(1),
@@ -857,7 +997,7 @@ fn an_emergency_stop_ends_a_task_in_its_handshake() {
     assert_eq!(orders.ended.unwrap().error, EMERGENCY_STOP);
 
     // The handshake left running ends later; the next task is not taken for it.
-    link.take_dispatch(&navigate(&task(2), MISSION, &["A"], &on.0));
+    link.offer(&navigate(&task(2), MISSION, &["A"], &on.0));
     link.end_handshake(one);
     assert!(
         link.take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(2)))
@@ -870,18 +1010,18 @@ fn equipment_work_needs_the_robots_own_handshake_and_pio() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
     assert!(matches!(
-        link.take_dispatch(&pick(&task(1), None, &on.0)),
+        link.offer(&pick(&task(1), None, &on.0)),
         Dispatch::Refuse(reason) if reason.contains("none for the robot to run")
     ));
     assert!(matches!(
-        link.take_dispatch(&pb::DispatchRequest {
+        link.offer(&pb::DispatchRequest {
             equipment: None,
             ..pick(&task(1), None, &on.0)
         }),
         Dispatch::Refuse(reason) if reason.contains("no equipment step")
     ));
     assert!(matches!(
-        link.take_dispatch(&pb::DispatchRequest {
+        link.offer(&pb::DispatchRequest {
             task_type: "charge".into(),
             ..navigate(&task(1), MISSION, &["B"], &on.0)
         }),
@@ -895,12 +1035,11 @@ fn equipment_work_needs_the_robots_own_handshake_and_pio() {
     }));
     without_pio.receive_layout(&on.0, &on.1).unwrap();
     assert!(matches!(
-        without_pio.take_dispatch(&pick(&task(1), Some(rf_protocol()), &on.0)),
+        without_pio.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
         Dispatch::Refuse(reason) if reason.contains("needs pio_rf")
     ));
 
-    let Dispatch::Take(job) = link.take_dispatch(&pick(&task(1), Some(rf_protocol()), &on.0))
-    else {
+    let Dispatch::Take(job) = link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)) else {
         panic!("a robot with an RF module takes it");
     };
     assert_eq!(job.equipment.unwrap().port, "A1");

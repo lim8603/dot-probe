@@ -324,7 +324,9 @@ impl Seat {
             tracing::warn!("fleet link: unreadable dispatch");
             return;
         };
-        let answer = self.link().take_dispatch(&msg);
+        let duty = *self.feed.duty.borrow();
+        let alarms = *self.feed.alarms.borrow();
+        let answer = self.link().take_dispatch(&msg, &duty, &alarms);
         let (accepted, reason) = match &answer {
             Dispatch::Held | Dispatch::Take(_) => (true, String::new()),
             Dispatch::Refuse(reason) => {

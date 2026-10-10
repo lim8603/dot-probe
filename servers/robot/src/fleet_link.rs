@@ -20,6 +20,11 @@
 //!
 //! A robot whose boot has no handover yet takes no work: a fleet that never
 //! hands over cannot have told it its layout, its emergency stop or its hold.
+//! Past the link's own reasons, the robot's state and raised alarms decide at the
+//! moment the work arrives ([`probe_robot::admission`]): still starting up, not
+//! automatic, a fault, other work or an alarm that refuses work each refuse it
+//! with a reason, and the fleet offers it again. The fleet filters by the same
+//! rule, but from a report that may be a moment old. See ADR-079 Amendment 8.
 //! Work is taken one task at a time. The robot reads the task's route on the
 //! layout switched on and refuses one planned on another layout, on none, or
 //! through a node it lacks (ADR-087). It moves a payload only through its own
@@ -43,13 +48,17 @@ use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
 use probe_fleet_interface::handover::{BundleNotice, ReclaimAction, SyncOrder, SyncScope};
 use probe_fleet_interface::types::capability;
-use probe_fleet_interface::{CANCELLED, EMERGENCY_STOP, LAYOUT_MISMATCH, NO_HANDOVER};
+use probe_fleet_interface::{
+    BUSY, CANCELLED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER,
+    NOT_AUTOMATIC, alarm_refusal,
+};
 use probe_fleet_interface_conduit::{
     CONTRACT_VERSION, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb,
     sync_from_pb,
 };
+use probe_robot::admission::{self, Refusal};
 use probe_robot::types::{Pose, Waypoint};
-use probe_robot::{ActiveAlarms, AlarmGrade, AlarmTable, RobotModeState};
+use probe_robot::{ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState};
 use probe_runtime::control_thread::DutySample;
 use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef};
 use uuid::Uuid;
@@ -154,6 +163,18 @@ pub enum Dispatch {
     Take(Box<Job>),
     /// Refused, with why.
     Refuse(String),
+}
+
+/// The reason on the wire for a refusal of new work.
+fn refusal_reason(refusal: Refusal) -> String {
+    match refusal {
+        Refusal::Initializing => INITIALIZING.to_owned(),
+        Refusal::NotAutomatic(_) => NOT_AUTOMATIC.to_owned(),
+        Refusal::Fault(RobotFaultState::EmergencyStop) => EMERGENCY_STOP.to_owned(),
+        Refusal::Fault(_) => FAULT.to_owned(),
+        Refusal::Busy(_) => BUSY.to_owned(),
+        Refusal::Alarm(code) => alarm_refusal(code.name()),
+    }
 }
 
 /// The robot's live execution frontier (ADR-051): the task and mission it is on
@@ -396,12 +417,22 @@ impl Link {
         self.layouts.settle(!self.frontier.task.is_empty())
     }
 
-    /// Answers a dispatch. See the module documentation.
-    pub fn take_dispatch(&mut self, msg: &pb::DispatchRequest) -> Dispatch {
+    /// Answers a dispatch, with the robot's runtime in `duty` and `alarms` raised.
+    /// See the module documentation.
+    pub fn take_dispatch(
+        &mut self,
+        msg: &pb::DispatchRequest,
+        duty: &DutySample,
+        alarms: &ActiveAlarms,
+    ) -> Dispatch {
         if self.frontier.holds(&msg.task_id, &msg.mission_id) {
             return Dispatch::Held;
         }
-        match self.job(msg) {
+        let admitted = || {
+            admission::admit_work(duty.run, duty.mode, duty.fault, alarms, &self.table)
+                .map_err(refusal_reason)
+        };
+        match self.job(msg).and_then(|job| admitted().map(|()| job)) {
             Ok(mut job) => {
                 self.frontier
                     .take(msg.task_id.clone(), msg.mission_id.clone());
@@ -418,7 +449,7 @@ impl Link {
         let task_id =
             Uuid::parse_str(&msg.task_id).map_err(|e| format!("task_id `{}`: {e}", msg.task_id))?;
         if !self.frontier.task.is_empty() {
-            return Err(format!("busy with task {}", self.frontier.task));
+            return Err(BUSY.to_owned());
         }
         if self.handover_boot.as_deref() != Some(self.boot.id.to_string().as_str()) {
             return Err(NO_HANDOVER.to_owned());

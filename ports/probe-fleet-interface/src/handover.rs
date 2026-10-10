@@ -14,6 +14,32 @@ pub const LAYOUT_MISMATCH: &str = "layout_mismatch";
 /// boot (ADR-088).
 pub const NO_HANDOVER: &str = "no_handover";
 
+/// The reason a robot refuses a dispatch while it is still starting up, before it
+/// has found its first pose. The reasons a robot's state and alarms give follow
+/// this one, in the order the robot checks them; the fleet keeps the order open and
+/// offers the task again. See ADR-079 Amendment 8.
+pub const INITIALIZING: &str = "initializing";
+
+/// The reason a robot refuses a dispatch while it is not under automatic control.
+pub const NOT_AUTOMATIC: &str = "not_automatic";
+
+/// The reason a robot refuses a dispatch while its fault axis reports a fault.
+/// Under an emergency stop it gives [`EMERGENCY_STOP`] instead.
+pub const FAULT: &str = "fault";
+
+/// The reason a robot refuses a dispatch while it is carrying out other work.
+pub const BUSY: &str = "busy";
+
+/// The start of the reason a robot gives when a raised alarm refuses new work: the
+/// alarm's code follows, as in `alarm:LOCALIZATION_LOST`.
+pub const ALARM_REFUSAL_PREFIX: &str = "alarm:";
+
+/// The reason a robot gives when its alarm `code` refuses new work.
+#[must_use]
+pub fn alarm_refusal(code: &str) -> String {
+    format!("{ALARM_REFUSAL_PREFIX}{code}")
+}
+
 /// A task's ending: the robot's runtime did not take its route up.
 pub const PATH_REFUSED: &str = "path_refused";
 
@@ -27,7 +53,8 @@ pub const PATH_DROPPED: &str = "path_dropped";
 /// A task's ending: the robot stopped it on the fleet's cancel.
 pub const CANCELLED: &str = "cancelled";
 
-/// A task's ending: an emergency stop ended it.
+/// A task's ending: an emergency stop ended it. Also the reason a robot refuses
+/// a dispatch while it stands under an emergency stop.
 pub const EMERGENCY_STOP: &str = "emergency_stop";
 
 /// A task's ending: its handshake with the equipment failed. The failure

@@ -70,10 +70,7 @@ fn a_frame_is_new_when_what_the_robot_does_changes_not_where_it_stands() {
 
 /// Starts a plaintext MQTT broker on a free loopback port and returns the port.
 fn broker() -> u16 {
-    let port = {
-        let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        sock.local_addr().unwrap().port()
-    };
+    let port = probe_fleet_interface_conduit::test_port::loopback_test_port();
     let server = rumqttd::ServerSettings {
         name: "v4".to_owned(),
         listen: format!("127.0.0.1:{port}").parse().unwrap(),
@@ -118,12 +115,24 @@ fn await_state(
     wanted: impl Fn(&RobotStateUpdated) -> bool,
 ) -> RobotStateUpdated {
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut frames = 0;
+    let mut last = None;
     loop {
-        assert!(Instant::now() <= deadline, "no state {what} arrived");
-        if let Ok(state) = states.recv_timeout(Duration::from_millis(200))
-            && wanted(&state)
-        {
-            return state;
+        assert!(
+            Instant::now() <= deadline,
+            "no state {what} arrived; {frames} frames, the last {last:?}"
+        );
+        if let Ok(state) = states.recv_timeout(Duration::from_millis(200)) {
+            if wanted(&state) {
+                return state;
+            }
+            frames += 1;
+            last = Some((
+                state.x,
+                state.run_state,
+                state.executing_task,
+                state.completed_tasks.clone(),
+            ));
         }
     }
 }
@@ -170,6 +179,38 @@ fn robot_on(
     on: Option<&(BundleNotice, Vec<u8>)>,
     port: u16,
 ) -> RobotProcess {
+    let process = robot_starting(runtime, robot_id, on, port);
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    process
+}
+
+/// Waits until the robot's runtime has started up. The wire says no more than
+/// that the robot is localized, which it reports before the runtime is idle, so a
+/// test that dispatches at once reads the runtime itself.
+fn started(runtime: &tokio::runtime::Runtime, process: &RobotProcess) {
+    let mut duty = process.async_handle.duty_rx.clone();
+    runtime
+        .block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                duty.wait_for(|d| d.run == probe_robot::RobotRunState::Idle),
+            )
+            .await
+        })
+        .expect("the runtime started up")
+        .unwrap();
+}
+
+/// As [`robot_on`], with the runtime not yet told to initialize: still starting
+/// up.
+fn robot_starting(
+    runtime: &tokio::runtime::Runtime,
+    robot_id: Uuid,
+    on: Option<&(BundleNotice, Vec<u8>)>,
+    port: u16,
+) -> RobotProcess {
     let _inside = runtime.enter();
     let mut caps = Capabilities::new();
     caps.add(capability::NAVIGATION);
@@ -183,9 +224,6 @@ fn robot_on(
         Box::new(StubNavigation::new()),
         Box::new(StubPerception::new()),
     );
-    runtime
-        .block_on(process.send_command(ControlCommand::Initialize))
-        .unwrap();
 
     let boot = Boot {
         id: Uuid::new_v4(),
@@ -262,6 +300,7 @@ fn a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way() {
         map: on.0.map.clone(),
         hash: on.0.hash.clone(),
     };
+    started(&runtime, &process);
 
     let near = TaskSpec::new(Uuid::new_v4(), "navigate")
         .with_route(vec!["A".into(), "B".into()], planned.clone());
@@ -305,6 +344,50 @@ fn a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way() {
         None,
         "the runtime dropped the path"
     );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// A robot whose runtime is still starting up refuses a dispatch, naming why,
+/// rather than taking it and failing it at once; once started it takes the same
+/// work.
+#[test]
+fn a_robot_still_starting_up_refuses_work_until_it_has_started() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let process = robot_starting(&runtime, robot_id, Some(&on), port);
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    let near = TaskSpec::new(Uuid::new_v4(), "navigate").with_route(
+        vec!["A".into(), "B".into()],
+        LayoutRef {
+            map: on.0.map.clone(),
+            hash: on.0.hash.clone(),
+        },
+    );
+    assert_eq!(
+        fleet.dispatch(&near).unwrap(),
+        AdapterAck::Rejected {
+            reason: probe_fleet_interface::INITIALIZING.to_owned()
+        }
+    );
+
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    assert_eq!(fleet.dispatch(&near).unwrap(), AdapterAck::Accepted);
+    await_state(&states, "with the task done", |s| {
+        s.completed_tasks.contains(&near.task_id)
+    });
     runtime.block_on(process.shutdown()).unwrap();
 }
 

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 use probe_fleet_interface::{
-    FleetInterfacePort, InitRobot, NO_HANDOVER, RobotFaultState, RobotStateUpdated,
+    FleetInterfacePort, INITIALIZING, InitRobot, NO_HANDOVER, RobotFaultState, RobotStateUpdated,
 };
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, MqttConduitAdapter};
 use uuid::Uuid;
@@ -93,6 +93,22 @@ fn await_state(
     }
 }
 
+/// Dispatches `task` until the robot takes it, as the fleet offers refused work
+/// again: a robot still starting up refuses work as `initializing`.
+fn dispatch_once_started(fleet: &mut MqttConduitAdapter, task: &TaskSpec) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match fleet.dispatch(task).unwrap() {
+            AdapterAck::Accepted => return,
+            AdapterAck::Rejected { reason } if reason == INITIALIZING => {
+                assert!(Instant::now() <= deadline, "the robot never started up");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => panic!("the robot refused the work: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
     let port = broker();
@@ -164,9 +180,10 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
         s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
     });
 
-    // A task that starts where the robot stands is done at once.
+    // A task that starts where the robot stands is done at once, once the robot
+    // has started up.
     let here = TaskSpec::new(Uuid::new_v4(), "navigate");
-    assert_eq!(fleet.dispatch(&here).unwrap(), AdapterAck::Accepted);
+    dispatch_once_started(&mut fleet, &here);
     let done = await_state(&states, &mut robot, "with the task done", |s| {
         s.completed_tasks.contains(&here.task_id)
     });

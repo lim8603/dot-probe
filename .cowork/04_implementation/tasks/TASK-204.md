@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#274)** — Master 「권고대로, 구현순서도 TASK로 등록해서 진행」 · 결정 = ADR-079 Amendment 8(정본) · S1 Done · 다음 = S2 |
+| 상태 | **In Progress (#274)** — Master 「권고대로, 구현순서도 TASK로 등록해서 진행」 · 결정 = ADR-079 Amendment 8(정본) · S1 · S2 Done · 다음 = S3 |
 | 담당 | Forge + Sage · 로봇 쪽 검토 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 |
@@ -114,7 +114,9 @@ flowchart TD
 - `can_dispatch` 가 이 함수를 부른다.
 - 시험: 세 축 조합 전부 × 등급별 알람 하나씩 · 덮어쓰기 방향 제한 · 사유 순서.
 
-### S2. 로봇 관제 링크가 판정을 쓴다
+### S2. 로봇 관제 링크가 판정을 쓴다 — ✅ Done (#274 · 게이트 대기)
+- 결과: `Link::take_dispatch(msg, duty, alarms)` = 사본(Held) → 링크 사유(작업 · 인계 · 설비 · 레이아웃) → `admit_work` 순. 사유 상수(`probe-fleet-interface`) = `initializing` · `not_automatic` · `emergency_stop`(종료 사유와 같은 문자열 · 문서에 두 뜻) · `fault` · `busy`(링크의 「busy with task …」 문장도 이것으로) · `alarm:<코드>`(`alarm_refusal`). MQTT 좌석은 듀티 · 알람 채널의 최신값을 넘긴다 — #273 미커밋 고침(초기화만 · 경로 있는 태스크만)을 대체. 시험 = 링크 단위 넷(사유별 · 링크 사유 먼저 · 경로 없는 받기 · 사본은 판정 없이) + MQTT 통합(초기화 중 거절 → 시작 뒤 받음) · robot-serve 통합 둘은 `initializing` 이면 다시 보냄(관제 F1 처럼). 변이 4/4.
+- 남김: 설비 사유(`equipment.protocol: …` 등)는 아직 문장이다 — 콘솔 번역이 필요해지는 S4 에서 코드로.
 - `fleet_link` 의 디스패치 수락에서 판정 함수를 부른다 — #273 미커밋 고침(초기화만 거절)을 대체한다. 설비 작업도 포함(G3).
 - 거절 사유 상수를 `probe-fleet-interface` 에(D8-4).
 - 시험: MQTT 시험 — 초기화 중 · 수동 모드 · 비상정지 중 · Danger 알람 중 디스패치 = 거절 · 사유 / 풀리면 관제 재전송으로 받음(F1 왕복). 설비 작업이 초기화 중 거절되는 시험.
