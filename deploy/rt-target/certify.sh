@@ -42,6 +42,7 @@ REPO=$(cd "$HERE/../.." && pwd)
 source "$HERE/load.sh"
 ROBOT_SERVE=${ROBOT_SERVE:-/data/build/target/release/robot-serve}
 CERTIFY_MODEL=${CERTIFY_MODEL:-$REPO/servers/robot/models/virtual_safety_fields.toml}
+[[ $(load_seconds "$DUR") =~ ^[0-9]+$ ]] || { echo "phase length $DUR: whole seconds, minutes or hours (150s, 10m)" >&2; exit 1; }
 [[ -x $ROBOT_SERVE ]] || { echo "no drive server at $ROBOT_SERVE (set ROBOT_SERVE)" >&2; exit 1; }
 [[ -f $CERTIFY_MODEL ]] || { echo "no model at $CERTIFY_MODEL" >&2; exit 1; }
 mkdir -p "$OUT"
