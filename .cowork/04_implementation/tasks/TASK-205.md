@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#277)** — S1 Done(`0c38630f`) · S2 Done(#277) · 다음 = S3(Pulse merge 뒤) · Master 「권고대로」 · 결정 = [ADR-035 Amendment 2](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)(정본) |
+| 상태 | **In Progress (#277)** — S1 Done(`0c38630f`) · S2 Done(#277) · S3a Done(#277) · 다음 = S3b + S4(짐 기억 원장 · 사람 정리 · 재시작 복원) · Master 「권고대로」 · 결정 = [ADR-035 Amendment 2](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)(정본) |
 | 담당 | Forge + Sage · 로봇 쪽 검토 = Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-007 |
@@ -30,7 +30,9 @@
 - 접수: 첫 짐 다루기가 놓기인데 지정이 없으면 새 거절 사유(proto · 원장 · 콘솔 로캘 셋). 지정 로봇이 짐 기억이 없으면? → 접수는 받고 실행 때 S3 불일치 규칙(감지가 있으면 그대로 · 없으면 대기 + 알람) — 착수 때 대조해 확정.
 - order-sim 이 칸을 채울 수 있게 · `interface_contract.md` §3.
 
-### S3. 기억 ↔ 감지 불일치 (A2-5 · TASK-203 S2 짐 항목)
+### S3. 기억 ↔ 감지 불일치 (A2-5 · TASK-203 S2 짐 항목) — S3a ✅ (#277 `71c648c4`) · S3b 는 S4 와 한 조각으로
+- **S3a 결과**: `readiness::judge_payload(expected, sensed)` · 사유 `payload_mismatch`(인계 `not_ready`) · 알람 `robot_payload_mismatch`(Warning · `variant` = `unexpected` 관제가 모르는 짐 / `missing` 기억한 짐이 없음 · 로캘 셋 · 둘이 맞으면 스스로 해제). 기대값 = 기억(`laden`) ∨ 로봇에 지정된 시작 전 미션이 놓기로 시작(상위가 짐이 있다고 말함 — 「감지가 있으면 그대로」). 판정하지 않음 = 센서 보고 없음(기억만) · 단계 수행 중(`reported_task`) · 보류 · 진행 중 미션(단계 사이에 센서가 진행을 앞질러 읽는다 — 그 일의 증거가 답한다 · ADR-085). 〔발견 · 고침〕 **지정된 일은 투입 판정을 보지 않았다**(`allocate_pinned` — 계약 판 · 레이아웃 · 시계로 「새 일 불가」인 로봇도 지정 주문은 받음 · 짐 든 로봇은 지정 주문만 받으므로 S3 가 효과를 내려면 필수) → 시작 전 미션은 지정이어도 기다린다 · 예외 = 진행 중 미션(가진 일은 계속) · 소프트웨어 업데이트(계약 판이 다른 로봇을 고치는 길). 시험 일곱(관제 여섯 · 판정 하나) · 변이 N1 – N6 모두 잡힘(N6 은 처음에 놓쳐 시험 추가).
+- **S3b(S4 와 함께)**: 사람이 정리하는 조작 = 관제 REST(짐 있음 / 없음 확인) + 감사 — 선례 = 비상정지 걸쇠 원장 표(`ledger.estop_latch` · 덧붙이기만 · 누가 · 마지막 행을 재시작이 읽음). 같은 표가 S4 복원의 원천이 된다(주문 원장의 「로봇 위」만으로는 사람이 정리한 뒤의 재시작이 옛 기억을 되살린다). 감지 능력이 없는 로봇의 기억을 비우는 길도 이것뿐. 화면 칸 = 디자인 요청 대상.
 - `readiness` 에 짐 사유: 기억 없음 · 감지 있음 / 기억 있음 · 감지 없음 → 투입 불가 + 알람(로캘 셋). 감지 능력(`payload_presence_detection`)이 없는 로봇은 기억만.
 - 사람이 정리하는 조작: 관제 REST(감사 기록) — 기존 예외 대기 정리 관용구. 화면 칸은 그다음(디자인 필요 여부 대조).
 
