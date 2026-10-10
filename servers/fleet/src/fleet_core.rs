@@ -740,6 +740,13 @@ pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 /// See ADR-035 Amendment 2.
 pub const CHARGE_HELD_LADEN_CODE: &str = "robot_charge_held_laden";
 
+/// A robot's load sensor reads the opposite of the payload the fleet expects
+/// aboard it, while it has no work under way: a payload the fleet does not know
+/// of (`unexpected`), or none where it remembers one (`missing`). It is given no
+/// new work, pinned or not, and clears once the two agree. See ADR-035
+/// Amendment 2.
+pub const PAYLOAD_MISMATCH_CODE: &str = "robot_payload_mismatch";
+
 /// The charge (0.0–1.0) at which [`CHARGE_HELD_LADEN_CODE`] becomes a `Danger`:
 /// where a robot by default starts driving at half speed for its battery.
 pub const CHARGE_HELD_DANGER_SOC: f64 = 0.15;
@@ -4565,15 +4572,46 @@ impl FleetCore {
         self.readiness = inputs
             .iter()
             .map(|input| {
-                let judged = crate::readiness::judge(
+                let mut judged = crate::readiness::judge(
                     &input.handover,
                     &input.capabilities,
                     layout.as_ref(),
                     tolerance,
                 );
+                judged.unready.extend(crate::readiness::judge_payload(
+                    self.expected_payload(input),
+                    input.reported_load,
+                ));
                 (input.robot_id, judged)
             })
             .collect();
+    }
+
+    /// Whether the fleet expects a payload aboard `input`'s robot, to read its
+    /// load sensor against; `None` while it has work under way, where the two
+    /// part for a moment by design and the work's own evidence speaks (ADR-085).
+    ///
+    /// A finished order left it carrying, or an order pinned to it waits to
+    /// start with a drop: its upstream says the payload is aboard.
+    fn expected_payload(&self, input: &RobotInput) -> Option<bool> {
+        let robot = input.robot_id;
+        if input.reported_task.is_some() || self.held.values().any(|h| h.robot == robot) {
+            return None;
+        }
+        let mut drop_first = false;
+        for mission in &self.missions {
+            if mission.state().is_terminal()
+                || self.mission_robot.get(&mission.id()) != Some(&robot)
+            {
+                continue;
+            }
+            if Self::under_way(mission) {
+                return None;
+            }
+            drop_first |= crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                == PayloadJudgement::Present;
+        }
+        Some(self.laden.contains(&robot) || drop_first)
     }
 
     /// Whether this tick's judgement lets the fleet give `robot` new work.
@@ -4656,6 +4694,25 @@ impl FleetCore {
                 )]))
             });
             self.stand_alarm(CAPABILITY_MISSING_CODE, &source, alarm);
+
+            let expected = readiness.unready.iter().find_map(|u| match u {
+                Unready::Payload { expected } => Some(*expected),
+                _ => None,
+            });
+            let alarm = expected.map(|expected| {
+                Alarm::new(
+                    PAYLOAD_MISMATCH_CODE,
+                    AlarmGrade::Warning,
+                    "the robot's load sensor disagrees with the payload the fleet expects                      aboard — it is given no new work until a person settles it",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([(
+                    "variant",
+                    if expected { "missing" } else { "unexpected" }.to_owned(),
+                )]))
+            });
+            self.stand_alarm(PAYLOAD_MISMATCH_CODE, &source, alarm);
         }
     }
 
@@ -8295,6 +8352,30 @@ impl FleetCore {
             .map(Mission::id)
     }
 
+    /// Whether a pinned task goes to its robot even while the fleet gives that
+    /// robot no new work: its mission is under way, and work a robot holds goes
+    /// on, or it is a software update, which is how a robot the fleet holds
+    /// back for its software is put right.
+    fn goes_on_regardless(&self, task_uuid: Uuid) -> bool {
+        let Some(mission_id) = self.mission_of_task(task_uuid) else {
+            return false;
+        };
+        let under_way = self
+            .missions
+            .iter()
+            .find(|m| m.id() == mission_id)
+            .is_some_and(Self::under_way);
+        under_way
+            || self
+                .orders
+                .records()
+                .iter()
+                .find(|r| r.missions().contains(&mission_id))
+                .is_some_and(|r| {
+                    matches!(r.order().spec().intent, OrderIntent::SoftwareUpdate { .. })
+                })
+    }
+
     /// The robot a task's mission is bound to, if that binding exists.
     fn pinned_robot(&self, task_uuid: Uuid) -> Option<Uuid> {
         let mission_id = self.mission_of_task(task_uuid)?;
@@ -8327,6 +8408,9 @@ impl FleetCore {
             let Some(robot_id) = self.pinned_robot(view.task_id) else {
                 continue;
             };
+            if !self.takes_work(robot_id) && !self.goes_on_regardless(view.task_id) {
+                continue;
+            }
             let free = inputs.iter().any(|input| {
                 input.robot_id == robot_id
                     && input.available
@@ -13112,6 +13196,179 @@ mod tests {
             HostRejectionReason::UnknownRobot
         );
         assert!(core.missions().is_empty());
+    }
+
+    /// `robot`, named `R-1`, at `x` with its load sensor reading `load`.
+    fn sensing(robot: Uuid, x: f64, load: Option<bool>) -> RobotInput {
+        let mut input = with_serial(loader(robot, x), "R-1");
+        input.reported_load = load;
+        input
+    }
+
+    /// A robot the fleet remembers laden whose sensor reads it empty takes no
+    /// work, not even a drop pinned to it: a person finds the payload first.
+    /// Once the sensor reads it aboard again, the drop goes out.
+    #[test]
+    fn a_laden_robot_whose_sensor_reads_empty_takes_no_pinned_drop() {
+        use probe_host_interface::HostStepKind::Drop;
+        let robot = Uuid::new_v4();
+        let (mut core, _) = laden_core(robot);
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+
+        for _ in 0..2 {
+            let decision = core.begin_tick(&[sensing(robot, 10.0, Some(false))]);
+            core.finish_tick();
+            assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+        }
+        let alarm = standing(&core, PAYLOAD_MISMATCH_CODE, robot).expect("raised");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.params["variant"], "missing");
+
+        let decision = core.begin_tick(&[sensing(robot, 10.0, Some(true))]);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+    }
+
+    /// A payload the fleet does not know of holds the robot back from work no
+    /// one pinned to it, and its handover says why. A drop pinned to it says the
+    /// upstream knows the payload is aboard; the sensor agreeing, it goes out.
+    #[test]
+    fn a_payload_the_fleet_does_not_know_holds_the_robot_back() {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let at = || handed_over(sensing(robot, 0.0, Some(true)), 2, &[]);
+        steps_order(&mut core, "MES-PICK", vec![(Pick, "M")]);
+        let decision = core.begin_tick(&[at()]);
+        core.finish_tick();
+        assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+        let init = decision
+            .inits
+            .iter()
+            .find(|i| i.robot_id == robot)
+            .expect("an init");
+        assert_eq!(init.not_ready, [crate::readiness::PAYLOAD_MISMATCH]);
+        let alarm = standing(&core, PAYLOAD_MISMATCH_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["variant"], "unexpected");
+
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+        let mut sent = Vec::new();
+        for _ in 0..2 {
+            sent.extend(core.begin_tick(&[at()]).dispatches);
+            core.finish_tick();
+        }
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].spec.external_id.as_deref(), Some("MES-DROP"));
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+    }
+
+    /// Runs a pick-then-drop order on a robot whose sensor reads `after_pick`
+    /// once the pick is done, and checks after every tick that no payload
+    /// mismatch stands. Returns the kinds of work sent and the order's host.
+    fn run_sensed_order(after_pick: bool) -> (Vec<String>, crate::host_queue::QueuedHost) {
+        use probe_host_interface::HostStepKind::{Drop, Pick};
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let host = steps_order(&mut core, "MES-PD", vec![(Pick, "M"), (Drop, "B")]);
+        let mut load = Some(false);
+        let mut done: Vec<RobotTaskEvent> = Vec::new();
+        let mut kinds = Vec::new();
+        for _ in 0..20 {
+            let mut at = sensing(robot, 10.0, load);
+            at.task_events = std::mem::take(&mut done);
+            let decision = core.begin_tick(&[at]);
+            core.finish_tick();
+            assert!(
+                standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none(),
+                "after {kinds:?}"
+            );
+            for d in &decision.dispatches {
+                core.confirm_dispatch(d.task_uuid, d.robot_id);
+                done.push(RobotTaskEvent::TaskCompleted {
+                    robot_id: d.robot_id,
+                    task_id: d.task_uuid,
+                });
+                match d.spec.task_type.as_str() {
+                    "pick" => load = Some(after_pick),
+                    "drop" => load = Some(false),
+                    _ => {}
+                }
+                kinds.push(d.spec.task_type.clone());
+            }
+            if decision.dispatches.is_empty() && done.is_empty() {
+                break;
+            }
+        }
+        (kinds, host)
+    }
+
+    /// Between the steps of its own order a robot's sensor reads what the order
+    /// just did, ahead of what the fleet remembers: it is not judged, and the
+    /// order runs through.
+    #[test]
+    fn a_robot_between_the_steps_of_its_order_is_not_judged() {
+        let (kinds, host) = run_sensed_order(true);
+        assert!(kinds.contains(&"drop".to_owned()), "{kinds:?}");
+        let report = host.status_of("MES-PD").expect("a report");
+        assert_eq!(report.state, HostOrderState::Completed);
+    }
+
+    /// A sensor that reads the payload gone in the middle of an order is the
+    /// order's to answer at its drop, not a mismatch between orders.
+    #[test]
+    fn a_sensor_reading_mid_order_is_left_to_the_order() {
+        let (kinds, _) = run_sensed_order(false);
+        assert!(kinds.contains(&"drop".to_owned()), "{kinds:?}");
+    }
+
+    /// A robot that reports a step under way, even one the fleet holds no
+    /// mission for, may be mid-transfer: its sensor is not read against the
+    /// fleet's memory until it reports none.
+    #[test]
+    fn a_robot_reporting_a_step_under_way_is_not_judged() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        let mut busy = sensing(robot, 0.0, Some(true));
+        busy.reported_task = Some(Uuid::new_v4());
+        core.begin_tick(&[busy]);
+        core.finish_tick();
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+
+        core.begin_tick(&[sensing(robot, 0.0, Some(true))]);
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_some());
+    }
+
+    /// A software update goes to its robot even while the fleet gives that robot
+    /// no new work for its software, as the update is how it is put right; a
+    /// move pinned to another robot held back the same way waits.
+    #[test]
+    fn a_software_update_reaches_a_robot_held_back_for_its_contract() {
+        use probe_fleet_interface::CONTRACT_VERSION;
+        use probe_host_interface::{HostOrder, OrderIntent};
+        let mut core = core_with_service_points();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::from_intent(
+            "SW-1",
+            OrderIntent::SoftwareUpdate {
+                release_id: "rel-42".to_owned(),
+                robots: vec!["AMR-1".to_owned()],
+            },
+        ));
+        host.submit(HostOrder::moving("MV-1", "B").pinned_to(Some("AMR-2".to_owned())));
+        let r1 = Uuid::new_v4();
+        let r2 = Uuid::new_v4();
+        let behind = |robot, x, serial| {
+            with_serial(
+                handed_over(input(robot, x, 0.0, true), CONTRACT_VERSION + 1, &[]),
+                serial,
+            )
+        };
+        let decision = core.begin_tick(&[behind(r1, 0.0, "AMR-1"), behind(r2, 20.0, "AMR-2")]);
+
+        assert_eq!(core.missions().len(), 2);
+        let robots: Vec<Uuid> = decision.dispatches.iter().map(|d| d.robot_id).collect();
+        assert_eq!(robots, [r1], "{:?}", decision.dispatches);
     }
 
     // ── Software-update orders ──────────────────────────────────────────────
