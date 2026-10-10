@@ -45,6 +45,14 @@ pub enum StepAction {
     /// Before this step raises its signals, the transfer device must have stopped
     /// with the robot's own load sensor at its goal.
     TransferDone,
+    /// Before this step raises its signals, the equipment must show what the step
+    /// waits for (the charger's contacts touch the robot) and the robot's charge
+    /// contactor must then read closed: power is asked for only into a closed
+    /// circuit.
+    ChargeConnect,
+    /// Before this step raises its signals, the charger's output must be off and the
+    /// charge contactor must then read open, so it never breaks a live current.
+    ChargeDisconnect,
     /// Drive from the docking pose back to the contact node.
     Undock,
 }
@@ -98,6 +106,11 @@ pub struct Roles {
     pub error: u8,
     /// The robot's error signal, raised while the robot is in an emergency stop.
     pub robot_error: u8,
+    /// The charger's output signal: on while it delivers power.
+    pub charging: u8,
+    /// The robot's state-mirror signals. They tell the equipment the robot stands
+    /// docked, so they stay off while it drives in or out.
+    pub robot_mirror: u8,
 }
 
 /// Why a plan was refused.
@@ -123,6 +136,19 @@ pub enum PlanError {
     /// A run starts the transfer and ends without waiting for it to finish.
     #[error("a run starts the transfer and ends without waiting for it")]
     UnawaitedTransfer,
+    /// A run that moves a payload also charges, or one that moves none transfers.
+    #[error("a run either moves a payload or charges, and this one's work does not fit")]
+    WorkMismatch,
+    /// A run that moves no payload does not charge either.
+    #[error("a run that moves no payload must charge")]
+    NoCharge,
+    /// A run closes the charge contactor and does not open it again before it ends.
+    #[error("a run closes the charge contactor and ends without opening it")]
+    ChargeLeftClosed,
+    /// A run opens the charge contactor with no signal of the charger's output to
+    /// wait for.
+    #[error("a run opens the charge contactor with no charging signal to wait for")]
+    NoChargingSignal,
 }
 
 /// A resolved protocol, ready to run against one equipment port.
@@ -132,8 +158,8 @@ pub struct Plan {
     pub peer: PioPeer,
     /// Whether signals are asserted by a low line.
     pub active_low: bool,
-    /// Which way the payload moves.
-    pub direction: Direction,
+    /// Which way the payload moves; `None` when the run moves none and charges.
+    pub direction: Option<Direction>,
     /// Bits known by role.
     pub roles: Roles,
     /// Steps every run passes through.
@@ -150,8 +176,9 @@ impl Plan {
     /// # Errors
     /// [`PlanError`] for a plan without steps, a branch nothing picks, branches that
     /// all go the other way, a shared step that acts before a branch is picked, a
-    /// run that ends with its transfer unawaited, or more steps than a report can
-    /// number.
+    /// run that ends with its transfer unawaited, work that does not fit the run (a
+    /// transfer without a payload, a charge with one, neither), a charge left closed
+    /// or opened with no charging signal, or more steps than a report can number.
     ///
     /// The executor checks every plan it runs, so these hold also for a protocol
     /// saved before the rules that now refuse it at saving.
@@ -178,15 +205,34 @@ impl Plan {
             (0..self.branches.len()).map(Some).collect()
         };
         for branch in runs {
-            let unawaited = (0..self.len(branch))
-                .filter_map(|i| self.step(i, branch).and_then(|s| s.action))
-                .fold(false, |started, action| match action {
-                    StepAction::Transfer => true,
-                    StepAction::TransferDone => false,
-                    StepAction::Dock | StepAction::Undock => started,
-                });
+            let actions = || (0..self.len(branch)).filter_map(|i| self.step(i, branch)?.action);
+            let unawaited = actions().fold(false, |started, action| match action {
+                StepAction::Transfer => true,
+                StepAction::TransferDone => false,
+                _ => started,
+            });
             if unawaited {
                 return Err(PlanError::UnawaitedTransfer);
+            }
+            let transfers =
+                actions().any(|a| matches!(a, StepAction::Transfer | StepAction::TransferDone));
+            let charges = actions().any(|a| a == StepAction::ChargeConnect);
+            if transfers && self.direction.is_none() || charges && self.direction.is_some() {
+                return Err(PlanError::WorkMismatch);
+            }
+            if self.direction.is_none() && !charges {
+                return Err(PlanError::NoCharge);
+            }
+            let closed = actions().fold(false, |closed, action| match action {
+                StepAction::ChargeConnect => true,
+                StepAction::ChargeDisconnect => false,
+                _ => closed,
+            });
+            if closed {
+                return Err(PlanError::ChargeLeftClosed);
+            }
+            if actions().any(|a| a == StepAction::ChargeDisconnect) && self.roles.charging == 0 {
+                return Err(PlanError::NoChargingSignal);
             }
         }
         let longest = self
@@ -262,10 +308,26 @@ impl Plan {
     /// The index of the first docking step of a run with `branch` chosen, if it docks.
     #[must_use]
     pub fn dock_index(&self, branch: Option<usize>) -> Option<usize> {
+        self.action_index(StepAction::Dock, branch)
+    }
+
+    /// The index of the first step of a run with `branch` chosen that does `action`.
+    #[must_use]
+    pub fn action_index(&self, action: StepAction, branch: Option<usize>) -> Option<usize> {
         (0..self.len(branch)).find(|&i| {
             self.step(i, branch)
-                .is_some_and(|s| s.action == Some(StepAction::Dock))
+                .is_some_and(|s| s.action == Some(action))
         })
+    }
+
+    /// The robot's bits that ask the charger for power: those the step closing the
+    /// charge contactor raises and the step before it does not. A charge stopped
+    /// early drops them.
+    #[must_use]
+    pub fn power_request(&self) -> u8 {
+        self.action_index(StepAction::ChargeConnect, None)
+            .filter(|&i| i > 0)
+            .map_or(0, |i| self.steps[i].outputs & !self.steps[i - 1].outputs)
     }
 
     /// How long a drive back to the contact node may take in a run with `branch`

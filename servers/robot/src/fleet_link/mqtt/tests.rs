@@ -234,6 +234,7 @@ fn robot_starting(
             robot_id,
             model: "virtual-amr".into(),
             capabilities: vec!["navigation".into()],
+            charges: false,
         },
         boot,
         AlarmTable::catalog(),

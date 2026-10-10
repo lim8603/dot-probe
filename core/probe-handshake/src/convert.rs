@@ -55,12 +55,9 @@ pub enum ConvertError {
     /// The plan built is refused.
     #[error(transparent)]
     Plan(#[from] PlanError),
-    /// The work moves no payload, and this executor runs transfers only.
-    #[error("the step moves no payload, and this executor runs transfers only")]
+    /// The work moves no payload and its protocol does not charge.
+    #[error("the step moves no payload, and its protocol does not charge")]
     NoTransfer,
-    /// A stage asks for an action this executor does not run.
-    #[error("stage action {0:?} is not one this executor runs")]
-    Action(StageAction),
 }
 
 /// One direction's signal map.
@@ -95,9 +92,14 @@ impl Side<'_> {
 
     /// The signals that are off wherever a stage does not list them.
     fn off_unless_listed(&self) -> Result<u8, ConvertError> {
+        self.behaving(&["REQ", "LEVEL_HOLD"])
+    }
+
+    /// The signals of any of `behaviors`.
+    fn behaving(&self, behaviors: &[&str]) -> Result<u8, ConvertError> {
         self.0
             .iter()
-            .filter(|s| matches!(s.behavior.as_str(), "REQ" | "LEVEL_HOLD"))
+            .filter(|s| behaviors.contains(&s.behavior.as_str()))
             .try_fold(0, |bits, s| Ok(bits | Self::mask(s)?))
     }
 }
@@ -118,18 +120,14 @@ impl Builder<'_> {
                 | self.equipment.bits(&stage.expect_off)?,
             outputs: self.robot.bits(&stage.output)?,
             timeout_ms: u64::from(stage.timeout_s) * 1000,
-            action: stage
-                .action
-                .map(|action| match action {
-                    StageAction::Dock => Ok(StepAction::Dock),
-                    StageAction::Transfer => Ok(StepAction::Transfer),
-                    StageAction::TransferDone => Ok(StepAction::TransferDone),
-                    StageAction::Undock => Ok(StepAction::Undock),
-                    StageAction::ChargeConnect | StageAction::ChargeDisconnect => {
-                        Err(ConvertError::Action(action))
-                    }
-                })
-                .transpose()?,
+            action: stage.action.map(|action| match action {
+                StageAction::Dock => StepAction::Dock,
+                StageAction::Transfer => StepAction::Transfer,
+                StageAction::TransferDone => StepAction::TransferDone,
+                StageAction::ChargeConnect => StepAction::ChargeConnect,
+                StageAction::ChargeDisconnect => StepAction::ChargeDisconnect,
+                StageAction::Undock => StepAction::Undock,
+            }),
         })
     }
 
@@ -159,7 +157,8 @@ impl Builder<'_> {
 }
 
 impl Plan {
-    /// The plan for running `protocol` at a port, moving the payload `direction`.
+    /// The plan for running `protocol` at a port, moving the payload `direction`, or
+    /// charging when the work moves none.
     ///
     /// `comm_id` is the port's radio address; an infrared protocol ignores it.
     /// `retries` is how many times a failure before the transfer starts over.
@@ -167,11 +166,12 @@ impl Plan {
     /// # Errors
     /// [`ConvertError`] when the medium is unknown, a radio port has no usable
     /// address, the body names a signal its map lacks, a branch's direction cannot
-    /// be read, or the plan built is refused.
+    /// be read, work that moves no payload meets a protocol that does not charge,
+    /// or the plan built is refused.
     pub fn from_protocol(
         protocol: &PinnedProtocol,
         comm_id: Option<&str>,
-        direction: Direction,
+        direction: Option<Direction>,
         retries: u8,
     ) -> Result<Self, ConvertError> {
         let peer = match protocol.medium.as_str() {
@@ -187,6 +187,8 @@ impl Plan {
             pause: equipment.role(SignalRole::Pause)?,
             error: equipment.role(SignalRole::Error)?,
             robot_error: robot.role(SignalRole::Error)?,
+            charging: equipment.role(SignalRole::Charging)?,
+            robot_mirror: robot.behaving(&["STATE_MIRROR"])?,
         };
         let builder = Builder {
             off_unless_listed: equipment.off_unless_listed()?,
@@ -204,10 +206,17 @@ impl Plan {
                 Ok(Branch {
                     when: builder.equipment.bits(&branch.when)?,
                     steps: builder.steps(&branch.stages)?,
-                    opposite: going != direction,
+                    opposite: Some(going) != direction,
                 })
             })
             .collect::<Result<Vec<_>, ConvertError>>()?;
+        let charges = body
+            .stages
+            .iter()
+            .any(|s| s.action == Some(StageAction::ChargeConnect));
+        if direction.is_none() && !charges {
+            return Err(ConvertError::NoTransfer);
+        }
         let plan = Self {
             peer,
             active_low: protocol.active_low,

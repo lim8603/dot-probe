@@ -68,6 +68,10 @@ impl PortWork {
     /// # Errors
     /// Why the protocol cannot run, for the robot to refuse the dispatch with.
     pub(crate) fn start(step: &EquipmentStep, scenario: Scenario) -> Result<Option<Self>, String> {
+        if step.direction.is_none() && step.protocol.is_some() {
+            // It has no charge contactor to close.
+            return Err("equipment.protocol: this simulated robot does not charge".to_owned());
+        }
         let plan = match dispatch::plan_for(step) {
             Ok(Some(plan)) => plan,
             Ok(None) => return Ok(None),
@@ -125,6 +129,7 @@ impl PortWork {
             drive: self.drive_report,
             transfer: self.transfer_report,
             emergency_stop: false,
+            charge_contactor: None,
         };
         let out = self.executor.step(&inputs, &mut self.events);
         self.lines = if out.peer.is_some() { out.lines } else { 0 };

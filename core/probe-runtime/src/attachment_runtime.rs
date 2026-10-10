@@ -629,8 +629,7 @@ impl RobotStop {
     }
 
     fn is_stopped(&self) -> bool {
-        self.health.snapshot().is_full_stop()
-            || self.duty.borrow().fault == probe_robot::RobotFaultState::EmergencyStop
+        self.health.snapshot().is_full_stop() || !self.duty.borrow().fault.is_clear()
     }
 }
 

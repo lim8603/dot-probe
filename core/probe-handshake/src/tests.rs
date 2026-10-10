@@ -63,6 +63,8 @@ fn roles() -> Roles {
         pause: E_PAUSE,
         error: E_ERROR,
         robot_error: R_ERROR,
+        charging: 0,
+        robot_mirror: 0,
     }
 }
 
@@ -73,7 +75,7 @@ fn receive_plan(retries: u8) -> Plan {
     Plan {
         peer: peer(),
         active_low: false,
-        direction: Direction::Receive,
+        direction: Some(Direction::Receive),
         roles: roles(),
         steps: vec![
             step(0, false, 0, 10, None),
@@ -105,7 +107,7 @@ fn deliver_plan() -> Plan {
     Plan {
         peer: peer(),
         active_low: false,
-        direction: Direction::Deliver,
+        direction: Some(Direction::Deliver),
         roles: roles(),
         steps: vec![
             step(0, false, 0, 10, None),
@@ -344,6 +346,7 @@ impl World {
             drive: self.drive_report,
             transfer: self.transfer_report,
             emergency_stop: self.estop,
+            charge_contactor: None,
         }
     }
 
@@ -589,6 +592,7 @@ fn an_active_low_plan_inverts_at_the_lines() {
         drive: None,
         transfer: None,
         emergency_stop: false,
+        charge_contactor: None,
     };
     let out = ex.step(&inputs, &mut events);
     assert_eq!(out.step, Some(0));
@@ -660,7 +664,7 @@ fn bidirectional_plan(direction: Direction) -> Plan {
     let mut plan = receive_plan(0);
     let transfer = plan.steps.split_off(2);
     let load = deliver_plan().steps.split_off(2);
-    plan.direction = direction;
+    plan.direction = Some(direction);
     plan.branches = vec![
         Branch {
             when: L_REQ,
@@ -706,6 +710,7 @@ fn a_request_without_the_rest_of_the_branchs_expectation_is_not_yet_an_answer() 
         drive: None,
         transfer: None,
         emergency_stop: false,
+        charge_contactor: None,
     };
     ex.step(&input, &mut events);
     input.now_ms += TICK_MS;
@@ -753,7 +758,7 @@ fn run_sim_on(
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let material = Arc::new(AtomicBool::new(plan.direction == Direction::Receive));
+    let material = Arc::new(AtomicBool::new(plan.direction == Some(Direction::Receive)));
     let mut equipment = SimEquipment::new(plan, material.clone()).with_scenario(scenario);
     if let Some(branch) = branch {
         equipment = equipment.with_branch(branch);
@@ -785,6 +790,7 @@ fn run_sim_on(
             drive: drive_report,
             transfer: transfer_report,
             emergency_stop: false,
+            charge_contactor: None,
         };
         let out = ex.step(&inputs, &mut events);
         if ex.is_over() || now > HOUR {
@@ -929,6 +935,7 @@ fn dock_started(plan: Plan) -> (Executor, Inputs, Outputs, Vec<Event>) {
         drive: None,
         transfer: None,
         emergency_stop: false,
+        charge_contactor: None,
     };
     let mut out = ex.step(&input, &mut events);
     for bits in [MAT, MAT, U_REQ | MAT, U_REQ | MAT] {
@@ -1145,7 +1152,7 @@ fn radio_plan(
     Plan::from_protocol(
         &pinned(body.clone(), "RF"),
         Some("STK02A"),
-        direction,
+        Some(direction),
         retries,
     )
 }
@@ -1168,7 +1175,7 @@ fn the_seeded_standard_protocols_become_the_plans_the_executor_runs() {
             "{direction:?}"
         );
     }
-    let infrared = Plan::from_protocol(&pinned(transfer, "IR"), None, Direction::Receive, 0);
+    let infrared = Plan::from_protocol(&pinned(transfer, "IR"), None, Some(Direction::Receive), 0);
     assert_eq!(infrared.unwrap().peer, PioPeer::ir());
 }
 
@@ -1185,7 +1192,7 @@ fn the_seeded_standard_protocols_run_to_the_end_against_simulated_equipment() {
         let plan = plan.unwrap();
         let (events, _, on_equipment) = run_sim_on(&plan, Scenario::Normal, branch);
         assert_eq!(finished(&events), Some(Ok(())), "{events:?}");
-        assert_eq!(on_equipment, plan.direction == Direction::Deliver);
+        assert_eq!(on_equipment, plan.direction == Some(Direction::Deliver));
     }
 }
 
@@ -1203,6 +1210,7 @@ fn equipment_asking_for_the_other_way_fails_at_once_and_is_not_retried() {
         drive: None,
         transfer: None,
         emergency_stop: false,
+        charge_contactor: None,
     };
     ex.step(&input, &mut events);
     input.now_ms += TICK_MS;
@@ -1249,6 +1257,7 @@ fn a_direction_mismatch_is_not_retried_even_with_both_sensors_at_their_start() {
         drive: None,
         transfer: None,
         emergency_stop: false,
+        charge_contactor: None,
     };
     ex.step(&input, &mut events);
     input.now_ms += TICK_MS;
@@ -1274,7 +1283,7 @@ fn a_protocol_that_cannot_run_is_refused_before_the_handshake() {
         Plan::from_protocol(
             &pinned(body.clone(), medium),
             comm_id,
-            Direction::Receive,
+            Some(Direction::Receive),
             0,
         )
     };
@@ -1383,15 +1392,17 @@ fn a_dispatch_gives_the_plan_or_no_handshake() {
     );
 }
 
+/// A run either moves a payload or charges: a pick at a protocol that charges is
+/// refused before the robot moves.
 #[test]
-fn a_protocol_with_a_charge_action_is_refused() {
+fn a_transfer_whose_protocol_charges_is_refused() {
     use probe_world::protocol::StageAction;
     let [mut charging, _, _] = seeded_bodies();
     charging.stages[5].action = Some(StageAction::ChargeConnect);
     let step = equipment_step(Some(pinned(charging, "RF")), TransferDirection::Receive);
     assert_eq!(
         dispatch::plan_for(&step),
-        Err(ConvertError::Action(StageAction::ChargeConnect))
+        Err(ConvertError::Plan(PlanError::WorkMismatch))
     );
 }
 
@@ -1539,6 +1550,7 @@ fn retried_after_a_failed_docking(body: &ProtocolBody, material_after: u8) -> bo
         drive: None,
         transfer: None,
         emergency_stop: false,
+        charge_contactor: None,
     };
     let mut out = ex.step(&input, &mut events);
     for bits in [0, 0, L_REQ, L_REQ] {
@@ -1625,3 +1637,5 @@ fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
         "the equipment let go: {seen:#010b}"
     );
 }
+
+mod charge;

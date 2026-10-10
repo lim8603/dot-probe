@@ -2,7 +2,9 @@
 //! carries out the fleet's picks and drops: it announces what it carries, runs
 //! each handshake against simulated equipment at the task's port, reports the
 //! payload where its load sensor reads it, refuses a cancel while a handshake
-//! runs, and reports a failed handshake with where it failed.
+//! runs, and reports a failed handshake with where it failed. Fitted with a
+//! virtual contactor bank too, it charges at a simulated charger until its
+//! battery is full, and winds a charge the fleet cancels down the usual way out.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -15,11 +17,13 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{
-    DockPose, EquipmentStep, HandshakeCause, PayloadHolder, TransferDirection, TransferPhase,
+    DockPose, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
+    TransferPhase,
 };
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_fleet_interface::{
-    FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated, RobotTaskEvent,
+    CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated,
+    RobotTaskEvent,
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
@@ -27,6 +31,7 @@ use uuid::Uuid;
 
 const MODEL: &str = include_str!("../models/virtual_default.toml");
 const SEED: &str = include_str!("../../solution/migrations/0099_standard_protocols_v2.sql");
+const CHARGER_SEED: &str = include_str!("../../solution/migrations/0100_standard_charger_v2.sql");
 
 /// Kills the child, and removes its model, if a failed assertion leaves it
 /// running.
@@ -80,6 +85,50 @@ tolerance_m = 0.005
 tolerance_rad = 0.01
 "
     )
+}
+
+/// The standard charger, as seeded.
+fn charger_body() -> ProtocolBody {
+    serde_json::from_str(CHARGER_SEED.split("$j$").nth(1).unwrap()).unwrap()
+}
+
+/// [`model`] with a contactor bank, whose charge contactor lets the battery charge
+/// at a charger, and a battery at `initial_soc` that gains `charge_per_cycle` a
+/// device cycle while it charges.
+fn charging_model(scenario: &str, initial_soc: f64, charge_per_cycle: f64) -> String {
+    let base = model(400, scenario);
+    let charging = base.replace(
+        "drain_per_cycle = 0.00001
+",
+        &format!(
+            "drain_per_cycle = 0.00001
+charge_per_cycle = {charge_per_cycle}
+
+[[devices]]
+id = \"mc\"
+type = \"virtual_contactor\"
+"
+        ),
+    );
+    assert_ne!(charging, base, "the default model's battery");
+    charging.replace(
+        "initial_soc = 0.85
+",
+        &format!(
+            "initial_soc = {initial_soc}
+"
+        ),
+    )
+}
+
+/// The charge at the standard charger before the robot at the origin.
+fn charge_step() -> EquipmentStep {
+    EquipmentStep {
+        port: "C1".into(),
+        direction: None,
+        comm_id: Some("CHG01A".into()),
+        ..step(charger_body(), TransferDirection::Receive)
+    }
 }
 
 fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
@@ -282,6 +331,27 @@ impl Linked {
         }
     }
 
+    /// Waits for task `task` to fail, and returns its error and the handshake's
+    /// failure.
+    fn failed(&mut self, task: Uuid) -> (String, Option<HandshakeFailure>) {
+        let deadline = Instant::now() + Duration::from_mins(2);
+        loop {
+            assert!(Instant::now() <= deadline, "task {task} did not fail");
+            match self.events.recv_timeout(Duration::from_millis(200)) {
+                Ok(RobotTaskEvent::TaskFailed {
+                    task_id,
+                    error,
+                    handshake,
+                    ..
+                }) if task_id == task => return (error, handshake),
+                Ok(RobotTaskEvent::TaskCompleted { task_id, .. }) if task_id == task => {
+                    panic!("task {task} was done")
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Waits for task `task` to be done, and returns what the robot then reports.
     fn done(&mut self, task: Uuid) -> RobotStateUpdated {
         let deadline = Instant::now() + Duration::from_mins(1);
@@ -404,4 +474,73 @@ fn a_simulated_robot_starts_where_its_model_says() {
         (s.x - 14.0).abs() < 1e-6 && (s.y - 30.0).abs() < 1e-6
     });
     assert!((at.theta - 1.5).abs() < 1e-6, "heading {}", at.theta);
+}
+
+#[test]
+fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_full() {
+    let mut linked = Linked::start("charge", &charging_model("normal", 0.9, 0.0005));
+    let before = linked.await_state("with the battery read", |s| s.battery > 0.0);
+    assert!(before.battery < 0.95, "{}", before.battery);
+
+    let charge = linked.work("charge", charge_step());
+    let charged = linked.done(charge);
+    assert!(charged.battery > 0.99, "full: {}", charged.battery);
+    assert!(
+        charged.x.abs() < 0.05,
+        "back at the contact node: {}",
+        charged.x
+    );
+}
+
+#[test]
+fn a_charge_the_fleet_cancels_ends_the_usual_way_out_as_cancelled() {
+    // Charging slowly enough to cancel well before the battery is full.
+    let mut linked = Linked::start("charge-cancel", &charging_model("normal", 0.5, 0.00001));
+    let charge = linked.work("charge", charge_step());
+    let start = linked.await_state("on the charge", |s| s.executing_task == Some(charge));
+    let charging = linked.await_state("charging", |s| s.battery > start.battery + 0.0005);
+    assert!(charging.x > 0.3, "docked at the charger: {}", charging.x);
+    assert_eq!(
+        linked
+            .fleet
+            .interrupt(&Interrupt::CancelTask { task_id: charge })
+            .unwrap(),
+        AdapterAck::Accepted
+    );
+    let (error, handshake) = linked.failed(charge);
+    assert_eq!((error.as_str(), handshake), (CANCELLED, None));
+    let idle = linked.await_state("idle again", |s| s.executing_task.is_none());
+    assert!(idle.x.abs() < 0.05, "drove out: {}", idle.x);
+}
+
+#[test]
+fn a_charge_at_a_charger_that_never_answers_fails_its_handshake() {
+    let mut linked = Linked::start("charge-silent", &charging_model("silent", 0.9, 0.0005));
+    let charge = linked.work("charge", charge_step());
+    let (error, handshake) = linked.failed(charge);
+    assert_eq!(error, HANDSHAKE);
+    let failure = handshake.expect("the handshake's failure rides with the ending");
+    assert_eq!(failure.phase, TransferPhase::Before, "{failure:?}");
+}
+
+#[test]
+fn a_robot_without_a_charge_contactor_refuses_a_charge() {
+    let mut linked = Linked::start("no-contactor", &model(400, "normal"));
+    let task = TaskSpec::new(Uuid::new_v4(), "charge").with_equipment(charge_step());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let refused = loop {
+        match linked.fleet.dispatch(&task).unwrap() {
+            AdapterAck::Rejected { reason } if reason == INITIALIZING => {
+                assert!(Instant::now() <= deadline, "the robot never started up");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => break other,
+        }
+    };
+    assert_eq!(
+        refused,
+        AdapterAck::Rejected {
+            reason: "equipment: this robot has no charge contactor to charge with".into()
+        }
+    );
 }

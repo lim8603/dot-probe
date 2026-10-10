@@ -7,14 +7,21 @@
 //! world whose ports outlast tasks and robots, so a payload one robot leaves is
 //! there for the next, belongs to the simulator. See ADR-085.
 //!
+//! A charger a charging step sets up is wired to the robot's battery through its
+//! charge contactor ([`ChargeCircuit`]): the pack charges while the charger's
+//! output is on and the contactor closed, and a full pack ends the charge.
+//!
 //! The device thread never waits for a new port: its responder takes the port
 //! up on a read that finds the station free, and the port it gives up is dropped
-//! by whoever sets up the next one, off the device thread.
+//! by whoever sets up the next one, off the device thread. The battery takes up
+//! a newly wired charger the same way.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use probe_device::PioPeer;
-use probe_device_pio_virtual::world::{EquipmentWorld, Facing, PortSpec, WorldPio};
+use probe_device_bms_virtual::ChargeSupply;
+use probe_device_pio_virtual::world::{ChargerLink, EquipmentWorld, Facing, PortSpec, WorldPio};
 use probe_device_pio_virtual::{PioResponder, PioResponse};
 use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
 use probe_handshake::Scenario;
@@ -44,6 +51,8 @@ struct Station {
 pub struct SimulatedEquipment {
     station: Arc<Mutex<Station>>,
     scenario: Scenario,
+    /// Where a charger set up for a charging step is wired.
+    circuit: Option<ChargeCircuit>,
 }
 
 impl SimulatedEquipment {
@@ -53,7 +62,16 @@ impl SimulatedEquipment {
         Self {
             station: Arc::new(Mutex::new(Station::default())),
             scenario,
+            circuit: None,
         }
+    }
+
+    /// Wires each charger it sets up into `circuit`, and unwires it once a port
+    /// that does not charge is set up.
+    #[must_use]
+    pub fn charging(mut self, circuit: ChargeCircuit) -> Self {
+        self.circuit = Some(circuit);
+        self
     }
 
     /// The equipment side of the robot's virtual PIO module.
@@ -105,6 +123,9 @@ impl SimulatedEquipment {
         if !facing.face(Some(&step.port)) {
             return Err(format!("the world has no port {:?}", step.port));
         }
+        if let Some(circuit) = &self.circuit {
+            circuit.wire(world.charger(&step.port));
+        }
         let mut station = lock(&self.station);
         station.pio = Some(pio);
         station.fresh = true;
@@ -135,7 +156,296 @@ impl PioResponder for StationPio {
     }
 }
 
+/// The circuit between a simulated robot's battery and the charger it works at,
+/// through its charge contactor. See the module documentation.
+#[derive(Debug, Clone, Default)]
+pub struct ChargeCircuit {
+    /// On while the charge contactor is closed, as its bank shows.
+    contactor: Arc<AtomicBool>,
+    terminals: Arc<Mutex<Terminals>>,
+}
+
+/// The charger wired last, until the battery takes it up; after that, the one
+/// before, left here to be dropped.
+#[derive(Debug, Default)]
+struct Terminals {
+    charger: Option<ChargerLink>,
+    fresh: bool,
+}
+
+impl ChargeCircuit {
+    /// What the contactor bank sets while its charge contactor is closed.
+    #[must_use]
+    pub fn contactor(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.contactor)
+    }
+
+    /// The battery's end of the circuit.
+    #[must_use]
+    pub fn supply(&self) -> CircuitSupply {
+        CircuitSupply {
+            circuit: self.clone(),
+            charger: None,
+        }
+    }
+
+    /// Wires `charger` to the terminals in place of the one before; `None`
+    /// leaves them bare.
+    fn wire(&self, charger: Option<ChargerLink>) {
+        let mut terminals = self
+            .terminals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        terminals.charger = charger;
+        terminals.fresh = true;
+    }
+}
+
+/// The battery's end of a [`ChargeCircuit`]: powered while the charger's output
+/// is on and the charge contactor closed.
+#[derive(Debug)]
+pub struct CircuitSupply {
+    circuit: ChargeCircuit,
+    charger: Option<ChargerLink>,
+}
+
+impl ChargeSupply for CircuitSupply {
+    fn powered(&mut self) -> bool {
+        if let Ok(mut terminals) = self.circuit.terminals.try_lock()
+            && terminals.fresh
+        {
+            std::mem::swap(&mut self.charger, &mut terminals.charger);
+            terminals.fresh = false;
+        }
+        self.circuit.contactor.load(Ordering::Acquire)
+            && self
+                .charger
+                .as_ref()
+                .is_some_and(|charger| charger.output.load(Ordering::Acquire))
+    }
+
+    fn full(&mut self) {
+        if let Some(charger) = &self.charger {
+            charger.done.store(true, Ordering::Release);
+        }
+    }
+}
+
 /// The station is plain data, valid after a panic elsewhere.
 fn lock(station: &Mutex<Station>) -> MutexGuard<'_, Station> {
     station.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use probe_device::contactor::{ContactorId, ContactorPort, ContactorState, RequestableState};
+    use probe_device::{Connectable, DeviceDriver, PioCapability, PioPort, PowerStatePort};
+    use probe_device_bms_virtual::VirtualBattery;
+    use probe_device_contactor_virtual::VirtualContactorBank;
+    use probe_device_pio_virtual::VirtualPio;
+    use probe_fleet_interface::equipment::{DockPose, EquipmentStep, TransferDirection};
+    use probe_handshake::{Event, Executor, Failure, Inputs, Progress, Report, dispatch};
+    use probe_world::protocol::{PinnedProtocol, ProtocolBody};
+
+    use super::*;
+
+    const CYCLE_MS: u64 = 20;
+    /// Longer than the standard charger's run.
+    const GIVE_UP_MS: u64 = 600_000;
+
+    /// The first protocol a seed migration writes.
+    fn seeded(seed: &str) -> ProtocolBody {
+        serde_json::from_str(seed.split("$j$").nth(1).unwrap()).unwrap()
+    }
+
+    /// The standard charger as the Solution seeds it.
+    fn charger_body() -> ProtocolBody {
+        seeded(include_str!(
+            "../../../servers/solution/migrations/0100_standard_charger_v2.sql"
+        ))
+    }
+
+    /// A step at `port` keeping `body`; a charging step names no direction.
+    fn step(port: &str, body: ProtocolBody, direction: Option<TransferDirection>) -> EquipmentStep {
+        EquipmentStep {
+            equipment_id: "equipment-1".into(),
+            port: port.into(),
+            contact_node: "N1".into(),
+            level: None,
+            dock_pose: DockPose {
+                x: 1.5,
+                y: 0.0,
+                theta: 0.0,
+            },
+            dock_tolerance: None,
+            direction,
+            protocol: Some(PinnedProtocol::new(
+                "p-1".into(),
+                2,
+                "RF".into(),
+                false,
+                body,
+            )),
+            comm_id: Some("CHG01A".into()),
+            retries: 0,
+            height_mm: None,
+        }
+    }
+
+    /// A simulated robot's charging parts, wired as the factory wires them.
+    struct Robot {
+        equipment: SimulatedEquipment,
+        pio: VirtualPio<StationPio>,
+        battery: VirtualBattery,
+        bank: VirtualContactorBank,
+    }
+
+    impl Robot {
+        fn new(soc: f32) -> Self {
+            let circuit = ChargeCircuit::default();
+            let equipment = SimulatedEquipment::new(Scenario::Normal).charging(circuit.clone());
+            let mut pio = VirtualPio::new(
+                "pio",
+                PioCapability::IR | PioCapability::RF,
+                2,
+                equipment.responder(),
+            );
+            let mut battery = VirtualBattery::new("bat", soc, 0.0)
+                .with_charge_rate(0.01)
+                .with_supply(Box::new(circuit.supply()));
+            let mut bank =
+                VirtualContactorBank::new("mc", 2).with_charge_mirror(circuit.contactor());
+            pio.connect(Duration::ZERO).unwrap();
+            battery.connect(Duration::ZERO).unwrap();
+            bank.connect(Duration::ZERO).unwrap();
+            Self {
+                equipment,
+                pio,
+                battery,
+                bank,
+            }
+        }
+
+        /// Whether the bank reports its charge contactor closed.
+        fn charge_closed(&self) -> bool {
+            self.bank.latest_telemetry().is_some_and(|frame| {
+                frame
+                    .snapshots
+                    .iter()
+                    .any(|s| s.id == ContactorId::Charge && s.state == ContactorState::Closed)
+            })
+        }
+
+        /// Sets up `step` and runs its handshake to its end, every device cycling
+        /// once a cycle and a drive taking two; returns how it ended.
+        fn work(&mut self, step: &EquipmentStep) -> Result<(), Failure> {
+            self.equipment.set_up(step).unwrap();
+            let plan = dispatch::plan_for(step).unwrap().unwrap();
+            let mut executor = Executor::new(plan, 0).unwrap();
+            let mut events = Vec::new();
+            let mut drive: Option<Report> = None;
+            let mut now = 0;
+            while now < GIVE_UP_MS {
+                self.pio.write().unwrap();
+                self.pio.read().unwrap();
+                self.bank.read().unwrap();
+                self.battery.read().unwrap();
+                let inputs = Inputs {
+                    now_ms: now,
+                    pio: self.pio.latest_sample(),
+                    own_load: Some(false),
+                    drive,
+                    transfer: None,
+                    emergency_stop: false,
+                    charge_contactor: Some(self.charge_closed()),
+                };
+                let out = executor.step(&inputs, &mut events);
+                if let Some(result) = events.iter().find_map(|e| match e {
+                    Event::Finished(result) => Some(*result),
+                    _ => None,
+                }) {
+                    return result;
+                }
+                self.pio.select_peer(out.peer).unwrap();
+                self.pio.set_outputs(out.lines);
+                let request = if out.charge {
+                    RequestableState::Closed
+                } else {
+                    RequestableState::Open
+                };
+                self.bank
+                    .set_desired_state(ContactorId::Charge, request)
+                    .unwrap();
+                self.bank.write().unwrap();
+                drive = out.drive.map(|order| Report {
+                    id: order.id,
+                    progress: if drive.is_some_and(|r| r.id == order.id) {
+                        Progress::Done
+                    } else {
+                        Progress::Running
+                    },
+                });
+                now += CYCLE_MS;
+            }
+            panic!("the handshake did not end in {GIVE_UP_MS} ms");
+        }
+    }
+
+    #[test]
+    fn a_charging_step_charges_the_battery_through_the_contactor_until_it_is_full() {
+        let mut robot = Robot::new(0.5);
+        assert_eq!(robot.work(&step("charger-1", charger_body(), None)), Ok(()));
+        assert!(
+            (robot.battery.soc() - 1.0).abs() < 1e-6,
+            "{}",
+            robot.battery.soc()
+        );
+        assert!(!robot.charge_closed());
+        robot.battery.read().unwrap();
+        assert!(!robot.battery.is_charging(), "the charge is over");
+    }
+
+    #[test]
+    fn the_pack_draws_nothing_while_the_contactor_is_open_or_the_charger_is_off() {
+        let circuit = ChargeCircuit::default();
+        let mut supply = circuit.supply();
+        let charger = ChargerLink {
+            output: Arc::new(AtomicBool::new(false)),
+            done: Arc::new(AtomicBool::new(false)),
+        };
+        assert!(!supply.powered(), "no charger wired");
+        circuit.wire(Some(charger.clone()));
+        charger.output.store(true, Ordering::Release);
+        assert!(!supply.powered(), "the contactor is open");
+        circuit.contactor().store(true, Ordering::Release);
+        assert!(supply.powered());
+        charger.output.store(false, Ordering::Release);
+        assert!(!supply.powered(), "the charger is off");
+
+        supply.full();
+        assert!(charger.done.load(Ordering::Acquire));
+        charger.output.store(true, Ordering::Release);
+        circuit.wire(None);
+        assert!(!supply.powered(), "unwired");
+    }
+
+    #[test]
+    fn a_port_that_does_not_charge_unwires_the_charger_before_it() {
+        let circuit = ChargeCircuit::default();
+        let equipment = SimulatedEquipment::new(Scenario::Normal).charging(circuit.clone());
+        equipment
+            .set_up(&step("charger-1", charger_body(), None))
+            .unwrap();
+        assert!(circuit.terminals.lock().unwrap().charger.is_some());
+
+        let transfer = seeded(include_str!(
+            "../../../servers/solution/migrations/0099_standard_protocols_v2.sql"
+        ));
+        equipment
+            .set_up(&step("stk-1", transfer, Some(TransferDirection::Receive)))
+            .unwrap();
+        assert!(circuit.terminals.lock().unwrap().charger.is_none());
+    }
 }

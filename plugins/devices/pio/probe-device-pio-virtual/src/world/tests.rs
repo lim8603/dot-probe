@@ -14,7 +14,9 @@ use probe_handshake::{
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
-use super::{BUSY_HOLD_MS, EquipmentWorld, HOLDER_SILENT_MS, PortSpec, WorldError, WorldPio};
+use super::{
+    BUSY_HOLD_MS, ChargerLink, EquipmentWorld, HOLDER_SILENT_MS, PortSpec, WorldError, WorldPio,
+};
 use crate::{PioResponder, VirtualPio};
 
 const CYCLE_MS: u64 = 20;
@@ -63,7 +65,7 @@ fn rf(address: &str) -> PioPeer {
 
 /// The robot's plan for `spec`, moving the payload `direction`.
 fn plan(spec: &PortSpec, direction: Direction) -> Plan {
-    Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), direction, 0).unwrap()
+    Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), Some(direction), 0).unwrap()
 }
 
 /// A world with `ports` on a clock the test moves, in ms.
@@ -107,6 +109,7 @@ fn run(
             drive,
             transfer,
             emergency_stop: false,
+            charge_contactor: None,
         };
         let out = executor.step(&inputs, &mut events);
         if let Some(result) = events.iter().find_map(|e| match e {
@@ -432,4 +435,82 @@ fn a_world_refuses_a_repeated_port_or_a_shared_radio_address() {
         .is_ok(),
         "infrared ports carry no address to share"
     );
+}
+
+/// The standard charger as the Solution seeds it.
+fn charger_body() -> ProtocolBody {
+    const SEED: &str =
+        include_str!("../../../../../../servers/solution/migrations/0100_standard_charger_v2.sql");
+    serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap()
+}
+
+/// Runs a charge to its end with the robot's module `pio` at the charger `link`
+/// tells of: the charge contactor follows the robot's request a cycle later, a
+/// drive takes two cycles, and the battery fills once the charger has delivered
+/// power for a second. Returns how it ended.
+fn charge(pio: &mut VirtualPio<WorldPio>, plan: Plan, link: &ChargerLink) -> Result<(), Failure> {
+    let mut executor = Executor::new(plan, 0).unwrap();
+    let mut events = Vec::new();
+    let (mut drive, mut closed): (Option<Report>, bool) = (None, false);
+    let mut powered_ms = 0;
+    let mut now = 0;
+    while now < GIVE_UP_MS {
+        pio.write().unwrap();
+        pio.read().unwrap();
+        let inputs = Inputs {
+            now_ms: now,
+            pio: pio.latest_sample(),
+            own_load: Some(false),
+            drive,
+            transfer: None,
+            emergency_stop: false,
+            charge_contactor: Some(closed),
+        };
+        let out = executor.step(&inputs, &mut events);
+        if let Some(result) = events.iter().find_map(|e| match e {
+            Event::Finished(result) => Some(*result),
+            _ => None,
+        }) {
+            return result;
+        }
+        pio.select_peer(out.peer).unwrap();
+        pio.set_outputs(out.lines);
+        closed = out.charge;
+        drive = out.drive.map(|order| Report {
+            id: order.id,
+            progress: if drive.is_some_and(|r| r.id == order.id) {
+                Progress::Done
+            } else {
+                Progress::Running
+            },
+        });
+        if link.output.load(Ordering::Acquire) && closed {
+            powered_ms += CYCLE_MS;
+            if powered_ms >= 1_000 {
+                link.done.store(true, Ordering::Release);
+            }
+        }
+        now += CYCLE_MS;
+    }
+    panic!("the charge did not end in {GIVE_UP_MS} ms");
+}
+
+#[test]
+fn a_robot_charges_at_a_charger_port_and_the_charger_says_when_it_delivers_power() {
+    let spec = radio("charger-1", charger_body(), "CHG01A", false);
+    let (world, _) = clocked([spec.clone()]);
+    let link = world.charger("charger-1").unwrap();
+    assert!(world.charger("nowhere").is_none());
+    let plan = Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), None, 0).unwrap();
+    let mut pio = module(world.robot());
+    assert_eq!(charge(&mut pio, plan, &link), Ok(()));
+    assert!(link.done.load(Ordering::Acquire));
+    assert!(!link.output.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_transfer_port_is_no_charger() {
+    let [transfer, _, _] = seeded_bodies();
+    let (world, _) = clocked([radio("stk-1", transfer, "STK01A", true)]);
+    assert!(world.charger("stk-1").is_none());
 }

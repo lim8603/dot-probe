@@ -25,7 +25,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
-use probe_fleet_interface::{HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED};
+use probe_fleet_interface::{
+    CANCELLED, CHARGE_STOPPED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
+};
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
     init_topic, interrupt_ack_topic, interrupt_topic, pb, robot_mqtt_options, state_topic,
@@ -33,10 +35,10 @@ use probe_fleet_interface_conduit::{
 };
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
-use probe_runtime::ControlSender;
 use probe_runtime::attachment_runtime::AttachmentEnds;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::PioHandle;
+use probe_runtime::{ChargeContactor, ControlSender};
 use probe_world::BundleRef;
 use prost::Message as _;
 use rumqttc::{AsyncClient, Event, Packet, QoS};
@@ -46,7 +48,7 @@ use uuid::Uuid;
 use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
 use crate::bundle_fetch;
 use crate::factory::PortSetUp;
-use crate::port_work::{self, DockingModel, Robot};
+use crate::port_work::{self, ChargeStop, DockingModel, Robot};
 
 /// How often the link looks for a change worth a state frame of its own.
 const CHANGE_POLL: Duration = Duration::from_millis(100);
@@ -139,6 +141,14 @@ pub struct RobotFeed {
 }
 
 impl RobotFeed {
+    /// What the transfer device's load sensor reads; `None` without one.
+    fn load(&self) -> Option<bool> {
+        self.transfer
+            .as_ref()
+            .filter(|_| self.senses_load)
+            .map(|t| t.snapshot().loaded)
+    }
+
     /// The state frame for what holds now.
     fn frame(&self, link: &Link) -> pb::RobotState {
         let alarms = *self.alarms.borrow();
@@ -146,11 +156,7 @@ impl RobotFeed {
             pose: self.motion.borrow().pose,
             duty: *self.duty.borrow(),
             alarms: &alarms,
-            load: self
-                .transfer
-                .as_ref()
-                .filter(|_| self.senses_load)
-                .map(|t| t.snapshot().loaded),
+            load: self.load(),
             utc_offset_s: crate::boot::local_offset().local_minus_utc(),
         };
         link.state(&seen, wall_ms())
@@ -166,6 +172,10 @@ pub struct PortTools {
     /// On a simulated robot, puts the equipment of a task's port in front of it
     /// before the handshake.
     pub set_up: Option<PortSetUp>,
+    /// The charge contactor, on a robot that charges over its own PIO module.
+    pub charge: Option<ChargeContactor>,
+    /// How this model grades its alarms, for the ones that end a charge.
+    pub alarm_table: probe_robot::AlarmTable,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -326,7 +336,11 @@ impl Seat {
         };
         let duty = *self.feed.duty.borrow();
         let alarms = *self.feed.alarms.borrow();
-        let answer = self.link().take_dispatch(&msg, &duty, &alarms);
+        let answer = {
+            let mut link = self.link();
+            link.sense_load(self.feed.load());
+            link.take_dispatch(&msg, &duty, &alarms)
+        };
         let (accepted, reason) = match &answer {
             Dispatch::Held | Dispatch::Take(_) => (true, String::new()),
             Dispatch::Refuse(reason) => {
@@ -498,10 +512,14 @@ impl Seat {
         // Waits out a handshake an emergency stop left running; the task can
         // still be cancelled meanwhile.
         let mut pio = port.pio.lock().await;
-        if !self.link().begin_handshake(run) {
-            return Ok(());
-        }
-        let ended = self.handshake(port, &mut pio, step).await;
+        let charge_stop = {
+            let mut link = self.link();
+            if !link.begin_handshake(run) {
+                return Ok(());
+            }
+            step.direction.is_none().then(|| link.charge_stop())
+        };
+        let ended = self.handshake(port, &mut pio, step, charge_stop).await;
         self.link().end_handshake(run);
         ended
     }
@@ -511,6 +529,7 @@ impl Seat {
         port: &PortTools,
         pio: &mut PioHandle,
         step: &EquipmentStep,
+        charge_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
             set_up(step).map_err(Ending::of)?;
@@ -522,13 +541,31 @@ impl Seat {
             events: self.feed.events.resubscribe(),
             pio,
             transfer: self.feed.transfer.as_ref(),
+            charge: port.charge.clone(),
+            stop: charge_stop,
+            alarms: Some((&self.feed.alarms, &port.alarm_table)),
         };
         match port_work::run(robot, step, &port.docking).await {
-            Ok(Some(Ok(()))) => Ok(()),
-            Ok(Some(Err(failure))) => Err(Ending {
-                error: HANDSHAKE.to_owned(),
-                handshake: Some(failure),
-            }),
+            // A charge stopped early, by the fleet or by people, ends as cancelled.
+            Ok(Some(ended)) => {
+                if ended.moved_off {
+                    tracing::warn!("charge: the robot was pulled off the charger while charging");
+                }
+                match (ended.result, ended.stopped) {
+                    (Ok(()), Some(ChargeStop::Robot(code))) => {
+                        tracing::warn!("charge: stopped by the robot on {}", code.name());
+                        Err(Ending::of(CHARGE_STOPPED))
+                    }
+                    (Ok(()), Some(ChargeStop::Fleet | ChargeStop::Person)) => {
+                        Err(Ending::of(CANCELLED))
+                    }
+                    (Ok(()), None) => Ok(()),
+                    (Err(failure), _) => Err(Ending {
+                        error: HANDSHAKE.to_owned(),
+                        handshake: Some(failure),
+                    }),
+                }
+            }
             Ok(None) => Err(Ending::of("equipment.protocol: none for the robot to run")),
             Err(e) => Err(Ending::of(e)),
         }

@@ -45,7 +45,7 @@
 pub mod mqtt;
 
 use probe_device::PioMedium;
-use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
+use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
 use probe_fleet_interface::handover::{BundleNotice, ReclaimAction, SyncOrder, SyncScope};
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
@@ -81,6 +81,9 @@ pub struct Identity {
     pub model: String,
     /// What is actually fitted, by the fleet's capability names.
     pub capabilities: Vec<String>,
+    /// The robot has a charge contactor, to charge at a charger it works over its
+    /// own PIO module.
+    pub charges: bool,
 }
 
 /// What the robot senses for one state frame.
@@ -232,6 +235,12 @@ pub struct Link {
     takes: u64,
     /// The take whose handshake with equipment is under way.
     handshake: Option<Run>,
+    /// Set to stop the charge that handshake runs: the fleet's cancel of a charge
+    /// winds it down instead of being refused.
+    charge_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// What the robot's load sensor read when work was last offered; `None` on a
+    /// robot without one. See [`sense_load`](Self::sense_load).
+    load: Option<bool>,
 }
 
 impl Link {
@@ -253,6 +262,8 @@ impl Link {
             attempt: 0,
             takes: 0,
             handshake: None,
+            charge_stop: None,
+            load: None,
         }
     }
 
@@ -474,12 +485,34 @@ impl Link {
         }
         let equipment = match msg.task_type.as_str() {
             "navigate" => None,
-            "pick" | "drop" => {
+            kind @ ("pick" | "drop" | "charge") => {
                 let step = msg
                     .equipment
                     .as_ref()
                     .ok_or_else(|| "equipment: the task names no equipment step".to_owned())
                     .and_then(equipment_from_pb)?;
+                let fits = matches!(
+                    (kind, step.direction),
+                    ("pick", Some(TransferDirection::Receive))
+                        | ("drop", Some(TransferDirection::Deliver))
+                        | ("charge", None)
+                );
+                if !fits {
+                    return Err(format!(
+                        "equipment.direction: {:?} does not fit a {kind} task",
+                        step.direction
+                    ));
+                }
+                // A pick onto a payload the robot carries would push two together.
+                match (kind, self.load) {
+                    ("pick", Some(true)) => {
+                        return Err("load: the robot already carries a payload".to_owned());
+                    }
+                    ("drop", Some(false)) => {
+                        return Err("load: the robot carries no payload to hand over".to_owned());
+                    }
+                    _ => {}
+                }
                 self.check_equipment(&step)?;
                 Some(step)
             }
@@ -514,16 +547,34 @@ impl Link {
         })
     }
 
-    /// Refuses equipment work whose protocol cannot run, that needs a PIO module
-    /// this robot does not carry, or where the robot runs no handshake: the robot
-    /// moves a payload only through its own handshake, and a task done without
-    /// moving it would be reported as done.
+    /// Refuses equipment work whose protocol cannot run, moves payloads only the
+    /// other way, needs a PIO module this robot does not carry, or where the robot
+    /// runs no handshake: the robot moves a payload only through its own
+    /// handshake, and a task done without moving it would be reported as done.
     fn check_equipment(&self, step: &EquipmentStep) -> Result<(), String> {
         let Some(plan) = probe_handshake::dispatch::plan_for(step)
             .map_err(|e| format!("equipment.protocol: {e}"))?
         else {
             return Err("equipment.protocol: none for the robot to run".to_owned());
         };
+        if step.direction.is_none() && !self.identity.charges {
+            return Err("equipment: this robot has no charge contactor to charge with".to_owned());
+        }
+        // The executor would find this only at the stage naming the material,
+        // docked; a fleet on an older world can still send it.
+        let to_robot = step.direction == Some(TransferDirection::Receive);
+        let fits = step
+            .protocol
+            .as_ref()
+            .is_none_or(|p| p.body.payload_ways().allows(to_robot));
+        if !fits {
+            let way = if to_robot {
+                "to the robot"
+            } else {
+                "to the equipment"
+            };
+            return Err(format!("equipment.protocol: moves no payload {way}"));
+        }
         let needs = match plan.peer.medium() {
             PioMedium::Rf => capability::PIO_RF,
             PioMedium::Ir => capability::PIO_IR,
@@ -548,6 +599,11 @@ impl Link {
                 // A task the robot is not on is already gone: nothing to end.
                 if !req.task_id.is_empty() && self.frontier.task == req.task_id {
                     if self.in_handshake() {
+                        if let Some(stop) = &self.charge_stop {
+                            // The charge winds down, and the task ends as cancelled.
+                            stop.store(true, std::sync::atomic::Ordering::Release);
+                            return Ok(orders);
+                        }
                         return Err(IN_HANDSHAKE.to_owned());
                     }
                     orders.robot.push(RobotOrder::CancelTask);
@@ -583,10 +639,26 @@ impl Link {
         on_it
     }
 
+    /// What the robot's load sensor reads, for the work offered next: a pick while
+    /// the robot carries a payload, or a drop while it carries none, is refused
+    /// before the robot moves. A robot without a load sensor cannot tell, and its
+    /// work is not judged on it.
+    pub fn sense_load(&mut self, load: Option<bool>) {
+        self.load = load;
+    }
+
+    /// What the fleet's cancel sets to stop the charge the handshake under way runs.
+    pub fn charge_stop(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.charge_stop = Some(std::sync::Arc::clone(&stop));
+        stop
+    }
+
     /// The handshake of take `run` is over.
     pub fn end_handshake(&mut self, run: Run) {
         if self.handshake == Some(run) {
             self.handshake = None;
+            self.charge_stop = None;
         }
     }
 

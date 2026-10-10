@@ -83,7 +83,8 @@ fn command_charge<C: ContactorPort + ?Sized>(
 }
 
 /// The charge sequence's end of the robot's charge contactor: it asks for the
-/// contactor closed or open and reads what the bank reports. The bank's device
+/// contactor closed or open and reads what the bank reports, and holds the robot
+/// still while a charger's contacts may be out against it. The bank's device
 /// thread carries the request out, and safety overrides it. See ADR-079.
 #[derive(Clone)]
 pub struct ChargeContactor {
@@ -98,6 +99,12 @@ impl ChargeContactor {
     /// Asks for the contactor closed or open. See [`SafetyInputs::want_charge`].
     pub fn want(&self, closed: bool) {
         self.inputs.want_charge(closed);
+    }
+
+    /// Holds the robot still at the charger, or lets it go. See
+    /// [`SafetyInputs::hold_at_charger`].
+    pub fn hold(&self, held: bool) {
+        self.inputs.hold_at_charger(held);
     }
 
     /// Whether the request for the contactor closed stands, uncut by a full stop.

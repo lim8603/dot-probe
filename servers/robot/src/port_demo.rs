@@ -114,7 +114,7 @@ impl PortDemo {
             "loaded={loaded:?} pose=({:.2}, {:.2}, {:.2})",
             pose.x, pose.y, pose.theta
         );
-        Ok(match ended {
+        Ok(match ended.map(|e| e.result) {
             None => format!("no handshake at the port; {at}"),
             Some(Ok(())) => format!("done; {at}"),
             Some(Err(failure)) => format!(

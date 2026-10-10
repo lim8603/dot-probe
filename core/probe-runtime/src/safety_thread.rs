@@ -170,6 +170,9 @@ pub struct SafetyInputs {
     /// One past the number of the last request a full stop cut, or 0 for none:
     /// written by the safety loop as it decides, never lowered.
     charge_cut: std::sync::atomic::AtomicU64,
+    /// A charger's contacts may be out against the robot. See
+    /// [`hold_at_charger`](Self::hold_at_charger).
+    at_charger: std::sync::atomic::AtomicBool,
 }
 
 /// How long a charge contactor may still conduct after the charge sequence let it
@@ -360,6 +363,7 @@ impl SafetyInputs {
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 charge_request: std::sync::atomic::AtomicU64::new(0),
                 charge_cut: std::sync::atomic::AtomicU64::new(0),
+                at_charger: std::sync::atomic::AtomicBool::new(false),
             },
             SafetyFeeds {
                 battery: Some(battery),
@@ -683,6 +687,21 @@ impl SafetyInputs {
             .load(std::sync::atomic::Ordering::Acquire)
             & 1
             == 1
+    }
+
+    /// Holds the robot still at a charger (`true`) or lets it go: from the touch of
+    /// the charger's contacts until it releases the robot, whatever the mode, since
+    /// moving would tear the contacts apart. Called by the charge sequence's owner.
+    /// Wait-free.
+    pub fn hold_at_charger(&self, held: bool) {
+        self.at_charger
+            .store(held, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the robot is held still at a charger.
+    #[must_use]
+    pub fn held_at_charger(&self) -> bool {
+        self.at_charger.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Whether the charge sequence asks for the charge contactor closed and no full
@@ -1162,7 +1181,10 @@ fn safety_loop(
                 raw.set(codes::INTERLOCK_CHARGE_CONTACTOR_CONDUCTING, false);
             }
             probe_robot::raise_field_alarms(&fields, &mut raw);
-            let envelope = if inputs.charge_held() || contactor.charge_conducting() {
+            let envelope = if inputs.charge_held()
+                || inputs.held_at_charger()
+                || contactor.charge_conducting()
+            {
                 MotionEnvelope::FULL_STOP
             } else {
                 power_envelope.compute(&battery)
@@ -1417,6 +1439,27 @@ mod tests {
             Some(probe_robot::AlarmGrade::Emergency)
         );
 
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_robot_held_at_a_charger_stands_still_without_an_alarm_until_let_go() {
+        let shutdown = ShutdownSignal::new();
+        let handle = spawn(SafetyThreadConfig::default(), shutdown.clone());
+        let cycles = || std::thread::sleep(std::time::Duration::from_millis(50));
+        cycles();
+        let free = handle.motion_envelope();
+        assert_ne!(free, MotionEnvelope::FULL_STOP);
+
+        handle.inputs.hold_at_charger(true);
+        cycles();
+        assert_eq!(handle.motion_envelope(), MotionEnvelope::FULL_STOP);
+        assert_eq!(handle.safety_grade(), None, "held is no fault");
+
+        handle.inputs.hold_at_charger(false);
+        cycles();
+        assert_eq!(handle.motion_envelope(), free);
         shutdown.trigger();
         handle.join().unwrap();
     }

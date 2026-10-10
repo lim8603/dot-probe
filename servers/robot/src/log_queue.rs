@@ -83,7 +83,7 @@ fn write_out(rx: &Receiver<Message>, dropped: &AtomicU64) {
 }
 
 impl Drop for Flush {
-    /// Waits at most [`FLUSH_WAIT`]: a writer stuck on stdout must not keep the
+    /// Waits at most `FLUSH_WAIT`: a writer stuck on stdout must not keep the
     /// process from ending, nor from saying why.
     fn drop(&mut self) {
         let deadline = Instant::now() + FLUSH_WAIT;

@@ -609,12 +609,9 @@ fn control_loop(
             let health = health.snapshot();
 
             // 3. Act on the grade first — a full-stop grade latches the runtime
-            //    into E-Stop before the tick runs.
-            if health.is_full_stop()
-                && health.estop_clears >= clears_seen
-                && runtime.fault() != probe_robot::RobotFaultState::EmergencyStop
-            {
-                runtime.emergency_stop();
+            //    into an E-Stop (or a fault, for Critical alone) before the tick runs.
+            if health.is_full_stop() && health.estop_clears >= clears_seen {
+                runtime.full_stop(&health.alarms);
             }
 
             // 4. Tick the runtime (actual elapsed time for physics accuracy)

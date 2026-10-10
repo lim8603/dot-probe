@@ -9,7 +9,9 @@
 //! and closes the contactor again. The robot never closes it itself. The charge
 //! contactor follows the robot's commands, and the PLC alone drives the precharge
 //! relay. Every read refreshes the frame's timestamp, so the safety thread watches it
-//! like a real controller. See ADR-079.
+//! like a real controller. A bank given a charge mirror shows on it whether the
+//! charge contactor is closed, for whatever simulates the circuit behind it. See
+//! ADR-079.
 
 use probe_device::contactor::{
     ContactorCapability, ContactorCommandError, ContactorId, ContactorPort,
@@ -19,6 +21,8 @@ use probe_device::contactor::{
 use probe_device::{
     Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus,
 };
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The bank's contactors in report order, and the state each starts in.
 const BANK: [(ContactorId, ContactorState); 3] = [
@@ -56,6 +60,8 @@ pub struct VirtualContactorBank {
     published: bool,
     epoch: std::time::Instant,
     connected: bool,
+    /// Set on every read while the charge contactor is closed.
+    charge_closed: Option<Arc<AtomicBool>>,
 }
 
 impl VirtualContactorBank {
@@ -92,7 +98,16 @@ impl VirtualContactorBank {
             published: false,
             epoch: std::time::Instant::now(),
             connected: false,
+            charge_closed: None,
         }
+    }
+
+    /// Shows on `mirror`, from the next read on, whether the charge contactor is
+    /// closed.
+    #[must_use]
+    pub fn with_charge_mirror(mut self, mirror: Arc<AtomicBool>) -> Self {
+        self.charge_closed = Some(mirror);
+        self
     }
 
     fn position(&self, id: ContactorId) -> Result<usize, ContactorCommandError> {
@@ -186,6 +201,12 @@ impl VirtualContactorBank {
         }
         frame.timestamp_ms = frame.timestamp_ms.max(now);
         self.published = true;
+        if let Some(mirror) = &self.charge_closed {
+            mirror.store(
+                self.states[CHARGE] == ContactorState::Closed,
+                Ordering::Release,
+            );
+        }
     }
 }
 
@@ -418,6 +439,33 @@ mod tests {
         assert!(states.contains(&ContactorState::Opening), "{states:?}");
         assert_eq!(states.last(), Some(&ContactorState::Open));
         assert_eq!(cycle(&mut b)[MAIN], ContactorState::Closed);
+    }
+
+    #[test]
+    fn the_charge_mirror_shows_the_charge_contactor_closed_and_nothing_between() {
+        let mirror = Arc::new(AtomicBool::new(false));
+        let mut b = connected_bank(2).with_charge_mirror(Arc::clone(&mirror));
+        cycle(&mut b);
+        b.set_desired_state(ContactorId::Charge, RequestableState::Closed)
+            .unwrap();
+        for _ in 0..5 {
+            let state = cycle(&mut b)[CHARGE];
+            assert_eq!(
+                mirror.load(Ordering::Acquire),
+                state == ContactorState::Closed
+            );
+        }
+        assert!(mirror.load(Ordering::Acquire));
+        b.set_desired_state(ContactorId::Charge, RequestableState::Open)
+            .unwrap();
+        for _ in 0..5 {
+            let state = cycle(&mut b)[CHARGE];
+            assert_eq!(
+                mirror.load(Ordering::Acquire),
+                state == ContactorState::Closed
+            );
+        }
+        assert!(!mirror.load(Ordering::Acquire));
     }
 
     #[test]

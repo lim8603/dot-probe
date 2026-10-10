@@ -7,9 +7,11 @@
 //! BMS its frames reach the safety thread, so a robot booted on virtual devices
 //! runs the real battery alarms.
 //!
-//! Drain is per-cycle (not wall-clock) so unit tests are deterministic; the
-//! effective real-time rate is `drain_per_cycle / cycle_interval`. Nothing in a
-//! running robot charges it yet.
+//! Drain and charge are per-cycle (not wall-clock) so unit tests are
+//! deterministic; the effective real-time rate is `per_cycle / cycle_interval`.
+//! A battery given a [`ChargeSupply`] charges while the supply's power reaches the
+//! pack and tells the supply once it is full; without one it charges only as
+//! [`VirtualBattery::set_charging`] says.
 
 use probe_device::bms::{BmsCapability, BmsPort, BmsProtectionFlags, BmsTelemetry, ChargeState};
 use probe_device::{
@@ -25,6 +27,16 @@ const CELL_SPAN_V: f32 = 1.2;
 /// Pack current while draining or charging, A.
 const PACK_CURRENT_A: f32 = 10.0;
 
+/// What charges a battery from outside it: a charger whose power reaches the pack
+/// through whatever stands between them. Asked on every read from the device
+/// thread, so it must neither block nor allocate.
+pub trait ChargeSupply: Send + Sync + std::fmt::Debug {
+    /// Power reaches the pack this cycle.
+    fn powered(&mut self) -> bool;
+    /// The pack is full while powered, as a BMS tells its charger.
+    fn full(&mut self);
+}
+
 /// Behavioural virtual battery / power source.
 #[derive(Debug)]
 pub struct VirtualBattery {
@@ -32,6 +44,10 @@ pub struct VirtualBattery {
     soc: f32,
     /// State-of-charge consumed per [`read`](DeviceDriver::read) cycle.
     drain_per_cycle: f32,
+    /// State-of-charge gained per read cycle while charging.
+    charge_per_cycle: f32,
+    /// Decides `charging` on every read when present.
+    supply: Option<Box<dyn ChargeSupply>>,
     /// Below this SOC the battery refuses autonomous operation.
     min_operate_soc: f32,
     charging: bool,
@@ -50,12 +66,29 @@ impl VirtualBattery {
             id: id.into(),
             soc: initial_soc.clamp(0.0, 1.0),
             drain_per_cycle: drain_per_cycle.max(0.0),
+            charge_per_cycle: drain_per_cycle.max(0.0),
+            supply: None,
             min_operate_soc: 0.10,
             charging: false,
             connected: false,
             telemetry: None,
             epoch: std::time::Instant::now(),
         }
+    }
+
+    /// Gains `charge_per_cycle` each read while charging, instead of what it drains.
+    #[must_use]
+    pub fn with_charge_rate(mut self, charge_per_cycle: f32) -> Self {
+        self.charge_per_cycle = charge_per_cycle.max(0.0);
+        self
+    }
+
+    /// Charges while `supply` powers the pack, from the next read on;
+    /// [`VirtualBattery::set_charging`] no longer decides it.
+    #[must_use]
+    pub fn with_supply(mut self, supply: Box<dyn ChargeSupply>) -> Self {
+        self.supply = Some(supply);
+        self
     }
 
     /// Writes this cycle's state into the BMS frame.
@@ -98,7 +131,8 @@ impl VirtualBattery {
         frame.charge_state = state;
     }
 
-    /// Switches the battery between draining and charging.
+    /// Switches the battery between draining and charging; a battery with a
+    /// [`ChargeSupply`] follows the supply instead from its next read.
     pub fn set_charging(&mut self, charging: bool) {
         self.charging = charging;
     }
@@ -135,8 +169,14 @@ impl DeviceDriver for VirtualBattery {
         if !self.connected {
             return Err(DeviceError::NotConnected);
         }
+        if let Some(supply) = self.supply.as_mut() {
+            self.charging = supply.powered();
+            if self.charging && self.soc >= 1.0 {
+                supply.full();
+            }
+        }
         if self.charging {
-            self.soc = (self.soc + self.drain_per_cycle).min(1.0);
+            self.soc = (self.soc + self.charge_per_cycle).min(1.0);
         } else {
             self.soc = (self.soc - self.drain_per_cycle).max(0.0);
         }
@@ -276,5 +316,72 @@ mod tests {
         let port: &dyn PowerStatePort = &b;
         assert!((port.soc() - 0.5).abs() < 1e-6);
         assert_eq!(b.device_id(), "bat-v");
+    }
+
+    /// A supply whose power the test switches, counting the times it heard the pack
+    /// is full.
+    #[derive(Debug, Clone, Default)]
+    struct Switched {
+        on: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        full: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    }
+
+    impl ChargeSupply for Switched {
+        fn powered(&mut self) -> bool {
+            self.on.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        fn full(&mut self) {
+            self.full.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn a_supply_charges_the_pack_while_it_powers_it_at_the_charge_rate() {
+        let supply = Switched::default();
+        let mut b = connected_battery(0.50, 0.01)
+            .with_charge_rate(0.10)
+            .with_supply(Box::new(supply.clone()));
+        b.set_charging(true);
+        b.read().unwrap();
+        assert!(
+            (b.soc() - 0.49).abs() < 1e-6,
+            "the supply decides, not set_charging"
+        );
+        assert!(!b.is_charging());
+
+        supply.on.store(true, std::sync::atomic::Ordering::Relaxed);
+        b.read().unwrap();
+        assert!((b.soc() - 0.59).abs() < 1e-6);
+        assert!(b.is_charging());
+        assert_eq!(
+            BmsPort::latest_telemetry(&b).unwrap().charge_state,
+            ChargeState::Charging
+        );
+
+        supply.on.store(false, std::sync::atomic::Ordering::Relaxed);
+        b.read().unwrap();
+        assert!((b.soc() - 0.58).abs() < 1e-6);
+        assert_eq!(
+            BmsPort::latest_telemetry(&b).unwrap().charge_state,
+            ChargeState::Discharging
+        );
+    }
+
+    #[test]
+    fn a_full_pack_tells_its_supply_only_while_powered() {
+        let supply = Switched::default();
+        let mut b = connected_battery(0.95, 0.0)
+            .with_charge_rate(0.10)
+            .with_supply(Box::new(supply.clone()));
+        supply.on.store(true, std::sync::atomic::Ordering::Relaxed);
+        b.read().unwrap();
+        assert!((b.soc() - 1.0).abs() < 1e-6);
+        assert_eq!(supply.full.load(std::sync::atomic::Ordering::Relaxed), 0);
+        b.read().unwrap();
+        assert_eq!(supply.full.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+        supply.on.store(false, std::sync::atomic::Ordering::Relaxed);
+        b.read().unwrap();
+        assert_eq!(supply.full.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 }

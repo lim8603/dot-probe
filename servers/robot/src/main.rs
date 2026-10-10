@@ -284,13 +284,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("port work: {}", ended?);
         return Ok(());
     }
+    let charge = charge_contactor(&process, &fitted.roles);
     let fleet = fleet.map(|(robot_id, brokers)| {
         FleetStart::new(
             &config,
             (robot_id, brokers),
             boot,
             alarm_table.clone(),
-            pio,
+            (pio, charge),
             docking,
         )
     });
@@ -298,6 +299,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(peer) => serve(process, peer, alarm_table, fleet).await,
         None => demo_run(process).await,
     }
+}
+
+/// The charge sequence's end of the charge contactor, when a contactor bank is
+/// fitted to close it.
+fn charge_contactor(
+    process: &RobotProcess,
+    roles: &[factory::DeviceRole],
+) -> Option<probe_runtime::ChargeContactor> {
+    roles
+        .contains(&factory::DeviceRole::Contactor)
+        .then(|| process.charge_contactor().ok())
+        .flatten()
 }
 
 /// The robot's link to its fleet, ready to start.
@@ -318,15 +331,20 @@ impl FleetStart {
         (robot_id, brokers): (uuid::Uuid, Brokers),
         boot: probe_robot_server::boot::Boot,
         alarm_table: probe_robot::AlarmTable,
-        pio: Option<factory::FittedPio>,
+        (pio, charge): (
+            Option<factory::FittedPio>,
+            Option<probe_runtime::ChargeContactor>,
+        ),
         docking: probe_robot_server::port_work::DockingModel,
     ) -> Self {
+        let table = alarm_table.clone();
         Self {
             link: Link::new(
                 Identity {
                     robot_id,
                     model: config.robot.name.clone(),
                     capabilities: fitted_capabilities(config, pio.as_ref().map(|p| p.media)),
+                    charges: charge.is_some(),
                 },
                 boot,
                 alarm_table,
@@ -337,6 +355,8 @@ impl FleetStart {
                 pio: tokio::sync::Mutex::new(p.handle),
                 docking,
                 set_up: p.set_up,
+                charge,
+                alarm_table: table,
             }),
         }
     }
