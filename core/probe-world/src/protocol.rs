@@ -124,8 +124,10 @@ pub enum StageAction {
     ChargeConnect,
     /// No motion: once the charger's output (the signal with the `charging`
     /// role) is off, open the charge contactor; the stage's outputs wait until
-    /// it reads open. Stopping a charge early comes here too: the robot drops
-    /// its request for power and the run goes on from this stage.
+    /// it reads open. Stopping a charge early comes through here too: the robot
+    /// drops its request for power, opens the contactor once the output is off,
+    /// and goes on to the next stage without waiting for the charger's end of
+    /// charge this stage would otherwise wait for.
     ChargeDisconnect,
     /// Drive from the port pose back to the contact node.
     Undock,
