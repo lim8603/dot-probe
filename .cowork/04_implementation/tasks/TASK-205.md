@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#275)** — S1 Done(`0c38630f`) · 다음 = S2 · Master 「권고대로」 · 결정 = [ADR-035 Amendment 2](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)(정본) |
+| 상태 | **In Progress (#277)** — S1 Done(`0c38630f`) · S2 Done(#277) · 다음 = S3(Pulse merge 뒤) · Master 「권고대로」 · 결정 = [ADR-035 Amendment 2](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)(정본) |
 | 담당 | Forge + Sage · 로봇 쪽 검토 = Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-007 |
@@ -23,7 +23,9 @@
 - 할당: 짐을 든 로봇은 지정 주문만(`gather_robot_views` · R4 재시도 경로도).
 - 시험: 받기만 → 완료 보고 = 로봇 위 · 다음 지정 없는 받기는 다른 로봇 · 충전 안 감 / 지정된 놓기 → 내려놓고 기억 지움 · 다시 지정 없는 일 받음 / 짐을 든 채 지정된 이동 · 작업 지시(작업대 로봇) / 놓기 첫 이동 중 실패 → 예외 대기(실패 아님).
 
-### S2. 로봇 지정 칸 · 놓기 주문의 지정 요구 (A2-4)
+### S2. 로봇 지정 칸 · 놓기 주문의 지정 요구 (A2-4) — ✅ 구현 (#277)
+- 결과: `SubmitOrderRequest.robot = 14`(serial · 종류 무관 · 비움 = 관제가 고름) · 포트 `HostOrder.robot` + `pinned_to()`(이동은 `Move.robot` 에 · 그 밖은 주문에 — 콘솔 이동 지정과 같은 자리) · `HostOrder::pinned_robot()` 이 두 자리를 함께 봄 · intake 선-바인딩이 이것을 읽음. admit: 없는 로봇 지정 = `UnknownRobot` 를 이동만이 아니라 모든 종류로 · **첫 받기 · 놓기가 놓기 ∧ 지정 없음 = `DropWithoutRobot`**(proto `REJECTION_DROP_WITHOUT_ROBOT = 14` · 포트 · 관제 미러 · 콘솔 문구 로캘 셋 · order-sim = 분포 밖 거절). 콘솔 `POST /orders` 의 `robot` = 소프트웨어 업데이트 말고 모든 종류(작업양식 포함 · 빈 문자열 = 지정 없음). `interface_contract.md` §3.6 `SubmitOrderRequest` 를 현재 proto 로 맞추고 지정 규칙 문단. 시험 다섯(fleet_core 셋 · gRPC 변환 · 콘솔 변환). 지정 로봇에 짐 기억이 없을 때 = 접수는 받는다(S3 불일치 규칙 몫).
+- 미룸(소비자 없음): ⓐ order-sim **예약**의 로봇 지정 — Solution 예약 DB 칸(마이그레이션) · 예약 편집 화면 · `ReservationRule` proto 가 함께 필요하고, 놓기로 시작하는 예약이 없다(데모 예약 넷 = 받기 먼저). 트리거 = 짐 든 로봇 시나리오를 order-sim 으로 돌릴 때 ⓑ 콘솔 작업양식 탭의 로봇 지정 칸(화면 · 서버는 받음).
 - `proto/order.proto` `SubmitOrderRequest` 에 로봇 지정 칸(serial) — 주문 종류 무관. `HostOrder` 로 옮기고 `pinned_robot()` 이 두 자리를 함께 본다(콘솔 `Move{robot}` 과 한 규칙).
 - 접수: 첫 짐 다루기가 놓기인데 지정이 없으면 새 거절 사유(proto · 원장 · 콘솔 로캘 셋). 지정 로봇이 짐 기억이 없으면? → 접수는 받고 실행 때 S3 불일치 규칙(감지가 있으면 그대로 · 없으면 대기 + 알람) — 착수 때 대조해 확정.
 - order-sim 이 칸을 채울 수 있게 · `interface_contract.md` §3.

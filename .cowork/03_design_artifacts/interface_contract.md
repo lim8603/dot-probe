@@ -390,13 +390,20 @@ service OrderService {
 
 ```protobuf
 message SubmitOrderRequest {
-  probe.common.MessageEnvelope envelope = 1;
+  probe.common.MessageEnvelope envelope = 1;  // correlation_id = 상위의 external_id
   string order_source = 2;       // "MES" / "WMS" / "ORDER_SIM"
-  string source_zone_id = 3;
-  string dest_zone_id = 4;
-  string payload_type = 5;
+  OrderKind kind = 9;            // 비면 운반(TRANSPORT) · MOVE · JOB_TEMPLATE · SOFTWARE_UPDATE(gRPC 는 거절 — 콘솔 전용 ADR-048)
+  string source_zone_id = 3;     // 운반
+  string dest_zone_id = 4;       // 운반 · 이동
+  string payload_type = 5;       // 운반
   OrderPriority priority = 6;
   string extra_json = 7;         // 상위의 불투명 JSON 오브젝트 (ADR-036, 구 extra_params 자리)
+  repeated OrderStep steps = 8;  // 상위가 정한 단계(ADR-037) · 비면 관제가 계획
+  string template_id = 10;       // JOB_TEMPLATE
+  map<string, string> template_bindings = 11;
+  string release_id = 12;        // 옛 자리 · 읽지 않음
+  repeated string robots = 13;   // 옛 자리 · 읽지 않음
+  string robot = 14;             // 로봇 지정(serial) · 종류 무관 · 보통 비움(관제가 고름) — ADR-035 Am.2
 }
 
 enum OrderPriority {
@@ -453,6 +460,8 @@ enum OrderState {
   ORDER_EXCEPTION = 8;           // 예외 대기 — 끝이 아니다. 현장 정책이 켤 때만 보낸다(TASK-169)
 }
 ```
+
+**로봇 지정 `robot` (ADR-035 Amendment 2 · TASK-205 S2).** 비우는 것이 보통이다 — 누가 갈지는 관제가 정한다. 지정하면 관제는 그 로봇에게만 일을 주고, 연결된 로봇 중에 그 serial 이 없으면 다른 로봇으로 돌리지 않고 `REJECTION_UNKNOWN_ROBOT` 으로 거절한다. 짐을 든 로봇(받기로 끝난 주문이 짐을 남긴 로봇)은 자기를 지정한 주문만 받는다. **첫 받기 · 놓기가 놓기인 주문은 지정이 필수**다 — 짐이 이미 어느 로봇 위에 있고 그것을 아는 쪽은 상위이므로, 비우면 `REJECTION_DROP_WITHOUT_ROBOT` 으로 거절한다(앞에 이동 단계가 있어도 같다 · 받기가 먼저인 주문은 지정이 필요 없다). 이동 주문의 지정은 콘솔의 이동 지정과 같은 자리(`Move.robot`)에 담긴다.
 
 **현장 옵션 — `policy_json` 의 `payload_hold` (TASK-169 §6).** 모르는 키는 무시하고 없는 키는 기본값이다. 아는 키에 어휘 밖 값이 오면 `InitFleet` 이 `INVALID_ARGUMENT` 로 거절한다(오타가 기본값으로 조용히 돌지 않게).
 
