@@ -133,6 +133,33 @@ def rest_lines(out):
     return rows, summary
 
 
+def trace_cause(text):
+    """What rtla timerlat's auto analysis found, as one line.
+
+    It stops at the first wake-up past its threshold and analyses that one: the CPU,
+    the latency it hit and what blocked it. A phase with none ends on its summary
+    table instead, whose ALL row closes with the worst user-thread wake-up.
+    """
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("## CPU") and "hit stop tracing" in line:
+            cpu = line.split()[2]
+            found = [f"CPU {cpu}"]
+            for after, below in zip(lines[i + 1:], lines[i + 2:] + [""]):
+                if after.startswith("---"):
+                    break
+                label, _, value = after.strip().partition(":")
+                if label in ("IRQ latency", "Thread latency") and value.strip():
+                    found.append(f"{label} {value.strip()}")
+                elif label == "Blocking thread" and below.strip():
+                    found.append(f"blocked by {below.strip()}")
+            return ", ".join(found)
+    total = next((line for line in lines if line.startswith("ALL")), None)
+    if total is None:
+        return "not read (no analysis and no summary in cause.txt)"
+    return f"none past the threshold (worst wake-up {total.split()[-1]} us)"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("out", type=pathlib.Path, help="certify.sh output directory")
@@ -169,8 +196,7 @@ def main():
         print(f"- trace: recorded in trace/ ({', '.join(files)})")
         cause = out / "trace" / "cause.txt"
         if cause.exists():
-            lines = [l.strip() for l in cause.read_text().splitlines() if l.strip()]
-            print(f"- trace, first wake-up past the threshold: {lines[-1] if lines else 'none'}")
+            print(f"- trace, first wake-up past the threshold: {trace_cause(cause.read_text())}")
     print()
     print(f"### cyclictest (isolated CPUs within {args.budget_us} us)")
     print()
