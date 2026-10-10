@@ -198,7 +198,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── 1. Load the model config (path, else embedded default) ──
     let toml = match model_path {
-        Some(path) => std::fs::read_to_string(&path)?,
+        Some(path) => std::fs::read_to_string(&path).map_err(|e| format!("model `{path}`: {e}"))?,
         None => DEFAULT_CONFIG.to_string(),
     };
     let config = ModelConfig::from_toml_str(&toml)?;

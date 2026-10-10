@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "package_name": "probe-robot",
+  "executable": "robot-serve",
+  "args": ["/etc/probe/robot/model.toml"],
+  "peer_port": 21101,
+  "memory_protected": true
+}

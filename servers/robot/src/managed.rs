@@ -424,6 +424,17 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
+    /// The release manifest names the package and lower-axis port the drive server
+    /// answers on when the agent sets neither.
+    #[test]
+    fn the_release_manifest_matches_the_default_package_and_port() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../probe-manifest.json")).unwrap();
+        assert_eq!(manifest["package_name"], DEFAULT_PACKAGE_NAME);
+        let port = DEFAULT_PEER_ADDR.rsplit(':').next().unwrap();
+        assert_eq!(manifest["peer_port"].to_string(), port);
+    }
+
     struct Fixed(RobotSnapshot);
 
     impl SafetySource for Fixed {
