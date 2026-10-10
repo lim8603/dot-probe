@@ -75,7 +75,12 @@ pub struct RealtimeConfig {
     /// core: the first thread of the first isolated physical core, which is the
     /// lowest CPU in the kernel's isolated list (`isolcpus`). Its SMT sibling
     /// and the later isolated cores stay free for the bus master and algorithm
-    /// threads. No pinning when nothing is isolated. See ADR-078.
+    /// threads. No pinning when nothing is isolated.
+    ///
+    /// CPUs named here or in [`bus_cpus`](Self::bus_cpus) must be isolated: on a
+    /// CPU the kernel has not isolated, the threads share their time with every
+    /// other process. `required` refuses to start; `auto` warns and runs on them.
+    /// See ADR-078.
     pub cpus: Vec<usize>,
     /// CPUs a fieldbus master is pinned to. Empty means the bus core: the first
     /// thread of the next isolated physical core after the real-time core. With
@@ -107,6 +112,13 @@ pub enum RealtimeError {
         "realtime mode is `required` but the kernel is not PREEMPT_RT (/sys/kernel/realtime is not 1)"
     )]
     NotRealtimeKernel,
+    #[error(
+        "realtime mode is `required` but [realtime] names CPUs {cpus:?} the kernel has not isolated (isolated: {isolated:?})"
+    )]
+    NotIsolated {
+        cpus: Vec<usize>,
+        isolated: Vec<usize>,
+    },
     #[error("locking the process memory failed: {0}")]
     MemoryLock(io::Error),
     #[error("real-time scheduling or CPU pinning was refused: {0}")]
@@ -465,6 +477,28 @@ fn plan_with(config: &RealtimeConfig, os: &dyn Platform) -> Result<RealtimePlan,
     } else {
         config.bus_cpus.clone()
     };
+
+    let mut not_isolated: Vec<usize> = config
+        .cpus
+        .iter()
+        .chain(&config.bus_cpus)
+        .copied()
+        .filter(|cpu| !isolated.contains(cpu))
+        .collect();
+    not_isolated.sort_unstable();
+    not_isolated.dedup();
+    if !not_isolated.is_empty() {
+        if required {
+            return Err(RealtimeError::NotIsolated {
+                cpus: not_isolated,
+                isolated,
+            });
+        }
+        tracing::warn!(
+            "realtime: [realtime] names CPUs {not_isolated:?} the kernel has not isolated \
+             (isolated: {isolated:?}) — their threads share them with every other process"
+        );
+    }
 
     if let Err(e) = os.lock_memory() {
         if required {
@@ -977,6 +1011,52 @@ mod tests {
             ..RealtimeConfig::default()
         };
         let plan = plan_with(&explicit, &os).expect("auto");
+        assert_eq!(plan.cpus(), [1]);
+    }
+
+    #[test]
+    fn cpus_named_outside_the_isolated_list_refuse_required_and_warn_in_auto() {
+        let required = |cpus: Vec<usize>, bus_cpus: Vec<usize>| RealtimeConfig {
+            mode: RealtimeMode::Required,
+            cpus,
+            bus_cpus,
+            ..RealtimeConfig::default()
+        };
+        let os = Fake {
+            isolated: vec![6, 7, 14, 15],
+            ..Fake::rt()
+        };
+        let err = plan_with(&required(vec![1, 6], vec![]), &os).expect_err("refuse");
+        assert!(
+            matches!(&err, RealtimeError::NotIsolated { cpus, .. } if cpus == &[1]),
+            "{err}"
+        );
+        // Refused before anything is changed.
+        assert_eq!(os.calls(), ["kernel"]);
+
+        let err = plan_with(&required(vec![], vec![3, 3]), &os).expect_err("refuse");
+        assert!(
+            matches!(&err, RealtimeError::NotIsolated { cpus, .. } if cpus == &[3]),
+            "{err}"
+        );
+
+        let plan = plan_with(&required(vec![6], vec![7]), &os).expect("isolated");
+        assert_eq!(plan.cpus(), [6]);
+        assert_eq!(plan.cpus_for(ThreadClass::Bus), [7]);
+
+        // Nothing isolated at all: any CPU named is outside it.
+        let bare = Fake::rt();
+        assert!(matches!(
+            plan_with(&required(vec![0], vec![]), &bare),
+            Err(RealtimeError::NotIsolated { .. })
+        ));
+
+        let auto = RealtimeConfig {
+            cpus: vec![1],
+            ..RealtimeConfig::default()
+        };
+        let plan = plan_with(&auto, &os).expect("auto runs on them");
+        assert!(plan.is_active());
         assert_eq!(plan.cpus(), [1]);
     }
 
