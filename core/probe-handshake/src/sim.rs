@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::plan::{Plan, Step};
+use crate::plan::{Plan, Step, StepAction};
 
 /// How the simulated equipment behaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -151,5 +151,123 @@ impl SimEquipment {
         let wants_on = step.must_on & material != 0;
         let wants_off = step.must_off & material != 0;
         !(wants_on && !on_equipment || wants_off && on_equipment)
+    }
+}
+
+/// The charger's side of a charge plan, for simulated robots and tests.
+///
+/// A robot asks for power with the same lines through several steps, so a charger
+/// cannot follow it step by step as [`SimEquipment`] does. It keeps a charger's own
+/// course instead, read from the plan: its contacts come out once the robot shows
+/// itself docked (the outputs of the step before the one closing the contactor),
+/// its output comes on at the request for power, and goes off once the charge is
+/// done ([`SimCharger::done`]) or the request drops, showing then what the
+/// disconnecting step waits for if the charge was done; it lets the robot go when
+/// the robot asks to be released (the outputs of the step after the disconnecting
+/// one) and draws its contacts back once the robot lowers them. A [`Scenario`]
+/// stalls it before a step or silences it; it raises no error. See ADR-085.
+#[derive(Debug, Clone)]
+pub struct SimCharger {
+    plan: Plan,
+    scenario: Scenario,
+    course: Course,
+    connect: usize,
+    disconnect: usize,
+    done: Arc<AtomicBool>,
+    output: Arc<AtomicBool>,
+}
+
+/// Where a charger stands in its course.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Course {
+    Idle,
+    /// Its contacts touch the robot.
+    Touching,
+    /// Its output is on.
+    Charging,
+    /// Its output is off: the charge was done, or the request dropped first.
+    Ended {
+        done: bool,
+    },
+    /// Its contacts are back: the robot may go.
+    Releasing,
+}
+
+impl SimCharger {
+    /// The charger for `plan`, or `None` when the plan does not charge.
+    #[must_use]
+    pub fn new(plan: &Plan) -> Option<Self> {
+        let connect = plan.action_index(StepAction::ChargeConnect, None)?;
+        let disconnect = plan.action_index(StepAction::ChargeDisconnect, None)?;
+        (connect > 0).then(|| Self {
+            plan: plan.clone(),
+            scenario: Scenario::Normal,
+            course: Course::Idle,
+            connect,
+            disconnect,
+            done: Arc::new(AtomicBool::new(false)),
+            output: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    /// Behaves as `scenario` says.
+    #[must_use]
+    pub fn with_scenario(mut self, scenario: Scenario) -> Self {
+        self.scenario = scenario;
+        self
+    }
+
+    /// Set when the charge is done, as a full battery says; the charger then ends
+    /// the charge it is giving.
+    #[must_use]
+    pub fn done(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.done)
+    }
+
+    /// On while the charger delivers power.
+    #[must_use]
+    pub fn output(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.output)
+    }
+
+    /// The charger's lines for the robot's `robot_lines`, or `None` when it is out of
+    /// reach.
+    pub fn respond(&mut self, robot_lines: u8) -> Option<u8> {
+        if self.scenario == Scenario::Silent {
+            return None;
+        }
+        let robot = self.plan.from_lines(robot_lines);
+        let outputs = |i: usize| self.plan.steps.get(i).map(|s| s.outputs);
+        let docked = outputs(self.connect - 1);
+        let release = outputs(self.disconnect + 1);
+        let request = self.plan.power_request();
+        let stalled =
+            |step: usize| matches!(self.scenario, Scenario::StallAt(n) if step >= usize::from(n));
+        let done = self.done.load(Ordering::Acquire);
+        self.course = match self.course {
+            Course::Idle if Some(robot) == docked && !stalled(self.connect) => Course::Touching,
+            Course::Touching if robot & request != 0 && !stalled(self.connect + 1) => {
+                Course::Charging
+            }
+            Course::Touching if robot == 0 => Course::Idle,
+            Course::Charging if robot & request == 0 => Course::Ended { done: false },
+            Course::Charging if done && !stalled(self.disconnect) => Course::Ended { done: true },
+            Course::Ended { .. } if Some(robot) == release && !stalled(self.disconnect + 1) => {
+                Course::Releasing
+            }
+            Course::Releasing if Some(robot) != release => Course::Idle,
+            course => course,
+        };
+        self.output
+            .store(self.course == Course::Charging, Ordering::Release);
+        let shows = |i: usize| self.plan.steps.get(i).map_or(0, |s| s.must_on);
+        let bits = match self.course {
+            Course::Idle | Course::Ended { done: false } => 0,
+            Course::Touching => shows(self.connect),
+            Course::Charging => self.plan.roles.charging,
+            Course::Ended { done: true } => shows(self.disconnect),
+            Course::Releasing => shows(self.disconnect + 1),
+        };
+        Some(self.plan.to_lines(bits))
     }
 }

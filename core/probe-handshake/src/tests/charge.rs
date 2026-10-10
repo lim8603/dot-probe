@@ -15,7 +15,7 @@ use crate::convert::ConvertError;
 use crate::dispatch;
 use crate::executor::{Cause, DriveTo, Event, Executor, Failure, Inputs, Outputs, Phase, Report};
 use crate::plan::{Direction, Plan, PlanError};
-use crate::{Progress, StepAction};
+use crate::{Progress, Scenario, SimCharger, StepAction};
 
 // Robot → charger.
 const DOCKED: u8 = 1 << 1;
@@ -380,6 +380,89 @@ fn a_robot_moved_before_the_contacts_touch_changes_nothing() {
     executor.moved_off();
     bench.run(&mut executor);
     assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
+}
+
+/// Runs `executor` against `charger` until it finishes, the contactor following the
+/// request and every drive done on the next cycle; `stop` stops the charge once
+/// the charger has delivered power for a while, else the battery fills.
+fn against_simulated(executor: &mut Executor, charger: &mut SimCharger, stop: bool) -> Vec<Event> {
+    let mut events = Vec::new();
+    let (mut lines, mut closed, mut drive): (u8, bool, Option<Report>) = (0, false, None);
+    let mut powered = 0;
+    let mut now = 0;
+    while now < LIMIT_MS {
+        let inputs = Inputs {
+            now_ms: now,
+            pio: charger.respond(lines).map(|bits| PioSample {
+                inputs: bits,
+                link: PioLink::Connected,
+            }),
+            own_load: Some(false),
+            drive,
+            transfer: None,
+            emergency_stop: false,
+            charge_contactor: Some(closed),
+        };
+        let out = executor.step(&inputs, &mut events);
+        if events.iter().any(|e| matches!(e, Event::Finished(_))) {
+            break;
+        }
+        lines = out.lines;
+        closed = out.charge;
+        drive = out.drive.map(|order| Report {
+            id: order.id,
+            progress: if drive.is_some_and(|r| r.id == order.id) {
+                Progress::Done
+            } else {
+                Progress::Running
+            },
+        });
+        if charger.output().load(std::sync::atomic::Ordering::Acquire) {
+            powered += 1;
+            if powered == 50 {
+                if stop {
+                    executor.stop_charge();
+                } else {
+                    charger
+                        .done()
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+            }
+        }
+        now += TICK_MS;
+    }
+    events
+}
+
+#[test]
+fn the_standard_charger_charges_against_its_simulated_charger() {
+    for stop in [false, true] {
+        let plan = charge_plan();
+        let mut charger = SimCharger::new(&plan).unwrap();
+        let mut executor = Executor::new(plan, 0).unwrap();
+        let events = against_simulated(&mut executor, &mut charger, stop);
+        assert!(
+            events.contains(&Event::Finished(Ok(()))),
+            "stopped {stop}: {events:?}"
+        );
+        assert!(!charger.output().load(std::sync::atomic::Ordering::Acquire));
+    }
+}
+
+/// A simulated charger that stalls before it releases the robot keeps it docked.
+#[test]
+fn a_simulated_charger_that_never_releases_keeps_the_robot_docked() {
+    let plan = charge_plan();
+    let mut charger = SimCharger::new(&plan)
+        .unwrap()
+        .with_scenario(Scenario::StallAt(5));
+    let mut executor = Executor::new(plan, 0).unwrap();
+    let events = against_simulated(&mut executor, &mut charger, false);
+    assert!(
+        matches!(events.last(), Some(Event::Finished(Err(f))) if f.step == 5),
+        "{events:?}"
+    );
+    assert!(executor.is_over());
 }
 
 #[test]

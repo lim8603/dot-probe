@@ -5,7 +5,10 @@
 //! go, and the material that says whether the payload is on it, so a payload one
 //! robot leaves is there for the next. Which side answers is chosen whenever the
 //! robot's lines are down, by where the payload is: equipment holding one hands it
-//! over, empty equipment takes one.
+//! over, empty equipment takes one. A port whose protocol charges is a charger
+//! instead, which moves no payload ([`SimCharger`]); its output and the end of its
+//! charge are shared with whatever simulates the battery
+//! ([`EquipmentWorld::charger`]).
 //!
 //! A robot reaches the ports through its own [`WorldPio`]. A radio peer is found
 //! by its address. An infrared peer carries no address, so it is the port the robot
@@ -29,7 +32,9 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Instant;
 
 use probe_device::{PioMedium, PioPeer};
-use probe_handshake::{ConvertError, Direction, Plan, PlanError, Scenario, SimEquipment};
+use probe_handshake::{
+    ConvertError, Direction, Plan, PlanError, Scenario, SimCharger, SimEquipment,
+};
 use probe_world::protocol::PinnedProtocol;
 
 use crate::{PioResponder, PioResponse};
@@ -58,8 +63,17 @@ pub struct PortSpec {
     pub protocol: PinnedProtocol,
     /// The port's radio address; `None` for an infrared port.
     pub comm_id: Option<String>,
-    /// The payload is on the port at the start.
+    /// The payload is on the port at the start; a charger has none.
     pub material: bool,
+}
+
+/// What a charger shares with whatever simulates the battery it charges.
+#[derive(Debug, Clone)]
+pub struct ChargerLink {
+    /// On while the charger delivers power.
+    pub output: Arc<AtomicBool>,
+    /// Set when the charge is done, as a full battery says.
+    pub done: Arc<AtomicBool>,
 }
 
 /// Why a world could not be built.
@@ -115,6 +129,8 @@ struct PortState {
     takes: Option<SimEquipment>,
     /// Which of the two answers: a robot receiving is answered by `hands_over`.
     active: Direction,
+    /// The port is a charger, and this answers instead of either side.
+    charger: Option<SimCharger>,
     /// The robot the port is talking to.
     holder: Option<u32>,
     /// When the holder last read, by the world's clock.
@@ -177,6 +193,18 @@ impl EquipmentWorld {
         }
     }
 
+    /// What charger `id` shares with the battery it charges; `None` for a port the
+    /// world does not have or one that does not charge.
+    #[must_use]
+    pub fn charger(&self, id: &str) -> Option<ChargerLink> {
+        let port = self.port(id)?;
+        let state = lock(&port.state);
+        state.charger.as_ref().map(|charger| ChargerLink {
+            output: charger.output(),
+            done: charger.done(),
+        })
+    }
+
     /// The material of port `id`, shared with whatever moves its payload; `None`
     /// for a port the world does not have.
     #[must_use]
@@ -197,6 +225,9 @@ impl EquipmentWorld {
                 *side = Some(equipment.with_scenario(scenario));
             }
         }
+        if let Some(charger) = state.charger.take() {
+            state.charger = Some(charger.with_scenario(scenario));
+        }
         true
     }
 
@@ -212,6 +243,30 @@ impl EquipmentWorld {
 impl Port {
     fn build(spec: PortSpec) -> Result<Self, WorldError> {
         let material = Arc::new(AtomicBool::new(spec.material));
+        match Plan::from_protocol(&spec.protocol, spec.comm_id.as_deref(), None, 0) {
+            Ok(plan) => {
+                return Ok(Self {
+                    id: spec.id,
+                    peer: plan.peer,
+                    material,
+                    state: Mutex::new(PortState {
+                        hands_over: None,
+                        takes: None,
+                        active: Direction::Receive,
+                        charger: SimCharger::new(&plan),
+                        holder: None,
+                        heard_ms: 0,
+                    }),
+                });
+            }
+            Err(ConvertError::NoTransfer) => {}
+            Err(source) => {
+                return Err(WorldError::Protocol {
+                    port: spec.id,
+                    source,
+                });
+            }
+        }
         let sides = equipment(&spec, Direction::Receive, &material).and_then(|hands_over| {
             equipment(&spec, Direction::Deliver, &material).map(|takes| (hands_over, takes))
         });
@@ -246,6 +301,7 @@ impl Port {
                 } else {
                     Direction::Deliver
                 },
+                charger: None,
                 holder: None,
                 heard_ms: 0,
             }),
@@ -350,13 +406,17 @@ impl WorldPio {
             state.holder = Some(self.robot);
             state.heard_ms = now;
         }
-        let side = match state.active {
-            Direction::Receive => state.hands_over.as_mut(),
-            Direction::Deliver => state.takes.as_mut(),
+        let inputs = if let Some(charger) = state.charger.as_mut() {
+            charger.respond(outputs)
+        } else {
+            let side = match state.active {
+                Direction::Receive => state.hands_over.as_mut(),
+                Direction::Deliver => state.takes.as_mut(),
+            };
+            // A port whose protocol never moves the payload this way stands idle with
+            // its lines down, as equipment with nothing to do.
+            side.map_or(Some(0), |equipment| equipment.respond(outputs))
         };
-        // A port whose protocol never moves the payload this way stands idle with its
-        // lines down, as equipment with nothing to do.
-        let inputs = side.map_or(Some(0), |equipment| equipment.respond(outputs));
         inputs.map_or(OUT_OF_REACH, |inputs| PioResponse {
             inputs,
             reachable: true,

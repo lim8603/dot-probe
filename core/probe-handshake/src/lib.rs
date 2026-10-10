@@ -26,7 +26,7 @@ pub use executor::{
     Phase, Progress, Report, TransferCommand,
 };
 pub use plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
-pub use sim::{Scenario, SimEquipment};
+pub use sim::{Scenario, SimCharger, SimEquipment};
 
 #[cfg(test)]
 mod tests;
