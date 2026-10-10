@@ -20,7 +20,7 @@
 | P6 | 지연 드릴 — 부하를 건 채 주기 지터 분포(최대 · 99.9 %) · 실측으로 기본 예산 확정 | **예** | 드릴 기록 |
 | P7 | 내부 버스 — **EtherCAT** 마스터 포트(ADR-006 장치 포트 자리 · 실시간 경로 규칙) → 다음 CANopen → CAN · 등급별 코어 배정(버스 · 안전 / 제어 · 알고리즘 — 격리 코어 안의 순서로, Am.1 A5) · **검토 대상(#248 Master)**: 장치 값 → 안전 스레드 경로를 버스 마스터가 한꺼번에 읽어 넘기는 방식(지금은 장치 스레드가 Copy 스냅샷을 대기 없는 교환으로 발행 — 같은 스냅샷을 버스 마스터가 발행하도록 바꾸는 자리) | 실기 검증은 예 | 어댑터 스위트 · 실기 드릴 |
 | P8 | 인증 자동화(ADR-078 Am.1 A1 · A5) — 한 번의 실행으로 측정 절차 전체(기준선 · 추적 · 판정)를 돌려 플랫폼 프로필 기록을 만든다 · 로봇 설치용 짧은 확인 측정 모드 · 실제 실시간 스레드의 실행 · 응답 시간(C1 · C2 — 최소 격리 판정) · 실부하 잡무 CPU 사용률(최대 격리 · 최소 CPU 요구사항) | **예** | 실물 PC 에서 한 번에 돌아 기록이 나온다 |
-| P9 | 설치 때 적용(Am.1 A3) — 프로필 적용(격리 · 메모리) · 주행 서버 · 에이전트 OOM 보호 · 에이전트의 메모리 · 스왑 · PSI 보고와 경고. **#278 Pulse 확인: 주행 서버를 띄우는 것은 에이전트 감독(`servers/agent/src/supervise.rs`)이고 systemd 유닛이 없다 → OOM 보호는 에이전트가 한다(메인 몫)**: 감독 대상 주행 서버 `oom_score_adj`(예 −900) · 에이전트 자신 보호 · `systemd-oomd` 정리 대상에서 둘 빼기 · 메모리 · 스왑 · PSI 보고와 경고. Pulse = RT PC 확인 드릴(메모리 압박 때 정리되는 쪽이 부가 프로세스인지) | 검증은 예 | 설치 드릴 · 에이전트 스위트 |
+| P9 | **◐ #280 — P9a Done · P9c 에이전트 보고 Done · 남음 = P9b · P9c Solution 판정 · 화면(아래 §진행)** · 설치 때 적용(Am.1 A3) — 프로필 적용(격리 · 메모리) · 주행 서버 · 에이전트 OOM 보호 · 에이전트의 메모리 · 스왑 · PSI 보고와 경고. **#278 Pulse 확인: 주행 서버를 띄우는 것은 에이전트 감독(`servers/agent/src/supervise.rs`)이고 systemd 유닛이 없다 → OOM 보호는 에이전트가 한다(메인 몫)**: 감독 대상 주행 서버 `oom_score_adj`(예 −900) · 에이전트 자신 보호 · `systemd-oomd` 정리 대상에서 둘 빼기 · 메모리 · 스왑 · PSI 보고와 경고. Pulse = RT PC 확인 드릴(메모리 압박 때 정리되는 쪽이 부가 프로세스인지) | 검증은 예 | 설치 드릴 · 에이전트 스위트 |
 
 ## 진행
 
@@ -65,3 +65,8 @@
   - 실물: `--quick` 합격(15:01) · 전체 `2026-10-10-full` 합격 — 숫자 = [rt_target_pc_guide.md](../rt_target_pc_guide.md) §0-4. 무부하 B 코어 쌍 99.9 % 125 – 136 µs 는 원인 미확인 관찰.
   - 남은 것: 추적 단계를 sudo 암호 없이 돌리는 방법(지금은 기록에 「건너뜀」) · 주행 부하(관제 작업을 받아 달리는 동안)의 측정 · 알고리즘 실부하 전에는 잡무 CPU 사용률이 의미 없음(A5).
 - **리뷰 = [REQ-007](../../members/sage/requests/REQ-007_task195_realtime_path.md)**(P1~P4 · ADR-079 ① · ②). 남은 것 = P5 · P6(실물 PC) · P7(`ethercrab` 어댑터 · 실기 드릴 — 장비 도착 뒤).
+- **P9 진행 (#280)** — Master 「그렇게 가자」(분할 = P9a 지금 · P9c 에이전트 보고 지금 · P9b · P9c Solution 판정은 등재만).
+  - **P9a Done** — 매니페스트 선택 칸 `memory_protected`(ADR-048 Am.7): 에이전트가 띄운 직후 `oom_score_adj` 를 쓴다(보호 −900 · 나머지 0 — 자식이 부모 값을 물려받으므로 0 도 쓴다) · 에이전트 자신 기동 때 −900 · 권한이 없으면 경고 + 그대로 기동 · 리눅스 밖 = 아무것도 안 함(`servers/agent/src/oom.rs`). 검증 = **WSL**(Ubuntu 24.04 · 6.18 · systemd): 에이전트 스위트 · 보통 프로그램은 에이전트 값과 무관하게 0 · 보호 프로그램 = root 면 −900 · root 아니면 그대로 기동 · **root + 500 MB cgroup 드릴**(300 MB 보유 대 끝없이 자라는 쪽 — 보호 없으면 보유 쪽 · 보호하면 자라는 쪽이 정리) · 보호를 빼는 변이에서 드릴 실패.
+  - **〔드릴에서 발견〕 systemd `OOMPolicy=stop`(기본)** — 커널이 유닛 안의 프로세스 하나를 정리하면 systemd 가 유닛 전체를 멈춘다. 에이전트가 띄운 프로그램은 에이전트의 cgroup 안이므로, 부가 프로그램 하나의 OOM 이 에이전트와 주행 서버를 함께 멈춘다 → **P9b 의 에이전트 유닛에 `OOMPolicy=continue` 필수**(+ `OOMScoreAdjust=-900` · `ManagedOOMPreference=omit`).
+  - **P9c 에이전트 보고 Done** — `probe-system` `MemoryIndicators.pressure`(리눅스 `/proc/pressure/memory` `some avg10` · I/O PSI 파서 공유) · `HostIndicators` 에 `optional double swap_in_use_ratio = 10` · `memory_pressure = 11`(비율 · 없음 ≠ 0 · 없어도 읽기 실패가 아님).
+  - **남음** — **P9b** 에이전트 유닛(설치 형태 = TASK-193 R9 배포 문서 · ADR-083 호스트 키트와 함께) · **P9c Solution 판정 · 경고 · 화면** — Solution 은 지금 `HostIndicators` 의 값을 보관하지 않는다(revision · `degraded_reason` 만). 보관 · 문턱(`probe-system` 권장 문턱 표가 출발점) · 어디에 보일지(디자인 요청) 결정 필요 · Pulse RT PC 확인 드릴(PREEMPT_RT 위 같은 드릴).
