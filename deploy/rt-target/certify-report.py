@@ -154,7 +154,8 @@ def main():
 
     print(f"## Platform record — {platform.get('mode', '?')}: {verdict}")
     print()
-    for key in ("cpu", "board", "bios", "kernel", "phase length", "drive server", "model"):
+    for key in ("cpu", "board", "bios", "kernel", "phase length", "drive server", "model",
+                "containers"):
         print(f"- {key}: {platform.get(key, 'unknown')}")
     log = out / "robot-load" / "robot-serve.log"
     realtime = next((line.split("robot_serve: ", 1)[-1] for line in log.read_text().splitlines()

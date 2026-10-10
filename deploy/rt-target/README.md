@@ -50,6 +50,9 @@ into `<out>/profile.md`, for the guide's platform section:
 `certify.sh <out> --quick` is a robot's installation check after the profile is
 applied: cyclictest and the drive server under load only, 2m30s each.
 
+It refuses to start while containers run (a gate's data tier loads the housekeeping
+CPUs); `CERTIFY_ALLOW_CONTAINERS=1` measures anyway and the record lists them.
+
 ### Platform check — TPM on and off
 
 Turning the TPM off in the BIOS is not an installation step: some boards' firmware

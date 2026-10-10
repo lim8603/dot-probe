@@ -46,6 +46,11 @@ mkdir -p "$OUT"
 ONLINE=$(cat /sys/devices/system/cpu/online)
 ISOLATED=$(cat /sys/devices/system/cpu/isolated)
 [[ -n $ISOLATED ]] || { echo "no isolated CPU (setup-2-isolate.sh)" >&2; exit 1; }
+# Containers (a gate's data tier, say) load the housekeeping CPUs the record judges.
+if command -v docker > /dev/null && [[ -n $(docker ps -q 2> /dev/null) ]] && [[ -z ${CERTIFY_ALLOW_CONTAINERS:-} ]]; then
+  echo "containers are running; stop them first (docker ps), or set CERTIFY_ALLOW_CONTAINERS=1" >&2
+  exit 1
+fi
 
 # What the platform is: CPU model, board, BIOS and kernel (ADR-078 Amendment 1, A1).
 dmi() { cat "/sys/class/dmi/id/$1" 2> /dev/null || echo unknown; }
@@ -59,6 +64,7 @@ dmi() { cat "/sys/class/dmi/id/$1" 2> /dev/null || echo unknown; }
   echo "kernel: $(uname -r)"
   echo "drive server: $ROBOT_SERVE ($(stat -c %y "$ROBOT_SERVE" | cut -d. -f1))"
   echo "model: $CERTIFY_MODEL"
+  echo "containers: $(docker ps --format '{{.Names}}' 2> /dev/null | paste -sd ' ' - || true)"
   date -Is
 } > "$OUT/platform.txt"
 
