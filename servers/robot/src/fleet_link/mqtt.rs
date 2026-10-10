@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure};
-use probe_fleet_interface::{HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED};
+use probe_fleet_interface::{CANCELLED, HANDSHAKE, PATH_DROPPED, PATH_FAILED, PATH_REFUSED};
 use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, cmd_topic, command_filters, event_topic,
     init_topic, interrupt_ack_topic, interrupt_topic, pb, robot_mqtt_options, state_topic,
@@ -33,10 +33,10 @@ use probe_fleet_interface_conduit::{
 };
 use probe_robot::ActiveAlarms;
 use probe_robot::runtime::RuntimeEvent;
-use probe_runtime::ControlSender;
 use probe_runtime::attachment_runtime::AttachmentEnds;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::PioHandle;
+use probe_runtime::{ChargeContactor, ControlSender};
 use probe_world::BundleRef;
 use prost::Message as _;
 use rumqttc::{AsyncClient, Event, Packet, QoS};
@@ -166,6 +166,8 @@ pub struct PortTools {
     /// On a simulated robot, puts the equipment of a task's port in front of it
     /// before the handshake.
     pub set_up: Option<PortSetUp>,
+    /// The charge contactor, on a robot that charges over its own PIO module.
+    pub charge: Option<ChargeContactor>,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -498,10 +500,14 @@ impl Seat {
         // Waits out a handshake an emergency stop left running; the task can
         // still be cancelled meanwhile.
         let mut pio = port.pio.lock().await;
-        if !self.link().begin_handshake(run) {
-            return Ok(());
-        }
-        let ended = self.handshake(port, &mut pio, step).await;
+        let charge_stop = {
+            let mut link = self.link();
+            if !link.begin_handshake(run) {
+                return Ok(());
+            }
+            step.direction.is_none().then(|| link.charge_stop())
+        };
+        let ended = self.handshake(port, &mut pio, step, charge_stop).await;
         self.link().end_handshake(run);
         ended
     }
@@ -511,6 +517,7 @@ impl Seat {
         port: &PortTools,
         pio: &mut PioHandle,
         step: &EquipmentStep,
+        charge_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
             set_up(step).map_err(Ending::of)?;
@@ -522,13 +529,19 @@ impl Seat {
             events: self.feed.events.resubscribe(),
             pio,
             transfer: self.feed.transfer.as_ref(),
+            charge: port.charge.clone(),
+            stop: charge_stop,
         };
         match port_work::run(robot, step, &port.docking).await {
-            Ok(Some(Ok(()))) => Ok(()),
-            Ok(Some(Err(failure))) => Err(Ending {
-                error: HANDSHAKE.to_owned(),
-                handshake: Some(failure),
-            }),
+            // A charge stopped early, by the fleet or by people, ends as cancelled.
+            Ok(Some(ended)) => match ended.result {
+                Ok(()) if ended.stopped.is_some() => Err(Ending::of(CANCELLED)),
+                Ok(()) => Ok(()),
+                Err(failure) => Err(Ending {
+                    error: HANDSHAKE.to_owned(),
+                    handshake: Some(failure),
+                }),
+            },
             Ok(None) => Err(Ending::of("equipment.protocol: none for the robot to run")),
             Err(e) => Err(Ending::of(e)),
         }

@@ -81,6 +81,9 @@ pub struct Identity {
     pub model: String,
     /// What is actually fitted, by the fleet's capability names.
     pub capabilities: Vec<String>,
+    /// The robot has a charge contactor, to charge at a charger it works over its
+    /// own PIO module.
+    pub charges: bool,
 }
 
 /// What the robot senses for one state frame.
@@ -232,6 +235,9 @@ pub struct Link {
     takes: u64,
     /// The take whose handshake with equipment is under way.
     handshake: Option<Run>,
+    /// Set to stop the charge that handshake runs: the fleet's cancel of a charge
+    /// winds it down instead of being refused.
+    charge_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Link {
@@ -253,6 +259,7 @@ impl Link {
             attempt: 0,
             takes: 0,
             handshake: None,
+            charge_stop: None,
         }
     }
 
@@ -474,12 +481,24 @@ impl Link {
         }
         let equipment = match msg.task_type.as_str() {
             "navigate" => None,
-            "pick" | "drop" => {
+            kind @ ("pick" | "drop" | "charge") => {
                 let step = msg
                     .equipment
                     .as_ref()
                     .ok_or_else(|| "equipment: the task names no equipment step".to_owned())
                     .and_then(equipment_from_pb)?;
+                let fits = matches!(
+                    (kind, step.direction),
+                    ("pick", Some(TransferDirection::Receive))
+                        | ("drop", Some(TransferDirection::Deliver))
+                        | ("charge", None)
+                );
+                if !fits {
+                    return Err(format!(
+                        "equipment.direction: {:?} does not fit a {kind} task",
+                        step.direction
+                    ));
+                }
                 self.check_equipment(&step)?;
                 Some(step)
             }
@@ -524,6 +543,9 @@ impl Link {
         else {
             return Err("equipment.protocol: none for the robot to run".to_owned());
         };
+        if step.direction.is_none() && !self.identity.charges {
+            return Err("equipment: this robot has no charge contactor to charge with".to_owned());
+        }
         // The executor would find this only at the stage naming the material,
         // docked; a fleet on an older world can still send it.
         let to_robot = step.direction == Some(TransferDirection::Receive);
@@ -563,6 +585,11 @@ impl Link {
                 // A task the robot is not on is already gone: nothing to end.
                 if !req.task_id.is_empty() && self.frontier.task == req.task_id {
                     if self.in_handshake() {
+                        if let Some(stop) = &self.charge_stop {
+                            // The charge winds down, and the task ends as cancelled.
+                            stop.store(true, std::sync::atomic::Ordering::Release);
+                            return Ok(orders);
+                        }
                         return Err(IN_HANDSHAKE.to_owned());
                     }
                     orders.robot.push(RobotOrder::CancelTask);
@@ -598,10 +625,18 @@ impl Link {
         on_it
     }
 
+    /// What the fleet's cancel sets to stop the charge the handshake under way runs.
+    pub fn charge_stop(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.charge_stop = Some(std::sync::Arc::clone(&stop));
+        stop
+    }
+
     /// The handshake of take `run` is over.
     pub fn end_handshake(&mut self, run: Run) {
         if self.handshake == Some(run) {
             self.handshake = None;
+            self.charge_stop = None;
         }
     }
 

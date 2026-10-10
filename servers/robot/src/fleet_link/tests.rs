@@ -5,7 +5,7 @@ use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
     PATH_FAILED, PATH_REFUSED,
 };
-use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_to_pb, pb};
+use probe_fleet_interface_conduit::{CONTRACT_VERSION, equipment_from_pb, equipment_to_pb, pb};
 use probe_robot::alarm::codes;
 use probe_robot::types::Pose;
 use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState};
@@ -36,6 +36,7 @@ fn link_with(capabilities: &[&str]) -> Link {
             robot_id: ROBOT,
             model: "virtual-amr".into(),
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
+            charges: true,
         },
         boot(),
         AlarmTable::catalog(),
@@ -267,6 +268,30 @@ fn port_task(
         equipment: Some(equipment_to_pb(&step)),
         ..navigate(task, MISSION, &["A", "B"], on)
     }
+}
+
+/// A charge at the standard charger, worked over the robot's own PIO module.
+fn charge(task: &str, on: &BundleNotice) -> pb::DispatchRequest {
+    const SEED: &str =
+        include_str!("../../../../servers/solution/migrations/0100_standard_charger_v2.sql");
+    let body: ProtocolBody = serde_json::from_str(SEED.split("$j$").nth(1).unwrap()).unwrap();
+    let mut request = port_task(
+        task,
+        TransferDirection::Receive,
+        Some(PinnedProtocol::new(
+            "c-1".into(),
+            2,
+            "RF".into(),
+            false,
+            body,
+        )),
+        on,
+    );
+    let mut step = equipment_from_pb(request.equipment.as_ref().unwrap()).unwrap();
+    step.direction = None;
+    request.equipment = Some(equipment_to_pb(&step));
+    request.task_type = "charge".into();
+    request
 }
 
 fn rf_protocol() -> PinnedProtocol {
@@ -1051,6 +1076,63 @@ fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
     );
 }
 
+/// A charge is taken with its charger's step, and the fleet's cancel during its
+/// handshake stops the charge instead of being refused: the task ends once the
+/// charge has wound down.
+#[test]
+fn a_cancel_during_a_charge_stops_it_instead_of_being_refused() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let Dispatch::Take(job) = link.offer(&charge(&task(1), &on.0)) else {
+        panic!("a robot with a charge contactor takes a charge");
+    };
+    assert_eq!(job.equipment.as_ref().unwrap().direction, None);
+    assert!(link.begin_handshake(job.run));
+    let stop = link.charge_stop();
+    let orders = link
+        .take_interrupt(&interrupt(pb::InterruptKind::CancelTask, &task(1)))
+        .unwrap();
+    assert!(stop.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(
+        (orders.robot.as_slice(), orders.ended),
+        (&[][..], None),
+        "the charge ends the task later"
+    );
+    link.end_handshake(job.run);
+}
+
+/// A task's kind and its step's way go together: a pick takes, a drop hands over,
+/// a charge moves nothing; and a robot without a charge contactor charges nowhere.
+#[test]
+fn a_step_must_fit_its_task_and_a_charge_needs_a_charge_contactor() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let mut pick_nothing = charge(&task(1), &on.0);
+    pick_nothing.task_type = "pick".into();
+    assert!(matches!(
+        link.offer(&pick_nothing),
+        Dispatch::Refuse(reason) if reason.contains("does not fit a pick task")
+    ));
+    let mut charge_a_pick = pick(&task(1), Some(rf_protocol()), &on.0);
+    charge_a_pick.task_type = "charge".into();
+    assert!(matches!(
+        link.offer(&charge_a_pick),
+        Dispatch::Refuse(reason) if reason.contains("does not fit a charge task")
+    ));
+
+    let mut no_contactor = link_with(&["navigation", "pio_rf"]);
+    no_contactor.identity.charges = false;
+    taken(no_contactor.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&on.0)),
+        ..this_boot()
+    }));
+    no_contactor.receive_layout(&on.0, &on.1).unwrap();
+    assert!(matches!(
+        no_contactor.offer(&charge(&task(1), &on.0)),
+        Dispatch::Refuse(reason) if reason.contains("no charge contactor")
+    ));
+}
+
 #[test]
 fn an_emergency_stop_ends_a_task_in_its_handshake() {
     let on = layout("f1", 2.0);
@@ -1093,7 +1175,7 @@ fn equipment_work_needs_the_robots_own_handshake_and_pio() {
             task_type: "charge".into(),
             ..navigate(&task(1), MISSION, &["B"], &on.0)
         }),
-        Dispatch::Refuse(reason) if reason.contains("charge")
+        Dispatch::Refuse(reason) if reason.contains("no equipment step")
     ));
 
     let mut without_pio = link_with(&["navigation"]);

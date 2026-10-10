@@ -62,7 +62,7 @@ use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle, PioHeard};
 use probe_runtime::teleop::AttachmentAction;
-use probe_runtime::{AsyncHandle, ControlSender};
+use probe_runtime::{AsyncHandle, ChargeContactor, ControlSender};
 use probe_world::protocol::PinnedProtocol;
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
@@ -626,6 +626,21 @@ pub struct Robot<'a> {
     pub pio: &'a mut PioHandle,
     /// The transfer device, if the robot has one.
     pub transfer: Option<&'a AttachmentEnds>,
+    /// The charge contactor, if the robot has one to charge with.
+    pub charge: Option<ChargeContactor>,
+    /// Set by the fleet's cancel to stop the charge under way.
+    pub stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// How a handshake ended.
+#[derive(Debug, Clone)]
+pub struct Ended {
+    /// Done, or failed as the Fleet reads it.
+    pub result: Result<(), HandshakeFailure>,
+    /// Who stopped the charge before the charger ended it, if anyone did.
+    pub stopped: Option<ChargeStop>,
+    /// The robot was pulled off the charger.
+    pub moved_off: bool,
 }
 
 impl<'a> Robot<'a> {
@@ -644,8 +659,20 @@ impl<'a> Robot<'a> {
             events: control.subscribe_events(),
             pio,
             transfer,
+            charge: None,
+            stop: None,
         }
     }
+}
+
+/// Keeps the robot held at the charger it halted at until people take it out of
+/// automatic: the charger's contacts may still be out, and the next task must not
+/// drive it off them.
+fn hold_until_taken_over(charge: ChargeContactor, mut duty: watch::Receiver<DutySample>) {
+    tokio::spawn(async move {
+        let _ = duty.wait_for(|d| d.mode != RobotModeState::Automatic).await;
+        charge.hold(false);
+    });
 }
 
 /// Runs the handshake `step` asks for on `robot`, from where the robot stands now,
@@ -653,7 +680,9 @@ impl<'a> Robot<'a> {
 ///
 /// A failure that leaves the robot halted for people, such as one while the payload
 /// moved, returns with the PIO lines and the payload marked moving exactly as the
-/// last cycle left them; whoever clears the robot lowers them.
+/// last cycle left them; whoever clears the robot lowers them. A charge halted at
+/// the charger leaves the robot held there until people take it out of automatic,
+/// and the charge contactor asked open.
 ///
 /// # Errors
 /// Why the protocol cannot run; nothing has moved then.
@@ -661,7 +690,7 @@ pub async fn run(
     mut robot: Robot<'_>,
     step: &EquipmentStep,
     model: &DockingModel,
-) -> Result<Option<Result<(), HandshakeFailure>>, String> {
+) -> Result<Option<Ended>, String> {
     let started = tokio::time::Instant::now();
     let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let at = robot.motion.borrow().pose;
@@ -675,6 +704,13 @@ pub async fn run(
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
+        if robot
+            .stop
+            .as_ref()
+            .is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Acquire))
+        {
+            work.stop_charge(ChargeStop::Fleet);
+        }
         completed.clear();
         dropped.clear();
         loop {
@@ -697,9 +733,13 @@ pub async fn run(
             completed: &completed,
             dropped: &dropped,
             transfer_device: robot.transfer.map(AttachmentEnds::mode),
-            charge_contactor: None,
+            charge_contactor: robot.charge.as_ref().map(ChargeContactor::conducting),
         };
         let commands = work.cycle(&sensed);
+        if let Some(charge) = &robot.charge {
+            charge.want(commands.charger.close);
+            charge.hold(commands.charger.hold);
+        }
         robot.pio.command(commands.pio);
         robot.pio.set_transferring(commands.transferring);
         if commands.transfer_fault {
@@ -736,7 +776,17 @@ pub async fn run(
             if stage.is_some() {
                 let _ = robot.control.send(ControlCommand::SetWorkStage(None)).await;
             }
-            return Ok(Some(result));
+            if let Some(charge) = &robot.charge {
+                charge.want(false);
+                if commands.charger.hold {
+                    hold_until_taken_over(charge.clone(), robot.duty.clone());
+                }
+            }
+            return Ok(Some(Ended {
+                result,
+                stopped: work.stopped(),
+                moved_off: work.moved_off(),
+            }));
         }
     }
 }
