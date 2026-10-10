@@ -97,6 +97,32 @@ pub struct LegTuning {
     pub line_gain: f64,
 }
 
+impl LegTuning {
+    /// Whether a robot of `kinematics` can drive straight from `from` to `to`
+    /// holding `heading` the whole way.
+    ///
+    /// An omnidirectional robot moves any way it faces. A robot that travels only
+    /// along its heading can drive the leg forward or backward, and steers at most
+    /// [`Self::depart_rad`] off the line to close on it, so the line may lie no
+    /// wider than that from the heading. A leg with no length is driven by
+    /// turning where the robot stands. See ADR-089.
+    #[must_use]
+    pub fn holds_heading(
+        &self,
+        kinematics: KinematicsModel,
+        from: (f64, f64),
+        to: (f64, f64),
+        heading: f64,
+    ) -> bool {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        if kinematics == KinematicsModel::Mecanum || dx.hypot(dy) < MIN_LEG_M {
+            return true;
+        }
+        let off_axis = kinematics::delta_theta(heading, dy.atan2(dx));
+        off_axis.sin().abs() <= self.depart_rad.sin()
+    }
+}
+
 impl Default for LegTuning {
     fn default() -> Self {
         Self {
@@ -454,11 +480,13 @@ impl PathFollower {
                 } else if omni {
                     (dx / length, dy / length, heading)
                 } else {
-                    let off_axis = kinematics::delta_theta(heading, direction);
-                    if off_axis.sin().abs() > self.tuning.depart_rad.sin() {
+                    if !self
+                        .tuning
+                        .holds_heading(self.kinematics, from, (wp.x, wp.y), heading)
+                    {
                         return Err(LegFault::Kinematics);
                     }
-                    let sign = off_axis.cos().signum();
+                    let sign = kinematics::delta_theta(heading, direction).cos().signum();
                     (sign * heading.cos(), sign * heading.sin(), heading)
                 }
             }

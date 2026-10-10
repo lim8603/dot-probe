@@ -608,3 +608,21 @@ fn a_leg_rule_round_trips_and_a_free_leg_is_not_written() {
     let old: Waypoint = serde_json::from_str(r#"{"x":1.0,"y":2.0}"#).unwrap();
     assert!(old.leg.is_free());
 }
+
+#[test]
+fn a_heading_held_along_a_line_is_one_a_differential_robot_drives_either_way() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let tuning = LegTuning::default();
+    let diff = KinematicsModel::Differential;
+    let (from, to) = ((0.0, 0.0), (1.0, 0.0));
+    assert!(tuning.holds_heading(diff, from, to, 0.0), "forward");
+    assert!(tuning.holds_heading(diff, from, to, PI), "backward");
+    assert!(tuning.holds_heading(diff, from, to, 4.9_f64.to_radians()));
+    assert!(!tuning.holds_heading(diff, from, to, 5.1_f64.to_radians()));
+    assert!(!tuning.holds_heading(diff, from, to, FRAC_PI_2), "sideways");
+    assert!(tuning.holds_heading(KinematicsModel::Mecanum, from, to, FRAC_PI_2));
+    assert!(
+        tuning.holds_heading(diff, from, from, FRAC_PI_2),
+        "no length"
+    );
+}

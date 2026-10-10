@@ -67,12 +67,13 @@ use uuid::Uuid;
 
 use crate::boot::Boot;
 use crate::layout_store::{LayoutStore, PathRefusal};
+use crate::port_work::{CANNOT_DOCK, DockingModel, port_pose};
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
 
 /// Who the robot is to its fleet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Identity {
     /// The robot's id in the fleet's roster; its broker tenant and topics follow
     /// from it.
@@ -84,6 +85,8 @@ pub struct Identity {
     /// The robot has a charge contactor, to charge at a charger it works over its
     /// own PIO module.
     pub charges: bool,
+    /// Which ports it can drive into, and how.
+    pub docking: DockingModel,
 }
 
 /// What the robot senses for one state frame.
@@ -535,6 +538,14 @@ impl Link {
                     | PathRefusal::UnknownNode(_)
                     | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
                 })?;
+        // A contact node the layout does not place is judged where the robot
+        // stands once there.
+        if let Some(step) = &equipment
+            && let Some(contact) = self.layouts.node(layout.as_ref(), &step.contact_node)
+            && !self.identity.docking.can_dock(port_pose(step), contact)
+        {
+            return Err(CANNOT_DOCK.to_owned());
+        }
         Ok(Job {
             task_id,
             run: Run {

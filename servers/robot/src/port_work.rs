@@ -12,7 +12,9 @@
 //! - **Where the robot docks** is worked out here from the port and the robot
 //!   model: the dispatch's docking pose is the port's position and the way it
 //!   faces, and the robot stands with the transfer side that needs the least
-//!   turn against it ([`DockingModel`], ADR-089).
+//!   turn against it, among the sides its kinematics can drive straight into
+//!   from the contact node ([`DockingModel`], ADR-089). A port no side can be
+//!   driven into is refused before anything moves.
 //! - **Drive into the dock** is one straight leg to that docking pose with
 //!   the docking heading held: the robot turns, if at all, where it stands before
 //!   entering, and ends with the model's precise approach. **Back to the contact
@@ -55,9 +57,10 @@ use probe_handshake::{
 };
 use probe_math::angle::delta_theta;
 use probe_robot::runtime::RuntimeEvent;
-use probe_robot::types::{Attitude, Leg, Pose, TransferSide, Waypoint};
+use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{
-    ActiveAlarms, AlarmCode, AlarmTable, RobotFaultState, RobotModeState, RobotRunState, WorkStage,
+    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, RobotFaultState, RobotModeState, RobotRunState,
+    WorkStage,
 };
 use probe_runtime::attachment_runtime::{AttachmentCommand, AttachmentEnds};
 use probe_runtime::control_runtime::RuntimeMode;
@@ -236,14 +239,9 @@ impl PortWork {
         };
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        let dock = model.docking_pose(
-            Pose {
-                x: step.dock_pose.x,
-                y: step.dock_pose.y,
-                theta: step.dock_pose.theta,
-            },
-            at,
-        );
+        let dock = model
+            .docking_pose(port_pose(step), at)
+            .ok_or_else(|| CANNOT_DOCK.to_owned())?;
         Ok(Some(Self {
             executor,
             protocol,
@@ -565,27 +563,79 @@ impl PortWork {
 }
 
 /// What a robot model brings to a docking. See ADR-089.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct DockingModel {
     /// The faces its transfer devices work through. None is one device at the
     /// front, worked from the body centre ([`TransferSide::FRONT`]).
     pub sides: Vec<TransferSide>,
     /// Its own docking tolerance, where the port sets none.
     pub tolerance: Option<DockTolerance>,
+    /// How it drives: which ways it can travel holding a heading.
+    pub kinematics: KinematicsModel,
+    /// Its legs' settings, as its path follower drives them.
+    pub tuning: LegTuning,
+}
+
+impl Default for DockingModel {
+    /// A differential robot with one device at the front.
+    fn default() -> Self {
+        Self {
+            sides: Vec::new(),
+            tolerance: None,
+            kinematics: KinematicsModel::Differential,
+            tuning: LegTuning::default(),
+        }
+    }
 }
 
 impl DockingModel {
     /// Where a robot standing at `at` docks to work the port at `port`, which
     /// faces `port.theta`: through the side whose docking heading needs the least
-    /// turn from `at`, the turn the robot makes before entering.
+    /// turn from `at`, the turn the robot makes before entering, among the sides
+    /// it can drive into straight from `at` holding that heading. `None` when it
+    /// can drive into none, as a differential robot cannot slide sideways into
+    /// a port beside it.
     #[must_use]
-    pub fn docking_pose(&self, port: Pose, at: Pose) -> Pose {
+    pub fn docking_pose(&self, port: Pose, at: Pose) -> Option<Pose> {
         let turn = |pose: &Pose| delta_theta(at.theta, pose.theta).abs();
-        self.sides
-            .iter()
-            .map(|side| side.docking_pose(port))
+        self.docks(port, (at.x, at.y))
             .min_by(|a, b| turn(a).total_cmp(&turn(b)))
-            .unwrap_or_else(|| TransferSide::FRONT.docking_pose(port))
+    }
+
+    /// Whether a robot at `contact` can drive into the port at `port` through
+    /// any of its sides.
+    #[must_use]
+    pub fn can_dock(&self, port: Pose, contact: (f64, f64)) -> bool {
+        self.docks(port, contact).next().is_some()
+    }
+
+    /// The docking poses of the sides a robot at `from` can drive straight into.
+    fn docks(&self, port: Pose, from: (f64, f64)) -> impl Iterator<Item = Pose> + '_ {
+        let sides: &[TransferSide] = if self.sides.is_empty() {
+            &[TransferSide::FRONT]
+        } else {
+            &self.sides
+        };
+        sides
+            .iter()
+            .map(move |side| side.docking_pose(port))
+            .filter(move |dock| {
+                self.tuning
+                    .holds_heading(self.kinematics, from, (dock.x, dock.y), dock.theta)
+            })
+    }
+}
+
+/// Why a robot refuses a port it can drive into through none of its sides.
+pub const CANNOT_DOCK: &str = "equipment.dock_pose: no side of this robot drives straight into the port from the contact node";
+
+/// The pose of the port `step` works at, facing the robots that come to it.
+#[must_use]
+pub fn port_pose(step: &EquipmentStep) -> Pose {
+    Pose {
+        x: step.dock_pose.x,
+        y: step.dock_pose.y,
+        theta: step.dock_pose.theta,
     }
 }
 
