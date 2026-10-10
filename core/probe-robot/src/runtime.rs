@@ -635,9 +635,9 @@ impl RobotRuntime {
         self.stop_and_latch(RobotFaultState::EmergencyStop);
     }
 
-    /// Stops the robot for the full-stop alarms raised in `alarms`, as
-    /// [`full_stop_due`](Self::full_stop_due) grades them: an emergency stop, or a
-    /// fault when only Critical ones stand. A stop already latched is never lowered.
+    /// Stops the robot for the full-stop alarms raised in `alarms`: an emergency
+    /// stop when any of them is an Emergency, a fault when only Critical ones stand.
+    /// A stop already latched is never lowered.
     pub fn full_stop(&mut self, alarms: &ActiveAlarms) {
         let Some(due) = self.full_stop_due(alarms) else {
             return;
