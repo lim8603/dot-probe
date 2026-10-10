@@ -66,10 +66,8 @@ impl RobotRunState {
 
     /// Returns whether the run axis is in a position to accept work.
     ///
-    /// This alone does not admit work: [`RobotRuntime::can_dispatch`] is the single
-    /// decision and also checks mode and fault.
-    ///
-    /// [`RobotRuntime::can_dispatch`]: crate::runtime::RobotRuntime::can_dispatch
+    /// This alone does not admit work: [`admission`](crate::admission) decides, from
+    /// the mode and fault axes and the raised alarms as well.
     #[must_use]
     pub const fn is_idle(self) -> bool {
         matches!(self, Self::Idle)

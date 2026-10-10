@@ -1,6 +1,7 @@
 use probe_fleet_interface::types::{Capabilities, TaskSpec};
 use uuid::Uuid;
 
+use crate::admission;
 use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, CATALOG, StopMode, WARNING_FIELDS, codes};
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
@@ -376,17 +377,32 @@ impl RobotRuntime {
         }
     }
 
-    /// Returns whether the robot can accept work. This is the single decision.
+    /// Returns whether the state axes let the robot start a path: automatic, no fault,
+    /// idle ([`admission::axes`]). Every path start checks this, the next leg of work
+    /// already taken included; a new task is judged by [`Self::admit_work`], which reads
+    /// the raised alarms too.
     ///
     /// An allow condition, not a deny-list, so a value added to a `#[non_exhaustive]` axis
     /// falls on the safe side. Checking the run state alone would let a robot being driven
     /// by joystick report itself available.
-    ///
-    /// Same shape as the Fleet rule (`mode.is_automatic() && fault.is_clear() &&
-    /// current_task.is_none()`); only the last term uses this layer's vocabulary.
     #[must_use]
     pub fn can_dispatch(&self) -> bool {
-        self.mode.is_automatic() && self.fault.is_clear() && self.run.is_idle()
+        admission::axes(self.run, self.mode, self.fault).is_ok()
+    }
+
+    /// Whether the robot takes a new task now: the state axes, then no raised alarm that
+    /// refuses work (ADR-079 Amendment 8).
+    ///
+    /// # Errors
+    /// Why it does not, as [`admission::admit_work`] says.
+    pub fn admit_work(&self) -> Result<(), admission::Refusal> {
+        admission::admit_work(
+            self.run,
+            self.mode,
+            self.fault,
+            &self.alarms,
+            &self.alarm_table,
+        )
     }
 
     #[must_use]

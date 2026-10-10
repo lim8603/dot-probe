@@ -46,6 +46,9 @@ pub enum ConfigError {
     /// An `[alarms.<code>]` section's slow factor is outside `(0, 1]`.
     #[error("[alarms.{0}] slow_factor must be above 0 and at most 1")]
     SlowFactor(String),
+    /// An `[alarms.<code>]` section lets new work in under a code that stops the robot.
+    #[error("[alarms.{0}] blocks_work: a code that stops the robot always refuses new work")]
+    StopAdmitsWork(String),
     /// A `[[safety_fields.sets]]` entry names a situation there is none of.
     #[error("unknown situation in [[safety_fields.sets]]: {0}")]
     UnknownSituation(String),
@@ -367,6 +370,9 @@ pub struct AlarmOverride {
     pub resume_hold_ms: Option<u32>,
     /// A speed factor in `(0, 1]` applied when stricter than the grade's.
     pub slow_factor: Option<f64>,
+    /// Whether the robot refuses new work while this code is raised, where the default
+    /// from its grade (from `Danger` up) does not fit (ADR-079 Amendment 8).
+    pub blocks_work: Option<bool>,
 }
 
 impl ModelConfig {
@@ -594,7 +600,9 @@ impl ModelConfig {
     /// [`ConfigError::StopDebounced`] for a debounce on a code that stops the robot;
     /// [`ConfigError::StopLowered`] for a lower grade on a code the catalog stops for;
     /// [`ConfigError::StopAttribute`] for a stop mode, resume hold or slow factor on a
-    /// code that stops the robot; [`ConfigError::SlowFactor`] for a factor outside `(0, 1]`.
+    /// code that stops the robot; [`ConfigError::SlowFactor`] for a factor outside `(0, 1]`;
+    /// [`ConfigError::StopAdmitsWork`] for letting new work in under a code that stops the
+    /// robot.
     pub fn alarm_table(&self) -> Result<AlarmTable, ConfigError> {
         self.alarms
             .iter()
@@ -632,6 +640,13 @@ impl ModelConfig {
                         return Err(ConfigError::SlowFactor(name.clone()));
                     }
                     table = table.with_slow_factor(code, factor);
+                }
+                match over.blocks_work {
+                    Some(false) if table.stops(code) => {
+                        return Err(ConfigError::StopAdmitsWork(name.clone()));
+                    }
+                    Some(blocks) => table = table.with_blocks_work(code, blocks),
+                    None => {}
                 }
                 Ok(table)
             })
@@ -884,6 +899,37 @@ grade = \"Danger\"",
                 assert!(matches!(err, ConfigError::SlowFactor(_)), "{body}: {err}");
             }
         }
+    }
+
+    #[test]
+    fn whether_a_code_refuses_new_work_is_the_models_to_say_below_a_stop() {
+        use probe_robot::alarm::codes;
+
+        let cfg = ModelConfig::from_toml_str(
+            r#"
+            [robot]
+            name = "admission"
+
+            [alarms.BATTERY_SOC_WARNING]
+            blocks_work = true
+
+            [alarms.SAFETY_FIELD_SW_PROTECTIVE]
+            blocks_work = false
+            "#,
+        )
+        .unwrap();
+        let table = cfg.alarm_table().unwrap();
+        assert!(table.blocks_work(codes::BATTERY_SOC_WARNING));
+        assert!(!table.blocks_work(codes::SAFETY_FIELD_SW_PROTECTIVE));
+
+        let err = ModelConfig::from_toml_str(
+            "[robot]
+name = \"bad\"
+[alarms.INTERLOCK_ESTOP_INPUT]
+blocks_work = false",
+        )
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::StopAdmitsWork(ref c) if c == "INTERLOCK_ESTOP_INPUT"));
     }
 
     #[test]

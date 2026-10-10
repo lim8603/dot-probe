@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#274)** — Master 「권고대로, 구현순서도 TASK로 등록해서 진행」 · 결정 = ADR-079 Amendment 8(정본) · 다음 = S1 |
+| 상태 | **In Progress (#274)** — Master 「권고대로, 구현순서도 TASK로 등록해서 진행」 · 결정 = ADR-079 Amendment 8(정본) · S1 Done · 다음 = S2 |
 | 담당 | Forge + Sage · 로봇 쪽 검토 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 |
@@ -108,7 +108,8 @@ flowchart TD
 
 각 조각은 시험 먼저 · 경계 시험 · 변이 확인.
 
-### S1. 판정 함수 (로봇 계층)
+### S1. 판정 함수 (로봇 계층) — ✅ Done (#274)
+- 결과: `probe_robot::admission` — `axes`(실행 · 모드 · 고장 · 순서 = 초기화 → 모드 → 고장 → 바쁨) · `admit_work`(축 + `AlarmTable::blocking`) · `Refusal`. `AlarmTable::blocks_work`(기본 = Danger 이상 · 정지 코드는 언제나) · `with_blocks_work` · 모델 설정 `[alarms.<코드>] blocks_work`(정지 코드에 `false` = `StopAdmitsWork`). `can_dispatch` = 축 판정만(이미 받은 작업의 다음 구간을 알람이 막지 않게 — ADR 문구 보강) · `RobotRuntime::admit_work`. 시험 = 축 조합 전부 · 사유 순서 · 등급별 · 덮어쓰기 · 설정. 변이 4/4.
 - `probe-robot` 에 판정 함수 · 거절 사유 타입. 카탈로그 각 코드의 「작업을 막는가」 기본값(등급에서) + 모델 설정 덮어쓰기(정지 등급은 낮출 수 없음).
 - `can_dispatch` 가 이 함수를 부른다.
 - 시험: 세 축 조합 전부 × 등급별 알람 하나씩 · 덮어쓰기 방향 제한 · 사유 순서.

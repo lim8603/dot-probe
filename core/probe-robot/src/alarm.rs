@@ -390,8 +390,9 @@ impl Iterator for Bits {
 
 // ── Table ──────────────────────────────────────────────────────────────
 
-/// Grades, debounce and stop attributes per code: catalog defaults plus model overrides
-/// (ADR-079 D2, Amendment 2). Built once at start-up; reading it never allocates.
+/// Grades, debounce, stop attributes and whether new work is refused, per code: catalog
+/// defaults plus model overrides (ADR-079 D2, Amendments 2 and 8). Built once at start-up;
+/// reading it never allocates.
 #[derive(Debug, Clone)]
 pub struct AlarmTable {
     grades: Box<[AlarmGrade]>,
@@ -401,6 +402,8 @@ pub struct AlarmTable {
     /// A speed factor stricter than the grade's own, for one code (the warning steps of
     /// a safety scanner each slow the robot by their own amount).
     slow_factors: Box<[Option<f64>]>,
+    /// Whether a raised code refuses new work, where the model says other than its grade.
+    blocks_work: Box<[Option<bool>]>,
 }
 
 impl AlarmTable {
@@ -413,7 +416,16 @@ impl AlarmTable {
             stop_modes: CATALOG.iter().map(|s| default_stop_mode(s.code)).collect(),
             resume_hold_ms: vec![DEFAULT_RESUME_HOLD_MS; CATALOG.len()].into_boxed_slice(),
             slow_factors: vec![None; CATALOG.len()].into_boxed_slice(),
+            blocks_work: vec![None; CATALOG.len()].into_boxed_slice(),
         }
+    }
+
+    /// Overrides whether one code refuses new work while raised. A code that stops the
+    /// robot refuses it whatever this says: [`Self::blocks_work`] reads the stop first.
+    #[must_use]
+    pub fn with_blocks_work(mut self, code: AlarmCode, blocks: bool) -> Self {
+        self.blocks_work[code.index()] = Some(blocks);
+        self
     }
 
     /// Overrides how one pausing code brings the robot to rest.
@@ -522,6 +534,31 @@ impl AlarmTable {
                 },
                 resume_hold_ms: a.resume_hold_ms.max(b.resume_hold_ms),
             })
+    }
+
+    /// Whether `code` refuses new work while raised (ADR-079 Amendment 8). By default a
+    /// code does from `Danger` up: a pausing robot would take the work and stand still,
+    /// and a stop latches. A model may say otherwise for a code below a stop, never for a
+    /// stop.
+    #[must_use]
+    pub fn blocks_work(&self, code: AlarmCode) -> bool {
+        self.stops(code)
+            || self.blocks_work[code.index()]
+                .unwrap_or_else(|| self.grade(code) >= AlarmGrade::Danger)
+    }
+
+    /// The raised code that refuses new work, `None` when none does: the first in catalog
+    /// order among those of the worst grade, as [`Self::representative`] picks.
+    #[must_use]
+    pub fn blocking(&self, active: &ActiveAlarms) -> Option<AlarmCode> {
+        let worst = active
+            .iter()
+            .filter(|code| self.blocks_work(*code))
+            .map(|code| self.grade(code))
+            .max()?;
+        active
+            .iter()
+            .find(|code| self.blocks_work(*code) && self.grade(*code) == worst)
     }
 
     /// The strictest per-code speed factor among `active`, `None` when no raised code
@@ -711,6 +748,52 @@ mod tests {
             table.stops(SAFETY_FIELD_HW_PROTECTIVE),
             "a person resets it"
         );
+    }
+
+    #[test]
+    fn new_work_is_refused_from_danger_up_unless_the_model_says_otherwise() {
+        let table = AlarmTable::catalog();
+        assert!(!table.blocks_work(codes::LOCALIZATION_DEGRADED), "caution");
+        assert!(!table.blocks_work(codes::BATTERY_SOC_WARNING), "warning");
+        assert!(table.blocks_work(codes::LOCALIZATION_LOST), "danger");
+        assert!(table.blocks_work(codes::ESTOP_REQUESTED), "emergency");
+        assert!(table.blocks_work(codes::CRITICAL_FAULT), "critical");
+
+        let table = AlarmTable::catalog()
+            .with_blocks_work(codes::BATTERY_SOC_WARNING, true)
+            .with_blocks_work(codes::LOCALIZATION_LOST, false)
+            .with_blocks_work(codes::ESTOP_REQUESTED, false);
+        assert!(table.blocks_work(codes::BATTERY_SOC_WARNING));
+        assert!(!table.blocks_work(codes::LOCALIZATION_LOST));
+        assert!(
+            table.blocks_work(codes::ESTOP_REQUESTED),
+            "a stop always refuses"
+        );
+        // A raised grade carries the default with it.
+        let raised =
+            AlarmTable::catalog().with_grade(codes::BATTERY_SOC_WARNING, AlarmGrade::Danger);
+        assert!(raised.blocks_work(codes::BATTERY_SOC_WARNING));
+    }
+
+    #[test]
+    fn the_blocking_code_is_the_worst_of_those_that_refuse_work() {
+        let table = AlarmTable::catalog();
+        let mut active = ActiveAlarms::NONE;
+        active.raise(codes::LOCALIZATION_DEGRADED);
+        active.raise(codes::BATTERY_SOC_WARNING);
+        assert_eq!(table.blocking(&active), None, "only codes that let work in");
+
+        active.raise(codes::LOCALIZATION_LOST);
+        assert_eq!(table.blocking(&active), Some(codes::LOCALIZATION_LOST));
+        active.raise(codes::ESTOP_REQUESTED);
+        assert_eq!(table.blocking(&active), Some(codes::ESTOP_REQUESTED));
+
+        // A warning the model makes refuse work is named over nothing else.
+        let table = AlarmTable::catalog().with_blocks_work(codes::BATTERY_SOC_WARNING, true);
+        let mut active = ActiveAlarms::NONE;
+        active.raise(codes::LOCALIZATION_DEGRADED);
+        active.raise(codes::BATTERY_SOC_WARNING);
+        assert_eq!(table.blocking(&active), Some(codes::BATTERY_SOC_WARNING));
     }
 
     #[test]
