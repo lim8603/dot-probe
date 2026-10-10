@@ -29,12 +29,15 @@ AS_USER=(setpriv --reuid="$USER_NAME" --regid="$(id -g "$USER_NAME")" --init-gro
 LOAD_AS=("${AS_USER[@]}")
 # shellcheck source=load.sh
 source "$HERE/load.sh"
+SECONDS_PER_PHASE=$(phase_seconds "$DUR") || { echo "phase length $DUR: whole seconds, minutes or hours (150s, 10m)" >&2; exit 1; }
+DUR=${SECONDS_PER_PHASE}s
 WORK=$(mktemp -d)
 
 # Hands what was written over to <out-dir>, as the user: system.txt is appended to,
 # as runs with other phases share one directory.
 hand_over() {
   local status=$? handed=1
+  stop_tool
   load_stop
   cd /
   "${AS_USER[@]}" sh -c 'cat >> "$1/system.txt"' sh "$OUT" < "$WORK/system.txt" || handed=
@@ -64,14 +67,14 @@ cd "$WORK"
 } > system.txt
 
 histogram() {
-  rtla timerlat hist -P f:95 -d "$DUR" -E 2000 -b 1 --no-aa > "$1.hist" 2>&1 || true
+  run_tool rtla timerlat hist -P f:95 -d "$DUR" -E 2000 -b 1 --no-aa > "$1.hist" 2>&1 || true
   python3 "$HERE/summarize-timerlat.py" "$1.hist" > "$1.summary" 2>&1 || true
   cat "$1.summary"
 }
 
 if [[ $PHASES == *1* ]]; then
   echo "== [1/4] hardware noise, no load ($DUR)"
-  rtla hwnoise -d "$DUR" -q > hwnoise.txt 2>&1 || echo "hwnoise failed (see hwnoise.txt)"
+  run_tool rtla hwnoise -d "$DUR" -q > hwnoise.txt 2>&1 || echo "hwnoise failed (see hwnoise.txt)"
   cat hwnoise.txt
 fi
 
@@ -90,7 +93,7 @@ fi
 if [[ $PHASES == *4* ]]; then
   echo "== [4/4] timerlat auto analysis, load, until a ${THRESHOLD} us wakeup (at most $DUR)"
   load_start /data/build/stress "$DUR"
-  rtla timerlat top -P f:95 -a "$THRESHOLD" -d "$DUR" -q > cause.txt 2>&1 || true
+  run_tool rtla timerlat top -P f:95 -a "$THRESHOLD" -d "$DUR" -q > cause.txt 2>&1 || true
   load_stop
   cat cause.txt
 fi

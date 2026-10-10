@@ -56,8 +56,10 @@ applied: cyclictest and the drive server under load only, 2m30s each.
 
 It refuses to start while containers run (a gate's data tier loads the housekeeping
 CPUs); `CERTIFY_ALLOW_CONTAINERS=1` measures anyway and the record lists them.
-Stopped or failing, it stops the drive server and its load on the way out; a cyclictest
-or tracer step under way ends within its phase length.
+Stopped or failing, it stops the step under way (no later phase starts), the drive
+server and its load on the way out. A phase length is a whole number of seconds,
+minutes or hours (`150s`, `10m`, `1h`), up to a day; anything else is refused before
+the first measurement.
 
 ### Platform check — TPM on and off
 

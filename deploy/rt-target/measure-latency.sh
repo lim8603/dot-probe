@@ -23,7 +23,15 @@ ONLINE=$(cat /sys/devices/system/cpu/online)
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=load.sh
 source "$HERE/load.sh"
-trap load_stop EXIT
+SECONDS_PER_PHASE=$(phase_seconds "$DUR") || { echo "phase length $DUR: whole seconds, minutes or hours (150s, 10m)" >&2; exit 1; }
+DUR=${SECONDS_PER_PHASE}s
+SMI=
+stop_all() {
+  stop_tool
+  if [[ -n $SMI ]]; then kill "$SMI" 2> /dev/null || true; fi
+  load_stop
+}
+trap stop_all EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$OUT"
@@ -63,18 +71,18 @@ tpm_line() {
 } > "$OUT/system.txt"
 
 latency() {
-  local smi=
   if [[ -n $SMI_EVENT ]]; then
     # Counting mode, read once at the end: no interrupts on the measured CPUs.
     perf stat -a -A -e "$SMI_EVENT" -x, -o "$OUT/$1.smi" -- sleep "$DUR" &
-    smi=$!
+    SMI=$!
   fi
   awk '$1 == "pswpout" {print $2}' /proc/vmstat > "$OUT/$1.pswpout"
-  taskset -c "$ONLINE" cyclictest --mlockall --smp --priority=95 --interval=1000 \
+  run_tool taskset -c "$ONLINE" cyclictest --mlockall --smp --priority=95 --interval=1000 \
     --histogram=2000 --histfile="$OUT/$1.hist" --duration="$DUR" --quiet --laptop \
     > "$OUT/$1.txt" 2>&1
   awk '$1 == "pswpout" {print $2}' /proc/vmstat >> "$OUT/$1.pswpout"
-  if [[ -n $smi ]]; then wait "$smi" || true; fi
+  if [[ -n $SMI ]]; then wait "$SMI" || true; fi
+  SMI=
 }
 
 # Lines under the latency table: SMIs each CPU received and pages written to swap.
