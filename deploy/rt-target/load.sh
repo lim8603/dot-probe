@@ -13,7 +13,7 @@
 #
 #   phase_seconds <length>       a phase length in seconds, or failure
 #   run_tool <command...>        run a measuring tool a signal stops at once
-#   stop_tool                    stop it, from the script's exit trap
+#   stop_tool [signal]           stop it, from the script's exit trap
 #
 # See ADR-078.
 
@@ -73,9 +73,17 @@ run_tool() {
   return "$status"
 }
 
+# Sends the tool `signal` (TERM by default); one still running ten seconds later is
+# sent TERM. rtla undoes its kernel tracing only on SIGINT: ended by TERM it leaves
+# the tracer running.
 stop_tool() {
   [[ -n $TOOL ]] || return 0
-  kill "$TOOL" 2> /dev/null || true
+  kill -"${1:-TERM}" "$TOOL" 2> /dev/null || true
+  for _ in {1..20}; do
+    kill -0 "$TOOL" 2> /dev/null || break
+    sleep 0.5
+  done
+  kill -TERM "$TOOL" 2> /dev/null || true
   wait "$TOOL" 2> /dev/null || true
   TOOL=
 }

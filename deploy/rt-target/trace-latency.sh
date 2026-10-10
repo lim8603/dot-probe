@@ -33,11 +33,34 @@ SECONDS_PER_PHASE=$(phase_seconds "$DUR") || { echo "phase length $DUR: whole se
 DUR=${SECONDS_PER_PHASE}s
 WORK=$(mktemp -d)
 
+# Undoes kernel tracing an rtla run left behind: an osnoise or timerlat instance left
+# on keeps a kernel thread busy on every CPU, and hwnoise's osnoise options (interrupts
+# off) stay for the next run. rtla undoes its own when it ends normally or on SIGINT;
+# this covers one that was killed. Run at the start and at the end.
+tracing_reset() {
+  local t=/sys/kernel/tracing d
+  for d in "$t"/instances/*; do
+    [[ -d $d ]] || continue
+    case $(cat "$d/current_tracer" 2> /dev/null) in
+      osnoise | timerlat)
+        echo 0 > "$d/tracing_on" 2> /dev/null || true
+        echo nop > "$d/current_tracer" 2> /dev/null || true
+        rmdir "$d" 2> /dev/null || echo "trace: could not remove $d" >&2
+        ;;
+    esac
+  done
+  if [[ -w $t/osnoise/options ]]; then
+    echo DEFAULTS > "$t/osnoise/options" 2> /dev/null || true
+  fi
+}
+tracing_reset
+
 # Hands what was written over to <out-dir>, as the user: system.txt is appended to,
 # as runs with other phases share one directory.
 hand_over() {
   local status=$? handed=1
-  stop_tool
+  stop_tool INT
+  tracing_reset
   load_stop
   cd /
   "${AS_USER[@]}" sh -c 'cat >> "$1/system.txt"' sh "$OUT" < "$WORK/system.txt" || handed=
