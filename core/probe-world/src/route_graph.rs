@@ -16,6 +16,16 @@ pub struct RouteGraph {
     links: Vec<RouteLink>,
     /// Adjacency list: node ID → list of (neighbor, cost, link).
     adjacency: HashMap<String, Vec<Neighbor>>,
+    /// What the straight-line distance to the goal is scaled by to estimate the
+    /// cost left: the smallest cost per metre of any link, at most 1.
+    ///
+    /// A link may cost less than its length, down to zero. The bare distance
+    /// would then overestimate the cost left, and A* would settle on a dearer
+    /// path before looking at the cheaper one. Scaled this way the estimate
+    /// never exceeds the cost of any way to the goal, so the first path found is
+    /// the cheapest. With every cost its length the scale is 1 and nothing
+    /// changes; at 0 the search is Dijkstra's.
+    heuristic_scale: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -81,10 +91,17 @@ impl RouteGraph {
             nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
 
         let mut adjacency: HashMap<String, Vec<Neighbor>> = HashMap::new();
+        let mut heuristic_scale: f64 = 1.0;
         for link in links {
             let cost = link
                 .cost
                 .unwrap_or_else(|| Self::euclidean_cost(&node_map, &link.from, &link.to));
+            if let (Some(a), Some(b)) = (node_map.get(&link.from), node_map.get(&link.to)) {
+                let length = a.position.distance_to(&b.position);
+                if length > 0.0 {
+                    heuristic_scale = heuristic_scale.min((cost / length).max(0.0));
+                }
+            }
 
             // One link, one direction (ADR-072).
             adjacency
@@ -101,6 +118,7 @@ impl RouteGraph {
             nodes: node_map,
             links: links.to_vec(),
             adjacency,
+            heuristic_scale,
         }
     }
 
@@ -303,11 +321,13 @@ impl RouteGraph {
         Some(to_links.fold(to_nodes, f64::min))
     }
 
-    /// Euclidean heuristic (admissible for A*).
+    /// Straight-line distance to the goal, scaled by
+    /// [`heuristic_scale`](Self::heuristic_scale): never more than the cost left,
+    /// so A* stays exact.
     fn heuristic(&self, node_id: &str, goal_pos: &Pose) -> f64 {
-        self.nodes
-            .get(node_id)
-            .map_or(0.0, |n| n.position.distance_to(goal_pos))
+        self.nodes.get(node_id).map_or(0.0, |n| {
+            n.position.distance_to(goal_pos) * self.heuristic_scale
+        })
     }
 
     fn euclidean_cost(nodes: &HashMap<String, RouteNode>, from: &str, to: &str) -> f64 {
@@ -468,6 +488,47 @@ mod tests {
         assert_eq!(path.node_ids, vec!["A"]);
         assert!(path.link_ids.is_empty());
         assert!((path.total_cost).abs() < f64::EPSILON);
+    }
+
+    /// A link cheaper than its length must not mislead the search: the path of
+    /// least cost is found even when it runs far from the goal.
+    #[test]
+    fn a_cost_below_the_distance_still_gives_the_cheapest_path() {
+        let cost = |id, from, to, c| RouteLink {
+            cost: Some(c),
+            ..make_link(id, from, to)
+        };
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                make_node("A", 0.0, 0.0),
+                make_node("X", 100.0, 0.0),
+                make_node("G", 1.0, 0.0),
+            ],
+            &[
+                cost("AG", "A", "G", 10.0),
+                cost("AX", "A", "X", 1.0),
+                cost("XG", "X", "G", 1.0),
+            ],
+        );
+        let path = graph.shortest_path("A", "G").unwrap();
+        assert_eq!(path.node_ids, vec!["A", "X", "G"]);
+        assert!((path.total_cost - 2.0).abs() < 1e-9);
+
+        let free = RouteGraph::from_nodes_and_links(
+            vec![
+                make_node("A", 0.0, 0.0),
+                make_node("X", 100.0, 0.0),
+                make_node("G", 1.0, 0.0),
+            ],
+            &[
+                cost("AG", "A", "G", 0.5),
+                cost("AX", "A", "X", 0.0),
+                cost("XG", "X", "G", 0.0),
+            ],
+        );
+        let path = free.shortest_path("A", "G").unwrap();
+        assert_eq!(path.node_ids, vec!["A", "X", "G"], "a cost of zero");
+        assert!(path.total_cost.abs() < 1e-9);
     }
 
     #[test]
