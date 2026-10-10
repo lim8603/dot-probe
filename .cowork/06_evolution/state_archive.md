@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #274 | 2026-10-10 | #273 시험 수정 마무리(모의 설비 따라잡기 · 시험 포트 · 알람 대기) · **ADR-079 Amendment 8 작업 수락 판정 · TASK-204 Done**(로봇 판정 · 거절 사유 코드 · conduit `blocks_work` · `run_state` · 관제 `not_ready` · 정지 등급만 고장 · ADR-055 범위 정정) · 관제 MQTT 어댑터 루프 결함 · Pulse 통합본 | [#274 하베스트 이관분](#274-하베스트-이관분) | session_2026-10-10_001.md |
 | #273 | 2026-10-10 | **ADR-085 D11 충전 직접 경로 계약**(방향 없음 · `charging` · 충전 동작 · 표준 충전기 v2 0100) · 관제 합성 태스크 상태 보고 · 리뷰 005 R1 · Pulse 드릴 발견 F1 ~ F3(거절 사유 · 짐 위치 `load` · `PortDirectionMismatch`) · Pulse merge `e920a444` · 실패 시험 수정 미커밋 | [#273 하베스트 이관분](#273-하베스트-이관분) | session_2026-10-09_010.md |
 | #272 | 2026-10-09 | (Pulse) 꾸러미 mTLS 받기(`272dd895`) · 실제 관제 왕복 드릴(받기/놓기 중 취소) · 시뮬 시작 자세 · 시드 F4 · 리뷰 005 R2 `1c384388` · R3 `e2ca1980`(merge `e920a444` #273) | — | session_2026-10-09_009.md |
 | #271 | 2026-10-09 | **TASK-202 S3** 로봇용 mTLS 꾸러미 리스너 · **ADR-085 §#271** 거절된 취소를 예외 대기에서 받기(안 B) · **ADR-088 D5** 교통 멈춤 다시 맞추기 · B109 배터리 교체 · Pulse merge(Serve pick/drop · 충전 컨택터 · 리뷰 004) · REQ-052 · 053 | §#271 하베스트 이관분 | session_2026-10-09_008.md |
@@ -5708,3 +5709,36 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 - **#267** — 브리핑 → Master 순서(작은 일 → #265 위험 → TASK-203) → 대역 해석 `f1f63cd8` → 끝난 태스크 재결속 `805b88a4`(〔발견〕 `is_terminal` 이 `Failed` 를 빼고 있음) → 위험 넷 분류(Master 「2번까지, 3번은 리뷰 반입 뒤 게이트」) → 걸쇠 `7749dd3e`(변이 아홉) → Pulse 전달(D1 · REQ) → merge 승인 `a1ef70d7` → 〔실수〕 비어 있는 포트 자세를 대체값으로 우회하려 함 → Master 「편집기를 고쳐야지」 · 「오프셋도 도킹에」 · 「0° 기준이면 계산된다」 → D1 `718b468d` · `8400d9be` → S1 `3e6607b0` · `b52900fc`(ADR-088 D8 정정 둘) → 리뷰 002 R4 ~ R7 `88ff8aee` · `eb7c447e` → 게이트. 상세 = session_2026-10-09_004.md.
 
 **▶ 다음 (#271 마감 · 2026-10-09)** — ⓪ 시작 점검(리뷰 반입 — **REQ-052(메인 · S3 · 안 B · D5) · REQ-053(Pulse 범위 · 처리 절 = Pulse)** · 미푸시 · `docker info`) → ① **ADR-085 D11 충전 계약 ① + ②-a**(근거 = Pulse 메모 [TASK-199_S10_D11_charger_direct.md](../04_implementation/tasks/TASK-199_S10_D11_charger_direct.md) §4 · ADR-085 §#270): 직접 PIO 포트면 `charge` 디스패치에 충전기 포트 단계(`EquipmentStep` 재사용 · 방향 없음 = proto `TRANSFER_DIRECTION_UNSPECIFIED` 0 이 이미 있어 Rust 타입만) · `set_desired(Charge)` 보내지 않음 · 이동 목표 = 포트 접점 노드 · 「직접 PIO / 관제 중계」 = 포트 `direct_comm.executor`(robot / fleet) 로 읽는 해석은 **착수 때 Master 확인** · ②-a 표준 충전기 v2 시드(신호 `role` · 단계 `action` 1 `dock` · 2 `charge_connect` · 4 `charge_disconnect` · 6 `undock`) + Solution 검증 · 〔발견 #271〕 conduit 로봇은 완료를 상태의 완료 목록으로 보내는데 관제는 충전 태스크(DAG 밖)를 이벤트로만 받는다 → 충전기 `CHG_DONE` 완료를 못 받고 충전기를 붙잡는다 — 함께 메움 · `Releasing` 감시 시한 = `ProtocolBody::longest_pass_s` 재사용 · **B109 트리거 ⓐ — 계약 모양이 배터리 교체를 막지 않는지 먼저** → ② **TASK-203 S2 뒷부분 투입 판정** → ③ ②-b 편집기 동작 칸 · 도움말(디자인 요청 필요 여부부터) → 뒤 = ADR-089 D6 앞부분 · D5 · TASK-202 S4 이후 · TASK-201 S1 · ADR-085 D11 관제 중계 계약. **리눅스 게이트 = RT PC**(`ssh rtpc` · `/data/build/gate-run.sh` · 11 분). 세션 번호: 다음 메인 = 그날 폴더를 보고(#272 예상).
+
+## #274 하베스트 이관분
+
+> project_state 의 상태 · 한 줄 · 작업 스트림 · 핸드오프 · 결정 · 다음 시작점 · Pulse 단락에서 밀려난 줄(원문 그대로).
+
+### 상태(#273) — #274
+
+| 상태 | **Green — #273(2026-10-10)**: 충전 계약 `eb90df1a` · 합성 태스크 `67c0546b` · 리뷰 005 R1 `6d018119` · F3 `a2ecf7ff` · F1 `929ab667` · F2 `d0bdb4ae` · Pulse merge `e920a444` · 문서 `ef26a146` · `88e94c45`. 게이트(`d0bdb4ae`) = Windows gates.py 전부(Solution 519 · agent 169 · 관제 779 · tsc · eslint · vitest 439) + RT PC 리눅스 gates.py 전부 · 워크스페이스 Windows 3,481 / 리눅스 3,484 — 실패 = 기존 결함 셋(MQTT 주행 시험 · 리눅스 `port_demo` · Windows `conduit_comms_lost` 부하) → 원인 찾아 수정 중 **미커밋**(§다음 시작점 ①). 미확인 = e2e · macOS(CI 11/1). |
+
+### 한 줄 상태(#273) — #274
+
+**Build Phase — #273(2026-10-10): ADR-085 D11 충전 직접 경로 계약 + 표준 충전기 v2 · 관제 합성 태스크 상태 보고 · 리뷰 005 R1 · Pulse 드릴 발견 F1 ~ F3 · Pulse merge. 다음 = 미커밋 시험 수정 마무리(포트 경합 · 초기화 중 거절 · 설비 흉내 따라잡기) → TASK-203 S2 뒷부분 판정.**
+
+### 작업 스트림 — #274
+
+- **#268** — 브리핑 → Pulse 전달 대조(a54766a9 넷 · D1 은 정정됨 · S1 은 develop 에) → 조율안 승인 · ADR-085 D11 = 규약 + 관제 중계 선택(Master) · TASK-195 결정 없음(P8 · P9 남음 정정) → merge `ba1501fb` · REQ-051 → S2 착지 조사(분석 에이전트) → 〔발견〕 레이아웃 없는 로봇은 모든 경로를 거절 · url 길 없음 → Master 순서 승인(S2 앞 → TASK-202 S3 → S2 뒤) → **S2 앞부분 `3d4c5945`**(+ gRPC 시간 제한 곁가지) → Pulse #269 merge `f1b82493` → 리뷰 003 R1 ~ R6 `ff2b3025` → **RT PC 리눅스 게이트**(Docker · 유선 IP · 11 분) → 흔들리는 Solution 시험 격리 `11ccc763`. 상세 = session_2026-10-09_005.md.
+
+### AI 핸드오프 메모 — #274
+
+- **#267 (2026-10-09)** — 코드 `f1f63cd8` · `805b88a4` · `7749dd3e` · `718b468d` · `3e6607b0` · `88ff8aee` · merge `a1ef70d7` · 기록 `8400d9be` · `b52900fc` · `eb7c447e` · REQ-050 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` · 툴체인 · `.github/` 무변경 → 정기 11/1). 게이트(#267 · 마감 전 한 번) = `gates.py` 아홉 모두 통과(Solution 518 · agent 169 · 관제 723 · vitest 439 · fmt · clippy 두 구성 · tsc · eslint · `PROBE_REQUIRE_DB=1`) · `cargo test --workspace` 3,358 통과 · 로봇 서버 clippy(기능 끔) · `probe-world` wasm clippy · e2e 150 통과(1 건너뜀 = 실 order-sim 필요 · 기존). 미확인 = CI(정기 11/1). **남은 위험**: 관제는 아직 신고를 소비하지 않고 `InitRobot` 을 보내지 않는다(S2 · 대역은 인계 없이도 지금처럼 일함) · 걸쇠 해제는 API 뿐(콘솔 = S5) · 포트 자세 없는 설비 포트의 일은 보류(편집기 경고 · 승격 검사 D5 전) · 로봇 쪽 인계 미구현(Pulse) · 리뷰 002 R1 ~ R3(Pulse 코드) 열림.
+
+### 최근 승인된 결정 — #274
+
+**#245 (2026-10-03 · 질의응답 · 상세 = session_2026-10-03_009.md §결정 · §현장 사실)**: 리뷰 006 처리 방향 — **통신 규칙 ADR 신설**(서비스 세션 = 관제가 발행 · 모든 메시지가 싣고 지금 세션만 받음 / 티켓 = 대기 요청은 발행 때 티켓을 `correlation_id` 에 · 재전송은 같은 티켓 / 세대 = 세션 안의 순서) · R1 = 티켓의 첫 적용 · R4 = 세션 + 오버라이드는 InitFleet 완료 전 화면 · 서버가 막음 · **「포기」 → 「취소」 · 취소 ≠ 실패**(업데이트 취소는 주문 · 미션 · 태스크를 취소로) · 다시 하기 = 새 업데이트 주문 · 로봇 서버 `QuerySafety` 구현(Pulse · S9). TASK-193 — 짝 · 감시자 = 설치본 id · R9 · R17 = 운영서 원천(`07_delivery/operation_guide.md`) · 라이브 = 메인 관제 필수(기본 관제 폴백 제거) · **R14 = 막기(알람 문구 · 대기가 따라잡음을 직접 증명) → 강제 승격(Administrator · 콘솔) → 남은 데이터로 복구**. TASK-199 — S10 = 설계 + 시뮬레이션 한 경로 + B50 · S11 = 대기 순서만 · 변경 입구 MES + 콘솔(Manager) · aging 옵션 · 충전 조기 종료 옵션 셋. 현장 사실(F1 ~ F5) = 핸드셰이크는 로봇 ↔ 설비가 기본 · 스피드 도어는 대부분 관제가 대신 · 재시도는 이재 직전까지(기본 0) · 빈 로봇 실패 = 상위 보고 · 짐 = 사람 · 이재 도중 = 비상정지 · UPS 5분+ 옵션 · OS = Windows · Linux(macOS = 시뮬레이션) · DB 배치 = 협의.
+
+### 끝난 다음 시작점 — #273 마감
+
+**▶ 다음 (#273 마감 · 2026-10-10)** — ⓪ 시작 점검(리뷰 반입 · 미푸시 · `docker info`) + **📨 아래 「Pulse 에 전할 말」을 Master 께 다시 드린다** → ① **작업 트리의 미커밋 시험 수정 마무리**(Master 「내일 오류부터」 · 사본 = `members/lim8603/workspace/session_logs/wip_273_flaky_tests.patch` · 15 파일): (a) 시험 브로커 포트 경합 — conduit `test_port::loopback_test_port()`(임시 포트 범위 밖 20000–29999 · 프로세스 안 원자 카운터 · PID 로 시작점) · 복사된 브로커 도우미 여섯 + `free_port`/`free_addr` 셋이 이것을 쓴다 (b) 초기화 중인 로봇은 **주행 경로가 있는** 태스크를 `INITIALIZING`(`initializing`) 으로 거절 — 링크 자신의 사유(바쁨 · 인계 · 레이아웃) 뒤 · 설비 작업은 robot-serve `port_work` 가 런타임을 스스로 기다려 제외 · 경로 없는 태스크 제외 · MQTT 시험은 런타임 Idle 을 기다린 뒤 디스패치(로봇은 Idle 전에 `localized` 를 보고한다) — 로봇 서버 lib 40/40(전 5 회 중 1 회 실패) · 변이 잡힘 (c) `SimEquipment` 가 로봇이 샘플 사이에 지나간 단계를 따라잡음(`caught_up`) — 리눅스 `port_demo` 9 단계 시한 실패의 원인 · 단위 재현 시험(수정 전 실패) · probe-handshake 38 통과 (d) MQTT 시험 `await_state` 시한 메시지에 받은 프레임 수 · 마지막 상태. **남은 확인** = `servers/robot/tests/fleet_port_work.rs` 2 개가 마지막 실행에서 245 행(상태 대기 시한)으로 실패 → 간헐 여부 · (b)/(c) 중 원인 가리기(진행 중 Master 중단) → RT PC `port_demo` 반복 → 합친 게이트(Windows + RT PC) → 커밋 · 푸시 → ② TASK-203 S2 뒷부분 투입 판정 → ③ ②-b 편집기 동작 칸 · 도움말(디자인 요청 필요 여부부터 · B105) → 뒤 = ADR-089 D6 앞부분 · D5 · TASK-202 S4 이후 · TASK-201 S1(마이그레이션 **0101**) · ADR-085 D11 관제 중계 계약(포트 별도 칸). CI = 11/1 정기(`Cargo.lock` 변경은 이미 있는 크레이트 4 개의 직접 의존 · 리눅스 통과). 세션 번호: 다음 메인 = 그날 폴더를 보고.
+
+### Pulse 미해결 단락 — #273
+
+〔미해결 · Pulse 몫 둘〕 ① `fleet_link::mqtt::tests::a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way` — #273 합친 트리 게이트에서 **Windows · 리눅스 둘 다 실패**(전엔 부하 때만) ② **리눅스 `servers/robot/tests/port_demo.rs` 간헐 실패**(놓기 · 적외선 포트 — `failed phase=After stage=9 cause=EquipmentDelay` · 약 27.8 s) — RT PC 단독 재실행 1/3 · R3 전 `1c384388` 1/6 · 메인 충전 계약 전 `c9303964` 1/8 → 이번 변경과 무관한 기존 결함 · Windows 에서는 통과. 이 둘도 위 「전할 말」과 함께 드린다.
+
