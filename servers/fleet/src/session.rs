@@ -173,6 +173,7 @@ impl RobotSession {
                 Ok(state) => {
                     self.snapshot.apply_state(&state);
                     self.snapshot.handover.heard_wall_ms = Some(wall_clock_ms());
+                    self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
                     if let Some(task) = self.snapshot.current_task
                         && self.ended.contains(&task)
                     {
@@ -336,6 +337,13 @@ fn wall_clock_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The fleet host's local offset from UTC now, seconds east. Read per frame, so
+/// a daylight-saving change on the host is seen at once.
+fn local_utc_offset_s() -> i32 {
+    use chrono::Offset;
+    chrono::Local::now().offset().fix().local_minus_utc()
 }
 
 #[cfg(test)]

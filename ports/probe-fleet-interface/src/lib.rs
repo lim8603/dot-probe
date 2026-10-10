@@ -19,10 +19,11 @@ pub use equipment::{
 };
 pub use error::AdapterError;
 pub use handover::{
-    ALARM_REFUSAL_PREFIX, BUSY, BundleNotice, CANCELLED, CHARGE_STOPPED, EMERGENCY_STOP, FAULT,
-    HANDSHAKE, HandoverReport, INITIALIZING, InitRobot, LAYOUT_MISMATCH, LayoutRef, LayoutSlot,
-    NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED, PATH_REFUSED, ReclaimAction,
-    ReclaimVerdict, RobotAnnounce, SyncOrder, SyncRobot, SyncScope, alarm_refusal,
+    ACCEPTED_CONTRACTS, ALARM_REFUSAL_PREFIX, BUSY, BundleNotice, CANCELLED, CHARGE_STOPPED,
+    CONTRACT_VERSION, EMERGENCY_STOP, FAULT, HANDSHAKE, HandoverReport, INITIALIZING, InitRobot,
+    LAYOUT_MISMATCH, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED,
+    PATH_REFUSED, ReclaimAction, ReclaimVerdict, RobotAnnounce, SyncOrder, SyncRobot, SyncScope,
+    alarm_refusal,
 };
 pub use state::{
     AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReportedAlarm, RobotFaultState,

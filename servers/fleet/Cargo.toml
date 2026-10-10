@@ -85,9 +85,9 @@ rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 # The order ledger's TimescaleDB (ADR-077). `serve`-only, with the feature set
 # the Solution server already compiles, so the tree gains no crate.
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"], optional = true }
-# Calendar-day (server local TZ) window boundaries for the ops-history timeline
-# (ADR-056). `serve`-only: the query endpoints need local midnight.
-chrono = { workspace = true, optional = true }
+# The host's local time: calendar-day windows of the ops-history timeline
+# (ADR-056) and the UTC offset a robot's is compared with (ADR-088).
+chrono = { workspace = true }
 
 [features]
 # `serve` pulls in the gRPC FleetService and WebSocket fanout (needs protoc) and
@@ -111,7 +111,6 @@ serve = [
     "dep:tower-http",
     "dep:probe-tls",
     "dep:anyhow",
-    "dep:chrono",
     "dep:sqlx",
     "dep:rusqlite",
 ]

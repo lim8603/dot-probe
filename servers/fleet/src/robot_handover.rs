@@ -43,6 +43,10 @@ pub struct HandoverInput {
     /// The fleet's wall clock when that frame arrived, Unix ms. The frame's own
     /// clock is compared with this, not with the tick that reads it later.
     pub heard_wall_ms: Option<i64>,
+    /// The fleet host's local offset from UTC when that frame arrived, seconds
+    /// east: what the frame's offset is compared with.
+    #[serde(default)]
+    pub heard_utc_offset_s: Option<i32>,
 }
 
 impl HandoverInput {
@@ -194,6 +198,7 @@ mod tests {
             announcement,
             report: HandoverReport::default(),
             heard_wall_ms: None,
+            heard_utc_offset_s: None,
         }
     }
 

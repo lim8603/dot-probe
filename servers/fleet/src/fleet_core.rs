@@ -62,6 +62,7 @@ use crate::payload_hold::{
     Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
+use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{ExceptionReport, HeldOnStop, SitePolicy, TargetNaming};
 use crate::task::{Task, TaskDag, TaskState};
@@ -679,6 +680,24 @@ const OFF_GRAPH_CODE: &str = "off_graph";
 /// handing a loaded robot's mission to another would lose where the load is.
 /// It clears on its own with the next report.
 const COMMS_LOST_CODE: &str = "robot_comms_lost";
+
+/// A robot announced a conduit contract version this fleet gives no work to.
+/// It clears once the robot announces one it does. See ADR-088.
+pub const CONTRACT_UNSUPPORTED_CODE: &str = "robot_contract_unsupported";
+
+/// A robot's clock stands past the warning tolerance from the fleet's: a
+/// `Caution` while it keeps its work, a `Warning` past the error tolerance,
+/// where it is given none. It clears with a frame inside the tolerance.
+pub const CLOCK_OFF_CODE: &str = "robot_clock_off";
+
+/// A robot keeps local time at another offset from UTC than the fleet host.
+/// Nothing is held back: every judgement runs on UTC.
+pub const UTC_OFFSET_MISMATCH_CODE: &str = "robot_utc_offset_mismatch";
+
+/// The roster gives a robot a fitted capability its announcement does not
+/// list. Work that needs it is not given to the robot until the roster or the
+/// robot is put right.
+pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 
 /// Alarm code standing on a robot held at its service point because its software
 /// update failed. A person installs again or gives the update up.
@@ -1355,6 +1374,15 @@ pub struct FleetCore {
     handovers: HandoverTracker,
     /// The boot each robot last reported running.
     robot_boot: HashMap<Uuid, String>,
+    /// This tick's judgement of each robot by what it announced and reports.
+    /// See [`judge_readiness`](Self::judge_readiness).
+    readiness: HashMap<Uuid, Readiness>,
+    /// How far a robot's clock may stand from the fleet's.
+    clock_tolerance: ClockTolerance,
+    /// Per robot, the last frame whose clock was judged and how far off it was:
+    /// an alarm takes two frames in a row, so one frame that waited on its way
+    /// raises none.
+    clock_frames: HashMap<Uuid, ClockFrame>,
     /// The boot each dispatched task went out to: a robot that has booted since
     /// cannot hold it, so its loss is known without waiting out the claim
     /// window.
@@ -1420,6 +1448,13 @@ type OffGraphText = (String, BTreeMap<String, String>);
 #[must_use]
 pub fn alarm_params<const N: usize>(pairs: [(&str, String); N]) -> BTreeMap<String, String> {
     pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
+/// An offset from UTC in seconds east as a person reads it: `+09:00`.
+fn utc_offset_text(seconds: i32) -> String {
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.unsigned_abs() / 60;
+    format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// Translate a robot's reported alarm (contract types) into the domain [`Alarm`]
@@ -1544,6 +1579,9 @@ impl FleetCore {
             lost_work: HashMap::new(),
             handovers: HandoverTracker::default(),
             robot_boot: HashMap::new(),
+            readiness: HashMap::new(),
+            clock_tolerance: ClockTolerance::default(),
+            clock_frames: HashMap::new(),
             task_boot: HashMap::new(),
             forgotten: Vec::new(),
             orders: OrderManager::new(),
@@ -2017,6 +2055,12 @@ impl FleetCore {
     /// before it fails. Takes effect at the next [`restore`](Self::restore).
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
         self.claim_window_ms = window_ms;
+    }
+
+    /// How far a robot's clock may stand from the fleet's; the next tick
+    /// judges by it.
+    pub fn set_clock_tolerance(&mut self, tolerance: ClockTolerance) {
+        self.clock_tolerance = tolerance;
     }
 
     /// The robots that rebuild their own bindings from their reports after a
@@ -4445,6 +4489,169 @@ impl FleetCore {
         }
     }
 
+    /// Judges each robot by what it announced and reports against what the
+    /// fleet holds: the contract, the layout, the clock and the fitted
+    /// capabilities. New work and the resumption of held work read it; work a
+    /// robot already holds goes on. See [`crate::readiness`].
+    fn judge_readiness(&mut self, inputs: &[RobotInput]) {
+        let layout = self.layout().cloned();
+        let tolerance = self.clock_tolerance;
+        self.readiness = inputs
+            .iter()
+            .map(|input| {
+                let judged = crate::readiness::judge(
+                    &input.handover,
+                    &input.capabilities,
+                    layout.as_ref(),
+                    tolerance,
+                );
+                (input.robot_id, judged)
+            })
+            .collect();
+    }
+
+    /// Whether this tick's judgement lets the fleet give `robot` new work.
+    fn takes_work(&self, robot: Uuid) -> bool {
+        self.readiness.get(&robot).is_none_or(Readiness::takes_work)
+    }
+
+    /// Raises and clears the alarms of this tick's judgement. A silent robot's
+    /// stand as they are: what the fleet holds of it is the last thing it said.
+    fn signal_readiness(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        let robots: HashSet<Uuid> = inputs.iter().map(|i| i.robot_id).collect();
+        self.clock_frames.retain(|robot, _| robots.contains(robot));
+        for input in inputs {
+            if input.silent {
+                continue;
+            }
+            let Some(readiness) = self.readiness.get(&input.robot_id).cloned() else {
+                continue;
+            };
+            let source = input.robot_id.to_string();
+
+            let contract = readiness.unready.iter().find_map(|u| match u {
+                Unready::Contract(version) => Some(*version),
+                _ => None,
+            });
+            let alarm = contract.map(|version| {
+                Alarm::new(
+                    CONTRACT_UNSUPPORTED_CODE,
+                    AlarmGrade::Warning,
+                    "the robot speaks a conduit contract this fleet gives no work to \
+                     — update the robot or the fleet so they match",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("contract", version.to_string()),
+                    (
+                        "accepted",
+                        format!(
+                            "{}-{}",
+                            probe_fleet_interface::ACCEPTED_CONTRACTS.start(),
+                            probe_fleet_interface::ACCEPTED_CONTRACTS.end()
+                        ),
+                    ),
+                ]))
+            });
+            self.stand_alarm(CONTRACT_UNSUPPORTED_CODE, &source, alarm);
+
+            self.signal_clock(input.robot_id, &readiness, &source);
+
+            let alarm = readiness.offset_mismatch.map(|(robot, fleet)| {
+                Alarm::new(
+                    UTC_OFFSET_MISMATCH_CODE,
+                    AlarmGrade::Caution,
+                    "the robot keeps local time at another UTC offset than the fleet host \
+                     — its logs read off by the difference; set its time zone",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("robot", utc_offset_text(robot)),
+                    ("fleet", utc_offset_text(fleet)),
+                ]))
+            });
+            self.stand_alarm(UTC_OFFSET_MISMATCH_CODE, &source, alarm);
+
+            let alarm = (!readiness.missing.is_empty()).then(|| {
+                Alarm::new(
+                    CAPABILITY_MISSING_CODE,
+                    AlarmGrade::Warning,
+                    "the roster gives the robot a fitted capability it does not announce \
+                     — work that needs it waits; fit it or correct the roster",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([(
+                    "capabilities",
+                    readiness.missing.join(", "),
+                )]))
+            });
+            self.stand_alarm(CAPABILITY_MISSING_CODE, &source, alarm);
+        }
+    }
+
+    /// Raises or clears the clock alarm of `robot` on a new frame, and leaves
+    /// it as it stands on the frame already judged.
+    ///
+    /// The alarm takes a level on two frames in a row. One frame that waited on
+    /// its way, such as a retained one met on connecting, reads as a clock off by
+    /// that wait, and the next frame says otherwise. Holding the robot back from
+    /// work takes one frame, as the next one releases it.
+    fn signal_clock(&mut self, robot: Uuid, readiness: &Readiness, source: &str) {
+        let Some(reading) = readiness.clock else {
+            self.clock_frames.remove(&robot);
+            self.stand_alarm(CLOCK_OFF_CODE, source, None);
+            return;
+        };
+        let previous = self.clock_frames.insert(robot, reading);
+        if previous.is_some_and(|p| p.heard_ms == reading.heard_ms) {
+            return;
+        }
+        let level = previous.map_or(ClockLevel::Ok, |p| p.level.min(reading.level));
+        let (grade, variant) = match level {
+            ClockLevel::Ok => {
+                self.stand_alarm(CLOCK_OFF_CODE, source, None);
+                return;
+            }
+            ClockLevel::Warn => (AlarmGrade::Caution, "warn"),
+            ClockLevel::Error => (AlarmGrade::Warning, "error"),
+        };
+        let alarm = Alarm::new(
+            CLOCK_OFF_CODE,
+            grade,
+            "the robot's clock stands off the fleet's \
+                 — have its host's time service set it; past the error tolerance it \
+                 is given no new work",
+            source,
+            self.clock.sim_time_ms(),
+        )
+        .with_params(alarm_params([
+            ("variant", variant.to_owned()),
+            ("offset_ms", reading.skew_ms.to_string()),
+        ]));
+        self.stand_alarm(CLOCK_OFF_CODE, source, Some(alarm));
+    }
+
+    /// Raises `alarm` for `source` under `code` from the control plane, or
+    /// clears what stands there when there is none.
+    fn stand_alarm(&mut self, code: &str, source: &str, alarm: Option<Alarm>) {
+        let now = self.clock.sim_time_ms();
+        let transition = match alarm {
+            Some(alarm) => self.alarms.raise(
+                alarm
+                    .with_recovery(AlarmRecovery::Auto)
+                    .with_origin(AlarmOrigin::Control),
+            ),
+            None => self.alarms.clear(&AlarmCode::new(code), source, now),
+        };
+        if let Some(t) = transition {
+            self.emit_alarm_transition(t);
+        }
+    }
+
     /// The standing active-alarm set across the fleet — what the always-on alarm
     /// panel shows. Borrowed for the wire layer to project into
     /// `FleetUpdate.alarms`. See ADR-054.
@@ -4482,7 +4689,9 @@ impl FleetCore {
     /// acceptance via [`confirm_dispatch`](Self::confirm_dispatch).
     pub fn begin_tick(&mut self, inputs: &[RobotInput]) -> TickDecision {
         // Handovers are answered even while the clock is paused: a robot that
-        // connects then still learns the fleet's state.
+        // connects then still learns the fleet's state, and why it is given no
+        // work.
+        self.judge_readiness(inputs);
         let inits = self.plan_handovers(inputs);
         // Advance sim time by one tick. A paused clock returns `Err` and does
         // not advance: the fleet is frozen — no reconcile, decide, or dispatch
@@ -4502,6 +4711,7 @@ impl FleetCore {
         self.try_swap_world(inputs);
         self.detect_off_graph(inputs);
         self.detect_comms_lost(inputs);
+        self.signal_readiness(inputs);
 
         // Orders enter before anything else this tick, so an order that arrives
         // now can be allocated in the same tick rather than idling one period.
@@ -6493,7 +6703,11 @@ impl FleetCore {
                 boot_id: announce.boot_id.clone(),
                 reclaim,
                 paused: self.paused.contains(&input.robot_id),
-                not_ready: Vec::new(),
+                not_ready: self
+                    .readiness
+                    .get(&input.robot_id)
+                    .map(|r| r.unready.iter().map(|u| u.code().to_owned()).collect())
+                    .unwrap_or_default(),
             });
         }
         inits
@@ -7716,6 +7930,7 @@ impl FleetCore {
                         && i.available
                         && !i.tripped
                         && i.reported_fault == RobotFaultState::None
+                        && self.takes_work(i.robot_id)
                 });
                 (*mission, back)
             })
@@ -7939,10 +8154,14 @@ impl FleetCore {
                     && !self.park_moves.contains_key(&input.robot_id)
                     && !locked.contains(&input.robot_id)
                     && self.robot_in_service(input)
+                    && self.takes_work(input.robot_id)
             })
             .map(|input| RobotView {
                 robot_id: input.robot_id,
-                capabilities: input.capabilities.clone(),
+                capabilities: self.readiness.get(&input.robot_id).map_or_else(
+                    || input.capabilities.clone(),
+                    |r| r.capabilities(&input.capabilities),
+                ),
                 available: input.available,
             })
             .collect()
@@ -10999,6 +11218,20 @@ mod tests {
         let mut faulted = input(carrier, 20.0, 0.0, false);
         faulted.reported_fault = RobotFaultState::Fault;
         core.begin_tick(&[faulted]);
+        assert!(core.held().values().all(|h| !h.resumable));
+    }
+
+    /// A hold whose robot is back but given no new work, here on a contract
+    /// the fleet does not take, waits as well: resuming it is new work.
+    #[test]
+    fn a_hold_waits_while_the_fleet_gives_its_robot_no_work() {
+        let (mut core, _host, carrier, _order) = held_transport();
+        let unsupported = handed_over(
+            input(carrier, 20.0, 0.0, true),
+            probe_fleet_interface::CONTRACT_VERSION + 1,
+            &[],
+        );
+        core.begin_tick(&[unsupported]);
         assert!(core.held().values().all(|h| !h.resumable));
     }
 
@@ -16417,5 +16650,225 @@ mod tests {
                 assert!(!sent_to(&decision, robot, &Interrupt::Resume));
             }
         }
+    }
+
+    /// `robot` announced on `contract` with `fitted` attachments, having taken
+    /// the handover of its boot.
+    fn handed_over(robot: RobotInput, contract: u32, fitted: &[&str]) -> RobotInput {
+        let mut robot = announcing(on_boot(robot, "b1", Some("b1")), "b1");
+        let announce = robot.handover.announce.as_mut().expect("announced");
+        announce.contract_version = contract;
+        announce.capabilities = fitted.iter().map(|c| (*c).to_owned()).collect();
+        robot
+    }
+
+    fn standing<'a>(core: &'a FleetCore, alarm_code: &str, robot: Uuid) -> Option<&'a Alarm> {
+        core.active_alarms()
+            .find(|a| a.code.as_str() == alarm_code && a.source == robot.to_string())
+    }
+
+    /// A robot on a contract the fleet does not take is given no work, its
+    /// handover says why and an alarm stands; the work goes to a robot that
+    /// qualifies. Once it announces a contract the fleet takes, the alarm clears.
+    #[test]
+    fn a_robot_on_an_unsupported_contract_is_given_no_work() {
+        use probe_fleet_interface::CONTRACT_VERSION;
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let newer = Uuid::new_v4();
+        let current = Uuid::new_v4();
+        let robots = [
+            handed_over(input(newer, 0.0, 0.0, true), CONTRACT_VERSION + 1, &[]),
+            handed_over(input(current, 5.0, 0.0, true), CONTRACT_VERSION, &[]),
+        ];
+        let decision = core.begin_tick(&robots);
+        core.finish_tick();
+        assert_eq!(decision.dispatches.len(), 1);
+        assert_eq!(decision.dispatches[0].robot_id, current);
+        assert_eq!(decision.dispatches[0].task_uuid, task);
+        let init = |robot| decision.inits.iter().find(|i| i.robot_id == robot).unwrap();
+        assert_eq!(
+            init(newer).not_ready,
+            [crate::readiness::CONTRACT_UNSUPPORTED]
+        );
+        assert!(init(current).not_ready.is_empty());
+        let alarm = standing(&core, CONTRACT_UNSUPPORTED_CODE, newer).expect("raised");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.params["contract"], (CONTRACT_VERSION + 1).to_string());
+        assert!(standing(&core, CONTRACT_UNSUPPORTED_CODE, current).is_none());
+
+        let updated = handed_over(input(newer, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
+        core.begin_tick(&[updated]);
+        assert!(standing(&core, CONTRACT_UNSUPPORTED_CODE, newer).is_none());
+    }
+
+    /// A robot that has switched on another layout than the fleet's, or none,
+    /// is given no work, as it would refuse a dispatch planned on the fleet's;
+    /// once it switches the fleet's on, the work goes out.
+    #[test]
+    fn a_robot_on_another_layout_is_given_no_work_until_it_switches() {
+        use probe_fleet_interface::{CONTRACT_VERSION, LAYOUT_MISMATCH, LayoutRef, LayoutSlot};
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(WorldContext::new(graph, zones).on_map("F1"));
+        let layout = core.layout().expect("the world has a layout").clone();
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let on = |hash: Option<&str>| {
+            let mut r = handed_over(input(robot, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
+            r.handover.report.layout_active = Some(LayoutSlot {
+                layout: hash.map(|hash| LayoutRef {
+                    map: layout.map.clone(),
+                    hash: hash.into(),
+                }),
+            });
+            r
+        };
+        for active in [Some("an-older-hash"), None] {
+            let decision = core.begin_tick(&[on(active)]);
+            core.finish_tick();
+            assert!(decision.dispatches.is_empty(), "{active:?}");
+            if let Some(init) = decision.inits.first() {
+                assert_eq!(init.not_ready, [LAYOUT_MISMATCH]);
+            }
+        }
+        let decision = core.begin_tick(&[on(Some(&layout.hash))]);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert_eq!(decision.dispatches[0].task_uuid, task);
+    }
+
+    /// `robot` whose frame heard at `heard` carries a clock `skew` ms off.
+    fn clocked(robot: Uuid, heard: i64, skew: i64) -> RobotInput {
+        let mut r = handed_over(
+            input(robot, 0.0, 0.0, true),
+            probe_fleet_interface::CONTRACT_VERSION,
+            &[],
+        );
+        r.handover.heard_wall_ms = Some(heard);
+        r.handover.report.wall_clock_ms = Some(heard + skew);
+        r
+    }
+
+    /// Past the error tolerance a robot takes no new work from its first frame;
+    /// the alarm stands once a second frame agrees, at the level both reach,
+    /// and clears with a frame inside the tolerance.
+    #[test]
+    fn a_robot_whose_clock_is_off_is_given_no_work_and_reported() {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+
+        let first = core.begin_tick(&[clocked(robot, 10_000, 6_000)]);
+        core.finish_tick();
+        assert!(first.dispatches.is_empty(), "past the error tolerance");
+        assert!(
+            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
+            "one frame"
+        );
+        let same_frame = core.begin_tick(&[clocked(robot, 10_000, 6_000)]);
+        core.finish_tick();
+        assert!(same_frame.dispatches.is_empty());
+        assert!(
+            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
+            "still one frame"
+        );
+
+        core.begin_tick(&[clocked(robot, 11_000, 6_000)]);
+        core.finish_tick();
+        let alarm = standing(&core, CLOCK_OFF_CODE, robot).expect("two frames");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.params["variant"], "error");
+        assert_eq!(alarm.params["offset_ms"], "6000");
+
+        let warned = core.begin_tick(&[clocked(robot, 12_000, -2_000)]);
+        core.finish_tick();
+        assert_eq!(warned.dispatches.len(), 1, "inside the error tolerance");
+        assert_eq!(warned.dispatches[0].task_uuid, task);
+        let alarm = standing(&core, CLOCK_OFF_CODE, robot).expect("still off");
+        assert_eq!(alarm.grade, AlarmGrade::Caution);
+        assert_eq!(alarm.params["variant"], "warn");
+
+        core.begin_tick(&[clocked(robot, 13_000, 0)]);
+        assert!(standing(&core, CLOCK_OFF_CODE, robot).is_none());
+    }
+
+    /// One frame that waited on its way raises nothing: the next one, on time,
+    /// says the clock is right.
+    #[test]
+    fn one_late_frame_raises_no_clock_alarm() {
+        let mut core = core_with_world();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[clocked(robot, 10_000, -1_500)]);
+        core.finish_tick();
+        core.begin_tick(&[clocked(robot, 11_000, 20)]);
+        core.finish_tick();
+        assert!(standing(&core, CLOCK_OFF_CODE, robot).is_none());
+        core.begin_tick(&[clocked(robot, 12_000, -1_500)]);
+        core.finish_tick();
+        assert!(
+            standing(&core, CLOCK_OFF_CODE, robot).is_none(),
+            "a late frame after one on time"
+        );
+    }
+
+    /// A robot keeping local time at another offset than the fleet host is
+    /// reported and still given work.
+    #[test]
+    fn another_local_offset_is_reported_and_holds_nothing_back() {
+        let mut core = core_with_world();
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let mut r = clocked(robot, 10_000, 0);
+        r.handover.report.utc_offset_s = Some(3_600);
+        r.handover.heard_utc_offset_s = Some(32_400);
+        let decision = core.begin_tick(&[r]);
+        assert_eq!(decision.dispatches.len(), 1);
+        let alarm = standing(&core, UTC_OFFSET_MISMATCH_CODE, robot).expect("raised");
+        assert_eq!(alarm.grade, AlarmGrade::Caution);
+        assert_eq!(alarm.params["robot"], "+01:00");
+        assert_eq!(alarm.params["fleet"], "+09:00");
+    }
+
+    /// A PIO module on the roster that the robot does not announce keeps the
+    /// work that needs it away from the robot, under an alarm; fitted, the work
+    /// goes out and the alarm clears.
+    #[test]
+    fn a_fitted_capability_the_robot_lacks_keeps_the_work_that_needs_it_away() {
+        use probe_fleet_interface::CONTRACT_VERSION;
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+        steps_order(&mut core, "MES-FIT", vec![(Pick, "P-RACK")]);
+        let robot = Uuid::new_v4();
+        let unfitted = handed_over(
+            rf_loader(robot, 0.0),
+            CONTRACT_VERSION,
+            &[capability::LOAD_HANDLING],
+        );
+        let decision = core.begin_tick(&[unfitted]);
+        core.finish_tick();
+        assert!(decision.dispatches.is_empty());
+        let alarm = standing(&core, CAPABILITY_MISSING_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["capabilities"], capability::PIO_RF);
+
+        let fitted = handed_over(
+            rf_loader(robot, 0.0),
+            CONTRACT_VERSION,
+            &[capability::LOAD_HANDLING, capability::PIO_RF],
+        );
+        let decision = core.begin_tick(&[fitted]);
+        assert_eq!(decision.dispatches.len(), 1);
+        assert!(standing(&core, CAPABILITY_MISSING_CODE, robot).is_none());
+    }
+
+    /// `+09:00` for nine hours east, `-03:30` for three and a half west.
+    #[test]
+    fn utc_offsets_read_as_a_person_writes_them() {
+        assert_eq!(utc_offset_text(32_400), "+09:00");
+        assert_eq!(utc_offset_text(-12_600), "-03:30");
+        assert_eq!(utc_offset_text(0), "+00:00");
     }
 }

@@ -305,6 +305,10 @@ impl RobotSnapshot {
     /// A robot that never announced itself is not held to the handover, and one
     /// that does not report a reason's input reads as it did before that input
     /// existed: what it does not say is not judged.
+    ///
+    /// What the robot reports against what the fleet holds (its contract,
+    /// layout, clock and fitted capabilities) the fleet core judges on top of
+    /// this, in [`crate::readiness`].
     #[must_use]
     pub fn not_ready(&self) -> Option<NotReady> {
         if self.silent {
