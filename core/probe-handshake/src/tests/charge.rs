@@ -394,7 +394,7 @@ fn a_robot_moved_off_the_charger_ends_the_charge_at_once() {
     let Some(Err(failure)) = bench.finished() else {
         panic!("a robot moved off fails the charge: {:?}", bench.events);
     };
-    assert_eq!(failure.cause, Cause::PoseTolerance);
+    assert_eq!(failure.cause, Cause::MovedOff);
     assert_eq!(failure.phase, Phase::During);
     assert!(!out.charge && out.lines == 0 && out.peer.is_none() && out.drive.is_none());
     assert_eq!(bench.drives, vec![DriveTo::Dock]);

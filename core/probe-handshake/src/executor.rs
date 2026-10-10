@@ -70,6 +70,8 @@ pub enum Cause {
     RobotAction,
     /// The equipment asked to move the payload the other way than the task.
     DirectionMismatch,
+    /// People moved the robot off the charger while its contacts touched.
+    MovedOff,
 }
 
 /// Where the payload is, as the sensors tell.
@@ -856,7 +858,7 @@ impl Executor {
         if self.contact == Contact::Apart {
             return;
         }
-        let failure = self.failure(inputs, seen, index, Cause::PoseTolerance);
+        let failure = self.failure(inputs, seen, index, Cause::MovedOff);
         self.drive = None;
         self.finish(Err(failure), events);
     }
@@ -969,7 +971,10 @@ impl Executor {
                 let entry_related = match cause {
                     Cause::PoseTolerance => true,
                     Cause::NoSignal | Cause::EquipmentDelay => past_docking,
-                    Cause::Interlock | Cause::RobotAction | Cause::DirectionMismatch => false,
+                    Cause::Interlock
+                    | Cause::RobotAction
+                    | Cause::DirectionMismatch
+                    | Cause::MovedOff => false,
                 };
                 let retry = entry_related
                     && self.at_start(inputs, seen)

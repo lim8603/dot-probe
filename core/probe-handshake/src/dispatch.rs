@@ -70,6 +70,7 @@ pub fn report(failure: &Failure, protocol: &PinnedProtocol) -> HandshakeFailure 
             Cause::Interlock => HandshakeCause::Interlock,
             Cause::RobotAction => HandshakeCause::RobotAction,
             Cause::DirectionMismatch => HandshakeCause::DirectionMismatch,
+            Cause::MovedOff => HandshakeCause::MovedOff,
         }),
         retries_used: failure.retries_used,
         payload: match failure.payload {

@@ -142,6 +142,7 @@ pub fn handshake_to_pb(failure: &HandshakeFailure) -> pb::HandshakeFailure {
                 HandshakeCause::Interlock => pb::HandshakeCause::Interlock,
                 HandshakeCause::RobotAction => pb::HandshakeCause::RobotAction,
                 HandshakeCause::DirectionMismatch => pb::HandshakeCause::DirectionMismatch,
+                HandshakeCause::MovedOff => pb::HandshakeCause::MovedOff,
             })
             .into(),
         retries_used: u32::from(failure.retries_used),
@@ -173,6 +174,7 @@ pub(crate) fn handshake_from_pb(failure: &pb::HandshakeFailure) -> HandshakeFail
             Ok(pb::HandshakeCause::Interlock) => Some(HandshakeCause::Interlock),
             Ok(pb::HandshakeCause::RobotAction) => Some(HandshakeCause::RobotAction),
             Ok(pb::HandshakeCause::DirectionMismatch) => Some(HandshakeCause::DirectionMismatch),
+            Ok(pb::HandshakeCause::MovedOff) => Some(HandshakeCause::MovedOff),
             Ok(pb::HandshakeCause::Unspecified) | Err(_) => None,
         },
         retries_used: u8::try_from(failure.retries_used).unwrap_or(u8::MAX),
@@ -305,7 +307,8 @@ pub(crate) mod tests {
     #[test]
     fn a_handshake_failure_survives_the_wire() {
         use HandshakeCause::{
-            DirectionMismatch, EquipmentDelay, Interlock, NoSignal, PoseTolerance, RobotAction,
+            DirectionMismatch, EquipmentDelay, Interlock, MovedOff, NoSignal, PoseTolerance,
+            RobotAction,
         };
         let causes = [
             NoSignal,
@@ -314,6 +317,7 @@ pub(crate) mod tests {
             Interlock,
             RobotAction,
             DirectionMismatch,
+            MovedOff,
         ];
         let phases = [
             TransferPhase::Before,

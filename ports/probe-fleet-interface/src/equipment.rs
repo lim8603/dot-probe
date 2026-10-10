@@ -111,6 +111,8 @@ pub enum HandshakeCause {
     RobotAction,
     /// The equipment asked to move the payload the other way than the task.
     DirectionMismatch,
+    /// People moved the robot off the charger while its contacts touched.
+    MovedOff,
 }
 
 /// Who holds the payload after the failure.

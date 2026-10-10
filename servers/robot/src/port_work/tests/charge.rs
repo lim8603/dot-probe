@@ -174,7 +174,7 @@ fn a_robot_pulled_off_the_charger_ends_the_charge_at_once() {
     let Err(failure) = run.result else {
         panic!("a pulled-off charge fails");
     };
-    assert_eq!(failure.cause, Some(HandshakeCause::PoseTolerance));
+    assert_eq!(failure.cause, Some(HandshakeCause::MovedOff));
     assert_eq!(failure.phase, TransferPhase::During);
     assert!(run.work.moved_off());
     assert_eq!(robot.legs.len(), 1, "nothing drives after");

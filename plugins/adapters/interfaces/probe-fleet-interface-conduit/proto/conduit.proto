@@ -416,6 +416,7 @@ enum HandshakeCause {
   HANDSHAKE_CAUSE_INTERLOCK = 4;           // the equipment raised its error line
   HANDSHAKE_CAUSE_ROBOT_ACTION = 5;        // a drive or the transfer device could not be carried out
   HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;  // the equipment asked to move the payload the other way
+  HANDSHAKE_CAUSE_MOVED_OFF = 7;           // people moved the robot off the charger while its contacts touched
 }
 
 // Who holds the payload after the failure.

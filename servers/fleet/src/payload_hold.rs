@@ -360,7 +360,11 @@ pub fn host_equipment_failure(step: &Task, report: &HandshakeFailure) -> HostEqu
     let cause = report.cause.map(|cause| match cause {
         HandshakeCause::NoSignal => HostHandshakeCause::NoSignal,
         HandshakeCause::EquipmentDelay => HostHandshakeCause::EquipmentDelay,
-        HandshakeCause::PoseTolerance => HostHandshakeCause::PoseTolerance,
+        // A moved-off robot ends only a charge, and no charge is the upstream's;
+        // robots before that cause reported it as a missed tolerance.
+        HandshakeCause::PoseTolerance | HandshakeCause::MovedOff => {
+            HostHandshakeCause::PoseTolerance
+        }
         HandshakeCause::Interlock => HostHandshakeCause::Interlock,
         HandshakeCause::RobotAction => HostHandshakeCause::RobotAction,
         HandshakeCause::DirectionMismatch => HostHandshakeCause::DirectionMismatch,

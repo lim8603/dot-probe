@@ -345,7 +345,11 @@ impl FleetStart {
                 Identity {
                     robot_id,
                     model: config.robot.name.clone(),
-                    capabilities: fitted_capabilities(config, pio.as_ref().map(|p| p.media)),
+                    capabilities: fitted_capabilities(
+                        config,
+                        pio.as_ref().map(|p| p.media),
+                        charge.is_some(),
+                    ),
                     charges: charge.is_some(),
                     docking: docking.clone(),
                 },
@@ -384,8 +388,13 @@ fn fleet_from_env() -> Result<Option<(uuid::Uuid, Brokers)>, String> {
 
 /// What the model fits, by the fleet's capability names: what the robot
 /// announces, so the fleet gives it only work it can carry out. `pio` is the
-/// media of its PIO module, if it has one.
-fn fitted_capabilities(config: &ModelConfig, pio: Option<PioCapability>) -> Vec<String> {
+/// media of its PIO module, if it has one; `charges`, whether a charge contactor
+/// is fitted.
+fn fitted_capabilities(
+    config: &ModelConfig,
+    pio: Option<PioCapability>,
+    charges: bool,
+) -> Vec<String> {
     let mut fitted = vec![capability::NAVIGATION.to_owned()];
     if let Some(attachment) = &config.attachment {
         fitted.push(capability::LOAD_HANDLING.to_owned());
@@ -400,6 +409,9 @@ fn fitted_capabilities(config: &ModelConfig, pio: Option<PioCapability>) -> Vec<
         if pio.is_some_and(|media| media.speaks(medium)) {
             fitted.push(name.to_owned());
         }
+    }
+    if charges {
+        fitted.push(capability::CHARGE_CONTACTOR.to_owned());
     }
     fitted
 }

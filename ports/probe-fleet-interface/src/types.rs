@@ -76,6 +76,10 @@ pub mod capability {
     /// The robot carries a PIO module that talks to equipment by infrared line of
     /// sight (IR); the IR counterpart of [`PIO_RF`].
     pub const PIO_IR: &str = "pio_ir";
+    /// The robot carries a charge contactor, which joins its battery to the
+    /// contacts of a charger it works over its own PIO module. Such a charger is
+    /// given only to a robot with it (ADR-085).
+    pub const CHARGE_CONTACTOR: &str = "charge_contactor";
 
     /// Capabilities one unit of a model may carry and another may lack, which a
     /// robot that announces itself lists when they are fitted.
@@ -83,7 +87,13 @@ pub mod capability {
     /// Only these are compared with the roster: a robot announces what is bolted
     /// on, not what its software or its channel can do, so a roster entry outside
     /// this list says nothing the announcement could contradict. See ADR-088.
-    pub const FITTED: &[&str] = &[LOAD_HANDLING, PAYLOAD_PRESENCE_DETECTION, PIO_RF, PIO_IR];
+    pub const FITTED: &[&str] = &[
+        LOAD_HANDLING,
+        PAYLOAD_PRESENCE_DETECTION,
+        PIO_RF,
+        PIO_IR,
+        CHARGE_CONTACTOR,
+    ];
 
     /// The PIO capability a protocol's medium (`IR` or `RF`) asks of a robot.
     #[must_use]
@@ -235,6 +245,7 @@ pub mod capability {
         def(PAYLOAD_PRESENCE_DETECTION, Grain::Ability, true, true),
         def(PIO_RF, Grain::Ability, true, false),
         def(PIO_IR, Grain::Ability, true, false),
+        def(CHARGE_CONTACTOR, Grain::Ability, true, false),
         // conduit-tier (ADR-052) — the VDA5050 channel cannot carry these.
         def(FULL_FIDELITY_STATE, Grain::Fidelity, true, false),
         def(DAG_EXECUTION, Grain::Ability, true, false),
