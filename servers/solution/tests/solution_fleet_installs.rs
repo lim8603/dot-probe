@@ -1089,6 +1089,46 @@ async fn a_live_solution_changes_its_fleet_only_while_stopped() {
     assert!(pair_of(&fx, main_fleet).await.is_none(), "redundancy off");
 }
 
+/// Rule 4 through the plain save: a running draft keeps the installs it started on,
+/// so two running solutions never name one fleet. A save that leaves the fleet as
+/// it is still goes through.
+#[tokio::test]
+async fn a_running_draft_keeps_its_fleet_through_a_plain_save() {
+    let Some(fx) = fixture().await else { return };
+    let map_id = seed_map(&fx).await;
+    let sims = common::seed_simulators(&fx.pool).await;
+    let (first_fleet, _) = seed_fleet(&fx, "fleet-a").await;
+    let (second_fleet, _) = seed_fleet(&fx, "fleet-b").await;
+    let (third_fleet, _) = seed_fleet(&fx, "fleet-c").await;
+    let on_a = created(&fx, body(map_id, sims, Some(first_fleet), None)).await;
+    let on_b = created(&fx, body(map_id, sims, Some(second_fleet), None)).await;
+    for sol in [&on_a, &on_b] {
+        let (status, started) = start(&fx, sol).await;
+        assert_eq!(status, StatusCode::OK, "body = {started}");
+    }
+
+    let (status, body) = refleet(&fx, &on_a, Some(second_fleet), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(message(&body).contains("stop the solution first"), "{body}");
+    let (status, body) = refleet(&fx, &on_a, None, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "clearing is a change: {body}");
+    let (status, body) = refleet(&fx, &on_a, Some(first_fleet), Some(third_fleet)).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a new backup is a change: {body}"
+    );
+    assert_eq!(fleet_of(&fx, &on_a).await, (Some(first_fleet), None));
+
+    let (status, body) = refleet(&fx, &on_a, Some(first_fleet), None).await;
+    assert_eq!(status, StatusCode::OK, "the same installs: {body}");
+
+    stop(&fx, &on_a).await;
+    let (status, body) = refleet(&fx, &on_a, Some(third_fleet), None).await;
+    assert_eq!(status, StatusCode::OK, "stopped: {body}");
+    stop(&fx, &on_b).await;
+}
+
 /// Rule 7: a live solution's installs are the background's live fleet. Its first
 /// promotion keeps the fleet its draft chose; after that no draft — on this
 /// background or another — chooses or starts on either install, even while the

@@ -127,8 +127,12 @@ def leftover_scratch(url):
         docker = shutil.which(name)
         if not docker:
             continue
-        proc = subprocess.run([docker, "exec", "probe-postgres", "psql", "-U", parts.username or "probe",
-                               "-d", "postgres", "-Atc", SCRATCH_LEFT], capture_output=True, text=True)
+        try:
+            proc = subprocess.run([docker, "exec", "probe-postgres", "psql", "-U", parts.username or "probe",
+                                   "-d", "postgres", "-Atc", SCRATCH_LEFT], capture_output=True, text=True)
+        except OSError:
+            # 찾았지만 실행되지 않는 도구(형식 오류 · 권한)는 종료 코드로 실패한 도구와 같이 다음 후보로 넘긴다.
+            continue
         if proc.returncode == 0:
             return proc.stdout.split()
     return None

@@ -881,35 +881,7 @@ async fn update(
     }
     let mut tx = state.pool.begin().await?;
     crate::solution_fleets::lock(&mut tx).await?;
-    // A key left out keeps the stored value, so the shape is checked on the two
-    // together, before the table's own check would turn it into a server error.
-    let stored: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
-        "SELECT fleet_sw_instance_id, fleet_backup_sw_instance_id FROM solutions WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some((main, backup)) = stored {
-        crate::solution_fleets::check_shape(
-            body.fleet_sw_instance_id.unwrap_or(main),
-            body.fleet_backup_sw_instance_id.unwrap_or(backup),
-        )?;
-        // Only a changed choice is judged again: a draft that named an install before
-        // it went live still saves its other fields, and its start refuses the install.
-        let changed: Vec<(&str, Uuid)> = [
-            ("main", body.fleet_sw_instance_id, main),
-            ("backup", body.fleet_backup_sw_instance_id, backup),
-        ]
-        .into_iter()
-        .filter_map(|(field, chosen, stored)| {
-            chosen
-                .flatten()
-                .filter(|c| Some(*c) != stored)
-                .map(|c| (field, c))
-        })
-        .collect();
-        crate::solution_fleets::check_live_reserved(&mut tx, Some(id), &changed).await?;
-    }
+    check_fleet_save(&mut tx, id, &body).await?;
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             name = $2, robot_assignments = $3, policy_json = $4, sw_package_ids = $5,
@@ -956,6 +928,60 @@ async fn update(
     .await?;
     tx.commit().await?;
     Ok(json_with_version_etag(row.version, row))
+}
+
+/// Judges the fleet installs a plain save may carry, under the fleet lock.
+///
+/// A key left out keeps the stored value, so the shape is checked on the two
+/// together, before the table's own check would turn it into a server error.
+async fn check_fleet_save(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    body: &UpdateSolution,
+) -> ApiResult<()> {
+    let stored: Option<(Option<Uuid>, Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT fleet_sw_instance_id, fleet_backup_sw_instance_id, state FROM solutions WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some((main, backup, run_state)) = stored {
+        crate::solution_fleets::check_shape(
+            body.fleet_sw_instance_id.unwrap_or(main),
+            body.fleet_backup_sw_instance_id.unwrap_or(backup),
+        )?;
+        // The rule of `set_fleet`: a solution in use keeps the installs it started
+        // on, so two running solutions never name one fleet. A start takes the same
+        // lock, so the state read here still holds at the UPDATE. See ADR-082.
+        let moves = |chosen: Option<Option<Uuid>>, stored: Option<Uuid>| {
+            chosen.is_some_and(|c| c != stored)
+        };
+        if is_active(&run_state)
+            && (moves(body.fleet_sw_instance_id, main)
+                || moves(body.fleet_backup_sw_instance_id, backup))
+        {
+            return Err(ApiError::Conflict(
+                "stop the solution first — its fleet runs with the installs it started on"
+                    .to_owned(),
+            ));
+        }
+        // Only a changed choice is judged again: a draft that named an install before
+        // it went live still saves its other fields, and its start refuses the install.
+        let changed: Vec<(&str, Uuid)> = [
+            ("main", body.fleet_sw_instance_id, main),
+            ("backup", body.fleet_backup_sw_instance_id, backup),
+        ]
+        .into_iter()
+        .filter_map(|(field, chosen, stored)| {
+            chosen
+                .flatten()
+                .filter(|c| Some(*c) != stored)
+                .map(|c| (field, c))
+        })
+        .collect();
+        crate::solution_fleets::check_live_reserved(conn, Some(id), &changed).await?;
+    }
+    Ok(())
 }
 
 /// Why did a lifecycle-guarded UPDATE match zero rows? A disallowed lifecycle
