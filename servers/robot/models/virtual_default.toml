@@ -54,6 +54,9 @@ id = "battery_main"
 type = "virtual_battery"
 initial_soc = 0.85
 drain_per_cycle = 0.00001
+# Any device: a garbled or late answer is asked again this many times (0 to 10)
+# within the cycle before the link is dropped and made again.
+# request_retries = 3
 
 # Direct-control attachment sub-runtime on a virtual lift.
 [attachment]

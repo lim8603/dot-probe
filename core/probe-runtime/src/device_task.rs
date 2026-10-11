@@ -16,6 +16,8 @@
 //!      └─────────────────────────┴── disconnect ────┘
 //!                                     + retry
 //!
+//! a read or write that fails with Protocol / Timeout is requested again
+//!   up to request_retries times within the cycle before it counts as failed
 //! connect_failures ≥ max_connect_retries → one reset(), then Error
 //! cycle_failures ≥ max_cycle_failures → one reset(), then Error
 //! ShutdownSignal → ShuttingDown → exit
@@ -130,8 +132,18 @@ impl Default for SharedDeviceState {
 ///   cable unplugged, device powered off).
 /// - `max_cycle_failures` — consecutive `read()`/`write()` failures
 ///   across reconnects (e.g., persistent protocol error, firmware bug).
+///
+/// Before a cycle counts as failed, `request_retries` absorbs a single garbled
+/// frame without dropping the link.
 #[derive(Debug, Clone)]
 pub struct ReconnectConfig {
+    /// Times a `read()` or `write()` that fails with [`DeviceError::Protocol`] or
+    /// [`DeviceError::Timeout`] is requested again within the same cycle before the
+    /// cycle counts as failed: a serial line often answers the next request well after
+    /// one garbled frame. A lost link (`Transport`, `NotConnected`) or a refused state
+    /// (`InvalidState`) fails the cycle at once. The heartbeat does not beat while the
+    /// device is asked again, so the silence alarm still bounds how long it may take.
+    pub request_retries: u32,
     /// Maximum consecutive `connect()` failures before entering error state.
     pub max_connect_retries: u32,
     /// Maximum consecutive read/write cycle failures before entering error state.
@@ -147,6 +159,7 @@ pub struct ReconnectConfig {
 impl Default for ReconnectConfig {
     fn default() -> Self {
         Self {
+            request_retries: 3,
             max_connect_retries: 5,
             max_cycle_failures: 5,
             retry_interval_ms: 1000,
@@ -546,15 +559,9 @@ fn device_task_loop<D: Connectable + ?Sized>(
         // ── Phase 2: read → write cycle ──
         let started = timer.begin();
 
-        let cycle_ok = if let Err(e) = driver.read() {
-            tracing::warn!(device = %config.device_id, error = %e, "read failed");
-            false
-        } else if let Err(e) = driver.write() {
-            tracing::warn!(device = %config.device_id, error = %e, "write failed");
-            false
-        } else {
-            true
-        };
+        let retries = config.reconnect.request_retries;
+        let cycle_ok = request(&config.device_id, "read", retries, || driver.read())
+            && request(&config.device_id, "write", retries, || driver.write());
 
         if cycle_ok {
             cycle_failures = 0;
@@ -602,6 +609,30 @@ fn device_task_loop<D: Connectable + ?Sized>(
         disconnect_timeout,
         off_real_time,
     );
+}
+
+/// One request of a cycle, asked again up to `retries` times when the answer is
+/// garbled or late. Returns whether it succeeded.
+fn request(
+    device_id: &str,
+    what: &str,
+    retries: u32,
+    mut op: impl FnMut() -> Result<(), DeviceError>,
+) -> bool {
+    let mut asked_again = 0;
+    loop {
+        match op() {
+            Ok(()) => return true,
+            Err(e @ (DeviceError::Protocol(_) | DeviceError::Timeout)) if asked_again < retries => {
+                asked_again += 1;
+                tracing::debug!(device = %device_id, error = %e, asked_again, "{what} failed — requesting again");
+            }
+            Err(e) => {
+                tracing::warn!(device = %device_id, error = %e, asked_again, "{what} failed");
+                return false;
+            }
+        }
+    }
 }
 
 /// What the cycle loop does after a failed attempt.
@@ -965,6 +996,7 @@ mod tests {
                 device_id: "fail-dev".into(),
                 cycle_interval_ms: 5,
                 reconnect: ReconnectConfig {
+                    request_retries: 3,
                     max_connect_retries: 2,
                     max_cycle_failures: 5,
                     retry_interval_ms: 10,
@@ -996,6 +1028,7 @@ mod tests {
                 device_id: "reco-dev".into(),
                 cycle_interval_ms: 5,
                 reconnect: ReconnectConfig {
+                    request_retries: 3,
                     max_connect_retries: 5,
                     max_cycle_failures: 10,
                     retry_interval_ms: 10,
@@ -1036,6 +1069,7 @@ mod tests {
                 device_id: "reset-ok".into(),
                 cycle_interval_ms: 5,
                 reconnect: ReconnectConfig {
+                    request_retries: 3,
                     max_connect_retries: 5,
                     max_cycle_failures: 3,
                     retry_interval_ms: 10,
@@ -1119,6 +1153,7 @@ mod tests {
                 device_id: "pf-1".into(),
                 cycle_interval_ms: 5,
                 reconnect: ReconnectConfig {
+                    request_retries: 3,
                     max_connect_retries: 5,
                     max_cycle_failures: 3,
                     retry_interval_ms: 10,
@@ -1226,9 +1261,9 @@ mod tests {
         fn read(&mut self) -> Result<(), DeviceError> {
             self.log.lock().unwrap().push("read");
             self.reads += 1;
-            // The third read fails once: the device is recovered.
+            // The third read loses the link once: the device is recovered.
             if self.reads == 3 {
-                Err(DeviceError::Timeout)
+                Err(DeviceError::Transport("link lost".into()))
             } else {
                 Ok(())
             }
@@ -1408,5 +1443,174 @@ mod tests {
             "back on real time after the recovery: {log:?}"
         );
         assert!(!on, "off real time at the end: {log:?}");
+    }
+
+    // ── Requesting again within a cycle ─────────────────────
+
+    /// Calls `request` on answers taken in turn from `answers`, then on `Ok`, and
+    /// returns its result and how many times it asked.
+    fn ask(retries: u32, answers: Vec<DeviceError>) -> (bool, usize) {
+        let mut answers = answers.into_iter();
+        let mut asked = 0;
+        let ok = request("dev", "read", retries, || {
+            asked += 1;
+            answers.next().map_or(Ok(()), Err)
+        });
+        (ok, asked)
+    }
+
+    #[test]
+    fn a_garbled_or_late_answer_is_requested_again_within_the_cycle() {
+        let garbled = || DeviceError::Protocol("bad checksum".into());
+        assert_eq!(ask(3, vec![garbled()]), (true, 2));
+        assert_eq!(
+            ask(3, vec![garbled(), DeviceError::Timeout, garbled()]),
+            (true, 4)
+        );
+        assert_eq!(
+            ask(
+                3,
+                vec![garbled(), garbled(), garbled(), DeviceError::Timeout]
+            ),
+            (false, 4),
+            "the fourth failure fails the cycle"
+        );
+        assert_eq!(ask(0, vec![DeviceError::Timeout]), (false, 1));
+    }
+
+    #[test]
+    fn a_lost_link_or_refused_state_fails_the_cycle_at_once() {
+        assert_eq!(
+            ask(3, vec![DeviceError::Transport("closed".into())]),
+            (false, 1)
+        );
+        assert_eq!(ask(3, vec![DeviceError::NotConnected]), (false, 1));
+        assert_eq!(
+            ask(3, vec![DeviceError::InvalidState("busy".into())]),
+            (false, 1)
+        );
+    }
+
+    /// A device whose reads and writes fail with the errors queued for them, in turn.
+    struct ScriptedDevice {
+        log: Arc<std::sync::Mutex<Vec<&'static str>>>,
+        connected: bool,
+        reads: std::collections::VecDeque<DeviceError>,
+        writes: std::collections::VecDeque<DeviceError>,
+    }
+
+    impl DeviceInfo for ScriptedDevice {
+        fn device_id(&self) -> &'static str {
+            "scripted"
+        }
+        fn update_rate_hz(&self) -> f64 {
+            100.0
+        }
+        fn health(&self) -> SensorHealth {
+            SensorHealth {
+                status: SensorStatus::Ok,
+                last_update_ms: 0,
+                error_count: 0,
+            }
+        }
+    }
+
+    impl DeviceDriver for ScriptedDevice {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            self.log.lock().unwrap().push("read");
+            self.reads.pop_front().map_or(Ok(()), Err)
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            self.log.lock().unwrap().push("write");
+            self.writes.pop_front().map_or(Ok(()), Err)
+        }
+    }
+
+    impl Connectable for ScriptedDevice {
+        fn connect(&mut self, _timeout: Duration) -> Result<(), DeviceError> {
+            self.log.lock().unwrap().push("connect");
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: Duration) -> Result<(), DeviceError> {
+            self.log.lock().unwrap().push("disconnect");
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    /// Runs a [`ScriptedDevice`] until it has had `beats` good cycles and returns its log.
+    fn run_scripted(
+        reads: Vec<DeviceError>,
+        writes: Vec<DeviceError>,
+        beats: u64,
+    ) -> Vec<&'static str> {
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let shutdown = ShutdownSignal::new();
+        let device = ScriptedDevice {
+            log: log.clone(),
+            connected: false,
+            reads: reads.into(),
+            writes: writes.into(),
+        };
+        let mut handle = spawn_connectable(
+            Box::new(device),
+            DeviceTaskConfig {
+                device_id: "scripted".into(),
+                cycle_interval_ms: 5,
+                reconnect: ReconnectConfig {
+                    retry_interval_ms: 5,
+                    ..ReconnectConfig::default()
+                },
+                auto_connect: true,
+            },
+            shutdown.clone(),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while handle.heartbeat().count() < beats {
+            assert!(std::time::Instant::now() < deadline, "the device cycles");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        shutdown.trigger();
+        handle.join().unwrap();
+        log.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_garbled_frame_does_not_drop_the_link() {
+        let garbled = || DeviceError::Protocol("bad checksum".into());
+        let log = run_scripted(vec![garbled(), DeviceError::Timeout], vec![garbled()], 3);
+        let connects = log.iter().filter(|e| **e == "connect").count();
+        assert_eq!(connects, 1, "one connect for the whole run: {log:?}");
+        assert_eq!(
+            log[..6],
+            ["connect", "read", "read", "read", "write", "write"],
+            "the read asked three times and the write twice, in one cycle: {log:?}"
+        );
+    }
+
+    #[test]
+    fn a_device_that_keeps_garbling_is_reconnected() {
+        let garbled = || DeviceError::Protocol("bad checksum".into());
+        let log = run_scripted(vec![garbled(), garbled(), garbled(), garbled()], vec![], 2);
+        assert_eq!(
+            log[..7],
+            [
+                "connect",
+                "read",
+                "read",
+                "read",
+                "read",
+                "disconnect",
+                "connect"
+            ],
+            "four failed asks fail the cycle and the link is made again: {log:?}"
+        );
     }
 }
