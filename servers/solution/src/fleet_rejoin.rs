@@ -26,7 +26,7 @@ use sqlx::PgPool;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::entities::sw_operations::{connect_to, resolve};
+use crate::agent_client::{connect_to, resolve};
 use crate::fleet_pair_databases::parse_database;
 
 /// How long a host is left alone after its agent could not run the rejoin.

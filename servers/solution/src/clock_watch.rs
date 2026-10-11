@@ -15,8 +15,8 @@ use probe_proto::agent as pb;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::agent_client::connect_to;
 use crate::entities::settings::clock_tolerance;
-use crate::entities::sw_operations::connect_to;
 
 /// How often every host is read.
 pub const MEASURE_INTERVAL: Duration = Duration::from_mins(1);

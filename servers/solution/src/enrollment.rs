@@ -13,8 +13,8 @@ use probe_proto::agent as pb;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::agent_client::connect_to;
 use crate::entities::settings::server_identity;
-use crate::entities::sw_operations::connect_to;
 
 /// Agents enrolled at once.
 const PARALLEL: usize = 16;

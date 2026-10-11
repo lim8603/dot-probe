@@ -13,6 +13,7 @@ use sqlx::{ConnectOptions as _, Connection as _, PgPool};
 
 use crate::config::PoolConfig;
 
+pub mod agent_client;
 pub mod agent_reporting;
 pub mod app;
 pub mod auth;

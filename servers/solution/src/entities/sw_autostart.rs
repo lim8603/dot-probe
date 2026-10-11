@@ -190,7 +190,7 @@ pub(crate) async fn install_options(
 /// Sends install `id`'s options to its host agent; false when it could not be reached. An agent
 /// that is not reached gets them from its next report.
 pub(crate) async fn push_install(pool: &sqlx::PgPool, id: Uuid) -> bool {
-    let Ok(target) = crate::entities::sw_operations::resolve(pool, id).await else {
+    let Ok(target) = crate::agent_client::resolve(pool, id).await else {
         return false;
     };
     let Ok(Some(options)) = install_options(pool, id).await else {

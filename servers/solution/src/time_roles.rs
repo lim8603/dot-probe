@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::agent_client::connect_to;
 use crate::entities::settings::clock_source;
-use crate::entities::sw_operations::connect_to;
 
 /// Hosts told at once.
 const PARALLEL: usize = 16;

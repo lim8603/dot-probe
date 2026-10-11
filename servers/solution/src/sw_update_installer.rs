@@ -36,7 +36,7 @@
 //! - **A failed install waits for a person.** The Fleet keeps the robot held with
 //!   an alarm; a person installs again (the row goes back to `pending`) or
 //!   cancels the update (`cancelled`), see [`crate::entities::sw_update_signals`].
-//! - **The agent channel** is `sw_operations::connect`: TLS and client
+//! - **The agent channel** is `agent_client::connect`: TLS and client
 //!   certificates follow the environment's `probe_tls` client material, plaintext
 //!   when none is configured.
 //! - **A robot's first install** — if the robot does not run this software
@@ -394,7 +394,7 @@ async fn drive(pool: &PgPool, signal: &Signal) -> Result<(), String> {
     };
 
     // Installation → its host agent (address, OS). The same join as REST.
-    let target = sw_operations::resolve(pool, target_instance)
+    let target = crate::agent_client::resolve(pool, target_instance)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -415,7 +415,7 @@ async fn drive(pool: &PgPool, signal: &Signal) -> Result<(), String> {
         ));
     };
 
-    let Some(mut client) = sw_operations::connect(&target).await else {
+    let Some(mut client) = crate::agent_client::connect(&target).await else {
         return Err(format!(
             "the host agent at {} did not answer — nothing was installed",
             target.agent_address
