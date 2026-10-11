@@ -3173,6 +3173,50 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_host_short_of_memory_slows_the_robot_by_its_grade_and_a_danger_pauses_it() {
+        use probe_robot::AlarmGrade;
+
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        start_driving(&process).await;
+        assert!(speed_until(&process, |v| v > 1.0).await, "drives");
+        let full = process.async_handle.motion_rx.borrow().speed;
+        let task = process.async_handle.duty_rx.borrow().task;
+        let host = process.async_handle.sender();
+
+        host.set_host_memory(Some(AlarmGrade::Warning));
+        assert!(alarms_until(&process, |a| a.contains(codes::HOST_MEMORY_WARNING)).await);
+        // A Warning caps the speed at 0.7 m/s.
+        assert!(
+            speed_until(&process, |v| v > 1e-9 && v <= 0.7 + 1e-6).await,
+            "slows from {full}"
+        );
+
+        host.set_host_memory(Some(AlarmGrade::Danger));
+        assert!(
+            alarms_until(&process, |a| a.contains(codes::HOST_MEMORY_DANGER)
+                && !a.contains(codes::HOST_MEMORY_WARNING))
+            .await,
+            "one grade at a time"
+        );
+        assert!(speed_until(&process, |v| v < 1e-9).await, "pauses");
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().task,
+            task,
+            "the task is kept"
+        );
+
+        host.set_host_memory(None);
+        assert!(alarms_until(&process, |a| !a.contains(codes::HOST_MEMORY_DANGER)).await);
+        assert!(speed_until(&process, |v| v > 1.0).await, "goes on");
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_fitted_switch_sets_the_mode_and_refuses_the_software_switch() {
         use probe_device::SwitchPosition;
         use probe_robot::alarm::codes;

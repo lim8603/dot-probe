@@ -19,6 +19,7 @@ use probe_proto::managedsw::managed_software_service_server::ManagedSoftwareServ
 use probe_robot::alarm::codes::{ESTOP_REQUESTED, INTERLOCK_ESTOP_INPUT, STOP_LATCHED};
 use probe_robot::types::AlarmGrade;
 use probe_robot::{ActiveAlarms, AlarmCode, AlarmTable, RobotFaultState, RobotRunState};
+use probe_robot_server::host_memory::{HostMemory, HostReading};
 use probe_runtime::control_thread::{DutySample, MotionSample};
 use probe_runtime::thread::Liveness;
 use probe_runtime::{RuntimeMode, SharedRuntimeMode};
@@ -287,21 +288,44 @@ pub fn judge(robot: &RobotSnapshot) -> Option<Refusal> {
     None
 }
 
+/// What the agent read of the host's memory, in percent. Memory in use is not known
+/// from a host that reported no total.
+fn host_reading(health: &pb::HostHealth) -> HostReading {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "byte counts below 2^53 convert exactly"
+    )]
+    let memory_used = (health.memory_total_bytes > 0)
+        .then(|| health.memory_used_bytes as f64 / health.memory_total_bytes as f64 * 100.0);
+    HostReading {
+        memory_used,
+        swap_used: health.swap_in_use_percent,
+        memory_pressure: health.memory_pressure_percent,
+    }
+}
+
 /// This process's lower-axis surface.
 pub struct ManagedSurface<S> {
     package_name: String,
     source: S,
     shutdown: ShutdownRequest,
+    host: HostMemory,
     version: String,
 }
 
 impl<S: SafetySource> ManagedSurface<S> {
     #[must_use]
-    pub fn new(package_name: String, source: S, shutdown: ShutdownRequest) -> Self {
+    pub fn new(
+        package_name: String,
+        source: S,
+        shutdown: ShutdownRequest,
+        host: HostMemory,
+    ) -> Self {
         Self {
             package_name,
             source,
             shutdown,
+            host,
             version: env!("CARGO_PKG_VERSION").to_owned(),
         }
     }
@@ -358,8 +382,11 @@ impl<S: SafetySource> ManagedSoftwareService for ManagedSurface<S> {
         &self,
         request: Request<pb::HostHealth>,
     ) -> Result<Response<pb::HostHealthAck>, Status> {
+        let health = request.into_inner();
+        self.host
+            .report(host_reading(&health), std::time::Instant::now());
         Ok(Response::new(pb::HostHealthAck {
-            request_id: request.into_inner().request_id,
+            request_id: health.request_id,
             accepted: true,
             preferred_interval_secs: 0,
         }))
@@ -462,7 +489,12 @@ mod tests {
     fn surface(robot: RobotSnapshot) -> (ManagedSurface<Fixed>, ShutdownRequest) {
         let shutdown = ShutdownRequest::default();
         (
-            ManagedSurface::new("probe-robot".to_owned(), Fixed(robot), shutdown.clone()),
+            ManagedSurface::new(
+                "probe-robot".to_owned(),
+                Fixed(robot),
+                shutdown.clone(),
+                HostMemory::default(),
+            ),
             shutdown,
         )
     }
@@ -631,6 +663,43 @@ mod tests {
             Some("lift")
         );
         assert_eq!(verdict.retry_after_secs, LOADED_RETRY_SECS);
+    }
+
+    #[tokio::test]
+    async fn the_host_health_the_agent_pushes_grades_the_host_memory() {
+        let host = HostMemory::default();
+        let surface = ManagedSurface::new(
+            "probe-robot".to_owned(),
+            Fixed(idle()),
+            ShutdownRequest::default(),
+            host.clone(),
+        );
+        let push = |total, used, pressure| {
+            Request::new(pb::HostHealth {
+                request_id: "h".to_owned(),
+                memory_total_bytes: total,
+                memory_used_bytes: used,
+                memory_pressure_percent: pressure,
+                ..pb::HostHealth::default()
+            })
+        };
+        let ack = surface
+            .push_host_health(push(10, 9, None))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(ack.accepted);
+        let now = std::time::Instant::now();
+        assert_eq!(host.grade(now), Some(AlarmGrade::Danger), "90 % in use");
+        surface
+            .push_host_health(push(0, 0, Some(12.0)))
+            .await
+            .unwrap();
+        assert_eq!(
+            host.grade(std::time::Instant::now()),
+            Some(AlarmGrade::Caution),
+            "no total: in use not known, pressure alone"
+        );
     }
 
     #[tokio::test]
