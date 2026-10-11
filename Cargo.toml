@@ -13,6 +13,10 @@ members = [
     "core/probe-runtime",
     "core/probe-handshake",
     "core/probe-system",
+    # Outbound TCP connects that fail the same way on every OS (ADR-092): every server and the
+    # robot dial through it, so a refusal and a silent peer read the same on a Windows site
+    # server and a Linux robot.
+    "core/probe-net",
     # A crate of its own because four servers share the heavy rustls/rcgen stack and must
     # apply one TLS/mTLS policy (ADR-016 R4, ADR-041).
     "core/probe-tls",
