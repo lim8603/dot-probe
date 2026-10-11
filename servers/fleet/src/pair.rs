@@ -200,11 +200,11 @@ impl Peers {
     /// that stalls after them would hold the beat, and every beat after it.
     async fn beat_one(&self, addr: &str, beat: pb::BeatRequest) -> Result<pb::BeatAnswer, String> {
         let call = async {
-            let channel = probe_tls::grpc::endpoint_for(addr)
+            let endpoint = probe_tls::grpc::endpoint_for(addr)
                 .map_err(|e| format!("{e:#}"))?
                 .connect_timeout(self.wait)
-                .timeout(self.wait)
-                .connect()
+                .timeout(self.wait);
+            let channel = probe_tls::grpc::connect(&endpoint)
                 .await
                 .map_err(|e| format!("{addr} is unreachable: {e}"))?;
             FleetPairServiceClient::new(channel)

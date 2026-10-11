@@ -192,9 +192,7 @@ pub(crate) async fn connect(target: &Target) -> Option<ControlClient> {
 /// install. `token` = `None` for calls any server may make (status, clock, enrollment).
 pub(crate) async fn connect_to(address: &str, token: Option<&str>) -> Option<ControlClient> {
     let endpoint = probe_tls::grpc::endpoint_for(address).ok()?;
-    let channel = endpoint
-        .connect_timeout(CONTROL_TIMEOUT)
-        .connect()
+    let channel = probe_tls::grpc::connect(&endpoint.connect_timeout(CONTROL_TIMEOUT))
         .await
         .ok()?;
     let header = token.and_then(|t| t.parse().ok());

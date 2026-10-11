@@ -791,7 +791,8 @@ async fn observe_state(candidate: &AgentCandidate) -> &'static str {
     let Ok(endpoint) = probe_tls::grpc::endpoint_for(&addr) else {
         return "Unknown";
     };
-    let Ok(channel) = endpoint.connect_timeout(STATUS_TIMEOUT).connect().await else {
+    let Ok(channel) = probe_tls::grpc::connect(&endpoint.connect_timeout(STATUS_TIMEOUT)).await
+    else {
         return "Unreachable";
     };
     let mut client = pb::agent_control_service_client::AgentControlServiceClient::new(channel);
@@ -1045,9 +1046,7 @@ async fn pull_host_info(candidate: &AgentCandidate) -> ApiResult<CandidateHostIn
     let addr = format!("{}:{}", candidate.host_address, candidate.control_port);
     let endpoint = probe_tls::grpc::endpoint_for(&addr)
         .map_err(|e| ApiError::Conflict(format!("cannot address {addr}: {e}")))?;
-    let channel = endpoint
-        .connect_timeout(STATUS_TIMEOUT)
-        .connect()
+    let channel = probe_tls::grpc::connect(&endpoint.connect_timeout(STATUS_TIMEOUT))
         .await
         .map_err(|_| {
             ApiError::Conflict(format!(

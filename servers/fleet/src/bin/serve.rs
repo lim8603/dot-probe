@@ -1786,11 +1786,12 @@ async fn within_signal_bound<T>(
 async fn signal_channel(
     addr: &str,
 ) -> Result<tonic::transport::Channel, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(probe_tls::grpc::endpoint_for(addr)?
-        .connect_timeout(SIGNAL_CONNECT_TIMEOUT)
-        .timeout(SIGNAL_CALL_TIMEOUT)
-        .connect()
-        .await?)
+    Ok(probe_tls::grpc::connect(
+        &probe_tls::grpc::endpoint_for(addr)?
+            .connect_timeout(SIGNAL_CONNECT_TIMEOUT)
+            .timeout(SIGNAL_CALL_TIMEOUT),
+    )
+    .await?)
 }
 
 /// Tell Solution the fleet has let a stopping solution go.

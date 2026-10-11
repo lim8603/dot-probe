@@ -105,11 +105,11 @@ impl Witness {
 
     async fn client(&self) -> Result<FleetWitnessServiceClient<tonic::transport::Channel>, String> {
         let wait = self.wait();
-        let channel = probe_tls::grpc::endpoint_for(&self.addr)
+        let endpoint = probe_tls::grpc::endpoint_for(&self.addr)
             .map_err(|e| format!("{e:#}"))?
             .connect_timeout(wait)
-            .timeout(wait)
-            .connect()
+            .timeout(wait);
+        let channel = probe_tls::grpc::connect(&endpoint)
             .await
             .map_err(|e| format!("witness at {} is unreachable: {e}", self.addr))?;
         Ok(FleetWitnessServiceClient::new(channel))

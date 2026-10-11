@@ -182,7 +182,7 @@ pub async fn run(
         // The channel opens lazily. Pushing downward must go on even when not connected, so a
         // connection failure must not stop the loop.
         let channel = match crate::solution_link::endpoint(&endpoint) {
-            Ok(ep) => ep.connect_lazy(),
+            Ok(ep) => probe_tls::grpc::connect_lazy(&ep),
             Err(e) => {
                 tracing::error!(error = %e, %endpoint, "agent: unusable reporting endpoint");
                 // A wrong address stays wrong next tick, but the lower axis is kept alive

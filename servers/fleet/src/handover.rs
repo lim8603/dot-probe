@@ -87,10 +87,9 @@ async fn ask(
     // The whole call is bounded: the channel's timeout ends at the response
     // headers, and a Solution that stalls after them would hold the ask.
     let call = async {
-        let channel = probe_tls::grpc::endpoint_for(addr)?
-            .timeout(ANSWER_TIMEOUT)
-            .connect()
-            .await?;
+        let channel =
+            probe_tls::grpc::connect(&probe_tls::grpc::endpoint_for(addr)?.timeout(ANSWER_TIMEOUT))
+                .await?;
         let answer = FleetSignalServiceClient::new(channel)
             .request_handover(RequestHandoverRequest {
                 envelope: None,

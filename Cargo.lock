@@ -3434,6 +3434,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum 0.8.8",
+ "hyper-util",
+ "probe-net",
  "rcgen",
  "rustls 0.23.41",
  "rustls-pemfile",
@@ -3441,6 +3443,7 @@ dependencies = [
  "tokio",
  "tokio-rustls 0.26.4",
  "tonic",
+ "tower",
  "tracing",
  "x509-parser 0.18.1",
 ]

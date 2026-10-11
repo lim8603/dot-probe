@@ -207,10 +207,10 @@ async fn active_snapshot(
 async fn connect(
     endpoint: &str,
 ) -> Result<OrderSimSyncServiceClient<tonic::transport::Channel>, String> {
-    let channel = probe_tls::grpc::endpoint(endpoint)
+    let target = probe_tls::grpc::endpoint(endpoint)
         .map_err(|e| format!("order-sim `{endpoint}`: {e:#}"))?
-        .connect_timeout(ORDER_SIM_CONNECT_TIMEOUT)
-        .connect()
+        .connect_timeout(ORDER_SIM_CONNECT_TIMEOUT);
+    let channel = probe_tls::grpc::connect(&target)
         .await
         .map_err(|e| format!("order-sim at {endpoint} is unreachable: {e}"))?;
     Ok(OrderSimSyncServiceClient::new(channel))

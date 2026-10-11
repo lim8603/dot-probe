@@ -44,10 +44,11 @@ impl PeerClient {
         package_name: &str,
         endpoint: &str,
     ) -> Result<Self, tonic::transport::Error> {
-        let channel = Endpoint::from_shared(endpoint.to_owned())?
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(CALL_TIMEOUT)
-            .connect_lazy();
+        let channel = probe_tls::grpc::connect_lazy(
+            &Endpoint::from_shared(endpoint.to_owned())?
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(CALL_TIMEOUT),
+        );
         Ok(Self {
             package_name: package_name.to_owned(),
             endpoint: endpoint.to_owned(),
