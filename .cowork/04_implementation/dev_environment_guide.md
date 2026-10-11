@@ -187,6 +187,17 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 
 ### 3-2. 게이트 (전부 그린이면 재현 완료)
 
+**어디서 무엇을 (#285 Master 「그렇게 하자」)** — 같은 커밋 실측: WSL 전체 11 분 · Windows 전체 35 분 안팎(Solution DB 스위트 968 s ↔ WSL 110 s — 원인 미확정).
+
+| 자리 | 언제 | 무엇 |
+|---|---|---|
+| **WSL 전체 = 기본 게이트**(§3-3) | 코드 변경마다 · 병합을 모은 뒤 한 번 | `gates.py` 전부 + 워크스페이스 + 로봇 no-default clippy + wasm |
+| **Windows 축소판** | 같은 때 나란히(DB 가 다르다) | `gates.py --only clippy,clippy-all-features,test-agent` + `cargo test -p probe-system --no-fail-fast` + e2e(화면 · Solution 변경 때) — Windows 전용 코드(`cfg(windows)`)는 이 크레이트들과 바이너리 몇 곳뿐이고 바이너리는 clippy 가 컴파일한다 |
+| **Windows 전체** | OS 에 민감한 변경(경로 · 프로세스 · 서비스 · 레지스트리 · 파일시스템 · 개행) · `Cargo.lock` · `rust-toolchain.toml` 변경 때만 | `gates.py` 전부 + 워크스페이스 |
+| CI 정기(2주) | CLAUDE.md §CI | 세 OS |
+
+- 다른 세션(Pulse)이 아직 커밋하는 중이면 게이트를 시작하지 않는다 — 「끝」을 받고 병합한 뒤 한 번.
+
 **한 번에 = `python .cowork/tools/gates.py`**(#231) — 아래 명령을 꼬리표까지 그대로 돌리고 게이트마다 따로 판정한다(종료 코드 · 통과 · 실패 · 바이너리 수 · 로그 = `target/gates/`). `--only fmt,client` · `--skip rust` · `--list`. 새 테스트의 판별력은 **`python .cowork/tools/mutate.py <명세.json>`** — 한 줄 앵커를 틀리게 바꾸고 테스트가 잡는지(잡힘 · 살아남음 · 깨짐) 본 뒤 원본을 바이트 그대로 되돌린다(명세 모양 = 파일 머리).
 
 ⚠ **아래 명령의 꼬리표를 빼면 초록이 거짓말을 한다.** 셋 다 실측 이력이 있다(#146):
@@ -247,8 +258,8 @@ npm run e2e
 
 | 자리 | 하는 일 | 하지 않는 일 |
 |---|---|---|
-| Windows (이 저장소) | 매일의 게이트(`gates.py`) · e2e · 로컬 스택 | 리눅스 전용 코드의 판정 |
-| **WSL 클론** `~/src/dot-probe` | 리눅스 게이트(워크스페이스 전체 · wasm) · 리눅스 전용 동작(OOM 점수 · PSI · systemd) · root 드릴 | 실시간 지연 측정(PREEMPT_RT 커널이 아니다) |
+| Windows (이 저장소) | 축소판 게이트(§3-2 — clippy 두 갈래 · 에이전트 · `probe-system`) · e2e · 로컬 스택 | 리눅스 전용 코드의 판정 |
+| **WSL 클론** `~/src/dot-probe` | **기본 게이트**(§3-2 — `gates.py` 전부 · 워크스페이스 전체 · wasm) · 리눅스 전용 동작(OOM 점수 · PSI · systemd) · root 드릴 | 실시간 지연 측정(PREEMPT_RT 커널이 아니다) |
 | 실행 계층 `linux-build` 컨테이너 | 고정 이미지가 필요할 때의 리눅스 빌드 · 시험 · 이중화 드릴(`deploy/README.md` §Execution tier) | 매일의 게이트 |
 | RT PC | PREEMPT_RT 지연 측정 · 플랫폼 인증 · 실기 드릴(`rt_target_pc_guide.md`) | 메인의 게이트 — Pulse 전용, 쓰려면 먼저 묻는다 |
 
