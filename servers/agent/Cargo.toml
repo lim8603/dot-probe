@@ -140,5 +140,11 @@ name = "install_once"
 path = "examples/install_once.rs"
 required-features = ["serve"]
 
+# Sends one start, stop or restart by hand.
+[[example]]
+name = "control_once"
+path = "examples/control_once.rs"
+required-features = ["serve"]
+
 [lints]
 workspace = true

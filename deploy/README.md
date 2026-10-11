@@ -749,6 +749,37 @@ npm run dev
 
 **확인** — `GET /api/v1/host-clocks`(호스트별 오차 · 수준 · 시간 서비스가 동기화됐는가 · 역할을 못 받은 이유) · `POST /api/v1/host-clocks/sync { "instance_ids": [] }`(전체 동기화 · 관리자) · `GET /api/v1/host-clocks/sync/latest`. 실제 서비스 위 드릴(시계를 ±1 시간 뛰게 해도 대기 · 기한 · 리스 · 보존이 흔들리지 않는가)은 TASK-194 T4.
 
+## 리눅스 호스트의 에이전트 — systemd 유닛 (ADR-048 Am.7)
+
+유닛 파일 = [`agent/probe-agent.service`](agent/probe-agent.service). 바이너리는 `/usr/local/bin/agent-serve`, 데이터는
+`/var/lib/probe/agent`, 현장 값(TLS · Solution 주소 · 서명 키)은 `/etc/probe/agent.env` 에 둔다(유닛의 기본값을 덮는다).
+
+```bash
+install -m 0755 agent-serve /usr/local/bin/agent-serve
+install -m 0644 deploy/agent/probe-agent.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now probe-agent
+```
+
+유닛의 네 줄은 지우거나 바꾸지 않는다 — 셋은 메모리가 바닥났을 때 주행 서버와 에이전트를 남기고, 하나는 에이전트를 멈추거나 다시
+띄울 때 주행 서버를 남긴다.
+
+| 줄 | 없으면 |
+|---|---|
+| `KillMode=process` | 에이전트 업데이트 · 크래시 · 재시작마다 주행 서버가 함께 죽는다(기본 `control-group`). `mixed` 는 SIGKILL 이라 주행 서버의 정지 순서를 건너뛴다 |
+| `OOMPolicy=continue` | 커널이 부가 프로그램 하나를 정리하면 systemd 가 유닛 전체(에이전트 · 주행 서버)를 멈춘다(기본 `stop`) |
+| `OOMScoreAdjust=-900` | 에이전트가 정리 후보가 된다(에이전트도 스스로 같은 값을 쓰지만 기동 전 틈이 있다) |
+| `ManagedOOMPreference=omit` | `systemd-oomd` 를 켠 호스트에서 유닛 전체가 정리 후보가 된다 |
+
+- 에이전트를 멈춰도(`systemctl stop probe-agent`) 그것이 띄운 프로그램은 남는다 — 다시 띄운 에이전트가 pid 로 다시 찾는다.
+  호스트 종료 때는 남은 프로그램이 SIGTERM 을 받아 자기 정지 순서를 밟는다. 주행 서버까지 내리려면 콘솔에서 정지한다.
+- 검증 드릴 = `deploy/drills/agent_unit.sh`(root · 실제 systemd · 600 MB 상한 · 유닛은 `/run` 에만 두고 끝나면 지운다).
+  인자 셋째에 `oompolicy` · `killmode` 를 주면 그 줄을 뺀 유닛이 해당 확인에서 실패하는지 본다.
+
+```bash
+cargo build -p probe-agent-server --features serve,insecure-plaintext --bin agent-serve --example control_once
+sudo bash deploy/drills/agent_unit.sh target/debug/agent-serve target/debug/examples/control_once
+```
+
 ## Security scanning & SBOM (B29, ADR-040)
 
 의존성 취약점 감시와 부품표 생성. **CI 와 로컬이 같은 스크립트를 실행한다** — 둘이 다른

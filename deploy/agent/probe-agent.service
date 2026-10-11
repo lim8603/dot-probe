@@ -1,0 +1,52 @@
+# Probe host agent on a Linux host (systemd).
+#
+#   install -m 0755 agent-serve /usr/local/bin/agent-serve
+#   install -m 0644 probe-agent.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now probe-agent
+#
+# Site values (TLS material, Solution's address, the signing key) go in
+# /etc/probe/agent.env; they override the defaults below. The drill
+# deploy/drills/agent_unit.sh checks the lines marked "drilled". See ADR-048.
+
+[Unit]
+Description=Probe host agent
+Wants=network-online.target
+After=network-online.target
+# The agent is the only remote way onto this host: never give up restarting it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/agent-serve
+Environment=PROBE_AGENT_DATA_DIR=/var/lib/probe/agent
+EnvironmentFile=-/etc/probe/agent.env
+StateDirectory=probe/agent
+WorkingDirectory=/var/lib/probe/agent
+# Root: the agent lowers the out-of-memory score of what it protects, writes the
+# time service's configuration and installs software, and the drive server it
+# starts inherits the right to real-time priority and locked memory.
+User=root
+
+# An agent that updated itself exits with 0, so restart on every exit.
+Restart=always
+RestartSec=2
+
+# Drilled. Stopping or restarting the agent ends the agent only. The programs it
+# started outlive it by design and a restarted agent finds them again by pid;
+# the default (control-group) would take the drive server down with every agent
+# update or crash, and "mixed" would SIGKILL it and skip its stop sequence. At
+# host shutdown the leftovers get SIGTERM and run their own stop sequence.
+KillMode=process
+
+# Drilled. The kernel killing one program in this unit (always an unprotected
+# one) must not stop the unit: the default (stop) would end the agent and the
+# drive server with it.
+OOMPolicy=continue
+# Drilled. Spared like the drive server; the agent sets the same score on itself
+# and gives each program it starts the score its manifest asks for.
+OOMScoreAdjust=-900
+# Drilled. systemd-oomd never picks this unit's cgroup, which holds the drive server.
+ManagedOOMPreference=omit
+
+[Install]
+WantedBy=multi-user.target
