@@ -63,6 +63,15 @@ import { fs } from '../../theme/tokens';
 import { MONO_FONT } from '../../theme/theme';
 import { formatDateTime } from '../../lib/dateFormat';
 import { errorText } from './refusalText';
+import SwAutostartSection from './SwAutostartSection';
+import {
+  draftOf,
+  draftOverride,
+  draftValid,
+  overrideChanged,
+  ownedFields,
+  type AutostartDraft,
+} from './swAutostart';
 
 /**
  * The list state column speaks by shape (icon-map): circle, square, triangle, plug and question
@@ -79,6 +88,7 @@ const SW_STATE_ICON: Record<SwInstanceState, typeof PlayCircle> = {
 };
 
 type SwInstance = components['schemas']['SwInstance'];
+type InstallAutostart = components['schemas']['InstallAutostart'];
 
 /** The install's restart option; an unknown value reads as the default. */
 function restartOf(instance: SwInstance): SwRestartPolicy {
@@ -138,6 +148,12 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   const [orgEdit, setOrgEdit] = useState<string | null>(null);
   const [restartEdit, setRestartEdit] = useState<SwRestartPolicy | null>(null);
   const [addrEdit, setAddrEdit] = useState<InstallAddresses | null>(null);
+  const [autostartEdit, setAutostartEdit] = useState<AutostartDraft | null>(null);
+  /** The selected install's start options with their package value, and the host's other installs. */
+  const [autostart, setAutostart] = useState<{ id: string; detail: InstallAutostart; host: SwInstance[] } | null>(
+    null,
+  );
+  const [autostartTick, setAutostartTick] = useState(0);
   // Force stop cannot be undone, so it asks once more before sending.
   const [confirmKill, setConfirmKill] = useState(false);
 
@@ -192,6 +208,27 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
     };
   }, [draftPackageId]);
 
+  // Only an install a host agent starts has start options; the agent row and a row with no agent do not.
+  const autostartId = selected?.autostart ? selected.id : null;
+  const hostAgentId = selected?.agent_instance_id ?? null;
+  useEffect(() => {
+    if (!autostartId || !hostAgentId) return undefined;
+    let cancelled = false;
+    void Promise.all([
+      apiClient.get<InstallAutostart>(`/sw-instances/${autostartId}/autostart`),
+      fetchAllPages<SwInstance>('/sw-instances', { filters: { agent_instance_id: hostAgentId } }),
+    ])
+      .then(([detail, host]) => {
+        if (!cancelled) setAutostart({ id: autostartId, detail, host });
+      })
+      .catch(() => {
+        if (!cancelled) setAutostart(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [autostartId, hostAgentId, autostartTick]);
+
   /**
    * Runs one operation and then reloads the whole list.
    *
@@ -220,7 +257,9 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
   );
 
   const state = asInstanceState(selected?.state);
-  const editing = orgEdit !== null || restartEdit !== null || addrEdit !== null;
+  const editing = orgEdit !== null || restartEdit !== null || addrEdit !== null || autostartEdit !== null;
+  // A fetch for the install selected before stays hidden until this one's arrives.
+  const autostartShown = autostart && autostart.id === autostartId ? autostart : null;
   const orgEditable = !!selected && !selected.organization_inherited;
   // The agent does not supervise itself, and a row tied to no agent has nobody to take the option.
   const restartEditable =
@@ -228,7 +267,7 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
 
   /**
    * Saves what the edit toggle changed. The organization and the addresses go in one row PUT; the
-   * restart option has its own endpoint.
+   * restart option and the start options have their own endpoints.
    */
   async function saveEdits() {
     if (!selected) return;
@@ -249,6 +288,19 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
         restart_policy: restartEdit,
       });
     }
+    if (autostartEdit && autostartShown) {
+      const next = draftOverride(autostartEdit, autostartShown.detail.package);
+      if (next && overrideChanged(autostartShown.detail.overrides, next)) {
+        await apiClient.put<InstallAutostart>(`/sw-instances/${selected.id}/autostart`, next);
+        setNotice({ tone: 'success', text: t('software.autostart.saved', { host: selected.host_name }) });
+      }
+    }
+  }
+  function closeEdits() {
+    setOrgEdit(null);
+    setRestartEdit(null);
+    setAddrEdit(null);
+    setAutostartEdit(null);
   }
   const gate: SwOpsGate = opsGate(state);
   // Only the agent (supervisor) row offers installing a new package; other rows offer "update" there instead.
@@ -354,6 +406,37 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                 aria-hidden={false}
               />
             </Tooltip>
+          );
+        },
+      },
+      {
+        field: 'autostart',
+        headerName: t('software.instances.columns.autostart'),
+        width: 76,
+        sortable: false,
+        disableColumnMenu: true,
+        align: 'center',
+        headerAlign: 'center',
+        // The value the host agent gets; a row no agent starts has none.
+        renderCell: (params) => {
+          const row = params.row as SwInstance;
+          if (!row.autostart) {
+            return <Typography sx={{ fontSize: fs.label, color: 'probe.textFaint' }}>—</Typography>;
+          }
+          const on = row.autostart.enabled;
+          return (
+            <Stack sx={{ justifyContent: 'center', alignItems: 'center', height: '100%', minWidth: 0 }}>
+              <Typography
+                sx={{ fontSize: fs.label, fontWeight: on ? 700 : 400, color: on ? 'text.primary' : 'text.secondary' }}
+              >
+                {on ? t('software.autostart.on') : t('software.autostart.off')}
+              </Typography>
+              {row.autostart_overridden.length > 0 && (
+                <Typography noWrap sx={{ fontSize: fs.help, color: 'primary.main' }}>
+                  {t('software.autostart.own')}
+                </Typography>
+              )}
+            </Stack>
           );
         },
       },
@@ -495,24 +578,20 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                   footer={
                     editing ? (
                       <EditToggleBar
-                        onCancel={() => {
-                          setOrgEdit(null);
-                          setRestartEdit(null);
-                          setAddrEdit(null);
-                        }}
+                        onCancel={closeEdits}
                         onSave={() => {
                           setBusy(true);
                           void saveEdits()
                             .then(() => {
-                              setOrgEdit(null);
-                              setRestartEdit(null);
-                              setAddrEdit(null);
+                              closeEdits();
                               refresh();
+                              setAutostartTick((n) => n + 1);
                             })
                             .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
                             .finally(() => setBusy(false));
                         }}
                         saving={busy}
+                        saveDisabled={!!autostartEdit && !draftValid(autostartEdit)}
                       />
                     ) : undefined
                   }
@@ -522,6 +601,10 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                           // Inherited rows keep their host's organization; the server rejects it too.
                           if (orgEditable) setOrgEdit(selected.organization_id ?? '');
                           if (restartEditable) setRestartEdit(restartOf(selected));
+                          if (autostartShown) {
+                            const { effective, overrides } = autostartShown.detail;
+                            setAutostartEdit(draftOf(effective, ownedFields(overrides)));
+                          }
                           setAddrEdit({
                             service_url: selected.service_url ?? '',
                             console_url: selected.console_url ?? '',
@@ -651,6 +734,31 @@ export default function SwInstancesPanel({ scope, onDrill }: SwPanelProps) {
                     >
                       {notice.text}
                     </Alert>
+                  )}
+
+                  {autostartShown && (
+                    <SwAutostartSection
+                      base={autostartShown.detail.package}
+                      install={{
+                        effective: autostartShown.detail.effective,
+                        own: ownedFields(autostartShown.detail.overrides),
+                      }}
+                      draft={autostartEdit}
+                      onDraft={setAutostartEdit}
+                      chip={
+                        !autostartEdit && selected.autostart_overridden.length > 0
+                          ? t('software.autostart.ownCount', { count: selected.autostart_overridden.length })
+                          : undefined
+                      }
+                      neighbors={{
+                        scope: 'host',
+                        rows: autostartShown.host.flatMap((row) =>
+                          row.id !== selected.id && row.autostart?.enabled
+                            ? [{ name: row.package_name, order: row.autostart.start_order }]
+                            : [],
+                        ),
+                      }}
+                    />
                   )}
 
                   <Typography variant="subtitle2" sx={{ mb: 1.25 }}>

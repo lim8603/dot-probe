@@ -1990,7 +1990,8 @@
         "host": "Organization · Host",
         "kind": "Kind",
         "package": "Package · Version",
-        "state": "State"
+        "state": "State",
+        "autostart": "Autostart"
       },
       "agentVersion": "Agent version",
       "hostOs": "Host OS",
@@ -2012,6 +2013,44 @@
       "drillTitle": "Where this install belongs",
       "drillPackage": "View {{name}} package",
       "drillPackageSub": "Kind · release history"
+    },
+    "autostart": {
+      "title": "Autostart",
+      "field": {
+        "enabled": "Autostart",
+        "start_delay_secs": "Start delay",
+        "start_order": "Start order",
+        "after_agent_restart": "Autostart after agent restart"
+      },
+      "help": {
+        "enabled": "The agent starts this program once each time the host boots.",
+        "start_delay_secs": "How long to wait once this program's turn has come.",
+        "start_order": "Lower numbers start first. The same number starts together; the next number follows once the one before is ready or a minute has passed.",
+        "after_agent_restart": "When only the agent restarts within one boot, start this program again if it is not running."
+      },
+      "on": "On",
+      "off": "Off",
+      "seconds": "s",
+      "range": "{{min}}–{{max}}",
+      "hosts": "{{count}} hosts",
+      "own": "This install only",
+      "common": "Package value",
+      "ownCount": "This install only: {{count}}",
+      "commonValue": "Package value {{value}}",
+      "neighbors": {
+        "host": "This host",
+        "package": "Other packages",
+        "before": "before {{names}}",
+        "together": "with {{names}}",
+        "after": "after {{names}}"
+      },
+      "confirm": {
+        "title": "Save autostart",
+        "lead": "Sent at once to the {{count}} hosts that run {{name}}.",
+        "kept": "Fields set for one install only stay as they are",
+        "more": "and {{count}} more"
+      },
+      "saved": "Saved the autostart of {{host}}."
     },
     "ops": {
       "observe": "Check status",

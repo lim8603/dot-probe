@@ -315,3 +315,103 @@ test('software discovery: a Manager reads the candidates but sees no scan, appro
     await context.close();
   }
 });
+
+test('software autostart: a package value is confirmed with the installs that keep their own, and an install follows it again', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !(await serverUsesFixtureKey(request)),
+    'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header',
+  );
+  const token = await developerToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token!}` } };
+  const host = 'e2e-autostart-host';
+  const drive = 'e2e-autostart-drive';
+  const fleet = 'e2e-autostart-fleet';
+  const seriesIds: string[] = [];
+  const instanceIds: string[] = [];
+  try {
+    // One host: a supervisor row and two installs under it, the second package already set to start at 10.
+    const register = async (series: string, body: Record<string, unknown>) => {
+      const seriesId = await createSeries(request, series);
+      seriesIds.push(seriesId);
+      const releaseId = await createRelease(request, seriesId, '1.0.0');
+      const release = (await (await request.get(`/api/v1/sw-releases/${releaseId}`, auth)).json()) as {
+        artifacts: { id: string }[];
+      };
+      const created = await request.post('/api/v1/sw-instances', {
+        ...auth,
+        data: { artifact_id: release.artifacts[0].id, host_name: host, organization_id: null, ...body },
+      });
+      expect(created.status(), await created.text()).toBe(201);
+      const id = ((await created.json()) as { id: string }).id;
+      instanceIds.unshift(id);
+      return { seriesId, id };
+    };
+    const supervisor = await register('e2e-autostart-agent', {});
+    const driveRow = await register(drive, { agent_instance_id: supervisor.id });
+    const fleetRow = await register(fleet, { agent_instance_id: supervisor.id });
+    const put = async (path: string, data: Record<string, unknown>) => {
+      const res = await request.put(`/api/v1${path}`, { ...auth, data });
+      expect(res.status(), await res.text()).toBe(200);
+    };
+    await put(`/sw-packages/${fleetRow.seriesId}/autostart`, {
+      enabled: true,
+      start_delay_secs: 0,
+      start_order: 10,
+      after_agent_restart: false,
+    });
+    await put(`/sw-instances/${driveRow.id}/autostart`, { start_delay_secs: 30 });
+
+    // Package card: the value reaches one host; an order out of range blocks saving.
+    await page.goto('/master/sw-packages');
+    await page.getByPlaceholder('이름으로 검색…').fill(drive);
+    await rowByName(page, drive).click();
+    const section = page.getByTestId('autostart-section');
+    await expect(section.getByText('호스트 1대')).toBeVisible();
+    await page.getByTestId('detail-edit').click();
+    await section.getByRole('group', { name: '자동 시작', exact: true }).getByRole('button', { name: '켬' }).click();
+    await section.getByTestId('autostart-start_order').fill('10000');
+    await expect(section.getByText('0–9999')).toBeVisible();
+    await expect(page.getByTestId('edit-toggle-save')).toBeDisabled();
+    await section.getByTestId('autostart-start_order').fill('20');
+    await section.getByTestId('autostart-start_delay_secs').fill('5');
+    await expect(section.getByTestId('autostart-neighbors')).toContainText(`앞 ${fleet}`);
+
+    // The confirmation names what changes and the install that keeps its own delay.
+    await page.getByTestId('edit-toggle-save').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(`${drive} 를 가진 호스트 1대에 곧바로 보냅니다.`)).toBeVisible();
+    await expect(dialog.getByTestId('autostart-change-start_order')).toHaveText('20');
+    await expect(dialog.getByTestId('autostart-kept')).toContainText(host);
+    await expect(dialog.getByTestId('autostart-kept')).toContainText('시작 지연');
+    await dialog.getByTestId('autostart-confirm-save').click();
+    await expect(page.getByTestId('detail-editing')).toHaveCount(0);
+    await expect(section.getByTestId('autostart-row-enabled')).toContainText('켬');
+
+    // Install list and card: the effective value, which field is its own, and its neighbour on the host.
+    await page.getByRole('tab', { name: '설치본', exact: true }).click();
+    await page.getByPlaceholder('호스트 · 개체 이름 · 주소로 찾기').fill(host);
+    const row = page.getByRole('row').filter({ hasText: drive });
+    await expect(row).toContainText('켬');
+    await expect(row).toContainText('이 설치본만');
+    await row.click();
+    await expect(section.getByText('이 설치본만 1칸')).toBeVisible();
+    await expect(section.getByTestId('autostart-row-start_delay_secs')).toContainText('30 초');
+    await expect(section.getByTestId('autostart-row-start_delay_secs')).toContainText('공통값 5 초');
+    await expect(section.getByTestId('autostart-neighbors')).toContainText(`이 호스트 — 앞 ${fleet}`);
+
+    // Switching the field back to the package value drops the install's own value.
+    await page.getByTestId('detail-edit').click();
+    await section.getByRole('checkbox', { name: '시작 지연 — 이 설치본만' }).click();
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByText(`${host} 의 자동 시작을 저장했습니다.`)).toBeVisible();
+    await expect(section.getByTestId('autostart-row-start_delay_secs')).toContainText('5 초');
+    await expect(section.getByTestId('autostart-row-start_delay_secs')).toContainText('공통값');
+    await expect(row).not.toContainText('이 설치본만');
+  } finally {
+    for (const id of instanceIds) await request.delete(`/api/v1/test-support/sw-instances/${id}`, auth);
+    for (const id of seriesIds) await dropSeries(request, id);
+  }
+});

@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import {
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
 import { Dns, LocalOffer } from '../../components/icons';
 import { SwDrillCard } from './swParts';
 import type { GridColDef } from '@mui/x-data-grid';
@@ -16,6 +29,19 @@ import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
+import { apiClient } from '../../api/client';
+import { fetchAllPages } from '../../api/pages';
+import SwAutostartSection from './SwAutostartSection';
+import {
+  changedFields,
+  draftOf,
+  draftValid,
+  draftValues,
+  keptInstalls,
+  type AutostartDraft,
+  type AutostartValues,
+  useAutostartFormat,
+} from './swAutostart';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { SW_TARGET_DEVICE_TYPES, parseOsList, type SwTargetDeviceType } from './swPackageMeta';
@@ -26,6 +52,10 @@ import { formatDate } from '../../lib/dateFormat';
 
 type SwPackage = components['schemas']['SwPackage'];
 type UpsertSwPackage = components['schemas']['UpsertSwPackage'];
+type SwInstance = components['schemas']['SwInstance'];
+
+/** Hosts named in the save confirmation before the rest are counted, so the dialog never scrolls. */
+const KEPT_SHOWN = 5;
 
 /** Form state; registration and editing share the same shape. */
 interface PackageDraft {
@@ -58,6 +88,8 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
   const { t: tc } = useTranslation('common');
   // Registering a package is Developer only; Administrator cannot (see ADR-046).
   const canRegister = usePermission('solution:package:register');
+  // The start options take what installing does (server `require_sw_install`), a rung below registering.
+  const canSetAutostart = usePermission('solution:sw:install');
   const crud = useCrudResource<SwPackage, UpsertSwPackage>('sw-packages');
   const grid = useCrudGridModels(crud);
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
@@ -73,6 +105,14 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<SwPackage | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [autostartEdit, setAutostartEdit] = useState<AutostartDraft | null>(null);
+  const [confirmAutostart, setConfirmAutostart] = useState(false);
+  const [autostartTick, setAutostartTick] = useState(0);
+  /** Every package's start options, for the start-order line; the list holds one page only. */
+  const [allPackages, setAllPackages] = useState<SwPackage[]>([]);
+  /** The selected package's installs: the hosts a save reaches and the fields they keep. */
+  const [installs, setInstalls] = useState<{ id: string; rows: SwInstance[] } | null>(null);
+  const formatAutostart = useAutostartFormat();
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -90,6 +130,47 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
     // Only when the scope changes; never undo a selection the user made by hand.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [packageId, crud.items]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchAllPages<SwPackage>('/sw-packages', { sort: 'name:asc' })
+      .then((rows) => {
+        if (!cancelled) setAllPackages(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setAllPackages([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [autostartTick]);
+
+  const selectedPackageId = selected?.id ?? null;
+  useEffect(() => {
+    if (!selectedPackageId) return undefined;
+    let cancelled = false;
+    void fetchAllPages<SwInstance>('/sw-instances', { filters: { package_id: selectedPackageId } })
+      .then((rows) => {
+        if (!cancelled) setInstalls({ id: selectedPackageId, rows });
+      })
+      .catch(() => {
+        if (!cancelled) setInstalls(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPackageId, autostartTick]);
+
+  const installRows = installs && installs.id === selectedPackageId ? installs.rows : null;
+  // The agent's own package: every install of it is an agent row, which no agent starts, so its
+  // start options would reach nothing.
+  const isAgentPackage = !!installRows?.some((row) => !!row.agent_id);
+  const autostartOpen = !!selected && !!installRows && !isAgentPackage;
+  const autostartHosts = installRows?.filter((row) => !!row.autostart) ?? [];
+  const autostartNext: AutostartValues | null =
+    selected && autostartEdit ? draftValues(autostartEdit, selected.autostart) : null;
+  const autostartChanges = selected && autostartNext ? changedFields(selected.autostart, autostartNext) : [];
+  const kept = keptInstalls(autostartHosts, autostartChanges);
 
   const columns: GridColDef[] = useMemo(
     () => [
@@ -138,27 +219,44 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
     [t],
   );
 
-  const inlineEditing = !!selected && editingId === selected.id && draft !== null;
+  const inlineEditing =
+    !!selected && editingId === selected.id && (draft !== null || autostartEdit !== null);
   function closeDraft() {
     setDraft(null);
+    setAutostartEdit(null);
     setEditingId(null);
   }
+  /**
+   * Saves the registration dialog or the card. On the card the identity fields and the start
+   * options go to their own endpoints; the start options are sent to the hosts at once.
+   */
   function submit() {
-    if (!draft) return;
     setSaving(true);
-    const body: UpsertSwPackage = {
-      name: draft.name.trim(),
-      target_device_type: draft.target_device_type,
-      manufacturer_id: draft.manufacturer_id,
-      description: draft.description.trim() || null,
-    };
-    const done = editingId ? crud.update(editingId, body) : crud.create(body);
-    done
+    async function save() {
+      if (draft) {
+        const body: UpsertSwPackage = {
+          name: draft.name.trim(),
+          target_device_type: draft.target_device_type,
+          manufacturer_id: draft.manufacturer_id,
+          description: draft.description.trim() || null,
+        };
+        await (editingId ? crud.update(editingId, body) : crud.create(body));
+      }
+      if (editingId && autostartNext && autostartChanges.length > 0) {
+        await apiClient.put<AutostartValues>(`/sw-packages/${editingId}/autostart`, autostartNext);
+        crud.refresh();
+        setAutostartTick((n) => n + 1);
+      }
+    }
+    save()
       .then(closeDraft)
       .catch(() => {
         /* useCrudResource shows the failure toast; the input is kept. */
       })
-      .finally(() => setSaving(false));
+      .finally(() => {
+        setSaving(false);
+        setConfirmAutostart(false);
+      });
   }
 
   return (
@@ -220,8 +318,10 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                 inlineEditing ? (
                   <EditToggleBar
                     onCancel={closeDraft}
-                    onSave={submit}
+                    // A new package value reaches every host at once, so it is confirmed first.
+                    onSave={() => (autostartChanges.length > 0 ? setConfirmAutostart(true) : submit())}
                     saving={saving}
+                    saveDisabled={!!autostartEdit && !draftValid(autostartEdit)}
                   />
                 ) : undefined
               }
@@ -235,15 +335,18 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
               }
               subtitle={selected.description ?? undefined}
               onEdit={
-                canRegister
+                canRegister || (canSetAutostart && autostartOpen)
                   ? () => {
                       setEditingId(selected.id);
-                      setDraft({
-                        name: selected.name,
-                        target_device_type: selected.target_device_type as SwTargetDeviceType,
-                        manufacturer_id: selected.manufacturer_id ?? null,
-                        description: selected.description ?? '',
-                      });
+                      if (canRegister) {
+                        setDraft({
+                          name: selected.name,
+                          target_device_type: selected.target_device_type as SwTargetDeviceType,
+                          manufacturer_id: selected.manufacturer_id ?? null,
+                          description: selected.description ?? '',
+                        });
+                      }
+                      if (canSetAutostart && autostartOpen) setAutostartEdit(draftOf(selected.autostart));
                     }
                   : undefined
               }
@@ -314,6 +417,22 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
                   : []),
               ]}
             >
+              {autostartOpen && (
+                <SwAutostartSection
+                  base={selected.autostart}
+                  draft={autostartEdit}
+                  onDraft={setAutostartEdit}
+                  chip={t('software.autostart.hosts', { count: autostartHosts.length })}
+                  neighbors={{
+                    scope: 'package',
+                    rows: allPackages.flatMap((pkg) =>
+                      pkg.id !== selected.id && pkg.autostart.enabled
+                        ? [{ name: pkg.name, order: pkg.autostart.start_order }]
+                        : [],
+                    ),
+                  }}
+                />
+              )}
               <Typography variant="subtitle2" sx={{ mb: 1.25 }}>
                 {t('software.packages.drillTitle')}
               </Typography>
@@ -404,6 +523,55 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
           </Stack>
         )}
       </CrudFormDialog>
+
+      <Dialog open={confirmAutostart && !!selected} onClose={() => setConfirmAutostart(false)}>
+        <DialogTitle>{t('software.autostart.confirm.title')}</DialogTitle>
+        <DialogContent>
+          <DialogContentText sx={{ mb: 1.5 }}>
+            {t('software.autostart.confirm.lead', { name: selected?.name ?? '', count: autostartHosts.length })}
+          </DialogContentText>
+          <Stack spacing={0.5} sx={{ p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+            {selected &&
+              autostartNext &&
+              autostartChanges.map((key) => (
+                <Stack key={key} direction="row" spacing={1} sx={{ fontSize: fs.body }}>
+                  <Box sx={{ flex: 1, color: 'text.secondary', fontWeight: 600 }}>
+                    {t(`software.autostart.field.${key}`)}
+                  </Box>
+                  <Box sx={{ color: 'text.secondary' }}>{formatAutostart(key, selected.autostart[key])}</Box>
+                  <Box sx={{ color: 'text.secondary' }}>→</Box>
+                  <Box sx={{ fontWeight: 700 }} data-testid={`autostart-change-${key}`}>
+                    {formatAutostart(key, autostartNext[key])}
+                  </Box>
+                </Stack>
+              ))}
+          </Stack>
+          {kept.length > 0 && (
+            <Stack spacing={0.5} sx={{ mt: 1.5, p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }} data-testid="autostart-kept">
+              <Typography sx={{ fontSize: fs.label, fontWeight: 600 }}>{t('software.autostart.confirm.kept')}</Typography>
+              {kept.slice(0, KEPT_SHOWN).map((row) => (
+                <Stack key={row.host} direction="row" spacing={1} sx={{ fontSize: fs.label, color: 'text.secondary' }}>
+                  <Box sx={{ color: 'text.primary' }}>{row.host}</Box>
+                  <Box>{row.fields.map((key) => t(`software.autostart.field.${key}`)).join(' · ')}</Box>
+                </Stack>
+              ))}
+              {kept.length > KEPT_SHOWN && (
+                <Typography sx={{ fontSize: fs.label, color: 'text.secondary' }}>
+                  {t('software.autostart.confirm.more', { count: kept.length - KEPT_SHOWN })}
+                </Typography>
+              )}
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" color="inherit" onClick={() => setConfirmAutostart(false)} disabled={saving}>
+            {tc('action.cancel')}
+          </Button>
+          <Button variant="contained" onClick={submit} disabled={saving} data-testid="autostart-confirm-save">
+            {tc('action.save')}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <ConfirmDeleteDialog
         open={deleting !== null}
