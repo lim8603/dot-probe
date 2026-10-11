@@ -1,5 +1,5 @@
 //! The start options of managed programs: a package-wide value, an install's overrides field by
-//! field, and what the host agent gets.
+//! field, and what the host agent gets. A fake agent stands in where a send is checked.
 //!
 //! ```bash
 //! export TEST_DATABASE_URL=postgresql://probe:probe@localhost:5432/probe_solution_test
@@ -12,9 +12,147 @@
 
 mod common;
 
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
 use axum::http::StatusCode;
 use common::{fixture, seed_sw_instance, send};
+use probe_proto::agent as agent_pb;
+use probe_proto::agent::agent_control_service_server::{
+    AgentControlService, AgentControlServiceServer,
+};
 use serde_json::json;
+use tonic::{Request, Response, Status};
+
+type Progress<T> = Pin<Box<dyn tokio_stream::Stream<Item = Result<T, Status>> + Send>>;
+
+/// An agent that takes `Configure` and answers it, except for the next `hold` calls, which it
+/// takes and never answers. Every call is recorded as it arrives.
+#[derive(Clone, Default)]
+struct FakeAgent {
+    hold: Arc<AtomicUsize>,
+    configured: Arc<Mutex<Vec<agent_pb::ConfigureCommand>>>,
+}
+
+#[tonic::async_trait]
+impl AgentControlService for FakeAgent {
+    type StageStream = Progress<agent_pb::TransferProgress>;
+    type InstallStream = Progress<agent_pb::InstallProgress>;
+    type RollbackStream = Progress<agent_pb::InstallProgress>;
+    type ExecStream = Progress<agent_pb::ExecOutput>;
+
+    async fn configure(
+        &self,
+        request: Request<agent_pb::ConfigureCommand>,
+    ) -> Result<Response<agent_pb::ControlAck>, Status> {
+        self.configured.lock().unwrap().push(request.into_inner());
+        let held = self
+            .hold
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if held {
+            std::future::pending::<()>().await;
+        }
+        Ok(Response::new(agent_pb::ControlAck {
+            accepted: true,
+            ..Default::default()
+        }))
+    }
+
+    async fn exec(
+        &self,
+        _: Request<agent_pb::ExecCommand>,
+    ) -> Result<Response<Self::ExecStream>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn get_status(
+        &self,
+        _: Request<agent_pb::GetStatusRequest>,
+    ) -> Result<Response<agent_pb::AgentStatus>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn get_host_info(
+        &self,
+        _: Request<agent_pb::GetHostInfoRequest>,
+    ) -> Result<Response<agent_pb::HostInfo>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn stage(
+        &self,
+        _: Request<agent_pb::StageCommand>,
+    ) -> Result<Response<Self::StageStream>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn install(
+        &self,
+        _: Request<agent_pb::InstallCommand>,
+    ) -> Result<Response<Self::InstallStream>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn control(
+        &self,
+        _: Request<agent_pb::ControlCommand>,
+    ) -> Result<Response<agent_pb::ControlAck>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn rollback(
+        &self,
+        _: Request<agent_pb::RollbackCommand>,
+    ) -> Result<Response<Self::RollbackStream>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn read_clock(
+        &self,
+        _: Request<agent_pb::ReadClockRequest>,
+    ) -> Result<Response<agent_pb::ClockReading>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn enroll(
+        &self,
+        _: Request<agent_pb::EnrollRequest>,
+    ) -> Result<Response<agent_pb::EnrollReply>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn leave(
+        &self,
+        _: Request<agent_pb::LeaveRequest>,
+    ) -> Result<Response<agent_pb::ControlAck>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn set_time_role(
+        &self,
+        _: Request<agent_pb::TimeRoleRequest>,
+    ) -> Result<Response<agent_pb::TimeReply>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn resync_time(
+        &self,
+        _: Request<agent_pb::ResyncTimeRequest>,
+    ) -> Result<Response<agent_pb::TimeReply>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+    async fn get_time_status(
+        &self,
+        _: Request<agent_pb::GetTimeStatusRequest>,
+    ) -> Result<Response<agent_pb::TimeReply>, Status> {
+        Err(Status::unimplemented("fake"))
+    }
+}
+
+/// Serves `fake` on a free port and returns its address.
+async fn serve_agent(fake: FakeAgent) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let _ = tonic::transport::Server::builder()
+            .add_service(AgentControlServiceServer::new(fake))
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
+            .await;
+    });
+    address
+}
 
 /// The family install `id` belongs to.
 async fn package_of(pool: &sqlx::PgPool, id: uuid::Uuid) -> uuid::Uuid {
@@ -208,6 +346,94 @@ async fn the_lists_carry_the_values_and_the_overridden_fields() {
         row["autostart"],
         serde_json::Value::Null,
         "no agent starts the agent: {row}"
+    );
+}
+
+/// An agent that takes `Configure` and never answers holds neither an install's save nor, when a
+/// package value goes out, the other hosts that run the package.
+#[tokio::test]
+async fn an_agent_that_never_answers_holds_neither_the_save_nor_the_other_hosts() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let fake = FakeAgent::default();
+    let (agent, installs) = seed_host(&fx.pool).await;
+    // A second host runs the same build of the same package.
+    let other_agent = seed_sw_instance(&fx.pool, "autostart-agent-b").await;
+    for (row, address) in [
+        (agent, serve_agent(fake.clone()).await),
+        (other_agent, serve_agent(fake.clone()).await),
+    ] {
+        sqlx::query("UPDATE sw_instances SET agent_id = $2, host_address = $3 WHERE id = $1")
+            .bind(row)
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(address)
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_address, state, agent_instance_id)
+         SELECT artifact_id, $3, '127.0.0.1:1', 'Running', $2
+           FROM sw_instances WHERE id = $1",
+    )
+    .bind(installs[0])
+    .bind(other_agent)
+    // The suite's own name, so the next run's reclaim removes it with the agent row it points at.
+    .bind(common::name("autostart-host-b"))
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+
+    fake.hold.store(1, Ordering::SeqCst);
+    let started = Instant::now();
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(20),
+        send(
+            &fx.app,
+            "PUT",
+            &format!("/api/v1/sw-instances/{}/autostart", installs[0]),
+            Some(json!({ "start_order": 20 })),
+        ),
+    )
+    .await
+    .expect("the save answers although its agent does not");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        fake.configured.lock().unwrap().len(),
+        1,
+        "the agent took the call"
+    );
+
+    // The package value goes to both hosts; whichever is asked first does not answer.
+    fake.configured.lock().unwrap().clear();
+    fake.hold.store(1, Ordering::SeqCst);
+    let package = package_of(&fx.pool, installs[0]).await;
+    let wide = json!({
+        "enabled": true, "start_delay_secs": 0, "start_order": 10, "after_agent_restart": false
+    });
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/sw-packages/{package}/autostart"),
+        Some(wide),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while fake.configured.lock().unwrap().len() < 2 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        fake.configured.lock().unwrap().len(),
+        2,
+        "the second host is sent to while the first still holds its call"
     );
 }
 
