@@ -227,8 +227,9 @@ catalog! {
     BRAKE_ENGAGE_TIMEOUT = Critical, Drive;
     /// A brake reports a fault but still holds.
     BRAKE_FAULT = Danger, Drive;
-    /// The safety loop panicked or shut down; motion is capped at a full stop.
-    SAFETY_LOOP_STOPPED = Emergency, System;
+    /// The safety loop panicked: motion is capped at a full stop and the process shuts
+    /// down. Nothing is left to act on a person's reset, so only a restart clears it.
+    SAFETY_LOOP_STOPPED = Critical, System;
     /// The pose estimate is degraded. The control loop holds speed to 40 % of the command
     /// (ADR-011) and this grade's own reduction applies on top.
     LOCALIZATION_DEGRADED = Caution, Localization;
@@ -277,9 +278,10 @@ catalog! {
     /// Stale indicator data: the robot cannot give the start warning, so it does not
     /// start.
     INDICATOR_COMM_LOSS = Danger, Communication;
-    /// A protocol handshake with equipment failed before the payload moved, or after it
-    /// arrived: the task ended and its failure went up. Raised by the handshake's owner
-    /// and cleared when the next task starts. See ADR-085.
+    /// Never raised. A handshake that fails before the payload moves, or after it
+    /// arrives, ends its task and the failure goes up with the task's result; nothing is
+    /// left for an alarm to wait on. The code stays so its name is never reused. See
+    /// ADR-085 and ADR-079.
     PIO_TIMEOUT = Warning, Payload;
     /// The payload was moving when the handshake failed: a step timed out, the
     /// equipment raised its error, or the PIO link dropped. An emergency stop that a

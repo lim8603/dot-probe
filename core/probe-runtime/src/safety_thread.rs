@@ -1132,18 +1132,20 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
                 safety_loop(config, shutdown.clone(), hb, &mut publisher, &inp, readers);
             }));
             if result.is_err() {
-                // Fail-safe: latch EMERGENCY + FULL_STOP envelope, demand the
-                // brake held, and trigger shutdown on panic. One publish, so
+                // Fail-safe: raise the Critical stop with the FULL_STOP envelope,
+                // demand the brake held, and trigger shutdown on panic. One publish, so
                 // a reader cannot catch the grade without the envelope that
                 // belongs with it. The demand axis rides along
                 // unchanged — consumers act on the alarm grade first.
-                publisher.publish_emergency_full_stop();
+                publisher.publish_safety_loop_stopped();
                 // Shutdown before the verdict: a device thread that finds the verdict
                 // finds the process stopping too, and the contactor bank's leaves its
                 // request alone.
                 shutdown_panic.trigger();
                 inputs_panic.demand_full_stop();
-                tracing::error!("SafetyThread panicked — set EMERGENCY and triggered shutdown");
+                tracing::error!(
+                    "SafetyThread panicked — raised SAFETY_LOOP_STOPPED and triggered shutdown"
+                );
             }
         })
         .expect("failed to spawn safety thread");

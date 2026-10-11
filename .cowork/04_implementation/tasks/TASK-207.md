@@ -80,3 +80,54 @@
 - 범위 확정: 로봇 단위(가동 셋 · 주행거리 · 충전 시간 · 횟수 · Ah · 충전 1 회 기록 · 이적재 · 태스크 완료 · 비상정지 · 부팅) + 부품 키 단위(교체 이력) · 출고 기준점 · PC 교체 복구 · 해시 사슬. 부품 수명 KPI(§6-1)는 분리 권고 그대로.
 - S1 에 더할 것: 부품 키 = 장치 설정 이름 + 시리얼(있으면) · 교체 이력 표 · 출고 기준점 · 「한 번도 센 적 없음」 표지(PC 교체 복구 판정) · 꺼지기 전 마지막 상태(TASK-206 Q8 의 「도킹 중」).
 - S3 에 더할 것: 보고에 직전 보고 해시 · S5 에 더할 것: 줄어든 보고 거절 · 빈 저장소에 사본 넣기 · 교체 · 기준점 명령(콘솔 · 감사 · 기준점 = Developer).
+
+## 5. S0 재료 — 로봇 쪽 사실 (Pulse #286 · 읽기 전용 조사 · 핵심 줄 직접 대조)
+
+ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 것을 나눈다. 줄 번호는 `52e6a851` 기준.
+
+**저장 — 있는 것을 잇는다**
+- 그대로 쓸 것: `MaintenanceTask`(= `batch_task` · 종료 때 마지막 비우기 · `shutdown()` 이 제어 · 장치 스레드 뒤에 join) · SQLite 어댑터 골격(`spawn_blocking` + 배치 하나 = 트랜잭션 하나 · `rusqlite 0.32 bundled`).
+- 바꿀 것: 키 = `device_id` 문자열 하나(→ 부품 키 = 설정 이름 + 시리얼 nullable) · 스키마 버전 표 없음 · **읽기 경로 없음**(`MaintenanceStore` = `upsert` · `flush` 뿐 — 기동 때 마지막 값을 읽어 누산을 잇지 못한다) · **PRAGMA 없음**(SQLite 기본 = rollback journal DELETE · synchronous FULL) · 채널이 차면 `submit` 이 기록을 버림(최신값 덮어쓰기면 다음 표본이 메우지만 이력 · 사슬 행에는 유실) · 교체 이력 · 출고 기준점 · 「한 번도 센 적 없음」 · 해시 사슬 · 로봇 단위 표 모두 없음. 로봇 서버 · 런타임에는 `rusqlite` 의존성이 아직 없다.
+- **Q9 와 반대인 계약**: `DeviceInfo::maintenance()` 는 「장치가 스스로 센다」를 전제하고(기본 `ZERO` · 덮어쓴 구현 없음) 모듈 문서가 표본기가 없다고 적는다. Q9 답(로봇이 센다)이면 생산자는 로봇 누산기다 → `maintenance()` 계약을 걷어 낼지 · 「장치가 주는 값」 자리로 남길지 ADR 이 정한다.
+
+**디스크 쓰기량 (계산 · 미실측)** — page 4096 B · 한 번 쓰기 = 트랜잭션 하나 · P = 갱신 페이지 수(1 = 로봇 행만 · 3 = 로봇 + 장치 + 이력 행). SQLite 논리 바이트이며 파일시스템 저널 · SSD 쓰기 증폭은 뺐다(DELETE 모드는 그 몫이 커서 1.5–2 배 추정).
+
+| 쓰기 주기 | 하루 커밋 | DELETE P=1 | WAL P=1 | DELETE P=3 | WAL P=3 |
+|---|---|---|---|---|---|
+| 10 s | 8,640 | 111 MB/일 (40 GB/년) | 36 MB (13 GB) | 252 MB (92 GB) | 107 MB (39 GB) |
+| 60 s | 1,440 | 18 MB (6.7 GB) | 5.9 MB (2.2 GB) | 42 MB (15 GB) | 18 MB (6.5 GB) |
+| 300 s | 288 | 3.7 MB (1.3 GB) | 1.2 MB (0.4 GB) | 8.4 MB (3.1 GB) | 3.6 MB (1.3 GB) |
+
+- 지금 기본 `flush_interval_ms = 5 000` 에 표본이 5 s 마다 오면 10 s 행의 두 배다. 60 s 이상 + WAL = 연 수 GB(SSD TBW 수백 TB 에 견주면 작다 · eMMC · SD 면 따로). 장치 행은 바뀔 때만 · 이력 행은 사건 때만 쓰면 P ≈ 1. WAL + `synchronous = NORMAL` 은 정전 때 마지막 몇 커밋을 잃는다 — Q8 「손실 ≤ 보고 주기」와 맞는지 판정. 실측(`/proc/diskstats`)은 S1 검증 항목.
+
+**카운터 원천 (어느 스레드에서 보이나)**
+- 주행거리 = 제어 스레드(실시간 · `assert_no_alloc`). 지금 오도메트리는 **명령 속도의 적분**(IK → 서보 → 포화 → `update_from_wheels`)이지 엔코더가 아니다 — 구동 모터 · 바퀴 엔코더 포트가 없다. 미끄러짐 · 밀려 움직인 거리는 빠진다. 틱 `dt` 는 `clamp(1, interval × 2)` 라 긴 정지 뒤에 튀지 않는다. 누산 자리 = `MotionSample` 한 칸 또는 원자값.
+- 자동 모드 = `DutySample.mode`(Automatic · SemiAutomatic · Manual · Maintenance · Unknown) · 엣지 = `RuntimeEvent::ModeChanged`. 작업 중 = `DutySample.task: Option<Uuid>` 또는 `run`.
+- 충전 = BMS 장치 스레드. `pack_current_a` 는 **방전 양수 · 충전 음수** · `charge_state` 있음 · 안전 스레드로 가는 `BatteryStatus` 에 전류 · 상태 · 최고 셀 온도는 있고 `soh` · `cycle_count` 는 빠진다 · 비실시간 읽기 = `SafetyInputs::battery_status()`(peek). 시뮬레이션 충전 모사는 이미 있다 — `virtual_battery` 가 충전 중 음수 전류 · `Charging` 을 낸다(`charge_per_cycle` · 관제 경유 충전 드릴 #283 에서 25 → 91 %). BMS 를 달지 않은 모델의 런타임 스칼라 배터리만 줄기만 한다.
+- 이적재 완료 = `port_work::run` 의 `Ended`(관제 링크 tokio 태스크) — 충전도 같은 `run` 을 지나므로 `TransferDirection` 으로 가른다. 태스크 완료 = `fleet_link/mqtt.rs` `completed(run)` — **관제 링크가 있을 때만** 돈다(`ROBOT_ID` 없으면 링크 없음).
+- 비상정지 = `DutySample.fault` 의 `None → EmergencyStop` 엣지(이벤트 broadcast 는 용량 64 라 지연되면 유실 → 상태 엣지가 강하다).
+- 부팅: 로봇 `Boot.id` 는 **프로세스마다 새 UUID** · OS 부팅 판정 `check_boot` 는 에이전트만 쓴다(표지 파일 = 영속 디렉터리 필요).
+
+**시계** — P6(단조 시계) 그대로: 경과는 `Instant` · 벽시계는 기록용. suspend · 하이버네이트를 다루는 코드는 없다(리눅스 `Instant` = CLOCK_MONOTONIC 은 suspend 를 세지 않는다 — 일반 지식 · macOS · Windows 미확인).
+
+**데이터 디렉터리** — 에이전트 선례 = `/var/lib/probe/agent`(`StateDirectory` · `PROBE_AGENT_DATA_DIR`) · `/etc/probe/robot/model.toml`. 관리 프로그램의 작업 디렉터리 = 버전 디렉터리(`<install_root>/<dir>/versions/<v>/`) → 상대 경로 저장은 버전마다 갈린다. Windows · macOS 의 상태 디렉터리 관례는 **없다**(신설). 주행 서버 변수는 접두어 없는 `ROBOT_*`(`ROBOT_ID` · `ROBOT_PEER_ADDR` · `ROBOT_PACKAGE_NAME`)라 §3 S1 의 `PROBE_ROBOT_DATA_DIR` 와 관례가 갈린다.
+
+**식별 — §3 초안과 다른 사실**
+- 로봇 프로세스가 아는 것은 `ROBOT_ID`(= Solution `robot_instances.id` · conduit 토픽 키 · mTLS 인증서 이름) 하나다. `serial_number` 는 로봇에 없고 Solution 에서 **수정할 수 있는** 표시 값이다(`robot_instances.rs` PUT). → Solution 사본 · PC 교체 복구의 키는 `robot_instances.id` 가 맞다(§3 S5 의 「`serial_number` 키」 정정 후보).
+- 장치 포트에 serial · part_number · vendor 칸이 하나도 없다 · `device_id` = 모델 설정 이름. Q9 대로 포트를 늘리지 않으면 시리얼은 당분간 늘 비어 있다 → 첫 구현의 부품 교체는 사람이 알리는 길뿐 · 스키마에 nullable 자리만.
+
+**계약(conduit)** — `RobotState` 마지막 = `run_state = 20`(reserved 없음 → 다음 21). 접속 때 한 번 보내는 선례 = `RobotAnnounce`(retained · 접속마다 `introduce()`). 브로커 격리는 `/tenants/{robot}/` **접두어 단위**(ADR-053 · 확인 #286) → 새 잎 `…/conduit/counters` 는 브로커 규칙 변경 없이 관제 hub 의 구독 목록 · `deliver` 분기만 더한다. `CONTRACT_VERSION = 2`. 해시용 `sha2` 는 로봇 서버가 이미 의존.
+
+**ADR 이 정할 것 (사실만으로 못 정함)**
+1. 저널 모드 · synchronous · 쓰기 주기(손실 허용 ↔ 마모 · 로봇 PC 저장 매체는 현장 사실).
+2. 주행거리 출처 — 명령 적분 오도메트리를 받아들이는가 · 위치 추정 · 엔코더가 생기면 출처를 바꾸는가(출처를 값과 함께 기록).
+3. 「전원 켜짐」에 suspend 포함 여부 · 「부팅」 = OS 부팅 / 주행 서버 기동 / 둘 다.
+4. 「자동 모드」에 반자동 포함 여부 · 「작업 중」 = 태스크 보유 / 실행 축.
+5. Ah 적분 위치 — BMS 장치 스레드(프레임마다) / 표본기 peek(주기만큼 거침).
+6. Solution 사본 키 = `robot_instances.id`(권고) / `serial_number`.
+7. 데이터 디렉터리 변수 이름(`PROBE_` / `ROBOT_`) · Windows · macOS 기본 경로.
+8. 생산자 구조 — `maintenance()` 계약의 처리 · `MaintenanceStore` 에 읽기 · 사건 기록을 더하는가 새 포트인가.
+9. `RobotCounters` retained 여부 · `CONTRACT_VERSION` 을 올리는가.
+10. 교체 방식 배터리(B109) 구간 기록의 자리를 지금 스키마에 두는가.
+
+미확인: 디스크 쓰기 실측 · 로봇 PC 저장 매체 종류 · 에이전트가 주행 서버에 `ROBOT_ID` 를 넣는 경로.

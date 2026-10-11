@@ -327,10 +327,11 @@ pub fn attach_devices(
     let mut pio = None;
     let circuit = Circuit::default();
     for device in &config.devices {
+        let reconnect = reconnect(device)?;
         let task = |cycle_interval_ms| DeviceTaskConfig {
             device_id: device.id.clone(),
             cycle_interval_ms,
-            reconnect: ReconnectConfig::default(),
+            reconnect: reconnect.clone(),
             auto_connect: true,
         };
         if device.kind == "virtual_pio" {
@@ -606,8 +607,23 @@ fn ratio_param(
         })
 }
 
+/// A device's reconnection policy: the defaults, with `request_retries` (0 to 10) from
+/// the model when it sets one.
+fn reconnect(section: &DeviceSection) -> Result<ReconnectConfig, FactoryError> {
+    let defaults = ReconnectConfig::default();
+    let retries = int_param(
+        section,
+        "request_retries",
+        defaults.request_retries.into(),
+        0..=10,
+    )?;
+    Ok(ReconnectConfig {
+        request_retries: u32::try_from(retries).unwrap_or(defaults.request_retries),
+        ..defaults
+    })
+}
+
 /// Reads an integer param within `range`, `default` when absent.
-#[cfg(feature = "virtual")]
 fn int_param(
     section: &DeviceSection,
     key: &'static str,
@@ -1204,6 +1220,13 @@ situations = ["forward"]
             FactoryError::InvalidParam { key: "brakes", .. }
         ));
         assert!(matches!(
+            attach(&format!("{BRAKE}request_retries = 11\n"), None).unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "request_retries",
+                ..
+            }
+        ));
+        assert!(matches!(
             attach(&format!("{BRAKE}{BRAKE}"), None).unwrap_err(),
             FactoryError::Attach { .. }
         ));
@@ -1215,5 +1238,18 @@ situations = ["forward"]
             attach("[[devices]]\nid = \"d\"\ntype = \"mystery\"\n", None).unwrap_err(),
             FactoryError::UnknownKind { slot: "device", .. }
         ));
+    }
+
+    #[cfg(feature = "virtual")]
+    #[test]
+    fn a_device_is_requested_again_as_often_as_its_model_says() {
+        let retries = |devices: &str| {
+            reconnect(&model(devices, None).devices[0])
+                .unwrap()
+                .request_retries
+        };
+        assert_eq!(retries(BRAKE), ReconnectConfig::default().request_retries);
+        assert_eq!(retries(&format!("{BRAKE}request_retries = 0\n")), 0);
+        assert_eq!(retries(&format!("{BRAKE}request_retries = 10\n")), 10);
     }
 }

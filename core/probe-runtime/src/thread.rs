@@ -246,18 +246,18 @@ impl HealthPublisher {
         self.last
     }
 
-    /// Fail-safe publish for the panic / shutdown paths: latch the grade at
-    /// `Emergency` (or leave it if something worse is already latched) and cap
-    /// motion at [`MotionEnvelope::FULL_STOP`], carrying everything else of
-    /// the last cycle forward.
-    pub fn publish_emergency_full_stop(&mut self) {
+    /// Fail-safe publish for the panic path: raise `SAFETY_LOOP_STOPPED` at its
+    /// catalog grade, the Critical fault only a restart clears, and cap motion at
+    /// [`MotionEnvelope::FULL_STOP`], carrying everything else of the last cycle
+    /// forward. A grade already as bad keeps its own representative alarm.
+    pub fn publish_safety_loop_stopped(&mut self) {
         let current = self.last;
         let stopped = probe_robot::alarm::codes::SAFETY_LOOP_STOPPED;
         let (grade, representative) = match current.grade {
-            Some(existing) if existing >= probe_robot::AlarmGrade::Emergency => {
+            Some(existing) if existing >= stopped.spec().grade => {
                 (Some(existing), current.representative)
             }
-            _ => (Some(probe_robot::AlarmGrade::Emergency), Some(stopped)),
+            _ => (Some(stopped.spec().grade), Some(stopped)),
         };
         let mut alarms = current.alarms;
         alarms.raise(stopped);
@@ -596,11 +596,10 @@ mod tests {
         }
     }
 
-    /// The panic / shutdown path must not be able to *lower* the grade: a
-    /// `Critical` fault outranks the `Emergency` it latches, and the demand
-    /// axis rides along untouched.
+    /// The panic path must not be able to *lower* the grade or replace a worse
+    /// alarm's representative, and the demand axis rides along untouched.
     #[test]
-    fn emergency_full_stop_latches_upward_and_keeps_demand() {
+    fn a_stopped_safety_loop_latches_upward_and_keeps_demand() {
         let demand = HealthDemand {
             charge: probe_robot::ChargeDemand::Warning,
             ..HealthDemand::NONE
@@ -617,13 +616,13 @@ mod tests {
             field_warnings: 0,
         });
 
-        publisher.publish_emergency_full_stop();
+        publisher.publish_safety_loop_stopped();
 
         let snap = health.snapshot();
         assert_eq!(
             snap.grade,
             Some(probe_robot::AlarmGrade::Critical),
-            "Critical outranks the latched Emergency"
+            "an existing Critical stays"
         );
         assert_eq!(snap.envelope, MotionEnvelope::FULL_STOP);
         assert_eq!(snap.demand, demand, "the advisory axis rides along");
@@ -632,11 +631,12 @@ mod tests {
         assert!(snap.alarms.contains(stopped), "the stop is an alarm too");
         assert_eq!(snap.representative, None, "Critical keeps its own");
 
-        // From no alarm at all, it latches Emergency.
+        // From no alarm at all, or a lower stop, it latches Critical: only a restart
+        // clears a dead safety loop.
         let (mut publisher, health) = health_channel();
-        publisher.publish_emergency_full_stop();
+        publisher.publish_safety_loop_stopped();
         let snap = health.snapshot();
-        assert_eq!(snap.grade, Some(probe_robot::AlarmGrade::Emergency));
+        assert_eq!(snap.grade, Some(probe_robot::AlarmGrade::Critical));
         assert_eq!(snap.representative, Some(stopped));
     }
 
@@ -728,10 +728,10 @@ mod tests {
     fn health_clone_shares_storage() {
         let (mut publisher, h1) = health_channel();
         let h2 = h1.clone();
-        publisher.publish_emergency_full_stop();
-        assert_eq!(h1.grade(), Some(probe_robot::AlarmGrade::Emergency));
+        publisher.publish_safety_loop_stopped();
+        assert_eq!(h1.grade(), Some(probe_robot::AlarmGrade::Critical));
         assert_eq!(h2.envelope(), MotionEnvelope::FULL_STOP);
-        assert_eq!(h2.grade(), Some(probe_robot::AlarmGrade::Emergency));
+        assert_eq!(h2.grade(), Some(probe_robot::AlarmGrade::Critical));
     }
 
     #[test]

@@ -96,6 +96,10 @@ pub trait DeviceDriver: DeviceInfo {
     /// After this call, Port trait read methods (e.g.,
     /// `latest_telemetry()`) reflect the new data.
     ///
+    /// A read that fails with [`DeviceError::Protocol`] or [`DeviceError::Timeout`]
+    /// is called again within the same cycle, so it first drops whatever is left of
+    /// the failed answer: a late reply must not be taken for the next one.
+    ///
     /// # Errors
     ///
     /// Returns [`DeviceError`] on transport failure, parse error,
@@ -107,6 +111,10 @@ pub trait DeviceDriver: DeviceInfo {
     /// Reads from the internal command buffer (populated by Port
     /// trait write methods like `set_desired_state()`) and transmits
     /// to the device. No-op if no commands are pending.
+    ///
+    /// A write that fails with [`DeviceError::Protocol`] or [`DeviceError::Timeout`]
+    /// is called again within the same cycle, so it keeps the commands it could not
+    /// confirm and sends them again: commands are states to hold, safe to repeat.
     ///
     /// # Errors
     ///
