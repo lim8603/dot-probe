@@ -219,7 +219,7 @@
 | TASK-090 | FleetInterfacePort 확장 (양방향 전체) | MS-011 | INT-004 | Forge | **Planned** | TASK-009 | ADR-016/ADR-006 §1.4, `ports/probe-fleet-interface`, 프로토콜 독립, Fleet sim-agnostic |
 | TASK-090A | HostInterfacePort (Fleet↔상위 시스템 오더 수신/상태 보고) | MS-011 | INT-004 | Forge | **Planned** | TASK-090 | ADR-006 §1.7, MES/MCS/WMS 공통 계약 |
 | TASK-091 | HmiRemotePort (주행 UI 통신, 현장 엔지니어용) | MS-011 | INT-003 | Forge | **Planned** | TASK-090 | ADR-006 §1.4, 관제와 별개 채널 |
-| TASK-092 | HmiPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | MS-011 | INT-003 | Forge | **Planned** | TASK-091 | ADR-006 §1.4, 우선순위 E-Stop > HMI > Fleet |
+| TASK-092 | HmiPanelPort (물리 패널 / 터치 LCD / 더미) + 우선순위 규칙 | MS-011 | INT-003 | Forge | **Planned** | TASK-091 | ADR-006 §1.4, 우선순위 E-Stop > HMI > Fleet · #288: 리셋 버튼 · 모드 키는 장치 계약 `SystemPanelPort` · `OperatingSwitchPort`(ADR-090 D6-1)를 읽는다 — 다시 정의하지 않음 |
 | | **MS-011 · Phase 2 — 서비스 포트 + 시설 연동** | | | | | | |
 | TASK-093 | ServicePort 정의 + probe-service-opcua 참조 구현 | MS-011 | INT-001 | Forge | **Planned** | TASK-090 | ADR-006 §1.5, OPC UA 노출 |
 | TASK-094 | FacilityPort 정의 + probe-facility-door-plc 참조 구현 | MS-011 | INT-004 | Forge | **Planned** | TASK-044 | ADR-006 §1.6, Fleet Task DAG 삽입 |
