@@ -62,6 +62,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(entities::sw_releases::routes())
         .merge(entities::sw_instances::routes())
         .merge(entities::sw_operations::routes())
+        .merge(entities::sw_autostart::routes())
         // Software updates the fleet handed over: reads open, the retry and
         // cancel actions Administrator and above, per handler.
         .merge(entities::sw_update_signals::routes())

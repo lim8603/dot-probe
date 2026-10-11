@@ -537,3 +537,76 @@ async fn an_unapproved_agent_adds_no_rows() {
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+/// An agent holding other start options than the effective ones is a drift; one holding the
+/// same, or reporting none (it predates them), is not. An install's override changes what is
+/// effective.
+#[tokio::test]
+async fn an_agent_holding_other_start_options_is_a_drift() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (agent_key, host, family, row, _, _) = two_versions(&fx).await;
+    sqlx::query(
+        "UPDATE sw_packages SET autostart_enabled = true, autostart_delay_secs = 5,
+                autostart_order = 10
+          WHERE name = $1",
+    )
+    .bind(&family)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let wide = pb::AutostartOptions {
+        enabled: true,
+        start_delay_secs: 5,
+        start_order: 10,
+        after_agent_restart: false,
+    };
+    let holding = |autostart: Option<pb::AutostartOptions>| {
+        frame(
+            &agent_key,
+            &host,
+            vec![pb::ManagedSoftware {
+                package_name: family.clone(),
+                version: "2.0.0".to_owned(),
+                state: pb::SoftwareState::SoftwareRunning as i32,
+                restart_policy: pb::RestartPolicy::RestartOnFailure as i32,
+                sw_instance_id: row.to_string(),
+                autostart,
+                ..Default::default()
+            }],
+        )
+    };
+    let pool = &fx.pool;
+    let drift = |f: pb::HealthReport| async move { option_drift(pool, &f).await.unwrap() };
+
+    assert!(drift(holding(Some(wide))).await.is_empty());
+    assert!(
+        drift(holding(None)).await.is_empty(),
+        "an agent that predates the options"
+    );
+    assert_eq!(
+        drift(holding(Some(pb::AutostartOptions::default()))).await,
+        vec![(row, "on_failure".to_owned())]
+    );
+
+    sqlx::query("UPDATE sw_instances SET autostart_delay_secs = 30 WHERE id = $1")
+        .bind(row)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        drift(holding(Some(wide))).await,
+        vec![(row, "on_failure".to_owned())],
+        "the install's override is what the agent must hold"
+    );
+    assert!(
+        drift(holding(Some(pb::AutostartOptions {
+            start_delay_secs: 30,
+            ..wide
+        })))
+        .await
+        .is_empty()
+    );
+}

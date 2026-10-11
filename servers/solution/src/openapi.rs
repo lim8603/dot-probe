@@ -20,7 +20,7 @@ use crate::entities::{
     fleet_pairs, gate_catalog, host_clocks, job_templates, map_versions, maps, organizations,
     overlays, payload_instances, payloads, promotion_gates, protocols, reference_sheet,
     robot_instances, robot_models, settings, simulation_jobs, solution_overrides, solutions,
-    sw_instances, sw_operations, sw_packages, sw_releases, sw_update_signals, users,
+    sw_autostart, sw_instances, sw_operations, sw_packages, sw_releases, sw_update_signals, users,
     work_instruction_packs, world_packs,
 };
 
@@ -172,6 +172,9 @@ use crate::entities::{
         sw_instances::UpsertSwInstance,
         sw_operations::ControlRequest,
         sw_operations::RestartOptionRequest,
+        sw_autostart::AutostartValues,
+        sw_autostart::AutostartOverride,
+        sw_autostart::InstallAutostart,
         sw_operations::InstallRequest,
         sw_update_signals::SwUpdateSignal,
         // Discovery and approval. A `ToSchema` type left unregistered here would push
