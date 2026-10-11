@@ -187,7 +187,7 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 
 ### 3-2. 게이트 (전부 그린이면 재현 완료)
 
-**어디서 무엇을 (#285 Master 「그렇게 하자」) — ⚠ 잠정: Windows 느림 원인 조사 뒤 결정**(Master #285 「왜 느린지 먼저 점검하고 WSL 을 기본으로 할지 결정」). 같은 커밋 실측: WSL 전체 11 분 · Windows 전체 35 분 안팎(Solution DB 스위트 968 s ↔ WSL 110 s · 관제 151 s ↔ 130 s — 원인 미확정).
+**어디서 무엇을 (#285 Master 「그렇게 하자」) — ⚠ 잠정: Windows 느림 원인 조사 뒤 결정**(Master #285 「왜 느린지 먼저 점검하고 WSL 을 기본으로 할지 결정」). 같은 커밋 실측: WSL 전체 11 분 · Windows 전체 35 분 안팎(Solution DB 스위트 968 s ↔ WSL 110 s · 관제 151 s ↔ 130 s). **원인 확정(#287)** = 시험이 공용 DB 에 남긴 Running 솔루션 11 개(죽은 스탠드인 관제) × Windows 의 닫힌 포트 거절 2 s × 기준정보 저장마다 — DB 가 아니다. 시험 격리를 고친 뒤(`d8644348`) Windows Solution 스위트 = 바이너리 합 115 s(빌드 포함 151 s) ↔ WSL 89 s. 남은 차이는 일부러 죽은 주소에 접속하는 시험 몫이고 ADR-092(Proposed)가 없앤다. **게이트 규칙은 Master 결정 대기.**
 
 **현장 사실(Master #285)**: Solution · 관제 서버는 **Windows 서버에 설치하는 경우가 많고** 현장 리눅스는 드물다(현장엔 개발자가 없고 GUI · 매뉴얼대로 따라 하기 쉬움). 로봇은 리눅스. → 결정 전까지는 아래 표에 더해 **Solution · 관제 서버나 공유 크레이트를 바꾼 날에는 그 스위트를 Windows 에서도 돌린다**(Windows 가 운영 OS 인 스위트).
 
