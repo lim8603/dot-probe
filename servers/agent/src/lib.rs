@@ -23,6 +23,7 @@
 
 #![deny(missing_docs)]
 
+pub mod autostart;
 pub mod discovery;
 pub mod enrollment;
 #[cfg(feature = "serve")]

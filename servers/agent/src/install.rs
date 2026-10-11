@@ -468,12 +468,13 @@ pub fn may_roll_back_on_its_own(
     pointer.version == current.version && pointer.previous_version.is_some() && recent
 }
 
-/// The restart option and the install's ledger id are Solution's, not the release's: a new
-/// version keeps them.
+/// The restart option, the install's ledger id and the start options are Solution's, not the
+/// release's: a new version keeps them.
 fn keep_operator_options(entry: &mut ManagedEntry, previous: Option<&ManagedEntry>) {
     if let Some(previous) = previous {
         entry.restart = previous.restart;
         entry.sw_instance_id.clone_from(&previous.sw_instance_id);
+        entry.autostart = previous.autostart;
     }
 }
 
@@ -986,6 +987,7 @@ mod tests {
             respawn_exit_codes: Vec::new(),
             memory_protected: false,
             sw_instance_id: None,
+            autostart: crate::autostart::AutostartOptions::default(),
         };
         (root, entry)
     }
@@ -995,10 +997,17 @@ mod tests {
         let (_, mut previous) = installed(chrono::Utc::now(), None);
         previous.restart = crate::supervise::RestartPolicy::Off;
         previous.sw_instance_id = Some("3fc175f8".to_owned());
+        previous.autostart = crate::autostart::AutostartOptions {
+            enabled: true,
+            start_delay_secs: 5,
+            start_order: 10,
+            after_agent_restart: true,
+        };
         let (_, mut entry) = installed(chrono::Utc::now(), None);
         keep_operator_options(&mut entry, Some(&previous));
         assert_eq!(entry.restart, crate::supervise::RestartPolicy::Off);
         assert_eq!(entry.sw_instance_id.as_deref(), Some("3fc175f8"));
+        assert_eq!(entry.autostart, previous.autostart);
     }
 
     #[test]

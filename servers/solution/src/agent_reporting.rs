@@ -328,9 +328,9 @@ impl AgentReportingService for AgentReporting {
     }
 }
 
-/// Installs on this host where the agent reports holding another restart option, or not
-/// this install's id: `(install id, the ledger's option)`. An unstated option on the wire is no
-/// drift; a missing id is.
+/// Installs on this host where the agent reports holding another restart option, other start
+/// options, or not this install's id: `(install id, the ledger's restart option)`. An unstated
+/// option on the wire is no drift — an agent that predates it reports none; a missing id is.
 ///
 /// # Errors
 ///
@@ -339,8 +339,13 @@ pub async fn option_drift(
     pool: &PgPool,
     frame: &pb::HealthReport,
 ) -> Result<Vec<(uuid::Uuid, String)>, sqlx::Error> {
-    let rows: Vec<(uuid::Uuid, String, String)> = sqlx::query_as(
-        "SELECT si.id, p.name, si.restart_policy
+    let rows: Vec<DriftRow> = sqlx::query_as(
+        "SELECT si.id, p.name, si.restart_policy,
+                COALESCE(si.autostart_enabled, p.autostart_enabled) AS autostart_enabled,
+                COALESCE(si.autostart_delay_secs, p.autostart_delay_secs) AS autostart_delay_secs,
+                COALESCE(si.autostart_order, p.autostart_order) AS autostart_order,
+                COALESCE(si.autostart_after_agent_restart, p.autostart_after_agent_restart)
+                    AS autostart_after_agent_restart
            FROM sw_instances si
            JOIN sw_instances ag ON ag.id = COALESCE(si.agent_instance_id, si.id)
            JOIN sw_release_artifacts a ON a.id = si.artifact_id
@@ -353,17 +358,45 @@ pub async fn option_drift(
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(id, package, ledger)| {
-            let reported = frame.managed.iter().find(|m| m.package_name == package)?;
+        .filter_map(|row| {
+            let reported = frame.managed.iter().find(|m| m.package_name == row.name)?;
             let restart = reported.restart_policy != pb::RestartPolicy::Unspecified as i32
                 && reported.restart_policy
-                    != crate::entities::sw_operations::restart_policy_to_proto(&ledger) as i32;
+                    != crate::entities::sw_operations::restart_policy_to_proto(&row.restart_policy)
+                        as i32;
             let other_id = !reported
                 .sw_instance_id
-                .eq_ignore_ascii_case(&id.to_string());
-            (restart || other_id).then_some((id, ledger))
+                .eq_ignore_ascii_case(&row.id.to_string());
+            let autostart = reported
+                .autostart
+                .as_ref()
+                .is_some_and(|held| *held != row.autostart());
+            (restart || other_id || autostart).then_some((row.id, row.restart_policy))
         })
         .collect())
+}
+
+/// One install of the reporting host, with its effective start options.
+#[derive(sqlx::FromRow)]
+struct DriftRow {
+    id: uuid::Uuid,
+    name: String,
+    restart_policy: String,
+    autostart_enabled: bool,
+    autostart_delay_secs: i32,
+    autostart_order: i32,
+    autostart_after_agent_restart: bool,
+}
+
+impl DriftRow {
+    fn autostart(&self) -> pb::AutostartOptions {
+        pb::AutostartOptions {
+            enabled: self.autostart_enabled,
+            start_delay_secs: u32::try_from(self.autostart_delay_secs).unwrap_or(0),
+            start_order: u32::try_from(self.autostart_order).unwrap_or(0),
+            after_agent_restart: self.autostart_after_agent_restart,
+        }
+    }
 }
 
 /// Least time between two resends to one install: an agent too old to keep the id reports it
@@ -409,10 +442,7 @@ fn resend_drifted_options(pool: &PgPool, frame: &pb::HealthReport) {
             if !resend_due(id) {
                 continue;
             }
-            let Ok(target) = crate::entities::sw_operations::resolve(&pool, id).await else {
-                continue;
-            };
-            let sent = crate::entities::sw_operations::send_options(&target, &policy).await;
+            let sent = crate::entities::sw_autostart::push_install(&pool, id).await;
             tracing::info!(instance = %id, %policy, sent, "install options sent again to the host agent");
         }
     });

@@ -63,6 +63,7 @@ fn entry(package: &str, live_ms: u64, code: i32, restart: RestartPolicy) -> Mana
         respawn_exit_codes: Vec::new(),
         memory_protected: false,
         sw_instance_id: None,
+        autostart: probe_agent_server::autostart::AutostartOptions::default(),
     }
 }
 
@@ -282,6 +283,7 @@ async fn configure_sets_the_option_and_an_unstated_one_keeps_it() {
             package_name: "p".to_owned(),
             restart_policy: policy as i32,
             sw_instance_id: String::new(),
+            autostart: None,
         })
     };
     assert!(
@@ -306,6 +308,7 @@ async fn configure_sets_the_option_and_an_unstated_one_keeps_it() {
             package_name: "nope".to_owned(),
             restart_policy: pb::RestartPolicy::RestartOff as i32,
             sw_instance_id: String::new(),
+            autostart: None,
         }))
         .await;
     assert_eq!(unknown.unwrap_err().code(), tonic::Code::NotFound);
@@ -322,6 +325,7 @@ async fn configure_sets_the_ledger_id_and_an_empty_one_keeps_it() {
             package_name: "p".to_owned(),
             restart_policy: policy as i32,
             sw_instance_id: id.to_owned(),
+            autostart: None,
         })
     };
     agent
@@ -370,4 +374,37 @@ async fn the_clock_is_stamped_on_arrival_and_on_reply() {
         u128::try_from(reading.replied_unix_nanos).unwrap(),
     );
     assert!(before <= received && received <= replied && replied <= after);
+}
+
+/// The start options: kept by the agent and written to its ledger, reported back so a drift is
+/// seen, and left alone by a command that carries none.
+#[tokio::test]
+async fn configure_sets_the_start_options_and_a_command_without_them_keeps_them() {
+    let agent = agent(entry("p", 60_000, 1, RestartPolicy::OnFailure));
+    let options = pb::AutostartOptions {
+        enabled: true,
+        start_delay_secs: 5,
+        start_order: 10,
+        after_agent_restart: true,
+    };
+    let configure = |autostart: Option<pb::AutostartOptions>| {
+        Request::new(pb::ConfigureCommand {
+            envelope: None,
+            package_name: "p".to_owned(),
+            restart_policy: pb::RestartPolicy::Unspecified as i32,
+            sw_instance_id: String::new(),
+            autostart,
+        })
+    };
+    agent.configure(configure(Some(options))).await.unwrap();
+    agent.configure(configure(None)).await.unwrap();
+    let held = agent.supervisor().registry().get("p").unwrap().autostart;
+    assert!(held.enabled && held.after_agent_restart);
+    assert_eq!((held.start_delay_secs, held.start_order), (5, 10));
+    let status = agent
+        .get_status(Request::new(pb::GetStatusRequest::default()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(status.managed[0].autostart, Some(options));
 }

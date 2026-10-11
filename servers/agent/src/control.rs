@@ -19,6 +19,7 @@ use probe_proto::agent as pb;
 use probe_proto::agent::agent_control_service_server::AgentControlService;
 use tonic::{Request, Response, Status};
 
+use crate::autostart::{AutostartOptions, Launcher, Readiness};
 use crate::enrollment::{self, Enrollment, Owner};
 use crate::exec;
 use crate::identity::AgentIdentity;
@@ -226,8 +227,7 @@ impl AgentControl {
         // lower axis. `probe` collects the entries still `Unreachable` that this
         // agent once launched (a persisted pid), so the OS process-list scan runs
         // once, only on the rare recovery path, not every frame.
-        let mut rows: Vec<(String, String, SoftwareState, RestartPolicy, Option<String>)> =
-            Vec::new();
+        let mut rows: Vec<ManagedRow> = Vec::new();
         let mut probe: Vec<(usize, u32, String)> = Vec::new();
         for entry in self.supervisor.registry().entries() {
             let mut state = self.supervisor.tracked_state(&entry.package_name).await;
@@ -261,6 +261,7 @@ impl AgentControl {
                 state,
                 entry.restart,
                 entry.sw_instance_id.clone(),
+                entry.autostart,
             ));
         }
 
@@ -288,20 +289,23 @@ impl AgentControl {
 
         rows.into_iter()
             .map(
-                |(package_name, version, state, restart, sw_instance_id)| pb::ManagedSoftware {
-                    restart_policy: policy_to_proto(restart) as i32,
-                    sw_instance_id: sw_instance_id.unwrap_or_default(),
-                    // Staged but not yet installed. A field separate from the installed version, so a
-                    // reader of the ledger can tell *received but not installed yet*.
-                    staged_version: self
-                        .stage
-                        .as_ref()
-                        .and_then(|ctx| ctx.store.latest_for(&package_name))
-                        .map(|meta| meta.version)
-                        .unwrap_or_default(),
-                    package_name,
-                    version,
-                    state: state_to_proto(state) as i32,
+                |(package_name, version, state, restart, sw_instance_id, autostart)| {
+                    pb::ManagedSoftware {
+                        restart_policy: policy_to_proto(restart) as i32,
+                        autostart: Some(autostart_to_proto(autostart)),
+                        sw_instance_id: sw_instance_id.unwrap_or_default(),
+                        // Staged but not yet installed. A field separate from the installed version, so a
+                        // reader of the ledger can tell *received but not installed yet*.
+                        staged_version: self
+                            .stage
+                            .as_ref()
+                            .and_then(|ctx| ctx.store.latest_for(&package_name))
+                            .map(|meta| meta.version)
+                            .unwrap_or_default(),
+                        package_name,
+                        version,
+                        state: state_to_proto(state) as i32,
+                    }
                 },
             )
             .collect()
@@ -524,6 +528,34 @@ fn policy_from_proto(raw: i32) -> Option<RestartPolicy> {
     }
 }
 
+/// One managed program as a status row: name, version, state and the options Solution owns.
+type ManagedRow = (
+    String,
+    String,
+    SoftwareState,
+    RestartPolicy,
+    Option<String>,
+    AutostartOptions,
+);
+
+fn autostart_to_proto(options: AutostartOptions) -> pb::AutostartOptions {
+    pb::AutostartOptions {
+        enabled: options.enabled,
+        start_delay_secs: options.start_delay_secs,
+        start_order: options.start_order,
+        after_agent_restart: options.after_agent_restart,
+    }
+}
+
+fn autostart_from_proto(options: &pb::AutostartOptions) -> AutostartOptions {
+    AutostartOptions {
+        enabled: options.enabled,
+        start_delay_secs: options.start_delay_secs,
+        start_order: options.start_order,
+        after_agent_restart: options.after_agent_restart,
+    }
+}
+
 /// How often the agent looks for programs that died on their own.
 pub const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -610,6 +642,81 @@ pub fn spawn_watch(control: std::sync::Arc<AgentControl>) {
             control.watch_once().await;
         }
     });
+}
+
+/// Runs the start sequence for this occasion in the background, so the control surface is up
+/// while it waits: a person can still act on a program whose turn has not come.
+///
+/// A program a person or an install acts on first is left alone when its turn comes, as it is
+/// no longer something this agent run has not handled.
+pub fn spawn_autostart(
+    control: std::sync::Arc<AgentControl>,
+    occasion: crate::autostart::Occasion,
+) {
+    let groups = crate::autostart::plan(control.supervisor.registry().entries(), occasion);
+    if groups.is_empty() {
+        return;
+    }
+    tracing::info!(
+        ?occasion,
+        groups = groups.len(),
+        "agent: starting programs on its own"
+    );
+    tokio::spawn(async move {
+        crate::autostart::run(control.as_ref(), groups, crate::autostart::READY_BOUND).await;
+    });
+}
+
+impl Launcher for AgentControl {
+    async fn already_running(&self, package_name: &str) -> Option<String> {
+        if self.supervisor.tracked_state(package_name).await != SoftwareState::Unreachable {
+            return Some("this agent run has already handled it".to_owned());
+        }
+        if let Some(peer) = self.peers.get(package_name)
+            && peer.alive().await.is_some()
+        {
+            return Some("it answers on its lower axis".to_owned());
+        }
+        let entry = self.supervisor.registry().get(package_name).cloned()?;
+        let pid = self.supervisor.persisted_pid(package_name)?;
+        let name = entry.executable.file_name()?.to_str()?.to_owned();
+        // The pid alone could be another program's by now; the name guards that.
+        let runs = tokio::task::spawn_blocking(move || {
+            use probe_system::SystemMonitorPort as _;
+            probe_system::SysinfoBackend::new()
+                .ok()?
+                .process_matches(pid, &name)
+                .ok()
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+        runs.then(|| format!("the OS process list shows it running as pid {pid}"))
+    }
+
+    async fn start(&self, package_name: &str) -> Result<(), String> {
+        self.supervisor
+            .start(package_name)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn readiness(&self, package_name: &str) -> Readiness {
+        if matches!(
+            self.supervisor.tracked_state(package_name).await,
+            SoftwareState::Stopped | SoftwareState::CrashLoop
+        ) {
+            return Readiness::Exited;
+        }
+        let Some(peer) = self.peers.get(package_name) else {
+            return Readiness::NoLowerAxis;
+        };
+        match peer.alive().await {
+            Some(reply) if reply.ready => Readiness::Ready,
+            _ => Readiness::NotYet,
+        }
+    }
 }
 
 #[tonic::async_trait]
@@ -1011,12 +1118,13 @@ impl AgentControlService for AgentControl {
         }
         let restart = policy_from_proto(command.restart_policy);
         let id = Some(command.sw_instance_id.trim()).filter(|id| !id.is_empty());
-        if restart.is_none() && id.is_none() {
+        let autostart = command.autostart.as_ref().map(autostart_from_proto);
+        if restart.is_none() && id.is_none() && autostart.is_none() {
             return Ok(accepted());
         }
-        match self.supervisor.configure(&package, restart, id) {
+        match self.supervisor.configure(&package, restart, id, autostart) {
             Ok(()) => {
-                tracing::info!(%package, ?restart, sw_instance_id = ?id, "agent: options set");
+                tracing::info!(%package, ?restart, sw_instance_id = ?id, ?autostart, "agent: options set");
                 Ok(accepted())
             }
             Err(e) => Err(Status::not_found(e.to_string())),
@@ -1170,6 +1278,7 @@ mod tests {
             respawn_exit_codes: Vec::new(),
             memory_protected: false,
             sw_instance_id: None,
+            autostart: crate::autostart::AutostartOptions::default(),
         };
         let registry = Registry::from_entries(vec![entry], std::path::Path::new("test")).unwrap();
         let identity = AgentIdentity::new(uuid::Uuid::new_v4(), "test-host".to_owned(), 47412);

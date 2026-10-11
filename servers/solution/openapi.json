@@ -222,6 +222,76 @@
           }
         }
       },
+      "AutostartOverride": {
+        "type": "object",
+        "description": "One install's overrides; an absent or null field follows the package value.",
+        "properties": {
+          "after_agent_restart": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Overrides [`AutostartValues::after_agent_restart`]."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Overrides [`AutostartValues::enabled`]."
+          },
+          "start_delay_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Overrides [`AutostartValues::start_delay_secs`].",
+            "minimum": 0
+          },
+          "start_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Overrides [`AutostartValues::start_order`].",
+            "minimum": 0
+          }
+        }
+      },
+      "AutostartValues": {
+        "type": "object",
+        "description": "The four start options of a managed program.",
+        "required": [
+          "enabled",
+          "start_delay_secs",
+          "start_order",
+          "after_agent_restart"
+        ],
+        "properties": {
+          "after_agent_restart": {
+            "type": "boolean",
+            "description": "After the agent restarts within one boot, start the program when it is not running."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Start the program once after each host boot."
+          },
+          "start_delay_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds to wait, once the program's turn has come, before starting it. 0 to 3600.",
+            "minimum": 0
+          },
+          "start_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ascending; the same number starts together. 0 to 9999.",
+            "minimum": 0
+          }
+        }
+      },
       "BatchEquipments": {
         "allOf": [
           {
@@ -1581,6 +1651,29 @@
           "source_size_bytes": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "InstallAutostart": {
+        "type": "object",
+        "description": "One install's start options as the screen shows them: where they come from and what the\nagent gets.",
+        "required": [
+          "package",
+          "overrides",
+          "effective"
+        ],
+        "properties": {
+          "effective": {
+            "$ref": "#/components/schemas/AutostartValues",
+            "description": "What the host agent gets: each override where set, the package value otherwise."
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/AutostartOverride",
+            "description": "This install's overrides."
+          },
+          "package": {
+            "$ref": "#/components/schemas/AutostartValues",
+            "description": "The package-wide value."
           }
         }
       },

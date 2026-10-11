@@ -123,6 +123,7 @@ mod tests {
             respawn_exit_codes: Vec::new(),
             memory_protected: false,
             sw_instance_id: None,
+            autostart: crate::autostart::AutostartOptions::default(),
         }
     }
 

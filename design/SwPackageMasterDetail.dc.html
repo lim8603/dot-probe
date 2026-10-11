@@ -153,6 +153,53 @@
               </div>
             </sc-for>
           </div>
+          <sc-if value="{{ pkgAsShow }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ asWrap }}">
+              <div style="{{ asHead }}">
+                <span style="{{ secTitleInline }}">자동 시작</span>
+                <span style="{{ chipMuted }}">{{ pkgAsScope }}</span>
+                <span style="flex:1;"></span>
+                <sc-if value="{{ pkgAsCanEdit }}" hint-placeholder-val="{{ false }}">
+                  <button style="{{ addBtnOutline }}" onClick="{{ pkgAsStartEdit }}">편집</button>
+                </sc-if>
+              </div>
+              <sc-for list="{{ pkgAsRows }}" as="r" hint-placeholder-count="4">
+                <div style="{{ asRowPkg }}">
+                  <div style="{{ asKey }}">{{ r.label }}</div>
+                  <div style="{{ asValCol }}">
+                    <sc-if value="{{ r.isBoolEdit }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asSeg }}">
+                        <sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="2">
+                          <button style="{{ o._style }}" onClick="{{ o._onClick }}" aria-pressed="{{ o.on }}">{{ o.label }}</button>
+                        </sc-for>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.isNumEdit }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asNumRow }}">
+                        <input type="number" style="{{ r._inputStyle }}" value="{{ r.numVal }}" min="{{ r.min }}" max="{{ r.max }}" onChange="{{ r.onNum }}"></input>
+                        <span style="{{ asUnit }}">{{ r.unit }}</span>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.isRead }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ asValLine }}"><span style="{{ r._valStyle }}">{{ r.valText }}</span></div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasErr }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asErr }}">{{ r.err }}</div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasHint }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asHint }}">{{ r.hint }}</div>
+                    </sc-if>
+                  </div>
+                </div>
+              </sc-for>
+              <sc-if value="{{ pkgAsEditing }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ asFoot }}">
+                  <button style="{{ modalCancel }}" onClick="{{ asCancel }}">취소</button>
+                  <button style="{{ pkgAsSaveStyle }}" onClick="{{ pkgAsSave }}" disabled="{{ pkgAsSaveDisabled }}">저장</button>
+                </div>
+              </sc-if>
+            </div>
+          </sc-if>
           <div style="{{ drillWrap }}">
             <div style="{{ secTitle }}">이 패키지에서 내려가기</div>
             <div style="{{ drillRow }}">
@@ -478,6 +525,7 @@
           <div style="{{ headCell }}">분류</div>
           <div style="{{ headCell }}">패키지 · 버전</div>
           <div style="{{ headCellCenter2 }}">상태</div>
+          <div style="{{ headCellCenter2 }}">자동 시작</div>
           <div style="{{ instHeadInstalled }}" onClick="{{ sortByInstalled }}">설치 <span style="{{ arrowInstalledStyle }}">{{ arrowChar }}</span></div>
         </div>
           <sc-for list="{{ instRows }}" as="i" hint-placeholder-count="7">
@@ -495,6 +543,12 @@
                 <div style="{{ verLineStyle }}">{{ i.verLine }}</div>
               </div>
               <div style="{{ sigCell }}"><span style="{{ i._statusStyle }}" title="{{ i.statusLabel }}">{{ i._statusIcon }}</span></div>
+              <div style="{{ asCell }}">
+                <div style="{{ i._asStyle }}">{{ i.asLabel }}</div>
+                <sc-if value="{{ i.asOwn }}" hint-placeholder-val="{{ false }}">
+                  <div style="{{ asCellSub }}">이 설치본만</div>
+                </sc-if>
+              </div>
               <div style="{{ cellMuteStyle }}">{{ i.installed }}</div>
             </div>
           </sc-for>
@@ -680,6 +734,69 @@
             </sc-if>
           </div>
 
+          <sc-if value="{{ instAsShow }}" hint-placeholder-val="{{ false }}">
+            <div style="{{ asWrap }}">
+              <div style="{{ asHead }}">
+                <span style="{{ secTitleInline }}">자동 시작</span>
+                <sc-if value="{{ instAsHasOv }}" hint-placeholder-val="{{ false }}">
+                  <span style="{{ chipMuted }}">{{ instAsOvLabel }}</span>
+                </sc-if>
+                <span style="flex:1;"></span>
+                <sc-if value="{{ instAsCanEdit }}" hint-placeholder-val="{{ false }}">
+                  <button style="{{ addBtnOutline }}" onClick="{{ instAsStartEdit }}">편집</button>
+                </sc-if>
+              </div>
+              <sc-for list="{{ instAsRows }}" as="r" hint-placeholder-count="4">
+                <div style="{{ asRowInst }}">
+                  <div style="{{ asKey }}">{{ r.label }}</div>
+                  <div style="{{ asValCol }}">
+                    <sc-if value="{{ r.isBoolEdit }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asSeg }}">
+                        <sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="2">
+                          <button style="{{ o._style }}" onClick="{{ o._onClick }}" aria-pressed="{{ o.on }}">{{ o.label }}</button>
+                        </sc-for>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.isNumEdit }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asNumRow }}">
+                        <input type="number" style="{{ r._inputStyle }}" value="{{ r.numVal }}" min="{{ r.min }}" max="{{ r.max }}" onChange="{{ r.onNum }}"></input>
+                        <span style="{{ asUnit }}">{{ r.unit }}</span>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.isRead }}" hint-placeholder-val="{{ true }}">
+                      <div style="{{ asValLine }}">
+                        <span style="{{ r._valStyle }}">{{ r.valText }}</span>
+                        <sc-if value="{{ r.hasSrc }}" hint-placeholder-val="{{ true }}">
+                          <span style="{{ r._srcStyle }}">{{ r.srcLabel }}</span>
+                        </sc-if>
+                      </div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasErr }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asErr }}">{{ r.err }}</div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasBase }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asHint }}">{{ r.baseText }}</div>
+                    </sc-if>
+                    <sc-if value="{{ r.hasHint }}" hint-placeholder-val="{{ false }}">
+                      <div style="{{ asHint }}">{{ r.hint }}</div>
+                    </sc-if>
+                  </div>
+                  <sc-if value="{{ r.showSw }}" hint-placeholder-val="{{ false }}">
+                    <button style="{{ asSwBtn }}" onClick="{{ r.onSw }}" aria-pressed="{{ r.swOn }}">
+                      <span style="{{ r._swTrack }}"><span style="{{ r._swKnob }}"></span></span>이 설치본만
+                    </button>
+                  </sc-if>
+                </div>
+              </sc-for>
+              <sc-if value="{{ instAsEditing }}" hint-placeholder-val="{{ false }}">
+                <div style="{{ asFoot }}">
+                  <button style="{{ modalCancel }}" onClick="{{ asCancel }}">취소</button>
+                  <button style="{{ instAsSaveStyle }}" onClick="{{ instAsSave }}" disabled="{{ instAsSaveDisabled }}">저장</button>
+                </div>
+              </sc-if>
+            </div>
+          </sc-if>
+
           <div style="{{ opsWrap }}">
             <div style="{{ secTitle }}">원격 조작</div>
             <div style="{{ opsRow }}">
@@ -783,6 +900,37 @@
     </div>
   </sc-if>
 
+  <sc-if value="{{ asConfirmOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ modalOverlay }}">
+      <div style="{{ modalCard }}">
+        <div style="{{ asModalTitle }}">자동 시작 저장</div>
+        <div style="{{ modalBody }}">{{ asConfirmLead }}</div>
+        <div style="{{ asChgBox }}">
+          <sc-for list="{{ asConfirmChanges }}" as="c" hint-placeholder-count="2">
+            <div style="{{ asChgRow }}">
+              <span style="{{ asChgKey }}">{{ c.label }}</span>
+              <span style="{{ asChgFrom }}">{{ c.from }}</span>
+              <span style="{{ asChgFrom }}">→</span>
+              <span style="{{ asChgTo }}">{{ c.to }}</span>
+            </div>
+          </sc-for>
+        </div>
+        <sc-if value="{{ asConfirmKeepShow }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ asKeepBox }}">
+            <div style="{{ asKeepTitle }}">이 설치본만 다르게 둔 칸은 그대로입니다</div>
+            <sc-for list="{{ asConfirmKeep }}" as="k" hint-placeholder-count="1">
+              <div style="{{ asKeepRow }}"><span style="{{ asKeepHost }}">{{ k.host }}</span><span>{{ k.fields }}</span></div>
+            </sc-for>
+          </div>
+        </sc-if>
+        <div style="{{ modalActions }}">
+          <button style="{{ modalCancel }}" onClick="{{ asConfirmClose }}">취소</button>
+          <button style="{{ asGo }}" onClick="{{ asConfirmGo }}">저장</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
 <sc-if value="{{ pkgAddOpen }}" hint-placeholder-val="{{ false }}">
   <div style="{{ dlgScrim }}" onClick="{{ closePkgAdd }}">
     <div style="{{ dlgCard }}" onClick="{{ stopClick }}">
@@ -842,7 +990,7 @@
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;discovery&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;found&quot;,&quot;options&quot;:[&quot;found&quot;,&quot;empty&quot;,&quot;many&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;발견&quot;},&quot;machineFilter&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;진입 필터&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;autostartView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;pkg&quot;,&quot;options&quot;:[&quot;pkg&quot;,&quot;inst&quot;,&quot;instEdit&quot;,&quot;none&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;role&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;administrator&quot;,&quot;options&quot;:[&quot;administrator&quot;,&quot;manager&quot;,&quot;developer&quot;,&quot;operator&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;guide&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;검수&quot;},&quot;discovery&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;default&quot;:&quot;found&quot;,&quot;options&quot;:[&quot;found&quot;,&quot;empty&quot;,&quot;many&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;발견&quot;},&quot;machineFilter&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;진입 필터&quot;},&quot;dark&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;테마&quot;}}">
 class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -867,6 +1015,212 @@ class Component extends DCLogic {
       instOrgOverride: {}, notice: "",
       pkgEditOpen: false, pkgDescOverride: {}, pkgMakerOverride: {},
       pkgTargetsOverride: {},
+      asPkg: this.AS_DEFAULT(), asOv: { i4: { delay: 30 }, i11: { enabled: false } }, asDraft: null, asConfirm: false,
+    };
+    const v = props.autostartView || "pkg";
+    if (v === "pkg") this.state.selPkg = "p1";
+    if (v === "inst" || v === "instEdit") { this.state.tab = "inst"; this.state.selInst = "i4"; }
+    if (v === "instEdit") this.state.asDraft = this.asDraftFor("inst", "i4");
+  }
+
+  // 자동 시작(ADR-048 A8) — 패키지 공통값 + 설치본 칸마다 덮어쓰기 · 에이전트가 띄우는 설치본만
+  AS_FIELDS() {
+    return [
+      { key: "enabled", label: "자동 시작", kind: "bool" },
+      { key: "delay", label: "시작 지연", kind: "num", min: 0, max: 3600, unit: "초" },
+      { key: "order", label: "시작 순서", kind: "num", min: 0, max: 9999, unit: "" },
+      { key: "afterAgent", label: "에이전트 재시작 뒤 자동 시작", kind: "bool" },
+    ];
+  }
+  AS_DEFAULT() {
+    return {
+      p1: { enabled: true, delay: 0, order: 10, afterAgent: true },
+      p2: { enabled: false, delay: 0, order: 0, afterAgent: false },
+      p3: { enabled: true, delay: 15, order: 20, afterAgent: false },
+      p4: { enabled: true, delay: 0, order: 0, afterAgent: true },
+    };
+  }
+  asPkgOf(pid) { return ((this.state && this.state.asPkg) || {})[pid] || { enabled: false, delay: 0, order: 0, afterAgent: false }; }
+  asApplies(inst) { return !!inst && inst.pkgId !== "p0" && !!this.agentOf(inst); }
+  asOvOf(id) { return ((this.state && this.state.asOv) || {})[id] || {}; }
+  asEff(inst) {
+    const p = this.asPkgOf(inst.pkgId), o = this.asOvOf(inst.id), r = {};
+    this.AS_FIELDS().forEach(f => { r[f.key] = o[f.key] != null ? o[f.key] : p[f.key]; });
+    return r;
+  }
+  asHasOv(inst) { const o = this.asOvOf(inst.id); return Object.keys(o).some(k => o[k] != null); }
+  asFmt(f, v) { return f.kind === "bool" ? (v ? "켬" : "끔") : (f.unit ? v + " " + f.unit : String(v)); }
+  asDraftFor(scope, id) {
+    if (scope === "pkg") {
+      const p = this.asPkgOf(id);
+      return { scope, id, vals: { enabled: p.enabled, delay: String(p.delay), order: String(p.order), afterAgent: p.afterAgent } };
+    }
+    const inst = this.INSTANCES.find(i => i.id === id), e = this.asEff(inst), o = this.asOvOf(id), sw = {};
+    this.AS_FIELDS().forEach(f => { sw[f.key] = o[f.key] != null; });
+    return { scope, id, sw, vals: { enabled: e.enabled, delay: String(e.delay), order: String(e.order), afterAgent: e.afterAgent } };
+  }
+  asNeighbors(order, others, prefix) {
+    if (!others.length) return "";
+    const before = others.filter(o => o.order < order), after = others.filter(o => o.order > order), same = others.filter(o => o.order === order);
+    const parts = [];
+    if (before.length) { const m = Math.max.apply(null, before.map(o => o.order)); parts.push("앞 " + before.filter(o => o.order === m).map(o => o.name).join(", ")); }
+    if (same.length) parts.push("함께 " + same.map(o => o.name).join(", "));
+    if (after.length) { const m = Math.min.apply(null, after.map(o => o.order)); parts.push("뒤 " + after.filter(o => o.order === m).map(o => o.name).join(", ")); }
+    return prefix + parts.join(" · ");
+  }
+  asListCell(i, t) {
+    if (!this.asApplies(i)) return { asLabel: "—", asOwn: false, _asStyle: "font-size:13px; color:" + t.textFaint + "; text-align:center;" };
+    const e = this.asEff(i);
+    return { asLabel: e.enabled ? "켬" : "끔", asOwn: this.asHasOv(i),
+      _asStyle: "font-size:13px; font-weight:" + (e.enabled ? 700 : 500) + "; color:" + (e.enabled ? t.text : t.textMute) + "; text-align:center;" };
+  }
+
+  asVals(t, dark, selPkgObj, selInstObj) {
+    const s = this.state, F = this.AS_FIELDS(), d = s.asDraft;
+    const canAs = (this.props.role || "administrator") === "administrator";
+    const segBtn = (on) => "height:30px; padding:0 14px; font:inherit; font-size:12.5px; font-weight:" + (on ? 700 : 500) + "; cursor:pointer; border-radius:4px; border:1px solid " + (on ? t.primary : t.border) + "; background:" + (on ? t.rowSel : t.paper) + "; color:" + (on ? t.primary : t.textMute) + ";";
+    const inputSt = (bad) => "width:100%; max-width:110px; min-width:0; height:30px; box-sizing:border-box; padding:0 9px; border-radius:4px; border:1px solid " + (bad ? t.error : t.border) + "; background:" + t.paper + "; color:" + t.text + "; font:inherit; font-size:13px; font-variant-numeric:tabular-nums;";
+    const valSt = (faint) => "font-size:13.5px; font-weight:" + (faint ? 500 : 600) + "; color:" + (faint ? t.textMute : t.text) + "; font-variant-numeric:tabular-nums;";
+    const parse = (f, v) => {
+      if (f.kind === "bool") return v;
+      const str = String(v).trim();
+      if (!/^\d+$/.test(str)) return NaN;
+      const n = Number(str);
+      return n >= f.min && n <= f.max ? n : NaN;
+    };
+    const setVal = (k, v) => this.setState(p => ({ asDraft: Object.assign({}, p.asDraft, { vals: Object.assign({}, p.asDraft.vals, { [k]: v }) }) }));
+    const blank = { hasSrc: false, srcLabel: "", _srcStyle: "", hasBase: false, baseText: "", showSw: false, swOn: false, onSw: null, _swTrack: "", _swKnob: "" };
+    const editRow = (f, val, ex) => {
+      const bad = f.kind === "num" && isNaN(parse(f, val));
+      return Object.assign({}, blank, {
+        label: f.label, isBoolEdit: f.kind === "bool", isNumEdit: f.kind === "num", isRead: false,
+        opts: f.kind === "bool" ? [true, false].map(b => ({ label: b ? "켬" : "끔", on: val === b, _style: segBtn(val === b), _onClick: () => setVal(f.key, b) })) : [],
+        numVal: f.kind === "num" ? val : "", min: f.min || 0, max: f.max || 0, unit: f.unit || "", onNum: (e) => setVal(f.key, e.target.value),
+        _inputStyle: inputSt(bad), hasErr: bad, err: bad ? f.min + "–" + f.max : "", valText: "", _valStyle: "",
+      }, ex);
+    };
+    const readRow = (f, v, faint, ex) => Object.assign({}, blank, {
+      label: f.label, isBoolEdit: false, isNumEdit: false, isRead: true, opts: [], numVal: "", min: 0, max: 0, unit: "", onNum: null,
+      _inputStyle: "", hasErr: false, err: "", valText: this.asFmt(f, v), _valStyle: valSt(faint),
+    }, ex);
+    const hintOf = (order, enabled, others, prefix) => (!enabled || isNaN(order)) ? "" : this.asNeighbors(order, others, prefix);
+    const primaryBtn = (ok) => "flex:none; white-space:nowrap; border-radius:4px; padding:8px 16px; font:inherit; font-size:13px; font-weight:600; cursor:" + (ok ? "pointer" : "not-allowed") + "; border:1px solid " + (ok ? t.primary : t.border) + "; background:" + (ok ? t.primary : t.chipBg) + "; color:" + (ok ? t.onPrimary : t.textMute) + ";";
+
+    // 패키지 공통값
+    const pid = selPkgObj && selPkgObj.id !== "p0" ? selPkgObj.id : null;
+    const pEd = !!d && d.scope === "pkg" && d.id === pid;
+    const pCur = pid ? this.asPkgOf(pid) : null;
+    const pkgHosts = pid ? this.INSTANCES.filter(i => i.pkgId === pid && this.asApplies(i)) : [];
+    const otherPkgs = pid ? this.PACKAGES.filter(p => p.id !== "p0" && p.id !== pid).map(p => Object.assign({ name: p.name }, this.asPkgOf(p.id))).filter(x => x.enabled) : [];
+    const pOrder = pEd ? parse(F[2], d.vals.order) : (pCur ? pCur.order : 0);
+    const pEnabled = pEd ? d.vals.enabled : (pCur ? pCur.enabled : false);
+    const pkgAsRows = pid ? F.map(f => {
+      const hint = f.key === "order" ? hintOf(pOrder, pEnabled, otherPkgs, "다른 패키지 — ") : "";
+      const ex = { hasHint: !!hint, hint };
+      return pEd ? editRow(f, d.vals[f.key], ex) : readRow(f, pCur[f.key], false, ex);
+    }) : [];
+    const pParsed = pEd ? F.reduce((o, f) => { o[f.key] = parse(f, d.vals[f.key]); return o; }, {}) : {};
+    const pValid = pEd && F.every(f => f.kind === "bool" || !isNaN(pParsed[f.key]));
+    const pChanges = pEd ? F.filter(f => pParsed[f.key] !== pCur[f.key]) : [];
+    const pCanSave = pValid && pChanges.length > 0;
+    const keep = pEd ? pkgHosts.map(i => {
+      const o = this.asOvOf(i.id);
+      const fs = pChanges.filter(f => o[f.key] != null).map(f => f.label);
+      return fs.length ? { host: i.host, fields: fs.join(" · ") } : null;
+    }).filter(Boolean) : [];
+
+    // 설치본 덮어쓰기
+    const instShow = this.asApplies(selInstObj);
+    const iid = instShow ? selInstObj.id : null;
+    const iEd = !!d && d.scope === "inst" && d.id === iid;
+    const iBase = instShow ? this.asPkgOf(selInstObj.pkgId) : null;
+    const iOv = iid ? this.asOvOf(iid) : {};
+    const iEff = instShow ? this.asEff(selInstObj) : null;
+    const hostOthers = instShow ? this.INSTANCES.filter(i => i.host === selInstObj.host && i.id !== iid && this.asApplies(i))
+      .map(i => Object.assign({ name: (this.pkgOf(i.pkgId) || {}).name }, this.asEff(i))).filter(x => x.enabled) : [];
+    const iOrder = iEd ? (d.sw.order ? parse(F[2], d.vals.order) : iBase.order) : (iEff ? iEff.order : 0);
+    const iEnabled = iEd ? (d.sw.enabled ? d.vals.enabled : iBase.enabled) : (iEff ? iEff.enabled : false);
+    const srcChip = (own) => "display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:4px; font-size:11px; font-weight:600; white-space:nowrap; box-sizing:border-box; " +
+      (own ? "background:" + t.paper + "; color:" + t.primary + "; border:1px solid " + t.primary + ";" : "background:" + t.chipBg + "; color:" + t.chipText + "; border:1px solid transparent;");
+    const swTrack = (on) => "position:relative; display:inline-block; width:30px; height:16px; border-radius:8px; box-sizing:border-box; flex:none; background:" + (on ? t.primary : t.chipBg) + "; border:1px solid " + (on ? t.primary : t.border) + ";";
+    const swKnob = (on) => "position:absolute; top:1px; left:" + (on ? "15px" : "1px") + "; width:12px; height:12px; border-radius:50%; background:" + (on ? t.onPrimary : t.textMute) + ";";
+    const swSet = (k) => this.setState(p => {
+      const dd = p.asDraft, on = !dd.sw[k], vals = Object.assign({}, dd.vals);
+      if (on) { const b = this.asPkgOf(selInstObj.pkgId)[k]; vals[k] = typeof b === "number" ? String(b) : b; }
+      return { asDraft: Object.assign({}, dd, { sw: Object.assign({}, dd.sw, { [k]: on }), vals }) };
+    });
+    const instAsRows = instShow ? F.map(f => {
+      const hint = f.key === "order" ? hintOf(iOrder, iEnabled, hostOthers, "이 호스트 — ") : "";
+      const own = iEd ? !!d.sw[f.key] : iOv[f.key] != null;
+      const ex = {
+        hasHint: !!hint, hint, hasSrc: !iEd, srcLabel: own ? "이 설치본만" : "공통값", _srcStyle: srcChip(own),
+        hasBase: own, baseText: "공통값 " + this.asFmt(f, iBase[f.key]),
+        showSw: iEd, swOn: own, onSw: () => swSet(f.key), _swTrack: swTrack(own), _swKnob: swKnob(own),
+      };
+      if (iEd && own) return editRow(f, d.vals[f.key], ex);
+      return readRow(f, iEd ? iBase[f.key] : iEff[f.key], !own, ex);
+    }) : [];
+    const iParsed = iEd ? F.reduce((o, f) => { o[f.key] = d.sw[f.key] ? parse(f, d.vals[f.key]) : null; return o; }, {}) : {};
+    const iValid = iEd && F.every(f => iParsed[f.key] === null || f.kind === "bool" || !isNaN(iParsed[f.key]));
+    const iChanged = iEd && F.some(f => iParsed[f.key] !== (iOv[f.key] != null ? iOv[f.key] : null));
+    const iCanSave = iValid && iChanged;
+    const ovCount = Object.keys(iOv).filter(k => iOv[k] != null).length;
+
+    return {
+      asWrap: "padding:16px 20px 18px; border-bottom:1px solid " + t.border + "; flex:none;",
+      asHead: "display:flex; align-items:center; gap:9px; min-height:30px; margin:0 0 4px;",
+      asRowPkg: "display:grid; grid-template-columns:minmax(96px,180px) minmax(0,1fr); gap:12px; align-items:start; padding:9px 0; border-bottom:1px solid " + t.borderSoft + ";",
+      asRowInst: "display:grid; grid-template-columns:minmax(96px,180px) minmax(120px,1fr) auto; gap:12px; align-items:start; padding:9px 0; border-bottom:1px solid " + t.borderSoft + ";",
+      asKey: "font-size:12.5px; font-weight:600; color:" + t.textMute + "; line-height:1.4; padding:7px 0; min-width:0; overflow-wrap:break-word;",
+      asValCol: "display:flex; flex-direction:column; gap:4px; min-width:0;",
+      asValLine: "display:flex; align-items:center; gap:8px; min-height:30px; flex-wrap:wrap;",
+      asSeg: "display:flex; gap:6px;",
+      asNumRow: "display:flex; align-items:center; gap:8px; min-width:0;",
+      asUnit: "font-size:12.5px; color:" + t.textMute + ";",
+      asErr: "font-size:11.5px; font-weight:600; color:" + t.errInk + ";",
+      asHint: "font-size:11.5px; color:" + t.textMute + "; line-height:1.5;",
+      asFoot: "display:flex; justify-content:flex-end; gap:8px; padding-top:14px;",
+      asSwBtn: "display:inline-flex; align-items:center; gap:8px; height:30px; padding:0 2px; background:transparent; border:none; font:inherit; font-size:12.5px; font-weight:600; color:" + t.text + "; cursor:pointer; white-space:nowrap;",
+      asCell: "min-width:0; display:flex; flex-direction:column; align-items:center;",
+      asCellSub: "font-size:10.5px; font-weight:600; color:" + t.primary + "; margin-top:2px; white-space:nowrap;",
+      asCancel: () => this.setState({ asDraft: null }),
+
+      pkgAsShow: !!pid,
+      pkgAsScope: "호스트 " + pkgHosts.length + "대",
+      pkgAsCanEdit: !!pid && canAs && !pEd,
+      pkgAsStartEdit: () => this.setState({ asDraft: this.asDraftFor("pkg", pid) }),
+      pkgAsRows, pkgAsEditing: pEd,
+      pkgAsSaveDisabled: !pCanSave, pkgAsSaveStyle: primaryBtn(pCanSave),
+      pkgAsSave: () => pCanSave && this.setState({ asConfirm: true }),
+
+      asConfirmOpen: pEd && !!s.asConfirm,
+      asModalTitle: "font-size:17px; font-weight:600; color:" + t.text + ";",
+      asConfirmLead: pid ? selPkgObj.name + " 를 가진 호스트 " + pkgHosts.length + "대에 곧바로 보냅니다." : "",
+      asConfirmChanges: pChanges.map(f => ({ label: f.label, from: this.asFmt(f, pCur[f.key]), to: this.asFmt(f, pParsed[f.key]) })),
+      asChgBox: "display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid " + t.border + "; border-radius:6px; background:" + t.cardBg + ";",
+      asChgRow: "display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; gap:8px; align-items:center; font-size:13px;",
+      asChgKey: "color:" + t.textMute + "; font-weight:600;",
+      asChgFrom: "color:" + t.textMute + "; font-variant-numeric:tabular-nums;",
+      asChgTo: "color:" + t.text + "; font-weight:700; font-variant-numeric:tabular-nums;",
+      asConfirmKeepShow: keep.length > 0, asConfirmKeep: keep,
+      asKeepBox: "display:flex; flex-direction:column; gap:4px; padding:10px 12px; border-radius:6px; background:" + t.chipBg + ";",
+      asKeepTitle: "font-size:12.5px; font-weight:600; color:" + t.text + ";",
+      asKeepRow: "display:flex; gap:8px; font-size:12.5px; color:" + t.textMute + ";",
+      asKeepHost: "font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace; color:" + t.text + ";",
+      asConfirmClose: () => this.setState({ asConfirm: false }),
+      asGo: primaryBtn(true),
+      asConfirmGo: () => this.setState(p => ({ asPkg: Object.assign({}, p.asPkg, { [pid]: Object.assign({}, pParsed) }), asDraft: null, asConfirm: false })),
+
+      instAsShow: instShow,
+      instAsHasOv: !iEd && ovCount > 0, instAsOvLabel: "이 설치본만 " + ovCount + "칸",
+      instAsCanEdit: instShow && canAs && !iEd,
+      instAsStartEdit: () => this.setState({ asDraft: this.asDraftFor("inst", iid) }),
+      instAsRows, instAsEditing: iEd,
+      instAsSaveDisabled: !iCanSave, instAsSaveStyle: primaryBtn(iCanSave),
+      instAsSave: () => iCanSave && this.setState(p => ({
+        asOv: Object.assign({}, p.asOv, { [iid]: Object.assign({}, iParsed) }), asDraft: null,
+        notice: selInstObj.host + " 의 자동 시작을 저장했습니다.",
+      })),
     };
   }
 
@@ -1015,6 +1369,7 @@ class Component extends DCLogic {
       ["1공장 운영팀", "f1-conv-02", "192.168.10.22:8443", "p0", "2.4.1", "2026-07-02 11:08", "running", "linux", "equipment", "분류 컨베이어 V2-1"],
       // 발견이 닿지 않아 손으로 등록한 설치본 — 가리킬 agent 가 없어 조직을 직접 든다
       ["물류사업부", "hq-ops-01", "10.60.1.7:8443", "p1", "3.1.0", "2026-07-04 09:15", "unknown", "linux", "server", ""],
+      ["델타 물류센터", "dl-ctrl-01", "10.31.7.5:8443", "p3", "1.0.3", "2026-07-02 10:20", "running", "linux", "server", ""],
     ];
     return raw.map((r, i) => ({
       id: "i" + i, org: r[0], host: r[1], addr: r[2], pkgId: r[3], ver: r[4], installed: r[5], status: r[6], os: r[7],
@@ -1319,7 +1674,7 @@ class Component extends DCLogic {
     const gridCols = {
       pkg: "grid-template-columns:minmax(0,1.7fr) 52px minmax(88px,0.9fr) minmax(0,0.6fr) 56px;",
       rel: "grid-template-columns:minmax(0,1fr) 44px 108px 56px;",
-      inst: "grid-template-columns:minmax(0,1.35fr) minmax(0,0.95fr) minmax(0,1fr) 44px 108px;",
+      inst: "grid-template-columns:minmax(0,1.35fr) minmax(0,0.95fr) minmax(0,1fr) 44px 64px 96px;",
     };
     const foundCols = "grid-template-columns:minmax(0,1.7fr) minmax(0,0.7fr) minmax(0,0.7fr);";
     const rowStyle = (cols, sel) => "display:grid; " + cols + " align-items:center; gap:12px; padding:9px 16px; cursor:pointer; border-bottom:1px solid " + t.borderSoft + "; border-left:3px solid " + (sel ? t.rowSelBar : "transparent") + ";" + (sel ? " background:" + t.rowSel + ";" : "");
@@ -1430,6 +1785,7 @@ class Component extends DCLogic {
         // 상태 = 아이콘(2026-09-16 마스터 23) — 실행 · 정지 · 무응답 · 연결 끊김 · 알 수 없음이 서로 다른 도형이고 낱말은 툴팁이 든다
         _statusStyle: "display:inline-flex; align-items:center; justify-content:center; color:" + this.statusColor(i.status, t) + ";",
         _statusIcon: this.icon(this.statusGlyph(i.status), 17),
+        ...this.asListCell(i, t),
         _rowStyle: rowStyle(gridCols.inst, i.id === s.selInst),
         _onClick: () => this.selectInst(i.id),
       };
@@ -1857,6 +2213,7 @@ class Component extends DCLogic {
       manualBtnLabel: s.manualOpen ? "발견 목록으로 돌아가기" : "주소로 직접 등록",
 
 
+      ...this.asVals(t, dark, selPkgObj, selInstObj),
       killOpen: !!s.killOpen,
       closeKill: () => this.setState({ killOpen: false }),
       confirmKill: () => this.setState({ killOpen: false, notice: "강제 종료를 요청했습니다 — 끝나면 상태가 「정지」로 내려옵니다." }),

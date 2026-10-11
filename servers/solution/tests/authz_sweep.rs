@@ -272,6 +272,11 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
         "/sw-instances/{id}/restart-option",
         Tier::Administrator,
     ),
+    // The start options change what runs in the field after a boot, as the restart option
+    // does: the same rung, for one install's overrides and for the package-wide value alike
+    // (the latter sits on the package, but it is not a catalog operation).
+    ("PUT", "/sw-instances/{id}/autostart", Tier::Administrator),
+    ("PUT", "/sw-packages/{id}/autostart", Tier::Administrator),
     ("POST", "/sw-instances/{id}/install", Tier::Administrator),
     // Only force-stop sits a rung higher: `require_force_stop` narrows it to
     // Developer. A graceful operation asks for a safety verdict and honors a
@@ -538,6 +543,10 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         ("PUT", "/sw-instances/{id}/restart-option") => {
             Some(json!({ "restart_policy": "on_failure" }))
         }
+        ("PUT", "/sw-instances/{id}/autostart") => Some(json!({ "enabled": true })),
+        ("PUT", "/sw-packages/{id}/autostart") => Some(json!({
+            "enabled": true, "start_delay_secs": 0, "start_order": 0, "after_agent_restart": false
+        })),
         ("POST", "/sw-instances/{id}/install") => {
             Some(json!({ "package_id": uuid::Uuid::nil(), "version": "0.0.0" }))
         }

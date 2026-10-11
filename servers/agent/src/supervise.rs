@@ -91,6 +91,13 @@ pub struct ManagedEntry {
     /// which changes and is shared by every install on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sw_instance_id: Option<String>,
+    /// Whether and how the agent starts it without being told to: Solution's option, sent with
+    /// `Configure`. Off when absent.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::autostart::AutostartOptions::is_off"
+    )]
+    pub autostart: crate::autostart::AutostartOptions,
 }
 
 /// The variable a managed program reads its install's ledger id from.
@@ -503,7 +510,7 @@ impl Supervisor {
     }
 
     /// Sets what Solution owns about a program — its restart option, its install's ledger id,
-    /// each only when given — and writes the ledger. The id reaches the program at its next
+    /// its start options, each only when given — and writes the ledger. The id reaches the program at its next
     /// start.
     ///
     /// # Errors
@@ -515,20 +522,24 @@ impl Supervisor {
         package_name: &str,
         restart: Option<RestartPolicy>,
         sw_instance_id: Option<&str>,
+        autostart: Option<crate::autostart::AutostartOptions>,
     ) -> Result<(), SuperviseError> {
         let mut entry = self
             .registry()
             .get(package_name)
             .cloned()
             .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
-        let before = (entry.restart, entry.sw_instance_id.clone());
+        let before = (entry.restart, entry.sw_instance_id.clone(), entry.autostart);
         if let Some(restart) = restart {
             entry.restart = restart;
         }
         if let Some(id) = sw_instance_id {
             entry.sw_instance_id = Some(id.to_owned());
         }
-        if (entry.restart, entry.sw_instance_id.clone()) == before {
+        if let Some(autostart) = autostart {
+            entry.autostart = autostart;
+        }
+        if (entry.restart, entry.sw_instance_id.clone(), entry.autostart) == before {
             return Ok(());
         }
         if let Err(e) = self.register(entry) {
@@ -935,6 +946,7 @@ mod tests {
             respawn_exit_codes: Vec::new(),
             memory_protected: false,
             sw_instance_id: None,
+            autostart: crate::autostart::AutostartOptions::default(),
         }
     }
 

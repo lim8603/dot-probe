@@ -54,6 +54,8 @@
 
 #![deny(missing_docs)]
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod boot;
 pub mod error;
 pub mod stub;
 pub mod types;

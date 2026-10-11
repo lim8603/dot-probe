@@ -135,6 +135,40 @@ export interface components {
             /** Format: uuid */
             user_id?: string | null;
         };
+        /** @description One install's overrides; an absent or null field follows the package value. */
+        AutostartOverride: {
+            /** @description Overrides [`AutostartValues::after_agent_restart`]. */
+            after_agent_restart?: boolean | null;
+            /** @description Overrides [`AutostartValues::enabled`]. */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Overrides [`AutostartValues::start_delay_secs`].
+             */
+            start_delay_secs?: number | null;
+            /**
+             * Format: int32
+             * @description Overrides [`AutostartValues::start_order`].
+             */
+            start_order?: number | null;
+        };
+        /** @description The four start options of a managed program. */
+        AutostartValues: {
+            /** @description After the agent restarts within one boot, start the program when it is not running. */
+            after_agent_restart: boolean;
+            /** @description Start the program once after each host boot. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Seconds to wait, once the program's turn has come, before starting it. 0 to 3600.
+             */
+            start_delay_secs: number;
+            /**
+             * Format: int32
+             * @description Ascending; the same number starts together. 0 to 9999.
+             */
+            start_order: number;
+        };
         /**
          * @description `POST /equipments/batch` — `count` units of one type, named
          *     `prefix + number`. Names are unique per site by convention, so a taken
@@ -820,6 +854,18 @@ export interface components {
             source_format: string;
             /** Format: int64 */
             source_size_bytes: number;
+        };
+        /**
+         * @description One install's start options as the screen shows them: where they come from and what the
+         *     agent gets.
+         */
+        InstallAutostart: {
+            /** @description What the host agent gets: each override where set, the package value otherwise. */
+            effective: components["schemas"]["AutostartValues"];
+            /** @description This install's overrides. */
+            overrides: components["schemas"]["AutostartOverride"];
+            /** @description The package-wide value. */
+            package: components["schemas"]["AutostartValues"];
         };
         /**
          * @description What the screen picks: a family and a version. The OS is not picked.

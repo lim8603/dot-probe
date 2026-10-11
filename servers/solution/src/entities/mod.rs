@@ -32,6 +32,7 @@ pub mod settings;
 pub mod simulation_jobs;
 pub mod solution_overrides;
 pub mod solutions;
+pub mod sw_autostart;
 pub mod sw_instances;
 pub mod sw_operations;
 pub mod sw_packages;

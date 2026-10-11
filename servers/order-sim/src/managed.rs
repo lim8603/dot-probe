@@ -295,6 +295,8 @@ mod tests {
                 disk_total_bytes: 500_000_000_000,
                 disk_free_bytes: 200_000_000_000,
                 host_uptime_secs: 3600,
+                swap_in_use_percent: None,
+                memory_pressure_percent: None,
             }))
             .await
             .unwrap()
