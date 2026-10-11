@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #285 | 2026-10-11 | Pulse merge 둘(관제 자기 주행 · 충전 레이아웃 · 장치 재요청 · `SAFETY_LOOP_STOPPED` Critical) · **충전 주기 실패 대기 · 보고 전 충전량 = 모름**(ADR-085 §#285) · **ADR-090 · 091 초안** · TASK-209 S1 · S2 방식 조사 · **TASK-208 Done**(R5 e2e) · 게이트 = 잠정 WSL 기본 · 현장 서버 = Windows | §#285 하베스트 이관분 | session_2026-10-11_004.md |
 | #284 | 2026-10-11 | **TASK-208 S4 콘솔 · S5 문서**(0102 목록 행 · 카드 편집 · 저장 확인) · REQ-059 → 리뷰 002 여섯 고침 · Pulse merge `e89c89ea`(호스트 메모리 알람) · **TASK-206 · 207 현장 질문 18 마감** · ADR-079 Am.10(경고 = 해제 증거) · 알람 점검 → TASK-209 · BMS 요구사항 문서 | §#284 하베스트 이관분 | session_2026-10-11_003.md |
 | #282 | 2026-10-11 | 파일 · 메모리 정리 · 리뷰 001 R1(직접 충전 적합 = 장착 신고) · **TASK-195 P9b**(에이전트 systemd 유닛 · `KillMode=process`) · P9c = 주체마다(하위 축 칸) · **TASK-208 자동 시작 S1 – S3**(ADR-048 Am.8 · 멀티 OS 부팅 식별 · Solution 공통값 + 덮어쓰기) · 디자인 회신 38 반입 · Windows DB 스위트 느림 실측 | §#282 하베스트 이관분 | session_2026-10-11_001.md |
 | #281 | 2026-10-10 | **관제 충전 몫**(ADR-085 §#281 — `charge_stopped` 뒤 대기 · 다른 충전기 먼저 · `moved_off` + `robot_pulled_off_charger` · `charge_contactor` 거름 + `robot_charge_held_unfit` · 충전 PIO 매체 거름) | §#281 하베스트 이관분 | session_2026-10-10_008.md |
@@ -5853,6 +5854,37 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 
 **📨 Pulse 에 전할 말 (#279)** — 〔#280 Master 가 Pulse 에 전함〕 ① merge 받음 `f3ff178a`(develop `014b4389`) · 리뷰 = REQ-056(`86e23e3d..f3ff178a` · 렌즈 ① – ⑤ 마감판 그대로 + 메인 ⑥ – ⑨) ② ADR-085 §#278 보강(V1 · V2 · 시드는 마이그레이션이라 그대로) · `StageAction::ChargeDisconnect` 문서에 V1 갈래(전원 요청 전 · 출력을 기다리지 않음 · 놓아줄 때까지 도킹 자리) ③ TASK-195 P9 = 메인 몫으로 등재(에이전트 OOM 보호) — 구현 뒤 RT PC 확인 드릴을 부탁 ④ 관제 상태 프레임이 `payload_aboard`(관제 기억) · `load`(로봇 센서)를 싣고 콘솔이 짐 기억 · 사람의 확인을 보인다 · 작업양식에 `starts_with_drop` ⑤ RT PC 상태(데이터 계층 멈춤 · `/etc/sudoers.d/probe-rt-measure` · `/usr/local/lib/probe-rt/` · `~/rt-cert/`) 기록함.
 
+## #285 하베스트 이관분
+
+> #285 때 `project_state.md` 에서 옮긴 원문(R1 — 최근 3 세션만 본문).
+
+### 상태 칸 — #284
+
+| 상태 | **Green — #284(2026-10-11)**: TASK-208 S4 콘솔(마이그레이션 0102 · 목록 행 값 · 카드 편집 토글 · 저장 확인 · `504d583f` · `cb3aee48`) · S5 문서 · REQ-059 → 리뷰 002 여섯 모두 실결함 · 고침(`c98de403` · `19159892` · `984b2672` · `62db8da4` · 변이 여섯 잡힘) · Pulse merge `e89c89ea`(`62c6babd` 까지 · 호스트 메모리 알람) · TASK-206 · 207 현장 질문 18 마감 · ADR-079 Am.10(경고 = 해제 증거와 함께) · TASK-209 등재 · BMS 요구사항(`docs/hardwares/bms_requirements.md`). 게이트 = 머지 뒤 Windows(clippy 둘 · 워크스페이스 3,650 실패 0) · 리뷰 수정분은 범위 게이트만 — 전체 · WSL · R5 e2e 는 다음 세션(Pulse 드릴 뒤) / #282 = [state_archive.md](state_archive.md) §#284 하베스트 이관분 |
+
+### 한 줄 상태 — #284
+
+**Build Phase — #284(2026-10-11): TASK-208 S1 – S5 Done(남음 = R5 e2e) · 리뷰 002 처리 · TASK-206 · 207 질문 마감(다음 = S0 ADR 초안) · ADR-079 Am.10 · TASK-209 등재 · BMS 요구사항. 다음 세션 = Pulse 「드릴 끝」 뒤 전체 게이트 + R5 e2e + WSL.**
+
+### 현재 작업 스트림 — #281
+
+- **#281** — 브리핑(리뷰 004 = Pulse 몫 · #280 전할 말 전달 미확인) → Master 「충전 몫으로 가자」 → 조사(멈춘 충전을 곧바로 다시 보냄 · 끌려감 알람 없음 · 컨택터 없는 로봇이 충전기를 붙듦 · 〔곁가지〕 충전에 PIO 매체 거름 없음) → 권고 → Master 「권고대로」 → 관제 충전 몫(ADR-085 §#281 · 변이 9 / 9 · 게이트). 상세 = session_2026-10-10_008.md.
+
+### 활성 Task 표 — TASK-208 행
+
+| **TASK-208** | **에이전트 관리 프로그램 자동 시작 (ADR-048 Am.8)** | Forge + Lux + Sage | **In Progress (#284) — S1 – S5 Done · 리뷰 002 처리** | 2026-10-11 (#284) | 남음 = R5 e2e(패키지 저장 실패 알림) · 리뷰 수정 뒤 Windows 전체 · WSL 게이트 — Pulse 「드릴 끝」 뒤 한 번에. 근거 = [TASK-208.md](../04_implementation/tasks/TASK-208.md) |
+
+### 다음 시작점 — #284
+
+**▶ 다음 (#284 · 2026-10-11)** — ⓪ **Pulse 「드릴 끝」 확인** — Pulse 가 로컬 스택(8080 · 8081 · 21061 · 1883 · 8443)과 개발 DB `probe_solution` 으로 관제 경유 드릴 중. 끝나기 전에는 스택을 띄우지 않고 개발 DB 마이그레이션을 건드리지 않는다 ① 리뷰 수정 뒤 **Windows 전체 게이트**(gates.py + 워크스페이스) + **R5 e2e**(`probe_solution_e2e_main` 에 `solution-serve-test`) + **WSL 게이트**(`boot.rs` · 에이전트 자동 시작이 리눅스 경로를 만짐) — 한 번에 ② TASK-206 · 207 **S0 ADR 초안**(질문 18 답 = 각 Task 문서 §4) ③ TASK-209 S1 – S4(관제 몫) ④ Windows DB 스위트 느림 · TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1(마이그레이션 = **0103**). 공용 `probe_solution_test` · 개발 DB 에는 0102 가 아직 없다(Pulse 는 develop 을 받은 뒤 쓴다고 회신). **게이트** = Windows + WSL · CI = 11/1 정기.
+
+### Pulse 에 전할 말 (#284) — 〔#285 전달됨 · Pulse #286 회신 = 커밋 다섯 · §5〕
+
+**📨 Pulse 에 전할 말 (#284)** — ① merge 받음 `e89c89ea`(develop · `62c6babd` 까지 — 메시지에는 `e0b2c9f8` 로 적혔다) ② 에이전트 자동 시작 동작(리뷰 002 R1 · R2 · R3 · R6 · `c98de403` · `19159892`): 차례가 오면 설정을 다시 읽어 지연 중 끈 것은 띄우지 않음 · 이미 돌고 있는 것도 다음 순서가 준비를 기다림 · 부팅 기록을 읽지 못하면 에이전트 재시작으로 봄 · Windows 두 하이브 ③ **`device_task.rs` 는 읽기 실패 한 번에 연결을 끊고 1 s 뒤 다시 붙는다 → 통신 끊김 알람(로봇 멈춤)** — Master 현장 관행 = 깨진 프레임은 3 번 재요청 · 권고 = `Protocol` · `Timeout` 은 같은 주기 안에서 재요청, `Transport` · `NotConnected` 는 재연결(TASK-206.md §4) ④ ADR-079 Am.10 · TASK-209 S5 = `PIO_TIMEOUT` 이벤트로 · `SAFETY_LOOP_STOPPED` 등급 ⑤ TASK-206 · 207 답(모델 설정 `[self_test]` · 안전 장치 자체 시험 결과 칸 · 제자리 회전 위치 찾기 · 도킹 중 재기동 · 로봇 로컬 저장 = 설치 루트 밖 · 부품 키 · 해시 사슬) = S0 의 재료 ⑥ `HOST_MEMORY_*` 콘솔 번역 = B20 에 더함 ⑦ BMS 요구사항 문서(`docs/hardwares/bms_requirements.md`). 상세 = session_2026-10-11_003.md.
+
+### AI 핸드오프 메모 — #274
+
+- **#274 (2026-10-10)** — 코드 `dd9ba967` · `8886dbf9` · `4ddd72f7` · `f40757d7` · `0514d62d` · `b620f337` · `299f75d7` · 기록 `7ea589bf` · `6ebaed62` · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · CI 11/1 정기). 다음 = TASK-203 S2 나머지(`RobotSnapshot::not_ready()` 에 사유로) · Pulse 통합본은 Master 가 전달.
 ## #284 하베스트 이관분
 
 > #284 때 `project_state.md` 에서 옮긴 원문(R1 — 최근 3 세션만 본문).
