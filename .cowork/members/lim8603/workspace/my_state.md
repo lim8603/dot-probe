@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-11 (#285) |
-| 참조 세션 로그 | session_2026-10-11_004.md (#285) · session_2026-10-11_003.md (#284) · session_2026-10-11_001.md (#282) · Pulse = #283 · #286 |
+| 마지막 갱신일 | 2026-10-11 (#287) |
+| 참조 세션 로그 | session_2026-10-11_006.md (#287) · session_2026-10-11_004.md (#285) · session_2026-10-11_003.md (#284) · Pulse = #283 · #286 |
 
 ---
 
@@ -53,7 +53,7 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#285 마감)** — ① Windows DB 스위트 느림 원인 조사(새 세션 · Master) → 게이트 규칙 결정(지금 잠정) ② ADR-090 · 091 Pulse 검토 → 승인 ③ TASK-209 S1 – S4. 상세 = project_state §다음 시작점.
+- **다음 세션(#287 마감)** — ① ADR-090 · 091 Pulse 검토 → 승인 ② TASK-209 S1 – S4 ③ REQ-061 회신 처리 · 로봇 `bundle_fetch` = Pulse(전할 말 ⑧). 게이트 = WSL 전체 + Windows 서버 게이트(확정). 상세 = project_state §다음 시작점.
 - 디자인 회신 대기 = **없음** — 구현 몫 = 31 · 32 · 33 · 36 · 37 · 🧭 열셋 · 🧭 가상 주문(38 은 #284 구현 · TASK-209 S4 때 알람 띠 · 타임라인 디자인 확인 한 번).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
@@ -66,7 +66,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-11_006.md](session_logs/session_2026-10-11_006.md) (#287) — Windows DB 느림 원인 확정 · 시험 격리 · 게이트 규칙 확정 · ADR-092 Accepted · 구현(`probe-net` · gRPC 커넥터 · `agent_client` · 재동기화 동시) · 리뷰 003 · 004 처리 · REQ-060 · 061
 - [session_2026-10-11_004.md](session_logs/session_2026-10-11_004.md) (#285) — Pulse merge 둘 · 충전 주기 실패 대기 · 보고 전 충전량 · ADR-090 · 091 초안 · TASK-209 방식 조사 · TASK-208 Done · 게이트 잠정 WSL 기본 · 현장 서버 = Windows
 - [session_2026-10-11_003.md](session_logs/session_2026-10-11_003.md) (#284) — TASK-208 S4 · S5 · REQ-059 → 리뷰 002 여섯 고침 · Pulse merge `e89c89ea` · TASK-206 · 207 현장 질문 18 · ADR-079 Am.10 · TASK-209 · BMS 요구사항
-- [session_2026-10-11_001.md](session_logs/session_2026-10-11_001.md) (#282) — 파일 · 메모리 정리 · 리뷰 001 R1 · Pulse merge `704ae5ed` · TASK-195 P9b 유닛 · P9c = 주체마다 · TASK-208 자동 시작 S1 – S3 · 디자인 회신 38 반입 · 게이트 두 OS · Windows DB 스위트 느림 실측
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
