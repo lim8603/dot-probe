@@ -2482,6 +2482,15 @@ impl FleetCore {
         self.world.as_ref()?.layout()
     }
 
+    /// The current world's layout, as a dispatch names it.
+    fn layout_ref(&self) -> Option<probe_fleet_interface::LayoutRef> {
+        self.layout()
+            .map(|layout| probe_fleet_interface::LayoutRef {
+                map: layout.map.clone(),
+                hash: layout.hash.clone(),
+            })
+    }
+
     /// The layout bundle of the world reserved to replace the current one.
     #[must_use]
     pub fn reserved_layout(&self) -> Option<&BundleRef> {
@@ -6873,6 +6882,8 @@ impl FleetCore {
                 .collect()
         });
         spec.route.clone_from(&plan.waypoints);
+        // A robot refuses a route without the layout it was planned on. See ADR-087.
+        spec.layout = self.layout_ref();
         spec.parameters
             .insert("route".to_string(), serde_json::json!(plan.waypoints));
         spec.parameters
@@ -9001,14 +9012,7 @@ impl FleetCore {
                     // The layout the dispatch is planned on, also for a task that
                     // does not drive: a robot with another switched on refuses it.
                     // See ADR-087.
-                    spec.layout =
-                        self.world
-                            .as_ref()
-                            .and_then(WorldContext::layout)
-                            .map(|layout| probe_fleet_interface::LayoutRef {
-                                map: layout.map.clone(),
-                                hash: layout.hash.clone(),
-                            });
+                    spec.layout = self.layout_ref();
                     Ok(spec)
                 });
             }
@@ -17368,6 +17372,43 @@ mod tests {
         let pick = task_spec(&core, 1);
         assert!(pick.route.is_empty(), "not planned yet");
         assert_eq!(pick.layout, drive.layout);
+    }
+
+    /// The fleet's own drives, to a charger and to a park node, name the layout
+    /// their route was planned on as a mission's do: a robot refuses a route with
+    /// none. See ADR-087.
+    #[test]
+    fn the_fleets_own_drives_name_the_layout_of_their_route() {
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(
+            WorldContext::with_ports(graph, zones, &[equipment_port(ProtocolExecutor::Robot)])
+                .with_protocols(vec![pinned("p-1")])
+                .on_map("F1"),
+        );
+        let mut core = core
+            .with_charger(Box::new(StubCharger::new("EQ-1", (21.0, 0.0), 7_000.0)))
+            .with_energy_policy(0.3, 0.9);
+        let layout = core.layout_ref();
+        assert!(layout.is_some(), "the world has a layout");
+
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[fitted_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        let to_charger = &d.dispatches[0].spec;
+        assert_eq!(to_charger.task_type, "navigate");
+        assert!(!to_charger.route.is_empty(), "planned");
+        assert_eq!(to_charger.layout, layout, "to the charger");
+
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(WorldContext::new(graph, zones).on_map("F1"));
+        let layout = core.layout_ref();
+        let (graph, zones) = world_without_a("M");
+        core.reserve_world(parts_of(graph, zones));
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        let park = &d.dispatches[0].spec;
+        assert!(!park.route.is_empty(), "planned");
+        assert_eq!(park.layout, layout, "to a park node");
     }
 
     /// A failure report that lands again while its mission is held says nothing
