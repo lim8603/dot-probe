@@ -94,6 +94,13 @@ message HostHealth {
   uint64 disk_total_bytes = 5;
   uint64 disk_free_bytes = 6;
   uint64 host_uptime_secs = 7;
+  // Share of swap in use, 0 to 100. Absent when the host has no swap.
+  optional double swap_in_use_percent = 8;
+  // Share of the last 10 s in which some task waited for memory (Linux PSI `some avg10`),
+  // 0 to 100. It rises before the kernel kills anything: the early sign of a host running
+  // short, and the cue to shed load. Absent where the platform does not measure it, and
+  // from an agent too old to send it; absent is "not known", never 0.
+  optional double memory_pressure_percent = 9;
 }
 
 message HostHealthAck {

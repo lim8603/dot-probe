@@ -74,6 +74,8 @@ fn host_to_peer(host: &HostIndicators, request_id: String) -> mpb::HostHealth {
         disk_total_bytes: host.disk_total_bytes,
         disk_free_bytes: host.disk_free_bytes,
         host_uptime_secs: host.host_uptime_secs,
+        swap_in_use_percent: host.swap_in_use_ratio.map(|r| r * 100.0),
+        memory_pressure_percent: host.memory_pressure.map(|r| r * 100.0),
     }
 }
 
@@ -267,6 +269,22 @@ mod tests {
         assert_eq!(frame.swap_in_use_ratio, Some(0.25));
         assert_eq!(frame.memory_pressure, Some(0.4));
         assert_eq!(host_to_proto(&usable()).memory_pressure, None);
+    }
+
+    #[test]
+    fn swap_and_memory_pressure_go_downward_in_percent_and_stay_absent_when_unknown() {
+        // A managed program sheds load on these itself, so it gets them as the upper axis does.
+        let host = HostIndicators {
+            swap_in_use_ratio: Some(0.25),
+            memory_pressure: Some(0.4),
+            ..usable()
+        };
+        let peer = host_to_peer(&host, "r".into());
+        assert!((peer.swap_in_use_percent.expect("swap") - 25.0).abs() < 1e-9);
+        assert!((peer.memory_pressure_percent.expect("pressure") - 40.0).abs() < 1e-9);
+        let unknown = host_to_peer(&usable(), "r".into());
+        assert_eq!(unknown.swap_in_use_percent, None);
+        assert_eq!(unknown.memory_pressure_percent, None);
     }
 
     #[test]
