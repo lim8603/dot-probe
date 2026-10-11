@@ -774,10 +774,18 @@ systemctl daemon-reload && systemctl enable --now probe-agent
   호스트 종료 때는 남은 프로그램이 SIGTERM 을 받아 자기 정지 순서를 밟는다. 주행 서버까지 내리려면 콘솔에서 정지한다.
 - **자동 시작 (ADR-048 Am.8)** — 에이전트는 원장(`managed.json`)의 프로그램마다 기록된 설정대로만 띄운다: 호스트가
   부팅하면 자동 시작이 켜진 것을 순서 오름차순으로(같은 번호는 함께 · 각자 지연 뒤 · 앞 번호가 준비되거나 1 분이 지나면 다음),
-  같은 부팅 안에서 에이전트만 다시 뜨면 「에이전트 재시작 뒤 자동 시작」이 켜졌고 프로세스 목록에 없는 것만. 값은 Solution 이
-  패키지 공통값 + 설치본 덮어쓰기로 정해 보낸다(`PUT /api/v1/sw-packages/{id}/autostart` · `PUT /api/v1/sw-instances/{id}/autostart`).
-  부팅 식별은 OS 의 부팅 단위 값(리눅스 `boot_id` · macOS `kern.bootsessionuuid` · Windows 휘발성 레지스트리 키)이고, 데이터
-  폴더에 `agent-<해시>.boot-id` 로 남는다. 드릴 = `deploy/drills/agent_autostart.sh`(root · 부팅 · 에이전트 재시작 둘 · 두 번째 부팅).
+  같은 부팅 안에서 에이전트만 다시 뜨면 「에이전트 재시작 뒤 자동 시작」이 켜졌고 프로세스 목록에 없는 것만. 차례가 오면
+  그때의 설정을 다시 읽는다(지연 중에 끈 프로그램은 띄우지 않는다). 이미 돌고 있는 프로그램은 다시 띄우지 않지만, 다음 번호는
+  그것이 준비되기를 똑같이 기다린다.
+  - 값은 Solution 이 패키지 공통값 + 설치본 덮어쓰기로 정해 보낸다 — 콘솔 = 소프트웨어 화면의 패키지 · 설치본 카드
+    「자동 시작」(편집 = Administrator 이상) · API = `PUT /api/v1/sw-packages/{id}/autostart` ·
+    `PUT /api/v1/sw-instances/{id}/autostart`. 보내기는 호스트마다 5 초 안에 끝나지 않으면 그만두고, 닿지 않은 에이전트는 다음
+    보고 때 받는다(저장은 기다리지 않는다).
+  - 부팅 식별은 OS 의 부팅 단위 값(리눅스 `boot_id` · macOS `kern.bootsessionuuid` · Windows 휘발성 레지스트리 키)이고,
+    리눅스 · macOS 는 데이터 폴더에 `agent-<해시>.boot-id` 로 남는다. 그 기록을 읽지 못하면 새 부팅이 아니라 에이전트 재시작으로
+    본다(사람이 멈춘 프로그램을 되살리지 않는 쪽). Windows 키는 서비스면 `HKLM`, 관리자가 아닌 실행이면 `HKCU` 의
+    `SOFTWARE\Probe\Boot\agent-<해시>` — 두 곳 중 어디에 있어도 같은 부팅이다.
+  - 드릴 = `deploy/drills/agent_autostart.sh`(root · 부팅 · 에이전트 재시작 둘 · 두 번째 부팅).
 - 검증 드릴 = `deploy/drills/agent_unit.sh`(root · 실제 systemd · 600 MB 상한 · 유닛은 `/run` 에만 두고 끝나면 지운다).
   인자 셋째에 `oompolicy` · `killmode` 를 주면 그 줄을 뺀 유닛이 해당 확인에서 실패하는지 본다.
 

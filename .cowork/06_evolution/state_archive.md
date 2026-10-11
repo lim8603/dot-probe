@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #284 | 2026-10-11 | **TASK-208 S4 콘솔 · S5 문서**(0102 목록 행 · 카드 편집 · 저장 확인) · REQ-059 → 리뷰 002 여섯 고침 · Pulse merge `e89c89ea`(호스트 메모리 알람) · **TASK-206 · 207 현장 질문 18 마감** · ADR-079 Am.10(경고 = 해제 증거) · 알람 점검 → TASK-209 · BMS 요구사항 문서 | §#284 하베스트 이관분 | session_2026-10-11_003.md |
 | #282 | 2026-10-11 | 파일 · 메모리 정리 · 리뷰 001 R1(직접 충전 적합 = 장착 신고) · **TASK-195 P9b**(에이전트 systemd 유닛 · `KillMode=process`) · P9c = 주체마다(하위 축 칸) · **TASK-208 자동 시작 S1 – S3**(ADR-048 Am.8 · 멀티 OS 부팅 식별 · Solution 공통값 + 덮어쓰기) · 디자인 회신 38 반입 · Windows DB 스위트 느림 실측 | §#282 하베스트 이관분 | session_2026-10-11_001.md |
 | #281 | 2026-10-10 | **관제 충전 몫**(ADR-085 §#281 — `charge_stopped` 뒤 대기 · 다른 충전기 먼저 · `moved_off` + `robot_pulled_off_charger` · `charge_contactor` 거름 + `robot_charge_held_unfit` · 충전 PIO 매체 거름) | §#281 하베스트 이관분 | session_2026-10-10_008.md |
 | #280 | 2026-10-10 | 리뷰 003 메인 R2 · R5 · R6 · Pulse merge `1db43199` · REQ-057 · 리뷰 004 반입(Pulse 몫만) · **TASK-195 P9a**(`memory_protected` · ADR-048 Am.7 · WSL OOM 드릴 · `OOMPolicy=stop` 발견) · P9c 에이전트 보고(스왑 · PSI) · **WSL 리눅스 게이트**(정리 · 클론 · `*_wsl_test` · 12 분) · `dev_environment_guide.md` 정리 | §#280 하베스트 이관분 | session_2026-10-10_007.md |
@@ -5851,6 +5852,34 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 **▶ 다음 (#280 · 2026-10-10)** — ① **리뷰**: `review_2026-10-10_003` 처리 끝(메인 R2 · R5 · R6 `5df361ba` · `1a63538c` · Pulse R1 · R3 · R4 merge `1db43199`) · **열린 요청 = REQ-057**(Pulse 스크립트 렌즈 ① – ⑤ + 메인 ⑥ – ⑧) — 보고서가 오면 판정 · 처리. **Pulse 다음** = 고친 `certify.sh` 로 인증 재실행(약 50 분 · RT PC 조용히) · P8 주행 부하는 관제 드릴과 함께 · 메인 P9 뒤 RT PC 확인 드릴. RT PC = 체크아웃 `7dc2cfd0` · root 사본 = `431ae3b7` 과 같음(재설치 불필요) · 데이터 계층 멈춤 · 시험 잔여물 `~/r3test-1010/` · `~/rt-cert/2026-10-10-r1-check/` ② **관제 충전 몫**(Pulse #276 요청): 관제가 `charge_stopped` 를 충전 주기의 끝으로 읽기 · 끌려감 전용 `HandshakeCause` + 관제 알람 · 충전 컨택터 없는 로봇을 직접 충전기에 보내지 않기 ③ **TASK-195 P9** ◐ #280 — P9a(`memory_protected` · ADR-048 Am.7) · P9c 에이전트 보고 Done(WSL 드릴) · 남음 = P9b 에이전트 유닛(`OOMPolicy=continue` 필수 — 드릴 발견 · TASK-193 R9 와 함께) · P9c Solution 판정 · 경고 · 화면(결정 필요) · Pulse RT PC 확인 드릴 ④ **TASK-206 · 207 계획**(부팅 자가 검증 — 현장 물리 절차는 Master 에게 묻기 · 로봇 누적 데이터) → 뒤 = TASK-203 시계 문턱 관제 옵션 · ②-b 편집기 동작 칸 · 도움말(B105) · ADR-089 D6 앞부분 · D5 관제 쪽(로봇과 같은 `probe_robot::LegTuning::holds_heading` · 모델 `[drive] kinematics` · 이재 면 · `depart_rad`) · TASK-202 S4 이후 · TASK-201 S1(Solution 마이그레이션 **0101**) · ADR-085 D11 관제 중계 계약. TASK-205 남음 = 짐 기억 원장 행 보존 정리(이월 — 주문 보존 정리와 함께). **게이트** = Windows 만(RT PC = Pulse · 데이터 계층 컨테이너 멈춤) · CI = 11/1 정기.
 
 **📨 Pulse 에 전할 말 (#279)** — 〔#280 Master 가 Pulse 에 전함〕 ① merge 받음 `f3ff178a`(develop `014b4389`) · 리뷰 = REQ-056(`86e23e3d..f3ff178a` · 렌즈 ① – ⑤ 마감판 그대로 + 메인 ⑥ – ⑨) ② ADR-085 §#278 보강(V1 · V2 · 시드는 마이그레이션이라 그대로) · `StageAction::ChargeDisconnect` 문서에 V1 갈래(전원 요청 전 · 출력을 기다리지 않음 · 놓아줄 때까지 도킹 자리) ③ TASK-195 P9 = 메인 몫으로 등재(에이전트 OOM 보호) — 구현 뒤 RT PC 확인 드릴을 부탁 ④ 관제 상태 프레임이 `payload_aboard`(관제 기억) · `load`(로봇 센서)를 싣고 콘솔이 짐 기억 · 사람의 확인을 보인다 · 작업양식에 `starts_with_drop` ⑤ RT PC 상태(데이터 계층 멈춤 · `/etc/sudoers.d/probe-rt-measure` · `/usr/local/lib/probe-rt/` · `~/rt-cert/`) 기록함.
+
+## #284 하베스트 이관분
+
+> #284 때 `project_state.md` 에서 옮긴 원문(R1 — 최근 3 세션만 본문).
+
+### 상태 칸 — #282
+
+| 상태 | **Green — #282(2026-10-11)**: 파일 · 메모리 정리(`target/` 67.5 GiB · 메모리 인덱스) · 리뷰 2026-10-11 001(REQ-058) 메인 R1 `25b0fc95` · Pulse R2 · R3 merge `704ae5ed` · **TASK-195 P9b** 에이전트 유닛(`132d4ce4` · 〔발견〕 `KillMode=process`) · P9c = 가져간 주체마다(하위 축 칸 `a987ab23`) · **TASK-208 자동 시작 S1 – S3**(`663ddcc4` · `b1da5ec7` · ADR-048 Am.8 · 멀티 OS 부팅 식별) · 디자인 회신 38 반입 `ffd581e0`. 게이트 = Windows(gates.py 9 전부 · Solution 525 · 관제 835 · 에이전트 185 · vitest 450 · 워크스페이스 3639) + WSL(같은 9 · 워크스페이스 3649) 실패 0 · 공용 시험 DB 0101 적용 / #280 · #281 = [state_archive.md](state_archive.md) §#282 하베스트 이관분 |
+
+### 한 줄 상태 — #282
+
+**Build Phase — #282(2026-10-11): TASK-208 자동 시작 S1 – S3 Done(에이전트 · 계약 · Solution — 기록된 대로만 · 패키지 공통값 + 설치본 덮어쓰기 · 부팅마다 한 번 · 멀티 OS) · TASK-195 P9b 유닛 Done · P9c = 주체마다. 다음 = TASK-208 S4 콘솔(디자인 38 반입) · Windows DB 스위트 느림 원인 · TASK-206 · 207 계획.**
+
+### 현재 작업 스트림 — #280
+
+- **#280** — 브리핑 → Pulse 전할 말 전달 확인 · 미처리 리뷰 없음 → 리뷰 003 반입 → 메인 R2(원장 순서 · 실 루프 · 같은 drain 재현) · R5(409 `reason_code` · Solution 거절 관례) · R6(팝업 재열기 · 〔작성 중 발견〕 e2e 첫 초안이 변이에도 통과) → Pulse merge `1db43199` → REQ-057 → P9 분할(Master 「그렇게 가자」) · 〔정정〕 WSL 을 놓쳤다가 Master 지적 → P9a · P9c(WSL 드릴 · `OOMPolicy` 발견) → WSL 정리(≈ 6.7 GB · `redis-server`) · 클론 · 게이트 · Node 24 → 가이드 정리 → 리뷰 004 반입(Pulse 몫만 · 〔실수 두 번째〕 REQ 기준점 칸). 상세 = session_2026-10-10_007.md.
+
+### 다음 시작점 — #282
+
+**▶ 다음 (#282 · 2026-10-11)** — ① **TASK-208 S4 콘솔**(회신 38 · 📥 「구현이 더 세울 것」부터 — 목록 행 유효값 칸 → 구역 둘 → 목록 열 → e2e) ② **Windows DB 스위트 느림**(Solution 970 s vs WSL 109 s · 관제 · 에이전트는 비슷 · 새 연결 15 ms 는 Docker Desktop 경유 · 주소 무관 · 연결 수 ≈ 2,500 이라 주원인 아님 → 가설 = Windows 타이머 15.6 ms 단위 · 확인 = 느린 DB 바이너리 하나를 양쪽에서 시험별 시간 비교) ③ TASK-195 P9 남음 = 주체마다의 조치(주행 서버 = Pulse) ④ TASK-206 · 207 계획(현장 물리 절차는 Master 에게) → 뒤 = TASK-203 시계 문턱 관제 옵션 · TASK-202 S4 · TASK-201 S1(마이그레이션 = 다음 번호) · ADR-085 D11 관제 중계 계약. **게이트** = Windows + WSL(`dev_environment_guide.md` §3-3) · CI = 11/1 정기(macOS 분기는 이 PC 의 `aarch64-apple-darwin` check 로 확인 · 에이전트 크레이트는 `ring` 교차 컴파일러가 없어 불가).
+
+### Pulse 에 전할 말 (#282) — 〔#284 Pulse 가 develop `ffd581e0` 을 받고(`a11aea4a`) 0101 위에서 Solution 시험 통과 회신〕
+
+**📨 Pulse 에 전할 말 (#282)** — ① 리뷰 001 처리 = 메인 R1 `25b0fc95` · Pulse R2 · R3 merge `704ae5ed`(받음) ② 정정 받음 — 관제를 거치는 직접 충전 드릴 = 로봇 모델 파일의 `virtual_contactor` 장치 + Solution 로스터의 `charge_contactor` 둘 다(ADR-085 §#281) ③ 에이전트 유닛 `deploy/agent/probe-agent.service`(`132d4ce4` · `KillMode=process` = 에이전트 재시작에도 주행 서버는 남는다) ④ 메모리 경고 = 가져간 주체마다(Master) — 하위 축 `HostHealth` 새 칸 `swap_in_use_percent` · `memory_pressure_percent`(없음 = 모름)로 주행 서버의 자기 보호를 Pulse 가 정한다 ⑤ 모델 파일 = Solution 기준정보 정본 · 에이전트 파일 보내기(TASK-197 A4) · 그 전엔 첫 설치 때 손으로 ⑥ 자동 시작(TASK-208) — 원장에 기록되면 호스트 부팅 뒤 에이전트가 주행 서버를 띄운다 · 손으로 띄운 것은 `Alive` 가 답하면 건너뛴다 · `managed.json` 항목에 `autostart` 묶음 ⑦ 마이그레이션 0101 은 공용 `probe_solution_test` 에도 올라갔다 — Solution 스위트 · 로컬 스택 전에 develop 을 받는다(Pulse 가 확인함). 상세 = session_2026-10-11_001.md.
+
+### AI 핸드오프 메모 — #271
+
+- **#271 (2026-10-09)** — 코드 `82d6aae9`(S3) · `2cfd09bb`(안 B) · `c83f9623`(D5) · merge `36a83fc2`(fast-forward) · `fde3e8d0` · 기록 `a90e50e6`(리뷰 004 반입) · `89d71d6d` · `d31b9dcf`(REQ-052 · 053 · 지식 베이스) · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` = 이미 있는 `tokio-rustls` 에 간선 하나 · 새 버전 없음 → 크로스 OS 는 RT PC 리눅스 게이트 두 번 통과(`82d6aae9` · 합친 트리 `89d71d6d`) · 정기 11/1). 게이트 = Windows gates.py + 로봇 clippy + 워크스페이스 3,448 · RT PC 3,454 · 그 뒤 `c83f9623` = 관제 763 + clippy · 변이 다섯. **남은 위험**: 실제 로봇의 취소 거절 왕복 미실행(Pulse 드릴) · 멈춤을 보고하지 않는 어댑터에는 Pause 가 1 s 마다 반복될 수 있다(REQ-052 렌즈 ⑤).
 
 ## #282 하베스트 이관분
 
