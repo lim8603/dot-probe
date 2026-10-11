@@ -17,6 +17,7 @@
 //! So only the solution's own units go. Pushing the whole site would let one
 //! stranger's bad capability refuse a start it had no part in.
 
+use futures_util::StreamExt as _;
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
     ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride,
@@ -1367,6 +1368,10 @@ pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
     }
 }
 
+/// Fleets one master-data save re-syncs at once. Building a snapshot holds a
+/// pool connection only for its reads, never across the call to the fleet.
+pub const RESYNC_AT_ONCE: usize = 8;
+
 /// Re-sync every running solution after a master-data write (ADR-039: master
 /// data reconciles at save time, because swapping a broken robot or editing a
 /// job template is not something the field stops a line for).
@@ -1380,6 +1385,11 @@ pub async fn notify_overrides_changed(pool: &PgPool, solution_id: Uuid) {
 /// 500 on a successful save would be a lie. Recovery is the explicit
 /// `POST /solutions/{id}/sync-fleet`, which re-sends without stopping the
 /// solution.
+///
+/// The fleets are sent to together, up to [`RESYNC_AT_ONCE`]: the save answers
+/// after the slowest fleet, not after the sum of them, so one fleet that is gone
+/// or slow does not hold the others. Each running solution has a fleet of its own
+/// (ADR-082), so no two of these sends go to the same place.
 pub async fn resync_running_solutions(pool: &PgPool, scope: Scope) {
     let ids: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT id FROM solutions WHERE state LIKE 'Running%' ORDER BY updated_at",
@@ -1394,8 +1404,11 @@ pub async fn resync_running_solutions(pool: &PgPool, scope: Scope) {
         }
     };
 
-    for id in ids {
-        match sync_scope(pool, id, scope).await {
+    let mut sends = futures_util::stream::iter(ids)
+        .map(|id| async move { (id, sync_scope(pool, id, scope).await) })
+        .buffer_unordered(RESYNC_AT_ONCE);
+    while let Some((id, sent)) = sends.next().await {
+        match sent {
             Ok(Some(outcome)) if outcome.applied => tracing::info!(
                 solution = %id,
                 ?scope,

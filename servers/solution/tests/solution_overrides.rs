@@ -790,6 +790,54 @@ async fn a_save_still_reaches_the_running_fleets_after_one_that_is_gone() {
     assert!(synced(&fleet) > before, "{:?}", fleet.heard());
 }
 
+/// A master-data save sends to the running fleets **together**, so a fleet that
+/// takes the call and never answers holds only itself: the next fleet hears the
+/// sync while the first is still waiting out its deadline. The save itself
+/// answers once that deadline ends.
+#[tokio::test]
+async fn a_save_does_not_wait_on_one_fleet_before_sending_to_the_next() {
+    use common::stand_in_fleet::Answer;
+
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
+    let (slow, mute) = running_on_stand_in(&fx).await;
+    let (live, fleet) = running_on_stand_in(&fx).await;
+    mute.answer(Answer::Mute);
+    // The re-sync walks running solutions oldest first.
+    sqlx::query("UPDATE solutions SET updated_at = now() - interval '1 hour' WHERE id = $1::uuid")
+        .bind(&slow)
+        .execute(&fx.pool)
+        .await
+        .expect("the mute fleet comes first");
+    let synced = || {
+        let note = format!("sync {live}");
+        fleet.heard().iter().filter(|h| **h == note).count()
+    };
+    let before = synced();
+
+    let save = send(
+        &fx.app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({ "name": name("resync-together") })),
+    );
+    tokio::pin!(save);
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while synced() == before {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    });
+    tokio::select! {
+        waited = heard => waited.expect("the live fleet waited for the mute one"),
+        (status, body) = &mut save => {
+            panic!("the save answered ({status}, {body}) before the live fleet heard its sync")
+        }
+    }
+    let (status, body) = save.await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
 /// Rule 7: **a live solution takes overrides only once its fleet has taken the
 /// start.** Stopped, or running before its start has finished, a write is
 /// refused `fleet_not_ready`, so it never reaches a fleet serving another
