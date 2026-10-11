@@ -11,6 +11,10 @@ description = "Outbound TCP connects that fail the same way on every OS: a refus
 thiserror = { workspace = true }
 tokio = { workspace = true }
 
+[dev-dependencies]
+# `test-util`: a slow name lookup is checked on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+
 # Windows-only: the per-socket `SIO_TCP_INITIAL_RTO` control that turns off the
 # SYN retransmissions Windows also sends after a refusal. Pinned to the version
 # the graph already holds.

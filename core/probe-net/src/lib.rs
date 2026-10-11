@@ -14,7 +14,10 @@
 //!   process listens there, and asking again cannot change that;
 //! - anything else (silence, an unreachable network) is tried again in the next
 //!   one-second slot until the caller's deadline, then fails as
-//!   [`DialError::NoAnswer`].
+//!   [`DialError::NoAnswer`];
+//! - a name with several addresses tries all of them in every slot, at once, so
+//!   one silent address cannot spend the time a reachable one needs;
+//! - the deadline runs from the call, the name lookup included.
 //!
 //! Setting `PROBE_DIAL_OS_DEFAULT=1` hands the decision back to the OS (one
 //! attempt for the whole deadline), only to tell on a site whether this rule is
@@ -26,6 +29,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use tokio::net::{TcpSocket, TcpStream};
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 /// How long one attempt waits for an answer, and the spacing of attempts.
@@ -74,54 +78,55 @@ impl DialError {
 /// [`DialError::NoAnswer`] at the deadline, [`DialError::Unresolved`] when the
 /// name has no address.
 pub async fn dial(target: &str, deadline: Duration) -> Result<TcpStream, DialError> {
-    let addresses: Vec<SocketAddr> = match tokio::net::lookup_host(target).await {
-        Ok(found) => found.collect(),
-        Err(e) => {
-            return Err(DialError::Unresolved {
-                target: target.to_owned(),
-                reason: e.to_string(),
-            });
+    dial_with(target, deadline, tokio::net::lookup_host(target)).await
+}
+
+/// [`dial`] with the name lookup given, so a test can stand in a slow resolver.
+async fn dial_with<A>(
+    target: &str,
+    deadline: Duration,
+    lookup: impl Future<Output = io::Result<A>>,
+) -> Result<TcpStream, DialError>
+where
+    A: Iterator<Item = SocketAddr>,
+{
+    let end = Instant::now() + deadline;
+    let unresolved = |reason: String| DialError::Unresolved {
+        target: target.to_owned(),
+        reason,
+    };
+    // A name service that does not answer is the name's failure, not the peer's,
+    // so it reads as `unresolved` rather than `no_answer`.
+    let addresses: Vec<SocketAddr> = match tokio::time::timeout_at(end, lookup).await {
+        Ok(Ok(found)) => found.collect(),
+        Ok(Err(e)) => return Err(unresolved(e.to_string())),
+        Err(_) => {
+            return Err(unresolved(format!(
+                "the name service did not answer within {deadline:?}"
+            )));
         }
     };
     if addresses.is_empty() {
-        return Err(DialError::Unresolved {
-            target: target.to_owned(),
-            reason: "no address".to_owned(),
-        });
+        return Err(unresolved("no address".to_owned()));
     }
     if os_default() {
-        return dial_os_default(target, &addresses, deadline).await;
+        return dial_os_default(target, &addresses, deadline, end).await;
     }
+    dial_addresses(target, &addresses, deadline, end).await
+}
 
-    let end = Instant::now() + deadline;
-    let mut attempts = 0;
+/// The attempt loop of [`dial`] over resolved `addresses`, giving up at `end`.
+async fn dial_addresses(
+    target: &str,
+    addresses: &[SocketAddr],
+    deadline: Duration,
+    end: Instant,
+) -> Result<TcpStream, DialError> {
+    let mut attempts: u32 = 0;
     let mut last = String::new();
     loop {
-        let mut refused = 0;
-        for &address in &addresses {
-            let now = Instant::now();
-            if now >= end {
-                break;
-            }
-            let slot = now + ATTEMPT;
-            attempts += 1;
-            match attempt(address, (end - now).min(ATTEMPT)).await {
-                Ok(stream) => return Ok(stream),
-                Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => refused += 1,
-                Err(e) => {
-                    last = format!("{address}: {e}");
-                    // A fast failure (an unreachable network) waits out its slot,
-                    // so the spacing of attempts stays one second whatever failed.
-                    tokio::time::sleep_until(slot.min(end)).await;
-                }
-            }
-        }
-        if refused == addresses.len() {
-            return Err(DialError::Refused {
-                target: target.to_owned(),
-            });
-        }
-        if Instant::now() >= end {
+        let now = Instant::now();
+        if now >= end {
             return Err(DialError::NoAnswer {
                 target: target.to_owned(),
                 deadline,
@@ -129,6 +134,32 @@ pub async fn dial(target: &str, deadline: Duration) -> Result<TcpStream, DialErr
                 last,
             });
         }
+        let slot = now + ATTEMPT;
+        let wait = (end - now).min(ATTEMPT);
+        // Dropping the set on the first connection aborts the attempts still
+        // waiting, which closes their sockets.
+        let mut round = JoinSet::new();
+        for &address in addresses {
+            round.spawn(async move { (address, attempt(address, wait).await) });
+            attempts = attempts.saturating_add(1);
+        }
+        let mut refused = 0;
+        while let Some(joined) = round.join_next().await {
+            match joined {
+                Ok((_, Ok(stream))) => return Ok(stream),
+                Ok((_, Err(e))) if e.kind() == io::ErrorKind::ConnectionRefused => refused += 1,
+                Ok((address, Err(e))) => last = format!("{address}: {e}"),
+                Err(e) => last = e.to_string(),
+            }
+        }
+        if refused == addresses.len() {
+            return Err(DialError::Refused {
+                target: target.to_owned(),
+            });
+        }
+        // A fast failure (an unreachable network) waits out its slot, so the
+        // spacing of attempts stays one second whatever failed.
+        tokio::time::sleep_until(slot.min(end)).await;
     }
 }
 
@@ -147,14 +178,15 @@ async fn attempt(address: SocketAddr, wait: Duration) -> io::Result<TcpStream> {
     }
 }
 
-/// The OS's own behaviour: one connect per address for the whole deadline.
+/// The OS's own behaviour: one connect per address, in turn, until `end`.
 async fn dial_os_default(
     target: &str,
     addresses: &[SocketAddr],
     deadline: Duration,
+    end: Instant,
 ) -> Result<TcpStream, DialError> {
     let connect = TcpStream::connect(addresses);
-    match tokio::time::timeout(deadline, connect).await {
+    match tokio::time::timeout_at(end, connect).await {
         Ok(Ok(stream)) => Ok(stream),
         Ok(Err(e)) if e.kind() == io::ErrorKind::ConnectionRefused => Err(DialError::Refused {
             target: target.to_owned(),
@@ -198,7 +230,9 @@ mod tests {
             .port();
         let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
         let started = std::time::Instant::now();
-        let outcome = dial_os_default("test", &[address], Duration::from_secs(5)).await;
+        let deadline = Duration::from_secs(5);
+        let outcome =
+            dial_os_default("test", &[address], deadline, Instant::now() + deadline).await;
         let took = started.elapsed();
         assert!(
             outcome.as_ref().is_err_and(DialError::is_refused),
@@ -209,6 +243,84 @@ mod tests {
         } else {
             assert!(took < Duration::from_millis(300), "took {took:?}");
         }
+    }
+
+    /// TEST-NET-1 (RFC 5737): never routed, so it stays silent or fails at once.
+    const SILENT: &str = "192.0.2.1:9";
+
+    /// A lookup that outlasts the deadline ends at the deadline, as `unresolved`.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_name_lookup_ends_at_the_deadline() {
+        let started = Instant::now();
+        let lookup = async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            Ok(vec![SILENT.parse::<SocketAddr>().unwrap()].into_iter())
+        };
+        let error = dial_with("slow.example:9", Duration::from_secs(3), lookup)
+            .await
+            .expect_err("the lookup outlasts the deadline");
+        assert!(error.to_string().starts_with("unresolved:"), "{error}");
+        assert_eq!(started.elapsed(), Duration::from_secs(3));
+    }
+
+    /// The time the lookup took is spent: the attempts get only what is left.
+    #[tokio::test]
+    async fn the_lookup_spends_the_same_deadline_as_the_attempts() {
+        let started = std::time::Instant::now();
+        let lookup = async {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            Ok(vec![SILENT.parse::<SocketAddr>().unwrap()].into_iter())
+        };
+        let error = dial_with("slow.example:9", Duration::from_secs(2), lookup)
+            .await
+            .expect_err("never answers");
+        let took = started.elapsed();
+        let DialError::NoAnswer { attempts, .. } = &error else {
+            panic!("expected no_answer, got {error}");
+        };
+        assert_eq!(*attempts, 1, "0.8 s left is one attempt: {error}");
+        assert!(took < Duration::from_millis(2300), "took {took:?}");
+    }
+
+    /// A silent address does not hide a reachable one, whichever comes first,
+    /// even when the deadline is a single slot.
+    #[tokio::test]
+    async fn a_silent_address_does_not_hide_a_reachable_one() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let live = listener.local_addr().unwrap();
+        let silent: SocketAddr = SILENT.parse().unwrap();
+        for addresses in [[silent, live], [live, silent]] {
+            let stream = dial_addresses("two", &addresses, ATTEMPT, Instant::now() + ATTEMPT)
+                .await
+                .expect("the reachable address connects");
+            assert_eq!(stream.peer_addr().unwrap(), live);
+        }
+    }
+
+    /// A refusal among silence is not a refusal of the name: the silent address
+    /// may still answer, so the name fails as `no_answer` at the deadline.
+    #[tokio::test]
+    async fn a_refusal_and_silence_end_as_no_answer() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let closed: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        let silent: SocketAddr = SILENT.parse().unwrap();
+        let deadline = Duration::from_millis(1500);
+        let error = dial_addresses(
+            "two",
+            &[closed, silent],
+            deadline,
+            Instant::now() + deadline,
+        )
+        .await
+        .expect_err("nothing connects");
+        let DialError::NoAnswer { attempts, .. } = &error else {
+            panic!("expected no_answer, got {error}");
+        };
+        assert_eq!(*attempts, 4, "two addresses in each of two slots: {error}");
     }
 }
 
