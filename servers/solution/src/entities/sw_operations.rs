@@ -48,6 +48,11 @@ use crate::page::json_with_etag;
 /// not a place for a long wait.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long sending an install's options may take, connection included. The message is small;
+/// an agent that takes longer gets the options from its next report, and a save never waits on
+/// an agent that takes the call and does not answer.
+const CONFIGURE_BOUND: Duration = Duration::from_secs(5);
+
 /// Operations the screen may send. The vocabulary is closed: with free strings, a typo would
 /// become a request that silently does nothing.
 const VERBS: [&str; 3] = ["Start", "Stop", "Restart"];
@@ -290,11 +295,17 @@ pub(crate) fn restart_policy_to_proto(raw: &str) -> pb::RestartPolicy {
 
 /// Sends what the ledger owns about an install to its host agent — the restart option, the
 /// install's id, which the agent hands the program at its start, and the effective start
-/// options; false when the agent did not take it.
+/// options; false when the agent did not take it within [`CONFIGURE_BOUND`].
 pub(crate) async fn send_options(
     target: &Target,
     options: &super::sw_autostart::InstallOptions,
 ) -> bool {
+    tokio::time::timeout(CONFIGURE_BOUND, configure(target, options))
+        .await
+        .unwrap_or(false)
+}
+
+async fn configure(target: &Target, options: &super::sw_autostart::InstallOptions) -> bool {
     let Some(mut client) = connect(target).await else {
         return false;
     };

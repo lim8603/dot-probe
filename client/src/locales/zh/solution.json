@@ -1990,7 +1990,8 @@
         "host": "组织 · 主机",
         "kind": "分类",
         "package": "软件包 · 版本",
-        "state": "状态"
+        "state": "状态",
+        "autostart": "自动启动"
       },
       "agentVersion": "代理版本",
       "hostOs": "主机操作系统",
@@ -2012,6 +2013,44 @@
       "drillTitle": "该安装所属",
       "drillPackage": "查看 {{name}} 软件包",
       "drillPackageSub": "分类 · 版本历史"
+    },
+    "autostart": {
+      "title": "自动启动",
+      "field": {
+        "enabled": "自动启动",
+        "start_delay_secs": "启动延迟",
+        "start_order": "启动顺序",
+        "after_agent_restart": "代理重启后自动启动"
+      },
+      "help": {
+        "enabled": "每次主机启动时，代理启动此程序一次。",
+        "start_delay_secs": "轮到此程序后等待的时间。",
+        "start_order": "从小编号开始启动。相同编号一起启动；前一编号就绪或经过 1 分钟后启动下一编号。",
+        "after_agent_restart": "在同一次启动中仅代理重启时，如果此程序未运行则重新启动。"
+      },
+      "on": "开",
+      "off": "关",
+      "seconds": "秒",
+      "range": "{{min}}–{{max}}",
+      "hosts": "主机 {{count}} 台",
+      "own": "仅此安装",
+      "common": "通用值",
+      "ownCount": "仅此安装 {{count}} 项",
+      "commonValue": "通用值 {{value}}",
+      "neighbors": {
+        "host": "此主机",
+        "package": "其他软件包",
+        "before": "前 {{names}}",
+        "together": "同时 {{names}}",
+        "after": "后 {{names}}"
+      },
+      "confirm": {
+        "title": "保存自动启动",
+        "lead": "立即发送到运行 {{name}} 的 {{count}} 台主机。",
+        "kept": "仅为此安装设置的项保持不变",
+        "more": "另 {{count}} 台"
+      },
+      "saved": "已保存 {{host}} 的自动启动。"
     },
     "ops": {
       "observe": "状态查询",

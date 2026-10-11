@@ -19,6 +19,7 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -198,8 +199,12 @@ pub(crate) async fn push_install(pool: &sqlx::PgPool, id: Uuid) -> bool {
     crate::entities::sw_operations::send_options(&target, &options).await
 }
 
-/// Sends the new value to every host that runs package `id`, off the request: one host that does
-/// not answer must not hold the screen, and every host not reached gets it from its next report.
+/// Hosts sent to at once when a package value goes out.
+const PUSH_AT_ONCE: usize = 16;
+
+/// Sends the new value to every host that runs package `id`, off the request and several hosts at
+/// a time: one host that does not answer must hold neither the screen nor the hosts after it, and
+/// every host not reached gets it from its next report.
 fn push_package(pool: &sqlx::PgPool, id: Uuid) {
     let pool = pool.clone();
     tokio::spawn(async move {
@@ -220,12 +225,12 @@ fn push_package(pool: &sqlx::PgPool, id: Uuid) {
                 return;
             }
         };
-        let mut reached = 0;
-        for install in &installs {
-            if push_install(&pool, *install).await {
-                reached += 1;
-            }
-        }
+        let reached = futures_util::stream::iter(installs.iter().copied())
+            .map(|install| push_install(&pool, install))
+            .buffer_unordered(PUSH_AT_ONCE)
+            .filter(|reached| std::future::ready(*reached))
+            .count()
+            .await;
         tracing::info!(
             package = %id,
             installs = installs.len(),

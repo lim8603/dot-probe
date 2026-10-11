@@ -663,11 +663,24 @@ pub fn spawn_autostart(
         "agent: starting programs on its own"
     );
     tokio::spawn(async move {
-        crate::autostart::run(control.as_ref(), groups, crate::autostart::READY_BOUND).await;
+        crate::autostart::run(
+            control.as_ref(),
+            occasion,
+            groups,
+            crate::autostart::READY_BOUND,
+        )
+        .await;
     });
 }
 
 impl Launcher for AgentControl {
+    fn wanted(&self, package_name: &str, occasion: crate::autostart::Occasion) -> bool {
+        self.supervisor
+            .registry()
+            .get(package_name)
+            .is_some_and(|entry| crate::autostart::wants(&entry.autostart, occasion))
+    }
+
     async fn already_running(&self, package_name: &str) -> Option<String> {
         if self.supervisor.tracked_state(package_name).await != SoftwareState::Unreachable {
             return Some("this agent run has already handled it".to_owned());

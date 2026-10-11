@@ -37,6 +37,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
+use sqlx::types::Json as SqlxJson;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -78,6 +79,8 @@ const SPEC: ListSpec = ListSpec {
         // "Which software runs on this robot": the direction the robot detail asks from.
         ("robot_instance_id", ExactKind::Uuid),
         ("equipment_id", ExactKind::Uuid),
+        // "What else runs on this host": an install's start order is read against its neighbours.
+        ("agent_instance_id", ExactKind::Uuid),
     ],
     filter_like: &[
         "host_name",
@@ -177,6 +180,14 @@ pub struct SwInstance {
     /// Where a browser reaches this install's console socket (`ws://` or `wss://`)
     /// when the host address and the default port are not it. `None` = derived.
     pub console_url: Option<String>,
+    /// What the host agent gets as start options: each override where set, the package value
+    /// otherwise. `None` where no agent starts this install — the agent row itself, or a row
+    /// with no agent.
+    #[schema(value_type = Option<crate::entities::sw_autostart::AutostartValues>)]
+    pub autostart: Option<SqlxJson<crate::entities::sw_autostart::AutostartValues>>,
+    /// The start-option fields this install overrides, by their API names (`enabled`,
+    /// `start_delay_secs`, `start_order`, `after_agent_restart`).
+    pub autostart_overridden: Vec<String>,
 }
 
 /// Base table row, returned by writes: the view is read-only, so `RETURNING *` cannot give the

@@ -1990,7 +1990,8 @@
         "host": "조직 · 호스트",
         "kind": "분류",
         "package": "패키지 · 버전",
-        "state": "상태"
+        "state": "상태",
+        "autostart": "자동 시작"
       },
       "agentVersion": "에이전트 버전",
       "hostOs": "호스트 OS",
@@ -2012,6 +2013,44 @@
       "drillTitle": "이 설치본이 속한 곳",
       "drillPackage": "{{name}} 패키지 보기",
       "drillPackageSub": "분류 · 릴리즈 이력"
+    },
+    "autostart": {
+      "title": "자동 시작",
+      "field": {
+        "enabled": "자동 시작",
+        "start_delay_secs": "시작 지연",
+        "start_order": "시작 순서",
+        "after_agent_restart": "에이전트 재시작 뒤 자동 시작"
+      },
+      "help": {
+        "enabled": "호스트가 켜질 때마다 에이전트가 이 프로그램을 한 번 띄웁니다.",
+        "start_delay_secs": "자기 차례가 온 뒤 기다리는 시간입니다.",
+        "start_order": "작은 번호부터 띄웁니다. 같은 번호는 함께 띄우고, 앞 번호가 준비되거나 1분이 지나면 다음 번호로 넘어갑니다.",
+        "after_agent_restart": "같은 부팅 안에서 에이전트만 다시 떴을 때, 이 프로그램이 돌고 있지 않으면 다시 띄웁니다."
+      },
+      "on": "켬",
+      "off": "끔",
+      "seconds": "초",
+      "range": "{{min}}–{{max}}",
+      "hosts": "호스트 {{count}}대",
+      "own": "이 설치본만",
+      "common": "공통값",
+      "ownCount": "이 설치본만 {{count}}칸",
+      "commonValue": "공통값 {{value}}",
+      "neighbors": {
+        "host": "이 호스트",
+        "package": "다른 패키지",
+        "before": "앞 {{names}}",
+        "together": "함께 {{names}}",
+        "after": "뒤 {{names}}"
+      },
+      "confirm": {
+        "title": "자동 시작 저장",
+        "lead": "{{name}} 를 가진 호스트 {{count}}대에 곧바로 보냅니다.",
+        "kept": "이 설치본만 다르게 둔 칸은 그대로입니다",
+        "more": "외 {{count}}대"
+      },
+      "saved": "{{host}} 의 자동 시작을 저장했습니다."
     },
     "ops": {
       "observe": "상태 확인",

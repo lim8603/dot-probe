@@ -29,6 +29,7 @@ use axum::{Json, Router, middleware};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
+use sqlx::types::Json as SqlxJson;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -84,6 +85,9 @@ pub struct SwPackage {
     /// sorted, `""` when the family has no release. The same fold as `SwRelease::os_list`, so one
     /// client parser reads both.
     pub os_list: String,
+    /// The package-wide start options, as `PUT /sw-packages/{id}/autostart` sets them.
+    #[schema(value_type = crate::entities::sw_autostart::AutostartValues)]
+    pub autostart: SqlxJson<crate::entities::sw_autostart::AutostartValues>,
 }
 
 /// Base table row, returned by writes: `RETURNING *` on the view cannot give the derived

@@ -2365,6 +2365,12 @@ export interface components {
              * @description The OS build actually installed. Release, OS and family below derive from it.
              */
             artifact_id: string;
+            autostart?: null | components["schemas"]["AutostartValues"];
+            /**
+             * @description The start-option fields this install overrides, by their API names (`enabled`,
+             *     `start_delay_secs`, `start_order`, `after_agent_restart`).
+             */
+            autostart_overridden: string[];
             /**
              * @description Where a browser reaches this install's console socket (`ws://` or `wss://`)
              *     when the host address and the default port are not it. `None` = derived.
@@ -2502,6 +2508,8 @@ export interface components {
         };
         /** @description List row; one-to-one with the columns of the `sw_packages_list` view. */
         SwPackage: {
+            /** @description The package-wide start options, as `PUT /sw-packages/{id}/autostart` sets them. */
+            autostart: components["schemas"]["AutostartValues"];
             /** Format: date-time */
             created_at: string;
             description?: string | null;

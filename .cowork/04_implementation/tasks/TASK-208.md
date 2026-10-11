@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#282) — S1 – S3 Done · S4 = 디자인 요청 38 대기 · 설계 승인**(Master 「권장안대로 · 에이전트는 멀티 OS · 에이전트 재시작 때 프로세스 목록을 보고 다시 띄울지는 옵션」) · 첫 지시 「자동 시작 · 지연 · 순서를 설정으로 · 기록된 대로만 · Solution 이 관리 · 공통 설정은 네트워크로 전파 · 하나만 다르면 그 에이전트만 오버라이드」 |
+| 상태 | **In Progress (#284) — S1 – S4 Done · 남음 = S5 문서 · 설계 승인**(Master 「권장안대로 · 에이전트는 멀티 OS · 에이전트 재시작 때 프로세스 목록을 보고 다시 띄울지는 옵션」) · 첫 지시 「자동 시작 · 지연 · 순서를 설정으로 · 기록된 대로만 · Solution 이 관리 · 공통 설정은 네트워크로 전파 · 하나만 다르면 그 에이전트만 오버라이드」 |
 | 담당 | Forge + Lux(콘솔) + Sage |
 | 유래 | TASK-195 P9b(#282) 조사 — 호스트를 다시 켜면 주행 서버를 띄우는 주체가 없다(에이전트는 기동 때 원장 프로그램을 띄우지 않고, 시작은 콘솔의 사람 조작뿐) |
 
@@ -66,7 +66,8 @@ sequenceDiagram
 
 - **S1 · S2 Done (#282 `663ddcc4`)** — `probe-system` `boot::check_boot`(리눅스 `boot_id` · macOS `kern.bootsessionuuid` · Windows 휘발성 키 `HKLM` → `HKCU` · 대조 로직은 OS 독립 함수) · 에이전트 `autostart` 모듈(설정 · 계획 · `Launcher` 위 실행기 · 상한 60 s · 준비 확인 500 ms) · `AgentControl` 실행자(이번 실행에서 다룸 · 하위 축 응답 · pid + 실행 파일 이름) · `Configure` · 보고 · 설치가 옵션을 이어받음 · `agent.proto` `AutostartOptions`. 검증: 에이전트 185 · `probe-system` 39(Windows 실제 휘발성 키 · 리눅스) · 변이 다섯 모두 잡힘 · WSL 드릴 `agent_autostart.sh`(출하 유닛 · 부팅 · 에이전트 재시작 둘 · 두 번째 부팅) PASS · 남은 것 0.
 - **S3 Done (#282)** — 마이그레이션 0101(패키지 칸 넷 NOT NULL 기본 끔 · 설치본 칸 넷 NULL = 따름 · 범위 CHECK) · `entities/sw_autostart.rs`(유효값 · 패키지 · 설치본 GET/PUT · 감사 · 패키지 저장 = 그 패키지의 모든 설치본에 곧바로 보냄) · `send_options` 가 설정까지 싣는다 · 드리프트에 설정 비교(보고하지 않는 옛 에이전트 = 드리프트 아님) · 권한 = Administrator(재기동 옵션과 같은 단계 · `authz_sweep` 표). 검증: `sw_autostart` 2 · `agent_reporting` · `authz_sweep` · 변이 셋 잡힘(범위 검사 변이는 처음에 살았다 — DB CHECK 가 같은 422 를 내서. 시험이 칸 이름 문구까지 보게 함) · DB = `probe_solution_wsl_test`(Pulse 가 쓰지 않는 DB — 공용 `probe_solution_test` 는 Windows 게이트 때 Master 확인 뒤).
-- **S4** = 디자인 요청 38(`design/design-context.md`) — 회신 대기.
+- **S4 Done (#284)** — 회신 38 구현. 서버: 마이그레이션 0102 — 목록 행에 값을 싣는다(`sw_packages_list.autostart` = 공통값 · `sw_instances_list.autostart` = 유효값, 에이전트가 띄우지 않는 행 = NULL · `autostart_overridden` = 덮어쓴 칸 이름) · 설치본 목록 필터 `agent_instance_id`(같은 호스트). 화면이 여러 행을 한 번에 읽는 세 자리(목록 열 · 「이 호스트 — 앞 · 함께 · 뒤」 · 저장 확인의 「그대로인 설치본」)가 이 칸으로 선다. 콘솔: `swAutostart.ts`(순수 함수) · `SwAutostartSection.tsx`(두 카드 공용) · 패키지 카드(칩 「호스트 n대」 · 다른 패키지 이웃 줄 · 저장 확인 대화) · 설치본 카드(칸마다 「이 설치본만」 스위치 · 「공통값 n」 · 이 호스트 이웃 줄 · 저장 알림) · 설치본 목록 「자동 시작」 열. **편집 = 카드의 「편집」 토글 하나**(시안은 구역마다 편집 버튼 — 같은 카드의 재기동 옵션과 같은 꼴 · 규칙 1 · 13) · 패키지 카드는 Administrator 가 누르면 자동 시작만 열린다(제조사 · 설명 = Developer). 에이전트 패키지 = 설치본에 에이전트 행이 있는 패키지 → 구역 없음. 검증: Solution `sw_autostart` 3 · vitest 458(새 8) · e2e 157(새 1 · 변이 둘 잡힘 — 그대로인 설치본 목록 비움 · 설치본 저장 건너뜀) · DB = `probe_solution_wsl_test` · e2e 는 새 DB `probe_solution_e2e_main`(개발 DB 에 0102 를 올리지 않으려고).
+- **S5** = 문서(`deploy/README.md` · ADR-048 개정 확인).
 - **곁 확인 (#282 Master 「다른 MS · TASK 에 같은 계획이 있었을 수도」)** — 같은 계획은 없었다. 이웃 셋: ① 기능 명세 S-AGT-01 「에이전트 부팅 후 자동 시작」 = 에이전트 자신(TASK-195 P9b 유닛) ② US-003 수용 기준 「시뮬레이션 모드 시작 시 관제 + 시뮬레이션 서버 자동 기동」 = 트리거가 솔루션 시작이고 아직 구현되지 않았다(솔루션 시작은 관제 설치본 검사와 로봇 인계만 하고 에이전트에 프로그램 시작을 보내지 않는다 — 관제 · 시뮬레이터가 이미 돌고 있어야 한다 · `solutions.rs` `start`) — 둘이 같은 프로그램을 띄워도 에이전트는 이미 도는 것을 건너뛴다 ③ TASK-150(Planned · 배포 개방성)의 매니페스트 「의존성」 = 시작 순서와 같은 뜻을 다르게 적을 수 있다 — TASK-150 을 열 때 의존성에서 순서를 끌어낼지 정한다.
 
 ## 3. 슬라이스
