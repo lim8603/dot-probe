@@ -227,8 +227,9 @@ async fn swap_model(
     let Some((old_model, updated_at)) = current else {
         return Err(ApiError::NotFound);
     };
+    // The row is locked above, so a token that does not match is stale, not missing.
     if expected.is_some_and(|at| at != updated_at) {
-        return Err(stale_or_missing(&state.pool, "robot_instances", id).await);
+        return Err(ApiError::PreconditionFailed);
     }
     if body.model_id == old_model {
         return Err(ApiError::Conflict(

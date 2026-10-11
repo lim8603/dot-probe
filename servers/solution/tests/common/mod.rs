@@ -406,6 +406,12 @@ fn app_on(pool: PgPool, ota: OtaConfig) -> Router {
     })
 }
 
+/// The app on a pool the test built itself, for limits the fixtures do not set
+/// (a pool of one connection, a short acquire timeout).
+pub fn router_on(pool: PgPool) -> Router {
+    app_on(pool, OtaConfig::for_tests(std::env::temp_dir()))
+}
+
 /// App-only fixture for suites that never touch the pool directly.
 pub async fn router() -> Option<Router> {
     Some(fixture().await?.app)

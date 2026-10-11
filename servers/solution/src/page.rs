@@ -371,11 +371,19 @@ pub fn expected_version(headers: &HeaderMap) -> ApiResult<Option<i32>> {
 /// Disambiguate a zero-row conditional write: the row still exists ⇒ the
 /// `If-Match` predicate failed (412); the row is gone ⇒ 404. `table` must be a
 /// `&'static` literal from the entity module.
-pub async fn stale_or_missing(pool: &PgPool, table: &'static str, id: Uuid) -> ApiError {
+///
+/// A caller inside a transaction passes the transaction's connection, never the
+/// pool: asking the pool for a second connection while holding one waits for the
+/// acquire timeout on a pool of one, and the 412 turns into a 500.
+pub async fn stale_or_missing<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    table: &'static str,
+    id: Uuid,
+) -> ApiError {
     let exists: Result<Option<i32>, sqlx::Error> =
         sqlx::query_scalar(&format!("SELECT 1 FROM {table} WHERE id = $1"))
             .bind(id)
-            .fetch_optional(pool)
+            .fetch_optional(executor)
             .await;
     match exists {
         Ok(Some(_)) => ApiError::PreconditionFailed,

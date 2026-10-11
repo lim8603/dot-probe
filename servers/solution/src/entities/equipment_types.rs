@@ -233,7 +233,7 @@ async fn update(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(id) = updated else {
-        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+        return Err(stale_or_missing(&mut *tx, SPEC.table, id).await);
     };
     for (unit, ports) in &units {
         let own = equipments::parse_ports(ports);

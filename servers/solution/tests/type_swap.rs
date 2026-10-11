@@ -212,6 +212,107 @@ async fn create_payload(app: &Router, tag: &str, tracked: bool) -> Value {
     row
 }
 
+/// A stale `If-Match` answers 412 on a server with **one database connection**.
+/// These saves hold a transaction when they find the token stale, so telling a
+/// stale token from a missing row must not wait for a second connection: on a
+/// pool of one that wait ends in the acquire timeout and a 500. The equipment
+/// type save is here too, since it shares the trap.
+#[tokio::test]
+async fn a_stale_if_match_is_412_on_a_pool_of_one() {
+    let Some(Fixture { app, pool }) = fixture().await else {
+        return;
+    };
+    let app = &app;
+    let (status, charger) = send(
+        app,
+        "POST",
+        "/api/v1/equipment-types",
+        Some(json!({ "name": common::name("stale-type"), "kind": "Charger" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {charger}");
+    let amr_a = create_model(app, "stale-amr-a", "amr").await;
+    let amr_b = create_model(app, "stale-amr-b", "amr").await;
+    let robot = create_robot(app, &id_of(&amr_a), "stale-amr").await;
+    let tote_a = create_payload(app, "stale-tote-a", true).await;
+    let tote_b = create_payload(app, "stale-tote-b", true).await;
+    let (status, unit) = send(
+        app,
+        "POST",
+        "/api/v1/payload-instances",
+        Some(json!({ "payload_id": tote_a["id"], "serial_number": common::name("stale-pl") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unit}");
+
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(250))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .expect("a pool of one");
+    let one_app = common::router_on(one);
+    let token = common::auth_token().await;
+    let cases = [
+        (
+            format!("/api/v1/equipment-types/{}", id_of(&charger)),
+            json!({ "name": charger["name"], "kind": "Charger", "ports": charger["ports"] }),
+        ),
+        (
+            format!("/api/v1/robot-instances/{}/model", id_of(&robot)),
+            json!({ "model_id": amr_b["id"] }),
+        ),
+        (
+            format!("/api/v1/payload-instances/{}/type", id_of(&unit)),
+            json!({ "payload_id": tote_b["id"] }),
+        ),
+    ];
+    for (path, body) in cases {
+        let reply = common::request(
+            &one_app,
+            "PUT",
+            &path,
+            Some(body),
+            common::Opts {
+                token: Some(&token),
+                // A well-formed token older than any row.
+                if_match: Some("\"0\""),
+                ..common::Opts::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::PRECONDITION_FAILED,
+            "{path}: {}",
+            reply.body
+        );
+    }
+
+    let (_, robot_now) = send(
+        app,
+        "GET",
+        &format!("/api/v1/robot-instances/{}", id_of(&robot)),
+        None,
+    )
+    .await;
+    assert_eq!(
+        robot_now["model_id"], amr_a["id"],
+        "the refused swap left the robot alone"
+    );
+    let (_, unit_now) = send(
+        app,
+        "GET",
+        &format!("/api/v1/payload-instances/{}", id_of(&unit)),
+        None,
+    )
+    .await;
+    assert_eq!(
+        unit_now["payload_id"], tote_a["id"],
+        "the refused swap left the unit alone"
+    );
+}
+
 #[tokio::test]
 async fn payload_unit_swaps_type_onto_a_tracked_real_type_only() {
     let Some(Fixture { app, pool }) = fixture().await else {

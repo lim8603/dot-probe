@@ -163,8 +163,9 @@ async fn swap_type(
     let Some((old_type, updated_at)) = current else {
         return Err(ApiError::NotFound);
     };
+    // The row is locked above, so a token that does not match is stale, not missing.
     if expected.is_some_and(|at| at != updated_at) {
-        return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
+        return Err(ApiError::PreconditionFailed);
     }
     if body.payload_id == old_type {
         return Err(ApiError::Conflict(
