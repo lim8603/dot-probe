@@ -31,7 +31,7 @@
 | INT-004 | Fleet Management (Orchestrator, Traffic, Task Allocation) | Approved | Must | Build | MS-004, MS-005 | `intents/INT-004.md` | INT-002, INT-003 의존 |
 | INT-005 | Solution Client (WebAssembly + Web) | Approved | Should | Build | MS-007 | `intents/INT-005.md` | INT-001~004 의존 |
 | INT-006 | SW Agent & OTA Deployment (안전 기반 업데이트 실행) | Approved | Should | Build | MS-008 | `intents/INT-006.md` | INT-001 의존 |
-| INT-007 | Host Simulation (상위 시스템 시뮬레이터) | Approved | Could | Build | MS-008 | `intents/INT-007.md` | INT-004 의존 |
+| INT-007 | Host Simulation (상위 시스템 시뮬레이터) | Approved | **Must (#290 · Could → Must)** | Build | MS-008, MS-006 | `intents/INT-007.md` | INT-004 의존 · **#290 ADR-093** — 현장 시뮬레이션의 주문 원천 · 합격 기준 A(물동량) · G(상위 오동작)의 주체(Master 「하는 김에 이것도 올리자」) |
 | INT-008 | Algorithm Ecosystem & Fidelity Progression (고급 로컬라이제이션, 센서 시뮬레이션, 알고리즘 SDK) | Approved | Could | Build | MS-012, MS-013 | `intents/INT-008.md` | INT-003 의존, Probe 고도화 |
 
 - `상태`: `Draft` / `Approved` / `Superseded` / `Split` / `Closed`
