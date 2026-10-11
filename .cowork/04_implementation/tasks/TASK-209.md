@@ -1,0 +1,46 @@
+# TASK-209 — 알람 해제 조건 정비 (ADR-079 Amendment 10 처리)
+
+| 항목 | 값 |
+|---|---|
+| 상태 | **Planned (#284)** — Master 「권고대로」 |
+| 담당 | Forge + Lux(콘솔) + Sage · 로봇 쪽 = Pulse |
+| Milestone | MS-005 · MS-010 |
+| Intent | INT-003 |
+| 유래 | TASK-206 Q2 → Master 「경고성 알림은 실제 작업이 잘 되면 자동으로 지워져야 — 논의한 적 없음」 → ADR-079 Amendment 10 → 카탈로그 점검(#284 · 분석 에이전트 · 읽기 전용) |
+| 근거 | ADR-079 D4 · Amendment 10(「점검 (#284)」 절에 코드별 목록) · ADR-056(타임라인 이벤트 색인) · ADR-055(알람 원천) |
+
+## 1. 규칙 (Am.10)
+
+- 경고는 「아직 확인되지 않음」 상태로 정의하고 **해제 증거**(정상 동작 중 로봇 · 관제가 스스로 관측하는 것)를 함께 적는다.
+- 해제 증거를 적을 수 없는 일회성 사건은 알람이 아니라 **타임라인 이벤트**다.
+- 등급별 해제 방식(D4)은 바뀌지 않는다.
+
+## 2. 대상 (점검 결과)
+
+| 몫 | 코드 | 처리 |
+|---|---|---|
+| 메인 · 관제 | `order_failed` · `order_partially_completed` · `fleet_unclean_stop` · `fleet_host_switched` · `fleet_version_switched` · `fleet_unreadable_orders` · `fleet_failover` · `fleet_crash_loop` · `fleet_db_rejoined` | **이벤트로 확정** — 지금 「알람 레인」에 등급을 달고 실려 미읽음 배지에 섞인다(`raise_fleet_alarm` · `raise_order_alarm` 은 이벤트만 쓰고 `AlarmManager` 에는 서지 않는다). `fleet_unreadable_orders` · `fleet_db_rejoined` 는 정리 완료 신호가 있는지 먼저 확인 |
+| 메인 · 관제 | `order_payload_held` · `fleet_handover_overdue` · `order_deadline_exceeded`(보류 갈래) | **서 있는 알람 + 해제 증거** — 보류가 정리 · 재개되면 / 인계가 도착하면(`end_handover`) / 보류가 정리되면. 만료로 끝난 deadline 갈래는 이벤트 |
+| 메인 · 관제 | `fleet_standby_lost` | 해제 짝이 있는데 이벤트 레인에 있다 → 서 있는 알람으로 옮길지 판단 |
+| 메인 · 관제 | `robot_charge_held_laden` · `_unfit` · `robot_charge_stopped` | SoC 로 Emergency 까지 오르는데 래치 없이 자동 해제 — D4 「Emergency = 사용자 해제」와 어긋남. 등급 상한 또는 래치 판단 |
+| 메인 · 관제 | `robot_pulled_off_charger` | 원인(사람이 옮김)과 해제 증거(다음 충전 완료)가 무관 → 이벤트 후보 |
+| 메인 · 관제 | `robot_state_mismatch` · `robot_task_mismatch` · `fleet_port_*` · `fleet_robot_pio_missing` | 복구 방식 표기 `Manual` 인데 실제로 자동 해제 — 표기 정정 |
+| Pulse · 로봇 | `PIO_TIMEOUT` | 올리는 자리 없음(카탈로그 정의뿐) · 실패는 ADR-085 D9 실패 보고가 진다 → 이벤트로 · 카탈로그 코드는 불변(D7)이므로 「쓰지 않음」으로 남김 |
+| Pulse · 로봇 | `SAFETY_LOOP_STOPPED` | Emergency 인데 재기동으로만 풀림(Critical 거동) — 등급 정정 판단 |
+
+## 3. 슬라이스 (초안)
+
+| S | 무엇 | 몫 | 검증 |
+|---|---|---|---|
+| S1 | 관제 이벤트 확정 9 — 이벤트 레인에서 등급 · 미읽음 배지를 떼고 타임라인 이벤트로 | 메인 | 관제 시험 · 콘솔 vitest · e2e |
+| S2 | 서 있는 알람 + 해제 증거 3(+ `fleet_standby_lost`) — `AlarmManager` 에 세우고 증거로 내림 | 메인 | 관제 시험(세움 → 증거 → 내림 · 증거 없이 남음) · 변이 |
+| S3 | 충전 보류 계열 등급 · `robot_pulled_off_charger` · 표기 정정 | 메인 | 관제 시험 |
+| S4 | 콘솔 — 알람 띠 · 타임라인 · 배지의 구분(디자인 확인 한 번) | 메인(Lux) | e2e |
+| S5 | 로봇 쪽 둘 | Pulse | 로봇 시험 |
+| S6 | 규칙을 카탈로그 정의 자리에 — 새 코드를 더할 때 해제 증거 칸을 쓰게(시험 또는 리뷰 체크) | 메인 + Pulse | — |
+
+## 4. 이웃
+
+- B20(로봇 알람을 관제 `AlarmManager` 로 보고 · 콘솔 번역) — S2 와 같은 관리자를 만진다.
+- TASK-206(브레이크 「풀었다 잡기」 건너뜀 경고 = Am.10 첫 적용 · 구현은 TASK-206).
+- B40(관제 알람 띠 React 중복 키) — S4 때 함께.
