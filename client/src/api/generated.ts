@@ -2301,7 +2301,7 @@ export interface components {
         };
         /**
          * @description One handshake stage: what the robot expects from the equipment, what it
-         *     outputs, and how long it waits before `PIO_TIMEOUT`.
+         *     outputs, and how long it waits before the handshake fails.
          *
          *     The robot enters a stage by driving `output`, then waits until the
          *     equipment's signals match. A match means: every signal in `expect` is on;
