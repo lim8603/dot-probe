@@ -2,7 +2,8 @@
 
     python deploy/rt-target/tests/test_certify_report.py
 
-The samples follow the format strings of rtla's timerlat_aa.c (Linux 7.0).
+The samples follow the format strings of rtla's timerlat_aa.c (Linux 7.0); samples/ holds
+what rtla wrote on the real-time target PC.
 """
 
 import importlib.util
@@ -66,6 +67,14 @@ class TraceCause(unittest.TestCase):
         self.assertEqual(
             trace_cause(cut + IRQ + TAIL),
             "CPU 7, blocked by worker:42 390.00 us",
+        )
+
+    def test_the_real_target_pcs_output_gives_the_total(self):
+        # rtla 7.0 on the real-time target PC, under load, with a 20 us threshold.
+        text = (HERE / "samples" / "cause-thread-latency.txt").read_text()
+        self.assertEqual(
+            trace_cause(text),
+            "CPU 2, Thread latency 22.06 us, blocked by stress-ng-vm:6034 1.55 us",
         )
 
     def test_a_phase_with_none_past_the_threshold_reads_the_summary(self):
