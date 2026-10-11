@@ -22,7 +22,7 @@
 | 메인 · 관제 | `order_failed` · `order_partially_completed` · `fleet_unclean_stop` · `fleet_host_switched` · `fleet_version_switched` · `fleet_unreadable_orders` · `fleet_failover` · `fleet_crash_loop` · `fleet_db_rejoined` | **이벤트로 확정** — 지금 「알람 레인」에 등급을 달고 실려 미읽음 배지에 섞인다(`raise_fleet_alarm` · `raise_order_alarm` 은 이벤트만 쓰고 `AlarmManager` 에는 서지 않는다). `fleet_unreadable_orders` · `fleet_db_rejoined` 는 정리 완료 신호가 있는지 먼저 확인 |
 | 메인 · 관제 | `order_payload_held` · `fleet_handover_overdue` · `order_deadline_exceeded`(보류 갈래) | **서 있는 알람 + 해제 증거** — 보류가 정리 · 재개되면 / 인계가 도착하면(`end_handover`) / 보류가 정리되면. 만료로 끝난 deadline 갈래는 이벤트 |
 | 메인 · 관제 | `fleet_standby_lost` | 해제 짝이 있는데 이벤트 레인에 있다 → 서 있는 알람으로 옮길지 판단 |
-| 메인 · 관제 | `robot_charge_held_laden` · `_unfit` · `robot_charge_stopped` | SoC 로 Emergency 까지 오르는데 래치 없이 자동 해제 — D4 「Emergency = 사용자 해제」와 어긋남. 등급 상한 또는 래치 판단 |
+| 메인 · 관제 | `robot_charge_held_laden` · `_unfit` · `robot_charge_stopped` · `robot_charge_failed`(#285 추가 · 같은 사다리) | SoC 로 Emergency 까지 오르는데 래치 없이 자동 해제 — D4 「Emergency = 사용자 해제」와 어긋남. 등급 상한 또는 래치 판단 |
 | 메인 · 관제 | `robot_pulled_off_charger` | 원인(사람이 옮김)과 해제 증거(다음 충전 완료)가 무관 → 이벤트 후보 |
 | 메인 · 관제 | `robot_state_mismatch` · `robot_task_mismatch` · `fleet_port_*` · `fleet_robot_pio_missing` | 복구 방식 표기 `Manual` 인데 실제로 자동 해제 — 표기 정정 |
 | Pulse · 로봇 | `PIO_TIMEOUT` | 올리는 자리 없음(카탈로그 정의뿐) · 실패는 ADR-085 D9 실패 보고가 진다 → 이벤트로 · 카탈로그 코드는 불변(D7)이므로 「쓰지 않음」으로 남김 |
