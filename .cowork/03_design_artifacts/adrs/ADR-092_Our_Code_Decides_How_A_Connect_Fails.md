@@ -53,7 +53,7 @@ F 가 가장 효율적인 이유: 비용은 B · C 와 같은 ioctl 한 곳에 �
 - **거절(RST) = 즉시 실패 `refused`.** 다시 시도하지 않는다 — 듣는 프로세스가 없다는 확정된 사실이다.
 - **응답 없음 = 1 s 뒤 새 시도.** 호출자의 연결 상한까지 되풀이하고, 상한에 닿으면 `no_answer`.
 - 시도 간격 1 s = TCP 표준의 초기 재전송 시간(RFC 6298 · 초기 RTO 1 s). 커널이 첫 재전송을 보내는 시각과 같아서, 우리 시도가 표준 첫 재전송을 대신한다.
-- 상한은 지금처럼 **호출자가** 정한다(관제 · 에이전트 · order-sim 3 s). 이 ADR 은 상한 값을 바꾸지 않는다.
+- 상한은 지금처럼 **호출자가** 정한다(관제 · 에이전트 · order-sim 3 s). 이 ADR 은 상한 값을 바꾸지 않는다. 연결 상한을 두지 않던 호출자(관제 인계 요청 · 에이전트 보고 · 받기)는 OS 에 맡겨 Windows 약 21 s · Linux 약 2 분이었다 → **20 s 하나**(`probe_tls::grpc::DEFAULT_CONNECT_TIMEOUT` · #287 구현 때 정함 · Windows 에 가깝다).
 
 ### D2. 실패 사유 낱말
 - 접속 단계의 실패는 `refused` · `no_answer` 둘로 로그 · 오류 문구에 남긴다(그 뒤 TLS · gRPC 실패는 지금 문구 그대로).
@@ -62,7 +62,7 @@ F 가 가장 효율적인 이유: 비용은 B · C 와 같은 ioctl 한 곳에 �
 ### D3. 자리
 - **TCP 접속 함수 하나**(새 작은 크레이트 `core/probe-net`)가 D1 을 구현한다. Windows ioctl 은 그 크레이트의 한 함수에만 둔다 — 워크스페이스 `unsafe_code = "forbid"` 의 예외 방식은 `probe-system` · `probe-runtime` 선례(크레이트 단위 `deny` + 그 줄만 `allow`)를 따른다. 의존은 `tokio` · `socket2` · `windows-sys` 정도로 작게 둔다(로봇 · 에이전트도 쓴다).
 - gRPC 는 `probe_tls::grpc` 의 엔드포인트가 이 함수를 커넥터로 쓴다 — 모든 gRPC 클라이언트(Solution → 관제 · 에이전트, order-sim → 관제, 에이전트 → Solution · 이웃)가 같은 결정을 따른다. 에이전트 접속 `sw_operations::connect_to` · 에이전트 `stage` · `peers` 처럼 엔드포인트를 따로 만드는 곳도 같은 함수로 모은다.
-- 로봇의 꾸러미 받기(`bundle_fetch` · HTTPS)도 같은 함수를 쓴다.
+- 로봇의 꾸러미 받기(`bundle_fetch` · HTTPS)도 같은 함수를 쓴다 — 로봇 서버는 Pulse 몫이라 Pulse 에 넘긴다(#287).
 
 ### D4. 이중화 짝 = 순차 유지
 - 짝의 주소 둘은 지금처럼 **메인 먼저, 그다음 백업**으로 시도한다(E 기각).
@@ -77,6 +77,12 @@ F 가 가장 효율적인 이유: 비용은 B · C 와 같은 ioctl 한 곳에 �
 - **로봇 MQTT(rumqttc)** — 로봇은 Linux 라 거절은 이미 즉시다. 응답 없음의 시도 간격만 커널 표(1 · 3 · 7 s …)를 따른다. rumqttc 에 소켓 훅이 없어 지금은 남긴다.
 - 여러 대상에 차례로 보내기(리뷰 003 A4) — 리뷰 처리에서 따로 판단한다. 이 ADR 은 대상 하나의 접속만 정한다.
 - 연결 상한 값 자체(3 s)를 바꾸는 일.
+
+## 구현 (#287)
+
+- `cb833c37` `core/probe-net` `dial`(Windows `SIO_TCP_INITIAL_RTO` · `unsafe` 한 곳) · 시험 = 거절 · `localhost` 이름 300 ms 안 · 연결 · TEST-NET-1 = 시도 3 회 · 상한 · `.invalid` = `unresolved` · 대조(OS 기본 = Windows 약 2 s · Linux 0).
+- `bb3f14ca` `probe_tls::grpc::connect` · `connect_lazy`(tonic `connect_with_connector` — TLS · 엔드포인트 상한은 tonic 이 그대로 · 오류 문구에 원인 사슬) · gRPC 호출부 전부 이동(Solution · 에이전트 · 관제 · order-sim). 에이전트 mTLS 받기 스위트 통과. Windows 에서 죽은 에이전트에 일부러 접속하는 Solution 스위트 넷이 Linux 와 같아짐(`agent_enrollment` 8.4 → 1.5 s 등).
+- 남은 것 = 로봇 `bundle_fetch`(Pulse) · 이 ADR 밖 셋(sqlx · MQTT · 여러 대상 = 리뷰 003 A4 는 `472d8cc8` 로 따로 처리).
 
 ## 결과
 
