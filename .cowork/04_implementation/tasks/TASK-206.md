@@ -77,3 +77,38 @@ Master 근거(#276): *「SW 는 HW 조치가 어떻게 됐는지 모르니 부�
 - **Q9 BMS 부팅 진단** — 「BMS 모델에 따라 다르지만 정상 부팅 · 작동하면 보통은 실시간 상태(SoC · 평균 온도 · 알람 코드 등) 보고만 계속 받고, 문제가 있을 때는 받아온 상태에 알람 코드가 실려 있다」 → **진단 명령 없음** · 부팅 수동 점검 = 첫 상태 보고가 왔고 알람 코드가 깨끗함. BMS 포트에 명령을 더하지 않는다. (Master 「BMS 표준이 없는데 우리가 표준 프로토콜을 만들어 제시?」 → 권고 = 새 외부 표준 대신 BMS 포트 항목을 「BMS 요구 사양」으로 공급사에 제시 · 공개 표준(CANopen CiA 418 · SMBus SBS) 지원 BMS 우선 · 나머지는 드라이버 — Master 결정 대기)
 - **현장 사실 (Master #284)** — 「RS 시리얼 통신은 한두 번 데이터가 잘못 들어와도 재요청하면 다시 잘 오기도 해서, 대략 3 번 정도는 재요청하고 알람을 내기도 했다 · 유의」. 확인: `core/probe-runtime/src/device_task.rs` 는 `read()` 가 **한 번만 실패해도** 연결을 끊고 `retry_interval_ms`(1 s) 뒤 다시 붙는다 → 그사이 보고가 1 s(`DEVICE_STALE_MS`) 넘게 끊겨 통신 끊김 알람(로봇 멈춤)이 날 수 있다. 권고(Pulse 몫 · 전달 = Master 경유): `DeviceError::Protocol` · `Timeout` 은 같은 주기 안에서 3 번(장치 설정 값)까지 다시 요청한 뒤 주기 실패로 세고, `Transport` · `NotConnected` 는 지금처럼 다시 연결. 1 s 끊김 판정이 그대로 상한. S1(수동 점검 · 첫 응답)과 같은 자리.
   - **Done (Pulse #286 `a78a2837`)** — `ReconnectConfig::request_retries`(기본 3) · 모델 `[[devices]] request_retries = 0–10`. `Protocol` · `Timeout` 은 같은 주기 안에서 다시 요청하고, `Transport` · `NotConnected` · `InvalidState` 는 곧바로 주기 실패. `read()` · `write()` 둘 다(드라이버 계약: 다시 읽기 전 실패한 응답의 잔여분을 버림 · 다시 쓸 때 보내지 못한 명령을 유지). 다시 요청하는 동안 heartbeat 가 뛰지 않으므로 끊김 알람이 상한. 정정: 주기 실패 뒤의 재연결은 1 s 대기 없이 곧바로다(대기는 connect 실패에만) — 위험은 재연결(포트 다시 열기) 시간과 연결 실패 대기에서 온다. 시험 = `request` 갈래 둘 · 주기 루프 둘(깨진 프레임에 연결 유지 · 네 번 실패하면 재연결) · 변이(재요청 갈래 끔 → 셋 실패). 리눅스 미실행.
+
+## 5. S0 재료 — 로봇 쪽 사실 (Pulse #286 · 읽기 전용 조사 · 핵심 줄 직접 대조)
+
+ADR 이 기댈 사실과, 사실만으로는 정할 수 없어 ADR 이 정할 것을 나눈다. 줄 번호는 `5df6f1e8` 기준.
+
+**꽂을 자리 · 실패 경로**
+- 기동 관문 = `control_thread.rs` 명령 루프의 보류 조건(`Initialize` ∧ `!pose.found()` → 버림 · `:583-590`)과 매 tick `wait_for_pose()`(`:632-642` · 정의 `:691-710`). 두 곳의 `found` 를 「첫 위치 ∧ 자가 검증 판정」으로 넓히면 된다. 판정 전달 = `SafetyInputs` 원자(브레이크 `brakes_released` 와 같은 꼴) — 제어 tick 은 `assert_no_alloc` 아래라 원자 하나 읽기가 맞다.
+- 실패 → Critical: 새 장치가 필요 없다. 판정자가 원자를 쓰고 → 안전 루프가 Critical 코드를 올리면(`brake_fault` 와 같은 꼴 · `safety_thread.rs:1246`) → 전체 정지 → `runtime.full_stop` → `latch_critical` → 고장 축 `Fault` + `CRITICAL_FAULT`(`runtime.rs:641-658`). 전체 정지라 브레이크 체결 · 주 컨택터 차단 요청이 함께 걸린다. 재기동이 래치를 비우는 것은 새 프로세스의 새 `SafetyMonitor` 이므로 「재기동 = 같은 시험」이 저절로 성립한다.
+- **함정**: `stop_and_latch` 는 실행 축이 active(`Navigating · Working · Avoiding`)일 때만 `Idle` 로 내린다(`runtime.rs:671-673` · `state.rs:63-65`). 시험 중(`Initializing`)에 실패하면 실행 축이 `Initializing` 에 남고, 수락 판정은 `run == Initializing` 을 맨 먼저 거절하므로(`admission.rs:56-58`) 사유가 고장 코드가 아니라 `initializing` 이 된다 → §3 ⑤ 「실패 = `Idle` + `Fault`」는 관문이 실패 판정에서도 `initialize()` 를 부르게 ADR 에 명시해야 한다.
+
+**장치별 재료**
+- 브레이크: 명령 = `set_desired_state`(접수만 · 완료는 텔레메트리) · `TransitionResult`(`Pending · Completed · TimedOut · Rejected`)는 **런타임이 읽지 않는다** · 피드백 = 능력 `RELEASE_SWITCH_FEEDBACK` + `release_switch_feedback: Option<bool>`. `BRAKE_ENGAGE_TIMEOUT`(Critical)은 드라이버 플래그 → `brake_binding::fault_of` → 안전 루프 경로이고, 바인딩이 선 동안 매 주기 `Engaged` 를 명령하므로 계약을 지키는 피드백 드라이버면 부팅 직후 체결 실패를 이미 잡는다 — **실제 드라이버로는 미확인**(플러그인 = 가상 하나 · 능력 없음 · 고장 주입 없음). → `brake = "feedback"` 판정 = 능력 확인 + `release_switch_feedback == Some(false)`.
+- 컨택터: 주 컨택터 차단 요청의 입력은 안전 판정 `main_cut_wanted()` 하나 = **전체 정지일 때만**(`safety_thread.rs:575-582`) → Q3 `open_request` 는 「전체 정지가 아닌 차단 요청」이라는 새 입력(계약 변경 · ADR-079 Am.5 를 바꿈). 충전 컨택터 수동 점검 재료 = 스냅숏 `state == Open ∧ aux_feedback_matches == Some(true)` — 그런데 안전 스레드로 가는 요약은 `any_aux_mismatch: bool` 뿐이라 「일치 확인됨」과 「보고 안 함」을 가르지 못한다 → 장치 스레드 안에서 판정하거나 요약에 칸을 더한다.
+- 안전 센서(Q5): `ProtectiveStopPort` 에 자체 시험 칸이 **없다**(이름 · health · flags · 능력으로 확인). 공통 `health()` 는 런타임이 읽지 않는다. 최소안 = 기본 구현 메서드 `self_test() -> SelfTest { Passed | Failed | NotReported }`(기본 `NotReported` → 기존 드라이버 무변경) + 능력 비트 `SELF_TEST` + 요약 `ProtectiveFieldStatus` 한 칸.
+- BMS(Q9): 「깨끗함」 = `protection_flags.is_empty()` 로 판정 가능. 「첫 상태 보고」는 깨끗한 판정 수단이 없다(heartbeat 는 텔레메트리 없이도 뛰고 · 방송 채널에 발행 횟수 없음 · `timestamp_ms == 0` 대용은 약함) → 발행 시퀀스 같은 표식 하나가 필요(작은 런타임 변경).
+- IMU(Q2): 포트는 있으나 부착 경로 · 플러그인 · 팩토리 종류가 없다(`control_thread.rs` 위치 찾기 입력 `imu: None`). 「IMU 장착 모델에서만」 검증의 근거인 「장착 IMU」 개념이 아직 없다 → S2 「풀었다 잡기」의 선행 작업 = IMU 부착.
+- 제자리 회전(Q7): 회전 경로가 없다 — 움직임 명령은 `StartNavigation` 하나이고 `can_dispatch()` 가 `Initializing` 을 거절한다 · 위치 찾기 입력도 비어 있다(오도메트리만 · `scan: None` · `imu: None`). 「안전 필드 비어 있음」은 `field_status()` 로 볼 수 있으나 `UNKNOWN` 도 비어 있음으로 읽히므로 첫 프레임 확인을 함께. → `rotate_in_place` = 기동 중 허용 움직임 + 위치 찾기 배선 + 회전 필드 세트가 함께 필요한 예정된 구현.
+- 마지막 상태(Q8): 로봇 서버에 영속 저장이 없고(파일 쓰기 = 진단 tick 보고서뿐), 로봇 `Boot` 는 프로세스마다 새 UUID 라 호스트 재부팅 여부도 모른다(`check_boot` 는 에이전트만). 기존 SQLite 정비 어댑터 · `attach_maintenance` 는 있으나 호출처 = 시험뿐 → TASK-207 S1 의 저장소에 얹는 것이 신설이 아니라 연결.
+
+**모델 설정 `[self_test]`**
+- Am.3 「기본값 없음」의 선례는 serde 필수 필드다(`SafetyFieldsSection` · 빠지면 `ConfigError::Parse`). 다만 절 자체는 `Option` — 「절이 있으면 다 적는다」이지 「절이 반드시 있다」가 아니다. 능력 교차 검증(구동기 포트 없는 `holding_torque` · IMU 없는 「풀었다 잡기」 거절)은 `from_toml_str` 의 의미 검증 자리에.
+- 하위 절 다수는 `deny_unknown_fields` 이지만 **최상위 `ModelConfig` 는 아니다** → `[self_tset]` 같은 오타 절은 조용히 무시된다. 확인(#286): 저장소 모델 파일 6 개의 최상위 키 9 종이 모두 `ModelConfig` 필드 → 최상위에 `deny_unknown_fields` 를 붙여도 저장소 안 파일은 깨지지 않는다(시험 코드 안 문자열 모델 · 현장 파일은 미대조).
+
+**ADR 이 정할 것 (사실만으로 못 정함)**
+1. 실패 판정 때 실행 축 — `Idle` + `Fault` 로 놓아준다(§3 ⑤ 권고)는 것을 관문 동작으로 명시.
+2. 판정자 위치 — 안전 루프가 코드를 올리고 제어 루프는 원자만 읽는가, 비실시간 조정자를 두는가.
+3. `[self_test]` 강제 수준 — 절 필수 / 최상위 `deny_unknown_fields`(위 대조로 저장소 영향 없음).
+4. 주 컨택터 `open_request` 의 새 입력(Am.5 변경) — Q3 이 `plc` · `none` 만 쓰는 현장이면 미룰 수 있다.
+5. 안전 센서 자체 시험 칸의 모양 · 능력 비트 · 실패 코드 이름 · 등급.
+6. BMS 「첫 보고」 표식.
+7. 브레이크 `feedback` 판정에 `TransitionResult` 를 쓸지 · 피드백 없는 모델 = 「시험할 것 없음」 확정.
+8. IMU 부착 · 수평 문턱 · `rotate_in_place` 범위(위치 찾기 배선이 먼저).
+9. 마지막 상태의 저장 매체 · 기록 시점(도킹 단계 진입 때 쓰고 정상 종료 때 지움 등) · 비정상 종료 판정.
+
+미확인: 실제 브레이크 · 컨택터 · 스캐너 드라이버가 계약대로 플래그를 내는지(가상뿐) · `reflector` 위치 찾기가 스캔 없이 첫 위치를 찾는지.
