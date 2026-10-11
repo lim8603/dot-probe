@@ -298,6 +298,19 @@ impl RobotSnapshot {
         self.not_ready().is_none()
     }
 
+    /// The state of charge as reported, `NaN` before the robot first reports.
+    ///
+    /// The `0.0` held until then is a placeholder: read as an empty battery, it
+    /// raises the charge alarms at their highest grade on every robot at start.
+    #[must_use]
+    pub fn known_battery(&self) -> f64 {
+        if self.reported {
+            self.health.battery
+        } else {
+            f64::NAN
+        }
+    }
+
     /// Why this robot takes no new work now, the first reason that applies; `None`
     /// when it may. After the fleet's own reasons (silent, not handed over) the
     /// order is the robot's: starting up, mode, fault, busy, alarm.
@@ -544,6 +557,16 @@ mod tests {
         report.localized = true;
         snap.apply_state(&report);
         assert!(snap.localized);
+    }
+
+    /// The placeholder charge of a robot never heard from is not a reading.
+    #[test]
+    fn the_charge_is_known_only_once_reported() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        assert!(snap.known_battery().is_nan());
+
+        snap.apply_state(&state(RobotRunState::Idle, 0.05));
+        assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
     }
 
     #[test]

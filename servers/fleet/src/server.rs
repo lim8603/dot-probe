@@ -197,7 +197,7 @@ impl FleetServer {
                     available: snapshot.is_available(),
                     silent: snapshot.silent,
                     tripped: session.consecutive_failures() >= threshold,
-                    battery: snapshot.health.battery,
+                    battery: snapshot.known_battery(),
                     position: (snapshot.x, snapshot.y),
                     localized: snapshot.localized,
                     paused: snapshot.paused,

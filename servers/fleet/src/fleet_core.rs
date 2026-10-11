@@ -762,6 +762,17 @@ pub const PULLED_OFF_CHARGER_CODE: &str = "robot_pulled_off_charger";
 /// [`CHARGE_HELD_LADEN_CODE`]'s does. See ADR-085.
 pub const CHARGE_HELD_UNFIT_CODE: &str = "robot_charge_held_unfit";
 
+/// A robot's charge cycle failed for a reason other than its own safety policy:
+/// the drive to the charger, the docking or the handshake with the charger
+/// failed. The fleet does not send it to charge again until
+/// [`CHARGE_FAILED_RETRY_FIRST_MS`] has passed, doubling with each failure up to
+/// [`CHARGE_FAILED_RETRY_MAX_MS`], and then tries another free charger first.
+/// Sent again at once, a robot whose drive or charger keeps failing is sent
+/// several times a second for good. It clears once the robot charges to the
+/// end. Its grade rises with the charge as [`CHARGE_HELD_LADEN_CODE`]'s does.
+/// See ADR-085.
+pub const CHARGE_FAILED_CODE: &str = "robot_charge_failed";
+
 /// The first wait before a robot whose charge its safety policy stopped is sent
 /// to charge again. See [`CHARGE_STOPPED_CODE`].
 const CHARGE_RETRY_FIRST_MS: u64 = 5 * 60 * 1000;
@@ -769,6 +780,16 @@ const CHARGE_RETRY_FIRST_MS: u64 = 5 * 60 * 1000;
 /// The longest wait before a robot whose charge keeps being stopped is sent to
 /// charge again. See [`CHARGE_STOPPED_CODE`].
 const CHARGE_RETRY_MAX_MS: u64 = 30 * 60 * 1000;
+
+/// The first wait before a robot whose charge cycle failed is sent to charge
+/// again. Shorter than a stop's: what failed is more often passing, such as a
+/// blocked aisle or a busy charger, and the robot still needs the charge. See
+/// [`CHARGE_FAILED_CODE`].
+const CHARGE_FAILED_RETRY_FIRST_MS: u64 = 30 * 1000;
+
+/// The longest wait before a robot whose charge cycles keep failing is sent to
+/// charge again. See [`CHARGE_FAILED_CODE`].
+const CHARGE_FAILED_RETRY_MAX_MS: u64 = 5 * 60 * 1000;
 
 /// A robot's load sensor reads the opposite of the payload the fleet expects
 /// aboard it, while it has no work under way: a payload the fleet does not know
@@ -1336,13 +1357,15 @@ struct ChargeAssignment {
     releasing_since_ms: Option<u64>,
 }
 
-/// A robot whose charge its own safety policy stopped, waiting to be sent to
-/// charge again. See [`CHARGE_STOPPED_CODE`].
+/// A robot whose last charge ended short, waiting to be sent to charge again.
+/// See [`CHARGE_STOPPED_CODE`] and [`CHARGE_FAILED_CODE`].
 #[derive(Debug, Clone)]
-struct StoppedCharge {
-    /// The charger it last stopped at, passed over while another is free.
+struct ChargeWait {
+    /// The charger it last ended at, passed over while another is free.
     charger: ChargerId,
-    /// The wait after the last stop.
+    /// What the robot reported the charge ended on.
+    reason: String,
+    /// The wait after the last end.
     wait_ms: u64,
     /// Sim time it may be sent to charge again.
     next_ms: u64,
@@ -1398,7 +1421,10 @@ pub struct FleetCore {
     charge_assignments: HashMap<Uuid, ChargeAssignment>,
     /// Robots whose charge their safety policy stopped, until one charges to
     /// the end. See [`CHARGE_STOPPED_CODE`].
-    stopped_charges: BTreeMap<Uuid, StoppedCharge>,
+    stopped_charges: BTreeMap<Uuid, ChargeWait>,
+    /// Robots whose charge cycle failed, until one charges to the end. See
+    /// [`CHARGE_FAILED_CODE`].
+    failed_charges: BTreeMap<Uuid, ChargeWait>,
     /// Robots people moved off a charger mid-charge, with the charger, until
     /// one charges to the end. See [`PULLED_OFF_CHARGER_CODE`].
     pulled_off: BTreeMap<Uuid, ChargerId>,
@@ -1693,6 +1719,7 @@ impl FleetCore {
             unstarted_on_stop: UnstartedOnStop::Cancel,
             charge_assignments: HashMap::new(),
             stopped_charges: BTreeMap::new(),
+            failed_charges: BTreeMap::new(),
             pulled_off: BTreeMap::new(),
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
@@ -4917,8 +4944,9 @@ impl FleetCore {
     }
 
     /// Raises, for each robot, what its last charge ended on or what keeps it
-    /// from any charger: [`CHARGE_STOPPED_CODE`], [`PULLED_OFF_CHARGER_CODE`] and
-    /// [`CHARGE_HELD_UNFIT_CODE`], and clears each once it no longer holds. A
+    /// from any charger: [`CHARGE_STOPPED_CODE`], [`CHARGE_FAILED_CODE`],
+    /// [`PULLED_OFF_CHARGER_CODE`] and [`CHARGE_HELD_UNFIT_CODE`], and clears each
+    /// once it no longer holds. A
     /// silent robot's stand as they are.
     fn signal_charge_trouble(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
@@ -4953,6 +4981,25 @@ impl FleetCore {
                 ]))
             });
             self.stand_alarm(CHARGE_STOPPED_CODE, &source, alarm);
+
+            let grade = self.held_charge_grade(CHARGE_FAILED_CODE, &source, input.battery);
+            let alarm = self.failed_charges.get(&robot).map(|failed| {
+                Alarm::new(
+                    CHARGE_FAILED_CODE,
+                    grade,
+                    "the robot's charge cycle failed — check what it failed on and the \
+                     charger; it is sent to charge again after a wait, to another charger \
+                     first",
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([
+                    ("charger", failed.charger.to_string()),
+                    ("reason", failed.reason.clone()),
+                    ("wait_s", (failed.wait_ms / 1000).to_string()),
+                ]))
+            });
+            self.stand_alarm(CHARGE_FAILED_CODE, &source, alarm);
 
             let alarm = self.pulled_off.get(&robot).map(|charger| {
                 Alarm::new(
@@ -5679,10 +5726,10 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         for input in inputs {
             if self.charge_assignments.contains_key(&input.robot_id)
-                || self
-                    .stopped_charges
-                    .get(&input.robot_id)
-                    .is_some_and(|stopped| now < stopped.next_ms)
+                || [&self.stopped_charges, &self.failed_charges]
+                    .iter()
+                    .filter_map(|waits| waits.get(&input.robot_id))
+                    .any(|wait| now < wait.next_ms)
                 || carrying.contains(&input.robot_id)
                 || input.tripped
                 || !input.available
@@ -5760,13 +5807,14 @@ impl FleetCore {
                 self.charger_fits(input, step.as_ref()).then_some((c, step))
             })
             .collect();
-        let stopped_at = self
-            .stopped_charges
-            .get(&input.robot_id)
-            .map(|s| &s.charger);
+        let ended_at: Vec<&ChargerId> = [&self.stopped_charges, &self.failed_charges]
+            .iter()
+            .filter_map(|waits| waits.get(&input.robot_id))
+            .map(|wait| &wait.charger)
+            .collect();
         let pick = free
             .iter()
-            .position(|(c, _)| Some(c.id()) != stopped_at)
+            .position(|(c, _)| !ended_at.contains(&c.id()))
             .unwrap_or(0);
         if free.is_empty() {
             return None;
@@ -5804,7 +5852,7 @@ impl FleetCore {
     }
 
     /// Records that `robot_id` charged to the end at `charger`, which settles
-    /// what an earlier stopped or pulled-off charge left standing.
+    /// what an earlier stopped, failed or pulled-off charge left standing.
     fn charged(&mut self, robot_id: Uuid, charger: &ChargerId) {
         let envelope = self.envelope();
         self.append(ProbeEvent::ChargingCompleted {
@@ -5813,44 +5861,41 @@ impl FleetCore {
             charger_id: charger.to_string(),
         });
         self.stopped_charges.remove(&robot_id);
+        self.failed_charges.remove(&robot_id);
         self.pulled_off.remove(&robot_id);
     }
 
-    /// Takes what ended a charge short of its end. A stop by the robot's safety
-    /// policy holds the robot back from charging for a wait
-    /// ([`CHARGE_STOPPED_CODE`]); a robot people moved off the charger is noted
-    /// for the operator ([`PULLED_OFF_CHARGER_CODE`]). A robot from before the
+    /// Takes what ended a charge task short of its end, and returns whether it
+    /// was one of the two ends noted here. A stop by the robot's safety policy
+    /// holds the robot back from charging for a wait ([`CHARGE_STOPPED_CODE`]),
+    /// in place of a wait an earlier failure set; a robot people moved off the
+    /// charger is noted for the operator ([`PULLED_OFF_CHARGER_CODE`]) and sent
+    /// again at once, as people are handling it. A robot from before the
     /// moved-off cause reports that as docked outside its tolerance mid-charge.
-    fn note_charge_failure(
+    fn note_charge_end(
         &mut self,
         robot_id: Uuid,
         charger: &ChargerId,
         error: &str,
         handshake: Option<&HandshakeFailure>,
-    ) {
+    ) -> bool {
         if error == probe_fleet_interface::CHARGE_STOPPED {
-            let wait_ms = self
-                .stopped_charges
-                .get(&robot_id)
-                .map_or(CHARGE_RETRY_FIRST_MS, |s| {
-                    (s.wait_ms * 2).min(CHARGE_RETRY_MAX_MS)
-                });
+            let wait = self.next_charge_wait(
+                self.stopped_charges.get(&robot_id),
+                charger,
+                error,
+                CHARGE_RETRY_FIRST_MS,
+                CHARGE_RETRY_MAX_MS,
+            );
             tracing::warn!(
                 robot = %robot_id,
                 %charger,
-                wait_s = wait_ms / 1000,
+                wait_s = wait.wait_ms / 1000,
                 "the robot stopped its charge on its safety policy: it is sent to charge again after the wait"
             );
-            let next_ms = self.clock.sim_time_ms() + wait_ms;
-            self.stopped_charges.insert(
-                robot_id,
-                StoppedCharge {
-                    charger: charger.clone(),
-                    wait_ms,
-                    next_ms,
-                },
-            );
-            return;
+            self.stopped_charges.insert(robot_id, wait);
+            self.failed_charges.remove(&robot_id);
+            return true;
         }
         let moved_off = handshake.is_some_and(|h| match h.cause {
             Some(HandshakeCause::MovedOff) => true,
@@ -5860,6 +5905,46 @@ impl FleetCore {
         if moved_off {
             tracing::warn!(robot = %robot_id, %charger, "people moved the robot off the charger mid-charge");
             self.pulled_off.insert(robot_id, charger.clone());
+        }
+        moved_off
+    }
+
+    /// Holds `robot_id` back from charging for a wait after its charge cycle
+    /// failed on `error`. See [`CHARGE_FAILED_CODE`].
+    fn note_failed_charge(&mut self, robot_id: Uuid, charger: &ChargerId, error: &str) {
+        let wait = self.next_charge_wait(
+            self.failed_charges.get(&robot_id),
+            charger,
+            error,
+            CHARGE_FAILED_RETRY_FIRST_MS,
+            CHARGE_FAILED_RETRY_MAX_MS,
+        );
+        tracing::warn!(
+            robot = %robot_id,
+            %charger,
+            %error,
+            wait_s = wait.wait_ms / 1000,
+            "the robot's charge cycle failed: it is sent to charge again after the wait"
+        );
+        self.failed_charges.insert(robot_id, wait);
+    }
+
+    /// The wait after a charge that ended short at `charger`: `first_ms` after
+    /// the first, and twice the `last` one after each further, up to `max_ms`.
+    fn next_charge_wait(
+        &self,
+        last: Option<&ChargeWait>,
+        charger: &ChargerId,
+        reason: &str,
+        first_ms: u64,
+        max_ms: u64,
+    ) -> ChargeWait {
+        let wait_ms = last.map_or(first_ms, |w| (w.wait_ms * 2).min(max_ms));
+        ChargeWait {
+            charger: charger.clone(),
+            reason: reason.to_owned(),
+            wait_ms,
+            next_ms: self.clock.sim_time_ms() + wait_ms,
         }
     }
 
@@ -6111,12 +6196,16 @@ impl FleetCore {
                 {
                     self.charged(robot_id, &charger);
                 }
+                // A failure answering the fleet's own stop is the end it asked for.
                 if let RobotTaskEvent::TaskFailed {
                     error, handshake, ..
                 } = event
-                    && task_id == assignment.charge_task
                 {
-                    self.note_charge_failure(robot_id, &charger, error, handshake.as_ref());
+                    let noted = task_id == assignment.charge_task
+                        && self.note_charge_end(robot_id, &charger, error, handshake.as_ref());
+                    if !noted && assignment.stage != ChargeStage::Releasing {
+                        self.note_failed_charge(robot_id, &charger, error);
+                    }
                 }
                 let _ = self.command_charger(&charger, ChargeCommand::Idle);
                 self.charge_assignments.remove(&robot_id);
@@ -11041,6 +11130,100 @@ mod tests {
         core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.6, vec![done])]);
         assert!(event_names(&core).contains(&"ChargingCompleted"));
         assert!(standing(&core, CHARGE_STOPPED_CODE, robot).is_none());
+    }
+
+    /// A robot whose charge cycle fails for a reason other than its safety
+    /// policy, on the drive or at the charger, is not sent to charge again until
+    /// the wait is over, the wait doubling with each failure; then it goes to
+    /// another free charger first. An alarm stands until it charges to the end.
+    #[test]
+    fn a_robot_whose_charge_fails_waits_and_tries_another_charger() {
+        let mut core =
+            charge_core().with_charger(Box::new(StubCharger::new("dock-2", (0.0, 0.0), 7_000.0)));
+        let robot = Uuid::new_v4();
+        let failed = |task: Uuid, error: &str| RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: task,
+            error: error.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        let idle = charge_input(robot, 0.0, 0.0, true, 0.2, vec![]);
+
+        let d = core.begin_tick(std::slice::from_ref(&idle));
+        let nav = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav, robot);
+        let first = core
+            .charger_occupants()
+            .into_iter()
+            .find_map(|(charger, occupant)| (occupant == robot).then_some(charger))
+            .expect("a charger is the robot's");
+        let d = core.begin_tick(&[charge_input(
+            robot,
+            0.0,
+            0.0,
+            true,
+            0.2,
+            vec![failed(nav, "blocked")],
+        )]);
+        assert!(d.dispatches.is_empty(), "not sent again at once");
+        assert!(!core.charge_assignments.contains_key(&robot));
+        let alarm = standing(&core, CHARGE_FAILED_CODE, robot).expect("raised");
+        assert_eq!(alarm.params["charger"], first);
+        assert_eq!(alarm.params["reason"], "blocked");
+        assert_eq!(alarm.params["wait_s"], "30");
+
+        for _ in 1..(CHARGE_FAILED_RETRY_FIRST_MS / DEFAULT_TICK_DT_MS) {
+            let d = core.begin_tick(std::slice::from_ref(&idle));
+            assert!(d.dispatches.is_empty(), "within the wait");
+        }
+        let (second, charge) = charging_at_any(&mut core, robot);
+        assert_ne!(second, first, "another free charger first");
+
+        let d = core.begin_tick(&[charge_input(
+            robot,
+            0.0,
+            0.0,
+            true,
+            0.2,
+            vec![failed(charge, probe_fleet_interface::HANDSHAKE)],
+        )]);
+        assert!(d.dispatches.is_empty(), "not sent again at once");
+        let alarm = standing(&core, CHARGE_FAILED_CODE, robot).expect("still raised");
+        assert_eq!(alarm.params["wait_s"], "60", "the wait doubles");
+        assert!(standing(&core, CHARGE_STOPPED_CODE, robot).is_none());
+
+        for _ in 1..(2 * CHARGE_FAILED_RETRY_FIRST_MS / DEFAULT_TICK_DT_MS) {
+            core.begin_tick(std::slice::from_ref(&idle));
+        }
+        let (_, charge) = charging_at_any(&mut core, robot);
+        let done = RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: charge,
+        };
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.6, vec![done])]);
+        assert!(event_names(&core).contains(&"ChargingCompleted"));
+        assert!(standing(&core, CHARGE_FAILED_CODE, robot).is_none());
+    }
+
+    /// The robot ending its charge task as the fleet told it to stop is the end
+    /// the fleet asked for, not a failed charge.
+    #[test]
+    fn a_charge_ended_on_the_fleets_stop_is_no_failure() {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let (_, charge) = charging_at_any(&mut core, robot);
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.95, vec![])]);
+        let stopped = RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: charge,
+            error: "cancelled".to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![stopped])]);
+        assert!(!core.charge_assignments.contains_key(&robot));
+        assert!(standing(&core, CHARGE_FAILED_CODE, robot).is_none());
     }
 
     /// A robot people moved off the charger mid-charge ends the cycle and raises

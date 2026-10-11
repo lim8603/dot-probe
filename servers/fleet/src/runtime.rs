@@ -2224,7 +2224,7 @@ impl FleetRuntime {
                     available: report.snapshot.is_available(),
                     silent: report.snapshot.silent,
                     tripped: report.consecutive_failures >= self.threshold,
-                    battery: report.snapshot.health.battery,
+                    battery: report.snapshot.known_battery(),
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
                     paused: report.snapshot.paused,
@@ -3261,6 +3261,21 @@ mod tests {
 
         assert_eq!(runtime.robot_count(), 1);
         assert_eq!(runtime.handles[0].serial_number.as_deref(), Some("R-1"));
+    }
+
+    /// A robot not heard from yet reaches the tick with no charge, not an empty
+    /// battery: the charge alarms would stand at their highest grade until its
+    /// first report.
+    #[tokio::test]
+    async fn a_robot_not_heard_from_has_no_charge_in_its_input() {
+        let mut runtime = runtime();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        runtime.register_robot(RobotSession::new(Box::new(DeafPort::unheard(
+            Uuid::new_v4(),
+            sent,
+        ))));
+        assert!(!runtime.handles[0].latest_report().snapshot.reported);
+        assert!(runtime.robot_states()[0].battery.is_nan());
     }
 
     /// The model's size rides the declaration to the robot's tick input, and a
