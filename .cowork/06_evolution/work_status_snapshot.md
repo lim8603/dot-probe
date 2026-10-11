@@ -1,5 +1,6 @@
 # Probe — 작업 현황 전수 스냅샷 (Work Status Snapshot)
 
+> ⚠ **낡음(#288 확인)** — 마지막 재생성 = #136 · 덧붙임 #141. 지금 수치는 `task_registry.md` 가 정본이다(#288 집계 = Task 236 · 완료 143 · 진행 17 · 계획 70 · 취소/분해 6). 재생성은 다음 정리 때.
 > **생성** 2026-08-05 (#136) · **생성자** AI · **원천** `intent_registry.md` · `milestone_registry.md` · `task_registry.md` · `project_state.md` §이월 백로그
 > **성격** 파생 스냅샷(Log) — registry 가 SSOT 다. 수치가 어긋나면 registry 를 고치고 이 파일을 재생성한다.
 
