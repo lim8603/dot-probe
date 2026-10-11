@@ -386,6 +386,20 @@ test('software autostart: a package value is confirmed with the installs that ke
     await expect(dialog.getByTestId('autostart-change-start_order')).toHaveText('20');
     await expect(dialog.getByTestId('autostart-kept')).toContainText(host);
     await expect(dialog.getByTestId('autostart-kept')).toContainText('시작 지연');
+    // A save the server refuses says so and keeps the edit; the next try goes through.
+    await page.route(
+      '**/api/v1/sw-packages/*/autostart',
+      (route) =>
+        route.request().method() === 'PUT'
+          ? route.fulfill({ status: 503, json: { error: 'autostart save failed' } })
+          : route.fallback(),
+      { times: 1 },
+    );
+    await dialog.getByTestId('autostart-confirm-save').click();
+    await expect(page.getByText(/요청이 실패했습니다: .*autostart save failed/)).toBeVisible();
+    await expect(page.getByTestId('detail-editing')).toBeVisible();
+    await expect(section.getByTestId('autostart-start_order')).toHaveValue('20');
+    await page.getByTestId('edit-toggle-save').click();
     await dialog.getByTestId('autostart-confirm-save').click();
     await expect(page.getByTestId('detail-editing')).toHaveCount(0);
     await expect(section.getByTestId('autostart-row-enabled')).toContainText('켬');

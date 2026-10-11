@@ -30,6 +30,8 @@ import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { type components } from '../../api/types';
 import { apiClient } from '../../api/client';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { fetchAllPages } from '../../api/pages';
 import SwAutostartSection from './SwAutostartSection';
 import {
@@ -113,6 +115,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
   /** The selected package's installs: the hosts a save reaches and the fields they keep. */
   const [installs, setInstalls] = useState<{ id: string; rows: SwInstance[] } | null>(null);
   const formatAutostart = useAutostartFormat();
+  const dispatch = useAppDispatch();
 
   const { patchFilter } = crud;
   const onNameFilterChange = useDebouncedCallback((value: string) => {
@@ -243,7 +246,14 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
         await (editingId ? crud.update(editingId, body) : crud.create(body));
       }
       if (editingId && autostartNext && autostartChanges.length > 0) {
-        await apiClient.put<AutostartValues>(`/sw-packages/${editingId}/autostart`, autostartNext);
+        try {
+          await apiClient.put<AutostartValues>(`/sw-packages/${editingId}/autostart`, autostartNext);
+        } catch (error) {
+          // This call does not go through the resource's write wrapper, so it reports its own failure.
+          const detail = error instanceof Error ? error.message : String(error);
+          dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+          throw error;
+        }
         crud.refresh();
         setAutostartTick((n) => n + 1);
       }
@@ -251,7 +261,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
     save()
       .then(closeDraft)
       .catch(() => {
-        /* useCrudResource shows the failure toast; the input is kept. */
+        /* The failure toast is already shown; the input is kept. */
       })
       .finally(() => {
         setSaving(false);
