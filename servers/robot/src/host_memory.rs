@@ -51,11 +51,12 @@ pub struct HostReading {
 struct State {
     /// Each indicator's grade, in the order of [`HostReading`]'s fields.
     grades: [Option<AlarmGrade>; 3],
+    reading: HostReading,
     at: Option<Instant>,
 }
 
-/// The latest graded reading, shared by the lower axis that receives it and the
-/// fleet link that reports it.
+/// The latest graded reading, shared by the lower axis that receives it and the task
+/// that hands its grade to the safety loop.
 #[derive(Clone, Default)]
 pub struct HostMemory {
     state: Arc<Mutex<State>>,
@@ -78,6 +79,7 @@ impl HostMemory {
             let held = if fresh { state.grades[i] } else { None };
             state.grades[i] = values[i].and_then(|v| grade(v, &thresholds[i], held));
         }
+        state.reading = reading;
         state.at = Some(now);
     }
 
@@ -99,12 +101,42 @@ impl HostMemory {
     }
 
     /// Hands the grade to `set` every second, so a reading that goes stale lowers
-    /// its alarm without waiting for the next.
+    /// its alarm without waiting for the next. Logs each change of grade with the
+    /// reading behind it, as the alarm itself reaches only the fleet.
     pub async fn follow(self, set: impl Fn(Option<AlarmGrade>)) {
         let mut every = tokio::time::interval(Duration::from_secs(1));
+        let mut last = None;
         loop {
             every.tick().await;
-            set(self.grade(Instant::now()));
+            let now = Instant::now();
+            let grade = self.grade(now);
+            if grade != last {
+                self.log_change(grade, now);
+                last = grade;
+            }
+            set(grade);
+        }
+    }
+
+    fn log_change(&self, grade: Option<AlarmGrade>, now: Instant) {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let gone_quiet = state
+            .at
+            .is_none_or(|at| now.duration_since(at) > STALE_AFTER);
+        let r = state.reading;
+        let shown = |v: Option<f64>| v.map_or_else(|| "?".to_owned(), |v| format!("{v:.1} %"));
+        let read = format!(
+            "in use {}, swap {}, pressure {}",
+            shown(r.memory_used),
+            shown(r.swap_used),
+            shown(r.memory_pressure)
+        );
+        match grade {
+            Some(grade) => tracing::warn!("host memory: {grade:?} ({read})"),
+            None if gone_quiet && state.at.is_some() => {
+                tracing::info!("host memory: no reading for {STALE_AFTER:?}, not known");
+            }
+            None => tracing::info!("host memory: back within its thresholds ({read})"),
         }
     }
 }

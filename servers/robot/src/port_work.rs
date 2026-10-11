@@ -16,13 +16,15 @@
 //!   from the contact node ([`DockingModel`], ADR-089). A port no side can be
 //!   driven into is refused before anything moves.
 //! - **Drive into the dock** is one straight leg to that docking pose with
-//!   the docking heading held: the robot turns, if at all, where it stands before
-//!   entering, and ends with the model's precise approach. **Back to the contact
-//!   node** is the same line driven the other way with the heading kept and no
-//!   turn, to where the robot stood when the handshake began (a handshake begins
-//!   at the contact node, and the dispatch names that node by id only), moved
-//!   onto the docking axis when it stood in front of or behind the dock, so the
-//!   robot never steers inside the equipment. A drive is done when the runtime
+//!   the docking heading held: the robot turns, if at all, at the contact node
+//!   before entering, and ends with the model's precise approach. A drive to a
+//!   node ends near it rather than on it, so a robot that stopped off the contact
+//!   node, where the layout places it, first drives a precise leg onto it.
+//!   **Back to the contact node** is the same line driven the other way with the
+//!   heading kept and no turn, to the contact node (where the robot stood when
+//!   the layout does not place the node), moved onto the docking axis when it
+//!   stands in front of or behind the dock, so the robot never steers inside the
+//!   equipment. A drive is done when the runtime
 //!   reports the path completed, and a docking is judged against the docking
 //!   tolerance there. A path the runtime refuses, never takes up, or drops
 //!   without completing is a drive the robot could not carry out; a robot
@@ -199,6 +201,9 @@ pub struct PortWork {
     protocol: PinnedProtocol,
     receive: bool,
     dock: Pose,
+    /// The contact node, when the robot stopped off it: the drive in goes there
+    /// first, as a drive to a node ends near it rather than on it.
+    approach: Option<Pose>,
     /// Where the robot backs out to. See [`undock_goal`].
     undock: Pose,
     tolerance: Option<DockTolerance>,
@@ -216,7 +221,9 @@ pub struct PortWork {
 
 impl PortWork {
     /// The handshake `step` asks for, begun at `now_ms` with the robot standing at
-    /// `at`, the contact node; `None` when the robot runs none at the port. The
+    /// `at` near the contact node, which stands at `contact` when the layout
+    /// places it; `None` when the robot runs no handshake at the port. The robot
+    /// docks from the contact node, or from `at` when its place is not known. The
     /// port's docking tolerance wins over the robot model's; with neither, a
     /// docking is not judged.
     ///
@@ -226,6 +233,7 @@ impl PortWork {
     pub fn start(
         step: &EquipmentStep,
         at: Pose,
+        contact: Option<(f64, f64)>,
         model: &DockingModel,
         now_ms: u64,
     ) -> Result<Option<Self>, String> {
@@ -239,15 +247,29 @@ impl PortWork {
         };
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        let dock = model
-            .docking_pose(port_pose(step), at)
-            .ok_or_else(|| CANNOT_DOCK.to_owned())?;
+        let entry = contact.map_or(at, |(x, y)| Pose { x, y, ..at });
+        let dock = model.docking_pose(port_pose(step), entry).ok_or_else(|| {
+            let port = port_pose(step);
+            tracing::warn!(
+                "cannot dock at {}: robot at ({:.4}, {:.4}, {:.4}), port at ({:.4}, {:.4}, {:.4})",
+                step.port,
+                at.x,
+                at.y,
+                at.theta,
+                port.x,
+                port.y,
+                port.theta
+            );
+            CANNOT_DOCK.to_owned()
+        })?;
         Ok(Some(Self {
             executor,
             protocol,
             receive: step.direction == Some(TransferDirection::Receive),
             dock,
-            undock: undock_goal(dock, at),
+            approach: ((entry.x - at.x).hypot(entry.y - at.y) > model.tuning.arrive_offset_m)
+                .then_some(entry),
+            undock: undock_goal(dock, entry),
             tolerance: step.dock_tolerance.or(model.tolerance),
             drive: None,
             transfer: None,
@@ -436,7 +458,9 @@ impl PortWork {
     }
 
     /// Takes up drive order `order` to `to` at `now`: the path to start, one leg
-    /// with the docking heading held, a turn allowed only before entering.
+    /// with the docking heading held, a turn allowed only before entering. Into
+    /// the dock from off the contact node, a precise leg to the node comes first,
+    /// so the robot turns onto the docking axis there and not in the equipment.
     fn start_drive(&mut self, order: u32, to: DriveTo, now: u64) -> (Uuid, Vec<Waypoint>) {
         let path = Uuid::new_v4();
         let goal = self.goal(to);
@@ -458,15 +482,26 @@ impl PortWork {
             turn_at_start: to == DriveTo::Dock,
             precise: true,
         };
-        (
-            path,
-            vec![Waypoint {
-                x: goal.x,
-                y: goal.y,
-                theta: Some(goal.theta),
-                leg,
-            }],
-        )
+        let approach = self
+            .approach
+            .filter(|_| to == DriveTo::Dock)
+            .map(|node| Waypoint {
+                x: node.x,
+                y: node.y,
+                theta: None,
+                leg: Leg {
+                    attitude: Attitude::Tangent { offset: 0.0 },
+                    turn_at_start: true,
+                    precise: true,
+                },
+            });
+        let into = Waypoint {
+            x: goal.x,
+            y: goal.y,
+            theta: Some(goal.theta),
+            leg,
+        };
+        (path, approach.into_iter().chain([into]).collect())
     }
 
     /// The stage of work the robot is in, for its safety fields.
@@ -751,8 +786,8 @@ fn hold_until_taken_over(charge: ChargeContactor, mut duty: watch::Receiver<Duty
     });
 }
 
-/// Runs the handshake `step` asks for on `robot`, from where the robot stands now,
-/// to its end. Returns `Ok(None)` when the robot runs no handshake at the port.
+/// Runs the handshake `step` asks for on `robot`, from where the robot stands now
+/// near the contact node at `contact`, to its end. Returns `Ok(None)` when the robot runs no handshake at the port.
 ///
 /// A failure that leaves the robot halted for people, such as one while the payload
 /// moved, returns with the PIO lines and the payload marked moving exactly as the
@@ -765,12 +800,13 @@ fn hold_until_taken_over(charge: ChargeContactor, mut duty: watch::Receiver<Duty
 pub async fn run(
     mut robot: Robot<'_>,
     step: &EquipmentStep,
+    contact: Option<(f64, f64)>,
     model: &DockingModel,
 ) -> Result<Option<Ended>, String> {
     let started = tokio::time::Instant::now();
     let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let at = robot.motion.borrow().pose;
-    let Some(mut work) = PortWork::start(step, at, model, now_ms())? else {
+    let Some(mut work) = PortWork::start(step, at, contact, model, now_ms())? else {
         return Ok(None);
     };
     let mut completed = Vec::new();
