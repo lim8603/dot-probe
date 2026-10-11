@@ -160,6 +160,9 @@ pub struct Job {
     pub path: Vec<Waypoint>,
     /// The handshake to run at the end of the path: a pick or a drop.
     pub equipment: Option<EquipmentStep>,
+    /// Where the handshake's contact node stands on the layout; `None` when the
+    /// dispatch names no layout or the layout has no such node.
+    pub contact: Option<(f64, f64)>,
 }
 
 /// The robot's answer to a dispatch.
@@ -540,8 +543,10 @@ impl Link {
                 })?;
         // A contact node the layout does not place is judged where the robot
         // stands once there.
-        if let Some(step) = &equipment
-            && let Some(contact) = self.layouts.node(layout.as_ref(), &step.contact_node)
+        let contact = equipment
+            .as_ref()
+            .and_then(|step| self.layouts.node(layout.as_ref(), &step.contact_node));
+        if let (Some(step), Some(contact)) = (&equipment, contact)
             && !self.identity.docking.can_dock(port_pose(step), contact)
         {
             return Err(CANNOT_DOCK.to_owned());
@@ -555,6 +560,7 @@ impl Link {
             path_id: Uuid::new_v4(),
             path,
             equipment,
+            contact,
         })
     }
 

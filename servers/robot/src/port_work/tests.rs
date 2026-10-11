@@ -14,7 +14,7 @@ use probe_fleet_interface::equipment::{
     TransferDirection, TransferPhase,
 };
 use probe_handshake::Scenario;
-use probe_robot::types::{Attitude, Leg, Pose};
+use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
 use probe_robot::{RobotRunState, WorkStage};
 use probe_runtime::attachment_runtime::AttachmentCommand;
 use probe_runtime::control_runtime::RuntimeMode;
@@ -121,6 +121,10 @@ struct SimRobot {
     silent_while_moving: bool,
     /// The leg of every path the robot was told to drive, in order.
     legs: Vec<Leg>,
+    /// Every path the robot was told to drive, in order.
+    paths: Vec<Vec<Waypoint>>,
+    /// Where the layout places the contact node, when it does.
+    contact: Option<(f64, f64)>,
     /// Every change of the stage of work, in order.
     stages: Vec<Option<WorkStage>>,
     /// The charge contactor reads closed: it follows the request a cycle later.
@@ -163,6 +167,8 @@ impl SimRobot {
             mode: RuntimeMode::Idle,
             dock_off_m: 0.0,
             legs: Vec::new(),
+            paths: Vec::new(),
+            contact: None,
             stages: Vec::new(),
             refuses_paths: false,
             refuses_aloud: false,
@@ -194,7 +200,7 @@ impl SimRobot {
     }
 
     fn begin(&self, step: &EquipmentStep, now: u64) -> PortWork {
-        PortWork::start(step, self.pose, &DockingModel::default(), now)
+        PortWork::start(step, self.pose, self.contact, &DockingModel::default(), now)
             .unwrap()
             .unwrap()
     }
@@ -247,6 +253,7 @@ impl SimRobot {
             {
                 let goal = waypoints.last().unwrap();
                 self.legs.push(goal.leg);
+                self.paths.push(waypoints.clone());
                 let goal = Pose {
                     x: goal.x,
                     y: goal.y,
@@ -456,7 +463,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
     let spec = port(transfer, true);
     let mut dispatch = step(&spec, TransferDirection::Receive, 0);
     dispatch.dock_tolerance = None;
-    let mut work = PortWork::start(&dispatch, CONTACT, &DockingModel::default(), 0)
+    let mut work = PortWork::start(&dispatch, CONTACT, None, &DockingModel::default(), 0)
         .unwrap()
         .unwrap();
     work.drive = Some(super::Drive {
@@ -560,6 +567,43 @@ fn the_robot_docks_on_a_fixed_heading_and_backs_out_on_it_without_turning() {
             },
         ]
     );
+}
+
+/// A drive to a node ends near it, not on it: a robot that stopped off the
+/// contact node, turned away and to the side of the docking axis, drives to the
+/// node first, turns onto the axis there and docks straight in, and backs out to
+/// the node. See ADR-089.
+#[test]
+fn a_robot_stopped_off_the_contact_node_drives_to_it_before_docking() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.pose = Pose {
+        x: 0.05,
+        y: 0.3,
+        theta: 2.25,
+    };
+    robot.contact = Some((CONTACT.x, CONTACT.y));
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    let into = &robot.paths[0];
+    assert_eq!(into.len(), 2, "{into:?}");
+    assert_eq!((into[0].x, into[0].y), (CONTACT.x, CONTACT.y));
+    assert_eq!(
+        into[0].leg,
+        Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: true,
+            precise: true,
+        }
+    );
+    assert_eq!(into[1].leg.attitude, Attitude::Fixed { heading: 0.0 });
+    assert!(into[1].leg.turn_at_start, "turns onto the axis at the node");
+    let out = robot.paths.last().unwrap();
+    assert_eq!(out.len(), 1);
+    assert!(out[0].x.abs() < 1e-9 && out[0].y.abs() < 1e-9, "{out:?}");
 }
 
 #[test]
@@ -701,12 +745,12 @@ fn a_port_the_robot_cannot_drive_into_from_where_it_stands_is_refused() {
         theta: 0.0,
     };
     assert_eq!(
-        PortWork::start(&beside, at, &DockingModel::default(), 0).err(),
+        PortWork::start(&beside, at, None, &DockingModel::default(), 0).err(),
         Some(super::CANNOT_DOCK.to_owned())
     );
     let ahead = step(&spec, TransferDirection::Receive, 0);
     assert!(matches!(
-        PortWork::start(&ahead, at, &DockingModel::default(), 0),
+        PortWork::start(&ahead, at, None, &DockingModel::default(), 0),
         Ok(Some(_))
     ));
 }
@@ -732,7 +776,7 @@ fn a_robot_stopped_just_beside_its_docking_pose_docks() {
         ..dock
     };
     assert!(matches!(
-        PortWork::start(&work, beside, &model, 0),
+        PortWork::start(&work, beside, None, &model, 0),
         Ok(Some(_))
     ));
 }

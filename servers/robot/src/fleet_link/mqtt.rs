@@ -472,7 +472,7 @@ impl Seat {
                 .map_err(Ending::of)
         };
         let ended = match (driven, &job.equipment) {
-            (Ok(()), Some(step)) => self.work_at_port(run, step).await,
+            (Ok(()), Some(step)) => self.work_at_port(run, step, job.contact).await,
             (driven, _) => driven,
         };
         match ended {
@@ -504,7 +504,12 @@ impl Seat {
 
     /// Runs the handshake `step` asks for at the end of take `run`'s path.
     /// Returns `Ok` without one when the robot left the take first.
-    async fn work_at_port(&self, run: Run, step: &EquipmentStep) -> Result<(), Ending> {
+    async fn work_at_port(
+        &self,
+        run: Run,
+        step: &EquipmentStep,
+        contact: Option<(f64, f64)>,
+    ) -> Result<(), Ending> {
         let Some(port) = &self.feed.port else {
             // The link takes equipment work only from a robot with a PIO module.
             return Err(Ending::of("equipment work needs the robot's PIO module"));
@@ -519,7 +524,9 @@ impl Seat {
             }
             step.direction.is_none().then(|| link.charge_stop())
         };
-        let ended = self.handshake(port, &mut pio, step, charge_stop).await;
+        let ended = self
+            .handshake(port, &mut pio, step, contact, charge_stop)
+            .await;
         self.link().end_handshake(run);
         ended
     }
@@ -529,6 +536,7 @@ impl Seat {
         port: &PortTools,
         pio: &mut PioHandle,
         step: &EquipmentStep,
+        contact: Option<(f64, f64)>,
         charge_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
@@ -545,7 +553,7 @@ impl Seat {
             stop: charge_stop,
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
         };
-        match port_work::run(robot, step, &port.docking).await {
+        match port_work::run(robot, step, contact, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
             Ok(Some(ended)) => {
                 if ended.moved_off {
