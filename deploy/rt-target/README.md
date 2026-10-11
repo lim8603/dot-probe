@@ -94,3 +94,5 @@ timers until the next reboot, which is closer to a headless robot.
 | `load.sh` | the measurement load, sourced by `measure-latency.sh`, `trace-latency.sh` and `certify.sh` |
 | `platform-check.py <out>[=label] ...` | `measure-latency.sh` runs side by side with a verdict, for the platform profile |
 | `certify-report.py <out>` | judges a `certify.sh` run and prints its record (`certify.sh` writes it to `profile.md`) |
+| `tests/stop_tool.sh` | checks that a stopped script finishes its cleanup when its tool ignores INT and TERM (any bash, no root) |
+| `tests/test_certify_report.py` | checks how `certify-report.py` reads rtla's auto analysis (samples in rtla's own format) |

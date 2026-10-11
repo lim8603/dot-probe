@@ -479,6 +479,16 @@ fn a_simulated_robot_starts_where_its_model_says() {
 #[test]
 fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_full() {
     let mut linked = Linked::start("charge", &charging_model("normal", 0.9, 0.0005));
+    // The fleet sends a charge over the robot's PIO only to a robot announcing it.
+    assert!(
+        linked
+            .capabilities
+            .iter()
+            .any(|c| c == capability::CHARGE_CONTACTOR),
+        "announces {}: {:?}",
+        capability::CHARGE_CONTACTOR,
+        linked.capabilities
+    );
     let before = linked.await_state("with the battery read", |s| s.battery > 0.0);
     assert!(before.battery < 0.95, "{}", before.battery);
 
@@ -526,6 +536,14 @@ fn a_charge_at_a_charger_that_never_answers_fails_its_handshake() {
 #[test]
 fn a_robot_without_a_charge_contactor_refuses_a_charge() {
     let mut linked = Linked::start("no-contactor", &model(400, "normal"));
+    assert!(
+        !linked
+            .capabilities
+            .iter()
+            .any(|c| c == capability::CHARGE_CONTACTOR),
+        "{:?}",
+        linked.capabilities
+    );
     let task = TaskSpec::new(Uuid::new_v4(), "charge").with_equipment(charge_step());
     let deadline = Instant::now() + Duration::from_secs(30);
     let refused = loop {

@@ -139,21 +139,31 @@ def trace_cause(text):
     It stops at the first wake-up past its threshold and analyses that one: the CPU,
     the latency it hit and what blocked it. A phase with none ends on its summary
     table instead, whose ALL row closes with the worst user-thread wake-up.
+
+    The analysis breaks the latency down above a dashed line and gives the total
+    below it. The breakdown has an "IRQ latency" line of its own, a part of a thread
+    latency, so the total is read only past the line. The analysis ends at the next
+    "##" heading or the first line flush left.
     """
     lines = text.splitlines()
     for i, line in enumerate(lines):
         if line.startswith("## CPU") and "hit stop tracing" in line:
             cpu = line.split()[2]
-            found = [f"CPU {cpu}"]
+            blocked = total = None
+            past_line = False
             for after, below in zip(lines[i + 1:], lines[i + 2:] + [""]):
                 if after.startswith("---"):
+                    past_line = True
+                    continue
+                if after[:1] not in ("", " "):
                     break
                 label, _, value = after.strip().partition(":")
-                if label in ("IRQ latency", "Thread latency") and value.strip():
-                    found.append(f"{label} {value.strip()}")
-                elif label == "Blocking thread" and below.strip():
-                    found.append(f"blocked by {below.strip()}")
-            return ", ".join(found)
+                if past_line and label in ("IRQ latency", "Thread latency") and value.strip():
+                    total = f"{label} {value.split('(')[0].strip()}"
+                elif not past_line and label == "Blocking thread" and below.strip():
+                    blocked = f"blocked by {' '.join(below.split())}"
+            found = [f"CPU {cpu}", total, blocked]
+            return ", ".join(part for part in found if part)
     total = next((line for line in lines if line.startswith("ALL")), None)
     if total is None:
         return "not read (no analysis and no summary in cause.txt)"

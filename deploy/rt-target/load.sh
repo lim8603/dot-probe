@@ -13,7 +13,7 @@
 #
 #   phase_seconds <length>       a phase length in seconds, or failure
 #   run_tool <command...>        run a measuring tool a signal stops at once
-#   stop_tool [signal]           stop it, from the script's exit trap
+#   stop_tool [signal] [seconds] stop it, from the script's exit trap
 #
 # See ADR-078.
 
@@ -38,8 +38,7 @@ load_start() {
 
 load_stop() {
   [[ -n $LOAD_STRESS ]] || return 0
-  kill "$LOAD_STRESS" 2> /dev/null || true
-  wait "$LOAD_STRESS" 2> /dev/null || true
+  end_process "$LOAD_STRESS" TERM 10
   # The writer ends on its own once stress-ng is gone, within one write.
   wait "$LOAD_WRITER" 2> /dev/null || true
   "${LOAD_AS[@]}" rm -rf "$LOAD_DIR"
@@ -73,17 +72,29 @@ run_tool() {
   return "$status"
 }
 
-# Sends the tool `signal` (TERM by default); one still running ten seconds later is
-# sent TERM. rtla undoes its kernel tracing only on SIGINT: ended by TERM it leaves
-# the tracer running.
+# Ends child process <pid>: sends it <signal>, then TERM <seconds> later, then KILL as
+# long again, and reaps it. A child that ignores both signals would otherwise hold the
+# exit trap, and every cleanup after it, forever.
+end_process() {
+  local pid=$1 seconds=$3 signal i
+  for signal in "$2" TERM KILL; do
+    kill -"$signal" "$pid" 2> /dev/null || break
+    [[ $signal == KILL ]] && break
+    for ((i = 0; i < seconds * 2; i++)); do
+      kill -0 "$pid" 2> /dev/null || break 2
+      sleep 0.5
+    done
+  done
+  wait "$pid" 2> /dev/null || true
+}
+
+# Stops the tool with `signal` (TERM by default), allowing `seconds` (default 10) for
+# each signal before the next. rtla undoes its kernel tracing only on SIGINT: ended by
+# TERM it leaves the tracer running. KILL reaches only the child itself: a tool run
+# through sudo or a script is left to end on its own, so a caller whose tool is a
+# measuring script allows it the time that script's own cleanup takes.
 stop_tool() {
   [[ -n $TOOL ]] || return 0
-  kill -"${1:-TERM}" "$TOOL" 2> /dev/null || true
-  for _ in {1..20}; do
-    kill -0 "$TOOL" 2> /dev/null || break
-    sleep 0.5
-  done
-  kill -TERM "$TOOL" 2> /dev/null || true
-  wait "$TOOL" 2> /dev/null || true
+  end_process "$TOOL" "${1:-TERM}" "${2:-10}"
   TOOL=
 }

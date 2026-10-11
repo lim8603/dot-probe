@@ -48,7 +48,9 @@ DUR=${SECONDS_PER_PHASE}s
 # is stopped with its load.
 ROBOT=
 stop_all() {
-  stop_tool
+  # A step's own cleanup takes up to about 45 s: its tool's three signals, the tracer
+  # reset and the load's three signals.
+  stop_tool TERM 60
   if [[ -n $ROBOT ]]; then
     kill -TERM "$ROBOT" 2> /dev/null || true
     for _ in {1..10}; do
