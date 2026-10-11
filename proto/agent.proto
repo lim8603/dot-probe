@@ -321,6 +321,24 @@ message ManagedSoftware {
   // The ledger id the agent holds for this install (`ConfigureCommand.sw_instance_id`);
   // empty when none was sent. Solution sends it again when it differs.
   string sw_instance_id = 6;
+  // The start options the agent holds, so Solution sees a drift and sends them again. Absent
+  // from an agent that predates them, which Solution reads as "not known", not as all off.
+  AutostartOptions autostart = 7;
+}
+
+// How the agent starts a managed program without being told to. It acts only on what is
+// recorded here; nothing recorded starts nothing. See ADR-048.
+message AutostartOptions {
+  // Start the program once after each host boot.
+  bool enabled = 1;
+  // Seconds to wait, once the program's turn has come, before starting it.
+  uint32 start_delay_secs = 2;
+  // Programs start in ascending order; the same number starts together, and a number's turn
+  // comes once every program of the one before is ready (or a bound has passed).
+  uint32 start_order = 3;
+  // After the agent itself restarts within one boot, start the program again when the OS
+  // process list shows it is not running. Off leaves a program a person stopped stopped.
+  bool after_agent_restart = 4;
 }
 
 enum SoftwareState {
@@ -493,6 +511,8 @@ message ConfigureCommand {
   // `PROBE_SW_INSTANCE_ID`, so the program names its install without relying on the
   // host name. Empty keeps the one the agent holds.
   string sw_instance_id = 4;
+  // Absent keeps the start options the agent holds; present replaces all four.
+  AutostartOptions autostart = 5;
 }
 
 message RollbackCommand {

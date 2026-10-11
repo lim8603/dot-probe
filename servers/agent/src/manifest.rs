@@ -445,6 +445,7 @@ pub fn to_entry(
         respawn_exit_codes: manifest.respawn_exit_codes.clone(),
         memory_protected: manifest.memory_protected,
         sw_instance_id: None,
+        autostart: crate::autostart::AutostartOptions::default(),
     })
 }
 

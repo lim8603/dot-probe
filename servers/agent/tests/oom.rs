@@ -35,6 +35,7 @@ fn entry(package: &str, protected: bool, program: &str, args: &[&str]) -> Manage
         respawn_exit_codes: Vec::new(),
         memory_protected: protected,
         sw_instance_id: None,
+        autostart: probe_agent_server::autostart::AutostartOptions::default(),
     }
 }
 

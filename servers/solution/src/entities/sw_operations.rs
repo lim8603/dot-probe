@@ -301,6 +301,8 @@ pub(crate) async fn send_options(target: &Target, restart_policy: &str) -> bool 
             package_name: target.package_name.clone(),
             restart_policy: restart_policy_to_proto(restart_policy) as i32,
             sw_instance_id: target.instance_id.to_string(),
+            // Not sent yet: the agent keeps the start options it holds.
+            autostart: None,
         })
         .await
         .is_ok_and(|ack| ack.into_inner().accepted)

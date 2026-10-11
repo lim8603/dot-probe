@@ -161,6 +161,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let control_surface = std::sync::Arc::new(control_surface);
     probe_agent_server::control::spawn_watch(std::sync::Arc::clone(&control_surface));
 
+    start_on_its_own(&control_surface, &data_dir);
+
     tracing::info!(%endpoint, interval_secs = interval.as_secs(), "agent: reporting health");
     tokio::spawn(probe_agent_server::reporting::run(
         std::sync::Arc::clone(&control_surface),
@@ -180,6 +182,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         r = discovery => r??,
     }
     Ok(())
+}
+
+/// Starts what the ledger records to start: after a host boot every enabled program, after an
+/// agent restart within one boot only what asks for that and is not running. See ADR-048.
+fn start_on_its_own(control: &std::sync::Arc<AgentControl>, data_dir: &std::path::Path) {
+    let boot = probe_system::boot::check_boot(
+        data_dir,
+        &probe_agent_server::autostart::boot_marker_name(data_dir),
+    );
+    if let probe_system::boot::BootCheck::Unknown(reason) = &boot {
+        tracing::warn!(
+            %reason,
+            "agent: cannot tell a host boot from an agent restart, so only what asks to start \
+             after an agent restart is started"
+        );
+    }
+    probe_agent_server::control::spawn_autostart(std::sync::Arc::clone(control), (&boot).into());
 }
 
 /// Transport layer of the control surface (ADR-041).
