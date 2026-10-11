@@ -101,6 +101,27 @@ def run(gate, logs, env):
     return {"name": name, "ok": ok, "exit": proc.returncode, "seconds": seconds, "log": log, "counts": counts}
 
 
+SCRATCH_LEFT = ("SELECT datname FROM pg_database WHERE starts_with(datname, 'probe_scratch_') "
+                "AND datname NOT IN (SELECT datname FROM pg_stat_activity WHERE datname IS NOT NULL)")
+
+
+def leftover_scratch():
+    """연결 없이 남은 Solution 전용 시험 DB 이름 목록 — 확인할 수 없으면 None.
+
+    전용 DB 는 시험이 패닉해도 지워지지만 프로세스가 강제로 죽으면 남는다. 다음 실행이 시작할 때
+    1 시간 넘은 것을 쓸어 내므로(`tests/common/mod.rs` `sweep_abandoned_scratch`) 여기서는 세기만 한다.
+    연결이 있는 것은 옆에서 도는 다른 게이트의 몫이라 세지 않는다.
+    """
+    docker = shutil.which("docker")
+    if not docker:
+        return None
+    proc = subprocess.run([docker, "exec", "probe-postgres", "psql", "-U", "probe", "-d", "postgres",
+                           "-Atc", SCRATCH_LEFT], capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.split()
+
+
 def main():
     parser = argparse.ArgumentParser(description="로컬 게이트를 돌리고 게이트마다 판정한다")
     parser.add_argument("--only", help="쉼표로 가른 게이트 · 묶음 이름")
@@ -151,6 +172,13 @@ def main():
             names = r["counts"][3] if r["counts"] else []
             listed = (": " + ", ".join(names[:10]) + (" …" if len(names) > 10 else "")) if names else ""
             print(f"  ✗ {r['name']} — {r['log']}{listed}")
+    if any(r["name"] == "test-solution" for r in results):
+        left = leftover_scratch()
+        if left is None:
+            print("  ? 남은 전용 시험 DB — 확인 불가(docker · probe-postgres)")
+        elif left:
+            print(f"  ! 남은 전용 시험 DB {len(left)} 개(연결 없음 · 다음 실행이 1 시간 뒤 쓸어 냄): "
+                  + ", ".join(left[:5]) + (" …" if len(left) > 5 else ""))
     return 0 if all(r["ok"] for r in results) else 1
 
 

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
-use common::{Fixture, fixture, name, send};
+use common::{Fixture, name, scratch_fixture, send};
 
 /// A job template whose one step drives to `target`; returns its id.
 async fn template(fx: &Fixture, target: &str) -> String {
@@ -114,7 +114,9 @@ async fn sync(fx: &Fixture, id: &str) {
 /// head, and no other.
 #[tokio::test]
 async fn a_draft_runs_the_templates_it_declares_at_their_head() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let declared = template(&fx, "N1").await;
     let other = template(&fx, "N7").await;
     let (id, fleet) = running_draft(&fx, &[&declared]).await;
@@ -132,7 +134,9 @@ async fn a_draft_runs_the_templates_it_declares_at_their_head() {
 /// since does not reach it, however often the fleet is synced.
 #[tokio::test]
 async fn a_live_solution_runs_the_template_versions_it_pinned() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let declared = template(&fx, "N1").await;
     let (id, fleet) = running_draft(&fx, &[&declared]).await;
     sqlx::query("UPDATE solutions SET state = 'Created' WHERE id = $1::uuid")
@@ -177,7 +181,9 @@ async fn a_live_solution_runs_the_template_versions_it_pinned() {
 /// moved between the pin read and the target check.
 #[tokio::test]
 async fn the_gate_judges_the_template_versions_it_pins() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let declared = template(&fx, "N1").await;
     let (id, _fleet) = running_draft(&fx, &[&declared]).await;
     sqlx::query("UPDATE solutions SET state = 'Created' WHERE id = $1::uuid")

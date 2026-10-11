@@ -27,8 +27,8 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use probe_solution_server::app::{AppState, build_router};
-use probe_solution_server::config::{AuthConfig, MapConfig, OtaConfig};
-use probe_solution_server::connect_and_migrate;
+use probe_solution_server::config::{AuthConfig, MapConfig, OtaConfig, PoolConfig};
+use probe_solution_server::connect_and_migrate_with;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::OnceCell;
@@ -304,6 +304,22 @@ pub struct Fixture {
     pub pool: PgPool,
 }
 
+/// Connections one test's pool keeps at most.
+///
+/// Every fixture opens a pool of its own and a binary runs one test per core, so
+/// the server sees about this many times the core count at once, plus whatever a
+/// second gate on the same server holds. Three covers the most any test needs: a
+/// held row lock, the request racing it, and the query watching the wait.
+const TEST_POOL_MAX: u32 = 3;
+
+/// [`probe_solution_server::connect_and_migrate`] with the pool capped at
+/// [`TEST_POOL_MAX`].
+async fn connect_and_migrate(url: &str) -> anyhow::Result<PgPool> {
+    let mut settings = PoolConfig::from_env()?;
+    settings.max_connections = settings.max_connections.min(TEST_POOL_MAX);
+    connect_and_migrate_with(url, &settings).await
+}
+
 /// Standard app + pool fixture. `None` when `TEST_DATABASE_URL` is unset so
 /// `cargo test --workspace` stays green without a database.
 pub async fn fixture() -> Option<Fixture> {
@@ -323,14 +339,61 @@ pub async fn fixture_with_ota(ota: OtaConfig) -> Option<Fixture> {
 }
 
 /// [`fixture`] on a database of the test's own ([`scratch_database`]), for tests
-/// that write rows under fixed keys the shared database may already hold. The
-/// cached tokens still work: the routes check the token's signature, not a user
-/// row.
+/// that write rows under fixed keys the shared database may already hold, or
+/// that leave a solution running (see [`ScratchDb`]).
+///
+/// The cached tokens are minted against the shared database, so their two users
+/// are copied in under the same ids: the routes check only the token's
+/// signature, but a save stamps its author, and that stamp is a foreign key.
+///
+/// The suite's namespace in the shared database is still reclaimed once, so rows
+/// it left there before moving to scratch databases do not stay behind for good.
 pub async fn scratch_fixture() -> Option<(Fixture, ScratchDb)> {
+    let url = require_database_url()?;
+    RECLAIMED
+        .get_or_init(|| async {
+            let shared = connect_and_migrate(&url)
+                .await
+                .expect("connect + migrate test database");
+            reclaim(&shared).await;
+            shared.close().await;
+        })
+        .await;
     let db = scratch_database().await?;
+    copy_token_users(&url, &db.pool).await;
     let app = app_on(db.pool.clone(), OtaConfig::for_tests(std::env::temp_dir()));
     let pool = db.pool.clone();
     Some((Fixture { app, pool }, db))
+}
+
+/// Copies the users behind [`auth_token`] and [`developer_token`] from the shared
+/// database at `shared_url` into `scratch`, minting both tokens first.
+async fn copy_token_users(shared_url: &str, scratch: &PgPool) {
+    auth_token().await;
+    developer_token().await;
+    let shared = PgPool::connect(shared_url)
+        .await
+        .expect("connect test database");
+    let users: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT id, username, password_hash, role FROM users WHERE username = ANY($1)",
+    )
+    .bind([admin_username(), stable_name("developer")])
+    .fetch_all(&shared)
+    .await
+    .expect("read token users");
+    shared.close().await;
+    for (id, username, hash, role) in users {
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(id)
+        .bind(username)
+        .bind(hash)
+        .bind(role)
+        .execute(scratch)
+        .await
+        .expect("copy token user");
+    }
 }
 
 fn app_on(pool: PgPool, ota: OtaConfig) -> Router {
@@ -396,9 +459,16 @@ pub fn skip_unless_required(reason: &str) {
 ///
 /// For tests whose subject is a state of the **whole** database ("no
 /// administrator yet", "this table's row count"). The shared test database is
-/// never in such a state: sibling binaries write to it concurrently. Every
-/// other test stays on the shared database, since each scratch database costs
-/// a create plus a full migration run (about 1.4 s).
+/// never in such a state: sibling binaries write to it concurrently.
+///
+/// Also for tests that leave a solution running. Every master-data save in any
+/// suite re-syncs every running solution's fleet, one after another, and a
+/// stand-in fleet is gone once its test ends. A running solution left in the
+/// shared database therefore makes each later save dial a closed port, which
+/// Windows takes about two seconds to refuse.
+///
+/// Every other test stays on the shared database, since each scratch database
+/// costs a create plus a full migration run (about 1.4 s).
 ///
 /// The drop runs in `Drop`, so a panicking assertion still removes it.
 pub struct ScratchDb {
@@ -423,11 +493,14 @@ pub async fn scratch_database() -> Option<ScratchDb> {
             format!("{base}/{database}?{query}")
         }
     };
+    // The creation time in the name is what lets a later run tell an abandoned
+    // database from one a concurrent run still uses ([`sweep_abandoned_scratch`]).
     // Postgres truncates identifiers past 63 bytes; the longest suite name keeps
     // this well under it.
     let name = format!(
-        "probe_scratch_{SUITE}_{}",
-        &Uuid::new_v4().simple().to_string()[..12]
+        "{SCRATCH_PREFIX}{SUITE}_{}_{}",
+        unix_now(),
+        &Uuid::new_v4().simple().to_string()[..8]
     );
     let maintenance_url = with_query("postgres");
 
@@ -438,6 +511,9 @@ pub async fn scratch_database() -> Option<ScratchDb> {
             return None;
         }
     };
+    SWEPT
+        .get_or_init(|| sweep_abandoned_scratch(&maintenance))
+        .await;
     // The name is minted above from the suite name and hex, never from data.
     if let Err(e) = sqlx::query(&format!("CREATE DATABASE {name}"))
         .execute(&maintenance)
@@ -460,6 +536,74 @@ pub async fn scratch_database() -> Option<ScratchDb> {
         .await
         .expect("migrate scratch database");
     Some(scratch)
+}
+
+const SCRATCH_PREFIX: &str = "probe_scratch_";
+
+/// How old a scratch database must be before a run may drop it as abandoned.
+/// Far longer than any suite runs, so a concurrent run's database is never taken.
+const SCRATCH_ABANDONED_AFTER_SECS: u64 = 3600;
+
+static SWEPT: OnceCell<()> = OnceCell::const_new();
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Drops scratch databases earlier runs left behind, once per test binary.
+///
+/// [`ScratchDb`]'s `Drop` removes its database even when a test panics, but not
+/// when the process is killed, and a gate stopped by hand kills it. Each one left
+/// behind keeps a fully migrated database on disk until someone notices, so the
+/// next run clears them on the way in, like [`reclaim`].
+///
+/// A database is taken only when its name says it is older than
+/// [`SCRATCH_ABANDONED_AFTER_SECS`], or carries no creation time at all, and only
+/// when nothing is connected to it: the drop has no `FORCE`, so Postgres itself
+/// refuses a database in use. Both guards matter, because another gate may share
+/// this server. Failures are reported, never raised.
+async fn sweep_abandoned_scratch(maintenance: &PgPool) {
+    let names: Vec<String> =
+        match sqlx::query_scalar("SELECT datname FROM pg_database WHERE starts_with(datname, $1)")
+            .bind(SCRATCH_PREFIX)
+            .fetch_all(maintenance)
+            .await
+        {
+            Ok(names) => names,
+            Err(e) => {
+                eprintln!("warning: could not list scratch databases ({e})");
+                return;
+            }
+        };
+    let now = unix_now();
+    for name in names {
+        if scratch_created_at(&name)
+            .is_some_and(|created| now.saturating_sub(created) < SCRATCH_ABANDONED_AFTER_SECS)
+        {
+            continue;
+        }
+        // The name was read from `pg_database` and starts with the fixed prefix.
+        match sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\""))
+            .execute(maintenance)
+            .await
+        {
+            Ok(_) => eprintln!("dropped abandoned scratch database {name}"),
+            Err(e) => eprintln!("warning: kept scratch database {name} ({e})"),
+        }
+    }
+}
+
+/// The creation time (Unix seconds) a scratch database's name carries, or `None`
+/// for a name minted before names carried one.
+fn scratch_created_at(name: &str) -> Option<u64> {
+    let mut tail = name.rsplit('_');
+    let random = tail.next()?;
+    let created = tail.next()?;
+    (random.len() == 8 && created.len() == 10)
+        .then(|| created.parse().ok())
+        .flatten()
 }
 
 impl ScratchDb {

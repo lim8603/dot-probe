@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
-use common::{Fixture, Opts, fixture, name, request, role_token, send};
+use common::{Fixture, Opts, name, request, role_token, scratch_fixture, send};
 
 /// One background, one published version, and a draft solution on it.
 async fn seed_solution(fx: &Fixture, label: &str) -> (Uuid, String) {
@@ -111,7 +111,9 @@ fn assert_not_ready(status: StatusCode, body: &Value) {
 /// allowed" alone does not tell the user to go to the editor.
 #[tokio::test]
 async fn overrides_are_a_live_surface_and_deleting_one_restores_the_design() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (_, id) = seed_solution(&fx, "ovr-live").await;
     let node = Uuid::new_v4().to_string();
 
@@ -231,7 +233,9 @@ async fn overrides_are_a_live_surface_and_deleting_one_restores_the_design() {
 /// would not explain why the switch on the map does not respond.
 #[tokio::test]
 async fn turning_things_off_needs_a_manager() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (_, id) = seed_solution(&fx, "ovr-rbac").await;
     promote(&fx, &id).await;
     run_without_fleet(&fx, &id).await;
@@ -294,7 +298,9 @@ async fn turning_things_off_needs_a_manager() {
 /// A kind outside the vocabulary is refused, naming **what was sent and the six kinds**.
 #[tokio::test]
 async fn an_unknown_kind_names_the_six() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (_, id) = seed_solution(&fx, "ovr-kind").await;
     promote(&fx, &id).await;
 
@@ -369,7 +375,9 @@ async fn overrides_of(fx: &Fixture, id: &str) -> (Vec<(String, String, String)>,
 /// now" list nobody can touch.
 #[tokio::test]
 async fn overrides_follow_the_site_across_a_re_promotion() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (_, first) = seed_solution(&fx, "ovr-carry").await;
     // Layout: two nodes and one link, the objects the overrides point at.
     let node =
@@ -578,7 +586,9 @@ async fn a_change_the_fleet_missed_is_shown_and_sent_again_until_it_answers() {
     use common::stand_in_fleet::Answer;
     use probe_solution_server::override_delivery;
 
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let _rounds = WORKER_ROUNDS.lock().await;
     let (id, fleet) = running_on_stand_in(&fx).await;
     let link = Uuid::new_v4().to_string();
@@ -682,7 +692,9 @@ async fn a_change_the_fleet_missed_is_shown_and_sent_again_until_it_answers() {
 async fn every_send_of_the_live_layer_carries_its_change_count() {
     use probe_solution_server::override_delivery;
 
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = running_on_stand_in(&fx).await;
     let uuid = Uuid::parse_str(&id).unwrap();
     for _ in 0..2 {
@@ -706,7 +718,9 @@ async fn one_fleet_that_never_answers_does_not_hold_the_others_back() {
     use common::stand_in_fleet::Answer;
     use probe_solution_server::{fleet_client::SYNC_DEADLINE, override_delivery};
 
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let _rounds = WORKER_ROUNDS.lock().await;
     let (first, mute) = running_on_stand_in(&fx).await;
     let (second, other) = running_on_stand_in(&fx).await;
@@ -729,6 +743,53 @@ async fn one_fleet_that_never_answers_does_not_hold_the_others_back() {
     assert_eq!(silent["failure"], json!("unreachable"), "{silent}");
 }
 
+/// A master-data save re-syncs every running solution, so **one whose fleet is
+/// gone stops neither the save nor the fleets after it**. The gone fleet comes
+/// first in the walk, and its install points at a port nobody listens on, the
+/// way a fleet process that died leaves it.
+#[tokio::test]
+async fn a_save_still_reaches_the_running_fleets_after_one_that_is_gone() {
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
+    let (gone, _stand_in) = running_on_stand_in(&fx).await;
+    let (live, fleet) = running_on_stand_in(&fx).await;
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    sqlx::query(
+        "UPDATE sw_instances SET service_url = $2
+          WHERE id = (SELECT fleet_sw_instance_id FROM solutions WHERE id = $1::uuid)",
+    )
+    .bind(&gone)
+    .bind(closed)
+    .execute(&fx.pool)
+    .await
+    .expect("the fleet is gone");
+    // The re-sync walks running solutions oldest first.
+    sqlx::query("UPDATE solutions SET updated_at = now() - interval '1 hour' WHERE id = $1::uuid")
+        .bind(&gone)
+        .execute(&fx.pool)
+        .await
+        .expect("the gone fleet comes first");
+    let synced = |fleet: &common::stand_in_fleet::StandIn| {
+        let note = format!("sync {live}");
+        fleet.heard().iter().filter(|h| **h == note).count()
+    };
+    let before = synced(&fleet);
+
+    let (status, body) = send(
+        &fx.app,
+        "POST",
+        "/api/v1/payloads",
+        Some(json!({ "name": name("resync-payload") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(synced(&fleet) > before, "{:?}", fleet.heard());
+}
+
 /// Rule 7: **a live solution takes overrides only once its fleet has taken the
 /// start.** Stopped, or running before its start has finished, a write is
 /// refused `fleet_not_ready`, so it never reaches a fleet serving another
@@ -736,7 +797,9 @@ async fn one_fleet_that_never_answers_does_not_hold_the_others_back() {
 /// after it, the stop included, carries that session.
 #[tokio::test]
 async fn overrides_wait_for_the_fleet_to_take_the_start() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = live_on_stand_in(&fx).await;
     let link = Uuid::new_v4().to_string();
     let put = async || {
@@ -856,7 +919,9 @@ async fn overrides_wait_for_the_fleet_to_take_the_start() {
 async fn a_send_refused_as_stale_is_not_delivery_and_ends_the_session() {
     use common::stand_in_fleet::Answer;
 
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = running_on_stand_in(&fx).await;
     let uuid = Uuid::parse_str(&id).unwrap();
     assert!(session_row(&fx, &id).await.is_some());
@@ -912,7 +977,9 @@ async fn a_send_refused_as_stale_is_not_delivery_and_ends_the_session() {
 async fn a_fleet_older_than_sessions_is_worked_with_as_before() {
     use common::stand_in_fleet::Sessions;
 
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = live_on_stand_in(&fx).await;
     fleet.sessions(Sessions::Unknown);
     run_without_fleet(&fx, &id).await;
@@ -933,7 +1000,9 @@ async fn a_fleet_older_than_sessions_is_worked_with_as_before() {
 /// solution's own guard cannot see it.
 #[tokio::test]
 async fn a_layout_saved_after_the_verdict_keeps_the_live_overrides() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (_, first) = seed_solution(&fx, "ovr-redrawn").await;
     let node =
         |id: &str, x: f64| json!({ "id": id, "position": { "x": x, "y": 1.0, "theta": 0.0 } });
@@ -1036,7 +1105,9 @@ async fn a_layout_saved_after_the_verdict_keeps_the_live_overrides() {
 /// over the one the fleet serves now, and the recorded session ends ready.
 #[tokio::test]
 async fn a_late_session_reply_does_not_overwrite_the_current_session() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = live_on_stand_in(&fx).await;
     run_without_fleet(&fx, &id).await;
     fleet.judge_sessions();
@@ -1072,7 +1143,9 @@ async fn a_late_session_reply_does_not_overwrite_the_current_session() {
 /// started after the solution stopped keeps the session it opened.
 #[tokio::test]
 async fn a_late_stop_reply_leaves_the_next_runs_session() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = running_on_stand_in(&fx).await;
     let uuid: Uuid = id.parse().unwrap();
     sqlx::query("UPDATE solutions SET state = 'Stopping' WHERE id = $1")
@@ -1115,7 +1188,9 @@ async fn a_late_stop_reply_leaves_the_next_runs_session() {
 /// nothing: the new run's session never rides a stop.
 #[tokio::test]
 async fn a_stop_for_a_solution_running_again_is_not_sent() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = running_on_stand_in(&fx).await;
     let uuid: Uuid = id.parse().unwrap();
     let session = session_row(&fx, &id).await;
@@ -1135,7 +1210,9 @@ async fn a_stop_for_a_solution_running_again_is_not_sent() {
 /// commissioning reads and writes through: a pool of one still commissions.
 #[tokio::test]
 async fn a_pool_of_one_still_commissions() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, _fleet) = live_on_stand_in(&fx).await;
     run_without_fleet(&fx, &id).await;
     let one = sqlx::postgres::PgPoolOptions::new()
@@ -1156,7 +1233,9 @@ async fn a_pool_of_one_still_commissions() {
 /// since, when that run is stopping too: it stays stopping, its session kept.
 #[tokio::test]
 async fn a_late_release_does_not_settle_the_next_runs_stop() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = running_on_stand_in(&fx).await;
     let uuid: Uuid = id.parse().unwrap();
     fleet.hold_next_shutdown();
@@ -1205,7 +1284,9 @@ async fn a_late_release_does_not_settle_the_next_runs_stop() {
 /// answered, not the session it finds.
 #[tokio::test]
 async fn a_late_release_does_not_settle_a_run_that_has_no_session_yet() {
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (id, fleet) = running_on_stand_in(&fx).await;
     let uuid: Uuid = id.parse().unwrap();
     let a_stopped = tokio::sync::Notify::new();
@@ -1281,7 +1362,9 @@ async fn transition(fx: &Fixture, id: Uuid, state: &str) {
 async fn an_ask_settles_only_the_stop_it_read() {
     use probe_solution_server::solution_stop::{StopAsked, ask, settle_asked};
 
-    let Some(fx) = fixture().await else { return };
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
     let (_, id) = seed_solution(&fx, "stop-read").await;
     let uuid: Uuid = id.parse().unwrap();
     let state = || async {
