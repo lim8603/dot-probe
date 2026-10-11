@@ -625,4 +625,15 @@ fn a_heading_held_along_a_line_is_one_a_differential_robot_drives_either_way() {
         tuning.holds_heading(diff, from, from, FRAC_PI_2),
         "no length"
     );
+    // A robot stopped a few millimetres beside its end: the leg has no direction
+    // to read, and its arrival allows that offset.
+    let beside = (0.003, 0.0);
+    assert!(
+        tuning.holds_heading(diff, from, beside, FRAC_PI_2),
+        "3 mm beside"
+    );
+    assert!(
+        !tuning.holds_heading(diff, from, (0.01, 0.0), FRAC_PI_2),
+        "10 mm beside"
+    );
 }

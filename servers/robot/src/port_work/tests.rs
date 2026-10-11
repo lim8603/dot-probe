@@ -711,6 +711,32 @@ fn a_port_the_robot_cannot_drive_into_from_where_it_stands_is_refused() {
     ));
 }
 
+/// A robot that stopped a millimetre beside where it docks, as a drive ends,
+/// docks: so short a leg has no direction to judge it by.
+#[test]
+fn a_robot_stopped_just_beside_its_docking_pose_docks() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let work = step(&spec, TransferDirection::Receive, 0);
+    let model = DockingModel::default();
+    let origin = Pose {
+        x: 0.0,
+        y: 0.0,
+        theta: 0.0,
+    };
+    let dock = model
+        .docking_pose(super::port_pose(&work), origin)
+        .expect("docks from the origin");
+    let beside = Pose {
+        y: dock.y + 0.001,
+        ..dock
+    };
+    assert!(matches!(
+        PortWork::start(&work, beside, &model, 0),
+        Ok(Some(_))
+    ));
+}
+
 #[test]
 fn the_handshake_reports_each_stage_of_work_in_turn() {
     let [transfer, _, _] = seeded_bodies();

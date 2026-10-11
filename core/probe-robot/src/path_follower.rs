@@ -104,8 +104,11 @@ impl LegTuning {
     /// An omnidirectional robot moves any way it faces. A robot that travels only
     /// along its heading can drive the leg forward or backward, and steers at most
     /// [`Self::depart_rad`] off the line to close on it, so the line may lie no
-    /// wider than that from the heading. A leg with no length is driven by
-    /// turning where the robot stands. See ADR-089.
+    /// wider than that from the heading. An end that lies off the heading's axis
+    /// by no more than [`Self::arrive_offset_m`] is reached as well, as the leg's
+    /// arrival allows that offset: a robot that stopped a few millimetres beside
+    /// where it docks has no direction to read from so short a leg. A leg with no
+    /// length is driven by turning where the robot stands. See ADR-089.
     #[must_use]
     pub fn holds_heading(
         &self,
@@ -118,8 +121,8 @@ impl LegTuning {
         if kinematics == KinematicsModel::Mecanum || dx.hypot(dy) < MIN_LEG_M {
             return true;
         }
-        let off_axis = kinematics::delta_theta(heading, dy.atan2(dx));
-        off_axis.sin().abs() <= self.depart_rad.sin()
+        let off_axis = kinematics::delta_theta(heading, dy.atan2(dx)).sin().abs();
+        off_axis <= self.depart_rad.sin() || dx.hypot(dy) * off_axis <= self.arrive_offset_m
     }
 }
 

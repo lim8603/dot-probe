@@ -239,9 +239,20 @@ impl PortWork {
         };
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        let dock = model
-            .docking_pose(port_pose(step), at)
-            .ok_or_else(|| CANNOT_DOCK.to_owned())?;
+        let dock = model.docking_pose(port_pose(step), at).ok_or_else(|| {
+            let port = port_pose(step);
+            tracing::warn!(
+                "cannot dock at {}: robot at ({:.4}, {:.4}, {:.4}), port at ({:.4}, {:.4}, {:.4})",
+                step.port,
+                at.x,
+                at.y,
+                at.theta,
+                port.x,
+                port.y,
+                port.theta
+            );
+            CANNOT_DOCK.to_owned()
+        })?;
         Ok(Some(Self {
             executor,
             protocol,
