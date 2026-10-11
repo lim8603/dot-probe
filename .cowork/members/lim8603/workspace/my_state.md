@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-11 (#282) |
-| 참조 세션 로그 | session_2026-10-11_001.md (#282) · session_2026-10-10_008.md (#281) · session_2026-10-10_007.md (#280) · Pulse = session_2026-10-10_005.md (#278) |
+| 마지막 갱신일 | 2026-10-11 (#284) |
+| 참조 세션 로그 | session_2026-10-11_003.md (#284) · session_2026-10-11_001.md (#282) · session_2026-10-10_008.md (#281) · Pulse = session_2026-10-11_002.md (#283) |
 
 ---
 
@@ -25,9 +25,10 @@
 | TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 · N4 Done · D11 충전 계약 ① ②-a Done(#273) · 로봇 쪽 충전 순서 = Pulse #276 Done · **관제 충전 몫 Done(#281 `ee1e19a2` · ADR-085 §#281)** | TASK-203 S2 뒷부분 판정 · 리뷰 = REQ-058 |
 | TASK-201 | 로봇 ↔ 운반물 참조 (ADR-086) | Planned (#261) — 설계 · ADR Accepted | 없음 — S1 부터(업무 선정 대기) |
 | TASK-205 | 주문 사이의 짐 기억 · 단위동작 (ADR-035 Am.2) | In Progress (#279) — S1 – S5 · 화면 Done | 남음 = 짐 기억 원장 행 보존 정리(이월 · 주문 보존 정리와 함께) |
-| TASK-208 | 에이전트 관리 프로그램 자동 시작 (ADR-048 Am.8) | In Progress (#282) — S1 – S3 Done(에이전트 `663ddcc4` · Solution `b1da5ec7`) | 없음 — 다음 = S4 콘솔(회신 38 반입 `ffd581e0` · 설치본 목록 유효값 칸부터) |
-| TASK-206 | 로봇 부팅 자가 검증 단계 | Planned (#277) | 계획 = TASK-205 뒤 · 현장 물리 절차는 Master 에게 |
-| TASK-207 | 로봇 누적 데이터 (라이프타임 카운터) | Planned (#277) | 계획 = TASK-205 뒤 |
+| TASK-208 | 에이전트 관리 프로그램 자동 시작 (ADR-048 Am.8) | In Progress (#284) — S1 – S5 Done · 리뷰 002 처리 | R5 e2e · 리뷰 뒤 전체 · WSL 게이트 = Pulse 「드릴 끝」 뒤 |
+| TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | Planned (#284) | 없음 — 관제 몫 S1 – S4 · 로봇 몫 = Pulse |
+| TASK-206 | 로봇 부팅 자가 검증 단계 | Planned — 현장 질문 9 마감 (#284) | 없음 — 다음 = S0 ADR 초안(답 = TASK-206.md §4) |
+| TASK-207 | 로봇 누적 데이터 (라이프타임 카운터) | Planned — 현장 질문 9 마감 (#284) | 없음 — 다음 = S0 새 ADR(답 = TASK-207.md §4) |
 | TASK-203 | 관제 ↔ 로봇 인계 체계 (ADR-088) | In Progress — S0 · S1 · S2 · S3 Done(S2 #275 `cc45c6b5` 계약 판 · 레이아웃 · 시간 · 부착물 능력) · 리뷰 003 Done | 없음 — 남음 = 시계 문턱 관제 옵션(`/config`) · S4 SyncRobot · S5 콘솔 · S6 드릴 · 짐 항목 = TASK-205 S3 · 로봇 쪽 = Pulse |
 | TASK-202 | 관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087) | In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1 | 없음 — **다음 = S4 관제 판단** · 로봇 쪽 받기 = Pulse |
 | TASK-134 · 135 | 교통 막힘 (RSK-013) | Planned — 보류 (#233 Master) | 관제 정책 논의(마일스톤 후보) · 일정에서 자리 확인 뒤 재논의 |
@@ -53,8 +54,8 @@
 ## 다음 시작점
 
 - **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
-- **다음 세션(#282 마감)** — ① TASK-208 S4 콘솔 ② Windows DB 스위트 느림(타이머 가설 확인) ③ TASK-206 · 207 계획. 상세 = project_state §다음 시작점. 「📨 Pulse 에 전할 말 (#282)」은 Pulse 가 #282 중에 받았는지 브리핑에서 확인한다.
-- 디자인 회신 대기 = **없음** — 38 은 반입(`ffd581e0` #282) · 구현 몫 = 31 · 32 · 33 · 36 · 38 · 🧭 열셋 · 🧭 가상 주문(37 은 #279 구현).
+- **다음 세션(#284 마감)** — ⓪ Pulse 「드릴 끝」 확인(그 전에는 스택 · 개발 DB 금지) ① 리뷰 수정 뒤 Windows 전체 + R5 e2e + WSL 게이트 한 번에 ② TASK-206 · 207 S0 ADR 초안 ③ TASK-209. 상세 = project_state §다음 시작점. 「📨 Pulse 에 전할 말 (#284)」 전달 여부를 브리핑에서 확인한다.
+- 디자인 회신 대기 = **없음** — 구현 몫 = 31 · 32 · 33 · 36 · 37 · 🧭 열셋 · 🧭 가상 주문(38 은 #284 구현 · TASK-209 S4 때 알람 띠 · 타임라인 디자인 확인 한 번).
 - 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
 - RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
 - 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 · 버전 테스트는 테스트마다 따로 만든 DB(`ledger_versions.rs`).
@@ -66,7 +67,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-11_003.md](session_logs/session_2026-10-11_003.md) (#284) — TASK-208 S4 · S5 · REQ-059 → 리뷰 002 여섯 고침 · Pulse merge `e89c89ea` · TASK-206 · 207 현장 질문 18 · ADR-079 Am.10 · TASK-209 · BMS 요구사항
 - [session_2026-10-11_001.md](session_logs/session_2026-10-11_001.md) (#282) — 파일 · 메모리 정리 · 리뷰 001 R1 · Pulse merge `704ae5ed` · TASK-195 P9b 유닛 · P9c = 주체마다 · TASK-208 자동 시작 S1 – S3 · 디자인 회신 38 반입 · 게이트 두 OS · Windows DB 스위트 느림 실측
 - [session_2026-10-10_008.md](session_logs/session_2026-10-10_008.md) (#281) — 관제 충전 몫(멈춘 충전 대기 · `moved_off` · `charge_contactor`) · Pulse merge `54c44344`(`bd07a4bc` 까지) · ADR-048 Am.7 RT PC 사실 · WSL 함께 쓰기 · REQ-058
-- [session_2026-10-10_007.md](session_logs/session_2026-10-10_007.md) (#280) — 리뷰 003 메인 R2 · R5 · R6 · Pulse merge · REQ-057 · 리뷰 004 반입 · TASK-195 P9a · P9c 에이전트 보고 · WSL 리눅스 게이트 · 가이드 정리
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

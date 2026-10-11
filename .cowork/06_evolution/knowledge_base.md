@@ -273,6 +273,10 @@
 - **「부팅했나」는 OS 의 부팅 단위 값으로만 판단한다** (#282) — 리눅스 `boot_id` · macOS `kern.bootsessionuuid` · Windows 휘발성 레지스트리 키(`REG_OPTION_VOLATILE`). 「지금 − 가동 시간」으로 계산한 부팅 시각은 시간 동기화가 벽시계를 옮기면 같은 부팅을 새 부팅으로 읽는다 (`core/probe-system/src/boot.rs`).
 - **Windows → Docker Desktop 의 새 TCP 연결 하나 = 약 15 ms**(주소 무관 · WSL 에서는 0.02 ms · 맺은 연결 위 왕복은 양쪽 0.7 ms) (#282 실측) — Solution DB 스위트가 Windows 970 s · WSL 109 s 로 갈리지만, 한 바퀴 연결 수(≈ 2,500 · `pg_stat_database.sessions`)로 셈하면 연결 비용은 ≈ 40 s 라 주원인이 아니다. 남은 가설 = Windows 타이머 단위(≈ 15.6 ms) — 미확인. DB 스위트가 느릴 때 숫자는 연결 수 × 연결 비용으로 먼저 갈라 본다.
 
+- **tonic 의 `connect_timeout` 은 연결에만 걸린다 — RPC 하나의 상한은 따로 감싼다** (#284 리뷰 002 R4) — `Endpoint::connect_timeout` 과 `timeout` 은 다른 칸이고, 둘 다 없으면 RPC 는 상한이 없다. 연결은 받아 놓고 답하지 않는 상대 하나가 저장 응답과 그 뒤 호출을 영원히 붙든다. 사람이 기다리는 호출은 연결 포함 전체를 `tokio::time::timeout` 으로 감싸고, 여러 호스트로 보내는 것은 `buffer_unordered` 로 함께 보낸다. 시험 = `configure` 에서 `std::future::pending` 하는 가짜 에이전트.
+- **통합 시험이 만드는 행은 스위트 이름 도우미(`common::name()`)로 이름 짓는다** (#284) — 다음 실행의 정리는 스위트 접두어로 행을 지운다. 스위트 행을 참조(FK `RESTRICT`)하는 행을 접두어 없는 이름으로 남기면 그 다음 실행의 정리가 FK 로 막혀 **스위트 전체가 0.2 초 만에 실패**한다(변이 시험이 거짓으로 「잡힘」을 낸다). 새 시험은 두 번 연속 돌려 정리까지 확인한다.
+- **마이그레이션을 더하면 `servers/solution/src/lib.rs` 의 `MIGRATION_COUNT` 도 올린다** (#284) — 단일 시험 바이너리(`--test x`)는 통과하고 전체 스위트의 lib 시험 둘만 실패한다.
+
 ---
 
 ## 외부 참고 자료
