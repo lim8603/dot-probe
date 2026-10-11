@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#282) — 설계 승인**(Master 「권장안대로 · 에이전트는 멀티 OS · 에이전트 재시작 때 프로세스 목록을 보고 다시 띄울지는 옵션」) · 첫 지시 「자동 시작 · 지연 · 순서를 설정으로 · 기록된 대로만 · Solution 이 관리 · 공통 설정은 네트워크로 전파 · 하나만 다르면 그 에이전트만 오버라이드」 |
+| 상태 | **In Progress (#282) — S1 – S3 Done · S4 = 디자인 요청 38 대기 · 설계 승인**(Master 「권장안대로 · 에이전트는 멀티 OS · 에이전트 재시작 때 프로세스 목록을 보고 다시 띄울지는 옵션」) · 첫 지시 「자동 시작 · 지연 · 순서를 설정으로 · 기록된 대로만 · Solution 이 관리 · 공통 설정은 네트워크로 전파 · 하나만 다르면 그 에이전트만 오버라이드」 |
 | 담당 | Forge + Lux(콘솔) + Sage |
 | 유래 | TASK-195 P9b(#282) 조사 — 호스트를 다시 켜면 주행 서버를 띄우는 주체가 없다(에이전트는 기동 때 원장 프로그램을 띄우지 않고, 시작은 콘솔의 사람 조작뿐) |
 
@@ -61,6 +61,13 @@ sequenceDiagram
 | Q9 | 부팅 식별 (멀티 OS) | **OS 가 주는 부팅 단위 값만 쓴다**: 리눅스 `/proc/sys/kernel/random/boot_id` · macOS `kern.bootsessionuuid` · Windows 재부팅 때 사라지는 휘발성 레지스트리 키(`REG_OPTION_VOLATILE` · 서비스 = `HKLM` · 관리자 아닌 실행 = `HKCU`). 앞 둘은 데이터 폴더의 지난 값과 대조하고, Windows 는 키가 이미 있으면 같은 부팅. 읽지 못하면 「에이전트 재시작」으로 본다(Q10) | 벽시계로 계산한 부팅 시각(지금 − 가동 시간)은 쓰지 않는다 — 시간 동기화(ADR-080)가 벽시계를 옮기면 같은 부팅을 새 부팅으로 읽고, 사람이 정지한 프로그램을 되살린다(단조 시계 원칙). OS 별 코드는 Windows FFI 를 이미 허용하는 `probe-system` 에 둔다 |
 | Q10 | 에이전트 재시작(같은 부팅) | **자동 시작 대상만 프로세스 목록을 검사한다**(`probe-system` `process_matches` = pid + 실행 파일 이름 · pid 재사용을 이름으로 막는다). 돌고 있으면 그대로 둔다 · 없으면 **옵션 `autostart_after_agent_restart`**(기본 끔)가 켜진 것만 순서 · 지연대로 띄운다. 옵션도 Q1 · Q2 처럼 공통값 + 덮어쓰기 | Master 「재시작할지 말지는 옵션」. 기본 끔 = 사람이 정지한 프로그램을 에이전트 업데이트가 되살리지 않는다 · 켜면 「에이전트가 죽은 사이 죽은 주행 서버」도 일어난다 |
 | Q11 | 멀티 OS 일반 | 에이전트의 판단은 리눅스 · Windows · macOS 에서 같은 뜻이어야 한다 — 프로세스 검사 · 부팅 식별 · 준비 확인(하위 축 `Alive`)은 모두 OS 를 가리지 않는 경로로. 에이전트를 OS 기동 때 띄우는 것은 OS 몫(리눅스 = systemd 유닛 · Windows 서비스 = TASK-193 R13 · macOS = launchd) | Master 「에이전트는 설계 시 멀티 OS 에 대응」 |
+
+## 진행
+
+- **S1 · S2 Done (#282 `663ddcc4`)** — `probe-system` `boot::check_boot`(리눅스 `boot_id` · macOS `kern.bootsessionuuid` · Windows 휘발성 키 `HKLM` → `HKCU` · 대조 로직은 OS 독립 함수) · 에이전트 `autostart` 모듈(설정 · 계획 · `Launcher` 위 실행기 · 상한 60 s · 준비 확인 500 ms) · `AgentControl` 실행자(이번 실행에서 다룸 · 하위 축 응답 · pid + 실행 파일 이름) · `Configure` · 보고 · 설치가 옵션을 이어받음 · `agent.proto` `AutostartOptions`. 검증: 에이전트 185 · `probe-system` 39(Windows 실제 휘발성 키 · 리눅스) · 변이 다섯 모두 잡힘 · WSL 드릴 `agent_autostart.sh`(출하 유닛 · 부팅 · 에이전트 재시작 둘 · 두 번째 부팅) PASS · 남은 것 0.
+- **S3 Done (#282)** — 마이그레이션 0101(패키지 칸 넷 NOT NULL 기본 끔 · 설치본 칸 넷 NULL = 따름 · 범위 CHECK) · `entities/sw_autostart.rs`(유효값 · 패키지 · 설치본 GET/PUT · 감사 · 패키지 저장 = 그 패키지의 모든 설치본에 곧바로 보냄) · `send_options` 가 설정까지 싣는다 · 드리프트에 설정 비교(보고하지 않는 옛 에이전트 = 드리프트 아님) · 권한 = Administrator(재기동 옵션과 같은 단계 · `authz_sweep` 표). 검증: `sw_autostart` 2 · `agent_reporting` · `authz_sweep` · 변이 셋 잡힘(범위 검사 변이는 처음에 살았다 — DB CHECK 가 같은 422 를 내서. 시험이 칸 이름 문구까지 보게 함) · DB = `probe_solution_wsl_test`(Pulse 가 쓰지 않는 DB — 공용 `probe_solution_test` 는 Windows 게이트 때 Master 확인 뒤).
+- **S4** = 디자인 요청 38(`design/design-context.md`) — 회신 대기.
+- **곁 확인 (#282 Master 「다른 MS · TASK 에 같은 계획이 있었을 수도」)** — 같은 계획은 없었다. 이웃 셋: ① 기능 명세 S-AGT-01 「에이전트 부팅 후 자동 시작」 = 에이전트 자신(TASK-195 P9b 유닛) ② US-003 수용 기준 「시뮬레이션 모드 시작 시 관제 + 시뮬레이션 서버 자동 기동」 = 트리거가 솔루션 시작이고 아직 구현되지 않았다(솔루션 시작은 관제 설치본 검사와 로봇 인계만 하고 에이전트에 프로그램 시작을 보내지 않는다 — 관제 · 시뮬레이터가 이미 돌고 있어야 한다 · `solutions.rs` `start`) — 둘이 같은 프로그램을 띄워도 에이전트는 이미 도는 것을 건너뛴다 ③ TASK-150(Planned · 배포 개방성)의 매니페스트 「의존성」 = 시작 순서와 같은 뜻을 다르게 적을 수 있다 — TASK-150 을 열 때 의존성에서 순서를 끌어낼지 정한다.
 
 ## 3. 슬라이스
 
