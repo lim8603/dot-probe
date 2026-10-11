@@ -5629,7 +5629,7 @@ impl FleetCore {
                     dispatches.push(DispatchIntent {
                         robot_id,
                         task_uuid: assignment.charge_task,
-                        spec: Self::charge_task_spec(&assignment),
+                        spec: self.charge_task_spec(&assignment),
                     });
                 }
                 ChargeStage::Charging => {
@@ -5982,9 +5982,11 @@ impl FleetCore {
 
     /// Build the parked-charge spec. At a charger the robot works over its own
     /// PIO it carries the port's step, bound to the port, and the robot runs the
-    /// charger's protocol from the contact node.
-    fn charge_task_spec(assignment: &ChargeAssignment) -> TaskSpec {
-        let spec = TaskSpec::new(assignment.charge_task, "charge");
+    /// charger's protocol from the contact node, which it finds on the layout the
+    /// spec names.
+    fn charge_task_spec(&self, assignment: &ChargeAssignment) -> TaskSpec {
+        let mut spec = TaskSpec::new(assignment.charge_task, "charge");
+        spec.layout = self.layout_ref();
         match &assignment.step {
             Some(step) => spec
                 .with_target(TaskBinding::Port {
@@ -17398,6 +17400,16 @@ mod tests {
         assert_eq!(to_charger.task_type, "navigate");
         assert!(!to_charger.route.is_empty(), "planned");
         assert_eq!(to_charger.layout, layout, "to the charger");
+        let nav = d.dispatches[0].task_uuid;
+        core.confirm_dispatch(nav, robot);
+        let arrived = RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: nav,
+        };
+        let d = core.begin_tick(&[fitted_input(robot, 20.0, 0.0, true, 0.2, vec![arrived])]);
+        let charge = &d.dispatches[0].spec;
+        assert_eq!(charge.task_type, "charge");
+        assert_eq!(charge.layout, layout, "the charge, for its contact node");
 
         let mut core = core_with_world();
         let (graph, zones) = line_world();
