@@ -16,6 +16,45 @@ use axum::http::StatusCode;
 use common::{fixture, seed_sw_instance, send};
 use serde_json::json;
 
+/// The family install `id` belongs to.
+async fn package_of(pool: &sqlx::PgPool, id: uuid::Uuid) -> uuid::Uuid {
+    sqlx::query_scalar(
+        "SELECT r.package_id FROM sw_instances si
+           JOIN sw_release_artifacts a ON a.id = si.artifact_id
+           JOIN sw_releases r ON r.id = a.release_id
+          WHERE si.id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// One host: an agent row and two installs of their own packages under it.
+async fn seed_host(pool: &sqlx::PgPool) -> (uuid::Uuid, [uuid::Uuid; 2]) {
+    let agent = seed_sw_instance(pool, "autostart-agent").await;
+    sqlx::query("UPDATE sw_instances SET agent_id = $2 WHERE id = $1")
+        .bind(agent)
+        .bind(uuid::Uuid::new_v4().to_string())
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut installs = [uuid::Uuid::nil(); 2];
+    for (slot, label) in installs
+        .iter_mut()
+        .zip(["autostart-drive", "autostart-fleet"])
+    {
+        *slot = seed_sw_instance(pool, label).await;
+        sqlx::query("UPDATE sw_instances SET agent_instance_id = $2 WHERE id = $1")
+            .bind(*slot)
+            .bind(agent)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    (agent, installs)
+}
+
 /// The package-wide value reaches the install; an override wins only for its own fields, and
 /// clearing it goes back to the package value. Nothing set means nothing starts.
 #[tokio::test]
@@ -25,16 +64,7 @@ async fn an_install_follows_its_package_except_where_it_overrides() {
         return;
     };
     let install = seed_sw_instance(&fx.pool, "autostart").await;
-    let package: uuid::Uuid = sqlx::query_scalar(
-        "SELECT r.package_id FROM sw_instances si
-           JOIN sw_release_artifacts a ON a.id = si.artifact_id
-           JOIN sw_releases r ON r.id = a.release_id
-          WHERE si.id = $1",
-    )
-    .bind(install)
-    .fetch_one(&fx.pool)
-    .await
-    .unwrap();
+    let package = package_of(&fx.pool, install).await;
     let install_uri = format!("/api/v1/sw-instances/{install}/autostart");
     let package_uri = format!("/api/v1/sw-packages/{package}/autostart");
     let off = json!({
@@ -86,6 +116,99 @@ async fn an_install_follows_its_package_except_where_it_overrides() {
     .await
     .unwrap();
     assert_eq!(audited, 3);
+}
+
+/// The lists carry the values the console reads many rows at a time: the package-wide value on
+/// the package row, and on an install row what its agent gets with the fields it overrides. A row
+/// no agent starts carries none, and the agent filter lists one host's installs.
+#[tokio::test]
+async fn the_lists_carry_the_values_and_the_overridden_fields() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (agent, installs) = seed_host(&fx.pool).await;
+    let package = package_of(&fx.pool, installs[0]).await;
+    let wide = json!({
+        "enabled": true, "start_delay_secs": 5, "start_order": 10, "after_agent_restart": false
+    });
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/sw-packages/{package}/autostart"),
+        Some(wide.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(
+        &fx.app,
+        "PUT",
+        &format!("/api/v1/sw-instances/{}/autostart", installs[0]),
+        Some(json!({ "start_order": 20 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, row) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-packages/{package}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{row}");
+    assert_eq!(row["autostart"], wide);
+
+    let (status, page) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances?filter[agent_instance_id]={agent}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(
+        page["total"], 2,
+        "the host's installs, not the agent row: {page}"
+    );
+    let row_of = |id: uuid::Uuid| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id.to_string())
+            .cloned()
+            .unwrap()
+    };
+    let drive = row_of(installs[0]);
+    assert_eq!(
+        drive["autostart"],
+        json!({
+            "enabled": true, "start_delay_secs": 5, "start_order": 20, "after_agent_restart": false
+        })
+    );
+    assert_eq!(drive["autostart_overridden"], json!(["start_order"]));
+    let fleet = row_of(installs[1]);
+    assert_eq!(
+        fleet["autostart"],
+        json!({
+            "enabled": false, "start_delay_secs": 0, "start_order": 0, "after_agent_restart": false
+        })
+    );
+    assert_eq!(fleet["autostart_overridden"], json!([]));
+
+    let (_, row) = send(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/sw-instances/{agent}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        row["autostart"],
+        serde_json::Value::Null,
+        "no agent starts the agent: {row}"
+    );
 }
 
 /// A delay or an order out of range is refused with the field and its range named, and nothing

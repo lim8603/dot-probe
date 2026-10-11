@@ -4536,7 +4536,8 @@
           "package_name",
           "release_version",
           "target_device_type",
-          "restart_policy"
+          "restart_policy",
+          "autostart_overridden"
         ],
         "properties": {
           "agent_id": {
@@ -4558,6 +4559,24 @@
             "type": "string",
             "format": "uuid",
             "description": "The OS build actually installed. Release, OS and family below derive from it."
+          },
+          "autostart": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AutostartValues",
+                "description": "What the host agent gets as start options: each override where set, the package value\notherwise. `None` where no agent starts this install — the agent row itself, or a row\nwith no agent."
+              }
+            ]
+          },
+          "autostart_overridden": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The start-option fields this install overrides, by their API names (`enabled`,\n`start_delay_secs`, `start_order`, `after_agent_restart`)."
           },
           "console_url": {
             "type": [
@@ -4845,9 +4864,14 @@
           "updated_at",
           "release_count",
           "instance_count",
-          "os_list"
+          "os_list",
+          "autostart"
         ],
         "properties": {
+          "autostart": {
+            "$ref": "#/components/schemas/AutostartValues",
+            "description": "The package-wide start options, as `PUT /sw-packages/{id}/autostart` sets them."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"

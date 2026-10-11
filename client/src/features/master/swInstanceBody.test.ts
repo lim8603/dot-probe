@@ -19,6 +19,8 @@ const discovered: SwInstance = {
   source: 'Discovered',
   state: 'Running',
   restart_policy: 'on_failure',
+  autostart: null,
+  autostart_overridden: [],
   installed_at: '2026-09-01T00:00:00Z',
   last_seen_at: '2026-09-24T00:00:00Z',
   robot_instance_id: 'robot-1',
