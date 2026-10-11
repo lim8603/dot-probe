@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S1·S2·S3 Done (#182) — TASK 완주** |
+| 상태 | **Done (#182)** — **S1·S2·S3 Done (#182) — TASK 완주** |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · MS-005 (Fleet 계약 무변경 검증) |
 | Intent | INT-004 · INT-005 |

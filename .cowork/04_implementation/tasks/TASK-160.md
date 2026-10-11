@@ -10,7 +10,7 @@
 | 관련 Milestone | MS-007 (ADR-046 실행 3단계) |
 | 관련 Intent | INT-005 |
 | 담당 | Forge (슬라이스 0·1) + Lux (슬라이스 2) |
-| 상태 | **슬라이스 0·1·2 Done (#145·#146·#147)** — 서버 도메인 정렬 + 원격 조작 REST(observe/control/install) + 화면 3탭(브라우저 실측). **B46-A Done (#165)** — 5번째 상태(무응답) 관통. **B46-B Done (#166)** — 강제 종료 액션(`CONTROL_FORCE_STOP` verb + `kill_matching` pid kill + `POST /force-stop` developer + 개체 결속 거절 + 확인 다이얼로그). **실 hung 프로세스 브라우저 관통 실측 완료 — 이월 없음** |
+| 상태 | **Done (#166)** — **슬라이스 0·1·2 Done (#145·#146·#147)** — 서버 도메인 정렬 + 원격 조작 REST(observe/control/install) + 화면 3탭(브라우저 실측). **B46-A Done (#165)** — 5번째 상태(무응답) 관통. **B46-B Done (#166)** — 강제 종료 액션(`CONTROL_FORCE_STOP` verb + `kill_matching` pid kill + `POST /force-stop` developer + 개체 결속 거절 + 확인 다이얼로그). **실 hung 프로세스 브라우저 관통 실측 완료 — 이월 없음** |
 | 의존 | TASK-159(Done) · TASK-064 ③(Done) |
 | 근거 문서 | ADR-046 · ADR-047 · ADR-048 · ADR-030 · `design-context.md`(캔버스 정본) |
 

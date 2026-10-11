@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **S0~S3 + S4a·S4b Done (#169·#170). TASK 완주** |
+| 상태 | **Done (#170)** — **S0~S3 + S4a·S4b Done (#169·#170). TASK 완주** |
 | 담당 | Forge + Lux |
 | Milestone | MS-008 |
 | Intent | INT-002 · INT-007 |
