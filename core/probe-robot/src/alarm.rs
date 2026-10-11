@@ -288,6 +288,15 @@ catalog! {
     /// Stale PIO-module data: no handshake can run. While a payload moves, the transfer
     /// fault rises with it.
     PIO_DEVICE_COMM_LOSS = Warning, Communication;
+    /// The host runs short of memory, as the agent reads it: memory in use, swap in use
+    /// or memory pressure past its Caution threshold. The drive server grades the
+    /// agent's reading and the safety loop raises one of these three at a time; each
+    /// slows or pauses the robot by its grade, as any alarm does.
+    HOST_MEMORY_CAUTION = Caution, System;
+    /// See [`HOST_MEMORY_CAUTION`]: past the Warning thresholds.
+    HOST_MEMORY_WARNING = Warning, System;
+    /// See [`HOST_MEMORY_CAUTION`]: past the Danger thresholds.
+    HOST_MEMORY_DANGER = Danger, System;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);
@@ -867,5 +876,24 @@ mod tests {
         let mut active = ActiveAlarms::NONE;
         active.raise(codes::CHARGE_NO_CURRENT);
         assert_eq!(lowered.stops_charge(&active), None, "a model may lower it");
+    }
+
+    /// A host short of memory refuses new work only at Danger, and never ends a charge:
+    /// the robot is not driving then, and the charge only adds what it runs on.
+    #[test]
+    fn a_host_short_of_memory_refuses_work_at_danger_and_never_stops_a_charge() {
+        let table = AlarmTable::catalog();
+        let bands = [
+            codes::HOST_MEMORY_CAUTION,
+            codes::HOST_MEMORY_WARNING,
+            codes::HOST_MEMORY_DANGER,
+        ];
+        let blocks: Vec<bool> = bands.iter().map(|c| table.blocks_work(*c)).collect();
+        assert_eq!(blocks, [false, false, true]);
+        let mut active = ActiveAlarms::NONE;
+        for code in bands {
+            active.raise(code);
+        }
+        assert_eq!(table.stops_charge(&active), None);
     }
 }

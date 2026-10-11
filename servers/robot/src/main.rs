@@ -51,6 +51,7 @@ use probe_runtime::{
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
 use probe_robot_server::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use probe_robot_server::fleet_link::{Identity, Link};
+use probe_robot_server::host_memory::HostMemory;
 use probe_robot_server::{factory, log_queue, tick_report};
 
 /// Embedded default model — also the parse fixture for the factory tests.
@@ -501,7 +502,13 @@ async fn serve(
             .collect(),
         liveness.clone(),
     );
-    drop(spawn_lower_axis(peer, robot, shutdown.clone())?);
+    let host = HostMemory::default();
+    let sender = process.async_handle.sender();
+    tokio::spawn(
+        host.clone()
+            .follow(move |grade| sender.set_host_memory(grade)),
+    );
+    drop(spawn_lower_axis(peer, robot, shutdown.clone(), host)?);
     spawn_os_signal(shutdown.clone());
     let tick_report = tick_report::path_from_env().map(|path| {
         let threads = process.tick_stats();
@@ -647,6 +654,7 @@ fn spawn_lower_axis(
     addr: SocketAddr,
     robot: LiveRobot,
     shutdown: ShutdownRequest,
+    host: HostMemory,
 ) -> Result<tokio::task::JoinHandle<()>, String> {
     let incoming = tonic::transport::server::TcpIncoming::bind(addr)
         .map_err(|e| format!("the agent's lower axis cannot bind {addr}: {e}"))?
@@ -657,7 +665,7 @@ fn spawn_lower_axis(
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| managed::DEFAULT_PACKAGE_NAME.to_owned());
     tracing::info!("agent lower axis on http://{addr} as `{package}` (ROBOT_PEER_ADDR)");
-    let surface = ManagedSurface::new(package, robot, shutdown);
+    let surface = ManagedSurface::new(package, robot, shutdown, host);
     Ok(tokio::spawn(async move {
         let served = tonic::transport::Server::builder()
             .add_service(

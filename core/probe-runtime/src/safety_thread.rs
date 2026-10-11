@@ -1,7 +1,7 @@
 //! `SafetyThread` — independent safety monitoring at 10 ms (RT-high).
 //!
 //! Runs on a dedicated OS thread, separate from the control loop.
-//! Publishes the worst-case [`AlarmGrade`](probe_robot::AlarmGrade) together
+//! Publishes the worst-case [`AlarmGrade`] together
 //! with the auxiliary [`MotionEnvelope`] / [`HealthDemand`] as **one**
 //! [`RuntimeHealthSnapshot`] per cycle through a
 //! [`HealthPublisher`] (wait-free, no lock). One value per cycle is what keeps a reader from pairing this
@@ -40,8 +40,9 @@ use probe_robot::alarm::codes;
 use probe_robot::safety::SafetyMonitor;
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use probe_robot::{
-    ActiveAlarms, AlarmCode, AlarmFilter, AlarmTable, ChargeProgressConfig, ChargeProgressMonitor,
-    HealthDemand, MotionEnvelope, PowerEnvelope, PowerEnvelopeConfig, SocThresholds,
+    ActiveAlarms, AlarmCode, AlarmFilter, AlarmGrade, AlarmTable, ChargeProgressConfig,
+    ChargeProgressMonitor, HealthDemand, MotionEnvelope, PowerEnvelope, PowerEnvelopeConfig,
+    SocThresholds,
 };
 
 use crate::brake_binding::{self, BrakeFault};
@@ -162,6 +163,9 @@ pub struct SafetyInputs {
     /// The handshake reported a failure while its payload moved; it stands while the
     /// payload is still marked moving.
     transfer_fault: std::sync::atomic::AtomicBool,
+    /// How short of memory the host runs, encoded by [`encode_host_memory`]: written by
+    /// whoever reads the host, read by the safety loop.
+    host_memory: std::sync::atomic::AtomicU8,
     /// The charge sequence's request for the charge contactor: the request's number
     /// times two, plus one while it asks for the contactor closed. Written by the
     /// sequence's owner, read by the safety loop and the contactor bank's device
@@ -255,6 +259,24 @@ fn decode_link(byte: u8) -> Option<PioLink> {
         1 => Some(PioLink::Disconnected),
         2 => Some(PioLink::Connecting),
         3 => Some(PioLink::Connected),
+        _ => None,
+    }
+}
+
+fn encode_host_memory(grade: Option<AlarmGrade>) -> u8 {
+    match grade {
+        None => 0,
+        Some(AlarmGrade::Caution) => 1,
+        Some(AlarmGrade::Warning) => 2,
+        Some(_) => 3,
+    }
+}
+
+fn decode_host_memory(byte: u8) -> Option<AlarmGrade> {
+    match byte {
+        1 => Some(AlarmGrade::Caution),
+        2 => Some(AlarmGrade::Warning),
+        3 => Some(AlarmGrade::Danger),
         _ => None,
     }
 }
@@ -361,6 +383,7 @@ impl SafetyInputs {
                 pio_link: std::sync::atomic::AtomicU8::new(encode_link(None)),
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
+                host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
                 charge_request: std::sync::atomic::AtomicU64::new(0),
                 charge_cut: std::sync::atomic::AtomicU64::new(0),
                 at_charger: std::sync::atomic::AtomicBool::new(false),
@@ -662,6 +685,16 @@ impl SafetyInputs {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
+    /// Says how short of memory the host runs: the grade of its `HOST_MEMORY_*` alarm,
+    /// or `None` when it does not run short or is not known. The alarm slows or pauses
+    /// the robot by its grade as any other does. Wait-free.
+    pub fn set_host_memory(&self, grade: Option<AlarmGrade>) {
+        self.host_memory.store(
+            encode_host_memory(grade),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+
     /// Asks for the charge contactor closed (`true`) or open: the charge sequence's
     /// word. Asking again while it stands asks nothing new; asking after letting go is
     /// a new request, which a full stop that cut the last one does not hold. A request
@@ -746,6 +779,18 @@ impl SafetyInputs {
         {
             raw.raise(codes::PIO_TRANSFER_FAULT);
         }
+    }
+
+    /// Raises the `HOST_MEMORY_*` alarm of the grade last set.
+    fn raise_host_memory(&self, raw: &mut ActiveAlarms) {
+        let code =
+            match decode_host_memory(self.host_memory.load(std::sync::atomic::Ordering::Acquire)) {
+                Some(AlarmGrade::Caution) => codes::HOST_MEMORY_CAUTION,
+                Some(AlarmGrade::Warning) => codes::HOST_MEMORY_WARNING,
+                Some(_) => codes::HOST_MEMORY_DANGER,
+                None => return,
+            };
+        raw.raise(code);
     }
 
     /// The field set the control loop last asked for.
@@ -1203,6 +1248,7 @@ fn safety_loop(
             // A silent device's last values are not the device's: its code pauses.
             devices.check(inputs, now_ms, &mut raw);
             inputs.raise_transfer_fault(&mut raw);
+            inputs.raise_host_memory(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
             let final_alarm = config.alarm_table.worst(&alarms);
             inputs.decide_full_stop(

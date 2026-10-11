@@ -23,7 +23,7 @@ use probe_fleet_interface::equipment::{
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_fleet_interface::{
     CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot, RobotStateUpdated,
-    RobotTaskEvent,
+    RobotTaskEvent, alarm_refusal,
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
@@ -210,6 +210,8 @@ struct Linked {
     states: mpsc::Receiver<RobotStateUpdated>,
     events: mpsc::Receiver<RobotTaskEvent>,
     capabilities: Vec<String>,
+    /// The agent's lower axis.
+    peer: u16,
 }
 
 impl Linked {
@@ -220,9 +222,10 @@ impl Linked {
         let model_path =
             std::env::temp_dir().join(format!("robot-serve-{name}-{}.toml", std::process::id()));
         std::fs::write(&model_path, model).expect("write model");
+        let peer = free_port();
         let child = Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .arg(&model_path)
-            .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{}", free_port()))
+            .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{peer}"))
             .env("ROBOT_ID", robot_id.to_string())
             .env("CONDUIT_BROKER_HOST", "127.0.0.1")
             .env("CONDUIT_BROKER_PORT", port.to_string())
@@ -273,11 +276,38 @@ impl Linked {
             states,
             events,
             capabilities: announced.capabilities,
+            peer,
         };
         linked.await_state("with this boot handed over", |s| {
             s.handover.handover_boot_id.as_deref() == Some(boot.as_str())
         });
         linked
+    }
+
+    /// Pushes the host's memory down the lower axis, as the agent does: `used` of
+    /// `total` bytes in use.
+    fn push_host(&self, used: u64, total: u64) {
+        use probe_proto::managedsw as pb;
+        use probe_proto::managedsw::managed_software_service_client::ManagedSoftwareServiceClient;
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let ack = runtime.block_on(async {
+            let mut client =
+                ManagedSoftwareServiceClient::connect(format!("http://127.0.0.1:{}", self.peer))
+                    .await
+                    .expect("the lower axis");
+            client
+                .push_host_health(pb::HostHealth {
+                    request_id: "h".to_owned(),
+                    memory_total_bytes: total,
+                    memory_used_bytes: used,
+                    ..pb::HostHealth::default()
+                })
+                .await
+                .expect("pushed")
+                .into_inner()
+        });
+        assert!(ack.accepted);
     }
 
     fn await_state(
@@ -561,4 +591,42 @@ fn a_robot_without_a_charge_contactor_refuses_a_charge() {
             reason: "equipment: this robot has no charge contactor to charge with".into()
         }
     );
+}
+
+#[test]
+fn a_host_short_of_memory_is_reported_to_the_fleet_and_its_danger_refuses_work() {
+    let [transfer, _, _] = seeded_bodies();
+    let mut linked = Linked::start("host-memory", &model(400, "normal"));
+    let has = |s: &RobotStateUpdated, code: &str| s.alarms.iter().any(|a| a.code == code);
+
+    linked.push_host(9, 10);
+    linked.await_state("with the host's Danger", |s| has(s, "HOST_MEMORY_DANGER"));
+    let task = TaskSpec::new(Uuid::new_v4(), "pick")
+        .with_equipment(step(transfer, TransferDirection::Receive));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let refused = loop {
+        match linked.fleet.dispatch(&task).unwrap() {
+            AdapterAck::Rejected { reason } if reason == INITIALIZING => {
+                assert!(Instant::now() <= deadline, "the robot never started up");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => break other,
+        }
+    };
+    assert_eq!(
+        refused,
+        AdapterAck::Rejected {
+            reason: alarm_refusal("HOST_MEMORY_DANGER")
+        }
+    );
+
+    linked.push_host(8, 10);
+    let lower = linked.await_state("down to Warning", |s| {
+        has(s, "HOST_MEMORY_WARNING") && !has(s, "HOST_MEMORY_DANGER")
+    });
+    assert!(!has(&lower, "HOST_MEMORY_CAUTION"), "one grade at a time");
+    linked.push_host(1, 10);
+    linked.await_state("clear", |s| {
+        !s.alarms.iter().any(|a| a.code.starts_with("HOST_MEMORY"))
+    });
 }

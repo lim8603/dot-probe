@@ -116,6 +116,12 @@ pub struct ControlSender {
 }
 
 impl ControlSender {
+    /// Says how short of memory the host runs: the grade of its `HOST_MEMORY_*` alarm,
+    /// or `None`. The safety loop raises it on its next cycle.
+    pub fn set_host_memory(&self, grade: Option<probe_robot::AlarmGrade>) {
+        self.safety.set_host_memory(grade);
+    }
+
     /// Sends a command to the control thread, in order.
     ///
     /// An E-Stop is raised on the safety inputs before this awaits anything:
