@@ -207,7 +207,7 @@
 - **끌려감 = 원인 `moved_off`**(계약 · conduit `HANDSHAKE_CAUSE_MOVED_OFF = 7` · 단계 `During`). 실행기가 접점 구간에서 로봇이 떠났다고 보면 이 값으로 끝낸다(§#276 의 `PoseTolerance` 를 대신한다). 관제 알람 `robot_pulled_off_charger`(Warning) — 운영자가 현장 관행을 보게. 관제 알람에는 사람이 내리는 입구가 없으므로 다음 충전이 끝까지 가면 내리고, 발생 · 해제는 원장 이력에 남는다. **섞인 버전**: 옛 관제는 모르는 원인을 `None` 으로 읽는다(proto) · 옛 로봇의 「충전 + `PoseTolerance` + `During`」도 같은 알람으로 읽는다(도킹 허용 오차를 접점 전에 놓친 `Before` 는 끌려감이 아니다) · 상위(호스트) 계약에는 새 값을 두지 않는다 — 충전은 상위의 주문이 아니고, 매핑은 `PoseTolerance` 로.
 - **맞지 않는 충전기에 보내지 않는다** — 능력 `charge_contactor`(장착 능력 · `FITTED` — 로스터에 있는데 로봇이 알리지 않으면 `robot_capability_missing`). 로봇이 직접 PIO 로 다루는 충전기는 `charge_contactor` 와 그 포트 규약 매체의 PIO 능력(`pio_rf` · `pio_ir`)을 가진 로봇에게만 준다 — 매체 거름도 충전에는 없던 것을 함께 세웠다. 관제가 명령하는 충전기는 어느 로봇이나. 맞는 충전기가 모두 쓰이고 있으면 기다리고, 월드에 맞는 충전기가 하나도 없을 때만 `robot_charge_held_unfit`(같은 사다리)를 세운다. 전에는 충전기까지 보낸 뒤 로봇의 거절을 백오프로 되풀이하며 로봇이 충전기를 붙들었다.
 - **기억** — 멈춘 충전 · 끌려감은 관제 메모리에만 있다. 관제가 재시작하면 잊고, 같은 로봇이 다시 멈추면 처음 대기부터 다시 선다(대기가 짧아질 뿐 되풀이가 무한해지지는 않는다).
-- **로봇 쪽** — 컨택터 뱅크가 있으면 `charge_contactor` 를 알리고, 실행기의 끌려감 끝은 `MovedOff`(메인이 함께 고침 · 각 한 줄). 드릴 시드는 로봇 모델 능력에 `charge_contactor` 를 넣어야 직접 충전기에 보내진다.
+- **로봇 쪽** — 컨택터 뱅크가 있으면 `charge_contactor` 를 알리고, 실행기의 끌려감 끝은 `MovedOff`(메인이 함께 고침 · 각 한 줄). 직접 충전기에 보내지려면 **둘 다** 있어야 한다(#282 — 리뷰 2026-10-11 001 R1 로 충전기 적합 판정도 일반 작업처럼 장착 신고를 본다): ① Solution 기준정보의 로봇 모델 능력(로스터)에 `charge_contactor` ② 로봇 쪽 모델 파일에는 능력 줄이 아니라 `virtual_contactor` 장치(실물이면 컨택터 뱅크) — 그것이 있어야 로봇이 `charge_contactor` 를 알린다(Pulse 정정 · 알림 시험 `a2a3af3e`). 로스터에만 있으면 `robot_capability_missing` 과 `robot_charge_held_unfit` 이 서고 충전기로 가지 않는다.
 
 ## 결과
 
