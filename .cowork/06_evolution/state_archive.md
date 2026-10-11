@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #288 | 2026-10-11 | **리뷰 005 처리**(probe-net 상한 · 주소 여럿 · 일반 저장 관제 409 · gates.py) · **ADR-090 · 091 메인 검토 끝**(Master 결정 6 — 기동 실패 = `Fault` · 알람 리셋 / 시스템 리셋 · 시스템 패널 · 사슬 빈 구간 · 경로 · 전원 켜짐) · REQ-062 · Pulse 전달문 | §#288 하베스트 이관분 | session_2026-10-11_007.md |
 | #287 | 2026-10-11 | **Windows DB 스위트 느림 = 시험이 남긴 죽은 관제 × Windows 거절 2 s**(고침 `d8644348`) · 게이트 규칙 확정 · **ADR-092 Accepted · 구현**(`probe-net` · gRPC 커넥터 · `agent_client` · 재동기화 동시) · 리뷰 003 · 004 처리 · REQ-060 · 061 | §#287 하베스트 이관분 | session_2026-10-11_006.md |
 | #285 | 2026-10-11 | Pulse merge 둘(관제 자기 주행 · 충전 레이아웃 · 장치 재요청 · `SAFETY_LOOP_STOPPED` Critical) · **충전 주기 실패 대기 · 보고 전 충전량 = 모름**(ADR-085 §#285) · **ADR-090 · 091 초안** · TASK-209 S1 · S2 방식 조사 · **TASK-208 Done**(R5 e2e) · 게이트 = 잠정 WSL 기본 · 현장 서버 = Windows | §#285 하베스트 이관분 | session_2026-10-11_004.md |
 | #284 | 2026-10-11 | **TASK-208 S4 콘솔 · S5 문서**(0102 목록 행 · 카드 편집 · 저장 확인) · REQ-059 → 리뷰 002 여섯 고침 · Pulse merge `e89c89ea`(호스트 메모리 알람) · **TASK-206 · 207 현장 질문 18 마감** · ADR-079 Am.10(경고 = 해제 증거) · 알람 점검 → TASK-209 · BMS 요구사항 문서 | §#284 하베스트 이관분 | session_2026-10-11_003.md |
@@ -5854,6 +5855,22 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 **▶ 다음 (#280 · 2026-10-10)** — ① **리뷰**: `review_2026-10-10_003` 처리 끝(메인 R2 · R5 · R6 `5df361ba` · `1a63538c` · Pulse R1 · R3 · R4 merge `1db43199`) · **열린 요청 = REQ-057**(Pulse 스크립트 렌즈 ① – ⑤ + 메인 ⑥ – ⑧) — 보고서가 오면 판정 · 처리. **Pulse 다음** = 고친 `certify.sh` 로 인증 재실행(약 50 분 · RT PC 조용히) · P8 주행 부하는 관제 드릴과 함께 · 메인 P9 뒤 RT PC 확인 드릴. RT PC = 체크아웃 `7dc2cfd0` · root 사본 = `431ae3b7` 과 같음(재설치 불필요) · 데이터 계층 멈춤 · 시험 잔여물 `~/r3test-1010/` · `~/rt-cert/2026-10-10-r1-check/` ② **관제 충전 몫**(Pulse #276 요청): 관제가 `charge_stopped` 를 충전 주기의 끝으로 읽기 · 끌려감 전용 `HandshakeCause` + 관제 알람 · 충전 컨택터 없는 로봇을 직접 충전기에 보내지 않기 ③ **TASK-195 P9** ◐ #280 — P9a(`memory_protected` · ADR-048 Am.7) · P9c 에이전트 보고 Done(WSL 드릴) · 남음 = P9b 에이전트 유닛(`OOMPolicy=continue` 필수 — 드릴 발견 · TASK-193 R9 와 함께) · P9c Solution 판정 · 경고 · 화면(결정 필요) · Pulse RT PC 확인 드릴 ④ **TASK-206 · 207 계획**(부팅 자가 검증 — 현장 물리 절차는 Master 에게 묻기 · 로봇 누적 데이터) → 뒤 = TASK-203 시계 문턱 관제 옵션 · ②-b 편집기 동작 칸 · 도움말(B105) · ADR-089 D6 앞부분 · D5 관제 쪽(로봇과 같은 `probe_robot::LegTuning::holds_heading` · 모델 `[drive] kinematics` · 이재 면 · `depart_rad`) · TASK-202 S4 이후 · TASK-201 S1(Solution 마이그레이션 **0101**) · ADR-085 D11 관제 중계 계약. TASK-205 남음 = 짐 기억 원장 행 보존 정리(이월 — 주문 보존 정리와 함께). **게이트** = Windows 만(RT PC = Pulse · 데이터 계층 컨테이너 멈춤) · CI = 11/1 정기.
 
 **📨 Pulse 에 전할 말 (#279)** — 〔#280 Master 가 Pulse 에 전함〕 ① merge 받음 `f3ff178a`(develop `014b4389`) · 리뷰 = REQ-056(`86e23e3d..f3ff178a` · 렌즈 ① – ⑤ 마감판 그대로 + 메인 ⑥ – ⑨) ② ADR-085 §#278 보강(V1 · V2 · 시드는 마이그레이션이라 그대로) · `StageAction::ChargeDisconnect` 문서에 V1 갈래(전원 요청 전 · 출력을 기다리지 않음 · 놓아줄 때까지 도킹 자리) ③ TASK-195 P9 = 메인 몫으로 등재(에이전트 OOM 보호) — 구현 뒤 RT PC 확인 드릴을 부탁 ④ 관제 상태 프레임이 `payload_aboard`(관제 기억) · `load`(로봇 센서)를 싣고 콘솔이 짐 기억 · 사람의 확인을 보인다 · 작업양식에 `starts_with_drop` ⑤ RT PC 상태(데이터 계층 멈춤 · `/etc/sudoers.d/probe-rt-measure` · `/usr/local/lib/probe-rt/` · `~/rt-cert/`) 기록함.
+
+## #288 하베스트 이관분
+
+> #288 때 `project_state.md` 에서 옮긴 원문(R1 — 최근 3 세션만 본문).
+
+### 상태 칸 — #287
+
+| 상태 | **Green — #287(2026-10-11)**: Windows DB 느림 = **원인 확정 · 고침**(시험이 남긴 죽은 관제 × Windows 거절 2 s · `d8644348` · Windows Solution 940 → 115 s) · **게이트 규칙 확정**(WSL 전체 + Windows 서버 게이트) · 리뷰 003 R1 `3f3a9c5c` · **ADR-092 Accepted · 구현**(`probe-net` `cb833c37` · gRPC 전부 `bb3f14ca` · `agent_client` `d9da3fbc` · 재동기화 동시 `472d8cc8`) · 리뷰 004 R1 · R2 `538bad03` · REQ-060 · REQ-061. 게이트 = `538bad03` Windows 전체(워크스페이스 3,679) · WSL 전체(3,689 · no-default · wasm) · CI = 11/1 정기(macOS 처음) / #285 = [state_archive.md](state_archive.md) §#287 하베스트 이관분 |
+
+### 한 줄 상태 — #287
+
+**Build Phase — #287(2026-10-11): Windows DB 느림 = 시험 격리 결함(고침) · 게이트 규칙 확정 · ADR-092 Accepted · 구현(접속 의미 = 우리 코드) · 리뷰 003 · 004 처리 · REQ-061 회신 대기. 다음 세션 = ADR-090 · 091 Pulse 검토 → TASK-209.**
+
+### 현재 작업 스트림 — #284
+
+- **#284** — 브리핑 → Pulse 전할 말(develop 받음) → Master 「TASK-208 이어서 · 206 · 207 계획 · 새 리뷰 요청?」 → 분석 에이전트 둘(206 · 207 계획) ∥ S4(0102 · 콘솔 · e2e 157 · 변이 둘) → REQ-059 → Pulse merge(분류기 거절 → Master 「머지하고 시험」 → `e89c89ea` · 게이트 초록) → 리뷰 002 반입 · 여섯 고침 → Pulse 드릴(로컬 스택 · `probe_solution`) 「된다」 → S5 → 현장 질문 18(Am.10 · 알람 점검 · TASK-209 · BMS 요구사항 · 시리얼 재요청 관행) → 마감. 상세 = session_2026-10-11_003.md.
 
 ## #287 하베스트 이관분
 

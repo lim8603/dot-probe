@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned — S0 초안 = [ADR-090](../../03_design_artifacts/adrs/ADR-090_Robot_Boot_Self_Test_Gate.md) Proposed (#285 · Pulse 검토 · Master 승인 대기)** · 질문 마감 #284 · 등재 #277 |
+| 상태 | **Planned — S0 초안 = [ADR-090](../../03_design_artifacts/adrs/ADR-090_Robot_Boot_Self_Test_Gate.md) Proposed (#285) · #288 메인 검토 끝 = 코드 대조 고침 + Master 결정(D6-1 기동 판정 · 알람 리셋 / 시스템 리셋 · 시스템 패널 · 시스템 리셋 조건 표 · D3 `[self_test]` 모든 모델 필수) · 다음 = Pulse 검토(§5 대조) · 리뷰 REQ-062 → Master 승인** · 질문 마감 #284 · 등재 #277 |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-010 |
 | Intent | INT-003 |

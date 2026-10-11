@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned — S0 초안 = [ADR-091](../../03_design_artifacts/adrs/ADR-091_Robot_Keeps_Its_Lifetime_Counters.md) Proposed (#285 · Pulse 검토 · Master 승인 대기)** · 질문 마감 #284 · 등재 #277 |
+| 상태 | **Planned — S0 초안 = [ADR-091](../../03_design_artifacts/adrs/ADR-091_Robot_Keeps_Its_Lifetime_Counters.md) Proposed (#285) · #288 메인 검토 끝 = 코드 대조 고침 + Master 결정(D4 사슬 빈 구간 · 커밋된 값만 보고 · D5 경로(Solution pull · 명령 = 관제 경유 · 섞인 버전 = SW 기능 목록) · D2 전원 켜짐 = PC) · 다음 = Pulse 검토(§5 대조) · 리뷰 REQ-062 → Master 승인** · 질문 마감 #284 · 등재 #277 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
