@@ -187,14 +187,14 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 
 ### 3-2. 게이트 (전부 그린이면 재현 완료)
 
-**어디서 무엇을 (#285 Master 「그렇게 하자」) — ⚠ 잠정: Windows 느림 원인 조사 뒤 결정**(Master #285 「왜 느린지 먼저 점검하고 WSL 을 기본으로 할지 결정」). 같은 커밋 실측: WSL 전체 11 분 · Windows 전체 35 분 안팎(Solution DB 스위트 968 s ↔ WSL 110 s · 관제 151 s ↔ 130 s). **원인 확정(#287)** = 시험이 공용 DB 에 남긴 Running 솔루션 11 개(죽은 스탠드인 관제) × Windows 의 닫힌 포트 거절 2 s × 기준정보 저장마다 — DB 가 아니다. 시험 격리를 고친 뒤(`d8644348`) Windows Solution 스위트 = 바이너리 합 115 s(빌드 포함 151 s) ↔ WSL 89 s. 남은 차이는 일부러 죽은 주소에 접속하는 시험 몫이고 ADR-092(Proposed)가 없앤다. **게이트 규칙은 Master 결정 대기.**
+**어디서 무엇을 (#287 Master 「승인」 — #285 잠정안을 확정)**. 같은 커밋 실측: WSL 전체 11 분 · Windows 전체 35 분 안팎(Solution DB 스위트 968 s ↔ WSL 110 s · 관제 151 s ↔ 130 s). **원인 확정(#287)** = 시험이 공용 DB 에 남긴 Running 솔루션 11 개(죽은 스탠드인 관제) × Windows 의 닫힌 포트 거절 2 s × 기준정보 저장마다 — DB 가 아니다. 시험 격리를 고친 뒤(`d8644348`) Windows Solution 스위트 = 바이너리 합 115 s(빌드 포함 151 s) ↔ WSL 89 s. 남은 차이는 일부러 죽은 주소에 접속하는 시험 몫이고 ADR-092 가 없앤다.
 
-**현장 사실(Master #285)**: Solution · 관제 서버는 **Windows 서버에 설치하는 경우가 많고** 현장 리눅스는 드물다(현장엔 개발자가 없고 GUI · 매뉴얼대로 따라 하기 쉬움). 로봇은 리눅스. → 결정 전까지는 아래 표에 더해 **Solution · 관제 서버나 공유 크레이트를 바꾼 날에는 그 스위트를 Windows 에서도 돌린다**(Windows 가 운영 OS 인 스위트).
+**현장 사실(Master #285)**: Solution · 관제 서버는 **Windows 서버에 설치하는 경우가 많고** 현장 리눅스는 드물다(현장엔 개발자가 없고 GUI · 매뉴얼대로 따라 하기 쉬움). 로봇은 리눅스. → **Solution · 관제 · 에이전트 스위트는 늘 Windows 에서도 돈다**(운영 OS 의 판정 · 셋 합쳐 5 분 안팎).
 
 | 자리 | 언제 | 무엇 |
 |---|---|---|
 | **WSL 전체 = 기본 게이트**(§3-3) | 코드 변경마다 · 병합을 모은 뒤 한 번 | `gates.py` 전부 + 워크스페이스 + 로봇 no-default clippy + wasm |
-| **Windows 축소판** | 같은 때 나란히(DB 가 다르다) | `gates.py --only clippy,clippy-all-features,test-agent` + `cargo test -p probe-system --no-fail-fast` + e2e(화면 · Solution 변경 때) — Windows 전용 코드(`cfg(windows)`)는 이 크레이트들과 바이너리 몇 곳뿐이고 바이너리는 clippy 가 컴파일한다 |
+| **Windows 서버 게이트** | 같은 때 나란히(DB 가 다르다) | `gates.py --only clippy,clippy-all-features,test-solution,test-agent,test-fleet` + `cargo test -p probe-system --no-fail-fast` + e2e(화면 · Solution 변경 때) — Windows 전용 코드(`cfg(windows)`)는 이 크레이트들과 바이너리 몇 곳뿐이고 바이너리는 clippy 가 컴파일한다 |
 | **Windows 전체** | OS 에 민감한 변경(경로 · 프로세스 · 서비스 · 레지스트리 · 파일시스템 · 개행) · `Cargo.lock` · `rust-toolchain.toml` 변경 때만 | `gates.py` 전부 + 워크스페이스 |
 | CI 정기(2주) | CLAUDE.md §CI | 세 OS |
 
