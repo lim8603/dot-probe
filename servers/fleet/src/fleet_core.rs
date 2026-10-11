@@ -5780,8 +5780,18 @@ impl FleetCore {
             .world
             .as_ref()
             .and_then(|w| w.pio_capability_of(&step.port));
-        input.capabilities.has(capability::CHARGE_CONTACTOR)
-            && pio.is_none_or(|cap| input.capabilities.has(cap))
+        let fitted = self.usable_capabilities(input);
+        fitted.has(capability::CHARGE_CONTACTOR) && pio.is_none_or(|cap| fitted.has(cap))
+    }
+
+    /// The capabilities `input`'s robot can be given work by: its roster, less the
+    /// fitted ones its boot did not announce. A robot not yet judged keeps its
+    /// roster. See ADR-088.
+    fn usable_capabilities(&self, input: &RobotInput) -> Capabilities {
+        self.readiness.get(&input.robot_id).map_or_else(
+            || input.capabilities.clone(),
+            |r| r.capabilities(&input.capabilities),
+        )
     }
 
     /// Records that `robot_id` charged to the end at `charger`, which settles
@@ -8865,10 +8875,7 @@ impl FleetCore {
             })
             .map(|input| RobotView {
                 robot_id: input.robot_id,
-                capabilities: self.readiness.get(&input.robot_id).map_or_else(
-                    || input.capabilities.clone(),
-                    |r| r.capabilities(&input.capabilities),
-                ),
+                capabilities: self.usable_capabilities(input),
                 available: input.available,
             })
             .collect()
@@ -10888,6 +10895,40 @@ mod tests {
         }
 
         let d = core.begin_tick(&[fitted_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        assert_eq!(d.dispatches.len(), 1);
+        assert_eq!(dock_status(&core), ChargerStatus::Reserved);
+        assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
+    }
+
+    /// The fit is judged on what the robot announced it has fitted, not on the
+    /// roster alone: a roster that gives both, from a robot whose boot left one
+    /// out, keeps it from the charger as it keeps it from work.
+    #[test]
+    fn a_direct_charger_takes_only_what_the_robot_announced_fitted() {
+        use probe_fleet_interface::CONTRACT_VERSION;
+        for announced in [vec![capability::PIO_RF], vec![capability::CHARGE_CONTACTOR]] {
+            let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+            let robot = Uuid::new_v4();
+            let input = handed_over(
+                fitted_input(robot, 0.0, 0.0, true, 0.2, vec![]),
+                CONTRACT_VERSION,
+                &announced,
+            );
+            let d = core.begin_tick(&[input]);
+            assert!(standing(&core, CAPABILITY_MISSING_CODE, robot).is_some());
+            assert!(d.dispatches.is_empty(), "{announced:?}: {:?}", d.dispatches);
+            assert_eq!(dock_status(&core), ChargerStatus::Available);
+            assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_some());
+        }
+
+        let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+        let robot = Uuid::new_v4();
+        let input = handed_over(
+            fitted_input(robot, 0.0, 0.0, true, 0.2, vec![]),
+            CONTRACT_VERSION,
+            &[capability::PIO_RF, capability::CHARGE_CONTACTOR],
+        );
+        let d = core.begin_tick(&[input]);
         assert_eq!(d.dispatches.len(), 1);
         assert_eq!(dock_status(&core), ChargerStatus::Reserved);
         assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
