@@ -11,9 +11,12 @@
 //! ask. One that is not ready within [`READY_BOUND`] is logged and passed over, so one stuck
 //! program never keeps the rest (the drive server above all) down.
 //!
-//! Before its turn each program is checked against what already runs: one this agent run already
-//! handled, one answering on its lower axis, or one whose recorded pid the OS process list still
-//! shows under its executable's name is left alone. See ADR-048.
+//! When its turn comes each program is checked again: one whose options no longer ask for it
+//! (a `Configure` arrived during its delay) is passed over, and one that already runs — this
+//! agent run already handled it, it answers on its lower axis, or the OS process list still shows
+//! its recorded pid under its executable's name — is not started again. The next number still
+//! waits for a program that already runs to be ready, as it would for one this agent started: a
+//! program a person or an earlier agent run started may still be coming up. See ADR-048.
 
 use std::time::Duration;
 
@@ -71,6 +74,12 @@ impl From<&BootCheck> for Occasion {
     }
 }
 
+/// Whether `options` ask for a start on this occasion.
+#[must_use]
+pub fn wants(options: &AutostartOptions, occasion: Occasion) -> bool {
+    options.enabled && (occasion == Occasion::HostBoot || options.after_agent_restart)
+}
+
 /// One program's place in the sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -90,10 +99,7 @@ pub fn plan<'a>(
 ) -> Vec<Vec<Step>> {
     let mut chosen: Vec<&ManagedEntry> = entries
         .into_iter()
-        .filter(|e| {
-            e.autostart.enabled
-                && (occasion == Occasion::HostBoot || e.autostart.after_agent_restart)
-        })
+        .filter(|e| wants(&e.autostart, occasion))
         .collect();
     chosen.sort_by(|a, b| {
         (a.autostart.start_order, &a.package_name).cmp(&(b.autostart.start_order, &b.package_name))
@@ -162,7 +168,9 @@ pub enum Outcome {
 /// The hands the sequence works through, so a test can stand in for the agent.
 #[cfg(feature = "serve")]
 pub trait Launcher {
-    /// Why the program must not be started now, or `None` to start it.
+    /// Whether the program's current options still ask for a start on `occasion`.
+    fn wanted(&self, package_name: &str, occasion: Occasion) -> bool;
+    /// Why the program must not be started again, or `None` to start it.
     fn already_running(
         &self,
         package_name: &str,
@@ -180,6 +188,7 @@ pub trait Launcher {
 #[cfg(feature = "serve")]
 pub async fn run<L: Launcher + Sync>(
     launcher: &L,
+    occasion: Occasion,
     groups: Vec<Vec<Step>>,
     bound: Duration,
 ) -> Vec<(String, Outcome)> {
@@ -187,7 +196,7 @@ pub async fn run<L: Launcher + Sync>(
     for group in groups {
         let turns = group.into_iter().map(|step| async move {
             tokio::time::sleep(step.delay).await;
-            let outcome = turn(launcher, &step.package_name, bound).await;
+            let outcome = turn(launcher, occasion, &step.package_name, bound).await;
             match &outcome {
                 Outcome::Started => {
                     tracing::info!(package = %step.package_name, "agent: started on its own");
@@ -212,22 +221,62 @@ pub async fn run<L: Launcher + Sync>(
 }
 
 #[cfg(feature = "serve")]
-async fn turn<L: Launcher + Sync>(launcher: &L, package_name: &str, bound: Duration) -> Outcome {
+async fn turn<L: Launcher + Sync>(
+    launcher: &L,
+    occasion: Occasion,
+    package_name: &str,
+    bound: Duration,
+) -> Outcome {
+    if !launcher.wanted(package_name, occasion) {
+        return Outcome::Skipped("its start options no longer ask for it".to_owned());
+    }
     if let Some(why) = launcher.already_running(package_name).await {
+        if wait_ready(launcher, package_name, bound).await == Waited::TimedOut {
+            tracing::warn!(
+                %package_name,
+                bound_secs = bound.as_secs(),
+                "agent: already running but not ready in time — the next start order goes on"
+            );
+        }
         return Outcome::Skipped(why);
     }
     if let Err(e) = launcher.start(package_name).await {
         return Outcome::Failed(e);
     }
+    match wait_ready(launcher, package_name, bound).await {
+        Waited::Ready => Outcome::Started,
+        Waited::Exited => Outcome::Failed("exited before it was ready".to_owned()),
+        Waited::TimedOut => Outcome::NotReady,
+    }
+}
+
+#[cfg(feature = "serve")]
+#[derive(Debug, PartialEq, Eq)]
+enum Waited {
+    /// Ready, or nothing to ask.
+    Ready,
+    /// Not running: it died, or a person stopped it.
+    Exited,
+    /// Still not ready at the bound.
+    TimedOut,
+}
+
+/// Asks the program's readiness until it is ready, gone, or `bound` has passed.
+#[cfg(feature = "serve")]
+async fn wait_ready<L: Launcher + Sync>(
+    launcher: &L,
+    package_name: &str,
+    bound: Duration,
+) -> Waited {
     let deadline = tokio::time::Instant::now() + bound;
     loop {
         match launcher.readiness(package_name).await {
-            Readiness::Ready | Readiness::NoLowerAxis => return Outcome::Started,
-            Readiness::Exited => return Outcome::Failed("exited before it was ready".to_owned()),
+            Readiness::Ready | Readiness::NoLowerAxis => return Waited::Ready,
+            Readiness::Exited => return Waited::Exited,
             Readiness::NotYet => {}
         }
         if tokio::time::Instant::now() >= deadline {
-            return Outcome::NotReady;
+            return Waited::TimedOut;
         }
         tokio::time::sleep(READY_POLL).await;
     }
@@ -355,6 +404,7 @@ mod tests {
         #[derive(Default)]
         struct Fake {
             running: BTreeMap<String, String>,
+            unwanted: Mutex<Vec<String>>,
             refuse: Vec<String>,
             ready_after: BTreeMap<String, Duration>,
             no_lower_axis: Vec<String>,
@@ -377,6 +427,14 @@ mod tests {
         }
 
         impl Launcher for Fake {
+            fn wanted(&self, package_name: &str, _: Occasion) -> bool {
+                !self
+                    .unwanted
+                    .lock()
+                    .expect("lock")
+                    .iter()
+                    .any(|n| n == package_name)
+            }
             async fn already_running(&self, package_name: &str) -> Option<String> {
                 self.running.get(package_name).cloned()
             }
@@ -423,7 +481,7 @@ mod tests {
                 vec![step("db", 2), step("cache", 0)],
                 vec![step("fleet", 1)],
             ];
-            let outcomes = run(&fake, groups, READY_BOUND).await;
+            let outcomes = run(&fake, Occasion::HostBoot, groups, READY_BOUND).await;
             assert!(
                 outcomes.iter().all(|(_, o)| *o == Outcome::Started),
                 "{outcomes:?}"
@@ -444,7 +502,7 @@ mod tests {
                 ..Fake::default()
             };
             let groups = vec![vec![step("stuck", 0)], vec![step("drive", 0)]];
-            let outcomes = run(&fake, groups, Duration::from_mins(1)).await;
+            let outcomes = run(&fake, Occasion::HostBoot, groups, Duration::from_mins(1)).await;
             assert_eq!(outcomes[0].1, Outcome::NotReady);
             assert_eq!(outcomes[1].1, Outcome::Started);
             let drive = fake.started_at("drive").expect("drive started");
@@ -467,8 +525,10 @@ mod tests {
                 vec![step("drive", 0), step("broken", 0)],
                 vec![step("tools", 0)],
             ];
-            let outcomes: BTreeMap<_, _> =
-                run(&fake, groups, READY_BOUND).await.into_iter().collect();
+            let outcomes: BTreeMap<_, _> = run(&fake, Occasion::HostBoot, groups, READY_BOUND)
+                .await
+                .into_iter()
+                .collect();
             assert_eq!(
                 outcomes["drive"],
                 Outcome::Skipped("pid 42 runs".to_owned())
@@ -476,6 +536,51 @@ mod tests {
             assert!(matches!(outcomes["broken"], Outcome::Failed(_)));
             assert_eq!(outcomes["tools"], Outcome::Started);
             assert_eq!(fake.started_at("drive"), None);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn an_already_running_program_still_holds_the_next_order_until_ready() {
+            let fake = Fake {
+                running: [("db".to_owned(), "already runs".to_owned())].into(),
+                ready_after: [("db".to_owned(), Duration::from_secs(4))].into(),
+                started: Mutex::new(vec![("db".to_owned(), Duration::ZERO)]),
+                epoch: Some(tokio::time::Instant::now()),
+                ..Fake::default()
+            };
+            let groups = vec![vec![step("db", 0)], vec![step("fleet", 0)]];
+            let outcomes = run(&fake, Occasion::HostBoot, groups, READY_BOUND).await;
+            assert_eq!(outcomes[0].1, Outcome::Skipped("already runs".to_owned()));
+            let fleet = fake.started_at("fleet").expect("fleet started");
+            assert!(fleet >= Duration::from_secs(4), "{fleet:?}");
+            let db_starts = fake
+                .started
+                .lock()
+                .expect("lock")
+                .iter()
+                .filter(|(n, _)| n == "db")
+                .count();
+            assert_eq!(db_starts, 1, "db is not started again");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_program_switched_off_during_its_delay_is_not_started() {
+            let fake = Fake {
+                epoch: Some(tokio::time::Instant::now()),
+                ..Fake::default()
+            };
+            let groups = vec![vec![step("drive", 30), step("tools", 30)]];
+            let (outcomes, ()) =
+                tokio::join!(run(&fake, Occasion::HostBoot, groups, READY_BOUND), async {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    fake.unwanted.lock().expect("lock").push("drive".to_owned());
+                });
+            let outcomes: BTreeMap<_, _> = outcomes.into_iter().collect();
+            assert!(
+                matches!(outcomes["drive"], Outcome::Skipped(_)),
+                "{outcomes:?}"
+            );
+            assert_eq!(fake.started_at("drive"), None);
+            assert_eq!(fake.started_at("tools"), Some(Duration::from_secs(30)));
         }
     }
 }
