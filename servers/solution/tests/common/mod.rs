@@ -566,11 +566,14 @@ fn unix_now() -> u64 {
 /// next run clears them on the way in, like [`reclaim`].
 ///
 /// A database is taken only when its name says it is older than
-/// [`SCRATCH_ABANDONED_AFTER_SECS`], or carries no creation time at all, and only
-/// when nothing is connected to it: the drop has no `FORCE`, so Postgres itself
-/// refuses a database in use. Both guards matter, because another gate may share
-/// this server. Failures are reported, never raised.
-async fn sweep_abandoned_scratch(maintenance: &PgPool) {
+/// [`SCRATCH_ABANDONED_AFTER_SECS`] and nothing is connected to it: the drop has
+/// no `FORCE`, so Postgres itself refuses a database in use. Both guards matter,
+/// because another gate may share this server, and the age is what covers the
+/// moment between a run's `CREATE DATABASE` and its first connection. A name
+/// without a creation time (minted before names carried one) is therefore never
+/// taken: nothing tells an abandoned one from one created a moment ago. Drop
+/// those by hand. Failures are reported, never raised.
+pub async fn sweep_abandoned_scratch(maintenance: &PgPool) {
     let names: Vec<String> =
         match sqlx::query_scalar("SELECT datname FROM pg_database WHERE starts_with(datname, $1)")
             .bind(SCRATCH_PREFIX)
@@ -585,9 +588,10 @@ async fn sweep_abandoned_scratch(maintenance: &PgPool) {
         };
     let now = unix_now();
     for name in names {
-        if scratch_created_at(&name)
-            .is_some_and(|created| now.saturating_sub(created) < SCRATCH_ABANDONED_AFTER_SECS)
-        {
+        let Some(created) = scratch_created_at(&name) else {
+            continue;
+        };
+        if now.saturating_sub(created) < SCRATCH_ABANDONED_AFTER_SECS {
             continue;
         }
         // The name was read from `pg_database` and starts with the fixed prefix.

@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 
 DEFAULT_ENV = {
     "TEST_DATABASE_URL": "postgresql://probe:probe@127.0.0.1:5432/probe_solution_test",
@@ -105,21 +106,32 @@ SCRATCH_LEFT = ("SELECT datname FROM pg_database WHERE starts_with(datname, 'pro
                 "AND datname NOT IN (SELECT datname FROM pg_stat_activity WHERE datname IS NOT NULL)")
 
 
-def leftover_scratch():
-    """연결 없이 남은 Solution 전용 시험 DB 이름 목록 — 확인할 수 없으면 None.
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def leftover_scratch(url):
+    """`url`(시험 DB) 서버에 연결 없이 남은 Solution 전용 시험 DB 이름 목록 — 확인할 수 없으면 None.
 
     전용 DB 는 시험이 패닉해도 지워지지만 프로세스가 강제로 죽으면 남는다. 다음 실행이 시작할 때
     1 시간 넘은 것을 쓸어 내므로(`tests/common/mod.rs` `sweep_abandoned_scratch`) 여기서는 세기만 한다.
-    연결이 있는 것은 옆에서 도는 다른 게이트의 몫이라 세지 않는다.
+    연결이 있는 것은 옆에서 도는 다른 게이트의 몫이라 세지 않는다. 다만 막 만들어 아직 접속하지 않은
+    옆 실행의 DB 는 섞일 수 있다 — 이 목록은 관측이지 소유 증명이 아니다.
+
+    조회는 로컬 스택의 `probe-postgres` 컨테이너로 한다. 시험 서버가 그 컨테이너(로컬 · 5432)가
+    아니면 다른 서버를 세게 되므로 None. WSL 안의 `docker` 는 실행되지 않는 스크립트라 `docker.exe` 도 본다.
     """
-    docker = shutil.which("docker")
-    if not docker:
+    parts = urllib.parse.urlsplit(url)
+    if parts.hostname not in LOCAL_HOSTS or (parts.port or 5432) != 5432:
         return None
-    proc = subprocess.run([docker, "exec", "probe-postgres", "psql", "-U", "probe", "-d", "postgres",
-                           "-Atc", SCRATCH_LEFT], capture_output=True, text=True)
-    if proc.returncode != 0:
-        return None
-    return proc.stdout.split()
+    for name in ("docker", "docker.exe"):
+        docker = shutil.which(name)
+        if not docker:
+            continue
+        proc = subprocess.run([docker, "exec", "probe-postgres", "psql", "-U", parts.username or "probe",
+                               "-d", "postgres", "-Atc", SCRATCH_LEFT], capture_output=True, text=True)
+        if proc.returncode == 0:
+            return proc.stdout.split()
+    return None
 
 
 def main():
@@ -173,9 +185,9 @@ def main():
             listed = (": " + ", ".join(names[:10]) + (" …" if len(names) > 10 else "")) if names else ""
             print(f"  ✗ {r['name']} — {r['log']}{listed}")
     if any(r["name"] == "test-solution" for r in results):
-        left = leftover_scratch()
+        left = leftover_scratch(env["TEST_DATABASE_URL"])
         if left is None:
-            print("  ? 남은 전용 시험 DB — 확인 불가(docker · probe-postgres)")
+            print("  ? 남은 전용 시험 DB — 확인 불가(시험 서버가 로컬 probe-postgres 가 아니거나 docker 를 못 부름)")
         elif left:
             print(f"  ! 남은 전용 시험 DB {len(left)} 개(연결 없음 · 다음 실행이 1 시간 뒤 쓸어 냄): "
                   + ", ".join(left[:5]) + (" …" if len(left) > 5 else ""))

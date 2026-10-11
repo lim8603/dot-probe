@@ -84,3 +84,65 @@ async fn a_scratch_database_is_dropped_even_when_its_test_panics() {
     let name = rx.await.expect("the task reported its database");
     assert!(!exists(name).await, "dropped while the panic unwound");
 }
+
+/// The sweep of abandoned scratch databases takes only what it can prove is
+/// abandoned: a name older than an hour with nothing connected. A name without a
+/// creation time stays, since a run that just created it has not connected yet
+/// and a moment without connections proves nothing; a recent name stays too.
+#[tokio::test]
+async fn the_scratch_sweep_takes_only_old_named_unused_databases() {
+    let Some(url) = common::require_database_url() else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (base, _) = url.rsplit_once('/').expect("database url carries a path");
+    let maintenance = sqlx::PgPool::connect(&format!("{base}/postgres"))
+        .await
+        .expect("maintenance connection");
+    let hex = || uuid::Uuid::new_v4().simple().to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let legacy = format!("probe_scratch_sweep_{}", &hex()[..12]);
+    let recent = format!("probe_scratch_sweep_{now}_{}", &hex()[..8]);
+    let old = format!("probe_scratch_sweep_{}_{}", now - 7200, &hex()[..8]);
+    for name in [&legacy, &recent, &old] {
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&maintenance)
+            .await
+            .expect("create");
+    }
+
+    common::sweep_abandoned_scratch(&maintenance).await;
+
+    let exists = |name: String| {
+        let maintenance = maintenance.clone();
+        async move {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)",
+            )
+            .bind(name)
+            .fetch_one(&maintenance)
+            .await
+            .expect("look up")
+        }
+    };
+    let kept_legacy = exists(legacy.clone()).await;
+    let kept_recent = exists(recent.clone()).await;
+    let kept_old = exists(old.clone()).await;
+    for name in [&legacy, &recent, &old] {
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {name}"))
+            .execute(&maintenance)
+            .await;
+    }
+    assert!(
+        kept_legacy,
+        "a name without a creation time may belong to a run that has not connected yet"
+    );
+    assert!(
+        kept_recent,
+        "a recent name belongs to a run that may still use it"
+    );
+    assert!(!kept_old, "an old name with nothing connected is abandoned");
+}
