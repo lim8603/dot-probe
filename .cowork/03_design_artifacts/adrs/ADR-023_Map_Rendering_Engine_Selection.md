@@ -81,6 +81,7 @@ Option B(MapLibre) 가 앞서는 유일 축(raw live-벡터 성능)은 (a) 정�
 - 클라이언트 의존성: `maplibre-gl` 제거, `ol` 유지. `MapRenderer` 추상화의 실구현 = OpenLayers 단일.
 - 렌더 아키텍처(ui_spec §5.2 유지): 정적 배경(CAD+레이아웃 그래프) = 서버 래스터 타일 피라미드 / 동적 로봇 = WebGLPoints 오버레이 / 편집 = OL Modify·Draw·Snap. 대규모 live 벡터가 필요한 화면은 bbox 컬링 또는 벡터 타일.
 - 3D 확장(Three.js) 결정은 불변(별도 MapRenderer 구현).
+- 〔#291 정정〕 위 두 줄의 `MapRenderer` 추상화는 `ui_spec.md` §5.4(#109)가 폐지했다 — 엔진이 OpenLayers 하나로 확정되어 갈아끼울 전제가 사라졌고, 코드에도 없다. 3D 는 그때 새로 정한다.
 - TASK-059(레이아웃 편집기)는 OpenLayers 기준으로 진행. TASK-138 Done, 스파이크 폐기.
 
 ## 결정 범위 (Validity Boundary) — 재평가 트리거

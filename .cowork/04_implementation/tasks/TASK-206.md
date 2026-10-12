@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#288)** — S0 끝 = [ADR-090](../../03_design_artifacts/adrs/ADR-090_Robot_Boot_Self_Test_Gate.md) Accepted(Pulse 검토 · 리뷰 006 반영 뒤 Master 승인) · 다음 = S1(로봇 쪽 = Pulse) · 질문 마감 #284 · 등재 #277 |
+| 상태 | **In Progress (#292)** — S0 · S1 Done(Pulse `e3b5a9a1` · merge #291 `729a6ec0`) · 다음 = **S1b**(Pulse) · S1c(메인) 〔이전: **Planned (#288)** — S0 끝 = [ADR-090](../../03_design_artifacts/adrs/ADR-090_Robot_Boot_Self_Test_Gate.md) Accepted(Pulse 검토 · 리뷰 006 반영 뒤 Master 승인) · 다음 = S1(로봇 쪽 = Pulse) · 질문 마감 #284 · 등재 #277〕 |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-010 |
 | Intent | INT-003 |
@@ -42,13 +42,13 @@ Master 근거(#276): *「SW 는 HW 조치가 어떻게 됐는지 모르니 부�
 | S | 무엇 | 몫 | 검증 |
 |---|---|---|---|
 | S0 | 설계 · ADR(Master 답 Q1–Q9 반영) · 알람 코드 · 모델 절 `[self_test]` | 메인 · Pulse 검토 | Master 승인 |
-| S1 | 기동 관문 뼈대 — 장착 장치에서 목록을 만들고 **수동 점검**(첫 응답 · health · 보호 플래그 · 필드 세트 반송)을 통과해야 `Idle` · 응답 없음 = 초기화에 머물고 알람(시한 전에는 오류 아님) | Pulse | 단위 시험 · 연결 안 되는 장치 모델 = 초기화에 머묾 |
-| S1b | 리셋 두 가지(ADR-090 D6-1) — `SystemPanelPort`(리셋 버튼 눌림 · 지난 주기 값) · 놓을 때 런타임이 단조 시계로 판정 · **짧게 = 알람 리셋**(ADR-079 Am.11 — 언제나 받음 · `clear_estop` 의 Critical 거절 갈래를 걷음 · 원천이 다음 안전 주기에 다시 세움 · 리셋 뒤 첫 주기 결과부터 수락 · 보고 · 누산) · **길게 = 시스템 리셋**(받는 조건 표 · 거절 = 표시등 + 조건 이름 이벤트 · 정해진 종료 코드로 끝남 · 매니페스트 `respawn_exit_codes` · 에이전트 없으면 거절 = ADR-048 Am.9) | Pulse | 단위 시험 · `clear_estop_rejected_when_battery_critical` 을 Am.11 로 고침(리셋 받음 → 한 주기 뒤 다시 섬) · 가상 패널 짧게 / 길게 · 조건 표 칸마다 |
-| S1c | 에이전트 몫(ADR-048 Am.9) — 시스템 리셋 종료 코드는 재기동 옵션 「끔」이어도 다시 띄움(`servers/agent/src/restart.rs` `Off → Leave` 의 예외) · 반복 죽음 창에는 넣지 않음 | 메인 | 에이전트 스위트 · 옵션 끔 + 그 코드 = 재기동 · 다른 코드 = 그대로 둠 |
-| S2 | 브레이크 능동 시험(Q1 · Q2 답대로) · 가상 브레이크 고장 시나리오 | Pulse | 고장 모델 = `Fault` + 코드 · 재기동 = 같은 시험 |
+| S1 | ✅ **Done (#292 Pulse `e3b5a9a1`)** — 기동 관문 뼈대: 모든 감시 장치의 **첫 응답**을 본다 · 장치마다 첫 응답 시한(드라이버 값 · 기본 60 s · 모델 `first_answer_s`)을 전원이 선 때부터(`power = control | main_contactor`) · 시한 안 = 기다림(통신 끊김 아님) · **시한 초과 = `DEVICE_NO_ANSWER_AT_BOOT`(Critical) → 실행 `Idle` · 고장 `Fault`**(ADR-090 D6-1 — 옛 문구 「초기화에 머물고 알람」 정정) · 안전 루프가 매 주기 다시 세움(리셋 자리) · `[self_test]` 모든 모델 필수 · 못 하는 단계 = 기동 거절 · 모델 최상위 모르는 키 거절 | Pulse | 단위 시험 · 프로세스 수준(연결 안 되는 시험 BMS) |
+| S1b | ✅ **Done (#292 Pulse `ce7f15ef` · `fbc88f2e` · `07133f36` — merge 대기)** 리셋 두 가지(ADR-090 D6-1) — `SystemPanelPort`(리셋 버튼 눌림 · 지난 주기 값) · 놓을 때 런타임이 단조 시계로 판정 · **짧게 = 알람 리셋**(ADR-079 Am.11 — 언제나 받음 · `clear_estop` 의 Critical 거절 갈래를 걷음 · 원천이 다음 안전 주기에 다시 세움 · 리셋 뒤 첫 주기 결과부터 수락 · 보고 · 누산) · **길게 = 시스템 리셋**(받는 조건 표 · 거절 = 표시등 + 조건 이름 이벤트 · 정해진 종료 코드로 끝남 · 매니페스트 `respawn_exit_codes` · 에이전트 없으면 거절 = ADR-048 Am.9) | Pulse | 단위 시험 · `clear_estop_rejected_when_battery_critical` 을 Am.11 로 고침(리셋 받음 → 한 주기 뒤 다시 섬) · 가상 패널 짧게 / 길게 · 조건 표 칸마다 |
+| S1c | 에이전트 몫(ADR-048 Am.9) — 시스템 리셋 종료 코드는 재기동 옵션 「끔」이어도 다시 띄움(`servers/agent/src/restart.rs` `Off → Leave` 의 예외) · 반복 죽음 창에는 넣지 않음 · #292 계약 = 매니페스트 `respawn_exit_codes` → 환경 변수 `PROBE_RESPAWN_EXIT_CODES`(쉼표 목록)로 넘김 · 로봇 매니페스트에 75(ADR-048 Am.9) | 메인 | 에이전트 스위트 · 옵션 끔 + 그 코드 = 재기동 · 다른 코드 = 그대로 둠 |
+| S2 | 브레이크 능동 시험(Q1 · Q2 답대로) · 가상 브레이크 고장 시나리오 · #292 Master 「권고대로」 = 움직이는 단계를 만들 때 **도킹 표지를 지우는 조건**을 더 정한다(도크에서 켜진 로봇이 포트 작업의 언도킹이 아닌 길 — 사람이 밀기 · 일반 주행 — 로 떠나면 표지가 남아 다음 기동마다 움직이는 단계를 건너뜀 = 안전 쪽 오류) | Pulse | 고장 모델 = `Fault` + 코드 · 재기동 = 같은 시험 |
 | S3 | 컨택터 시험(Q3 · Q4 답대로 — ADR-079 Am.5 「SW 진단 없음」을 바꿀 수 있다) | Pulse (계약 변경 = 메인) | 같은 방식 |
-| S4 | 안전 센서 · BMS(Q5 · Q9) · 구동기는 포트가 생길 때(P7) | Pulse | 같은 방식 |
-| S5 | 계약 · 관제 · 콘솔 — 진행 단계 = `RobotState` 선택 칸 · 새 코드 번역 · 디자인 요청 | 메인 | conduit · 스냅숏 시험 · vitest · e2e |
+| S4 | 안전 센서 · BMS(Q5 · Q9) · 구동기는 포트가 생길 때(P7) · #292 S1 에서 넘어옴 = 보호 플래그 · 스캐너 필드 세트 반송 · 첫 필드 프레임 · BMS 「첫 상태 보고」 발행 시퀀스 · 충전 컨택터 보조 접점 세 값 · `ProtectiveStopPort::self_test` | Pulse | 같은 방식 |
+| S5 | 계약 · 관제 · 콘솔 — 진행 단계 = `RobotState` 선택 칸 · 새 코드 번역 · 디자인 요청 · #292 받음 = 새 코드 둘의 콘솔 번역(`DEVICE_NO_ANSWER_AT_BOOT` · `ROBOT_DATA_STORE_FAILED` — 로캘 셋) · #292 S1b 받음 = `SYSTEM_PANEL_COMM_LOSS`(Danger) 번역 · 이벤트 `SystemResetRequested` / `SystemResetRefused{reason}` 를 관제 · 콘솔로 올릴지(지금은 로봇 로그뿐) · **관제 리셋 흐름 = 리셋 직후 보낸 작업은 로봇이 첫 안전 주기 전이라 거절 → 관제는 `fault` 가 풀린 것을 보고 보낸다** | 메인 | conduit · 스냅숏 시험 · vitest · e2e |
 | S6 | 관제를 거치는 가상 왕복 드릴 · 실기는 장비가 생길 때 | Pulse + 메인 | 드릴 기록 |
 
 **쟁점 권고**: ① 목록 = 장착 능력에서 자동 · 수동 점검은 언제나 · 능동 시험은 모델 설정에 장치마다 켬/끔을 **기본값 없이** 적게 한다(Am.3 선례) ③ 시험 불합격 = Critical 래치(재기동 = 같은 시험) · 응답 없음 = 초기화에 머묾 + 알람 · 기동 때 이미 선 E-Stop · 필드 침범은 시험 실패가 아니다(기존 Emergency) · 같은 관측이면 기존 코드 ④ 움직이지 않는 점검은 첫 위치 찾기와 병행 · 움직임이 필요한 단계는 그 뒤 · `Idle` 은 둘 다 끝나야 ⑤ 실행 축 enum 은 늘리지 않는다(시험 중 = `Initializing`) · 실패 = 알람 · 실패하면 `Idle` + 고장 축 `Fault`(거절 사유가 `initializing` 이 아니라 고장 코드가 되고, TASK-208 자동 시작이 1분 대기에 걸리지 않는다) ⑥ 새 ADR 권고(ADR-079 Am.5 의 반전 가능성 · Amendment 여덟) — Q3 · Q4 답이 「PLC · 하드웨어가 이미 한다」면 ADR-079 Am.9 로 충분.

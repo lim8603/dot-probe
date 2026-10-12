@@ -99,6 +99,7 @@
       "fleet_failover": "활성 관제가 호스트 {{from}}에서 {{to}}(으)로 넘어왔습니다 — 활성 관제 없이 약 {{idle_secs}}초 · 이어받은 주문 {{taken_over}}건 · 예외 대기 {{held}}건 · 되찾지 못해 실패 {{failed}}건",
       "fleet_standby_lost": "호스트 {{host}}의 활성 관제가 동기 대기 없이 돌고 있습니다 — 커밋이 이 호스트에만 있고, 짝은 스스로 전환하지 않습니다",
       "fleet_db_rejoined": "호스트 {{host}}의 옛 주 DB 가 대기로 다시 붙었습니다({{how}}) — 전환 뒤 WAL {{bytes}} 바이트를 버렸습니다(커밋 응답을 받지 못한 쓰기뿐입니다)",
+      "fleet_db_rejoined_person": "호스트 {{host}}의 짝 DB 를 사람이 정해야 합니다 — 어느 쪽 쓰기를 남길지 자동으로 정하지 않습니다: {{detail}}",
       "fleet_db_rejoined_failed": "호스트 {{host}}의 DB 가 대기로 다시 붙지 못했습니다 — 사람이 붙이기 전까지 짝은 보호 없이 돕니다: {{detail}}",
       "fleet_crash_loop": "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문 {{count}}건을 예외 대기로 두었습니다",
       "fleet_crash_loop_none_held": "관제가 짧게 두 번 연달아 죽었습니다 — 두 번 모두에 걸린 주문은 없습니다",
@@ -310,7 +311,7 @@
     "timelineTitle": "아직 표시할 이벤트가 없습니다",
     "rosterTitle": "수신된 로봇이 없습니다",
     "mapTitle": "배경이 아직 없습니다",
-    "mapDescription": "기준정보 > 배경에서 도면을 임포트하면 실시간 맵에 깔립니다."
+    "mapDescription": "기준정보 > 배경에서 도면을 임포트하면 관제 지도에 깔립니다."
   },
   "event": {
     "SimulationStarted": "시뮬레이션 시작",
@@ -344,7 +345,7 @@
     "layers": "표시 옵션",
     "search": "검색",
     "searchPlaceholder": "이름으로 찾기…",
-    "searchEmpty": "맵 위에 그 이름이 없습니다.",
+    "searchEmpty": "지도 위에 그 이름이 없습니다.",
     "searchKind": {
       "robot": "로봇",
       "equipment": "설비",

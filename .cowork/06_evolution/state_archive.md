@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #291 | 2026-10-12 | **#290 결정 다섯 · 정리 · 주인 없는 정의 33 · B26 재논의 끝**(In Progress 정의 · `Parked` · Done 14 · TASK-214 – 219 신설 · ADR-035 Am.3 확인 놓기 · ADR-020 SW 핀 드리프트 = 경고 · 복제 계보 = 감사 기록 · 신원 · 다중 적재 = 꼭 해야 함) · Pulse merge `729a6ec0`(TASK-206 · 207 S1) · REQ-063 · 곁가지 고침 넷 | §#291 하베스트 이관분 | session_2026-10-12_001.md |
 | #290 | 2026-10-11 | **ADR-093 Accepted — 현장 시뮬레이션이 현장 파일럿을 대체**(갈래 S · R · L · P · 합격 기준 A – G · 장시간 72 h · 리허설 현장 · D8 공개 뒤 실물 현장) · **MS-006 핵심 재정의**(TASK-211 · 212 · 213 신설 · B99 · B111 승격 · TASK-053 범위 재기술 · TASK-056 취소) · MS-014 축별 재걸기 · 이월 31 행 재걸기 | §#290 하베스트 이관분 | session_2026-10-11_009.md |
 | #288 | 2026-10-11 | **리뷰 005 처리**(probe-net 상한 · 주소 여럿 · 일반 저장 관제 409 · gates.py) · **ADR-090 · 091 메인 검토 끝**(Master 결정 6 — 기동 실패 = `Fault` · 알람 리셋 / 시스템 리셋 · 시스템 패널 · 사슬 빈 구간 · 경로 · 전원 켜짐) · REQ-062 · Pulse 전달문 | §#288 하베스트 이관분 | session_2026-10-11_007.md |
 | #287 | 2026-10-11 | **Windows DB 스위트 느림 = 시험이 남긴 죽은 관제 × Windows 거절 2 s**(고침 `d8644348`) · 게이트 규칙 확정 · **ADR-092 Accepted · 구현**(`probe-net` · gRPC 커넥터 · `agent_client` · 재동기화 동시) · 리뷰 003 · 004 처리 · REQ-060 · 061 | §#287 하베스트 이관분 | session_2026-10-11_006.md |
@@ -5856,6 +5857,79 @@ up -d postgres` → `probe_solution_test` DB 생성 → `TEST_DATABASE_URL=... P
 **▶ 다음 (#280 · 2026-10-10)** — ① **리뷰**: `review_2026-10-10_003` 처리 끝(메인 R2 · R5 · R6 `5df361ba` · `1a63538c` · Pulse R1 · R3 · R4 merge `1db43199`) · **열린 요청 = REQ-057**(Pulse 스크립트 렌즈 ① – ⑤ + 메인 ⑥ – ⑧) — 보고서가 오면 판정 · 처리. **Pulse 다음** = 고친 `certify.sh` 로 인증 재실행(약 50 분 · RT PC 조용히) · P8 주행 부하는 관제 드릴과 함께 · 메인 P9 뒤 RT PC 확인 드릴. RT PC = 체크아웃 `7dc2cfd0` · root 사본 = `431ae3b7` 과 같음(재설치 불필요) · 데이터 계층 멈춤 · 시험 잔여물 `~/r3test-1010/` · `~/rt-cert/2026-10-10-r1-check/` ② **관제 충전 몫**(Pulse #276 요청): 관제가 `charge_stopped` 를 충전 주기의 끝으로 읽기 · 끌려감 전용 `HandshakeCause` + 관제 알람 · 충전 컨택터 없는 로봇을 직접 충전기에 보내지 않기 ③ **TASK-195 P9** ◐ #280 — P9a(`memory_protected` · ADR-048 Am.7) · P9c 에이전트 보고 Done(WSL 드릴) · 남음 = P9b 에이전트 유닛(`OOMPolicy=continue` 필수 — 드릴 발견 · TASK-193 R9 와 함께) · P9c Solution 판정 · 경고 · 화면(결정 필요) · Pulse RT PC 확인 드릴 ④ **TASK-206 · 207 계획**(부팅 자가 검증 — 현장 물리 절차는 Master 에게 묻기 · 로봇 누적 데이터) → 뒤 = TASK-203 시계 문턱 관제 옵션 · ②-b 편집기 동작 칸 · 도움말(B105) · ADR-089 D6 앞부분 · D5 관제 쪽(로봇과 같은 `probe_robot::LegTuning::holds_heading` · 모델 `[drive] kinematics` · 이재 면 · `depart_rad`) · TASK-202 S4 이후 · TASK-201 S1(Solution 마이그레이션 **0101**) · ADR-085 D11 관제 중계 계약. TASK-205 남음 = 짐 기억 원장 행 보존 정리(이월 — 주문 보존 정리와 함께). **게이트** = Windows 만(RT PC = Pulse · 데이터 계층 컨테이너 멈춤) · CI = 11/1 정기.
 
 **📨 Pulse 에 전할 말 (#279)** — 〔#280 Master 가 Pulse 에 전함〕 ① merge 받음 `f3ff178a`(develop `014b4389`) · 리뷰 = REQ-056(`86e23e3d..f3ff178a` · 렌즈 ① – ⑤ 마감판 그대로 + 메인 ⑥ – ⑨) ② ADR-085 §#278 보강(V1 · V2 · 시드는 마이그레이션이라 그대로) · `StageAction::ChargeDisconnect` 문서에 V1 갈래(전원 요청 전 · 출력을 기다리지 않음 · 놓아줄 때까지 도킹 자리) ③ TASK-195 P9 = 메인 몫으로 등재(에이전트 OOM 보호) — 구현 뒤 RT PC 확인 드릴을 부탁 ④ 관제 상태 프레임이 `payload_aboard`(관제 기억) · `load`(로봇 센서)를 싣고 콘솔이 짐 기억 · 사람의 확인을 보인다 · 작업양식에 `starts_with_drop` ⑤ RT PC 상태(데이터 계층 멈춤 · `/etc/sudoers.d/probe-rt-measure` · `/usr/local/lib/probe-rt/` · `~/rt-cert/`) 기록함.
+
+## #291 하베스트 이관분
+
+> #291 때 `project_state.md` 에서 옮긴 원문(R1 — 최근 3 세션만 본문).
+
+### 상태 칸 — #288
+
+| 상태 | **Green — #288(2026-10-11)**: **리뷰 005 처리**(넷 다 실결함 · `393df5cf` probe-net 상한 = 호출 때부터 · 주소 여럿 함께 / `b2a0b052` 일반 저장의 실행 중 관제 변경 409 · `gates.py`) · ADR-092 D1 · D2 보강 · **ADR-090 · 091 메인 검토 끝**(코드 대조 고침 + Master 결정 6: 기동 실패 = Critical `Fault` · 장치마다 기동 시한 · 알람 리셋 = 원천이 다시 세움 · 시스템 리셋 = 새 프로세스 · 시스템 패널 `SystemPanelPort` · 리셋 버튼 10 s · 리셋 조건 표 · `[self_test]` 모든 모델 · 사슬 = 커밋된 값 + 순번 + 빈 구간 받기 · 경로 = Solution pull · 전원 켜짐 = PC) · REQ-062 · Pulse 전달문 작성(미전달). 게이트 = `b2a0b052` WSL 전체(워크스페이스 3,694 · 실패 0) · Windows 서버 게이트(관제 1 = 동시 부하 시한 · 단독 재실행 통과) / #287 = [state_archive.md](state_archive.md) §#288 하베스트 이관분 |
+
+### 한 줄 상태 — #290
+
+**Build Phase — #290(2026-10-11): ADR-093 Accepted(현장 시뮬레이션이 현장 파일럿을 대체 · 실물 현장은 공개 뒤 언제든 — D8) · MS-006 = 핵심 재정의(TASK-211 · 212 · 213 신설 · B99 · B111 승격 · TASK-053 범위 재기술 · TASK-056 취소) · MS-014 축별 재걸기 · 이월 트리거 31 행 재걸기. 다음 = TASK-209 S1 – S4 → TASK-210 S0 – S1.**
+
+### 현재 작업 스트림 — #287
+
+- **#287** — 브리핑(리뷰 003 미처리 · 미푸시 3) → Windows DB 느림 조사(바이너리별 22.5 s 양자화 · `SynSent` · 거절 Windows 2 s ↔ Linux 0 · 남은 Running 11 · A/B 1.0 ↔ 67.6 s) → Master 「잃는 것 · 얻는 것」 · 「`SIO_TCP_INITIAL_RTO` 설치 옵션」 → 「OS 가 아니라 우리 코드가 정한다」 · 짝 동시 접속 기각 → 시험 격리 `d8644348` → ADR-092 초안 → 게이트 규칙 · ADR-092 「승인」 → 리뷰 003 R1 → REQ-060 → ADR-092 구현 · A2 · A4 → 리뷰 004 반입 · 고침 → 두 OS 전체 → REQ-061 → 푸시(CI = 11/1 · Master 「권고대로」). 상세 = session_2026-10-11_006.md.
+
+### AI 핸드오프 메모 — #284 · #277
+
+- **#284 (2026-10-11)** — 코드 `504d583f` · `cb3aee48` · `c98de403` · `19159892` · `984b2672` · `62db8da4` · merge `e89c89ea` · 기록 다수 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · 새 의존성 · `Cargo.lock` · `.github/` 변경 없음 · Solution 마이그레이션 0102 · 정기 11/1). 게이트 = 머지 뒤 Windows 전체 초록 · 리뷰 수정분 = 범위 게이트(probe-system 42 · 에이전트 187 · Solution 30 · clippy 세 크레이트 · vitest 458 · 변이 여섯). **남은 위험**: 리뷰 수정 뒤 전체 · WSL · R5 e2e 미실행 · 공용 시험 DB · 개발 DB 에 0102 아직 · `probe_solution_e2e_main` 은 e2e 용으로 남김.
+- **#277 (2026-10-10)** — 코드 `29aca2d7` · `71c648c4` · `77584eda` · `5116aed8` · `9a2d1efd` · merge `6622e786` · `dd56cb14` · `4550685e` · 기록 `0dbfe8df` · `26af806d` · `882a7ce7` · `105d97c2` · `f1472530` · `2afd86be` · `364a6da4` · `45745d7a` · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · 새 의존성 · `Cargo.lock` · `.github/` 변경 없음 · 관제 마이그레이션 `0014` · 정기 11/1). 게이트 = Windows `5116aed8` = gates.py 전부(Solution 519 · 에이전트 169 · 관제 827) · 로봇 no-default clippy · 워크스페이스 0(ok 207 · 60 초 줄 7 = Solution DB 시험 겹침) · vitest 439 · tsc — 15:00 – 15:39 · S3a 전(`71c648c4`)은 RT PC 리눅스도 전부 통과 · 변이 S2 6 · S3a 6 · S3b/S4/배정 7 모두 잡힘. **남은 위험**: 짐 기억 원장 행 보존 정리 없음(로봇당 주문 끝마다 한 행) · 화면이 없어 사람의 확인은 REST 로만 · 로봇 상태 프레임에 짐 기억 칸 없음.
+
+### `my_state.md` — #288 판(현재 담당 작업 · 다음 시작점 · 참조 세션 로그)
+
+## 현재 담당 작업
+
+> 활성 Task 만. 전수 = [task_registry.md](../../../04_implementation/task_registry.md) · 활성 표 = [project_state.md](../../../06_evolution/project_state.md) §활성 Task 요약.
+
+| Task ID | 제목 | 상태 | 블로커 |
+|---------|------|------|--------|
+| TASK-199 | ADR 빈 가지 메우기 (급한 것 당김) | In Progress — S1 ~ S9 Done · S10 N1 · N4 Done · D11 충전 계약 ① ②-a Done(#273) · 로봇 쪽 충전 순서 = Pulse #276 Done · **관제 충전 몫 Done(#281 `ee1e19a2` · ADR-085 §#281)** | TASK-203 S2 뒷부분 판정 · 리뷰 = REQ-058 |
+| TASK-201 | 로봇 ↔ 운반물 참조 (ADR-086) | Planned (#261) — 설계 · ADR Accepted | 없음 — S1 부터(업무 선정 대기) |
+| TASK-205 | 주문 사이의 짐 기억 · 단위동작 (ADR-035 Am.2) | In Progress (#279) — S1 – S5 · 화면 Done | 남음 = 짐 기억 원장 행 보존 정리(이월 · 주문 보존 정리와 함께) |
+| TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | Planned — S5 로봇 몫 Done(Pulse) | 없음 — 관제 S1 – S4(방식 권고 #285 · session_2026-10-11_004.md §5) |
+| TASK-206 | 로봇 부팅 자가 검증 단계 | Planned — S0 ADR-090 Proposed · #288 메인 검토 끝 | Pulse 검토 · REQ-062 → Master 승인 |
+| TASK-207 | 로봇 누적 데이터 (라이프타임 카운터) | Planned — S0 ADR-091 Proposed · #288 메인 검토 끝 | Pulse 검토 · REQ-062 → Master 승인 |
+| TASK-203 | 관제 ↔ 로봇 인계 체계 (ADR-088) | In Progress — S0 · S1 · S2 · S3 Done(S2 #275 `cc45c6b5` 계약 판 · 레이아웃 · 시간 · 부착물 능력) · 리뷰 003 Done | 없음 — 남음 = 시계 문턱 관제 옵션(`/config`) · S4 SyncRobot · S5 콘솔 · S6 드릴 · 짐 항목 = TASK-205 S3 · 로봇 쪽 = Pulse |
+| TASK-202 | 관제 → 로봇 레이아웃 꾸러미 받기 (ADR-087) | In Progress (#271) — S1 · S3 Done · S2 = TASK-203 S1 | 없음 — **다음 = S4 관제 판단** · 로봇 쪽 받기 = Pulse |
+| TASK-134 · 135 | 교통 막힘 (RSK-013) | Planned — 보류 (#233 Master) | 관제 정책 논의(마일스톤 후보) · 일정에서 자리 확인 뒤 재논의 |
+| TASK-142 | VDA5050 3.0 어댑터 실기능 | Planned | #233 방향 = 3.0 이상만 · rumqttd 그대로 · 타사 로봇은 로봇 곁 중계 쪽으로 고민 · 기본 토픽형 `/tenants/{로봇}/{topic}` |
+| TASK-197 | 에이전트 = 수행자 · 표준 동작 · 얼림 (ADR-083) | In Progress (#230) — A0 `Exec` · A1 옛 주 DB 판정 → 감시자 Done(드릴 34/34 #230) | TASK-193 §22 · M5 · R9 뒤 A2 · A2-w · A3(T4 전) · A4 · A5 |
+| TASK-193 | Fleet 부팅 · 종료 시퀀스 · 이중화 (ADR-081 · ADR-082) | In Progress (#231) — R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c Done · B90 M1~M4 Done · §22 N1~N4 Done · R15 ◐(K1~K4 · K6) | §22 콘솔 L11(회신 35 반입 #232 · 계약 없음) · 관제 모니터 스펙 G2 정합 · M5 드릴 → R9 → R17 `docs/manual/` 설명서 · R13 · R14 · R5 · R6 · R15 남음(K5 안내 · 짝 관리 화면 · 「B 만 새 버전」 드릴) |
+| PROP-002 | sqlx 온전히 쓰기 · 러스트 도구 공백 | Partially Approved — D1 · D2 · D3 Done (#220 · #219) | D4 tracer · D6 = 이중화 때 |
+| TASK-194 | 시간 동기화 (ADR-080) | In Progress (#221) — T0 · T1 · T3 Done | T2 화면(회신 32 반입 #222 · 계약 `stale_after_ms`) · T4 실 서비스 드릴 |
+| TASK-195 | 주행 서버 PREEMPT_RT (ADR-078) · 알람 제어(ADR-079) | In Progress — P1~P6 Done · P7 장치 쪽 · P8 = Pulse · **P9a · P9b(유닛 `132d4ce4`) Done** · P9c = 가져간 주체마다(#282 Master · 하위 축 칸 `a987ab23`) | 주체마다의 조치(주행 서버 = Pulse) · 모델 파일 = 결정 (Solution 정본 · TASK-197 A4 전달) |
+| TASK-169 | 운반물 보유 잠금 = PROP-007 구현 | In Progress (#221) — S0~S6 Done · 백엔드 전부 | 화면 둘(회신 31 반입 #222 · 계약 `redirect`) |
+| PROP-003 | 프로토콜 적합 · 배선 공백 (D1~D5 구현) | In Progress (#216) — 남은 것 = 정지 순서 둘째 조각(에이전트 우회) · 콘솔 표시 | 에이전트 하트비트 · 관제 SW 목록(Master 계획) |
+| TASK-192 | 서버 발 문구 다국어화 (ADR-076) | Planned (#213 신설) | 없음 — PROP-003 뒤 |
+| TASK-191 | 자가 등록 + 관리자 활성화 | Planned (#212 신설) | 없음 — Plan → Approve 부터 |
+| TASK-165 | 승격 게이트 정직화 (ADR-075) | In Progress — S0~S4 Done (#211) · S5 만 남음 | MS-006 · TASK-134 트리거 |
+| TASK-060 | 관제 뷰 | In Progress — 트리거 대기(잔여 = 복수 라이브 · 실시간 KPI · WebRTC · 툴바 검색은 #210 Done) | 없음 |
+| TASK-059 | 레이아웃 편집기 | In Progress — 잔여 슬라이스 트리거 대기 | 없음 |
+| TASK-152 | ports API 표면 경화 | In Progress — ⑤ 분리 이월 | 첫 실어댑터 착수 전 |
+| TASK-149 · 065 | SW 서명 도구 · OTA 결속 | 도구 · 결속 Done — 잔여 = 키 운영 절차 · 안전 검사 심화 | 없음 |
+| TASK-129 · 156 | SimulatorControlPort · 프레임 정합 | Planned | ADR-043 관용구 재고 · B14 트리거 |
+
+---
+
+## 다음 시작점
+
+- **⑦ TASK-193 이중화** — ~~R7 · R8 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · R11c~~ ✅(R11c #227 — 에이전트 복귀 · 드릴 30/30) · R15 ◐ → **B90 관제 여럿(ADR-082)** M1~M4 ✅ #227 · #228 → §22 전환 · 인계 설계 · **M5 드릴** → **R9 배포 문서** → **R17 `docs/manual/` 이중화 설명서**(Master #226) · R13 · R14. 근거 = `tasks/TASK-193.md` §20 · §21 · ADR-081 D9 · ADR-082.
+- **다음 세션(#288 마감)** — ⓪ 현장 대체 시뮬레이션: ADR-093 · MS-006 재정의 · 「현장」 트리거 21 + MS-014 재분류(Master 「다음 세션에 3 번까지」) ① TASK-209 S1 – S4 ② TASK-210 S0 – S1 ③ TASK-203 · 202 · 201.
+- 디자인 회신 대기 = **없음** — 구현 몫 = 31 · 32 · 33 · 36 · 37 · 🧭 열셋 · 🧭 가상 주문(38 은 #284 구현 · TASK-209 S4 때 알람 띠 · 타임라인 디자인 확인 한 번).
+- 디자인 회신 31 · 32 는 반입했다(#222) — 구현 몫 = TASK-169 화면 둘 + 계약 `redirect` · TASK-194 T2 + 계약 `stale_after_ms`.
+- RT PC 작업(TASK-195 P5~P7 · TASK-199 S9)은 Pulse 좌석 몫이다(#243). TASK-194 T4(chrony · w32time 실기 · 시계 ±1 시간 드릴)는 남음.
+- 로컬: 테스트 · 스택 실행 전에 방화벽 창을 알린다 · 원장 스위트는 `TEST_FLEET_DATABASE_URL` 도 · 버전 테스트는 테스트마다 따로 만든 DB(`ledger_versions.rs`).
+
+## 참조 세션 로그
+
+- [session_2026-10-11_007.md](session_logs/session_2026-10-11_007.md) (#288) — 리뷰 005 처리(넷 다 고침) · ADR-090 · 091 메인 검토 끝(Master 결정 6) · REQ-062 · Pulse 전달문.
+- [session_2026-10-11_006.md](session_logs/session_2026-10-11_006.md) (#287) — Windows DB 느림 원인 확정 · 시험 격리 · 게이트 규칙 확정 · ADR-092 Accepted · 구현(`probe-net` · gRPC 커넥터 · `agent_client` · 재동기화 동시) · 리뷰 003 · 004 처리 · REQ-060 · 061
+- [session_2026-10-11_004.md](session_logs/session_2026-10-11_004.md) (#285) — Pulse merge 둘 · 충전 주기 실패 대기 · 보고 전 충전량 · ADR-090 · 091 초안 · TASK-209 방식 조사 · TASK-208 Done · 게이트 잠정 WSL 기본 · 현장 서버 = Windows
+- 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
 
 ## #290 하베스트 이관분
 
