@@ -63,7 +63,7 @@ pub use config::{
 };
 pub use contactor_binding::ChargeContactor;
 pub use control_runtime::{ControlRuntime, RuntimeMode};
-pub use control_thread::ControlCommand;
+pub use control_thread::{ControlCommand, SystemResetConfig};
 pub use device_manager::DeviceManager;
 pub use device_task::DeviceState;
 pub use error::RuntimeError;

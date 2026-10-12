@@ -2917,6 +2917,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-device-system-panel-virtual"
+version = "0.1.0"
+dependencies = [
+ "probe-device",
+]
+
+[[package]]
 name = "probe-event"
 version = "0.1.0"
 dependencies = [
@@ -3269,6 +3276,7 @@ dependencies = [
  "probe-device-operating-switch-virtual",
  "probe-device-pio-virtual",
  "probe-device-safety-scanner-virtual",
+ "probe-device-system-panel-virtual",
  "probe-fleet-interface",
  "probe-fleet-interface-conduit",
  "probe-handshake",

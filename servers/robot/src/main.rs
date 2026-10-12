@@ -81,6 +81,27 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 /// 1, a start that failed. 70 is `EX_SOFTWARE`, an internal software error.
 const RUNTIME_STOPPED_EXIT: i32 = 70;
 
+/// The exit code when a person asked for a system reset at the robot: the agent starts
+/// the process again whatever its restart option, so the start-up check runs from the
+/// beginning, and does not count it toward a crash loop. 75 is `EX_TEMPFAIL`, a failure
+/// to try again. See ADR-090 and ADR-048.
+const SYSTEM_RESET_EXIT: i32 = 75;
+
+/// The variable in which the agent names the exit codes it starts the process again on.
+const RESPAWN_EXIT_CODES_ENV: &str = "PROBE_RESPAWN_EXIT_CODES";
+
+/// A person asked for a system reset; the process has shut down for it.
+#[derive(Debug)]
+struct SystemReset;
+
+impl std::fmt::Display for SystemReset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a system reset was asked for at the robot")
+    }
+}
+
+impl std::error::Error for SystemReset {}
+
 /// The runtime stopped without a stop request.
 #[derive(Debug)]
 struct RuntimeStopped;
@@ -113,6 +134,8 @@ async fn main() {
         eprintln!("[robot-server] fatal: {e}");
         std::process::exit(if e.is::<RuntimeStopped>() {
             RUNTIME_STOPPED_EXIT
+        } else if e.is::<SystemReset>() {
+            SYSTEM_RESET_EXIT
         } else {
             1
         });
@@ -561,9 +584,57 @@ fn spawn_robot(
     if factory::takes_battery_from_device(config) {
         process_config = process_config.with_battery_from_device();
     }
-    process_config = process_config.with_start_warning(start_warning);
+    process_config = process_config
+        .with_start_warning(start_warning)
+        .with_system_reset(probe_runtime::SystemResetConfig {
+            long_press_ms: config.long_press_ms()?,
+            agent: agent_respawns_on(
+                std::env::var(RESPAWN_EXIT_CODES_ENV).ok().as_deref(),
+                SYSTEM_RESET_EXIT,
+            ),
+        });
     let process = RobotProcess::spawn(process_config, localization, navigation, perception);
     Ok((process, alarm_table))
+}
+
+/// Whether the agent's list of exit codes it starts the process again on (comma
+/// separated, as `PROBE_RESPAWN_EXIT_CODES` gives it) holds `code`. Without the list no
+/// agent will.
+fn agent_respawns_on(codes: Option<&str>, code: i32) -> bool {
+    codes.is_some_and(|codes| {
+        codes
+            .split(',')
+            .any(|c| c.trim().parse::<i32>() == Ok(code))
+    })
+}
+
+/// Ends the run for a system reset when the robot takes one, and logs one it refused.
+fn watch_system_reset(
+    mut events: tokio::sync::broadcast::Receiver<probe_robot::runtime::RuntimeEvent>,
+    shutdown: ShutdownRequest,
+    asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use probe_robot::runtime::RuntimeEvent;
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(RuntimeEvent::SystemResetRequested) => {
+                    // A stop already under way, such as the agent's for an update,
+                    // keeps its own meaning: the process must not come back against it.
+                    if shutdown.request(None) {
+                        tracing::warn!("robot: system reset asked for at the robot — restarting");
+                        asked.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    return;
+                }
+                Ok(RuntimeEvent::SystemResetRefused { reason }) => {
+                    tracing::warn!("robot: system reset refused: {}", reason.name());
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
 }
 
 /// Opens the agent's lower axis, initializes the robot, starts its fleet link when
@@ -606,6 +677,12 @@ async fn serve(
     );
     drop(spawn_lower_axis(peer, robot, shutdown.clone(), host)?);
     spawn_os_signal(shutdown.clone());
+    let system_reset = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    watch_system_reset(
+        process.async_handle.subscribe_events(),
+        shutdown.clone(),
+        system_reset.clone(),
+    );
     let tick_report = tick_report::path_from_env().map(|path| {
         let threads = process.tick_stats();
         let task = tick_report::spawn(path.clone(), threads.clone());
@@ -666,6 +743,9 @@ async fn serve(
         }
     }
     tracing::info!("stopped cleanly");
+    if system_reset.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(SystemReset.into());
+    }
     Ok(())
 }
 
@@ -813,5 +893,66 @@ async fn os_stop_signal() {
         _ = tokio::signal::ctrl_c() => {}
         _ = brk.recv() => {}
         _ = close.recv() => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_robot::runtime::RuntimeEvent;
+    use probe_robot::system_reset::SystemResetRefusal;
+
+    #[test]
+    fn the_agent_respawns_only_on_the_codes_it_names() {
+        assert!(agent_respawns_on(Some("70, 75"), SYSTEM_RESET_EXIT));
+        assert!(!agent_respawns_on(Some("70"), SYSTEM_RESET_EXIT));
+        assert!(!agent_respawns_on(Some(""), SYSTEM_RESET_EXIT));
+        assert!(!agent_respawns_on(None, SYSTEM_RESET_EXIT), "no agent");
+    }
+
+    fn watched(
+        already_stopping: bool,
+    ) -> (
+        tokio::sync::broadcast::Sender<RuntimeEvent>,
+        ShutdownRequest,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        let shutdown = ShutdownRequest::default();
+        if already_stopping {
+            assert!(shutdown.request(None));
+        }
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        watch_system_reset(rx, shutdown.clone(), asked.clone());
+        (tx, shutdown, asked)
+    }
+
+    #[tokio::test]
+    async fn a_system_reset_the_robot_takes_ends_the_run_for_a_restart() {
+        let (tx, shutdown, asked) = watched(false);
+        tx.send(RuntimeEvent::SystemResetRefused {
+            reason: SystemResetRefusal::Moving,
+        })
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!shutdown.is_requested(), "a refusal ends nothing");
+
+        tx.send(RuntimeEvent::SystemResetRequested).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), shutdown.requested())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asked.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn a_stop_already_under_way_keeps_its_own_ending() {
+        let (tx, _shutdown, asked) = watched(true);
+        tx.send(RuntimeEvent::SystemResetRequested).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !asked.load(std::sync::atomic::Ordering::Acquire),
+            "the process must not come back against the agent's stop"
+        );
     }
 }

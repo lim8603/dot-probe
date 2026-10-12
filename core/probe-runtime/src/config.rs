@@ -55,6 +55,9 @@ pub enum ConfigError {
     /// `[safety_fields]` does not describe a usable set of fields.
     #[error("[safety_fields] {0}")]
     FieldSets(#[from] probe_robot::FieldSetError),
+    /// The `[system_panel]` long press is not a number of seconds from 1 to 60.
+    #[error("[system_panel] long_press_s must be a number of seconds from 1 to 60")]
+    LongPress,
     /// `[self_test]` asks for a step this build cannot carry out.
     #[error("[self_test] {0}")]
     SelfTest(&'static str),
@@ -119,6 +122,9 @@ pub struct ModelConfig {
     /// left out, takes the defaults: warned after 10 s standing, for 2 s.
     #[serde(default)]
     pub start_warning: Option<StartWarningSection>,
+    /// The system panel's reset button. Absent takes the default long press, 10 s.
+    #[serde(default)]
+    pub system_panel: Option<SystemPanelSection>,
     /// How far this model may stand from a port's docking pose and still transfer,
     /// where the port sets no tolerance of its own.
     #[serde(default)]
@@ -252,6 +258,19 @@ impl SelfTestSection {
         }
         Ok(())
     }
+}
+
+/// `[system_panel]`: the reset button on the robot's system panel. A press held for
+/// `long_press_s` or longer asks for a system reset, a shorter one an alarm reset.
+///
+/// ```toml
+/// [system_panel]
+/// long_press_s = 10
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPanelSection {
+    pub long_press_s: Option<f64>,
 }
 
 /// `[drive]`: the kinematics the robot drives with.
@@ -511,6 +530,7 @@ impl ModelConfig {
     pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
         let config: Self = toml::from_str(s).map_err(|e| ConfigError::Parse(e.to_string()))?;
         config.self_test.check()?;
+        config.long_press_ms()?;
         // A misspelt code must stop the start, not silently keep the default.
         config.alarm_table()?;
         config.field_sets()?;
@@ -560,6 +580,22 @@ impl ModelConfig {
             .sized(&FieldSizing::from(section.sizing))?
             .guarded_by(section.speed_guard),
         ))
+    }
+
+    /// How long a press of the reset button asks for a system reset, in ms: the model's
+    /// `[system_panel] long_press_s`, else 10 s.
+    ///
+    /// # Errors
+    /// [`ConfigError::LongPress`] for a time that is not from 1 to 60 seconds.
+    pub fn long_press_ms(&self) -> Result<u64, ConfigError> {
+        let default = crate::control_thread::SystemResetConfig::default().long_press_ms;
+        match self.system_panel.as_ref().and_then(|s| s.long_press_s) {
+            None => Ok(default),
+            // Lossless: at most 60 000 ms, a whole number after rounding.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            Some(s) if (1.0..=60.0).contains(&s) => Ok((s * 1000.0).round() as u64),
+            Some(_) => Err(ConfigError::LongPress),
+        }
     }
 
     /// The start warning's times, the defaults standing in for any left out.
@@ -893,6 +929,40 @@ mod tests {
         let cfg = parse("[robot]\nname = \"r\"\n").unwrap();
         assert_eq!(cfg.self_test.brake, BrakeTest::None);
         assert!(!cfg.self_test.block_work_until_tested);
+    }
+
+    #[test]
+    fn the_long_press_is_the_models_own_or_ten_seconds() {
+        let at = |section: &str| {
+            parse(&format!(
+                "[robot]
+name = \"r\"
+{section}"
+            ))
+        };
+        assert_eq!(at("").unwrap().long_press_ms().unwrap(), 10_000);
+        assert_eq!(
+            at("[system_panel]
+long_press_s = 5
+")
+            .unwrap()
+            .long_press_ms()
+            .unwrap(),
+            5_000
+        );
+        for bad in ["0.5", "61", "-1"] {
+            assert!(
+                matches!(
+                    at(&format!(
+                        "[system_panel]
+long_press_s = {bad}
+"
+                    )),
+                    Err(ConfigError::LongPress)
+                ),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

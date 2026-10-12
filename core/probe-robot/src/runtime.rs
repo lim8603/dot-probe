@@ -184,6 +184,13 @@ pub enum RuntimeEvent {
     SafetyPaused { code: AlarmCode },
     /// Every pausing alarm stayed clear for its resume hold; the robot moves on.
     SafetyResumed,
+    /// A person held the reset button past the long press and let it go, and the robot
+    /// takes the system reset: the drive server ends for its agent to start it again.
+    SystemResetRequested,
+    /// A person asked for a system reset at the robot and it was refused.
+    SystemResetRefused {
+        reason: crate::system_reset::SystemResetRefusal,
+    },
 }
 
 /// Room reserved for pending events beyond alarms, so pushing them does not allocate on
@@ -384,6 +391,22 @@ impl RobotRuntime {
         } else {
             IndicatorMode::Idle
         }
+    }
+
+    /// Why the robot refuses a system reset now, `None` when it takes one; `agent` says
+    /// an agent starts the drive server again. See [`crate::system_reset::refusal`].
+    #[must_use]
+    pub fn system_reset_refusal(
+        &self,
+        agent: bool,
+    ) -> Option<crate::system_reset::SystemResetRefusal> {
+        crate::system_reset::refusal(
+            self.mode,
+            self.fault,
+            self.alarm_table.blocking(&self.alarms),
+            self.current_velocity.is_stopped(),
+            agent,
+        )
     }
 
     /// Returns whether the state axes let the robot start a path: automatic, no fault,

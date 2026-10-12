@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::joystick_thread::SharedJoystickState;
 use crate::safety_thread::BootVerdict;
 use crate::thread::{HealthReader, Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
+use probe_robot::system_reset::{ResetButton, ResetPress};
 
 // ── Latest-value channel ────────────────────────────────────────────────
 
@@ -257,6 +258,27 @@ pub struct ControlThreadConfig {
     pub robot_config: RobotRuntimeConfig,
     /// Whether `Initialize` waits for the first pose.
     pub initial_pose: InitialPose,
+    /// How the system panel's reset button is read.
+    pub system_reset: SystemResetConfig,
+}
+
+/// How the system panel's reset button is read. See ADR-090.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemResetConfig {
+    /// A press held this long or longer asks for a system reset, in ms.
+    pub long_press_ms: u64,
+    /// An agent starts the drive server again on the system-reset exit code. Without
+    /// one a system reset is refused: the server would stay off.
+    pub agent: bool,
+}
+
+impl Default for SystemResetConfig {
+    fn default() -> Self {
+        Self {
+            long_press_ms: 10_000,
+            agent: false,
+        }
+    }
 }
 
 /// How `Initialize` treats the search for the first pose (ADR-011).
@@ -550,11 +572,14 @@ fn control_loop(
     pose_timeout_ms: Option<u64>,
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
+    let mut reset_button = ResetButton::new(config.system_reset.long_press_ms);
+    let agent = config.system_reset.agent;
     let mut runtime = RobotRuntime::new(config.robot_config);
 
     tracing::info!("ControlThread started (interval={}ms)", config.interval_ms);
 
     let mut last_tick = std::time::Instant::now();
+    let epoch = last_tick;
     // Safety cycles that sampled before the last E-Stop clear this loop made
     // still carry that E-Stop; they must not latch it again.
     let mut clears_seen = safety_inputs.estop_clears();
@@ -599,6 +624,13 @@ fn control_loop(
                 runtime.drain_events_into(|event| {
                     publish(&mut ends.events, &mut dropped_events, event);
                 });
+            }
+
+            // 1b. The reset button, timed on this loop's clock and acted on at release.
+            let now_ms = started.duration_since(epoch).as_millis() as u64;
+            let panel = (&mut reset_button, agent, now_ms);
+            if let Some(event) = read_panel(panel, &mut runtime, &safety_inputs, &mut clears_seen) {
+                publish(&mut ends.events, &mut dropped_events, event);
             }
 
             // 2. Sample the safety thread's latest cycle — **one wait-free read**
@@ -660,21 +692,9 @@ fn control_loop(
             safety_feeds.set_battery(runtime.battery());
 
             // 6. Publish the latest motion, raised alarms and duty
-            ends.motion.send_latest(MotionSample {
-                pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
-                speed: runtime.current_velocity().speed(),
-            });
-            ends.alarms.send_latest(*runtime.active_alarms());
-            ends.duty.send_latest(DutySample {
-                run: runtime.run_state(),
-                fault: runtime.fault(),
-                task: runtime.current_task(),
-                paused: runtime.is_safety_paused(),
-                held: runtime.is_held(),
-                mode: runtime.mode(),
-                localized: (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost,
-                battery: Some(safety_inputs.battery_status().preferred_soc),
-            });
+            let localized = (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost;
+            let battery = safety_inputs.battery_status().preferred_soc;
+            publish_state(&mut ends, &runtime, localized, battery);
 
             // 7. Read latest algorithm outputs (not consumed yet)
             let _nav = nav_rx.latest();
@@ -731,6 +751,71 @@ fn wait_for_start(
     timeout_ms.is_some_and(|limit| *waited > limit)
 }
 
+/// A person's alarm reset, through the command or the reset button. Always taken: the
+/// first safety cycle after it decides what it lowers (see ADR-079). A reset that was
+/// sent `through` a number of stops leaves a stop raised after it.
+fn alarm_reset(
+    runtime: &mut RobotRuntime,
+    safety_inputs: &crate::safety_thread::SafetyInputs,
+    clears_seen: &mut u64,
+    through: Option<u64>,
+) {
+    let through = through.unwrap_or_else(|| safety_inputs.estop_requests());
+    if safety_inputs.estop_requests() > through {
+        permit_alloc(|| tracing::warn!("ClearEmergencyStop overtaken by a newer stop"));
+        return;
+    }
+    safety_inputs.clear_estop_through(through);
+    *clears_seen = safety_inputs.estop_clears();
+    runtime.request_reset();
+}
+
+/// Reads the system panel's reset button at `now_ms`: a short press resets the alarms,
+/// a long one asks for a system reset, which the robot takes or refuses as an event to
+/// publish. The indicators show the button while it has something to say. See ADR-090.
+fn read_panel(
+    (button, agent, now_ms): (&mut ResetButton, bool, u64),
+    runtime: &mut RobotRuntime,
+    safety_inputs: &crate::safety_thread::SafetyInputs,
+    clears_seen: &mut u64,
+) -> Option<RuntimeEvent> {
+    let event = match button.update(safety_inputs.reset_button(), now_ms) {
+        Some(ResetPress::AlarmReset) => {
+            alarm_reset(runtime, safety_inputs, clears_seen, None);
+            None
+        }
+        Some(ResetPress::SystemReset) => Some(match runtime.system_reset_refusal(agent) {
+            Some(reason) => {
+                button.refused(now_ms);
+                RuntimeEvent::SystemResetRefused { reason }
+            }
+            None => RuntimeEvent::SystemResetRequested,
+        }),
+        None => None,
+    };
+    safety_inputs.show_reset(button.indicator(now_ms));
+    event
+}
+
+/// Publishes the robot's motion, raised alarms and duty after a tick.
+fn publish_state(ends: &mut LoopEnds, runtime: &RobotRuntime, localized: bool, battery: f32) {
+    ends.motion.send_latest(MotionSample {
+        pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
+        speed: runtime.current_velocity().speed(),
+    });
+    ends.alarms.send_latest(*runtime.active_alarms());
+    ends.duty.send_latest(DutySample {
+        run: runtime.run_state(),
+        fault: runtime.fault(),
+        task: runtime.current_task(),
+        paused: runtime.is_safety_paused(),
+        held: runtime.is_held(),
+        mode: runtime.mode(),
+        localized,
+        battery: Some(battery),
+    });
+}
+
 /// Queues an event for the async bridge. A full queue drops it; only the first
 /// drop is logged, so a stalled bridge does not turn every tick into log I/O.
 fn publish(evt_tx: &mut rtrb::Producer<RuntimeEvent>, dropped: &mut u64, event: RuntimeEvent) {
@@ -784,17 +869,7 @@ fn handle_command(
             runtime.emergency_stop();
         }
         ControlCommand::ClearEmergencyStop { through } => {
-            let through = through.unwrap_or_else(|| safety_inputs.estop_requests());
-            if safety_inputs.estop_requests() > through {
-                // A stop raised after this clear was sent: it stands.
-                permit_alloc(|| tracing::warn!("ClearEmergencyStop overtaken by a newer stop"));
-            } else {
-                // Always taken: the first safety cycle after it decides what it
-                // lowers. See ADR-079.
-                safety_inputs.clear_estop_through(through);
-                *clears_seen = safety_inputs.estop_clears();
-                runtime.request_reset();
-            }
+            alarm_reset(runtime, safety_inputs, clears_seen, through);
         }
         ControlCommand::CancelTask => {
             runtime.cancel_task();
@@ -1094,6 +1169,7 @@ mod tests {
             interval_ms: 20,
             robot_config,
             initial_pose: InitialPose::Immediate,
+            system_reset: SystemResetConfig::default(),
         }
     }
 

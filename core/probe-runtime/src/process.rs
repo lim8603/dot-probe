@@ -48,6 +48,8 @@ pub struct RobotProcessConfig {
     /// Whether `Initialize` waits for the first pose. Default: it waits, for as long
     /// as the localization says.
     pub initial_pose: InitialPose,
+    /// How the system panel's reset button is read.
+    pub system_reset: crate::control_thread::SystemResetConfig,
 }
 
 impl RobotProcessConfig {
@@ -61,7 +63,16 @@ impl RobotProcessConfig {
             async_bridge: AsyncBridgeConfig::default(),
             supervisor: SupervisorConfig::default(),
             initial_pose: InitialPose::Wait { timeout: None },
+            system_reset: crate::control_thread::SystemResetConfig::default(),
         }
+    }
+
+    /// How the system panel's reset button is read
+    /// ([`RobotProcess::attach_system_panel`]).
+    #[must_use]
+    pub fn with_system_reset(mut self, config: crate::control_thread::SystemResetConfig) -> Self {
+        self.system_reset = config;
+        self
     }
 
     /// How `Initialize` treats the search for the first pose.
@@ -240,6 +251,7 @@ impl RobotProcess {
             interval_ms: config.control_interval_ms,
             robot_config: config.robot,
             initial_pose: config.initial_pose,
+            system_reset: config.system_reset,
         };
         let mut control_handle = crate::control_thread::spawn(
             control_config,
@@ -637,6 +649,36 @@ impl RobotProcess {
     {
         let publish = self.switch_publisher()?;
         self.attach_device(driver, config, publish, codes::OPERATING_SWITCH_COMM_LOSS)
+    }
+
+    /// Runs the system panel on its own thread: the control loop reads its reset button
+    /// every tick, times the press and acts on release. The safety thread raises
+    /// `SYSTEM_PANEL_COMM_LOSS` when the panel stays silent for [`DEVICE_STALE_MS`].
+    /// Returns the device's index in the device manager. See ADR-090.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when a system panel is already attached or the
+    /// safety thread watches as many devices as it can.
+    pub fn attach_system_panel<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + probe_device::SystemPanelPort + Send + 'static,
+    {
+        let inputs = self.safety_inputs()?;
+        if !inputs.fit_panel() {
+            return Err(RuntimeError::DeviceFeed(
+                "a system panel is already attached".into(),
+            ));
+        }
+        self.attach_device(
+            driver,
+            config,
+            move |panel: &mut D| inputs.store_reset_button(panel.reset_pressed()),
+            codes::SYSTEM_PANEL_COMM_LOSS,
+        )
     }
 
     /// An operating switch on a fieldbus (an input module reading its contacts):
@@ -1625,6 +1667,203 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         false
+    }
+
+    use probe_robot::runtime::RuntimeEvent;
+
+    /// A system panel whose reset button the test holds and lets go.
+    struct TestPanel {
+        inner: probe_device::StubSystemPanel,
+        pressed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        connected: bool,
+    }
+
+    impl DeviceInfo for TestPanel {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestPanel {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            self.inner.set_pressed(Some(
+                self.pressed.load(std::sync::atomic::Ordering::Relaxed),
+            ));
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestPanel {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::SystemPanelPort for TestPanel {
+        fn reset_pressed(&self) -> Option<bool> {
+            probe_device::SystemPanelPort::reset_pressed(&self.inner)
+        }
+    }
+
+    /// A process with a panel whose long press is 300 ms; `agent` says an agent starts
+    /// the server again. Returns the process, the button and the event receiver.
+    async fn with_panel(
+        agent: bool,
+    ) -> (
+        RobotProcess,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        tokio::sync::broadcast::Receiver<RuntimeEvent>,
+    ) {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_system_reset(crate::SystemResetConfig {
+                long_press_ms: 300,
+                agent,
+            }),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let pressed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        process
+            .attach_system_panel(
+                TestPanel {
+                    inner: probe_device::StubSystemPanel::new("panel", None),
+                    pressed: pressed.clone(),
+                    connected: false,
+                },
+                DeviceTaskConfig {
+                    device_id: "panel".into(),
+                    ..bms_task()
+                },
+            )
+            .unwrap();
+        let events = process.async_handle.subscribe_events();
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        assert!(duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle).await);
+        (process, pressed, events)
+    }
+
+    /// Holds the button for `ms`, then lets it go.
+    async fn press(button: &std::sync::atomic::AtomicBool, ms: u64) {
+        button.store(true, std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        button.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The next system-reset event within two seconds.
+    async fn system_reset_event(
+        events: &mut tokio::sync::broadcast::Receiver<RuntimeEvent>,
+    ) -> Option<RuntimeEvent> {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                match events.recv().await {
+                    Ok(
+                        event @ (RuntimeEvent::SystemResetRequested
+                        | RuntimeEvent::SystemResetRefused { .. }),
+                    ) => return event,
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+        })
+        .await
+        .ok()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_short_press_of_the_reset_button_resets_the_alarms() {
+        let (process, button, _events) = with_panel(true).await;
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(
+            duty_until(&process, |d| d.fault
+                == probe_robot::RobotFaultState::EmergencyStop)
+            .await
+        );
+        press(&button, 60).await;
+        assert!(duty_until(&process, |d| d.fault == probe_robot::RobotFaultState::None).await);
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_long_press_resets_a_robot_that_needs_recovery_and_not_one_at_work_in_automatic() {
+        use probe_robot::system_reset::SystemResetRefusal;
+
+        let (process, button, mut events) = with_panel(true).await;
+        press(&button, 500).await;
+        assert!(matches!(
+            system_reset_event(&mut events).await,
+            Some(RuntimeEvent::SystemResetRefused {
+                reason: SystemResetRefusal::AutomaticWithNothingToRecover
+            })
+        ));
+
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(
+            duty_until(&process, |d| d.fault
+                == probe_robot::RobotFaultState::EmergencyStop)
+            .await
+        );
+        press(&button, 500).await;
+        assert!(matches!(
+            system_reset_event(&mut events).await,
+            Some(RuntimeEvent::SystemResetRequested)
+        ));
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().fault,
+            probe_robot::RobotFaultState::EmergencyStop,
+            "a long press is no alarm reset"
+        );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_robot_no_agent_would_start_again_refuses_a_system_reset() {
+        use probe_robot::system_reset::SystemResetRefusal;
+
+        let (process, button, mut events) = with_panel(false).await;
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        press(&button, 500).await;
+        assert!(matches!(
+            system_reset_event(&mut events).await,
+            Some(RuntimeEvent::SystemResetRefused {
+                reason: SystemResetRefusal::NoAgent
+            })
+        ));
+        process.shutdown().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

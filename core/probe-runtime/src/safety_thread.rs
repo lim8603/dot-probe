@@ -160,6 +160,11 @@ pub struct SafetyInputs {
     /// What the indicators show, encoded by [`encode_indicator`]: written by the control
     /// loop every tick, read by the indicator's device thread.
     indicator_mode: std::sync::atomic::AtomicU8,
+    /// What the reset button has to show, encoded by [`encode_indicator`], or
+    /// [`u8::MAX`] for nothing: it wins over [`indicator_mode`](Self::indicator_mode),
+    /// since a person at the robot holds the button and reads the lights. Written by the
+    /// control loop every tick.
+    reset_shown: std::sync::atomic::AtomicU8,
     /// A PIO module is attached.
     pio_fitted: std::sync::atomic::AtomicBool,
     /// The PIO module's link as its last read heard it, encoded by [`encode_link`]:
@@ -177,6 +182,12 @@ pub struct SafetyInputs {
     /// Which of the robot's own stores failed their last write, one bit each
     /// ([`DataStore`]): written by their writers, read by the safety loop.
     data_store: std::sync::atomic::AtomicU8,
+    /// The system panel's reset button as its last read saw it: 0 before a read, 1
+    /// released, 2 held. Written by the panel's device thread, read by the control
+    /// loop, which times the press.
+    reset_button: std::sync::atomic::AtomicU8,
+    /// A system panel is attached.
+    panel_fitted: std::sync::atomic::AtomicBool,
     /// The charge sequence's request for the charge contactor: the request's number
     /// times two, plus one while it asks for the contactor closed. Written by the
     /// sequence's owner, read by the safety loop and the contactor bank's device
@@ -197,13 +208,15 @@ pub const CHARGE_RELEASE_GRACE_MS: u64 = 1_000;
 
 /// The modes the control loop gives the indicators, one byte each. Anything else reads
 /// back as [`IndicatorMode::Emergency`], the most cautious.
-const INDICATOR_MODES: [IndicatorMode; 6] = [
+const INDICATOR_MODES: [IndicatorMode; 8] = [
     IndicatorMode::Off,
     IndicatorMode::Idle,
     IndicatorMode::Active,
     IndicatorMode::Warning,
     IndicatorMode::StartWarning,
     IndicatorMode::Emergency,
+    IndicatorMode::ResetArmed,
+    IndicatorMode::ResetRefused,
 ];
 
 fn encode_boot(verdict: BootVerdict, covered: usize) -> u16 {
@@ -228,7 +241,7 @@ fn decode_boot(word: u16) -> (BootVerdict, usize) {
 }
 
 fn encode_indicator(mode: IndicatorMode) -> u8 {
-    // Lossless: the table has six entries.
+    // Lossless: the table has eight entries.
     #[allow(clippy::cast_possible_truncation)]
     INDICATOR_MODES
         .iter()
@@ -450,6 +463,7 @@ impl SafetyInputs {
                 boot: std::sync::atomic::AtomicU16::new(encode_boot(BootVerdict::Pending, 0)),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
                 brakes_released: std::sync::atomic::AtomicBool::new(false),
+                reset_shown: std::sync::atomic::AtomicU8::new(u8::MAX),
                 indicator_mode: std::sync::atomic::AtomicU8::new(encode_indicator(
                     IndicatorMode::Idle,
                 )),
@@ -459,6 +473,8 @@ impl SafetyInputs {
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
                 data_store: std::sync::atomic::AtomicU8::new(0),
+                reset_button: std::sync::atomic::AtomicU8::new(0),
+                panel_fitted: std::sync::atomic::AtomicBool::new(false),
                 charge_request: std::sync::atomic::AtomicU64::new(0),
                 charge_cut: std::sync::atomic::AtomicU64::new(0),
                 at_charger: std::sync::atomic::AtomicBool::new(false),
@@ -673,8 +689,20 @@ impl SafetyInputs {
             .store(encode_indicator(mode), std::sync::atomic::Ordering::Release);
     }
 
+    /// What the reset button has to show, `None` for nothing.
+    pub(crate) fn show_reset(&self, mode: Option<IndicatorMode>) {
+        self.reset_shown.store(
+            mode.map_or(u8::MAX, encode_indicator),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+
     /// What the indicators are to show.
     pub(crate) fn indicator_mode(&self) -> IndicatorMode {
+        let reset = self.reset_shown.load(std::sync::atomic::Ordering::Acquire);
+        if reset != u8::MAX {
+            return decode_indicator(reset);
+        }
         decode_indicator(
             self.indicator_mode
                 .load(std::sync::atomic::Ordering::Acquire),
@@ -714,6 +742,34 @@ impl SafetyInputs {
         !self
             .brake_fitted
             .swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// Marks a system panel as attached; `false` when one already is.
+    pub(crate) fn fit_panel(&self) -> bool {
+        !self
+            .panel_fitted
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// Records the reset button as the panel's last read saw it.
+    pub(crate) fn store_reset_button(&self, pressed: Option<bool>) {
+        let byte = match pressed {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        self.reset_button
+            .store(byte, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The reset button as the panel's last read saw it; `None` before a read or
+    /// without a panel. Wait-free.
+    pub(crate) fn reset_button(&self) -> Option<bool> {
+        match self.reset_button.load(std::sync::atomic::Ordering::Acquire) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
     }
 
     /// Marks a contactor bank as attached.
