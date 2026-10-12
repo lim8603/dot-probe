@@ -3358,6 +3358,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-simulation-server"
+version = "0.1.0"
+dependencies = [
+ "probe-robot-server",
+ "probe-runtime",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "probe-solution-server"
 version = "0.1.0"
 dependencies = [
