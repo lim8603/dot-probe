@@ -1,0 +1,456 @@
+use super::*;
+
+/// A database file in a directory of its own, removed when dropped.
+struct TempDb {
+    dir: std::path::PathBuf,
+}
+
+impl TempDb {
+    fn new(name: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "probe-maintenance-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self { dir }
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.dir.join("robot.sqlite")
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn counter(item: &str, value: f64) -> CounterValue {
+    CounterValue::new(item, value, "count", "robot")
+}
+
+fn snapshot(robot: &[(&str, f64)], parts: &[(&str, &[(&str, f64)])]) -> CounterSnapshot {
+    CounterSnapshot::new(
+        robot.iter().map(|(i, v)| counter(i, *v)).collect(),
+        parts
+            .iter()
+            .map(|(name, values)| {
+                PartCounters::new(
+                    PartKey::new(*name, None),
+                    values.iter().map(|(i, v)| counter(i, *v)).collect(),
+                )
+            })
+            .collect(),
+        1_000,
+    )
+}
+
+fn value(values: &[CounterValue], item: &str) -> f64 {
+    values
+        .iter()
+        .find(|v| v.item == item)
+        .map_or(f64::NAN, |v| v.value)
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < f64::EPSILON
+}
+
+#[tokio::test]
+async fn upsert_then_get_roundtrip() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .upsert(&[MaintenanceRecord::new("lift-1", 12.5, 7, 1, 1_000)])
+        .await
+        .unwrap();
+    let got = store.get("lift-1").unwrap().expect("row present");
+    assert!((got.total_hours - 12.5).abs() < f64::EPSILON);
+    assert_eq!(got.cycle_count, 7);
+    assert_eq!(got.error_count, 1);
+    assert_eq!(got.timestamp_ms, 1_000);
+    assert_eq!(store.count().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn upsert_is_latest_wins_per_device() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .upsert(&[MaintenanceRecord::new("lift-1", 1.0, 1, 0, 100)])
+        .await
+        .unwrap();
+    store
+        .upsert(&[MaintenanceRecord::new("lift-1", 2.0, 4, 1, 200)])
+        .await
+        .unwrap();
+    assert_eq!(store.count().unwrap(), 1);
+    let got = store.get("lift-1").unwrap().unwrap();
+    assert_eq!(got.cycle_count, 4);
+    assert_eq!(got.timestamp_ms, 200);
+}
+
+#[tokio::test]
+async fn upsert_batch_multiple_devices() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .upsert(&[
+            MaintenanceRecord::new("lift-1", 1.0, 1, 0, 100),
+            MaintenanceRecord::new("bms-1", 50.0, 0, 3, 100),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(store.count().unwrap(), 2);
+    assert_eq!(store.get("bms-1").unwrap().unwrap().error_count, 3);
+}
+
+#[tokio::test]
+async fn get_missing_device_is_none() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    assert!(store.get("nope").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn rejects_empty_device_id_without_writing() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    assert_eq!(
+        store
+            .upsert(&[MaintenanceRecord::new("", 0.0, 0, 0, 0)])
+            .await,
+        Err(MaintenanceError::EmptyDeviceId),
+    );
+    assert_eq!(store.count().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn empty_batch_is_noop() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store.upsert(&[]).await.unwrap();
+    assert_eq!(store.count().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_new_store_holds_nothing_and_has_reported_nothing() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let stored = store.load_counters().await.unwrap();
+    assert!(stored.never_reported());
+    assert!(stored.counters.robot.is_empty());
+    assert!(stored.counters.parts.is_empty());
+}
+
+#[tokio::test]
+async fn counters_read_back_after_reopening_the_file() {
+    let db = TempDb::new("reopen");
+    {
+        let store = SqliteStore::open(db.path()).unwrap();
+        store
+            .commit_counters(&snapshot(
+                &[("server_starts", 3.0)],
+                &[("brake", &[("cycles", 40.0)])],
+            ))
+            .await
+            .unwrap();
+    }
+    let store = SqliteStore::open(db.path()).unwrap();
+    let stored = store.load_counters().await.unwrap();
+    assert!(close(value(&stored.counters.robot, "server_starts"), 3.0));
+    assert_eq!(stored.counters.parts.len(), 1);
+    assert_eq!(stored.counters.parts[0].part, PartKey::new("brake", None));
+    assert!(close(
+        value(&stored.counters.parts[0].values, "cycles"),
+        40.0
+    ));
+}
+
+#[tokio::test]
+async fn the_file_writes_ahead_and_syncs_every_commit() {
+    let db = TempDb::new("pragmas");
+    let store = SqliteStore::open(db.path()).unwrap();
+    let guard = store.conn.lock().unwrap();
+    let mode: String = guard
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    let sync: i64 = guard
+        .query_row("PRAGMA synchronous", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+    assert_eq!(sync, 2, "FULL");
+}
+
+#[tokio::test]
+async fn a_lower_value_never_overwrites_a_committed_one() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .commit_counters(&snapshot(
+            &[("estops", 5.0)],
+            &[("brake", &[("cycles", 9.0)])],
+        ))
+        .await
+        .unwrap();
+    store
+        .commit_counters(&snapshot(
+            &[("estops", 2.0)],
+            &[("brake", &[("cycles", 1.0)])],
+        ))
+        .await
+        .unwrap();
+    let stored = store.load_counters().await.unwrap().counters;
+    assert!(close(value(&stored.robot, "estops"), 5.0));
+    assert!(close(value(&stored.parts[0].values, "cycles"), 9.0));
+}
+
+#[tokio::test]
+async fn a_replaced_part_keeps_its_counts_and_the_new_one_starts_from_zero() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .commit_counters(&snapshot(&[], &[("brake", &[("cycles", 900.0)])]))
+        .await
+        .unwrap();
+    let head = store
+        .replace_part("brake", None, 2_000, |link| {
+            format!("replace {}", link.seq).into_bytes()
+        })
+        .await
+        .unwrap();
+    assert_eq!(head.seq, 1);
+    let stored = store.load_counters().await.unwrap();
+    assert!(
+        stored.counters.parts[0].values.is_empty(),
+        "the new part has counted nothing"
+    );
+    store
+        .commit_counters(&snapshot(&[], &[("brake", &[("cycles", 3.0)])]))
+        .await
+        .unwrap();
+    let stored = store.load_counters().await.unwrap();
+    assert!(close(
+        value(&stored.counters.parts[0].values, "cycles"),
+        3.0
+    ));
+
+    let guard = store.conn.lock().unwrap();
+    let retired: (f64, i64) = guard
+        .query_row(
+            "SELECT c.value, p.retired_seq FROM part p JOIN part_counter c ON c.part_id = p.id \
+             WHERE p.name = 'brake' AND p.retired_ms IS NOT NULL",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(
+        close(retired.0, 900.0),
+        "the old part keeps what it counted"
+    );
+    assert_eq!(retired.1, 1, "the retirement names its chain row");
+}
+
+#[tokio::test]
+async fn a_part_reporting_another_serial_waits_for_its_replacement() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let with_serial = |serial: &str, cycles: f64| {
+        CounterSnapshot::new(
+            vec![counter("server_starts", cycles)],
+            vec![PartCounters::new(
+                PartKey::new("bms", Some(serial.to_owned())),
+                vec![counter("cycles", cycles)],
+            )],
+            0,
+        )
+    };
+    store
+        .commit_counters(&with_serial("A1", 10.0))
+        .await
+        .unwrap();
+    store
+        .commit_counters(&with_serial("B2", 20.0))
+        .await
+        .unwrap();
+    let stored = store.load_counters().await.unwrap().counters;
+    assert!(
+        close(value(&stored.robot, "server_starts"), 20.0),
+        "the rest commits"
+    );
+    assert_eq!(stored.parts[0].part.serial.as_deref(), Some("A1"));
+    assert!(close(value(&stored.parts[0].values, "cycles"), 10.0));
+}
+
+#[tokio::test]
+async fn a_baseline_copies_the_values_and_clears_nothing() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .commit_counters(&snapshot(
+            &[("odometer", 1_500.0)],
+            &[("brake", &[("cycles", 70.0)])],
+        ))
+        .await
+        .unwrap();
+    let head = store
+        .set_baseline(5_000, |_| b"baseline".to_vec())
+        .await
+        .unwrap();
+    let stored = store.load_counters().await.unwrap().counters;
+    assert!(close(value(&stored.robot, "odometer"), 1_500.0));
+    let guard = store.conn.lock().unwrap();
+    let copied: i64 = guard
+        .query_row(
+            "SELECT COUNT(*) FROM baseline_value WHERE seq = ?1",
+            [i64_from_u64(head.seq)],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(copied, 2);
+}
+
+#[tokio::test]
+async fn chain_rows_link_by_the_hash_of_the_row_before() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    for n in 0..3 {
+        store
+            .append_chain(KIND_REPORT, n, move |link| {
+                format!("{} {}", link.seq, hex(&link.prev_hash)).into_bytes()
+            })
+            .await
+            .unwrap();
+    }
+    let rows = store.chain_after(0).await.unwrap();
+    assert_eq!(rows.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(rows[0].prev_hash, [0; 32]);
+    for pair in rows.windows(2) {
+        assert_eq!(pair[1].prev_hash, pair[0].hash);
+    }
+    for row in &rows {
+        let digest: [u8; 32] = Sha256::digest(&row.body).into();
+        assert_eq!(row.hash, digest);
+    }
+    assert_eq!(store.chain_after(2).await.unwrap().len(), 1);
+    let head = store.load_counters().await.unwrap().chain_head.unwrap();
+    assert_eq!((head.seq, head.hash), (3, rows[2].hash));
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+/// Rewrites the file's schema marks as a later build would.
+fn mark_schema(path: &std::path::Path, version: i64, min_reader: i64) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute(
+        "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+        [version],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE meta SET value = ?1 WHERE key = 'min_reader'",
+        [min_reader],
+    )
+    .unwrap();
+}
+
+fn schema_marks(path: &std::path::Path) -> (i64, i64) {
+    let conn = Connection::open(path).unwrap();
+    let get = |key: &str| -> i64 {
+        conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .unwrap()
+    };
+    (get("schema_version"), get("min_reader"))
+}
+
+#[tokio::test]
+async fn a_rollback_reads_a_later_schema_it_can_read_and_keeps_its_marks() {
+    let db = TempDb::new("rollback");
+    SqliteStore::open(db.path())
+        .unwrap()
+        .commit_counters(&snapshot(&[("server_starts", 7.0)], &[]))
+        .await
+        .unwrap();
+    mark_schema(&db.path(), SCHEMA_VERSION + 1, MIN_READER);
+    let store = SqliteStore::open(db.path()).unwrap();
+    let stored = store.load_counters().await.unwrap().counters;
+    assert!(close(value(&stored.robot, "server_starts"), 7.0));
+    drop(store);
+    assert_eq!(schema_marks(&db.path()), (SCHEMA_VERSION + 1, MIN_READER));
+}
+
+#[tokio::test]
+async fn a_schema_this_build_cannot_read_is_refused_and_left_as_it_was() {
+    let db = TempDb::new("refuse");
+    SqliteStore::open(db.path())
+        .unwrap()
+        .commit_counters(&snapshot(&[("server_starts", 7.0)], &[]))
+        .await
+        .unwrap();
+    mark_schema(&db.path(), SCHEMA_VERSION + 1, SCHEMA_VERSION + 1);
+    assert!(matches!(
+        SqliteStore::open(db.path()),
+        Err(MaintenanceError::Store(_))
+    ));
+    assert_eq!(
+        schema_marks(&db.path()),
+        (SCHEMA_VERSION + 1, SCHEMA_VERSION + 1)
+    );
+    let conn = Connection::open(db.path()).unwrap();
+    let starts: f64 = conn
+        .query_row(
+            "SELECT value FROM robot_counter WHERE item = 'server_starts'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(close(starts, 7.0));
+}
+
+/// What one counter commit writes to the log, in bytes: a robot of the size the
+/// counters reach (thirteen counters of its own, ten parts of three), every value
+/// changed. Checkpoints are held off so the log holds every frame.
+fn wal_bytes_per_commit(db: &TempDb) -> u64 {
+    let robot: Vec<(String, f64)> = (0..13).map(|i| (format!("item_{i}"), 0.0)).collect();
+    let parts: Vec<String> = (0..10).map(|i| format!("device_{i}")).collect();
+    let batch = |n: f64| {
+        CounterSnapshot::new(
+            robot.iter().map(|(i, _)| counter(i, n)).collect(),
+            parts
+                .iter()
+                .map(|p| {
+                    PartCounters::new(
+                        PartKey::new(p.clone(), None),
+                        (0..3).map(|i| counter(&format!("c{i}"), n)).collect(),
+                    )
+                })
+                .collect(),
+            0,
+        )
+    };
+    let store = SqliteStore::open(db.path()).unwrap();
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    rt.block_on(store.commit_counters(&batch(1.0))).unwrap();
+    let wal = db.dir.join("robot.sqlite-wal");
+    let before = std::fs::metadata(&wal).unwrap().len();
+    for n in 2..12 {
+        rt.block_on(store.commit_counters(&batch(f64::from(n))))
+            .unwrap();
+    }
+    (std::fs::metadata(&wal).unwrap().len() - before) / 10
+}
+
+#[test]
+fn a_counter_commit_writes_a_few_pages() {
+    let db = TempDb::new("wal");
+    let bytes = wal_bytes_per_commit(&db);
+    eprintln!("bytes per commit: {bytes}");
+    // A log frame is a page and its 24-byte header.
+    assert!(bytes <= 3 * (4096 + 24), "{bytes} bytes per commit");
+}

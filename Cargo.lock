@@ -3105,6 +3105,7 @@ dependencies = [
  "async-trait",
  "probe-recording",
  "rusqlite",
+ "sha2",
  "tokio",
  "tracing",
 ]
@@ -3251,6 +3252,7 @@ name = "probe-robot-server"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "async-trait",
  "chrono",
  "hex",
  "http-body-util",
@@ -3272,12 +3274,16 @@ dependencies = [
  "probe-handshake",
  "probe-localization",
  "probe-localization-reflector",
+ "probe-maintenance-sqlite",
  "probe-math",
  "probe-navigation",
+ "probe-net",
  "probe-perception",
  "probe-proto",
+ "probe-recording",
  "probe-robot",
  "probe-runtime",
+ "probe-system",
  "probe-tls",
  "probe-world",
  "prost",

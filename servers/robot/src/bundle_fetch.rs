@@ -3,7 +3,9 @@
 //! See ADR-087.
 //!
 //! A fetch checks only what HTTP says. The bytes are checked against their hash
-//! by the layout store that receives them.
+//! by the layout store that receives them. The connection goes through
+//! `probe-net`, so a listener that is down fails the same way on every OS. See
+//! ADR-092.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,12 +15,12 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Request, Response, StatusCode, Uri, header};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::ClientConfig;
 use tokio_rustls::rustls::pki_types::ServerName;
 
-/// How long the connection, its TLS handshake and the response head may take.
+/// How long the connection, its TLS handshake and the response head may take
+/// together.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the body may go without a byte before the fetch stops.
 const STALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -89,10 +91,12 @@ pub async fn fetch(
         .body(Empty::<Bytes>::new())
         .map_err(|e| bad(&e.to_string()))?;
 
+    let started = tokio::time::Instant::now();
+    let target = format!("{}:{port}", authority.host());
+    let stream = probe_net::dial(&target, ANSWER_TIMEOUT)
+        .await
+        .map_err(|e| FetchError::Connect(e.to_string()))?;
     let answer = async {
-        let stream = TcpStream::connect((host, port))
-            .await
-            .map_err(|e| FetchError::Connect(format!("cannot reach {host}:{port}: {e}")))?;
         match tls {
             Some(config) => {
                 let name = ServerName::try_from(host.to_owned()).map_err(|_| bad("bad host"))?;
@@ -105,7 +109,7 @@ pub async fn fetch(
             None => exchange(stream, request).await,
         }
     };
-    let response = tokio::time::timeout(ANSWER_TIMEOUT, answer)
+    let response = tokio::time::timeout(ANSWER_TIMEOUT.saturating_sub(started.elapsed()), answer)
         .await
         .map_err(|_| FetchError::Connect(format!("{host}:{port} did not answer in time")))??;
 

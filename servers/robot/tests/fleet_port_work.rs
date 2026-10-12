@@ -33,17 +33,22 @@ const MODEL: &str = include_str!("../models/virtual_default.toml");
 const SEED: &str = include_str!("../../solution/migrations/0099_standard_protocols_v2.sql");
 const CHARGER_SEED: &str = include_str!("../../solution/migrations/0100_standard_charger_v2.sql");
 
-/// Kills the child, and removes its model, if a failed assertion leaves it
-/// running.
+/// Kills the child, and removes its model and data directory, if a failed assertion
+/// leaves it running.
 struct Robot {
     child: Child,
     model: PathBuf,
+    data: PathBuf,
 }
 
 impl Drop for Robot {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        // Windows keeps the files of a killed process open until it has exited.
+        let _ = self.child.wait();
         let _ = std::fs::remove_file(&self.model);
+        let _ = std::fs::remove_dir_all(&self.data);
+        let _ = std::fs::remove_file(&self.data);
     }
 }
 
@@ -215,18 +220,34 @@ struct Linked {
 }
 
 impl Linked {
+    /// The robot's dock marker stands in its data directory.
+    fn stands_docked(&self) -> bool {
+        self.robot.data.join("docked").exists()
+    }
+
     /// Starts `robot-serve` on `model`, named `name`, and hands it over.
     fn start(name: &str, model: &str) -> Self {
+        Self::start_with(name, model, false)
+    }
+
+    /// [`start`](Self::start), with a file standing where its data directory goes
+    /// when `data_blocked`, so the robot cannot keep its data.
+    fn start_with(name: &str, model: &str, data_blocked: bool) -> Self {
         let port = broker();
         let robot_id = Uuid::new_v4();
         let model_path =
             std::env::temp_dir().join(format!("robot-serve-{name}-{}.toml", std::process::id()));
         std::fs::write(&model_path, model).expect("write model");
         let peer = free_port();
+        let data = std::env::temp_dir().join(format!("robot-serve-data-{robot_id}"));
+        if data_blocked {
+            std::fs::write(&data, b"not a directory").expect("block the data directory");
+        }
         let child = Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .arg(&model_path)
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{peer}"))
             .env("ROBOT_ID", robot_id.to_string())
+            .env("ROBOT_DATA_DIR", &data)
             .env("CONDUIT_BROKER_HOST", "127.0.0.1")
             .env("CONDUIT_BROKER_PORT", port.to_string())
             .env_remove("CONDUIT_BROKER_ADDRS")
@@ -240,6 +261,7 @@ impl Linked {
         let robot = Robot {
             child,
             model: model_path,
+            data,
         };
 
         let mut fleet = MqttConduitAdapter::connect(
@@ -440,6 +462,10 @@ fn a_cancel_while_the_robot_is_in_a_handshake_is_refused_and_the_handshake_ends(
     let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
     linked.await_state("on the pick", |s| s.executing_task == Some(pick));
     std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        linked.stands_docked(),
+        "the dock marker stands in the handshake"
+    );
     assert_eq!(
         linked
             .fleet
@@ -452,6 +478,7 @@ fn a_cancel_while_the_robot_is_in_a_handshake_is_refused_and_the_handshake_ends(
 
     let picked = linked.done(pick);
     assert_eq!(picked.load, Some(true), "the pick went through");
+    assert!(!linked.stands_docked(), "driven out, the marker is gone");
 }
 
 #[test]
@@ -590,6 +617,21 @@ fn a_robot_without_a_charge_contactor_refuses_a_charge() {
         AdapterAck::Rejected {
             reason: "equipment: this robot has no charge contactor to charge with".into()
         }
+    );
+}
+
+#[test]
+fn a_robot_that_cannot_keep_its_data_reports_a_warning_and_still_works() {
+    let [transfer, _, _] = seeded_bodies();
+    let mut linked = Linked::start_with("no-data", &model(400, "normal"), true);
+    linked.await_state("with the store's warning", |s| {
+        s.alarms.iter().any(|a| a.code == "ROBOT_DATA_STORE_FAILED")
+    });
+    let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
+    assert_eq!(
+        linked.done(pick).load,
+        Some(true),
+        "a Warning slows, not stops"
     );
 }
 

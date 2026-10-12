@@ -7,6 +7,17 @@
 name = "virtual-safety-fields"
 control_interval_ms = 20
 
+# What the robot checks at start-up by commanding or moving (ADR-090). Every model
+# carries this section; the checks that move nothing (every device answers within
+# its first-answer time) run on every start whatever it says. A step this build
+# cannot carry out is refused at start-up.
+[self_test]
+brake = "none"                 # none | feedback | holding_torque
+brake_release_test = false     # release and engage again; needs an IMU fitted
+main_contactor = "none"        # plc | open_request | none
+localization_motion = "none"   # none | rotate_in_place
+# block_work_until_tested = false
+
 [simulation]
 level = "localization"
 

@@ -40,19 +40,24 @@ use std::time::Duration;
 use probe_device::{PioCapability, PioMedium};
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_robot::runtime::RobotRuntimeConfig;
+use probe_runtime::DataStore;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
 use probe_runtime::config::ModelConfig;
 use probe_runtime::control_thread::InitialPose;
+use probe_runtime::maintenance::MaintenanceConfig;
 use probe_runtime::{
     AttachmentAction, AttachmentCommand, ControlCommand, PermissiveInterlock, RobotProcess,
     RobotProcessConfig,
 };
 
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
+use probe_robot_server::counters::{self, COMMIT_INTERVAL, CounterWriterHandle, items};
+use probe_robot_server::data_dir::{self, DataDir};
+use probe_robot_server::dock_marker::DockMarker;
 use probe_robot_server::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use probe_robot_server::fleet_link::{Identity, Link};
 use probe_robot_server::host_memory::HostMemory;
-use probe_robot_server::{factory, log_queue, tick_report};
+use probe_robot_server::{factory, lifetime, log_queue, tick_report};
 
 /// Embedded default model — also the parse fixture for the factory tests.
 const DEFAULT_CONFIG: &str = include_str!("../models/virtual_default.toml");
@@ -227,12 +232,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Mode::PortDemo { step, .. } => Some(std::fs::read_to_string(step)?),
         Mode::Serve | Mode::Demo => None,
     };
-    let docking = probe_robot_server::port_work::DockingModel {
-        sides: config.transfer_sides()?,
-        tolerance: config.dock_tolerance()?,
-        kinematics: config.kinematics()?.0,
-        tuning: config.leg_tuning()?,
-    };
+    let docking = docking_model(&config)?;
 
     let robot_id = fleet
         .as_ref()
@@ -287,6 +287,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("port work: {}", ended?);
         return Ok(());
     }
+    // ── 5b. The data directory: lifetime counters and the dock marker ──
+    let (dock_marker, counter_writer) = keep_lifetime(&mut process, &mode).await;
+
     let charge = charge_contactor(&process, &fitted.roles);
     let fleet = fleet.map(|(robot_id, brokers)| {
         FleetStart::new(
@@ -296,12 +299,102 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             alarm_table.clone(),
             (pio, charge),
             docking,
+            dock_marker,
         )
     });
     match peer {
-        Some(peer) => serve(process, peer, alarm_table, fleet).await,
+        Some(peer) => serve_counted(process, peer, alarm_table, fleet, counter_writer).await,
         None => demo_run(process).await,
     }
+}
+
+/// How the model docks.
+fn docking_model(
+    config: &ModelConfig,
+) -> Result<probe_robot_server::port_work::DockingModel, Box<dyn std::error::Error>> {
+    Ok(probe_robot_server::port_work::DockingModel {
+        sides: config.transfer_sides()?,
+        tolerance: config.dock_tolerance()?,
+        kinematics: config.kinematics()?.0,
+        tuning: config.leg_tuning()?,
+    })
+}
+
+/// [`serve`], then the lifetime counters' last commit once the process has shut down
+/// and nothing counts any more.
+async fn serve_counted(
+    process: RobotProcess,
+    peer: SocketAddr,
+    alarm_table: probe_robot::AlarmTable,
+    fleet: Option<FleetStart>,
+    counter_writer: Option<CounterWriterHandle>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let served = serve(process, peer, alarm_table, fleet).await;
+    if let Some(writer) = counter_writer {
+        writer.join().await;
+    }
+    served
+}
+
+/// When serving, opens the data directory, counts this start in the lifetime counters
+/// and starts their writer; returns the dock marker and the writer, each `None` when
+/// it cannot be kept. Neither a missing directory nor a store that cannot be opened
+/// stops the robot: it runs without what they keep. The demos keep nothing.
+async fn keep_lifetime(
+    process: &mut RobotProcess,
+    mode: &Mode,
+) -> (Option<DockMarker>, Option<CounterWriterHandle>) {
+    if !matches!(mode, Mode::Serve) {
+        return (None, None);
+    }
+    let sender = process.async_handle.sender();
+    let dir = match DataDir::open() {
+        Ok(dir) => dir,
+        Err(e) => {
+            sender.set_data_store_failed(DataStore::Counters, true);
+            sender.set_data_store_failed(DataStore::DockMarker, true);
+            tracing::warn!(
+                "{e}: running without lifetime counters or a dock marker ({})",
+                data_dir::ENV
+            );
+            return (None, None);
+        }
+    };
+    tracing::info!(
+        "data directory {} ({})",
+        dir.path().display(),
+        data_dir::ENV
+    );
+    let marker = DockMarker::in_dir(dir.path());
+    if marker.is_set() {
+        tracing::info!("the robot stood docked when it last stopped");
+    }
+    let writer = match lifetime::start(&dir).await {
+        Ok(lifetime) => {
+            tracing::info!(
+                "lifetime counters: start {} · host boot {}",
+                lifetime.book.value(items::SERVER_STARTS),
+                lifetime.book.value(items::OS_BOOTS)
+            );
+            let writer = counters::spawn(
+                std::sync::Arc::new(lifetime.store.clone()),
+                lifetime.book,
+                COMMIT_INTERVAL,
+                move |failed| sender.set_data_store_failed(DataStore::Counters, failed),
+            );
+            process.attach_maintenance(Box::new(lifetime.store), MaintenanceConfig::default());
+            Some(writer)
+        }
+        Err(e) => {
+            tracing::warn!("lifetime counters: {e}; running without them");
+            process
+                .async_handle
+                .sender()
+                .set_data_store_failed(DataStore::Counters, true);
+            None
+        }
+    };
+    (Some(marker), writer)
 }
 
 /// The charge sequence's end of the charge contactor, when a contactor bank is
@@ -328,7 +421,8 @@ struct FleetStart {
 
 impl FleetStart {
     /// The link of the robot `config` builds, `fleet` naming its id and brokers,
-    /// for this `boot`; `pio` is its PIO module, if it has one.
+    /// for this `boot`; `pio` is its PIO module, if it has one; `dock_marker` keeps
+    /// its docking across a stop, when it has a data directory.
     fn new(
         config: &ModelConfig,
         (robot_id, brokers): (uuid::Uuid, Brokers),
@@ -339,6 +433,7 @@ impl FleetStart {
             Option<probe_runtime::ChargeContactor>,
         ),
         docking: probe_robot_server::port_work::DockingModel,
+        dock_marker: Option<DockMarker>,
     ) -> Self {
         let table = alarm_table.clone();
         Self {
@@ -365,6 +460,7 @@ impl FleetStart {
                 set_up: p.set_up,
                 charge,
                 alarm_table: table,
+                dock_marker,
             }),
         }
     }

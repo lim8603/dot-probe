@@ -299,6 +299,17 @@ catalog! {
     HOST_MEMORY_WARNING = Warning, System;
     /// See [`HOST_MEMORY_CAUTION`]: past the Danger thresholds.
     HOST_MEMORY_DANGER = Danger, System;
+    /// A device never answered within its first-answer time after the robot started:
+    /// wiring, power or the device itself, for a person to look at. A late answer does
+    /// not clear it, nor does a reset; a restart runs the start-up check again. A
+    /// device that answered once and then fell silent raises its own communication
+    /// code instead. See ADR-090.
+    DEVICE_NO_ANSWER_AT_BOOT = Critical, Communication;
+    /// The robot cannot keep what it must on its own disk: its lifetime counters or
+    /// the mark that it stands docked. That means trouble with the host's disk or file
+    /// system, so the robot slows for a person to look, and goes on working. It clears
+    /// once a write succeeds again. See ADR-091.
+    ROBOT_DATA_STORE_FAILED = Warning, System;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

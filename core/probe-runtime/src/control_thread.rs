@@ -21,6 +21,7 @@ use probe_robot::{RobotFaultState, RobotModeState, RobotRunState};
 use uuid::Uuid;
 
 use crate::joystick_thread::SharedJoystickState;
+use crate::safety_thread::BootVerdict;
 use crate::thread::{HealthReader, Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
 
 // ── Latest-value channel ────────────────────────────────────────────────
@@ -559,8 +560,8 @@ fn control_loop(
     let mut clears_seen = safety_inputs.estop_clears();
     let mut dropped_events = 0_u64;
     let mut pose = PoseWatch::default();
-    // Time spent in start-up waiting for the first pose, once `Initialize` asked.
-    let mut awaiting_pose: Option<u64> = None;
+    // Once `Initialize` asked: the time start-up has waited for the first pose.
+    let mut awaiting_start: Option<u64> = None;
     while !shutdown.is_triggered() {
         let started = timer.begin();
         // Use actual elapsed time for physics accuracy.
@@ -579,13 +580,12 @@ fn control_loop(
 
             // 1. Process pending commands, handing each one's events over before the
             //    next, so the pending buffer holds one command's events at most.
+            let boot = safety_inputs.boot_verdict();
             while let Ok(cmd) = ends.commands.pop() {
-                if pose_timeout_ms.is_some()
-                    && matches!(cmd, ControlCommand::Initialize)
-                    && !pose.found()
+                if matches!(cmd, ControlCommand::Initialize)
+                    && !start_up_over(pose.found() || pose_timeout_ms.is_none(), boot)
                 {
-                    // Start-up lasts until the localization finds the pose (ADR-011).
-                    awaiting_pose.get_or_insert(0);
+                    awaiting_start.get_or_insert(0);
                     continue;
                 }
                 handle_command(
@@ -629,10 +629,10 @@ fn control_loop(
                 verdict.degraded,
             );
             safety_alarms.set(probe_robot::alarm::codes::LOCALIZATION_LOST, verdict.lost);
-            let init_overdue = wait_for_pose(
+            let init_overdue = wait_for_start(
                 &mut runtime,
-                &mut awaiting_pose,
-                pose.found(),
+                &mut awaiting_start,
+                (pose.found(), boot),
                 pose_timeout_ms,
                 delta_ms,
             );
@@ -686,23 +686,40 @@ fn control_loop(
     tracing::info!("ControlThread shutting down");
 }
 
-/// Leaves start-up once the first pose is found, if `Initialize` is waiting for it.
-/// Returns whether the wait has run past its timeout.
-fn wait_for_pose(
+/// Whether start-up is over: the devices passed the start-up check and the first pose
+/// is found (or not waited for), or a device failed it. A failure ends start-up at
+/// once without the pose: the run axis drops to idle and the Critical the safety loop
+/// raises latches the fault, so work is refused for the fault and not for
+/// `initializing`. See ADR-090 and ADR-011.
+fn start_up_over(pose_ok: bool, boot: BootVerdict) -> bool {
+    match boot {
+        BootVerdict::Failed => true,
+        BootVerdict::Passed => pose_ok,
+        BootVerdict::Pending => false,
+    }
+}
+
+/// Leaves start-up once it is over, if `Initialize` is waiting for it. Returns whether
+/// the wait for the first pose has run past its timeout; time spent waiting only on
+/// the devices, with the pose found, does not count toward it.
+fn wait_for_start(
     runtime: &mut RobotRuntime,
     awaiting: &mut Option<u64>,
-    found: bool,
+    (found, boot): (bool, BootVerdict),
     timeout_ms: Option<u64>,
     delta_ms: u64,
 ) -> bool {
     let Some(waited) = awaiting.as_mut() else {
         return false;
     };
-    if found {
+    if start_up_over(found || timeout_ms.is_none(), boot) {
         *awaiting = None;
         if let Err(e) = runtime.initialize() {
             permit_alloc(|| tracing::warn!("Initialize failed: {e}"));
         }
+        return false;
+    }
+    if found {
         return false;
     }
     *waited = waited.saturating_add(delta_ms);
@@ -1101,6 +1118,8 @@ mod tests {
     fn spawn_and_shutdown() {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1127,6 +1146,8 @@ mod tests {
     fn command_initialize() {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1175,6 +1196,8 @@ mod tests {
 
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let mut handle = spawn(
             test_config(),
@@ -1233,6 +1256,8 @@ mod tests {
 
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let mut handle = spawn(
             test_config(),
             std::sync::Arc::new(safety_inputs),
@@ -1295,6 +1320,8 @@ mod tests {
 
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let mut handle = spawn(
             test_config(),
             std::sync::Arc::new(safety_inputs),
@@ -1352,6 +1379,8 @@ mod tests {
     fn pose_published() {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1600,6 +1629,8 @@ mod tests {
     ) -> (ControlThreadHandle, ShutdownSignal) {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let (_publisher, health) = crate::thread::health_channel();
         let mut handle = spawn(
             test_config(),
@@ -1672,12 +1703,80 @@ mod tests {
     /// Start-up lasts until the first pose: past the timeout the alarm is raised and the
     /// robot keeps waiting, and finding the pose lets it out and clears the alarm.
     #[test]
+    fn start_up_waits_for_the_devices_as_well_as_the_pose() {
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        let safety_inputs = std::sync::Arc::new(safety_inputs);
+        let mut robot = spawn(
+            test_config(),
+            safety_inputs.clone(),
+            safety_feeds,
+            crate::thread::health_channel().1,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        send(&mut robot, ControlCommand::Initialize);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(
+            latest_duty(&mut robot).run,
+            probe_robot::RobotRunState::Initializing,
+            "the devices have not all answered"
+        );
+
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        assert!(eventually(|| {
+            latest_duty(&mut robot).run == probe_robot::RobotRunState::Idle
+        }));
+        shutdown.trigger();
+        robot.join().unwrap();
+    }
+
+    #[test]
+    fn a_failed_start_up_check_ends_start_up_without_waiting_for_the_pose() {
+        let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(LOST));
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Failed);
+        let mut robot = spawn(
+            ControlThreadConfig {
+                initial_pose: InitialPose::Wait {
+                    timeout: Some(std::time::Duration::from_mins(1)),
+                },
+                ..test_config()
+            },
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            crate::thread::health_channel().1,
+            shutdown.clone(),
+            Box::new(SwitchedLocalization {
+                quality,
+                estimate: estimate(PoseQuality::Lost),
+            }),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        send(&mut robot, ControlCommand::Initialize);
+        // Idle, so work is refused for the fault the safety loop latches and not for
+        // still starting up.
+        assert!(eventually(|| {
+            latest_duty(&mut robot).run == probe_robot::RobotRunState::Idle
+        }));
+        assert!(!latest_duty(&mut robot).localized, "no pose was found");
+        shutdown.trigger();
+        robot.join().unwrap();
+    }
+
+    #[test]
     fn start_up_waits_for_the_first_pose_and_flags_an_overdue_search() {
         use std::sync::atomic::Ordering;
 
         let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(LOST));
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let (_publisher, health) = crate::thread::health_channel();
         let mut robot = spawn(
             ControlThreadConfig {
@@ -1810,6 +1909,8 @@ mod tests {
 
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        // No safety loop runs here to make the start-up check's verdict.
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (mut publisher, health) = crate::thread::health_channel();
 

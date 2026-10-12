@@ -1,22 +1,61 @@
 //! `SQLite` [`MaintenanceStore`] driver
 //! (ADR-006 §7).
 //!
-//! The robot-local predictive-maintenance store. One row per device holds the
-//! latest cumulative counters (operating hours, actuation cycles, lifetime
-//! errors), kept for the fleet to pull or for off-line export. `SQLite` is
-//! embedded, so this is a real driver with no external service — the
-//! `bundled` feature compiles `SQLite` in-tree.
+//! The robot-local store of what the robot counts over its life. It holds:
 //!
-//! `rusqlite` is synchronous; the async [`MaintenanceStore::upsert`] runs
-//! its blocking work on [`tokio::task::spawn_blocking`], guarding the
-//! shared [`rusqlite::Connection`] with a mutex.
+//! - one row per device of the cumulative counters a device reports itself
+//!   ([`MaintenanceRecord`]), kept for the fleet to pull or for off-line export;
+//! - the robot's **lifetime counters** ([`MaintenanceStore::load_counters`],
+//!   [`MaintenanceStore::commit_counters`]): its own, and each part's under the
+//!   part's name and serial. A replaced part keeps the row it counted on and a new
+//!   part starts from zero ([`SqliteStore::replace_part`]);
+//! - the **report chain**: every report the robot sends, and every replacement or
+//!   baseline, as a row naming the hash of the one before it
+//!   ([`SqliteStore::append_chain`]). Rows are never deleted: a reader that missed
+//!   some asks for them later ([`SqliteStore::chain_after`]). See ADR-091.
+//!
+//! The file lives outside the install root, so a new version, a rollback and a
+//! reinstall all read the same values. It carries its schema version and the
+//! lowest version able to read it; a version below that refuses the file and
+//! leaves it untouched, and an older version that can read it never lowers either.
+//!
+//! Writes go through the write-ahead log with `synchronous = FULL`: a commit is on
+//! disk when it returns, which a report relies on. Counters are committed in
+//! batches about a minute apart, so that costs one sync a minute.
+//!
+//! `rusqlite` is synchronous; the async methods run their blocking work on
+//! [`tokio::task::spawn_blocking`], guarding the shared [`rusqlite::Connection`]
+//! with a mutex.
 
 use std::sync::{Arc, Mutex};
 
-use probe_recording::{MaintenanceError, MaintenanceRecord, MaintenanceStore};
-use rusqlite::{Connection, params};
+use probe_recording::{
+    ChainHead, CounterSnapshot, CounterValue, MaintenanceError, MaintenanceRecord,
+    MaintenanceStore, PartCounters, PartKey, StoredCounters,
+};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sha2::{Digest, Sha256};
 
-/// Schema: one upsert-keyed row per device.
+/// The schema this build writes.
+const SCHEMA_VERSION: i64 = 1;
+
+/// The lowest version able to read what this build writes. Raised only by a change
+/// an older reader would misread; an added table or column leaves it.
+const MIN_READER: i64 = 1;
+
+/// Chain row kind: a report of the counters.
+pub const KIND_REPORT: &str = "report";
+/// Chain row kind: a part was replaced.
+pub const KIND_PART_REPLACED: &str = "part_replaced";
+/// Chain row kind: the values at this moment became the baseline.
+pub const KIND_BASELINE: &str = "baseline";
+
+const META: &str = "CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT    PRIMARY KEY,
+    value INTEGER NOT NULL
+);";
+
+/// `part_id` NULL in `baseline_value` is the robot's own counter.
 const SCHEMA: &str = "\
 CREATE TABLE IF NOT EXISTS device_maintenance (
     device_id   TEXT    PRIMARY KEY,
@@ -24,7 +63,67 @@ CREATE TABLE IF NOT EXISTS device_maintenance (
     cycle_count INTEGER NOT NULL,
     error_count INTEGER NOT NULL,
     updated_ms  INTEGER NOT NULL
-);";
+);
+CREATE TABLE IF NOT EXISTS robot_counter (
+    item       TEXT    PRIMARY KEY,
+    value      REAL    NOT NULL,
+    unit       TEXT    NOT NULL,
+    source     TEXT    NOT NULL,
+    updated_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chain (
+    seq       INTEGER PRIMARY KEY,
+    kind      TEXT    NOT NULL,
+    prev_hash BLOB    NOT NULL,
+    hash      BLOB    NOT NULL,
+    body      BLOB    NOT NULL,
+    at_ms     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS part (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT    NOT NULL,
+    serial       TEXT,
+    installed_ms INTEGER NOT NULL,
+    retired_ms   INTEGER,
+    retired_seq  INTEGER REFERENCES chain(seq)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS part_current ON part(name) WHERE retired_ms IS NULL;
+CREATE TABLE IF NOT EXISTS part_counter (
+    part_id    INTEGER NOT NULL REFERENCES part(id),
+    item       TEXT    NOT NULL,
+    value      REAL    NOT NULL,
+    unit       TEXT    NOT NULL,
+    source     TEXT    NOT NULL,
+    updated_ms INTEGER NOT NULL,
+    PRIMARY KEY (part_id, item)
+);
+CREATE TABLE IF NOT EXISTS baseline_value (
+    seq     INTEGER NOT NULL REFERENCES chain(seq),
+    part_id INTEGER REFERENCES part(id),
+    item    TEXT    NOT NULL,
+    value   REAL    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS baseline_value_seq ON baseline_value(seq);";
+
+/// Where a new chain row goes: its sequence number and the hash of the row before
+/// it (all zeros before the first). The row's body carries both, so the reader
+/// that checks the chain needs nothing but the bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainLink {
+    pub seq: u64,
+    pub prev_hash: [u8; 32],
+}
+
+/// One row of the report chain. `hash` is the SHA-256 of `body`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainRow {
+    pub seq: u64,
+    pub kind: String,
+    pub prev_hash: [u8; 32],
+    pub hash: [u8; 32],
+    pub body: Vec<u8>,
+    pub at_ms: u64,
+}
 
 /// A [`MaintenanceStore`] backed by an embedded `SQLite` database.
 #[derive(Clone)]
@@ -44,8 +143,9 @@ impl SqliteStore {
     ///
     /// # Errors
     ///
-    /// Returns [`MaintenanceError::Store`] if the database cannot be opened
-    /// or the schema cannot be created.
+    /// Returns [`MaintenanceError::Store`] if the database cannot be opened,
+    /// was written by a schema this build cannot read, or the schema cannot be
+    /// created. A refused file is left as it was.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, MaintenanceError> {
         let conn = Connection::open(path).map_err(store_err)?;
         Self::from_conn(conn)
@@ -61,8 +161,45 @@ impl SqliteStore {
         Self::from_conn(conn)
     }
 
-    fn from_conn(conn: Connection) -> Result<Self, MaintenanceError> {
-        conn.execute_batch(SCHEMA).map_err(store_err)?;
+    fn from_conn(mut conn: Connection) -> Result<Self, MaintenanceError> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(store_err)?;
+        // An in-memory database answers `memory`: it has no log to write ahead.
+        let _mode: String = conn
+            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            .map_err(store_err)?;
+        conn.pragma_update(None, "synchronous", "FULL")
+            .map_err(store_err)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(store_err)?;
+        let tx = conn.transaction().map_err(store_err)?;
+        tx.execute_batch(META).map_err(store_err)?;
+        let stored = |key: &str| -> Result<i64, MaintenanceError> {
+            tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+                .optional()
+                .map_err(store_err)
+                .map(Option::unwrap_or_default)
+        };
+        let (version, min_reader) = (stored("schema_version")?, stored("min_reader")?);
+        if min_reader > SCHEMA_VERSION {
+            return Err(MaintenanceError::Store(format!(
+                "the store was written by schema {version}, which needs schema {min_reader} \
+                 or later to read; this build reads schema {SCHEMA_VERSION}"
+            )));
+        }
+        tx.execute_batch(SCHEMA).map_err(store_err)?;
+        for (key, value) in [
+            ("schema_version", version.max(SCHEMA_VERSION)),
+            ("min_reader", min_reader.max(MIN_READER)),
+        ] {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(store_err)?;
+        }
+        tx.commit().map_err(store_err)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -82,7 +219,7 @@ impl SqliteStore {
                  FROM device_maintenance WHERE device_id = ?1",
             )
             .map_err(store_err)?;
-        let row = stmt.query_row(params![device_id], |row| {
+        stmt.query_row(params![device_id], |row| {
             Ok(MaintenanceRecord::new(
                 device_id,
                 row.get::<_, f64>(0)?,
@@ -90,12 +227,9 @@ impl SqliteStore {
                 u64_from_i64(row.get::<_, i64>(2)?),
                 u64_from_i64(row.get::<_, i64>(3)?),
             ))
-        });
-        match row {
-            Ok(r) => Ok(Some(r)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(store_err(e)),
-        }
+        })
+        .optional()
+        .map_err(store_err)
     }
 
     /// Count of stored devices. Synchronous — for inspection / tests.
@@ -110,6 +244,317 @@ impl SqliteStore {
             .map_err(store_err)?;
         Ok(usize::try_from(n).unwrap_or(0))
     }
+
+    /// Appends a row of `kind` to the report chain at `at_ms`, its body built by
+    /// `body` from the link it takes, and returns the new head.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError::Store`] if the row cannot be committed.
+    pub async fn append_chain(
+        &self,
+        kind: &str,
+        at_ms: u64,
+        body: impl FnOnce(ChainLink) -> Vec<u8> + Send + 'static,
+    ) -> Result<ChainHead, MaintenanceError> {
+        let kind = kind.to_owned();
+        self.blocking(move |tx| append(tx, &kind, at_ms, body))
+            .await
+    }
+
+    /// Replaces the current part named `name` with a new one, `serial` if known, at
+    /// `at_ms`: the old part keeps what it counted, the new one starts from zero, and
+    /// the replacement is a chain row built by `body`. Returns the new head.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError::Store`] if nothing could be committed; then the old
+    /// part is still current.
+    pub async fn replace_part(
+        &self,
+        name: &str,
+        serial: Option<String>,
+        at_ms: u64,
+        body: impl FnOnce(ChainLink) -> Vec<u8> + Send + 'static,
+    ) -> Result<ChainHead, MaintenanceError> {
+        let name = name.to_owned();
+        self.blocking(move |tx| {
+            let head = append(tx, KIND_PART_REPLACED, at_ms, body)?;
+            tx.execute(
+                "UPDATE part SET retired_ms = ?1, retired_seq = ?2 \
+                 WHERE name = ?3 AND retired_ms IS NULL",
+                params![i64_from_u64(at_ms), i64_from_u64(head.seq), name],
+            )
+            .map_err(store_err)?;
+            tx.execute(
+                "INSERT INTO part (name, serial, installed_ms) VALUES (?1, ?2, ?3)",
+                params![name, serial, i64_from_u64(at_ms)],
+            )
+            .map_err(store_err)?;
+            Ok(head)
+        })
+        .await
+    }
+
+    /// Makes the values at this moment the baseline, at `at_ms`: they are copied
+    /// under a chain row built by `body` and nothing is cleared, so a reader shows the
+    /// values since the baseline and the whole remains. Returns the new head.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError::Store`] if nothing could be committed.
+    pub async fn set_baseline(
+        &self,
+        at_ms: u64,
+        body: impl FnOnce(ChainLink) -> Vec<u8> + Send + 'static,
+    ) -> Result<ChainHead, MaintenanceError> {
+        self.blocking(move |tx| {
+            let head = append(tx, KIND_BASELINE, at_ms, body)?;
+            let seq = i64_from_u64(head.seq);
+            tx.execute(
+                "INSERT INTO baseline_value (seq, part_id, item, value) \
+                 SELECT ?1, NULL, item, value FROM robot_counter",
+                [seq],
+            )
+            .map_err(store_err)?;
+            tx.execute(
+                "INSERT INTO baseline_value (seq, part_id, item, value) \
+                 SELECT ?1, c.part_id, c.item, c.value FROM part_counter c \
+                 JOIN part p ON p.id = c.part_id WHERE p.retired_ms IS NULL",
+                [seq],
+            )
+            .map_err(store_err)?;
+            Ok(head)
+        })
+        .await
+    }
+
+    /// The chain rows after `seq`, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError::Store`] on a query failure.
+    pub async fn chain_after(&self, seq: u64) -> Result<Vec<ChainRow>, MaintenanceError> {
+        self.blocking(move |tx| {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT seq, kind, prev_hash, hash, body, at_ms FROM chain \
+                     WHERE seq > ?1 ORDER BY seq",
+                )
+                .map_err(store_err)?;
+            let rows = stmt
+                .query_map([i64_from_u64(seq)], |r| {
+                    Ok(ChainRow {
+                        seq: u64_from_i64(r.get(0)?),
+                        kind: r.get(1)?,
+                        prev_hash: hash_from(&r.get::<_, Vec<u8>>(2)?),
+                        hash: hash_from(&r.get::<_, Vec<u8>>(3)?),
+                        body: r.get(4)?,
+                        at_ms: u64_from_i64(r.get(5)?),
+                    })
+                })
+                .map_err(store_err)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(store_err)
+        })
+        .await
+    }
+
+    /// Runs `work` in one transaction off the async threads; commits when it returns
+    /// `Ok`, rolls back otherwise.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, MaintenanceError> + Send + 'static,
+    ) -> Result<T, MaintenanceError> {
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut guard = conn.lock().map_err(|_| poisoned())?;
+            let tx = guard.transaction().map_err(store_err)?;
+            let out = work(&tx)?;
+            tx.commit().map_err(store_err)?;
+            Ok(out)
+        })
+        .await
+        .map_err(|e| MaintenanceError::Store(format!("spawn_blocking join failed: {e}")))?
+    }
+}
+
+/// Appends a chain row inside `tx`.
+fn append(
+    tx: &Transaction<'_>,
+    kind: &str,
+    at_ms: u64,
+    body: impl FnOnce(ChainLink) -> Vec<u8>,
+) -> Result<ChainHead, MaintenanceError> {
+    let head = chain_head(tx)?;
+    let link = ChainLink {
+        seq: head.map_or(1, |h| h.seq + 1),
+        prev_hash: head.map_or([0; 32], |h| h.hash),
+    };
+    let body = body(link);
+    let hash: [u8; 32] = Sha256::digest(&body).into();
+    tx.execute(
+        "INSERT INTO chain (seq, kind, prev_hash, hash, body, at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            i64_from_u64(link.seq),
+            kind,
+            link.prev_hash.as_slice(),
+            hash.as_slice(),
+            body,
+            i64_from_u64(at_ms),
+        ],
+    )
+    .map_err(store_err)?;
+    Ok(ChainHead {
+        seq: link.seq,
+        hash,
+    })
+}
+
+fn chain_head(conn: &Connection) -> Result<Option<ChainHead>, MaintenanceError> {
+    conn.query_row(
+        "SELECT seq, hash FROM chain ORDER BY seq DESC LIMIT 1",
+        [],
+        |r| {
+            Ok(ChainHead {
+                seq: u64_from_i64(r.get(0)?),
+                hash: hash_from(&r.get::<_, Vec<u8>>(1)?),
+            })
+        },
+    )
+    .optional()
+    .map_err(store_err)
+}
+
+fn counter_values(
+    conn: &Connection,
+    sql: &str,
+    key: Option<i64>,
+) -> Result<Vec<CounterValue>, MaintenanceError> {
+    let mut stmt = conn.prepare(sql).map_err(store_err)?;
+    let map = |r: &rusqlite::Row<'_>| {
+        Ok(CounterValue::new(
+            r.get::<_, String>(0)?,
+            r.get::<_, f64>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    };
+    let rows = match key {
+        Some(key) => stmt.query_map([key], map),
+        None => stmt.query_map([], map),
+    }
+    .map_err(store_err)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(store_err)
+}
+
+fn load(conn: &Connection) -> Result<StoredCounters, MaintenanceError> {
+    let robot = counter_values(
+        conn,
+        "SELECT item, value, unit, source FROM robot_counter ORDER BY item",
+        None,
+    )?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, serial FROM part WHERE retired_ms IS NULL ORDER BY name")
+        .map_err(store_err)?;
+    let current = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(store_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(store_err)?;
+    let mut parts = Vec::with_capacity(current.len());
+    for (id, name, serial) in current {
+        let values = counter_values(
+            conn,
+            "SELECT item, value, unit, source FROM part_counter WHERE part_id = ?1 ORDER BY item",
+            Some(id),
+        )?;
+        parts.push(PartCounters::new(PartKey::new(name, serial), values));
+    }
+    Ok(StoredCounters::new(
+        CounterSnapshot::new(robot, parts, 0),
+        chain_head(conn)?,
+    ))
+}
+
+/// The id of the current part `key` names, adding it when none is current. `None`
+/// when the current part reports another serial: a replacement must be recorded
+/// before its counts can go anywhere.
+fn current_part(
+    tx: &Transaction<'_>,
+    key: &PartKey,
+    at_ms: i64,
+) -> Result<Option<i64>, MaintenanceError> {
+    let found: Option<(i64, Option<String>)> = tx
+        .query_row(
+            "SELECT id, serial FROM part WHERE name = ?1 AND retired_ms IS NULL",
+            [&key.name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(store_err)?;
+    match (found, &key.serial) {
+        (Some((_, Some(held))), Some(seen)) if held != *seen => Ok(None),
+        (Some((id, None)), Some(seen)) => {
+            tx.execute(
+                "UPDATE part SET serial = ?1 WHERE id = ?2",
+                params![seen, id],
+            )
+            .map_err(store_err)?;
+            Ok(Some(id))
+        }
+        (Some((id, _)), _) => Ok(Some(id)),
+        (None, serial) => {
+            tx.execute(
+                "INSERT INTO part (name, serial, installed_ms) VALUES (?1, ?2, ?3)",
+                params![key.name, serial, at_ms],
+            )
+            .map_err(store_err)?;
+            Ok(Some(tx.last_insert_rowid()))
+        }
+    }
+}
+
+fn commit(tx: &Transaction<'_>, snapshot: &CounterSnapshot) -> Result<(), MaintenanceError> {
+    let at = i64_from_u64(snapshot.taken_ms);
+    for v in &snapshot.robot {
+        tx.execute(
+            "INSERT INTO robot_counter (item, value, unit, source, updated_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT(item) DO UPDATE SET value = max(value, excluded.value), \
+               unit = excluded.unit, source = excluded.source, updated_ms = excluded.updated_ms",
+            params![v.item, v.value, v.unit, v.source, at],
+        )
+        .map_err(store_err)?;
+    }
+    for part in &snapshot.parts {
+        let Some(id) = current_part(tx, &part.part, at)? else {
+            tracing::warn!(
+                part = %part.part.name,
+                "the part reports another serial than the one recorded; its counts wait \
+                 for the replacement to be recorded"
+            );
+            continue;
+        };
+        for v in &part.values {
+            tx.execute(
+                "INSERT INTO part_counter (part_id, item, value, unit, source, updated_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT(part_id, item) DO UPDATE SET value = max(value, excluded.value), \
+                   unit = excluded.unit, source = excluded.source, \
+                   updated_ms = excluded.updated_ms",
+                params![id, v.item, v.value, v.unit, v.source, at],
+            )
+            .map_err(store_err)?;
+        }
+    }
+    Ok(())
 }
 
 #[async_trait::async_trait]
@@ -123,11 +568,8 @@ impl MaintenanceStore for SqliteStore {
         if records.is_empty() {
             return Ok(());
         }
-        let conn = self.conn.clone();
         let records = records.to_vec();
-        tokio::task::spawn_blocking(move || -> Result<(), MaintenanceError> {
-            let mut guard = conn.lock().map_err(|_| poisoned())?;
-            let tx = guard.transaction().map_err(store_err)?;
+        self.blocking(move |tx| {
             for r in &records {
                 tx.execute(
                     "INSERT INTO device_maintenance \
@@ -148,11 +590,18 @@ impl MaintenanceStore for SqliteStore {
                 )
                 .map_err(store_err)?;
             }
-            tx.commit().map_err(store_err)?;
             Ok(())
         })
         .await
-        .map_err(|e| MaintenanceError::Store(format!("spawn_blocking join failed: {e}")))?
+    }
+
+    async fn load_counters(&self) -> Result<StoredCounters, MaintenanceError> {
+        self.blocking(|tx| load(tx)).await
+    }
+
+    async fn commit_counters(&self, snapshot: &CounterSnapshot) -> Result<(), MaintenanceError> {
+        let snapshot = snapshot.clone();
+        self.blocking(move |tx| commit(tx, &snapshot)).await
     }
 }
 
@@ -165,6 +614,12 @@ fn store_err(e: rusqlite::Error) -> MaintenanceError {
 
 fn poisoned() -> MaintenanceError {
     MaintenanceError::Store("connection mutex poisoned".to_owned())
+}
+
+/// A stored hash; a blob of another length, which this store never writes, reads as
+/// zeros.
+fn hash_from(blob: &[u8]) -> [u8; 32] {
+    blob.try_into().unwrap_or([0; 32])
 }
 
 /// Saturating `u64` → `i64` for `SQLite` INTEGER storage. Counts and
@@ -181,77 +636,4 @@ fn u64_from_i64(v: i64) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn upsert_then_get_roundtrip() {
-        let store = SqliteStore::open_in_memory().unwrap();
-        store
-            .upsert(&[MaintenanceRecord::new("lift-1", 12.5, 7, 1, 1_000)])
-            .await
-            .unwrap();
-        let got = store.get("lift-1").unwrap().expect("row present");
-        assert!((got.total_hours - 12.5).abs() < f64::EPSILON);
-        assert_eq!(got.cycle_count, 7);
-        assert_eq!(got.error_count, 1);
-        assert_eq!(got.timestamp_ms, 1_000);
-        assert_eq!(store.count().unwrap(), 1);
-    }
-
-    #[tokio::test]
-    async fn upsert_is_latest_wins_per_device() {
-        let store = SqliteStore::open_in_memory().unwrap();
-        store
-            .upsert(&[MaintenanceRecord::new("lift-1", 1.0, 1, 0, 100)])
-            .await
-            .unwrap();
-        store
-            .upsert(&[MaintenanceRecord::new("lift-1", 2.0, 4, 1, 200)])
-            .await
-            .unwrap();
-        assert_eq!(store.count().unwrap(), 1);
-        let got = store.get("lift-1").unwrap().unwrap();
-        assert_eq!(got.cycle_count, 4);
-        assert_eq!(got.timestamp_ms, 200);
-    }
-
-    #[tokio::test]
-    async fn upsert_batch_multiple_devices() {
-        let store = SqliteStore::open_in_memory().unwrap();
-        store
-            .upsert(&[
-                MaintenanceRecord::new("lift-1", 1.0, 1, 0, 100),
-                MaintenanceRecord::new("bms-1", 50.0, 0, 3, 100),
-            ])
-            .await
-            .unwrap();
-        assert_eq!(store.count().unwrap(), 2);
-        assert_eq!(store.get("bms-1").unwrap().unwrap().error_count, 3);
-    }
-
-    #[tokio::test]
-    async fn get_missing_device_is_none() {
-        let store = SqliteStore::open_in_memory().unwrap();
-        assert!(store.get("nope").unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn rejects_empty_device_id_without_writing() {
-        let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(
-            store
-                .upsert(&[MaintenanceRecord::new("", 0.0, 0, 0, 0)])
-                .await,
-            Err(MaintenanceError::EmptyDeviceId),
-        );
-        assert_eq!(store.count().unwrap(), 0);
-    }
-
-    #[tokio::test]
-    async fn empty_batch_is_noop() {
-        let store = SqliteStore::open_in_memory().unwrap();
-        store.upsert(&[]).await.unwrap();
-        assert_eq!(store.count().unwrap(), 0);
-    }
-}
+mod tests;

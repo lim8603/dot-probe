@@ -1,6 +1,6 @@
 //! The real `robot-serve` binary answers the agent's lower axis and stops on its own
 //! sequence when asked, leaving the report of its real-time threads' ticks it was
-//! asked for.
+//! asked for and its lifetime counters committed in its data directory.
 //!
 //! The process is started as the agent would start it: the surface and the robot are
 //! one process, so a stop that only ended the gRPC task would leave the child running
@@ -12,8 +12,10 @@
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use probe_maintenance_sqlite::SqliteStore;
 use probe_proto::managedsw as pb;
 use probe_proto::managedsw::managed_software_service_client::ManagedSoftwareServiceClient;
+use probe_recording::MaintenanceStore;
 use tonic::transport::Channel;
 
 /// Kills the child if a failed assertion leaves it running.
@@ -62,10 +64,13 @@ async fn robot_serve_answers_the_agent_and_stops_when_asked() {
     let report =
         std::env::temp_dir().join(format!("robot-serve-ticks-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&report);
+    let data = std::env::temp_dir().join(format!("robot-serve-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
     let mut robot = Robot(
         Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{port}"))
             .env("PROBE_TICK_REPORT", &report)
+            .env("ROBOT_DATA_DIR", &data)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -162,4 +167,30 @@ async fn robot_serve_answers_the_agent_and_stops_when_asked() {
         assert!(thread["ticks"].as_u64() >= Some(*before), "{thread}");
         assert!(thread["exec"]["samples"].as_u64() > Some(10), "{thread}");
     }
+
+    assert_first_start_committed(&data).await;
+}
+
+/// The data directory `data` holds the lifetime counters of one start, the first
+/// since the host booted as that directory sees it, committed when the process
+/// stopped. Removes the directory.
+async fn assert_first_start_committed(data: &std::path::Path) {
+    let committed: Vec<(String, f64)> = SqliteStore::open(data.join("robot.sqlite"))
+        .expect("the counter store")
+        .load_counters()
+        .await
+        .expect("load")
+        .counters
+        .robot
+        .into_iter()
+        .map(|v| (v.item, v.value))
+        .collect();
+    let _ = std::fs::remove_dir_all(data);
+    assert_eq!(
+        committed,
+        [
+            ("os_boots".to_owned(), 1.0),
+            ("server_starts".to_owned(), 1.0)
+        ]
+    );
 }

@@ -20,7 +20,15 @@
 //! See ADR-006 (Robot Port Architecture), ADR-012 (2-Layer Device),
 //! ADR-013 (slot module pattern).
 
+use std::time::Duration;
+
 use crate::types::SensorHealth;
+
+/// How long a device may take to answer for the first time after the robot starts,
+/// when its driver declares nothing else. Long enough for a safety scanner, which
+/// takes tens of seconds to come up: running past it is a fault only a restart
+/// clears, so a short default costs more than a slow one. See ADR-090.
+pub const DEFAULT_FIRST_ANSWER_DEADLINE: Duration = Duration::from_mins(1);
 
 /// Cumulative lifetime counters for predictive maintenance.
 ///
@@ -114,6 +122,14 @@ pub trait DeviceInfo: Send + Sync {
     /// this so the runtime's `MaintenanceTask` can persist them.
     fn maintenance(&self) -> MaintenanceCounters {
         MaintenanceCounters::ZERO
+    }
+
+    /// How long the device may take to answer for the first time after the robot
+    /// starts, counted from when its power is up. Until then it is waited for, not
+    /// lost; past it the robot faults until restarted. A driver declares its device's
+    /// own time; the model can set another.
+    fn first_answer_deadline(&self) -> Duration {
+        DEFAULT_FIRST_ANSWER_DEADLINE
     }
 }
 

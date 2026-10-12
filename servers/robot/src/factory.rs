@@ -17,13 +17,13 @@ use probe_localization::{LocalizationPort, StubLocalization};
 use probe_navigation::{NavigationPort, StubNavigation};
 use probe_perception::{PerceptionPort, StubPerception};
 use probe_robot::Pose;
-use probe_runtime::RobotProcess;
 use probe_runtime::attachment_runtime::AttachmentRuntime;
 use probe_runtime::config::{
     AlgoChoice, AttachmentSection, DeviceSection, ModelConfig, SimulationLevel, SimulationSection,
 };
 use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::pio_binding::PioHandle;
+use probe_runtime::{DeviceBoot, PowerRail, RobotProcess};
 
 /// Error assembling a plugin from config.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,7 +326,13 @@ pub fn attach_devices(
     let mut roles = Vec::with_capacity(config.devices.len());
     let mut pio = None;
     let circuit = Circuit::default();
+    let mut on_main_contactor = Vec::new();
     for device in &config.devices {
+        let boot = device_boot(device)?;
+        if boot.rail == PowerRail::MainContactor {
+            on_main_contactor.push(device.id.as_str());
+        }
+        process.set_device_boot(device.id.clone(), boot);
         let reconnect = reconnect(device)?;
         let task = |cycle_interval_ms| DeviceTaskConfig {
             device_id: device.id.clone(),
@@ -340,6 +346,13 @@ pub fn attach_devices(
         } else {
             roles.push(attach_device(process, device, task(50), &circuit)?);
         }
+    }
+    if !on_main_contactor.is_empty() && !roles.contains(&DeviceRole::Contactor) {
+        tracing::warn!(
+            "{}: power = \"main_contactor\", but no contactor device reports the main \
+             contactor; the first-answer time counts from the start",
+            on_main_contactor.join(", ")
+        );
     }
     if config.safety_fields.is_some() && !roles.contains(&DeviceRole::ProtectiveStop) {
         return Err(FactoryError::Incomplete(
@@ -607,6 +620,32 @@ fn ratio_param(
         })
 }
 
+/// How a device starts up, as the model sets it: `first_answer_s` (1 to 600) over its
+/// driver's own time, and `power`, `"control"` (the default) or `"main_contactor"`.
+fn device_boot(section: &DeviceSection) -> Result<DeviceBoot, FactoryError> {
+    let first_answer = match section.params.get("first_answer_s") {
+        None => None,
+        Some(_) => Some(std::time::Duration::from_secs(
+            u64::try_from(int_param(section, "first_answer_s", 0, 1..=600)?).unwrap_or(600),
+        )),
+    };
+    let rail = match section.params.get("power") {
+        None => PowerRail::Control,
+        Some(value) => match value.as_str() {
+            Some("control") => PowerRail::Control,
+            Some("main_contactor") => PowerRail::MainContactor,
+            _ => {
+                return Err(FactoryError::InvalidParam {
+                    device: section.id.clone(),
+                    key: "power",
+                    expected: "\"control\" or \"main_contactor\"",
+                });
+            }
+        },
+    };
+    Ok(DeviceBoot { first_answer, rail })
+}
+
 /// A device's reconnection policy: the defaults, with `request_retries` (0 to 10) from
 /// the model when it sets one.
 fn reconnect(section: &DeviceSection) -> Result<ReconnectConfig, FactoryError> {
@@ -826,11 +865,18 @@ protective_m = 0.75
 situations = ["forward"]
 "#;
 
+    /// A model with nothing to test at start-up beyond what it always checks.
+    #[cfg(feature = "virtual")]
+    const NO_SELF_TEST: &str = "[self_test]\nbrake = \"none\"\nbrake_release_test = false\nmain_contactor = \"none\"\nlocalization_motion = \"none\"\n";
+
     /// A model with `devices` (TOML) and, when `guard` is given, field sets guarded by it.
     #[cfg(feature = "virtual")]
     fn model(devices: &str, guard: Option<&str>) -> ModelConfig {
         let fields = guard.map_or(String::new(), |g| SAFETY_FIELDS.replace("GUARD", g));
-        ModelConfig::from_toml_str(&format!("[robot]\nname = \"m\"\n{devices}\n{fields}")).unwrap()
+        ModelConfig::from_toml_str(&format!(
+            "[robot]\nname = \"m\"\n{NO_SELF_TEST}{devices}\n{fields}"
+        ))
+        .unwrap()
     }
 
     #[cfg(feature = "virtual")]
@@ -1237,6 +1283,44 @@ situations = ["forward"]
         assert!(matches!(
             attach("[[devices]]\nid = \"d\"\ntype = \"mystery\"\n", None).unwrap_err(),
             FactoryError::UnknownKind { slot: "device", .. }
+        ));
+    }
+
+    #[cfg(feature = "virtual")]
+    #[test]
+    fn a_device_starts_up_as_its_model_says() {
+        let boot = |devices: &str| device_boot(&model(devices, None).devices[0]);
+        assert_eq!(boot(BRAKE).unwrap(), DeviceBoot::default());
+        assert_eq!(
+            boot(&format!(
+                "{BRAKE}first_answer_s = 90
+power = \"main_contactor\"
+"
+            ))
+            .unwrap(),
+            DeviceBoot {
+                first_answer: Some(std::time::Duration::from_secs(90)),
+                rail: PowerRail::MainContactor,
+            }
+        );
+        assert!(matches!(
+            boot(&format!(
+                "{BRAKE}first_answer_s = 0
+"
+            ))
+            .unwrap_err(),
+            FactoryError::InvalidParam {
+                key: "first_answer_s",
+                ..
+            }
+        ));
+        assert!(matches!(
+            boot(&format!(
+                "{BRAKE}power = \"battery\"
+"
+            ))
+            .unwrap_err(),
+            FactoryError::InvalidParam { key: "power", .. }
         ));
     }
 

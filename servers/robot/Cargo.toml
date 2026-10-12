@@ -22,6 +22,11 @@ assert_no_alloc = { workspace = true }
 chrono = { workspace = true }
 probe-robot = { path = "../../core/probe-robot" }
 probe-runtime = { path = "../../core/probe-runtime" }
+# The lifetime counters: the store port, its robot-local SQLite driver, and the
+# host-boot check the agent uses too.
+probe-recording = { path = "../../ports/probe-recording" }
+probe-maintenance-sqlite = { path = "../../plugins/adapters/maintenance/probe-maintenance-sqlite" }
+probe-system = { path = "../../core/probe-system" }
 probe-handshake = { path = "../../core/probe-handshake" }
 probe-math = { path = "../../core/probe-math" }
 probe-world = { path = "../../core/probe-world" }
@@ -38,6 +43,8 @@ prost = { workspace = true }
 rumqttc = { workspace = true }
 rustls = { workspace = true }
 probe-tls = { path = "../../core/probe-tls", default-features = false }
+# Bundle fetches connect the way every other connect does, on every OS (ADR-092).
+probe-net = { path = "../../core/probe-net" }
 # Layout bundles are fetched from the fleet's bundle listener over the same mTLS.
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -85,6 +92,7 @@ virtual = [
 ]
 
 [dev-dependencies]
+async-trait = { workspace = true }
 # A broker in the test process, for the fleet link to reach the fleet's adapter through.
 rumqttd = { workspace = true }
 probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual" }

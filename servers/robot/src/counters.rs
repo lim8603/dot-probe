@@ -1,0 +1,353 @@
+//! The robot's lifetime counters: a book that goes on from the values the store
+//! held at start-up, and a task that commits it.
+//!
+//! The book is the one place counts are added. It lives in the drive server, off
+//! the real-time path, behind a mutex: real-time threads never touch it, they
+//! publish what they count for a sampler here to add. The writer commits the book
+//! when it starts, about once a minute while anything changed, and once more when
+//! stopped — after the robot process has shut down, so the counting threads have
+//! stopped. What a power cut loses is what was counted since the last commit; only
+//! committed values are ever reported. See ADR-091.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use probe_recording::{
+    CounterSnapshot, CounterValue, MaintenanceStore, PartCounters, PartKey, StoredCounters,
+};
+
+/// A counter: its stable name, unit and what produces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CounterItem {
+    pub name: &'static str,
+    pub unit: &'static str,
+    pub source: &'static str,
+}
+
+/// The robot's own counters.
+pub mod items {
+    use super::CounterItem;
+
+    /// Starts of the drive server process.
+    pub const SERVER_STARTS: CounterItem = CounterItem {
+        name: "server_starts",
+        unit: "count",
+        source: "robot_server",
+    };
+
+    /// Boots of the host operating system, told by the per-boot value the OS keeps.
+    pub const OS_BOOTS: CounterItem = CounterItem {
+        name: "os_boots",
+        unit: "count",
+        source: "os_boot_id",
+    };
+}
+
+/// How often the writer commits a changed book.
+pub const COMMIT_INTERVAL: Duration = Duration::from_mins(1);
+
+#[derive(Debug, Default)]
+struct Book {
+    robot: Vec<CounterValue>,
+    parts: Vec<PartCounters>,
+    changed: bool,
+}
+
+/// The lifetime counters of one run. See the module documentation.
+#[derive(Debug, Default)]
+pub struct CounterBook {
+    book: Mutex<Book>,
+    /// Nothing from the store had been reported when this run began.
+    began_unreported: bool,
+}
+
+impl CounterBook {
+    /// A book that goes on from what the store held at start-up.
+    #[must_use]
+    pub fn new(stored: StoredCounters) -> Self {
+        let began_unreported = stored.never_reported();
+        Self {
+            book: Mutex::new(Book {
+                robot: stored.counters.robot,
+                parts: stored.counters.parts,
+                changed: false,
+            }),
+            began_unreported,
+        }
+    }
+
+    /// Nothing from the store had been reported when this run began: the only kind
+    /// of store a copy from elsewhere may be restored into.
+    #[must_use]
+    pub fn began_unreported(&self) -> bool {
+        self.began_unreported
+    }
+
+    /// Adds `delta` to the robot's `item`. A negative `delta` is ignored: a lifetime
+    /// counter does not go down.
+    pub fn add(&self, item: CounterItem, delta: f64) {
+        if delta.is_nan() || delta <= 0.0 {
+            return;
+        }
+        let mut book = self.lock();
+        add_to(&mut book.robot, item, delta);
+        book.changed = true;
+    }
+
+    /// Adds `delta` to `item` of the current part `part`.
+    pub fn add_part(&self, part: &PartKey, item: CounterItem, delta: f64) {
+        if delta.is_nan() || delta <= 0.0 {
+            return;
+        }
+        let mut book = self.lock();
+        let at = if let Some(i) = book.parts.iter().position(|p| p.part.name == part.name) {
+            i
+        } else {
+            book.parts.push(PartCounters::new(part.clone(), Vec::new()));
+            book.parts.len() - 1
+        };
+        let values = &mut book.parts[at].values;
+        add_to(values, item, delta);
+        book.changed = true;
+    }
+
+    /// The robot's `item` as counted so far, zero when never counted.
+    #[must_use]
+    pub fn value(&self, item: CounterItem) -> f64 {
+        self.lock()
+            .robot
+            .iter()
+            .find(|v| v.item == item.name)
+            .map_or(0.0, |v| v.value)
+    }
+
+    /// The book at `now_ms` if anything changed since the last call, marking it
+    /// unchanged.
+    fn take_changed(&self, now_ms: u64) -> Option<CounterSnapshot> {
+        let mut book = self.lock();
+        if !book.changed {
+            return None;
+        }
+        book.changed = false;
+        Some(CounterSnapshot::new(
+            book.robot.clone(),
+            book.parts.clone(),
+            now_ms,
+        ))
+    }
+
+    fn mark_changed(&self) {
+        self.lock().changed = true;
+    }
+
+    /// A panic while holding the lock leaves whole numbers behind: every change is a
+    /// single add.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Book> {
+        self.book.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn add_to(values: &mut Vec<CounterValue>, item: CounterItem, delta: f64) {
+    match values.iter_mut().find(|v| v.item == item.name) {
+        Some(v) => {
+            v.value += delta;
+            item.unit.clone_into(&mut v.unit);
+            item.source.clone_into(&mut v.source);
+        }
+        None => values.push(CounterValue::new(item.name, delta, item.unit, item.source)),
+    }
+}
+
+/// Handle to a running counter writer.
+pub struct CounterWriterHandle {
+    stop: tokio::sync::watch::Sender<bool>,
+    join: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl CounterWriterHandle {
+    /// Signals the writer to commit once more and end (non-blocking).
+    pub fn stop(&self) {
+        self.stop.send_replace(true);
+    }
+
+    /// Stops the writer and awaits its last commit.
+    pub async fn join(mut self) {
+        self.stop();
+        if let Some(join) = self.join.take()
+            && let Err(e) = join.await
+        {
+            tracing::error!("lifetime counters: the writer ended abnormally: {e}");
+        }
+    }
+}
+
+/// Spawns the writer committing `book` to `store` at once, every `interval` while it
+/// changed, and once more when stopped. A failed commit leaves the book changed, so
+/// the next one carries it. `failed` hears how each commit went, `true` for a failure,
+/// so the robot can say its store is failing until a commit succeeds again. Must be
+/// called from within a tokio runtime context.
+#[must_use]
+pub fn spawn(
+    store: Arc<dyn MaintenanceStore>,
+    book: Arc<CounterBook>,
+    interval: Duration,
+    failed: impl Fn(bool) + Send + 'static,
+) -> CounterWriterHandle {
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let join = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let last = tokio::select! {
+                _ = ticker.tick() => false,
+                _ = stopped.wait_for(|s| *s) => true,
+            };
+            if let Some(ok) = commit(store.as_ref(), &book).await {
+                failed(!ok);
+            }
+            if last {
+                break;
+            }
+        }
+    });
+    CounterWriterHandle {
+        stop,
+        join: Some(join),
+    }
+}
+
+/// Commits the book if it changed: `None` when there was nothing to commit, else
+/// whether the commit succeeded.
+async fn commit(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let snapshot = book.take_changed(now_ms)?;
+    match store.commit_counters(&snapshot).await {
+        Ok(()) => Some(true),
+        Err(e) => {
+            book.mark_changed();
+            tracing::warn!(error = %e, "lifetime counters: commit failed; the next one carries them");
+            Some(false)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_recording::MemoryStore;
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < f64::EPSILON
+    }
+
+    #[test]
+    fn the_book_goes_on_from_the_stored_values() {
+        let stored = StoredCounters::new(
+            CounterSnapshot::new(
+                vec![CounterValue::new(
+                    "server_starts",
+                    41.0,
+                    "count",
+                    "robot_server",
+                )],
+                Vec::new(),
+                0,
+            ),
+            None,
+        );
+        let book = CounterBook::new(stored);
+        assert!(book.began_unreported());
+        book.add(items::SERVER_STARTS, 1.0);
+        assert!(close(book.value(items::SERVER_STARTS), 42.0));
+        assert!(close(book.value(items::OS_BOOTS), 0.0));
+    }
+
+    #[test]
+    fn nothing_takes_a_counter_down() {
+        let book = CounterBook::default();
+        book.add(items::OS_BOOTS, 2.0);
+        book.add(items::OS_BOOTS, -5.0);
+        book.add(items::OS_BOOTS, f64::NAN);
+        assert!(close(book.value(items::OS_BOOTS), 2.0));
+    }
+
+    #[test]
+    fn an_unchanged_book_gives_nothing_to_commit() {
+        let book = CounterBook::default();
+        assert!(book.take_changed(0).is_none());
+        book.add(items::OS_BOOTS, 1.0);
+        assert!(book.take_changed(0).is_some());
+        assert!(book.take_changed(0).is_none());
+    }
+
+    #[tokio::test]
+    async fn the_writer_commits_at_start_and_once_more_when_stopped() {
+        let store = Arc::new(MemoryStore::new());
+        let book = Arc::new(CounterBook::default());
+        book.add(items::SERVER_STARTS, 1.0);
+        book.add_part(
+            &PartKey::new("brake", None),
+            CounterItem {
+                name: "cycles",
+                unit: "count",
+                source: "robot",
+            },
+            3.0,
+        );
+        let writer = spawn(store.clone(), book.clone(), Duration::from_hours(1), |_| {});
+        tokio::task::yield_now().await;
+        for _ in 0..100 {
+            if !store
+                .load_counters()
+                .await
+                .unwrap()
+                .counters
+                .robot
+                .is_empty()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let held = store.load_counters().await.unwrap().counters;
+        assert!(close(held.robot[0].value, 1.0), "committed at start");
+        assert!(close(held.parts[0].values[0].value, 3.0));
+
+        book.add(items::SERVER_STARTS, 1.0);
+        writer.join().await;
+        let held = store.load_counters().await.unwrap().counters;
+        assert!(close(held.robot[0].value, 2.0), "committed when stopped");
+    }
+
+    /// Fails every commit.
+    struct Broken;
+
+    #[async_trait::async_trait]
+    impl MaintenanceStore for Broken {
+        async fn upsert(
+            &self,
+            _: &[probe_recording::MaintenanceRecord],
+        ) -> Result<(), probe_recording::MaintenanceError> {
+            Ok(())
+        }
+        async fn commit_counters(
+            &self,
+            _: &CounterSnapshot,
+        ) -> Result<(), probe_recording::MaintenanceError> {
+            Err(probe_recording::MaintenanceError::Store("disk full".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_commit_leaves_the_book_changed_and_says_so() {
+        let book = CounterBook::default();
+        assert_eq!(commit(&Broken, &book).await, None, "nothing to commit");
+        book.add(items::OS_BOOTS, 1.0);
+        assert_eq!(commit(&Broken, &book).await, Some(false));
+        assert!(book.take_changed(0).is_some());
+        book.add(items::OS_BOOTS, 1.0);
+        assert_eq!(commit(&MemoryStore::new(), &book).await, Some(true));
+    }
+}

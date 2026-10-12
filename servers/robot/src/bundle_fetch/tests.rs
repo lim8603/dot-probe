@@ -229,3 +229,30 @@ async fn a_url_is_fetched_only_over_the_robots_own_transport() {
     }
     assert!(fleet.ranges.lock().unwrap().is_empty(), "nothing dialled");
 }
+
+#[tokio::test]
+async fn a_listener_that_is_down_fails_the_fetch_at_once_as_refused() {
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let started = std::time::Instant::now();
+    let mut bytes = b"kept".to_vec();
+    let err = fetch(
+        None,
+        &format!("http://127.0.0.1:{port}{PATH}"),
+        64,
+        &mut bytes,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(&err, FetchError::Connect(why) if why.starts_with("refused")),
+        "{err}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(bytes, b"kept", "kept to resume from");
+}
