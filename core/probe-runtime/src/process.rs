@@ -3554,6 +3554,41 @@ mod tests {
         process.shutdown().await.unwrap();
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_tally_holds_the_distance_driven_and_counts_an_estop_once_per_entry() {
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let tally = std::sync::Arc::clone(&process.async_handle.tally);
+        start_driving(&process).await;
+        assert!(speed_until(&process, |v| v > 1.0).await, "drives");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        for _ in 0..2 {
+            process
+                .send_command(ControlCommand::EmergencyStop)
+                .await
+                .unwrap();
+            assert!(
+                duty_until(&process, |d| d.fault
+                    == probe_robot::RobotFaultState::EmergencyStop)
+                .await
+            );
+        }
+        assert!(speed_until(&process, |v| v < 1e-9).await, "stands");
+        let driven = process.async_handle.motion_rx.borrow().pose.x;
+        assert!(driven > 0.3, "drove {driven} m");
+        assert!(
+            (tally.odometer_m() - driven).abs() < 0.01,
+            "odometer {} m against {driven} m along a straight line",
+            tally.odometer_m()
+        );
+        assert_eq!(tally.estop_entries(), 1, "a second E-Stop while in one");
+        process.shutdown().await.unwrap();
+    }
+
     async fn start_driving(process: &RobotProcess) {
         process
             .send_command(ControlCommand::Initialize)

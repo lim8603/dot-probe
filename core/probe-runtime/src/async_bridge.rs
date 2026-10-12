@@ -57,6 +57,8 @@ pub struct AsyncHandle {
     pub alarms_rx: watch::Receiver<ActiveAlarms>,
     /// Watch what the robot is doing: run and fault axes and the task it holds.
     pub duty_rx: watch::Receiver<DutySample>,
+    /// What the control loop counts for the lifetime counters, for a sampler to read.
+    pub tally: Arc<crate::tally::Tally>,
 }
 
 /// The bridge has shut down.
@@ -186,6 +188,7 @@ pub fn spawn(
     let (async_motion_tx, async_motion_rx) = watch::channel(MotionSample::REST);
     let (async_alarms_tx, async_alarms_rx) = watch::channel(ActiveAlarms::NONE);
     let (async_duty_tx, async_duty_rx) = watch::channel(DutySample::START);
+    let tally = Arc::clone(&link.tally);
 
     let bridge = AsyncBridge {
         config,
@@ -207,6 +210,7 @@ pub fn spawn(
         motion_rx: async_motion_rx,
         alarms_rx: async_alarms_rx,
         duty_rx: async_duty_rx,
+        tally,
     }
 }
 

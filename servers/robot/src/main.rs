@@ -57,6 +57,7 @@ use probe_robot_server::dock_marker::DockMarker;
 use probe_robot_server::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use probe_robot_server::fleet_link::{Identity, Link};
 use probe_robot_server::host_memory::HostMemory;
+use probe_robot_server::sampler::{Sampler, Sources};
 use probe_robot_server::{factory, lifetime, log_queue, tick_report};
 
 /// Embedded default model — also the parse fixture for the factory tests.
@@ -400,11 +401,17 @@ async fn keep_lifetime(
                 lifetime.book.value(items::SERVER_STARTS),
                 lifetime.book.value(items::OS_BOOTS)
             );
+            let sources = Sources {
+                duty: process.async_handle.duty_rx.clone(),
+                tally: std::sync::Arc::clone(&process.async_handle.tally),
+            };
+            let mut sampler = Sampler::new(std::sync::Arc::clone(&lifetime.book), sources.read());
             let writer = counters::spawn(
                 std::sync::Arc::new(lifetime.store.clone()),
                 lifetime.book,
                 COMMIT_INTERVAL,
                 move |failed| sender.set_data_store_failed(DataStore::Counters, failed),
+                move || sampler.sample(sources.read()),
             );
             process.attach_maintenance(Box::new(lifetime.store), MaintenanceConfig::default());
             Some(writer)

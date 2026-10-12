@@ -173,7 +173,8 @@ async fn robot_serve_answers_the_agent_and_stops_when_asked() {
 
 /// The data directory `data` holds the lifetime counters of one start, the first
 /// since the host booted as that directory sees it, committed when the process
-/// stopped. Removes the directory.
+/// stopped: the start, the boot, and the time the server ran inside the time the
+/// computer was on. Removes the directory.
 async fn assert_first_start_committed(data: &std::path::Path) {
     let committed: Vec<(String, f64)> = SqliteStore::open(data.join("robot.sqlite"))
         .expect("the counter store")
@@ -186,13 +187,23 @@ async fn assert_first_start_committed(data: &std::path::Path) {
         .map(|v| (v.item, v.value))
         .collect();
     let _ = std::fs::remove_dir_all(data);
-    assert_eq!(
-        committed,
-        [
-            ("os_boots".to_owned(), 1.0),
-            ("server_starts".to_owned(), 1.0)
-        ]
+    let value = |item: &str| {
+        committed
+            .iter()
+            .find(|(name, _)| name == item)
+            .map_or(0.0, |(_, value)| *value)
+    };
+    assert!(
+        (value("server_starts") - 1.0).abs() < f64::EPSILON,
+        "{committed:?}"
     );
+    assert!(
+        (value("os_boots") - 1.0).abs() < f64::EPSILON,
+        "{committed:?}"
+    );
+    let ran = value("server_run_s");
+    assert!(ran > 0.5, "{committed:?}");
+    assert!(value("pc_on_s") > ran, "{committed:?}");
 }
 
 #[test]

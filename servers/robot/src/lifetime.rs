@@ -3,8 +3,11 @@
 //!
 //! Every start of the drive server counts one, and a start that is the first since
 //! the host booted counts one boot of the host as well — told by the per-boot value
-//! the operating system keeps, as the agent tells it. A host boot that cannot be
-//! told is not counted: guessing would count a restart as a boot. See ADR-091.
+//! the operating system keeps, as the agent tells it — and moves the base the
+//! computer's time on is counted from in this boot up to that time as it stands. A
+//! host boot that cannot be told is not counted: guessing would count a restart as a
+//! boot, and a base moved on a restart would count the boot's time again. See
+//! ADR-091.
 
 use std::sync::Arc;
 
@@ -41,7 +44,13 @@ pub async fn start(dir: &DataDir) -> Result<Lifetime, String> {
 fn count_start(book: &CounterBook, host: &BootCheck) {
     book.add(items::SERVER_STARTS, 1.0);
     match host {
-        BootCheck::NewBoot => book.add(items::OS_BOOTS, 1.0),
+        BootCheck::NewBoot => {
+            book.add(items::OS_BOOTS, 1.0);
+            book.add(
+                items::PC_ON_BOOT_BASE_S,
+                book.value(items::PC_ON_S) - book.value(items::PC_ON_BOOT_BASE_S),
+            );
+        }
         BootCheck::SameBoot => {}
         BootCheck::Unknown(why) => {
             tracing::warn!(
@@ -67,6 +76,17 @@ mod tests {
         count_start(&book, &BootCheck::Unknown("no boot id".into()));
         assert!(close(book.value(items::SERVER_STARTS), 3.0));
         assert!(close(book.value(items::OS_BOOTS), 1.0));
+    }
+
+    #[test]
+    fn only_a_new_boot_moves_the_base_up_to_the_time_on() {
+        let book = CounterBook::default();
+        book.add(items::PC_ON_S, 700.0);
+        count_start(&book, &BootCheck::SameBoot);
+        count_start(&book, &BootCheck::Unknown("no boot id".into()));
+        assert!(close(book.value(items::PC_ON_BOOT_BASE_S), 0.0));
+        count_start(&book, &BootCheck::NewBoot);
+        assert!(close(book.value(items::PC_ON_BOOT_BASE_S), 700.0));
     }
 
     #[tokio::test]

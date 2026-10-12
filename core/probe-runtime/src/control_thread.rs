@@ -199,6 +199,8 @@ pub struct ControlLink {
     /// made good on the next read.
     pub alarms: WatchReceiver<ActiveAlarms>,
     pub duty: WatchReceiver<DutySample>,
+    /// What the loop counts for the lifetime counters.
+    pub tally: std::sync::Arc<crate::tally::Tally>,
     retired: rtrb::Consumer<Vec<Waypoint>>,
 }
 
@@ -216,6 +218,7 @@ pub(crate) struct LoopEnds {
     pub(crate) motion: WatchSender<MotionSample>,
     pub(crate) alarms: WatchSender<ActiveAlarms>,
     pub(crate) duty: WatchSender<DutySample>,
+    pub(crate) tally: std::sync::Arc<crate::tally::Tally>,
     pub(crate) retire: rtrb::Producer<Vec<Waypoint>>,
 }
 
@@ -227,6 +230,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
     let (alarms_tx, alarms_rx) = watch_channel();
     let (duty_tx, duty_rx) = watch_channel();
     let (retire_tx, retire_rx) = rtrb::RingBuffer::new(RETIRE_QUEUE_CAPACITY);
+    let tally = std::sync::Arc::new(crate::tally::Tally::default());
     (
         ControlLink {
             commands: CommandSender(cmd_tx),
@@ -234,6 +238,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             motion: motion_rx,
             alarms: alarms_rx,
             duty: duty_rx,
+            tally: std::sync::Arc::clone(&tally),
             retired: retire_rx,
         },
         LoopEnds {
@@ -242,6 +247,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             motion: motion_tx,
             alarms: alarms_tx,
             duty: duty_tx,
+            tally,
             retire: retire_tx,
         },
     )
@@ -584,6 +590,7 @@ fn control_loop(
     // still carry that E-Stop; they must not latch it again.
     let mut clears_seen = safety_inputs.estop_clears();
     let mut dropped_events = 0_u64;
+    let mut last_fault = RobotFaultState::None;
     let mut pose = PoseWatch::default();
     // Once `Initialize` asked: the time start-up has waited for the first pose.
     let mut awaiting_start: Option<u64> = None;
@@ -691,6 +698,9 @@ fn control_loop(
             // 5. Update battery in SafetyInputs (for SafetyThread to read)
             safety_feeds.set_battery(runtime.battery());
 
+            tally_tick(&ends.tally, &runtime, delta_ms, last_fault);
+            last_fault = runtime.fault();
+
             // 6. Publish the latest motion, raised alarms and duty
             let localized = (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost;
             let battery = safety_inputs.battery_status().preferred_soc;
@@ -795,6 +805,27 @@ fn read_panel(
     };
     safety_inputs.show_reset(button.indicator(now_ms));
     event
+}
+
+/// Adds what a tick of `delta_ms` drove to the tally, from the commanded velocity:
+/// with no wheel encoder, the distance is the commanded one, and a push or a slip is
+/// not in it. Counts the fault axis going into the E-Stop from `previous`.
+fn tally_tick(
+    tally: &crate::tally::Tally,
+    runtime: &RobotRuntime,
+    delta_ms: u64,
+    previous: RobotFaultState,
+) {
+    let v = runtime.current_velocity();
+    // Lossless: a tick is milliseconds long.
+    #[allow(clippy::cast_precision_loss)]
+    let seconds = delta_ms as f64 / 1_000.0;
+    tally.add_distance(v.linear.hypot(v.lateral) * seconds);
+    if runtime.fault() == RobotFaultState::EmergencyStop
+        && previous != RobotFaultState::EmergencyStop
+    {
+        tally.count_estop_entry();
+    }
 }
 
 /// Publishes the robot's motion, raised alarms and duty after a tick.
