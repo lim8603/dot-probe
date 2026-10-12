@@ -25,6 +25,8 @@ struct Robot(Child, std::path::PathBuf);
 impl Drop for Robot {
     fn drop(&mut self) {
         let _ = self.0.kill();
+        // Windows keeps the files of a killed process open until it has exited.
+        let _ = self.0.wait();
         let _ = std::fs::remove_dir_all(&self.1);
     }
 }

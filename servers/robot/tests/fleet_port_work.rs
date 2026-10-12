@@ -44,6 +44,8 @@ struct Robot {
 impl Drop for Robot {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        // Windows keeps the files of a killed process open until it has exited.
+        let _ = self.child.wait();
         let _ = std::fs::remove_file(&self.model);
         let _ = std::fs::remove_dir_all(&self.data);
     }
