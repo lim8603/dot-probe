@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#288)** — S0 끝 = [ADR-091](../../03_design_artifacts/adrs/ADR-091_Robot_Keeps_Its_Lifetime_Counters.md) Accepted(Pulse 검토 · 리뷰 006 반영 뒤 Master 승인) · 다음 = S1(로봇 쪽 = Pulse) · 질문 마감 #284 · 등재 #277 |
+| 상태 | **In Progress (#292)** — S0 · S1 Done(Pulse `aed22ee8` · 저장 실패 경고 `042efef5` · merge #291 `729a6ec0`) · 다음 = S2(Pulse · 순서 Master) · S3 – S6 메인 〔이전: **Planned (#288)** — S0 끝 = [ADR-091](../../03_design_artifacts/adrs/ADR-091_Robot_Keeps_Its_Lifetime_Counters.md) Accepted(Pulse 검토 · 리뷰 006 반영 뒤 Master 승인) · 다음 = S1(로봇 쪽 = Pulse) · 질문 마감 #284 · 등재 #277〕 |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-010 · MS-005 |
 | Intent | INT-003 |
@@ -36,11 +36,11 @@
 | S | 무엇 | 몫 | 검증 |
 |---|---|---|---|
 | S0 | 새 ADR(정본 · 보존 위치 · 항목 · 계약 · 초기화 권한) · ADR-006 §7 포인터 · Master 답 | 메인 | Master 승인 |
-| S1 | 로봇 데이터 디렉터리 — OS 별 절대 기본값(리눅스 `/var/lib/probe/robot` · 설치 루트 밖) + `PROBE_ROBOT_DATA_DIR` · 기존 SQLite 어댑터에 로봇 단위 표(스키마 버전) · 장치 키 = 설정 이름 + 장치 시리얼(있으면) · `attach_maintenance` 결선 · 쓰기 = N초마다 + 종료 때 | Pulse | 새 버전 → 롤백 → 같은 버전 재설치 뒤 값 유지 · `kill -9` 손실 ≤ 쓰기 주기 · 디스크 쓰기량 먼저 셈 |
+| S1 | ✅ **Done (#292 Pulse `aed22ee8` · `042efef5`)** — 로봇 데이터 디렉터리 — OS 별 절대 기본값(리눅스 `/var/lib/probe/robot` · 설치 루트 밖) + `ROBOT_DATA_DIR`(ADR-091 · #292 구현 이름) · 기존 SQLite 어댑터에 로봇 단위 표(스키마 버전) · 장치 키 = 설정 이름 + 장치 시리얼(있으면) · `attach_maintenance` 결선 · 쓰기 = N초마다 + 종료 때 · 저장 실패 = `ROBOT_DATA_STORE_FAILED` Warning · 실측 = 커밋 한 번 WAL 8,240 B(60 s = 하루 11.9 MB · 연 4.3 GB · ADR-091 추정 안) | Pulse | 새 버전 → 롤백 → 같은 버전 재설치 뒤 값 유지 · `kill -9` 손실 ≤ 쓰기 주기 · 디스크 쓰기량 먼저 셈 |
 | S2 | 생산자 — 실시간 경로 밖 표본기(경과 = `Instant` 만) · 주행거리 = 제어 스레드의 원자 누산(할당 · 잠금 없음) · 사건 = 상태의 엣지(작업 완료 · 비상정지 · 충전 시작/끝 · 부팅) · 가상 장치 `maintenance()`(MS-010 트리거 흡수) | Pulse | 시뮬에서 증가 · 벽시계 ±1h 드릴에서 튀지 않음 |
 | S3 | 계약 — conduit 별도 메시지 `RobotCounters`(접속 때 + 바뀌면 최대 N분마다) + `RobotState.counters_revision` 한 칸 · 보고 없는 로봇 = 0 이 아니라 「보고 없음」 | 메인 + Pulse | 왕복 · 섞인 버전 |
 | S4 | 관제 사본 = 원장 `robot_counters`(로봇마다 최신 행 · 보존 정리 대상에서 뺌) · 조회 | 메인 | 승격 드릴에서 유지 |
-| S5 | Solution 사본(`serial_number` 키) · 조회 · 초기화 · 이관(감사) — 범위는 Q1 · Q3 답 | 메인 | 통합 스위트 |
+| S5 | Solution 사본(`serial_number` 키) · 조회 · 초기화 · 이관(감사) — 범위는 Q1 · Q3 답 · #292 Pulse 참고 = 「한 번도 센 적 없음」은 「보고한 사슬 행이 없음」(`StoredCounters::never_reported` — 새 PC 는 관제에 닿기 전에 기동부터 센다) → **복구 = 사본 + 로컬 값 · 사슬은 사본의 머리에서 잇는다**(보고 안 한 값은 사본이 없어 이중으로 세지 않는다) | 메인 | 통합 스위트 |
 | S6 | 콘솔 — 로봇 상세 누적 칸(디자인 요청) | 메인 | vitest · e2e |
 | S7 | 부품 수명 KPI(§6-1 `HealthGrade` 재정의 · 부품 축 · SoH) = **별도 Task 로 분리 권고** | — | — |
 | S8 | 실기 드릴 — 재부팅 · 재설치 · 관제 승격 · 현장 이동 모사 | Pulse + 메인 | 드릴 기록 |
