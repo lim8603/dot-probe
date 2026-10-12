@@ -194,3 +194,45 @@ async fn assert_first_start_committed(data: &std::path::Path) {
         ]
     );
 }
+
+#[test]
+fn a_relative_data_directory_stops_the_start_before_anything_is_written() {
+    // The agent starts the drive server in its version's directory.
+    let version = std::env::temp_dir().join(format!("robot-serve-version-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&version);
+    std::fs::create_dir_all(&version).expect("version directory");
+    let mut robot = Robot(
+        Command::new(env!("CARGO_BIN_EXE_robot-serve"))
+            .current_dir(&version)
+            .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{}", free_port()))
+            .env("ROBOT_DATA_DIR", "data")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start robot-serve"),
+    );
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = robot.0.try_wait().expect("child") {
+            break status;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "robot-serve kept running on a relative data directory"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut robot.0.stderr.take().expect("stderr"), &mut stderr)
+        .expect("read stderr");
+    let left = std::fs::read_dir(&version)
+        .expect("version directory")
+        .count();
+    let _ = std::fs::remove_dir_all(&version);
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("ROBOT_DATA_DIR `data` is not an absolute path"),
+        "{stderr}"
+    );
+    assert_eq!(left, 0, "nothing is written in the version directory");
+}

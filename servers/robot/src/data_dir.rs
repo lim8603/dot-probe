@@ -22,14 +22,6 @@ pub struct DataDir {
 }
 
 impl DataDir {
-    /// The directory `ROBOT_DATA_DIR` names, else the default, created when absent.
-    ///
-    /// # Errors
-    /// The directory cannot be created; the error names it.
-    pub fn open() -> Result<Self, String> {
-        Self::at(resolve(std::env::var_os(ENV)))
-    }
-
     /// The directory at `path`, created when absent.
     ///
     /// # Errors
@@ -67,10 +59,33 @@ impl DataDir {
     }
 }
 
-/// `ROBOT_DATA_DIR` when set and not blank, otherwise the default.
-fn resolve(var: Option<std::ffi::OsString>) -> PathBuf {
-    var.filter(|v| !v.to_string_lossy().trim().is_empty())
-        .map_or_else(default_dir, PathBuf::from)
+/// The data directory's path: `ROBOT_DATA_DIR` when set and not blank, otherwise the
+/// default. Read before the robot starts, so a bad value stops the start.
+///
+/// # Errors
+/// `ROBOT_DATA_DIR` is not an absolute path. The agent starts the drive server in its
+/// version's directory, so a relative one would keep a separate store per version.
+pub fn configured() -> Result<PathBuf, String> {
+    resolve(std::env::var_os(ENV))
+}
+
+fn resolve(var: Option<std::ffi::OsString>) -> Result<PathBuf, String> {
+    let Some(path) = var
+        .filter(|v| !v.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
+    else {
+        return Ok(default_dir());
+    };
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err(format!(
+            "{ENV} `{}` is not an absolute path: the drive server runs from its version's \
+             directory, so a relative one would keep the counters and the dock marker apart \
+             per version",
+            path.display()
+        ))
+    }
 }
 
 /// The operating system's place for a service's state.
@@ -99,12 +114,24 @@ mod tests {
 
     #[test]
     fn the_variable_wins_and_a_blank_one_means_the_default() {
+        let absolute = std::env::temp_dir().join("robot");
         assert_eq!(
-            resolve(Some("/data/robot".into())),
-            PathBuf::from("/data/robot")
+            resolve(Some(absolute.clone().into_os_string())),
+            Ok(absolute)
         );
-        assert_eq!(resolve(Some("  ".into())), default_dir());
-        assert_eq!(resolve(None), default_dir());
+        assert_eq!(resolve(Some("  ".into())), Ok(default_dir()));
+        assert_eq!(resolve(None), Ok(default_dir()));
+    }
+
+    #[test]
+    fn a_relative_path_is_refused_by_name() {
+        for relative in ["data", "../data", "./data", "C:data", r"\data"] {
+            let refused = resolve(Some(relative.into())).unwrap_err();
+            assert!(
+                refused.starts_with(ENV) && refused.contains(relative),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

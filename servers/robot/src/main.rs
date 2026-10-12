@@ -242,14 +242,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let realtime = probe_runtime::realtime::prepare(&config.realtime)?;
     tracing::info!("realtime: {realtime}");
 
-    // Read before any thread starts, so a bad address fails the start cleanly.
-    let peer = match mode {
-        Mode::Serve => Some(peer_addr()?),
-        Mode::Demo | Mode::PortDemo { .. } => None,
-    };
-    let fleet = match mode {
-        Mode::Serve => fleet_from_env()?,
-        Mode::Demo | Mode::PortDemo { .. } => None,
+    // Read before any thread starts, so a bad address or data directory fails the
+    // start cleanly. The demos keep nothing.
+    let (peer, fleet, data_path) = match mode {
+        Mode::Serve => (
+            Some(peer_addr()?),
+            fleet_from_env()?,
+            Some(data_dir::configured()?),
+        ),
+        Mode::Demo | Mode::PortDemo { .. } => (None, None, None),
     };
     let step_json = match &mode {
         Mode::PortDemo { step, .. } => Some(std::fs::read_to_string(step)?),
@@ -311,7 +312,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     // ── 5b. The data directory: lifetime counters and the dock marker ──
-    let (dock_marker, counter_writer) = keep_lifetime(&mut process, &mode).await;
+    let (dock_marker, counter_writer) = match data_path {
+        Some(path) => keep_lifetime(&mut process, path).await,
+        None => (None, None),
+    };
 
     let charge = charge_contactor(&process, &fitted.roles);
     let fleet = fleet.map(|(robot_id, brokers)| {
@@ -359,19 +363,16 @@ async fn serve_counted(
     served
 }
 
-/// When serving, opens the data directory, counts this start in the lifetime counters
-/// and starts their writer; returns the dock marker and the writer, each `None` when
-/// it cannot be kept. Neither a missing directory nor a store that cannot be opened
-/// stops the robot: it runs without what they keep. The demos keep nothing.
+/// Opens the data directory at `path`, counts this start in the lifetime counters and
+/// starts their writer; returns the dock marker and the writer, each `None` when it
+/// cannot be kept. Neither a directory that cannot be created nor a store that cannot
+/// be opened stops the robot: it runs without what they keep.
 async fn keep_lifetime(
     process: &mut RobotProcess,
-    mode: &Mode,
+    path: std::path::PathBuf,
 ) -> (Option<DockMarker>, Option<CounterWriterHandle>) {
-    if !matches!(mode, Mode::Serve) {
-        return (None, None);
-    }
     let sender = process.async_handle.sender();
-    let dir = match DataDir::open() {
+    let dir = match DataDir::at(path) {
         Ok(dir) => dir,
         Err(e) => {
             sender.set_data_store_failed(DataStore::Counters, true);
