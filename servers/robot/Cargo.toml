@@ -61,6 +61,7 @@ probe-device-operating-switch-virtual = { path = "../../plugins/devices/switches
 probe-device-brake-virtual = { path = "../../plugins/devices/brakes/probe-device-brake-virtual", optional = true }
 probe-device-contactor-virtual = { path = "../../plugins/devices/contactors/probe-device-contactor-virtual", optional = true }
 probe-device-indicator-virtual = { path = "../../plugins/devices/indicators/probe-device-indicator-virtual", optional = true }
+probe-device-system-panel-virtual = { path = "../../plugins/devices/panels/probe-device-system-panel-virtual", optional = true }
 probe-attachment-lift-virtual = { path = "../../plugins/devices/attachments/probe-attachment-lift-virtual", optional = true }
 probe-attachment-conveyor-virtual = { path = "../../plugins/devices/attachments/probe-attachment-conveyor-virtual", optional = true }
 probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual", optional = true }
@@ -86,6 +87,7 @@ virtual = [
     "dep:probe-device-brake-virtual",
     "dep:probe-device-contactor-virtual",
     "dep:probe-device-indicator-virtual",
+    "dep:probe-device-system-panel-virtual",
     "dep:probe-attachment-lift-virtual",
     "dep:probe-attachment-conveyor-virtual",
     "dep:probe-device-pio-virtual",

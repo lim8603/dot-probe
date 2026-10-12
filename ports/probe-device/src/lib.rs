@@ -36,6 +36,7 @@ pub mod position_feedback;
 pub mod power_state;
 pub mod protective_stop;
 pub mod scanner;
+pub mod system_panel;
 pub mod types;
 pub mod vision;
 
@@ -81,3 +82,4 @@ pub use protective_stop::{
     ProtectiveStopCapability, ProtectiveStopPort, SafetyZone, StubProtectiveStop,
     StubProtectiveStopNone,
 };
+pub use system_panel::{StubSystemPanel, SystemPanelPort};

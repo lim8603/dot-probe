@@ -249,6 +249,8 @@ pub enum DeviceRole {
     Indicator,
     /// The PIO module: the robot's handshake with equipment runs through it.
     Pio,
+    /// The system panel: its reset button resets alarms, or the whole robot when held.
+    SystemPanel,
 }
 
 impl fmt::Display for DeviceRole {
@@ -261,6 +263,7 @@ impl fmt::Display for DeviceRole {
             Self::Brake => "brake",
             Self::Indicator => "indicator",
             Self::Pio => "PIO module",
+            Self::SystemPanel => "system panel",
         })
     }
 }
@@ -545,6 +548,14 @@ fn attach_device(
             );
             process.attach_brake(brake, task).map_err(refused)?;
             Ok(DeviceRole::Brake)
+        }
+        "virtual_system_panel" => {
+            let panel = probe_device_system_panel_virtual::VirtualSystemPanel::new(
+                section.id.clone(),
+                probe_device_system_panel_virtual::PanelButton::default(),
+            );
+            process.attach_system_panel(panel, task).map_err(refused)?;
+            Ok(DeviceRole::SystemPanel)
         }
         "virtual_indicator" => {
             let indicator =
@@ -1283,6 +1294,31 @@ situations = ["forward"]
         assert!(matches!(
             attach("[[devices]]\nid = \"d\"\ntype = \"mystery\"\n", None).unwrap_err(),
             FactoryError::UnknownKind { slot: "device", .. }
+        ));
+    }
+
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_virtual_system_panel_is_fitted_once() {
+        let attach = |devices: &str| {
+            let cfg = model(devices, None);
+            let mut process = spawn(&cfg);
+            attach_devices(&mut process, &cfg).map(|fitted| fitted.roles)
+        };
+        let panel = "[[devices]]
+id = \"panel\"
+type = \"virtual_system_panel\"
+";
+        assert_eq!(attach(panel).unwrap(), vec![DeviceRole::SystemPanel]);
+        assert!(matches!(
+            attach(&format!(
+                "{panel}[[devices]]
+id = \"panel-2\"
+type = \"virtual_system_panel\"
+"
+            ))
+            .unwrap_err(),
+            FactoryError::Attach { .. }
         ));
     }
 

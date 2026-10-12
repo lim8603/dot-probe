@@ -310,6 +310,8 @@ catalog! {
     /// system, so the robot slows for a person to look, and goes on working. It clears
     /// once a write succeeds again. See ADR-091.
     ROBOT_DATA_STORE_FAILED = Warning, System;
+    /// Stale system panel data: a person at the robot cannot reset it.
+    SYSTEM_PANEL_COMM_LOSS = Danger, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

@@ -41,10 +41,103 @@ pub mod items {
         unit: "count",
         source: "os_boot_id",
     };
+
+    /// Time the robot's computer was on, suspend not counted, read off the host's
+    /// clock since boot: a gap while the drive server was down is filled by its next
+    /// sample.
+    pub const PC_ON_S: CounterItem = CounterItem {
+        name: "pc_on_s",
+        unit: "s",
+        source: "host_clock",
+    };
+
+    /// [`PC_ON_S`] as it stood when the current host boot began, so the boot's time
+    /// is that plus the host's clock. Rises with every boot, as a counter must.
+    pub const PC_ON_BOOT_BASE_S: CounterItem = CounterItem {
+        name: "pc_on_boot_base_s",
+        unit: "s",
+        source: "host_clock",
+    };
+
+    /// Time the drive server ran.
+    pub const SERVER_RUN_S: CounterItem = CounterItem {
+        name: "server_run_s",
+        unit: "s",
+        source: "robot_server",
+    };
+
+    /// Time the operating mode was automatic.
+    pub const AUTOMATIC_S: CounterItem = CounterItem {
+        name: "automatic_s",
+        unit: "s",
+        source: "duty_mode",
+    };
+
+    /// Time the robot held a task.
+    pub const TASK_S: CounterItem = CounterItem {
+        name: "task_s",
+        unit: "s",
+        source: "duty_task",
+    };
+
+    /// Distance driven. Its source says how it was measured: with no wheel encoder
+    /// it is the commanded velocity integrated, which a push or a slip is not in.
+    pub const ODOMETER_M: CounterItem = CounterItem {
+        name: "odometer_m",
+        unit: "m",
+        source: "commanded_velocity",
+    };
+
+    /// Times the fault axis went into the E-Stop.
+    pub const ESTOP_ENTRIES: CounterItem = CounterItem {
+        name: "estop_entries",
+        unit: "count",
+        source: "duty_fault",
+    };
+
+    /// Time charge current flowed into the pack: the BMS reported charging and the
+    /// current was above the no-flow threshold, which a charger's contact alone is not.
+    pub const CHARGE_S: CounterItem = CounterItem {
+        name: "charge_s",
+        unit: "s",
+        source: "bms_current",
+    };
+
+    /// Charge that flowed into the pack, integrated frame by frame.
+    pub const CHARGE_AH: CounterItem = CounterItem {
+        name: "charge_ah",
+        unit: "Ah",
+        source: "bms_current",
+    };
+
+    /// Charges begun: a current that stopped for less than a minute is the same one.
+    pub const CHARGES: CounterItem = CounterItem {
+        name: "charges",
+        unit: "count",
+        source: "bms_current",
+    };
+
+    /// Tasks the fleet link carried out to their end. A robot driving without a fleet
+    /// counts none.
+    pub const TASKS_DONE: CounterItem = CounterItem {
+        name: "tasks_done",
+        unit: "count",
+        source: "fleet_link",
+    };
+
+    /// Payload transfers ended well at equipment, either way: a charge is no transfer.
+    pub const TRANSFERS: CounterItem = CounterItem {
+        name: "transfers",
+        unit: "count",
+        source: "port_work",
+    };
 }
 
 /// How often the writer commits a changed book.
 pub const COMMIT_INTERVAL: Duration = Duration::from_mins(1);
+
+/// How often the writer samples what the run counted into the book.
+pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Default)]
 struct Book {
@@ -160,11 +253,18 @@ fn add_to(values: &mut Vec<CounterValue>, item: CounterItem, delta: f64) {
 
 /// Handle to a running counter writer.
 pub struct CounterWriterHandle {
+    book: Arc<CounterBook>,
     stop: tokio::sync::watch::Sender<bool>,
     join: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl CounterWriterHandle {
+    /// The book it commits, for whoever counts an event into it.
+    #[must_use]
+    pub fn book(&self) -> Arc<CounterBook> {
+        Arc::clone(&self.book)
+    }
+
     /// Signals the writer to commit once more and end (non-blocking).
     pub fn stop(&self) {
         self.stop.send_replace(true);
@@ -184,24 +284,34 @@ impl CounterWriterHandle {
 /// Spawns the writer committing `book` to `store` at once, every `interval` while it
 /// changed, and once more when stopped. A failed commit leaves the book changed, so
 /// the next one carries it. `failed` hears how each commit went, `true` for a failure,
-/// so the robot can say its store is failing until a commit succeeds again. Must be
-/// called from within a tokio runtime context.
+/// so the robot can say its store is failing until a commit succeeds again.
+///
+/// `sample` adds what the run counted to the book: called every [`SAMPLE_INTERVAL`]
+/// and before every commit, the last one included, so a stop commits the last
+/// sample. Must be called from within a tokio runtime context.
 #[must_use]
 pub fn spawn(
     store: Arc<dyn MaintenanceStore>,
     book: Arc<CounterBook>,
     interval: Duration,
     failed: impl Fn(bool) + Send + 'static,
+    mut sample: impl FnMut() + Send + 'static,
 ) -> CounterWriterHandle {
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let kept = Arc::clone(&book);
     let join = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut sampler = tokio::time::interval(SAMPLE_INTERVAL);
+        sampler.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let last = tokio::select! {
-                _ = ticker.tick() => false,
-                _ = stopped.wait_for(|s| *s) => true,
+                _ = ticker.tick() => Some(false),
+                _ = sampler.tick() => None,
+                _ = stopped.wait_for(|s| *s) => Some(true),
             };
+            sample();
+            let Some(last) = last else { continue };
             if let Some(ok) = commit(store.as_ref(), &book).await {
                 failed(!ok);
             }
@@ -211,6 +321,7 @@ pub fn spawn(
         }
     });
     CounterWriterHandle {
+        book: kept,
         stop,
         join: Some(join),
     }
@@ -296,7 +407,13 @@ mod tests {
             },
             3.0,
         );
-        let writer = spawn(store.clone(), book.clone(), Duration::from_hours(1), |_| {});
+        let writer = spawn(
+            store.clone(),
+            book.clone(),
+            Duration::from_hours(1),
+            |_| {},
+            || {},
+        );
         tokio::task::yield_now().await;
         for _ in 0..100 {
             if !store

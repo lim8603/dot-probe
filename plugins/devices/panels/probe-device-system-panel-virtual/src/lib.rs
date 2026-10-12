@@ -1,0 +1,144 @@
+//! `VirtualSystemPanel` — behavioural virtual [`SystemPanelPort`].
+//!
+//! Models the robot's system panel with a reset button that a [`PanelButton`] presses
+//! and releases from outside the device thread: a test, or a simulation acting for the
+//! person at the robot. A virtual robot with it runs the real reset handling, timed by
+//! the runtime.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use probe_device::{
+    Connectable, DeviceDriver, DeviceError, DeviceInfo, SensorHealth, SensorStatus, SystemPanelPort,
+};
+
+/// The reset button of a [`VirtualSystemPanel`], held outside its device thread.
+#[derive(Debug, Clone, Default)]
+pub struct PanelButton(Arc<AtomicBool>);
+
+impl PanelButton {
+    /// Holds the button down.
+    pub fn press(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Lets the button go.
+    pub fn release(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Behavioural virtual system panel.
+#[derive(Debug)]
+pub struct VirtualSystemPanel {
+    id: String,
+    button: PanelButton,
+    /// The button as the last cycle read it; `None` before the first read.
+    read: Option<bool>,
+    connected: bool,
+}
+
+impl VirtualSystemPanel {
+    /// A panel whose reset button is `button`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, button: PanelButton) -> Self {
+        Self {
+            id: id.into(),
+            button,
+            read: None,
+            connected: false,
+        }
+    }
+}
+
+impl DeviceInfo for VirtualSystemPanel {
+    fn device_id(&self) -> &str {
+        &self.id
+    }
+    fn update_rate_hz(&self) -> f64 {
+        20.0
+    }
+    fn health(&self) -> SensorHealth {
+        SensorHealth {
+            status: if self.connected {
+                SensorStatus::Ok
+            } else {
+                SensorStatus::Error
+            },
+            last_update_ms: 0,
+            error_count: 0,
+        }
+    }
+}
+
+impl DeviceDriver for VirtualSystemPanel {
+    fn read(&mut self) -> Result<(), DeviceError> {
+        if !self.connected {
+            return Err(DeviceError::NotConnected);
+        }
+        self.read = Some(self.button.0.load(Ordering::Acquire));
+        Ok(())
+    }
+
+    fn write(&mut self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+impl Connectable for VirtualSystemPanel {
+    fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.connected = true;
+        Ok(())
+    }
+    fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.connected = false;
+        Ok(())
+    }
+    fn is_connected(&self) -> bool {
+        self.connected
+    }
+    fn reset(&mut self) -> Result<(), DeviceError> {
+        self.connected = false;
+        self.read = None;
+        Ok(())
+    }
+}
+
+impl SystemPanelPort for VirtualSystemPanel {
+    fn reset_pressed(&self) -> Option<bool> {
+        self.read
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_button_reads_as_the_last_cycle_saw_it() {
+        let button = PanelButton::default();
+        let mut panel = VirtualSystemPanel::new("panel-v", button.clone());
+        panel.connect(Duration::from_millis(1)).unwrap();
+        assert_eq!(panel.reset_pressed(), None, "nothing read yet");
+        panel.read().unwrap();
+        assert_eq!(panel.reset_pressed(), Some(false));
+        button.press();
+        assert_eq!(panel.reset_pressed(), Some(false), "until the next read");
+        panel.read().unwrap();
+        assert_eq!(panel.reset_pressed(), Some(true));
+        button.release();
+        panel.read().unwrap();
+        assert_eq!(panel.reset_pressed(), Some(false));
+    }
+
+    #[test]
+    fn a_reset_panel_is_read_again() {
+        let mut panel = VirtualSystemPanel::new("panel-v", PanelButton::default());
+        panel.connect(Duration::from_millis(1)).unwrap();
+        panel.read().unwrap();
+        panel.reset().unwrap();
+        assert_eq!(panel.reset_pressed(), None);
+        assert_eq!(panel.read().unwrap_err(), DeviceError::NotConnected);
+    }
+}

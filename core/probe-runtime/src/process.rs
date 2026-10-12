@@ -48,6 +48,8 @@ pub struct RobotProcessConfig {
     /// Whether `Initialize` waits for the first pose. Default: it waits, for as long
     /// as the localization says.
     pub initial_pose: InitialPose,
+    /// How the system panel's reset button is read.
+    pub system_reset: crate::control_thread::SystemResetConfig,
 }
 
 impl RobotProcessConfig {
@@ -61,7 +63,16 @@ impl RobotProcessConfig {
             async_bridge: AsyncBridgeConfig::default(),
             supervisor: SupervisorConfig::default(),
             initial_pose: InitialPose::Wait { timeout: None },
+            system_reset: crate::control_thread::SystemResetConfig::default(),
         }
+    }
+
+    /// How the system panel's reset button is read
+    /// ([`RobotProcess::attach_system_panel`]).
+    #[must_use]
+    pub fn with_system_reset(mut self, config: crate::control_thread::SystemResetConfig) -> Self {
+        self.system_reset = config;
+        self
     }
 
     /// How `Initialize` treats the search for the first pose.
@@ -170,6 +181,9 @@ pub struct RobotProcess {
     /// The battery end of the safety feeds, waiting for a BMS device; present only
     /// when the process was configured to take the battery from one.
     battery_feed: Option<BatteryFeed>,
+    /// The pack current, in A, a charge must exceed to count: the charge-progress
+    /// monitor's no-flow threshold, so both agree on when current flows.
+    charge_flow_a: f32,
     /// The contactor end, waiting for a contactor device.
     contactor_feed: Option<ContactorFeed>,
     /// How each device named here starts up, set before it is attached.
@@ -213,6 +227,7 @@ impl RobotProcess {
         let device_manager = DeviceManager::with_shutdown(shutdown.clone());
 
         // 1. Safety thread
+        let charge_flow_a = config.safety.charge_progress.no_current_threshold_a;
         let mut safety_handle = crate::safety_thread::spawn(config.safety, shutdown.clone());
         #[expect(
             clippy::expect_used,
@@ -240,6 +255,7 @@ impl RobotProcess {
             interval_ms: config.control_interval_ms,
             robot_config: config.robot,
             initial_pose: config.initial_pose,
+            system_reset: config.system_reset,
         };
         let mut control_handle = crate::control_thread::spawn(
             control_config,
@@ -286,6 +302,7 @@ impl RobotProcess {
             maintenance_handle: None,
             real_time,
             battery_feed,
+            charge_flow_a,
             contactor_feed,
             device_boot: std::collections::HashMap::new(),
             field_feed,
@@ -301,7 +318,7 @@ impl RobotProcess {
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when the process was not configured with
     /// [`RobotProcessConfig::with_battery_from_device`], a BMS is already attached,
-    /// or the safety thread watches as many devices as it can.
+    /// or the safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_bms<D>(
         &mut self,
         driver: D,
@@ -339,8 +356,16 @@ impl RobotProcess {
         let mut feed = self.battery_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("the battery is simulated or a BMS is already attached".into())
         })?;
+        let tally = std::sync::Arc::clone(&self.async_handle.tally);
+        let mut meter = crate::tally::ChargeMeter::new(self.charge_flow_a);
         Ok(move |bms: &mut D| {
             if let Some(frame) = bms.latest_telemetry() {
+                meter.frame(
+                    &tally,
+                    frame.timestamp_ms,
+                    frame.charge_state == probe_device::bms::ChargeState::Charging,
+                    frame.pack_current_a,
+                );
                 feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
             }
         })
@@ -353,7 +378,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached or
-    /// the safety thread watches as many devices as it can.
+    /// the safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_contactor<D>(
         &mut self,
         driver: D,
@@ -375,7 +400,7 @@ impl RobotProcess {
     /// work for slave `index`, to pass to [`attach_fieldbus`](Self::attach_fieldbus).
     ///
     /// # Errors
-    /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached.
+    /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached, or once `Initialize` was sent.
     pub fn bus_contactor<S>(&mut self, index: usize, slave: S) -> Result<SlaveBinding, RuntimeError>
     where
         S: BusSlave + ContactorPort + Send + 'static,
@@ -399,7 +424,7 @@ impl RobotProcess {
     fn contactor_publisher<D: ContactorPort>(
         &mut self,
     ) -> Result<impl FnMut(&mut D) + Send + Sync + 'static, RuntimeError> {
-        let inputs = self.safety_inputs()?;
+        let inputs = self.assembling()?;
         let shutdown = self.shutdown.clone();
         let mut feed = self.contactor_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a contactor controller is already attached".into())
@@ -507,7 +532,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a brake controller is already attached or the
-    /// safety thread watches as many devices as it can.
+    /// safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_brake<D>(
         &mut self,
         driver: D,
@@ -554,7 +579,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when the safety thread watches as many devices as it
-    /// can.
+    /// can, or once `Initialize` was sent.
     pub fn attach_indicator<D>(
         &mut self,
         driver: D,
@@ -626,7 +651,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when an operating switch is already attached or the
-    /// safety thread watches as many devices as it can.
+    /// safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_operating_switch<D>(
         &mut self,
         driver: D,
@@ -637,6 +662,36 @@ impl RobotProcess {
     {
         let publish = self.switch_publisher()?;
         self.attach_device(driver, config, publish, codes::OPERATING_SWITCH_COMM_LOSS)
+    }
+
+    /// Runs the system panel on its own thread: the control loop reads its reset button
+    /// every tick, times the press and acts on release. The safety thread raises
+    /// `SYSTEM_PANEL_COMM_LOSS` when the panel stays silent for [`DEVICE_STALE_MS`].
+    /// Returns the device's index in the device manager. See ADR-090.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when a system panel is already attached or the
+    /// safety thread watches as many devices as it can, or once `Initialize` was sent.
+    pub fn attach_system_panel<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + probe_device::SystemPanelPort + Send + 'static,
+    {
+        let inputs = self.safety_inputs()?;
+        if !inputs.fit_panel() {
+            return Err(RuntimeError::DeviceFeed(
+                "a system panel is already attached".into(),
+            ));
+        }
+        self.attach_device(
+            driver,
+            config,
+            move |panel: &mut D| inputs.store_reset_button(panel.reset_pressed()),
+            codes::SYSTEM_PANEL_COMM_LOSS,
+        )
     }
 
     /// An operating switch on a fieldbus (an input module reading its contacts):
@@ -684,7 +739,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when two bindings name the same slave or the
-    /// safety thread cannot watch every slave.
+    /// safety thread cannot watch every slave, or once `Initialize` was sent.
     pub fn attach_fieldbus<F>(
         &mut self,
         bus: F,
@@ -736,6 +791,8 @@ impl RobotProcess {
         D: Connectable + Send + 'static,
         P: FnMut(&mut D) + Send + 'static,
     {
+        // Refused before its thread starts, which nothing would then watch.
+        self.assembling()?;
         let name = config.device_id.clone();
         let boot = self.device_boot(&name, Some(driver.first_answer_deadline()));
         let index = self.device_manager.add_publishing(driver, config, publish);
@@ -788,7 +845,7 @@ impl RobotProcess {
         code: probe_robot::AlarmCode,
         (first_answer, rail): (std::time::Duration, PowerRail),
     ) -> Result<(), RuntimeError> {
-        if self.safety_inputs()?.watch_device(WatchedDevice {
+        if self.assembling()?.watch_device(WatchedDevice {
             name,
             code,
             heartbeat,
@@ -815,6 +872,20 @@ impl RobotProcess {
         Ok(crate::contactor_binding::ChargeContactor::new(
             self.safety_inputs()?,
         ))
+    }
+
+    /// The safety inputs while devices may still be attached: a device watched or a
+    /// contactor fitted after `Initialize` would change what start-up was judged on.
+    fn assembling(
+        &self,
+    ) -> Result<std::sync::Arc<crate::safety_thread::SafetyInputs>, RuntimeError> {
+        let inputs = self.safety_inputs()?;
+        if inputs.is_assembled() {
+            return Err(RuntimeError::DeviceFeed(
+                "devices are attached before Initialize is sent".into(),
+            ));
+        }
+        Ok(inputs)
     }
 
     fn safety_inputs(
@@ -972,10 +1043,19 @@ impl RobotProcess {
 
     /// Send a command to the control thread (async).
     ///
+    /// `Initialize` also ends the assembly: every device is attached before it, and
+    /// attaching one after it is refused. The safety thread's start-up check then
+    /// knows the robot's whole set of devices, a missing contactor included.
+    ///
     /// # Errors
     /// Returns [`RuntimeError::ChannelClosed`] if the async→sync command
     /// channel has been closed (e.g., after shutdown).
     pub async fn send_command(&self, cmd: ControlCommand) -> Result<(), RuntimeError> {
+        if matches!(cmd, ControlCommand::Initialize)
+            && let Some(safety) = &self.safety_handle
+        {
+            safety.inputs.close_assembly();
+        }
         self.async_handle
             .send(cmd)
             .await
@@ -1486,6 +1566,8 @@ mod tests {
         silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
         connected: bool,
         at_ms: u64,
+        /// Reports charging at 10 A.
+        charging: bool,
     }
 
     impl TestBms {
@@ -1508,6 +1590,7 @@ mod tests {
                     silent: silent.clone(),
                     connected: false,
                     at_ms: 0,
+                    charging: false,
                 },
                 soc,
                 silent,
@@ -1543,6 +1626,10 @@ mod tests {
             {
                 frame.soc_reported =
                     self.soc_percent.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+            }
+            if self.charging {
+                frame.charge_state = probe_device::bms::ChargeState::Charging;
+                frame.pack_current_a = -10.0;
             }
             self.inner.set_telemetry(frame);
             Ok(())
@@ -1627,6 +1714,203 @@ mod tests {
         false
     }
 
+    use probe_robot::runtime::RuntimeEvent;
+
+    /// A system panel whose reset button the test holds and lets go.
+    struct TestPanel {
+        inner: probe_device::StubSystemPanel,
+        pressed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        connected: bool,
+    }
+
+    impl DeviceInfo for TestPanel {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestPanel {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            self.inner.set_pressed(Some(
+                self.pressed.load(std::sync::atomic::Ordering::Relaxed),
+            ));
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestPanel {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::SystemPanelPort for TestPanel {
+        fn reset_pressed(&self) -> Option<bool> {
+            probe_device::SystemPanelPort::reset_pressed(&self.inner)
+        }
+    }
+
+    /// A process with a panel whose long press is 300 ms; `agent` says an agent starts
+    /// the server again. Returns the process, the button and the event receiver.
+    async fn with_panel(
+        agent: bool,
+    ) -> (
+        RobotProcess,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        tokio::sync::broadcast::Receiver<RuntimeEvent>,
+    ) {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_system_reset(crate::SystemResetConfig {
+                long_press_ms: 300,
+                agent,
+            }),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let pressed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        process
+            .attach_system_panel(
+                TestPanel {
+                    inner: probe_device::StubSystemPanel::new("panel", None),
+                    pressed: pressed.clone(),
+                    connected: false,
+                },
+                DeviceTaskConfig {
+                    device_id: "panel".into(),
+                    ..bms_task()
+                },
+            )
+            .unwrap();
+        let events = process.async_handle.subscribe_events();
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        assert!(duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle).await);
+        (process, pressed, events)
+    }
+
+    /// Holds the button for `ms`, then lets it go.
+    async fn press(button: &std::sync::atomic::AtomicBool, ms: u64) {
+        button.store(true, std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        button.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The next system-reset event within two seconds.
+    async fn system_reset_event(
+        events: &mut tokio::sync::broadcast::Receiver<RuntimeEvent>,
+    ) -> Option<RuntimeEvent> {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                match events.recv().await {
+                    Ok(
+                        event @ (RuntimeEvent::SystemResetRequested
+                        | RuntimeEvent::SystemResetRefused { .. }),
+                    ) => return event,
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+        })
+        .await
+        .ok()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_short_press_of_the_reset_button_resets_the_alarms() {
+        let (process, button, _events) = with_panel(true).await;
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(
+            duty_until(&process, |d| d.fault
+                == probe_robot::RobotFaultState::EmergencyStop)
+            .await
+        );
+        press(&button, 60).await;
+        assert!(duty_until(&process, |d| d.fault == probe_robot::RobotFaultState::None).await);
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_long_press_resets_a_robot_that_needs_recovery_and_not_one_at_work_in_automatic() {
+        use probe_robot::system_reset::SystemResetRefusal;
+
+        let (process, button, mut events) = with_panel(true).await;
+        press(&button, 500).await;
+        assert!(matches!(
+            system_reset_event(&mut events).await,
+            Some(RuntimeEvent::SystemResetRefused {
+                reason: SystemResetRefusal::AutomaticWithNothingToRecover
+            })
+        ));
+
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(
+            duty_until(&process, |d| d.fault
+                == probe_robot::RobotFaultState::EmergencyStop)
+            .await
+        );
+        press(&button, 500).await;
+        assert!(matches!(
+            system_reset_event(&mut events).await,
+            Some(RuntimeEvent::SystemResetRequested)
+        ));
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().fault,
+            probe_robot::RobotFaultState::EmergencyStop,
+            "a long press is no alarm reset"
+        );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_robot_no_agent_would_start_again_refuses_a_system_reset() {
+        use probe_robot::system_reset::SystemResetRefusal;
+
+        let (process, button, mut events) = with_panel(false).await;
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        press(&button, 500).await;
+        assert!(matches!(
+            system_reset_event(&mut events).await,
+            Some(RuntimeEvent::SystemResetRefused {
+                reason: SystemResetRefusal::NoAgent
+            })
+        ));
+        process.shutdown().await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn start_up_ends_once_every_device_has_answered() {
         let mut process = RobotProcess::spawn(
@@ -1645,6 +1929,54 @@ mod tests {
                 && d.fault == probe_robot::RobotFaultState::None)
             .await
         );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_charging_bms_adds_its_charge_to_the_tally_and_an_idle_one_does_not() {
+        for charging in [false, true] {
+            let mut process = RobotProcess::spawn(
+                test_process_config().with_battery_from_device(),
+                Box::new(StubLocalization::new(Pose::ORIGIN)),
+                Box::new(StubNavigation::new()),
+                Box::new(StubPerception::new()),
+            );
+            let (mut bms, _soc, _silent) = TestBms::new();
+            bms.charging = charging;
+            process.attach_bms(bms, bms_task()).unwrap();
+            let tally = std::sync::Arc::clone(&process.async_handle.tally);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            process.shutdown().await.unwrap();
+            if charging {
+                assert_eq!(tally.charges(), 1);
+                assert!(tally.charge_s() > 0.0 && tally.charge_ah() > 0.0);
+            } else {
+                assert_eq!(tally.charges(), 0);
+                assert!(tally.charge_ah().abs() < f64::EPSILON);
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_device_attached_after_initialize_is_refused_before_its_thread_starts() {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let refused = process
+            .attach_bms(TestBms::new().0, bms_task())
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("before Initialize"),
+            "{refused}"
+        );
+        assert!(process.device_manager().device_states().is_empty());
         process.shutdown().await.unwrap();
     }
 
@@ -2439,13 +2771,15 @@ mod tests {
         assert_eq!(state.load(Relaxed), ENGAGED);
         assert!(process.async_handle.motion_rx.borrow().speed < 1e-9);
 
-        // The cause is gone and a person resets: it drives again on a released brake.
+        // The cause is gone and a person resets: once the first safety cycle after
+        // the reset has lowered the stop, it drives again on a released brake.
         breach.estop.store(false, Relaxed);
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         process
             .send_command(ControlCommand::ClearEmergencyStop { through: None })
             .await
             .unwrap();
+        assert!(duty_until(&process, |d| d.fault == probe_robot::RobotFaultState::None).await);
         process
             .send_command(ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
@@ -3262,6 +3596,41 @@ mod tests {
                 .is_err(),
             "two slaves at one position"
         );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_tally_holds_the_distance_driven_and_counts_an_estop_once_per_entry() {
+        let process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let tally = std::sync::Arc::clone(&process.async_handle.tally);
+        start_driving(&process).await;
+        assert!(speed_until(&process, |v| v > 1.0).await, "drives");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        for _ in 0..2 {
+            process
+                .send_command(ControlCommand::EmergencyStop)
+                .await
+                .unwrap();
+            assert!(
+                duty_until(&process, |d| d.fault
+                    == probe_robot::RobotFaultState::EmergencyStop)
+                .await
+            );
+        }
+        assert!(speed_until(&process, |v| v < 1e-9).await, "stands");
+        let driven = process.async_handle.motion_rx.borrow().pose.x;
+        assert!(driven > 0.3, "drove {driven} m");
+        assert!(
+            (tally.odometer_m() - driven).abs() < 0.01,
+            "odometer {} m against {driven} m along a straight line",
+            tally.odometer_m()
+        );
+        assert_eq!(tally.estop_entries(), 1, "a second E-Stop while in one");
         process.shutdown().await.unwrap();
     }
 

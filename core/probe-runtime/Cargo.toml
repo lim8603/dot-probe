@@ -29,8 +29,13 @@ serde = { workspace = true }
 toml = "0.8"
 uuid = { version = "1", features = ["v4", "serde"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"
+
+# The host's time since boot, suspend not counted (`host_clock`); the version the
+# workspace already pulls in, so the graph holds one copy.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_WindowsProgramming"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }

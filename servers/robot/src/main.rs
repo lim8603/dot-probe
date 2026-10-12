@@ -51,12 +51,15 @@ use probe_runtime::{
 };
 
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
-use probe_robot_server::counters::{self, COMMIT_INTERVAL, CounterWriterHandle, items};
+use probe_robot_server::counters::{
+    self, COMMIT_INTERVAL, CounterBook, CounterWriterHandle, items,
+};
 use probe_robot_server::data_dir::{self, DataDir};
 use probe_robot_server::dock_marker::DockMarker;
 use probe_robot_server::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use probe_robot_server::fleet_link::{Identity, Link};
 use probe_robot_server::host_memory::HostMemory;
+use probe_robot_server::sampler::{Sampler, Sources};
 use probe_robot_server::{factory, lifetime, log_queue, tick_report};
 
 /// Embedded default model — also the parse fixture for the factory tests.
@@ -80,6 +83,27 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 /// process under its restart option and counts the death toward a crash loop, and not
 /// 1, a start that failed. 70 is `EX_SOFTWARE`, an internal software error.
 const RUNTIME_STOPPED_EXIT: i32 = 70;
+
+/// The exit code when a person asked for a system reset at the robot: the agent starts
+/// the process again whatever its restart option, so the start-up check runs from the
+/// beginning, and does not count it toward a crash loop. 75 is `EX_TEMPFAIL`, a failure
+/// to try again. See ADR-090 and ADR-048.
+const SYSTEM_RESET_EXIT: i32 = 75;
+
+/// The variable in which the agent names the exit codes it starts the process again on.
+const RESPAWN_EXIT_CODES_ENV: &str = "PROBE_RESPAWN_EXIT_CODES";
+
+/// A person asked for a system reset; the process has shut down for it.
+#[derive(Debug)]
+struct SystemReset;
+
+impl std::fmt::Display for SystemReset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a system reset was asked for at the robot")
+    }
+}
+
+impl std::error::Error for SystemReset {}
 
 /// The runtime stopped without a stop request.
 #[derive(Debug)]
@@ -113,6 +137,8 @@ async fn main() {
         eprintln!("[robot-server] fatal: {e}");
         std::process::exit(if e.is::<RuntimeStopped>() {
             RUNTIME_STOPPED_EXIT
+        } else if e.is::<SystemReset>() {
+            SYSTEM_RESET_EXIT
         } else {
             1
         });
@@ -219,14 +245,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let realtime = probe_runtime::realtime::prepare(&config.realtime)?;
     tracing::info!("realtime: {realtime}");
 
-    // Read before any thread starts, so a bad address fails the start cleanly.
-    let peer = match mode {
-        Mode::Serve => Some(peer_addr()?),
-        Mode::Demo | Mode::PortDemo { .. } => None,
-    };
-    let fleet = match mode {
-        Mode::Serve => fleet_from_env()?,
-        Mode::Demo | Mode::PortDemo { .. } => None,
+    // Read before any thread starts, so a bad address or data directory fails the
+    // start cleanly. The demos keep nothing.
+    let (peer, fleet, data_path) = match mode {
+        Mode::Serve => (
+            Some(peer_addr()?),
+            fleet_from_env()?,
+            Some(data_dir::configured()?),
+        ),
+        Mode::Demo | Mode::PortDemo { .. } => (None, None, None),
     };
     let step_json = match &mode {
         Mode::PortDemo { step, .. } => Some(std::fs::read_to_string(step)?),
@@ -288,7 +315,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     // ── 5b. The data directory: lifetime counters and the dock marker ──
-    let (dock_marker, counter_writer) = keep_lifetime(&mut process, &mode).await;
+    let (dock_marker, counter_writer) = keep_lifetime(&mut process, data_path).await;
+    let counters = counter_writer.as_ref().map(CounterWriterHandle::book);
 
     let charge = charge_contactor(&process, &fitted.roles);
     let fleet = fleet.map(|(robot_id, brokers)| {
@@ -299,7 +327,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             alarm_table.clone(),
             (pio, charge),
             docking,
-            dock_marker,
+            (dock_marker, counters),
         )
     });
     match peer {
@@ -336,19 +364,20 @@ async fn serve_counted(
     served
 }
 
-/// When serving, opens the data directory, counts this start in the lifetime counters
-/// and starts their writer; returns the dock marker and the writer, each `None` when
-/// it cannot be kept. Neither a missing directory nor a store that cannot be opened
-/// stops the robot: it runs without what they keep. The demos keep nothing.
+/// Opens the data directory at `path`, counts this start in the lifetime counters and
+/// starts their writer; returns the dock marker and the writer, each `None` when it
+/// cannot be kept, and both without a `path`, as in the demos. Neither a directory
+/// that cannot be created nor a store that cannot be opened stops the robot: it runs
+/// without what they keep.
 async fn keep_lifetime(
     process: &mut RobotProcess,
-    mode: &Mode,
+    path: Option<std::path::PathBuf>,
 ) -> (Option<DockMarker>, Option<CounterWriterHandle>) {
-    if !matches!(mode, Mode::Serve) {
+    let Some(path) = path else {
         return (None, None);
-    }
+    };
     let sender = process.async_handle.sender();
-    let dir = match DataDir::open() {
+    let dir = match DataDir::at(path) {
         Ok(dir) => dir,
         Err(e) => {
             sender.set_data_store_failed(DataStore::Counters, true);
@@ -376,11 +405,17 @@ async fn keep_lifetime(
                 lifetime.book.value(items::SERVER_STARTS),
                 lifetime.book.value(items::OS_BOOTS)
             );
+            let sources = Sources {
+                duty: process.async_handle.duty_rx.clone(),
+                tally: std::sync::Arc::clone(&process.async_handle.tally),
+            };
+            let mut sampler = Sampler::new(std::sync::Arc::clone(&lifetime.book), sources.read());
             let writer = counters::spawn(
                 std::sync::Arc::new(lifetime.store.clone()),
                 lifetime.book,
                 COMMIT_INTERVAL,
                 move |failed| sender.set_data_store_failed(DataStore::Counters, failed),
+                move || sampler.sample(sources.read()),
             );
             process.attach_maintenance(Box::new(lifetime.store), MaintenanceConfig::default());
             Some(writer)
@@ -417,12 +452,15 @@ struct FleetStart {
     senses_load: bool,
     /// How the robot works at equipment, when it has a PIO module.
     port: Option<PortTools>,
+    /// The lifetime counters, when the robot keeps them.
+    counters: Option<std::sync::Arc<CounterBook>>,
 }
 
 impl FleetStart {
     /// The link of the robot `config` builds, `fleet` naming its id and brokers,
     /// for this `boot`; `pio` is its PIO module, if it has one; `dock_marker` keeps
-    /// its docking across a stop, when it has a data directory.
+    /// its docking across a stop and `counters` count its tasks and transfers, when it
+    /// has a data directory.
     fn new(
         config: &ModelConfig,
         (robot_id, brokers): (uuid::Uuid, Brokers),
@@ -433,7 +471,7 @@ impl FleetStart {
             Option<probe_runtime::ChargeContactor>,
         ),
         docking: probe_robot_server::port_work::DockingModel,
-        dock_marker: Option<DockMarker>,
+        (dock_marker, counters): (Option<DockMarker>, Option<std::sync::Arc<CounterBook>>),
     ) -> Self {
         let table = alarm_table.clone();
         Self {
@@ -462,6 +500,7 @@ impl FleetStart {
                 alarm_table: table,
                 dock_marker,
             }),
+            counters,
         }
     }
 }
@@ -561,9 +600,57 @@ fn spawn_robot(
     if factory::takes_battery_from_device(config) {
         process_config = process_config.with_battery_from_device();
     }
-    process_config = process_config.with_start_warning(start_warning);
+    process_config = process_config
+        .with_start_warning(start_warning)
+        .with_system_reset(probe_runtime::SystemResetConfig {
+            long_press_ms: config.long_press_ms()?,
+            agent: agent_respawns_on(
+                std::env::var(RESPAWN_EXIT_CODES_ENV).ok().as_deref(),
+                SYSTEM_RESET_EXIT,
+            ),
+        });
     let process = RobotProcess::spawn(process_config, localization, navigation, perception);
     Ok((process, alarm_table))
+}
+
+/// Whether the agent's list of exit codes it starts the process again on (comma
+/// separated, as `PROBE_RESPAWN_EXIT_CODES` gives it) holds `code`. Without the list no
+/// agent will.
+fn agent_respawns_on(codes: Option<&str>, code: i32) -> bool {
+    codes.is_some_and(|codes| {
+        codes
+            .split(',')
+            .any(|c| c.trim().parse::<i32>() == Ok(code))
+    })
+}
+
+/// Ends the run for a system reset when the robot takes one, and logs one it refused.
+fn watch_system_reset(
+    mut events: tokio::sync::broadcast::Receiver<probe_robot::runtime::RuntimeEvent>,
+    shutdown: ShutdownRequest,
+    asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use probe_robot::runtime::RuntimeEvent;
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(RuntimeEvent::SystemResetRequested) => {
+                    // A stop already under way, such as the agent's for an update,
+                    // keeps its own meaning: the process must not come back against it.
+                    if shutdown.request(None) {
+                        tracing::warn!("robot: system reset asked for at the robot — restarting");
+                        asked.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    return;
+                }
+                Ok(RuntimeEvent::SystemResetRefused { reason }) => {
+                    tracing::warn!("robot: system reset refused: {}", reason.name());
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
 }
 
 /// Opens the agent's lower axis, initializes the robot, starts its fleet link when
@@ -606,6 +693,12 @@ async fn serve(
     );
     drop(spawn_lower_axis(peer, robot, shutdown.clone(), host)?);
     spawn_os_signal(shutdown.clone());
+    let system_reset = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    watch_system_reset(
+        process.async_handle.subscribe_events(),
+        shutdown.clone(),
+        system_reset.clone(),
+    );
     let tick_report = tick_report::path_from_env().map(|path| {
         let threads = process.tick_stats();
         let task = tick_report::spawn(path.clone(), threads.clone());
@@ -625,6 +718,7 @@ async fn serve(
                 .map(probe_runtime::AttachmentRuntimeHandle::ends),
             senses_load: fleet.senses_load,
             port: fleet.port,
+            counters: fleet.counters,
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",
@@ -666,6 +760,9 @@ async fn serve(
         }
     }
     tracing::info!("stopped cleanly");
+    if system_reset.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(SystemReset.into());
+    }
     Ok(())
 }
 
@@ -813,5 +910,66 @@ async fn os_stop_signal() {
         _ = tokio::signal::ctrl_c() => {}
         _ = brk.recv() => {}
         _ = close.recv() => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use probe_robot::runtime::RuntimeEvent;
+    use probe_robot::system_reset::SystemResetRefusal;
+
+    #[test]
+    fn the_agent_respawns_only_on_the_codes_it_names() {
+        assert!(agent_respawns_on(Some("70, 75"), SYSTEM_RESET_EXIT));
+        assert!(!agent_respawns_on(Some("70"), SYSTEM_RESET_EXIT));
+        assert!(!agent_respawns_on(Some(""), SYSTEM_RESET_EXIT));
+        assert!(!agent_respawns_on(None, SYSTEM_RESET_EXIT), "no agent");
+    }
+
+    fn watched(
+        already_stopping: bool,
+    ) -> (
+        tokio::sync::broadcast::Sender<RuntimeEvent>,
+        ShutdownRequest,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        let shutdown = ShutdownRequest::default();
+        if already_stopping {
+            assert!(shutdown.request(None));
+        }
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        watch_system_reset(rx, shutdown.clone(), asked.clone());
+        (tx, shutdown, asked)
+    }
+
+    #[tokio::test]
+    async fn a_system_reset_the_robot_takes_ends_the_run_for_a_restart() {
+        let (tx, shutdown, asked) = watched(false);
+        tx.send(RuntimeEvent::SystemResetRefused {
+            reason: SystemResetRefusal::Moving,
+        })
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!shutdown.is_requested(), "a refusal ends nothing");
+
+        tx.send(RuntimeEvent::SystemResetRequested).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), shutdown.requested())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(asked.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn a_stop_already_under_way_keeps_its_own_ending() {
+        let (tx, _shutdown, asked) = watched(true);
+        tx.send(RuntimeEvent::SystemResetRequested).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !asked.load(std::sync::atomic::Ordering::Acquire),
+            "the process must not come back against the agent's stop"
+        );
     }
 }

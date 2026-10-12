@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::joystick_thread::SharedJoystickState;
 use crate::safety_thread::BootVerdict;
 use crate::thread::{HealthReader, Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
+use probe_robot::system_reset::{ResetButton, ResetPress};
 
 // ── Latest-value channel ────────────────────────────────────────────────
 
@@ -198,6 +199,8 @@ pub struct ControlLink {
     /// made good on the next read.
     pub alarms: WatchReceiver<ActiveAlarms>,
     pub duty: WatchReceiver<DutySample>,
+    /// What the loop counts for the lifetime counters.
+    pub tally: std::sync::Arc<crate::tally::Tally>,
     retired: rtrb::Consumer<Vec<Waypoint>>,
 }
 
@@ -215,6 +218,7 @@ pub(crate) struct LoopEnds {
     pub(crate) motion: WatchSender<MotionSample>,
     pub(crate) alarms: WatchSender<ActiveAlarms>,
     pub(crate) duty: WatchSender<DutySample>,
+    pub(crate) tally: std::sync::Arc<crate::tally::Tally>,
     pub(crate) retire: rtrb::Producer<Vec<Waypoint>>,
 }
 
@@ -226,6 +230,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
     let (alarms_tx, alarms_rx) = watch_channel();
     let (duty_tx, duty_rx) = watch_channel();
     let (retire_tx, retire_rx) = rtrb::RingBuffer::new(RETIRE_QUEUE_CAPACITY);
+    let tally = std::sync::Arc::new(crate::tally::Tally::default());
     (
         ControlLink {
             commands: CommandSender(cmd_tx),
@@ -233,6 +238,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             motion: motion_rx,
             alarms: alarms_rx,
             duty: duty_rx,
+            tally: std::sync::Arc::clone(&tally),
             retired: retire_rx,
         },
         LoopEnds {
@@ -241,6 +247,7 @@ pub(crate) fn control_link() -> (ControlLink, LoopEnds) {
             motion: motion_tx,
             alarms: alarms_tx,
             duty: duty_tx,
+            tally,
             retire: retire_tx,
         },
     )
@@ -257,6 +264,27 @@ pub struct ControlThreadConfig {
     pub robot_config: RobotRuntimeConfig,
     /// Whether `Initialize` waits for the first pose.
     pub initial_pose: InitialPose,
+    /// How the system panel's reset button is read.
+    pub system_reset: SystemResetConfig,
+}
+
+/// How the system panel's reset button is read. See ADR-090.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemResetConfig {
+    /// A press held this long or longer asks for a system reset, in ms.
+    pub long_press_ms: u64,
+    /// An agent starts the drive server again on the system-reset exit code. Without
+    /// one a system reset is refused: the server would stay off.
+    pub agent: bool,
+}
+
+impl Default for SystemResetConfig {
+    fn default() -> Self {
+        Self {
+            long_press_ms: 10_000,
+            agent: false,
+        }
+    }
 }
 
 /// How `Initialize` treats the search for the first pose (ADR-011).
@@ -550,15 +578,19 @@ fn control_loop(
     pose_timeout_ms: Option<u64>,
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
+    let mut reset_button = ResetButton::new(config.system_reset.long_press_ms);
+    let agent = config.system_reset.agent;
     let mut runtime = RobotRuntime::new(config.robot_config);
 
     tracing::info!("ControlThread started (interval={}ms)", config.interval_ms);
 
     let mut last_tick = std::time::Instant::now();
+    let epoch = last_tick;
     // Safety cycles that sampled before the last E-Stop clear this loop made
     // still carry that E-Stop; they must not latch it again.
     let mut clears_seen = safety_inputs.estop_clears();
     let mut dropped_events = 0_u64;
+    let mut last_fault = RobotFaultState::None;
     let mut pose = PoseWatch::default();
     // Once `Initialize` asked: the time start-up has waited for the first pose.
     let mut awaiting_start: Option<u64> = None;
@@ -601,6 +633,13 @@ fn control_loop(
                 });
             }
 
+            // 1b. The reset button, timed on this loop's clock and acted on at release.
+            let now_ms = started.duration_since(epoch).as_millis() as u64;
+            let panel = (&mut reset_button, agent, now_ms);
+            if let Some(event) = read_panel(panel, &mut runtime, &safety_inputs, &mut clears_seen) {
+                publish(&mut ends.events, &mut dropped_events, event);
+            }
+
             // 2. Sample the safety thread's latest cycle — **one wait-free read**
             //    for both signals this tick needs. Reading the grade and the
             //    envelope separately would let them come from different safety
@@ -610,8 +649,13 @@ fn control_loop(
 
             // 3. Act on the grade first — a full-stop grade latches the runtime
             //    into an E-Stop (or a fault, for Critical alone) before the tick runs.
-            if health.is_full_stop() && health.estop_clears >= clears_seen {
-                runtime.full_stop(&health.alarms);
+            //    A cycle sampled before the last reset neither settles it nor latches
+            //    again what it lowers.
+            if health.estop_clears >= clears_seen {
+                runtime.settle_reset(&health.alarms);
+                if health.is_full_stop() {
+                    runtime.full_stop(&health.alarms);
+                }
             }
 
             // 4. Tick the runtime (actual elapsed time for physics accuracy)
@@ -654,22 +698,13 @@ fn control_loop(
             // 5. Update battery in SafetyInputs (for SafetyThread to read)
             safety_feeds.set_battery(runtime.battery());
 
+            tally_tick(&ends.tally, &runtime, delta_ms, last_fault);
+            last_fault = runtime.fault();
+
             // 6. Publish the latest motion, raised alarms and duty
-            ends.motion.send_latest(MotionSample {
-                pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
-                speed: runtime.current_velocity().speed(),
-            });
-            ends.alarms.send_latest(*runtime.active_alarms());
-            ends.duty.send_latest(DutySample {
-                run: runtime.run_state(),
-                fault: runtime.fault(),
-                task: runtime.current_task(),
-                paused: runtime.is_safety_paused(),
-                held: runtime.is_held(),
-                mode: runtime.mode(),
-                localized: (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost,
-                battery: Some(safety_inputs.battery_status().preferred_soc),
-            });
+            let localized = (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost;
+            let battery = safety_inputs.battery_status().preferred_soc;
+            publish_state(&mut ends, &runtime, localized, battery);
 
             // 7. Read latest algorithm outputs (not consumed yet)
             let _nav = nav_rx.latest();
@@ -726,6 +761,92 @@ fn wait_for_start(
     timeout_ms.is_some_and(|limit| *waited > limit)
 }
 
+/// A person's alarm reset, through the command or the reset button. Always taken: the
+/// first safety cycle after it decides what it lowers (see ADR-079). A reset that was
+/// sent `through` a number of stops leaves a stop raised after it.
+fn alarm_reset(
+    runtime: &mut RobotRuntime,
+    safety_inputs: &crate::safety_thread::SafetyInputs,
+    clears_seen: &mut u64,
+    through: Option<u64>,
+) {
+    let through = through.unwrap_or_else(|| safety_inputs.estop_requests());
+    if safety_inputs.estop_requests() > through {
+        permit_alloc(|| tracing::warn!("ClearEmergencyStop overtaken by a newer stop"));
+        return;
+    }
+    safety_inputs.clear_estop_through(through);
+    *clears_seen = safety_inputs.estop_clears();
+    runtime.request_reset();
+}
+
+/// Reads the system panel's reset button at `now_ms`: a short press resets the alarms,
+/// a long one asks for a system reset, which the robot takes or refuses as an event to
+/// publish. The indicators show the button while it has something to say. See ADR-090.
+fn read_panel(
+    (button, agent, now_ms): (&mut ResetButton, bool, u64),
+    runtime: &mut RobotRuntime,
+    safety_inputs: &crate::safety_thread::SafetyInputs,
+    clears_seen: &mut u64,
+) -> Option<RuntimeEvent> {
+    let event = match button.update(safety_inputs.reset_button(), now_ms) {
+        Some(ResetPress::AlarmReset) => {
+            alarm_reset(runtime, safety_inputs, clears_seen, None);
+            None
+        }
+        Some(ResetPress::SystemReset) => Some(match runtime.system_reset_refusal(agent) {
+            Some(reason) => {
+                button.refused(now_ms);
+                RuntimeEvent::SystemResetRefused { reason }
+            }
+            None => RuntimeEvent::SystemResetRequested,
+        }),
+        None => None,
+    };
+    safety_inputs.show_reset(button.indicator(now_ms));
+    event
+}
+
+/// Adds what a tick of `delta_ms` drove to the tally, from the commanded velocity:
+/// with no wheel encoder, the distance is the commanded one, and a push or a slip is
+/// not in it. Counts the fault axis going into the E-Stop from `previous`.
+fn tally_tick(
+    tally: &crate::tally::Tally,
+    runtime: &RobotRuntime,
+    delta_ms: u64,
+    previous: RobotFaultState,
+) {
+    let v = runtime.current_velocity();
+    // Lossless: a tick is milliseconds long.
+    #[allow(clippy::cast_precision_loss)]
+    let seconds = delta_ms as f64 / 1_000.0;
+    tally.add_distance(v.linear.hypot(v.lateral) * seconds);
+    if runtime.fault() == RobotFaultState::EmergencyStop
+        && previous != RobotFaultState::EmergencyStop
+    {
+        tally.count_estop_entry();
+    }
+}
+
+/// Publishes the robot's motion, raised alarms and duty after a tick.
+fn publish_state(ends: &mut LoopEnds, runtime: &RobotRuntime, localized: bool, battery: f32) {
+    ends.motion.send_latest(MotionSample {
+        pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
+        speed: runtime.current_velocity().speed(),
+    });
+    ends.alarms.send_latest(*runtime.active_alarms());
+    ends.duty.send_latest(DutySample {
+        run: runtime.run_state(),
+        fault: runtime.fault(),
+        task: runtime.current_task(),
+        paused: runtime.is_safety_paused(),
+        held: runtime.is_held(),
+        mode: runtime.mode(),
+        localized,
+        battery: Some(battery),
+    });
+}
+
 /// Queues an event for the async bridge. A full queue drops it; only the first
 /// drop is logged, so a stalled bridge does not turn every tick into log I/O.
 fn publish(evt_tx: &mut rtrb::Producer<RuntimeEvent>, dropped: &mut u64, event: RuntimeEvent) {
@@ -779,32 +900,7 @@ fn handle_command(
             runtime.emergency_stop();
         }
         ControlCommand::ClearEmergencyStop { through } => {
-            let through = through.unwrap_or_else(|| safety_inputs.estop_requests());
-            if safety_inputs.estop_requests() > through {
-                // A stop raised after this clear was sent: it stands.
-                permit_alloc(|| tracing::warn!("ClearEmergencyStop overtaken by a newer stop"));
-            } else {
-                match runtime.clear_emergency_stop() {
-                    Ok(()) => {
-                        safety_inputs.clear_estop_through(through);
-                        *clears_seen = safety_inputs.estop_clears();
-                    }
-                    // The stop is cleared and a Critical fault stands, for a restart:
-                    // left raised, the request would stop the robot again next cycle.
-                    Err(probe_robot::RobotError::SafetyAlarm(
-                        probe_robot::AlarmGrade::Critical,
-                    )) => {
-                        safety_inputs.clear_estop_through(through);
-                        *clears_seen = safety_inputs.estop_clears();
-                        permit_alloc(|| {
-                            tracing::warn!("ClearEmergencyStop: cleared; a Critical fault stands");
-                        });
-                    }
-                    Err(e) => {
-                        permit_alloc(|| tracing::warn!("ClearEmergencyStop failed: {e}"));
-                    }
-                }
-            }
+            alarm_reset(runtime, safety_inputs, clears_seen, through);
         }
         ControlCommand::CancelTask => {
             runtime.cancel_task();
@@ -1020,9 +1116,10 @@ mod tests {
         std::iter::from_fn(|| events.try_recv()).collect()
     }
 
-    /// A reset under a Critical fault and a software emergency stop clears the stop
-    /// and its request to the safety thread, and leaves the fault for a restart; a
-    /// stop asked after the reset still stands.
+    /// A reset under a Critical fault and a software emergency stop clears the stop's
+    /// request to the safety thread at once; the first safety cycle after it, carrying
+    /// the Critical cause alone, lowers the stop to the fault, which stays for a
+    /// restart. A stop asked after the reset still stands.
     #[test]
     fn a_reset_under_a_critical_fault_clears_the_emergency_stop_request_too() {
         use probe_robot::alarm::codes;
@@ -1055,7 +1152,11 @@ mod tests {
             &inputs,
             &mut clears,
         );
-        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        assert_eq!(
+            rt.fault(),
+            RobotFaultState::EmergencyStop,
+            "nothing lowers before the next safety cycle"
+        );
         assert!(
             !inputs.is_estop_requested(),
             "the stop's request is cleared"
@@ -1066,6 +1167,8 @@ mod tests {
         // The next safety cycle carries the Critical cause alone: still a fault.
         let mut next = ActiveAlarms::NONE;
         next.raise(codes::BMS_INTERNAL_FAULT);
+        rt.settle_reset(&next);
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
         rt.full_stop(&next);
         rt.tick_into(20, MotionEnvelope::FULL_STOP, &next, |_| {});
         assert_eq!(rt.fault(), RobotFaultState::Fault);
@@ -1097,6 +1200,7 @@ mod tests {
             interval_ms: 20,
             robot_config,
             initial_pose: InitialPose::Immediate,
+            system_reset: SystemResetConfig::default(),
         }
     }
 
@@ -1119,7 +1223,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1147,7 +1251,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1197,7 +1301,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let mut handle = spawn(
             test_config(),
@@ -1257,7 +1361,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let mut handle = spawn(
             test_config(),
             std::sync::Arc::new(safety_inputs),
@@ -1321,7 +1425,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let mut handle = spawn(
             test_config(),
             std::sync::Arc::new(safety_inputs),
@@ -1380,7 +1484,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1630,7 +1734,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let (_publisher, health) = crate::thread::health_channel();
         let mut handle = spawn(
             test_config(),
@@ -1725,7 +1829,7 @@ mod tests {
             "the devices have not all answered"
         );
 
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         assert!(eventually(|| {
             latest_duty(&mut robot).run == probe_robot::RobotRunState::Idle
         }));
@@ -1738,7 +1842,7 @@ mod tests {
         let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(LOST));
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Failed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Failed, 0);
         let mut robot = spawn(
             ControlThreadConfig {
                 initial_pose: InitialPose::Wait {
@@ -1776,7 +1880,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let (_publisher, health) = crate::thread::health_channel();
         let mut robot = spawn(
             ControlThreadConfig {
@@ -1910,7 +2014,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (mut publisher, health) = crate::thread::health_channel();
 

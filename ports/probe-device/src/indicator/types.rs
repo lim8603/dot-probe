@@ -36,6 +36,11 @@ pub enum IndicatorMode {
     /// The robot is about to drive off after a long standstill: the warning that
     /// holds it still for a moment first.
     StartWarning,
+    /// The reset button has been held past the long press: letting it go now asks for
+    /// a system reset.
+    ResetArmed,
+    /// A system reset asked for at the robot was refused.
+    ResetRefused,
     /// Application-defined mode (0–255).
     Custom(u8),
 }
@@ -51,6 +56,8 @@ impl fmt::Display for IndicatorMode {
             Self::Emergency => write!(f, "Emergency"),
             Self::Charging => write!(f, "Charging"),
             Self::StartWarning => write!(f, "StartWarning"),
+            Self::ResetArmed => write!(f, "ResetArmed"),
+            Self::ResetRefused => write!(f, "ResetRefused"),
             Self::Custom(idx) => write!(f, "Custom({idx})"),
         }
     }

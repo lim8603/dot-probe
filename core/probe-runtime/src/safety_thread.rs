@@ -146,9 +146,13 @@ pub struct SafetyInputs {
     /// A contactor bank is attached, which reports whether the main contactor is
     /// closed.
     contactor_fitted: std::sync::atomic::AtomicBool,
+    /// Every device is attached: no device is watched and no contactor bank fitted
+    /// after this, so a contactor not fitted by now is one the robot does not have.
+    /// See [`close_assembly`](Self::close_assembly).
+    assembled: std::sync::atomic::AtomicBool,
     /// The start-up check's verdict as the safety loop last made it, with how many
-    /// watched devices it covered, encoded by [`encode_boot`]. A device registered
-    /// after the verdict was made makes it stale, so a verdict on fewer devices never
+    /// watched devices that check looked at, encoded by [`encode_boot`]. A device
+    /// registered after the check makes it stale, so a verdict on fewer devices never
     /// lets the robot out of start-up.
     boot: std::sync::atomic::AtomicU16,
     /// Motion control needs the brake released: written by the control loop every tick,
@@ -160,6 +164,11 @@ pub struct SafetyInputs {
     /// What the indicators show, encoded by [`encode_indicator`]: written by the control
     /// loop every tick, read by the indicator's device thread.
     indicator_mode: std::sync::atomic::AtomicU8,
+    /// What the reset button has to show, encoded by [`encode_indicator`], or
+    /// [`u8::MAX`] for nothing: it wins over [`indicator_mode`](Self::indicator_mode),
+    /// since a person at the robot holds the button and reads the lights. Written by the
+    /// control loop every tick.
+    reset_shown: std::sync::atomic::AtomicU8,
     /// A PIO module is attached.
     pio_fitted: std::sync::atomic::AtomicBool,
     /// The PIO module's link as its last read heard it, encoded by [`encode_link`]:
@@ -177,6 +186,12 @@ pub struct SafetyInputs {
     /// Which of the robot's own stores failed their last write, one bit each
     /// ([`DataStore`]): written by their writers, read by the safety loop.
     data_store: std::sync::atomic::AtomicU8,
+    /// The system panel's reset button as its last read saw it: 0 before a read, 1
+    /// released, 2 held. Written by the panel's device thread, read by the control
+    /// loop, which times the press.
+    reset_button: std::sync::atomic::AtomicU8,
+    /// A system panel is attached.
+    panel_fitted: std::sync::atomic::AtomicBool,
     /// The charge sequence's request for the charge contactor: the request's number
     /// times two, plus one while it asks for the contactor closed. Written by the
     /// sequence's owner, read by the safety loop and the contactor bank's device
@@ -197,13 +212,15 @@ pub const CHARGE_RELEASE_GRACE_MS: u64 = 1_000;
 
 /// The modes the control loop gives the indicators, one byte each. Anything else reads
 /// back as [`IndicatorMode::Emergency`], the most cautious.
-const INDICATOR_MODES: [IndicatorMode; 6] = [
+const INDICATOR_MODES: [IndicatorMode; 8] = [
     IndicatorMode::Off,
     IndicatorMode::Idle,
     IndicatorMode::Active,
     IndicatorMode::Warning,
     IndicatorMode::StartWarning,
     IndicatorMode::Emergency,
+    IndicatorMode::ResetArmed,
+    IndicatorMode::ResetRefused,
 ];
 
 fn encode_boot(verdict: BootVerdict, covered: usize) -> u16 {
@@ -228,7 +245,7 @@ fn decode_boot(word: u16) -> (BootVerdict, usize) {
 }
 
 fn encode_indicator(mode: IndicatorMode) -> u8 {
-    // Lossless: the table has six entries.
+    // Lossless: the table has eight entries.
     #[allow(clippy::cast_possible_truncation)]
     INDICATOR_MODES
         .iter()
@@ -352,7 +369,8 @@ pub enum PowerRail {
     Control,
     /// Powered behind the main contactor, which a person closes with the reset
     /// button: its time starts when the contactor is reported closed. On a robot
-    /// without a contactor device to report it, when the robot starts.
+    /// without a contactor device to report it, when the devices are assembled: until
+    /// then a contactor may only not be attached yet.
     MainContactor,
 }
 
@@ -447,9 +465,11 @@ impl SafetyInputs {
                 brake_fault: std::sync::atomic::AtomicU8::new(BrakeFault::None.encode()),
                 brake_fitted: std::sync::atomic::AtomicBool::new(false),
                 contactor_fitted: std::sync::atomic::AtomicBool::new(false),
+                assembled: std::sync::atomic::AtomicBool::new(false),
                 boot: std::sync::atomic::AtomicU16::new(encode_boot(BootVerdict::Pending, 0)),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
                 brakes_released: std::sync::atomic::AtomicBool::new(false),
+                reset_shown: std::sync::atomic::AtomicU8::new(u8::MAX),
                 indicator_mode: std::sync::atomic::AtomicU8::new(encode_indicator(
                     IndicatorMode::Idle,
                 )),
@@ -459,6 +479,8 @@ impl SafetyInputs {
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
                 data_store: std::sync::atomic::AtomicU8::new(0),
+                reset_button: std::sync::atomic::AtomicU8::new(0),
+                panel_fitted: std::sync::atomic::AtomicBool::new(false),
                 charge_request: std::sync::atomic::AtomicU64::new(0),
                 charge_cut: std::sync::atomic::AtomicU64::new(0),
                 at_charger: std::sync::atomic::AtomicBool::new(false),
@@ -471,8 +493,12 @@ impl SafetyInputs {
         )
     }
 
-    /// Watches a device for silence. Returns `false` when every slot is taken.
+    /// Watches a device for silence. Returns `false` when every slot is taken or the
+    /// devices are already assembled.
     pub fn watch_device(&self, device: WatchedDevice) -> bool {
+        if self.is_assembled() {
+            return false;
+        }
         let mut device = Some(device);
         for slot in &self.watched {
             if let Some(d) = device.take()
@@ -673,8 +699,20 @@ impl SafetyInputs {
             .store(encode_indicator(mode), std::sync::atomic::Ordering::Release);
     }
 
+    /// What the reset button has to show, `None` for nothing.
+    pub(crate) fn show_reset(&self, mode: Option<IndicatorMode>) {
+        self.reset_shown.store(
+            mode.map_or(u8::MAX, encode_indicator),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+
     /// What the indicators are to show.
     pub(crate) fn indicator_mode(&self) -> IndicatorMode {
+        let reset = self.reset_shown.load(std::sync::atomic::Ordering::Acquire);
+        if reset != u8::MAX {
+            return decode_indicator(reset);
+        }
         decode_indicator(
             self.indicator_mode
                 .load(std::sync::atomic::Ordering::Acquire),
@@ -716,10 +754,51 @@ impl SafetyInputs {
             .swap(true, std::sync::atomic::Ordering::AcqRel)
     }
 
+    /// Marks a system panel as attached; `false` when one already is.
+    pub(crate) fn fit_panel(&self) -> bool {
+        !self
+            .panel_fitted
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// Records the reset button as the panel's last read saw it.
+    pub(crate) fn store_reset_button(&self, pressed: Option<bool>) {
+        let byte = match pressed {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        self.reset_button
+            .store(byte, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The reset button as the panel's last read saw it; `None` before a read or
+    /// without a panel. Wait-free.
+    pub(crate) fn reset_button(&self) -> Option<bool> {
+        match self.reset_button.load(std::sync::atomic::Ordering::Acquire) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+
     /// Marks a contactor bank as attached.
     pub(crate) fn fit_contactor(&self) {
         self.contactor_fitted
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Ends the assembly: from here no device is watched and no contactor bank fitted,
+    /// and a device behind the main contactor of a robot without one is timed from
+    /// the next check. Called by whoever attaches the devices, after the last one.
+    pub(crate) fn close_assembly(&self) {
+        self.assembled
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Every device is attached. See [`close_assembly`](Self::close_assembly).
+    pub(crate) fn is_assembled(&self) -> bool {
+        self.assembled.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The start-up check's verdict on every device registered so far: `Pending` when
@@ -734,10 +813,12 @@ impl SafetyInputs {
         }
     }
 
-    /// Records the start-up check's verdict on every device registered so far.
-    pub(crate) fn record_boot(&self, verdict: BootVerdict) {
+    /// Records the start-up check's verdict with the number of watched devices that
+    /// check looked at: counting them again here would credit the verdict with a
+    /// device registered after the check.
+    pub(crate) fn record_boot(&self, verdict: BootVerdict, covered: usize) {
         self.boot.store(
-            encode_boot(verdict, self.watched_count()),
+            encode_boot(verdict, covered),
             std::sync::atomic::Ordering::Release,
         );
     }
@@ -1019,20 +1100,27 @@ impl DeviceWatch {
     /// Raises the code of every watched device whose heartbeat has not moved for its
     /// stale time since it first answered, and [`codes::DEVICE_NO_ANSWER_AT_BOOT`]
     /// for one that never answered in its first-answer time; returns the start-up
-    /// verdict on them. `main_closed` says the main contactor is reported closed.
+    /// verdict on them with how many it looked at. `main_closed` says the main
+    /// contactor is reported closed.
     fn check(
         &mut self,
         inputs: &SafetyInputs,
         now_ms: u64,
         main_closed: bool,
         raw: &mut ActiveAlarms,
-    ) -> BootVerdict {
-        let contactor_fitted = inputs
-            .contactor_fitted
-            .load(std::sync::atomic::Ordering::Acquire);
+    ) -> (BootVerdict, usize) {
+        // Assembled first: a contactor is fitted before the assembly closes, so once
+        // it reads closed, a contactor not fitted is one the robot does not have.
+        // Before that it may only not be attached yet.
+        let no_contactor = inputs.is_assembled()
+            && !inputs
+                .contactor_fitted
+                .load(std::sync::atomic::Ordering::Acquire);
         let mut verdict = BootVerdict::Passed;
+        let mut covered = 0;
         for (i, slot) in inputs.watched.iter().enumerate() {
             let Some(device) = slot.get() else { continue };
+            covered += 1;
             let count = device.heartbeat.count();
             if count > 0 {
                 if count != self.seen[i].0 {
@@ -1043,7 +1131,7 @@ impl DeviceWatch {
             } else {
                 let powered = match device.rail {
                     PowerRail::Control => true,
-                    PowerRail::MainContactor => main_closed || !contactor_fitted,
+                    PowerRail::MainContactor => main_closed || no_contactor,
                 };
                 if powered && self.power_up[i].is_none() {
                     self.power_up[i] = Some(now_ms);
@@ -1070,7 +1158,7 @@ impl DeviceWatch {
                 verdict = BootVerdict::Failed;
             }
         }
-        verdict
+        (verdict, covered)
     }
 }
 
@@ -1426,8 +1514,9 @@ fn safety_loop(
             }
 
             // A silent device's last values are not the device's: its code pauses.
-            let boot = devices.check(inputs, now_ms, contactor.main_conducting(), &mut raw);
-            inputs.record_boot(boot);
+            let (boot, covered) =
+                devices.check(inputs, now_ms, contactor.main_conducting(), &mut raw);
+            inputs.record_boot(boot, covered);
             inputs.raise_transfer_fault(&mut raw);
             inputs.raise_host_memory(&mut raw);
             inputs.raise_data_store(&mut raw);
@@ -1526,8 +1615,19 @@ mod tests {
         main_closed: bool,
     ) -> (BootVerdict, ActiveAlarms) {
         let mut raw = ActiveAlarms::NONE;
-        let verdict = watch.check(inputs, now_ms, main_closed, &mut raw);
+        let (verdict, _) = watch.check(inputs, now_ms, main_closed, &mut raw);
         (verdict, raw)
+    }
+
+    fn indicator() -> WatchedDevice {
+        WatchedDevice {
+            name: "indicator".into(),
+            code: codes::INDICATOR_COMM_LOSS,
+            heartbeat: Heartbeat::new(),
+            stale_ms: 1_000,
+            first_answer_ms: 60_000,
+            rail: PowerRail::Control,
+        }
     }
 
     #[test]
@@ -1572,6 +1672,7 @@ mod tests {
     fn a_device_behind_the_main_contactor_is_timed_from_the_contactor_closing() {
         let (inputs, _heartbeat) = watched(PowerRail::MainContactor, 1_000);
         inputs.fit_contactor();
+        inputs.close_assembly();
         let mut watch = DeviceWatch::new();
         assert_eq!(look(&mut watch, &inputs, 0, false).0, BootVerdict::Pending);
         assert_eq!(
@@ -1588,14 +1689,67 @@ mod tests {
             BootVerdict::Failed
         );
 
-        // Without a contactor device to report it, the time runs from the start.
+        // Without a contactor device to report it, the time runs from the assembly.
         let (inputs, _heartbeat) = watched(PowerRail::MainContactor, 1_000);
         let mut watch = DeviceWatch::new();
-        look(&mut watch, &inputs, 0, false);
         assert_eq!(
-            look(&mut watch, &inputs, 1_001, false).0,
+            look(&mut watch, &inputs, 0, false),
+            (BootVerdict::Pending, ActiveAlarms::NONE)
+        );
+        inputs.close_assembly();
+        look(&mut watch, &inputs, 60_000, false);
+        assert_eq!(
+            look(&mut watch, &inputs, 61_000, false).0,
+            BootVerdict::Pending
+        );
+        assert_eq!(
+            look(&mut watch, &inputs, 61_001, false).0,
             BootVerdict::Failed
         );
+    }
+
+    #[test]
+    fn a_contactor_attached_after_the_first_check_still_times_its_devices_from_closing() {
+        let (inputs, _heartbeat) = watched(PowerRail::MainContactor, 1_000);
+        let mut watch = DeviceWatch::new();
+        assert_eq!(look(&mut watch, &inputs, 0, false).0, BootVerdict::Pending);
+        inputs.fit_contactor();
+        inputs.close_assembly();
+        assert_eq!(
+            look(&mut watch, &inputs, 60_000, false),
+            (BootVerdict::Pending, ActiveAlarms::NONE),
+            "the contactor is open: its time has not started"
+        );
+        assert_eq!(
+            look(&mut watch, &inputs, 61_000, true).0,
+            BootVerdict::Pending
+        );
+        assert_eq!(
+            look(&mut watch, &inputs, 62_001, true).0,
+            BootVerdict::Failed
+        );
+    }
+
+    #[test]
+    fn a_verdict_is_published_on_the_devices_its_check_looked_at() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let mut watch = DeviceWatch::new();
+        let mut raw = ActiveAlarms::NONE;
+        let (verdict, covered) = watch.check(&inputs, 0, false, &mut raw);
+        assert_eq!((verdict, covered), (BootVerdict::Passed, 0));
+        // Registered between the check and its publication.
+        assert!(inputs.watch_device(indicator()));
+        inputs.record_boot(verdict, covered);
+        assert_eq!(inputs.boot_verdict(), BootVerdict::Pending);
+    }
+
+    #[test]
+    fn no_device_is_watched_once_the_devices_are_assembled() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        assert!(inputs.watch_device(indicator()));
+        inputs.close_assembly();
+        assert!(!inputs.watch_device(indicator()));
+        assert_eq!(inputs.watched_count(), 1);
     }
 
     #[test]
@@ -1623,18 +1777,11 @@ mod tests {
     #[test]
     fn a_verdict_made_before_a_device_was_registered_does_not_pass_it() {
         let (inputs, _feeds) = SafetyInputs::new(1.0);
-        inputs.record_boot(BootVerdict::Passed);
+        inputs.record_boot(BootVerdict::Passed, 0);
         assert_eq!(inputs.boot_verdict(), BootVerdict::Passed);
-        assert!(inputs.watch_device(WatchedDevice {
-            name: "bms".into(),
-            code: codes::BMS_COMMUNICATION_LOST,
-            heartbeat: Heartbeat::new(),
-            stale_ms: 1_000,
-            first_answer_ms: 60_000,
-            rail: PowerRail::Control,
-        }));
+        assert!(inputs.watch_device(indicator()));
         assert_eq!(inputs.boot_verdict(), BootVerdict::Pending);
-        inputs.record_boot(BootVerdict::Failed);
+        inputs.record_boot(BootVerdict::Failed, 0);
         assert_eq!(inputs.boot_verdict(), BootVerdict::Failed);
     }
 

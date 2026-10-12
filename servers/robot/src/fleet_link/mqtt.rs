@@ -138,6 +138,19 @@ pub struct RobotFeed {
     pub senses_load: bool,
     /// How the robot works at equipment; `None` on a robot without a PIO module.
     pub port: Option<PortTools>,
+    /// The lifetime counters, which count the tasks done and the transfers; `None`
+    /// when the robot keeps none.
+    pub counters: Option<Arc<crate::counters::CounterBook>>,
+}
+
+/// Counts a task done into `book`, and a transfer when it ended at equipment with a
+/// payload direction: a charge has none.
+pub(crate) fn count_done(book: &crate::counters::CounterBook, step: Option<&EquipmentStep>) {
+    use crate::counters::items;
+    book.add(items::TASKS_DONE, 1.0);
+    if step.is_some_and(|s| s.direction.is_some()) {
+        book.add(items::TRANSFERS, 1.0);
+    }
 }
 
 impl RobotFeed {
@@ -480,6 +493,9 @@ impl Seat {
         match ended {
             Ok(()) => {
                 tracing::info!("fleet link: task {} done", job.task_id);
+                if let Some(book) = &self.feed.counters {
+                    count_done(book, job.equipment.as_ref());
+                }
                 self.link().completed(run);
                 self.report();
             }
