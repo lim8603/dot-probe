@@ -454,11 +454,12 @@ async fn nothing_is_rewound_onto_a_primary_the_lease_did_not_promote() {
         .renew(b, &backup, own(pb::DbRole::Primary, 2, false), vec![])
         .await;
     assert_eq!(answer.notices.len(), 2, "{answer:?}");
+    // Neither is a rejoin that failed: a person decides which writes to keep.
     assert!(
         answer
             .notices
             .iter()
-            .all(|n| n.params["variant"] == "failed")
+            .all(|n| n.params["variant"] == "person")
     );
 }
 
