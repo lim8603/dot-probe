@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-12 (#291) |
-| 참조 세션 로그 | session_2026-10-12_001.md (#291) · session_2026-10-11_009.md (#290) · session_2026-10-11_007.md (#288) |
+| 마지막 갱신일 | 2026-10-12 (#293) |
+| 참조 세션 로그 | session_2026-10-12_003.md (#293) · session_2026-10-12_001.md (#291) · session_2026-10-11_009.md (#290) |
 
 ---
 
@@ -22,20 +22,20 @@
 
 | Task ID | 제목 | 상태 | 다음 |
 |---------|------|------|------|
-| TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | Planned — S5 로봇 몫 Done | **다음 세션 ①** 관제 S1 – S4 · S6 에 만료 · 분류 칸(#291) |
-| TASK-210 | 주행 시뮬레이션 서버 | Planned (#288) | ② S0(접속 주소 계약 · 프로세스 모양) – S1(가상 로봇 2 대 · `robot-serve` 선행 확인) |
+| TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | In Progress (#293) — S1 – S5 Done | S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께) = 순서의 빈자리 |
+| TASK-210 | 주행 시뮬레이션 서버 | Planned (#288) | **다음 세션 ①** S0(접속 주소 계약 · 프로세스 모양 · 이월 B6 · B45 · B50 · B64 도래) – S1(가상 로봇 2 대 · `robot-serve` 선행 확인) |
 | TASK-203 · 202 · 201 | 인계 · 레이아웃 꾸러미 · 로봇 ↔ 운반물 | 203 · 202 In Progress · 201 Planned | ③ 203 측위 사유 · 시계 문턱 · 202 S4 · 201 S1 – S3(0103) |
 | TASK-218 · 219 | 운반물 신원 · 다중 적재 | Planned (#291) | ③ 뒤 S0 함께(현장 절차는 하나씩) |
 | TASK-214 | 콘솔 구현 몫 | Planned (#291) | ④ A1(31) · A2(33) = TASK-211 S3 전 |
 | TASK-212 → 215 | 주문 피크 → 우선순위 · aging · 충전 조기 종료 | Planned | ⑤ TASK-212 S1 → 215 → TASK-210 S3 |
-| TASK-206 · 207 | 부팅 자가 검증 · 누적 데이터 | In Progress (#292) — S1 Done · 206 S1b Pulse 끝(merge 대기) | 메인 = 206 S1c(에이전트 종료 코드 75) · S5 번역 · 207 S3 – S6 / Pulse = 207 S2 |
+| TASK-206 · 207 | 부팅 자가 검증 · 누적 데이터 | In Progress (#293) — 206 S1b · 207 S2a – c Done(merge `57778cdf`) | 메인 = 206 S1c(에이전트 종료 코드 75) · S5 번역 · 207 S3 – S6 / Pulse = 207 S2d(충전 한 번 기록 · 스키마 v2) → S2e(부품 작동 횟수) |
 | TASK-216 · 217 | 설비 규약 후속 · 운반물 판정 사다리 | Planned (#291) | 217 = TASK-216 N5 뒤 |
 | TASK-134 · 135 | 교통 막힘 | Planned — 보류(#233) | 노드 · 링크 운영을 체계적으로 여쭐 자리(#291 탐색 = 조각만) |
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#291 마감)」 — ① TASK-209 S1 – S4 ② TASK-210 S0 – S1 ③ 203 · 202 · 201 → 218 · 219 S0 ④ TASK-214 A ⑤ 212 S1 → 215 → 210 S3.
-- 리뷰 = REQ-063(Pulse merge 다섯 + `c7354403`) 회신 대기 · Pulse S1b 세 커밋 merge = S2 와 묶어.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#293 마감)」 — ② TASK-210 S0 – S1 ③ 203 · 202 · 201 → 218 · 219 S0 ④ TASK-214 A ⑤ 212 S1 → 215 → 210 S3 · 끼움 = TASK-206 S1c · TASK-209 S6.
+- 리뷰 = REQ-064(S1b · REQ-063 고침 · S2a – c · TASK-209) 회신 대기 · Pulse 에 merge 끝 알림은 #293 채팅으로 넘김.
 - 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트를 동시에 돌리지 않는다 · Docker 는 꺼져 있으면 AI 가 켠다.
 
 ## 이월 항목 (개인)
@@ -45,7 +45,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-12_003.md](session_logs/session_2026-10-12_003.md) (#293) — 리뷰 001 처리 · TASK-209 S1 – S5 · ADR-035 Am.4 · Pulse merge `57778cdf` · REQ-064 · 두 OS 게이트 · e2e 157.
 - [session_2026-10-12_001.md](session_logs/session_2026-10-12_001.md) (#291) — #290 결정 다섯 · 15 개 정리 · 주인 없는 정의 33 · ADR-020 둘 · B26 재논의(TASK-217 – 219 · ADR-035 Am.3) · Pulse merge · REQ-063 · 두 OS 게이트.
 - [session_2026-10-11_009.md](session_logs/session_2026-10-11_009.md) (#290) — ADR-093 Accepted · MS-006 재정의 · 트리거 재걸기 · In Progress 17 실사 · 주인 없는 정의 대조.
-- [session_2026-10-11_007.md](session_logs/session_2026-10-11_007.md) (#288) — 리뷰 005 처리 · ADR-090 · 091 메인 검토 끝 · REQ-062 · Pulse 전달문.
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)

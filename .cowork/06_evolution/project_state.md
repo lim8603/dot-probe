@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **In Progress = TASK-202 · 203**(#291 정의 — 남은 조각이 다음 시작점 순서에 이름으로 있고 막힌 것 없음) · 순서 = **TASK-209 S1 – S4 → TASK-210 S0 – S1 → TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 · TASK-214 A1 · A2(TASK-211 S3 전) · TASK-212 S1 → TASK-215 → TASK-210 S3** · Pulse = TASK-207 S2(S1b merge 대기) · Parked = TASK-197 · 150. 상세 = §활성 Task 요약 · §다음 시작점 |
-| 상태 | **Green — #291(2026-10-12)**: **#290 결정 다섯 · 정리 · 주인 없는 정의 33 · B26 재논의 끝**(In Progress = TASK-202 · 203 만 · Done 14 · Parked 197 · 150 · 신설 TASK-214 – 219 · ADR-035 Am.3 확인 놓기 · ADR-020 둘 확정) · **Pulse merge `729a6ec0`**(TASK-207 S1 · TASK-206 S1 · bundle_fetch → probe_net · 저장 실패 Warning) · REQ-063 · 곁가지 고침 넷(`c7354403` 짝 DB 알림 문구 · ko 「맵」 · `ad635a2d` · `f2d14403` 시험 둘). 게이트 = WSL 전체 `729a6ec0` + Windows 전체 `6f39cc3c`(빨강 둘은 고친 시험 · 해당 스위트 재실행 통과 · macOS = 11/1) / #288 = [state_archive.md](state_archive.md) §#291 하베스트 이관분 |
+| 활성 Task | **In Progress = TASK-202 · 203 · 206 · 207 · 209**(#291 정의 — 남은 조각이 다음 시작점 순서에 이름으로 있고 막힌 것 없음) · 순서 = **TASK-210 S0 – S1 → TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 → TASK-218 · 219 S0 · TASK-214 A1 · A2(TASK-211 S3 전) · TASK-212 S1 → TASK-215 → TASK-210 S3** · 메인 끼움 = TASK-206 S1c · TASK-209 S6 · Pulse = TASK-207 S2d → S2e · Parked = TASK-197 · 150. 상세 = §활성 Task 요약 · §다음 시작점 |
+| 상태 | **Green — #293(2026-10-12)**: **TASK-209 S1 – S5 Done**(`82f9e1fc` — 일회성 사건 = 타임라인 「사건 기록」 · 보류 주문 · 기한 보류 · 인계 지연 · 대기 짝 상실 · 읽지 못한 주문 = 서 있는 알람 · `TaskFailed` Critical 걷음 · 복구 표기 5 정정) · **ADR-035 Am.4**(충전 보류 알람 = Danger 까지) · **Pulse merge `57778cdf`**(TASK-206 S1b · 리뷰 REQ-063 R1 – R3 고침 · TASK-207 S2a – c) · 리뷰 001 처리 · REQ-064. 게이트 = Windows 서버 + 워크스페이스 · WSL 전체 `57778cdf` · 전체 e2e 157 — 모두 초록 · macOS = `probe-runtime` 교차 타입 검사만(11/1 CI) / #291 = [state_archive.md](state_archive.md) §#293 하베스트 이관분 |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-10-12 (#291 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-12_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-10-12 (#293 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-12_003.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-10-12_001.md (#291) · session_2026-10-11_009.md (#290) · session_2026-10-11_007.md (#288) · Pulse = session_2026-10-12_002.md (#292) |
+| 참조 세션 로그 | session_2026-10-12_003.md (#293) · session_2026-10-12_001.md (#291) · session_2026-10-11_009.md (#290) · Pulse = session_2026-10-12_004.md (#294) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,15 +43,15 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #291(2026-10-12): #290 이 남긴 결정 · 정리를 끝냈다 — In Progress 정의(`Parked` 신설) · 15 개 정리 · 주인 없는 정의 33 · ADR-020 둘 · B26 재논의(TASK-217 판정 사다리 · 218 신원 · 219 다중 적재 · ADR-035 Am.3). Pulse merge(TASK-206 · 207 S1). 다음 = TASK-209 S1 – S4 → TASK-210 S0 – S1.**
+**Build Phase — #293(2026-10-12): TASK-209 S1 – S5 Done(알람은 해제 증거가 있을 때만 서고, 일회성 사건은 타임라인 기록) · ADR-035 Am.4(충전 보류 알람 Danger 까지) · Pulse merge(TASK-206 S1b · REQ-063 고침 · TASK-207 S2a – c) · REQ-064. 다음 = TASK-210 S0 – S1.**
 
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#293** — 브리핑(리뷰 001 미처리) → Pulse 전달문(리뷰 대조 R1 – R3 = 실결함 · `07133f36` 에도 그대로 · 처리 절) → TASK-209: 방식 B · S1 이벤트 · S2 서 있는 알람(보류 = `held` 에서 매 틱 맞춤 · 읽지 못한 주문은 정리 경로가 있어 서 있는 알람) · 곁가지 `TaskFailed` Critical · S3 표기 · S4 콘솔 → Master 「충전 등급과 알람은 별개?」(설명 정정) → 「merge · 충전 등급 둘 다 권고대로」 → ADR-035 Am.4 · Pulse 대조 · merge · REQ-064(S1b 렌즈 ⑥ – ⑧ 추가) → 두 OS 게이트 · 전체 e2e · 푸시 → WSL target 45 GB 삭제 → 마감. 상세 = session_2026-10-12_003.md.
 - **#291** — 브리핑 → 📨 Pulse 줄 종결 · Pulse 의 207 → 206 S1 순서 확인(메인 결정에 안 걸림 · TASK-206 S1b · S1c 신설) → #290 결정 ① – ⑤ 하나씩(「권고대로」 · 복수 라이브 = 「로그인 여럿이면」 종결) → 15 개 정리 → 주인 없는 정의 33 + 곁가지 고침 → ADR-020 둘 → B26 재논의(확인 놓기 = Master 현장 선례 · 신원 · 다중 적재 = Master 「꼭 해야 해 · 선풍기와 바람」) → Pulse merge + 문서 · REQ-063 → 두 OS 게이트(빨강 둘 = 시험) → 마감. 상세 = session_2026-10-12_001.md.
 - **#290** — 「이전 세션에 이어서」 → ⓪ ㉠ ADR-093 초안(실사: 드릴 5 · e2e 24 · 장시간 없음) ∥ ㉢ 트리거 재분류(분석 에이전트 · 28 행 = S 12 · L 8 · R 0 · 분할 2 · 애매 6) → 갈래 P · 기준 G · D6 리허설 현장(order-sim = 상위 입구 `OrderService`) → Master 「모두 권고대로 · 공개하면 실물 현장이 안 생기리라는 법은 없다」 → ADR-093 Accepted + D8 · ㉡ MS-006 재정의 · TASK-211 · 212 · 213 · MS-014 · 이월 31 행. 상세 = session_2026-10-11_009.md.
-- **#288** — 브리핑(리뷰 005 미처리 · `target/` 60.25 GB) → Master 「권고대로 리뷰 반입 · Pulse 전할 말 한 번에 · ADR-090 · 091 검토」 → 리뷰 005 R1 – R4 대조 · 고침 · 변이 → 두 OS 게이트 ∥ ADR 사실 대조(분석 에이전트) → Pulse 전달문(채팅) → 사실 고침 → 질문 한 개씩: 기동 실패 = `Fault` · 시스템 리셋 · 시스템 패널(ISO 대조) · 10 s · 리셋 조건 표 · 사슬 빈 구간 · 경로 · 전원 켜짐 · `[self_test]` 모든 모델 → REQ-062 → 마감. 상세 = session_2026-10-11_007.md.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -88,7 +88,7 @@
 
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
-**▶ 다음 (#291 마감 · 2026-10-12)** — ~~⓪ #290 결정 다섯 · 15 개 정리 · 주인 없는 정의 33 · ADR-020 둘 · B26 재논의~~ ✅(#291 · session_2026-10-12_001.md) → ① **TASK-209 S1 – S4**(방식 = 활성 표) ② **TASK-210 S0 – S1**(설계 + 가상 로봇 2 대 tracer · S0 에 접속 주소 계약) ③ TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 – S3(마이그레이션 = **0103**) → **TASK-218 · 219 S0 함께**(운반물 신원 · 다중 적재 설계 · 현장 절차는 하나씩 · #291 Master) ④ **TASK-214 A1 · A2**(TASK-211 S3 전) ⑤ TASK-212 S1 → **TASK-215** → TASK-210 S3. 메인 몫 끼움 = TASK-206 S1c. **Pulse** = ~~TASK-207 S1 · TASK-206 S1 · S1b · `bundle_fetch` → `probe_net`~~ ✅(#292 · S1 까지 merge `729a6ec0` · **S1b 세 커밋 merge 대기 = S2 와 묶어**) → **TASK-207 S2**(누적값 생산자 · #291 판단 = 메인 쪽 막는 것 없음 · TASK-206 S2 는 IMU 경로 · 도킹 표지 해제 조건 뒤). **게이트** = WSL 전체 + Windows 서버 게이트(`dev_environment_guide.md` §3-2) · 두 게이트를 동시에 돌리면 관제 `ledger_restart` 20 s 대기가 넘칠 수 있다(#288 — 단독 통과) · CI = 11/1 정기(macOS 에서 `probe-net` 처음). 〔#290 판 = session_2026-10-11_009.md §마감〕
+**▶ 다음 (#293 마감 · 2026-10-12)** — ~~① TASK-209 S1 – S4~~ ✅(#293 · S6 남음) → ② **TASK-210 S0 – S1**(설계 + 가상 로봇 2 대 tracer · S0 에 접속 주소 계약 · 착수 때 이월 B6 · B45 · B50 · B64 트리거 도래) ③ TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 – S3(마이그레이션 = **0103**) → **TASK-218 · 219 S0 함께** ④ **TASK-214 A1 · A2**(TASK-211 S3 전) ⑤ TASK-212 S1 → **TASK-215** → TASK-210 S3. 메인 몫 끼움 = **TASK-206 S1c**(에이전트 종료 코드 75 · ADR-048 Am.9) · TASK-209 S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께). **Pulse** = merge 끝 알림 전달(#293 채팅) → 새 브랜치 **TASK-207 S2d**(충전 한 번 기록 · 스키마 v2 · 따로 리뷰) → **S2e**(부품 작동 횟수). **리뷰** = REQ-064 회신 대기(S1b · REQ-063 고침 · S2a – c · TASK-209). **게이트** = WSL 전체 + Windows 서버 게이트 · 동시에 돌리지 않는다 · WSL `target/` 은 #293 에 지움(다음 바퀴 처음부터 빌드) · CI = 11/1 정기(macOS 에서 `probe-net` · Pulse `host_clock` 처음 — `Cargo.lock` 한 줄). 〔#291 판 = session_2026-10-12_001.md §마감〕
 
 **📨 Pulse 에 전할 말 (#293) — 종결(#293 · 회신 = 리뷰 고침 `7910067c` · `30264937` + S2a – c → merge `57778cdf` · REQ-064 범위에 S1b 렌즈 ⑥ – ⑧ · Pulse 세션 로그 `session_2026-10-12_004.md` 「메인에 넘길 것」)**: 순서 = 리뷰 REQ-063 고침(R1 – R3 · 셋 다 실결함 · `review_2026-10-12_001.md` §처리) → TASK-207 S2 · S1b 세 커밋은 고침 · S2 와 한 번에 merge(그때 메인이 ADR-048 Am.9 · ADR-079 Am.6 대조) · TASK-206 S2 뒤로. 원문 = session_2026-10-12_003.md §Pulse 전달문. 다음 = Pulse 가 merge 를 요청하면 대조 · 두 OS 게이트.
 
