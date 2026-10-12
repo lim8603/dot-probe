@@ -30,7 +30,8 @@ use crate::joystick_thread::{JoystickThreadConfig, JoystickThreadHandle, SharedJ
 use crate::maintenance::{MaintenanceConfig, MaintenanceHandle};
 use crate::recording::{RecordingConfig, RecordingHandle};
 use crate::safety_thread::{
-    BatteryFeed, ContactorFeed, FieldFeed, SafetyThreadConfig, SafetyThreadHandle, WatchedDevice,
+    BatteryFeed, ContactorFeed, FieldFeed, PowerRail, SafetyThreadConfig, SafetyThreadHandle,
+    WatchedDevice,
 };
 use crate::supervisor::SupervisorConfig;
 use crate::teleop::TeleopInterlock;
@@ -136,6 +137,14 @@ impl RobotProcessConfig {
 /// are stale: its communication-loss code is raised and the robot pauses.
 pub const DEVICE_STALE_MS: u32 = 1_000;
 
+/// How a device starts up, as the model sets it: its first-answer time, when the
+/// model sets one over its driver's, and the power it runs on. See ADR-090.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DeviceBoot {
+    pub first_answer: Option<std::time::Duration>,
+    pub rail: PowerRail,
+}
+
 /// A running robot process — owns all threads and the async bridge.
 ///
 /// Drop triggers graceful shutdown.
@@ -163,6 +172,8 @@ pub struct RobotProcess {
     battery_feed: Option<BatteryFeed>,
     /// The contactor end, waiting for a contactor device.
     contactor_feed: Option<ContactorFeed>,
+    /// How each device named here starts up, set before it is attached.
+    device_boot: std::collections::HashMap<String, DeviceBoot>,
     /// The field end, waiting for a protective-stop device.
     field_feed: Option<FieldFeed>,
     /// Who holds the robot to its field set's top speed, when the model selects field
@@ -276,6 +287,7 @@ impl RobotProcess {
             real_time,
             battery_feed,
             contactor_feed,
+            device_boot: std::collections::HashMap::new(),
             field_feed,
             field_speed_guard,
             async_handle,
@@ -392,6 +404,7 @@ impl RobotProcess {
         let mut feed = self.contactor_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a contactor controller is already attached".into())
         })?;
+        inputs.fit_contactor();
         Ok(move |controller: &mut D| {
             if let Some(frame) = controller.latest_telemetry() {
                 feed.publish(probe_robot::snapshot::ContactorBankStatus::from(frame));
@@ -689,8 +702,14 @@ impl RobotProcess {
                 )));
             }
         }
+        let boot = self.device_boot(&config.device_id, None);
         for slave in &slaves {
-            self.watch_heartbeat(slave.heartbeat(), slave.code())?;
+            self.watch_heartbeat(
+                format!("{} slave {}", config.device_id, slave.index()),
+                slave.heartbeat(),
+                slave.code(),
+                boot,
+            )?;
         }
         let name = config.device_id.clone();
         let index = self.device_manager.add_fieldbus(
@@ -718,12 +737,13 @@ impl RobotProcess {
         P: FnMut(&mut D) + Send + 'static,
     {
         let name = config.device_id.clone();
+        let boot = self.device_boot(&name, Some(driver.first_answer_deadline()));
         let index = self.device_manager.add_publishing(driver, config, publish);
         let heartbeat = self.device_manager.device_heartbeat(index).ok_or_else(|| {
             RuntimeError::DeviceFeed("the device task just added is missing".into())
         })?;
-        self.real_time.push((name, heartbeat.clone()));
-        self.watch_heartbeat(heartbeat, code)?;
+        self.real_time.push((name.clone(), heartbeat.clone()));
+        self.watch_heartbeat(name, heartbeat, code, boot)?;
         Ok(index)
     }
 
@@ -738,15 +758,43 @@ impl RobotProcess {
             .collect()
     }
 
+    /// Tells how the device named `device_id`, attached later, starts up: its
+    /// first-answer time, which wins over the one its driver declares, and the power
+    /// it runs on. See ADR-090.
+    pub fn set_device_boot(&mut self, device_id: impl Into<String>, boot: DeviceBoot) {
+        self.device_boot.insert(device_id.into(), boot);
+    }
+
+    /// How the device named `device_id` starts up: what the model set, else
+    /// `declared` by its driver, else the default, on the control power.
+    fn device_boot(
+        &self,
+        device_id: &str,
+        declared: Option<std::time::Duration>,
+    ) -> (std::time::Duration, PowerRail) {
+        let set = self.device_boot.get(device_id);
+        (
+            set.and_then(|b| b.first_answer)
+                .or(declared)
+                .unwrap_or(probe_device::DEFAULT_FIRST_ANSWER_DEADLINE),
+            set.map(|b| b.rail).unwrap_or_default(),
+        )
+    }
+
     fn watch_heartbeat(
         &mut self,
+        name: String,
         heartbeat: crate::thread::Heartbeat,
         code: probe_robot::AlarmCode,
+        (first_answer, rail): (std::time::Duration, PowerRail),
     ) -> Result<(), RuntimeError> {
         if self.safety_inputs()?.watch_device(WatchedDevice {
+            name,
             code,
             heartbeat,
             stale_ms: DEVICE_STALE_MS,
+            first_answer_ms: u64::try_from(first_answer.as_millis()).unwrap_or(u64::MAX),
+            rail,
         }) {
             Ok(())
         } else {
@@ -1562,6 +1610,104 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         false
+    }
+
+    /// Waits up to five seconds for the published duty to satisfy `check`.
+    async fn duty_until(
+        process: &RobotProcess,
+        check: impl Fn(&crate::control_thread::DutySample) -> bool,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if check(&process.async_handle.duty_rx.borrow()) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn start_up_ends_once_every_device_has_answered() {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        process.attach_bms(TestBms::new().0, bms_task()).unwrap();
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        assert!(
+            duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle
+                && d.fault == probe_robot::RobotFaultState::None)
+            .await
+        );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_device_that_never_answers_ends_start_up_in_a_fault_a_late_answer_does_not_clear() {
+        use probe_robot::alarm::codes;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let (bms, _soc, silent) = TestBms::new();
+        silent.store(true, std::sync::atomic::Ordering::Relaxed);
+        process.set_device_boot(
+            "bms",
+            DeviceBoot {
+                first_answer: Some(std::time::Duration::from_millis(600)),
+                rail: PowerRail::Control,
+            },
+        );
+        process.attach_bms(bms, bms_task()).unwrap();
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+
+        // Waited for, not lost: no communication loss while its time runs.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            !process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(codes::BMS_COMMUNICATION_LOST)
+        );
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().run,
+            probe_robot::RobotRunState::Initializing
+        );
+
+        assert!(alarms_until(&process, |a| a.contains(codes::DEVICE_NO_ANSWER_AT_BOOT)).await);
+        assert!(
+            duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle
+                && d.fault == probe_robot::RobotFaultState::Fault)
+            .await
+        );
+
+        silent.store(false, std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(
+            process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(codes::DEVICE_NO_ANSWER_AT_BOOT)
+        );
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().fault,
+            probe_robot::RobotFaultState::Fault
+        );
+        process.shutdown().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

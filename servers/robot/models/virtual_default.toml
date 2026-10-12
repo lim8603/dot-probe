@@ -8,6 +8,17 @@
 name = "virtual-default"
 control_interval_ms = 20
 
+# What the robot checks at start-up by commanding or moving (ADR-090). Every model
+# carries this section; the checks that move nothing (every device answers within
+# its first-answer time) run on every start whatever it says. A step this build
+# cannot carry out is refused at start-up.
+[self_test]
+brake = "none"                 # none | feedback | holding_torque
+brake_release_test = false     # release and engage again; needs an IMU fitted
+main_contactor = "none"        # plc | open_request | none
+localization_motion = "none"   # none | rotate_in_place
+# block_work_until_tested = false
+
 # Real-time settings (ADR-078). Omitted means mode = "auto": on a PREEMPT_RT
 # kernel the safety, device I/O and control threads run SCHED_FIFO with locked
 # memory (pinned to the isolated CPUs, if any); elsewhere they run as ordinary
@@ -57,6 +68,12 @@ drain_per_cycle = 0.00001
 # Any device: a garbled or late answer is asked again this many times (0 to 10)
 # within the cycle before the link is dropped and made again.
 # request_retries = 3
+# Any device: how long it may take to answer for the first time, in seconds (1 to
+# 600; its driver's own time when absent, 60 by default), counted from when its
+# power is up: "control" (default) with the robot, "main_contactor" once the main
+# contactor is reported closed. Past it the robot faults until restarted.
+# first_answer_s = 60
+# power = "control"
 
 # Direct-control attachment sub-runtime on a virtual lift.
 [attachment]

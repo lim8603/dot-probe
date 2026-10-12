@@ -55,6 +55,9 @@ pub enum ConfigError {
     /// `[safety_fields]` does not describe a usable set of fields.
     #[error("[safety_fields] {0}")]
     FieldSets(#[from] probe_robot::FieldSetError),
+    /// `[self_test]` asks for a step this build cannot carry out.
+    #[error("[self_test] {0}")]
+    SelfTest(&'static str),
     /// A `[start_warning]` time is not a number of seconds from 0 to an hour.
     #[error("[start_warning] {0} must be a number of seconds from 0 to 3600")]
     StartWarning(&'static str),
@@ -75,10 +78,16 @@ pub enum ConfigError {
 }
 
 /// A complete per-model assembly configuration.
+///
+/// An unknown top-level key is refused: a misspelt section would otherwise be dropped
+/// without a word, and the model would run without it.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelConfig {
     /// Robot-level settings.
     pub robot: RobotSection,
+    /// What the robot checks at start-up beyond the checks it always makes.
+    pub self_test: SelfTestSection,
     /// Algorithm strategy selections (localization / navigation / perception).
     #[serde(default)]
     pub algorithms: AlgorithmsSection,
@@ -125,6 +134,124 @@ pub struct ModelConfig {
     /// None is one device at the front, worked from the body centre.
     #[serde(default)]
     pub transfer_sides: Vec<TransferSideSection>,
+}
+
+/// `[self_test]`: what the robot checks at start-up by commanding or moving, beyond
+/// the checks it always makes without moving (every device answers in its time).
+///
+/// Every model carries it, a model with nothing to test included, so what a model
+/// tests is always written down; no key but `block_work_until_tested` has a default.
+/// A step this build cannot carry out is refused at start-up, never skipped as if it
+/// had passed. See ADR-090.
+///
+/// ```toml
+/// [self_test]
+/// brake = "none"                  # none | feedback | holding_torque
+/// brake_release_test = false
+/// main_contactor = "plc"          # plc | open_request | none
+/// localization_motion = "none"    # none | rotate_in_place
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelfTestSection {
+    pub brake: BrakeTest,
+    /// Release the brakes and engage them again, on a robot with an IMU fitted.
+    pub brake_release_test: bool,
+    pub main_contactor: MainContactorTest,
+    /// How the main contactor closes again after `open_request`; required with it.
+    #[serde(default)]
+    pub main_contactor_reclose: Option<ContactorReclose>,
+    pub localization_motion: LocalizationMotion,
+    /// A site option: refuse work until the steps that move have been carried out.
+    #[serde(default)]
+    pub block_work_until_tested: bool,
+}
+
+/// How the brake is tested at start-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrakeTest {
+    /// Nothing to test: no brake, or one that reports nothing back.
+    None,
+    /// Engage, and read the release switches report engaged.
+    Feedback,
+    /// Hold against the drive's torque.
+    HoldingTorque,
+}
+
+/// Who checks the main contactor at start-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MainContactorTest {
+    /// The safety PLC does; the robot reads the result.
+    Plc,
+    /// The robot asks for it open and reads it open.
+    OpenRequest,
+    /// Nobody.
+    None,
+}
+
+/// How the main contactor closes again after the robot opened it at start-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactorReclose {
+    PlcAuto,
+    ManualReset,
+}
+
+/// How the robot moves to find its first pose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalizationMotion {
+    None,
+    RotateInPlace,
+}
+
+impl SelfTestSection {
+    /// Refuses a step this build cannot carry out, and a reclose without the request
+    /// it follows.
+    ///
+    /// # Errors
+    /// [`ConfigError::SelfTest`] naming the key.
+    pub fn check(&self) -> Result<(), ConfigError> {
+        match self.brake {
+            BrakeTest::None => {}
+            BrakeTest::Feedback => {
+                return Err(ConfigError::SelfTest(
+                    "brake = \"feedback\": this build does not run the brake test yet",
+                ));
+            }
+            BrakeTest::HoldingTorque => {
+                return Err(ConfigError::SelfTest(
+                    "brake = \"holding_torque\" needs a drive port, which this build does not have",
+                ));
+            }
+        }
+        if self.brake_release_test {
+            return Err(ConfigError::SelfTest(
+                "brake_release_test needs an IMU fitted to the robot, which this build cannot attach",
+            ));
+        }
+        match (self.main_contactor, self.main_contactor_reclose) {
+            (MainContactorTest::OpenRequest, _) => {
+                return Err(ConfigError::SelfTest(
+                    "main_contactor = \"open_request\": this build does not ask for the contactor open at start-up",
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(ConfigError::SelfTest(
+                    "main_contactor_reclose goes with main_contactor = \"open_request\" only",
+                ));
+            }
+            _ => {}
+        }
+        if self.localization_motion == LocalizationMotion::RotateInPlace {
+            return Err(ConfigError::SelfTest(
+                "localization_motion = \"rotate_in_place\": this build does not move to find the first pose",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// `[drive]`: the kinematics the robot drives with.
@@ -383,6 +510,7 @@ impl ModelConfig {
     /// match the schema.
     pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
         let config: Self = toml::from_str(s).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        config.self_test.check()?;
         // A misspelt code must stop the start, not silently keep the default.
         config.alarm_table()?;
         config.field_sets()?;
@@ -750,9 +878,67 @@ fn default_control_mode() -> String {
 mod tests {
     use super::*;
 
+    /// A model with nothing to test at start-up.
+    const NO_SELF_TEST: &str = "\n[self_test]\nbrake = \"none\"\nbrake_release_test = false\nmain_contactor = \"none\"\nlocalization_motion = \"none\"\n";
+
+    /// Parses `toml` as a model that tests nothing at start-up.
+    fn parse(toml: &str) -> Result<ModelConfig, ConfigError> {
+        ModelConfig::from_toml_str(&format!("{toml}{NO_SELF_TEST}"))
+    }
+
+    #[test]
+    fn every_model_says_what_it_tests_at_start_up() {
+        let err = ModelConfig::from_toml_str("[robot]\nname = \"r\"\n").unwrap_err();
+        assert!(err.to_string().contains("self_test"), "{err}");
+        let cfg = parse("[robot]\nname = \"r\"\n").unwrap();
+        assert_eq!(cfg.self_test.brake, BrakeTest::None);
+        assert!(!cfg.self_test.block_work_until_tested);
+    }
+
+    #[test]
+    fn a_misspelt_section_stops_the_load() {
+        let err = parse("[robot]\nname = \"r\"\n[self_tset]\nbrake = \"none\"\n").unwrap_err();
+        assert!(err.to_string().contains("self_tset"), "{err}");
+    }
+
+    #[test]
+    fn a_step_this_build_cannot_carry_out_is_refused_not_skipped() {
+        let with = |key: &str, value: &str| {
+            let section = NO_SELF_TEST
+                .lines()
+                .map(|line| {
+                    if line.starts_with(&format!("{key} =")) {
+                        format!("{key} = {value}")
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            ModelConfig::from_toml_str(&format!("[robot]\nname = \"r\"\n{section}\n"))
+        };
+        for (key, value) in [
+            ("brake", "\"feedback\""),
+            ("brake", "\"holding_torque\""),
+            ("brake_release_test", "true"),
+            ("main_contactor", "\"open_request\""),
+            ("localization_motion", "\"rotate_in_place\""),
+        ] {
+            assert!(
+                matches!(with(key, value), Err(ConfigError::SelfTest(_))),
+                "{key} = {value}"
+            );
+        }
+        assert!(with("main_contactor", "\"plc\"").is_ok());
+        let reclose = ModelConfig::from_toml_str(&format!(
+            "[robot]\nname = \"r\"\n{NO_SELF_TEST}main_contactor_reclose = \"plc_auto\"\n"
+        ));
+        assert!(matches!(reclose, Err(ConfigError::SelfTest(_))));
+    }
+
     #[test]
     fn parses_minimal_config_with_defaults() {
-        let cfg = ModelConfig::from_toml_str(
+        let cfg = parse(
             r#"
             [robot]
             name = "minimal"
@@ -770,7 +956,7 @@ mod tests {
 
     #[test]
     fn parses_full_virtual_config() {
-        let cfg = ModelConfig::from_toml_str(
+        let cfg = parse(
             r#"
             [robot]
             name = "virtual-default"
@@ -818,7 +1004,7 @@ mod tests {
     fn alarm_overrides_reach_the_table_and_an_unknown_code_stops_the_load() {
         use probe_robot::alarm::codes;
 
-        let cfg = ModelConfig::from_toml_str(
+        let cfg = parse(
             r#"
             [robot]
             name = "overrides"
@@ -836,7 +1022,7 @@ mod tests {
         assert_eq!(table.debounce_ms(codes::BMS_SENSOR_FAULT), 200);
         assert_eq!(table.grade(codes::BMS_SENSOR_FAULT), AlarmGrade::Warning);
 
-        let err = ModelConfig::from_toml_str(
+        let err = parse(
             "[robot]
 name = \"typo\"
 [alarms.BATTERY_SOC_WARNNG]
@@ -851,7 +1037,7 @@ grade = \"Danger\"",
         use probe_robot::alarm::codes;
         use probe_robot::alarm::{ActiveAlarms, Pause};
 
-        let cfg = ModelConfig::from_toml_str(
+        let cfg = parse(
             r#"
             [robot]
             name = "scanner"
@@ -888,8 +1074,7 @@ grade = \"Danger\"",
             ("[alarms.BMS_CELL_OV_WARNING]\nslow_factor = 0.0", false),
             ("[alarms.BMS_CELL_OV_WARNING]\nslow_factor = 1.5", false),
         ] {
-            let err = ModelConfig::from_toml_str(&format!("[robot]\nname = \"bad\"\n{body}"))
-                .unwrap_err();
+            let err = parse(&format!("[robot]\nname = \"bad\"\n{body}")).unwrap_err();
             if expect_stop {
                 assert!(
                     matches!(err, ConfigError::StopAttribute(_)),
@@ -905,7 +1090,7 @@ grade = \"Danger\"",
     fn whether_a_code_refuses_new_work_is_the_models_to_say_below_a_stop() {
         use probe_robot::alarm::codes;
 
-        let cfg = ModelConfig::from_toml_str(
+        let cfg = parse(
             r#"
             [robot]
             name = "admission"
@@ -922,7 +1107,7 @@ grade = \"Danger\"",
         assert!(table.blocks_work(codes::BATTERY_SOC_WARNING));
         assert!(!table.blocks_work(codes::SAFETY_FIELD_SW_PROTECTIVE));
 
-        let err = ModelConfig::from_toml_str(
+        let err = parse(
             "[robot]
 name = \"bad\"
 [alarms.INTERLOCK_ESTOP_INPUT]
@@ -934,7 +1119,7 @@ blocks_work = false",
 
     #[test]
     fn a_debounce_on_a_stopping_code_stops_the_load() {
-        let err = ModelConfig::from_toml_str(
+        let err = parse(
             "[robot]
 name = \"late\"
 [alarms.INTERLOCK_ESTOP_INPUT]
@@ -944,7 +1129,7 @@ debounce_ms = 1000",
         assert!(matches!(err, ConfigError::StopDebounced(ref c) if c == "INTERLOCK_ESTOP_INPUT"));
 
         // Lowering the grade first does not open the door: that is refused on its own.
-        let err = ModelConfig::from_toml_str(
+        let err = parse(
             "[robot]
 name = \"late\"
 [alarms.INTERLOCK_ESTOP_INPUT]
@@ -955,7 +1140,7 @@ debounce_ms = 1000",
         assert!(matches!(err, ConfigError::StopLowered(_)));
 
         // Raising is the model's call.
-        ModelConfig::from_toml_str(
+        parse(
             "[robot]
 name = \"strict\"
 [alarms.ESTOP_REQUESTED]
@@ -963,7 +1148,7 @@ grade = \"Critical\"",
         )
         .expect("a stop may be raised");
 
-        ModelConfig::from_toml_str(
+        parse(
             "[robot]
 name = \"zero\"
 [alarms.INTERLOCK_ESTOP_INPUT]
@@ -974,21 +1159,20 @@ debounce_ms = 0",
 
     #[test]
     fn rejects_malformed_toml() {
-        let err = ModelConfig::from_toml_str("this is not = valid [toml").unwrap_err();
+        let err = parse("this is not = valid [toml").unwrap_err();
         assert!(matches!(err, ConfigError::Parse(_)));
     }
 
     #[test]
     fn missing_required_robot_section_errors() {
-        let err =
-            ModelConfig::from_toml_str("[algorithms.localization]\ntype = \"stub\"").unwrap_err();
+        let err = parse("[algorithms.localization]\ntype = \"stub\"").unwrap_err();
         assert!(matches!(err, ConfigError::Parse(_)));
     }
 
     #[test]
     fn the_docking_tolerance_is_the_models_own_or_none_and_must_be_positive() {
         let model = |section: &str| {
-            ModelConfig::from_toml_str(&format!(
+            parse(&format!(
                 "[robot]
 name = \"r\"
 {section}"
@@ -1023,7 +1207,7 @@ tolerance_rad = 0.02
     #[test]
     fn the_drive_and_transfer_sides_come_from_the_model() {
         let model = |section: &str| {
-            ModelConfig::from_toml_str(&format!(
+            parse(&format!(
                 "[robot]
 name = \"r\"
 {section}"
@@ -1079,7 +1263,7 @@ reach_m = 0.45
     #[test]
     fn precise_drive_takes_the_models_values_and_defaults_for_the_rest() {
         let model = |section: &str| {
-            ModelConfig::from_toml_str(&format!(
+            parse(&format!(
                 "[robot]
 name = \"r\"
 {section}"
@@ -1113,8 +1297,7 @@ name = \"r\"
             ))
         ));
         assert!(
-            ModelConfig::from_toml_str("[robot]\nname = \"r\"\n[precise_drive]\nspeed = 1\n")
-                .is_err(),
+            parse("[robot]\nname = \"r\"\n[precise_drive]\nspeed = 1\n").is_err(),
             "an unknown key is refused"
         );
     }
@@ -1122,7 +1305,7 @@ name = \"r\"
     #[test]
     fn the_start_warning_takes_its_times_from_the_model_and_defaults_for_the_rest() {
         let model = |section: &str| {
-            ModelConfig::from_toml_str(&format!(
+            parse(&format!(
                 "[robot]
 name = \"r\"
 {section}"
@@ -1171,7 +1354,7 @@ warning_s = 0
             );
         }
         assert!(
-            ModelConfig::from_toml_str(
+            parse(
                 "[robot]
 name = \"r\"
 [start_warning]
@@ -1225,7 +1408,7 @@ warn_s = 1
                  protective_m = {protective_m}\nsituations = [\"{situation}\"]\n"
             )
         };
-        let cfg = ModelConfig::from_toml_str(&extra("forward_fast", 1.8)).unwrap();
+        let cfg = parse(&extra("forward_fast", 1.8)).unwrap();
         let sets = cfg.field_sets().unwrap().unwrap();
         assert_eq!(sets.set_for(Situation::ForwardFast).unwrap().id, 2);
         assert_eq!(sets.set_for(Situation::CurveLeft).unwrap().id, 1);
@@ -1236,20 +1419,20 @@ warn_s = 1
         );
         assert_eq!(sets.speed_guard(), SpeedGuard::SafetyController);
         assert!(
-            ModelConfig::from_toml_str("[robot]\nname = \"none\"")
+            parse("[robot]\nname = \"none\"")
                 .unwrap()
                 .field_sets()
                 .unwrap()
                 .is_none()
         );
 
-        let err = ModelConfig::from_toml_str(&extra("forwrd_fast", 1.8)).unwrap_err();
+        let err = parse(&extra("forwrd_fast", 1.8)).unwrap_err();
         assert!(matches!(err, ConfigError::UnknownSituation(_)), "{err}");
-        let err = ModelConfig::from_toml_str(&extra("forward", 1.8)).unwrap_err();
+        let err = parse(&extra("forward", 1.8)).unwrap_err();
         assert!(matches!(err, ConfigError::FieldSets(_)), "{err}");
 
         // 1.5 m/s needs 1.725 m: a 1.2 m protective field cannot stop it in time.
-        let err = ModelConfig::from_toml_str(&extra("forward_fast", 1.2)).unwrap_err();
+        let err = parse(&extra("forward_fast", 1.2)).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -1260,7 +1443,7 @@ warn_s = 1
         // A protective field the model cannot measure is refused before any comparison.
         for invalid in ["nan", "inf", "-inf", "-0.1", "0.0"] {
             let model = base.replace("protective_m = 0.75", &format!("protective_m = {invalid}"));
-            let err = ModelConfig::from_toml_str(&model).unwrap_err();
+            let err = parse(&model).unwrap_err();
             assert!(
                 matches!(
                     err,
@@ -1270,14 +1453,8 @@ warn_s = 1
             );
         }
         let no_guard = base.replace("speed_guard = \"safety_controller\"", "");
-        assert!(
-            ModelConfig::from_toml_str(&no_guard).is_err(),
-            "speed_guard is required"
-        );
+        assert!(parse(&no_guard).is_err(), "speed_guard is required");
         let no_sizing = base.replace("[safety_fields.sizing]", "[unused]");
-        assert!(
-            ModelConfig::from_toml_str(&no_sizing).is_err(),
-            "sizing is required"
-        );
+        assert!(parse(&no_sizing).is_err(), "sizing is required");
     }
 }

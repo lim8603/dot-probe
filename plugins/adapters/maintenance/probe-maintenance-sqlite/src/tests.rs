@@ -440,7 +440,8 @@ fn wal_bytes_per_commit(db: &TempDb) -> u64 {
     let wal = db.dir.join("robot.sqlite-wal");
     let before = std::fs::metadata(&wal).unwrap().len();
     for n in 2..12 {
-        rt.block_on(store.commit_counters(&batch(f64::from(n)))).unwrap();
+        rt.block_on(store.commit_counters(&batch(f64::from(n))))
+            .unwrap();
     }
     (std::fs::metadata(&wal).unwrap().len() - before) / 10
 }
