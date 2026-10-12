@@ -3,10 +3,14 @@
 
 pub mod boot;
 pub mod bundle_fetch;
+pub mod counters;
+pub mod data_dir;
+pub mod dock_marker;
 pub mod factory;
 pub mod fleet_link;
 pub mod host_memory;
 pub mod layout_store;
+pub mod lifetime;
 pub mod log_queue;
 #[cfg(feature = "virtual")]
 pub mod port_demo;

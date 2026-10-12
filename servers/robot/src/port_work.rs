@@ -50,6 +50,7 @@
 //!
 //! See ADR-085.
 
+use crate::dock_marker::DockMarker;
 use probe_device::PioSample;
 use probe_fleet_interface::equipment::{
     DockTolerance, EquipmentStep, HandshakeFailure, TransferDirection,
@@ -212,6 +213,8 @@ pub struct PortWork {
     /// The robot stands docked: the docking drive is done and no drive out has
     /// begun.
     docked: bool,
+    /// See [`PortWork::on_dock`].
+    on_dock: bool,
     /// The PIO module's read count and when it last moved.
     reads: (u64, u64),
     events: Vec<Event>,
@@ -274,6 +277,7 @@ impl PortWork {
             drive: None,
             transfer: None,
             docked: false,
+            on_dock: false,
             reads: (0, now_ms),
             events: Vec::new(),
             charge: step.direction.is_none().then(ChargeWatch::default),
@@ -430,6 +434,13 @@ impl PortWork {
         commands
     }
 
+    /// The robot may stand on the dock: from the start of the drive in until the
+    /// drive out is done. The dock marker follows it.
+    #[must_use]
+    pub fn on_dock(&self) -> bool {
+        self.on_dock
+    }
+
     /// The drive in progress could not be handed to the runtime.
     pub fn drive_refused(&mut self) {
         if let Some(drive) = &mut self.drive {
@@ -466,6 +477,8 @@ impl PortWork {
         let goal = self.goal(to);
         if to == DriveTo::ContactNode {
             self.docked = false;
+        } else {
+            self.on_dock = true;
         }
         self.drive = Some(Drive {
             order,
@@ -566,6 +579,9 @@ impl PortWork {
         };
         if drive.to == DriveTo::Dock && drive.progress == Progress::Done {
             self.docked = true;
+        }
+        if drive.to == DriveTo::ContactNode && drive.progress == Progress::Done {
+            self.on_dock = false;
         }
     }
 
@@ -729,6 +745,9 @@ pub struct Robot<'a> {
     pub charge: Option<ChargeContactor>,
     /// Set by the fleet's cancel to stop the charge under way.
     pub stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The marker telling the next start that the robot stood docked, when the robot
+    /// has a data directory to keep it in.
+    pub dock_marker: Option<DockMarker>,
     /// The robot's raised alarms and how this model grades them, for the alarms on
     /// which it ends a charge itself.
     pub alarms: Option<(&'a watch::Receiver<ActiveAlarms>, &'a AlarmTable)>,
@@ -763,8 +782,50 @@ impl<'a> Robot<'a> {
             transfer,
             charge: None,
             stop: None,
+            dock_marker: None,
             alarms: None,
         }
+    }
+}
+
+/// Takes the runtime's events since the last cycle: the paths completed, and those
+/// refused or failed.
+fn drain_paths(
+    events: &mut broadcast::Receiver<RuntimeEvent>,
+    completed: &mut Vec<Uuid>,
+    dropped: &mut Vec<Uuid>,
+) {
+    completed.clear();
+    dropped.clear();
+    loop {
+        match events.try_recv() {
+            Ok(RuntimeEvent::NavigationCompleted { task_id }) => completed.push(task_id),
+            Ok(
+                RuntimeEvent::NavigationRefused { task_id }
+                | RuntimeEvent::NavigationFailed { task_id, .. },
+            ) => dropped.push(task_id),
+            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+/// Writes the dock marker when the robot may stand on the dock, removes it when it
+/// has driven out. A marker that cannot be written does not stop the work.
+async fn mark_dock(marker: Option<&DockMarker>, on_dock: bool) {
+    let Some(marker) = marker else {
+        return;
+    };
+    let done = if on_dock {
+        marker.set().await
+    } else {
+        marker.clear().await
+    };
+    if let Err(e) = done {
+        tracing::warn!(
+            "dock marker: cannot {}: {e}",
+            if on_dock { "write it" } else { "remove it" }
+        );
     }
 }
 
@@ -812,6 +873,7 @@ pub async fn run(
     let mut completed = Vec::new();
     let mut dropped = Vec::new();
     let mut stage = None;
+    let mut on_dock = false;
     let mut ticker = tokio::time::interval(std::time::Duration::from_millis(CYCLE_MS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -823,19 +885,7 @@ pub async fn run(
         {
             work.stop_charge(ChargeStop::Fleet);
         }
-        completed.clear();
-        dropped.clear();
-        loop {
-            match robot.events.try_recv() {
-                Ok(RuntimeEvent::NavigationCompleted { task_id }) => completed.push(task_id),
-                Ok(
-                    RuntimeEvent::NavigationRefused { task_id }
-                    | RuntimeEvent::NavigationFailed { task_id, .. },
-                ) => dropped.push(task_id),
-                Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
-                Err(_) => break,
-            }
-        }
+        drain_paths(&mut robot.events, &mut completed, &mut dropped);
         let sensed = Sensed {
             now_ms: now_ms(),
             pio: robot.pio.heard(),
@@ -856,6 +906,11 @@ pub async fn run(
         robot.pio.set_transferring(commands.transferring);
         if commands.transfer_fault {
             robot.pio.report_transfer_fault();
+        }
+        // Before the drive in starts: the marker must be on disk before the robot is.
+        if work.on_dock() != on_dock {
+            on_dock = work.on_dock();
+            mark_dock(robot.dock_marker.as_ref(), on_dock).await;
         }
         if let Some((task_id, waypoints)) = commands.navigate
             && robot

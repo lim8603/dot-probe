@@ -133,6 +133,10 @@ struct SimRobot {
     held: bool,
     /// An alarm on which the robot ends a charge itself.
     stops_charge: Option<probe_robot::AlarmCode>,
+    /// Every change of [`PortWork::on_dock`], from its first value.
+    on_dock: Vec<bool>,
+    /// [`PortWork::on_dock`] as each path was ordered.
+    on_dock_at_paths: Vec<bool>,
 }
 
 impl SimRobot {
@@ -181,6 +185,8 @@ impl SimRobot {
             charge_closed: false,
             held: false,
             stops_charge: None,
+            on_dock: Vec::new(),
+            on_dock_at_paths: Vec::new(),
         }
     }
 
@@ -233,6 +239,12 @@ impl SimRobot {
                 stops_charge: self.stops_charge,
             };
             let commands = work.cycle(&sensed);
+            if self.on_dock.last() != Some(&work.on_dock()) {
+                self.on_dock.push(work.on_dock());
+            }
+            if commands.navigate.is_some() {
+                self.on_dock_at_paths.push(work.on_dock());
+            }
             self.completed.clear();
             self.dropped.clear();
             *faulted |= commands.transfer_fault;
@@ -339,6 +351,34 @@ fn a_pick_docks_takes_the_payload_and_comes_back_to_the_contact_node() {
     assert!(robot.loaded);
     assert!(!robot.material.load(Ordering::Acquire));
     assert_eq!(robot.pose, CONTACT);
+}
+
+#[test]
+fn the_robot_is_on_the_dock_from_ordering_the_drive_in_until_the_drive_out_is_done() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(robot.on_dock, [false, true, false]);
+    // Set before the drive in is handed on, so the marker is written before the robot
+    // moves; still set as the drive out starts.
+    assert_eq!(robot.on_dock_at_paths, [true, true]);
+}
+
+#[test]
+fn a_robot_halted_on_the_dock_stays_on_it() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.silent_while_moving = true;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert!(result.is_err());
+    assert_eq!(robot.on_dock, [false, true]);
 }
 
 #[test]

@@ -18,12 +18,14 @@ use probe_fleet_interface::{
 use probe_fleet_interface_conduit::{CONTRACT_VERSION, MqttConduitAdapter};
 use uuid::Uuid;
 
-/// Kills the child if a failed assertion leaves it running.
-struct Robot(Child);
+/// Kills the child if a failed assertion leaves it running, and removes its data
+/// directory.
+struct Robot(Child, std::path::PathBuf);
 
 impl Drop for Robot {
     fn drop(&mut self) {
         let _ = self.0.kill();
+        let _ = std::fs::remove_dir_all(&self.1);
     }
 }
 
@@ -113,10 +115,12 @@ fn dispatch_once_started(fleet: &mut MqttConduitAdapter, task: &TaskSpec) {
 fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
     let port = broker();
     let robot_id = Uuid::new_v4();
+    let data = std::env::temp_dir().join(format!("robot-serve-data-{robot_id}"));
     let mut robot = Robot(
         Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{}", free_port()))
             .env("ROBOT_ID", robot_id.to_string())
+            .env("ROBOT_DATA_DIR", &data)
             .env("CONDUIT_BROKER_HOST", "127.0.0.1")
             .env("CONDUIT_BROKER_PORT", port.to_string())
             .env_remove("CONDUIT_BROKER_ADDRS")
@@ -127,6 +131,7 @@ fn robot_serve_announces_reports_takes_its_handover_and_works_for_its_fleet() {
             .stderr(Stdio::null())
             .spawn()
             .expect("start robot-serve"),
+        data,
     );
 
     let mut fleet =

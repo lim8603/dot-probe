@@ -176,6 +176,8 @@ pub struct PortTools {
     pub charge: Option<ChargeContactor>,
     /// How this model grades its alarms, for the ones that end a charge.
     pub alarm_table: probe_robot::AlarmTable,
+    /// The dock marker, when the robot has a data directory.
+    pub dock_marker: Option<crate::dock_marker::DockMarker>,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -551,6 +553,7 @@ impl Seat {
             transfer: self.feed.transfer.as_ref(),
             charge: port.charge.clone(),
             stop: charge_stop,
+            dock_marker: port.dock_marker.clone(),
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
         };
         match port_work::run(robot, step, contact, &port.docking).await {
