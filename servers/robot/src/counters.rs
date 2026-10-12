@@ -116,6 +116,21 @@ pub mod items {
         unit: "count",
         source: "bms_current",
     };
+
+    /// Tasks the fleet link carried out to their end. A robot driving without a fleet
+    /// counts none.
+    pub const TASKS_DONE: CounterItem = CounterItem {
+        name: "tasks_done",
+        unit: "count",
+        source: "fleet_link",
+    };
+
+    /// Payload transfers ended well at equipment, either way: a charge is no transfer.
+    pub const TRANSFERS: CounterItem = CounterItem {
+        name: "transfers",
+        unit: "count",
+        source: "port_work",
+    };
 }
 
 /// How often the writer commits a changed book.
@@ -238,11 +253,18 @@ fn add_to(values: &mut Vec<CounterValue>, item: CounterItem, delta: f64) {
 
 /// Handle to a running counter writer.
 pub struct CounterWriterHandle {
+    book: Arc<CounterBook>,
     stop: tokio::sync::watch::Sender<bool>,
     join: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl CounterWriterHandle {
+    /// The book it commits, for whoever counts an event into it.
+    #[must_use]
+    pub fn book(&self) -> Arc<CounterBook> {
+        Arc::clone(&self.book)
+    }
+
     /// Signals the writer to commit once more and end (non-blocking).
     pub fn stop(&self) {
         self.stop.send_replace(true);
@@ -276,6 +298,7 @@ pub fn spawn(
     mut sample: impl FnMut() + Send + 'static,
 ) -> CounterWriterHandle {
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let kept = Arc::clone(&book);
     let join = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -298,6 +321,7 @@ pub fn spawn(
         }
     });
     CounterWriterHandle {
+        book: kept,
         stop,
         join: Some(join),
     }

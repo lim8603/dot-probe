@@ -51,7 +51,9 @@ use probe_runtime::{
 };
 
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
-use probe_robot_server::counters::{self, COMMIT_INTERVAL, CounterWriterHandle, items};
+use probe_robot_server::counters::{
+    self, COMMIT_INTERVAL, CounterBook, CounterWriterHandle, items,
+};
 use probe_robot_server::data_dir::{self, DataDir};
 use probe_robot_server::dock_marker::DockMarker;
 use probe_robot_server::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
@@ -313,10 +315,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     // ── 5b. The data directory: lifetime counters and the dock marker ──
-    let (dock_marker, counter_writer) = match data_path {
-        Some(path) => keep_lifetime(&mut process, path).await,
-        None => (None, None),
-    };
+    let (dock_marker, counter_writer) = keep_lifetime(&mut process, data_path).await;
+    let counters = counter_writer.as_ref().map(CounterWriterHandle::book);
 
     let charge = charge_contactor(&process, &fitted.roles);
     let fleet = fleet.map(|(robot_id, brokers)| {
@@ -327,7 +327,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             alarm_table.clone(),
             (pio, charge),
             docking,
-            dock_marker,
+            (dock_marker, counters),
         )
     });
     match peer {
@@ -366,12 +366,16 @@ async fn serve_counted(
 
 /// Opens the data directory at `path`, counts this start in the lifetime counters and
 /// starts their writer; returns the dock marker and the writer, each `None` when it
-/// cannot be kept. Neither a directory that cannot be created nor a store that cannot
-/// be opened stops the robot: it runs without what they keep.
+/// cannot be kept, and both without a `path`, as in the demos. Neither a directory
+/// that cannot be created nor a store that cannot be opened stops the robot: it runs
+/// without what they keep.
 async fn keep_lifetime(
     process: &mut RobotProcess,
-    path: std::path::PathBuf,
+    path: Option<std::path::PathBuf>,
 ) -> (Option<DockMarker>, Option<CounterWriterHandle>) {
+    let Some(path) = path else {
+        return (None, None);
+    };
     let sender = process.async_handle.sender();
     let dir = match DataDir::at(path) {
         Ok(dir) => dir,
@@ -448,12 +452,15 @@ struct FleetStart {
     senses_load: bool,
     /// How the robot works at equipment, when it has a PIO module.
     port: Option<PortTools>,
+    /// The lifetime counters, when the robot keeps them.
+    counters: Option<std::sync::Arc<CounterBook>>,
 }
 
 impl FleetStart {
     /// The link of the robot `config` builds, `fleet` naming its id and brokers,
     /// for this `boot`; `pio` is its PIO module, if it has one; `dock_marker` keeps
-    /// its docking across a stop, when it has a data directory.
+    /// its docking across a stop and `counters` count its tasks and transfers, when it
+    /// has a data directory.
     fn new(
         config: &ModelConfig,
         (robot_id, brokers): (uuid::Uuid, Brokers),
@@ -464,7 +471,7 @@ impl FleetStart {
             Option<probe_runtime::ChargeContactor>,
         ),
         docking: probe_robot_server::port_work::DockingModel,
-        dock_marker: Option<DockMarker>,
+        (dock_marker, counters): (Option<DockMarker>, Option<std::sync::Arc<CounterBook>>),
     ) -> Self {
         let table = alarm_table.clone();
         Self {
@@ -493,6 +500,7 @@ impl FleetStart {
                 alarm_table: table,
                 dock_marker,
             }),
+            counters,
         }
     }
 }
@@ -710,6 +718,7 @@ async fn serve(
                 .map(probe_runtime::AttachmentRuntimeHandle::ends),
             senses_load: fleet.senses_load,
             port: fleet.port,
+            counters: fleet.counters,
         };
         tracing::info!(
             "fleet link: robot {} via {:?}{}",

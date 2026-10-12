@@ -3,7 +3,7 @@
 //! worth sending before the next heartbeat.
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use chrono::FixedOffset;
@@ -25,8 +25,9 @@ use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle,
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
-use super::{Brokers, RobotFeed, changed, spawn};
+use super::{Brokers, RobotFeed, changed, count_done, spawn};
 use crate::boot::Boot;
+use crate::counters::{CounterBook, items};
 use crate::fleet_link::{Identity, Link};
 
 #[test]
@@ -179,7 +180,18 @@ fn robot_on(
     on: Option<&(BundleNotice, Vec<u8>)>,
     port: u16,
 ) -> RobotProcess {
-    let process = robot_starting(runtime, robot_id, on, port);
+    counted_robot_on(runtime, robot_id, on, port, None)
+}
+
+/// As [`robot_on`], counting into `counters`.
+fn counted_robot_on(
+    runtime: &tokio::runtime::Runtime,
+    robot_id: Uuid,
+    on: Option<&(BundleNotice, Vec<u8>)>,
+    port: u16,
+    counters: Option<Arc<CounterBook>>,
+) -> RobotProcess {
+    let process = robot_starting(runtime, robot_id, on, port, counters);
     runtime
         .block_on(process.send_command(ControlCommand::Initialize))
         .unwrap();
@@ -210,6 +222,7 @@ fn robot_starting(
     robot_id: Uuid,
     on: Option<&(BundleNotice, Vec<u8>)>,
     port: u16,
+    counters: Option<Arc<CounterBook>>,
 ) -> RobotProcess {
     let _inside = runtime.enter();
     let mut caps = Capabilities::new();
@@ -270,6 +283,7 @@ fn robot_starting(
             transfer: None,
             senses_load: false,
             port: None,
+            counters,
         },
         Brokers {
             addrs: vec![("127.0.0.1".to_owned(), port)],
@@ -358,7 +372,7 @@ fn a_robot_still_starting_up_refuses_work_until_it_has_started() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let robot_id = Uuid::new_v4();
     let on = layout(2.0);
-    let process = robot_starting(&runtime, robot_id, Some(&on), port);
+    let process = robot_starting(&runtime, robot_id, Some(&on), port, None);
     let mut fleet =
         MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
             .unwrap();
@@ -439,7 +453,8 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
         on.0.hash
     );
     runtime.spawn(serve_bundle(files, on.1.clone()));
-    let process = robot_on(&runtime, robot_id, None, port);
+    let counters = Arc::new(CounterBook::default());
+    let process = counted_robot_on(&runtime, robot_id, None, port, Some(Arc::clone(&counters)));
     let mut fleet =
         MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
             .unwrap();
@@ -486,5 +501,43 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
         s.completed_tasks.contains(&near.task_id)
     });
     assert!((done.x - 2.0).abs() < 0.2, "at node B: {}", done.x);
+    assert!((counters.value(items::TASKS_DONE) - 1.0).abs() < f64::EPSILON);
+    assert!(
+        counters.value(items::TRANSFERS).abs() < f64::EPSILON,
+        "no equipment"
+    );
     runtime.block_on(process.shutdown()).unwrap();
+}
+
+#[test]
+fn a_task_done_counts_and_a_transfer_only_with_a_payload_direction() {
+    use probe_fleet_interface::equipment::TransferDirection;
+
+    let book = CounterBook::default();
+    let charge = probe_fleet_interface::equipment::EquipmentStep {
+        equipment_id: "charger-1".into(),
+        port: "C1".into(),
+        contact_node: "N1".into(),
+        level: None,
+        dock_pose: probe_fleet_interface::equipment::DockPose {
+            x: 1.0,
+            y: 0.0,
+            theta: 0.0,
+        },
+        dock_tolerance: None,
+        direction: None,
+        protocol: None,
+        comm_id: None,
+        retries: 0,
+        height_mm: None,
+    };
+    let transfer = probe_fleet_interface::equipment::EquipmentStep {
+        direction: Some(TransferDirection::Receive),
+        ..charge.clone()
+    };
+    count_done(&book, None);
+    count_done(&book, Some(&charge));
+    count_done(&book, Some(&transfer));
+    assert!((book.value(items::TASKS_DONE) - 3.0).abs() < f64::EPSILON);
+    assert!((book.value(items::TRANSFERS) - 1.0).abs() < f64::EPSILON);
 }
