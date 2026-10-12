@@ -529,8 +529,16 @@ fn notice_of(event: EventNotice) -> pb::PairNotice {
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
     .collect();
-    if event.how == "failed" {
-        params.insert("variant".to_owned(), "failed".to_owned());
+    // The console words each case apart: a rejoin that failed, or a state only a person
+    // can settle (the variant picks the console text).
+    match (event.kind.as_str(), event.how.as_str()) {
+        ("rejoin", "failed") => {
+            params.insert("variant".to_owned(), "failed".to_owned());
+        }
+        ("rejoin", _) => {}
+        _ => {
+            params.insert("variant".to_owned(), "person".to_owned());
+        }
     }
     pb::PairNotice {
         id: event.id,
@@ -917,6 +925,26 @@ impl FleetWitnessService for FleetWitness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn event(kind: &str, how: &str) -> EventNotice {
+        EventNotice {
+            id: 1,
+            host: "h".to_owned(),
+            kind: kind.to_owned(),
+            how: how.to_owned(),
+            discarded_bytes: None,
+            detail: "d".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_state_a_person_must_settle_is_not_worded_as_a_failed_rejoin() {
+        let variant = |kind, how| notice_of(event(kind, how)).params.get("variant").cloned();
+        assert_eq!(variant("rejoin", "rewind"), None);
+        assert_eq!(variant("rejoin", "failed").as_deref(), Some("failed"));
+        assert_eq!(variant("diverged", "failed").as_deref(), Some("person"));
+        assert_eq!(variant("unexplained", "failed").as_deref(), Some("person"));
+    }
 
     const TTL: Duration = Duration::from_secs(5);
 

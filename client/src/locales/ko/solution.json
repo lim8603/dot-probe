@@ -1450,7 +1450,7 @@
         "origin": "원점",
         "scale": "스케일",
         "rotation": "회전",
-        "pickPoint": "맵에서 집기",
+        "pickPoint": "지도에서 집기",
         "pickTwo": "두 점 집기",
         "cancelPick": "집기 취소",
         "originX": "원점 X",
@@ -1817,7 +1817,7 @@
       "multiSelected": "{{count}}개 선택",
       "mixed": "여러 값",
       "label": "라벨",
-      "pickFromMap": "맵에서 집기",
+      "pickFromMap": "지도에서 집기",
       "align": "정렬",
       "alignHow": {
         "left": "왼쪽 맞춤",

@@ -99,6 +99,7 @@
       "fleet_failover": "活动管控已从主机 {{from}} 转移到主机 {{to}} — 无活动管控约 {{idle_secs}} 秒 · 接管订单 {{taken_over}} 个 · 异常等待 {{held}} 个 · 未被认领而失败 {{failed}} 个",
       "fleet_standby_lost": "主机 {{host}} 上的活动管控在没有同步备库的情况下运行 — 提交仅存在于此主机，该对不会自动切换",
       "fleet_db_rejoined": "主机 {{host}} 上的旧主库已作为备库重新加入（{{how}}）— 切换后丢弃了 {{bytes}} 字节 WAL（仅为未获提交确认的写入）",
+      "fleet_db_rejoined_person": "主机 {{host}} 上的成对数据库需要人工处理 — 保留哪一方的写入不会自动决定：{{detail}}",
       "fleet_db_rejoined_failed": "主机 {{host}} 上的数据库未能作为备库重新加入 — 在人工处理之前该对无保护运行：{{detail}}",
       "fleet_crash_loop": "管控连续两次在短时间内崩溃 — 两次均涉及的 {{count}} 个订单已置为异常等待",
       "fleet_crash_loop_none_held": "管控连续两次在短时间内崩溃 — 没有两次均涉及的订单",
