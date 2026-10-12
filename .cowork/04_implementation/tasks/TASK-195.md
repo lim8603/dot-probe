@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress — P1~P6 Done**(P1~P4 #221 · 리뷰 REQ-007 · P5 · P6 #240 ~ #249 · TPM = 장비마다 측정으로 판단 #249 Master) · **P7 장비 없이 되는 데까지 Done**(#250) · **남은 것 = P7 `ethercrab` 어댑터 + 실기 드릴**(트리거 = EtherCAT 장비 도착) · **P8 인증 자동화 · P9 설치 때 적용**(실물 PC · Pulse) |
+| 상태 | **Done (#291)** — 잔여 주인 = P7 `ethercrab` 어댑터 · 실기 드릴 · P8 꼬리(sudo 없는 추적 · 주행 부하 측정) B96 · 로봇 모델 파일 전달 TASK-197 A4 〔닫기 전: **In Progress — P1~P6 Done**(P1~P4 #221 · 리뷰 REQ-007 · P5 · P6 #240 ~ #249 · TPM = 장비마다 측정으로 판단 #249 Master) · **P7 장비 없이 되는 데까지 Done**(#250) · **남은 것 = P7 `ethercrab` 어댑터 + 실기 드릴**(트리거 = EtherCAT 장비 도착) · **P8 인증 자동화 · P9 설치 때 적용**(실물 PC · Pulse)〕 |
 | 담당 | Forge + Sage |
 | Milestone | 미배정(MS-002 후속) |
 | Intent | INT-003 |

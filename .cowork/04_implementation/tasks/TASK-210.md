@@ -21,15 +21,15 @@
 | 있는 것 | 이 Task 와의 관계 |
 |---|---|
 | `servers/robot` 조립 + `plugins/devices/*-virtual` · `models/virtual_*.toml` | 한 대 단위 재료 — 라이브러리로 N 번 조립 |
-| Solution `sim_robot_sw_instance_id`(설치본 하나 = 서버 하나) · ADR-073 접속 주소 | 기동 대상 · 주소 계약은 있다 |
+| Solution `sim_robot_sw_instance_id`(설치본 하나 = 서버 하나) · ADR-073 결정 4 접속 주소 | 기동 대상 · **주소는 규칙만 있고 계약(Solution 칸 · 소스)은 없다** — S0 에서 세운다(TASK-186 S3 · 이월 B64 흡수 #291 · #288 판의 「주소 계약은 있다」는 오기) |
 | TASK-129 SimulatorControlPort(Planned) | 관리 평면 — 이 Task 의 S2 로 흡수 검토 |
 | TASK-052 Three-Tier 엔진(Planned) | **Tier 1(Low)만** 이 Task 범위 · Tier 2 · 3 은 TASK-052 · MS-013 |
-| TASK-139 결정론 게이트(Done) · TASK-056(Planned) | SIM-003 결정론 = 뒤 조각 |
+| TASK-139 결정론 게이트(Done) · TASK-056(Cancelled #290 → 이월 B6) | SIM-003 결정론 = 뒤 조각 |
 | TASK-163 가상 로봇 화면 · TASK-164 가상 환경 화면(Planned) | 콘솔 = 뒤 조각 |
 
 ## 3. 계획 초안 (조각 · tracer bullet 먼저)
 
-- **S0 설계** — ADR-070 단계 C 를 구체화(ADR 또는 Amendment): 프로세스 모양(한 프로세스 N 대 ↔ 대수만큼 프로세스) · 한 대의 비용(로봇마다 안전 · 제어 스레드를 그대로 둘지 · 시뮬 시계로 묶을지 — 실시간 경로 ADR-078 은 실로봇 몫) · Tier 1 운동 모델(이상적 포즈 + 노이즈 + 키네마틱스) · Tier 1 장치 범위(§8.2 = 배터리 SOC · 포크/그리퍼 시간 · 충전기 · 위치/속도) · 로봇 id 와 인증서(로봇마다 mTLS 신원 · ADR-053) · Solution 기동 계약.
+- **S0 설계** — ADR-070 단계 C 를 구체화(ADR 또는 Amendment): 프로세스 모양(한 프로세스 N 대 ↔ 대수만큼 프로세스) · 한 대의 비용(로봇마다 안전 · 제어 스레드를 그대로 둘지 · 시뮬 시계로 묶을지 — 실시간 경로 ADR-078 은 실로봇 몫) · Tier 1 운동 모델(이상적 포즈 + 노이즈 + 키네마틱스) · Tier 1 장치 범위(§8.2 = 배터리 SOC · 포크/그리퍼 시간 · 충전기 · 위치/속도) · 로봇 id 와 인증서(로봇마다 mTLS 신원 · ADR-053) · Solution 기동 계약 · **접속 주소 계약**(ADR-073 결정 4 · 시뮬과 실물은 주소만 다르다 — TASK-186 S3 · B64 #291).
 - **S1 tracer** — `servers/simulation` 한 프로세스에서 가상 로봇 2 대가 관제에 붙어 주문 하나씩 수행(로컬 스택 · e2e 한 시나리오).
 - **S2 기동** — Solution 시뮬레이션 시작 → 시뮬레이터 켜짐 · 정지 → 꺼짐(`SimulatorSwitchService` · 에이전트 설치본).
 - **S3 규모** — 100 대 측정(CPU · 메모리 · 관제 틱 지연) · 대수 상한 문서화. 착수 전에 이월 B111(주문 시뮬레이터 피크 · 물동량 변화)을 먼저 한다 — 고정 주기 주문으로는 몰릴 때를 못 본다.

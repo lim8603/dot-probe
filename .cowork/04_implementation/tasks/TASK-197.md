@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#230) — A0 · A1 Done**(A1 드릴 `r11c_rejoin.py` 34/34 #230) — ADR-083 · Master 「승인」 |
+| 상태 | **Parked (#291)** — 트리거 = TASK-211 S6(A2-w) · 로봇 모델 파일을 손으로 놓지 않아야 할 때(A4) · TASK-211 S5 의 시계 드릴(A3) 중 먼저 · 「TASK-193 M5 · R9 뒤」 묶음은 풀렸다(TASK-193 Done #291) 〔닫기 전: **In Progress (#230) — A0 · A1 Done**(A1 드릴 `r11c_rejoin.py` 34/34 #230) — ADR-083 · Master 「승인」〕 |
 | 담당 | Forge + Sage |
 | Milestone | MS-008 · MS-005 |
 | Intent | INT-006 · INT-008 |
@@ -158,7 +158,7 @@ sequenceDiagram
 | A4 | `Remove` · `Prune`(M-c) · ② 파일 보내기(첫 소비자 = 로봇 모델 파일 `/etc/probe/robot/model.toml` · 정본 = Solution 기준정보 · TASK-195 #282) · ⑤ 스케줄 실행 | 현재 · 직전 버전은 지우지 않는 테스트 · 허용 경로 밖 · 에이전트 신원 파일 전송 거절 · 스케줄은 에이전트 재시작 뒤에도 돈다 |
 | A5 | 얼림 — `agent.proto` 머리에 규칙 · ADR-083 에 표면 목록 | — |
 
-순서 = A0 → A1 → (TASK-193 §22 · M5 · R9 로 복귀) → A2 · A2-w → A3(T4 전) → A4 → A5.
+순서 = A0 → A1 → (TASK-193 §22 · M5 · R9 로 복귀) → A2 · A2-w → A3(T4 전) → A4 → A5. **#291 Parked** — TASK-193 Done(M5 = TASK-211 S2 · R9 = B113)으로 「복귀」 묶음이 풀렸다. 다시 열리는 트리거 = TASK-211 S6(A2-w) · 로봇 모델 파일을 손으로 놓지 않아야 할 때(A4) · TASK-211 S5 시계 드릴(A3) 중 먼저.
 
 ## 6-b. A1 진행 (#229)
 

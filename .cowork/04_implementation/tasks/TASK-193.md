@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#231)** — §22 N1~N4 · 콘솔 L11(#252) · e2e G2 정합 + 라이브 메인 관제 필수(#253 · ADR-082 D10) Done(M5 남음) · 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔 |
+| 상태 | **Done (#291)** — 잔여 주인 = M5 · R5 드릴 TASK-211 S2 · R15 「B 만 새 버전」 TASK-211 S6 · R9 배포 문서 · R17 이중화 설명서 B113(〔L〕) · R6 콘솔 TASK-214 B5 〔닫기 전: **In Progress (#231)** — §22 N1~N4 · 콘솔 L11(#252) · e2e G2 정합 + 라이브 메인 관제 필수(#253 · ADR-082 D10) Done(M5 남음) · 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔〕 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
