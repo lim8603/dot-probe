@@ -313,7 +313,7 @@ impl RobotProcess {
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when the process was not configured with
     /// [`RobotProcessConfig::with_battery_from_device`], a BMS is already attached,
-    /// or the safety thread watches as many devices as it can.
+    /// or the safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_bms<D>(
         &mut self,
         driver: D,
@@ -365,7 +365,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached or
-    /// the safety thread watches as many devices as it can.
+    /// the safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_contactor<D>(
         &mut self,
         driver: D,
@@ -387,7 +387,7 @@ impl RobotProcess {
     /// work for slave `index`, to pass to [`attach_fieldbus`](Self::attach_fieldbus).
     ///
     /// # Errors
-    /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached.
+    /// [`RuntimeError::DeviceFeed`] when a contactor controller is already attached, or once `Initialize` was sent.
     pub fn bus_contactor<S>(&mut self, index: usize, slave: S) -> Result<SlaveBinding, RuntimeError>
     where
         S: BusSlave + ContactorPort + Send + 'static,
@@ -411,7 +411,7 @@ impl RobotProcess {
     fn contactor_publisher<D: ContactorPort>(
         &mut self,
     ) -> Result<impl FnMut(&mut D) + Send + Sync + 'static, RuntimeError> {
-        let inputs = self.safety_inputs()?;
+        let inputs = self.assembling()?;
         let shutdown = self.shutdown.clone();
         let mut feed = self.contactor_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("a contactor controller is already attached".into())
@@ -519,7 +519,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a brake controller is already attached or the
-    /// safety thread watches as many devices as it can.
+    /// safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_brake<D>(
         &mut self,
         driver: D,
@@ -566,7 +566,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when the safety thread watches as many devices as it
-    /// can.
+    /// can, or once `Initialize` was sent.
     pub fn attach_indicator<D>(
         &mut self,
         driver: D,
@@ -638,7 +638,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when an operating switch is already attached or the
-    /// safety thread watches as many devices as it can.
+    /// safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_operating_switch<D>(
         &mut self,
         driver: D,
@@ -658,7 +658,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when a system panel is already attached or the
-    /// safety thread watches as many devices as it can.
+    /// safety thread watches as many devices as it can, or once `Initialize` was sent.
     pub fn attach_system_panel<D>(
         &mut self,
         driver: D,
@@ -726,7 +726,7 @@ impl RobotProcess {
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when two bindings name the same slave or the
-    /// safety thread cannot watch every slave.
+    /// safety thread cannot watch every slave, or once `Initialize` was sent.
     pub fn attach_fieldbus<F>(
         &mut self,
         bus: F,
@@ -778,6 +778,8 @@ impl RobotProcess {
         D: Connectable + Send + 'static,
         P: FnMut(&mut D) + Send + 'static,
     {
+        // Refused before its thread starts, which nothing would then watch.
+        self.assembling()?;
         let name = config.device_id.clone();
         let boot = self.device_boot(&name, Some(driver.first_answer_deadline()));
         let index = self.device_manager.add_publishing(driver, config, publish);
@@ -830,7 +832,7 @@ impl RobotProcess {
         code: probe_robot::AlarmCode,
         (first_answer, rail): (std::time::Duration, PowerRail),
     ) -> Result<(), RuntimeError> {
-        if self.safety_inputs()?.watch_device(WatchedDevice {
+        if self.assembling()?.watch_device(WatchedDevice {
             name,
             code,
             heartbeat,
@@ -857,6 +859,20 @@ impl RobotProcess {
         Ok(crate::contactor_binding::ChargeContactor::new(
             self.safety_inputs()?,
         ))
+    }
+
+    /// The safety inputs while devices may still be attached: a device watched or a
+    /// contactor fitted after `Initialize` would change what start-up was judged on.
+    fn assembling(
+        &self,
+    ) -> Result<std::sync::Arc<crate::safety_thread::SafetyInputs>, RuntimeError> {
+        let inputs = self.safety_inputs()?;
+        if inputs.is_assembled() {
+            return Err(RuntimeError::DeviceFeed(
+                "devices are attached before Initialize is sent".into(),
+            ));
+        }
+        Ok(inputs)
     }
 
     fn safety_inputs(
@@ -1014,10 +1030,19 @@ impl RobotProcess {
 
     /// Send a command to the control thread (async).
     ///
+    /// `Initialize` also ends the assembly: every device is attached before it, and
+    /// attaching one after it is refused. The safety thread's start-up check then
+    /// knows the robot's whole set of devices, a missing contactor included.
+    ///
     /// # Errors
     /// Returns [`RuntimeError::ChannelClosed`] if the async→sync command
     /// channel has been closed (e.g., after shutdown).
     pub async fn send_command(&self, cmd: ControlCommand) -> Result<(), RuntimeError> {
+        if matches!(cmd, ControlCommand::Initialize)
+            && let Some(safety) = &self.safety_handle
+        {
+            safety.inputs.close_assembly();
+        }
         self.async_handle
             .send(cmd)
             .await
@@ -1884,6 +1909,29 @@ mod tests {
                 && d.fault == probe_robot::RobotFaultState::None)
             .await
         );
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_device_attached_after_initialize_is_refused_before_its_thread_starts() {
+        let mut process = RobotProcess::spawn(
+            test_process_config().with_battery_from_device(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let refused = process
+            .attach_bms(TestBms::new().0, bms_task())
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("before Initialize"),
+            "{refused}"
+        );
+        assert!(process.device_manager().device_states().is_empty());
         process.shutdown().await.unwrap();
     }
 

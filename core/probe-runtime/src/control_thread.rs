@@ -1192,7 +1192,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1220,7 +1220,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1270,7 +1270,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let mut handle = spawn(
             test_config(),
@@ -1330,7 +1330,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let mut handle = spawn(
             test_config(),
             std::sync::Arc::new(safety_inputs),
@@ -1394,7 +1394,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let mut handle = spawn(
             test_config(),
             std::sync::Arc::new(safety_inputs),
@@ -1453,7 +1453,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (_publisher, health) = crate::thread::health_channel();
 
@@ -1703,7 +1703,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let (_publisher, health) = crate::thread::health_channel();
         let mut handle = spawn(
             test_config(),
@@ -1798,7 +1798,7 @@ mod tests {
             "the devices have not all answered"
         );
 
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         assert!(eventually(|| {
             latest_duty(&mut robot).run == probe_robot::RobotRunState::Idle
         }));
@@ -1811,7 +1811,7 @@ mod tests {
         let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(LOST));
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Failed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Failed, 0);
         let mut robot = spawn(
             ControlThreadConfig {
                 initial_pose: InitialPose::Wait {
@@ -1849,7 +1849,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let (_publisher, health) = crate::thread::health_channel();
         let mut robot = spawn(
             ControlThreadConfig {
@@ -1983,7 +1983,7 @@ mod tests {
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
-        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let safety_inputs = std::sync::Arc::new(safety_inputs);
         let (mut publisher, health) = crate::thread::health_channel();
 
