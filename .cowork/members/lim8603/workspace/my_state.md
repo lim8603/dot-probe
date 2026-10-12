@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-12 (#293) |
-| 참조 세션 로그 | session_2026-10-12_003.md (#293) · session_2026-10-12_001.md (#291) · session_2026-10-11_009.md (#290) |
+| 마지막 갱신일 | 2026-10-12 (#295) |
+| 참조 세션 로그 | session_2026-10-12_005.md (#295) · session_2026-10-12_003.md (#293) · session_2026-10-12_001.md (#291) |
 
 ---
 
@@ -23,7 +23,7 @@
 | Task ID | 제목 | 상태 | 다음 |
 |---------|------|------|------|
 | TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | In Progress (#293) — S1 – S5 Done | S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께) = 순서의 빈자리 |
-| TASK-210 | 주행 시뮬레이션 서버 | Planned (#288) | **다음 세션 ①** S0(접속 주소 계약 · 프로세스 모양 · 이월 B6 · B45 · B50 · B64 도래) – S1(가상 로봇 2 대 · `robot-serve` 선행 확인) |
+| TASK-210 | 주행 시뮬레이션 서버 | In Progress (#295) — S0 조립 라이브러리 · `sim-serve` · Windows 실측 | **다음 세션 ②** S0 설계안 D1 – D10 승인(TASK-210.md §5) → ADR-070 Am.5 → S1(§5.4) |
 | TASK-203 · 202 · 201 | 인계 · 레이아웃 꾸러미 · 로봇 ↔ 운반물 | 203 · 202 In Progress · 201 Planned | ③ 203 측위 사유 · 시계 문턱 · 202 S4 · 201 S1 – S3(0103) |
 | TASK-218 · 219 | 운반물 신원 · 다중 적재 | Planned (#291) | ③ 뒤 S0 함께(현장 절차는 하나씩) |
 | TASK-214 | 콘솔 구현 몫 | Planned (#291) | ④ A1(31) · A2(33) = TASK-211 S3 전 |
@@ -34,9 +34,9 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#293 마감)」 — ② TASK-210 S0 – S1 ③ 203 · 202 · 201 → 218 · 219 S0 ④ TASK-214 A ⑤ 212 S1 → 215 → 210 S3 · 끼움 = TASK-206 S1c · TASK-209 S6.
-- 리뷰 = REQ-064(S1b · REQ-063 고침 · S2a – c · TASK-209) 회신 대기 · Pulse 에 merge 끝 알림은 #293 채팅으로 넘김.
-- 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트를 동시에 돌리지 않는다 · Docker 는 꺼져 있으면 AI 가 켠다.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#295 마감)」 — ① 📨 Pulse 전달(develop 받기 · `assembly.rs`) ② TASK-210 S0 승인 → S1 ③ 203 · 202 · 201 → 218 · 219 S0 ④ TASK-214 A ⑤ 212 S1 → 215 → 210 S3 · 끼움 = TASK-206 S1c · TASK-209 S6.
+- 리뷰 = REQ-064(S1b · REQ-063 고침 · S2a – c · TASK-209) 회신 대기(Master #295 「곧 끝난다」) · 세션 시작 때 `review.py pull`.
+- 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트를 동시에 돌리지 않는다 · Docker 는 꺼져 있으면 AI 가 켠다 · #295 코드 두 커밋은 WSL 미실행.
 
 ## 이월 항목 (개인)
 
@@ -45,7 +45,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-12_005.md](session_logs/session_2026-10-12_005.md) (#295) — TASK-210 S0: 조립 라이브러리 `d602d3e2` · `sim-serve` `f5a48015` · Windows 실측 1 – 300 대 · 설계안 D1 – D10 · 📨 Pulse 전할 말.
 - [session_2026-10-12_003.md](session_logs/session_2026-10-12_003.md) (#293) — 리뷰 001 처리 · TASK-209 S1 – S5 · ADR-035 Am.4 · Pulse merge `57778cdf` · REQ-064 · 두 OS 게이트 · e2e 157.
 - [session_2026-10-12_001.md](session_logs/session_2026-10-12_001.md) (#291) — #290 결정 다섯 · 15 개 정리 · 주인 없는 정의 33 · ADR-020 둘 · B26 재논의(TASK-217 – 219 · ADR-035 Am.3) · Pulse merge · REQ-063 · 두 OS 게이트.
-- [session_2026-10-11_009.md](session_logs/session_2026-10-11_009.md) (#290) — ADR-093 Accepted · MS-006 재정의 · 트리거 재걸기 · In Progress 17 실사 · 주인 없는 정의 대조.
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
