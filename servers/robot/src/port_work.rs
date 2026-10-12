@@ -70,7 +70,7 @@ use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle, PioHeard};
 use probe_runtime::teleop::AttachmentAction;
-use probe_runtime::{AsyncHandle, ChargeContactor, ControlSender};
+use probe_runtime::{AsyncHandle, ChargeContactor, ControlSender, DataStore};
 use probe_world::protocol::PinnedProtocol;
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
@@ -811,8 +811,9 @@ fn drain_paths(
 }
 
 /// Writes the dock marker when the robot may stand on the dock, removes it when it
-/// has driven out. A marker that cannot be written does not stop the work.
-async fn mark_dock(marker: Option<&DockMarker>, on_dock: bool) {
+/// has driven out. A marker that cannot be written does not stop the work; the robot
+/// says its store is failing until a write succeeds again.
+async fn mark_dock(marker: Option<&DockMarker>, on_dock: bool, control: &ControlSender) {
     let Some(marker) = marker else {
         return;
     };
@@ -821,6 +822,7 @@ async fn mark_dock(marker: Option<&DockMarker>, on_dock: bool) {
     } else {
         marker.clear().await
     };
+    control.set_data_store_failed(DataStore::DockMarker, done.is_err());
     if let Err(e) = done {
         tracing::warn!(
             "dock marker: cannot {}: {e}",
@@ -910,7 +912,7 @@ pub async fn run(
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {
             on_dock = work.on_dock();
-            mark_dock(robot.dock_marker.as_ref(), on_dock).await;
+            mark_dock(robot.dock_marker.as_ref(), on_dock, &robot.control).await;
         }
         if let Some((task_id, waypoints)) = commands.navigate
             && robot

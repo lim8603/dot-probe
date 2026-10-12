@@ -122,6 +122,12 @@ impl ControlSender {
         self.safety.set_host_memory(grade);
     }
 
+    /// Says whether `store`, one the robot keeps on its own disk, failed its last
+    /// write. The safety loop raises `ROBOT_DATA_STORE_FAILED` while any has.
+    pub fn set_data_store_failed(&self, store: crate::safety_thread::DataStore, failed: bool) {
+        self.safety.set_data_store_failed(store, failed);
+    }
+
     /// Sends a command to the control thread, in order.
     ///
     /// An E-Stop is raised on the safety inputs before this awaits anything:

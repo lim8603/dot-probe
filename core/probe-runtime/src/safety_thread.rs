@@ -174,6 +174,9 @@ pub struct SafetyInputs {
     /// How short of memory the host runs, encoded by [`encode_host_memory`]: written by
     /// whoever reads the host, read by the safety loop.
     host_memory: std::sync::atomic::AtomicU8,
+    /// Which of the robot's own stores failed their last write, one bit each
+    /// ([`DataStore`]): written by their writers, read by the safety loop.
+    data_store: std::sync::atomic::AtomicU8,
     /// The charge sequence's request for the charge contactor: the request's number
     /// times two, plus one while it asks for the contactor closed. Written by the
     /// sequence's owner, read by the safety loop and the contactor bank's device
@@ -330,6 +333,17 @@ pub struct WatchedDevice {
     pub rail: PowerRail,
 }
 
+/// One of the stores the robot keeps on its own disk. See
+/// [`SafetyInputs::set_data_store_failed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DataStore {
+    /// The lifetime counters.
+    Counters = 1,
+    /// The mark that the robot stands docked.
+    DockMarker = 2,
+}
+
 /// Which power a device runs on, which says when its first-answer time starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PowerRail {
@@ -444,6 +458,7 @@ impl SafetyInputs {
                 transferring: std::sync::atomic::AtomicBool::new(false),
                 transfer_fault: std::sync::atomic::AtomicBool::new(false),
                 host_memory: std::sync::atomic::AtomicU8::new(encode_host_memory(None)),
+                data_store: std::sync::atomic::AtomicU8::new(0),
                 charge_request: std::sync::atomic::AtomicU64::new(0),
                 charge_cut: std::sync::atomic::AtomicU64::new(0),
                 at_charger: std::sync::atomic::AtomicBool::new(false),
@@ -788,6 +803,19 @@ impl SafetyInputs {
         );
     }
 
+    /// Says whether `store` failed its last write: while any has, the safety loop raises
+    /// `ROBOT_DATA_STORE_FAILED`. Wait-free.
+    pub fn set_data_store_failed(&self, store: DataStore, failed: bool) {
+        let bit = store as u8;
+        if failed {
+            self.data_store
+                .fetch_or(bit, std::sync::atomic::Ordering::AcqRel);
+        } else {
+            self.data_store
+                .fetch_and(!bit, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+
     /// Asks for the charge contactor closed (`true`) or open: the charge sequence's
     /// word. Asking again while it stands asks nothing new; asking after letting go is
     /// a new request, which a full stop that cut the last one does not hold. A request
@@ -871,6 +899,13 @@ impl SafetyInputs {
                 .load(std::sync::atomic::Ordering::Acquire)
         {
             raw.raise(codes::PIO_TRANSFER_FAULT);
+        }
+    }
+
+    /// Raises `ROBOT_DATA_STORE_FAILED` while one of the robot's stores has failed.
+    fn raise_data_store(&self, raw: &mut ActiveAlarms) {
+        if self.data_store.load(std::sync::atomic::Ordering::Acquire) != 0 {
+            raw.raise(codes::ROBOT_DATA_STORE_FAILED);
         }
     }
 
@@ -1395,6 +1430,7 @@ fn safety_loop(
             inputs.record_boot(boot);
             inputs.raise_transfer_fault(&mut raw);
             inputs.raise_host_memory(&mut raw);
+            inputs.raise_data_store(&mut raw);
             let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
             let final_alarm = config.alarm_table.worst(&alarms);
             inputs.decide_full_stop(
@@ -1559,6 +1595,28 @@ mod tests {
         assert_eq!(
             look(&mut watch, &inputs, 1_001, false).0,
             BootVerdict::Failed
+        );
+    }
+
+    #[test]
+    fn a_failing_store_raises_its_warning_until_every_store_writes_again() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let raised = || {
+            let mut raw = ActiveAlarms::NONE;
+            inputs.raise_data_store(&mut raw);
+            raw.contains(codes::ROBOT_DATA_STORE_FAILED)
+        };
+        assert!(!raised());
+        inputs.set_data_store_failed(DataStore::Counters, true);
+        inputs.set_data_store_failed(DataStore::DockMarker, true);
+        assert!(raised());
+        inputs.set_data_store_failed(DataStore::Counters, false);
+        assert!(raised(), "the dock marker still fails");
+        inputs.set_data_store_failed(DataStore::DockMarker, false);
+        assert!(!raised());
+        assert_eq!(
+            codes::ROBOT_DATA_STORE_FAILED.spec().grade,
+            probe_robot::AlarmGrade::Warning
         );
     }
 

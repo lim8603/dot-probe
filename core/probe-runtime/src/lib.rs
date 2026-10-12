@@ -74,7 +74,7 @@ pub use joystick_thread::{
 pub use maintenance::{MaintenanceConfig, MaintenanceHandle};
 pub use process::{DeviceBoot, RobotProcess, RobotProcessConfig};
 pub use recording::{RecordingConfig, RecordingHandle};
-pub use safety_thread::{BootVerdict, PowerRail};
+pub use safety_thread::{BootVerdict, DataStore, PowerRail};
 pub use teleop::{
     AttachmentAction, AxisBinding, AxisSource, DriveBinding, DriveCommand, KinematicsKind,
     PermissiveInterlock, TeleopBinding, TeleopCommand, TeleopInterlock, TeleopMode,

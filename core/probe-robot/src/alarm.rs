@@ -305,6 +305,11 @@ catalog! {
     /// device that answered once and then fell silent raises its own communication
     /// code instead. See ADR-090.
     DEVICE_NO_ANSWER_AT_BOOT = Critical, Communication;
+    /// The robot cannot keep what it must on its own disk: its lifetime counters or
+    /// the mark that it stands docked. That means trouble with the host's disk or file
+    /// system, so the robot slows for a person to look, and goes on working. It clears
+    /// once a write succeeds again. See ADR-091.
+    ROBOT_DATA_STORE_FAILED = Warning, System;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

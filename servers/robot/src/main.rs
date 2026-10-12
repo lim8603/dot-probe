@@ -40,6 +40,7 @@ use std::time::Duration;
 use probe_device::{PioCapability, PioMedium};
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_robot::runtime::RobotRuntimeConfig;
+use probe_runtime::DataStore;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
 use probe_runtime::config::ModelConfig;
 use probe_runtime::control_thread::InitialPose;
@@ -346,9 +347,12 @@ async fn keep_lifetime(
     if !matches!(mode, Mode::Serve) {
         return (None, None);
     }
+    let sender = process.async_handle.sender();
     let dir = match DataDir::open() {
         Ok(dir) => dir,
         Err(e) => {
+            sender.set_data_store_failed(DataStore::Counters, true);
+            sender.set_data_store_failed(DataStore::DockMarker, true);
             tracing::warn!(
                 "{e}: running without lifetime counters or a dock marker ({})",
                 data_dir::ENV
@@ -376,12 +380,17 @@ async fn keep_lifetime(
                 std::sync::Arc::new(lifetime.store.clone()),
                 lifetime.book,
                 COMMIT_INTERVAL,
+                move |failed| sender.set_data_store_failed(DataStore::Counters, failed),
             );
             process.attach_maintenance(Box::new(lifetime.store), MaintenanceConfig::default());
             Some(writer)
         }
         Err(e) => {
             tracing::warn!("lifetime counters: {e}; running without them");
+            process
+                .async_handle
+                .sender()
+                .set_data_store_failed(DataStore::Counters, true);
             None
         }
     };

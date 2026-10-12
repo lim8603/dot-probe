@@ -183,13 +183,15 @@ impl CounterWriterHandle {
 
 /// Spawns the writer committing `book` to `store` at once, every `interval` while it
 /// changed, and once more when stopped. A failed commit leaves the book changed, so
-/// the next one carries it; the robot goes on either way. Must be called from within
-/// a tokio runtime context.
+/// the next one carries it. `failed` hears how each commit went, `true` for a failure,
+/// so the robot can say its store is failing until a commit succeeds again. Must be
+/// called from within a tokio runtime context.
 #[must_use]
 pub fn spawn(
     store: Arc<dyn MaintenanceStore>,
     book: Arc<CounterBook>,
     interval: Duration,
+    failed: impl Fn(bool) + Send + 'static,
 ) -> CounterWriterHandle {
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let join = tokio::spawn(async move {
@@ -200,7 +202,9 @@ pub fn spawn(
                 _ = ticker.tick() => false,
                 _ = stopped.wait_for(|s| *s) => true,
             };
-            commit(store.as_ref(), &book).await;
+            if let Some(ok) = commit(store.as_ref(), &book).await {
+                failed(!ok);
+            }
             if last {
                 break;
             }
@@ -212,16 +216,20 @@ pub fn spawn(
     }
 }
 
-async fn commit(store: &dyn MaintenanceStore, book: &CounterBook) {
+/// Commits the book if it changed: `None` when there was nothing to commit, else
+/// whether the commit succeeded.
+async fn commit(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool> {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    let Some(snapshot) = book.take_changed(now_ms) else {
-        return;
-    };
-    if let Err(e) = store.commit_counters(&snapshot).await {
-        book.mark_changed();
-        tracing::warn!(error = %e, "lifetime counters: commit failed; the next one carries them");
+    let snapshot = book.take_changed(now_ms)?;
+    match store.commit_counters(&snapshot).await {
+        Ok(()) => Some(true),
+        Err(e) => {
+            book.mark_changed();
+            tracing::warn!(error = %e, "lifetime counters: commit failed; the next one carries them");
+            Some(false)
+        }
     }
 }
 
@@ -288,7 +296,7 @@ mod tests {
             },
             3.0,
         );
-        let writer = spawn(store.clone(), book.clone(), Duration::from_hours(1));
+        let writer = spawn(store.clone(), book.clone(), Duration::from_hours(1), |_| {});
         tokio::task::yield_now().await;
         for _ in 0..100 {
             if !store
@@ -333,10 +341,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_commit_leaves_the_book_changed() {
+    async fn a_failed_commit_leaves_the_book_changed_and_says_so() {
         let book = CounterBook::default();
+        assert_eq!(commit(&Broken, &book).await, None, "nothing to commit");
         book.add(items::OS_BOOTS, 1.0);
-        commit(&Broken, &book).await;
+        assert_eq!(commit(&Broken, &book).await, Some(false));
         assert!(book.take_changed(0).is_some());
+        book.add(items::OS_BOOTS, 1.0);
+        assert_eq!(commit(&MemoryStore::new(), &book).await, Some(true));
     }
 }
