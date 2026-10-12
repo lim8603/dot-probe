@@ -3277,6 +3277,7 @@ dependencies = [
  "probe-maintenance-sqlite",
  "probe-math",
  "probe-navigation",
+ "probe-net",
  "probe-perception",
  "probe-proto",
  "probe-recording",

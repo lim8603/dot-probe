@@ -43,6 +43,8 @@ prost = { workspace = true }
 rumqttc = { workspace = true }
 rustls = { workspace = true }
 probe-tls = { path = "../../core/probe-tls", default-features = false }
+# Bundle fetches connect the way every other connect does, on every OS (ADR-092).
+probe-net = { path = "../../core/probe-net" }
 # Layout bundles are fetched from the fleet's bundle listener over the same mTLS.
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
