@@ -319,7 +319,11 @@
 - 묶음 머리 행: 마일스톤 = `MS-NNN — 이름`, 그 안의 단계 = `MS-NNN · Phase N — 이름`. #135 뒤에 등재한 Task 는 번호 순 한 묶음이다.
 - `관련 Milestone` · `관련 Intent`: 여럿이면 ` · ` 로 잇는다. 마일스톤이 없으면 `미배정` · `횡단` · `—`.
 - `담당`: `Forge` · `Lux` · `Sage` · `Pulse` 좌석 이름을 ` + ` 로 잇는다.
-- `상태`: `**<낱말> (#세션)**` — 낱말 = `Planned` / `In Progress` / `Review` / `Done` / `Cancelled` / `Decomposed`. 부분 완료는 굵게 밖에 짧은 꼬리(`— S0–S4 Done`) · 보류 같은 단서도 꼬리로. `task_status_check.py` 가 이 칸의 `Done` 낱말로 Task 문서와 대조한다.
+- `상태`: `**<낱말> (#세션)**` — 낱말 = `Planned` / `In Progress` / `Parked` / `Review` / `Done` / `Cancelled` / `Decomposed`. 부분 완료는 굵게 밖에 짧은 꼬리(`— S0–S4 Done`) · 보류 같은 단서도 꼬리로. `task_status_check.py` 가 이 칸의 `Done` 낱말로 Task 문서와 대조한다.
+  - **`In Progress` = 남은 조각 중 적어도 하나가 `project_state.md` 다음 시작점 순서에 이름으로 올라 있고, 그 조각을 막는 것이 없다**(#291 Master). 남은 조각이 모두 트리거 · 다른 Task · 실물 · Master 결정을 기다리면 In Progress 가 아니다:
+    - 핵심이 끝났으면 **`Done`** 으로 닫고, 남은 조각마다 **주인**(트리거를 적은 이월 행 또는 다른 Task 의 조각)을 정해 옮긴다 — 주인 없이 닫지 않는다.
+    - 핵심이 남았으면 **`Parked`** 로 두고 꼬리에 트리거를 적는다(`**Parked (#291)** — 트리거 = …`).
+  - 「디자인 회신 대기」는 `design/design-context.md` 열린 것 표의 디자인 몫 칸에 그 번호가 있을 때만 쓴다.
 - `의존`: 식별자만(`TASK-*` · `ADR-*` · `B*` · `PROP-*`) 또는 `없음`.
 - `비고`: 핵심 한두 문장(대략 200자 · 진행 중은 300자) + 상세 포인터(`tasks/TASK-*.md` 또는 세션 번호). 범위는 `~` 대신 `–`(물결표는 취소선이 된다).
 
