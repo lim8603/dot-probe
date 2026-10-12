@@ -94,6 +94,28 @@ pub mod items {
         unit: "count",
         source: "duty_fault",
     };
+
+    /// Time charge current flowed into the pack: the BMS reported charging and the
+    /// current was above the no-flow threshold, which a charger's contact alone is not.
+    pub const CHARGE_S: CounterItem = CounterItem {
+        name: "charge_s",
+        unit: "s",
+        source: "bms_current",
+    };
+
+    /// Charge that flowed into the pack, integrated frame by frame.
+    pub const CHARGE_AH: CounterItem = CounterItem {
+        name: "charge_ah",
+        unit: "Ah",
+        source: "bms_current",
+    };
+
+    /// Charges begun: a current that stopped for less than a minute is the same one.
+    pub const CHARGES: CounterItem = CounterItem {
+        name: "charges",
+        unit: "count",
+        source: "bms_current",
+    };
 }
 
 /// How often the writer commits a changed book.

@@ -28,6 +28,10 @@ pub struct Reading {
     pub odometer_m: f64,
     /// The run's E-Stop entries so far.
     pub estop_entries: u64,
+    /// The run's charge so far: seconds the current flowed, Ah and charges begun.
+    pub charge_s: f64,
+    pub charge_ah: f64,
+    pub charges: u64,
 }
 
 /// Adds the run's counts to a [`CounterBook`]. See the module documentation.
@@ -59,10 +63,16 @@ impl Sampler {
             book.add(items::PC_ON_S, on - book.value(items::PC_ON_S));
         }
         book.add(items::ODOMETER_M, now.odometer_m - self.last.odometer_m);
+        book.add(items::CHARGE_S, now.charge_s - self.last.charge_s);
+        book.add(items::CHARGE_AH, now.charge_ah - self.last.charge_ah);
         let estops = now.estop_entries.saturating_sub(self.last.estop_entries);
-        // Lossless: a run sees far fewer than 2^53 E-Stops.
+        let charges = now.charges.saturating_sub(self.last.charges);
+        // Lossless: a run sees far fewer than 2^53 of either.
         #[allow(clippy::cast_precision_loss)]
-        book.add(items::ESTOP_ENTRIES, estops as f64);
+        {
+            book.add(items::ESTOP_ENTRIES, estops as f64);
+            book.add(items::CHARGES, charges as f64);
+        }
         self.last = now;
     }
 }
@@ -84,6 +94,9 @@ impl Sources {
             duty: *self.duty.borrow(),
             odometer_m: self.tally.odometer_m(),
             estop_entries: self.tally.estop_entries(),
+            charge_s: self.tally.charge_s(),
+            charge_ah: self.tally.charge_ah(),
+            charges: self.tally.charges(),
         }
     }
 }
@@ -103,6 +116,9 @@ mod tests {
             duty: DutySample::START,
             odometer_m: 0.0,
             estop_entries: 0,
+            charge_s: 0.0,
+            charge_ah: 0.0,
+            charges: 0,
         }
     }
 
@@ -168,8 +184,14 @@ mod tests {
         sampler.sample(now);
         now.odometer_m = 4.0;
         now.estop_entries = 3;
+        now.charge_s = 90.0;
+        now.charge_ah = 0.25;
+        now.charges = 1;
         sampler.sample(now);
         assert!(close(book.value(items::ODOMETER_M), 4.0));
         assert!(close(book.value(items::ESTOP_ENTRIES), 3.0));
+        assert!(close(book.value(items::CHARGE_S), 90.0));
+        assert!(close(book.value(items::CHARGE_AH), 0.25));
+        assert!(close(book.value(items::CHARGES), 1.0));
     }
 }

@@ -181,6 +181,9 @@ pub struct RobotProcess {
     /// The battery end of the safety feeds, waiting for a BMS device; present only
     /// when the process was configured to take the battery from one.
     battery_feed: Option<BatteryFeed>,
+    /// The pack current, in A, a charge must exceed to count: the charge-progress
+    /// monitor's no-flow threshold, so both agree on when current flows.
+    charge_flow_a: f32,
     /// The contactor end, waiting for a contactor device.
     contactor_feed: Option<ContactorFeed>,
     /// How each device named here starts up, set before it is attached.
@@ -224,6 +227,7 @@ impl RobotProcess {
         let device_manager = DeviceManager::with_shutdown(shutdown.clone());
 
         // 1. Safety thread
+        let charge_flow_a = config.safety.charge_progress.no_current_threshold_a;
         let mut safety_handle = crate::safety_thread::spawn(config.safety, shutdown.clone());
         #[expect(
             clippy::expect_used,
@@ -298,6 +302,7 @@ impl RobotProcess {
             maintenance_handle: None,
             real_time,
             battery_feed,
+            charge_flow_a,
             contactor_feed,
             device_boot: std::collections::HashMap::new(),
             field_feed,
@@ -351,8 +356,16 @@ impl RobotProcess {
         let mut feed = self.battery_feed.take().ok_or_else(|| {
             RuntimeError::DeviceFeed("the battery is simulated or a BMS is already attached".into())
         })?;
+        let tally = std::sync::Arc::clone(&self.async_handle.tally);
+        let mut meter = crate::tally::ChargeMeter::new(self.charge_flow_a);
         Ok(move |bms: &mut D| {
             if let Some(frame) = bms.latest_telemetry() {
+                meter.frame(
+                    &tally,
+                    frame.timestamp_ms,
+                    frame.charge_state == probe_device::bms::ChargeState::Charging,
+                    frame.pack_current_a,
+                );
                 feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
             }
         })
@@ -1553,6 +1566,8 @@ mod tests {
         silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
         connected: bool,
         at_ms: u64,
+        /// Reports charging at 10 A.
+        charging: bool,
     }
 
     impl TestBms {
@@ -1575,6 +1590,7 @@ mod tests {
                     silent: silent.clone(),
                     connected: false,
                     at_ms: 0,
+                    charging: false,
                 },
                 soc,
                 silent,
@@ -1610,6 +1626,10 @@ mod tests {
             {
                 frame.soc_reported =
                     self.soc_percent.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+            }
+            if self.charging {
+                frame.charge_state = probe_device::bms::ChargeState::Charging;
+                frame.pack_current_a = -10.0;
             }
             self.inner.set_telemetry(frame);
             Ok(())
@@ -1910,6 +1930,31 @@ mod tests {
             .await
         );
         process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_charging_bms_adds_its_charge_to_the_tally_and_an_idle_one_does_not() {
+        for charging in [false, true] {
+            let mut process = RobotProcess::spawn(
+                test_process_config().with_battery_from_device(),
+                Box::new(StubLocalization::new(Pose::ORIGIN)),
+                Box::new(StubNavigation::new()),
+                Box::new(StubPerception::new()),
+            );
+            let (mut bms, _soc, _silent) = TestBms::new();
+            bms.charging = charging;
+            process.attach_bms(bms, bms_task()).unwrap();
+            let tally = std::sync::Arc::clone(&process.async_handle.tally);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            process.shutdown().await.unwrap();
+            if charging {
+                assert_eq!(tally.charges(), 1);
+                assert!(tally.charge_s() > 0.0 && tally.charge_ah() > 0.0);
+            } else {
+                assert_eq!(tally.charges(), 0);
+                assert!(tally.charge_ah().abs() < f64::EPSILON);
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
