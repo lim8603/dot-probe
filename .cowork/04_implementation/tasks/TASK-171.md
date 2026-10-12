@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·앱-레벨 ack·**mTLS**·**오더 래퍼 external_id → §D2 ✗ 전량 커버**·**adapter I/O 전용 스레드**·tracer 7). 잔여 Phase 2 = 실3프로세스(TASK-067) |
+| 상태 | **Done (#291)** — 남은 것 없음(실 3프로세스 = TASK-067 Done #174 · ADR-052 Accepted #162). 이후 conduit 확장은 TASK-199 · 202 · 203 이 각자 〔닫기 전: **Phase 1 + Phase 2(매처 게이트 · `recovery_policy_for` 배선 · dispatch 완전 충실도 · **MQTT B2 tracer**) 착지 (#162·#163)** — 신설 `probe-fleet-interface-conduit` + 실 gRPC tracer + 비선형 DAG 매처 거절 + full_fidelity 바인딩 영속 제외 + dispatch 완전 충실도 + **MQTT+protobuf 실전송**(rumqttc/rumqttd·연결방향 역전·앱-레벨 ack·**mTLS**·**오더 래퍼 external_id → §D2 ✗ 전량 커버**·**adapter I/O 전용 스레드**·tracer 7). 잔여 Phase 2 = 실3프로세스(TASK-067)〕 |
 | 담당 | Forge |
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |

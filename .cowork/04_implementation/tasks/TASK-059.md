@@ -9,7 +9,7 @@
 | 관련 Milestone | MS-007 Solution Client |
 | 관련 Intent | INT-005 |
 | 담당 | Lux |
-| 상태 | **In Progress — 059A Done (#099) · 059B 스트림 A Done (#100) · 059B 스트림 B tracer Done (#107)** |
+| 상태 | **Done (#291)** — 잔여 주인 = PDF B8 · 오브젝트 스토리지 B10 · 발행 자산 고아 회수 B39 · 벽 통과 링크 검출 = TASK-165 S3 에서 끝남 〔닫기 전: **In Progress — 059A Done (#099) · 059B 스트림 A Done (#100) · 059B 스트림 B tracer Done (#107)**〕 |
 | 의존 | TASK-057, TASK-138(맵 엔진 스파이크 Done → ADR-023) |
 | 근거 문서 | ui_spec §4 · ADR-020(하이브리드 배경+오버레이) · ADR-023(OpenLayers) · ADR-024(배경/`Map`/레이아웃 3층 명명) · **ADR-028(배경 임포트 파이프라인)** |
 

@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#211)** — S0 · S1 · S2 · S3 · S4 Done. 남은 것 = S5(MS-006 · TASK-134 트리거 대기) |
+| 상태 | **Done (#291)** — 잔여 주인 = S5 시뮬 결선 TASK-211 S7 · `evasion_space` · `push_chain_finite` TASK-134 · 135(보류 #233) 〔닫기 전: **In Progress (#211)** — S0 · S1 · S2 · S3 · S4 Done. 남은 것 = S5(MS-006 · TASK-134 트리거 대기)〕 |
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · S5 는 MS-006 |
 | Intent | INT-001 · INT-002 |
