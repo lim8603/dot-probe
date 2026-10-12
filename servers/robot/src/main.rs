@@ -37,30 +37,15 @@ mod managed;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use probe_device::{PioCapability, PioMedium};
-use probe_fleet_interface::types::{Capabilities, capability};
-use probe_robot::runtime::RobotRuntimeConfig;
-use probe_runtime::DataStore;
-use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
 use probe_runtime::config::ModelConfig;
-use probe_runtime::control_thread::InitialPose;
-use probe_runtime::maintenance::MaintenanceConfig;
-use probe_runtime::{
-    AttachmentAction, AttachmentCommand, ControlCommand, PermissiveInterlock, RobotProcess,
-    RobotProcessConfig,
-};
+use probe_runtime::{AttachmentAction, AttachmentCommand, ControlCommand, RobotProcess};
 
 use managed::{LiveRobot, ManagedSurface, ShutdownRequest};
-use probe_robot_server::counters::{
-    self, COMMIT_INTERVAL, CounterBook, CounterWriterHandle, items,
-};
-use probe_robot_server::data_dir::{self, DataDir};
-use probe_robot_server::dock_marker::DockMarker;
-use probe_robot_server::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
-use probe_robot_server::fleet_link::{Identity, Link};
+use probe_robot_server::assembly::{self, AssembledRobot, RobotSpec};
+use probe_robot_server::data_dir;
+use probe_robot_server::fleet_link::mqtt::Brokers;
 use probe_robot_server::host_memory::HostMemory;
-use probe_robot_server::sampler::{Sampler, Sources};
-use probe_robot_server::{factory, lifetime, log_queue, tick_report};
+use probe_robot_server::{log_queue, tick_report};
 
 /// Embedded default model — also the parse fixture for the factory tests.
 const DEFAULT_CONFIG: &str = include_str!("../models/virtual_default.toml");
@@ -126,7 +111,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let result = run().await;
+    let result = Box::pin(run()).await;
     if let Err(e) = &result {
         tracing::error!("fatal: {e}");
     }
@@ -259,250 +244,73 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Mode::PortDemo { step, .. } => Some(std::fs::read_to_string(step)?),
         Mode::Serve | Mode::Demo => None,
     };
-    let docking = docking_model(&config)?;
-
+    let restarted_on_reset = agent_respawns_on(
+        std::env::var(RESPAWN_EXIT_CODES_ENV).ok().as_deref(),
+        SYSTEM_RESET_EXIT,
+    );
     let robot_id = fleet
         .as_ref()
         .map_or_else(uuid::Uuid::new_v4, |(id, _)| *id);
-    let (mut process, alarm_table) = spawn_robot(&config, robot_id)?;
 
-    // ── 4. DeviceFactory: assemble the devices, safety devices onto the safety thread ──
-    let fitted = factory::attach_devices(&mut process, &config)?;
-    for (device, role) in config.devices.iter().zip(&fitted.roles) {
-        tracing::info!("device '{}' ({}) attached: {role}", device.id, device.kind);
-    }
-    let mut pio = fitted.pio;
-
-    // ── 4b. --port-demo: simulated equipment the PIO module and the conveyor reach ──
     #[cfg(feature = "virtual")]
-    let port_demo = match (&mode, &step_json) {
-        (Mode::PortDemo { equipment, .. }, Some(step)) => Some(
-            probe_robot_server::port_demo::PortDemo::set_up(&mut process, step, equipment)?,
-        ),
-        _ => None,
-    };
+    if let (Mode::PortDemo { equipment, .. }, Some(step)) = (&mode, &step_json) {
+        return port_demo_run(&config, robot_id, restarted_on_reset, step, equipment).await;
+    }
     #[cfg(not(feature = "virtual"))]
     if step_json.is_some() {
         return Err("--port-demo needs the virtual feature".into());
     }
 
-    // ── 5. AttachmentFactory: attach the Direct-Control sub-runtime ──
-    if let Some(att) = &config.attachment {
-        #[cfg(feature = "virtual")]
-        let demo_peer = port_demo
-            .as_ref()
-            .map(probe_robot_server::port_demo::PortDemo::transfer_peer);
-        #[cfg(not(feature = "virtual"))]
-        let demo_peer = None;
-        let transfer_peer = demo_peer.or_else(|| pio.as_mut().and_then(|p| p.transfer_peer.take()));
-        let runtime = factory::build_attachment(att, transfer_peer)?;
-        process.attach_attachment_runtime(
-            runtime,
-            Box::new(PermissiveInterlock),
-            AttachmentRuntimeConfig {
-                attachment_id: att.id.clone(),
-                cycle_interval_ms: 20,
-            },
-        );
-        tracing::info!("attachment '{}' ({}) attached", att.id, att.kind);
-    }
-
-    #[cfg(feature = "virtual")]
-    if let Some(port_demo) = port_demo {
-        let ended = port_demo.run(&process, &docking).await;
-        process.shutdown().await?;
-        tracing::info!("port work: {}", ended?);
-        return Ok(());
-    }
-    // ── 5b. The data directory: lifetime counters and the dock marker ──
-    let (dock_marker, counter_writer) = keep_lifetime(&mut process, data_path).await;
-    let counters = counter_writer.as_ref().map(CounterWriterHandle::book);
-
-    let charge = charge_contactor(&process, &fitted.roles);
-    let fleet = fleet.map(|(robot_id, brokers)| {
-        FleetStart::new(
-            &config,
-            (robot_id, brokers),
+    let robot = assembly::assemble(
+        &config,
+        RobotSpec {
+            robot_id,
+            brokers: fleet.map(|(_, brokers)| brokers),
+            data_dir: data_path,
             boot,
-            alarm_table.clone(),
-            (pio, charge),
-            docking,
-            (dock_marker, counters),
-        )
-    });
+            restarted_on_reset,
+        },
+    )
+    .await?;
     match peer {
-        Some(peer) => serve_counted(process, peer, alarm_table, fleet, counter_writer).await,
-        None => demo_run(process).await,
+        Some(peer) => serve_counted(robot, peer).await,
+        None => demo_run(robot.process).await,
     }
 }
 
-/// How the model docks.
-fn docking_model(
+/// `--port-demo`: one equipment handshake against simulated equipment that behaves
+/// as `equipment` says, then the shutdown sequence.
+#[cfg(feature = "virtual")]
+async fn port_demo_run(
     config: &ModelConfig,
-) -> Result<probe_robot_server::port_work::DockingModel, Box<dyn std::error::Error>> {
-    Ok(probe_robot_server::port_work::DockingModel {
-        sides: config.transfer_sides()?,
-        tolerance: config.dock_tolerance()?,
-        kinematics: config.kinematics()?.0,
-        tuning: config.leg_tuning()?,
-    })
+    robot_id: uuid::Uuid,
+    restarted_on_reset: bool,
+    step: &str,
+    equipment: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let docking = assembly::docking_model(config)?;
+    let (mut process, _) = assembly::spawn_robot(config, robot_id, restarted_on_reset)?;
+    assembly::attach_devices(&mut process, config)?;
+    let port_demo = probe_robot_server::port_demo::PortDemo::set_up(&mut process, step, equipment)?;
+    assembly::attach_attachment(&mut process, config, Some(port_demo.transfer_peer()))?;
+    let ended = port_demo.run(&process, &docking).await;
+    process.shutdown().await?;
+    tracing::info!("port work: {}", ended?);
+    Ok(())
 }
 
 /// [`serve`], then the lifetime counters' last commit once the process has shut down
 /// and nothing counts any more.
 async fn serve_counted(
-    process: RobotProcess,
+    mut robot: AssembledRobot,
     peer: SocketAddr,
-    alarm_table: probe_robot::AlarmTable,
-    fleet: Option<FleetStart>,
-    counter_writer: Option<CounterWriterHandle>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let served = serve(process, peer, alarm_table, fleet).await;
+    let counter_writer = robot.counter_writer.take();
+    let served = serve(robot, peer).await;
     if let Some(writer) = counter_writer {
         writer.join().await;
     }
     served
-}
-
-/// Opens the data directory at `path`, counts this start in the lifetime counters and
-/// starts their writer; returns the dock marker and the writer, each `None` when it
-/// cannot be kept, and both without a `path`, as in the demos. Neither a directory
-/// that cannot be created nor a store that cannot be opened stops the robot: it runs
-/// without what they keep.
-async fn keep_lifetime(
-    process: &mut RobotProcess,
-    path: Option<std::path::PathBuf>,
-) -> (Option<DockMarker>, Option<CounterWriterHandle>) {
-    let Some(path) = path else {
-        return (None, None);
-    };
-    let sender = process.async_handle.sender();
-    let dir = match DataDir::at(path) {
-        Ok(dir) => dir,
-        Err(e) => {
-            sender.set_data_store_failed(DataStore::Counters, true);
-            sender.set_data_store_failed(DataStore::DockMarker, true);
-            tracing::warn!(
-                "{e}: running without lifetime counters or a dock marker ({})",
-                data_dir::ENV
-            );
-            return (None, None);
-        }
-    };
-    tracing::info!(
-        "data directory {} ({})",
-        dir.path().display(),
-        data_dir::ENV
-    );
-    let marker = DockMarker::in_dir(dir.path());
-    if marker.is_set() {
-        tracing::info!("the robot stood docked when it last stopped");
-    }
-    let writer = match lifetime::start(&dir).await {
-        Ok(lifetime) => {
-            tracing::info!(
-                "lifetime counters: start {} · host boot {}",
-                lifetime.book.value(items::SERVER_STARTS),
-                lifetime.book.value(items::OS_BOOTS)
-            );
-            let sources = Sources {
-                duty: process.async_handle.duty_rx.clone(),
-                tally: std::sync::Arc::clone(&process.async_handle.tally),
-            };
-            let mut sampler = Sampler::new(std::sync::Arc::clone(&lifetime.book), sources.read());
-            let writer = counters::spawn(
-                std::sync::Arc::new(lifetime.store.clone()),
-                lifetime.book,
-                COMMIT_INTERVAL,
-                move |failed| sender.set_data_store_failed(DataStore::Counters, failed),
-                move || sampler.sample(sources.read()),
-            );
-            process.attach_maintenance(Box::new(lifetime.store), MaintenanceConfig::default());
-            Some(writer)
-        }
-        Err(e) => {
-            tracing::warn!("lifetime counters: {e}; running without them");
-            process
-                .async_handle
-                .sender()
-                .set_data_store_failed(DataStore::Counters, true);
-            None
-        }
-    };
-    (Some(marker), writer)
-}
-
-/// The charge sequence's end of the charge contactor, when a contactor bank is
-/// fitted to close it.
-fn charge_contactor(
-    process: &RobotProcess,
-    roles: &[factory::DeviceRole],
-) -> Option<probe_runtime::ChargeContactor> {
-    roles
-        .contains(&factory::DeviceRole::Contactor)
-        .then(|| process.charge_contactor().ok())
-        .flatten()
-}
-
-/// The robot's link to its fleet, ready to start.
-struct FleetStart {
-    link: Link,
-    brokers: Brokers,
-    /// The transfer device has a load sensor.
-    senses_load: bool,
-    /// How the robot works at equipment, when it has a PIO module.
-    port: Option<PortTools>,
-    /// The lifetime counters, when the robot keeps them.
-    counters: Option<std::sync::Arc<CounterBook>>,
-}
-
-impl FleetStart {
-    /// The link of the robot `config` builds, `fleet` naming its id and brokers,
-    /// for this `boot`; `pio` is its PIO module, if it has one; `dock_marker` keeps
-    /// its docking across a stop and `counters` count its tasks and transfers, when it
-    /// has a data directory.
-    fn new(
-        config: &ModelConfig,
-        (robot_id, brokers): (uuid::Uuid, Brokers),
-        boot: probe_robot_server::boot::Boot,
-        alarm_table: probe_robot::AlarmTable,
-        (pio, charge): (
-            Option<factory::FittedPio>,
-            Option<probe_runtime::ChargeContactor>,
-        ),
-        docking: probe_robot_server::port_work::DockingModel,
-        (dock_marker, counters): (Option<DockMarker>, Option<std::sync::Arc<CounterBook>>),
-    ) -> Self {
-        let table = alarm_table.clone();
-        Self {
-            link: Link::new(
-                Identity {
-                    robot_id,
-                    model: config.robot.name.clone(),
-                    capabilities: fitted_capabilities(
-                        config,
-                        pio.as_ref().map(|p| p.media),
-                        charge.is_some(),
-                    ),
-                    charges: charge.is_some(),
-                    docking: docking.clone(),
-                },
-                boot,
-                alarm_table,
-            ),
-            brokers,
-            senses_load: config.attachment.as_ref().is_some_and(factory::senses_load),
-            port: pio.map(|p| PortTools {
-                pio: tokio::sync::Mutex::new(p.handle),
-                docking,
-                set_up: p.set_up,
-                charge,
-                alarm_table: table,
-                dock_marker,
-            }),
-            counters,
-        }
-    }
 }
 
 /// `ROBOT_ID`: the robot's id in the fleet's roster, which names its broker
@@ -520,97 +328,6 @@ fn fleet_from_env() -> Result<Option<(uuid::Uuid, Brokers)>, String> {
     let robot_id =
         uuid::Uuid::parse_str(&raw).map_err(|e| format!("ROBOT_ID `{raw}` is not a uuid: {e}"))?;
     Ok(Some((robot_id, Brokers::from_env()?)))
-}
-
-/// What the model fits, by the fleet's capability names: what the robot
-/// announces, so the fleet gives it only work it can carry out. `pio` is the
-/// media of its PIO module, if it has one; `charges`, whether a charge contactor
-/// is fitted.
-fn fitted_capabilities(
-    config: &ModelConfig,
-    pio: Option<PioCapability>,
-    charges: bool,
-) -> Vec<String> {
-    let mut fitted = vec![capability::NAVIGATION.to_owned()];
-    if let Some(attachment) = &config.attachment {
-        fitted.push(capability::LOAD_HANDLING.to_owned());
-        if factory::senses_load(attachment) {
-            fitted.push(capability::PAYLOAD_PRESENCE_DETECTION.to_owned());
-        }
-    }
-    for (medium, name) in [
-        (PioMedium::Rf, capability::PIO_RF),
-        (PioMedium::Ir, capability::PIO_IR),
-    ] {
-        if pio.is_some_and(|media| media.speaks(medium)) {
-            fitted.push(name.to_owned());
-        }
-    }
-    if charges {
-        fitted.push(capability::CHARGE_CONTACTOR.to_owned());
-    }
-    fitted
-}
-
-/// Assembles the model's algorithm strategies and spawns the robot process on them;
-/// returns it with the alarm table it grades by.
-fn spawn_robot(
-    config: &ModelConfig,
-    robot_id: uuid::Uuid,
-) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
-    // ── 2. AlgoFactory: assemble the algorithm strategies ──
-    let localization =
-        factory::localization_for(&config.algorithms.localization, config.simulation)?;
-    let navigation = factory::build_navigation(&config.algorithms.navigation)?;
-    let perception = factory::build_perception(&config.algorithms.perception)?;
-    tracing::info!(
-        "algorithms: localization={} navigation={} perception={}",
-        config.algorithms.localization.kind,
-        config.algorithms.navigation.kind,
-        config.algorithms.perception.kind,
-    );
-
-    // ── 3. Spawn the robot process (RT threads + tokio tasks) ──
-    let mut caps = Capabilities::new();
-    caps.add(capability::NAVIGATION);
-    let (kinematics, wheelbase) = config.kinematics()?;
-    let mut robot_config =
-        RobotRuntimeConfig::new(robot_id, caps).with_kinematics(kinematics, wheelbase);
-    if let Some(start) = config.simulation.and_then(|s| s.start) {
-        robot_config = robot_config.with_position(start.x, start.y, start.theta);
-    }
-    let alarm_table = config.alarm_table()?;
-    let field_sets = config.field_sets()?;
-    let start_warning = config.start_warning()?;
-    let leg_tuning = config.leg_tuning()?;
-    let mut process_config = RobotProcessConfig::new(robot_config)
-        .with_leg_tuning(leg_tuning)
-        .with_control_interval(config.robot.control_interval_ms)
-        .with_alarm_table(alarm_table.clone())
-        .with_initial_pose(InitialPose::Wait {
-            timeout: config
-                .algorithms
-                .localization
-                .initial_pose_timeout_s
-                .map(Duration::from_secs),
-        });
-    if let Some(field_sets) = field_sets {
-        process_config = process_config.with_field_sets(field_sets);
-    }
-    if factory::takes_battery_from_device(config) {
-        process_config = process_config.with_battery_from_device();
-    }
-    process_config = process_config
-        .with_start_warning(start_warning)
-        .with_system_reset(probe_runtime::SystemResetConfig {
-            long_press_ms: config.long_press_ms()?,
-            agent: agent_respawns_on(
-                std::env::var(RESPAWN_EXIT_CODES_ENV).ok().as_deref(),
-                SYSTEM_RESET_EXIT,
-            ),
-        });
-    let process = RobotProcess::spawn(process_config, localization, navigation, perception);
-    Ok((process, alarm_table))
 }
 
 /// Whether the agent's list of exit codes it starts the process again on (comma
@@ -663,21 +380,20 @@ fn watch_system_reset(
 /// [`RuntimeStopped`] when the runtime stopped on its own; otherwise the lower axis
 /// failing to bind, start-up, or a shutdown sequence that failed or overran.
 async fn serve(
-    process: RobotProcess,
+    mut robot: AssembledRobot,
     peer: SocketAddr,
-    alarm_table: probe_robot::AlarmTable,
-    fleet: Option<FleetStart>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // ── 6. The agent's lower axis, then initialize ──
     // Bound before the robot initializes: the agent judges installs by `Alive`, and
     // until start-up ends the answer is "not ready", not silence.
     let shutdown = ShutdownRequest::default();
+    let process = &robot.process;
     let liveness = process.liveness();
-    let robot = LiveRobot::new(
+    let live = LiveRobot::new(
         process.async_handle.duty_rx.clone(),
         process.async_handle.motion_rx.clone(),
         process.async_handle.alarms_rx.clone(),
-        alarm_table,
+        robot.alarm_table.clone(),
         process
             .attachment_handles()
             .iter()
@@ -691,7 +407,7 @@ async fn serve(
         host.clone()
             .follow(move |grade| sender.set_host_memory(grade)),
     );
-    drop(spawn_lower_axis(peer, robot, shutdown.clone(), host)?);
+    drop(spawn_lower_axis(peer, live, shutdown.clone(), host)?);
     spawn_os_signal(shutdown.clone());
     let system_reset = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     watch_system_reset(
@@ -704,34 +420,8 @@ async fn serve(
         let task = tick_report::spawn(path.clone(), threads.clone());
         (path, threads, task)
     });
-    process.send_command(ControlCommand::Initialize).await?;
-    if let Some(fleet) = fleet {
-        let feed = RobotFeed {
-            motion: process.async_handle.motion_rx.clone(),
-            duty: process.async_handle.duty_rx.clone(),
-            alarms: process.async_handle.alarms_rx.clone(),
-            events: process.async_handle.subscribe_events(),
-            control: process.async_handle.sender(),
-            transfer: process
-                .attachment_handles()
-                .first()
-                .map(probe_runtime::AttachmentRuntimeHandle::ends),
-            senses_load: fleet.senses_load,
-            port: fleet.port,
-            counters: fleet.counters,
-        };
-        tracing::info!(
-            "fleet link: robot {} via {:?}{}",
-            fleet.link.robot_id(),
-            fleet.brokers.addrs,
-            if fleet.brokers.tls.is_some() {
-                " over mutual TLS"
-            } else {
-                " in plaintext"
-            }
-        );
-        probe_robot_server::fleet_link::mqtt::spawn(fleet.link, feed, fleet.brokers)?;
-    }
+    robot.start().await?;
+    let process = robot.process;
     tracing::info!("running — waiting for RequestStop or a stop signal");
 
     // ── 7. Run until asked to stop, then the shutdown sequence ──

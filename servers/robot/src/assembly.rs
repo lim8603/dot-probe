@@ -1,0 +1,430 @@
+//! One robot, assembled from its `ModelConfig.toml` and started: the same steps
+//! for `robot-serve`, which runs one, and for a simulator that runs many in one
+//! process, so a simulated robot is the robot server's robot and not a likeness of
+//! it. See ADR-070.
+//!
+//! What a process has once stays with the caller: the real-time plan, the log
+//! writer, the agent's lower axis and the OS signals. Everything here is the
+//! robot's own.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use probe_device::{PioCapability, PioMedium};
+use probe_fleet_interface::types::{Capabilities, capability};
+use probe_robot::runtime::RobotRuntimeConfig;
+use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
+use probe_runtime::config::ModelConfig;
+use probe_runtime::control_thread::InitialPose;
+use probe_runtime::maintenance::MaintenanceConfig;
+use probe_runtime::{
+    ChargeContactor, ControlCommand, DataStore, PermissiveInterlock, RobotProcess,
+    RobotProcessConfig,
+};
+
+use crate::boot::Boot;
+use crate::counters::{self, COMMIT_INTERVAL, CounterBook, CounterWriterHandle, items};
+use crate::data_dir::{self, DataDir};
+use crate::dock_marker::DockMarker;
+use crate::factory::{self, DeviceRole, FittedPio, TransferPeer};
+use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
+use crate::fleet_link::{Identity, Link};
+use crate::lifetime;
+use crate::port_work::DockingModel;
+use crate::sampler::{Sampler, Sources};
+
+/// What makes one robot of a model: who it is, where its fleet is and where it
+/// keeps what outlasts a run.
+#[derive(Debug)]
+pub struct RobotSpec {
+    /// The robot's id in the fleet's roster, which names its broker tenant and
+    /// topics.
+    pub robot_id: uuid::Uuid,
+    /// Its fleet's brokers, with its own mutual TLS: the broker reads the robot's
+    /// tenant from its client certificate. `None` runs it with no fleet link.
+    pub brokers: Option<Brokers>,
+    /// Its data directory, for the lifetime counters and the dock marker; `None`
+    /// keeps neither.
+    pub data_dir: Option<PathBuf>,
+    /// This run of the robot.
+    pub boot: Boot,
+    /// Whoever supervises the process starts it again on a system reset, so the
+    /// robot may take one.
+    pub restarted_on_reset: bool,
+}
+
+/// A robot assembled and running its threads, not yet initialized.
+pub struct AssembledRobot {
+    pub process: RobotProcess,
+    /// The table it grades its alarms by.
+    pub alarm_table: probe_robot::AlarmTable,
+    /// The lifetime counters' writer, when it keeps them; joined once the process
+    /// has shut down and nothing counts any more.
+    pub counter_writer: Option<CounterWriterHandle>,
+    fleet: Option<FleetStart>,
+}
+
+impl AssembledRobot {
+    /// Initializes the robot, then starts its fleet link when it has one.
+    ///
+    /// # Errors
+    /// The robot refusing the command, or a fleet link that cannot start.
+    pub async fn start(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.process
+            .send_command(ControlCommand::Initialize)
+            .await?;
+        let Some(fleet) = self.fleet.take() else {
+            return Ok(());
+        };
+        let process = &self.process;
+        let feed = RobotFeed {
+            motion: process.async_handle.motion_rx.clone(),
+            duty: process.async_handle.duty_rx.clone(),
+            alarms: process.async_handle.alarms_rx.clone(),
+            events: process.async_handle.subscribe_events(),
+            control: process.async_handle.sender(),
+            transfer: process
+                .attachment_handles()
+                .first()
+                .map(probe_runtime::AttachmentRuntimeHandle::ends),
+            senses_load: fleet.senses_load,
+            port: fleet.port,
+            counters: fleet.counters,
+        };
+        tracing::info!(
+            "fleet link: robot {} via {:?}{}",
+            fleet.link.robot_id(),
+            fleet.brokers.addrs,
+            if fleet.brokers.tls.is_some() {
+                " over mutual TLS"
+            } else {
+                " in plaintext"
+            }
+        );
+        crate::fleet_link::mqtt::spawn(fleet.link, feed, fleet.brokers)?;
+        Ok(())
+    }
+}
+
+/// Assembles the robot `config` builds as `spec` names it: its algorithms, its
+/// devices, its transfer device, its lifetime counters and its fleet link, ready
+/// to [`start`](AssembledRobot::start).
+///
+/// # Errors
+/// A model that does not assemble or a device the process refuses.
+pub async fn assemble(
+    config: &ModelConfig,
+    spec: RobotSpec,
+) -> Result<AssembledRobot, Box<dyn std::error::Error>> {
+    let docking = docking_model(config)?;
+    let (mut process, alarm_table) = spawn_robot(config, spec.robot_id, spec.restarted_on_reset)?;
+    let mut fitted = attach_devices(&mut process, config)?;
+    let transfer_peer = fitted.pio.as_mut().and_then(|p| p.transfer_peer.take());
+    attach_attachment(&mut process, config, transfer_peer)?;
+    let (dock_marker, counter_writer) = keep_lifetime(&mut process, spec.data_dir).await;
+    let counters = counter_writer.as_ref().map(CounterWriterHandle::book);
+    let charge = charge_contactor(&process, &fitted.roles);
+    let fleet = spec.brokers.map(|brokers| {
+        FleetStart::new(
+            config,
+            (spec.robot_id, brokers),
+            spec.boot,
+            alarm_table.clone(),
+            (fitted.pio, charge),
+            docking,
+            (dock_marker, counters),
+        )
+    });
+    Ok(AssembledRobot {
+        process,
+        alarm_table,
+        counter_writer,
+        fleet,
+    })
+}
+
+/// How the model docks.
+///
+/// # Errors
+/// A model whose transfer sides, dock tolerance, kinematics or leg tuning do not
+/// parse.
+pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::error::Error>> {
+    Ok(DockingModel {
+        sides: config.transfer_sides()?,
+        tolerance: config.dock_tolerance()?,
+        kinematics: config.kinematics()?.0,
+        tuning: config.leg_tuning()?,
+    })
+}
+
+/// Assembles the model's algorithm strategies and spawns the robot process on them;
+/// returns it with the alarm table it grades by. `restarted_on_reset` says whether
+/// whoever supervises the process starts it again on a system reset.
+///
+/// # Errors
+/// A model whose algorithms, kinematics, alarm table, field sets, start warning,
+/// leg tuning or long press do not assemble.
+pub fn spawn_robot(
+    config: &ModelConfig,
+    robot_id: uuid::Uuid,
+    restarted_on_reset: bool,
+) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
+    let localization =
+        factory::localization_for(&config.algorithms.localization, config.simulation)?;
+    let navigation = factory::build_navigation(&config.algorithms.navigation)?;
+    let perception = factory::build_perception(&config.algorithms.perception)?;
+    tracing::info!(
+        "algorithms: localization={} navigation={} perception={}",
+        config.algorithms.localization.kind,
+        config.algorithms.navigation.kind,
+        config.algorithms.perception.kind,
+    );
+
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let (kinematics, wheelbase) = config.kinematics()?;
+    let mut robot_config =
+        RobotRuntimeConfig::new(robot_id, caps).with_kinematics(kinematics, wheelbase);
+    if let Some(start) = config.simulation.and_then(|s| s.start) {
+        robot_config = robot_config.with_position(start.x, start.y, start.theta);
+    }
+    let alarm_table = config.alarm_table()?;
+    let field_sets = config.field_sets()?;
+    let start_warning = config.start_warning()?;
+    let leg_tuning = config.leg_tuning()?;
+    let mut process_config = RobotProcessConfig::new(robot_config)
+        .with_leg_tuning(leg_tuning)
+        .with_control_interval(config.robot.control_interval_ms)
+        .with_alarm_table(alarm_table.clone())
+        .with_initial_pose(InitialPose::Wait {
+            timeout: config
+                .algorithms
+                .localization
+                .initial_pose_timeout_s
+                .map(Duration::from_secs),
+        });
+    if let Some(field_sets) = field_sets {
+        process_config = process_config.with_field_sets(field_sets);
+    }
+    if factory::takes_battery_from_device(config) {
+        process_config = process_config.with_battery_from_device();
+    }
+    process_config = process_config
+        .with_start_warning(start_warning)
+        .with_system_reset(probe_runtime::SystemResetConfig {
+            long_press_ms: config.long_press_ms()?,
+            agent: restarted_on_reset,
+        });
+    let process = RobotProcess::spawn(process_config, localization, navigation, perception);
+    Ok((process, alarm_table))
+}
+
+/// Assembles every device of the model, safety devices onto the safety thread, and
+/// logs what each became.
+///
+/// # Errors
+/// [`factory::FactoryError`] for a device it cannot assemble.
+pub fn attach_devices(
+    process: &mut RobotProcess,
+    config: &ModelConfig,
+) -> Result<factory::Fitted, factory::FactoryError> {
+    let fitted = factory::attach_devices(process, config)?;
+    for (device, role) in config.devices.iter().zip(&fitted.roles) {
+        tracing::info!("device '{}' ({}) attached: {role}", device.id, device.kind);
+    }
+    Ok(fitted)
+}
+
+/// Attaches the Direct-Control sub-runtime of the model's transfer device, if it
+/// has one; `transfer_peer` is where the device moves a payload on a simulated
+/// robot.
+///
+/// # Errors
+/// [`factory::FactoryError`] if the device's selector is unknown or its feature
+/// is disabled.
+pub fn attach_attachment(
+    process: &mut RobotProcess,
+    config: &ModelConfig,
+    transfer_peer: Option<TransferPeer>,
+) -> Result<(), factory::FactoryError> {
+    let Some(att) = &config.attachment else {
+        return Ok(());
+    };
+    let runtime = factory::build_attachment(att, transfer_peer)?;
+    process.attach_attachment_runtime(
+        runtime,
+        Box::new(PermissiveInterlock),
+        AttachmentRuntimeConfig {
+            attachment_id: att.id.clone(),
+            cycle_interval_ms: 20,
+        },
+    );
+    tracing::info!("attachment '{}' ({}) attached", att.id, att.kind);
+    Ok(())
+}
+
+/// Opens the data directory at `path`, counts this start in the lifetime counters and
+/// starts their writer; returns the dock marker and the writer, each `None` when it
+/// cannot be kept, and both without a `path`, as in the demos. Neither a directory
+/// that cannot be created nor a store that cannot be opened stops the robot: it runs
+/// without what they keep.
+pub async fn keep_lifetime(
+    process: &mut RobotProcess,
+    path: Option<PathBuf>,
+) -> (Option<DockMarker>, Option<CounterWriterHandle>) {
+    let Some(path) = path else {
+        return (None, None);
+    };
+    let sender = process.async_handle.sender();
+    let dir = match DataDir::at(path) {
+        Ok(dir) => dir,
+        Err(e) => {
+            sender.set_data_store_failed(DataStore::Counters, true);
+            sender.set_data_store_failed(DataStore::DockMarker, true);
+            tracing::warn!(
+                "{e}: running without lifetime counters or a dock marker ({})",
+                data_dir::ENV
+            );
+            return (None, None);
+        }
+    };
+    tracing::info!(
+        "data directory {} ({})",
+        dir.path().display(),
+        data_dir::ENV
+    );
+    let marker = DockMarker::in_dir(dir.path());
+    if marker.is_set() {
+        tracing::info!("the robot stood docked when it last stopped");
+    }
+    let writer = match lifetime::start(&dir).await {
+        Ok(lifetime) => {
+            tracing::info!(
+                "lifetime counters: start {} · host boot {}",
+                lifetime.book.value(items::SERVER_STARTS),
+                lifetime.book.value(items::OS_BOOTS)
+            );
+            let sources = Sources {
+                duty: process.async_handle.duty_rx.clone(),
+                tally: Arc::clone(&process.async_handle.tally),
+            };
+            let mut sampler = Sampler::new(Arc::clone(&lifetime.book), sources.read());
+            let writer = counters::spawn(
+                Arc::new(lifetime.store.clone()),
+                lifetime.book,
+                COMMIT_INTERVAL,
+                move |failed| sender.set_data_store_failed(DataStore::Counters, failed),
+                move || sampler.sample(sources.read()),
+            );
+            process.attach_maintenance(Box::new(lifetime.store), MaintenanceConfig::default());
+            Some(writer)
+        }
+        Err(e) => {
+            tracing::warn!("lifetime counters: {e}; running without them");
+            process
+                .async_handle
+                .sender()
+                .set_data_store_failed(DataStore::Counters, true);
+            None
+        }
+    };
+    (Some(marker), writer)
+}
+
+/// The charge sequence's end of the charge contactor, when a contactor bank is
+/// fitted to close it.
+fn charge_contactor(process: &RobotProcess, roles: &[DeviceRole]) -> Option<ChargeContactor> {
+    roles
+        .contains(&DeviceRole::Contactor)
+        .then(|| process.charge_contactor().ok())
+        .flatten()
+}
+
+/// The robot's link to its fleet, ready to start.
+struct FleetStart {
+    link: Link,
+    brokers: Brokers,
+    /// The transfer device has a load sensor.
+    senses_load: bool,
+    /// How the robot works at equipment, when it has a PIO module.
+    port: Option<PortTools>,
+    /// The lifetime counters, when the robot keeps them.
+    counters: Option<Arc<CounterBook>>,
+}
+
+impl FleetStart {
+    /// The link of the robot `config` builds, `fleet` naming its id and brokers,
+    /// for this `boot`; `pio` is its PIO module, if it has one; `dock_marker` keeps
+    /// its docking across a stop and `counters` count its tasks and transfers, when it
+    /// has a data directory.
+    fn new(
+        config: &ModelConfig,
+        (robot_id, brokers): (uuid::Uuid, Brokers),
+        boot: Boot,
+        alarm_table: probe_robot::AlarmTable,
+        (pio, charge): (Option<FittedPio>, Option<ChargeContactor>),
+        docking: DockingModel,
+        (dock_marker, counters): (Option<DockMarker>, Option<Arc<CounterBook>>),
+    ) -> Self {
+        let table = alarm_table.clone();
+        Self {
+            link: Link::new(
+                Identity {
+                    robot_id,
+                    model: config.robot.name.clone(),
+                    capabilities: fitted_capabilities(
+                        config,
+                        pio.as_ref().map(|p| p.media),
+                        charge.is_some(),
+                    ),
+                    charges: charge.is_some(),
+                    docking: docking.clone(),
+                },
+                boot,
+                alarm_table,
+            ),
+            brokers,
+            senses_load: config.attachment.as_ref().is_some_and(factory::senses_load),
+            port: pio.map(|p| PortTools {
+                pio: tokio::sync::Mutex::new(p.handle),
+                docking,
+                set_up: p.set_up,
+                charge,
+                alarm_table: table,
+                dock_marker,
+            }),
+            counters,
+        }
+    }
+}
+
+/// What the model fits, by the fleet's capability names: what the robot
+/// announces, so the fleet gives it only work it can carry out. `pio` is the
+/// media of its PIO module, if it has one; `charges`, whether a charge contactor
+/// is fitted.
+fn fitted_capabilities(
+    config: &ModelConfig,
+    pio: Option<PioCapability>,
+    charges: bool,
+) -> Vec<String> {
+    let mut fitted = vec![capability::NAVIGATION.to_owned()];
+    if let Some(attachment) = &config.attachment {
+        fitted.push(capability::LOAD_HANDLING.to_owned());
+        if factory::senses_load(attachment) {
+            fitted.push(capability::PAYLOAD_PRESENCE_DETECTION.to_owned());
+        }
+    }
+    for (medium, name) in [
+        (PioMedium::Rf, capability::PIO_RF),
+        (PioMedium::Ir, capability::PIO_IR),
+    ] {
+        if pio.is_some_and(|media| media.speaks(medium)) {
+            fitted.push(name.to_owned());
+        }
+    }
+    if charges {
+        fitted.push(capability::CHARGE_CONTACTOR.to_owned());
+    }
+    fitted
+}
