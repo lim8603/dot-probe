@@ -1166,31 +1166,7 @@ pub fn version_switch_alarm(
     ))
 }
 
-/// The alarm a restore raises for the unfinished orders it could not read:
-/// they stay in the ledger untouched, and nobody drives them until a person
-/// looks. `None` when there are none.
-#[must_use]
-pub fn unreadable_orders_alarm(unreadable: &[Uuid]) -> Option<FleetAlarmText> {
-    if unreadable.is_empty() {
-        return None;
-    }
-    let shown: Vec<String> = unreadable.iter().take(5).map(Uuid::to_string).collect();
-    Some((
-        UNREADABLE_ORDERS_CODE,
-        format!(
-            "{} unfinished order(s) in the ledger could not be read by this fleet version and \
-             are not driven: {}",
-            unreadable.len(),
-            shown.join(", ")
-        ),
-        crate::fleet_core::alarm_params([
-            ("count", unreadable.len().to_string()),
-            ("orders", shown.join(", ")),
-        ]),
-    ))
-}
-
-pub use crate::fleet_core::FleetAlarmText;
+pub use crate::fleet_core::{FleetAlarmText, UNREADABLE_ORDERS_CODE, unreadable_orders_alarm};
 
 /// Alarm code of a run that ended without its shutdown sequence.
 pub const UNCLEAN_STOP_CODE: &str = "fleet_unclean_stop";
@@ -1200,9 +1176,6 @@ pub const HOST_SWITCH_CODE: &str = "fleet_host_switched";
 
 /// Alarm code of a boot on another version than the run before it.
 pub const VERSION_SWITCH_CODE: &str = "fleet_version_switched";
-
-/// Alarm code of a restore that left unfinished orders it could not read.
-pub const UNREADABLE_ORDERS_CODE: &str = "fleet_unreadable_orders";
 
 /// Alarm code of a redundant pair's active role changing hands.
 pub const FAILOVER_CODE: &str = "fleet_failover";

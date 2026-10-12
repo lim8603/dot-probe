@@ -195,13 +195,14 @@ describe('chargerUtilizationOf', () => {
 function alarm(simTimeMs: number, severity: string | null, robotId: string | null = 'r1'): FleetEvent {
   return {
     sim_time_ms: simTimeMs,
-    kind: 'TaskFailed',
+    kind: 'AlarmRaised',
     category: 'Alarm',
     robot_id: robotId,
     mission_id: null,
     order_id: null,
     severity,
-    detail: 'T-1: link lost',
+    detail: 'motor_overheat: Motor 2 over 90 C',
+    code: 'motor_overheat',
   };
 }
 
@@ -235,7 +236,14 @@ describe('recentAlarms', () => {
 
   it('gives the same alarm the same key (identity across the rotation)', () => {
     const [a] = recentAlarms([alarm(now - 10, 'Critical', 'r7')], now);
-    expect(a.key).toBe('TaskFailed-99990-r7');
+    expect(a.key).toBe('AlarmRaised-motor_overheat-99990-r7');
+  });
+
+  // Two alarms of one robot in the same tick are two rows, not one key twice.
+  it('keeps two alarms of one robot in one tick apart', () => {
+    const other: FleetEvent = { ...alarm(now - 10, 'Warning', 'r7'), code: 'robot_comms_lost' };
+    const keys = recentAlarms([alarm(now - 10, 'Critical', 'r7'), other], now).map((a) => a.key);
+    expect(new Set(keys).size).toBe(2);
   });
 
   it('shows nothing when the time is unknown (before any frame)', () => {
@@ -246,7 +254,7 @@ describe('recentAlarms', () => {
   it('does not show AlarmCleared on the strip', () => {
     const cleared: FleetEvent = { ...alarm(now - 10, null), kind: 'AlarmCleared', detail: 'E-STOP' };
     expect(recentAlarms([cleared], now)).toEqual([]);
-    expect(recentAlarms([alarm(now - 20, 'Critical'), cleared], now).map((a) => a.kind)).toEqual(['TaskFailed']);
+    expect(recentAlarms([alarm(now - 20, 'Critical'), cleared], now).map((a) => a.kind)).toEqual(['AlarmRaised']);
   });
 });
 

@@ -38,16 +38,13 @@ async fn next_alarm(
             .await
             .expect("an alarm")
             .expect("the task runs");
-        if let ServerCommand::FleetAlarm {
-            alarm: (code, _, params),
-            raised,
+        if let ServerCommand::FleetEvent {
+            event: (code, _, params),
+            noted,
         } = command
         {
             assert_eq!(code, DB_REJOINED_CODE);
-            return (
-                params,
-                raised.expect("a notice alarm asks to hear it was raised"),
-            );
+            return (params, noted.expect("a notice asks to hear it was noted"));
         }
     }
 }

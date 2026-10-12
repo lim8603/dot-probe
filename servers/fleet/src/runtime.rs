@@ -1299,17 +1299,23 @@ impl FleetRuntime {
         self.core.set_host(host);
     }
 
-    /// Raise an operator alarm about the fleet itself (source `fleet`).
-    pub fn raise_fleet_alarm(
-        &mut self,
-        (code, message, params): crate::fleet_core::FleetAlarmText,
-    ) {
-        self.core.raise_fleet_alarm(code, message, params);
+    /// See [`FleetCore::note_fleet_event`](crate::fleet_core::FleetCore::note_fleet_event).
+    pub fn note_fleet_event(&mut self, (code, message, params): crate::fleet_core::FleetAlarmText) {
+        self.core.note_fleet_event(code, message, params);
     }
 
-    /// See [`FleetCore::clear_fleet_alarm`](crate::fleet_core::FleetCore::clear_fleet_alarm).
-    pub fn clear_fleet_alarm(&mut self, code: &str) {
-        self.core.clear_fleet_alarm(code);
+    /// See [`FleetCore::stand_fleet_alarm`](crate::fleet_core::FleetCore::stand_fleet_alarm).
+    pub fn stand_fleet_alarm(
+        &mut self,
+        code: &str,
+        text: Option<(String, std::collections::BTreeMap<String, String>)>,
+    ) {
+        self.core.stand_fleet_alarm(code, text);
+    }
+
+    /// See [`FleetCore::note_unreadable_orders`](crate::fleet_core::FleetCore::note_unreadable_orders).
+    pub fn note_unreadable_orders(&mut self, orders: Vec<uuid::Uuid>) {
+        self.core.note_unreadable_orders(orders);
     }
 
     /// Bring back the work in progress a restart read from the order ledger
@@ -1689,6 +1695,7 @@ impl FleetRuntime {
                 waited_s = wait.since.elapsed().as_secs(),
                 "the handover came in after its deadline"
             );
+            self.core.stand_fleet_alarm(HANDOVER_OVERDUE_CODE, None);
         }
         self.core.end_handover();
     }
@@ -1715,10 +1722,12 @@ impl FleetRuntime {
             "The fleet has waited over {secs} s for the solution handover — no orders are taken and no work is assigned until then"
         );
         tracing::warn!("{message}");
-        self.core.raise_fleet_alarm(
+        self.core.stand_fleet_alarm(
             HANDOVER_OVERDUE_CODE,
-            message,
-            crate::fleet_core::alarm_params([("secs", secs.to_string())]),
+            Some((
+                message,
+                crate::fleet_core::alarm_params([("secs", secs.to_string())]),
+            )),
         );
     }
 
@@ -1740,7 +1749,7 @@ impl FleetRuntime {
         let outcome = self.core.reclaim_outcome();
         let (code, message, params) = failover.alarm(outcome.held, outcome.failed);
         tracing::warn!("{message}");
-        self.core.raise_fleet_alarm(code, message, params);
+        self.core.note_fleet_event(code, message, params);
     }
 
     /// Where this run stands in its boot sequence.
@@ -2777,9 +2786,19 @@ mod tests {
         assert_eq!(state.phase, BootPhase::AwaitingHandover);
         assert!(state.handover_overdue);
         assert_eq!(overdue_alarms(&mut rt), 1, "raised once, not every tick");
+        assert!(
+            rt.active_alarms()
+                .any(|a| a.code.as_str() == HANDOVER_OVERDUE_CODE),
+            "it stands while the fleet waits"
+        );
 
         rt.begin_service("sol-1").expect("sol-1 starts");
         assert!(!rt.run_state().handover_overdue);
+        assert!(
+            !rt.active_alarms()
+                .any(|a| a.code.as_str() == HANDOVER_OVERDUE_CODE),
+            "the handover clears it"
+        );
     }
 
     /// Solution has nothing to hand over: the fleet stands released and takes

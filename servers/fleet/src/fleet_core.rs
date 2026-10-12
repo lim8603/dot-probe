@@ -637,10 +637,11 @@ enum Retirement {
 
 /// Alarm codes and grades for order-lane alarms.
 ///
-/// An order alarm is an **event**, not a standing condition: an order is a
-/// discrete fact that terminates, so it rides the `AlarmRaised` event lane and
-/// shows in the console's alarm chip. The stateful `AlarmManager` is for robot
-/// conditions, which stand until they clear; an order failure does not. See ADR-050.
+/// An order that ended badly (failed, partly done, overran its deadline) is a
+/// one-off fact with nothing that would clear it, so it is noted on the
+/// timeline and not counted as an alarm. An order held over its payload is a
+/// condition: it stands in the `AlarmManager` until the hold resumes or is
+/// settled. See ADR-050 and ADR-079.
 ///
 /// The grade strings mirror `probe_robot::AlarmGrade`'s Display. The
 /// `AlarmRaised` lane is stringly-typed by design (decoupled from the domain
@@ -667,8 +668,8 @@ mod order_alarm {
 /// this, not the robot. The contract's `alarms` field declares the invariant
 /// "non-empty ⟺ fault ≠ None" but the robot does not enforce it; the classic
 /// break is a robot reading healthy (no fault) while an emergency-stop alarm
-/// stands. A `Danger`, `Manual`-recovery alarm: it clears when a person checks
-/// the robot and the report agrees with itself again. See ADR-055.
+/// stands. A `Danger` that a person must look into; it clears on its own once
+/// the report agrees with itself again. See ADR-055.
 const MISMATCH_CODE: &str = "robot_state_mismatch";
 
 /// A robot reports a task the fleet cannot let it go on with: one it does not
@@ -735,9 +736,9 @@ pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 /// a charger with a payload aboard. A drop pinned to it, or a person taking the
 /// payload off, lets it charge. It clears once the robot is charged or empty.
 ///
-/// A `Warning` at first, it rises as the charge falls: a `Danger` at
-/// [`CHARGE_HELD_DANGER_SOC`], an `Emergency` at [`CHARGE_HELD_EMERGENCY_SOC`].
-/// See ADR-035 Amendment 2.
+/// A `Warning` at first, it rises to a `Danger` at [`CHARGE_HELD_DANGER_SOC`]
+/// and no further, since it stops nothing and clears once the robot charges.
+/// See ADR-035.
 pub const CHARGE_HELD_LADEN_CODE: &str = "robot_charge_held_laden";
 
 /// The robot's own safety policy stopped its charge (`charge_stopped`), so the
@@ -750,9 +751,9 @@ pub const CHARGE_HELD_LADEN_CODE: &str = "robot_charge_held_laden";
 pub const CHARGE_STOPPED_CODE: &str = "robot_charge_stopped";
 
 /// People moved the robot off a charger while its contacts touched, without
-/// letting the charge end first. The robot ended the charge at once; this lets
-/// the operator see how often it happens on site. It clears once the robot
-/// charges to the end. See ADR-085.
+/// letting the charge end first. The robot ended the charge at once; noted on
+/// the timeline so the operator sees how often it happens on site. Nothing
+/// later would clear it, so it stands as no alarm. See ADR-085.
 pub const PULLED_OFF_CHARGER_CODE: &str = "robot_pulled_off_charger";
 
 /// A robot needs charging and no charger of the world fits it: each is worked
@@ -801,11 +802,6 @@ pub const PAYLOAD_MISMATCH_CODE: &str = "robot_payload_mismatch";
 /// The charge (0.0–1.0) at which [`CHARGE_HELD_LADEN_CODE`] becomes a `Danger`:
 /// where a robot by default starts driving at half speed for its battery.
 pub const CHARGE_HELD_DANGER_SOC: f64 = 0.15;
-
-/// The charge (0.0–1.0) at which [`CHARGE_HELD_LADEN_CODE`] becomes an
-/// `Emergency`: where a robot by default refuses new work and crawls for its
-/// battery, so the payload can soon no longer be taken anywhere by it.
-pub const CHARGE_HELD_EMERGENCY_SOC: f64 = 0.08;
 
 /// Alarm code standing on a robot held at its service point because its software
 /// update failed. A person installs again or gives the update up.
@@ -882,6 +878,34 @@ pub const ROBOT_PIO_MISSING_CODE: &str = "fleet_robot_pio_missing";
 /// robot takes it or a person ends the order. Clears once nothing it refused is
 /// still offered to it.
 pub const DISPATCH_REFUSED_CODE: &str = "fleet_dispatch_refused";
+
+/// A restore left unfinished orders in the ledger that this fleet version could
+/// not read; it stands until a person settles each.
+pub const UNREADABLE_ORDERS_CODE: &str = "fleet_unreadable_orders";
+
+/// The alarm text for the unfinished orders a restore could not read: they stay
+/// in the ledger untouched, and nobody drives them until a person looks. `None`
+/// when there are none.
+#[must_use]
+pub fn unreadable_orders_alarm(unreadable: &[Uuid]) -> Option<FleetAlarmText> {
+    if unreadable.is_empty() {
+        return None;
+    }
+    let shown: Vec<String> = unreadable.iter().take(5).map(Uuid::to_string).collect();
+    Some((
+        UNREADABLE_ORDERS_CODE,
+        format!(
+            "{} unfinished order(s) in the ledger could not be read by this fleet version and \
+             are not driven: {}",
+            unreadable.len(),
+            shown.join(", ")
+        ),
+        alarm_params([
+            ("count", unreadable.len().to_string()),
+            ("orders", shown.join(", ")),
+        ]),
+    ))
+}
 
 /// How long a robot may keep refusing work before [`DISPATCH_REFUSED_CODE`]
 /// stands: a robot taking its handover or fetching its layout refuses for a
@@ -1425,9 +1449,6 @@ pub struct FleetCore {
     /// Robots whose charge cycle failed, until one charges to the end. See
     /// [`CHARGE_FAILED_CODE`].
     failed_charges: BTreeMap<Uuid, ChargeWait>,
-    /// Robots people moved off a charger mid-charge, with the charger, until
-    /// one charges to the end. See [`PULLED_OFF_CHARGER_CODE`].
-    pulled_off: BTreeMap<Uuid, ChargerId>,
     /// `SoC` at or below which an idle robot is sent to charge.
     low_soc: f64,
     /// `SoC` at which charging stops.
@@ -1484,6 +1505,9 @@ pub struct FleetCore {
     /// Unreadable orders a person already settled: the ledger still lists one
     /// until its ending commits, so a second settle must be refused here.
     settled_unreadable: HashSet<Uuid>,
+    /// The unfinished orders the ledger holds that this fleet could not read,
+    /// as the restore found them.
+    unreadable: Vec<Uuid>,
     /// Why each failed task failed, noted when the failure lands and read when
     /// its mission ends.
     failure_causes: HashMap<Uuid, EndReason>,
@@ -1720,7 +1744,6 @@ impl FleetCore {
             charge_assignments: HashMap::new(),
             stopped_charges: BTreeMap::new(),
             failed_charges: BTreeMap::new(),
-            pulled_off: BTreeMap::new(),
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
             clock: SimClock::new(DeterminismLevel::FullyDeterministic, DEFAULT_TICK_DT_MS),
@@ -1737,6 +1760,7 @@ impl FleetCore {
             held: BTreeMap::new(),
             redirects: BTreeMap::new(),
             settled_unreadable: HashSet::new(),
+            unreadable: Vec::new(),
             failure_causes: HashMap::new(),
             handshake_failures: HashMap::new(),
             failed_unstarted: HashSet::new(),
@@ -3973,18 +3997,12 @@ impl FleetCore {
             {
                 continue;
             }
+            // Held: the deadline alarm stands with the hold (`signal_order_holds`).
             if let Some(held) = self.hold_order(
                 &missions,
                 EndReason::DeadlineExceeded,
                 HeldOutcome::DeadlineExceeded,
             ) {
-                self.raise_order_alarm(
-                    order_id,
-                    order_alarm::DEADLINE_CODE,
-                    order_alarm::DEADLINE_GRADE,
-                    format!("Order {external_id} passed its payload exposure deadline"),
-                    alarm_params([("order", external_id.clone())]),
-                );
                 interrupts.extend(held);
                 continue;
             }
@@ -3998,7 +4016,7 @@ impl FleetCore {
                 error: "deadline exceeded".to_string(),
             };
             self.append(event);
-            self.raise_order_alarm(
+            self.note_order_event(
                 order_id,
                 order_alarm::DEADLINE_CODE,
                 order_alarm::DEADLINE_GRADE,
@@ -4038,47 +4056,69 @@ impl FleetCore {
         interrupts
     }
 
-    /// Raise an operator alarm about the fleet itself (source `fleet`) — a
-    /// `Warning` from the control plane, such as a run that ended unclean.
-    pub fn raise_fleet_alarm(
+    /// Note a one-off fact about the fleet itself (source `fleet`), such as a
+    /// run that ended unclean: on the timeline, not counted as an alarm, since
+    /// nothing would clear it. See ADR-079.
+    pub fn note_fleet_event(
         &mut self,
         code: &str,
         message: String,
         params: BTreeMap<String, String>,
     ) {
-        let envelope = self.envelope();
-        self.append(ProbeEvent::AlarmRaised {
-            envelope,
-            source: "fleet".to_owned(),
-            alarm_code: code.to_owned(),
-            grade: order_alarm::FAILED_GRADE.to_owned(),
-            message,
-            origin: AlarmOrigin::Control.as_str().to_owned(),
-            params,
-        });
+        self.note_event("fleet", code, order_alarm::FAILED_GRADE, message, params);
     }
 
-    /// Clear a fleet alarm (source `fleet`) raised by [`Self::raise_fleet_alarm`]
-    /// whose condition is over.
-    pub fn clear_fleet_alarm(&mut self, code: &str) {
-        let envelope = self.envelope();
-        self.append(ProbeEvent::AlarmCleared {
-            envelope,
-            source: "fleet".to_owned(),
-            alarm_code: code.to_owned(),
+    /// Raise a `Warning` about the fleet itself (source `fleet`) that stands
+    /// while its condition lasts, or clear it with `None`.
+    pub fn stand_fleet_alarm(
+        &mut self,
+        code: &str,
+        text: Option<(String, BTreeMap<String, String>)>,
+    ) {
+        let now = self.clock.sim_time_ms();
+        let alarm = text.map(|(message, params)| {
+            Alarm::new(code, AlarmGrade::Warning, message, "fleet", now).with_params(params)
         });
+        self.stand_alarm(code, "fleet", alarm);
     }
 
-    /// Raise an operator alarm for an order that failed or overran its deadline.
-    ///
-    /// Emitted as an `AlarmRaised` event **alongside** the order's `OrderFailed`
-    /// — the two are different facts: `OrderFailed` is the order-lifecycle event
-    /// (Order lane), this is the operator alert (alarm lane, carrying the grade
-    /// its cause earns). Order alarms are events, not standing `AlarmManager`
-    /// conditions (see [`order_alarm`]).
-    fn raise_order_alarm(
+    /// The unfinished orders the ledger holds that this fleet could not read: a
+    /// `Warning` stands while any is not settled ([`Self::settle_unreadable`]).
+    pub fn note_unreadable_orders(&mut self, orders: Vec<Uuid>) {
+        self.unreadable = orders;
+        self.signal_unreadable();
+    }
+
+    fn signal_unreadable(&mut self) {
+        let open: Vec<Uuid> = self
+            .unreadable
+            .iter()
+            .copied()
+            .filter(|order| !self.settled_unreadable.contains(order))
+            .collect();
+        let text = unreadable_orders_alarm(&open).map(|(_, message, params)| (message, params));
+        self.stand_fleet_alarm(UNREADABLE_ORDERS_CODE, text);
+    }
+
+    /// Note an order that ended badly: on the timeline **alongside** the
+    /// order's `OrderFailed`, with the grade its cause earns and the sentence the
+    /// console words, but not counted as an alarm (see [`order_alarm`]).
+    fn note_order_event(
         &mut self,
         order_id: OrderId,
+        code: &str,
+        grade: &str,
+        message: String,
+        params: BTreeMap<String, String>,
+    ) {
+        self.note_event(&order_id.to_string(), code, grade, message, params);
+    }
+
+    /// Appends a one-off fact about `source` as an `AlarmRaised` that does not
+    /// stand: the control plane's own judgement, not a robot report (ADR-055).
+    fn note_event(
+        &mut self,
+        source: &str,
         code: &str,
         grade: &str,
         message: String,
@@ -4087,15 +4127,90 @@ impl FleetCore {
         let envelope = self.envelope();
         self.append(ProbeEvent::AlarmRaised {
             envelope,
-            source: order_id.to_string(),
+            source: source.to_owned(),
             alarm_code: code.to_owned(),
             grade: grade.to_owned(),
             message,
-            params,
-            // Order alarms are the control plane's own judgement, not a robot
-            // report (ADR-055) — the fleet detected the deadline/failure.
             origin: AlarmOrigin::Control.as_str().to_owned(),
+            params,
+            standing: false,
         });
+    }
+
+    /// Stand one alarm per order with a held mission, and the deadline alarm
+    /// for one held because it overran; clear them once nothing of the order is
+    /// held (resumed, settled, withdrawn or sent on). A person decides how a hold
+    /// ends, but no reset releases it, so both read `Auto`.
+    fn signal_order_holds(&mut self) {
+        // order -> (external id, held as a restart suspect, held over its deadline)
+        let mut held: BTreeMap<OrderId, (String, bool, bool)> = BTreeMap::new();
+        for (mission, hold) in &self.held {
+            let Some(record) = self
+                .orders
+                .records()
+                .iter()
+                .find(|r| r.missions().contains(mission))
+            else {
+                continue;
+            };
+            let entry = held
+                .entry(record.order().id())
+                .or_insert_with(|| (record.external_id().to_owned(), false, false));
+            entry.1 |= hold.cause == EndReason::RestartSuspect;
+            entry.2 |= hold.outcome == HeldOutcome::DeadlineExceeded;
+        }
+        let stale: Vec<(String, String)> = self
+            .alarms
+            .active_alarms()
+            .filter(|a| {
+                matches!(
+                    a.code.as_str(),
+                    order_alarm::HELD_CODE | order_alarm::DEADLINE_CODE
+                )
+            })
+            .filter(|a| !held.keys().any(|order| order.to_string() == a.source))
+            .map(|a| (a.code.to_string(), a.source.clone()))
+            .collect();
+        for (code, source) in stale {
+            self.stand_alarm(&code, &source, None);
+        }
+        let now = self.clock.sim_time_ms();
+        for (order_id, (external_id, restart_suspect, overdue)) in held {
+            let source = order_id.to_string();
+            let mut params = alarm_params([("order", external_id.clone())]);
+            let message = if restart_suspect {
+                params.insert("variant".to_owned(), "restart_suspect".to_owned());
+                format!(
+                    "Order {external_id} was under way when the fleet runs before kept dying — check it, then resume or settle it"
+                )
+            } else {
+                format!(
+                    "The robot of order {external_id} stopped while it may carry the payload — resume or settle it"
+                )
+            };
+            let alarm = Alarm::new(
+                order_alarm::HELD_CODE,
+                AlarmGrade::Warning,
+                message,
+                &source,
+                now,
+            )
+            .with_params(params)
+            .with_recovery(AlarmRecovery::Auto);
+            self.stand_alarm(order_alarm::HELD_CODE, &source, Some(alarm));
+            let deadline = overdue.then(|| {
+                Alarm::new(
+                    order_alarm::DEADLINE_CODE,
+                    AlarmGrade::Danger,
+                    format!("Order {external_id} passed its payload exposure deadline"),
+                    &source,
+                    now,
+                )
+                .with_params(alarm_params([("order", external_id)]))
+                .with_recovery(AlarmRecovery::Auto)
+            });
+            self.stand_alarm(order_alarm::DEADLINE_CODE, &source, deadline);
+        }
     }
 
     /// Report an order's state to the upstream system (best effort).
@@ -4384,6 +4499,7 @@ impl FleetCore {
                     message: a.message.clone(),
                     origin: a.origin.as_str().to_owned(),
                     params: a.params.clone(),
+                    standing: true,
                 });
             }
             AlarmTransition::Cleared { code, source, .. } => {
@@ -4445,7 +4561,7 @@ impl FleetCore {
                 )
             };
             let alarm = Alarm::new(MISMATCH_CODE, AlarmGrade::Danger, detail, &source, now_ms)
-                .with_recovery(AlarmRecovery::Manual)
+                .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control)
                 .with_params(alarm_params([("variant", variant.to_owned())]));
             if let Some(t) = self.alarms.raise(alarm) {
@@ -4926,13 +5042,16 @@ impl FleetCore {
     }
 
     /// The grade of `code` on a robot that needs charging and is not charging:
-    /// a `Warning`, a `Danger` at [`CHARGE_HELD_DANGER_SOC`] and an `Emergency` at
-    /// [`CHARGE_HELD_EMERGENCY_SOC`]. It only rises while the alarm stands, as
-    /// [`signal_charge_held`](Self::signal_charge_held) says why.
+    /// a `Warning`, a `Danger` at [`CHARGE_HELD_DANGER_SOC`]. It only rises while
+    /// the alarm stands, as [`signal_charge_held`](Self::signal_charge_held) says
+    /// why.
+    ///
+    /// Never an `Emergency`: that grade means a stop and a latch a person
+    /// releases, and the fleet's alarm stops nothing and clears once the robot
+    /// charges. The robot's own state-of-charge alarm stops it when the battery
+    /// itself runs out.
     fn held_charge_grade(&self, code: &str, source: &str, battery: f64) -> AlarmGrade {
-        let grade = if battery <= CHARGE_HELD_EMERGENCY_SOC {
-            AlarmGrade::Emergency
-        } else if battery <= CHARGE_HELD_DANGER_SOC {
+        let grade = if battery <= CHARGE_HELD_DANGER_SOC {
             AlarmGrade::Danger
         } else {
             AlarmGrade::Warning
@@ -5001,20 +5120,6 @@ impl FleetCore {
             });
             self.stand_alarm(CHARGE_FAILED_CODE, &source, alarm);
 
-            let alarm = self.pulled_off.get(&robot).map(|charger| {
-                Alarm::new(
-                    PULLED_OFF_CHARGER_CODE,
-                    AlarmGrade::Warning,
-                    "people moved the robot off the charger while its contacts touched — \
-                     take it out of automatic at the charger and let the charger let go \
-                     before moving it",
-                    &source,
-                    now,
-                )
-                .with_params(alarm_params([("charger", charger.to_string())]))
-            });
-            self.stand_alarm(PULLED_OFF_CHARGER_CODE, &source, alarm);
-
             let unfit = input.battery.is_finite()
                 && input.battery <= self.low_soc
                 && !self.laden.contains(&robot)
@@ -5048,11 +5153,7 @@ impl FleetCore {
     fn stand_alarm(&mut self, code: &str, source: &str, alarm: Option<Alarm>) {
         let now = self.clock.sim_time_ms();
         let transition = match alarm {
-            Some(alarm) => self.alarms.raise(
-                alarm
-                    .with_recovery(AlarmRecovery::Auto)
-                    .with_origin(AlarmOrigin::Control),
-            ),
+            Some(alarm) => self.alarms.raise(alarm.with_origin(AlarmOrigin::Control)),
             None => self.alarms.clear(&AlarmCode::new(code), source, now),
         };
         if let Some(t) = transition {
@@ -5175,6 +5276,7 @@ impl FleetCore {
         self.fail_tripped_robots_work(inputs);
         self.learn_load_of_holds(inputs);
         let resumed = self.watch_holds(inputs);
+        self.signal_order_holds();
 
         // Per-hop traffic gating for robots already moving along a route, after
         // the routes a restart lost are taken back.
@@ -5862,7 +5964,6 @@ impl FleetCore {
         });
         self.stopped_charges.remove(&robot_id);
         self.failed_charges.remove(&robot_id);
-        self.pulled_off.remove(&robot_id);
     }
 
     /// Takes what ended a charge task short of its end, and returns whether it
@@ -5904,7 +6005,16 @@ impl FleetCore {
         });
         if moved_off {
             tracing::warn!(robot = %robot_id, %charger, "people moved the robot off the charger mid-charge");
-            self.pulled_off.insert(robot_id, charger.clone());
+            self.note_event(
+                &robot_id.to_string(),
+                PULLED_OFF_CHARGER_CODE,
+                "Warning",
+                "people moved the robot off the charger while its contacts touched — \
+                 take it out of automatic at the charger and let the charger let go before \
+                 moving it"
+                    .to_owned(),
+                alarm_params([("charger", charger.to_string())]),
+            );
         }
         moved_off
     }
@@ -6769,7 +6879,7 @@ impl FleetCore {
                     "fleet",
                     now_ms,
                 )
-                .with_recovery(AlarmRecovery::Manual)
+                .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control),
             )
         };
@@ -6806,7 +6916,7 @@ impl FleetCore {
                     "fleet",
                     now_ms,
                 )
-                .with_recovery(AlarmRecovery::Manual)
+                .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control),
             )
         };
@@ -6844,7 +6954,7 @@ impl FleetCore {
                     "fleet",
                     now_ms,
                 )
-                .with_recovery(AlarmRecovery::Manual)
+                .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control),
             )
         };
@@ -7266,7 +7376,7 @@ impl FleetCore {
                         &source,
                         now_ms,
                     )
-                    .with_recovery(AlarmRecovery::Manual)
+                    .with_recovery(AlarmRecovery::Auto)
                     .with_origin(AlarmOrigin::Control)
                     .with_params(alarm_params([
                         ("variant", variant.to_owned()),
@@ -7574,6 +7684,8 @@ impl FleetCore {
         if self.retirement == Retirement::ByCount {
             self.orders.retain_recent_terminal(TERMINAL_ORDER_RETENTION);
         }
+        // A failed mission is held here, after the tick's own reconcile.
+        self.signal_order_holds();
         completed
     }
 
@@ -7744,18 +7856,18 @@ impl FleetCore {
         };
         self.append(event);
 
-        // A failed or partial order raises a Warning alarm — the operator must
-        // notice work that did not complete. A completed order raises none.
+        // A failed or partial order is noted with a Warning grade: the operator
+        // must notice work that did not complete. A completed order notes none.
         match outcome.state {
             OrderState::Completed => {}
-            OrderState::PartiallyCompleted => self.raise_order_alarm(
+            OrderState::PartiallyCompleted => self.note_order_event(
                 outcome.order_id,
                 order_alarm::PARTIAL_CODE,
                 order_alarm::FAILED_GRADE,
                 format!("Order {} was only partly completed", outcome.external_id),
                 alarm_params([("order", outcome.external_id.clone())]),
             ),
-            _ => self.raise_order_alarm(
+            _ => self.note_order_event(
                 outcome.order_id,
                 order_alarm::FAILED_CODE,
                 order_alarm::FAILED_GRADE,
@@ -7903,15 +8015,6 @@ impl FleetCore {
         );
         let (order_id, external_id) = order;
         self.report_held(&external_id, order_id, cause, place);
-        self.raise_order_alarm(
-            order_id,
-            order_alarm::HELD_CODE,
-            order_alarm::FAILED_GRADE,
-            format!(
-                "The robot of order {external_id} stopped while it may carry the payload — resume or settle it"
-            ),
-            alarm_params([("order", external_id.clone())]),
-        );
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)
     }
@@ -8035,18 +8138,6 @@ impl FleetCore {
                 .find(|r| r.order().id() == order_id)
                 .map(|r| r.external_id().to_owned())
                 .unwrap_or_default();
-            self.raise_order_alarm(
-                order_id,
-                order_alarm::HELD_CODE,
-                order_alarm::FAILED_GRADE,
-                format!(
-                    "Order {external_id} was under way when the fleet runs before kept dying — check it, then resume or settle it"
-                ),
-                alarm_params([
-                    ("order", external_id.clone()),
-                    ("variant", "restart_suspect".to_owned()),
-                ]),
-            );
             self.report_held(
                 &external_id,
                 order_id,
@@ -8573,6 +8664,7 @@ impl FleetCore {
         report.end_reason = Some(reason);
         report.payload_location = Some(place.clone().into());
         self.send_report(&report);
+        self.signal_unreadable();
         Ok(place)
     }
 
@@ -11226,12 +11318,12 @@ mod tests {
         assert!(standing(&core, CHARGE_FAILED_CODE, robot).is_none());
     }
 
-    /// A robot people moved off the charger mid-charge ends the cycle and raises
-    /// an alarm for the operator, from the moved-off cause or from the docking
-    /// tolerance mid-charge a robot from before it reports. It clears once the
-    /// robot charges to the end.
+    /// A robot people moved off the charger mid-charge ends the cycle and is
+    /// noted for the operator, from the moved-off cause or from the docking
+    /// tolerance mid-charge a robot from before it reports. Nothing later would
+    /// clear it, so no alarm stands.
     #[test]
-    fn a_robot_pulled_off_the_charger_raises_an_alarm_until_it_charges_again() {
+    fn a_robot_pulled_off_the_charger_is_noted_and_stands_as_no_alarm() {
         use probe_fleet_interface::equipment::PayloadHolder;
         for cause in [HandshakeCause::MovedOff, HandshakeCause::PoseTolerance] {
             let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
@@ -11254,17 +11346,27 @@ mod tests {
             core.begin_tick(&[fitted_input(robot, 20.5, 0.0, false, 0.5, vec![pulled])]);
             assert!(!core.charge_assignments.contains_key(&robot));
             assert_eq!(dock_status(&core), ChargerStatus::Available);
-            let alarm = standing(&core, PULLED_OFF_CHARGER_CODE, robot).expect("raised");
-            assert_eq!(alarm.params["charger"], "EQ-1");
-            assert!(standing(&core, CHARGE_STOPPED_CODE, robot).is_none());
-
-            let charge = charging_at_direct_charger(&mut core, robot);
-            let done = RobotTaskEvent::TaskCompleted {
-                robot_id: robot,
-                task_id: charge.task_id,
-            };
-            core.begin_tick(&[fitted_input(robot, 20.0, 0.0, true, 0.6, vec![done])]);
             assert!(standing(&core, PULLED_OFF_CHARGER_CODE, robot).is_none());
+            assert!(standing(&core, CHARGE_STOPPED_CODE, robot).is_none());
+            let noted: Vec<&BTreeMap<String, String>> = core
+                .event_log()
+                .events()
+                .iter()
+                .filter_map(|e| match e {
+                    ProbeEvent::AlarmRaised {
+                        alarm_code,
+                        source,
+                        params,
+                        standing: false,
+                        ..
+                    } if alarm_code == PULLED_OFF_CHARGER_CODE && *source == robot.to_string() => {
+                        Some(params)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(noted.len(), 1, "noted once");
+            assert_eq!(noted[0]["charger"], "EQ-1");
         }
     }
 
@@ -16865,12 +16967,19 @@ mod tests {
         // The ProbeEvent lane files it under OrderFailed (no deadline variant),
         // the same way a partial order does — the precise state rides the report.
         assert!(event_names(&core).contains(&"OrderFailed"));
-        // An overrun raises a Danger operator alarm alongside it.
+        // An overrun ended here is noted with a Danger grade alongside it, but
+        // nothing would clear it, so no alarm stands.
         assert!(
             core.event_log().events().iter().any(|e| matches!(e,
-                ProbeEvent::AlarmRaised { alarm_code, grade, .. }
+                ProbeEvent::AlarmRaised { alarm_code, grade, standing: false, .. }
                     if alarm_code == "order_deadline_exceeded" && grade == "Danger")),
-            "a deadline overrun raises a Danger alarm"
+            "a deadline overrun is noted with a Danger grade"
+        );
+        assert!(
+            !core
+                .active_alarms()
+                .any(|a| a.code.as_str() == order_alarm::DEADLINE_CODE),
+            "an overrun that ended the order does not stand"
         );
         assert!(
             core.missions().iter().all(|m| m.state().is_terminal()),
@@ -16878,11 +16987,10 @@ mod tests {
         );
     }
 
-    /// A failed order raises a Warning operator alarm — less urgent than a
-    /// deadline overrun, but the operator must still notice work that did not
-    /// complete.
+    /// A failed order is noted with a Warning grade, less urgent than a deadline
+    /// overrun, but stands as no alarm: nothing would clear it.
     #[test]
-    fn a_failed_order_raises_a_warning_alarm() {
+    fn a_failed_order_is_noted_with_a_warning_and_stands_as_no_alarm() {
         let mut core = core_with_world();
         let _host = with_upstream(&mut core, "MES-F1");
         let robot = Uuid::new_v4();
@@ -16912,10 +17020,11 @@ mod tests {
         assert_eq!(core.orders()[0].order().state(), OrderState::Failed);
         assert!(
             core.event_log().events().iter().any(|e| matches!(e,
-                ProbeEvent::AlarmRaised { alarm_code, grade, .. }
+                ProbeEvent::AlarmRaised { alarm_code, grade, standing: false, .. }
                     if alarm_code == "order_failed" && grade == "Warning")),
-            "a failed order raises a Warning alarm"
+            "a failed order is noted with a Warning grade"
         );
+        assert_eq!(core.active_alarms().count(), 0, "and stands as no alarm");
     }
 
     /// A completed order raises no alarm — an alarm on success would train the
@@ -18876,15 +18985,14 @@ mod tests {
         for (battery, grade) in [
             (0.15, AlarmGrade::Danger),
             (0.16, AlarmGrade::Danger),
-            (0.08, AlarmGrade::Emergency),
-            (0.12, AlarmGrade::Emergency),
+            (0.02, AlarmGrade::Danger),
         ] {
             core.begin_tick(&[at(battery)]);
             core.finish_tick();
             let alarm = standing(&core, CHARGE_HELD_LADEN_CODE, robot).expect("raised");
             assert_eq!(
                 alarm.grade, grade,
-                "at {battery}: it rises, never falls back"
+                "at {battery}: it rises to a Danger, never further, never back"
             );
         }
 
@@ -18901,5 +19009,174 @@ mod tests {
             standing(&core, CHARGE_HELD_LADEN_CODE, robot).is_none(),
             "empty again: it charges as any robot"
         );
+    }
+
+    // ── Held-order alarms ──────────────────────────────────────────────────────
+
+    fn order_alarm_on<'a>(core: &'a FleetCore, alarm: &str, mission: Uuid) -> Option<&'a Alarm> {
+        let order = core
+            .order_of_mission(mission)
+            .expect("an order")
+            .to_string();
+        core.active_alarms()
+            .find(|a| a.code.as_str() == alarm && a.source == order)
+    }
+
+    fn cleared(core: &FleetCore, alarm: &str) -> bool {
+        core.event_log().events().iter().any(
+            |e| matches!(e, ProbeEvent::AlarmCleared { alarm_code, .. } if alarm_code == alarm),
+        )
+    }
+
+    /// A held order stands as a `Manual` Warning on the order, not the robot,
+    /// for as long as it is held, and clears once it resumes.
+    #[test]
+    fn a_held_order_stands_as_an_alarm_until_it_resumes() {
+        let (mut core, _host, carrier, mission) = held_transport();
+        let alarm = order_alarm_on(&core, order_alarm::HELD_CODE, mission).expect("stands");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.recovery, AlarmRecovery::Auto);
+        assert_eq!(alarm.origin, AlarmOrigin::Control);
+        assert_eq!(alarm.params.get("order").map(String::as_str), Some("MES-H"));
+        assert!(core.event_log().events().iter().any(|e| matches!(e,
+            ProbeEvent::AlarmRaised { alarm_code, standing: true, .. }
+                if alarm_code == order_alarm::HELD_CODE)));
+
+        core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
+        assert!(
+            order_alarm_on(&core, order_alarm::HELD_CODE, mission).is_some(),
+            "held still: it stays"
+        );
+
+        assert_eq!(core.resume_held(mission), Ok(carrier));
+        core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
+        assert!(order_alarm_on(&core, order_alarm::HELD_CODE, mission).is_none());
+        assert!(cleared(&core, order_alarm::HELD_CODE));
+    }
+
+    /// Settled by a person, the order ends and its alarm clears.
+    #[test]
+    fn a_settled_held_order_clears_its_alarm() {
+        let (mut core, _host, carrier, mission) = held_transport();
+        let order = core
+            .order_of_mission(mission)
+            .expect("an order")
+            .to_string();
+        core.settle_held(mission, &Settlement::Delivered).unwrap();
+        core.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
+        assert!(
+            !core.active_alarms().any(|a| a.source == order),
+            "nothing stands on a settled order"
+        );
+        assert!(cleared(&core, order_alarm::HELD_CODE));
+    }
+
+    /// A restart reads the hold back from the ledger, and its alarm stands again.
+    #[test]
+    fn a_held_order_stands_again_after_a_restart() {
+        let (core1, _host, carrier, mission) = held_transport();
+        let mut core2 = core_with_world();
+        core2.restore(through_the_ledger(&core1, &[]));
+        core2.begin_tick(&[input(carrier, 20.0, 0.0, true)]);
+        assert!(order_alarm_on(&core2, order_alarm::HELD_CODE, mission).is_some());
+    }
+
+    /// An order held because it overran its deadline stands as a Danger deadline
+    /// alarm beside the hold; both clear once it is settled.
+    #[test]
+    fn an_order_held_over_its_deadline_stands_until_it_is_settled() {
+        let mut core = core_with_world();
+        core.set_payload_deadlines(PayloadDeadlines::from_pairs([("pallet".to_owned(), 1)]));
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host));
+        core.submit_order(transport_order(), "MES-HD").unwrap();
+        let carrier = Uuid::new_v4();
+        let d1 = core.begin_tick(&[input(carrier, 0.0, 0.0, true)]);
+        let pickup = d1.dispatches[0].task_uuid;
+        core.confirm_dispatch(pickup, carrier);
+        core.finish_tick();
+        let mut done = input(carrier, 10.0, 0.0, true);
+        done.task_events.push(RobotTaskEvent::TaskStarted {
+            robot_id: carrier,
+            task_id: pickup,
+        });
+        done.task_events.push(RobotTaskEvent::TaskCompleted {
+            robot_id: carrier,
+            task_id: pickup,
+        });
+        let d2 = core.begin_tick(&[done]);
+        let delivery = d2.dispatches[0].task_uuid;
+        core.confirm_dispatch(delivery, carrier);
+        core.finish_tick();
+        for _ in 0..8 {
+            core.begin_tick(&[input(carrier, 15.0, 0.0, false)]);
+            if !core.held().is_empty() {
+                break;
+            }
+        }
+        let mission = core
+            .held()
+            .keys()
+            .next()
+            .expect("held over its deadline")
+            .as_uuid();
+        let deadline =
+            order_alarm_on(&core, order_alarm::DEADLINE_CODE, mission).expect("deadline stands");
+        assert_eq!(deadline.grade, AlarmGrade::Danger);
+        assert_eq!(deadline.recovery, AlarmRecovery::Auto);
+        assert!(order_alarm_on(&core, order_alarm::HELD_CODE, mission).is_some());
+
+        core.settle_held(mission, &Settlement::Delivered).unwrap();
+        core.begin_tick(&[input(carrier, 15.0, 0.0, true)]);
+        assert!(order_alarm_on(&core, order_alarm::DEADLINE_CODE, mission).is_none());
+        assert!(cleared(&core, order_alarm::DEADLINE_CODE));
+    }
+
+    /// Unreadable orders stand as one alarm that counts what is left, and clear
+    /// once a person settled the last.
+    #[test]
+    fn unreadable_orders_stand_until_the_last_is_settled() {
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host));
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        core.note_unreadable_orders(vec![a, b]);
+        let count = |core: &FleetCore| {
+            core.active_alarms()
+                .find(|x| x.code.as_str() == UNREADABLE_ORDERS_CODE && x.source == "fleet")
+                .and_then(|x| x.params.get("count").cloned())
+        };
+        assert_eq!(count(&core).as_deref(), Some("2"));
+        core.settle_unreadable(a, "MES-A", &Settlement::Unknown)
+            .unwrap();
+        assert_eq!(count(&core).as_deref(), Some("1"));
+        core.settle_unreadable(b, "MES-B", &Settlement::Delivered)
+            .unwrap();
+        assert_eq!(count(&core), None);
+        assert!(cleared(&core, UNREADABLE_ORDERS_CODE));
+    }
+
+    /// A fleet condition stands until it is cleared; a one-off fleet fact is
+    /// noted and stands as nothing.
+    #[test]
+    fn a_fleet_condition_stands_and_a_fleet_fact_is_only_noted() {
+        let mut core = core_with_world();
+        core.stand_fleet_alarm(
+            "fleet_standby_lost",
+            Some(("m".to_owned(), BTreeMap::new())),
+        );
+        assert!(
+            core.active_alarms()
+                .any(|a| a.code.as_str() == "fleet_standby_lost")
+        );
+        core.stand_fleet_alarm("fleet_standby_lost", None);
+        assert_eq!(core.active_alarms().count(), 0);
+        assert!(cleared(&core, "fleet_standby_lost"));
+
+        core.note_fleet_event("fleet_unclean_stop", "m".to_owned(), BTreeMap::new());
+        assert_eq!(core.active_alarms().count(), 0);
+        assert!(core.event_log().events().iter().any(|e| matches!(e,
+            ProbeEvent::AlarmRaised { alarm_code, standing: false, .. }
+                if alarm_code == "fleet_unclean_stop")));
     }
 }

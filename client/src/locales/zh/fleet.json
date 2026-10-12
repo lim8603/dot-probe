@@ -121,7 +121,7 @@
       "robot_charge_held_laden": "机器人需要充电（电量 {{battery}}%），但正载有货物，因此不派往充电桩 — 请下发指定该机器人的卸货订单，或将货物取下。电量继续下降时报警等级会升高；卸空后会自动前往充电",
       "robot_charge_stopped": "机器人按自身安全策略在充电桩 {{charger}} 停止了充电 — 请检查其电池报警和充电桩。{{wait_s}} 秒后会再次派去充电，优先换一个充电桩；若再次停止，等待时间加倍。机器人充满后自动解除",
       "robot_charge_failed": "机器人在充电桩 {{charger}} 充电失败（原因 {{reason}}）— 请检查是行驶、对接还是与充电桩的信号交互失败，并检查充电桩。{{wait_s}} 秒后会再次派去充电，优先换一个充电桩；若再次失败，等待时间加倍。机器人充满后自动解除",
-      "robot_pulled_off_charger": "机器人在触点接合时被从充电桩 {{charger}} 拉走 — 移动充电桩上的机器人前，请先退出自动模式并等待充电桩松开。机器人充满后自动解除",
+      "robot_pulled_off_charger": "机器人在触点接合时被从充电桩 {{charger}} 拉走 — 移动充电桩上的机器人前，请先退出自动模式并等待充电桩松开",
       "robot_charge_held_unfit": "机器人需要充电（电量 {{battery}}%），但没有适合它的充电桩 — 它缺少充电接触器或充电桩协议所需的 PIO 模块。请加装或更正名册。电量继续下降时报警等级会升高",
       "robot_payload_mismatch": "机器人的载货传感器与调度所知的货物不一致 — 两者一致之前不再分配新任务",
       "robot_payload_mismatch_unexpected": "机器人的载货传感器检测到调度不知道的货物 — 不再分配新任务。请卸下货物，或发送指定该机器人的放货订单",
@@ -134,6 +134,10 @@
       "fleet_route_unavailable": "机器人的行驶路线无法到达目标，暂缓出发 — 请检查接单后被关闭的节点和连线；找到路线后自动解除",
       "sw_update_failed": "机器人的软件更新失败，已停在服务点 — 请在软件页面的更新记录中重新安装或取消本次更新",
       "sw_update_overdue": "机器人超过更新时限仍未收到 Solution 的结果，正在服务点等待 — 请检查软件页面的更新记录和主机代理"
+    },
+    "subject": {
+      "fleet": "管控",
+      "order": "订单 {{order}}"
     }
   },
   "stats": {
@@ -329,6 +333,7 @@
     "ZoneEntryDenied": "区域进入拒绝",
     "EmergencyTriggered": "紧急停止",
     "AlarmRaised": "报警发生",
+    "AlarmNoted": "事件记录",
     "AlarmCleared": "报警解除",
     "ChargingStarted": "充电开始",
     "ChargingCompleted": "充电完成",

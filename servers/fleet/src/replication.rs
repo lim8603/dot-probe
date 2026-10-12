@@ -253,15 +253,18 @@ pub fn spawn_protection_alarms(
                 );
                 let params = crate::fleet_core::alarm_params([("host", host.clone())]);
                 raised = commands
-                    .send(ServerCommand::FleetAlarm {
-                        alarm: (STANDBY_LOST_CODE, message, params),
-                        raised: None,
+                    .send(ServerCommand::FleetCondition {
+                        code: STANDBY_LOST_CODE,
+                        text: Some((message, params)),
                     })
                     .await
                     .is_ok();
             } else if now == Protection::Protected && raised {
                 raised = commands
-                    .send(ServerCommand::ClearFleetAlarm(STANDBY_LOST_CODE))
+                    .send(ServerCommand::FleetCondition {
+                        code: STANDBY_LOST_CODE,
+                        text: None,
+                    })
                     .await
                     .is_err();
             }
@@ -304,11 +307,11 @@ pub fn spawn_notice_alarms(desk: &'static NoticeDesk, commands: mpsc::Sender<Ser
                 desk.raised(notice.id);
                 continue;
             };
-            let (raised, applied) = oneshot::channel();
+            let (noted, applied) = oneshot::channel();
             let sent = commands
-                .send(ServerCommand::FleetAlarm {
-                    alarm,
-                    raised: Some(raised),
+                .send(ServerCommand::FleetEvent {
+                    event: alarm,
+                    noted: Some(noted),
                 })
                 .await;
             if sent.is_err() || applied.await.is_err() {

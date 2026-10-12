@@ -492,9 +492,9 @@ pub async fn restore_then_open(
             {
                 tracing::warn!("{message}");
                 let _ = commands
-                    .send(ServerCommand::FleetAlarm {
-                        alarm: (code, message, params),
-                        raised: None,
+                    .send(ServerCommand::FleetEvent {
+                        event: (code, message, params),
+                        noted: None,
                     })
                     .await;
             }
@@ -506,17 +506,14 @@ pub async fn restore_then_open(
     loop {
         match restore_through(&ledger, &commands, &mut host, &mut handed).await {
             Ok(restored) => {
-                if let Some((code, message, params)) =
+                if let Some((_, message, _)) =
                     crate::ledger::unreadable_orders_alarm(&restored.unreadable)
                 {
                     tracing::warn!("{message}");
-                    let _ = commands
-                        .send(ServerCommand::FleetAlarm {
-                            alarm: (code, message, params),
-                            raised: None,
-                        })
-                        .await;
                 }
+                let _ = commands
+                    .send(ServerCommand::UnreadableOrders(restored.unreadable.clone()))
+                    .await;
                 quarantine_late(&ledger, &commands, epoch).await;
                 open.send_replace(Some(ledger));
                 return Some(restored);
@@ -567,9 +564,9 @@ async fn quarantine_late(ledger: &Ledger, commands: &mpsc::Sender<ServerCommand>
                 save_holds(ledger, &rows).await;
             }
             let _ = commands
-                .send(ServerCommand::FleetAlarm {
-                    alarm: (code, message, params),
-                    raised: None,
+                .send(ServerCommand::FleetEvent {
+                    event: (code, message, params),
+                    noted: None,
                 })
                 .await;
         }

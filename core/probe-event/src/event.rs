@@ -8,6 +8,15 @@ fn default_alarm_origin() -> String {
     "Robot".to_string()
 }
 
+const fn standing_by_default() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // RATIONALE: serde's skip_serializing_if passes a reference.
+const fn is_standing(standing: &bool) -> bool {
+    *standing
+}
+
 /// A recorded event in the Probe system.
 ///
 /// Every variant carries an `EventEnvelope` for tracing and ordering.
@@ -121,6 +130,12 @@ pub enum ProbeEvent {
         /// to `message`; empty for alarms whose text is not ours (a robot's).
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         params: std::collections::BTreeMap<String, String>,
+        /// Whether the alarm stands until its condition clears, closed later by an
+        /// `AlarmCleared`. `false` = a one-off fact with nothing that would clear
+        /// it, kept on the timeline but not counted as an alarm. Absent = `true`:
+        /// every alarm written before it stood. See ADR-079.
+        #[serde(default = "standing_by_default", skip_serializing_if = "is_standing")]
+        standing: bool,
     },
     AlarmCleared {
         envelope: EventEnvelope,
@@ -422,6 +437,7 @@ mod tests {
                 params: [("level".to_owned(), "12".to_owned())]
                     .into_iter()
                     .collect(),
+                standing: true,
             },
             ProbeEvent::AlarmCleared {
                 envelope: env(),
@@ -568,6 +584,7 @@ mod tests {
                 message: "m".into(),
                 origin: "Control".into(),
                 params: std::collections::BTreeMap::new(),
+                standing: false,
             },
             ProbeEvent::AlarmCleared {
                 envelope: env(),
@@ -646,10 +663,57 @@ mod tests {
             message: "m".into(),
             origin: "Robot".into(),
             params: std::collections::BTreeMap::new(),
+            standing: true,
         };
         let json = serde_json::to_string(&event).unwrap();
         assert!(!json.contains("params"), "{json}");
         assert_eq!(serde_json::from_str::<ProbeEvent>(&json).unwrap(), event);
+    }
+
+    /// A standing alarm leaves the field out, so an event written before it
+    /// existed reads back as standing; a one-off fact writes it and keeps it.
+    #[test]
+    fn only_a_one_off_alarm_writes_that_it_does_not_stand() {
+        let standing = ProbeEvent::AlarmRaised {
+            envelope: EventEnvelope::new(SimTime::from_ms(1), "p"),
+            source: "fleet".into(),
+            alarm_code: "a".into(),
+            grade: "Warning".into(),
+            message: "m".into(),
+            origin: "Control".into(),
+            params: std::collections::BTreeMap::new(),
+            standing: true,
+        };
+        let json = serde_json::to_string(&standing).unwrap();
+        assert!(!json.contains("standing"), "{json}");
+        assert_eq!(serde_json::from_str::<ProbeEvent>(&json).unwrap(), standing);
+
+        let ProbeEvent::AlarmRaised {
+            envelope,
+            source,
+            alarm_code,
+            grade,
+            message,
+            origin,
+            params,
+            ..
+        } = standing
+        else {
+            unreachable!()
+        };
+        let one_off = ProbeEvent::AlarmRaised {
+            envelope,
+            source,
+            alarm_code,
+            grade,
+            message,
+            origin,
+            params,
+            standing: false,
+        };
+        let json = serde_json::to_string(&one_off).unwrap();
+        assert!(json.contains("\"standing\":false"), "{json}");
+        assert_eq!(serde_json::from_str::<ProbeEvent>(&json).unwrap(), one_off);
     }
 
     #[test]

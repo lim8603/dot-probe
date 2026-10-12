@@ -121,7 +121,7 @@
       "robot_charge_held_laden": "The robot needs charging (battery {{battery}}%) but carries a payload, so it is not sent to a charger — send a drop order pinned to it or take the payload off. The alarm rises as the battery falls; once the robot is empty it goes to charge by itself",
       "robot_charge_stopped": "The robot stopped its charge at {{charger}} on its own safety policy — check its battery alarms and the charger. It is sent to charge again after {{wait_s}} s, to another charger first; the wait doubles if it stops again. It clears once the robot charges to the end",
       "robot_charge_failed": "The robot's charge at {{charger}} failed ({{reason}}) — check whether the drive, the docking or the handshake with the charger failed, and the charger. It is sent to charge again after {{wait_s}} s, to another charger first; the wait doubles if it fails again. It clears once the robot charges to the end",
-      "robot_pulled_off_charger": "The robot was moved off charger {{charger}} while its contacts touched — before moving a robot at a charger, take it out of automatic and wait for the charger to let it go. It clears once the robot charges to the end",
+      "robot_pulled_off_charger": "The robot was moved off charger {{charger}} while its contacts touched — before moving a robot at a charger, take it out of automatic and wait for the charger to let it go",
       "robot_charge_held_unfit": "The robot needs charging (battery {{battery}}%) but no charger fits it — it lacks a charge contactor or the PIO module the chargers' protocol asks for. Fit it or correct the roster. The alarm rises as the battery falls",
       "robot_payload_mismatch": "The robot's load sensor disagrees with the payload the fleet expects aboard — it is given no new work until the two agree",
       "robot_payload_mismatch_unexpected": "The robot's load sensor reads a payload the fleet does not know of — it is given no new work. Take the payload off, or send a drop order pinned to the robot",
@@ -134,6 +134,10 @@
       "fleet_route_unavailable": "A robot's drive has no route to its target and waits — check nodes and links switched off since the order was taken; it clears once a route is found",
       "sw_update_failed": "The robot's software update failed and it stays at its service point — install again or cancel the update in Software, update history",
       "sw_update_overdue": "The robot has waited at its service point past the update time limit with no word from Solution — check Software, update history and the host agent"
+    },
+    "subject": {
+      "fleet": "Fleet",
+      "order": "Order {{order}}"
     }
   },
   "stats": {
@@ -329,6 +333,7 @@
     "ZoneEntryDenied": "Zone entry denied",
     "EmergencyTriggered": "Emergency stop",
     "AlarmRaised": "Alarm raised",
+    "AlarmNoted": "Event noted",
     "AlarmCleared": "Alarm cleared",
     "ChargingStarted": "Charging started",
     "ChargingCompleted": "Charging completed",

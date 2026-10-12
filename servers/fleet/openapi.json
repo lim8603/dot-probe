@@ -901,7 +901,7 @@
     "schemas": {
       "AlarmLive": {
         "type": "object",
-        "description": "One standing active alarm in the fanout (`fleet.alarms`, ADR-054).\n\nThe always-on alarm panel reads this list — the current active set the fleet\nholds in its `AlarmManager`, not the transient event lane. Order alarms stay\nevents (ADR-050); this carries only standing robot-fault conditions.",
+        "description": "One standing active alarm in the fanout (`fleet.alarms`, ADR-054).\n\nThe always-on alarm panel reads this list — the current active set the fleet\nholds in its `AlarmManager`, not the transient event lane: conditions that\nstand until they clear, about a robot, an order or the fleet itself.",
         "required": [
           "source",
           "code",
@@ -951,7 +951,7 @@
           },
           "source": {
             "type": "string",
-            "description": "What raised it — the robot's runtime id, as a string."
+            "description": "Who it is about: a robot's runtime id, an order id, or `fleet`."
           }
         }
       },

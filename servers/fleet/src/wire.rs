@@ -380,11 +380,10 @@ impl FleetEvent {
                 error,
                 ..
             } => {
-                // A failed task is what an operator is watching for, so it is an
-                // alarm lane entry even though its subject is a robot.
-                frame.category = EventCategory::Alarm;
+                // A one-off fact like its siblings: what an operator must act on
+                // stands as an alarm (a hold, the robot's fault), not this entry.
+                frame.category = EventCategory::Robot;
                 frame.robot_id = Some(robot_id.clone());
-                frame.severity = Some("Critical".to_string());
                 frame.detail = Some(format!("{task_id}: {error}"));
             }
 
@@ -443,11 +442,16 @@ impl FleetEvent {
                 message,
                 origin,
                 params,
+                standing,
                 ..
             } => {
-                frame.category = EventCategory::Alarm;
+                // A one-off fact stays on the timeline as run bookkeeping, with no
+                // grade, so no badge, strip or day count takes it for an alarm.
+                if *standing {
+                    frame.category = EventCategory::Alarm;
+                    frame.severity = Some(grade.clone());
+                }
                 frame.robot_id = Some(source.clone());
-                frame.severity = Some(grade.clone());
                 frame.origin = Some(origin.clone());
                 frame.detail = Some(format!("{alarm_code}: {message}"));
                 frame.code = Some(alarm_code.clone());
@@ -605,11 +609,11 @@ pub struct ChargerLive {
 /// One standing active alarm in the fanout (`fleet.alarms`, ADR-054).
 ///
 /// The always-on alarm panel reads this list — the current active set the fleet
-/// holds in its `AlarmManager`, not the transient event lane. Order alarms stay
-/// events (ADR-050); this carries only standing robot-fault conditions.
+/// holds in its `AlarmManager`, not the transient event lane: conditions that
+/// stand until they clear, about a robot, an order or the fleet itself.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct AlarmLive {
-    /// What raised it — the robot's runtime id, as a string.
+    /// Who it is about: a robot's runtime id, an order id, or `fleet`.
     pub source: String,
     /// Structured code (`estop_activated`, `motor_overheat`, …).
     pub code: String,
@@ -1435,17 +1439,47 @@ mod tests {
     }
 
     #[test]
-    fn task_failure_lands_in_the_alarm_lane() {
+    fn task_failure_lands_in_the_robot_lane_with_no_grade() {
         let frame = FleetEvent::from_event(&ProbeEvent::TaskFailed {
             envelope: envelope(1_500),
             task_id: "t1".to_string(),
             robot_id: "r1".to_string(),
             error: "blocked".to_string(),
         });
-        assert_eq!(frame.category, EventCategory::Alarm);
+        assert_eq!(frame.category, EventCategory::Robot);
+        assert_eq!(frame.severity, None);
         assert_eq!(frame.sim_time_ms, 1_500);
         assert_eq!(frame.robot_id.as_deref(), Some("r1"));
         assert_eq!(frame.detail.as_deref(), Some("t1: blocked"));
+    }
+
+    fn fleet_alarm(standing: bool) -> ProbeEvent {
+        ProbeEvent::AlarmRaised {
+            envelope: envelope(2_000),
+            source: "fleet".to_string(),
+            alarm_code: "fleet_unclean_stop".to_string(),
+            grade: "Warning".to_string(),
+            message: "m".to_string(),
+            origin: "Control".to_string(),
+            params: BTreeMap::new(),
+            standing,
+        }
+    }
+
+    #[test]
+    fn a_standing_alarm_lands_in_the_alarm_lane_with_its_grade() {
+        let frame = FleetEvent::from_event(&fleet_alarm(true));
+        assert_eq!(frame.category, EventCategory::Alarm);
+        assert_eq!(frame.severity.as_deref(), Some("Warning"));
+    }
+
+    #[test]
+    fn a_one_off_alarm_lands_in_the_system_lane_with_no_grade_but_its_sentence() {
+        let frame = FleetEvent::from_event(&fleet_alarm(false));
+        assert_eq!(frame.category, EventCategory::System);
+        assert_eq!(frame.severity, None);
+        assert_eq!(frame.code.as_deref(), Some("fleet_unclean_stop"));
+        assert_eq!(frame.origin.as_deref(), Some("Control"));
     }
 
     #[test]

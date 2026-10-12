@@ -173,7 +173,7 @@ export function recentAlarms(
     .sort((a, b) => b.sim_time_ms - a.sim_time_ms)
     .slice(0, limit)
     .map((e) => ({
-      key: `${e.kind}-${e.sim_time_ms}-${e.robot_id ?? ''}`,
+      key: `${e.kind}-${e.code ?? ''}-${e.sim_time_ms}-${e.robot_id ?? ''}`,
       severity: severityOf(e),
       simTimeMs: e.sim_time_ms,
       robotId: e.robot_id ?? null,

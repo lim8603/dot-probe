@@ -366,6 +366,51 @@ test('monitor view - the timeline is seeded from recorded history on connect', a
   await expect(opsPanel.locator('[data-stat="critical"]')).toContainText('1');
 });
 
+test('monitor view - a one-off fact reads as noted and stands as no alarm', async ({ page }) => {
+  const base = JSON.parse(frame({
+    alarms: [
+      {
+        code: 'order_payload_held',
+        grade: 'Warning',
+        message: 'The robot of order MES-7 stopped while it may carry the payload',
+        params: { order: 'MES-7' },
+        raised_at_ms: 4100,
+        recovery: 'Auto',
+        origin: 'Control',
+        source: '3f2a9c1e-0000-4000-8000-000000000007',
+      },
+    ],
+  }));
+  // The server files a fact nothing would clear outside the alarm lane, with no grade.
+  base.events.push({
+    sim_time_ms: 4180,
+    kind: 'AlarmRaised',
+    category: 'System',
+    robot_id: 'fleet',
+    mission_id: null,
+    order_id: null,
+    severity: null,
+    origin: 'Control',
+    detail: 'fleet_unclean_stop: the run before ended unclean',
+    code: 'fleet_unclean_stop',
+    params: { host: 'srv-a', started_at: '08:00' },
+  });
+  await mockFleetSocket(page, JSON.stringify(base));
+  await page.goto('/fleet');
+
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.getByText(ko.event.AlarmNoted)).toBeVisible();
+  // Still the one alarm of the base frame: the noted fact is not badged.
+  await expect(opsPanel.locator('.MuiBadge-badge')).toHaveText('1');
+
+  // The standing set names an order by the upstream's id, not a robot.
+  await page.locator('[data-chip="alarm"]').click();
+  await opsPanel.locator('[data-stat="active"]').click();
+  const rows = opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText(ko.alarm.subject.order.replace('{{order}}', 'MES-7'));
+});
+
 test('monitor view - no active alarms reads as "all clear"', async ({ page }) => {
   await mockFleetSocket(page, frame()); // alarms: [] by default
   await page.goto('/fleet');

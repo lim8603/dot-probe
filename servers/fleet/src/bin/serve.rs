@@ -798,7 +798,7 @@ async fn restore_from_ledger(
                         env!("CARGO_PKG_VERSION"),
                     ) {
                         eprintln!("{}", alarm.1);
-                        runtime.raise_fleet_alarm(alarm);
+                        runtime.note_fleet_event(alarm);
                     }
                     last_solution = previous.as_ref().and_then(|p| p.serving_solution.clone());
                     before = previous;
@@ -819,8 +819,8 @@ async fn restore_from_ledger(
             );
             if let Some(alarm) = ledger::unreadable_orders_alarm(&restored.unreadable) {
                 eprintln!("{}", alarm.1);
-                runtime.raise_fleet_alarm(alarm);
             }
+            runtime.note_unreadable_orders(restored.unreadable.clone());
             // Every run of a pair holds the lease (`stand_by` refused any other
             // value): the run before it held it too.
             let paired = HaMode::from_env_value(std::env::var(lease::ENV_HA).ok().as_deref())
@@ -860,7 +860,7 @@ async fn quarantine_at_boot(ledger: &Ledger, runtime: &mut FleetRuntime, epoch: 
             ledger_restore::save_holds(ledger, &runtime.order_ledger_rows_of(&orders)).await;
             let (code, message, params) = ledger::crash_loop_alarm(orders.len());
             eprintln!("{message} ({held} mission(s) held)");
-            runtime.raise_fleet_alarm((code, message, params));
+            runtime.note_fleet_event((code, message, params));
         }
         Ok(None) => {}
         Err(e) => eprintln!("order ledger: the crash-loop check failed: {e}"),

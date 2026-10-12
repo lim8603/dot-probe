@@ -47,7 +47,7 @@ import {
 import type { OpsSeverityCounts } from './fleetOpsHistory';
 import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
-import { alarmSentence, eventDetail } from './alarmText';
+import { alarmSentence, alarmSubject, eventDetail, eventHeadline } from './alarmText';
 import { HeldList } from './HeldMissions';
 import type { HeldMission, SettleOutcome } from './heldApi';
 import PayloadChip from './PayloadChip';
@@ -353,7 +353,7 @@ export default function OperationsPanel({
           [t('export.time'), t('export.kind'), t('export.robot'), t('export.detail')],
           events.map((e) => [
             timeOf(e.sim_time_ms),
-            t(`event.${e.kind}`, { defaultValue: e.kind }),
+            eventHeadline(t, e),
             e.robot_id ? (robotName(e.robot_id) ?? e.robot_id.slice(0, 8)) : '',
             eventDetail(t, e) ?? '',
           ]),
@@ -770,7 +770,7 @@ function ActiveAlarmList({
         const ring = alarm.grade === 'Critical';
         const label = mark ? t(mark.labelKey) : alarm.grade;
         const selected = alarm.source === selectedRobotId;
-        const name = robotName(alarm.source) ?? alarm.source.slice(0, 8);
+        const name = alarmSubject(t, alarm, robotName);
         return (
           <Stack
             key={`${alarm.code}@${alarm.source}@${i}`}
@@ -960,7 +960,7 @@ function Timeline({
         // it is, so only names that resolve are shown, and a UUID detail (task or mission id) is dropped;
         // only human-readable values remain (mission names, task content, zones, alarm text).
         const who = event.robot_id ? robotName(event.robot_id) : null;
-        const what = t(`event.${event.kind}`, { defaultValue: event.kind });
+        const what = eventHeadline(t, event);
         const headline = [what, who].filter(Boolean).join(' · ');
         const detail = eventDetail(t, event);
         const extra = detail && !UUID_RE.test(detail) ? detail : null;

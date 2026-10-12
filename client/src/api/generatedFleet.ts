@@ -445,8 +445,8 @@ export interface components {
          * @description One standing active alarm in the fanout (`fleet.alarms`, ADR-054).
          *
          *     The always-on alarm panel reads this list — the current active set the fleet
-         *     holds in its `AlarmManager`, not the transient event lane. Order alarms stay
-         *     events (ADR-050); this carries only standing robot-fault conditions.
+         *     holds in its `AlarmManager`, not the transient event lane: conditions that
+         *     stand until they clear, about a robot, an order or the fleet itself.
          */
         AlarmLive: {
             /** @description Structured code (`estop_activated`, `motor_overheat`, …). */
@@ -476,7 +476,7 @@ export interface components {
             raised_at_ms: number;
             /** @description How it clears — what the operator must do (`Auto` / `Manual` / `None`). */
             recovery: string;
-            /** @description What raised it — the robot's runtime id, as a string. */
+            /** @description Who it is about: a robot's runtime id, an order id, or `fleet`. */
             source: string;
         };
         /**

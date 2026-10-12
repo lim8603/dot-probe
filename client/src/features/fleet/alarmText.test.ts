@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import i18n from '../../i18n';
-import { alarmSentence, eventDetail } from './alarmText';
+import { alarmSentence, alarmSubject, eventDetail, eventHeadline } from './alarmText';
 
 type FleetT = Parameters<typeof alarmSentence>[0];
 const tOf = (lng: string) => i18n.getFixedT(lng, 'fleet') as unknown as FleetT;
@@ -47,5 +47,26 @@ describe('mission names', () => {
 
   it('reads the server’s line for a name it has no words for', () => {
     expect(eventDetail(tOf('ko'), { ...failed, code: 'unknown_kind' })).toBe('Move R-1 → P-4 — no route');
+  });
+});
+
+describe('eventHeadline', () => {
+  it('reads an alarm outside the alarm lane as noted, not raised', () => {
+    expect(eventHeadline(tOf('ko'), { kind: 'AlarmRaised', category: 'System' })).toBe('사건 기록');
+    expect(eventHeadline(tOf('ko'), { kind: 'AlarmRaised', category: 'Alarm' })).toBe('알람 발생');
+    expect(eventHeadline(tOf('en'), { kind: 'TaskFailed', category: 'Robot' })).toBe('Task failed');
+  });
+});
+
+describe('alarmSubject', () => {
+  const noRobot = () => null;
+
+  it('names a robot, the fleet itself or an order by the upstream’s id', () => {
+    expect(alarmSubject(tOf('ko'), { source: 'r-1' }, () => 'AMR-01')).toBe('AMR-01');
+    expect(alarmSubject(tOf('ko'), { source: 'fleet' }, noRobot)).toBe('관제');
+    expect(
+      alarmSubject(tOf('ko'), { source: '3f2a9c1e-0000-0000-0000-000000000000', params: { order: 'MES-7' } }, noRobot),
+    ).toBe('주문 MES-7');
+    expect(alarmSubject(tOf('ko'), { source: '3f2a9c1e-0000-0000-0000-000000000000' }, noRobot)).toBe('3f2a9c1e');
   });
 });

@@ -70,16 +70,22 @@ pub enum ServerCommand {
         /// Their ledger rows once held, for the caller to write before intake opens.
         reply: oneshot::Sender<Vec<crate::fleet_core::OrderLedgerRow>>,
     },
-    /// Raise an alarm about the fleet itself.
-    FleetAlarm {
+    /// Note a one-off fact about the fleet itself on the timeline.
+    FleetEvent {
         /// Code, message and parameters.
-        alarm: crate::fleet_core::FleetAlarmText,
-        /// Answered once the loop has raised it, for a caller that records that
+        event: crate::fleet_core::FleetAlarmText,
+        /// Answered once the loop has noted it, for a caller that records that
         /// it did; a closed channel means the loop ended first.
-        raised: Option<oneshot::Sender<()>>,
+        noted: Option<oneshot::Sender<()>>,
     },
-    /// Clear a fleet alarm whose condition is over.
-    ClearFleetAlarm(&'static str),
+    /// Raise a standing fleet alarm under `code`, or clear it with no text.
+    FleetCondition {
+        code: &'static str,
+        /// Message and parameters while the condition lasts.
+        text: Option<(String, std::collections::BTreeMap<String, String>)>,
+    },
+    /// The unfinished orders a restore could not read.
+    UnreadableOrders(Vec<Uuid>),
     /// Submit a mission; replies the new mission id or an error string.
     SubmitMission {
         /// The parsed mission.
@@ -1141,14 +1147,14 @@ fn apply_world_command(runtime: &mut FleetRuntime, command: ServerCommand) {
     }
 }
 
-fn raise_fleet_alarm(
+fn note_fleet_event(
     runtime: &mut FleetRuntime,
-    alarm: crate::fleet_core::FleetAlarmText,
-    raised: Option<oneshot::Sender<()>>,
+    event: crate::fleet_core::FleetAlarmText,
+    noted: Option<oneshot::Sender<()>>,
 ) {
-    runtime.raise_fleet_alarm(alarm);
-    if let Some(raised) = raised {
-        let _ = raised.send(());
+    runtime.note_fleet_event(event);
+    if let Some(noted) = noted {
+        let _ = noted.send(());
     }
 }
 
@@ -1257,8 +1263,9 @@ async fn apply_command(
             runtime.restore(*snapshot);
             let _ = reply.send(());
         }
-        ServerCommand::FleetAlarm { alarm, raised } => raise_fleet_alarm(runtime, alarm, raised),
-        ServerCommand::ClearFleetAlarm(code) => runtime.clear_fleet_alarm(code),
+        ServerCommand::FleetEvent { event, noted } => note_fleet_event(runtime, event, noted),
+        ServerCommand::FleetCondition { code, text } => runtime.stand_fleet_alarm(code, text),
+        ServerCommand::UnreadableOrders(orders) => runtime.note_unreadable_orders(orders),
         ServerCommand::Quarantine { orders, reply } => {
             let _ = reply.send(runtime.quarantine_for_ledger(&orders));
         }

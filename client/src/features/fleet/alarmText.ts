@@ -52,3 +52,28 @@ export function eventDetail(
     ? missionName(t, event.code, event.params, event.detail)
     : alarmSentence(t, event.code, event.params, event.detail);
 }
+
+/**
+ * An event's headline in the viewer's language. An alarm that does not stand, a one-off fact the
+ * server files outside the alarm lane, reads as noted rather than raised.
+ */
+export function eventHeadline(t: FleetT, event: { kind: string; category?: string | null }): string {
+  const key = event.kind === 'AlarmRaised' && event.category !== 'Alarm' ? 'AlarmNoted' : event.kind;
+  return t(`event.${key}`, { defaultValue: event.kind });
+}
+
+/**
+ * Who a standing alarm is about: a robot by its name, the fleet itself, or an order by the
+ * upstream's id; else the start of the raw source.
+ */
+export function alarmSubject(
+  t: FleetT,
+  alarm: { source: string; params?: Params },
+  robotName: (robotId: string) => string | null,
+): string {
+  const robot = robotName(alarm.source);
+  if (robot) return robot;
+  if (alarm.source === 'fleet') return t('alarm.subject.fleet');
+  if (alarm.params?.order) return t('alarm.subject.order', { order: alarm.params.order });
+  return alarm.source.slice(0, 8);
+}
