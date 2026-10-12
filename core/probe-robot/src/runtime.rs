@@ -191,6 +191,14 @@ pub enum RuntimeEvent {
 /// which are at most one per catalog code.
 const PENDING_EVENTS_HEADROOM: usize = 64;
 
+/// Where a person's alarm reset stands: taken and waiting for the first safety cycle
+/// after it, or settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResetPhase {
+    Settled,
+    Requested,
+}
+
 /// Robot runtime, the aggregate root of the robot domain.
 ///
 /// The same runtime drives simulated and real robots. It advances via
@@ -220,7 +228,7 @@ pub struct RobotRuntime {
     pub(crate) current_task_id: Option<Uuid>,
     pub(crate) pending_events: Vec<RuntimeEvent>,
     /// A person's alarm reset waits for the first safety cycle sampled after it.
-    pub(crate) reset_requested: bool,
+    pub(crate) reset: ResetPhase,
     pub(crate) alarm_table: AlarmTable,
     /// The alarms reported so far; the next tick reports only what differs.
     pub(crate) alarms: ActiveAlarms,
@@ -305,7 +313,7 @@ impl RobotRuntime {
             current_velocity: VelocityCommand::ZERO,
             current_task_id: None,
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
-            reset_requested: false,
+            reset: ResetPhase::Settled,
             alarm_table: config.alarm_table,
             alarms: ActiveAlarms::NONE,
             pause: SafetyPause::default(),
@@ -720,7 +728,7 @@ impl RobotRuntime {
     /// no one outside sees a latch drop and rise again, and no work is taken in
     /// between. See ADR-079.
     pub fn request_reset(&mut self) {
-        self.reset_requested = true;
+        self.reset = ResetPhase::Requested;
     }
 
     /// Lowers what a requested reset may lower, under `safety`: the alarms of the first
@@ -728,7 +736,7 @@ impl RobotRuntime {
     /// latch. The process's memory of a Critical fault is not cleared, so a Critical
     /// cause keeps the fault and only a restart clears it.
     pub fn settle_reset(&mut self, safety: &ActiveAlarms) {
-        if !std::mem::take(&mut self.reset_requested) {
+        if std::mem::replace(&mut self.reset, ResetPhase::Settled) == ResetPhase::Settled {
             return;
         }
         let estop = self.safety.is_estop_active() || self.fault == RobotFaultState::EmergencyStop;
