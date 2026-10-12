@@ -610,8 +610,13 @@ fn control_loop(
 
             // 3. Act on the grade first — a full-stop grade latches the runtime
             //    into an E-Stop (or a fault, for Critical alone) before the tick runs.
-            if health.is_full_stop() && health.estop_clears >= clears_seen {
-                runtime.full_stop(&health.alarms);
+            //    A cycle sampled before the last reset neither settles it nor latches
+            //    again what it lowers.
+            if health.estop_clears >= clears_seen {
+                runtime.settle_reset(&health.alarms);
+                if health.is_full_stop() {
+                    runtime.full_stop(&health.alarms);
+                }
             }
 
             // 4. Tick the runtime (actual elapsed time for physics accuracy)
@@ -784,26 +789,11 @@ fn handle_command(
                 // A stop raised after this clear was sent: it stands.
                 permit_alloc(|| tracing::warn!("ClearEmergencyStop overtaken by a newer stop"));
             } else {
-                match runtime.clear_emergency_stop() {
-                    Ok(()) => {
-                        safety_inputs.clear_estop_through(through);
-                        *clears_seen = safety_inputs.estop_clears();
-                    }
-                    // The stop is cleared and a Critical fault stands, for a restart:
-                    // left raised, the request would stop the robot again next cycle.
-                    Err(probe_robot::RobotError::SafetyAlarm(
-                        probe_robot::AlarmGrade::Critical,
-                    )) => {
-                        safety_inputs.clear_estop_through(through);
-                        *clears_seen = safety_inputs.estop_clears();
-                        permit_alloc(|| {
-                            tracing::warn!("ClearEmergencyStop: cleared; a Critical fault stands");
-                        });
-                    }
-                    Err(e) => {
-                        permit_alloc(|| tracing::warn!("ClearEmergencyStop failed: {e}"));
-                    }
-                }
+                // Always taken: the first safety cycle after it decides what it
+                // lowers. See ADR-079.
+                safety_inputs.clear_estop_through(through);
+                *clears_seen = safety_inputs.estop_clears();
+                runtime.request_reset();
             }
         }
         ControlCommand::CancelTask => {
@@ -1020,9 +1010,10 @@ mod tests {
         std::iter::from_fn(|| events.try_recv()).collect()
     }
 
-    /// A reset under a Critical fault and a software emergency stop clears the stop
-    /// and its request to the safety thread, and leaves the fault for a restart; a
-    /// stop asked after the reset still stands.
+    /// A reset under a Critical fault and a software emergency stop clears the stop's
+    /// request to the safety thread at once; the first safety cycle after it, carrying
+    /// the Critical cause alone, lowers the stop to the fault, which stays for a
+    /// restart. A stop asked after the reset still stands.
     #[test]
     fn a_reset_under_a_critical_fault_clears_the_emergency_stop_request_too() {
         use probe_robot::alarm::codes;
@@ -1055,7 +1046,11 @@ mod tests {
             &inputs,
             &mut clears,
         );
-        assert_eq!(rt.fault(), RobotFaultState::Fault);
+        assert_eq!(
+            rt.fault(),
+            RobotFaultState::EmergencyStop,
+            "nothing lowers before the next safety cycle"
+        );
         assert!(
             !inputs.is_estop_requested(),
             "the stop's request is cleared"
@@ -1066,6 +1061,8 @@ mod tests {
         // The next safety cycle carries the Critical cause alone: still a fault.
         let mut next = ActiveAlarms::NONE;
         next.raise(codes::BMS_INTERNAL_FAULT);
+        rt.settle_reset(&next);
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
         rt.full_stop(&next);
         rt.tick_into(20, MotionEnvelope::FULL_STOP, &next, |_| {});
         assert_eq!(rt.fault(), RobotFaultState::Fault);

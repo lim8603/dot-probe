@@ -219,6 +219,8 @@ pub struct RobotRuntime {
     pub(crate) current_velocity: VelocityCommand,
     pub(crate) current_task_id: Option<Uuid>,
     pub(crate) pending_events: Vec<RuntimeEvent>,
+    /// A person's alarm reset waits for the first safety cycle sampled after it.
+    pub(crate) reset_requested: bool,
     pub(crate) alarm_table: AlarmTable,
     /// The alarms reported so far; the next tick reports only what differs.
     pub(crate) alarms: ActiveAlarms,
@@ -303,6 +305,7 @@ impl RobotRuntime {
             current_velocity: VelocityCommand::ZERO,
             current_task_id: None,
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
+            reset_requested: false,
             alarm_table: config.alarm_table,
             alarms: ActiveAlarms::NONE,
             pause: SafetyPause::default(),
@@ -711,28 +714,26 @@ impl RobotRuntime {
         }
     }
 
-    /// Clears a latched emergency stop: a person's reset.
-    ///
-    /// The run axis is already `Idle` after a stop. Before clearing, verifies that no
-    /// cause (battery, the safety thread's inputs as of the last tick) still requires
-    /// Emergency; if one does, the stop stays latched and an error is returned.
-    ///
-    /// A fault is not cleared here, and refuses the reset. A Critical cause is a part
-    /// to be replaced, and the software cannot know how the hardware was dealt with:
-    /// only a restart, which starts the robot's checks over, clears it. A reset under
-    /// both clears the emergency stop and leaves the fault.
-    ///
-    /// # Errors
-    ///
-    /// [`RobotError::SafetyAlarm`] if residual alarm conditions prevent safe
-    /// resumption: with [`AlarmGrade::Emergency`] the emergency stop stays latched;
-    /// with [`AlarmGrade::Critical`] the emergency stop is cleared and the fault
-    /// stands, so whoever asked for the stop must take its request back too.
-    pub fn clear_emergency_stop(&mut self) -> Result<(), RobotError> {
-        // Residual = everything still raised except the E-Stop latch being cleared.
+    /// Takes a person's alarm reset. It is always taken; what it lowers is decided by
+    /// the first safety cycle sampled after it ([`Self::settle_reset`]), by when every
+    /// alarm whose cause stands has been raised again. Nothing changes before then, so
+    /// no one outside sees a latch drop and rise again, and no work is taken in
+    /// between. See ADR-079.
+    pub fn request_reset(&mut self) {
+        self.reset_requested = true;
+    }
+
+    /// Lowers what a requested reset may lower, under `safety`: the alarms of the first
+    /// safety cycle sampled after the reset. An alarm whose cause stands keeps its
+    /// latch. The process's memory of a Critical fault is not cleared, so a Critical
+    /// cause keeps the fault and only a restart clears it.
+    pub fn settle_reset(&mut self, safety: &ActiveAlarms) {
+        if !std::mem::take(&mut self.reset_requested) {
+            return;
+        }
         let estop = self.safety.is_estop_active() || self.fault == RobotFaultState::EmergencyStop;
         self.safety.clear_estop();
-        let mut residual = self.alarms;
+        let mut residual = *safety;
         residual.set(codes::ESTOP_REQUESTED, false);
         residual.set(codes::STOP_LATCHED, false);
         self.safety.check_alarms(
@@ -746,18 +747,11 @@ impl RobotRuntime {
                 if estop {
                     self.latch(RobotFaultState::EmergencyStop);
                 }
-                Err(RobotError::SafetyAlarm(AlarmGrade::Emergency))
             }
-            Some(_) => {
-                // The fault rides through: the reset lowers the axis to it.
-                self.stop_and_latch(RobotFaultState::Fault);
-                Err(RobotError::SafetyAlarm(AlarmGrade::Critical))
-            }
-            None => {
-                // Clearing touches only the fault axis; the run axis is already `Idle`.
-                self.set_fault(RobotFaultState::None);
-                Ok(())
-            }
+            // The fault rides through: the reset lowers the axis to it.
+            Some(_) => self.stop_and_latch(RobotFaultState::Fault),
+            // Clearing touches only the fault axis; the run axis is already `Idle`.
+            None => self.set_fault(RobotFaultState::None),
         }
     }
 
@@ -1326,42 +1320,64 @@ mod tests {
         assert!(rt.current_velocity().is_stopped());
     }
 
+    /// Resets `rt` as the control loop does: the reset, then the first safety cycle
+    /// sampled after it, raising `safety`.
+    fn reset_under(rt: &mut RobotRuntime, safety: &ActiveAlarms) {
+        rt.request_reset();
+        rt.settle_reset(safety);
+    }
+
     #[test]
     fn clear_estop_returns_to_idle() {
         let mut rt = make_runtime();
         rt.emergency_stop();
-        rt.clear_emergency_stop().unwrap();
+        reset_under(&mut rt, &ActiveAlarms::NONE);
         assert_eq!(rt.run_state(), RobotRunState::Idle);
+        assert_eq!(rt.fault(), RobotFaultState::None);
     }
 
+    /// A reset is taken whatever stands; a cause still there stops the robot again on
+    /// the first cycle after it, and nothing in between shows it lowered.
     #[test]
-    fn clear_estop_rejected_when_battery_critical() {
+    fn a_reset_is_taken_and_a_critical_battery_stops_the_robot_again() {
         let mut rt = make_runtime();
         rt.emergency_stop();
         rt.battery = 0.01; // below emergency threshold (0.03)
-        let result = rt.clear_emergency_stop();
-        assert!(result.is_err(), "should reject: battery still critical");
+        rt.request_reset();
+        assert_eq!(
+            rt.fault(),
+            RobotFaultState::EmergencyStop,
+            "nothing lowers before the next safety cycle"
+        );
+        rt.settle_reset(&ActiveAlarms::NONE);
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
     #[test]
-    fn clear_estop_rejected_while_the_safety_thread_still_reports_an_emergency() {
+    fn a_reset_under_an_emergency_the_safety_thread_still_reports_does_not_flap_the_axis() {
         let mut rt = make_runtime();
         let mut safety = ActiveAlarms::NONE;
         safety.raise(codes::CONTACTOR_AUX_FEEDBACK_MISMATCH);
         rt.tick_into(20, MotionEnvelope::default(), &safety, |_| {});
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
         let mut events = Vec::new();
-        let result = rt.clear_emergency_stop();
+        reset_under(&mut rt, &safety);
         rt.drain_events_into(|e| events.push(e));
-        assert!(result.is_err(), "the contactor mismatch is still there");
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
         assert!(
             !events
                 .iter()
                 .any(|e| matches!(e, RuntimeEvent::FaultChanged { .. })),
-            "a refused clear does not flap the fault axis: {events:?}"
+            "the latch never shows lowered: {events:?}"
         );
+    }
+
+    #[test]
+    fn a_reset_with_no_reset_asked_changes_nothing() {
+        let mut rt = make_runtime();
+        rt.emergency_stop();
+        rt.settle_reset(&ActiveAlarms::NONE);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
     }
 
     /// Ticks `rt` once under `safety`.
@@ -1374,7 +1390,7 @@ mod tests {
     }
 
     /// A Critical cause is a part to replace: it faults the robot rather than
-    /// emergency-stopping it, the fault outlives its cause, and a reset is refused.
+    /// emergency-stopping it, the fault outlives its cause, and a reset leaves it.
     #[test]
     fn a_critical_alarm_latches_a_fault_that_only_a_restart_clears() {
         let mut rt = make_runtime();
@@ -1386,10 +1402,8 @@ mod tests {
         assert_eq!(rt.fault(), RobotFaultState::Fault);
         assert!(rt.active_alarms().contains(codes::CRITICAL_FAULT));
         assert!(!rt.active_alarms().contains(codes::STOP_LATCHED));
-        assert!(matches!(
-            rt.clear_emergency_stop(),
-            Err(RobotError::SafetyAlarm(AlarmGrade::Critical))
-        ));
+        reset_under(&mut rt, &ActiveAlarms::NONE);
+        assert_eq!(rt.fault(), RobotFaultState::Fault);
         tick_under(&mut rt, &[]);
         assert_eq!(rt.fault(), RobotFaultState::Fault);
         assert_eq!(rt.indicator_mode(), probe_device::IndicatorMode::Emergency);
@@ -1407,10 +1421,7 @@ mod tests {
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
 
         tick_under(&mut rt, &[]);
-        assert!(matches!(
-            rt.clear_emergency_stop(),
-            Err(RobotError::SafetyAlarm(AlarmGrade::Critical))
-        ));
+        reset_under(&mut rt, &ActiveAlarms::NONE);
         assert_eq!(rt.fault(), RobotFaultState::Fault);
         tick_under(&mut rt, &[]);
         assert!(rt.active_alarms().contains(codes::CRITICAL_FAULT));

@@ -2439,13 +2439,15 @@ mod tests {
         assert_eq!(state.load(Relaxed), ENGAGED);
         assert!(process.async_handle.motion_rx.borrow().speed < 1e-9);
 
-        // The cause is gone and a person resets: it drives again on a released brake.
+        // The cause is gone and a person resets: once the first safety cycle after
+        // the reset has lowered the stop, it drives again on a released brake.
         breach.estop.store(false, Relaxed);
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         process
             .send_command(ControlCommand::ClearEmergencyStop { through: None })
             .await
             .unwrap();
+        assert!(duty_until(&process, |d| d.fault == probe_robot::RobotFaultState::None).await);
         process
             .send_command(ControlCommand::StartNavigation {
                 task_id: uuid::Uuid::new_v4(),
