@@ -19,14 +19,14 @@
 | 현재 Phase | Build |
 | 활성 Intent | INT-001 ~ INT-008 (Approved) |
 | 활성 Milestone | **MS-007 Solution Client(In Progress) · MS-005 Fleet · MS-008 오더·SW 축** — 병행. 현황 · 범위 = [milestone_registry.md](../04_implementation/milestone_registry.md) |
-| 활성 Task | **In Progress = TASK-202 · 203**(#291 정의 — 남은 조각이 다음 시작점 순서에 이름으로 있고 막힌 것 없음) · 순서 = **TASK-209 S1 – S4 → TASK-210 S0 – S1 → TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 · TASK-214 A1 · A2(TASK-211 S3 전) · TASK-212 S1 → TASK-215 → TASK-210 S3** · Pulse = TASK-207 S1 → TASK-206 S1 · S1b · Parked = TASK-197 · 150. 상세 = §활성 Task 요약 · §다음 시작점 |
-| 상태 | **Green — #288(2026-10-11)**: **리뷰 005 처리**(넷 다 실결함 · `393df5cf` probe-net 상한 = 호출 때부터 · 주소 여럿 함께 / `b2a0b052` 일반 저장의 실행 중 관제 변경 409 · `gates.py`) · ADR-092 D1 · D2 보강 · **ADR-090 · 091 메인 검토 끝**(코드 대조 고침 + Master 결정 6: 기동 실패 = Critical `Fault` · 장치마다 기동 시한 · 알람 리셋 = 원천이 다시 세움 · 시스템 리셋 = 새 프로세스 · 시스템 패널 `SystemPanelPort` · 리셋 버튼 10 s · 리셋 조건 표 · `[self_test]` 모든 모델 · 사슬 = 커밋된 값 + 순번 + 빈 구간 받기 · 경로 = Solution pull · 전원 켜짐 = PC) · REQ-062 · Pulse 전달문 작성(미전달). 게이트 = `b2a0b052` WSL 전체(워크스페이스 3,694 · 실패 0) · Windows 서버 게이트(관제 1 = 동시 부하 시한 · 단독 재실행 통과) / #287 = [state_archive.md](state_archive.md) §#288 하베스트 이관분 |
+| 활성 Task | **In Progress = TASK-202 · 203**(#291 정의 — 남은 조각이 다음 시작점 순서에 이름으로 있고 막힌 것 없음) · 순서 = **TASK-209 S1 – S4 → TASK-210 S0 – S1 → TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 · TASK-214 A1 · A2(TASK-211 S3 전) · TASK-212 S1 → TASK-215 → TASK-210 S3** · Pulse = TASK-207 S2(S1b merge 대기) · Parked = TASK-197 · 150. 상세 = §활성 Task 요약 · §다음 시작점 |
+| 상태 | **Green — #291(2026-10-12)**: **#290 결정 다섯 · 정리 · 주인 없는 정의 33 · B26 재논의 끝**(In Progress = TASK-202 · 203 만 · Done 14 · Parked 197 · 150 · 신설 TASK-214 – 219 · ADR-035 Am.3 확인 놓기 · ADR-020 둘 확정) · **Pulse merge `729a6ec0`**(TASK-207 S1 · TASK-206 S1 · bundle_fetch → probe_net · 저장 실패 Warning) · REQ-063 · 곁가지 고침 넷(`c7354403` 짝 DB 알림 문구 · ko 「맵」 · `ad635a2d` · `f2d14403` 시험 둘). 게이트 = WSL 전체 `729a6ec0` + Windows 전체 `6f39cc3c`(빨강 둘은 고친 시험 · 해당 스위트 재실행 통과 · macOS = 11/1) / #288 = [state_archive.md](state_archive.md) §#291 하베스트 이관분 |
 | 대화 언어 | 한국어 |
 | 작업 문서 언어 | 한국어 |
 | 공식 산출물 문서 언어 | 한국어 |
-| 마지막 갱신일 | 2026-10-11 (#288 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-11_007.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
+| 마지막 갱신일 | 2026-10-12 (#291 · [세션로그](../members/lim8603/workspace/session_logs/session_2026-10-12_001.md)) — 지난 세션 = [state_archive.md §세션 색인](state_archive.md#세션-색인) |
 | 마지막 갱신자 | AI |
-| 참조 세션 로그 | session_2026-10-11_007.md (#288) · session_2026-10-11_006.md (#287) · session_2026-10-11_004.md (#285) · Pulse = #283 · #286 |
+| 참조 세션 로그 | session_2026-10-12_001.md (#291) · session_2026-10-11_009.md (#290) · session_2026-10-11_007.md (#288) · Pulse = session_2026-10-12_002.md (#292) |
 | 팀 구성 | Master(lim8603) + Forge(Backend) + Lux(Frontend) + Sage(Reviewer) |
 
 - `프로젝트 유형`: `Greenfield(신규)` / `Brownfield(기존)`
@@ -43,15 +43,15 @@
 #### 한 줄 상태
 > 현재 프로젝트 상태를 한두 문장으로만 요약한다.
 
-**Build Phase — #290(2026-10-11): ADR-093 Accepted(현장 시뮬레이션이 현장 파일럿을 대체 · 실물 현장은 공개 뒤 언제든 — D8) · MS-006 = 핵심 재정의(TASK-211 · 212 · 213 신설 · B99 · B111 승격 · TASK-053 범위 재기술 · TASK-056 취소) · MS-014 축별 재걸기 · 이월 트리거 31 행 재걸기. 다음 = TASK-209 S1 – S4 → TASK-210 S0 – S1.**
+**Build Phase — #291(2026-10-12): #290 이 남긴 결정 · 정리를 끝냈다 — In Progress 정의(`Parked` 신설) · 15 개 정리 · 주인 없는 정의 33 · ADR-020 둘 · B26 재논의(TASK-217 판정 사다리 · 218 신원 · 219 다중 적재 · ADR-035 Am.3). Pulse merge(TASK-206 · 207 S1). 다음 = TASK-209 S1 – S4 → TASK-210 S0 – S1.**
 
 
 ### 현재 작업 스트림
 > 핵심 작업 스트림만 3~5줄 이내로 유지한다.
 
+- **#291** — 브리핑 → 📨 Pulse 줄 종결 · Pulse 의 207 → 206 S1 순서 확인(메인 결정에 안 걸림 · TASK-206 S1b · S1c 신설) → #290 결정 ① – ⑤ 하나씩(「권고대로」 · 복수 라이브 = 「로그인 여럿이면」 종결) → 15 개 정리 → 주인 없는 정의 33 + 곁가지 고침 → ADR-020 둘 → B26 재논의(확인 놓기 = Master 현장 선례 · 신원 · 다중 적재 = Master 「꼭 해야 해 · 선풍기와 바람」) → Pulse merge + 문서 · REQ-063 → 두 OS 게이트(빨강 둘 = 시험) → 마감. 상세 = session_2026-10-12_001.md.
 - **#290** — 「이전 세션에 이어서」 → ⓪ ㉠ ADR-093 초안(실사: 드릴 5 · e2e 24 · 장시간 없음) ∥ ㉢ 트리거 재분류(분석 에이전트 · 28 행 = S 12 · L 8 · R 0 · 분할 2 · 애매 6) → 갈래 P · 기준 G · D6 리허설 현장(order-sim = 상위 입구 `OrderService`) → Master 「모두 권고대로 · 공개하면 실물 현장이 안 생기리라는 법은 없다」 → ADR-093 Accepted + D8 · ㉡ MS-006 재정의 · TASK-211 · 212 · 213 · MS-014 · 이월 31 행. 상세 = session_2026-10-11_009.md.
 - **#288** — 브리핑(리뷰 005 미처리 · `target/` 60.25 GB) → Master 「권고대로 리뷰 반입 · Pulse 전할 말 한 번에 · ADR-090 · 091 검토」 → 리뷰 005 R1 – R4 대조 · 고침 · 변이 → 두 OS 게이트 ∥ ADR 사실 대조(분석 에이전트) → Pulse 전달문(채팅) → 사실 고침 → 질문 한 개씩: 기동 실패 = `Fault` · 시스템 리셋 · 시스템 패널(ISO 대조) · 10 s · 리셋 조건 표 · 사슬 빈 구간 · 경로 · 전원 켜짐 · `[self_test]` 모든 모델 → REQ-062 → 마감. 상세 = session_2026-10-11_007.md.
-- **#287** — 브리핑(리뷰 003 미처리 · 미푸시 3) → Windows DB 느림 조사(바이너리별 22.5 s 양자화 · `SynSent` · 거절 Windows 2 s ↔ Linux 0 · 남은 Running 11 · A/B 1.0 ↔ 67.6 s) → Master 「잃는 것 · 얻는 것」 · 「`SIO_TCP_INITIAL_RTO` 설치 옵션」 → 「OS 가 아니라 우리 코드가 정한다」 · 짝 동시 접속 기각 → 시험 격리 `d8644348` → ADR-092 초안 → 게이트 규칙 · ADR-092 「승인」 → 리뷰 003 R1 → REQ-060 → ADR-092 구현 · A2 · A4 → 리뷰 004 반입 · 고침 → 두 OS 전체 → REQ-061 → 푸시(CI = 11/1 · Master 「권고대로」). 상세 = session_2026-10-11_006.md.
 - 그 이전 = [state_archive.md §세션 색인](state_archive.md#세션-색인) (세션마다 한 줄 + 원문 위치).
 
 ---
@@ -88,7 +88,7 @@
 
 **🖥 RT PC = Pulse 전용 (#277 Master)** — 메인 게이트는 Windows 만 · RT PC 리눅스 게이트는 Master 에게 먼저 묻는다.
 
-**▶ 다음 (#291 · 2026-10-12)** — ⓪ ~~#290 Master 결정 다섯~~ ✅(#291: ① In Progress 정의 · `Parked` ② TASK-150 Parked ③ 복수 라이브 종결 ④ TASK-214 ⑤ TASK-215) · ~~In Progress 15 정리~~ ✅(#291 — Done 14 · Parked 1 · 잔여 주인 = 원장 비고 · TASK-216 신설) · ~~⓪′ 「주인 없는 정의」 33~~ ✅(#291 — 33 모두 주인: Task 조각 15 · 이월 행 18(새 B114 – B122 · B26 모음) · 결과 = session_2026-10-12_001.md §주인 없는 정의) · ~~⓪″ 결정이 빈 둘~~ ✅(#291 — SW 핀 드리프트 = 경고로 확정 · 복제 계보 = 감사 기록 · B123) · **⓪‴ B26 재논의**(운반물 소재 — 증거 사다리 · 정책 축 · 신원 축 + #291 모음 셋) → ① **TASK-209 S1 – S4**(방식 = 활성 표) ② **TASK-210 S0 – S1**(설계 + 가상 로봇 2 대 tracer · S0 에 접속 주소 계약) ③ TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 – S3(마이그레이션 = **0103**) → **TASK-218 · 219 S0 함께**(운반물 신원 · 다중 적재 설계 · 현장 절차는 하나씩 · #291 Master) ④ **TASK-214 A1 · A2**(TASK-211 S3 전) ⑤ TASK-212 S1 → **TASK-215** → TASK-210 S3. 메인 몫 끼움 = TASK-206 S1c. **Pulse** = TASK-207 S1 → TASK-206 S1 · S1b(#291 Master 확인) · 로봇 `bundle_fetch` → `probe_net::dial`. **게이트** = WSL 전체 + Windows 서버 게이트(`dev_environment_guide.md` §3-2) · 두 게이트를 동시에 돌리면 관제 `ledger_restart` 20 s 대기가 넘칠 수 있다(#288 — 단독 통과) · CI = 11/1 정기(macOS 에서 `probe-net` 처음). 〔#290 판 = session_2026-10-11_009.md §마감〕
+**▶ 다음 (#291 마감 · 2026-10-12)** — ~~⓪ #290 결정 다섯 · 15 개 정리 · 주인 없는 정의 33 · ADR-020 둘 · B26 재논의~~ ✅(#291 · session_2026-10-12_001.md) → ① **TASK-209 S1 – S4**(방식 = 활성 표) ② **TASK-210 S0 – S1**(설계 + 가상 로봇 2 대 tracer · S0 에 접속 주소 계약) ③ TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 – S3(마이그레이션 = **0103**) → **TASK-218 · 219 S0 함께**(운반물 신원 · 다중 적재 설계 · 현장 절차는 하나씩 · #291 Master) ④ **TASK-214 A1 · A2**(TASK-211 S3 전) ⑤ TASK-212 S1 → **TASK-215** → TASK-210 S3. 메인 몫 끼움 = TASK-206 S1c. **Pulse** = ~~TASK-207 S1 · TASK-206 S1 · S1b · `bundle_fetch` → `probe_net`~~ ✅(#292 · S1 까지 merge `729a6ec0` · **S1b 세 커밋 merge 대기 = S2 와 묶어**) → **TASK-207 S2**(누적값 생산자 · #291 판단 = 메인 쪽 막는 것 없음 · TASK-206 S2 는 IMU 경로 · 도킹 표지 해제 조건 뒤). **게이트** = WSL 전체 + Windows 서버 게이트(`dev_environment_guide.md` §3-2) · 두 게이트를 동시에 돌리면 관제 `ledger_restart` 20 s 대기가 넘칠 수 있다(#288 — 단독 통과) · CI = 11/1 정기(macOS 에서 `probe-net` 처음). 〔#290 판 = session_2026-10-11_009.md §마감〕
 
 **📨 Pulse 에 전할 말 (#285 · #287 · #288 묶음 = 전달문 1 – 7) — 종결(#291 확인)**: 전달됨(#288 · Master 「전달했다」) → Pulse 회신 = session_2026-10-11_008.md(#289) P1 · P2 · 참고 셋 → `2795f367` 반영 → `84dee375` ADR-090 · 091 Accepted · REQ-062 = 리뷰 006 처리 끝. 남은 Pulse 몫 = 위 ⑤ `bundle_fetch` · TASK-206 · 207 S1. 전달문 원문 = session_2026-10-11_007.md §Pulse 전할 말.
 
@@ -224,10 +224,9 @@
 ## AI 핸드오프 메모
 > 다음 세션이 바로 이어받는 데 필요한 핵심만 2~5줄로 남긴다.
 
+- **#291 (2026-10-12)** — 코드 `c7354403`(Solution 짝 DB 알림 갈래 · 로캘) · `ad635a2d` · `f2d14403`(시험) · merge `729a6ec0`(Pulse 다섯) · 기록 다수 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` 변경 = 작업공간 내부만 · 10 월 잔여 ≈ 146 < 풀런 · CI = 11/1). **남은 위험**: macOS 미검증(로봇 서버 `rusqlite` 첫 링크) · 고친 두 시험 뒤 전체 게이트는 다시 안 돎(해당 스위트만) · Pulse S1b 세 커밋 merge 대기(`ce7f15ef` · `fbc88f2e` · `07133f36` — S2 와 묶어) · REQ-063 회신 대기 · Docker 데이터 계층 켜 둠.
 - **#287 (2026-10-11)** — 코드 `d8644348` · `3f3a9c5c` · `cb833c37` · `bb3f14ca` · `d9da3fbc` · `472d8cc8` · `538bad03` · 기록 다수 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · `Cargo.lock` 변경 = 새 크레이트 `probe-net` · 외부 의존 추가 없음 · CI = 11/1 정기 · Master 「권고대로」). 게이트 = `538bad03` 두 OS 전체 초록. **남은 위험**: macOS 미검증(`probe-net` · 11/1) · REQ-061 회신 대기 · Pulse 전할 말 미전달(#285 · #287 ⑦ ⑧) · `target/` Windows 60.3 GB · WSL 38 GB(정리 = Master 답).
 - **#285 (2026-10-11)** — 코드 `70fa749c`(관제 · 로캘) · merge `a7541691` · `47982670` · 기록 `7b61ca6c` · `b2a885e3` · `884abf67` · `0c891809` · `d3b15475` · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · 새 의존성 · `Cargo.lock` · 워크플로 변경 없음 · `.github/copilot-instructions.md` 는 문서 · 정기 11/1). 게이트 = Windows gates.py 전부(`7b61ca6c`) · WSL 전체(`47982670`) · Windows 축소판 · e2e 156. **남은 위험**: Windows 워크스페이스 시험은 멈췄다(병합분은 로봇 코드 · WSL 초록) · `probe_solution_e2e_main` 남김 · `cargo clean` 뒤 첫 빌드가 길다.
-- **#284 (2026-10-11)** — 코드 `504d583f` · `cb3aee48` · `c98de403` · `19159892` · `984b2672` · `62db8da4` · merge `e89c89ea` · 기록 다수 · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · 새 의존성 · `Cargo.lock` · `.github/` 변경 없음 · Solution 마이그레이션 0102 · 정기 11/1). 게이트 = 머지 뒤 Windows 전체 초록 · 리뷰 수정분 = 범위 게이트(probe-system 42 · 에이전트 187 · Solution 30 · clippy 세 크레이트 · vitest 458 · 변이 여섯). **남은 위험**: 리뷰 수정 뒤 전체 · WSL · R5 e2e 미실행 · 공용 시험 DB · 개발 DB 에 0102 아직 · `probe_solution_e2e_main` 은 e2e 용으로 남김.
-- **#277 (2026-10-10)** — 코드 `29aca2d7` · `71c648c4` · `77584eda` · `5116aed8` · `9a2d1efd` · merge `6622e786` · `dd56cb14` · `4550685e` · 기록 `0dbfe8df` · `26af806d` · `882a7ce7` · `105d97c2` · `f1472530` · `2afd86be` · `364a6da4` · `45745d7a` · 마감 커밋. **푸시 = 마감 커밋과 함께**(head `[skip ci]` · 새 의존성 · `Cargo.lock` · `.github/` 변경 없음 · 관제 마이그레이션 `0014` · 정기 11/1). 게이트 = Windows `5116aed8` = gates.py 전부(Solution 519 · 에이전트 169 · 관제 827) · 로봇 no-default clippy · 워크스페이스 0(ok 207 · 60 초 줄 7 = Solution DB 시험 겹침) · vitest 439 · tsc — 15:00 – 15:39 · S3a 전(`71c648c4`)은 RT PC 리눅스도 전부 통과 · 변이 S2 6 · S3a 6 · S3b/S4/배정 7 모두 잡힘. **남은 위험**: 짐 기억 원장 행 보존 정리 없음(로봇당 주문 끝마다 한 행) · 화면이 없어 사람의 확인은 REST 로만 · 로봇 상태 프레임에 짐 기억 칸 없음.
 - 지난 세션 핸드오프 = [state_archive.md §세션 색인](state_archive.md#세션-색인).
 
 ---
