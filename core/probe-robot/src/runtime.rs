@@ -402,6 +402,7 @@ impl RobotRuntime {
     ) -> Option<crate::system_reset::SystemResetRefusal> {
         crate::system_reset::refusal(
             self.mode,
+            self.run,
             self.fault,
             self.alarm_table.blocking(&self.alarms),
             self.current_velocity.is_stopped(),
@@ -748,8 +749,9 @@ impl RobotRuntime {
     /// Takes a person's alarm reset. It is always taken; what it lowers is decided by
     /// the first safety cycle sampled after it ([`Self::settle_reset`]), by when every
     /// alarm whose cause stands has been raised again. Nothing changes before then, so
-    /// no one outside sees a latch drop and rise again, and no work is taken in
-    /// between. See ADR-079.
+    /// no one outside sees a latch drop and rise again, and nothing the reset lowers
+    /// opens before then: work in between is judged on the latches as they stood, as it
+    /// would be with no reset. See ADR-079.
     pub fn request_reset(&mut self) {
         self.reset = ResetPhase::Requested;
     }
@@ -1168,6 +1170,21 @@ mod tests {
     fn initialize_transitions_to_idle() {
         let rt = make_runtime();
         assert_eq!(rt.run_state(), RobotRunState::Idle);
+    }
+
+    /// A robot still starting up holds no work, so automatic takes a system reset; once
+    /// started with nothing to recover from, it refuses one (ADR-090 D6-1).
+    #[test]
+    fn automatic_takes_a_system_reset_only_while_starting_up_or_to_recover() {
+        let mut rt = RobotRuntime::new(make_config());
+        assert_eq!(rt.mode(), RobotModeState::Automatic);
+        assert_eq!(rt.run_state(), RobotRunState::Initializing);
+        assert_eq!(rt.system_reset_refusal(true), None);
+        rt.initialize().unwrap();
+        assert_eq!(
+            rt.system_reset_refusal(true),
+            Some(crate::system_reset::SystemResetRefusal::AutomaticWithNothingToRecover),
+        );
     }
 
     #[test]
