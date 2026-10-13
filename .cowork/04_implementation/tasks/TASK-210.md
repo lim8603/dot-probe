@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#296)** — **S0 Done**(조립 라이브러리 · 시뮬레이터 첫 모양 · Windows 실측 · 설계안 D1 – D12 **Master 승인 #296** · ADR-070 Am.5 · 이름 = `servers/robot-sim` · `robot-sim-serve`) · 다음 = S1(§5.4) 〔#295: S0 승인 대기〕 〔#288 계획 편입: Master 「지금이라도 주행 시뮬레이터 서버 얼른 계획에 넣자 · 없을 줄이야」〕 |
+| 상태 | **In Progress (#296)** — **S0 Done**(조립 라이브러리 · 시뮬레이터 첫 모양 · Windows 실측 · 설계안 D1 – D12 **Master 승인 #296** · ADR-070 Am.5 · 이름 = `servers/robot-sim` · `robot-sim-serve`) · **S1 ◐ #296**(명단 · 로봇마다 TLS · 관제 링크 · 개발 스택 두 대 · 두 로봇 주문 드릴 통과 — §6) · 남음 = WSL 측정 · 주행 중 측정(TASK-220 50 대 현장 위에서) 〔#295: S0 승인 대기〕 〔#288 계획 편입: Master 「지금이라도 주행 시뮬레이터 서버 얼른 계획에 넣자 · 없을 줄이야」〕 |
 | 담당 | Forge + Sage · 가상 로봇 조립(로봇 서버 라이브러리) = Pulse 와 경계 협의 |
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |
@@ -92,3 +92,15 @@
 ### 5.4 S1 계획
 
 `robot-sim-serve` 에 명단 파일(D5) · 로봇마다 TLS(`probe_tls::ClientTlsMaterial` 을 파일에서 · `rustls_client_config`) · 관제 링크 → `run-local-stack.ps1 -Conduit` 의 로봇을 `robot-sim-serve` 2 대로(`N-WH-N` (14, 30) · `N-WH-S` (14, 10) · 관제 `CONDUIT_MQTT_ROBOTS` 에 두 id · 인증서 두 벌) → e2e 한 시나리오(주문 하나씩 · 정상 끝 · 설비 `error:4`) → WSL 측정(`measure_linux.py`) · 주행 중 측정.
+
+## 6. S1 — 두 대가 관제에 붙어 주문 하나씩 (#296)
+
+| 조각 | 커밋 | 내용 · 검증 |
+|---|---|---|
+| 명단 · 관제 링크 | `fbea0af0` | `robot-sim-serve --roster` — 브로커 · CA · 로봇마다 {id · 모델 · 시작 자세 · 인증서 · 키} · 상대 경로 = 명단 폴더 기준 · CA 가 있으면 로봇마다 인증서 필수 · `[simulation]` 없는 모델 거절 · 데이터 = `<data_dir>/<id>/` · **도킹 표식은 기동 때 지움**(명단이 매번 위치를 정함 · Pulse #297 D10 덧붙임) · 수명 카운터는 남김 · 종료 = 로봇마다 `shutdown` 뒤 기록기 `join`. 시험 = 명단 단위 4 · `tests/two_robots.rs`(실제 바이너리 두 대 · 한 대 받기 끝 · 다른 한 대 설비 `error:4` 로 이재 전 실패 · 변이 둘 = 표식 지움 · 시작 자세) |
+| 개발 스택 전환(D9) | `fbea0af0` | `run-local-stack.ps1 -Conduit` = `robot-sim-serve` 두 대(`1111…` (14, 30) · `2222…` (14, 10)) · 모델 `deploy/robot-sim/dev-amr.toml` · 명단 = `storages/local-stack/robot-sim-roster.toml` · `-Alarm` · `-RobotDriveMs` 걷음 · `-RobotEquipment` = 모델의 PIO `scenario`. mTLS 두 대 접속 · 인계 · 레이아웃 받기 확인. `conduit-robot` 은 관제 시험 · 드릴 더블로 남음(Am.4 결정 10) |
+| 두 칸 시드 · 주문 드릴 | `bd2f17ea` | `seed-protocol-port.ps1` = 로봇마다 칸 하나(시작 노드 · 받는 포트(표준 이재) · 놓는 포트(표준 적재)) · 솔루션 `dev-robot-cells` 가 같은 배경의 운영 솔루션에서 설치본을 넘겨받음. 옛 안내 주문(설비 없는 노드에 놓기)은 설비로만 짐을 옮기는 로봇이 거절해 끝나지 않았다 — 관제는 설계대로 다시 제안 + `fleet_dispatch_refused`. `deploy/drills/robot_sim_orders.py` — `normal` = 두 주문 39 s 완료 · 짐 = 각 칸 놓는 포트 · 로봇 = 각자 칸의 놓는 포트 / `error:4` = 두 주문 14 s 실패 · 짐 = 받는 포트 |
+
+드릴에서 본 것(결함 판정은 로봇 쪽 · Pulse 에 전달): 받기를 마친 로봇이 출발 노드로 돌아갈 때 제자리 회전 없이 호를 그려 경로망에서 1.4 – 1.7 m 벗어나 관제 `off_graph` Warning 이 섰다가 내려갔다(두 대 모두). 개발 DB 의 모델 `dev-protocol-port-amr` 에 #289 충전 드릴 때 더한 `charge_contactor` 능력이 남아 `robot_capability_missing` Warning(개발 데이터 · 모델에 컨택터가 없음).
+
+남음 = WSL 측정(`measure_linux.py`) · 주행 중 측정(두 대 이상이 주문을 도는 동안의 스레드 · 주기) — S3 규모 측정 전에.
