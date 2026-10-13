@@ -1,17 +1,27 @@
-# deploy/seed-protocol-port.ps1 - a live solution whose world has an equipment
-# port the robot runs a protocol at, served by the local fleet (ADR-085)
+# deploy/seed-protocol-port.ps1 - a live solution whose world has equipment ports
+# the robots run a protocol at, served by the local fleet (ADR-085)
 #
-# Prepares, over the Solution REST API of a stack run-local-stack started, what an
-# equipment port end to end needs, and promotes it:
+# Prepares, over the Solution REST API of a stack run-local-stack started, what
+# equipment work end to end needs for the stack's two simulated robots, and
+# promotes it:
 #
 #   - a fleet install on this host pointing at the local fleet (ADR-082 D10)
-#   - a robot model with the PIO module the protocol's medium asks for, and the
-#     conduit stand-in robot (serial CONDUIT-01) as its instance
-#   - a conveyor with port A1 running the standard transfer protocol (the
-#     equipment hands the payload over, the robot receives)
-#   - a blank background, two nodes (N1 at the stand-in robot's start pose,
-#     N2 at the port), a zone, and the conveyor placed with its port on N2
-#   - a solution on that map with that install and robot, promoted to live
+#   - a robot model with the PIO module the protocols' medium asks for, and the
+#     stack's two robots (serials CONDUIT-01 and CONDUIT-02) as its instances
+#   - per robot a cell of its own on a blank background: the node it starts on,
+#     a conveyor whose port hands a payload over (the standard transfer protocol)
+#     and one whose port takes it (the standard load protocol). A robot's way to
+#     its ports never runs through the other's cell, so the two work at once.
+#
+#     cell | start node  | pick port (node)  | drop port (node)
+#     1    | N1 (14, 30) | pl-1-A1 (N2 18,30) | pl-2-A1 (N5 10,30)
+#     2    | N3 (14, 10) | pl-3-A1 (N6 18,10) | pl-4-A1 (N7 10,10)
+#
+#     The two start nodes are linked, so the background is one network.
+#
+#   - solution dev-robot-cells on that background with that install and those
+#     robots, promoted to live. It takes the fleet install over from the live
+#     solution on the same background, which it stops first.
 #
 # Every step finds what an earlier run made before making it, so running again
 # changes nothing. The demo solution is left alone.
@@ -19,12 +29,12 @@
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext
 #
-# Starting the solution hands the fleet its world (the port and its protocol
-# body) and its roster (the robot with its PIO module). The fleet swaps the world
-# in once the work it restored from the order ledger has ended, about a minute.
-# A fleet started later picks this solution at its handover: the install carries
-# this host's name, which passes over the solutions that name no install. The
-# script ends by printing the order to send.
+# Starting the solution hands the fleet its world (the ports and their protocol
+# bodies) and its roster (the robots with their PIO modules). A robot server takes
+# a new world only at its start, so restart the stack once the solution first goes
+# live. A fleet started later picks this solution at its handover: the install
+# carries this host's name, which passes over the solutions that name no install.
+# The script ends by printing an order per cell.
 
 param(
     [string]$Solution = "http://127.0.0.1:8080",
@@ -43,11 +53,21 @@ $otaKey = Join-Path $runtime "ota-signing.key"
 $signBin = Join-Path $repo "target\debug\solution-sign-package.exe"
 $scheme = if ($Plaintext) { "http" } else { "https" }
 
-$name = "dev-protocol-port"
-$robotSerial = "CONDUIT-01"     # the conduit stand-in's serial (fleet serve.rs)
-$portNode = "N2"
-$placement = "pl-1"
-$portId = "$placement-A1"
+$name = "dev-protocol-port"     # the background, model, conveyors and fleet install
+$solName = "dev-robot-cells"
+# The fleet names the robots CONDUIT_MQTT_ROBOTS lists CONDUIT-01, -02, ... (serve.rs).
+$robotSerials = @("CONDUIT-01", "CONDUIT-02")
+# A cell per robot: where it starts, the port it picks at and the one it drops at.
+# A port sits on its conveyor's face and faces back along the link toward the
+# robot's start (ADR-089): a robot docks from the way it faces.
+$cells = @(
+    @{ Start = @{ id = "N1"; x = 14; y = 30 }
+       Pick  = @{ node = "N2"; x = 18; y = 30; placement = "pl-1"; unit = "$name-conveyor" }
+       Drop  = @{ node = "N5"; x = 10; y = 30; placement = "pl-2"; unit = "$name-conveyor-in" } },
+    @{ Start = @{ id = "N3"; x = 14; y = 10 }
+       Pick  = @{ node = "N6"; x = 18; y = 10; placement = "pl-3"; unit = "$name-conveyor-2" }
+       Drop  = @{ node = "N7"; x = 10; y = 10; placement = "pl-4"; unit = "$name-conveyor-in-2" } }
+)
 
 function Info($m) { Write-Host "[seed] $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "[seed] $m" -ForegroundColor Green }
@@ -167,23 +187,38 @@ $model = Ensure "/robot-models" "name" "$name-amr" @{
     drive        = "differential"
     payload_slots = @{ rows = 1; cols = 1; levels = 1; cells = @(@{ id = "A1"; row = 0; col = 0; level = 0 }) }
 }
-$robot = Ensure "/robot-instances" "serial_number" $robotSerial @{ model_id = $model.id; serial_number = $robotSerial }
-if ($robot.model_id -ne $model.id) {
-    Die "robot $robotSerial already exists under another model ($($robot.model_id)); give that model $pio or remove the robot"
+$fleetRobots = foreach ($serial in $robotSerials) {
+    $robot = Ensure "/robot-instances" "serial_number" $serial @{ model_id = $model.id; serial_number = $serial }
+    if ($robot.model_id -ne $model.id) {
+        Die "robot $serial already exists under another model ($($robot.model_id)); give that model $pio or remove the robot"
+    }
+    Ok "robot $serial ($pio)"
+    $robot
 }
-Ok "robot $robotSerial ($pio)"
 
-# --- 3) the conveyor with a protocol port -------------------------------------------
-$protocol = (Api GET "/protocols?page=0&page_size=100&filter[is_system]=true&filter[template]=transfer&filter[medium]=$Medium").items |
-    Select-Object -First 1
-if (-not $protocol) { Die "no standard transfer protocol for $Medium - the seed migrations did not run" }
+# --- 3) the conveyors, a protocol port each ----------------------------------------
+function StandardProtocol([string]$template) {
+    $found = (Api GET "/protocols?page=0&page_size=100&filter[is_system]=true&filter[template]=$template&filter[medium]=$Medium").items |
+        Select-Object -First 1
+    if (-not $found) { Die "no standard $template protocol for $Medium - the seed migrations did not run" }
+    return $found
+}
+$transfer = StandardProtocol "transfer"   # the equipment hands the payload over
+$load = StandardProtocol "load"           # the equipment takes it
 $conveyorType = (Api GET "/equipment-types?page=0&page_size=10&filter[kind]=Conveyor&filter[is_system]=true").items |
     Select-Object -First 1
 if (-not $conveyorType) { Die "no standard conveyor type" }
-$port = @{ id = "A1"; direct_comm = @{ protocol_id = $protocol.id } }
-if ($Medium -eq "RF") { $port.comm_id = "DEV-A1" }
-$unit = Ensure "/equipments" "name" "$name-conveyor" @{ name = "$name-conveyor"; type_id = $conveyorType.id; ports = @($port) }
-Ok "conveyor $($unit.id), port A1 runs $($protocol.name)"
+$units = @{}
+$commId = 0
+foreach ($end in @($cells | ForEach-Object { $_.Pick; $_.Drop })) {
+    $protocol = if ($end.placement -in @("pl-1", "pl-3")) { $transfer } else { $load }
+    $commId++
+    $port = @{ id = "A1"; direct_comm = @{ protocol_id = $protocol.id } }
+    if ($Medium -eq "RF") { $port.comm_id = "DEV-A$commId" }
+    $unit = Ensure "/equipments" "name" $end.unit @{ name = $end.unit; type_id = $conveyorType.id; ports = @($port) }
+    $units[$end.placement] = $unit
+    Ok "conveyor $($end.unit) ($($unit.id)), port A1 runs $($protocol.name)"
+}
 
 # --- 4) the background ------------------------------------------------------------------
 $map = Ensure "/maps" "name" "$name-map" @{ name = "$name-map" }
@@ -200,38 +235,79 @@ if (-not @($versions.items).Count) {
     if ($state.status -ne "completed") { Die "background publish did not finish within 30 s" }
 }
 
-# --- 5) the solution, its layout, robot, promotion ------------------------------------------
-$sol = Find "/solutions" "name" $name
+# --- 5) the solution, its layout, robots, promotion ------------------------------------------
+# The live solution that holds this host's fleet install, other than this one.
+function LiveOwner($exceptId) {
+    return @(Api GET "/solutions?page=0&page_size=500").items |
+        Where-Object { $_.lifecycle -eq "live" -and $_.fleet_sw_instance_id -eq $instance.id -and $_.id -ne $exceptId } |
+        Select-Object -First 1
+}
+
+$sol = Find "/solutions" "name" $solName
 if (-not $sol) {
-    Info "creating solution $name"
-    $sol = Api POST "/solutions" @{ name = $name; map_id = $map.id; fleet_sw_instance_id = $instance.id }
+    $body = @{ name = $solName; map_id = $map.id }
+    $owner = LiveOwner $null
+    if (-not $owner) {
+        $body.fleet_sw_instance_id = $instance.id
+    } elseif ($owner.map_id -ne $map.id) {
+        Die "the fleet install on $hostName is live for solution $($owner.name) on another background; stop it and give it another install first"
+    } else {
+        # Promoted on the same background, this one takes the install over (ADR-082).
+        Info "solution $($owner.name) holds the fleet install; $solName takes it over when promoted"
+    }
+    Info "creating solution $solName"
+    $sol = Api POST "/solutions" $body
 }
 if ($sol.lifecycle -ne "live") {
-    # N1 is where the stand-in robot reports itself (run-local-stack: 14, 30), so it
-    # starts on the graph; N2 is the port's contact node.
+    $nodes = @(); $links = @(); $ports = @(); $equipments = @()
+    foreach ($cell in $cells) {
+        $start = $cell.Start
+        $nodes += @{ id = $start.id; position = @{ x = $start.x; y = $start.y; theta = 0 } }
+        foreach ($end in @($cell.Pick, $cell.Drop)) {
+            # Away from the start along x: the port 0.4 m further, the conveyor 1 m.
+            $out = [Math]::Sign($end.x - $start.x)
+            $nodes += @{ id = $end.node; position = @{ x = $end.x; y = $end.y; theta = 0 } }
+            $links += @(
+                @{ id = "L-$($start.id)-$($end.node)"; from = $start.id; to = $end.node },
+                @{ id = "L-$($end.node)-$($start.id)"; from = $end.node; to = $start.id }
+            )
+            $ports += @{
+                id = "$($end.placement)-A1"; equip_id = $end.placement; equipment_port_id = "A1"; node_id = $end.node
+                pose = @{ x = $end.x + 0.4 * $out; y = $end.y; theta = $(if ($out -gt 0) { [Math]::PI } else { 0 }) }
+            }
+            $equipments += @{ id = $end.placement; equipment_id = $units[$end.placement].id; pose = @{ x = $end.x + $out; y = $end.y; theta = 0 } }
+        }
+    }
+    # The promotion gate wants one network; the start nodes join the cells, off
+    # either robot's way to its own ports.
+    $links += @(
+        @{ id = "L-N1-N3"; from = "N1"; to = "N3" },
+        @{ id = "L-N3-N1"; from = "N3"; to = "N1" }
+    )
     Api PUT "/solutions/$($sol.id)/overlay" @{ data = @{
-        zones = @(@{ id = "z1"; name = "work-area"; taxonomy = "work"; polygon = @(@(10, 26), @(22, 26), @(22, 34), @(10, 34)) })
-        nodes = @(
-            @{ id = "N1"; position = @{ x = 14; y = 30; theta = 0 } },
-            @{ id = $portNode; position = @{ x = 18; y = 30; theta = 0 } }
-        )
-        links = @(
-            @{ id = "L1"; from = "N1"; to = $portNode },
-            @{ id = "L2"; from = $portNode; to = "N1" }
-        )
-        # The port sits on the conveyor's face toward N2 and faces back along the
-        # link (theta = pi): a robot docks from the way it faces, and work at a port
-        # with no pose waits (ADR-089).
-        ports = @(@{
-            id = $portId; equip_id = $placement; equipment_port_id = "A1"; node_id = $portNode
-            pose = @{ x = 18.4; y = 30; theta = [Math]::PI }
-        })
-        equipments = @(@{ id = $placement; equipment_id = $unit.id; pose = @{ x = 19; y = 30; theta = 0 } })
+        zones = @(@{ id = "z1"; name = "work-area"; taxonomy = "work"; polygon = @(@(6, 6), @(22, 6), @(22, 34), @(6, 34)) })
+        nodes = $nodes
+        links = $links
+        ports = $ports
+        equipments = $equipments
     } } | Out-Null
     Api PUT "/solutions/$($sol.id)/robot-assignments" @{
-        robot_assignments = @(@{ model_id = $model.id; instances = @($robot.id) })
+        robot_assignments = @(@{ model_id = $model.id; instances = @($fleetRobots | ForEach-Object { $_.id }) })
     } | Out-Null
-    Info "promoting $name"
+    # The live solution this one displaces lets go of the fleet first: it drains its
+    # work and the fleet releases it.
+    $owner = LiveOwner $sol.id
+    if ($owner -and $owner.state -ne "Stopped") {
+        Info "stopping $($owner.name), which holds the fleet"
+        Api POST "/solutions/$($owner.id)/stop" @{} | Out-Null
+        for ($i = 0; $i -lt 120; $i++) {
+            $owner = Api GET "/solutions/$($owner.id)"
+            if ($owner.state -eq "Stopped") { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($owner.state -ne "Stopped") { Die "$($owner.name) did not stop within 60 s (state $($owner.state)) - see fleet.log" }
+    }
+    Info "promoting $solName"
     $promoted = Api POST "/solutions/$($sol.id)/promote" @{}
     if (-not $promoted.promoted) {
         $failed = @($promoted.gate.checks) | Where-Object { $_.status -eq "failed" } |
@@ -239,30 +315,26 @@ if ($sol.lifecycle -ne "live") {
         Die "promotion gate failed: $($failed -join '; ')"
     }
     $sol = Api GET "/solutions/$($sol.id)"
-} else {
-    # A live definition cannot be written again, and one an earlier version of this
-    # script made has a port with no pose, at which every pick waits for good.
-    $live = Api GET "/solutions/$($sol.id)/overlay"
-    if (@($live.data.ports) | Where-Object { -not $_.pose }) {
-        Die "live solution $name has a port with no pose, so no robot can dock there - stop it, clone it, give the port a pose in the editor and promote the clone, or start from an empty dev database"
-    }
 }
 if ($sol.state -notlike "Running*") {
-    Info "starting $name"
-    Api POST "/solutions/$($sol.id)/start" | Out-Null
+    Info "starting $solName"
+    Api POST "/solutions/$($sol.id)/start" @{} | Out-Null
 }
-Ok "solution $name ($($sol.id)) is live and started"
+Ok "solution $solName ($($sol.id)) is live and started"
 
 # --- what to run next -------------------------------------------------------------------------
 $tls = if ($Plaintext) { "-plaintext" } else {
     "-cacert deploy/certs/ca.crt -cert deploy/certs/client.crt -key deploy/certs/client.key"
 }
-$order = '{"order_source":"MES","envelope":{"message_id":"' + [guid]::NewGuid() + '"},' +
-    '"source_zone_id":"' + $portId + '","dest_zone_id":"N1","payload_type":"pallet",' +
-    '"steps":[{"kind":"STEP_PICK","target":"' + $portId + '"},{"kind":"STEP_DROP","target":"N1"}]}'
 Write-Host ""
-Write-Host "The fleet swaps the world in once its restored work has ended (about a minute;"
-Write-Host "fleet.log says 'reserved world swapped in'). Then order a pick at the port and"
-Write-Host "a drop back at N1:"
-Write-Host "  grpcurl $tls -import-path proto -proto order.proto -d '$order' 127.0.0.1:21061 probe.order.OrderService/SubmitOrder"
+Write-Host "Restart the stack once the solution first goes live (-Stop, then -Conduit again): a"
+Write-Host "robot server takes a new world only at its start. Then an order per cell, a pick"
+Write-Host "at its transfer port and a drop at its load port:"
+foreach ($cell in $cells) {
+    $from = "$($cell.Pick.placement)-A1"; $to = "$($cell.Drop.placement)-A1"
+    $order = '{"order_source":"MES","envelope":{"message_id":"' + [guid]::NewGuid() + '"},' +
+        '"source_zone_id":"' + $from + '","dest_zone_id":"' + $to + '","payload_type":"pallet",' +
+        '"steps":[{"kind":"STEP_PICK","target":"' + $from + '"},{"kind":"STEP_DROP","target":"' + $to + '"}]}'
+    Write-Host "  grpcurl $tls -import-path proto -proto order.proto -d '$order' 127.0.0.1:21061 probe.order.OrderService/SubmitOrder"
+}
 Write-Host "Watch storages/local-stack/fleet.log and robot-sim.log."

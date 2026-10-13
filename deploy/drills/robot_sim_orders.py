@@ -1,0 +1,177 @@
+"""Two simulated robots carry an order each through the real fleet (ADR-070).
+
+The dev stack runs the drive simulator's two robots against the real Solution and
+fleet (`run-local-stack.ps1 -Conduit -Plaintext -NoPatrol`). Each robot has a cell
+of its own (`seed-protocol-port.ps1`): a port that hands a payload over and one
+that takes it. The drill orders a pick and a drop per cell and waits for both
+orders to end:
+
+  --equipment normal   both orders complete, each payload at its cell's drop port,
+                       and each robot stands at the drop port of its own cell
+  --equipment error:4  every port's equipment raises its error at step 4, so both
+                       orders fail at their pick with the payload never having
+                       left the pick port
+
+Needs the Docker data tier, `grpcurl` on PATH, and the seed applied once:
+
+  powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol
+  powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext
+
+The drill starts the stack itself (stopping one already up) and stops it at the
+end unless `--keep`. Exit 0 = every expectation held.
+
+  python deploy/drills/robot_sim_orders.py --equipment normal
+  python deploy/drills/robot_sim_orders.py --equipment error:4
+"""
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+STACK = REPO / "storages" / "local-stack"
+SCRATCH = REPO / "storages" / "robot-sim-drill"
+FLEET = "127.0.0.1:21061"
+
+# The seed's cells: the pick port, the drop port, and the robot whose start is in
+# that cell with where it stands once it has dropped.
+CELLS = [
+    {"pick": "pl-1-A1", "drop": "pl-2-A1", "robot": "CONDUIT-01", "drop_at": (10.0, 30.0)},
+    {"pick": "pl-3-A1", "drop": "pl-4-A1", "robot": "CONDUIT-02", "drop_at": (10.0, 10.0)},
+]
+
+
+def stack(*flags: str) -> None:
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    with open(SCRATCH / "stack.log", "a", encoding="utf-8") as log:
+        # Output to a file: a pipe would keep this call open as long as the
+        # stack's processes, which inherit it.
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             str(REPO / "deploy" / "run-local-stack.ps1"), *flags],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True,
+        )
+
+
+def grpc(method: str, body: dict) -> dict:
+    out = subprocess.run(
+        ["grpcurl", "-plaintext", "-max-time", "10", "-import-path", str(REPO / "proto"),
+         "-proto", "order.proto", "-d", json.dumps(body), FLEET,
+         f"probe.order.OrderService/{method}"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def wait(what: str, done, timeout_s: float):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        found = done()
+        if found:
+            return found
+        time.sleep(2)
+    sys.exit(f"FAIL: {what} within {timeout_s:.0f} s")
+
+
+def handovers() -> int:
+    log = STACK / "robot-sim.log"
+    return log.read_text(encoding="utf-8", errors="replace").count("took the handover") if log.exists() else 0
+
+
+def last_frame_robots() -> dict:
+    """The robots of the fleet's latest frame on its event stream, by serial."""
+    out = subprocess.run(
+        ["docker", "exec", "probe-redis", "redis-cli", "--raw", "XREVRANGE",
+         "probe:fleet:events", "+", "-", "COUNT", "50"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    for line in out.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("{") and '"robots"' in line:
+            return {r["serial_number"]: r for r in json.loads(line)["robots"]}
+    return {}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--equipment", default="normal", help="normal or error:N (default normal)")
+    parser.add_argument("--keep", action="store_true", help="leave the stack up at the end")
+    args = parser.parse_args()
+    failing = args.equipment != "normal"
+
+    print(f"stack: -Conduit -Plaintext -NoPatrol, equipment {args.equipment}")
+    stack("-Stop")
+    flags = ["-Conduit", "-Plaintext", "-NoPatrol"]
+    if failing:
+        flags += ["-RobotEquipment", args.equipment]
+    stack(*flags)
+    wait("both robots took the fleet's handover", lambda: handovers() >= 2, 120)
+
+    orders = []
+    for cell in CELLS:
+        answer = grpc("SubmitOrder", {
+            "order_source": "MES",
+            "envelope": {"message_id": str(uuid.uuid4())},
+            "source_zone_id": cell["pick"], "dest_zone_id": cell["drop"],
+            "payload_type": "pallet",
+            "steps": [{"kind": "STEP_PICK", "target": cell["pick"]},
+                      {"kind": "STEP_DROP", "target": cell["drop"]}],
+        })
+        if not answer.get("success"):
+            sys.exit(f"FAIL: order {cell['pick']} -> {cell['drop']} refused: {answer}")
+        orders.append((cell, answer["orderId"]))
+        print(f"order {answer['orderId']}: pick {cell['pick']}, drop {cell['drop']}")
+
+    started = time.monotonic()
+
+    def ended():
+        statuses = [grpc("GetOrderStatus", {"order_id": oid}) for _, oid in orders]
+        open_ = [s for s in statuses if s.get("state", "ORDER_RECEIVED") in ("ORDER_RECEIVED", "ORDER_PROCESSING")]
+        return None if open_ else statuses
+
+    statuses = wait("both orders ended", ended, 240)
+    print(f"both ended in {time.monotonic() - started:.0f} s")
+
+    failures = []
+    robots = last_frame_robots()
+    for (cell, oid), status in zip(orders, statuses):
+        state = status.get("state")
+        place = status.get("payloadLocation", {})
+        print(f"order {oid}: {state} · payload {place}")
+        if failing:
+            failure = status.get("equipmentFailure")
+            if state != "ORDER_FAILED" or not failure:
+                failures.append(f"{oid}: expected a failed handshake, got {state} {failure}")
+            elif place.get("kind") != "PAYLOAD_PLACE_ORIGIN" or place.get("target") != cell["pick"]:
+                failures.append(f"{oid}: the payload should never have left {cell['pick']}: {place}")
+        else:
+            if state != "ORDER_COMPLETED":
+                failures.append(f"{oid}: expected completed, got {state} {status.get('errorMessage', '')}")
+            if place.get("target") != cell["drop"]:
+                failures.append(f"{oid}: the payload should be at {cell['drop']}: {place}")
+            robot = robots.get(cell["robot"])
+            if not robot:
+                failures.append(f"{cell['robot']}: not in the fleet's last frame")
+            else:
+                x, y = cell["drop_at"]
+                if abs(robot["x"] - x) > 0.5 or abs(robot["y"] - y) > 0.5:
+                    failures.append(
+                        f"{cell['robot']} should stand at its cell's drop port {cell['drop_at']}, "
+                        f"stands at ({robot['x']:.2f}, {robot['y']:.2f})")
+                else:
+                    print(f"{cell['robot']} stands at its drop port ({robot['x']:.2f}, {robot['y']:.2f})")
+
+    if not args.keep:
+        stack("-Stop")
+    for f in failures:
+        print(f"FAIL: {f}")
+    print("PASS" if not failures else f"{len(failures)} expectation(s) failed")
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

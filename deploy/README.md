@@ -150,7 +150,7 @@ or `::`; in a redundant pair each fleet names its own). Over TLS it requires
 (Organization = the robot's tenant); a service certificate gets 403. `Range`
 resumes a broken fetch. A standby fleet does not open it.
 
-#### An equipment port end to end (ADR-085)
+#### Equipment ports end to end (ADR-085)
 
 A pick at a port where the robot runs the port's protocol needs a world that
 carries the protocol body, which only a promotion assembles, and a live solution
@@ -165,19 +165,35 @@ powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintex
 
 It signs in as the bootstrap `developer` seat (registering the stand-in fleet
 package needs the Developer role), and makes: a fleet install named after this
-host pointing at the local fleet; a robot model with `pio_rf` and the stand-in
-robot `CONDUIT-01` under it; a conveyor whose port `A1` runs the standard transfer
-protocol; a blank background with `N1` at the robot's start pose and `N2` at the
-port; and solution `dev-protocol-port`, promoted and started. Its start hands the
-world to the fleet, which swaps it in once the work restored from the order
-ledger has ended (about a minute): the fleet log says `reserved world swapped in`,
-or `the reserved world is in place` when the fleet takes the world at its first
-start. Send the order after either. A fleet started later picks this solution at
-its handover, because the install carries this host's name. The script prints
-the order to send:
+host pointing at the local fleet; a robot model with `pio_rf` and the stack's two
+robots `CONDUIT-01` and `CONDUIT-02` under it; and on a blank background a cell
+per robot — the node it starts on, a conveyor whose port hands a payload over
+(the standard transfer protocol) and one whose port takes it (the standard load
+protocol):
 
-```bash
-grpcurl -plaintext -import-path proto -proto order.proto -d '{"order_source":"MES","envelope":{"message_id":"<uuid>"},"source_zone_id":"pl-1-A1","dest_zone_id":"N1","payload_type":"pallet","steps":[{"kind":"STEP_PICK","target":"pl-1-A1"},{"kind":"STEP_DROP","target":"N1"}]}' 127.0.0.1:21061 probe.order.OrderService/SubmitOrder
+| Cell | Start node | Pick port (node) | Drop port (node) |
+|---|---|---|---|
+| 1 | `N1` (14, 30) | `pl-1-A1` (`N2` 18, 30) | `pl-2-A1` (`N5` 10, 30) |
+| 2 | `N3` (14, 10) | `pl-3-A1` (`N6` 18, 10) | `pl-4-A1` (`N7` 10, 10) |
+
+Solution `dev-robot-cells` on that background is promoted and started; it takes
+the fleet install over from the live solution on the same background, which the
+script stops first (an order left under way there keeps it stopping — cancel it
+and settle its mission, below). A robot server takes a new world only at its
+start, so restart the stack once the solution first goes live. A fleet started
+later picks this solution at its handover, because the install carries this
+host's name. The script prints an order per cell, a pick at its transfer port and
+a drop at its load port.
+
+`deploy/drills/robot_sim_orders.py` runs the whole round on top of the seed: it
+restarts the stack, orders a pick and a drop per cell, and checks that both
+orders complete with each payload at its drop port and each robot at its own
+cell's drop port — or, with `--equipment error:4`, that both fail at the pick with
+the payload still at the pick port.
+
+```powershell
+python deploy/drills/robot_sim_orders.py --equipment normal
+python deploy/drills/robot_sim_orders.py --equipment error:4
 ```
 
 `-NoPatrol` keeps `DEMO_PATROL` off the robots, and `-RobotEquipment` picks
