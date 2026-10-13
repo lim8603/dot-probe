@@ -323,6 +323,7 @@ mod tests {
                 BusBrake::new(),
                 inputs.clone(),
                 shutdown.clone(),
+                std::sync::Arc::default(),
             )],
         );
         bus.connect(std::time::Duration::ZERO).unwrap();

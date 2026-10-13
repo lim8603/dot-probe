@@ -6,6 +6,7 @@
 //! what came before lives in the book. The charge under way is published the same
 //! way, for the sampler to record each charge once it ends. See ADR-091.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
 /// Lock-free totals of one run, written by the control loop and the BMS's device
@@ -27,6 +28,15 @@ pub struct Tally {
     charge: ChargeCell,
     /// The stamp of the BMS's latest frame, plus one: zero before the first.
     last_frame_ms: AtomicU64,
+    /// Times the brakes went from all released to holding. See [`BrakeCycles`].
+    brake_engagements: AtomicU64,
+    /// Times the main and the charge contactor closed. See [`ContactorCycles`].
+    main_contactor_closes: AtomicU64,
+    charge_contactor_closes: AtomicU64,
+    /// The names the brake and the contactor bank were attached under, which their
+    /// counts are kept under as parts. Set once, before their threads start.
+    brake_name: OnceLock<String>,
+    contactor_name: OnceLock<String>,
 }
 
 impl Tally {
@@ -97,6 +107,92 @@ impl Tally {
     #[must_use]
     pub fn last_frame_ms(&self) -> Option<u64> {
         self.last_frame_ms.load(Ordering::Relaxed).checked_sub(1)
+    }
+
+    /// The times the brakes engaged this run, and the name of the brake they count
+    /// for; `None` without a brake.
+    #[must_use]
+    pub fn brake_engagements(&self) -> Option<(&str, u64)> {
+        self.brake_name.get().map(|name| {
+            (
+                name.as_str(),
+                self.brake_engagements.load(Ordering::Relaxed),
+            )
+        })
+    }
+
+    /// The times the main and the charge contactor closed this run, and the name of
+    /// the bank they count for; `None` without a contactor bank.
+    #[must_use]
+    pub fn contactor_closes(&self) -> Option<(&str, u64, u64)> {
+        self.contactor_name.get().map(|name| {
+            (
+                name.as_str(),
+                self.main_contactor_closes.load(Ordering::Relaxed),
+                self.charge_contactor_closes.load(Ordering::Relaxed),
+            )
+        })
+    }
+
+    /// Names the brake its engagements count for. The first name stands.
+    pub(crate) fn name_brake(&self, name: &str) {
+        let _ = self.brake_name.set(name.to_owned());
+    }
+
+    /// Names the contactor bank its closes count for. The first name stands.
+    pub(crate) fn name_contactor(&self, name: &str) {
+        let _ = self.contactor_name.set(name.to_owned());
+    }
+}
+
+/// Counts the brakes engaging, on the brake's device thread: each time the frames go
+/// from every brake released to not, one engagement. Only a change two frames read
+/// counts: a frame with no reading breaks the run, so a hold across a silence, or one
+/// in place before the first frame, is not guessed.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct BrakeCycles {
+    released: Option<bool>,
+}
+
+impl BrakeCycles {
+    /// Takes a frame: whether every brake reads released, `None` without a reading.
+    /// Wait-free.
+    pub(crate) fn see(&mut self, tally: &Tally, released: Option<bool>) {
+        if self.released == Some(true) && released == Some(false) {
+            tally.brake_engagements.fetch_add(1, Ordering::Relaxed);
+        }
+        self.released = released;
+    }
+}
+
+/// Counts the main and the charge contactor closing, on the contactor bank's device
+/// thread, each from a frame that read it open or moving to one that reads it closed.
+/// As with [`BrakeCycles`], only a change two frames read counts.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ContactorCycles {
+    main_closed: Option<bool>,
+    charge_closed: Option<bool>,
+}
+
+impl ContactorCycles {
+    /// Takes a frame: whether each contactor reads closed, `None` without a reading.
+    /// Wait-free.
+    pub(crate) fn see(
+        &mut self,
+        tally: &Tally,
+        main_closed: Option<bool>,
+        charge_closed: Option<bool>,
+    ) {
+        if self.main_closed == Some(false) && main_closed == Some(true) {
+            tally.main_contactor_closes.fetch_add(1, Ordering::Relaxed);
+        }
+        if self.charge_closed == Some(false) && charge_closed == Some(true) {
+            tally
+                .charge_contactor_closes
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        self.main_closed = main_closed;
+        self.charge_closed = charge_closed;
     }
 }
 
@@ -471,5 +567,36 @@ mod tests {
         }
         writer.join().unwrap();
         assert_eq!(cell.read().unwrap().number, 200_000);
+    }
+
+    #[test]
+    fn a_brake_engagement_is_a_release_then_a_hold_two_frames_read() {
+        let tally = Tally::default();
+        assert_eq!(tally.brake_engagements(), None, "no brake");
+        tally.name_brake("brakes");
+        tally.name_brake("other");
+        let mut brake = BrakeCycles::default();
+        // Held from before the first frame, then released and held again.
+        for released in [Some(false), Some(true), Some(false), Some(false)] {
+            brake.see(&tally, released);
+        }
+        // A hold across a silence is not guessed.
+        for released in [Some(true), None, Some(false), Some(true), Some(false)] {
+            brake.see(&tally, released);
+        }
+        assert_eq!(tally.brake_engagements(), Some(("brakes", 2)));
+    }
+
+    #[test]
+    fn each_contactor_counts_its_own_closing() {
+        let tally = Tally::default();
+        tally.name_contactor("bank");
+        let mut bank = ContactorCycles::default();
+        bank.see(&tally, Some(true), Some(false));
+        bank.see(&tally, Some(true), Some(true));
+        bank.see(&tally, Some(false), Some(false));
+        bank.see(&tally, Some(true), None);
+        bank.see(&tally, Some(true), Some(true));
+        assert_eq!(tally.contactor_closes(), Some(("bank", 1, 1)));
     }
 }
