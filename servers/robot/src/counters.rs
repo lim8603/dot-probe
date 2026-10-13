@@ -179,6 +179,9 @@ struct ChargeLog {
     under_way: Option<(u64, ChargeRecord)>,
     /// The row the charge under way was saved as.
     row: Option<(u64, u64)>,
+    /// The store may still hold charges the last run left under way, to be closed
+    /// before this run saves any: then every charge under way is the last run's.
+    last_run_open: bool,
 }
 
 impl ChargeLog {
@@ -205,7 +208,8 @@ pub struct CounterBook {
 }
 
 impl CounterBook {
-    /// A book that goes on from what the store held at start-up.
+    /// A book that goes on from what the store held at start-up, closing the charges
+    /// the last run left under way before it saves any of its own.
     #[must_use]
     pub fn new(stored: StoredCounters) -> Self {
         let began_unreported = stored.never_reported();
@@ -215,7 +219,10 @@ impl CounterBook {
                 parts: stored.counters.parts,
                 changed: false,
             }),
-            charges: Mutex::default(),
+            charges: Mutex::new(ChargeLog {
+                last_run_open: true,
+                ..ChargeLog::default()
+            }),
             began_unreported,
         }
     }
@@ -429,10 +436,30 @@ async fn commit(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool
 }
 
 /// Saves the charges waiting in the book, one at a time and oldest first, each kept
-/// waiting until it is saved: `None` when none waited or the store keeps no charges,
-/// else whether every one was saved.
+/// waiting until it is saved, once the charges the last run left under way are
+/// closed: `None` when there was nothing to do or the store keeps no charges, else
+/// whether it all succeeded.
 async fn save_charges(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool> {
     let mut saved = None;
+    if book.charge_log().last_run_open {
+        match store.close_open_charges().await {
+            Ok(closed) => {
+                if closed > 0 {
+                    tracing::info!("lifetime counters: {closed} charge cut short by the last stop");
+                }
+                book.charge_log().last_run_open = false;
+                saved = Some(true);
+            }
+            Err(MaintenanceError::Unsupported) => {
+                *book.charge_log() = ChargeLog::default();
+                return None;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "lifetime counters: closing the last run's charges failed; this run saves none until the next commit closes them");
+                return Some(false);
+            }
+        }
+    }
     loop {
         let next = {
             let log = book.charge_log();
@@ -644,5 +671,85 @@ mod tests {
             [(110, ChargeEnd::UnderWay), (30, ChargeEnd::Stopped)]
         );
         assert!(book.pending_charges().is_empty());
+    }
+
+    /// A store whose closing of the last run's charges fails until `fails` runs out.
+    struct CloseFails {
+        store: MemoryStore,
+        fails: std::sync::atomic::AtomicU32,
+    }
+
+    #[async_trait::async_trait]
+    impl MaintenanceStore for CloseFails {
+        async fn upsert(
+            &self,
+            _: &[probe_recording::MaintenanceRecord],
+        ) -> Result<(), probe_recording::MaintenanceError> {
+            Ok(())
+        }
+        async fn save_charge(
+            &self,
+            row: Option<u64>,
+            record: &probe_recording::ChargeRecord,
+            keep: usize,
+        ) -> Result<u64, probe_recording::MaintenanceError> {
+            self.store.save_charge(row, record, keep).await
+        }
+        async fn close_open_charges(&self) -> Result<u64, probe_recording::MaintenanceError> {
+            use std::sync::atomic::Ordering;
+            if self
+                .fails
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                return Err(probe_recording::MaintenanceError::Store("busy".into()));
+            }
+            self.store.close_open_charges().await
+        }
+    }
+
+    /// The last run's charge left under way is closed before this run saves any: a
+    /// close that fails keeps this run's charges waiting and says the store is
+    /// failing, and the next commit closes only the last run's, this run's charge
+    /// then saved under way.
+    #[tokio::test]
+    async fn the_last_runs_charge_is_closed_before_this_run_saves_any() {
+        use probe_recording::{ChargeEnd, ChargeRecord};
+
+        let store = CloseFails {
+            store: MemoryStore::new(),
+            fails: 1.into(),
+        };
+        store
+            .save_charge(None, &ChargeRecord::new(0, 10, ChargeEnd::UnderWay), 10)
+            .await
+            .unwrap();
+        let book = CounterBook::new(StoredCounters::default());
+        book.charge_under_way(1, ChargeRecord::new(100, 110, ChargeEnd::UnderWay));
+        let saved = || async {
+            store
+                .store
+                .charges(10)
+                .await
+                .unwrap()
+                .iter()
+                .map(|c| (c.ended_ms, c.end))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(commit(&store, &book).await, Some(false));
+        assert_eq!(
+            saved().await,
+            [(10, ChargeEnd::UnderWay)],
+            "nothing saved yet"
+        );
+        assert_eq!(book.pending_charges().len(), 1, "this run's charge waits");
+
+        assert_eq!(commit(&store, &book).await, Some(true));
+        assert_eq!(
+            saved().await,
+            [(110, ChargeEnd::UnderWay), (10, ChargeEnd::CutShort)]
+        );
+        assert_eq!(commit(&store, &book).await, None, "closed once");
     }
 }
