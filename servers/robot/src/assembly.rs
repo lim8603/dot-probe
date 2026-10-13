@@ -309,7 +309,8 @@ pub async fn keep_lifetime(
                 duty: process.async_handle.duty_rx.clone(),
                 tally: Arc::clone(&process.async_handle.tally),
             };
-            let mut sampler = Sampler::new(Arc::clone(&lifetime.book), sources.read(), lifetime.pc);
+            let mut sampler = Sampler::new(Arc::clone(&lifetime.book), sources.read(), lifetime.pc)
+                .with_parts(sources.parts());
             let writer = counters::spawn(
                 Arc::new(lifetime.store.clone()),
                 lifetime.book,

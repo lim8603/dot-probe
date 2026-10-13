@@ -99,7 +99,8 @@ pub(crate) fn engage_demanded(grade: Option<AlarmGrade>, estop: bool) -> bool {
 
 /// One brake device cycle, after a good read and write: publish the fault and
 /// whether every brake is released, as the telemetry reports them, and stage the
-/// state for the next write. `Released` only when motion control asks for it and
+/// state for the next write. Returns whether every brake reads released, `None` with
+/// no reading or no brakes. `Released` only when motion control asks for it and
 /// neither safety demands a hold nor the process is shutting down; `Engaged`
 /// otherwise, so a standing robot is held. The device thread writes once more after
 /// shutdown, so the vehicle is left held.
@@ -111,8 +112,11 @@ pub(crate) fn cycle<B: BrakePort + ?Sized>(
     brake: &mut B,
     inputs: &SafetyInputs,
     shutdown: &ShutdownSignal,
-) {
+) -> Option<bool> {
     let telemetry = brake.latest_telemetry();
+    let read = telemetry
+        .filter(|_| !brake.supported_ids().is_empty())
+        .map(all_released);
     inputs.store_brake_fault(telemetry.map_or(BrakeFault::None, fault_of));
     // A bank with no brakes declares there is nothing to hold, and sends no telemetry.
     inputs.store_brakes_released(
@@ -128,6 +132,7 @@ pub(crate) fn cycle<B: BrakePort + ?Sized>(
             RequestableBrakeState::Engaged
         },
     );
+    read
 }
 
 /// The brake on a fieldbus: slave `index` doing the brake device thread's work.
@@ -136,16 +141,18 @@ pub(crate) fn bus_slave<S>(
     slave: S,
     inputs: std::sync::Arc<SafetyInputs>,
     shutdown: ShutdownSignal,
+    tally: std::sync::Arc<crate::tally::Tally>,
 ) -> crate::fieldbus::SlaveBinding
 where
     S: probe_device::BusSlave + BrakePort + Send + 'static,
 {
     let held = inputs.clone();
+    let mut engaging = crate::tally::BrakeCycles::default();
     crate::fieldbus::SlaveBinding::holding(
         index,
         codes::BRAKE_CONTROLLER_COMM_LOSS,
         slave,
-        move |brake: &mut S| cycle(brake, &inputs, &shutdown),
+        move |brake: &mut S| engaging.see(&tally, cycle(brake, &inputs, &shutdown)),
         move |brake: &mut S| hold(brake, &held),
     )
 }
