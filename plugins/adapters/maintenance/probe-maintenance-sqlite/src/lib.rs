@@ -12,7 +12,9 @@
 //! - the **report chain**: every report the robot sends, and every replacement or
 //!   baseline, as a row naming the hash of the one before it
 //!   ([`SqliteStore::append_chain`]). Rows are never deleted: a reader that missed
-//!   some asks for them later ([`SqliteStore::chain_after`]). See ADR-091.
+//!   some asks for them later ([`SqliteStore::chain_after`]);
+//! - a record of each **charge** ([`MaintenanceStore::save_charge`]), the newest
+//!   ones up to the number the robot keeps. See ADR-091.
 //!
 //! The file lives outside the install root, so a new version, a rollback and a
 //! reinstall all read the same values. It carries its schema version and the
@@ -30,14 +32,14 @@
 use std::sync::{Arc, Mutex};
 
 use probe_recording::{
-    ChainHead, CounterSnapshot, CounterValue, MaintenanceError, MaintenanceRecord,
-    MaintenanceStore, PartCounters, PartKey, StoredCounters,
+    ChainHead, ChargeEnd, ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError,
+    MaintenanceRecord, MaintenanceStore, PartCounters, PartKey, StoredCounters,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 
-/// The schema this build writes.
-const SCHEMA_VERSION: i64 = 1;
+/// The schema this build writes: 2 added the charge records.
+const SCHEMA_VERSION: i64 = 2;
 
 /// The lowest version able to read what this build writes. Raised only by a change
 /// an older reader would misread; an added table or column leaves it.
@@ -103,7 +105,19 @@ CREATE TABLE IF NOT EXISTS baseline_value (
     item    TEXT    NOT NULL,
     value   REAL    NOT NULL
 );
-CREATE INDEX IF NOT EXISTS baseline_value_seq ON baseline_value(seq);";
+CREATE INDEX IF NOT EXISTS baseline_value_seq ON baseline_value(seq);
+CREATE TABLE IF NOT EXISTS charge (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_ms      INTEGER NOT NULL,
+    ended_ms        INTEGER NOT NULL,
+    flow_s          REAL    NOT NULL,
+    span_s          REAL    NOT NULL,
+    charge_ah       REAL    NOT NULL,
+    start_soc       REAL    NOT NULL,
+    end_soc         REAL    NOT NULL,
+    max_cell_temp_c REAL,
+    ended           TEXT    NOT NULL
+);";
 
 /// Where a new chain row goes: its sequence number and the hash of the row before
 /// it (all zeros before the first). The row's body carries both, so the reader
@@ -603,6 +617,112 @@ impl MaintenanceStore for SqliteStore {
         let snapshot = snapshot.clone();
         self.blocking(move |tx| commit(tx, &snapshot)).await
     }
+
+    async fn save_charge(
+        &self,
+        row: Option<u64>,
+        record: &ChargeRecord,
+        keep: usize,
+    ) -> Result<u64, MaintenanceError> {
+        let record = record.clone();
+        self.blocking(move |tx| save_charge(tx, row, &record, keep))
+            .await
+    }
+
+    async fn close_open_charges(&self) -> Result<u64, MaintenanceError> {
+        self.blocking(|tx| {
+            tx.execute(
+                "UPDATE charge SET ended = ?1 WHERE ended = ?2",
+                params![ChargeEnd::CutShort.name(), ChargeEnd::UnderWay.name()],
+            )
+            .map(|n| u64::try_from(n).unwrap_or(u64::MAX))
+            .map_err(store_err)
+        })
+        .await
+    }
+
+    async fn charges(&self, limit: usize) -> Result<Vec<ChargeRecord>, MaintenanceError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.blocking(move |tx| {
+            let mut query = tx
+                .prepare(
+                    "SELECT started_ms, ended_ms, flow_s, span_s, charge_ah, start_soc, \
+                            end_soc, max_cell_temp_c, ended \
+                     FROM charge ORDER BY id DESC LIMIT ?1",
+                )
+                .map_err(store_err)?;
+            let rows = query
+                .query_map([limit], |r| {
+                    let ended: String = r.get(8)?;
+                    let mut charge = ChargeRecord::new(
+                        u64_from_i64(r.get(0)?),
+                        u64_from_i64(r.get(1)?),
+                        // A name a later build wrote reads as cut short: ended, its
+                        // way unknown here.
+                        ChargeEnd::from_name(&ended).unwrap_or(ChargeEnd::CutShort),
+                    );
+                    charge.flow_s = r.get(2)?;
+                    charge.span_s = r.get(3)?;
+                    charge.charge_ah = r.get(4)?;
+                    charge.start_soc = r.get(5)?;
+                    charge.end_soc = r.get(6)?;
+                    charge.max_cell_temp_c = r.get(7)?;
+                    Ok(charge)
+                })
+                .map_err(store_err)?;
+            rows.collect::<Result<_, _>>().map_err(store_err)
+        })
+        .await
+    }
+}
+
+/// Saves `record` inside `tx` over `row`, or as a new charge, then removes the ended
+/// charges older than the `keep` newest. Returns the charge's row.
+fn save_charge(
+    tx: &Transaction<'_>,
+    row: Option<u64>,
+    record: &ChargeRecord,
+    keep: usize,
+) -> Result<u64, MaintenanceError> {
+    // A NULL id takes the next row.
+    let row: i64 = tx
+        .query_row(
+            "INSERT INTO charge (id, started_ms, ended_ms, flow_s, span_s, charge_ah, \
+               start_soc, end_soc, max_cell_temp_c, ended) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+             ON CONFLICT(id) DO UPDATE SET \
+               started_ms = excluded.started_ms, ended_ms = excluded.ended_ms, \
+               flow_s = excluded.flow_s, span_s = excluded.span_s, \
+               charge_ah = excluded.charge_ah, start_soc = excluded.start_soc, \
+               end_soc = excluded.end_soc, max_cell_temp_c = excluded.max_cell_temp_c, \
+               ended = excluded.ended \
+             RETURNING id",
+            params![
+                row.map(i64_from_u64),
+                i64_from_u64(record.started_ms),
+                i64_from_u64(record.ended_ms),
+                record.flow_s,
+                record.span_s,
+                record.charge_ah,
+                record.start_soc,
+                record.end_soc,
+                record.max_cell_temp_c,
+                record.end.name(),
+            ],
+            |r| r.get(0),
+        )
+        .map_err(store_err)?;
+    let row = u64_from_i64(row);
+    tx.execute(
+        "DELETE FROM charge WHERE id IN (\
+           SELECT id FROM charge WHERE ended <> ?1 ORDER BY id DESC LIMIT -1 OFFSET ?2)",
+        params![
+            ChargeEnd::UnderWay.name(),
+            i64::try_from(keep).unwrap_or(i64::MAX)
+        ],
+    )
+    .map_err(store_err)?;
+    Ok(row)
 }
 
 // RATIONALE: used as a `map_err` function which receives an owned

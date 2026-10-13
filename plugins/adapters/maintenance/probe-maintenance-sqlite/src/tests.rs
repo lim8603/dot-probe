@@ -454,3 +454,99 @@ fn a_counter_commit_writes_a_few_pages() {
     // A log frame is a page and its 24-byte header.
     assert!(bytes <= 3 * (4096 + 24), "{bytes} bytes per commit");
 }
+
+fn charge(started_ms: u64, end: ChargeEnd) -> ChargeRecord {
+    let mut charge = ChargeRecord::new(started_ms, started_ms + 60_000, end);
+    charge.flow_s = 55.0;
+    charge.span_s = 60.0;
+    charge.charge_ah = 0.5;
+    charge.start_soc = 0.25;
+    charge.end_soc = 0.75;
+    charge.max_cell_temp_c = Some(31.5);
+    charge
+}
+
+#[tokio::test]
+async fn a_charge_under_way_is_saved_over_its_row_until_it_ends() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let row = store
+        .save_charge(None, &charge(1_000, ChargeEnd::UnderWay), 10)
+        .await
+        .unwrap();
+    let mut ended = charge(1_000, ChargeEnd::Stopped);
+    ended.charge_ah = 0.75;
+    ended.max_cell_temp_c = None;
+    assert_eq!(store.save_charge(Some(row), &ended, 10).await.unwrap(), row);
+    assert_eq!(store.charges(10).await.unwrap(), [ended]);
+}
+
+#[tokio::test]
+async fn the_newest_ended_charges_are_kept_and_one_under_way_always() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .save_charge(None, &charge(0, ChargeEnd::UnderWay), 2)
+        .await
+        .unwrap();
+    for started in 1..=4 {
+        store
+            .save_charge(None, &charge(started, ChargeEnd::Stopped), 2)
+            .await
+            .unwrap();
+    }
+    let kept: Vec<(u64, ChargeEnd)> = store
+        .charges(10)
+        .await
+        .unwrap()
+        .iter()
+        .map(|c| (c.started_ms, c.end))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (4, ChargeEnd::Stopped),
+            (3, ChargeEnd::Stopped),
+            (0, ChargeEnd::UnderWay)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_charge_the_last_run_left_under_way_reads_cut_short_after_a_restart() {
+    let db = TempDb::new("charge-restart");
+    SqliteStore::open(db.path())
+        .unwrap()
+        .save_charge(None, &charge(1_000, ChargeEnd::UnderWay), 10)
+        .await
+        .unwrap();
+    let store = SqliteStore::open(db.path()).unwrap();
+    assert_eq!(store.close_open_charges().await.unwrap(), 1);
+    assert_eq!(store.close_open_charges().await.unwrap(), 0);
+    let cut = charge(1_000, ChargeEnd::CutShort);
+    assert_eq!(store.charges(10).await.unwrap(), [cut]);
+}
+
+/// A store a build before the charge records wrote: the table comes with the new
+/// schema, the counters stay, and the marks still let that build read the file.
+#[tokio::test]
+async fn a_store_of_the_first_schema_takes_the_charge_records_and_stays_readable_by_it() {
+    let db = TempDb::new("schema-1");
+    SqliteStore::open(db.path())
+        .unwrap()
+        .commit_counters(&snapshot(&[("server_starts", 7.0)], &[]))
+        .await
+        .unwrap();
+    {
+        let conn = Connection::open(db.path()).unwrap();
+        conn.execute_batch("DROP TABLE charge").unwrap();
+    }
+    mark_schema(&db.path(), 1, 1);
+    let store = SqliteStore::open(db.path()).unwrap();
+    let stored = store.load_counters().await.unwrap().counters;
+    assert!(close(value(&stored.robot, "server_starts"), 7.0));
+    store
+        .save_charge(None, &charge(1_000, ChargeEnd::Stopped), 10)
+        .await
+        .unwrap();
+    drop(store);
+    assert_eq!(schema_marks(&db.path()), (2, 1), "schema 1 still reads it");
+}

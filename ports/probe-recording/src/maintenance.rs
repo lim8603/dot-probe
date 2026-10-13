@@ -11,8 +11,9 @@
 //! itself, for the robot as a whole and for each part, read back at start-up so
 //! counting goes on from the last committed value
 //! ([`MaintenanceStore::load_counters`]) and committed in batches
-//! ([`MaintenanceStore::commit_counters`]). A committed value never goes down. See
-//! ADR-091.
+//! ([`MaintenanceStore::commit_counters`]). A committed value never goes down. It
+//! also keeps a record of each charge ([`MaintenanceStore::save_charge`]), the newest
+//! ones up to a number the robot sets. See ADR-091.
 
 use thiserror::Error;
 
@@ -206,6 +207,83 @@ impl MaintenanceRecord {
     }
 }
 
+/// How a recorded charge ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ChargeEnd {
+    /// Still under way when it was saved.
+    UnderWay,
+    /// The current stopped for long enough that the next to flow begins another.
+    Stopped,
+    /// The drive server ended while it was under way: what it saved last stands.
+    CutShort,
+}
+
+impl ChargeEnd {
+    /// The stable name a store keeps.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::UnderWay => "under_way",
+            Self::Stopped => "stopped",
+            Self::CutShort => "cut_short",
+        }
+    }
+
+    /// The end named `name`, as [`Self::name`] gives it.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::UnderWay, Self::Stopped, Self::CutShort]
+            .into_iter()
+            .find(|end| end.name() == name)
+    }
+}
+
+/// One charge of the robot's battery: when, how long, how much, and the pack at its
+/// start and end. Times of day are the wall clock's, for the record; lengths are
+/// measured on monotonic clocks.
+///
+/// `#[non_exhaustive]`: construct via [`new`](Self::new).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct ChargeRecord {
+    /// When the current first and last flowed, in ms since the Unix epoch.
+    pub started_ms: u64,
+    pub ended_ms: u64,
+    /// The time the current flowed, in s: the lifetime charge time counts the same.
+    pub flow_s: f64,
+    /// The time from the first flow to the last, short stops included, in s.
+    pub span_s: f64,
+    /// The charge that flowed into the pack, in Ah.
+    pub charge_ah: f64,
+    /// The state of charge at the first and the last flow, 0.0 to 1.0.
+    pub start_soc: f64,
+    pub end_soc: f64,
+    /// The highest cell temperature while it flowed, in °C; `None` when the BMS read
+    /// none.
+    pub max_cell_temp_c: Option<f64>,
+    pub end: ChargeEnd,
+}
+
+impl ChargeRecord {
+    /// A charge from `started_ms` to `ended_ms` that ended as `end`, with nothing yet
+    /// measured.
+    #[must_use]
+    pub fn new(started_ms: u64, ended_ms: u64, end: ChargeEnd) -> Self {
+        Self {
+            started_ms,
+            ended_ms,
+            flow_s: 0.0,
+            span_s: 0.0,
+            charge_ah: 0.0,
+            start_soc: 0.0,
+            end_soc: 0.0,
+            max_cell_temp_c: None,
+            end,
+        }
+    }
+}
+
 /// Failure upserting to a [`MaintenanceStore`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
@@ -273,6 +351,45 @@ pub trait MaintenanceStore: Send + Sync {
         let _ = snapshot;
         Err(MaintenanceError::Unsupported)
     }
+
+    /// Saves `record` durably: as a new charge when `row` is `None`, else over the
+    /// charge saved as `row`, which a charge under way is saved as until it ends.
+    /// Keeps the `keep` newest charges that ended, removing older ones in the same
+    /// write; a charge under way is never removed. Returns the charge's row.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
+    /// the backing store fails, in which case nothing is saved.
+    async fn save_charge(
+        &self,
+        row: Option<u64>,
+        record: &ChargeRecord,
+        keep: usize,
+    ) -> Result<u64, MaintenanceError> {
+        let _ = (row, record, keep);
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// Marks every charge still saved as under way [`ChargeEnd::CutShort`]: read at
+    /// start-up, before this run saves any, so they are the last run's. Returns how
+    /// many it marked.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
+    /// the backing store fails.
+    async fn close_open_charges(&self) -> Result<u64, MaintenanceError> {
+        Err(MaintenanceError::Unsupported)
+    }
+
+    /// Up to `limit` charges, the newest first.
+    ///
+    /// # Errors
+    /// [`MaintenanceError::Unsupported`] by default; [`MaintenanceError::Store`] if
+    /// the backing store fails.
+    async fn charges(&self, limit: usize) -> Result<Vec<ChargeRecord>, MaintenanceError> {
+        let _ = limit;
+        Err(MaintenanceError::Unsupported)
+    }
 }
 
 /// In-memory [`MaintenanceStore`] holding the latest record per device and the
@@ -281,6 +398,8 @@ pub trait MaintenanceStore: Send + Sync {
 pub struct MemoryStore {
     records: std::sync::Mutex<std::collections::HashMap<String, MaintenanceRecord>>,
     counters: std::sync::Mutex<CounterSnapshot>,
+    /// The charges by row, the oldest first.
+    charges: std::sync::Mutex<Vec<(u64, ChargeRecord)>>,
 }
 
 /// Folds `batch` into `held`: each value rises to the batch's and never falls; a new
@@ -396,6 +515,63 @@ impl MaintenanceStore for MemoryStore {
         );
         Ok(())
     }
+
+    async fn save_charge(
+        &self,
+        row: Option<u64>,
+        record: &ChargeRecord,
+        keep: usize,
+    ) -> Result<u64, MaintenanceError> {
+        let mut charges = self.charges.lock().expect("MemoryStore mutex poisoned");
+        let row = if let Some((row, saved)) =
+            row.and_then(|row| charges.iter_mut().find(|(r, _)| *r == row))
+        {
+            saved.clone_from(record);
+            *row
+        } else {
+            let row = charges.last().map_or(1, |(r, _)| r + 1);
+            charges.push((row, record.clone()));
+            row
+        };
+        let ended = charges
+            .iter()
+            .filter(|(_, c)| c.end != ChargeEnd::UnderWay)
+            .count();
+        let mut over = ended.saturating_sub(keep);
+        charges.retain(|(_, c)| {
+            let drop = over > 0 && c.end != ChargeEnd::UnderWay;
+            over -= usize::from(drop);
+            !drop
+        });
+        Ok(row)
+    }
+
+    async fn close_open_charges(&self) -> Result<u64, MaintenanceError> {
+        let mut closed = 0;
+        for (_, charge) in self
+            .charges
+            .lock()
+            .expect("MemoryStore mutex poisoned")
+            .iter_mut()
+            .filter(|(_, c)| c.end == ChargeEnd::UnderWay)
+        {
+            charge.end = ChargeEnd::CutShort;
+            closed += 1;
+        }
+        Ok(closed)
+    }
+
+    async fn charges(&self, limit: usize) -> Result<Vec<ChargeRecord>, MaintenanceError> {
+        Ok(self
+            .charges
+            .lock()
+            .expect("MemoryStore mutex poisoned")
+            .iter()
+            .rev()
+            .take(limit)
+            .map(|(_, c)| c.clone())
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -469,5 +645,56 @@ mod tests {
         store.upsert(&[]).await.unwrap();
         store.flush().await.unwrap();
         assert!(store.is_empty());
+    }
+
+    fn charge(started_ms: u64, end: ChargeEnd) -> ChargeRecord {
+        ChargeRecord::new(started_ms, started_ms + 1, end)
+    }
+
+    #[tokio::test]
+    async fn memory_store_keeps_the_newest_ended_charges_and_every_one_under_way() {
+        let store = MemoryStore::new();
+        let open = store
+            .save_charge(None, &charge(1, ChargeEnd::UnderWay), 2)
+            .await
+            .unwrap();
+        for started in 2..=4 {
+            store
+                .save_charge(None, &charge(started, ChargeEnd::Stopped), 2)
+                .await
+                .unwrap();
+        }
+        let kept: Vec<u64> = store
+            .charges(10)
+            .await
+            .unwrap()
+            .iter()
+            .map(|c| c.started_ms)
+            .collect();
+        assert_eq!(kept, [4, 3, 1]);
+
+        let again = store
+            .save_charge(Some(open), &charge(1, ChargeEnd::UnderWay), 2)
+            .await
+            .unwrap();
+        assert_eq!(again, open, "saved over its row");
+        assert_eq!(store.close_open_charges().await.unwrap(), 1);
+        assert_eq!(store.charges(1).await.unwrap()[0].end, ChargeEnd::Stopped);
+        assert!(
+            store
+                .charges(10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|c| c.end == ChargeEnd::CutShort)
+        );
+    }
+
+    #[test]
+    fn a_charge_end_reads_back_from_its_name() {
+        for end in [ChargeEnd::UnderWay, ChargeEnd::Stopped, ChargeEnd::CutShort] {
+            assert_eq!(ChargeEnd::from_name(end.name()), Some(end));
+        }
+        assert_eq!(ChargeEnd::from_name("lost"), None);
     }
 }
