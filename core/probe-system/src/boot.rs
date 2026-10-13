@@ -46,6 +46,24 @@ pub fn check_boot(marker_dir: &Path, name: &str) -> BootCheck {
     platform::check(marker_dir, name)
 }
 
+/// The OS's identity of the current boot, where the platform keeps one as a string (Linux,
+/// macOS): the same across restarts of a program within one boot, another after the host boots.
+///
+/// A caller that keeps the identity in its own store, beside the data it belongs to, can tell a
+/// boot from what it committed instead of from a marker file of its own.
+///
+/// # Errors
+/// The value cannot be read or is empty, or the platform keeps none: Windows marks a boot with a
+/// volatile registry key instead, which [`check_boot`] reads.
+pub fn boot_identity() -> Result<String, String> {
+    let id = platform::identity()?;
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("the platform returned an empty boot identity".to_owned());
+    }
+    Ok(id.to_owned())
+}
+
 /// Compares `id` with the one recorded at `path` and records `id`.
 ///
 /// Only a record that is not there, or one holding another identity, is a new boot. A record
@@ -132,13 +150,13 @@ mod platform {
     }
 
     #[cfg(target_os = "linux")]
-    fn identity() -> Result<String, String> {
+    pub(super) fn identity() -> Result<String, String> {
         std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
             .map_err(|e| format!("reading /proc/sys/kernel/random/boot_id: {e}"))
     }
 
     #[cfg(target_os = "macos")]
-    fn identity() -> Result<String, String> {
+    pub(super) fn identity() -> Result<String, String> {
         let out = std::process::Command::new("/usr/sbin/sysctl")
             .args(["-n", "kern.bootsessionuuid"])
             .output()
@@ -170,6 +188,10 @@ mod platform {
     use windows::core::{HSTRING, PCWSTR};
 
     const HIVES: [(HKEY, &str); 2] = [(HKEY_LOCAL_MACHINE, "HKLM"), (HKEY_CURRENT_USER, "HKCU")];
+
+    pub(super) fn identity() -> Result<String, String> {
+        Err("Windows keeps no boot identity string".to_owned())
+    }
 
     pub(super) fn subkey(name: &str) -> HSTRING {
         HSTRING::from(format!("SOFTWARE\\Probe\\Boot\\{name}"))
@@ -261,6 +283,10 @@ mod platform {
 
     pub(super) fn check(_marker_dir: &Path, _name: &str) -> BootCheck {
         BootCheck::Unknown("no per-boot value on this platform".to_owned())
+    }
+
+    pub(super) fn identity() -> Result<String, String> {
+        Err("no per-boot value on this platform".to_owned())
     }
 }
 
@@ -362,6 +388,20 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The real platform's boot identity: a trimmed, non-empty string that reads the same twice
+    /// within one boot where the platform keeps one, and an error on Windows.
+    #[test]
+    fn the_boot_identity_is_stable_within_a_boot_where_the_platform_keeps_one() {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            let first = boot_identity().expect("the platform keeps a boot identity");
+            assert!(!first.is_empty());
+            assert_eq!(first, first.trim());
+            assert_eq!(boot_identity().expect("read again"), first);
+        } else {
+            assert!(boot_identity().is_err());
+        }
     }
 
     /// The real platform value: the first check under a fresh name is a new boot, the next the
