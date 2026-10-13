@@ -136,6 +136,32 @@ pub mod items {
     };
 }
 
+/// The counters of a part, kept under its key.
+pub mod part_items {
+    use super::CounterItem;
+
+    /// Times a brake bank went from every brake released to holding.
+    pub const BRAKE_ENGAGEMENTS: CounterItem = CounterItem {
+        name: "engagements",
+        unit: "count",
+        source: "brake_telemetry",
+    };
+
+    /// Times a contactor bank's main contactor closed.
+    pub const MAIN_CONTACTOR_CLOSES: CounterItem = CounterItem {
+        name: "main_closes",
+        unit: "count",
+        source: "contactor_telemetry",
+    };
+
+    /// Times a contactor bank's charge contactor closed.
+    pub const CHARGE_CONTACTOR_CLOSES: CounterItem = CounterItem {
+        name: "charge_closes",
+        unit: "count",
+        source: "contactor_telemetry",
+    };
+}
+
 /// How often the writer commits a changed book.
 pub const COMMIT_INTERVAL: Duration = Duration::from_mins(1);
 
@@ -227,6 +253,17 @@ impl CounterBook {
         let values = &mut book.parts[at].values;
         add_to(values, item, delta);
         book.changed = true;
+    }
+
+    /// `item` of the current part `part` as counted so far, zero when never counted.
+    #[must_use]
+    pub fn part_value(&self, part: &PartKey, item: CounterItem) -> f64 {
+        self.lock()
+            .parts
+            .iter()
+            .find(|p| p.part.name == part.name)
+            .and_then(|p| p.values.iter().find(|v| v.item == item.name))
+            .map_or(0.0, |v| v.value)
     }
 
     /// The robot's `item` as counted so far, zero when never counted.

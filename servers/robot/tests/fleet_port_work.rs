@@ -4,8 +4,8 @@
 //! payload where its load sensor reads it, refuses a cancel while a handshake
 //! runs, and reports a failed handshake with where it failed. Fitted with a
 //! virtual contactor bank too, it charges at a simulated charger until its
-//! battery is full, records the charge in its data directory, and winds a charge
-//! the fleet cancels down the usual way out.
+//! battery is full, records the charge and its contactor's closing in its data
+//! directory, and winds a charge the fleet cancels down the usual way out.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -364,6 +364,27 @@ impl Linked {
         }
     }
 
+    /// `item` of the part named `part` as the robot's store committed it, zero when
+    /// never counted.
+    fn part_counter(&self, part: &str, item: &str) -> f64 {
+        use probe_recording::MaintenanceStore;
+
+        let store =
+            probe_maintenance_sqlite::SqliteStore::open(self.robot.data.join("robot.sqlite"))
+                .expect("the robot's store");
+        let stored = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(store.load_counters())
+            .expect("the counters");
+        stored
+            .counters
+            .parts
+            .iter()
+            .find(|p| p.part.name == part)
+            .and_then(|p| p.values.iter().find(|v| v.item == item))
+            .map_or(0.0, |v| v.value)
+    }
+
     /// The charges the robot's store holds, the newest first.
     fn charges(&self) -> Vec<probe_recording::ChargeRecord> {
         use probe_recording::MaintenanceStore;
@@ -615,6 +636,8 @@ fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_ful
         "{record:?}"
     );
     assert!(record.started_ms <= record.ended_ms, "{record:?}");
+    // The charge contactor closed for it, counted under the bank's name.
+    assert!(linked.part_counter("mc", "charge_closes") >= 1.0);
 }
 
 #[test]

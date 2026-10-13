@@ -16,13 +16,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use probe_recording::{ChargeEnd, ChargeRecord};
+use probe_recording::{ChargeEnd, ChargeRecord, PartKey};
 use probe_robot::RobotModeState;
 use probe_runtime::control_thread::DutySample;
 use probe_runtime::tally::{Charge, Tally};
 use tokio::sync::watch;
 
-use crate::counters::{CounterBook, items};
+use crate::counters::{CounterBook, items, part_items};
 
 /// What one sample reads.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +45,18 @@ pub struct Reading {
     /// The run's latest charge, and the BMS's latest frame stamp on the same clock.
     pub charge: Option<Charge>,
     pub last_frame_ms: Option<u64>,
+    /// The run's brake engagements and main and charge contactor closes so far.
+    pub brake_engagements: u64,
+    pub main_contactor_closes: u64,
+    pub charge_contactor_closes: u64,
+}
+
+/// The parts whose cycles a run counts, by the names they were attached under; `None`
+/// for one not fitted.
+#[derive(Debug, Clone, Default)]
+pub struct Parts {
+    pub brake: Option<PartKey>,
+    pub contactor: Option<PartKey>,
 }
 
 /// How the computer's time on is counted in a run.
@@ -72,6 +84,7 @@ pub struct Sampler {
     under_way: Option<(u64, ChargeRecord)>,
     /// The number of the last charge handed to the book ended.
     charges_ended: u64,
+    parts: Parts,
 }
 
 impl Sampler {
@@ -87,6 +100,7 @@ impl Sampler {
             host_up: first.host_up,
             under_way: None,
             charges_ended: 0,
+            parts: Parts::default(),
         };
         let start = Reading {
             odometer_m: 0.0,
@@ -99,6 +113,22 @@ impl Sampler {
         sampler.add_tally(&start, &first);
         sampler.note_charge(&first);
         sampler
+    }
+
+    /// Counts the cycles of `parts` under their keys from now on. Called before the
+    /// first sample, as it is the first reading whose cycles were already added.
+    #[must_use]
+    pub fn with_parts(mut self, parts: Parts) -> Self {
+        self.parts = parts;
+        let start = Reading {
+            brake_engagements: 0,
+            main_contactor_closes: 0,
+            charge_contactor_closes: 0,
+            ..self.last
+        };
+        let first = self.last;
+        self.add_cycles(&start, &first);
+        self
     }
 
     /// Adds what changed between the last reading and `now`.
@@ -196,6 +226,37 @@ impl Sampler {
             book.add(items::ESTOP_ENTRIES, estops as f64);
             book.add(items::CHARGES, charges as f64);
         }
+        self.add_cycles(before, now);
+    }
+
+    /// Adds the part cycles between `before` and `now` under their parts' keys.
+    fn add_cycles(&self, before: &Reading, now: &Reading) {
+        let book = &self.book;
+        let count = |part: &Option<PartKey>, item, before: u64, now: u64| {
+            if let Some(part) = part {
+                // Lossless: a run sees far fewer than 2^53.
+                #[allow(clippy::cast_precision_loss)]
+                book.add_part(part, item, now.saturating_sub(before) as f64);
+            }
+        };
+        count(
+            &self.parts.brake,
+            part_items::BRAKE_ENGAGEMENTS,
+            before.brake_engagements,
+            now.brake_engagements,
+        );
+        count(
+            &self.parts.contactor,
+            part_items::MAIN_CONTACTOR_CLOSES,
+            before.main_contactor_closes,
+            now.main_contactor_closes,
+        );
+        count(
+            &self.parts.contactor,
+            part_items::CHARGE_CONTACTOR_CLOSES,
+            before.charge_contactor_closes,
+            now.charge_contactor_closes,
+        );
     }
 }
 
@@ -246,6 +307,24 @@ impl Sources {
                 .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
             charge: self.tally.charge(),
             last_frame_ms: self.tally.last_frame_ms(),
+            brake_engagements: self.tally.brake_engagements().map_or(0, |(_, n)| n),
+            main_contactor_closes: self.tally.contactor_closes().map_or(0, |(_, n, _)| n),
+            charge_contactor_closes: self.tally.contactor_closes().map_or(0, |(_, _, n)| n),
+        }
+    }
+
+    /// The parts the process fitted, by the names it attached them under.
+    #[must_use]
+    pub fn parts(&self) -> Parts {
+        Parts {
+            brake: self
+                .tally
+                .brake_engagements()
+                .map(|(name, _)| PartKey::new(name, None)),
+            contactor: self
+                .tally
+                .contactor_closes()
+                .map(|(name, _, _)| PartKey::new(name, None)),
         }
     }
 }
@@ -271,6 +350,9 @@ mod tests {
             wall_ms: 1_000_000,
             charge: None,
             last_frame_ms: None,
+            brake_engagements: 0,
+            main_contactor_closes: 0,
+            charge_contactor_closes: 0,
         }
     }
 
@@ -518,5 +600,40 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].1.end, ChargeEnd::Stopped);
         assert_eq!(pending[0].1.ended_ms, 910_000);
+    }
+
+    /// A part's cycles go under its key, the ones before the first sample included; a
+    /// part not fitted counts nothing.
+    #[test]
+    fn part_cycles_count_under_the_part_from_the_first_reading() {
+        let book = Arc::new(CounterBook::default());
+        let t0 = Instant::now();
+        let mut first = reading(t0, 1);
+        first.brake_engagements = 2;
+        first.main_contactor_closes = 1;
+        let brake = PartKey::new("brakes", None);
+        let bank = PartKey::new("mc", None);
+        let mut sampler =
+            Sampler::new(Arc::clone(&book), first, PcTime::FromBase).with_parts(Parts {
+                brake: Some(brake.clone()),
+                contactor: Some(bank.clone()),
+            });
+        let mut next = first;
+        next.brake_engagements = 5;
+        next.charge_contactor_closes = 3;
+        sampler.sample(next);
+        sampler.sample(next);
+        let part = |key: &PartKey, item: crate::counters::CounterItem| book.part_value(key, item);
+        assert!(close(part(&brake, part_items::BRAKE_ENGAGEMENTS), 5.0));
+        assert!(close(part(&bank, part_items::MAIN_CONTACTOR_CLOSES), 1.0));
+        assert!(close(part(&bank, part_items::CHARGE_CONTACTOR_CLOSES), 3.0));
+
+        let alone = Arc::new(CounterBook::default());
+        let mut unfitted = Sampler::new(Arc::clone(&alone), first, PcTime::FromBase);
+        unfitted.sample(next);
+        assert!(close(
+            alone.part_value(&brake, part_items::BRAKE_ENGAGEMENTS),
+            0.0
+        ));
     }
 }
