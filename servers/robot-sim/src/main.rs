@@ -7,7 +7,7 @@
 //! plan, which is off, since a simulator shares an ordinary PC.
 //!
 //! ```text
-//! sim-serve [model.toml] --robots <N> [--seconds <S>]
+//! robot-sim-serve [model.toml] --robots <N> [--seconds <S>]
 //! ```
 //!
 //! Every robot is built from the one model and runs with no fleet link. The
@@ -27,9 +27,9 @@ use probe_runtime::realtime::RealtimeMode;
 /// The robot server's virtual model, used when no model is given.
 const DEFAULT_CONFIG: &str = include_str!("../../robot/models/virtual_default.toml");
 
-const USAGE: &str = "sim-serve [model.toml] --robots <N> [--seconds <S>]";
+const USAGE: &str = "robot-sim-serve [model.toml] --robots <N> [--seconds <S>]";
 
-/// What `sim-serve` was asked to run.
+/// What `robot-sim-serve` was asked to run.
 struct Args {
     model_path: Option<String>,
     robots: usize,
@@ -52,7 +52,7 @@ async fn main() {
     }
     drop(flush);
     if let Err(e) = result {
-        eprintln!("[sim-serve] fatal: {e}");
+        eprintln!("[robot-sim-serve] fatal: {e}");
         std::process::exit(1);
     }
 }
@@ -65,8 +65,9 @@ fn init_tracing() -> std::io::Result<log_queue::Flush> {
     tracing_subscriber::fmt()
         .with_writer(writer)
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,sim_serve=info")),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("warn,robot_sim_serve=info")
+            }),
         )
         .with_ansi(false)
         .init();

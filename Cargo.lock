@@ -3311,6 +3311,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-robot-sim-server"
+version = "0.1.0"
+dependencies = [
+ "probe-robot-server",
+ "probe-runtime",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "probe-router-astar"
 version = "0.1.0"
 dependencies = [
@@ -3354,18 +3366,6 @@ version = "0.1.0"
 dependencies = [
  "probe-fleet-interface",
  "probe-orchestration",
- "uuid",
-]
-
-[[package]]
-name = "probe-simulation-server"
-version = "0.1.0"
-dependencies = [
- "probe-robot-server",
- "probe-runtime",
- "tokio",
- "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 

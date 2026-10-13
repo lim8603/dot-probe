@@ -72,7 +72,7 @@ members = [
     # ADR-016 R1: servers/ = hexagon (probe-agent, the per-host delegate; ADR-046/047/048)
     "servers/agent",
     # ADR-016 R1: servers/ = hexagon (drive simulation server, many virtual robots; ADR-070)
-    "servers/simulation",
+    "servers/robot-sim",
 ]
 
 [workspace.package]
