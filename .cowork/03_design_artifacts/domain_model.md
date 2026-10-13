@@ -89,7 +89,7 @@ probe/                                     Workspace Root (ADR-016)
 | **Server** | `servers/solution` | 기준정보, 솔루션 라이프사이클, OTA, users/auth | Solution |
 | **Server** | `servers/fleet` | ports/plugins 조립 + Orchestration 도메인(Mission/Task DAG/Order — ADR-015 §8) + Fleet 고유 도메인(TrafficIncident, ResourceLease, EnergySchedule) | Fleet + Orchestration (구현) |
 | **Server** | `servers/robot` | 실로봇 바이너리 (probe-robot/runtime + factory 조립) | — (조립) |
-| **Server** | `servers/simulation` *(계획 — MS-006)* | 시뮬레이션 바이너리 (probe-robot + 가상 센서 조립) | — (조립) |
+| **Server** | `servers/robot-sim` *(TASK-210 · MS-006)* | 주행 시뮬레이션 바이너리 `robot-sim-serve` — 로봇 서버의 한 대 조립(`servers/robot` `assembly`)을 N 번 · 가상 장치 | — (조립) |
 | **Server** | `servers/agent` *(계획 — MS-008)* | 장치 등록, 헬스, OTA 실행 | Agent |
 | **Server** | `servers/host-sim` *(계획 — MS-008)* | Order 패턴 생성 | HostSim |
 | **Client** | `client` | React + TS + WASM, 4개 뷰 통합 | — (소비자) |
@@ -123,7 +123,7 @@ probe/                                     Workspace Root (ADR-016)
      servers/robot  ─→ core/probe-runtime(factory·ModelConfig) + ports/* + plugins/strategies·devices
      servers/fleet  ─→ ports/probe-{orchestration, fleet-interface, charger, event-stream}
                         + plugins 주입 (Box<dyn> 생성자 주입 — Scheduler/Planner/Traffic)
-     servers/simulation (계획) ─→ core/probe-robot + 가상 디바이스 (ADR-017)
+     servers/robot-sim ─→ servers/robot(assembly) + 가상 디바이스 (ADR-017 · ADR-070 Am.4 · Am.5)
 
    client/src/wasm/ (계획) ─→ probe-world, probe-event (WASM target)
 ```
@@ -135,7 +135,7 @@ probe/                                     Workspace Root (ADR-016)
 | 서버 | 조립 대상 | 자체 로직 |
 |------|----------|----------|
 | `servers/robot` | probe-robot/runtime + ports/* + plugins(strategies·devices) — factory 조립 | 실로봇 하드웨어 초기화, 센서 연결 |
-| `servers/simulation` *(계획 — MS-006)* | probe-robot + 가상 디바이스 (ADR-017; 현재 in-process sim = probe-fleet-interface-stub) | 가상 로봇 N개 인스턴스, Fidelity 모델 |
+| `servers/robot-sim` *(TASK-210 · MS-006)* | 로봇 서버의 한 대 조립(`servers/robot` `assembly`) + 가상 디바이스 (ADR-017 · ADR-070 Am.4 · Am.5) | 가상 로봇 N개 인스턴스(명단), Fidelity 모델 |
 
 **자체 BC + 조립 서버** — core 크레이트를 조립하면서 고유 도메인도 소유한다.
 
