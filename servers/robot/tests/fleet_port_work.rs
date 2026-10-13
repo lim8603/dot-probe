@@ -4,7 +4,8 @@
 //! payload where its load sensor reads it, refuses a cancel while a handshake
 //! runs, and reports a failed handshake with where it failed. Fitted with a
 //! virtual contactor bank too, it charges at a simulated charger until its
-//! battery is full, and winds a charge the fleet cancels down the usual way out.
+//! battery is full, records the charge in its data directory, and winds a charge
+//! the fleet cancels down the usual way out.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]` functions but
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -332,6 +333,50 @@ impl Linked {
         assert!(ack.accepted);
     }
 
+    /// Asks the robot to stop down the lower axis, as the agent does, and waits for it
+    /// to end its own sequence, its last commit included.
+    fn stop(&mut self) {
+        use probe_proto::managedsw as pb;
+        use probe_proto::managedsw::managed_software_service_client::ManagedSoftwareServiceClient;
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let ack = runtime.block_on(async {
+            let mut client =
+                ManagedSoftwareServiceClient::connect(format!("http://127.0.0.1:{}", self.peer))
+                    .await
+                    .expect("the lower axis");
+            client
+                .request_stop(pb::StopRequest {
+                    request_id: "s".to_owned(),
+                    package_name: "probe-robot".to_owned(),
+                    intent: pb::Intent::Update as i32,
+                    grace_secs: 15,
+                })
+                .await
+                .expect("stop asked")
+                .into_inner()
+        });
+        assert!(ack.accepted);
+        let asked = Instant::now();
+        while self.robot.child.try_wait().expect("child").is_none() {
+            assert!(asked.elapsed() < Duration::from_secs(15), "still running");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// The charges the robot's store holds, the newest first.
+    fn charges(&self) -> Vec<probe_recording::ChargeRecord> {
+        use probe_recording::MaintenanceStore;
+
+        let store =
+            probe_maintenance_sqlite::SqliteStore::open(self.robot.data.join("robot.sqlite"))
+                .expect("the robot's store");
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(store.charges(10))
+            .expect("the charges")
+    }
+
     fn await_state(
         &mut self,
         what: &str,
@@ -557,6 +602,19 @@ fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_ful
         "back at the contact node: {}",
         charged.x
     );
+
+    // Stopped within the minute a charge may still go on, it is saved under way.
+    linked.stop();
+    let recorded = linked.charges();
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    let record = &recorded[0];
+    assert_eq!(record.end, probe_recording::ChargeEnd::UnderWay);
+    assert!(record.charge_ah > 0.0 && record.flow_s > 0.0, "{record:?}");
+    assert!(
+        record.start_soc < 0.95 && record.end_soc > 0.99,
+        "{record:?}"
+    );
+    assert!(record.started_ms <= record.ended_ms, "{record:?}");
 }
 
 #[test]

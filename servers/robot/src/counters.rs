@@ -7,13 +7,16 @@
 //! when it starts, about once a minute while anything changed, and once more when
 //! stopped — after the robot process has shut down, so the counting threads have
 //! stopped. What a power cut loses is what was counted since the last commit; only
-//! committed values are ever reported. See ADR-091.
+//! committed values are ever reported. The charges the sampler records wait in the
+//! book too and are saved with each commit, a charge under way over its own row
+//! until it ends. See ADR-091.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use probe_recording::{
-    CounterSnapshot, CounterValue, MaintenanceStore, PartCounters, PartKey, StoredCounters,
+    ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError, MaintenanceStore, PartCounters,
+    PartKey, StoredCounters,
 };
 
 /// A counter: its stable name, unit and what produces it.
@@ -139,6 +142,26 @@ pub const COMMIT_INTERVAL: Duration = Duration::from_mins(1);
 /// How often the writer samples what the run counted into the book.
 pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How many ended charges the store keeps, the newest: some 2 MB, years of charges
+/// even at twenty a day, the span a battery's own life is analysed over.
+pub const CHARGES_KEPT: usize = 20_000;
+
+/// Charges waiting to be saved, each by its number in this run.
+#[derive(Debug, Default)]
+struct ChargeLog {
+    ended: Vec<(u64, ChargeRecord)>,
+    under_way: Option<(u64, ChargeRecord)>,
+    /// The row the charge under way was saved as.
+    row: Option<(u64, u64)>,
+}
+
+impl ChargeLog {
+    /// The row charge `number` was saved as, if it was.
+    fn row_of(&self, number: u64) -> Option<u64> {
+        self.row.filter(|(n, _)| *n == number).map(|(_, row)| row)
+    }
+}
+
 #[derive(Debug, Default)]
 struct Book {
     robot: Vec<CounterValue>,
@@ -150,6 +173,7 @@ struct Book {
 #[derive(Debug, Default)]
 pub struct CounterBook {
     book: Mutex<Book>,
+    charges: Mutex<ChargeLog>,
     /// Nothing from the store had been reported when this run began.
     began_unreported: bool,
 }
@@ -165,6 +189,7 @@ impl CounterBook {
                 parts: stored.counters.parts,
                 changed: false,
             }),
+            charges: Mutex::default(),
             began_unreported,
         }
     }
@@ -237,6 +262,34 @@ impl CounterBook {
     /// single add.
     fn lock(&self) -> std::sync::MutexGuard<'_, Book> {
         self.book.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Charge `number` of this run, under way, as it stands: saved with the next
+    /// commit over what it saved before.
+    pub fn charge_under_way(&self, number: u64, record: ChargeRecord) {
+        self.charge_log().under_way = Some((number, record));
+    }
+
+    /// Charge `number` of this run ended as `record`: saved with the next commit, over
+    /// its row if it was saved under way.
+    pub fn charge_ended(&self, number: u64, record: ChargeRecord) {
+        let mut log = self.charge_log();
+        if log.under_way.as_ref().is_some_and(|(n, _)| *n == number) {
+            log.under_way = None;
+        }
+        log.ended.push((number, record));
+    }
+
+    /// The charges waiting to be saved: the ended ones, oldest first, then the one
+    /// under way.
+    #[cfg(test)]
+    pub(crate) fn pending_charges(&self) -> Vec<(u64, ChargeRecord)> {
+        let log = self.charge_log();
+        log.ended.iter().chain(&log.under_way).cloned().collect()
+    }
+
+    fn charge_log(&self) -> std::sync::MutexGuard<'_, ChargeLog> {
+        self.charges.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -327,9 +380,67 @@ pub fn spawn(
     }
 }
 
+/// Commits the book if it changed and saves the charges waiting: `None` when there was
+/// nothing to write, else whether it all succeeded.
+async fn commit(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool> {
+    let counters = commit_counters(store, book).await;
+    let charges = save_charges(store, book).await;
+    match (counters, charges) {
+        (None, None) => None,
+        (counters, charges) => Some(counters.unwrap_or(true) && charges.unwrap_or(true)),
+    }
+}
+
+/// Saves the charges waiting in the book, one at a time and oldest first, each kept
+/// waiting until it is saved: `None` when none waited or the store keeps no charges,
+/// else whether every one was saved.
+async fn save_charges(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool> {
+    let mut saved = None;
+    loop {
+        let next = {
+            let log = book.charge_log();
+            log.ended
+                .first()
+                .map(|(number, record)| (*number, record.clone(), false))
+                .or_else(|| {
+                    log.under_way
+                        .clone()
+                        .map(|(number, record)| (number, record, true))
+                })
+        };
+        let Some((number, record, under_way)) = next else {
+            return saved;
+        };
+        let row = book.charge_log().row_of(number);
+        match store.save_charge(row, &record, CHARGES_KEPT).await {
+            Ok(row) => {
+                let mut log = book.charge_log();
+                if under_way {
+                    log.row = Some((number, row));
+                    log.under_way = None;
+                } else {
+                    log.ended.remove(0);
+                    if log.row.is_some_and(|(n, _)| n == number) {
+                        log.row = None;
+                    }
+                }
+            }
+            Err(MaintenanceError::Unsupported) => {
+                *book.charge_log() = ChargeLog::default();
+                return None;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "lifetime counters: saving a charge failed; the next commit tries again");
+                return Some(false);
+            }
+        }
+        saved = Some(true);
+    }
+}
+
 /// Commits the book if it changed: `None` when there was nothing to commit, else
 /// whether the commit succeeded.
-async fn commit(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool> {
+async fn commit_counters(store: &dyn MaintenanceStore, book: &CounterBook) -> Option<bool> {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -466,5 +577,35 @@ mod tests {
         assert!(book.take_changed(0).is_some());
         book.add(items::OS_BOOTS, 1.0);
         assert_eq!(commit(&MemoryStore::new(), &book).await, Some(true));
+    }
+
+    /// A charge under way is saved over its row each commit, and its end over the same
+    /// row: the store holds one record of it.
+    #[tokio::test]
+    async fn a_charge_is_saved_under_way_then_ended_over_one_row() {
+        use probe_recording::{ChargeEnd, ChargeRecord};
+
+        let store = MemoryStore::new();
+        let book = CounterBook::default();
+        assert_eq!(commit(&store, &book).await, None, "nothing to write");
+        book.charge_under_way(1, ChargeRecord::new(0, 10, ChargeEnd::UnderWay));
+        assert_eq!(commit(&store, &book).await, Some(true));
+        book.charge_under_way(1, ChargeRecord::new(0, 20, ChargeEnd::UnderWay));
+        assert_eq!(commit(&store, &book).await, Some(true));
+        book.charge_ended(1, ChargeRecord::new(0, 30, ChargeEnd::Stopped));
+        book.charge_under_way(2, ChargeRecord::new(100, 110, ChargeEnd::UnderWay));
+        assert_eq!(commit(&store, &book).await, Some(true));
+        let saved: Vec<(u64, ChargeEnd)> = store
+            .charges(10)
+            .await
+            .unwrap()
+            .iter()
+            .map(|c| (c.ended_ms, c.end))
+            .collect();
+        assert_eq!(
+            saved,
+            [(110, ChargeEnd::UnderWay), (30, ChargeEnd::Stopped)]
+        );
+        assert!(book.pending_charges().is_empty());
     }
 }

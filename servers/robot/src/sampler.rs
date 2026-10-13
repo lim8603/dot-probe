@@ -5,14 +5,21 @@
 //! before; the first adds what the run tallied before it. Time is measured on
 //! monotonic clocks only, the process's and the host's, so setting the wall clock
 //! neither adds nor takes away time. A span between two samples counts toward the
-//! mode and the task the second one sees. See ADR-091.
+//! mode and the task the second one sees.
+//!
+//! It also records each charge: the BMS's device thread publishes the latest one,
+//! and the sampler hands it to the book under way, then ended once a longer stop
+//! than the charge count allows has passed or the next has begun — the next begins
+//! a minute after the last flow at the earliest, so a sample a second apart always
+//! sees a charge's last reading. See ADR-091.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use probe_recording::{ChargeEnd, ChargeRecord};
 use probe_robot::RobotModeState;
 use probe_runtime::control_thread::DutySample;
-use probe_runtime::tally::Tally;
+use probe_runtime::tally::{Charge, Tally};
 use tokio::sync::watch;
 
 use crate::counters::{CounterBook, items};
@@ -33,6 +40,11 @@ pub struct Reading {
     pub charge_s: f64,
     pub charge_ah: f64,
     pub charges: u64,
+    /// The wall clock, in ms since the Unix epoch: a charge's record dates by it.
+    pub wall_ms: u64,
+    /// The run's latest charge, and the BMS's latest frame stamp on the same clock.
+    pub charge: Option<Charge>,
+    pub last_frame_ms: Option<u64>,
 }
 
 /// How the computer's time on is counted in a run.
@@ -56,6 +68,10 @@ pub struct Sampler {
     pc: PcTime,
     /// The host's time since boot last read, through samples that could not read it.
     host_up: Option<Duration>,
+    /// The charge last handed to the book under way, by its number.
+    under_way: Option<(u64, ChargeRecord)>,
+    /// The number of the last charge handed to the book ended.
+    charges_ended: u64,
 }
 
 impl Sampler {
@@ -64,11 +80,13 @@ impl Sampler {
     /// with the process.
     #[must_use]
     pub fn new(book: Arc<CounterBook>, first: Reading, pc: PcTime) -> Self {
-        let sampler = Self {
+        let mut sampler = Self {
             book,
             last: first,
             pc,
             host_up: first.host_up,
+            under_way: None,
+            charges_ended: 0,
         };
         let start = Reading {
             odometer_m: 0.0,
@@ -79,6 +97,7 @@ impl Sampler {
             ..first
         };
         sampler.add_tally(&start, &first);
+        sampler.note_charge(&first);
         sampler
     }
 
@@ -98,7 +117,48 @@ impl Sampler {
         }
         let last = self.last;
         self.add_tally(&last, &now);
+        self.note_charge(&now);
         self.last = now;
+    }
+
+    /// Hands the run's latest charge to the book: ended when the current has not
+    /// flowed for longer than one charge allows, else under way; a newer charge ends
+    /// the one before it as last handed over.
+    fn note_charge(&mut self, now: &Reading) {
+        let (Some(charge), Some(frame_ms)) = (now.charge, now.last_frame_ms) else {
+            return;
+        };
+        if charge.number <= self.charges_ended {
+            return;
+        }
+        if let Some((number, record)) = self.under_way.take_if(|(n, _)| *n != charge.number) {
+            self.end_charge(number, record);
+        }
+        let missed = charge.number - self.charges_ended - 1;
+        if missed > 0 {
+            tracing::warn!(
+                missed,
+                "lifetime counters: charges ended unrecorded, the sampler stalled past them"
+            );
+        }
+        let mut record = record_of(&charge, now.wall_ms, frame_ms);
+        if let Some((_, before)) = &self.under_way {
+            // Dated once: the wall clock reading later would move it.
+            record.started_ms = before.started_ms;
+        }
+        if charge.ended_by(frame_ms) {
+            self.under_way = None;
+            self.end_charge(charge.number, record);
+        } else {
+            self.book.charge_under_way(charge.number, record.clone());
+            self.under_way = Some((charge.number, record));
+        }
+    }
+
+    fn end_charge(&mut self, number: u64, mut record: ChargeRecord) {
+        record.end = ChargeEnd::Stopped;
+        self.book.charge_ended(number, record);
+        self.charges_ended = number;
     }
 
     fn add_pc(&mut self, up: Duration) {
@@ -139,6 +199,28 @@ impl Sampler {
     }
 }
 
+/// The record of `charge` under way, dated on the wall clock at `wall_ms` when the BMS's
+/// latest frame was stamped `frame_ms`.
+fn record_of(charge: &Charge, wall_ms: u64, frame_ms: u64) -> ChargeRecord {
+    let wall = |stamp_ms: u64| wall_ms.saturating_sub(frame_ms.saturating_sub(stamp_ms));
+    let mut record = ChargeRecord::new(
+        wall(charge.start_ms),
+        wall(charge.last_flow_ms),
+        ChargeEnd::UnderWay,
+    );
+    // Exact below 2^53: no charge lasts near that many ms, nor takes that many mA·ms.
+    #[allow(clippy::cast_precision_loss)]
+    {
+        record.flow_s = charge.flow_ms as f64 / 1e3;
+        record.span_s = charge.last_flow_ms.saturating_sub(charge.start_ms) as f64 / 1e3;
+        record.charge_ah = charge.charge_mams as f64 / 3.6e9;
+    }
+    record.start_soc = f64::from(charge.start_soc);
+    record.end_soc = f64::from(charge.end_soc);
+    record.max_cell_temp_c = charge.max_cell_temp_c.map(f64::from);
+    record
+}
+
 /// Reads the live sources a robot process gives.
 #[derive(Clone)]
 pub struct Sources {
@@ -159,6 +241,11 @@ impl Sources {
             charge_s: self.tally.charge_s(),
             charge_ah: self.tally.charge_ah(),
             charges: self.tally.charges(),
+            wall_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+            charge: self.tally.charge(),
+            last_frame_ms: self.tally.last_frame_ms(),
         }
     }
 }
@@ -181,6 +268,9 @@ mod tests {
             charge_s: 0.0,
             charge_ah: 0.0,
             charges: 0,
+            wall_ms: 1_000_000,
+            charge: None,
+            last_frame_ms: None,
         }
     }
 
@@ -341,5 +431,92 @@ mod tests {
         let mut next = Sampler::new(Arc::clone(&book), reading(t1, 800), PcTime::FromBase);
         next.sample(reading(t1 + Duration::from_secs(1), 801));
         assert!(close(book.value(items::PC_ON_S), 1_801.0));
+    }
+
+    /// Charge `number` of the run, begun at BMS stamp `start_ms` and last flowing at
+    /// `last_flow_ms`.
+    fn charge(number: u64, start_ms: u64, last_flow_ms: u64) -> Charge {
+        Charge {
+            number,
+            start_ms,
+            last_flow_ms,
+            flow_ms: last_flow_ms - start_ms,
+            charge_mams: 3_600_000_000,
+            start_soc: 0.25,
+            end_soc: 0.75,
+            max_cell_temp_c: Some(33.0),
+        }
+    }
+
+    /// A reading at `wall_ms` whose BMS frame was stamped `frame_ms`, seeing `charge`.
+    fn seeing(wall_ms: u64, frame_ms: u64, charge: Charge) -> Reading {
+        Reading {
+            wall_ms,
+            charge: Some(charge),
+            last_frame_ms: Some(frame_ms),
+            ..reading(Instant::now(), 1)
+        }
+    }
+
+    #[test]
+    fn a_charge_is_under_way_until_a_long_stop_ends_it_and_is_recorded_once() {
+        let book = Arc::new(CounterBook::default());
+        let mut sampler = Sampler::new(
+            Arc::clone(&book),
+            seeing(1_000_000, 10_000, charge(1, 0, 10_000)),
+            PcTime::FromBase,
+        );
+        let pending = book.pending_charges();
+        assert_eq!(pending.len(), 1);
+        let (number, under_way) = &pending[0];
+        assert_eq!(*number, 1);
+        assert_eq!(
+            (under_way.started_ms, under_way.ended_ms, under_way.end),
+            (990_000, 1_000_000, ChargeEnd::UnderWay)
+        );
+        assert!((under_way.charge_ah - 1.0).abs() < 1e-9);
+        assert!((under_way.span_s - 10.0).abs() < 1e-9);
+        assert_eq!(under_way.max_cell_temp_c, Some(33.0));
+
+        // The current stopped at 10 s; a minute on it is still one charge.
+        sampler.sample(seeing(1_060_000, 70_000, charge(1, 0, 10_000)));
+        assert_eq!(book.pending_charges()[0].1.end, ChargeEnd::UnderWay);
+        sampler.sample(seeing(1_060_001, 70_001, charge(1, 0, 10_000)));
+        let pending = book.pending_charges();
+        assert_eq!(pending.len(), 1, "the ended one, no longer under way");
+        assert_eq!(pending[0].1.end, ChargeEnd::Stopped);
+        assert_eq!(pending[0].1.started_ms, 990_000, "dated once");
+        sampler.sample(seeing(1_061_000, 71_000, charge(1, 0, 10_000)));
+        assert_eq!(book.pending_charges().len(), 1, "recorded once");
+    }
+
+    #[test]
+    fn a_new_charge_ends_the_one_before_it_as_last_seen() {
+        let book = Arc::new(CounterBook::default());
+        let mut sampler = Sampler::new(
+            Arc::clone(&book),
+            seeing(1_000_000, 10_000, charge(1, 0, 10_000)),
+            PcTime::FromBase,
+        );
+        // The next charge begins in the very frame that ends the first.
+        sampler.sample(seeing(1_080_000, 80_000, charge(2, 80_000, 80_000)));
+        let pending = book.pending_charges();
+        let ends: Vec<(u64, ChargeEnd)> = pending.iter().map(|(n, r)| (*n, r.end)).collect();
+        assert_eq!(ends, [(1, ChargeEnd::Stopped), (2, ChargeEnd::UnderWay)]);
+        assert_eq!(pending[0].1.ended_ms, 1_000_000);
+    }
+
+    #[test]
+    fn a_charge_first_seen_ended_is_recorded_ended() {
+        let book = Arc::new(CounterBook::default());
+        let _sampler = Sampler::new(
+            Arc::clone(&book),
+            seeing(1_000_000, 100_000, charge(1, 0, 10_000)),
+            PcTime::FromBase,
+        );
+        let pending = book.pending_charges();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].1.end, ChargeEnd::Stopped);
+        assert_eq!(pending[0].1.ended_ms, 910_000);
     }
 }
