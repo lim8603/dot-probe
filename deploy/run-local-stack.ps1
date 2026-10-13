@@ -46,26 +46,25 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -ResetLedger
 #
-# Conduit MQTT robot mode (ADR-053): -Conduit swaps order-sim for an
-# out-of-process `conduit-robot` that reaches the Fleet only through the Fleet's
-# embedded MQTT broker. The Fleet embeds the broker (CONDUIT_MQTT_LISTEN), runs
-# 0 stub robots, and tasks the conduit robot from DEMO_PATROL. The broker runs
+# Conduit MQTT robot mode (ADR-053): -Conduit swaps order-sim for the drive
+# simulator `robot-sim-serve` running two virtual robots — each the robot server's
+# own robot on virtual devices (ADR-070) — that reach the Fleet only through the
+# Fleet's embedded MQTT broker. The Fleet embeds the broker (CONDUIT_MQTT_LISTEN),
+# runs 0 stub robots, and tasks the robots from DEMO_PATROL. The broker runs
 # **mTLS** by default (the broker requires client certs; the fleet's adapter and
-# the robot each present one) — add -Plaintext for the cert-free loop. -Alarm
-# additionally raises a latched E-stop standing alarm that reaches the console
-# alarm tab.
+# each robot present one) — add -Plaintext for the cert-free loop. The robots'
+# model is deploy/robot-sim/dev-amr.toml; the roster the script writes beside the
+# logs says where each starts.
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext
-#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm
 #
 # An equipment port end to end (ADR-085): -NoPatrol keeps DEMO_PATROL off the
-# robot, -RobotDriveMs lets the robot finish a task with no handshake (a drive)
-# after that many ms, and -RobotEquipment picks how the simulated equipment at a
-# port behaves (normal, stall:N, error:N, silent). deploy/seed-protocol-port.ps1
-# then prepares, promotes and starts the solution with the port.
+# robots, and -RobotEquipment picks how the simulated equipment at a port behaves
+# (normal, stall:N, error:N, silent). deploy/seed-protocol-port.ps1 then prepares,
+# promotes and starts the solution with the port.
 #
-#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotDriveMs 3000
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotEquipment error:4
 #
 # NOTE on ports (ADR-057): every listener this stack binds now
 # sits below every OS's dynamic/ephemeral range — Linux 32768-60999, Windows/macOS
@@ -82,11 +81,9 @@ param(
     [switch]$Stop,        # kill a stack started by a previous run and exit
     [switch]$RestartFleet, # recovery drill: kill only the Fleet mid-flight and restart it against the same order ledger (Solution + order-sim stay up)
     [switch]$ResetLedger, # full start only: empty the local dev order ledger (probe_fleet on probe-timescale) instead of restoring the previous run's orders
-    [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + out-of-process robot, no order-sim
-    [switch]$Alarm,       # (with -Conduit) raise a latched E-stop standing alarm on the robot
-    [switch]$NoPatrol,    # (with -Conduit) no DEMO_PATROL: the robot waits for orders
-    [int]$RobotDriveMs = 0,      # (with -Conduit) CONDUIT_ROBOT_DRIVE_MS: finish a task with no handshake after this many ms (0 = never)
-    [string]$RobotEquipment = "", # (with -Conduit) CONDUIT_ROBOT_EQUIPMENT: normal | stall:N | error:N | silent
+    [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + the drive simulator's two robots, no order-sim
+    [switch]$NoPatrol,    # (with -Conduit) no DEMO_PATROL: the robots wait for orders
+    [string]$RobotEquipment = "", # (with -Conduit) the simulated equipment at every port: normal | stall:N | error:N | silent
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -95,24 +92,23 @@ param(
 $ErrorActionPreference = "Stop"
 
 # -Conduit runs mTLS by default (ADR-053): the embedded broker requires a client
-# cert, and keeps each robot to the topics of the robot its cert names. The
-# conduit-robot presents its own cert; the fleet reaches its broker in-process and
+# cert, and keeps each robot to the topics of the robot its cert names. Each
+# virtual robot presents its own cert; the fleet reaches its broker in-process and
 # presents none. Pass -Conduit -Plaintext for the cert-free dev loop.
-if ($Alarm -and -not $Conduit) { Write-Host "-Alarm has no effect without -Conduit" -ForegroundColor Yellow }
-if (($NoPatrol -or $RobotDriveMs -gt 0 -or $RobotEquipment) -and -not $Conduit) {
-    Write-Host "-NoPatrol, -RobotDriveMs and -RobotEquipment have no effect without -Conduit" -ForegroundColor Yellow
+if (($NoPatrol -or $RobotEquipment) -and -not $Conduit) {
+    Write-Host "-NoPatrol and -RobotEquipment have no effect without -Conduit" -ForegroundColor Yellow
 }
 if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
 
-# A fixed demo conduit robot: a stable id lets the fleet name it in
-# CONDUIT_MQTT_ROBOTS and the crib reference it. Start pose matches a world node
-# (see deploy/README.md) so the robot's first route plans.
-$conduitRobotId = "11111111-1111-1111-1111-111111111111"
-# The robot's own certificate, as `probe-cert-issue --robot` names it: the id
-# without hyphens.
-$conduitRobotCert = "robot-" + $conduitRobotId.Replace("-", "")
-$conduitStartX  = "14"
-$conduitStartY  = "30"
+# The two virtual robots: stable ids let the fleet name them in
+# CONDUIT_MQTT_ROBOTS and the crib reference them. Each starts on a world node
+# (see deploy/README.md) so its first route plans. A robot's own certificate is
+# named as `probe-cert-issue --robot` names it: the id without hyphens.
+$simRobots = @(
+    @{ Id = "11111111-1111-1111-1111-111111111111"; X = 14; Y = 30 },  # N-WH-N
+    @{ Id = "22222222-2222-2222-2222-222222222222"; X = 14; Y = 10 }   # N-WH-S
+)
+foreach ($r in $simRobots) { $r.Cert = "robot-" + $r.Id.Replace("-", "") }
 $repo = Split-Path -Parent $PSScriptRoot
 # The Fleet's order ledger (ADR-077): the dev database on the compose
 # probe-timescale service. -ResetLedger acts on this database and no other.
@@ -207,8 +203,8 @@ if (-not $NoBuild -and -not $RestartFleet) {
     & cargo build -p probe-order-sim-server --features $simFeat --bin order-sim-serve
     if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (order-sim) failed" }
     if ($Conduit) {
-        & cargo build -p probe-fleet-interface-conduit --bin conduit-robot
-        if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (conduit-robot) failed" }
+        & cargo build -p probe-robot-sim-server --bin robot-sim-serve
+        if ($LASTEXITCODE -ne 0) { Pop-Location; Die "cargo build (robot-sim-serve) failed" }
     }
     Pop-Location
 }
@@ -230,9 +226,11 @@ if (-not $Plaintext) {
         }
     }
     if ($Conduit) {
-        foreach ($f in @("$conduitRobotCert.crt","$conduitRobotCert.key")) {
-            if (-not (Test-Path (Join-Path $certs $f))) {
-                Die "missing deploy/certs/$f — the broker takes a robot only with its own cert. Issue it under the existing CA: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot $conduitRobotId"
+        foreach ($r in $simRobots) {
+            foreach ($f in @("$($r.Cert).crt","$($r.Cert).key")) {
+                if (-not (Test-Path (Join-Path $certs $f))) {
+                    Die "missing deploy/certs/$f — the broker takes a robot only with its own cert. Issue it under the existing CA: cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot $($r.Id)"
+                }
             }
         }
     }
@@ -240,10 +238,12 @@ if (-not $Plaintext) {
 
 # --- launch helper ----------------------------------------------------------
 $launched = @()
-function Launch($label, $exe, $envMap, $log) {
+function Launch($label, $exe, $envMap, $log, $argList = @()) {
     foreach ($k in $envMap.Keys) { Set-Item -Path ("Env:{0}" -f $k) -Value $envMap[$k] }
-    $p = Start-Process -FilePath $exe -PassThru -NoNewWindow `
-        -RedirectStandardOutput $log -RedirectStandardError ($log -replace "\.log$", ".err.log")
+    $start = @{ FilePath = $exe; PassThru = $true; NoNewWindow = $true
+        RedirectStandardOutput = $log; RedirectStandardError = ($log -replace "\.log$", ".err.log") }
+    if ($argList.Count -gt 0) { $start.ArgumentList = $argList }
+    $p = Start-Process @start
     foreach ($k in $envMap.Keys) { Remove-Item -Path ("Env:{0}" -f $k) -ErrorAction SilentlyContinue }
     $script:launched += ,("{0} {1}" -f $p.Id, $label)
     Ok ("started {0} (pid {1}) → {2}" -f $label, $p.Id, $log)
@@ -297,12 +297,12 @@ function Get-FleetEnv {
         # 0 stub robots so the real conduit robot is the whole fleet rather than
         # competing with simulated ones for the DEMO_PATROL missions.
         $e["CONDUIT_MQTT_LISTEN"] = "127.0.0.1:1883"
-        $e["CONDUIT_MQTT_ROBOTS"] = $conduitRobotId
+        $e["CONDUIT_MQTT_ROBOTS"] = ($simRobots | ForEach-Object { $_.Id }) -join ","
         # The listener robots fetch their layout bundle from (ADR-087); the
         # handover names https://127.0.0.1:8443/files/v1/layout/<hash>.
         $e["CONDUIT_FILES_LISTEN"] = "127.0.0.1:8443"
         $e["FLEET_STUB_ROBOTS"]   = "0"
-        # The robot waits for orders instead of patrolling, so an order reaches it.
+        # The robots wait for orders instead of patrolling, so an order reaches them.
         if ($NoPatrol) { $e.Remove("DEMO_PATROL") }
     }
     return $e
@@ -319,10 +319,10 @@ if ($RestartFleet) {
     $lines = Get-Content $pidFile
     # A conduit stack embeds the broker in the fleet (ADR-053), so a restart must
     # keep -Conduit on — otherwise Get-FleetEnv omits the broker env, the fleet
-    # relaunches broker-less, and the still-running conduit-robot has nothing to
+    # relaunches broker-less, and the still-running robots have nothing to
     # reconnect to. Detect the
     # conduit stack from stack.pids so `-RestartFleet` alone suffices.
-    if (-not $Conduit -and ($lines | Where-Object { $_ -match "\bconduit-robot$" })) {
+    if (-not $Conduit -and ($lines | Where-Object { $_ -match "\brobot-sim$" })) {
         $Conduit = $true
         Info "detected conduit stack in $pidFile — relaunching the fleet with its embedded broker"
     }
@@ -404,34 +404,34 @@ Launch "fleet" (Join-Path $repo "target\debug\fleet-serve.exe") (Get-FleetEnv) (
 # --- 3) third process: conduit robot (conduit mode) or order-sim -------------
 Start-Sleep -Seconds 3
 if ($Conduit) {
-    # An out-of-process conduit robot that reaches the fleet only through the
-    # embedded broker (ADR-053). It re-dials the broker persistently,
-    # so a `-Stop` + restart of the fleet alone lets it rejoin and be tasked
-    # again. The minimal robot acks accept and reports executing_task; it does
-    # not drive tasks to completion (which is why conduit mode does not run
-    # order-sim — those orders would never come back). -Alarm raises a latched
-    # E-stop standing alarm that reaches the console alarm tab.
-    $robotEnv = @{
-        CONDUIT_ROBOT_ID      = $conduitRobotId
-        CONDUIT_BROKER_HOST   = "127.0.0.1"
-        CONDUIT_BROKER_PORT   = "1883"
-        CONDUIT_ROBOT_START_X = $conduitStartX
-        CONDUIT_ROBOT_START_Y = $conduitStartY
+    # The drive simulator runs both virtual robots in one process (ADR-070), each
+    # the robot server's robot on virtual devices, reaching the fleet only through
+    # the embedded broker (ADR-053). A robot re-dials the broker persistently, so a
+    # `-Stop` + restart of the fleet alone lets it rejoin and be tasked again. The
+    # roster says where each starts and, under mTLS, which certificate it presents:
+    # the shared client.crt names no robot and is refused. Each robot keeps its
+    # lifetime counters in its own folder under robot-sim-data.
+    $model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"
+    if ($RobotEquipment) {
+        # The equipment's behaviour is the PIO module's `scenario` in the model.
+        $text = (Get-Content $model -Raw) -replace 'scenario = "normal"', "scenario = `"$RobotEquipment`""
+        $model = Join-Path $runtime "robot-sim-model.toml"
+        Set-Content -Path $model -Value $text -Encoding ascii
     }
-    # mTLS: the robot presents its own cert to the broker — the shared client.crt
-    # names no robot and is refused. Nothing under -Plaintext, so the robot speaks
-    # plaintext then.
-    if (-not $Plaintext) {
-        $robotEnv += @{
-            PROBE_TLS_CA          = "$certs\ca.crt"
-            PROBE_TLS_CLIENT_CERT = "$certs\$conduitRobotCert.crt"
-            PROBE_TLS_CLIENT_KEY  = "$certs\$conduitRobotCert.key"
+    $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
+    if (-not $Plaintext) { $roster += "ca = '$certs\ca.crt'" }
+    foreach ($r in $simRobots) {
+        $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = '$model'",
+            "start = { x = $($r.X).0, y = $($r.Y).0 }")
+        if (-not $Plaintext) {
+            $roster += @("cert = '$certs\$($r.Cert).crt'", "key = '$certs\$($r.Cert).key'")
         }
     }
-    if ($Alarm) { $robotEnv["CONDUIT_ROBOT_ALARM"] = "estop_activated|Emergency|E-stop latched|Manual" }
-    if ($RobotDriveMs -gt 0) { $robotEnv["CONDUIT_ROBOT_DRIVE_MS"] = "$RobotDriveMs" }
-    if ($RobotEquipment) { $robotEnv["CONDUIT_ROBOT_EQUIPMENT"] = $RobotEquipment }
-    Launch "conduit-robot" (Join-Path $repo "target\debug\conduit-robot.exe") $robotEnv (Join-Path $runtime "conduit-robot.log") | Out-Null
+    $rosterFile = Join-Path $runtime "robot-sim-roster.toml"
+    Set-Content -Path $rosterFile -Value $roster -Encoding ascii
+    # The robots' own lines (tasks taken, done and failed) are at info.
+    Launch "robot-sim" (Join-Path $repo "target\debug\robot-sim-serve.exe") @{ RUST_LOG = "info" } `
+        (Join-Path $runtime "robot-sim.log") @("--roster", $rosterFile) | Out-Null
 } else {
     # order-sim binds its own defaults (21071/21081/21091, all below the ephemeral
     # range — ADR-057), so no port overrides are needed here.
@@ -474,19 +474,16 @@ if ($dead.Count -gt 0) {
 }
 $ws = if ($Plaintext) { "ws" } else { "wss" }
 Write-Host ""
-Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB$(if($Conduit){' · conduit MQTT robot'})"
+Ok "stack up — 3 processes, $(if($Plaintext){'plaintext'}else{'mTLS'}), real DB$(if($Conduit){' · drive simulator, 2 robots over conduit MQTT'})"
 Write-Host "  Solution  $scheme`://127.0.0.1:8080"
 Write-Host "  Fleet     $scheme`://127.0.0.1:21061 (gRPC) · $ws`://127.0.0.1:8081/ws"
 if ($Conduit) {
-    Write-Host "  conduit-robot $conduitRobotId → broker 127.0.0.1:1883 (fleet-embedded)"
-    Write-Host ""
-    Write-Host "watch the assignment round-trip (conduit robot is tasked over MQTT):"
-    Write-Host "  Get-Content -Wait $runtime\conduit-robot.log   # 'dispatch received: … executing_task'"
-    if ($Alarm) {
-        Write-Host "the latched E-stop standing alarm reaches the Fleet WS; to see it on the"
-        Write-Host "console alarm tab 「활성」, run the console against this Fleet (slice C):"
-        Write-Host "  cd client; npm run dev   # log in admin/admin, open the fleet monitor"
+    foreach ($r in $simRobots) {
+        Write-Host "  robot $($r.Id) at ($($r.X), $($r.Y)) → broker 127.0.0.1:1883 (fleet-embedded)"
     }
+    Write-Host ""
+    Write-Host "watch the robots take and finish their tasks over MQTT:"
+    Write-Host "  Get-Content -Wait $runtime\robot-sim.log   # 'fleet link: task … done'"
 } else {
     Write-Host "  order-sim $scheme`://127.0.0.1:21071/state"
     Write-Host ""

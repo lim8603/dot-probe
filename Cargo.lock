@@ -3314,9 +3314,17 @@ dependencies = [
 name = "probe-robot-sim-server"
 version = "0.1.0"
 dependencies = [
+ "probe-fleet-interface",
+ "probe-fleet-interface-conduit",
  "probe-robot-server",
  "probe-runtime",
+ "probe-tls",
+ "probe-world",
+ "rumqttd",
+ "serde",
+ "serde_json",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
  "uuid",

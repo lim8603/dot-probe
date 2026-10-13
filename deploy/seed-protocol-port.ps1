@@ -16,7 +16,7 @@
 # Every step finds what an earlier run made before making it, so running again
 # changes nothing. The demo solution is left alone.
 #
-#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotDriveMs 3000
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol
 #   powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext
 #
 # Starting the solution hands the fleet its world (the port and its protocol
@@ -265,4 +265,4 @@ Write-Host "The fleet swaps the world in once its restored work has ended (about
 Write-Host "fleet.log says 'reserved world swapped in'). Then order a pick at the port and"
 Write-Host "a drop back at N1:"
 Write-Host "  grpcurl $tls -import-path proto -proto order.proto -d '$order' 127.0.0.1:21061 probe.order.OrderService/SubmitOrder"
-Write-Host "Watch storages/local-stack/fleet.log and conduit-robot.log."
+Write-Host "Watch storages/local-stack/fleet.log and robot-sim.log."

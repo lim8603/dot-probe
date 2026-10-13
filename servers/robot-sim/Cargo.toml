@@ -14,10 +14,21 @@ path = "src/main.rs"
 [dependencies]
 probe-robot-server = { path = "../robot" }
 probe-runtime = { path = "../../core/probe-runtime" }
+probe-tls = { path = "../../core/probe-tls", default-features = false }
+serde = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+toml = "0.8"
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+# The fleet's side of the link, and a broker in the test process for both to reach.
+probe-fleet-interface = { path = "../../ports/probe-fleet-interface" }
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit" }
+probe-world = { path = "../../core/probe-world" }
+rumqttd = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

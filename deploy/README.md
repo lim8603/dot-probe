@@ -92,51 +92,53 @@ solution. This closes the gap `order-simulation.spec.ts` left as "화면 반영(
 은 실환경 검증의 몫" — that suite mocks order-sim and only checks the Solution-DB
 edit store; this one drives the real gRPC push.
 
-### conduit MQTT robot (TASK-067 slice B/C, ADR-053)
+### Simulated robots over conduit MQTT (ADR-053, ADR-070)
 
-An out-of-process robot can join the fleet over MQTT instead of running as an
-in-process stub, reaching the fleet only through the broker the fleet embeds
-(ADR-053). `-Conduit` scripts that: it swaps order-sim for a `conduit-robot`
-process, embeds the broker (`CONDUIT_MQTT_LISTEN`), runs 0 stub robots, and tasks
-the robot from `DEMO_PATROL`.
+Robots join the fleet over MQTT, reaching it only through the broker the fleet
+embeds (ADR-053). `-Conduit` scripts that: it swaps order-sim for the drive
+simulator `robot-sim-serve`, which runs two virtual robots in one process — each
+the robot server's own robot (control, safety, transfer and fleet link) on virtual
+devices — embeds the broker (`CONDUIT_MQTT_LISTEN`), runs 0 stub robots, and
+tasks the robots from `DEMO_PATROL`.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit            # task-assignment round trip (mTLS)
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit            # two robots over mTLS
 powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext  # cert-free dev loop
-powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Alarm      # + latched E-stop standing alarm
 ```
+
+| Robot | Starts at | World node |
+|---|---|---|
+| `11111111-1111-1111-1111-111111111111` | (14, 30) | `N-WH-N` |
+| `22222222-2222-2222-2222-222222222222` | (14, 10) | `N-WH-S` |
+
+Their model is `deploy/robot-sim/dev-amr.toml` (the virtual default with a PIO
+module, a conveyor and its transfer face). The script writes the simulator's
+roster to `storages/local-stack/robot-sim-roster.toml` — which robots, where each
+starts, its certificate — and each robot keeps its lifetime counters under
+`storages/local-stack/robot-sim-data/<robot id>/`. The roster's format is in
+`servers/robot-sim/src/roster.rs`.
 
 `-Conduit` runs the broker over **mTLS** by default (ADR-053): the embedded broker
 requires a client certificate and keeps each robot to the topics of the robot its
-certificate names (`/tenants/<robot id>/…`). The `conduit-robot` presents its own
-certificate, `deploy/certs/robot-<id>.crt` — the shared `client.crt` names no robot
-and is refused. Issue it once under the existing CA:
+certificate names (`/tenants/<robot id>/…`). Each robot presents its own
+certificate, `deploy/certs/robot-<id without hyphens>.crt` — the shared
+`client.crt` names no robot and is refused. Issue them once under the existing CA:
 
 ```powershell
 cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot 11111111-1111-1111-1111-111111111111
+cargo run -p probe-tls --bin probe-cert-issue -- --out deploy/certs --robot 22222222-2222-2222-2222-222222222222
 ```
 
 The fleet presents nothing: it reaches its own broker in-process, not through the
 listener. Pass `-Plaintext` for the cert-free loop, where the broker confines
-nobody. The fleet assigns a task to the
-robot; it acks accept and reports the task as executing (cmd/ack/state topics) —
-watch `storages/local-stack/conduit-robot.log`. The minimal robot does **not**
-drive tasks to completion, which is why conduit mode does not run order-sim
-(those orders would never come back). Because the robot re-connects persistently,
-`-Stop` then restarting **only** the fleet lets it rejoin and be tasked again.
+nobody. Watch `storages/local-stack/robot-sim.log`: the robots drive their tasks
+and report them done (`fleet link: task … done`). A robot re-dials the broker
+persistently, so `-Stop` then restarting **only** the fleet lets it rejoin and be
+tasked again. A robot that reaches for another robot's topic is disconnected by
+the broker, and the fleet log names the client and the topic.
 
-With `-Alarm` the robot raises a latched E-stop standing alarm that reaches the
-Fleet WS; run the console against this fleet (`cd client; npm run dev`, log in
-`admin`/`admin`, open the fleet monitor) to see it on the alarm tab 「활성」
-(slice C). The fixed demo robot starts at a world node (14, 30) so its first
-route plans.
-
-To run more than one robot, drive the binaries directly with
-`CONDUIT_MQTT_LISTEN` / `CONDUIT_MQTT_ROBOTS` (fleet) and `CONDUIT_ROBOT_ID` /
-`CONDUIT_BROKER_HOST` / `CONDUIT_BROKER_PORT` (each `conduit-robot`), and give each
-robot its own certificate (`probe-cert-issue --robot <id>`, repeatable). A robot
-that reaches for another robot's topic is disconnected by the broker, and the
-fleet log names the client and the topic.
+The conduit stand-in robot (`conduit-robot`) stays a test double for the fleet's
+own tests and drills (ADR-070); the stack no longer runs it.
 
 Robots fetch the layout they drive on from the fleet's bundle listener
 (ADR-087): `CONDUIT_FILES_LISTEN` binds it (the local stack uses
@@ -157,7 +159,7 @@ REST API of a running stack and is safe to run again; the demo solution is left
 alone.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -RobotDriveMs 3000
+powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol
 powershell -ExecutionPolicy Bypass -File deploy/seed-protocol-port.ps1 -Plaintext
 ```
 
@@ -178,9 +180,8 @@ the order to send:
 grpcurl -plaintext -import-path proto -proto order.proto -d '{"order_source":"MES","envelope":{"message_id":"<uuid>"},"source_zone_id":"pl-1-A1","dest_zone_id":"N1","payload_type":"pallet","steps":[{"kind":"STEP_PICK","target":"pl-1-A1"},{"kind":"STEP_DROP","target":"N1"}]}' 127.0.0.1:21061 probe.order.OrderService/SubmitOrder
 ```
 
-`-NoPatrol` keeps `DEMO_PATROL` off the robot, `-RobotDriveMs` lets it finish a
-task with no handshake (a drive) after that many ms, and `-RobotEquipment` picks
-the simulated equipment at the port: `normal`, `stall:N` (never reaches step N),
+`-NoPatrol` keeps `DEMO_PATROL` off the robots, and `-RobotEquipment` picks
+the simulated equipment at every port (the PIO module's `scenario` in the model): `normal`, `stall:N` (never reaches step N),
 `error:N` (raises its error at step N) or `silent` (out of reach). With
 `-RobotEquipment error:4` the pick fails before the transfer with the payload
 still on the equipment: the order fails, its status names the port, the phase
