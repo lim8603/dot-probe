@@ -392,11 +392,12 @@ impl RobotProcess {
     where
         D: Connectable + ContactorPort + Send + 'static,
     {
-        let publish = self.contactor_publisher(&config.device_id)?;
-        self.attach_device(
+        let (publish, lost) = self.contactor_publisher(&config.device_id)?;
+        self.attach_device_until_lost(
             driver,
             config,
             publish,
+            move || lost.mark(),
             codes::CONTACTOR_CONTROLLER_COMM_LOSS,
         )
     }
@@ -410,7 +411,7 @@ impl RobotProcess {
     where
         S: BusSlave + ContactorPort + Send + 'static,
     {
-        let publish = self.contactor_publisher(slave.device_id())?;
+        let (publish, lost) = self.contactor_publisher(slave.device_id())?;
         let inputs = self.safety_inputs()?;
         let shutdown = self.shutdown.clone();
         // Inputs it cannot trust are not published, but the cut request does not come
@@ -421,16 +422,24 @@ impl RobotProcess {
             slave,
             publish,
             move |controller: &mut S| {
+                lost.mark();
                 crate::contactor_binding::command(controller, &inputs, &shutdown);
             },
         ))
     }
 
-    /// The contactor bank's cycle, its closes counted under `name`.
+    /// The contactor bank's cycle, its closes counted under `name`, and what tells the
+    /// count the bank was lost.
     fn contactor_publisher<D: ContactorPort>(
         &mut self,
         name: &str,
-    ) -> Result<impl FnMut(&mut D) + Send + Sync + 'static, RuntimeError> {
+    ) -> Result<
+        (
+            impl FnMut(&mut D) + Send + Sync + 'static,
+            crate::tally::Lost,
+        ),
+        RuntimeError,
+    > {
         let inputs = self.assembling()?;
         let shutdown = self.shutdown.clone();
         let mut feed = self.contactor_feed.take().ok_or_else(|| {
@@ -440,7 +449,8 @@ impl RobotProcess {
         let tally = std::sync::Arc::clone(&self.async_handle.tally);
         tally.name_contactor(name);
         let mut closing = crate::tally::ContactorCycles::default();
-        Ok(move |controller: &mut D| {
+        let lost = closing.lost();
+        let publish = move |controller: &mut D| {
             let status = controller
                 .latest_telemetry()
                 .map(probe_robot::snapshot::ContactorBankStatus::from);
@@ -455,7 +465,8 @@ impl RobotProcess {
                 feed.publish(status);
             }
             crate::contactor_binding::command(controller, &inputs, &shutdown);
-        })
+        };
+        Ok((publish, lost))
     }
 
     /// Runs a protective-stop device (a safety scanner, or the safety controller in front
@@ -561,8 +572,14 @@ impl RobotProcess {
     where
         D: Connectable + BrakePort + Send + 'static,
     {
-        let publish = self.brake_publisher(&config.device_id)?;
-        self.attach_device(driver, config, publish, codes::BRAKE_CONTROLLER_COMM_LOSS)
+        let (publish, lost) = self.brake_publisher(&config.device_id)?;
+        self.attach_device_until_lost(
+            driver,
+            config,
+            publish,
+            move || lost.mark(),
+            codes::BRAKE_CONTROLLER_COMM_LOSS,
+        )
     }
 
     /// A brake controller on a fieldbus: [`attach_brake`](Self::attach_brake)'s work for
@@ -586,22 +603,25 @@ impl RobotProcess {
         ))
     }
 
-    /// The brake's cycle, its engagements counted under `name`.
+    /// The brake's cycle, its engagements counted under `name`, and what tells the
+    /// count the brake was lost.
     fn brake_publisher<D: BrakePort>(
         &mut self,
         name: &str,
-    ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
+    ) -> Result<(impl FnMut(&mut D) + Send + 'static, crate::tally::Lost), RuntimeError> {
         let inputs = self.fit_brake()?;
         let shutdown = self.shutdown.clone();
         let tally = std::sync::Arc::clone(&self.async_handle.tally);
         tally.name_brake(name);
         let mut engaging = crate::tally::BrakeCycles::default();
-        Ok(move |brake: &mut D| {
+        let lost = engaging.lost();
+        let publish = move |brake: &mut D| {
             engaging.see(
                 &tally,
                 crate::brake_binding::cycle(brake, &inputs, &shutdown),
             );
-        })
+        };
+        Ok((publish, lost))
     }
 
     /// Runs the robot's indicators (tower lamp, buzzer, display) on their own thread.
@@ -2779,6 +2799,49 @@ mod tests {
             alarms_until(&process, |a| a.contains(codes::BRAKE_CONTROLLER_COMM_LOSS)).await,
             "a silent brake controller is raised"
         );
+        process.shutdown().await.unwrap();
+    }
+
+    /// A brake controller lost between two frames breaks the engagement count: read
+    /// released before the silence and held at the first frame after it is no
+    /// engagement, as the hold may have come any time in between.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_brake_held_across_a_lost_controller_is_not_counted() {
+        use probe_robot::alarm::codes;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let brake = TestBrake::new();
+        let (state, stuck, silent) = (
+            brake.state.clone(),
+            brake.stuck.clone(),
+            brake.silent.clone(),
+        );
+        process.attach_brake(brake, bms_task()).unwrap();
+        start_driving(&process).await;
+        assert!(
+            until(|| state.load(Relaxed) == RELEASED).await,
+            "released to drive"
+        );
+
+        silent.store(true, Relaxed);
+        assert!(
+            alarms_until(&process, |a| a.contains(codes::BRAKE_CONTROLLER_COMM_LOSS)).await,
+            "the controller is lost"
+        );
+        stuck.store(true, Relaxed);
+        silent.store(false, Relaxed);
+        assert!(
+            alarms_until(&process, |a| !a.contains(codes::BRAKE_CONTROLLER_COMM_LOSS)).await,
+            "the controller is back"
+        );
+        let tally = std::sync::Arc::clone(&process.async_handle.tally);
+        assert_eq!(tally.brake_engagements(), Some(("bms", 0)));
         process.shutdown().await.unwrap();
     }
 

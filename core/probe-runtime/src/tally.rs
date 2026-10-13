@@ -6,8 +6,8 @@
 //! what came before lives in the book. The charge under way is published the same
 //! way, for the sampler to record each charge once it ends. See ADR-091.
 
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
+use std::sync::{Arc, OnceLock};
 
 /// Lock-free totals of one run, written by the control loop and the BMS's device
 /// thread.
@@ -145,19 +145,44 @@ impl Tally {
     }
 }
 
+/// A device lost, told to a cycle counter by another closure on the same device
+/// thread: the next frame the counter takes then starts a new run. Wait-free.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Lost(Arc<AtomicBool>);
+
+impl Lost {
+    /// The device was lost: the frames before it and after it are not one run.
+    pub(crate) fn mark(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn take(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
+
 /// Counts the brakes engaging, on the brake's device thread: each time the frames go
 /// from every brake released to not, one engagement. Only a change two frames read
-/// counts: a frame with no reading breaks the run, so a hold across a silence, or one
-/// in place before the first frame, is not guessed.
-#[derive(Debug, Clone, Copy, Default)]
+/// counts: a frame with no reading, or the device lost in between, breaks the run, so
+/// a hold across a silence, or one in place before the first frame, is not guessed.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct BrakeCycles {
     released: Option<bool>,
+    lost: Lost,
 }
 
 impl BrakeCycles {
+    /// What tells this counter its device was lost.
+    pub(crate) fn lost(&self) -> Lost {
+        self.lost.clone()
+    }
+
     /// Takes a frame: whether every brake reads released, `None` without a reading.
     /// Wait-free.
     pub(crate) fn see(&mut self, tally: &Tally, released: Option<bool>) {
+        if self.lost.take() {
+            self.released = None;
+        }
         if self.released == Some(true) && released == Some(false) {
             tally.brake_engagements.fetch_add(1, Ordering::Relaxed);
         }
@@ -168,13 +193,19 @@ impl BrakeCycles {
 /// Counts the main and the charge contactor closing, on the contactor bank's device
 /// thread, each from a frame that read it open or moving to one that reads it closed.
 /// As with [`BrakeCycles`], only a change two frames read counts.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ContactorCycles {
     main_closed: Option<bool>,
     charge_closed: Option<bool>,
+    lost: Lost,
 }
 
 impl ContactorCycles {
+    /// What tells this counter its device was lost.
+    pub(crate) fn lost(&self) -> Lost {
+        self.lost.clone()
+    }
+
     /// Takes a frame: whether each contactor reads closed, `None` without a reading.
     /// Wait-free.
     pub(crate) fn see(
@@ -183,6 +214,10 @@ impl ContactorCycles {
         main_closed: Option<bool>,
         charge_closed: Option<bool>,
     ) {
+        if self.lost.take() {
+            self.main_closed = None;
+            self.charge_closed = None;
+        }
         if self.main_closed == Some(false) && main_closed == Some(true) {
             tally.main_contactor_closes.fetch_add(1, Ordering::Relaxed);
         }
@@ -597,6 +632,31 @@ mod tests {
         bank.see(&tally, Some(false), Some(false));
         bank.see(&tally, Some(true), None);
         bank.see(&tally, Some(true), Some(true));
+        assert_eq!(tally.contactor_closes(), Some(("bank", 1, 1)));
+    }
+
+    /// A device lost between two frames breaks the run as a frame with no reading does.
+    #[test]
+    fn a_device_lost_between_two_frames_breaks_the_run() {
+        let tally = Tally::default();
+        tally.name_brake("brakes");
+        tally.name_contactor("bank");
+        let mut brake = BrakeCycles::default();
+        let mut bank = ContactorCycles::default();
+        brake.see(&tally, Some(true));
+        bank.see(&tally, Some(false), Some(false));
+        brake.lost().mark();
+        bank.lost().mark();
+        brake.see(&tally, Some(false));
+        bank.see(&tally, Some(true), Some(true));
+        assert_eq!(tally.brake_engagements(), Some(("brakes", 0)));
+        assert_eq!(tally.contactor_closes(), Some(("bank", 0, 0)));
+        // Counted again from the first frame after the loss.
+        brake.see(&tally, Some(true));
+        brake.see(&tally, Some(false));
+        bank.see(&tally, Some(false), Some(false));
+        bank.see(&tally, Some(true), Some(true));
+        assert_eq!(tally.brake_engagements(), Some(("brakes", 1)));
         assert_eq!(tally.contactor_closes(), Some(("bank", 1, 1)));
     }
 }

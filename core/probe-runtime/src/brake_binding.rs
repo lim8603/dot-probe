@@ -148,12 +148,16 @@ where
 {
     let held = inputs.clone();
     let mut engaging = crate::tally::BrakeCycles::default();
+    let lost = engaging.lost();
     crate::fieldbus::SlaveBinding::holding(
         index,
         codes::BRAKE_CONTROLLER_COMM_LOSS,
         slave,
         move |brake: &mut S| engaging.see(&tally, cycle(brake, &inputs, &shutdown)),
-        move |brake: &mut S| hold(brake, &held),
+        move |brake: &mut S| {
+            lost.mark();
+            hold(brake, &held);
+        },
     )
 }
 

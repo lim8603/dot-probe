@@ -231,10 +231,11 @@ mod tests {
         }
     }
 
-    /// A brake on the bus: input byte 0xFF does not decode; output byte 0 is 1 while
-    /// the bank is told to hold.
+    /// A brake on the bus: input byte 0xFF does not decode, 2 reads it released and
+    /// any other held; output byte 0 is 1 while the bank is told to hold.
     struct BusBrake {
         inner: probe_device::brake::StubBrake,
+        stamp_ms: u64,
     }
 
     impl BusBrake {
@@ -246,7 +247,7 @@ mod tests {
             inner
                 .try_set_telemetry(StubBrake::idle_frame(BrakeCapability::empty(), &ids, 0))
                 .unwrap();
-            Self { inner }
+            Self { inner, stamp_ms: 0 }
         }
     }
 
@@ -264,9 +265,22 @@ mod tests {
 
     impl BusSlave for BusBrake {
         fn decode(&mut self, inputs: &[u8]) -> Result<(), DeviceError> {
+            use probe_device::brake::{BrakeCapability, BrakeId, BrakeState, StubBrake};
             match inputs.first() {
                 Some(&0xFF) | None => Err(DeviceError::Protocol("bad inputs".into())),
-                Some(_) => Ok(()),
+                Some(&input) => {
+                    self.stamp_ms += 1;
+                    let mut frame = StubBrake::idle_frame(
+                        BrakeCapability::empty(),
+                        &[BrakeId::Parking],
+                        self.stamp_ms,
+                    );
+                    if input == 2 {
+                        frame.snapshots[0].state = BrakeState::Released;
+                    }
+                    self.inner.try_set_telemetry(frame).unwrap();
+                    Ok(())
+                }
             }
         }
         fn encode(&mut self, outputs: &mut [u8]) {
@@ -333,6 +347,41 @@ mod tests {
         bus.write().unwrap();
         assert_eq!(handle.outputs(0), [0], "released");
         (bus, handle, inputs, shutdown)
+    }
+
+    /// Inputs that do not decode break the brake's engagement count: read released,
+    /// then not read, then read held is no engagement; released and held again is one.
+    #[test]
+    fn a_brake_engagement_is_not_counted_across_inputs_that_do_not_decode() {
+        let inputs = std::sync::Arc::new(crate::safety_thread::SafetyInputs::new(1.0).0);
+        assert!(inputs.fit_brake());
+        let tally = std::sync::Arc::new(crate::tally::Tally::default());
+        tally.name_brake("bus-brake");
+        let (bus, handle) = StubFieldbus::new("bus", &[(1, 1)]);
+        let mut bus = ServedBus::new(
+            bus,
+            vec![crate::brake_binding::bus_slave(
+                0,
+                BusBrake::new(),
+                inputs,
+                crate::thread::ShutdownSignal::new(),
+                std::sync::Arc::clone(&tally),
+            )],
+        );
+        bus.connect(std::time::Duration::ZERO).unwrap();
+        let mut frame = |input: u8| {
+            handle.set_inputs(0, &[input]);
+            bus.write().unwrap();
+            bus.serve();
+        };
+        for input in [2, 0xFF, 0] {
+            frame(input);
+        }
+        assert_eq!(tally.brake_engagements(), Some(("bus-brake", 0)));
+        for input in [2, 0] {
+            frame(input);
+        }
+        assert_eq!(tally.brake_engagements(), Some(("bus-brake", 1)));
     }
 
     #[test]
