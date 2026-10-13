@@ -100,6 +100,11 @@ pub trait DeviceDriver: DeviceInfo {
     /// is called again within the same cycle, so it first drops whatever is left of
     /// the failed answer: a late reply must not be taken for the next one.
     ///
+    /// A read returns within a bounded time, failing with [`DeviceError::Timeout`]
+    /// when the device does not answer: only a failed read tells the device thread
+    /// that what it last published is no longer current, so a read left waiting would
+    /// keep a stale value standing (a reset button seen held, for one).
+    ///
     /// # Errors
     ///
     /// Returns [`DeviceError`] on transport failure, parse error,

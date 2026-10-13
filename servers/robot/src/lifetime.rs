@@ -39,6 +39,11 @@ pub async fn start(dir: &DataDir) -> Result<Lifetime, String> {
         .load_counters()
         .await
         .map_err(|e| format!("{}: {e}", file.display()))?;
+    match store.close_open_charges().await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("lifetime counters: {n} charge cut short by the last stop"),
+        Err(e) => tracing::warn!("lifetime counters: closing the last run's charge: {e}"),
+    }
     let book = Arc::new(CounterBook::new(stored));
     let pc = count_start(&book, &check_boot(dir.path(), &dir.boot_marker()));
     Ok(Lifetime { store, book, pc })
@@ -120,6 +125,27 @@ mod tests {
         }
         let lifetime = start(&dir).await.unwrap();
         assert!(close(lifetime.book.value(items::SERVER_STARTS), 3.0));
+        drop(lifetime);
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[tokio::test]
+    async fn a_start_closes_the_charge_the_last_run_left_under_way() {
+        use probe_recording::{ChargeEnd, ChargeRecord};
+
+        let path =
+            std::env::temp_dir().join(format!("probe-lifetime-charge-{}", std::process::id()));
+        let dir = DataDir::at(path.clone()).unwrap();
+        start(&dir)
+            .await
+            .unwrap()
+            .store
+            .save_charge(None, &ChargeRecord::new(1, 2, ChargeEnd::UnderWay), 10)
+            .await
+            .unwrap();
+        let lifetime = start(&dir).await.unwrap();
+        let charges = lifetime.store.charges(10).await.unwrap();
+        assert_eq!(charges[0].end, ChargeEnd::CutShort);
         drop(lifetime);
         let _ = std::fs::remove_dir_all(&path);
     }

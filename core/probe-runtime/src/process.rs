@@ -360,11 +360,16 @@ impl RobotProcess {
         let mut meter = crate::tally::ChargeMeter::new(self.charge_flow_a);
         Ok(move |bms: &mut D| {
             if let Some(frame) = bms.latest_telemetry() {
+                let hottest_cell = frame.cell_temperatures_c.iter().copied().reduce(f32::max);
                 meter.frame(
                     &tally,
-                    frame.timestamp_ms,
-                    frame.charge_state == probe_device::bms::ChargeState::Charging,
-                    frame.pack_current_a,
+                    crate::tally::ChargeFrame {
+                        stamp_ms: frame.timestamp_ms,
+                        charging: frame.charge_state == probe_device::bms::ChargeState::Charging,
+                        current_a: frame.pack_current_a,
+                        soc: frame.soc_estimated.unwrap_or(frame.soc_reported),
+                        max_cell_temp_c: hottest_cell.or(frame.pack_temperature_c),
+                    },
                 );
                 feed.publish(probe_robot::snapshot::BatteryStatus::from(frame));
             }
