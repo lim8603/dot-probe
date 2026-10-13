@@ -25,7 +25,7 @@ use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle,
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
-use super::{Brokers, RobotFeed, changed, count_done, spawn};
+use super::{Brokers, Ending, RobotFeed, changed, count_transfer, spawn};
 use crate::boot::Boot;
 use crate::counters::{CounterBook, items};
 use crate::fleet_link::{Identity, Link};
@@ -510,7 +510,7 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
 }
 
 #[test]
-fn a_task_done_counts_and_a_transfer_only_with_a_payload_direction() {
+fn a_handshake_counts_a_transfer_only_when_it_ends_well_with_a_payload_direction() {
     use probe_fleet_interface::equipment::TransferDirection;
 
     let book = CounterBook::default();
@@ -535,9 +535,9 @@ fn a_task_done_counts_and_a_transfer_only_with_a_payload_direction() {
         direction: Some(TransferDirection::Receive),
         ..charge.clone()
     };
-    count_done(&book, None);
-    count_done(&book, Some(&charge));
-    count_done(&book, Some(&transfer));
-    assert!((book.value(items::TASKS_DONE) - 3.0).abs() < f64::EPSILON);
+    count_transfer(&book, &charge, &Ok(()));
+    count_transfer(&book, &transfer, &Err(Ending::of("handshake failed")));
+    count_transfer(&book, &transfer, &Ok(()));
     assert!((book.value(items::TRANSFERS) - 1.0).abs() < f64::EPSILON);
+    assert!(book.value(items::TASKS_DONE).abs() < f64::EPSILON);
 }

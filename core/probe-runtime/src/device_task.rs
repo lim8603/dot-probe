@@ -303,6 +303,7 @@ pub fn spawn_connectable(
                 &ss,
                 &ac,
                 &mut |_| {},
+                &mut || {},
                 &mut ProcessPlan(crate::realtime::ThreadClass::DeviceIo),
             );
         })
@@ -347,11 +348,14 @@ where
         config,
         shutdown,
         publish,
+        || {},
     )
 }
 
 /// [`spawn_publishing`] whose thread takes the real-time setting of `class` while
 /// connected: a fieldbus master runs as [`ThreadClass::Bus`](crate::realtime::ThreadClass::Bus).
+/// `lost` is called on the device thread once each time what `publish` last copied
+/// stops being current: a cycle failed or the device is not connected.
 ///
 /// # Panics
 ///
@@ -361,16 +365,18 @@ where
     clippy::expect_used,
     reason = "thread spawn at process start-up: the OS refusing a thread means the robot process cannot run at all, and there is no degraded mode to return to a caller that has not finished starting. Documented under # Panics."
 )]
-pub(crate) fn spawn_publishing_as<D, F>(
+pub(crate) fn spawn_publishing_as<D, F, L>(
     class: crate::realtime::ThreadClass,
     driver: D,
     config: DeviceTaskConfig,
     shutdown: ShutdownSignal,
     mut publish: F,
+    mut lost: L,
 ) -> DeviceTaskHandle
 where
     D: Connectable + Send + 'static,
     F: FnMut(&mut D) + Send + 'static,
+    L: FnMut() + Send + 'static,
 {
     let heartbeat = Heartbeat::new();
     let shared_state = SharedDeviceState::new();
@@ -394,6 +400,7 @@ where
                 &ss,
                 &ac,
                 &mut publish,
+                &mut lost,
                 &mut ProcessPlan(class),
             );
         })
@@ -504,6 +511,7 @@ fn device_task_loop<D: Connectable + ?Sized>(
     state: &SharedDeviceState,
     auto_connect: &AtomicBool,
     publish: &mut dyn FnMut(&mut D),
+    lost: &mut dyn FnMut(),
     switch: &mut dyn RealtimeSwitch,
 ) {
     let mut realtime = OnRealtime { switch, on: false };
@@ -513,12 +521,17 @@ fn device_task_loop<D: Connectable + ?Sized>(
     let mut connect_failures: u32 = 0;
     let mut cycle_failures: u32 = 0;
     let mut reset_attempted = false;
+    // Whether what `publish` last copied is current, so `lost` is told once a loss.
+    let mut current = false;
 
     tracing::info!(device = %config.device_id, "device task started");
 
     while !shutdown.is_triggered() {
         // ── Phase 1: ensure connected ──
         if !driver.is_connected() {
+            if std::mem::take(&mut current) {
+                lost();
+            }
             if !realtime.leave(shutdown) {
                 unrecoverable_on_real_time(config, state);
                 break;
@@ -566,9 +579,13 @@ fn device_task_loop<D: Connectable + ?Sized>(
         if cycle_ok {
             cycle_failures = 0;
             publish(driver);
+            current = true;
             heartbeat.beat();
             timer.wait(started);
         } else {
+            if std::mem::take(&mut current) {
+                lost();
+            }
             if !realtime.leave(shutdown) {
                 unrecoverable_on_real_time(config, state);
                 break;
@@ -1347,6 +1364,7 @@ mod tests {
                     &state,
                     &AtomicBool::new(true),
                     &mut |_| {},
+                    &mut || {},
                     &mut LoggedSwitch { log, refuse_leave },
                 );
             })
@@ -1411,6 +1429,7 @@ mod tests {
                     &SharedDeviceState::new(),
                     &AtomicBool::new(true),
                     &mut |_| {},
+                    &mut || {},
                     &mut LoggedSwitch {
                         log,
                         refuse_leave: false,

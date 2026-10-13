@@ -83,6 +83,33 @@ impl DeviceManager {
         self.device_tasks.len() - 1
     }
 
+    /// [`add_publishing`](Self::add_publishing) with `lost` called on the device thread
+    /// once each time what `publish` last copied stops being current: a cycle failed or
+    /// the device is not connected.
+    pub fn add_publishing_until_lost<D, F, L>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+        publish: F,
+        lost: L,
+    ) -> usize
+    where
+        D: Connectable + Send + 'static,
+        F: FnMut(&mut D) + Send + 'static,
+        L: FnMut() + Send + 'static,
+    {
+        let handle = crate::device_task::spawn_publishing_as(
+            crate::realtime::ThreadClass::DeviceIo,
+            driver,
+            config,
+            self.shutdown.clone(),
+            publish,
+            lost,
+        );
+        self.device_tasks.push(handle);
+        self.device_tasks.len() - 1
+    }
+
     /// [`add_publishing`](Self::add_publishing) for a fieldbus master: its thread takes
     /// the bus real-time class (bus priority, bus core) while the bus is up.
     pub fn add_fieldbus<D, F>(&mut self, bus: D, config: DeviceTaskConfig, publish: F) -> usize
@@ -96,6 +123,7 @@ impl DeviceManager {
             config,
             self.shutdown.clone(),
             publish,
+            || {},
         );
         self.device_tasks.push(handle);
         self.device_tasks.len() - 1

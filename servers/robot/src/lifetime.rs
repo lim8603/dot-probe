@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use crate::counters::{CounterBook, items};
+use crate::sampler::PcTime;
 use probe_maintenance_sqlite::SqliteStore;
 use probe_recording::MaintenanceStore;
 use probe_system::boot::{BootCheck, check_boot};
@@ -23,6 +24,8 @@ use crate::data_dir::DataDir;
 pub struct Lifetime {
     pub store: SqliteStore,
     pub book: Arc<CounterBook>,
+    /// How this run counts the computer's time on, by whether the host boot was told.
+    pub pc: PcTime,
 }
 
 /// Opens the store in `dir`, reads it and counts this start.
@@ -37,11 +40,11 @@ pub async fn start(dir: &DataDir) -> Result<Lifetime, String> {
         .await
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let book = Arc::new(CounterBook::new(stored));
-    count_start(&book, &check_boot(dir.path(), &dir.boot_marker()));
-    Ok(Lifetime { store, book })
+    let pc = count_start(&book, &check_boot(dir.path(), &dir.boot_marker()));
+    Ok(Lifetime { store, book, pc })
 }
 
-fn count_start(book: &CounterBook, host: &BootCheck) {
+fn count_start(book: &CounterBook, host: &BootCheck) -> PcTime {
     book.add(items::SERVER_STARTS, 1.0);
     match host {
         BootCheck::NewBoot => {
@@ -50,12 +53,14 @@ fn count_start(book: &CounterBook, host: &BootCheck) {
                 items::PC_ON_BOOT_BASE_S,
                 book.value(items::PC_ON_S) - book.value(items::PC_ON_BOOT_BASE_S),
             );
+            PcTime::FromBase
         }
-        BootCheck::SameBoot => {}
+        BootCheck::SameBoot => PcTime::FromBase,
         BootCheck::Unknown(why) => {
             tracing::warn!(
-                "lifetime counters: whether the host booted is unknown ({why}); not counted"
+                "lifetime counters: whether the host booted is unknown ({why}); not counted, and the computer's time on counts only what this run sees"
             );
+            PcTime::Watched
         }
     }
 }
@@ -71,9 +76,12 @@ mod tests {
     #[test]
     fn a_start_counts_once_and_a_host_boot_only_when_told() {
         let book = CounterBook::default();
-        count_start(&book, &BootCheck::NewBoot);
-        count_start(&book, &BootCheck::SameBoot);
-        count_start(&book, &BootCheck::Unknown("no boot id".into()));
+        assert_eq!(count_start(&book, &BootCheck::NewBoot), PcTime::FromBase);
+        assert_eq!(count_start(&book, &BootCheck::SameBoot), PcTime::FromBase);
+        assert_eq!(
+            count_start(&book, &BootCheck::Unknown("no boot id".into())),
+            PcTime::Watched
+        );
         assert!(close(book.value(items::SERVER_STARTS), 3.0));
         assert!(close(book.value(items::OS_BOOTS), 1.0));
     }

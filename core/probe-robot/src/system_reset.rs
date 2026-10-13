@@ -11,7 +11,7 @@
 use probe_device::IndicatorMode;
 
 use crate::alarm::AlarmCode;
-use crate::state::{RobotFaultState, RobotModeState};
+use crate::state::{RobotFaultState, RobotModeState, RobotRunState};
 
 /// How long the indicators show a refused system reset, in ms.
 pub const REFUSAL_SHOWN_MS: u64 = 3_000;
@@ -30,7 +30,7 @@ pub enum ResetPress {
 pub enum SystemResetRefusal {
     /// It is moving: ending the process would stop it abruptly at a person's hand.
     Moving,
-    /// It is in automatic with nothing to recover from, and may stand between the steps
+    /// It is in automatic, past start-up, with nothing to recover from, and may stand between the steps
     /// of an order: a person turns the key out of automatic first, which hands its
     /// work back on purpose.
     AutomaticWithNothingToRecover,
@@ -54,20 +54,24 @@ impl SystemResetRefusal {
 ///
 /// It needs recovery when the fault axis is not clear or an alarm that refuses work is
 /// raised (`blocking`): the same alarms new work is refused for, but not the robot's
-/// being busy, which is no cause to recover from. `standing` = no motion is commanded;
-/// `agent` = an agent starts the drive server again on the system-reset exit code.
+/// being busy, which is no cause to recover from. A robot still starting up holds no
+/// work a restart would lose, so automatic takes it too. `standing` = no motion is
+/// commanded; `agent` = an agent starts the drive server again on the system-reset exit
+/// code.
 #[must_use]
 pub fn refusal(
     mode: RobotModeState,
+    run: RobotRunState,
     fault: RobotFaultState,
     blocking: Option<AlarmCode>,
     standing: bool,
     agent: bool,
 ) -> Option<SystemResetRefusal> {
     let needs_recovery = fault != RobotFaultState::None || blocking.is_some();
+    let starting = run == RobotRunState::Initializing;
     if !standing {
         Some(SystemResetRefusal::Moving)
-    } else if mode == RobotModeState::Automatic && !needs_recovery {
+    } else if mode == RobotModeState::Automatic && !needs_recovery && !starting {
         Some(SystemResetRefusal::AutomaticWithNothingToRecover)
     } else if !agent {
         Some(SystemResetRefusal::NoAgent)
@@ -191,36 +195,44 @@ mod tests {
         assert_eq!(button.indicator(1_000 + REFUSAL_SHOWN_MS), None);
     }
 
-    /// Every cell of the table: automatic refuses only a robot with nothing to recover
-    /// from; the other modes always take it; a moving robot or one without an agent is
-    /// refused whatever its mode.
+    /// Every cell of the table: automatic refuses only a robot past start-up with
+    /// nothing to recover from, standing between steps or waiting in traffic alike; the
+    /// other modes always take it; a moving robot or one without an agent is refused
+    /// whatever its mode and run.
     #[test]
     fn a_system_reset_is_taken_as_the_table_says() {
         use RobotFaultState::{EmergencyStop, Fault, None as Clear};
         use RobotModeState::{Automatic, Maintenance, Manual, SemiAutomatic, Unknown};
+        use RobotRunState::{Avoiding, Idle, Initializing, Navigating, Working};
         let danger = Some(codes::LOCALIZATION_LOST);
         for mode in [Automatic, SemiAutomatic, Manual, Maintenance, Unknown] {
-            for (fault, blocking, recovery) in [
-                (Clear, None, false),
-                (Fault, None, true),
-                (EmergencyStop, None, true),
-                (Clear, danger, true),
-            ] {
-                let expected = (mode == Automatic && !recovery)
-                    .then_some(SystemResetRefusal::AutomaticWithNothingToRecover);
-                assert_eq!(
-                    refusal(mode, fault, blocking, true, true),
-                    expected,
-                    "{mode:?} {fault:?} {blocking:?}"
-                );
-                assert_eq!(
-                    refusal(mode, fault, blocking, false, true),
-                    Some(SystemResetRefusal::Moving)
-                );
+            for run in [Initializing, Idle, Navigating, Avoiding, Working] {
+                for (fault, blocking, recovery) in [
+                    (Clear, None, false),
+                    (Fault, None, true),
+                    (EmergencyStop, None, true),
+                    (Clear, danger, true),
+                ] {
+                    let expected = (mode == Automatic && !recovery && run != Initializing)
+                        .then_some(SystemResetRefusal::AutomaticWithNothingToRecover);
+                    assert_eq!(
+                        refusal(mode, run, fault, blocking, true, true),
+                        expected,
+                        "{mode:?} {run:?} {fault:?} {blocking:?}"
+                    );
+                    assert_eq!(
+                        refusal(mode, run, fault, blocking, false, true),
+                        Some(SystemResetRefusal::Moving)
+                    );
+                }
             }
         }
         assert_eq!(
-            refusal(Manual, Clear, None, true, false),
+            refusal(Manual, Idle, Clear, None, true, false),
+            Some(SystemResetRefusal::NoAgent)
+        );
+        assert_eq!(
+            refusal(Automatic, Initializing, Clear, None, true, false),
             Some(SystemResetRefusal::NoAgent)
         );
     }
