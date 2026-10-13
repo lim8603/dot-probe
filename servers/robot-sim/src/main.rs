@@ -289,7 +289,7 @@ fn load_model(path: Option<&Path>) -> Result<ModelConfig, Box<dyn std::error::Er
 /// the same directory go on.
 async fn forget_dock(dir: &Path) -> Result<(), String> {
     let marker = DockMarker::in_dir(dir);
-    if marker.is_set() {
+    if marker.stands() {
         marker
             .clear()
             .await
