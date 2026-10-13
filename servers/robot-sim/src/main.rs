@@ -314,7 +314,7 @@ fn simulated_model(toml: &str, name: &str) -> Result<ModelConfig, String> {
 /// the same directory go on.
 async fn forget_dock(dir: &Path) -> Result<(), String> {
     let marker = DockMarker::in_dir(dir);
-    if marker.is_set() {
+    if marker.stands() {
         marker
             .clear()
             .await

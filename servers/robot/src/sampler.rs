@@ -84,6 +84,9 @@ pub struct Sampler {
     under_way: Option<(u64, ChargeRecord)>,
     /// The number of the last charge handed to the book ended.
     charges_ended: u64,
+    /// The BMS's latest frame stamp and the wall clock of the sample that first saw
+    /// it: a frame is dated once, so a BMS gone silent does not move a charge's end.
+    frame_seen: Option<(u64, u64)>,
     parts: Parts,
 }
 
@@ -100,6 +103,7 @@ impl Sampler {
             host_up: first.host_up,
             under_way: None,
             charges_ended: 0,
+            frame_seen: None,
             parts: Parts::default(),
         };
         let start = Reading {
@@ -171,7 +175,14 @@ impl Sampler {
                 "lifetime counters: charges ended unrecorded, the sampler stalled past them"
             );
         }
-        let mut record = record_of(&charge, now.wall_ms, frame_ms);
+        let wall_ms = match self.frame_seen {
+            Some((seen, wall_ms)) if seen == frame_ms => wall_ms,
+            _ => {
+                self.frame_seen = Some((frame_ms, now.wall_ms));
+                now.wall_ms
+            }
+        };
+        let mut record = record_of(&charge, wall_ms, frame_ms);
         if let Some((_, before)) = &self.under_way {
             // Dated once: the wall clock reading later would move it.
             record.started_ms = before.started_ms;
@@ -570,6 +581,41 @@ mod tests {
         assert_eq!(pending[0].1.started_ms, 990_000, "dated once");
         sampler.sample(seeing(1_061_000, 71_000, charge(1, 0, 10_000)));
         assert_eq!(book.pending_charges().len(), 1, "recorded once");
+    }
+
+    /// A BMS gone silent leaves its last frame as it was: the charge's end stays
+    /// where that frame put it however long the silence, and the next frame dates
+    /// what it reports on the wall clock of the sample that saw it.
+    #[test]
+    fn a_silent_bms_does_not_move_a_charges_end() {
+        let book = Arc::new(CounterBook::default());
+        let c = charge(1, 0, 10_000);
+        let mut sampler = Sampler::new(
+            Arc::clone(&book),
+            seeing(1_000_000, 10_000, c),
+            PcTime::FromBase,
+        );
+        sampler.sample(seeing(1_030_000, 10_000, c));
+        let pending = book.pending_charges();
+        assert_eq!(
+            (
+                pending[0].1.started_ms,
+                pending[0].1.ended_ms,
+                pending[0].1.end
+            ),
+            (990_000, 1_000_000, ChargeEnd::UnderWay),
+            "no new flow was read"
+        );
+        assert!((pending[0].1.span_s - 10.0).abs() < 1e-9);
+
+        // Frames come again, the current still stopped: the end stays.
+        sampler.sample(seeing(1_031_000, 41_000, c));
+        assert_eq!(book.pending_charges()[0].1.ended_ms, 1_000_000);
+        // It flows again: the end is that frame's, seen now.
+        sampler.sample(seeing(1_032_000, 42_000, charge(1, 0, 42_000)));
+        let pending = book.pending_charges();
+        assert_eq!(pending[0].1.ended_ms, 1_032_000);
+        assert_eq!(pending[0].1.started_ms, 990_000, "dated once");
     }
 
     #[test]

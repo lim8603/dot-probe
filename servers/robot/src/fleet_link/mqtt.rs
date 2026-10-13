@@ -138,6 +138,9 @@ pub struct RobotFeed {
     pub senses_load: bool,
     /// How the robot works at equipment; `None` on a robot without a PIO module.
     pub port: Option<PortTools>,
+    /// The dock marker, which a path the fleet sent driven to its end removes;
+    /// `None` when the robot has no data directory.
+    pub dock_marker: Option<crate::dock_marker::DockMarker>,
     /// The lifetime counters, which count the tasks done and the transfers; `None`
     /// when the robot keeps none.
     pub counters: Option<Arc<crate::counters::CounterBook>>,
@@ -192,8 +195,6 @@ pub struct PortTools {
     pub charge: Option<ChargeContactor>,
     /// How this model grades its alarms, for the ones that end a charge.
     pub alarm_table: probe_robot::AlarmTable,
-    /// The dock marker, when the robot has a data directory.
-    pub dock_marker: Option<crate::dock_marker::DockMarker>,
 }
 
 impl std::fmt::Debug for PortTools {
@@ -485,9 +486,17 @@ impl Seat {
         } else if job.path.is_empty() {
             Ok(())
         } else {
-            watch_path(&self.link, &self.feed.duty, events, run, job.path_id)
-                .await
-                .map_err(Ending::of)
+            match watch_path(&self.link, &self.feed.duty, events, run, job.path_id).await {
+                Ok(Driven::Completed) => {
+                    // The path ran its course from wherever the robot stood, so it
+                    // stands on the route network, off any dock.
+                    port_work::mark_dock(self.feed.dock_marker.as_ref(), false, &self.feed.control)
+                        .await;
+                    Ok(())
+                }
+                Ok(Driven::Left) => Ok(()),
+                Err(e) => Err(Ending::of(e)),
+            }
         };
         let ended = match (driven, &job.equipment) {
             (Ok(()), Some(step)) => self.work_at_port(run, step, job.contact).await,
@@ -578,7 +587,7 @@ impl Seat {
             transfer: self.feed.transfer.as_ref(),
             charge: port.charge.clone(),
             stop: charge_stop,
-            dock_marker: port.dock_marker.clone(),
+            dock_marker: self.feed.dock_marker.clone(),
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
         };
         match port_work::run(robot, step, contact, &port.docking).await {
@@ -613,17 +622,25 @@ fn lock(link: &Mutex<Link>) -> MutexGuard<'_, Link> {
     link.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How a path the robot did not fail ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Driven {
+    /// The runtime drove it to its end.
+    Completed,
+    /// The robot left its take first, whose ending is already told and whose path
+    /// its order dropped.
+    Left,
+}
+
 /// Watches path `path` of take `run` to its end, reading the runtime's `events`
-/// from before the path started. Returns how it ended, or `Ok` early when the
-/// robot left the take meanwhile, whose ending is already told and whose path
-/// its order dropped.
+/// from before the path started. Returns how it ended.
 pub(super) async fn watch_path(
     link: &Mutex<Link>,
     duty: &watch::Receiver<DutySample>,
     mut events: broadcast::Receiver<RuntimeEvent>,
     run: Run,
     path: Uuid,
-) -> Result<(), &'static str> {
+) -> Result<Driven, &'static str> {
     let started = Instant::now();
     let mut taken_up = false;
     let mut gone_since = None;
@@ -631,12 +648,12 @@ pub(super) async fn watch_path(
     loop {
         cycle.tick().await;
         if !lock(link).on(run) {
-            return Ok(());
+            return Ok(Driven::Left);
         }
         loop {
             match events.try_recv() {
                 Ok(RuntimeEvent::NavigationCompleted { task_id }) if task_id == path => {
-                    return Ok(());
+                    return Ok(Driven::Completed);
                 }
                 Ok(RuntimeEvent::NavigationRefused { task_id }) if task_id == path => {
                     return Err(PATH_REFUSED);

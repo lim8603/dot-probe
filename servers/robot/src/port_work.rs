@@ -813,7 +813,7 @@ fn drain_paths(
 /// Writes the dock marker when the robot may stand on the dock, removes it when it
 /// has driven out. A marker that cannot be written does not stop the work; the robot
 /// says its store is failing until a write succeeds again.
-async fn mark_dock(marker: Option<&DockMarker>, on_dock: bool, control: &ControlSender) {
+pub(crate) async fn mark_dock(marker: Option<&DockMarker>, on_dock: bool, control: &ControlSender) {
     let Some(marker) = marker else {
         return;
     };

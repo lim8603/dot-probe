@@ -856,7 +856,7 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
             RuntimeEvent::NavigationCompleted {
                 task_id: Uuid::nil(),
             },
-            Ok(()),
+            Ok(super::mqtt::Driven::Completed),
         ),
         (
             RuntimeEvent::NavigationRefused {

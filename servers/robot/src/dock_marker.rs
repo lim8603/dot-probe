@@ -1,11 +1,12 @@
 //! Whether the robot stands docked, kept on disk so the next start knows.
 //!
 //! The marker means "on the dock": it is written when the robot starts to drive
-//! into a dock and removed only when it has driven out again. A stop, a reset or a
-//! power cut while docked leaves it, so the next start skips any step that would
-//! move the robot inside equipment. It is written and synced on the spot rather than
-//! with the minute's counters: a power cut that came first would lose it. See
-//! ADR-090.
+//! into a dock and removed once it has driven out again, by the drive out of the
+//! dock or by a drive the fleet sent it to the end. A stop, a reset or a power cut
+//! while docked leaves it, so the next start skips any step that would move the
+//! robot inside equipment; so does a marker that cannot be read. It is written and
+//! synced on the spot rather than with the minute's counters: a power cut that came
+//! first would lose it. See ADR-090.
 
 use std::path::{Path, PathBuf};
 
@@ -25,10 +26,11 @@ impl DockMarker {
         }
     }
 
-    /// The marker stands.
+    /// The marker stands, or cannot be read: a robot that cannot tell is taken to
+    /// stand docked.
     #[must_use]
-    pub fn is_set(&self) -> bool {
-        self.path.exists()
+    pub fn stands(&self) -> bool {
+        stands(std::fs::symlink_metadata(&self.path).map(drop))
     }
 
     /// Writes the marker and syncs it to disk before returning.
@@ -61,6 +63,11 @@ impl DockMarker {
         })
         .await
     }
+}
+
+/// Whether a marker stands, from what looking for its file gave.
+fn stands(looked: std::io::Result<()>) -> bool {
+    !matches!(looked, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 async fn blocking(
@@ -101,13 +108,23 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let marker = DockMarker::in_dir(&dir);
         marker.clear().await.unwrap();
-        assert!(!marker.is_set());
+        assert!(!marker.stands());
         marker.set().await.unwrap();
         marker.set().await.unwrap();
-        assert!(DockMarker::in_dir(&dir).is_set(), "a new start reads it");
+        assert!(DockMarker::in_dir(&dir).stands(), "a new start reads it");
         marker.clear().await.unwrap();
-        assert!(!marker.is_set());
+        assert!(!marker.stands());
         marker.clear().await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_read_stands() {
+        use std::io::{Error, ErrorKind};
+        assert!(stands(Ok(())));
+        assert!(!stands(Err(Error::from(ErrorKind::NotFound))));
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::Other] {
+            assert!(stands(Err(Error::from(kind))), "{kind:?}");
+        }
     }
 }

@@ -62,6 +62,10 @@ pub struct AssembledRobot {
     /// The lifetime counters' writer, when it keeps them; joined once the process
     /// has shut down and nothing counts any more.
     pub counter_writer: Option<CounterWriterHandle>,
+    /// The robot may stand docked as this start finds it, so nothing this start
+    /// does may move it inside equipment: its dock marker stands, or its data
+    /// directory or marker cannot be read. See ADR-090.
+    pub docked_at_start: bool,
     fleet: Option<FleetStart>,
 }
 
@@ -90,6 +94,7 @@ impl AssembledRobot {
                 .map(probe_runtime::AttachmentRuntimeHandle::ends),
             senses_load: fleet.senses_load,
             port: fleet.port,
+            dock_marker: fleet.dock_marker,
             counters: fleet.counters,
         };
         tracing::info!(
@@ -122,7 +127,8 @@ pub async fn assemble(
     let mut fitted = attach_devices(&mut process, config)?;
     let transfer_peer = fitted.pio.as_mut().and_then(|p| p.transfer_peer.take());
     attach_attachment(&mut process, config, transfer_peer)?;
-    let (dock_marker, counter_writer) = keep_lifetime(&mut process, spec.data_dir).await;
+    let kept = keep_lifetime(&mut process, spec.data_dir).await;
+    let counter_writer = kept.counter_writer;
     let counters = counter_writer.as_ref().map(CounterWriterHandle::book);
     let charge = charge_contactor(&process, &fitted.roles);
     let fleet = spec.brokers.map(|brokers| {
@@ -133,13 +139,14 @@ pub async fn assemble(
             alarm_table.clone(),
             (fitted.pio, charge),
             docking,
-            (dock_marker, counters),
+            (kept.dock_marker, counters),
         )
     });
     Ok(AssembledRobot {
         process,
         alarm_table,
         counter_writer,
+        docked_at_start: kept.docked_at_start,
         fleet,
     })
 }
@@ -264,17 +271,28 @@ pub fn attach_attachment(
     Ok(())
 }
 
-/// Opens the data directory at `path`, counts this start in the lifetime counters and
-/// starts their writer; returns the dock marker and the writer, each `None` when it
-/// cannot be kept, and both without a `path`, as in the demos. Neither a directory
+/// What the robot keeps in its data directory.
+pub struct Kept {
+    /// The dock marker; `None` when the directory cannot be opened.
+    pub dock_marker: Option<DockMarker>,
+    /// The robot may stand docked as this start finds it.
+    pub docked_at_start: bool,
+    /// The lifetime counters' writer; `None` when they cannot be kept.
+    pub counter_writer: Option<CounterWriterHandle>,
+}
+
+/// Opens the data directory at `path`, reads the dock marker, counts this start in
+/// the lifetime counters and starts their writer; without a `path`, as in the
+/// demos, it keeps nothing and the robot does not stand docked. Neither a directory
 /// that cannot be created nor a store that cannot be opened stops the robot: it runs
-/// without what they keep.
-pub async fn keep_lifetime(
-    process: &mut RobotProcess,
-    path: Option<PathBuf>,
-) -> (Option<DockMarker>, Option<CounterWriterHandle>) {
+/// without what they keep, and is taken to stand docked when it cannot tell.
+pub async fn keep_lifetime(process: &mut RobotProcess, path: Option<PathBuf>) -> Kept {
     let Some(path) = path else {
-        return (None, None);
+        return Kept {
+            dock_marker: None,
+            docked_at_start: false,
+            counter_writer: None,
+        };
     };
     let sender = process.async_handle.sender();
     let dir = match DataDir::at(path) {
@@ -283,10 +301,14 @@ pub async fn keep_lifetime(
             sender.set_data_store_failed(DataStore::Counters, true);
             sender.set_data_store_failed(DataStore::DockMarker, true);
             tracing::warn!(
-                "{e}: running without lifetime counters or a dock marker ({})",
+                "{e}: running without lifetime counters or a dock marker, taken to                  stand docked ({})",
                 data_dir::ENV
             );
-            return (None, None);
+            return Kept {
+                dock_marker: None,
+                docked_at_start: true,
+                counter_writer: None,
+            };
         }
     };
     tracing::info!(
@@ -295,8 +317,9 @@ pub async fn keep_lifetime(
         data_dir::ENV
     );
     let marker = DockMarker::in_dir(dir.path());
-    if marker.is_set() {
-        tracing::info!("the robot stood docked when it last stopped");
+    let docked_at_start = marker.stands();
+    if docked_at_start {
+        tracing::info!("the robot stood docked when it last stopped, or cannot tell");
     }
     let writer = match lifetime::start(&dir).await {
         Ok(lifetime) => {
@@ -330,7 +353,11 @@ pub async fn keep_lifetime(
             None
         }
     };
-    (Some(marker), writer)
+    Kept {
+        dock_marker: Some(marker),
+        docked_at_start,
+        counter_writer: writer,
+    }
 }
 
 /// The charge sequence's end of the charge contactor, when a contactor bank is
@@ -350,6 +377,8 @@ struct FleetStart {
     senses_load: bool,
     /// How the robot works at equipment, when it has a PIO module.
     port: Option<PortTools>,
+    /// The dock marker, when the robot has a data directory.
+    dock_marker: Option<DockMarker>,
     /// The lifetime counters, when the robot keeps them.
     counters: Option<Arc<CounterBook>>,
 }
@@ -393,8 +422,8 @@ impl FleetStart {
                 set_up: p.set_up,
                 charge,
                 alarm_table: table,
-                dock_marker,
             }),
+            dock_marker,
             counters,
         }
     }

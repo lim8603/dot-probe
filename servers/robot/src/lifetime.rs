@@ -39,11 +39,6 @@ pub async fn start(dir: &DataDir) -> Result<Lifetime, String> {
         .load_counters()
         .await
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    match store.close_open_charges().await {
-        Ok(0) => {}
-        Ok(n) => tracing::info!("lifetime counters: {n} charge cut short by the last stop"),
-        Err(e) => tracing::warn!("lifetime counters: closing the last run's charge: {e}"),
-    }
     let book = Arc::new(CounterBook::new(stored));
     let pc = count_start(&book, &check_boot(dir.path(), &dir.boot_marker()));
     Ok(Lifetime { store, book, pc })
@@ -129,6 +124,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
     }
 
+    /// The charge the last run left under way is closed by this run's writer, before
+    /// it saves any charge of its own.
     #[tokio::test]
     async fn a_start_closes_the_charge_the_last_run_left_under_way() {
         use probe_recording::{ChargeEnd, ChargeRecord};
@@ -144,6 +141,16 @@ mod tests {
             .await
             .unwrap();
         let lifetime = start(&dir).await.unwrap();
+        let charges = lifetime.store.charges(10).await.unwrap();
+        assert_eq!(charges[0].end, ChargeEnd::UnderWay, "until the writer runs");
+        let writer = crate::counters::spawn(
+            Arc::new(lifetime.store.clone()),
+            Arc::clone(&lifetime.book),
+            std::time::Duration::from_hours(1),
+            |_| {},
+            || {},
+        );
+        writer.join().await;
         let charges = lifetime.store.charges(10).await.unwrap();
         assert_eq!(charges[0].end, ChargeEnd::CutShort);
         drop(lifetime);

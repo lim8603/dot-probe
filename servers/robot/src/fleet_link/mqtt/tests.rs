@@ -28,6 +28,7 @@ use uuid::Uuid;
 use super::{Brokers, Ending, RobotFeed, changed, count_transfer, spawn};
 use crate::boot::Boot;
 use crate::counters::{CounterBook, items};
+use crate::dock_marker::DockMarker;
 use crate::fleet_link::{Identity, Link};
 
 #[test]
@@ -180,18 +181,25 @@ fn robot_on(
     on: Option<&(BundleNotice, Vec<u8>)>,
     port: u16,
 ) -> RobotProcess {
-    counted_robot_on(runtime, robot_id, on, port, None)
+    keeping_robot_on(runtime, robot_id, on, port, Keeps::default())
 }
 
-/// As [`robot_on`], counting into `counters`.
-fn counted_robot_on(
+/// What a robot keeps in its data directory, which the link writes to.
+#[derive(Default)]
+struct Keeps {
+    counters: Option<Arc<CounterBook>>,
+    dock_marker: Option<DockMarker>,
+}
+
+/// As [`robot_on`], keeping what `keeps` holds.
+fn keeping_robot_on(
     runtime: &tokio::runtime::Runtime,
     robot_id: Uuid,
     on: Option<&(BundleNotice, Vec<u8>)>,
     port: u16,
-    counters: Option<Arc<CounterBook>>,
+    keeps: Keeps,
 ) -> RobotProcess {
-    let process = robot_starting(runtime, robot_id, on, port, counters);
+    let process = robot_starting(runtime, robot_id, on, port, keeps);
     runtime
         .block_on(process.send_command(ControlCommand::Initialize))
         .unwrap();
@@ -222,7 +230,7 @@ fn robot_starting(
     robot_id: Uuid,
     on: Option<&(BundleNotice, Vec<u8>)>,
     port: u16,
-    counters: Option<Arc<CounterBook>>,
+    keeps: Keeps,
 ) -> RobotProcess {
     let _inside = runtime.enter();
     let mut caps = Capabilities::new();
@@ -283,7 +291,8 @@ fn robot_starting(
             transfer: None,
             senses_load: false,
             port: None,
-            counters,
+            dock_marker: keeps.dock_marker,
+            counters: keeps.counters,
         },
         Brokers {
             addrs: vec![("127.0.0.1".to_owned(), port)],
@@ -363,6 +372,91 @@ fn a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A path the fleet sent, driven to its end, takes the robot off any dock, so it
+/// removes the dock marker; one the robot leaves on the way does not. A robot that
+/// started on a dock, or stayed docked after a handshake failed, drives away so.
+#[test]
+fn a_path_driven_to_its_end_removes_the_dock_marker_and_one_left_does_not() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let on = layout(2.0);
+    let dir = std::env::temp_dir().join(format!("probe-link-dock-{robot_id}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = DockMarker::in_dir(&dir);
+    runtime.block_on(marker.set()).unwrap();
+    let process = keeping_robot_on(
+        &runtime,
+        robot_id,
+        Some(&on),
+        port,
+        Keeps {
+            dock_marker: Some(marker.clone()),
+            ..Keeps::default()
+        },
+    );
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let states = fleet.subscribe_state();
+    let events = fleet.subscribe_events();
+    fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    let planned = LayoutRef {
+        map: on.0.map.clone(),
+        hash: on.0.hash.clone(),
+    };
+    started(&runtime, &process);
+
+    let away = TaskSpec::new(Uuid::new_v4(), "navigate")
+        .with_mission(Uuid::new_v4())
+        .with_route(vec!["A".into(), "B".into()], planned.clone());
+    assert_eq!(fleet.dispatch(&away).unwrap(), AdapterAck::Accepted);
+    await_state(&states, "on the way", |s| {
+        s.executing_task == Some(away.task_id) && s.x > 0.1
+    });
+    assert_eq!(
+        fleet
+            .interrupt(&Interrupt::CancelTask {
+                task_id: away.task_id
+            })
+            .unwrap(),
+        AdapterAck::Accepted
+    );
+    match events.recv_timeout(Duration::from_secs(10)) {
+        Ok(RobotTaskEvent::TaskFailed { task_id, .. }) => assert_eq!(task_id, away.task_id),
+        other => panic!("expected the cancelled task's ending, got {other:?}"),
+    }
+    await_state(&states, "idle again", |s| s.executing_task.is_none());
+    // Long enough for the watcher of the path left to have seen it end.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(marker.stands(), "a path left on the way removes nothing");
+
+    let near =
+        TaskSpec::new(Uuid::new_v4(), "navigate").with_route(vec!["A".into(), "B".into()], planned);
+    // The robot may still be coming to a stop from the cancel.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match fleet.dispatch(&near).unwrap() {
+            AdapterAck::Accepted => break,
+            AdapterAck::Rejected { reason } if reason == "busy" => {
+                assert!(Instant::now() <= deadline, "the robot stayed busy");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => panic!("the robot refused the work: {other:?}"),
+        }
+    }
+    await_state(&states, "with the task done", |s| {
+        s.completed_tasks.contains(&near.task_id)
+    });
+    assert!(!marker.stands(), "driven to its end, the marker is gone");
+    runtime.block_on(process.shutdown()).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A robot whose runtime is still starting up refuses a dispatch, naming why,
 /// rather than taking it and failing it at once; once started it takes the same
 /// work.
@@ -372,7 +466,7 @@ fn a_robot_still_starting_up_refuses_work_until_it_has_started() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let robot_id = Uuid::new_v4();
     let on = layout(2.0);
-    let process = robot_starting(&runtime, robot_id, Some(&on), port, None);
+    let process = robot_starting(&runtime, robot_id, Some(&on), port, Keeps::default());
     let mut fleet =
         MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
             .unwrap();
@@ -454,7 +548,16 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
     );
     runtime.spawn(serve_bundle(files, on.1.clone()));
     let counters = Arc::new(CounterBook::default());
-    let process = counted_robot_on(&runtime, robot_id, None, port, Some(Arc::clone(&counters)));
+    let process = keeping_robot_on(
+        &runtime,
+        robot_id,
+        None,
+        port,
+        Keeps {
+            counters: Some(Arc::clone(&counters)),
+            ..Keeps::default()
+        },
+    );
     let mut fleet =
         MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
             .unwrap();
