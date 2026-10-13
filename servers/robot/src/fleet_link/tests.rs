@@ -780,7 +780,8 @@ fn a_completed_task_joins_its_missions_finished_ones() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
     let one = take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
-    link.completed(one);
+    assert!(link.completed(one));
+    assert!(!link.completed(one), "once");
     let after = state(&link);
     assert_eq!(after.executing_task, "");
     assert_eq!(after.executing_mission, MISSION, "kept for its next task");
@@ -793,7 +794,7 @@ fn a_completed_task_joins_its_missions_finished_ones() {
 
     let two = take(&mut link, &navigate(&task(2), MISSION, &["A"], &on.0));
     assert_eq!(state(&link).completed_tasks, [task(1)]);
-    link.completed(two);
+    assert!(link.completed(two));
     let other_mission = "00000000-0000-0000-0000-00000000bbbb";
     link.offer(&navigate(&task(3), other_mission, &["B"], &on.0));
     assert!(
@@ -830,7 +831,7 @@ fn an_earlier_take_cannot_end_the_task_taken_again() {
     let new = take(&mut link, &second);
 
     assert_eq!(link.failed(old, PATH_REFUSED, None), None);
-    link.completed(old);
+    assert!(!link.completed(old));
     assert!(!link.begin_handshake(old));
     assert!(link.on(new) && !link.on(old));
     let after = state(&link);
@@ -1075,6 +1076,7 @@ fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
         !link.begin_handshake(one),
         "no handshake for a task the robot left"
     );
+    assert!(!link.completed(one), "nor its completion");
 }
 
 /// A charge is taken with its charger's step, and the fleet's cancel during its
@@ -1335,7 +1337,7 @@ fn a_new_layout_switches_on_only_once_the_task_is_done() {
         state(&link).layout_active.unwrap().layout,
         Some(layout_ref(&on.0))
     );
-    link.completed(one);
+    assert!(link.completed(one));
     assert_eq!(
         state(&link).layout_active.unwrap().layout,
         Some(layout_ref(&new.0))

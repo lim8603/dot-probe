@@ -684,14 +684,16 @@ impl Link {
     }
 
     /// Take `run` completed: its task joins the mission's finished ones, and the
-    /// fleet's layout may now switch on. An earlier take's completion changes
-    /// nothing.
-    pub fn completed(&mut self, run: Run) {
-        if self.on(run) {
+    /// fleet's layout may now switch on. Returns whether it was taken: an earlier
+    /// take's completion, one the robot already left, changes nothing.
+    pub fn completed(&mut self, run: Run) -> bool {
+        let on_it = self.on(run);
+        if on_it {
             let done = std::mem::take(&mut self.frontier.task);
             self.frontier.completed.push(done);
             self.settle();
         }
+        on_it
     }
 
     /// The robot gave take `run` up, for `error` and, when its handshake failed,

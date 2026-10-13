@@ -143,13 +143,16 @@ pub struct RobotFeed {
     pub counters: Option<Arc<crate::counters::CounterBook>>,
 }
 
-/// Counts a task done into `book`, and a transfer when it ended at equipment with a
-/// payload direction: a charge has none.
-pub(crate) fn count_done(book: &crate::counters::CounterBook, step: Option<&EquipmentStep>) {
-    use crate::counters::items;
-    book.add(items::TASKS_DONE, 1.0);
-    if step.is_some_and(|s| s.direction.is_some()) {
-        book.add(items::TRANSFERS, 1.0);
+/// Counts into `book` a handshake at `step` that `ended` as a transfer when it ended
+/// well and moved a payload: a charge has no payload direction. A transfer done is
+/// counted even if the task was left after it, as the payload moved all the same.
+fn count_transfer(
+    book: &crate::counters::CounterBook,
+    step: &EquipmentStep,
+    ended: &Result<(), Ending>,
+) {
+    if ended.is_ok() && step.direction.is_some() {
+        book.add(crate::counters::items::TRANSFERS, 1.0);
     }
 }
 
@@ -492,11 +495,14 @@ impl Seat {
         };
         match ended {
             Ok(()) => {
-                tracing::info!("fleet link: task {} done", job.task_id);
-                if let Some(book) = &self.feed.counters {
-                    count_done(book, job.equipment.as_ref());
+                // A take the robot left while it waited (a cancel, an E-Stop) is
+                // not done: neither reported nor counted.
+                if self.link().completed(run) {
+                    tracing::info!("fleet link: task {} done", job.task_id);
+                    if let Some(book) = &self.feed.counters {
+                        book.add(crate::counters::items::TASKS_DONE, 1.0);
+                    }
                 }
-                self.link().completed(run);
                 self.report();
             }
             Err(ending) => {
@@ -546,6 +552,9 @@ impl Seat {
             .handshake(port, &mut pio, step, contact, charge_stop)
             .await;
         self.link().end_handshake(run);
+        if let Some(book) = &self.feed.counters {
+            count_transfer(book, step, &ended);
+        }
         ended
     }
 
