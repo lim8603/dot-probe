@@ -411,24 +411,30 @@ if ($Conduit) {
     # roster says where each starts and, under mTLS, which certificate it presents:
     # the shared client.crt names no robot and is refused. Each robot keeps its
     # lifetime counters in its own folder under robot-sim-data.
+    # Generated TOML is UTF-8 without a byte order mark, and every path a basic
+    # string with its backslashes and quotes escaped: a checkout under a non-ASCII
+    # folder or one with an apostrophe must name the same files.
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    function TomlString([string]$s) { '"' + ($s -replace '\\', '\\' -replace '"', '\"') + '"' }
     $model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"
     if ($RobotEquipment) {
         # The equipment's behaviour is the PIO module's `scenario` in the model.
-        $text = (Get-Content $model -Raw) -replace 'scenario = "normal"', "scenario = `"$RobotEquipment`""
+        $text = [IO.File]::ReadAllText($model, $utf8) -replace 'scenario = "normal"', "scenario = `"$RobotEquipment`""
         $model = Join-Path $runtime "robot-sim-model.toml"
-        Set-Content -Path $model -Value $text -Encoding ascii
+        [IO.File]::WriteAllText($model, $text, $utf8)
     }
     $roster = @("data_dir = 'robot-sim-data'", "", "[fleet]", "brokers = ['127.0.0.1:1883']")
-    if (-not $Plaintext) { $roster += "ca = '$certs\ca.crt'" }
+    if (-not $Plaintext) { $roster += "ca = $(TomlString "$certs\ca.crt")" }
     foreach ($r in $simRobots) {
-        $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = '$model'",
+        $roster += @("", "[[robots]]", "id = '$($r.Id)'", "model = $(TomlString $model)",
             "start = { x = $($r.X).0, y = $($r.Y).0 }")
         if (-not $Plaintext) {
-            $roster += @("cert = '$certs\$($r.Cert).crt'", "key = '$certs\$($r.Cert).key'")
+            $roster += @("cert = $(TomlString "$certs\$($r.Cert).crt")",
+                "key = $(TomlString "$certs\$($r.Cert).key")")
         }
     }
     $rosterFile = Join-Path $runtime "robot-sim-roster.toml"
-    Set-Content -Path $rosterFile -Value $roster -Encoding ascii
+    [IO.File]::WriteAllLines($rosterFile, [string[]]$roster, $utf8)
     # The robots' own lines (tasks taken, done and failed) are at info.
     Launch "robot-sim" (Join-Path $repo "target\debug\robot-sim-serve.exe") @{ RUST_LOG = "info" } `
         (Join-Path $runtime "robot-sim.log") @("--roster", $rosterFile) | Out-Null
