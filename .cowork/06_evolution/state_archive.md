@@ -63,6 +63,7 @@
 
 | # | 날짜 | 무엇을 했나 (한 줄) | 원문 (state_archive 절) | 세션 로그 |
 |---|---|---|---|---|
+| #298 | 2026-10-13 | 간헐 실패 둘 = 시험 경합(관제 `ledger_restart` = 정상 보류 판정 · `5258fe30` / Solution `pool` = 부하 아래 새 백엔드 첫 문장 멈춤 · `9442666e`) · 리뷰 2026-10-13 001(실결함 4 · 시뮬레이터 셋 고침 `ba990d5d`) · 002(실결함 3 · Pulse 몫) · **TASK-210 S1 Done**(WSL 1 – 300 대 · 두 대 주행 주기 초과 0) · 메모리 26 → 23 | §#298 하베스트 이관분 | session_2026-10-13_003.md |
 | #296 | 2026-10-13 | **TASK-210 S0 승인 · S1 ◐**(ADR-070 Am.5 · `servers/robot-sim` · `robot-sim-serve` · 명단 · 개발 스택 두 대 · 두 칸 시드 · 두 로봇 주문 드릴) · 리뷰 002 처리 · Pulse merge 셋(리뷰 고침 `eeff2bbe` · S2d `a5a0649b` · S2e `25f5373f`) · REQ-065 · 066 · **TASK-220 신설**(규모별 리허설 현장) · `ledger_restart` 간헐 실패 발견 | §#296 하베스트 이관분 | session_2026-10-13_001.md |
 | #295 | 2026-10-12 | **TASK-210 S0 실측 · 설계안**(승인 대기) — 한 대 조립 라이브러리 `d602d3e2` · `sim-serve` `f5a48015` · Windows 1 – 300 대(한 대 = 스레드 6 · 약 1 MB · 주기 초과 0) · D1 – D10 · 📨 Pulse 전할 말(develop 받기 · `assembly.rs`) | §#295 하베스트 이관분 | session_2026-10-12_005.md |
 | #293 | 2026-10-12 | **TASK-209 S1 – S5 Done**(알람 = 해제 증거가 있을 때만 · 일회성 사건 = 타임라인 기록 · `TaskFailed` Critical 걷음) · **ADR-035 Am.4**(충전 보류 알람 Danger 까지) · Pulse merge `57778cdf`(TASK-206 S1b · REQ-063 고침 · TASK-207 S2a – c) · 리뷰 001 처리 · REQ-064 · 두 OS 게이트 · e2e 157 | §#293 하베스트 이관분 | session_2026-10-12_003.md |
@@ -6136,3 +6137,39 @@ my_state.md 참조 세션 로그 #291 줄: - [session_2026-10-12_001.md](session
 ### 다음 시작점 — #293
 
 **▶ 다음 (#293 마감 · 2026-10-12)** — ~~① TASK-209 S1 – S4~~ ✅(#293 · S6 남음) → ② **TASK-210 S0 – S1**(설계 + 가상 로봇 2 대 tracer · S0 에 접속 주소 계약 · 착수 때 이월 B6 · B45 · B50 · B64 트리거 도래) ③ TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 – S3(마이그레이션 = **0103**) → **TASK-218 · 219 S0 함께** ④ **TASK-214 A1 · A2**(TASK-211 S3 전) ⑤ TASK-212 S1 → **TASK-215** → TASK-210 S3. 메인 몫 끼움 = **TASK-206 S1c**(에이전트 종료 코드 75 · ADR-048 Am.9) · TASK-209 S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께). **Pulse** = merge 끝 알림 전달(#293 채팅) → 새 브랜치 **TASK-207 S2d**(충전 한 번 기록 · 스키마 v2 · 따로 리뷰) → **S2e**(부품 작동 횟수). **리뷰** = REQ-064 회신 대기(S1b · REQ-063 고침 · S2a – c · TASK-209). **게이트** = WSL 전체 + Windows 서버 게이트 · 동시에 돌리지 않는다 · WSL `target/` 은 #293 에 지움(다음 바퀴 처음부터 빌드) · CI = 11/1 정기(macOS 에서 `probe-net` · Pulse `host_clock` 처음 — `Cargo.lock` 한 줄). 〔#291 판 = session_2026-10-12_001.md §마감〕
+
+## #298 하베스트 이관분
+
+> #298 때 `project_state.md` · `my_state.md` 에서 옮긴 원문(R1 — 최근 3 세션만 본문).
+
+### 활성 Task — #296
+
+| 활성 Task | **In Progress = TASK-202 · 203 · 206 · 207 · 209 · 210**(#291 정의) · **Planned 새로 = TASK-220**(#296 규모별 리허설 현장) · 순서 = **TASK-210 S1 마무리(WSL 측정 · 두 대 주행 측정) → TASK-220 S0(Master 논의) → S1(50 대) → TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 → TASK-218 · 219 S0 · TASK-214 A1 · A2 → TASK-220 S2(100 · 200 · 300 대) → TASK-212 S1 → TASK-215 → TASK-210 S3** · 메인 끼움 = TASK-206 S1c · TASK-209 S6 · Pulse = TASK-206 S2(도킹 표지 해제 조건부터) · Parked = TASK-197 · 150. 상세 = §활성 Task 요약 · §다음 시작점 |
+
+### 상태 칸 — #296
+
+| 상태 | **Green — #296(2026-10-13)**: **TASK-210 S0 승인 · S1 ◐**(ADR-070 Am.5 · 이름 `servers/robot-sim` · `robot-sim-serve` · 명단 · 로봇마다 TLS · 개발 스택 두 대 · 두 로봇 주문 드릴 normal · error:4 통과) · 리뷰 002 처리(R1 결함 아님 · R2 – R6 → Pulse 고침 merge `eeff2bbe`) · Pulse merge 둘 더(S2d `a5a0649b` · S2e `25f5373f` — TASK-207 Pulse 몫 S2 끝) · REQ-065 · 066 · **TASK-220 신설**(규모별 리허설 현장). 미해결 = 관제 `ledger_restart` 간헐 실패(2/30 재현 · 다음 세션 첫 일) / #295 = [state_archive.md](state_archive.md) §#296 하베스트 이관분 |
+
+### 한 줄 상태 — #296
+
+**Build Phase — #296(2026-10-13): TASK-210 S0 을 승인받아(D1 – D12 · 이름 `robot-sim`) S1 에서 가상 로봇 두 대가 한 프로세스에서 실제 관제의 주문을 하나씩 끝냈다(드릴 통과). Pulse 의 리뷰 고침 · 충전 기록 · 부품 횟수를 merge 했고, 규모별 리허설 현장 TASK-220 을 세웠다. 다음 = `ledger_restart` 간헐 실패 판정 → TASK-210 S1 마무리 → TASK-220 S0(Master 와 만드는 방법 논의).**
+
+### 현재 작업 스트림 — #293
+
+- **#293** — 브리핑(리뷰 001 미처리) → Pulse 전달문(리뷰 대조 R1 – R3 = 실결함 · `07133f36` 에도 그대로 · 처리 절) → TASK-209: 방식 B · S1 이벤트 · S2 서 있는 알람(보류 = `held` 에서 매 틱 맞춤 · 읽지 못한 주문은 정리 경로가 있어 서 있는 알람) · 곁가지 `TaskFailed` Critical · S3 표기 · S4 콘솔 → Master 「충전 등급과 알람은 별개?」(설명 정정) → 「merge · 충전 등급 둘 다 권고대로」 → ADR-035 Am.4 · Pulse 대조 · merge · REQ-064(S1b 렌즈 ⑥ – ⑧ 추가) → 두 OS 게이트 · 전체 e2e · 푸시 → WSL target 45 GB 삭제 → 마감. 상세 = session_2026-10-12_003.md.
+
+### 다음 시작점 — #296 판(#298 진행 줄 포함)
+
+**▶ #298 진행(2026-10-13)** — 아래 ① 끝: `ledger_restart` = 제품 결함 아님(출발지에 닿은 로봇의 주문을 사람 확인 보류로 두는 정상 판정 · 시험 로봇이 출발지 위에서 시작한 경합 → `5258fe30` · WSL 100/100) · `pool` 시간 초과 시험 = 부하 아래 새 백엔드 첫 문장 멈춤 → `SHOW statement_timeout` 로(`9442666e` · 부하 아래 174/174). 리뷰 `review_2026-10-13_001`(REQ-065) R2 – R4 고침 `ba990d5d` · R1 = Pulse · `review_2026-10-13_002`(REQ-066) R1 – R3 = Pulse · 처리 절 = 각 보고서. 다음 = ② 부터.
+
+**▶ 다음 (#296 마감 · 2026-10-13)** — ① ~~**관제 `ledger_restart::a_restarted_fleet_brings_back_every_unfinished_order` 간헐 실패 판정**(WSL 단독 반복 2/30 · 1/40 · 멈춘 쪽 = 돌아오지 않는 로봇에 묶인 진행 중 주문이 청구 창(1 s) 뒤에도 상위에서 `Processing` · 다른 주문은 `Completed` · 청구 창 판정 코드(`settle_unclaimed_work` · `end_handover`)는 읽은 범위에서 맞음 · 가설 = 복원 때 다시 보내는 옛 `Processing` 상태가 실패 상태 뒤에 상위에 닿아 덮음 — 오더 유실 금지 경로라 결함 여부부터) · 같이 = `probe-solution-server` `pool::a_statement_past_the_timeout_is_cancelled` 한 번 빨강(단독 5/5 초록)~~ ✅ #298 ② **TASK-210 S1 마무리** — WSL 측정(`measure_linux.py`) · 두 대 주행 측정 ③ **TASK-220 S0** — Master 와 만드는 방법 논의(첫 주제 = 현장 유형) → S1(50 대 · 그 위에서 주행 중 측정) ④ TASK-203 시계 문턱 · TASK-202 S4 · TASK-201 S1 – S3(마이그레이션 = **0103**) → TASK-218 · 219 S0 ⑤ TASK-214 A1 · A2 ⑥ TASK-220 S2 → TASK-212 S1 → TASK-215 → TASK-210 S3. 메인 몫 끼움 = TASK-206 S1c · TASK-209 S6. **Pulse** = TASK-206 S2(도킹 표지 해제 조건부터) · 받기 뒤 호를 그려 경로망을 벗어나는 주행(`off_graph` · TASK-210.md §6) 판정. **리뷰** = REQ-065 · 066 회신 대기. **게이트** = S2d merge `a5a0649b` WSL 전체(위 `ledger_restart` 하나 빨강 · 그 외 초록) · S2e merge `25f5373f` WSL 범위 게이트 5 분 전부 초록(시뮬레이터 두 대 시험 포함) · Windows = 시뮬레이터 크레이트 · 드릴만 · CI = 11/1 정기. 개발 DB = 운영 솔루션 `dev-robot-cells`(두 칸) · 원장 #296 에 비움. 〔#295 판 = state_archive.md §#296 하베스트 이관분〕
+
+### Pulse 전할 말 — #296 · #295(종결)
+
+**📨 Pulse 에 전할 말 (#296) — 전달(채팅 · Master) · 회신 = Pulse #297 S2d · S2e merge 요청**: ① 고침 넷 merge `eeff2bbe` · 렌즈 셋 대조 통과(R6 남는 경우 = 같은 부팅 안 표지 쓰기 실패 뒤 성공 → `NewBoot` 로 읽혀 Watched 구간만큼 더 셈 · REQ-065 에 물음) ② REQ-065 ③ D6 받음 ④ D10 덧붙임 반영(기동 때 도킹 표식 지움 · `fbea0af0`) ⑤ 개발 스택 = `robot-sim-serve` 두 대 · `-Alarm` · `-RobotDriveMs` 걷음 · 실제 `robot-serve` 드릴 = robot-sim pid 를 죽이면 두 대가 함께 내려감 · 두 번째 로봇 인증서는 메인 checkout `deploy/certs` ⑥ S2d 진행. **추가(S2d merge 뒤)**: S2d merge `a5a0649b` · REQ-066 · 드릴에서 본 로봇 쪽 사안 = 받기 뒤 출발 노드로 돌아갈 때 호를 그려 경로망에서 1.4 – 1.7 m 벗어남(`off_graph` Warning · TASK-210.md §6). **merge 뒤(미전달 — 다음 세션이 Master 에게)**: S2d `a5a0649b` · S2e `25f5373f` merge · REQ-066(렌즈 ① – ④ · ⑦ – ⑨) · 다음 Pulse = TASK-206 S2.
+
+**📨 Pulse 에 전할 말 (#295) — 종결(#297 회신 · 고침 넷 merge `eeff2bbe` #296 · REQ-065)** ~~미전달~~(Pulse 는 #294 뒤 새 세션을 아직 시작하지 않았다 · 다음 메인 세션이 Master 에게 먼저 꺼낸다): ① **S2d 시작 전에 develop 을 받는다** — `pulse/charge-records` 는 `39ba0dc8` 에서 커밋이 없어 빨리 감기로 끝난다(develop = `d602d3e2` · `f5a48015` 를 더 가짐). ② **한 대 조립이 `servers/robot/src/assembly.rs` 로 옮겨졌다**(`d602d3e2` · ADR-070 Am.4 결정 9) — `main.rs` 에 있던 `spawn_robot` · `keep_lifetime` · `FleetStart` · `fitted_capabilities` · `docking_model` 이 거기 있다. S2d 가 수명 카운터 · 관제 링크 준비를 고치면 그 파일에서 고친다 — 시뮬레이터(`servers/robot-sim` · `robot-sim-serve` — #296 이름 결정)가 같은 조립을 부르므로 `main.rs` 에 따로 두면 시뮬레이터 로봇에 빠진다. ③ 경계 — `assembly.rs` 의 내용(로봇 쪽)은 Pulse 몫 · `servers/robot-sim` 은 메인 몫 · 조립 순서(장치 → 부착물 → 수명 카운터 → 링크 준비 → 초기화 → 링크 시작)를 바꾸면 메인에 알린다. ④ 시뮬레이터 설계안(TASK-210.md §5 · 승인 전) 중 로봇 쪽에 닿는 것 = D6(시뮬레이터 로봇은 시스템 리셋을 거절) · D10(로봇마다 데이터 디렉터리) — 의견 있으면 회신. ⑤ **(#296 추가) 리뷰 002(REQ-064) 고침 다섯 = S2d 전에** — R2 시스템 리셋이 `Initializing` 을 받음 · R3 패널이 끊기면 버튼 값 `None` · R4 첫 표본의 `Tally` 값을 책에 · R5 완료 · 이재 횟수는 링크가 run 완료를 받을 때 · 실제 핸드셰이크 끝 · R6 `Unknown` 부팅이면 관측한 uptime 차이만. R1 = 결함 아님(주석만 · 선택). 판정 · 근거 · 방향 = `review_2026-10-12_002.md` §처리. 고친 커밋은 메인 merge 대조 뒤 다음 REQ 에 해시로.
+
+### my_state.md 참조 세션 로그 #293 줄
+
+- [session_2026-10-12_003.md](session_logs/session_2026-10-12_003.md) (#293) — 리뷰 001 처리 · TASK-209 S1 – S5 · ADR-035 Am.4 · Pulse merge `57778cdf` · REQ-064 · 두 OS 게이트 · e2e 157.
