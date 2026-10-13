@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#293)** — S0 · S1 · S1b Done(S1b merge #293 `57778cdf` · 리뷰 = REQ-064) · 다음 = **S1c**(메인) · S2 는 IMU 부착 경로와 도킹 표지 해제 조건을 함께 정한 뒤 〔#292 판: S0 · S1 Done(Pulse `e3b5a9a1` · merge #291 `729a6ec0`)〕 〔이전: **Planned (#288)** — S0 끝 = [ADR-090](../../03_design_artifacts/adrs/ADR-090_Robot_Boot_Self_Test_Gate.md) Accepted(Pulse 검토 · 리뷰 006 반영 뒤 Master 승인) · 다음 = S1(로봇 쪽 = Pulse) · 질문 마감 #284 · 등재 #277〕 |
+| 상태 | **In Progress (#293)** — S0 · S1 · S1b Done(S1b merge #293 `57778cdf` · 리뷰 = REQ-064 → `review_2026-10-12_002.md` #296 처리: R2 시스템 리셋 `Initializing` · R3 패널 끊김 버튼 = Pulse 고침 대기) · 다음 = **S1c**(메인) · S2 는 IMU 부착 경로와 도킹 표지 해제 조건을 함께 정한 뒤 〔#292 판: S0 · S1 Done(Pulse `e3b5a9a1` · merge #291 `729a6ec0`)〕 〔이전: **Planned (#288)** — S0 끝 = [ADR-090](../../03_design_artifacts/adrs/ADR-090_Robot_Boot_Self_Test_Gate.md) Accepted(Pulse 검토 · 리뷰 006 반영 뒤 Master 승인) · 다음 = S1(로봇 쪽 = Pulse) · 질문 마감 #284 · 등재 #277〕 |
 | 담당 | Forge + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 · MS-010 |
 | Intent | INT-003 |
