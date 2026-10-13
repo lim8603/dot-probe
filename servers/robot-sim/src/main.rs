@@ -172,6 +172,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         ..RealtimeConfig::default()
     })?;
 
+    // Listening from before the first robot: a stop asked for while they start is
+    // carried out once they run, instead of ending the process unclean.
+    let stop = os_stop_signal()?;
     let started = Instant::now();
     let linked = planned.iter().filter(|p| p.brokers.is_some()).count();
     let mut robots = Vec::with_capacity(planned.len());
@@ -202,10 +205,24 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         (path, threads, task)
     });
 
-    match args.run_for {
-        Some(run_for) => tokio::time::sleep(run_for).await,
-        None => {
-            tokio::signal::ctrl_c().await?;
+    // A stop signal ends a timed run too: either way every robot shuts down and
+    // makes its counters' last commit below. A second signal ends the process at once.
+    let run_out = async {
+        match args.run_for {
+            Some(run_for) => tokio::time::sleep(run_for).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        () = run_out => {}
+        () = stop => {
+            tracing::info!("stop signal — running the shutdown sequence");
+            let again = os_stop_signal()?;
+            tokio::spawn(async {
+                again.await;
+                tracing::warn!("second stop signal — ending without the shutdown sequence");
+                std::process::exit(130);
+            });
         }
     }
 
@@ -240,14 +257,7 @@ fn plan_roster(roster: &Roster) -> Result<Vec<Planned>, Box<dyn std::error::Erro
             models.insert(robot.model.clone(), load_model(robot.model.as_deref())?);
         }
         let mut config = models[&robot.model].clone();
-        let Some(simulation) = config.simulation.as_mut() else {
-            return Err(format!(
-                "robot {}: model '{}' has no [simulation]; a simulator runs only simulated robots",
-                robot.id, config.robot.name
-            )
-            .into());
-        };
-        if let Some(start) = robot.start {
+        if let (Some(start), Some(simulation)) = (robot.start, config.simulation.as_mut()) {
             simulation.start = Some(start);
         }
         let brokers = roster
@@ -265,20 +275,35 @@ fn plan_roster(roster: &Roster) -> Result<Vec<Planned>, Box<dyn std::error::Erro
     Ok(planned)
 }
 
-/// The model at `path`, or the virtual default; real-time off, as the process is.
+/// The model at `path`, or the virtual default, as [`simulated_model`] takes it.
+///
+/// # Errors
+/// A model that cannot be read, or one [`simulated_model`] refuses.
 fn load_model(path: Option<&Path>) -> Result<ModelConfig, Box<dyn std::error::Error>> {
-    let toml = match path {
-        Some(path) => {
-            std::fs::read_to_string(path).map_err(|e| format!("model {}: {e}", path.display()))?
-        }
-        None => DEFAULT_CONFIG.to_string(),
+    let (toml, name) = match path {
+        Some(path) => (
+            std::fs::read_to_string(path).map_err(|e| format!("model {}: {e}", path.display()))?,
+            path.display().to_string(),
+        ),
+        None => (DEFAULT_CONFIG.to_string(), "(default)".to_owned()),
     };
-    let mut config = ModelConfig::from_toml_str(&toml).map_err(|e| {
-        format!(
-            "model {}: {e}",
-            path.map_or("(default)".into(), |p| p.display().to_string())
-        )
-    })?;
+    Ok(simulated_model(&toml, &name)?)
+}
+
+/// `toml` as a simulated robot's model, real-time off as the process is. Both ways
+/// of naming the robots come through here, so neither runs a model the other refuses.
+///
+/// # Errors
+/// A model that does not parse, or one without `[simulation]`: that is not a
+/// simulated robot's.
+fn simulated_model(toml: &str, name: &str) -> Result<ModelConfig, String> {
+    let mut config = ModelConfig::from_toml_str(toml).map_err(|e| format!("model {name}: {e}"))?;
+    if config.simulation.is_none() {
+        return Err(format!(
+            "model {name} ('{}') has no [simulation]; a simulator runs only simulated robots",
+            config.robot.name
+        ));
+    }
     config.realtime.mode = RealtimeMode::Off;
     Ok(config)
 }
@@ -316,5 +341,56 @@ fn report_threads(robots: &[AssembledRobot]) -> tick_report::Threads {
 fn write_report(path: &Path, threads: &tick_report::Threads) {
     if let Err(e) = tick_report::write(path, threads) {
         tracing::warn!("tick report: cannot write {}: {e}", path.display());
+    }
+}
+
+/// Resolves when the OS asks the process to stop: Ctrl-C or SIGTERM on Unix, Ctrl-C,
+/// Ctrl-Break or console close on Windows. The handlers are installed on the call,
+/// not when the future is first polled, so a signal in between is not lost.
+///
+/// # Errors
+/// A handler cannot be installed.
+#[cfg(unix)]
+fn os_stop_signal() -> std::io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+#[cfg(windows)]
+fn os_stop_signal() -> std::io::Result<impl Future<Output = ()>> {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
+    let (mut c, mut brk, mut close) = (ctrl_c()?, ctrl_break()?, ctrl_close()?);
+    Ok(async move {
+        tokio::select! {
+            _ = c.recv() => {}
+            _ = brk.recv() => {}
+            _ = close.recv() => {}
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_virtual_default_is_a_simulated_robot() {
+        let config = simulated_model(DEFAULT_CONFIG, "(default)").expect("the default runs");
+        assert_eq!(config.realtime.mode, RealtimeMode::Off);
+    }
+
+    #[test]
+    fn a_model_without_simulation_is_refused() {
+        let unsimulated = DEFAULT_CONFIG.replace("[simulation]\nlevel = \"localization\"\n", "");
+        assert_ne!(unsimulated, DEFAULT_CONFIG, "the fixture removed the table");
+        let err = simulated_model(&unsimulated, "plain.toml").expect_err("refused");
+        assert!(err.contains("has no [simulation]"), "{err}");
     }
 }

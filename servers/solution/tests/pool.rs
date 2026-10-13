@@ -27,8 +27,12 @@ async fn a_statement_past_the_timeout_is_cancelled() {
     .await
     .expect("connect + migrate");
 
+    // One connection for both statements: a pool opens a fresh one after a cancelled
+    // statement, and a fresh backend's first statement can stall past a second on a
+    // loaded database host.
+    let mut conn = pool.acquire().await.expect("acquire");
     let err = sqlx::query("SELECT pg_sleep(3)")
-        .execute(&pool)
+        .execute(&mut *conn)
         .await
         .expect_err("the database must cancel it");
     let code = err
@@ -36,11 +40,13 @@ async fn a_statement_past_the_timeout_is_cancelled() {
         .and_then(|e| e.code().map(|c| c.to_string()));
     assert_eq!(code.as_deref(), Some("57014"), "query_canceled, got {err}");
 
-    // A statement under the limit runs.
-    sqlx::query("SELECT pg_sleep(0.1)")
-        .execute(&pool)
+    // The limit is the configured one, not a unit slip that would cancel everything.
+    // Read rather than timed, so a stalled host cannot fail it.
+    let limit: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&mut *conn)
         .await
-        .expect("under the limit");
+        .expect("the connection still serves");
+    assert_eq!(limit, "1s");
 }
 
 #[tokio::test]

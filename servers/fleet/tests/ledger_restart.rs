@@ -251,8 +251,12 @@ struct LeftBehind {
 async fn fleet_a_goes_away(pool: &PgPool, ledger: &Ledger) -> LeftBehind {
     let host_a = QueuedHost::new("order-sim", HostSystem::Simulator);
     let (port_a, outbox_a) = ledger_outbox::spawn(ledger, host_a.clone());
-    // Slow enough that the order is still under way when A goes.
-    let mut rt_a = runtime(0.05);
+    // Ten metres short of the pickup at 0.05 m/s: still on its way there when A
+    // goes. A robot that reached the pickup may have taken the payload on, and
+    // the restart would hold its order for a person instead of failing it.
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let mut rt_a = runtime_with(0.05, caps, 10.0);
     rt_a.set_host(Box::new(port_a));
     let handle_a = spawn_fleet_loop(
         rt_a,
