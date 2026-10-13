@@ -36,7 +36,7 @@
 ## 다음 시작점
 
 - 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#298 마감)」 — ① TASK-220 S0 → S1(50 대) ② 203 · 202 · 201 → 218 · 219 S0 ③ TASK-214 A ④ TASK-220 S2 → 212 S1 → 215 → 210 S3.
-- 리뷰 = 2026-10-13 001 · 002 처리 끝(Pulse 몫 넷) · 세션 시작 때 `review.py pull`. 📨 Pulse 에 남은 말 = 리뷰 고침 넷(project_state §📨 #298 · Master 경유).
+- 리뷰 = 2026-10-13 001 · 002 처리 끝 · REQ-067 회신 대기 · 세션 시작 때 `review.py pull`. **📨 Pulse 에 전할 말 = 다음 브리핑 때 Master 에게 먼저**(project_state §📨 #298 — merge `baacff35` · `boot_identity` `c427c5b5` · ADR-090 D7 개정 · REQ-067).
 - 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트를 동시에 돌리지 않는다 · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
 
 ## 이월 항목 (개인)
