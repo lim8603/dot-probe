@@ -579,6 +579,7 @@ fn control_loop(
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
     let mut reset_button = ResetButton::new(config.system_reset.long_press_ms);
+    let mut panel_losses = 0;
     let agent = config.system_reset.agent;
     let mut runtime = RobotRuntime::new(config.robot_config);
 
@@ -635,7 +636,7 @@ fn control_loop(
 
             // 1b. The reset button, timed on this loop's clock and acted on at release.
             let now_ms = started.duration_since(epoch).as_millis() as u64;
-            let panel = (&mut reset_button, agent, now_ms);
+            let panel = (&mut reset_button, &mut panel_losses, agent, now_ms);
             if let Some(event) = read_panel(panel, &mut runtime, &safety_inputs, &mut clears_seen) {
                 publish(&mut ends.events, &mut dropped_events, event);
             }
@@ -782,14 +783,24 @@ fn alarm_reset(
 
 /// Reads the system panel's reset button at `now_ms`: a short press resets the alarms,
 /// a long one asks for a system reset, which the robot takes or refuses as an event to
-/// publish. The indicators show the button while it has something to say. See ADR-090.
+/// publish. The indicators show the button while it has something to say. A panel lost
+/// since the last tick, however briefly, forgets the press: the time the button went
+/// unread is no evidence it stayed down. `losses_seen` = the panel's losses as this
+/// loop last read them. See ADR-090.
 fn read_panel(
-    (button, agent, now_ms): (&mut ResetButton, bool, u64),
+    (button, losses_seen, agent, now_ms): (&mut ResetButton, &mut u8, bool, u64),
     runtime: &mut RobotRuntime,
     safety_inputs: &crate::safety_thread::SafetyInputs,
     clears_seen: &mut u64,
 ) -> Option<RuntimeEvent> {
-    let event = match button.update(safety_inputs.reset_button(), now_ms) {
+    let (pressed, losses) = safety_inputs.reset_button();
+    let pressed = if losses == *losses_seen {
+        pressed
+    } else {
+        *losses_seen = losses;
+        None
+    };
+    let event = match button.update(pressed, now_ms) {
         Some(ResetPress::AlarmReset) => {
             alarm_reset(runtime, safety_inputs, clears_seen, None);
             None

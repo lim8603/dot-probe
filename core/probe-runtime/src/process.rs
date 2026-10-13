@@ -686,10 +686,12 @@ impl RobotProcess {
                 "a system panel is already attached".into(),
             ));
         }
-        self.attach_device(
+        let on_loss = inputs.clone();
+        self.attach_device_until_lost(
             driver,
             config,
             move |panel: &mut D| inputs.store_reset_button(panel.reset_pressed()),
+            move || on_loss.lose_reset_button(),
             codes::SYSTEM_PANEL_COMM_LOSS,
         )
     }
@@ -791,11 +793,31 @@ impl RobotProcess {
         D: Connectable + Send + 'static,
         P: FnMut(&mut D) + Send + 'static,
     {
+        self.attach_device_until_lost(driver, config, publish, || {}, code)
+    }
+
+    /// [`attach_device`](Self::attach_device) with `lost` called on the device thread
+    /// each time what `publish` last copied stops being current.
+    fn attach_device_until_lost<D, P, L>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+        publish: P,
+        lost: L,
+        code: probe_robot::AlarmCode,
+    ) -> Result<usize, RuntimeError>
+    where
+        D: Connectable + Send + 'static,
+        P: FnMut(&mut D) + Send + 'static,
+        L: FnMut() + Send + 'static,
+    {
         // Refused before its thread starts, which nothing would then watch.
         self.assembling()?;
         let name = config.device_id.clone();
         let boot = self.device_boot(&name, Some(driver.first_answer_deadline()));
-        let index = self.device_manager.add_publishing(driver, config, publish);
+        let index = self
+            .device_manager
+            .add_publishing_until_lost(driver, config, publish, lost);
         let heartbeat = self.device_manager.device_heartbeat(index).ok_or_else(|| {
             RuntimeError::DeviceFeed("the device task just added is missing".into())
         })?;
@@ -1716,11 +1738,34 @@ mod tests {
 
     use probe_robot::runtime::RuntimeEvent;
 
-    /// A system panel whose reset button the test holds and lets go.
+    /// A system panel whose reset button the test holds and lets go, and whose link
+    /// the test breaks and mends.
     struct TestPanel {
         inner: probe_device::StubSystemPanel,
-        pressed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        button: TestButton,
         connected: bool,
+    }
+
+    /// The test's hand on a [`TestPanel`].
+    #[derive(Clone, Default)]
+    struct TestButton {
+        pressed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        /// The panel fails every read and connect while set.
+        failing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl TestButton {
+        fn set(flag: &std::sync::atomic::AtomicBool, value: bool) {
+            flag.store(value, std::sync::atomic::Ordering::Relaxed);
+        }
+
+        fn failing(&self) -> bool {
+            self.failing.load(std::sync::atomic::Ordering::Relaxed)
+        }
+
+        fn lost() -> DeviceError {
+            DeviceError::Transport("the test broke the panel's link".into())
+        }
     }
 
     impl DeviceInfo for TestPanel {
@@ -1737,8 +1782,13 @@ mod tests {
 
     impl DeviceDriver for TestPanel {
         fn read(&mut self) -> Result<(), DeviceError> {
+            if self.button.failing() {
+                return Err(TestButton::lost());
+            }
             self.inner.set_pressed(Some(
-                self.pressed.load(std::sync::atomic::Ordering::Relaxed),
+                self.button
+                    .pressed
+                    .load(std::sync::atomic::Ordering::Relaxed),
             ));
             Ok(())
         }
@@ -1749,6 +1799,9 @@ mod tests {
 
     impl Connectable for TestPanel {
         fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            if self.button.failing() {
+                return Err(TestButton::lost());
+            }
             self.connected = true;
             Ok(())
         }
@@ -1776,7 +1829,7 @@ mod tests {
         agent: bool,
     ) -> (
         RobotProcess,
-        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        TestButton,
         tokio::sync::broadcast::Receiver<RuntimeEvent>,
     ) {
         let mut process = RobotProcess::spawn(
@@ -1788,12 +1841,12 @@ mod tests {
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
         );
-        let pressed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let button = TestButton::default();
         process
             .attach_system_panel(
                 TestPanel {
                     inner: probe_device::StubSystemPanel::new("panel", None),
-                    pressed: pressed.clone(),
+                    button: button.clone(),
                     connected: false,
                 },
                 DeviceTaskConfig {
@@ -1808,14 +1861,14 @@ mod tests {
             .await
             .unwrap();
         assert!(duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle).await);
-        (process, pressed, events)
+        (process, button, events)
     }
 
     /// Holds the button for `ms`, then lets it go.
-    async fn press(button: &std::sync::atomic::AtomicBool, ms: u64) {
-        button.store(true, std::sync::atomic::Ordering::Relaxed);
+    async fn press(button: &TestButton, ms: u64) {
+        TestButton::set(&button.pressed, true);
         tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
-        button.store(false, std::sync::atomic::Ordering::Relaxed);
+        TestButton::set(&button.pressed, false);
     }
 
     /// The next system-reset event within two seconds.
@@ -1889,6 +1942,42 @@ mod tests {
             probe_robot::RobotFaultState::EmergencyStop,
             "a long press is no alarm reset"
         );
+        process.shutdown().await.unwrap();
+    }
+
+    /// The button let go while the panel was lost, for longer than the long press, asks
+    /// for nothing once the panel is back: the time it went unread is no press. A new
+    /// press is timed from when it is read.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_press_the_panel_lost_asks_for_nothing_once_it_is_back() {
+        let (process, button, mut events) = with_panel(true).await;
+        process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+        assert!(
+            duty_until(&process, |d| d.fault
+                == probe_robot::RobotFaultState::EmergencyStop)
+            .await
+        );
+        TestButton::set(&button.pressed, true);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        TestButton::set(&button.failing, true);
+        TestButton::set(&button.pressed, false);
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        TestButton::set(&button.failing, false);
+        assert!(system_reset_event(&mut events).await.is_none());
+        assert_eq!(
+            process.async_handle.duty_rx.borrow().fault,
+            probe_robot::RobotFaultState::EmergencyStop,
+            "nor an alarm reset"
+        );
+
+        press(&button, 500).await;
+        assert!(matches!(
+            system_reset_event(&mut events).await,
+            Some(RuntimeEvent::SystemResetRequested)
+        ));
         process.shutdown().await.unwrap();
     }
 

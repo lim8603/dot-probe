@@ -186,9 +186,11 @@ pub struct SafetyInputs {
     /// Which of the robot's own stores failed their last write, one bit each
     /// ([`DataStore`]): written by their writers, read by the safety loop.
     data_store: std::sync::atomic::AtomicU8,
-    /// The system panel's reset button as its last read saw it: 0 before a read, 1
-    /// released, 2 held. Written by the panel's device thread, read by the control
-    /// loop, which times the press.
+    /// The system panel's reset button as its last read saw it, in the low two bits: 0
+    /// before a read or since the panel was lost, 1 released, 2 held. The bits above
+    /// count the panel's losses, wrapping, so a reader that missed a short loss still
+    /// sees one. Written by the panel's device thread alone, read by the control loop,
+    /// which times the press.
     reset_button: std::sync::atomic::AtomicU8,
     /// A system panel is attached.
     panel_fitted: std::sync::atomic::AtomicBool,
@@ -263,6 +265,10 @@ fn decode_indicator(byte: u8) -> IndicatorMode {
 /// [`SafetyInputs`]' operating-switch bit: a device is fitted and the software switch is
 /// refused.
 const SWITCH_FITTED: u8 = 0x80;
+
+/// [`SafetyInputs`]' reset-button bits: the button as read; the bits above count the
+/// panel's losses.
+const RESET_BUTTON_BITS: u8 = 0b11;
 
 fn encode_mode(mode: RobotModeState) -> u8 {
     match mode {
@@ -763,23 +769,39 @@ impl SafetyInputs {
 
     /// Records the reset button as the panel's last read saw it.
     pub(crate) fn store_reset_button(&self, pressed: Option<bool>) {
-        let byte = match pressed {
+        let button = match pressed {
             None => 0,
             Some(false) => 1,
             Some(true) => 2,
         };
+        // The panel's device thread is the only writer, so the losses read here stand.
+        let losses =
+            self.reset_button.load(std::sync::atomic::Ordering::Relaxed) & !RESET_BUTTON_BITS;
         self.reset_button
-            .store(byte, std::sync::atomic::Ordering::Release);
+            .store(losses | button, std::sync::atomic::Ordering::Release);
     }
 
-    /// The reset button as the panel's last read saw it; `None` before a read or
-    /// without a panel. Wait-free.
-    pub(crate) fn reset_button(&self) -> Option<bool> {
-        match self.reset_button.load(std::sync::atomic::Ordering::Acquire) {
+    /// Records that the panel's last read is no longer current: a cycle failed or it is
+    /// not connected. The button reads `None` until the next good read.
+    pub(crate) fn lose_reset_button(&self) {
+        let losses = (self.reset_button.load(std::sync::atomic::Ordering::Relaxed)
+            & !RESET_BUTTON_BITS)
+            .wrapping_add(RESET_BUTTON_BITS + 1);
+        self.reset_button
+            .store(losses, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The reset button as the panel's last read saw it, `None` before a read, since the
+    /// panel was lost or without a panel; and the panel's losses so far, wrapping, which
+    /// a reader compares with the last it saw. Wait-free.
+    pub(crate) fn reset_button(&self) -> (Option<bool>, u8) {
+        let byte = self.reset_button.load(std::sync::atomic::Ordering::Acquire);
+        let pressed = match byte & RESET_BUTTON_BITS {
             1 => Some(false),
             2 => Some(true),
             _ => None,
-        }
+        };
+        (pressed, byte >> 2)
     }
 
     /// Marks a contactor bank as attached.
@@ -1741,6 +1763,25 @@ mod tests {
         assert!(inputs.watch_device(indicator()));
         inputs.record_boot(verdict, covered);
         assert_eq!(inputs.boot_verdict(), BootVerdict::Pending);
+    }
+
+    /// A loss between two reads shows in the count even when a good read came after it,
+    /// and the count wraps without touching the button.
+    #[test]
+    fn a_lost_panel_reads_no_button_and_counts_the_loss() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        assert_eq!(inputs.reset_button(), (None, 0));
+        inputs.store_reset_button(Some(true));
+        assert_eq!(inputs.reset_button(), (Some(true), 0));
+        inputs.lose_reset_button();
+        assert_eq!(inputs.reset_button(), (None, 1));
+        inputs.store_reset_button(Some(false));
+        assert_eq!(inputs.reset_button(), (Some(false), 1));
+        for _ in 0..63 {
+            inputs.lose_reset_button();
+        }
+        inputs.store_reset_button(Some(true));
+        assert_eq!(inputs.reset_button(), (Some(true), 0));
     }
 
     #[test]
