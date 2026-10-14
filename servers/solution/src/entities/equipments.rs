@@ -100,8 +100,18 @@ pub struct EquipmentPort {
     /// `x` and `y` with it, and `z` is the height above the equipment's base.
     /// ⚠ Not the overlay port's `pose`, which is a position on the site plane in
     /// metres and the way the port faces.
+    ///
+    /// Retired by [`contact_offset`](Self::contact_offset) (ADR-094): it read the
+    /// contact node as the node in front of the equipment. Kept, unedited, for
+    /// the docking goal robots use until they read the dock from the layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<PortOffset>,
+    /// Where this port sits from its contact node, in **mm** (ADR-094): `x` into
+    /// the dock along the entry link, `y` to its left, `z` from the contact
+    /// node's floor up to the load surface. A fact of the unit and its dock, so
+    /// it follows the unit into every layout. Absent = never measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_offset: Option<ContactOffset>,
     /// How this port talks to a robot (ADR-063): the protocol it runs, plus
     /// per-stage timeout overrides. Absent = physical only, no
     /// direct-communication target.
@@ -143,6 +153,17 @@ pub struct PortOffset {
     pub x: i32,
     pub y: i32,
     /// Height above the equipment's base. `0` is the base, not "unknown".
+    pub z: i32,
+}
+
+/// Where a port sits from its contact node, in mm — the same shape the World IR
+/// carries (`probe_world::ContactOffset`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ContactOffset {
+    pub x: i32,
+    pub y: i32,
+    /// Height of the load surface above the contact node's floor. `0` is the
+    /// floor, not "unknown".
     pub z: i32,
 }
 
@@ -196,6 +217,11 @@ pub(crate) fn seed_ports(type_ports: &Value) -> Vec<EquipmentPort> {
             // source of truth.
             direction: cell.direction.map(|d| d.as_wire().to_owned()),
             offset: cell.offset.map(|o| PortOffset {
+                x: o.x,
+                y: o.y,
+                z: o.z,
+            }),
+            contact_offset: cell.contact_offset.map(|o| ContactOffset {
                 x: o.x,
                 y: o.y,
                 z: o.z,

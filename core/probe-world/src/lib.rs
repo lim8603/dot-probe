@@ -21,8 +21,8 @@ pub mod wasm;
 pub use binding::TaskBinding;
 pub use cell_array::{Cell, CellArray, CellArrayError, CellMode};
 pub use entity::{
-    DirectComm, Equipment, LinkDrive, OrientationType, Port, PortDirection, PortOffset,
-    ProtocolExecutor, REVERSE_LINK_SUFFIX, RouteLink, RouteNode, Zone, equipment_type,
+    ContactOffset, DirectComm, Equipment, LinkDrive, OrientationType, Port, PortDirection,
+    PortOffset, ProtocolExecutor, REVERSE_LINK_SUFFIX, RouteLink, RouteNode, Zone, equipment_type,
     node_constraint,
 };
 pub use error::WorldError;

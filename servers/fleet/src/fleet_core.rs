@@ -26,8 +26,9 @@ use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure, TransferPhase};
 use probe_fleet_interface::{
     AlarmGrade as WireAlarmGrade, AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId,
-    DockPose, EquipmentStep, Interrupt, ReclaimAction, ReclaimVerdict, ReportedAlarm,
-    RobotFaultState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection, capability,
+    ContactOffset, DockPose, EquipmentStep, Interrupt, ReclaimAction, ReclaimVerdict,
+    ReportedAlarm, RobotFaultState, RobotTaskEvent, TaskBinding, TaskSpec, TransferDirection,
+    capability,
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
@@ -431,7 +432,11 @@ impl WorldContext {
             contact_node: port.node_id.clone(),
             level: port.level,
             dock_pose,
-            contact_offset: None,
+            contact_offset: port.contact_offset.map(|o| ContactOffset {
+                x_mm: o.x,
+                y_mm: o.y,
+                z_mm: o.z,
+            }),
             height_mm: port.offset.map(|o| o.z),
             dock_tolerance: None,
             direction,
@@ -9517,6 +9522,7 @@ mod tests {
             comm_id: None,
             offset: None,
             workspace: None,
+            contact_offset: None,
         };
         let mut placement = equipment("EQ1");
         placement.enabled = false;
@@ -9544,6 +9550,7 @@ mod tests {
             comm_id: None,
             offset: None,
             workspace: None,
+            contact_offset: None,
         };
         let world = WorldContext::with_ports(graph, vec![], &[port]);
         assert_eq!(world.node_of("P1"), "P1", "nowhere to stand, so no port");
@@ -12787,6 +12794,7 @@ mod tests {
             comm_id: None,
             offset: None,
             workspace: None,
+            contact_offset: None,
         }
     }
 
@@ -13114,6 +13122,46 @@ mod tests {
         let step = task_spec(&core, 1).equipment.unwrap();
         assert_eq!(step.port, "P-RACK");
         assert_eq!(step.protocol, None);
+    }
+
+    /// A port's offset from its contact node reaches the robot as it was
+    /// measured: it is taken against the dock, so no placement angle turns it.
+    /// See ADR-094.
+    #[test]
+    fn a_ports_contact_offset_reaches_the_robot_unturned() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut port = equipment_port(ProtocolExecutor::Robot);
+        port.contact_offset = Some(probe_world::ContactOffset {
+            x: 0,
+            y: -40,
+            z: 1250,
+        });
+        let placement: probe_world::Equipment = serde_json::from_value(serde_json::json!({
+            "id": "EQ-1",
+            "equipment_type": "stocker",
+            "pose": { "x": 20.0, "y": 0.0, "theta": std::f64::consts::FRAC_PI_2 },
+        }))
+        .unwrap();
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        core.install_world(
+            WorldContext::with_ports_and_equipment(graph, zones, &[port], &[placement])
+                .with_protocols(vec![pinned("p-1")]),
+        );
+        steps_order(&mut core, "MES-CO", vec![(Pick, "P-RACK")]);
+        core.begin_tick(&[rf_loader(Uuid::new_v4(), 0.0)]);
+
+        let step = task_spec(&core, 1)
+            .equipment
+            .expect("the pick works the port");
+        assert_eq!(
+            step.contact_offset,
+            Some(ContactOffset {
+                x_mm: 0,
+                y_mm: -40,
+                z_mm: 1250
+            })
+        );
     }
 
     /// A port with an offset sits where its equipment placement puts it: the
