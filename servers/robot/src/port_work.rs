@@ -475,6 +475,10 @@ impl PortWork {
                 .chain([&self.way.into])
                 .cloned()
                 .collect(),
+            // TODO: hold the drive out here while the fleet asks the robot to stay
+            // in the dock, its entry node being a traffic lane; the executor's
+            // undock stage must pause its time-out for as long, as it does while
+            // equipment pauses a stage.
             DriveTo::EntryNode => vec![self.way.out.clone()],
         };
         (path, waypoints)
