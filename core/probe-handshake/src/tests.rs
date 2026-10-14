@@ -484,7 +484,7 @@ fn docking_outside_the_tolerance_without_retries_backs_out_and_fails() {
         world.advance();
         let inputs = world.inputs();
         out = ex.step(&inputs, &mut events);
-        if matches!(out.drive, Some(o) if o.kind == DriveTo::ContactNode) && out.step.is_none() {
+        if matches!(out.drive, Some(o) if o.kind == DriveTo::EntryNode) && out.step.is_none() {
             lines_during_retreat.push(out.lines);
         }
     }
@@ -493,7 +493,7 @@ fn docking_outside_the_tolerance_without_retries_backs_out_and_fails() {
     assert_eq!(failure.cause, Cause::PoseTolerance);
     assert_eq!(failure.phase, Phase::Before);
     assert_eq!(failure.payload, Payload::Equipment);
-    // Backing out keeps the docking step's lines, then drops them at the contact node.
+    // Backing out keeps the docking step's lines, then drops them at the entry node.
     assert_eq!(lines_during_retreat.first(), Some(&(VALID | TR_REQ)));
     assert_eq!(lines_during_retreat.last(), Some(&0));
     assert_eq!(out.peer, None);
@@ -888,7 +888,7 @@ fn simulated_equipment_that_stalls_errs_or_falls_silent_fails_the_handshake_its_
     assert_eq!(failure.cause, Cause::Interlock);
     assert_eq!(failure.retries_used, 0);
 
-    // Out of reach at the contact node.
+    // Out of reach at the entry node.
     let (events, ..) = run_sim(&receive_plan(1), Scenario::Silent);
     let failure = finished(&events).unwrap().unwrap_err();
     assert_eq!((failure.step, failure.cause), (0, Cause::NoSignal));
@@ -968,7 +968,7 @@ type FailDocking = fn(&mut Inputs, u32);
 #[test]
 fn a_failure_while_the_robot_is_still_docking_backs_out_with_the_lines_held() {
     // The robot is partway in: the step times out, the equipment errs, or the drive
-    // gives up. Each must drive back to the contact node before the lines drop.
+    // gives up. Each must drive back to the entry node before the lines drop.
     let variants: [(&str, FailDocking); 3] = [
         ("timeout", |input, id| {
             input.now_ms += 300_000;
@@ -999,7 +999,7 @@ fn a_failure_while_the_robot_is_still_docking_backs_out_with_the_lines_held() {
         let failed = ex.step(&input, &mut events);
         let returning = failed.drive.unwrap();
         assert_ne!(returning.id, docking.id, "{name}: a new order");
-        assert_eq!(returning.kind, DriveTo::ContactNode, "{name}");
+        assert_eq!(returning.kind, DriveTo::EntryNode, "{name}");
         assert_eq!(failed.lines, VALID | TR_REQ, "{name}: lines held");
 
         input.pio = Some(equipment(U_REQ | MAT));
@@ -1091,7 +1091,7 @@ fn a_docking_in_a_branch_makes_a_later_timeout_retryable() {
     // The equipment never sends.
     input.now_ms += 60_000;
     let leaving = ex.step(&input, &mut events);
-    assert_eq!(leaving.drive.unwrap().kind, DriveTo::ContactNode);
+    assert_eq!(leaving.drive.unwrap().kind, DriveTo::EntryNode);
     input.now_ms += TICK_MS;
     input.drive = Some(report(leaving.drive, Progress::Done));
     ex.step(&input, &mut events);
@@ -1347,11 +1347,12 @@ fn equipment_step(protocol: Option<PinnedProtocol>, direction: TransferDirection
         port: "p-1".into(),
         contact_node: "n-12".into(),
         level: None,
-        dock_pose: DockPose {
+        dock_pose: Some(DockPose {
             x: 1.0,
             y: 2.0,
             theta: 0.0,
-        },
+        }),
+        contact_offset: None,
         dock_tolerance: None,
         direction: Some(direction),
         protocol,
@@ -1538,7 +1539,7 @@ fn a_run_that_starts_the_transfer_must_await_it() {
 
 /// Runs a drop that docks outside its tolerance and backs out, with the
 /// equipment's material reading `material_after` once the robot is back at the
-/// contact node; returns whether the executor retried.
+/// entry node; returns whether the executor retried.
 fn retried_after_a_failed_docking(body: &ProtocolBody, material_after: u8) -> bool {
     let plan = radio_plan(body, Direction::Deliver, 1).unwrap();
     let mut ex = Executor::new(plan, 0).unwrap();
@@ -1566,7 +1567,7 @@ fn retried_after_a_failed_docking(body: &ProtocolBody, material_after: u8) -> bo
         Progress::Failed(ActionFailure::PoseTolerance),
     ));
     let leaving = ex.step(&input, &mut events);
-    assert_eq!(leaving.drive.unwrap().kind, DriveTo::ContactNode);
+    assert_eq!(leaving.drive.unwrap().kind, DriveTo::EntryNode);
     input.now_ms += TICK_MS;
     input.drive = Some(report(leaving.drive, Progress::Done));
     ex.step(&input, &mut events);

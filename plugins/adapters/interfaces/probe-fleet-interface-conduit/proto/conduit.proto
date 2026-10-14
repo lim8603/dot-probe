@@ -114,38 +114,51 @@ message PortTarget {
 
 // A task's work at an equipment port, resolved by the fleet. The robot never
 // reaches the Solution's data, so the dispatch carries everything the robot needs
-// to dock, run the handshake and start over.
+// to dock, run the handshake and start over; the way into the dock is the entry
+// link of the layout the robot holds. A drive whose last node is a contact node
+// carries the work waiting there too, so the robot knows whether to stop at the
+// entry node for the handshake. See ADR-094.
 message EquipmentStep {
   string equipment_id = 1;   // the equipment instance's placement id in the world
   string port = 2;           // the port's id within the equipment
-  // The route node the robot stands on to work the port. Docking starts and
-  // undocking ends here, and a retry starts over from here.
+  // The route node inside the dock the robot stands on to work the port. The node
+  // before it on the route is the entry node: the handshake starts there,
+  // undocking ends there and a retry starts over from there.
   string contact_node = 3;
   optional int32 level = 4;  // the port's place in its node's stack, low to high; absent for a node with one port
-  // Where the port is and which way it faces: theta points from the port toward
-  // the side robots come in from. The robot works out its own docking pose from
-  // this and the side its transfer device is on.
+  // Retired: a port's position and facing, from when the contact node was read as
+  // the node in front of the equipment. Absent once the fleet stops sending it.
   DockPose dock_pose = 5;
-  DockTolerance dock_tolerance = 6;  // the port's own; absent = the robot model's
+  DockTolerance dock_tolerance = 6;  // stopping on the contact node; the port's own, absent = the robot model's
   TransferDirection direction = 7;
   // The handshake the robot runs. Absent when it runs none here: the port has no
   // protocol, or the fleet runs it.
   ResolvedProtocol protocol = 8;
   string comm_id = 9;        // the port's PIO radio address; empty for an infrared port
   uint32 retries = 10;       // how many times a failure before the transfer may start over; 0 = never, at most 255
-  // The port's height above its equipment's base, in mm: where the transfer
-  // device meets the equipment. Absent = never measured.
+  // Retired with dock_pose: the port's height above its equipment's base, in mm.
+  // The height a robot lifts to is contact_offset.z_mm.
   optional int32 height_mm = 11;
+  ContactOffset contact_offset = 12;  // where the port sits from the contact node; absent = never measured
 }
 
-// A port's position and the way it faces, in the map frame.
+// Where a port sits from its contact node, in mm: x into the dock along the entry
+// link's arrival direction, y to its left, z up from the floor at the contact
+// node to the port's load surface.
+message ContactOffset {
+  int32 x_mm = 1;
+  int32 y_mm = 2;
+  int32 z_mm = 3;
+}
+
+// Retired: a port's position and the way it faces, in the map frame.
 message DockPose {
   double x = 1;      // m
   double y = 2;      // m
   double theta = 3;  // rad, toward the side robots come in from
 }
 
-// How far the docked robot may stand from its DockPose and still transfer.
+// How far a robot stopped on the contact node may stand from it and still transfer.
 message DockTolerance {
   double position_m = 1;
   double heading_rad = 2;

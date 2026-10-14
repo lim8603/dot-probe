@@ -8,7 +8,7 @@
 //! # Where a handshake stands
 //!
 //! - **Before the transfer** a failure is not dangerous: the robot backs out to the
-//!   contact node with its lines held, drops them, waits for the equipment to drop
+//!   entry node with its lines held, drops them, waits for the equipment to drop
 //!   its own, and either starts again from step 1 (a retry) or reports the failure.
 //!   Dropping the lines inside the equipment would re-arm a muted light curtain
 //!   around the robot, which is why the way out comes first, from wherever the
@@ -105,10 +105,10 @@ pub struct Failure {
 /// Where a drive order sends the robot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriveTo {
-    /// Into the docking pose.
+    /// Along the entry link into the contact node.
     Dock,
-    /// Back to the contact node.
-    ContactNode,
+    /// Back out to the entry node, where the handshake started.
+    EntryNode,
 }
 
 /// What a transfer order asks of the transfer device.
@@ -235,14 +235,14 @@ enum State {
         /// The step's action has been ordered.
         acted: bool,
     },
-    /// Driving back to the contact node with the lines held, after a failure before
+    /// Driving back to the entry node with the lines held, after a failure before
     /// the transfer or a charge stopped before the charger's contacts touched.
     Retreat {
         failure: Failure,
         then: Then,
         since: u64,
     },
-    /// At the contact node with the lines down, waiting for the equipment's.
+    /// At the entry node with the lines down, waiting for the equipment's.
     AllOff {
         failure: Failure,
         then: Then,
@@ -258,7 +258,7 @@ enum State {
     Finished,
 }
 
-/// What follows once the robot is back at the contact node with the lines down.
+/// What follows once the robot is back at the entry node with the lines down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Then {
     /// Start again from step 1 if both load sensors still read as they started,
@@ -323,7 +323,7 @@ pub struct Executor {
     state: State,
     branch: Option<usize>,
     retries_used: u8,
-    /// The robot may stand away from the contact node: a docking has been ordered
+    /// The robot may stand away from the entry node: a docking has been ordered
     /// and no drive back to the node has finished since. A docking that fails or
     /// stops partway still leaves the robot inside the equipment.
     away: bool,
@@ -354,7 +354,7 @@ struct Seen {
 }
 
 impl Executor {
-    /// Starts a handshake at the contact node, at `now_ms`. The PIO module is told to
+    /// Starts a handshake at the entry node, at `now_ms`. The PIO module is told to
     /// pick its peer at once.
     ///
     /// # Errors
@@ -384,7 +384,7 @@ impl Executor {
 
     /// Stops a charge early, on the next cycle: the run ends the way every charge
     /// ends once the charger's contacts have touched the robot, and before that it
-    /// backs out to the contact node. The run then finishes as done. Changes
+    /// backs out to the entry node. The run then finishes as done. Changes
     /// nothing in a run that moves a payload, or once the contactor is being opened
     /// on the way out anyway.
     pub fn stop_charge(&mut self) {
@@ -724,7 +724,7 @@ impl Executor {
                             self.away = true;
                             self.order_drive(DriveTo::Dock);
                         } else {
-                            self.order_drive(DriveTo::ContactNode);
+                            self.order_drive(DriveTo::EntryNode);
                         }
                         acted = true;
                     }
@@ -863,11 +863,11 @@ impl Executor {
         self.finish(Err(failure), events);
     }
 
-    /// Drives back to the contact node, if the robot may stand away from it, and
+    /// Drives back to the entry node, if the robot may stand away from it, and
     /// then does `then`.
     fn back_out(&mut self, failure: Failure, then: Then, now: u64) {
         if self.away {
-            self.order_drive(DriveTo::ContactNode);
+            self.order_drive(DriveTo::EntryNode);
         }
         self.state = State::Retreat {
             failure,

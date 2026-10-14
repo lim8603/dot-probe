@@ -9,8 +9,8 @@
 //! transfer, an unreadable payload holder as unknown.
 
 use probe_fleet_interface::equipment::{
-    DockPose, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder,
-    TransferDirection, TransferPhase,
+    ContactOffset, DockPose, DockTolerance, EquipmentStep, HandshakeCause, HandshakeFailure,
+    PayloadHolder, TransferDirection, TransferPhase,
 };
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 
@@ -24,10 +24,10 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
         port: step.port.clone(),
         contact_node: step.contact_node.clone(),
         level: step.level,
-        dock_pose: Some(pb::DockPose {
-            x: step.dock_pose.x,
-            y: step.dock_pose.y,
-            theta: step.dock_pose.theta,
+        dock_pose: step.dock_pose.map(|p| pb::DockPose {
+            x: p.x,
+            y: p.y,
+            theta: p.theta,
         }),
         dock_tolerance: step.dock_tolerance.map(|t| pb::DockTolerance {
             position_m: t.position_m,
@@ -52,14 +52,20 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
         comm_id: step.comm_id.clone().unwrap_or_default(),
         retries: u32::from(step.retries),
         height_mm: step.height_mm,
+        contact_offset: step.contact_offset.map(|o| pb::ContactOffset {
+            x_mm: o.x_mm,
+            y_mm: o.y_mm,
+            z_mm: o.z_mm,
+        }),
     }
 }
 
 /// A robot's reading of a dispatch's work at a port.
 ///
 /// # Errors
-/// Why the block cannot be run: an unreadable direction or no docking goal, more
-/// retries than the contract allows, or a protocol body that does not parse.
+/// Why the block cannot be run: an unreadable direction, more retries than the
+/// contract allows, or a protocol body that does not parse. A block without a
+/// docking goal is read: the dock is the layout's entry link. See ADR-094.
 pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, String> {
     let direction = match pb::TransferDirection::try_from(step.direction) {
         Ok(pb::TransferDirection::Receive) => Some(TransferDirection::Receive),
@@ -69,10 +75,6 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
             return Err("equipment.direction: which way the payload moves is not given".to_owned());
         }
     };
-    let pose = step
-        .dock_pose
-        .as_ref()
-        .ok_or("equipment.dock_pose: the docking goal is not given")?;
     let retries = u8::try_from(step.retries)
         .map_err(|_| format!("equipment.retries: {} is more than 255", step.retries))?;
     let protocol = step
@@ -96,11 +98,16 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
         port: step.port.clone(),
         contact_node: step.contact_node.clone(),
         level: step.level,
-        dock_pose: DockPose {
-            x: pose.x,
-            y: pose.y,
-            theta: pose.theta,
-        },
+        dock_pose: step.dock_pose.as_ref().map(|p| DockPose {
+            x: p.x,
+            y: p.y,
+            theta: p.theta,
+        }),
+        contact_offset: step.contact_offset.as_ref().map(|o| ContactOffset {
+            x_mm: o.x_mm,
+            y_mm: o.y_mm,
+            z_mm: o.z_mm,
+        }),
         dock_tolerance: step.dock_tolerance.map(|t| DockTolerance {
             position_m: t.position_m,
             heading_rad: t.heading_rad,
@@ -229,11 +236,16 @@ pub(crate) mod tests {
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),
             level: Some(2),
-            dock_pose: DockPose {
+            dock_pose: Some(DockPose {
                 x: 12.5,
                 y: -3.25,
                 theta: 1.5,
-            },
+            }),
+            contact_offset: Some(ContactOffset {
+                x_mm: 0,
+                y_mm: -40,
+                z_mm: 1_250,
+            }),
             dock_tolerance: Some(DockTolerance {
                 position_m: 0.02,
                 heading_rad: 0.01,
@@ -254,8 +266,12 @@ pub(crate) mod tests {
         let read = equipment_from_pb(&pb::EquipmentStep::decode(wire.as_slice()).unwrap());
         assert_eq!(read, Ok(step()));
 
+        // Neither the retired docking goal nor an offset: read, since the dock is
+        // the layout's entry link.
         let bare = EquipmentStep {
             level: None,
+            dock_pose: None,
+            contact_offset: None,
             dock_tolerance: None,
             direction: Some(TransferDirection::Deliver),
             protocol: None,
@@ -285,7 +301,6 @@ pub(crate) mod tests {
         };
         assert!(refusal(|s| s.direction = 0).starts_with("equipment.direction"));
         assert!(refusal(|s| s.direction = 9).starts_with("equipment.direction"));
-        assert!(refusal(|s| s.dock_pose = None).starts_with("equipment.dock_pose"));
         assert!(refusal(|s| s.retries = 256).starts_with("equipment.retries"));
         assert!(
             refusal(|s| s.protocol.as_mut().unwrap().body.clear())

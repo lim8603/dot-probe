@@ -431,11 +431,12 @@ impl WorldContext {
             port: port.id.clone(),
             contact_node: port.node_id.clone(),
             level: port.level,
-            dock_pose: DockPose {
+            dock_pose: Some(DockPose {
                 x,
                 y,
                 theta: pose.theta,
-            },
+            }),
+            contact_offset: None,
             height_mm: port.offset.map(|o| o.z),
             dock_tolerance: None,
             direction,
@@ -6106,9 +6107,9 @@ impl FleetCore {
             .world
             .as_ref()
             .and_then(|w| w.graph.get_node(&step.contact_node))
-            .map_or((step.dock_pose.x, step.dock_pose.y), |n| {
-                (n.position.x, n.position.y)
-            });
+            .map(|n| (n.position.x, n.position.y))
+            .or_else(|| step.dock_pose.map(|p| (p.x, p.y)))
+            .unwrap_or_default();
         (Some(step.contact_node.clone()), xy)
     }
 
@@ -13078,11 +13079,11 @@ mod tests {
         assert_eq!(step.level, Some(2));
         assert_eq!(
             step.dock_pose,
-            DockPose {
+            Some(DockPose {
                 x: 21.0,
                 y: 0.0,
                 theta: std::f64::consts::PI
-            },
+            }),
             "the port's position and the way it faces"
         );
         assert_eq!(step.height_mm, None, "a port with no offset has no height");
@@ -13111,11 +13112,11 @@ mod tests {
         assert_eq!(step.direction, Some(TransferDirection::Deliver));
         assert_eq!(
             step.dock_pose,
-            DockPose {
+            Some(DockPose {
                 x: 21.0,
                 y: 0.5,
                 theta: 1.5
-            }
+            })
         );
     }
 
@@ -13165,17 +13166,17 @@ mod tests {
             .equipment
             .expect("the pick works the port");
         assert!(
-            (step.dock_pose.x - 19.75).abs() < 1e-9,
+            (step.dock_pose.unwrap().x - 19.75).abs() < 1e-9,
             "{:?}",
             step.dock_pose
         );
         assert!(
-            (step.dock_pose.y - 1.0).abs() < 1e-9,
+            (step.dock_pose.unwrap().y - 1.0).abs() < 1e-9,
             "{:?}",
             step.dock_pose
         );
         assert!(
-            (step.dock_pose.theta - 1.0).abs() < 1e-9,
+            (step.dock_pose.unwrap().theta - 1.0).abs() < 1e-9,
             "the pose's facing"
         );
         assert_eq!(step.height_mm, Some(850));

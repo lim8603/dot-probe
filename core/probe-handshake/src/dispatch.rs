@@ -30,7 +30,7 @@ impl From<TransferDirection> for Direction {
 /// # Errors
 /// [`ConvertError`] when the protocol cannot run, or the step moves no payload at
 /// a port whose protocol does not charge; the robot refuses the task at the
-/// contact node, before anything has moved.
+/// entry node, before anything has moved.
 pub fn plan_for(step: &EquipmentStep) -> Result<Option<Plan>, ConvertError> {
     step.protocol
         .as_ref()

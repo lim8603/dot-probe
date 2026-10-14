@@ -108,8 +108,9 @@ pub struct Stage {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StageAction {
-    /// Drive from the contact node into the port pose and check the docking
-    /// tolerance; the stage ends when the robot has arrived within it.
+    /// Drive the entry link from the entry node into the contact node, as the
+    /// layout draws it; the stage ends when the robot has stopped on the contact
+    /// node within its tolerance. See ADR-094.
     Dock,
     /// Start the transfer device. The stage does not wait for it: the device
     /// stops by itself when the robot's load sensor reads its goal.
@@ -133,7 +134,8 @@ pub enum StageAction {
     /// withdraws its contacts and says the robot may leave, and the robot stays
     /// docked until it does. See ADR-085.
     ChargeDisconnect,
-    /// Drive from the port pose back to the contact node.
+    /// Drive the link back out of the contact node to the entry node; the robot
+    /// drops its lines there, outside the equipment's light curtain.
     Undock,
 }
 
@@ -145,8 +147,8 @@ pub enum StageAction {
 /// sequence from there — the same eleven-stage shape the one-way protocols
 /// use, minus the opening the branches share.
 ///
-/// The way is settled at the contact node, before the robot moves at the
-/// equipment: the shared stages carry no action, and each branch names the
+/// The way is settled at the entry node, before the robot drives into the
+/// dock: the shared stages carry no action, and each branch names the
 /// equipment's material signal (found by its role) in `expect` or
 /// `expect_off` by the stage that starts its transfer. On there means the
 /// equipment hands the payload over, off that it takes one; that is how the

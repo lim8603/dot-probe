@@ -251,8 +251,8 @@ impl PortWork {
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
         let entry = contact.map_or(at, |(x, y)| Pose { x, y, ..at });
-        let dock = model.docking_pose(port_pose(step), entry).ok_or_else(|| {
-            let port = port_pose(step);
+        let port = port_pose(step).ok_or_else(|| CANNOT_DOCK.to_owned())?;
+        let dock = model.docking_pose(port, entry).ok_or_else(|| {
             tracing::warn!(
                 "cannot dock at {}: robot at ({:.4}, {:.4}, {:.4}), port at ({:.4}, {:.4}, {:.4})",
                 step.port,
@@ -475,7 +475,7 @@ impl PortWork {
     fn start_drive(&mut self, order: u32, to: DriveTo, now: u64) -> (Uuid, Vec<Waypoint>) {
         let path = Uuid::new_v4();
         let goal = self.goal(to);
-        if to == DriveTo::ContactNode {
+        if to == DriveTo::EntryNode {
             self.docked = false;
         } else {
             self.on_dock = true;
@@ -520,7 +520,7 @@ impl PortWork {
     /// The stage of work the robot is in, for its safety fields.
     fn stage(&self) -> Option<WorkStage> {
         match self.drive {
-            Some(drive) if drive.to == DriveTo::ContactNode => Some(WorkStage::Undocking),
+            Some(drive) if drive.to == DriveTo::EntryNode => Some(WorkStage::Undocking),
             Some(drive) if drive.to == DriveTo::Dock && drive.progress == Progress::Running => {
                 Some(WorkStage::Docking)
             }
@@ -531,7 +531,7 @@ impl PortWork {
     fn goal(&self, to: DriveTo) -> Pose {
         match to {
             DriveTo::Dock => self.dock,
-            DriveTo::ContactNode => self.undock,
+            DriveTo::EntryNode => self.undock,
         }
     }
 
@@ -580,7 +580,7 @@ impl PortWork {
         if drive.to == DriveTo::Dock && drive.progress == Progress::Done {
             self.docked = true;
         }
-        if drive.to == DriveTo::ContactNode && drive.progress == Progress::Done {
+        if drive.to == DriveTo::EntryNode && drive.progress == Progress::Done {
             self.on_dock = false;
         }
     }
@@ -685,13 +685,14 @@ impl DockingModel {
 pub const CANNOT_DOCK: &str = "equipment.dock_pose: no side of this robot drives straight into the port from the contact node";
 
 /// The pose of the port `step` works at, facing the robots that come to it.
+/// `None` when the Fleet sent none, which this docking cannot work without.
 #[must_use]
-pub fn port_pose(step: &EquipmentStep) -> Pose {
-    Pose {
-        x: step.dock_pose.x,
-        y: step.dock_pose.y,
-        theta: step.dock_pose.theta,
-    }
+pub fn port_pose(step: &EquipmentStep) -> Option<Pose> {
+    step.dock_pose.map(|p| Pose {
+        x: p.x,
+        y: p.y,
+        theta: p.theta,
+    })
 }
 
 /// Where a robot docked at `dock` backs out to, having begun at `contact`.

@@ -250,11 +250,12 @@ fn port_task(
         port: "A1".into(),
         contact_node: "B".into(),
         level: None,
-        dock_pose: DockPose {
+        dock_pose: Some(DockPose {
             x: 3.0,
             y: 0.0,
             theta: std::f64::consts::PI,
-        },
+        }),
+        contact_offset: None,
         dock_tolerance: None,
         direction: Some(direction),
         protocol,

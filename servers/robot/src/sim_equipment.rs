@@ -274,11 +274,12 @@ mod tests {
             port: port.into(),
             contact_node: "N1".into(),
             level: None,
-            dock_pose: DockPose {
+            dock_pose: Some(DockPose {
                 x: 1.5,
                 y: 0.0,
                 theta: 0.0,
-            },
+            }),
+            contact_offset: None,
             dock_tolerance: None,
             direction,
             protocol: Some(PinnedProtocol::new(

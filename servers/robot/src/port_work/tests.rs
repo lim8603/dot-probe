@@ -72,7 +72,8 @@ fn step(spec: &PortSpec, direction: TransferDirection, retries: u8) -> Equipment
         port: spec.id.clone(),
         contact_node: "N1".into(),
         level: None,
-        dock_pose: DOCK,
+        dock_pose: Some(DOCK),
+        contact_offset: None,
         dock_tolerance: Some(TIGHT),
         direction: Some(direction),
         protocol: Some(spec.protocol.clone()),
@@ -778,7 +779,7 @@ fn a_port_the_robot_cannot_drive_into_from_where_it_stands_is_refused() {
     let [transfer, _, _] = seeded_bodies();
     let spec = port(transfer, true);
     let mut beside = step(&spec, TransferDirection::Receive, 0);
-    beside.dock_pose.theta = std::f64::consts::FRAC_PI_2;
+    beside.dock_pose.as_mut().unwrap().theta = std::f64::consts::FRAC_PI_2;
     let at = Pose {
         x: 0.0,
         y: 0.0,
@@ -809,7 +810,7 @@ fn a_robot_stopped_just_beside_its_docking_pose_docks() {
         theta: 0.0,
     };
     let dock = model
-        .docking_pose(super::port_pose(&work), origin)
+        .docking_pose(super::port_pose(&work).unwrap(), origin)
         .expect("docks from the origin");
     let beside = Pose {
         y: dock.y + 0.001,

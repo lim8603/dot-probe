@@ -547,7 +547,7 @@ impl Link {
             .as_ref()
             .and_then(|step| self.layouts.node(layout.as_ref(), &step.contact_node));
         if let (Some(step), Some(contact)) = (&equipment, contact)
-            && !self.identity.docking.can_dock(port_pose(step), contact)
+            && port_pose(step).is_none_or(|port| !self.identity.docking.can_dock(port, contact))
         {
             return Err(CANNOT_DOCK.to_owned());
         }

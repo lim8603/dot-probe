@@ -58,11 +58,12 @@ fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
         contact_node: "N1".into(),
         level: None,
         // The port faces back toward the robot at the origin.
-        dock_pose: DockPose {
+        dock_pose: Some(DockPose {
             x: 1.0,
             y: 0.0,
             theta: std::f64::consts::PI,
-        },
+        }),
+        contact_offset: None,
         dock_tolerance: None,
         direction: Some(direction),
         protocol: Some(PinnedProtocol::new(

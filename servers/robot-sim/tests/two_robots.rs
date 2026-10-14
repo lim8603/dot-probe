@@ -40,11 +40,12 @@ fn pick_at(x: f64, y: f64) -> EquipmentStep {
         port: "A1".into(),
         contact_node: "N1".into(),
         level: None,
-        dock_pose: DockPose {
+        dock_pose: Some(DockPose {
             x: x + 1.0,
             y,
             theta: std::f64::consts::PI,
-        },
+        }),
+        contact_offset: None,
         dock_tolerance: None,
         direction: Some(TransferDirection::Receive),
         protocol: Some(PinnedProtocol::new(

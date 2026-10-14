@@ -36,8 +36,8 @@ impl Direction {
 /// What the robot does in a step besides raising its signals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepAction {
-    /// Drive from the contact node into the docking pose; the step ends once the
-    /// robot stands there within its tolerance.
+    /// Drive the entry link into the contact node; the step ends once the robot
+    /// stands there within its tolerance. See ADR-094.
     Dock,
     /// Start the transfer device. The step does not wait for it: the device runs on
     /// and stops itself once the robot's own load sensor reads its goal.
@@ -53,7 +53,7 @@ pub enum StepAction {
     /// Before this step raises its signals, the charger's output must be off and the
     /// charge contactor must then read open, so it never breaks a live current.
     ChargeDisconnect,
-    /// Drive from the docking pose back to the contact node.
+    /// Drive the link back out of the contact node to the entry node.
     Undock,
 }
 
@@ -330,7 +330,7 @@ impl Plan {
             .map_or(0, |i| self.steps[i].outputs & !self.steps[i - 1].outputs)
     }
 
-    /// How long a drive back to the contact node may take in a run with `branch`
+    /// How long a drive back to the entry node may take in a run with `branch`
     /// chosen: the docking step's time, since the way back is the way in.
     #[must_use]
     pub fn retreat_timeout_ms(&self, branch: Option<usize>) -> u64 {

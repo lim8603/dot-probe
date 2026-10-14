@@ -259,7 +259,7 @@ fn a_charge_runs_from_docking_to_leaving() {
     assert!(bench.seen.contains(&Charger::Done));
     assert!(bench.seen.contains(&Charger::Released));
     assert!(!bench.broke_live);
-    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::EntryNode]);
     assert!(!out.charge && !bench.closed);
     assert_eq!(out.lines, 0);
 }
@@ -277,7 +277,7 @@ fn a_charge_stopped_while_charging_is_released_before_the_robot_leaves() {
     assert!(!bench.seen.contains(&Charger::Done));
     assert!(bench.seen.contains(&Charger::Released));
     assert!(!bench.broke_live);
-    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::EntryNode]);
 }
 
 /// Before the charger's contacts touch, a stop backs out like a failure would, and
@@ -299,7 +299,7 @@ fn a_charge_stopped_before_the_contacts_touch_backs_out() {
             .iter()
             .any(|c| matches!(c, Charger::Charging { .. }))
     );
-    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::EntryNode]);
 }
 
 /// Safety opening the contactor under the charge fails it, and the robot still goes
@@ -317,7 +317,7 @@ fn a_contactor_opened_under_the_charge_fails_it_after_the_release() {
     assert_eq!(failure.phase, Phase::During);
     assert_eq!(failure.step, 3);
     assert!(bench.seen.contains(&Charger::Released));
-    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::EntryNode]);
 }
 
 /// A charger that never lets the robot go keeps it docked with its lines held, for
@@ -556,7 +556,7 @@ fn a_stop_on_the_cycle_the_contacts_touch_waits_for_the_release() {
     assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
     assert!(!asked, "no contactor for a charge that never began");
     assert!(bench.seen.contains(&Charger::Released));
-    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::EntryNode]);
 
     // People taking the robot over then: released, and no drive out.
     let (mut executor, mut bench) = start();
@@ -599,7 +599,7 @@ fn a_release_awaited_in_the_undocking_step_holds_the_robot_until_it_comes() {
     executor.stop_charge();
     bench.run(&mut executor);
     assert_eq!(bench.finished(), Some(Ok(())), "{:?}", bench.events);
-    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::ContactNode]);
+    assert_eq!(bench.drives, vec![DriveTo::Dock, DriveTo::EntryNode]);
 }
 
 /// People taking the robot over while a charge already ends, stopped by the fleet
