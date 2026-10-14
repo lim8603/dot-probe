@@ -104,6 +104,10 @@ pub struct CounterSnapshot {
     pub parts: Vec<PartCounters>,
     /// Wall-clock milliseconds the snapshot was taken, for the record only.
     pub taken_ms: u64,
+    /// Which host boot the computer's time-on base belongs to, committed with the
+    /// counters that hold the base. `None` in a commit leaves what the store holds;
+    /// `None` on load means the store holds none.
+    pub pc_boot: Option<PcBoot>,
 }
 
 impl CounterSnapshot {
@@ -113,7 +117,38 @@ impl CounterSnapshot {
             robot,
             parts,
             taken_ms,
+            pc_boot: None,
         }
+    }
+
+    /// The snapshot with `pc_boot` beside its counters.
+    #[must_use]
+    pub fn with_pc_boot(mut self, pc_boot: PcBoot) -> Self {
+        self.pc_boot = Some(pc_boot);
+        self
+    }
+}
+
+/// The host boot a time-on base was moved in, kept beside the base so that a start
+/// tells the boot from what was committed with it rather than from a marker written
+/// apart from it.
+///
+/// `#[non_exhaustive]`: construct via [`new`](Self::new).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct PcBoot {
+    /// The OS's identity of that boot; `None` when the base was moved in a boot that
+    /// could not be told.
+    pub boot: Option<String>,
+    /// The base as committed with the record. A base that no longer reads so was
+    /// moved by a build that keeps no record, and the record then tells nothing.
+    pub base_s: f64,
+}
+
+impl PcBoot {
+    #[must_use]
+    pub fn new(boot: Option<String>, base_s: f64) -> Self {
+        Self { boot, base_s }
     }
 }
 
@@ -429,6 +464,9 @@ fn fold_counters(held: &mut CounterSnapshot, batch: &CounterSnapshot) {
         }
     }
     held.taken_ms = batch.taken_ms;
+    if batch.pc_boot.is_some() {
+        held.pc_boot.clone_from(&batch.pc_boot);
+    }
 }
 
 #[expect(
