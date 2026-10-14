@@ -451,6 +451,12 @@ test('layout editor - place nodes -> connect a link -> save -> stored on the ser
   await expect(page.getByLabel('제한 속도')).toBeVisible();
   await expect(page.getByLabel('방향')).toHaveCount(0);
 
+  // How the link is driven (ADR-094): backing along it, no turning on the spot, precise.
+  await page.getByRole('combobox', { name: '자세' }).click();
+  await page.getByRole('option', { name: '후진' }).click();
+  await page.getByRole('switch', { name: '제자리 회전' }).click();
+  await page.getByRole('switch', { name: '정밀 주행' }).click();
+
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
 
@@ -460,11 +466,13 @@ test('layout editor - place nodes -> connect a link -> save -> stored on the ser
   const doc = (await saved.json()) as {
     data: {
       nodes: { id: string; position: { x: number; y: number } }[];
-      links: { from: string; to: string }[];
+      links: { from: string; to: string; drive?: { orientation?: number; rotation_allowed?: boolean; precise?: boolean } }[];
     };
   };
   expect(doc.data.nodes).toHaveLength(2);
   expect(doc.data.links).toHaveLength(1);
+  expect(doc.data.links[0].drive?.orientation).toBeCloseTo(Math.PI);
+  expect(doc.data.links[0].drive).toMatchObject({ rotation_allowed: false, precise: true });
   // Links are one-way (ADR-072); the old `direction` field is not written.
   expect(doc.data.links[0]).not.toHaveProperty('direction');
   const nodeIds = doc.data.nodes.map((n) => n.id);
@@ -666,9 +674,20 @@ test('layout editor - an edited instance port offset is written to the instance 
     await expect(page.getByTestId('equipments-layer-count')).toHaveText('1');
     await expect(page.getByTestId('ports-layer-count')).toHaveText('1');
 
+    // A node for the port's contact node, then the placement selected again.
+    await selectTool(page, '노드', '클릭으로 노드 배치, Esc 취소');
+    await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
+    await expect(page.getByTestId('nodes-layer-count')).toHaveText('1');
+    await selectTool(page, '선택', '위 오버레이 편집');
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await expect(page.getByTestId('equipment-unit-ports')).toBeVisible();
+
     // Picking A1 in the equipment card's port display opens the port card; the offset is editable there too.
     await page.getByTestId('equipment-unit-ports').getByRole('button', { name: 'A1' }).click();
     await expect(page.getByTestId('port-unit-card')).toContainText('A1');
+    // The contact node of an equipment port is a dock: picking it marks the node (ADR-094).
+    await page.getByTestId('port-contact-node').click();
+    await page.getByRole('option').first().click();
     await page.getByLabel('오프셋 X').fill('120');
     await page.getByLabel('오프셋 Y').fill('0');
     await page.getByLabel('오프셋 Z').fill('900');
@@ -676,9 +695,13 @@ test('layout editor - an edited instance port offset is written to the instance 
     await page.getByRole('button', { name: '저장', exact: true }).click();
     await expect(page.getByText('저장됨', { exact: true })).toBeVisible();
     const unit = (await (await request.get(`/api/v1/equipments/${unitId}`, auth)).json()) as {
-      ports: { id: string; offset?: { x: number; y: number; z: number } }[];
+      ports: { id: string; contact_offset?: { x: number; y: number; z: number } }[];
     };
-    expect(unit.ports[0]).toMatchObject({ id: 'A1', offset: { x: 120, y: 0, z: 900 } });
+    expect(unit.ports[0]).toMatchObject({ id: 'A1', contact_offset: { x: 120, y: 0, z: 900 } });
+    const overlay = (await (await request.get(`/api/v1/solutions/${seed.solutionId}/overlay`, auth)).json()) as {
+      data: { nodes: { constraints?: string[] }[] };
+    };
+    expect(overlay.data.nodes[0].constraints).toEqual(expect.arrayContaining(['dock', 'no-rotation']));
   } finally {
     // A placed instance cannot be deleted: remove the placement, then delete the instance and then the type.
     await request.put(`/api/v1/solutions/${seed.solutionId}/overlay`, {

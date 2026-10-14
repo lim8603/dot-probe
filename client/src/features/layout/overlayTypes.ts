@@ -188,6 +188,8 @@ export interface OverlayPort extends Switchable {
    * (`unitPortChanges`).
    */
   offset?: OverlayPortOffset;
+  /** Where the port sits from its contact node, in mm (ADR-094); the unit's, read-only here except on the port card. */
+  contact_offset?: OverlayPortOffset;
   /**
    * Protocol this port uses to talk to robots (ADR-063). On a reference port it is read from the
    * instance; absent means a physical-only port. The editor does not change it.
@@ -297,6 +299,7 @@ const DERIVED_PORT_KEYS = [
   'comm_id',
   'direction',
   'offset',
+  'contact_offset',
   'direct_comm',
   'equipment_enabled',
 ] as const;
@@ -454,6 +457,12 @@ function parseDrive(raw: unknown): { drive?: OverlayLinkDrive } {
 }
 
 /** Offset; the single check lives in master data (kept only when all three axes are integers). */
+/** Offset from the contact node; the same single check as the retired offset (ADR-094). */
+function parseContactOffset(raw: unknown): { contact_offset?: OverlayPortOffset } {
+  const offset = offsetOf(raw);
+  return offset ? { contact_offset: offset } : {};
+}
+
 function parseOffset(raw: unknown): { offset?: OverlayPortOffset } {
   const offset = offsetOf(raw);
   return offset ? { offset } : {};
@@ -479,6 +488,7 @@ function parsePort(raw: unknown): OverlayPort[] {
         : {}),
       ...(typeof p.comm_id === 'string' && p.comm_id.trim() ? { comm_id: p.comm_id } : {}),
       ...parseOffset(p.offset),
+      ...parseContactOffset(p.contact_offset),
       ...parseDirectComm(p.direct_comm),
       ...(typeof p.equipment_enabled === 'boolean' ? { equipment_enabled: p.equipment_enabled } : {}),
       ...parseEnabled(p.enabled),
@@ -539,6 +549,7 @@ function serializePort(port: OverlayPort): Record<string, unknown> {
     // A physical-only port keeps its own direction (no instance fills it in).
     delete out.direct_comm;
     delete out.offset;
+    delete out.contact_offset;
     delete out.equipment_enabled;
   }
   return out;

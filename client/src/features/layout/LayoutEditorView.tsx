@@ -446,6 +446,7 @@ export default function LayoutEditorView() {
         ...(port.comm_id ? { comm_id: port.comm_id } : {}),
         ...(port.direction ? { direction: port.direction as OverlayPort['direction'] } : {}),
         ...(port.offset ? { offset: port.offset } : {}),
+        ...(port.contact_offset ? { contact_offset: port.contact_offset } : {}),
         ...(port.direct_comm ? { direct_comm: port.direct_comm } : {}),
         ...(port.enabled === false ? { equipment_enabled: false } : {}),
       }));

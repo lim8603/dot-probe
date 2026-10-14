@@ -107,7 +107,7 @@ describe('parseOverlay', () => {
       nodes: [{ id: 'n1', position: pose(0, 0), enabled: false }],
       links: [{ id: 'l1', from: 'n1', to: 'n1', enabled: 'no' }],
       ports: [
-        { id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', label: '좌측', level: 0, comm_id: 'STK-A', direction: 'In', offset: { x: 250, y: 0, z: 1200 }, equipment_enabled: false, enabled: true, node_id: 'n1' },
+        { id: 'pl-A1', equip_id: 'pl', equipment_port_id: 'A1', label: '좌측', level: 0, comm_id: 'STK-A', direction: 'In', offset: { x: 250, y: 0, z: 1200 }, contact_offset: { x: 0, y: -40, z: 1250 }, equipment_enabled: false, enabled: true, node_id: 'n1' },
         { id: 'free', node_id: 'n1', label: '물리', direction: 'Out', enabled: false },
       ],
     });
@@ -116,7 +116,7 @@ describe('parseOverlay', () => {
     const unit = doc.ports.find((p) => p.id === 'pl-A1');
     expect(unit).toMatchObject({
       equipment_port_id: 'A1', label: '좌측', comm_id: 'STK-A', direction: 'In',
-      offset: { x: 250, y: 0, z: 1200 }, equipment_enabled: false, enabled: true,
+      offset: { x: 250, y: 0, z: 1200 }, contact_offset: { x: 0, y: -40, z: 1250 }, equipment_enabled: false, enabled: true,
     });
     const out = serializeOverlay(doc) as { ports: Record<string, unknown>[] };
     const saved = out.ports.find((p) => p.id === 'pl-A1');

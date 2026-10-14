@@ -116,7 +116,7 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
           label?: string;
           enabled: boolean;
           direction?: string;
-          offset?: { x: number; y: number; z: number };
+          contact_offset?: { x: number; y: number; z: number };
         }>;
       };
     }>;
@@ -141,7 +141,7 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   ]);
   // Direction and offset are stored only on cells that declare them; empty values drop the key and read as the canonical default.
   expect(created.ports.cells[0].direction).toBeUndefined();
-  expect(created.ports.cells[1]).toMatchObject({ direction: 'Out', offset: { x: 0, y: -300, z: 900 } });
+  expect(created.ports.cells[1]).toMatchObject({ direction: 'Out', contact_offset: { x: 0, y: -300, z: 900 } });
 
   // Detail (port array summary and grid, dimensions, specs) and the instance sub-list. The new
   // row is already selected; clicking it again would clear the selection.
@@ -258,7 +258,7 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
         comm_id?: string;
         enabled?: boolean;
         direction?: string;
-        offset?: { x: number; y: number; z: number };
+        contact_offset?: { x: number; y: number; z: number };
         direct_comm?: { protocol_id: string };
       }>;
     }>;
@@ -268,12 +268,12 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   expect(edited?.ports.map((p) => p.id)).toEqual(['A1', 'A2']);
   expect(edited?.ports[1].enabled).toBe(false);
   // The direction and offset declared on the type's cell were copied to the instance port at registration.
-  expect(edited?.ports[1]).toMatchObject({ direction: 'Out', offset: { x: 0, y: -300, z: 900 } });
+  expect(edited?.ports[1]).toMatchObject({ direction: 'Out', contact_offset: { x: 0, y: -300, z: 900 } });
   expect(edited?.ports[0]).toMatchObject({
     label: '좌측 입고',
     comm_id: 'STK-A1',
     direction: 'In',
-    offset: { x: 120, y: 0, z: 900 },
+    contact_offset: { x: 120, y: 0, z: 900 },
   });
   expect(edited?.ports[0].direct_comm?.protocol_id).toBeTruthy();
   expect(unitList.items[0]).toMatchObject({ type_id: typeId, type_name: typeName, equipment_type: 'Charger', placed: false });

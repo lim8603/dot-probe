@@ -46,7 +46,7 @@ export default function EquipmentPortsField({
   /** Whether picked ports disagree on offset; if so the field shows "multiple values". */
   const offsetMixed =
     selectedIds.length > 1 &&
-    new Set(selectedIds.map((id) => JSON.stringify(portOf(id)?.offset ?? null))).size > 1;
+    new Set(selectedIds.map((id) => JSON.stringify(portOf(id)?.contact_offset ?? null))).size > 1;
   const layout =
     geometry && geometry.cells.length === value.length && geometry.cells.every((c) => portOf(c.id))
       ? geometry
@@ -87,7 +87,7 @@ export default function EquipmentPortsField({
           viewOf={(id) => {
             const port = portOf(id);
             return port
-              ? { label: port.label, enabled: port.enabled !== false, direction: directionOf(port.direction), offset: port.offset }
+              ? { label: port.label, enabled: port.enabled !== false, direction: directionOf(port.direction), offset: port.contact_offset }
               : undefined;
           }}
           selectedIds={selectedIds}
@@ -161,7 +161,7 @@ export default function EquipmentPortsField({
           )}
           {(['x', 'y', 'z'] as const).map((axis) => (
             <CardRow key={axis} label={`${t('port.offset')} ${t(`port.offsetAxis.${axis}`)} · mm`}>
-              <CardValue>{offsetMixed ? t('cellArray.multipleValues') : (selected.offset?.[axis] ?? '—')}</CardValue>
+              <CardValue>{offsetMixed ? t('cellArray.multipleValues') : (selected.contact_offset?.[axis] ?? '—')}</CardValue>
             </CardRow>
           ))}
           <CardRow label={t('equipments.instances.ports.use')}>
@@ -212,9 +212,9 @@ export default function EquipmentPortsField({
               disabled={!editable}
             />
             <PortOffsetField
-              value={selected.offset}
+              value={selected.contact_offset}
               mixed={offsetMixed}
-              onChange={(next) => patch({ offset: next })}
+              onChange={(next) => patch({ contact_offset: next })}
               disabled={!editable}
             />
           </Stack>
