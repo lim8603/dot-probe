@@ -72,6 +72,8 @@ pub enum Cause {
     DirectionMismatch,
     /// People moved the robot off the charger while its contacts touched.
     MovedOff,
+    /// The lift stood short of the height to work the port at.
+    LiftHeight,
 }
 
 /// Where the payload is, as the sensors tell.
@@ -137,6 +139,8 @@ pub enum ActionFailure {
     PoseTolerance,
     /// The robot could not carry the order out.
     Blocked,
+    /// The lift stood short of the height to work the port at.
+    LiftHeight,
 }
 
 /// How far an order has got.
@@ -709,6 +713,9 @@ impl Executor {
                         Some(Progress::Failed(ActionFailure::Blocked)) => {
                             return self.fail(inputs, seen, index, Cause::RobotAction, events);
                         }
+                        Some(Progress::Failed(ActionFailure::LiftHeight)) => {
+                            return self.fail(inputs, seen, index, Cause::LiftHeight, events);
+                        }
                         Some(Progress::Running) | None => ready = false,
                     }
                 } else {
@@ -955,6 +962,11 @@ impl Executor {
             };
             return;
         }
+        // A lift short of its height stays where it stands: backing out drives a
+        // robot whose lift a person must lower and inspect first. See ADR-094.
+        if cause == Cause::LiftHeight {
+            return self.halt(failure, events);
+        }
         match failure.phase {
             Phase::During => {
                 events.push(Event::TransferFault(cause));
@@ -974,7 +986,8 @@ impl Executor {
                     Cause::Interlock
                     | Cause::RobotAction
                     | Cause::DirectionMismatch
-                    | Cause::MovedOff => false,
+                    | Cause::MovedOff
+                    | Cause::LiftHeight => false,
                 };
                 let retry = entry_related
                     && self.at_start(inputs, seen)

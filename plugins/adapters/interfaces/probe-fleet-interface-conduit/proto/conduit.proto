@@ -450,6 +450,7 @@ enum HandshakeCause {
   HANDSHAKE_CAUSE_ROBOT_ACTION = 5;        // a drive or the transfer device could not be carried out
   HANDSHAKE_CAUSE_DIRECTION_MISMATCH = 6;  // the equipment asked to move the payload the other way
   HANDSHAKE_CAUSE_MOVED_OFF = 7;           // people moved the robot off the charger while its contacts touched
+  HANDSHAKE_CAUSE_LIFT_HEIGHT = 8;         // the lift stood short of the height to work the port at
 }
 
 // Who holds the payload after the failure.

@@ -368,6 +368,7 @@ pub fn host_equipment_failure(step: &Task, report: &HandshakeFailure) -> HostEqu
         HandshakeCause::Interlock => HostHandshakeCause::Interlock,
         HandshakeCause::RobotAction => HostHandshakeCause::RobotAction,
         HandshakeCause::DirectionMismatch => HostHandshakeCause::DirectionMismatch,
+        HandshakeCause::LiftHeight => HostHandshakeCause::LiftHeight,
     });
     HostEquipmentFailure::new(step.target().map(str::to_owned), phase, cause)
 }

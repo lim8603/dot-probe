@@ -160,6 +160,8 @@ pub enum HandshakeCause {
     DirectionMismatch,
     /// People moved the robot off the charger while its contacts touched.
     MovedOff,
+    /// The lift stood short of the height to work the port at.
+    LiftHeight,
 }
 
 /// Who holds the payload after the failure.

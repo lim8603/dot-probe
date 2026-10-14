@@ -71,6 +71,7 @@ pub fn report(failure: &Failure, protocol: &PinnedProtocol) -> HandshakeFailure 
             Cause::RobotAction => HandshakeCause::RobotAction,
             Cause::DirectionMismatch => HandshakeCause::DirectionMismatch,
             Cause::MovedOff => HandshakeCause::MovedOff,
+            Cause::LiftHeight => HandshakeCause::LiftHeight,
         }),
         retries_used: failure.retries_used,
         payload: match failure.payload {
