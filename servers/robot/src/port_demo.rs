@@ -104,7 +104,8 @@ impl PortDemo {
             .first()
             .map(probe_runtime::AttachmentRuntimeHandle::ends);
         let robot = Robot::of(&process.async_handle, &mut self.pio, transfer.as_ref());
-        let ended = port_work::run(robot, &self.step, None, model).await?;
+        let ended =
+            port_work::run(robot, &self.step, &port_work::Place::Legacy(None), model).await?;
         let loaded = process
             .attachment_handles()
             .first()

@@ -48,7 +48,7 @@ use uuid::Uuid;
 use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
 use crate::bundle_fetch;
 use crate::factory::PortSetUp;
-use crate::port_work::{self, ChargeStop, DockingModel, Robot};
+use crate::port_work::{self, ChargeStop, DockingModel, Place, Robot};
 
 /// How often the link looks for a change worth a state frame of its own.
 const CHANGE_POLL: Duration = Duration::from_millis(100);
@@ -499,7 +499,7 @@ impl Seat {
             }
         };
         let ended = match (driven, &job.equipment) {
-            (Ok(()), Some(step)) => self.work_at_port(run, step, job.contact).await,
+            (Ok(()), Some(step)) => self.work_at_port(run, step, &job.place).await,
             (driven, _) => driven,
         };
         match ended {
@@ -541,7 +541,7 @@ impl Seat {
         &self,
         run: Run,
         step: &EquipmentStep,
-        contact: Option<(f64, f64)>,
+        place: &Place,
     ) -> Result<(), Ending> {
         let Some(port) = &self.feed.port else {
             // The link takes equipment work only from a robot with a PIO module.
@@ -558,7 +558,7 @@ impl Seat {
             step.direction.is_none().then(|| link.charge_stop())
         };
         let ended = self
-            .handshake(port, &mut pio, step, contact, charge_stop)
+            .handshake(port, &mut pio, step, place, charge_stop)
             .await;
         self.link().end_handshake(run);
         if let Some(book) = &self.feed.counters {
@@ -572,7 +572,7 @@ impl Seat {
         port: &PortTools,
         pio: &mut PioHandle,
         step: &EquipmentStep,
-        contact: Option<(f64, f64)>,
+        place: &Place,
         charge_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     ) -> Result<(), Ending> {
         if let Some(set_up) = &port.set_up {
@@ -590,7 +590,7 @@ impl Seat {
             dock_marker: self.feed.dock_marker.clone(),
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
         };
-        match port_work::run(robot, step, contact, &port.docking).await {
+        match port_work::run(robot, step, place, &port.docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
             Ok(Some(ended)) => {
                 if ended.moved_off {

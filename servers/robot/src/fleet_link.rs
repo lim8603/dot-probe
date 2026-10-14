@@ -67,7 +67,7 @@ use uuid::Uuid;
 
 use crate::boot::Boot;
 use crate::layout_store::{LayoutStore, PathRefusal};
-use crate::port_work::{CANNOT_DOCK, DockingModel, port_pose};
+use crate::port_work::{CANNOT_DOCK, DockingModel, Place, port_pose};
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
@@ -160,9 +160,8 @@ pub struct Job {
     pub path: Vec<Waypoint>,
     /// The handshake to run at the end of the path: a pick or a drop.
     pub equipment: Option<EquipmentStep>,
-    /// Where the handshake's contact node stands on the layout; `None` when the
-    /// dispatch names no layout or the layout has no such node.
-    pub contact: Option<(f64, f64)>,
+    /// Where the handshake docks from, as the layout draws it.
+    pub place: Place,
 }
 
 /// The robot's answer to a dispatch.
@@ -542,16 +541,10 @@ impl Link {
                     | PathRefusal::UnknownLink(..)
                     | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
                 })?;
-        // A contact node the layout does not place is judged where the robot
-        // stands once there.
-        let contact = equipment
-            .as_ref()
-            .and_then(|step| self.layouts.node(layout.as_ref(), &step.contact_node));
-        if let (Some(step), Some(contact)) = (&equipment, contact)
-            && port_pose(step).is_none_or(|port| !self.identity.docking.can_dock(port, contact))
-        {
-            return Err(CANNOT_DOCK.to_owned());
-        }
+        let place = match &equipment {
+            Some(step) => self.place(layout.as_ref(), step)?,
+            None => Place::Legacy(None),
+        };
         Ok(Job {
             task_id,
             run: Run {
@@ -561,8 +554,27 @@ impl Link {
             path_id: Uuid::new_v4(),
             path,
             equipment,
-            contact,
+            place,
         })
+    }
+
+    /// Where `step`'s work docks from on `layout`, refused before anything moves
+    /// when this robot cannot dock there. A dock the layout draws is judged by its
+    /// links; a contact node of a layout that draws none by the port's pose, and
+    /// one the layout does not place where the robot stands once there.
+    fn place(&self, layout: Option<&BundleRef>, step: &EquipmentStep) -> Result<Place, String> {
+        let docking = &self.identity.docking;
+        if let Some(dock) = self.layouts.dock(layout, &step.contact_node)? {
+            docking.judge(&dock)?;
+            return Ok(Place::Dock(dock));
+        }
+        let contact = self.layouts.node(layout, &step.contact_node);
+        if let Some(contact) = contact
+            && port_pose(step).is_none_or(|port| !docking.can_dock(port, contact))
+        {
+            return Err(CANNOT_DOCK.to_owned());
+        }
+        Ok(Place::Legacy(contact))
     }
 
     /// Refuses equipment work whose protocol cannot run, moves payloads only the

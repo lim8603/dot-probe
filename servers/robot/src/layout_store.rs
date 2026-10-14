@@ -14,6 +14,7 @@
 //! path between two nodes no link joins is refused rather than driven freely,
 //! which in a dock would turn the robot beside the equipment. See ADR-094.
 
+use probe_fleet_interface::equipment::dock_refusal::NO_DOCK_LINKS;
 use probe_robot::types::{Attitude, Leg, Waypoint};
 use probe_world::{
     BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle, LayoutLink, LayoutNode, OrientationType,
@@ -50,6 +51,20 @@ pub enum PathRefusal {
     /// No link of the layout switched on runs between two nodes of the path.
     #[error("no link runs from `{0}` to `{1}` in the layout")]
     UnknownLink(String, String),
+}
+
+/// A dock as the layout draws it: the way in from the entry node to the contact
+/// node, and the way back out. See ADR-094.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dock {
+    /// Where the entry node stands: the robot stops there for the handshake and
+    /// comes back out to it.
+    pub entry: (f64, f64),
+    /// The contact node, reached by the leg the entry link gives.
+    pub into: Waypoint,
+    /// The entry node, reached from the contact node by the leg the link back out
+    /// gives.
+    pub out: Waypoint,
 }
 
 /// The layouts this robot holds. See the module documentation.
@@ -215,9 +230,69 @@ impl LayoutStore {
     /// and has the node.
     #[must_use]
     pub fn node(&self, layout: Option<&BundleRef>, id: &str) -> Option<(f64, f64)> {
-        let layout = layout.filter(|l| self.active.as_ref() == Some(*l))?;
-        let (_, bundle) = self.held.iter().find(|(held, _)| held == layout)?;
+        let bundle = self.on(layout)?;
         bundle.nodes.iter().find(|n| n.id == id).map(|n| (n.x, n.y))
+    }
+
+    /// The dock whose contact node is `contact` on `layout`, when `layout` is the
+    /// one switched on and marks the node [`node_constraint::DOCK`]; `None` for a
+    /// node it does not mark so.
+    ///
+    /// A contact node is a dead end: one entry node leads into it, by one link
+    /// switched on, and a link leads back out to that node.
+    ///
+    /// # Errors
+    /// [`NO_DOCK_LINKS`] for a contact node with no way in, more than one, or no
+    /// way back out.
+    pub fn dock(
+        &self,
+        layout: Option<&BundleRef>,
+        contact: &str,
+    ) -> Result<Option<Dock>, &'static str> {
+        let Some(bundle) = self.on(layout) else {
+            return Ok(None);
+        };
+        let Some(inside) = bundle.nodes.iter().find(|n| n.id == contact) else {
+            return Ok(None);
+        };
+        if !inside
+            .constraints
+            .iter()
+            .any(|c| c == node_constraint::DOCK)
+        {
+            return Ok(None);
+        }
+        let mut into_contact = bundle.links.iter().filter(|l| l.to == contact && l.enabled);
+        let (Some(way_in), None) = (into_contact.next(), into_contact.next()) else {
+            return Err(NO_DOCK_LINKS);
+        };
+        let entry = bundle
+            .nodes
+            .iter()
+            .find(|n| n.id == way_in.from)
+            .ok_or(NO_DOCK_LINKS)?;
+        let way_out = link_between(bundle, contact, &entry.id)
+            .filter(|l| l.enabled)
+            .ok_or(NO_DOCK_LINKS)?;
+        let radius = |node: &LayoutNode| node.arrival_radius.unwrap_or(bundle.node_arrival_radius);
+        Ok(Some(Dock {
+            entry: (entry.x, entry.y),
+            into: Waypoint::new(inside.x, inside.y)
+                .with_leg(leg_of(way_in, entry))
+                .with_arrival(radius(inside)),
+            out: Waypoint::new(entry.x, entry.y)
+                .with_leg(leg_of(way_out, inside))
+                .with_arrival(radius(entry)),
+        }))
+    }
+
+    /// The layout `layout` names, when it is the one switched on.
+    fn on(&self, layout: Option<&BundleRef>) -> Option<&LayoutBundle> {
+        let layout = layout.filter(|l| self.active.as_ref() == Some(*l))?;
+        self.held
+            .iter()
+            .find(|(held, _)| held == layout)
+            .map(|(_, bundle)| bundle)
     }
 
     /// Whether the fleet names `id`, as current or next, and it is not received.

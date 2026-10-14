@@ -13,6 +13,7 @@ use probe_runtime::control_thread::DutySample;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
 use probe_world::{
     BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink, LayoutNode,
+    LinkDrive, node_constraint,
 };
 use uuid::Uuid;
 
@@ -131,37 +132,74 @@ fn sync(epoch: &str, generation: u64) -> pb::SyncRobot {
 
 /// A layout on `map` whose node `B` stands at `bx`; its notice and bytes.
 fn layout(map: &str, bx: f64) -> (BundleNotice, Vec<u8>) {
-    let node = |id: &str, x: f64| LayoutNode {
+    published(&two_nodes(map, bx, Vec::new(), None, None))
+}
+
+/// A layout on `map` whose node `B` is a dock entered from `A` with the robot's
+/// heading `into` off the way in, and left with it `out` off the way out; no way
+/// out when `out` is `None`.
+fn drawn_dock(map: &str, into: f64, out: Option<f64>) -> (BundleNotice, Vec<u8>) {
+    let drive = |orientation| LinkDrive {
+        orientation,
+        precise: true,
+        ..LinkDrive::default()
+    };
+    let mut bundle = two_nodes(
+        map,
+        2.0,
+        vec![
+            node_constraint::DOCK.to_owned(),
+            node_constraint::NO_ROTATION.to_owned(),
+        ],
+        Some(drive(into)),
+        out.map(drive),
+    );
+    if out.is_none() {
+        bundle.links.retain(|l| l.from != "B");
+    }
+    published(&bundle)
+}
+
+/// Nodes `A` at the origin and `B` at `bx` with `constraints`, linked both ways.
+fn two_nodes(
+    map: &str,
+    bx: f64,
+    constraints: Vec<String>,
+    a_to_b: Option<LinkDrive>,
+    b_to_a: Option<LinkDrive>,
+) -> LayoutBundle {
+    let node = |id: &str, x: f64, constraints: Vec<String>| LayoutNode {
         id: id.into(),
         x,
         y: 0.0,
         theta: 0.0,
         z: None,
-        constraints: Vec::new(),
+        constraints,
         service_point: false,
         enabled: true,
         arrival_radius: None,
     };
-    let bundle = LayoutBundle {
+    let link = |from: &str, to: &str, drive| LayoutLink {
+        id: format!("{from}-{to}"),
+        from: from.into(),
+        to: to.into(),
+        speed_limit: None,
+        cost: None,
+        drive,
+        enabled: true,
+    };
+    LayoutBundle {
         format: LAYOUT_FORMAT.into(),
         map: map.into(),
         frame: LAYOUT_FRAME.into(),
-        nodes: vec![node("A", 0.0), node("B", bx)],
-        links: ["A", "B"]
-            .iter()
-            .zip(["B", "A"])
-            .map(|(from, to)| LayoutLink {
-                id: format!("{from}-{to}"),
-                from: (*from).into(),
-                to: to.into(),
-                speed_limit: None,
-                cost: None,
-                drive: None,
-                enabled: true,
-            })
-            .collect(),
+        nodes: vec![node("A", 0.0, Vec::new()), node("B", bx, constraints)],
+        links: vec![link("A", "B", a_to_b), link("B", "A", b_to_a)],
         node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
-    };
+    }
+}
+
+/// `bundle`'s notice and bytes.
+fn published(bundle: &LayoutBundle) -> (BundleNotice, Vec<u8>) {
     let bytes = bundle.to_bytes();
     let id = bundle.identity();
     (
@@ -1382,4 +1420,43 @@ fn a_port_no_side_of_the_robot_drives_straight_into_is_refused_before_it_moves()
         link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
         Dispatch::Take(_)
     ));
+}
+
+/// Work at a dock the layout draws is judged by its links before anything moves:
+/// a way in this robot can drive and that turns its transfer side into the dock
+/// is taken, and each other dock is refused with its own reason.
+#[test]
+fn work_at_a_drawn_dock_is_judged_by_its_links_before_it_moves() {
+    use probe_fleet_interface::equipment::dock_refusal::{
+        CANNOT_DRIVE_ENTRY, NO_DOCK_LINKS, TRANSFER_SIDE_AWAY,
+    };
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    let refused = |on: &(BundleNotice, Vec<u8>)| {
+        let mut link = ready(on);
+        match link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)) {
+            Dispatch::Refuse(reason) => Some(reason),
+            Dispatch::Take(_) => None,
+            Dispatch::Held => panic!("a new task"),
+        }
+    };
+    assert_eq!(
+        refused(&drawn_dock("f1", 0.0, Some(PI))),
+        None,
+        "in forward, backed out"
+    );
+    assert_eq!(
+        refused(&drawn_dock("f1", PI, Some(0.0))).as_deref(),
+        Some(TRANSFER_SIDE_AWAY),
+        "backed in: the device at the front faces out"
+    );
+    assert_eq!(
+        refused(&drawn_dock("f1", FRAC_PI_2, Some(-FRAC_PI_2))).as_deref(),
+        Some(CANNOT_DRIVE_ENTRY),
+        "a differential robot cannot go sideways"
+    );
+    assert_eq!(
+        refused(&drawn_dock("f1", 0.0, None)).as_deref(),
+        Some(NO_DOCK_LINKS)
+    );
 }

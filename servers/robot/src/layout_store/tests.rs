@@ -400,3 +400,49 @@ fn a_link_switched_on_is_driven_before_one_switched_off_between_the_same_nodes()
             .precise
     );
 }
+
+#[test]
+fn a_contact_node_marked_a_dock_gives_its_way_in_and_out() {
+    let (store, id) = switched_on(&dock());
+    let found = store.dock(Some(&id), "C").unwrap().unwrap();
+    assert_eq!(found.entry, (0.0, 0.0));
+    assert_eq!((found.into.x, found.out.x), (1.0, 0.0));
+    assert_eq!(
+        found.into.leg.attitude,
+        Attitude::Tangent {
+            offset: std::f64::consts::PI
+        }
+    );
+    assert!(
+        !found.out.leg.turn_at_start,
+        "the contact node may not be turned on"
+    );
+    assert_eq!(
+        store.dock(Some(&id), "E"),
+        Ok(None),
+        "a node not marked a dock"
+    );
+}
+
+#[test]
+fn a_dock_with_no_way_out_or_more_than_one_way_in_is_refused() {
+    use probe_fleet_interface::equipment::dock_refusal::NO_DOCK_LINKS;
+
+    let mut no_way_out = dock();
+    no_way_out.links.retain(|l| l.from != "C");
+    let (store, id) = switched_on(&no_way_out);
+    assert_eq!(store.dock(Some(&id), "C"), Err(NO_DOCK_LINKS));
+
+    let mut way_out_off = dock();
+    for l in &mut way_out_off.links {
+        l.enabled &= l.from != "C";
+    }
+    let (store, id) = switched_on(&way_out_off);
+    assert_eq!(store.dock(Some(&id), "C"), Err(NO_DOCK_LINKS));
+
+    let mut two_ways_in = dock();
+    two_ways_in.nodes.push(node("F", 0.0, 1.0));
+    two_ways_in.links.push(link("F", "C", None));
+    let (store, id) = switched_on(&two_ways_in);
+    assert_eq!(store.dock(Some(&id), "C"), Err(NO_DOCK_LINKS));
+}

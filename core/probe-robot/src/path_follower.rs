@@ -432,6 +432,15 @@ impl PathFollower {
         true
     }
 
+    /// The heading the leg from `from` to `wp` holds, or `None` for a leg without
+    /// an attitude rule.
+    ///
+    /// # Errors
+    /// The leg is one this robot cannot drive.
+    pub fn heading_of(&self, from: (f64, f64), wp: &Waypoint) -> Result<Option<f64>, LegFault> {
+        self.line(from, wp).map(|line| line.map(|l| l.heading))
+    }
+
     /// Remaining waypoint count.
     #[must_use]
     pub fn remaining(&self) -> usize {
