@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use probe_recording::{
     ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError, MaintenanceStore, PartCounters,
-    PartKey, StoredCounters,
+    PartKey, PcBoot, StoredCounters,
 };
 
 /// A counter: its stable name, unit and what produces it.
@@ -195,7 +195,21 @@ impl ChargeLog {
 struct Book {
     robot: Vec<CounterValue>,
     parts: Vec<PartCounters>,
+    /// The host boot the time-on base belongs to; `None` leaves the store's record as
+    /// it is.
+    pc_boot: Option<HostBoot>,
+    /// The boot the base belongs to once a sample has moved it there.
+    pc_boot_once_moved: Option<String>,
     changed: bool,
+}
+
+/// The host boot a time-on base belongs to, as a run records it beside the base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostBoot {
+    /// The boot the OS names so.
+    Told(String),
+    /// A boot that could not be told.
+    Untold,
 }
 
 /// The lifetime counters of one run. See the module documentation.
@@ -217,6 +231,8 @@ impl CounterBook {
             book: Mutex::new(Book {
                 robot: stored.counters.robot,
                 parts: stored.counters.parts,
+                pc_boot: None,
+                pc_boot_once_moved: None,
                 changed: false,
             }),
             charges: Mutex::new(ChargeLog {
@@ -283,19 +299,59 @@ impl CounterBook {
             .map_or(0.0, |v| v.value)
     }
 
+    /// Records that the time-on base belongs to `host_boot`: every commit from now on
+    /// carries it beside the base.
+    pub fn record_pc_boot(&self, host_boot: HostBoot) {
+        let mut book = self.lock();
+        book.pc_boot = Some(host_boot);
+        book.changed = true;
+    }
+
+    /// Records the base as belonging to a boot that cannot be told until a sample
+    /// moves it up to `host_boot` ([`Self::base_moved`]): until then it may still
+    /// be another boot's, and naming this one beside it would have the next start go
+    /// on from the wrong base.
+    pub fn record_pc_boot_once_moved(&self, host_boot: String) {
+        let mut book = self.lock();
+        book.pc_boot = Some(HostBoot::Untold);
+        book.pc_boot_once_moved = Some(host_boot);
+        book.changed = true;
+    }
+
+    /// A sample moved the base up to this boot's time on.
+    pub fn base_moved(&self) {
+        let mut book = self.lock();
+        if let Some(host_boot) = book.pc_boot_once_moved.take() {
+            book.pc_boot = Some(HostBoot::Told(host_boot));
+            book.changed = true;
+        }
+    }
+
     /// The book at `now_ms` if anything changed since the last call, marking it
-    /// unchanged.
-    fn take_changed(&self, now_ms: u64) -> Option<CounterSnapshot> {
+    /// unchanged. The boot record is read under the same lock as the base it goes
+    /// with, so a commit never pairs a base with another boot.
+    pub(crate) fn take_changed(&self, now_ms: u64) -> Option<CounterSnapshot> {
         let mut book = self.lock();
         if !book.changed {
             return None;
         }
         book.changed = false;
-        Some(CounterSnapshot::new(
-            book.robot.clone(),
-            book.parts.clone(),
-            now_ms,
-        ))
+        let snapshot = CounterSnapshot::new(book.robot.clone(), book.parts.clone(), now_ms);
+        Some(match &book.pc_boot {
+            Some(host_boot) => {
+                let base_s = book
+                    .robot
+                    .iter()
+                    .find(|v| v.item == items::PC_ON_BOOT_BASE_S.name)
+                    .map_or(0.0, |v| v.value);
+                let told = match host_boot {
+                    HostBoot::Told(id) => Some(id.clone()),
+                    HostBoot::Untold => None,
+                };
+                snapshot.with_pc_boot(PcBoot::new(told, base_s))
+            }
+            None => snapshot,
+        })
     }
 
     fn mark_changed(&self) {

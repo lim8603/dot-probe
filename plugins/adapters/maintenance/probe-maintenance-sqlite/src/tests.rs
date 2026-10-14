@@ -548,5 +548,67 @@ async fn a_store_of_the_first_schema_takes_the_charge_records_and_stays_readable
         .await
         .unwrap();
     drop(store);
-    assert_eq!(schema_marks(&db.path()), (2, 1), "schema 1 still reads it");
+    assert_eq!(
+        schema_marks(&db.path()),
+        (SCHEMA_VERSION, 1),
+        "schema 1 still reads it"
+    );
+}
+
+/// The boot the time-on base belongs to is committed with the counters, and a
+/// commit that carries none leaves the one held.
+#[tokio::test]
+async fn the_boot_of_the_time_on_base_goes_with_the_counters() {
+    let db = TempDb::new("pc-boot");
+    let store = SqliteStore::open(db.path()).unwrap();
+    assert_eq!(store.load_counters().await.unwrap().counters.pc_boot, None);
+    let told = PcBoot::new(Some("boot-a".to_owned()), 1_700.0);
+    store
+        .commit_counters(
+            &snapshot(&[("pc_on_boot_base_s", 1_700.0)], &[]).with_pc_boot(told.clone()),
+        )
+        .await
+        .unwrap();
+    store
+        .commit_counters(&snapshot(&[("server_starts", 2.0)], &[]))
+        .await
+        .unwrap();
+    drop(store);
+    let store = SqliteStore::open(db.path()).unwrap();
+    assert_eq!(
+        store.load_counters().await.unwrap().counters.pc_boot,
+        Some(told)
+    );
+    let untold = PcBoot::new(None, 1_810.0);
+    store
+        .commit_counters(&snapshot(&[], &[]).with_pc_boot(untold.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.load_counters().await.unwrap().counters.pc_boot,
+        Some(untold)
+    );
+}
+
+/// A store a build before the boot record wrote takes the table, holds no record,
+/// and stays readable by that build.
+#[tokio::test]
+async fn a_store_of_the_second_schema_takes_the_boot_record_and_stays_readable_by_it() {
+    let db = TempDb::new("schema-2");
+    SqliteStore::open(db.path())
+        .unwrap()
+        .commit_counters(&snapshot(&[("server_starts", 7.0)], &[]))
+        .await
+        .unwrap();
+    {
+        let conn = Connection::open(db.path()).unwrap();
+        conn.execute_batch("DROP TABLE pc_boot").unwrap();
+    }
+    mark_schema(&db.path(), 2, 1);
+    let store = SqliteStore::open(db.path()).unwrap();
+    let stored = store.load_counters().await.unwrap().counters;
+    assert!(close(value(&stored.robot, "server_starts"), 7.0));
+    assert_eq!(stored.pc_boot, None);
+    drop(store);
+    assert_eq!(schema_marks(&db.path()), (3, 1), "schema 2 still reads it");
 }

@@ -218,6 +218,7 @@ impl Sampler {
                     items::PC_ON_BOOT_BASE_S,
                     base - book.value(items::PC_ON_BOOT_BASE_S),
                 );
+                book.base_moved();
             }
         }
         self.host_up = Some(up);
@@ -341,14 +342,15 @@ impl Sources {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9
     }
 
-    fn reading(at: Instant, host_up_s: u64) -> Reading {
+    /// A reading at `at` with the host up `host_up_s` and nothing else counted.
+    pub(crate) fn reading(at: Instant, host_up_s: u64) -> Reading {
         Reading {
             at,
             host_up: Some(Duration::from_secs(host_up_s)),
