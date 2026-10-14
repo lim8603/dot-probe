@@ -46,15 +46,17 @@ pub mod mqtt;
 
 use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
-use probe_fleet_interface::handover::{BundleNotice, ReclaimAction, SyncOrder, SyncScope};
+use probe_fleet_interface::handover::{
+    BundleNotice, ReclaimAction, RobotAnnounce, SyncOrder, SyncScope,
+};
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER,
     NOT_AUTOMATIC, alarm_refusal,
 };
 use probe_fleet_interface_conduit::{
-    CONTRACT_VERSION, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb,
-    sync_from_pb,
+    CONTRACT_VERSION, announce_to_pb, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb,
+    pb, sync_from_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::types::{Pose, Waypoint};
@@ -288,16 +290,16 @@ impl Link {
     /// This boot, announced at `wall_ms` (Unix ms, UTC).
     #[must_use]
     pub fn announcement(&self, wall_ms: i64) -> pb::RobotAnnounce {
-        pb::RobotAnnounce {
-            robot_id: self.identity.robot_id.to_string(),
+        announce_to_pb(&RobotAnnounce {
+            robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
             contract_version: CONTRACT_VERSION,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
-            drive: None,
-        }
+            drive: self.identity.docking.announced(),
+        })
     }
 
     /// The state frame for what the robot senses, at `wall_ms` (Unix ms, UTC).

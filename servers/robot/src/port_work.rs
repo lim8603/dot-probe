@@ -66,6 +66,7 @@ use probe_fleet_interface::equipment::dock_refusal::{CANNOT_DRIVE_ENTRY, TRANSFE
 use probe_fleet_interface::equipment::{
     DockTolerance, EquipmentStep, HandshakeFailure, TransferDirection,
 };
+use probe_fleet_interface::{AnnouncedDrive, Kinematics};
 use probe_handshake::{
     ActionFailure, DriveTo, Event, Executor, Inputs, Progress, Report, TransferCommand, dispatch,
 };
@@ -886,6 +887,26 @@ impl DockingModel {
             .ok_or(TRANSFER_SIDE_AWAY)
     }
 
+    /// How it drives into a dock, as it tells the fleet when it announces itself:
+    /// the kinematics, faces and tolerance [`judge`](Self::judge) works from, so the
+    /// fleet keeps it from the docks it would refuse. `None` for kinematics the
+    /// contract has no name for. See ADR-094.
+    #[must_use]
+    pub fn announced(&self) -> Option<AnnouncedDrive> {
+        let kinematics = match self.kinematics {
+            KinematicsModel::Differential => Kinematics::Differential,
+            KinematicsModel::Mecanum => Kinematics::Mecanum,
+            KinematicsModel::SingleSteer => Kinematics::SingleSteer,
+            KinematicsModel::DoubleSteer => Kinematics::DoubleSteer,
+            _ => return None,
+        };
+        Some(AnnouncedDrive {
+            kinematics,
+            transfer_sides_mrad: self.sides.iter().map(|side| mrad(side.angle_rad)).collect(),
+            depart_mrad: mrad(self.tuning.depart_rad).unsigned_abs(),
+        })
+    }
+
     /// The sides its transfer devices work through.
     fn sides(&self) -> &[TransferSide] {
         if self.sides.is_empty() {
@@ -925,6 +946,15 @@ impl DockingModel {
                     .holds_heading(self.kinematics, from, (dock.x, dock.y), dock.theta)
             })
     }
+}
+
+/// `rad` in whole milliradians.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a robot's angles are within a turn or two"
+)]
+fn mrad(rad: f64) -> i32 {
+    (rad * 1000.0).round() as i32
 }
 
 /// Where a port's work docks from.

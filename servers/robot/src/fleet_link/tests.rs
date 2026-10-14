@@ -364,6 +364,50 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.capabilities, ["navigation", "pio_rf"]);
     assert_eq!(announced.announced_at_ms, WALL_MS);
     assert!(!announced.software_version.is_empty());
+    let drive = announced.drive.expect("how it drives into a dock");
+    assert_eq!(
+        (
+            drive.kinematics,
+            drive.transfer_sides_mrad,
+            drive.depart_mrad
+        ),
+        (pb::Kinematics::Differential as i32, vec![], 87),
+        "a differential robot with one face at the front, its depart tolerance 5 degrees"
+    );
+}
+
+#[test]
+fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
+    use crate::port_work::DockingModel;
+    use probe_fleet_interface::{AnnouncedDrive, Kinematics};
+    use probe_robot::types::{KinematicsModel, TransferSide};
+
+    let model = DockingModel {
+        sides: vec![
+            TransferSide {
+                angle_rad: std::f64::consts::PI,
+                reach_m: 0.4,
+            },
+            TransferSide {
+                angle_rad: -std::f64::consts::FRAC_PI_2,
+                reach_m: 0.3,
+            },
+        ],
+        kinematics: KinematicsModel::Mecanum,
+        ..DockingModel::default()
+    };
+    let mut tuned = model.clone();
+    tuned.tuning.depart_rad = 0.0123;
+
+    assert_eq!(
+        model.announced(),
+        Some(AnnouncedDrive {
+            kinematics: Kinematics::Mecanum,
+            transfer_sides_mrad: vec![3142, -1571],
+            depart_mrad: 87,
+        })
+    );
+    assert_eq!(tuned.announced().unwrap().depart_mrad, 12);
 }
 
 #[test]
