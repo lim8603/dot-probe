@@ -162,6 +162,8 @@ pub struct Job {
     pub equipment: Option<EquipmentStep>,
     /// Where the handshake docks from, as the layout draws it.
     pub place: Place,
+    /// The node the path leaves by a link out of it, when it has one.
+    pub leaves: Option<String>,
 }
 
 /// The robot's answer to a dispatch.
@@ -556,6 +558,7 @@ impl Link {
             path,
             equipment,
             place,
+            leaves: route.first().filter(|_| route.len() > 1).cloned(),
         })
     }
 

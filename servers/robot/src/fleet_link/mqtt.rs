@@ -47,6 +47,7 @@ use uuid::Uuid;
 
 use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
 use crate::bundle_fetch;
+use crate::dock_marker;
 use crate::factory::PortSetUp;
 use crate::port_work::{self, ChargeStop, DockingModel, Place, Robot};
 
@@ -488,10 +489,12 @@ impl Seat {
         } else {
             match watch_path(&self.link, &self.feed.duty, events, run, job.path_id).await {
                 Ok(Driven::Completed) => {
-                    // The path ran its course from wherever the robot stood, so it
-                    // stands on the route network, off any dock.
-                    port_work::mark_dock(self.feed.dock_marker.as_ref(), false, &self.feed.control)
-                        .await;
+                    if let Some(marker) = &self.feed.dock_marker
+                        && marker.stands()
+                        && dock_marker::left_by(marker.contact().as_deref(), job.leaves.as_deref())
+                    {
+                        port_work::mark_dock(Some(marker), None, &self.feed.control).await;
+                    }
                     Ok(())
                 }
                 Ok(Driven::Left) => Ok(()),

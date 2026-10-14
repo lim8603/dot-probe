@@ -945,20 +945,27 @@ fn drain_paths(
 /// Writes the dock marker when the robot may stand on the dock, removes it when it
 /// has driven out. A marker that cannot be written does not stop the work; the robot
 /// says its store is failing until a write succeeds again.
-pub(crate) async fn mark_dock(marker: Option<&DockMarker>, on_dock: bool, control: &ControlSender) {
+pub(crate) async fn mark_dock(
+    marker: Option<&DockMarker>,
+    docked_at: Option<&str>,
+    control: &ControlSender,
+) {
     let Some(marker) = marker else {
         return;
     };
-    let done = if on_dock {
-        marker.set().await
-    } else {
-        marker.clear().await
+    let done = match docked_at {
+        Some(contact) => marker.set(contact).await,
+        None => marker.clear().await,
     };
     control.set_data_store_failed(DataStore::DockMarker, done.is_err());
     if let Err(e) = done {
         tracing::warn!(
             "dock marker: cannot {}: {e}",
-            if on_dock { "write it" } else { "remove it" }
+            if docked_at.is_some() {
+                "write it"
+            } else {
+                "remove it"
+            }
         );
     }
 }
@@ -1044,7 +1051,12 @@ pub async fn run(
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {
             on_dock = work.on_dock();
-            mark_dock(robot.dock_marker.as_ref(), on_dock, &robot.control).await;
+            mark_dock(
+                robot.dock_marker.as_ref(),
+                on_dock.then_some(step.contact_node.as_str()),
+                &robot.control,
+            )
+            .await;
         }
         if let Some((task_id, waypoints)) = commands.navigate
             && robot
