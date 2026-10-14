@@ -86,6 +86,21 @@ pub trait LiftPort: AttachmentPort {
     /// interlocked, hardware fault).
     fn set_motion(&mut self, motion: LiftMotion) -> Result<(), AttachmentError>;
 
+    /// Moves the lift to `height_m` above its down end-stop and holds it there.
+    ///
+    /// Only a lift with both [`HEIGHT_FEEDBACK`](LiftCapability::HEIGHT_FEEDBACK)
+    /// and [`INTERMEDIATE_STOP`](LiftCapability::INTERMEDIATE_STOP) can: one that
+    /// stops at its end-stops alone, or cannot say where it is, never knows it
+    /// arrived.
+    ///
+    /// # Errors
+    /// [`AttachmentError::Unsupported`] for a lift that cannot, or as
+    /// [`set_motion`](LiftPort::set_motion).
+    fn set_target(&mut self, height_m: f64) -> Result<(), AttachmentError> {
+        let _ = height_m;
+        Err(AttachmentError::Unsupported)
+    }
+
     /// `true` when the lift has reached the fully-raised position.
     fn is_up_complete(&self) -> bool;
 
@@ -108,6 +123,7 @@ pub struct StubLift {
     up_complete: bool,
     down_complete: bool,
     height: Option<f64>,
+    target: Option<f64>,
 }
 
 impl StubLift {
@@ -123,7 +139,14 @@ impl StubLift {
             up_complete: false,
             down_complete: true,
             height: None,
+            target: None,
         }
+    }
+
+    /// The last commanded target height in m (test helper).
+    #[must_use]
+    pub fn target(&self) -> Option<f64> {
+        self.target
     }
 
     /// Sets the end-stop sensor flags (test helper).
@@ -191,6 +214,15 @@ impl LiftPort for StubLift {
             LiftMotion::Stop => AttachmentState::Idle,
             LiftMotion::Up | LiftMotion::Down => AttachmentState::Working,
         };
+        self.target = None;
+        Ok(())
+    }
+    fn set_target(&mut self, height_m: f64) -> Result<(), AttachmentError> {
+        if !self.capabilities.contains(LiftCapability::all()) {
+            return Err(AttachmentError::Unsupported);
+        }
+        self.target = Some(height_m);
+        self.state = AttachmentState::Working;
         Ok(())
     }
     fn is_up_complete(&self) -> bool {
@@ -244,6 +276,20 @@ mod tests {
         let mut lift2 = StubLift::new("lift-2", LiftCapability::HEIGHT_FEEDBACK);
         lift2.height = Some(0.5);
         assert_eq!(lift2.height(), Some(0.5));
+    }
+
+    #[test]
+    fn a_target_needs_feedback_and_intermediate_stops() {
+        let mut ends_only = StubLift::new("lift-1", LiftCapability::HEIGHT_FEEDBACK);
+        assert_eq!(ends_only.set_target(0.3), Err(AttachmentError::Unsupported));
+        assert_eq!(ends_only.target(), None);
+
+        let mut lift = StubLift::new("lift-2", LiftCapability::all());
+        lift.set_target(0.3).unwrap();
+        assert_eq!(lift.target(), Some(0.3));
+        assert_eq!(lift.state(), AttachmentState::Working);
+        lift.set_motion(LiftMotion::Down).unwrap();
+        assert_eq!(lift.target(), None, "a motion replaces the target");
     }
 
     #[test]

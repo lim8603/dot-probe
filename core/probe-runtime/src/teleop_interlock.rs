@@ -28,6 +28,8 @@ pub struct AttachmentSnapshot {
     pub lift_down_complete: bool,
     /// The gripper has confirmed a closed grip on the load.
     pub gripped: bool,
+    /// The lift's height above its down end-stop in mm, when it reports one.
+    pub lift_height_mm: Option<i32>,
 }
 
 /// [`TeleopInterlock`] enforcing the load-handling safety rules.
@@ -65,7 +67,11 @@ impl TeleopInterlock for AttachmentInterlock {
 
     fn action_permitted(&self, action: &AttachmentAction) -> Result<(), String> {
         match action {
-            AttachmentAction::LiftUp | AttachmentAction::LiftDown if self.snapshot.gripped => {
+            AttachmentAction::LiftUp
+            | AttachmentAction::LiftDown
+            | AttachmentAction::LiftTo { .. }
+                if self.snapshot.gripped =>
+            {
                 Err("Gripper gripped — release before lift control".into())
             }
             _ => Ok(()),
@@ -127,6 +133,10 @@ mod tests {
         });
         assert!(il.action_permitted(&AttachmentAction::LiftUp).is_err());
         assert!(il.action_permitted(&AttachmentAction::LiftDown).is_err());
+        assert!(
+            il.action_permitted(&AttachmentAction::LiftTo { height_mm: 300 })
+                .is_err()
+        );
         // Non-lift actions are fine.
         assert!(il.action_permitted(&AttachmentAction::Release).is_ok());
     }

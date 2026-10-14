@@ -7,6 +7,7 @@
 //! queries of `probe_runtime::AttachmentRuntime` observe the motion progressing
 //! on their own. Reaching the up limit reports [`AttachmentState::Holding`]
 //! (holding the load raised); the down limit reports [`AttachmentState::Idle`].
+//! A target height is a motion toward it that stops there.
 
 use std::time::Instant;
 
@@ -46,6 +47,8 @@ pub struct VirtualLift {
     down_limit_m: f64,
     up_limit_m: f64,
     motion: LiftMotion,
+    /// Where a motion toward a target height stops, in m.
+    target: Option<f64>,
     /// Position captured at the moment of the last command.
     pos_at_cmd: f64,
     /// When the last command was issued (the integration epoch).
@@ -65,6 +68,7 @@ impl VirtualLift {
             down_limit_m: 0.0,
             up_limit_m,
             motion: LiftMotion::Stop,
+            target: None,
             pos_at_cmd: 0.0,
             cmd_at: Instant::now(),
         }
@@ -73,22 +77,34 @@ impl VirtualLift {
     /// Current integrated height (m).
     #[must_use]
     pub fn position(&self) -> f64 {
+        let (down, up) = self.travel();
         integrate(
             self.motion,
             self.pos_at_cmd,
             self.rate_m_s,
             self.cmd_at.elapsed().as_secs_f64(),
-            self.down_limit_m,
-            self.up_limit_m,
+            down,
+            up,
         )
+    }
+
+    /// The range the current motion moves in: the end-stops, narrowed to the
+    /// target on the side the lift moves toward it.
+    fn travel(&self) -> (f64, f64) {
+        match (self.motion, self.target) {
+            (LiftMotion::Up, Some(target)) => (self.down_limit_m, target),
+            (LiftMotion::Down, Some(target)) => (target, self.up_limit_m),
+            _ => (self.down_limit_m, self.up_limit_m),
+        }
     }
 
     /// Re-anchors the integration epoch to "now" at the current position and
     /// applies a new commanded motion.
-    fn command(&mut self, motion: LiftMotion) {
+    fn command(&mut self, motion: LiftMotion, target: Option<f64>) {
         self.pos_at_cmd = self.position();
         self.cmd_at = Instant::now();
         self.motion = motion;
+        self.target = target;
     }
 }
 
@@ -117,11 +133,16 @@ impl AttachmentPort for VirtualLift {
         let pos = self.position();
         let at_up = pos >= self.up_limit_m - END_STOP_EPS;
         let at_down = pos <= self.down_limit_m + END_STOP_EPS;
+        let at_target = self
+            .target
+            .is_some_and(|target| (pos - target).abs() <= END_STOP_EPS);
         match self.motion {
             // Raised and settled: holding the load against gravity.
             _ if at_up => AttachmentState::Holding,
             // Resting at the floor.
             LiftMotion::Stop | LiftMotion::Down if at_down => AttachmentState::Idle,
+            // Arrived at the target mid-travel: holding there.
+            _ if at_target => AttachmentState::Holding,
             // Mid-travel under a command.
             LiftMotion::Up | LiftMotion::Down => AttachmentState::Working,
             // Stopped mid-travel still bears the load.
@@ -134,7 +155,7 @@ impl AttachmentPort for VirtualLift {
     }
 
     fn cancel(&mut self) -> Result<(), AttachmentError> {
-        self.command(LiftMotion::Stop);
+        self.command(LiftMotion::Stop, None);
         Ok(())
     }
 }
@@ -145,7 +166,24 @@ impl LiftPort for VirtualLift {
     }
 
     fn set_motion(&mut self, motion: LiftMotion) -> Result<(), AttachmentError> {
-        self.command(motion);
+        self.command(motion, None);
+        Ok(())
+    }
+
+    fn set_target(&mut self, height_m: f64) -> Result<(), AttachmentError> {
+        if !self.capabilities.contains(LiftCapability::all()) {
+            return Err(AttachmentError::Unsupported);
+        }
+        if !(self.down_limit_m..=self.up_limit_m).contains(&height_m) {
+            return Err(AttachmentError::OutOfRange);
+        }
+        let pos = self.position();
+        let motion = if height_m > pos {
+            LiftMotion::Up
+        } else {
+            LiftMotion::Down
+        };
+        self.command(motion, Some(height_m));
         Ok(())
     }
 
@@ -221,6 +259,43 @@ mod tests {
         assert_eq!(lift.state(), AttachmentState::Holding);
         assert!(!lift.is_up_complete());
         assert!(!lift.is_down_complete());
+    }
+
+    #[test]
+    fn a_target_is_reached_from_below_and_above_and_held() {
+        let mut lift = VirtualLift::new("lift-v", 10.0, 1.0);
+        lift.set_target(0.05).unwrap();
+        assert_eq!(lift.state(), AttachmentState::Working);
+        sleep(Duration::from_millis(30));
+        assert!(
+            (lift.height().unwrap() - 0.05).abs() < 1e-6,
+            "stops at the target"
+        );
+        assert_eq!(lift.state(), AttachmentState::Holding);
+
+        lift.set_target(0.02).unwrap();
+        sleep(Duration::from_millis(30));
+        assert!(
+            (lift.height().unwrap() - 0.02).abs() < 1e-6,
+            "lowered to it"
+        );
+        assert_eq!(lift.state(), AttachmentState::Holding);
+
+        lift.set_target(0.0).unwrap();
+        sleep(Duration::from_millis(30));
+        assert_eq!(
+            lift.state(),
+            AttachmentState::Idle,
+            "a target on the floor rests there"
+        );
+    }
+
+    #[test]
+    fn a_target_outside_the_travel_is_refused() {
+        let mut lift = VirtualLift::new("lift-v", 1.0, 0.5);
+        assert_eq!(lift.set_target(0.6), Err(AttachmentError::OutOfRange));
+        assert_eq!(lift.set_target(-0.1), Err(AttachmentError::OutOfRange));
+        assert_eq!(lift.state(), AttachmentState::Idle);
     }
 
     #[test]
