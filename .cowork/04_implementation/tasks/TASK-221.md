@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#301)** — Master 「ADR 갈아엎어야 하는 일 · 최우선」 · 「나머지는 권고대로」 · ADR-094 **Accepted**(#301 「권고대로. 승인」) |
+| 상태 | **In Progress (#301) — S0 · S1 · S2 Done**(`4265af82` · `f4e498ba` · `5d775716` · WSL 게이트 초록 — 관제 감시자 시험 하나가 Windows 빌드와 겹친 부하에서 한 번 늦음 · 단독 10/10 · 바이너리 10/10) — Master 「ADR 갈아엎어야 하는 일 · 최우선」 · 「나머지는 권고대로」 · ADR-094 **Accepted**(#301 「권고대로. 승인」) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse(계획 = Pulse `session_2026-10-14_001.md` §Pulse 수정 계획 ⓪ – ⑦) |
 | Milestone | MS-005 · MS-007 |
 | Intent | INT-003 · INT-004 |
