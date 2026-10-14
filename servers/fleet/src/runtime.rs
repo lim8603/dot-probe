@@ -4510,6 +4510,7 @@ mod tests {
                     model: "m".to_owned(),
                     capabilities: vec![capability::NAVIGATION.to_owned()],
                     announced_at_ms: 0,
+                    drive: None,
                 })
                 .unwrap();
             Self {

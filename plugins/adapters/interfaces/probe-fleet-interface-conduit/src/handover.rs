@@ -3,8 +3,8 @@
 //! ADR-088.
 
 use probe_fleet_interface::handover::{
-    BundleNotice, HandoverReport, InitRobot, LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict,
-    RobotAnnounce, SyncRobot, SyncScope,
+    AnnouncedDrive, BundleNotice, HandoverReport, InitRobot, Kinematics, LayoutRef, LayoutSlot,
+    ReclaimAction, ReclaimVerdict, RobotAnnounce, SyncRobot, SyncScope,
 };
 use probe_fleet_interface::state::{RobotModeState, RobotRunState};
 use uuid::Uuid;
@@ -133,7 +133,34 @@ pub fn announce_to_pb(announce: &RobotAnnounce) -> pb::RobotAnnounce {
         model: announce.model.clone(),
         capabilities: announce.capabilities.clone(),
         announced_at_ms: announce.announced_at_ms,
+        drive: announce.drive.as_ref().map(|drive| pb::AnnouncedDrive {
+            kinematics: match drive.kinematics {
+                Kinematics::Differential => pb::Kinematics::Differential,
+                Kinematics::Mecanum => pb::Kinematics::Mecanum,
+                Kinematics::SingleSteer => pb::Kinematics::SingleSteer,
+                Kinematics::DoubleSteer => pb::Kinematics::DoubleSteer,
+            } as i32,
+            transfer_sides_mrad: drive.transfer_sides_mrad.clone(),
+            depart_mrad: drive.depart_mrad,
+        }),
     }
+}
+
+/// `None` for a drive that names no kinematics this build knows: the fleet
+/// then judges no dock for the robot, as for one that announced none.
+fn drive_from_pb(drive: &pb::AnnouncedDrive) -> Option<AnnouncedDrive> {
+    let kinematics = match pb::Kinematics::try_from(drive.kinematics).ok()? {
+        pb::Kinematics::Unspecified => return None,
+        pb::Kinematics::Differential => Kinematics::Differential,
+        pb::Kinematics::Mecanum => Kinematics::Mecanum,
+        pb::Kinematics::SingleSteer => Kinematics::SingleSteer,
+        pb::Kinematics::DoubleSteer => Kinematics::DoubleSteer,
+    };
+    Some(AnnouncedDrive {
+        kinematics,
+        transfer_sides_mrad: drive.transfer_sides_mrad.clone(),
+        depart_mrad: drive.depart_mrad,
+    })
 }
 
 /// `None` for an announcement that names no robot or no boot: nothing to hand
@@ -149,6 +176,7 @@ pub fn announce_from_pb(msg: &pb::RobotAnnounce) -> Option<RobotAnnounce> {
         model: msg.model.clone(),
         capabilities: msg.capabilities.clone(),
         announced_at_ms: msg.announced_at_ms,
+        drive: msg.drive.as_ref().and_then(drive_from_pb),
     })
 }
 
@@ -327,12 +355,51 @@ mod tests {
             model: "M1".into(),
             capabilities: vec!["navigation".into()],
             announced_at_ms: 1_791_000_000_000,
+            drive: None,
         };
         let wire = announce_to_pb(&announce).encode_to_vec();
         assert_eq!(
             announce_from_pb(&pb::RobotAnnounce::decode(wire.as_slice()).unwrap()),
-            Some(announce)
+            Some(announce.clone())
         );
+
+        let driving = RobotAnnounce {
+            drive: Some(AnnouncedDrive {
+                kinematics: Kinematics::SingleSteer,
+                transfer_sides_mrad: vec![0, -3142],
+                depart_mrad: 87,
+            }),
+            ..announce
+        };
+        let wire = announce_to_pb(&driving).encode_to_vec();
+        assert_eq!(
+            announce_from_pb(&pb::RobotAnnounce::decode(wire.as_slice()).unwrap()),
+            Some(driving)
+        );
+    }
+
+    /// A drive that names no kinematics reads as no drive announced, so the
+    /// fleet judges no dock for the robot rather than guess how it moves.
+    #[test]
+    fn a_drive_without_kinematics_reads_as_none() {
+        let mut msg = announce_to_pb(&RobotAnnounce {
+            robot_id: Uuid::new_v4(),
+            boot_id: "b".into(),
+            software_version: "1".into(),
+            contract_version: CONTRACT_VERSION,
+            model: "M1".into(),
+            capabilities: Vec::new(),
+            announced_at_ms: 0,
+            drive: None,
+        });
+        msg.drive = Some(pb::AnnouncedDrive {
+            kinematics: pb::Kinematics::Unspecified as i32,
+            transfer_sides_mrad: Vec::new(),
+            depart_mrad: 87,
+        });
+        assert_eq!(announce_from_pb(&msg).and_then(|a| a.drive), None);
+        msg.drive.as_mut().expect("set").kinematics = 99;
+        assert_eq!(announce_from_pb(&msg).and_then(|a| a.drive), None);
     }
 
     /// A handover the robot cannot act on is refused with the reason.

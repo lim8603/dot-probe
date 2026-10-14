@@ -47,6 +47,7 @@ use probe_world::{
 use crate::overrides::{OverrideKind, Overrides};
 use uuid::Uuid;
 
+use crate::dock_fit::{self, Dock};
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
 use crate::order::{
@@ -317,6 +318,15 @@ impl WorldContext {
     #[must_use]
     pub fn node_of<'a>(&'a self, place: &'a str) -> &'a str {
         self.ports.node_of(place)
+    }
+
+    /// The dock a robot works `place` from, a port or its contact node, as the
+    /// site is designed, with that contact node. `None` where the node stands in
+    /// no dock. See ADR-094.
+    #[must_use]
+    pub fn dock_at<'a>(&'a self, place: &'a str) -> Option<(&'a str, Dock)> {
+        let contact = self.node_of(place);
+        Dock::of(&self.design.graph, contact).map(|dock| (contact, dock))
     }
 
     /// What kind of place `place` is, as the site is designed: a port, with the
@@ -3716,10 +3726,29 @@ impl FleetCore {
                 needed.push(pio);
             }
         }
-        if !inputs
+        // The docks it drives into count the same way: a robot whose model cannot
+        // drive one of them cannot run it (ADR-094).
+        let places: Vec<&str> = if judged_by_steps {
+            order.steps.iter().map(|s| s.target.as_str()).collect()
+        } else {
+            match &order.intent {
+                OrderIntent::Transport {
+                    origin,
+                    destination,
+                    ..
+                } => vec![origin.as_str(), destination.as_str()],
+                OrderIntent::Move { destination, .. } => vec![destination.as_str()],
+                _ => Vec::new(),
+            }
+        };
+        let docks: Vec<Dock> = places
             .iter()
-            .any(|robot| needed.iter().all(|cap| robot.capabilities.has(cap)))
-        {
+            .filter_map(|place| world.dock_at(place).map(|(_, dock)| dock))
+            .collect();
+        if !inputs.iter().any(|robot| {
+            needed.iter().all(|cap| robot.capabilities.has(cap))
+                && Self::drives_docks(robot, docks.iter())
+        }) {
             return Err(RejectionReason::NoCapableRobot);
         }
         // Not "the robot for this order" — allocation has not happened yet.
@@ -8778,6 +8807,11 @@ impl FleetCore {
                     .filter(|t| t.state() == TaskState::Pending)
                     .flat_map(|t| t.required_capabilities().iter().cloned())
                     .chain(self.mission_pio(mission).into_iter().map(CapabilityId::new))
+                    .chain(
+                        self.mission_docks(mission)
+                            .into_iter()
+                            .map(CapabilityId::new),
+                    )
                     .collect()
             };
             for task_id in mission.dag().ready_tasks(&completed) {
@@ -8821,6 +8855,67 @@ impl FleetCore {
             }
         }
         pio
+    }
+
+    /// The docks `mission`'s pending tasks drive into, each as the capability a
+    /// robot needs to be given them: only a robot whose model can drive the dock
+    /// takes the mission. See ADR-094.
+    fn mission_docks(&self, mission: &Mission) -> Vec<String> {
+        let Some(world) = self.world.as_ref() else {
+            return Vec::new();
+        };
+        let mut docks: Vec<String> = Vec::new();
+        for task in mission.dag().tasks() {
+            if task.state() != TaskState::Pending {
+                continue;
+            }
+            if let Some((contact, _)) = task.target().and_then(|place| world.dock_at(place)) {
+                let cap = dock_fit::capability(contact);
+                if !docks.contains(&cap) {
+                    docks.push(cap);
+                }
+            }
+        }
+        docks
+    }
+
+    /// The docks of the running missions' pending tasks, by the capability that
+    /// names each.
+    fn wanted_docks(&self) -> Vec<(String, Dock)> {
+        let Some(world) = self.world.as_ref() else {
+            return Vec::new();
+        };
+        let mut docks: Vec<(String, Dock)> = Vec::new();
+        for mission in &self.missions {
+            if mission.state() != MissionState::Running {
+                continue;
+            }
+            for task in mission.dag().tasks() {
+                if task.state() != TaskState::Pending {
+                    continue;
+                }
+                if let Some((contact, dock)) = task.target().and_then(|place| world.dock_at(place))
+                {
+                    let cap = dock_fit::capability(contact);
+                    if !docks.iter().any(|(c, _)| *c == cap) {
+                        docks.push((cap, dock));
+                    }
+                }
+            }
+        }
+        docks
+    }
+
+    /// Whether `robot` can drive every dock in `docks`. A robot that does not
+    /// say how it drives is not judged: it refuses a dock it cannot drive when
+    /// it takes the work.
+    fn drives_docks<'a>(robot: &RobotInput, mut docks: impl Iterator<Item = &'a Dock>) -> bool {
+        let drive = robot
+            .handover
+            .announce
+            .as_ref()
+            .and_then(|announce| announce.drive.as_ref());
+        drive.is_none_or(|drive| docks.all(|dock| dock_fit::can_work(drive, dock)))
     }
 
     /// The mission a task belongs to, if any.
@@ -8994,6 +9089,7 @@ impl FleetCore {
         // a finished order left carrying takes only work pinned to it.
         let mut locked = self.held_robots();
         locked.extend(self.laden.iter().copied());
+        let docks = self.wanted_docks();
         inputs
             .iter()
             // Exclude tripped robots, any robot in a fleet-managed charge cycle
@@ -9007,10 +9103,18 @@ impl FleetCore {
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
             })
-            .map(|input| RobotView {
-                robot_id: input.robot_id,
-                capabilities: self.usable_capabilities(input),
-                available: input.available,
+            .map(|input| {
+                let mut capabilities = self.usable_capabilities(input);
+                for (cap, dock) in &docks {
+                    if Self::drives_docks(input, std::iter::once(dock)) {
+                        capabilities.add(cap.clone());
+                    }
+                }
+                RobotView {
+                    robot_id: input.robot_id,
+                    capabilities,
+                    available: input.available,
+                }
             })
             .collect()
     }
@@ -16402,6 +16506,7 @@ mod tests {
             model: "m".into(),
             capabilities: Vec::new(),
             announced_at_ms: 0,
+            drive: None,
         });
         robot.handover.announcement = crate::robot_handover::next_announcement();
         robot
@@ -18523,6 +18628,109 @@ mod tests {
         let decision = core.begin_tick(&[fitted]);
         assert_eq!(decision.dispatches.len(), 1);
         assert!(standing(&core, CAPABILITY_MISSING_CODE, robot).is_none());
+    }
+
+    /// The line world with a dock off `B`: contact node `D` 1.5 m on, driven
+    /// into forwards and backed out of, and an equipment port there.
+    fn core_at_dock() -> FleetCore {
+        let mut core = core_with_world();
+        let (graph, zones) = line_world();
+        let mut nodes: Vec<RouteNode> = graph.nodes().cloned().collect();
+        let mut contact = node("D", 21.5, 0.0);
+        contact.constraints = vec![
+            probe_world::node_constraint::DOCK.to_owned(),
+            probe_world::node_constraint::NO_ROTATION.to_owned(),
+        ];
+        nodes.push(contact);
+        let mut links = graph.links().to_vec();
+        let precise = |orientation| probe_world::LinkDrive {
+            orientation,
+            precise: true,
+            ..probe_world::LinkDrive::default()
+        };
+        let mut into = link("BD", "B", "D");
+        into.drive = Some(precise(0.0));
+        let mut back = link("BD~r", "D", "B");
+        back.drive = Some(precise(std::f64::consts::PI));
+        links.extend([into, back]);
+        let mut port = labelled_port("P-DOCK", "Dock");
+        port.node_id = "D".to_owned();
+        port.equip_id = Some("EQ-1".to_owned());
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        core.set_planner(Box::new(AstarRouter::new(graph.clone())));
+        core.install_world(WorldContext::with_ports(graph, zones, &[port]));
+        core
+    }
+
+    /// A differential loader that announced its transfer faces at `sides`
+    /// (mrad).
+    fn docking_loader(robot: Uuid, x: f64, sides: &[i32]) -> RobotInput {
+        use probe_fleet_interface::{AnnouncedDrive, CONTRACT_VERSION, Kinematics};
+        let mut robot = handed_over(
+            loader(robot, x),
+            CONTRACT_VERSION,
+            &[capability::LOAD_HANDLING],
+        );
+        robot.handover.announce.as_mut().expect("announced").drive = Some(AnnouncedDrive {
+            kinematics: Kinematics::Differential,
+            transfer_sides_mrad: sides.to_vec(),
+            depart_mrad: 87,
+        });
+        robot
+    }
+
+    /// An order into a dock no robot's model can drive is refused as having no
+    /// capable robot; a robot that does not say how it drives is not judged.
+    #[test]
+    fn an_order_into_a_dock_no_robot_can_drive_is_refused() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_dock();
+        let host = steps_order(&mut core, "MES-REAR", vec![(Pick, "P-DOCK")]);
+        core.begin_tick(&[docking_loader(Uuid::new_v4(), 0.0, &[3142])]);
+        assert_eq!(
+            refusal(&host, "MES-REAR"),
+            HostRejectionReason::NoCapableRobot
+        );
+
+        let mut core = core_at_dock();
+        let host = steps_order(&mut core, "MES-FRONT", vec![(Pick, "P-DOCK")]);
+        core.begin_tick(&[docking_loader(Uuid::new_v4(), 0.0, &[])]);
+        assert!(
+            host.status_of("MES-FRONT")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
+
+        let mut core = core_at_dock();
+        let host = steps_order(&mut core, "MES-SILENT", vec![(Pick, "P-DOCK")]);
+        core.begin_tick(&[loader(Uuid::new_v4(), 0.0)]);
+        assert!(
+            host.status_of("MES-SILENT")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
+    }
+
+    /// Work into a dock goes to a robot whose model can drive it, passing over a
+    /// nearer one that cannot.
+    #[test]
+    fn work_into_a_dock_passes_over_a_robot_that_cannot_drive_it() {
+        use probe_host_interface::HostStepKind::Pick;
+        let mut core = core_at_dock();
+        steps_order(&mut core, "MES-DOCK", vec![(Pick, "P-DOCK")]);
+        let (rear, front) = (Uuid::new_v4(), Uuid::new_v4());
+        let robots = [
+            docking_loader(rear, 19.0, &[3142]),
+            docking_loader(front, 0.0, &[]),
+        ];
+        let mut decision = core.begin_tick(&robots);
+        for _ in 0..3 {
+            if !decision.dispatches.is_empty() {
+                break;
+            }
+            core.finish_tick();
+            decision = core.begin_tick(&robots);
+        }
+        assert!(!decision.dispatches.is_empty(), "the work went out");
+        assert!(decision.dispatches.iter().all(|d| d.robot_id == front));
     }
 
     /// `+09:00` for nine hours east, `-03:30` for three and a half west.

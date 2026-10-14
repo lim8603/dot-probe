@@ -123,6 +123,44 @@ pub struct RobotAnnounce {
     pub capabilities: Vec<String>,
     /// Its wall clock when it announced, Unix ms, UTC.
     pub announced_at_ms: i64,
+    /// How its model drives into a dock, so the fleet gives a dock's work only
+    /// to robots that can drive it. `None` from a robot that does not say: the
+    /// fleet does not judge it and leaves the refusal to the robot when it
+    /// takes the work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<AnnouncedDrive>,
+}
+
+/// What a robot model brings to driving into a dock, the same facts the robot
+/// judges a dock by when it takes the work. See ADR-094.
+///
+/// Angles are whole milliradians: the announcement is compared for change, and
+/// a float would leave it without `Eq`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnnouncedDrive {
+    pub kinematics: Kinematics,
+    /// The faces its transfer devices work through, each as an angle from the
+    /// robot's heading, counter-clockwise. Empty = one face at the front.
+    #[serde(default)]
+    pub transfer_sides_mrad: Vec<i32>,
+    /// How far off a link's axis it can hold its heading, and how far a transfer
+    /// face may point off the way into the dock.
+    pub depart_mrad: u32,
+}
+
+/// How a robot's wheels move it. Only a mecanum robot travels any way while
+/// holding its heading; the others drive into a dock along it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kinematics {
+    /// Forward and backward along its heading only.
+    Differential,
+    /// Any way, whatever it faces.
+    Mecanum,
+    /// Front steering and rear drive.
+    SingleSteer,
+    /// Front and rear steering and drive.
+    DoubleSteer,
 }
 
 /// What becomes of a task a robot said it holds when it came back.

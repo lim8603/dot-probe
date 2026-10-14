@@ -26,6 +26,7 @@
 pub mod bundle_files;
 pub mod bundle_shelf;
 pub mod comms_config;
+pub mod dock_fit;
 pub mod error;
 pub mod estop_latch;
 pub mod fleet_core;
