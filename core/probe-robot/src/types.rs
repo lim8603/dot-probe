@@ -607,6 +607,11 @@ pub struct Waypoint {
     /// stands, for the first) to this one.
     #[serde(default, skip_serializing_if = "Leg::is_free")]
     pub leg: Leg,
+    /// Metres within which the robot counts as having reached this waypoint at the
+    /// end of a leg that is not precise; `None` = the follower's own threshold. A
+    /// precise leg ends on its precise stop instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival_m: Option<f64>,
 }
 
 /// How the robot drives one leg of a path. See ADR-089.
@@ -709,6 +714,7 @@ impl Waypoint {
             y,
             theta: None,
             leg: Leg::FREE,
+            arrival_m: None,
         }
     }
 
@@ -716,6 +722,13 @@ impl Waypoint {
     #[must_use]
     pub fn with_leg(mut self, leg: Leg) -> Self {
         self.leg = leg;
+        self
+    }
+
+    /// This waypoint reached within `metres`.
+    #[must_use]
+    pub fn with_arrival(mut self, metres: f64) -> Self {
+        self.arrival_m = Some(metres);
         self
     }
 

@@ -21,7 +21,9 @@ use probe_robot::StartWarningConfig;
 use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::control_thread::ControlCommand;
 use probe_runtime::{RobotProcess, RobotProcessConfig};
-use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
+use probe_world::{
+    BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink, LayoutNode,
+};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
@@ -157,7 +159,19 @@ fn layout(bx: f64) -> (BundleNotice, Vec<u8>) {
         map: "f1".into(),
         frame: LAYOUT_FRAME.into(),
         nodes: vec![node("A", 0.0), node("B", bx)],
-        links: Vec::new(),
+        links: ["A", "B"]
+            .iter()
+            .zip(["B", "A"])
+            .map(|(from, to)| LayoutLink {
+                id: format!("{from}-{to}"),
+                from: (*from).into(),
+                to: to.into(),
+                speed_limit: None,
+                cost: None,
+                drive: None,
+                enabled: true,
+            })
+            .collect(),
         node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
     };
     let bytes = bundle.to_bytes();

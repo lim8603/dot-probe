@@ -30,7 +30,8 @@ pub struct PathFollower {
     waypoints: Vec<Waypoint>,
     current_index: usize,
     kinematics: KinematicsModel,
-    /// Arrival threshold (meters). Default: 0.15.
+    /// Arrival threshold (meters) for a waypoint that names none of its own.
+    /// Default: 0.15.
     pub arrival_threshold: f64,
     /// Heading arrival threshold (radians). Default: 0.1 (~5.7°).
     pub heading_threshold: f64,
@@ -354,10 +355,11 @@ impl PathFollower {
 
     /// Advance to the next waypoint if the current one has been reached.
     ///
-    /// Checks both position (`arrival_threshold`) and heading
-    /// (`heading_threshold`, when the waypoint specifies a `theta`). A leg with
-    /// an attitude rule is reached once aligned and within `arrival_threshold`
-    /// of its end along the line, or [`LegTuning::stop_m`] for a precise one.
+    /// Checks both position (the waypoint's [`Waypoint::arrival_m`], else
+    /// `arrival_threshold`) and heading (`heading_threshold`, when the waypoint
+    /// specifies a `theta`). A leg with an attitude rule is reached once aligned
+    /// and within that distance of its end along the line, or
+    /// [`LegTuning::stop_m`] for a precise one.
     /// A leg found undrivable here sets [`Self::fault`].
     ///
     /// Returns `true` if advanced (or all waypoints are done).
@@ -381,7 +383,7 @@ impl PathFollower {
         };
         let arrived = match line {
             None => {
-                wp.distance_to(robot_x, robot_y) < self.arrival_threshold
+                wp.distance_to(robot_x, robot_y) < self.arrival(wp)
                     // If waypoint specifies heading, also check heading arrival.
                     && wp.theta.is_none_or(|target_theta| {
                         kinematics::delta_theta(robot_theta, target_theta).abs()
@@ -405,7 +407,7 @@ impl PathFollower {
                 let done_within = if wp.leg.precise {
                     self.tuning.stop_m
                 } else {
-                    self.arrival_threshold
+                    self.arrival(wp)
                 };
                 let reached = self.aligned && line.remaining(robot_x, robot_y) <= done_within;
                 if reached
@@ -437,6 +439,11 @@ impl PathFollower {
     }
 
     // ── Private ────────────────────────────────────────────────────
+
+    /// How near `wp` counts as reached at the end of a leg that is not precise.
+    fn arrival(&self, wp: &Waypoint) -> f64 {
+        wp.arrival_m.unwrap_or(self.arrival_threshold)
+    }
 
     fn reset_progress(&mut self) {
         self.current_index = 0;
@@ -580,7 +587,7 @@ impl PathFollower {
         let dy = wp.y - robot_y;
         let distance = (dx * dx + dy * dy).sqrt();
 
-        if distance < self.arrival_threshold {
+        if distance < self.arrival(wp) {
             return VelocityCommand::ZERO;
         }
 

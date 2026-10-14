@@ -1,4 +1,7 @@
-use probe_world::{LAYOUT_FORMAT, LAYOUT_FRAME, LayoutNode};
+use probe_world::{
+    DEFAULT_NODE_ARRIVAL_RADIUS_M, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutLink, LayoutNode, LinkDrive,
+    OrientationType,
+};
 
 use super::*;
 
@@ -16,17 +19,52 @@ fn node(id: &str, x: f64, y: f64) -> LayoutNode {
     }
 }
 
-/// A layout on `map` whose node `B` stands at `bx`; its bytes and identity.
-fn layout(map: &str, bx: f64) -> (BundleRef, Vec<u8>) {
-    let bundle = LayoutBundle {
+fn link(from: &str, to: &str, drive: Option<LinkDrive>) -> LayoutLink {
+    LayoutLink {
+        id: format!("{from}-{to}"),
+        from: from.into(),
+        to: to.into(),
+        speed_limit: None,
+        cost: None,
+        drive,
+        enabled: true,
+    }
+}
+
+fn bundle(map: &str, nodes: Vec<LayoutNode>, links: Vec<LayoutLink>) -> LayoutBundle {
+    LayoutBundle {
         format: LAYOUT_FORMAT.into(),
         map: map.into(),
         frame: LAYOUT_FRAME.into(),
-        nodes: vec![node("A", 0.0, 0.0), node("B", bx, 0.0)],
-        links: Vec::new(),
-        node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
-    };
+        nodes,
+        links,
+        node_arrival_radius: DEFAULT_NODE_ARRIVAL_RADIUS_M,
+    }
+}
+
+/// A layout on `map` whose node `B` stands at `bx`; its bytes and identity.
+fn layout(map: &str, bx: f64) -> (BundleRef, Vec<u8>) {
+    let bundle = bundle(
+        map,
+        vec![node("A", 0.0, 0.0), node("B", bx, 0.0)],
+        vec![link("A", "B", None)],
+    );
     (bundle.identity(), bundle.to_bytes())
+}
+
+/// A store with `bundle` switched on, and its identity.
+fn switched_on(bundle: &LayoutBundle) -> (LayoutStore, BundleRef) {
+    let id = bundle.identity();
+    let mut store = LayoutStore::new();
+    store.notice(Some(id.clone()), None);
+    store.receive(&id, &bundle.to_bytes()).unwrap();
+    store.settle(false);
+    (store, id)
+}
+
+/// A waypoint at `(x, y)` reached within the layout's own radius.
+fn reached(x: f64, y: f64) -> Waypoint {
+    Waypoint::new(x, y).with_arrival(DEFAULT_NODE_ARRIVAL_RADIUS_M)
 }
 
 fn ids(nodes: &[&str]) -> Vec<String> {
@@ -69,7 +107,7 @@ fn a_new_current_waits_while_the_robot_holds_a_task() {
     assert_eq!(store.active(), Some(&old));
     assert_eq!(
         store.path(Some(&old), &ids(&["A", "B"])),
-        Ok(vec![Waypoint::new(0.0, 0.0), Waypoint::new(2.0, 0.0)]),
+        Ok(vec![reached(0.0, 0.0), reached(2.0, 0.0)]),
         "the held task still reads the old coordinates"
     );
     assert!(store.received().any(|r| *r == new), "reported as received");
@@ -188,4 +226,177 @@ fn the_layout_ready_is_the_current_kept_off_by_a_task_else_the_next() {
     assert_eq!(store.ready(), Some(&new), "kept off by the task");
     store.settle(false);
     assert_eq!(store.ready(), Some(&ahead));
+}
+
+/// A dock drawn as ADR-094 has it: an entry node `E`, a contact node `C` that may
+/// not be turned on, a backward precise entry link and a forward precise way out.
+fn dock() -> LayoutBundle {
+    let mut contact = node("C", 1.0, 0.0);
+    contact.constraints = vec![
+        node_constraint::DOCK.to_owned(),
+        node_constraint::NO_ROTATION.to_owned(),
+    ];
+    let drive = |orientation: f64| {
+        Some(LinkDrive {
+            orientation,
+            orientation_type: OrientationType::Tangential,
+            rotation_allowed: true,
+            precise: true,
+        })
+    };
+    bundle(
+        "f1",
+        vec![node("E", 0.0, 0.0), contact],
+        vec![
+            link("E", "C", drive(std::f64::consts::PI)),
+            link("C", "E", drive(0.0)),
+        ],
+    )
+}
+
+#[test]
+fn a_link_s_drive_becomes_the_leg_into_its_end() {
+    let (store, id) = switched_on(&dock());
+    let path = store.path(Some(&id), &ids(&["E", "C"])).unwrap();
+    assert_eq!(
+        path[0].leg,
+        Leg::FREE,
+        "reached from where the robot stands"
+    );
+    assert_eq!(
+        path[1].leg,
+        Leg {
+            attitude: Attitude::Tangent {
+                offset: std::f64::consts::PI
+            },
+            turn_at_start: true,
+            precise: true,
+        }
+    );
+}
+
+#[test]
+fn a_node_that_may_not_be_turned_on_forbids_the_turn_whatever_the_link_allows() {
+    let (store, id) = switched_on(&dock());
+    let path = store.path(Some(&id), &ids(&["C", "E"])).unwrap();
+    assert_eq!(
+        path[1].leg,
+        Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            precise: true,
+        }
+    );
+}
+
+#[test]
+fn a_link_without_a_drive_is_free_unless_its_start_may_not_be_turned_on() {
+    let mut start = node("A", 0.0, 0.0);
+    let plain = bundle(
+        "f1",
+        vec![start.clone(), node("B", 1.0, 0.0)],
+        vec![link("A", "B", None)],
+    );
+    let (store, id) = switched_on(&plain);
+    assert_eq!(
+        store.path(Some(&id), &ids(&["A", "B"])).unwrap()[1].leg,
+        Leg::FREE
+    );
+
+    start.constraints = vec![node_constraint::NO_ROTATION.to_owned()];
+    let held = bundle(
+        "f1",
+        vec![start, node("B", 1.0, 0.0)],
+        vec![link("A", "B", None)],
+    );
+    let (store, id) = switched_on(&held);
+    assert_eq!(
+        store.path(Some(&id), &ids(&["A", "B"])).unwrap()[1].leg,
+        Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            precise: false,
+        }
+    );
+}
+
+#[test]
+fn a_global_orientation_holds_one_heading_along_the_link() {
+    let drive = LinkDrive {
+        orientation: 1.0,
+        orientation_type: OrientationType::Global,
+        rotation_allowed: false,
+        precise: false,
+    };
+    let layout = bundle(
+        "f1",
+        vec![node("A", 0.0, 0.0), node("B", 1.0, 1.0)],
+        vec![link("A", "B", Some(drive))],
+    );
+    let (store, id) = switched_on(&layout);
+    assert_eq!(
+        store.path(Some(&id), &ids(&["A", "B"])).unwrap()[1].leg,
+        Leg {
+            attitude: Attitude::Fixed { heading: 1.0 },
+            turn_at_start: false,
+            precise: false,
+        }
+    );
+}
+
+#[test]
+fn a_node_is_reached_within_its_own_radius_else_the_layout_s() {
+    let mut near = node("B", 1.0, 0.0);
+    near.arrival_radius = Some(0.05);
+    let mut layout = bundle(
+        "f1",
+        vec![node("A", 0.0, 0.0), near],
+        vec![link("A", "B", None)],
+    );
+    layout.node_arrival_radius = 0.3;
+    let (store, id) = switched_on(&layout);
+    let path = store.path(Some(&id), &ids(&["A", "B"])).unwrap();
+    assert_eq!(path[0].arrival_m, Some(0.3));
+    assert_eq!(path[1].arrival_m, Some(0.05));
+}
+
+#[test]
+fn a_step_no_link_joins_is_refused_rather_than_driven_freely() {
+    let layout = bundle(
+        "f1",
+        vec![node("A", 0.0, 0.0), node("B", 1.0, 0.0)],
+        vec![link("B", "A", None)],
+    );
+    let (store, id) = switched_on(&layout);
+    assert_eq!(
+        store.path(Some(&id), &ids(&["A", "B"])),
+        Err(PathRefusal::UnknownLink("A".into(), "B".into())),
+        "a link runs one way"
+    );
+    assert!(store.path(Some(&id), &ids(&["B", "A"])).is_ok());
+}
+
+#[test]
+fn a_link_switched_on_is_driven_before_one_switched_off_between_the_same_nodes() {
+    let mut off = link("A", "B", None);
+    off.enabled = false;
+    let on = link(
+        "A",
+        "B",
+        Some(LinkDrive {
+            precise: true,
+            ..LinkDrive::default()
+        }),
+    );
+    let layout = bundle(
+        "f1",
+        vec![node("A", 0.0, 0.0), node("B", 1.0, 0.0)],
+        vec![off, on],
+    );
+    let (store, id) = switched_on(&layout);
+    assert!(
+        store.path(Some(&id), &ids(&["A", "B"])).unwrap()[1]
+            .leg
+            .precise
+    );
 }

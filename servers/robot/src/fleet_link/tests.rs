@@ -11,7 +11,9 @@ use probe_robot::types::Pose;
 use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState};
 use probe_runtime::control_thread::DutySample;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
-use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
+use probe_world::{
+    BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink, LayoutNode,
+};
 use uuid::Uuid;
 
 use super::{
@@ -145,7 +147,19 @@ fn layout(map: &str, bx: f64) -> (BundleNotice, Vec<u8>) {
         map: map.into(),
         frame: LAYOUT_FRAME.into(),
         nodes: vec![node("A", 0.0), node("B", bx)],
-        links: Vec::new(),
+        links: ["A", "B"]
+            .iter()
+            .zip(["B", "A"])
+            .map(|(from, to)| LayoutLink {
+                id: format!("{from}-{to}"),
+                from: (*from).into(),
+                to: to.into(),
+                speed_limit: None,
+                cost: None,
+                drive: None,
+                enabled: true,
+            })
+            .collect(),
         node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
     };
     let bytes = bundle.to_bytes();

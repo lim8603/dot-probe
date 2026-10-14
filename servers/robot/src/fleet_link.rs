@@ -539,6 +539,7 @@ impl Link {
                 .map_err(|refusal| match refusal {
                     PathRefusal::LayoutMismatch
                     | PathRefusal::UnknownNode(_)
+                    | PathRefusal::UnknownLink(..)
                     | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
                 })?;
         // A contact node the layout does not place is judged where the robot

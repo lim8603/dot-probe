@@ -507,12 +507,14 @@ impl PortWork {
                     turn_at_start: true,
                     precise: true,
                 },
+                arrival_m: None,
             });
         let into = Waypoint {
             x: goal.x,
             y: goal.y,
             theta: Some(goal.theta),
             leg,
+            arrival_m: None,
         };
         (path, approach.into_iter().chain([into]).collect())
     }
