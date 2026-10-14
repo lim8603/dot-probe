@@ -6755,6 +6755,7 @@ mod tests {
             position: probe_world::Pose::new(0.0, 0.0, 0.0),
             constraints: vec![],
             service_point: false,
+            arrival_radius: None,
         };
         let graph = RouteGraph::from_nodes_and_links(vec![node], &[]);
         let mut runtime = runtime().with_world(graph, Vec::new());

@@ -42,6 +42,11 @@ pub enum WorldError {
     #[error("invalid layout bundle: {0}")]
     InvalidLayoutBundle(String),
 
+    /// A node arrival radius that is not a positive number of metres, or a link
+    /// drive whose orientation is not a finite number of radians.
+    #[error("invalid route motion: {0}")]
+    InvalidRouteMotion(String),
+
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -104,6 +109,10 @@ mod tests {
             (
                 WorldError::InvalidLayoutBundle("bad".into()),
                 "invalid layout bundle: bad",
+            ),
+            (
+                WorldError::InvalidRouteMotion("bad".into()),
+                "invalid route motion: bad",
             ),
         ];
         for (err, expected) in cases {

@@ -104,6 +104,11 @@ pub fn assemble(
         "operational": { "state_variables": {}, "initial_state": {}, "reservations": [] },
         "navigation": { "route_nodes": route_nodes, "route_links": route_links },
     });
+    // Written only when the overlay sets it, so a pack without one hashes as it
+    // did before the radius travelled. See ADR-094.
+    if let Some(radius) = obj.get(NODE_ARRIVAL_RADIUS) {
+        world_ir["navigation"][NODE_ARRIVAL_RADIUS] = radius.clone();
+    }
     // Written only when a port runs a protocol, so a pack without one hashes as
     // it did before protocols travelled.
     if !pinned.is_empty() {
@@ -149,15 +154,27 @@ pub fn assemble(
     })
 }
 
-const NODE_KEYS: [&str; 6] = [
+const NODE_KEYS: [&str; 7] = [
     "id",
     "label",
     "position",
     "constraints",
     "service_point",
+    "arrival_radius",
     "enabled",
 ];
-const LINK_KEYS: [&str; 6] = ["id", "from", "to", "speed_limit", "cost", "enabled"];
+const LINK_KEYS: [&str; 7] = [
+    "id",
+    "from",
+    "to",
+    "speed_limit",
+    "cost",
+    "drive",
+    "enabled",
+];
+/// The overlay's top-level key for the network's node arrival radius (metres),
+/// carried to the world's navigation layer under the same name.
+pub(crate) const NODE_ARRIVAL_RADIUS: &str = "node_arrival_radius";
 const PORT_KEYS: [&str; 12] = [
     "id",
     "label",
@@ -565,6 +582,45 @@ mod tests {
             false,
             probe_world::ProtocolBody::default(),
         )
+    }
+
+    /// A link's drive, a node's arrival radius and the network's reach the
+    /// world as drawn, and an overlay that sets none of them assembles the
+    /// same navigation layer as before they existed. See ADR-094.
+    #[test]
+    fn the_way_links_are_driven_reaches_the_world() {
+        let plain = assemble(&background(), &overlay(), &[unit()], &[]).unwrap();
+        assert!(
+            plain.world_ir["navigation"]
+                .get(NODE_ARRIVAL_RADIUS)
+                .is_none()
+        );
+        assert!(
+            plain.world_ir["navigation"]["route_links"][0]
+                .get("drive")
+                .is_none()
+        );
+
+        let mut drawn = overlay();
+        drawn["links"][0]["drive"] =
+            json!({ "orientation": std::f64::consts::PI, "precise": true });
+        drawn["nodes"][1]["arrival_radius"] = json!(0.05);
+        drawn[NODE_ARRIVAL_RADIUS] = json!(0.3);
+        let a = assemble(&background(), &drawn, &[unit()], &[]).unwrap();
+        assert_ne!(a.hash, plain.hash);
+
+        let world = WorldModel::from_json(&a.world_ir.to_string()).unwrap();
+        assert_eq!(world.navigation.node_arrival_radius, Some(0.3));
+        let n2 = world
+            .navigation
+            .route_nodes
+            .iter()
+            .find(|n| n.id == "N2")
+            .unwrap();
+        assert_eq!(n2.arrival_radius, Some(0.05));
+        let drive = world.navigation.route_links[0].drive.unwrap();
+        assert!((drive.orientation - std::f64::consts::PI).abs() < 1e-12);
+        assert!(drive.precise && drive.rotation_allowed);
     }
 
     #[test]

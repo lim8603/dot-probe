@@ -93,6 +93,10 @@ pub struct Reservation {
 
 // ── Navigation Layer ────────────────────────────────────────────────
 
+/// The node arrival radius a network without its own uses, metres: a robot
+/// within 20 cm of a node has reached it. See ADR-094.
+pub const DEFAULT_NODE_ARRIVAL_RADIUS_M: f64 = 0.20;
+
 /// Route graph (operational truth) + future nav mesh (geometric truth).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NavigationLayer {
@@ -102,6 +106,12 @@ pub struct NavigationLayer {
     /// pack or an older IR file unfolds here into two.
     #[serde(default, deserialize_with = "crate::entity::unfold_route_links")]
     pub route_links: Vec<RouteLink>,
+    /// Metres from a node within which a robot counts as having reached it,
+    /// for every node that does not set its own
+    /// [`arrival_radius`](RouteNode::arrival_radius). `None` =
+    /// [`DEFAULT_NODE_ARRIVAL_RADIUS_M`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_arrival_radius: Option<f64>,
     // TODO: add the nav mesh (geometric truth).
 }
 
@@ -202,6 +212,7 @@ mod tests {
                 position: Pose::new(0.0, 0.0, 0.0),
                 constraints: vec![],
                 service_point: false,
+                arrival_radius: None,
             }],
             route_links: vec![RouteLink {
                 enabled: true,
@@ -210,7 +221,9 @@ mod tests {
                 to: "N2".into(),
                 speed_limit: None,
                 cost: None,
+                drive: None,
             }],
+            node_arrival_radius: None,
         };
         let json = serde_json::to_string(&layer).unwrap();
         let parsed: NavigationLayer = serde_json::from_str(&json).unwrap();

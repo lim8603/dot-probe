@@ -267,6 +267,12 @@ pub struct RouteNode {
     /// omitted from serialization when unset so existing IR round-trips unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
     pub service_point: bool,
+    /// Metres from this node within which a robot counts as having reached it.
+    /// `None` takes the network's
+    /// [`node_arrival_radius`](crate::NavigationLayer::node_arrival_radius). See
+    /// ADR-094.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival_radius: Option<f64>,
     /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
     /// no robot stops here and routing leaves it out. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
@@ -307,11 +313,71 @@ pub struct RouteLink {
     /// Negative costs may produce incorrect A* results.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+    /// How a robot drives this link. `None` is [`LinkDrive::default`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<LinkDrive>,
     /// Design-time switch (ADR-066, ADR-068): `false` = drawn but not in use;
     /// no traffic, connectivity checks see only enabled links. Absent on the wire means enabled; the live
     /// override layer (ADR-068) sits on top of this value, never inside it.
     #[serde(default = "enabled_by_default", skip_serializing_if = "is_true")]
     pub enabled: bool,
+}
+
+/// How a robot drives a link: the way it faces, whether it may turn on the spot
+/// to set off along it, and whether it drives it in precise mode.
+///
+/// A docking link is the reason this exists: a robot backs into a rack along
+/// the link that ends at the contact node and must not turn inside the dock, so
+/// the heading it arrives with is a property of the link, not of a separate
+/// docking command. See ADR-094.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LinkDrive {
+    /// Radians. Under [`OrientationType::Tangential`] the robot's heading
+    /// relative to the direction of travel (0 forward, π backward, ±π/2
+    /// sideways); under [`OrientationType::Global`] its heading in the map
+    /// frame, held along the whole link.
+    #[serde(default)]
+    pub orientation: f64,
+    #[serde(default)]
+    pub orientation_type: OrientationType,
+    /// Whether the robot may turn on the spot at the link's start to take its
+    /// heading. A start node marked [`node_constraint::NO_ROTATION`] forbids
+    /// it whatever this says.
+    #[serde(default = "enabled_by_default")]
+    pub rotation_allowed: bool,
+    /// Drive the link in precise mode: a slow approach and a millimetre stop
+    /// at its end, judged by the precise stop rather than the node's arrival
+    /// radius. Links into and out of a dock need it.
+    #[serde(default)]
+    pub precise: bool,
+}
+
+impl Default for LinkDrive {
+    /// Facing along the link, turning allowed, ordinary arrival: how every
+    /// link was driven before links carried a drive.
+    fn default() -> Self {
+        Self {
+            orientation: 0.0,
+            orientation_type: OrientationType::Tangential,
+            rotation_allowed: true,
+            precise: false,
+        }
+    }
+}
+
+/// The frame a [`LinkDrive::orientation`] is measured in. Named after the
+/// VDA5050 edge `orientationType`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum OrientationType {
+    /// Relative to the direction of travel along the link.
+    #[default]
+    Tangential,
+    /// In the map frame. Only an omnidirectional robot can hold it on a link
+    /// that is not straight along it.
+    Global,
 }
 
 /// Id of the reverse half a retired `Bidirectional` link unfolds into
@@ -342,6 +408,8 @@ struct WireRouteLink {
     speed_limit: Option<f64>,
     #[serde(default)]
     cost: Option<f64>,
+    #[serde(default)]
+    drive: Option<LinkDrive>,
     #[serde(default = "enabled_by_default")]
     enabled: bool,
 }
@@ -357,6 +425,7 @@ impl WireRouteLink {
             direction,
             speed_limit,
             cost,
+            drive,
             enabled,
         } = self;
         let link = |id: String, from: String, to: String| RouteLink {
@@ -365,6 +434,7 @@ impl WireRouteLink {
             to,
             speed_limit,
             cost,
+            drive,
             enabled,
         };
         match direction {
@@ -388,14 +458,21 @@ where
     Ok(wire.into_iter().flat_map(WireRouteLink::unfold).collect())
 }
 
-/// Well-known node constraint constants. Nothing plans on them yet; the
-/// editor offers them and the overlay stores them.
+/// Well-known node constraint constants. The editor offers them, the overlay
+/// stores them and the layout bundle carries them to the robot.
 ///
 /// Direction is a link's attribute (ADR-072), so there is no `bidirectional`
 /// node constraint.
 pub mod node_constraint {
     pub const CHARGING_ONLY: &str = "charging-only";
     pub const NO_STOP: &str = "no-stop";
+    /// A robot does not turn on the spot here: it leaves with the heading it
+    /// arrived with. Every contact node carries it, because a robot standing in
+    /// a dock has a rack or a machine beside it. See ADR-094.
+    pub const NO_ROTATION: &str = "no-rotation";
+    /// The node is inside a dock: the contact node a robot stands on to work a
+    /// port, reached only by its entry link. See ADR-094.
+    pub const DOCK: &str = "dock";
 }
 
 /// Well-known equipment type constants.
@@ -621,6 +698,7 @@ mod tests {
             constraints: vec!["charging-only".into()],
             service_point: false,
             enabled: true,
+            arrival_radius: None,
         };
         let json = serde_json::to_string(&node).unwrap();
         let parsed: RouteNode = serde_json::from_str(&json).unwrap();
@@ -636,6 +714,7 @@ mod tests {
             speed_limit: Some(2.5),
             cost: Some(10.0),
             enabled: true,
+            drive: None,
         };
         let json = serde_json::to_string(&link).unwrap();
         assert!(json.contains("speed_limit"));

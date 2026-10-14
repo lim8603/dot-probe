@@ -73,6 +73,7 @@ fn node(id: &str, x: f64) -> RouteNode {
         position: Pose::new(x, 0.0, 0.0),
         constraints: vec![],
         service_point: false,
+        arrival_radius: None,
     }
 }
 
@@ -85,6 +86,7 @@ fn runtime() -> FleetRuntime {
         to: to.to_owned(),
         speed_limit: None,
         cost: None,
+        drive: None,
     };
     let graph = RouteGraph::from_nodes_and_links(
         vec![node("A", 0.0), node("B", 10.0)],

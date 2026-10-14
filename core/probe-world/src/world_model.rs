@@ -57,6 +57,7 @@ impl WorldModel {
         self.check_unique_port_ids()?;
         self.check_unique_route_node_ids()?;
         self.check_route_link_references()?;
+        self.check_route_motion()?;
         self.check_port_node_references()?;
         self.check_zone_polygons()?;
         self.check_geometry_polygons()?;
@@ -65,10 +66,13 @@ impl WorldModel {
 
     /// Build (or rebuild) the route graph from the navigation layer.
     pub fn build_route_graph(&mut self) {
-        self.route_graph = Some(RouteGraph::from_nodes_and_links(
-            self.navigation.route_nodes.clone(),
-            &self.navigation.route_links,
-        ));
+        self.route_graph = Some(
+            RouteGraph::from_nodes_and_links(
+                self.navigation.route_nodes.clone(),
+                &self.navigation.route_links,
+            )
+            .with_node_arrival_radius(self.navigation.node_arrival_radius),
+        );
     }
 
     // ── Zone Queries ────────────────────────────────────────────────
@@ -298,6 +302,41 @@ impl WorldModel {
         Ok(())
     }
 
+    /// Every arrival radius is a positive number of metres and every drive
+    /// orientation a finite number of radians: a robot reads both straight from
+    /// the layout bundle, with nothing in between to catch a bad one.
+    fn check_route_motion(&self) -> Result<(), WorldError> {
+        let positive = |r: f64| r.is_finite() && r > 0.0;
+        if let Some(r) = self.navigation.node_arrival_radius
+            && !positive(r)
+        {
+            return Err(WorldError::InvalidRouteMotion(format!(
+                "node arrival radius {r}"
+            )));
+        }
+        for node in &self.navigation.route_nodes {
+            if let Some(r) = node.arrival_radius
+                && !positive(r)
+            {
+                return Err(WorldError::InvalidRouteMotion(format!(
+                    "node {} arrival radius {r}",
+                    node.id
+                )));
+            }
+        }
+        for link in &self.navigation.route_links {
+            if let Some(drive) = link.drive
+                && !drive.orientation.is_finite()
+            {
+                return Err(WorldError::InvalidRouteMotion(format!(
+                    "link {} orientation {}",
+                    link.id, drive.orientation
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn check_geometry_polygons(&self) -> Result<(), WorldError> {
         for s in &self.geometry.structures {
             if s.polygon.is_self_intersecting() {
@@ -419,6 +458,39 @@ mod tests {
         }"#;
         let result = WorldModel::from_json(json);
         assert!(result.is_err());
+    }
+
+    /// The network's arrival radius reaches the route graph, and a radius or
+    /// an orientation a robot could not drive by is refused on load.
+    #[test]
+    fn route_motion_loads_into_the_graph_and_bad_values_are_refused() {
+        let with = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut v: serde_json::Value = serde_json::from_str(sample_ir_json()).unwrap();
+            edit(&mut v);
+            WorldModel::from_json(&v.to_string())
+        };
+
+        let model = with(&|v| {
+            v["navigation"]["node_arrival_radius"] = serde_json::json!(0.3);
+            v["navigation"]["route_nodes"][1]["arrival_radius"] = serde_json::json!(0.05);
+            v["navigation"]["route_links"][0]["drive"] =
+                serde_json::json!({ "orientation": std::f64::consts::PI, "precise": true });
+        })
+        .unwrap();
+        let graph = model.route_graph().unwrap();
+        assert!((graph.node_arrival_radius() - 0.3).abs() < f64::EPSILON);
+        let drive = model.navigation.route_links[0].drive.unwrap();
+        assert!(drive.precise && drive.rotation_allowed);
+        // A legacy two-way entry unfolds into two halves that drive alike.
+        assert_eq!(model.navigation.route_links[1].drive, Some(drive));
+
+        let refused: [&dyn Fn(&mut serde_json::Value); 2] = [
+            &|v| v["navigation"]["node_arrival_radius"] = serde_json::json!(0.0),
+            &|v| v["navigation"]["route_nodes"][0]["arrival_radius"] = serde_json::json!(-1.0),
+        ];
+        for edit in refused {
+            assert!(matches!(with(edit), Err(WorldError::InvalidRouteMotion(_))));
+        }
     }
 
     #[test]

@@ -82,6 +82,25 @@ export interface OverlayNode extends Switchable {
    * gate check `wait_nodes_enough`.
    */
   service_point?: boolean;
+  /**
+   * Metres from this node within which a robot counts as having reached it. Absent = the
+   * overlay's top-level `node_arrival_radius`, else 0.2 m. See ADR-094.
+   */
+  arrival_radius?: number;
+}
+
+/**
+ * probe-world `LinkDrive`: how a robot drives a link. Absent fields take the defaults (facing
+ * along the link, turning allowed, ordinary arrival). See ADR-094.
+ */
+export interface OverlayLinkDrive {
+  /** Radians: relative to the direction of travel (`tangential`) or in the map frame (`global`). */
+  orientation?: number;
+  orientation_type?: 'tangential' | 'global';
+  /** Whether the robot may turn on the spot at the link's start. */
+  rotation_allowed?: boolean;
+  /** Precise mode: slow approach and a millimetre stop at the link's end. */
+  precise?: boolean;
 }
 
 /**
@@ -96,6 +115,7 @@ export interface OverlayLink extends Switchable {
   cost?: number;
   /** Measured lane width (m). When absent the promotion gate measures from the background walls. */
   width?: number;
+  drive?: OverlayLinkDrive;
 }
 
 /**
@@ -393,6 +413,7 @@ function parseNode(raw: unknown): OverlayNode[] {
       position,
       constraints,
       ...(n.service_point === true ? { service_point: true } : {}),
+      ...(typeof n.arrival_radius === 'number' ? { arrival_radius: n.arrival_radius } : {}),
       ...parseEnabled(n.enabled),
     },
   ];
@@ -411,9 +432,25 @@ function parseLink(raw: unknown): OverlayLink[] {
       ...(typeof l.speed_limit === 'number' ? { speed_limit: l.speed_limit } : {}),
       ...(typeof l.cost === 'number' ? { cost: l.cost } : {}),
       ...(typeof l.width === 'number' ? { width: l.width } : {}),
+      ...parseDrive(l.drive),
       ...parseEnabled(l.enabled),
     },
   ];
+}
+
+/** A link's drive, keeping only the fields of the right type; nothing when none is left. */
+function parseDrive(raw: unknown): { drive?: OverlayLinkDrive } {
+  if (!raw || typeof raw !== 'object') return {};
+  const d = raw as Record<string, unknown>;
+  const drive: OverlayLinkDrive = {
+    ...(typeof d.orientation === 'number' ? { orientation: d.orientation } : {}),
+    ...(d.orientation_type === 'tangential' || d.orientation_type === 'global'
+      ? { orientation_type: d.orientation_type }
+      : {}),
+    ...(typeof d.rotation_allowed === 'boolean' ? { rotation_allowed: d.rotation_allowed } : {}),
+    ...(typeof d.precise === 'boolean' ? { precise: d.precise } : {}),
+  };
+  return Object.keys(drive).length > 0 ? { drive } : {};
 }
 
 /** Offset; the single check lives in master data (kept only when all three axes are integers). */

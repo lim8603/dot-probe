@@ -12,6 +12,7 @@ fn node(id: &str, x: f64, y: f64) -> LayoutNode {
         constraints: Vec::new(),
         service_point: false,
         enabled: true,
+        arrival_radius: None,
     }
 }
 
@@ -23,6 +24,7 @@ fn layout(map: &str, bx: f64) -> (BundleRef, Vec<u8>) {
         frame: LAYOUT_FRAME.into(),
         nodes: vec![node("A", 0.0, 0.0), node("B", bx, 0.0)],
         links: Vec::new(),
+        node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
     };
     (bundle.identity(), bundle.to_bytes())
 }

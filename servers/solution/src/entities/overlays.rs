@@ -244,6 +244,9 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
         .ok_or_else(|| ApiError::Validation("overlay data must be an object".to_owned()))?;
 
     validate_zones(obj)?;
+    if let Some(radius) = obj.get(super::world_ir::NODE_ARRIVAL_RADIUS) {
+        validate_radius(radius, super::world_ir::NODE_ARRIVAL_RADIUS)?;
+    }
     let node_ids = validate_nodes(obj)?;
     validate_links(obj, &node_ids)?;
     // Equipment before ports: checking that a port's owner (`equip_id`) is a
@@ -458,6 +461,18 @@ fn item_object<'a>(
 /// The design value `enabled`: a bool when present, enabled when absent
 /// (ADR-066, ADR-068). Letting a string such as `"false"` through would read as
 /// enabled in the IR and drift silently.
+/// A node arrival radius: metres, more than zero. Zero would mean no robot ever
+/// reaches the node.
+fn validate_radius(value: &Value, ctx: &str) -> Result<(), ApiError> {
+    if value.as_f64().is_some_and(|v| v.is_finite() && v > 0.0) {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(format!(
+            "{ctx} must be a positive number of metres"
+        )))
+    }
+}
+
 fn validate_enabled(o: &serde_json::Map<String, Value>, ctx: &str) -> Result<(), ApiError> {
     match o.get("enabled") {
         None | Some(Value::Bool(_)) => Ok(()),
@@ -569,6 +584,9 @@ fn validate_nodes(obj: &serde_json::Map<String, Value>) -> Result<Vec<String>, A
                 "{ctx}.service_point must be a boolean"
             )));
         }
+        if let Some(radius) = n.get("arrival_radius") {
+            validate_radius(radius, &format!("{ctx}.arrival_radius"))?;
+        }
         if let Some(constraints) = n.get("constraints") {
             let ok = constraints
                 .as_array()
@@ -619,6 +637,18 @@ fn validate_links(
                 "{ctx}.direction is retired — a link goes from → to only; \
                  draw the way back as its own link (ADR-072)"
             )));
+        }
+
+        // Read with the world's own type, so a drive the save accepts is one the
+        // promoted world can read. See ADR-094.
+        if let Some(drive) = l.get("drive") {
+            let parsed = serde_json::from_value::<probe_world::LinkDrive>(drive.clone())
+                .map_err(|e| ApiError::Validation(format!("{ctx}.drive: {e}")))?;
+            if !parsed.orientation.is_finite() {
+                return Err(ApiError::Validation(format!(
+                    "{ctx}.drive.orientation must be a finite number of radians"
+                )));
+            }
         }
 
         // probe-world `RouteLink`: `speed_limit` (m/s) and `cost` are optional but
@@ -1373,6 +1403,51 @@ mod tests {
         assert!(super::route_graph_defect(&doc).is_some_and(|s| s.contains('c')));
         doc["nodes"][2]["enabled"] = serde_json::json!(false);
         assert!(super::route_graph_defect(&doc).is_none());
+    }
+
+    /// A named way to make a valid overlay invalid.
+    type Spoil = (&'static str, fn(&mut serde_json::Value));
+
+    /// A link's drive is read with the world's own type, and every arrival
+    /// radius is a positive number of metres. See ADR-094.
+    #[test]
+    fn a_drive_and_an_arrival_radius_are_checked_on_save() {
+        let good = || {
+            let mut doc = graph(&["a", "b"], &[("a", "b"), ("b", "a")]);
+            doc["links"][0]["drive"] = serde_json::json!({
+                "orientation": std::f64::consts::PI,
+                "orientation_type": "tangential",
+                "rotation_allowed": false,
+                "precise": true
+            });
+            doc["nodes"][1]["arrival_radius"] = serde_json::json!(0.05);
+            doc["node_arrival_radius"] = serde_json::json!(0.2);
+            doc
+        };
+        assert!(super::validate(&good()).is_ok());
+
+        let refused: [Spoil; 5] = [
+            ("unknown frame", |d| {
+                d["links"][0]["drive"]["orientation_type"] = serde_json::json!("sideways");
+            }),
+            ("orientation not a number", |d| {
+                d["links"][0]["drive"]["orientation"] = serde_json::json!("pi");
+            }),
+            ("precise not a bool", |d| {
+                d["links"][0]["drive"]["precise"] = serde_json::json!(1);
+            }),
+            ("zero node radius", |d| {
+                d["nodes"][1]["arrival_radius"] = serde_json::json!(0.0);
+            }),
+            ("negative network radius", |d| {
+                d["node_arrival_radius"] = serde_json::json!(-0.2);
+            }),
+        ];
+        for (what, spoil) in refused {
+            let mut doc = good();
+            spoil(&mut doc);
+            assert!(super::validate(&doc).is_err(), "{what}");
+        }
     }
 
     fn unit(id: u128, ports: &[&str]) -> super::UnitPorts {

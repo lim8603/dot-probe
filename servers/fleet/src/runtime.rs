@@ -3693,6 +3693,7 @@ mod tests {
             position: probe_world::Pose::new(x, 0.0, 0.0),
             constraints: vec![],
             service_point: false,
+            arrival_radius: None,
         };
         let link = |id: &str, from: &str, to: &str| probe_world::RouteLink {
             enabled: true,
@@ -3701,6 +3702,7 @@ mod tests {
             to: to.to_owned(),
             speed_limit: None,
             cost: None,
+            drive: None,
         };
         let graph = RouteGraph::from_nodes_and_links(
             vec![node("A", 0.0), node("B", 10.0)],

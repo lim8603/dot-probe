@@ -192,6 +192,32 @@ describe('serializeOverlay', () => {
     expect(out.zones).toHaveLength(1);
     expect(out.nodes).toHaveLength(1);
   });
+
+  it('a roundtrip keeps how links are driven and how near a node counts as reached', () => {
+    const original = {
+      nodes: [
+        { id: 'entry', position: pose(0, 0) },
+        { id: 'contact', position: pose(2, 0), constraints: ['dock', 'no-rotation'], arrival_radius: 0.05 },
+      ],
+      links: [
+        {
+          id: 'in',
+          from: 'entry',
+          to: 'contact',
+          drive: { orientation: Math.PI, rotation_allowed: false, precise: true, stray: 1 },
+        },
+        { id: 'out', from: 'contact', to: 'entry', drive: { orientation_type: 'sideways' } },
+      ],
+      node_arrival_radius: 0.3,
+    };
+    const out = serializeOverlay(parseOverlay(original));
+    expect(out.node_arrival_radius).toBe(0.3);
+    expect((out.nodes as { arrival_radius?: number }[])[1].arrival_radius).toBe(0.05);
+    const links = out.links as { drive?: unknown }[];
+    expect(links[0].drive).toEqual({ orientation: Math.PI, rotation_allowed: false, precise: true });
+    // Nothing of the right type left: the link drives with the defaults.
+    expect(links[1].drive).toBeUndefined();
+  });
 });
 
 describe('equipment placement = instance reference (ADR-062)', () => {

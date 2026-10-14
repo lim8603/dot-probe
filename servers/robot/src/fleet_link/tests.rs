@@ -138,6 +138,7 @@ fn layout(map: &str, bx: f64) -> (BundleNotice, Vec<u8>) {
         constraints: Vec::new(),
         service_point: false,
         enabled: true,
+        arrival_radius: None,
     };
     let bundle = LayoutBundle {
         format: LAYOUT_FORMAT.into(),
@@ -145,6 +146,7 @@ fn layout(map: &str, bx: f64) -> (BundleNotice, Vec<u8>) {
         frame: LAYOUT_FRAME.into(),
         nodes: vec![node("A", 0.0), node("B", bx)],
         links: Vec::new(),
+        node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
     };
     let bytes = bundle.to_bytes();
     let id = bundle.identity();

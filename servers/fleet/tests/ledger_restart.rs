@@ -103,6 +103,7 @@ fn node(id: &str, x: f64) -> RouteNode {
         position: Pose::new(x, 0.0, 0.0),
         constraints: vec![],
         service_point: false,
+        arrival_radius: None,
     }
 }
 
@@ -114,6 +115,7 @@ fn link(id: &str, from: &str, to: &str) -> [RouteLink; 2] {
         to: to.to_string(),
         speed_limit: None,
         cost: None,
+        drive: None,
     };
     [
         one_way(id.to_string(), from, to),

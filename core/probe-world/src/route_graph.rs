@@ -3,6 +3,7 @@ use std::collections::{BinaryHeap, HashMap};
 
 use crate::entity::{RouteLink, RouteNode};
 use crate::error::WorldError;
+use crate::layer::DEFAULT_NODE_ARRIVAL_RADIUS_M;
 use crate::types::Pose;
 
 /// Route graph with A* pathfinding.
@@ -26,6 +27,9 @@ pub struct RouteGraph {
     /// the cheapest. With every cost its length the scale is 1 and nothing
     /// changes; at 0 the search is Dijkstra's.
     heuristic_scale: f64,
+    /// The network's own node arrival radius, metres; `None` =
+    /// [`DEFAULT_NODE_ARRIVAL_RADIUS_M`].
+    node_arrival_radius: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -119,7 +123,24 @@ impl RouteGraph {
             links: links.to_vec(),
             adjacency,
             heuristic_scale,
+            node_arrival_radius: None,
         }
+    }
+
+    /// The same graph with the network's node arrival radius set (metres).
+    /// See ADR-094.
+    #[must_use]
+    pub fn with_node_arrival_radius(mut self, radius: Option<f64>) -> Self {
+        self.node_arrival_radius = radius;
+        self
+    }
+
+    /// Metres from a node within which a robot counts as having reached it,
+    /// unless the node says otherwise.
+    #[must_use]
+    pub fn node_arrival_radius(&self) -> f64 {
+        self.node_arrival_radius
+            .unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M)
     }
 
     /// The subgraph of everything still in use — the graph routing actually walks.
@@ -154,7 +175,7 @@ impl RouteGraph {
             })
             .cloned()
             .collect();
-        Self::from_nodes_and_links(nodes, &links)
+        Self::from_nodes_and_links(nodes, &links).with_node_arrival_radius(self.node_arrival_radius)
     }
 
     /// The links as authored — what a subgraph is rebuilt from, and what a
@@ -389,6 +410,7 @@ mod tests {
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
             service_point: false,
+            arrival_radius: None,
         }
     }
 
@@ -400,6 +422,7 @@ mod tests {
             to: to.to_owned(),
             speed_limit: None,
             cost: None,
+            drive: None,
         }
     }
 
@@ -549,6 +572,7 @@ mod tests {
                 to: "C".to_owned(),
                 speed_limit: None,
                 cost: Some(100.0),
+                drive: None,
             },
         ];
         let graph = RouteGraph::from_nodes_and_links(nodes, &links);

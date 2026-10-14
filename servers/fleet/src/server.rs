@@ -571,6 +571,7 @@ mod tests {
                 position: Pose::new(0.0, 0.0, 0.0),
                 constraints: vec![],
                 service_point: false,
+                arrival_radius: None,
             },
             RouteNode {
                 enabled: true,
@@ -579,6 +580,7 @@ mod tests {
                 position: Pose::new(1.0, 0.0, 0.0),
                 constraints: vec![],
                 service_point: false,
+                arrival_radius: None,
             },
         ];
         let links = vec![RouteLink {
@@ -588,6 +590,7 @@ mod tests {
             to: "B".into(),
             speed_limit: None,
             cost: None,
+            drive: None,
         }];
         let graph = RouteGraph::from_nodes_and_links(nodes, &links);
         let mut server = FleetServer::new(

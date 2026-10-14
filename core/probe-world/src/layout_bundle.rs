@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::entity::LinkDrive;
 use crate::error::WorldError;
 use crate::route_graph::RouteGraph;
 
@@ -17,7 +18,11 @@ use crate::route_graph::RouteGraph;
 pub const BUNDLE_KIND_LAYOUT: &str = "layout";
 
 /// The format this crate writes and reads.
-pub const LAYOUT_FORMAT: &str = "probe.layout.v1";
+///
+/// `v2` added how links are driven and how near a node counts as reached. A
+/// build that reads only `v1` refuses a `v2` bundle instead of reading it and
+/// silently driving a dock's entry link forwards. See ADR-094.
+pub const LAYOUT_FORMAT: &str = "probe.layout.v2";
 
 /// The frame every coordinate is in: the CAD reference frame of the bundle's
 /// map — metres, headings in radians. See ADR-027.
@@ -49,6 +54,11 @@ pub struct LayoutBundle {
     pub map: String,
     /// [`LAYOUT_FRAME`].
     pub frame: String,
+    /// Metres from a node within which a robot counts as having reached it,
+    /// for every node without its own
+    /// [`arrival_radius`](LayoutNode::arrival_radius). Always written, so a
+    /// robot never falls back on a default of its own.
+    pub node_arrival_radius: f64,
     /// Sorted by id.
     pub nodes: Vec<LayoutNode>,
     /// Sorted by id.
@@ -72,6 +82,10 @@ pub struct LayoutNode {
     /// was authored in.
     pub constraints: Vec<String>,
     pub service_point: bool,
+    /// Metres; `None` = the bundle's
+    /// [`node_arrival_radius`](LayoutBundle::node_arrival_radius).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival_radius: Option<f64>,
     pub enabled: bool,
 }
 
@@ -85,6 +99,9 @@ pub struct LayoutLink {
     pub speed_limit: Option<f64>,
     /// Absent = the straight-line distance between its nodes.
     pub cost: Option<f64>,
+    /// Absent = [`LinkDrive::default`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<LinkDrive>,
     pub enabled: bool,
 }
 
@@ -107,6 +124,7 @@ impl LayoutBundle {
                     z: n.position.z,
                     constraints,
                     service_point: n.service_point,
+                    arrival_radius: n.arrival_radius,
                     enabled: n.enabled,
                 }
             })
@@ -121,6 +139,7 @@ impl LayoutBundle {
                 to: l.to.clone(),
                 speed_limit: l.speed_limit,
                 cost: l.cost,
+                drive: l.drive,
                 enabled: l.enabled,
             })
             .collect();
@@ -129,6 +148,7 @@ impl LayoutBundle {
             format: LAYOUT_FORMAT.to_owned(),
             map: map.to_owned(),
             frame: LAYOUT_FRAME.to_owned(),
+            node_arrival_radius: graph.node_arrival_radius(),
             nodes,
             links,
         }
@@ -184,6 +204,7 @@ impl LayoutBundle {
 mod tests {
     use super::*;
     use crate::entity::{RouteLink, RouteNode};
+    use crate::layer::DEFAULT_NODE_ARRIVAL_RADIUS_M;
     use crate::types::Pose;
 
     fn node(id: &str, x: f64, y: f64) -> RouteNode {
@@ -193,6 +214,7 @@ mod tests {
             position: Pose::new(x, y, 0.0),
             constraints: Vec::new(),
             service_point: false,
+            arrival_radius: None,
             enabled: true,
         }
     }
@@ -204,6 +226,7 @@ mod tests {
             to: to.into(),
             speed_limit: None,
             cost: None,
+            drive: None,
             enabled: true,
         }
     }
@@ -288,13 +311,14 @@ mod tests {
         let (nodes, links) = triangle();
         let base = hash_of("m1", nodes.clone(), &links);
 
-        let node_changes: [Change<RouteNode>; 5] = [
+        let node_changes: [Change<RouteNode>; 6] = [
             ("heading", |n| n.position.theta = 1.0),
             ("height", |n| n.position.z = Some(2.0)),
             ("constraint", |n| {
                 n.constraints = vec!["charging-only".into()];
             }),
             ("service point", |n| n.service_point = true),
+            ("arrival radius", |n| n.arrival_radius = Some(0.05)),
             ("node switched off", |n| n.enabled = false),
         ];
         for (what, change) in node_changes {
@@ -303,11 +327,29 @@ mod tests {
             assert_ne!(hash_of("m1", changed, &links), base, "{what}");
         }
 
-        let link_changes: [Change<RouteLink>; 4] = [
+        let link_changes: [Change<RouteLink>; 7] = [
             ("speed limit", |l| l.speed_limit = Some(0.5)),
             ("cost", |l| l.cost = Some(9.0)),
             ("link switched off", |l| l.enabled = false),
             ("link end", |l| l.to = "C".into()),
+            ("backing along it", |l| {
+                l.drive = Some(LinkDrive {
+                    orientation: std::f64::consts::PI,
+                    ..LinkDrive::default()
+                });
+            }),
+            ("no turning at its start", |l| {
+                l.drive = Some(LinkDrive {
+                    rotation_allowed: false,
+                    ..LinkDrive::default()
+                });
+            }),
+            ("precise", |l| {
+                l.drive = Some(LinkDrive {
+                    precise: true,
+                    ..LinkDrive::default()
+                });
+            }),
         ];
         for (what, change) in link_changes {
             let mut changed = links.clone();
@@ -315,7 +357,20 @@ mod tests {
             assert_ne!(hash_of("m1", nodes.clone(), &changed), base, "{what}");
         }
 
-        assert_ne!(hash_of("m2", nodes, &links), base, "map");
+        assert_ne!(hash_of("m2", nodes.clone(), &links), base, "map");
+
+        let tighter = LayoutBundle::from_graph(
+            "m1",
+            &graph(nodes, &links).with_node_arrival_radius(Some(0.1)),
+        );
+        assert_ne!(tighter.identity().hash, base, "network arrival radius");
+    }
+
+    #[test]
+    fn a_network_without_its_own_radius_gives_the_default() {
+        let (nodes, links) = triangle();
+        let bundle = LayoutBundle::from_graph("m1", &graph(nodes, &links));
+        assert!((bundle.node_arrival_radius - DEFAULT_NODE_ARRIVAL_RADIUS_M).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -333,7 +388,14 @@ mod tests {
     fn a_robot_reads_back_what_the_fleet_wrote() {
         let (mut nodes, mut links) = triangle();
         nodes[1].position.z = Some(1.5);
+        nodes[2].arrival_radius = Some(0.05);
         links[0].speed_limit = Some(0.8);
+        links[1].drive = Some(LinkDrive {
+            orientation: std::f64::consts::PI,
+            rotation_allowed: false,
+            precise: true,
+            ..LinkDrive::default()
+        });
         let bundle = LayoutBundle::from_graph("m1", &graph(nodes, &links));
 
         let read = LayoutBundle::from_bytes(&bundle.to_bytes()).expect("own bytes read back");
@@ -344,7 +406,7 @@ mod tests {
     #[test]
     fn a_robot_refuses_a_format_it_cannot_read() {
         let mut bundle = LayoutBundle::from_graph("m1", &RouteGraph::default());
-        bundle.format = "probe.layout.v2".into();
+        bundle.format = "probe.layout.v1".into();
 
         let err = LayoutBundle::from_bytes(&bundle.to_bytes()).unwrap_err();
         assert!(matches!(err, WorldError::InvalidLayoutBundle(_)), "{err}");

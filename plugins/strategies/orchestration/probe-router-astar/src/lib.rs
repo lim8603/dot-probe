@@ -70,6 +70,7 @@ mod tests {
             position: Pose::new(x, y, 0.0),
             constraints: vec![],
             service_point: false,
+            arrival_radius: None,
         }
     }
 
@@ -81,6 +82,7 @@ mod tests {
             to: to.to_owned(),
             speed_limit: None,
             cost: None,
+            drive: None,
         }
     }
 
