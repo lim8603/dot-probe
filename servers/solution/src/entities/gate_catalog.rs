@@ -70,6 +70,7 @@ pub const LINKS_UNIQUE: &str = "links_unique";
 pub const LINK_SPEED_POSITIVE: &str = "link_speed_positive";
 pub const LINKS_NOT_CROSSING: &str = "links_not_crossing";
 pub const PORT_REACHABLE: &str = "port_reachable";
+pub const DOCK_SHAPE: &str = "dock_shape";
 pub const WAIT_NODES_ENOUGH: &str = "wait_nodes_enough";
 pub const LINK_FITS_TWO_ROBOTS: &str = "link_fits_two_robots";
 pub const PARALLEL_LINKS_SPACED: &str = "parallel_links_spaced";
@@ -140,6 +141,7 @@ pub const CATALOG: &[CheckSpec] = &[
         GateGroup::RouteGraph,
         GateSeverity::Blocking,
     ),
+    spec_of(DOCK_SHAPE, GateGroup::RouteGraph, GateSeverity::Blocking),
     spec_of(
         WAIT_NODES_ENOUGH,
         GateGroup::RouteGraph,

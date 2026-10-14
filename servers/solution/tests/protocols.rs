@@ -646,14 +646,19 @@ async fn unit_talking(fx: &Fixture, org: &str, protocol_id: &str) -> String {
 /// An overlay that clears the layout gate and places `unit_id` — whose port
 /// carries the protocol reference.
 ///
-/// One node, no links (the route check needs two to have anything to say) and
-/// the unit's port wired to it: an enabled port without a contact node fails
-/// the gate, and placing a registered unit stands its ports up.
+/// A dock and its entry node (ADR-094) and the unit's port wired to the dock's
+/// contact node: an enabled port without a contact node fails the gate, and
+/// placing a registered unit stands its ports up.
 fn overlay_placing(unit_id: &str) -> Value {
     json!({ "data": {
         "zones": [ { "id": "z1", "name": "work-area", "taxonomy": "work",
                      "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] } ],
-        "nodes": [ { "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 } } ],
+        "nodes": [ { "id": "N0", "position": { "x": -2.0, "y": 0.0, "theta": 0.0 } },
+                   { "id": "N1", "position": { "x": 0.0, "y": 0.0, "theta": 0.0 },
+                     "constraints": ["dock", "no-rotation"] } ],
+        "links": [ { "id": "in", "from": "N0", "to": "N1", "drive": { "precise": true } },
+                   { "id": "out", "from": "N1", "to": "N0",
+                     "drive": { "orientation": std::f64::consts::PI, "precise": true } } ],
         "ports": [ { "id": "pl-1-A1", "equip_id": "pl-1", "equipment_port_id": "A1",
                      "node_id": "N1" } ],
         "equipments": [ { "id": "pl-1", "equipment_id": unit_id,

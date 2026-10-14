@@ -1227,6 +1227,7 @@
       "link_speed_positive": "링크 속도 > 0",
       "links_not_crossing": "링크 교차 · 겹침 없음",
       "port_reachable": "포트 도달 가능",
+      "dock_shape": "도크 모양",
       "wait_nodes_enough": "대기 가능 노드 수",
       "link_fits_two_robots": "링크 길이 vs 로봇 두 대",
       "parallel_links_spaced": "나란한 링크 간격",
@@ -1286,6 +1287,9 @@
       },
       "port_reachable": {
         "pass": "켜진 포트마다 로봇이 닿는 노드가 있습니다"
+      },
+      "dock_shape": {
+        "pass": "켜진 설비 포트마다 접점이 도크 안 막다른 노드이고, 진입 · 반대 링크가 정밀 주행으로 같은 헤딩을 지킵니다"
       },
       "wait_nodes_enough": {
         "pass": "배정 로봇 수만큼 대기 가능 노드가 있습니다"

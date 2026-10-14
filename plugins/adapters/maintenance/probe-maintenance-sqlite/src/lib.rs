@@ -14,7 +14,9 @@
 //!   ([`SqliteStore::append_chain`]). Rows are never deleted: a reader that missed
 //!   some asks for them later ([`SqliteStore::chain_after`]);
 //! - a record of each **charge** ([`MaintenanceStore::save_charge`]), the newest
-//!   ones up to the number the robot keeps. See ADR-091.
+//!   ones up to the number the robot keeps;
+//! - the host boot the computer's time-on base belongs to ([`PcBoot`]), written in
+//!   the same transaction as the base. See ADR-091.
 //!
 //! The file lives outside the install root, so a new version, a rollback and a
 //! reinstall all read the same values. It carries its schema version and the
@@ -33,13 +35,14 @@ use std::sync::{Arc, Mutex};
 
 use probe_recording::{
     ChainHead, ChargeEnd, ChargeRecord, CounterSnapshot, CounterValue, MaintenanceError,
-    MaintenanceRecord, MaintenanceStore, PartCounters, PartKey, StoredCounters,
+    MaintenanceRecord, MaintenanceStore, PartCounters, PartKey, PcBoot, StoredCounters,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 
-/// The schema this build writes: 2 added the charge records.
-const SCHEMA_VERSION: i64 = 2;
+/// The schema this build writes: 2 added the charge records, 3 the boot the
+/// time-on base belongs to.
+const SCHEMA_VERSION: i64 = 3;
 
 /// The lowest version able to read what this build writes. Raised only by a change
 /// an older reader would misread; an added table or column leaves it.
@@ -117,6 +120,11 @@ CREATE TABLE IF NOT EXISTS charge (
     end_soc         REAL    NOT NULL,
     max_cell_temp_c REAL,
     ended           TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pc_boot (
+    id     INTEGER PRIMARY KEY CHECK (id = 1),
+    boot   TEXT,
+    base_s REAL    NOT NULL
 );";
 
 /// Where a new chain row goes: its sequence number and the hash of the row before
@@ -491,10 +499,15 @@ fn load(conn: &Connection) -> Result<StoredCounters, MaintenanceError> {
         )?;
         parts.push(PartCounters::new(PartKey::new(name, serial), values));
     }
-    Ok(StoredCounters::new(
-        CounterSnapshot::new(robot, parts, 0),
-        chain_head(conn)?,
-    ))
+    let pc_boot = conn
+        .query_row("SELECT boot, base_s FROM pc_boot WHERE id = 1", [], |r| {
+            Ok(PcBoot::new(r.get(0)?, r.get(1)?))
+        })
+        .optional()
+        .map_err(store_err)?;
+    let mut counters = CounterSnapshot::new(robot, parts, 0);
+    counters.pc_boot = pc_boot;
+    Ok(StoredCounters::new(counters, chain_head(conn)?))
 }
 
 /// The id of the current part `key` names, adding it when none is current. `None`
@@ -567,6 +580,13 @@ fn commit(tx: &Transaction<'_>, snapshot: &CounterSnapshot) -> Result<(), Mainte
             )
             .map_err(store_err)?;
         }
+    }
+    if let Some(pc_boot) = &snapshot.pc_boot {
+        tx.execute(
+            "INSERT INTO pc_boot (id, boot, base_s) VALUES (1, ?1, ?2)              ON CONFLICT(id) DO UPDATE SET boot = excluded.boot, base_s = excluded.base_s",
+            params![pc_boot.boot, pc_boot.base_s],
+        )
+        .map_err(store_err)?;
     }
     Ok(())
 }

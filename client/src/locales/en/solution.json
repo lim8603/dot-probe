@@ -1227,6 +1227,7 @@
       "link_speed_positive": "Link speed > 0",
       "links_not_crossing": "No crossing or overlapping links",
       "port_reachable": "Ports reachable",
+      "dock_shape": "Dock shape",
       "wait_nodes_enough": "Wait-capable nodes",
       "link_fits_two_robots": "Link length vs two robots",
       "parallel_links_spaced": "Parallel link spacing",
@@ -1286,6 +1287,9 @@
       },
       "port_reachable": {
         "pass": "Every enabled port stands on a reachable node"
+      },
+      "dock_shape": {
+        "pass": "Every enabled equipment port's contact node is a dead end inside a dock, with a precise way in and out that keep one heading"
       },
       "wait_nodes_enough": {
         "pass": "There are as many wait-capable nodes as assigned robots"

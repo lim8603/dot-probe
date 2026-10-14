@@ -124,10 +124,13 @@ async fn seed(fx: &Fixture) -> Seed {
         Some(json!({ "data": {
             "zones": [ { "id": "z1", "name": "Work, A", "taxonomy": "work",
                          "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] } ],
-            "nodes": [ { "id": "N1", "label": "Inbound", "position": pose(0.0) },
+            // N1 is a dock off N2 (ADR-094): driven in forwards, backed out.
+            "nodes": [ { "id": "N1", "label": "Inbound", "position": pose(0.0),
+                         "constraints": ["dock", "no-rotation"] },
                        { "id": "N2", "position": pose(2.0) } ],
-            "links": [ { "id": "L1", "from": "N1", "to": "N2" },
-                       { "id": "L1~r", "from": "N2", "to": "N1" } ],
+            "links": [ { "id": "L1", "from": "N1", "to": "N2",
+                         "drive": { "orientation": std::f64::consts::PI, "precise": true } },
+                       { "id": "L1~r", "from": "N2", "to": "N1", "drive": { "precise": true } } ],
             "equipments": [ { "id": "pl-1", "equipment_id": unit_id, "pose": pose(1.0) } ],
             "ports": [
                 // Adopted as the unit's `A1` on save; alias and enabled are read from the unit.
