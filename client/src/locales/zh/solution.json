@@ -1227,6 +1227,7 @@
       "link_speed_positive": "链路速度 > 0",
       "links_not_crossing": "链路无交叉 · 重叠",
       "port_reachable": "端口可达",
+      "dock_shape": "停靠位形状",
       "wait_nodes_enough": "可等待节点数",
       "link_fits_two_robots": "链路长度 vs 两台机器人",
       "parallel_links_spaced": "平行链路间距",
@@ -1286,6 +1287,9 @@
       },
       "port_reachable": {
         "pass": "每个启用端口都在机器人可达的节点上"
+      },
+      "dock_shape": {
+        "pass": "每个启用的设备端口的接触节点都是停靠位内的尽头节点，进出链接均为精确行驶且保持同一朝向"
       },
       "wait_nodes_enough": {
         "pass": "可等待节点数不少于分配的机器人数"

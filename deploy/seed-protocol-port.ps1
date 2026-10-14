@@ -58,8 +58,10 @@ $solName = "dev-robot-cells"
 # The fleet names the robots CONDUIT_MQTT_ROBOTS lists CONDUIT-01, -02, ... (serve.rs).
 $robotSerials = @("CONDUIT-01", "CONDUIT-02")
 # A cell per robot: where it starts, the port it picks at and the one it drops at.
-# A port sits on its conveyor's face and faces back along the link toward the
-# robot's start (ADR-089): a robot docks from the way it faces.
+# Each port's node is a dock off the start node (ADR-094): marked dock and
+# no-rotation, driven into forwards and backed out of, both links precise. The
+# port's pose (0.4 m on, facing back) is the retired docking goal robots use
+# until they read the dock from the layout.
 $cells = @(
     @{ Start = @{ id = "N1"; x = 14; y = 30 }
        Pick  = @{ node = "N2"; x = 18; y = 30; placement = "pl-1"; unit = "$name-conveyor" }
@@ -266,10 +268,10 @@ if ($sol.lifecycle -ne "live") {
         foreach ($end in @($cell.Pick, $cell.Drop)) {
             # Away from the start along x: the port 0.4 m further, the conveyor 1 m.
             $out = [Math]::Sign($end.x - $start.x)
-            $nodes += @{ id = $end.node; position = @{ x = $end.x; y = $end.y; theta = 0 } }
+            $nodes += @{ id = $end.node; position = @{ x = $end.x; y = $end.y; theta = 0 }; constraints = @("dock", "no-rotation") }
             $links += @(
-                @{ id = "L-$($start.id)-$($end.node)"; from = $start.id; to = $end.node },
-                @{ id = "L-$($end.node)-$($start.id)"; from = $end.node; to = $start.id }
+                @{ id = "L-$($start.id)-$($end.node)"; from = $start.id; to = $end.node; drive = @{ precise = $true } },
+                @{ id = "L-$($end.node)-$($start.id)"; from = $end.node; to = $start.id; drive = @{ orientation = [Math]::PI; precise = $true } }
             )
             $ports += @{
                 id = "$($end.placement)-A1"; equip_id = $end.placement; equipment_port_id = "A1"; node_id = $end.node

@@ -7,8 +7,9 @@
 //! with nothing to judge records `skipped` with the reason, never `passed`.
 //! See ADR-075.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use probe_world::{LinkDrive, OrientationType, node_constraint};
 use serde_json::Value;
 
 use super::gate_catalog::{self as cat, CheckResult};
@@ -100,6 +101,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
                 cat::LINK_SPEED_POSITIVE,
                 cat::LINKS_NOT_CROSSING,
                 cat::PORT_REACHABLE,
+                cat::DOCK_SHAPE,
                 cat::WAIT_NODES_ENOUGH,
                 cat::RF_PORT_HAS_PROTOCOL,
                 cat::INSTRUCTION_TARGETS_RESOLVE,
@@ -120,6 +122,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
             out.push(link_speed_positive(&layout));
             out.push(links_not_crossing(&layout));
             out.push(port_reachable(&layout));
+            out.push(dock_shape(&layout));
             out.push(wait_nodes_enough(&layout, robots));
             out.push(rf_port_has_protocol(&layout));
             out.push(instruction_targets_resolve(
@@ -202,6 +205,10 @@ pub(crate) struct Layout<'a> {
     pub ports: Vec<&'a Value>,
     /// Enabled nodes flagged `service_point` (parking · maintenance spot).
     pub service_points: Vec<&'a str>,
+    /// Enabled nodes inside a dock (the `dock` constraint).
+    pub docks: HashSet<&'a str>,
+    /// Enabled nodes a robot may not turn on (the `no-rotation` constraint).
+    pub no_rotation: HashSet<&'a str>,
     /// Polygons of enabled `wait` zones.
     pub wait_zones: Vec<Vec<[f64; 2]>>,
     /// The whole overlay, switched-off items included: the fleet reads a step's
@@ -217,10 +224,29 @@ pub(crate) struct Link<'a> {
     pub speed_limit: Option<f64>,
     /// The lane width someone measured on the link card, in metres.
     pub width: Option<f64>,
+    /// How a robot drives the link; `None` = the defaults. A drive the world
+    /// could not read is refused on save, so it reads as `None` only if absent.
+    pub drive: Option<LinkDrive>,
+    /// Whether either end is a node inside a dock.
+    pub touches_dock: bool,
 }
 
 impl<'a> Layout<'a> {
     pub(crate) fn read(obj: &'a serde_json::Map<String, Value>) -> Self {
+        let marked = |mark: &str| -> HashSet<&'a str> {
+            items(obj, "nodes")
+                .iter()
+                .filter(|n| is_enabled(n))
+                .filter(|n| {
+                    n.get("constraints")
+                        .and_then(Value::as_array)
+                        .is_some_and(|c| c.iter().any(|c| c.as_str() == Some(mark)))
+                })
+                .filter_map(|n| n.get("id").and_then(Value::as_str))
+                .collect()
+        };
+        let docks = marked(node_constraint::DOCK);
+        let no_rotation = marked(node_constraint::NO_ROTATION);
         let nodes: HashMap<&str, Option<[f64; 2]>> = items(obj, "nodes")
             .iter()
             .filter(|n| is_enabled(n))
@@ -247,6 +273,10 @@ impl<'a> Layout<'a> {
                     to,
                     speed_limit: l.get("speed_limit").and_then(Value::as_f64),
                     width: l.get("width").and_then(Value::as_f64),
+                    drive: l
+                        .get("drive")
+                        .and_then(|d| serde_json::from_value(d.clone()).ok()),
+                    touches_dock: docks.contains(from) || docks.contains(to),
                 })
             })
             .collect();
@@ -276,6 +306,8 @@ impl<'a> Layout<'a> {
             links,
             ports,
             service_points,
+            docks,
+            no_rotation,
             wait_zones,
             design: obj,
         }
@@ -687,6 +719,106 @@ fn port_reachable(layout: &Layout<'_>) -> CheckResult {
     }
 }
 
+/// How far apart the heading a robot arrives on a contact node with and the one
+/// it leaves with may be: the alignment a robot keeps before it drives into a
+/// dock. See ADR-094.
+const DOCK_HEADING_TOLERANCE_DEG: f64 = 0.5;
+
+/// Every enabled port of an equipment placement stands in a dock: its contact
+/// node is marked `dock` and `no-rotation` and is a dead end whose one
+/// neighbour, the entry node, leads both in and back out; both links are driven
+/// in precise mode, the entry link sets the heading, and the robot leaves with
+/// the heading it arrived with, since it does not turn in the dock. A port with
+/// no equipment is a floor spot, not a dock, and is not asked. See ADR-094.
+fn dock_shape(layout: &Layout<'_>) -> CheckResult {
+    let mut by_contact: Vec<(&str, Vec<String>)> = Vec::new();
+    for port in &layout.ports {
+        let owned = port
+            .get("equip_id")
+            .and_then(Value::as_str)
+            .is_some_and(|e| !e.trim().is_empty());
+        let Some(node) = port.get("node_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if !owned || !layout.nodes.contains_key(node) {
+            continue;
+        }
+        match by_contact.iter_mut().find(|(c, _)| *c == node) {
+            Some((_, names)) => names.push(port_name(port)),
+            None => by_contact.push((node, vec![port_name(port)])),
+        }
+    }
+    let mut wrong: Vec<String> = by_contact
+        .iter()
+        .filter_map(|(contact, names)| {
+            let why = dock_defect(layout, contact)?;
+            Some(format!("{} @ {contact} ({why})", names.join(" · ")))
+        })
+        .collect();
+    if wrong.is_empty() {
+        return CheckResult::passed(cat::DOCK_SHAPE);
+    }
+    wrong.sort();
+    CheckResult::failed(
+        cat::DOCK_SHAPE,
+        format!(
+            "도크 모양이 맞지 않는 접점 {}곳: {} — 접점에 「도크」 · 「회전 불가」를 달고, 진입 노드 하나에서만 드나들게 진입 · 반대 링크를 정밀 주행으로 그리고 자세를 맞추세요",
+            wrong.len(),
+            summarise(&wrong)
+        ),
+    )
+}
+
+/// What is wrong with the dock around `contact`, if anything.
+fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<String> {
+    let mut missing = Vec::new();
+    if !layout.docks.contains(contact) {
+        missing.push("「도크」 표시 없음");
+    }
+    if !layout.no_rotation.contains(contact) {
+        missing.push("「회전 불가」 표시 없음");
+    }
+    if !missing.is_empty() {
+        return Some(missing.join(" · "));
+    }
+    let ins: Vec<&Link<'_>> = layout.links.iter().filter(|l| l.to == contact).collect();
+    let outs: Vec<&Link<'_>> = layout.links.iter().filter(|l| l.from == contact).collect();
+    let (entry, back) = match (ins.as_slice(), outs.as_slice()) {
+        ([entry], [back]) if entry.from == back.to => (*entry, *back),
+        _ => {
+            return Some(format!(
+                "막다른 곳이 아님 — 들어오는 링크 {}개 · 나가는 링크 {}개",
+                ins.len(),
+                outs.len()
+            ));
+        }
+    };
+    let precise = |l: &Link<'_>| l.drive.is_some_and(|d| d.precise);
+    if !precise(entry) || !precise(back) {
+        return Some("진입 · 반대 링크가 정밀 주행이 아님".to_owned());
+    }
+    let (Some(e), Some(c)) = (
+        layout.nodes.get(entry.from).copied().flatten(),
+        layout.nodes.get(contact).copied().flatten(),
+    ) else {
+        return None;
+    };
+    let along = (c[1] - e[1]).atan2(c[0] - e[0]);
+    let heading = |drive: LinkDrive, travel: f64| match drive.orientation_type {
+        OrientationType::Tangential => travel + drive.orientation,
+        OrientationType::Global => drive.orientation,
+    };
+    let arrive = heading(entry.drive.unwrap_or_default(), along);
+    let leave = heading(back.drive.unwrap_or_default(), along + std::f64::consts::PI);
+    let gap = (arrive - leave).sin().atan2((arrive - leave).cos()).abs();
+    (gap > DOCK_HEADING_TOLERANCE_DEG.to_radians()).then(|| {
+        format!(
+            "도착 헤딩과 떠나는 헤딩이 {:.1}° 다름 — 접점에서 돌지 않으므로 같아야 함",
+            gap.to_degrees()
+        )
+    })
+}
+
 /// A port that carries an RF address is meant to be talked to, and without a
 /// protocol nobody knows how. Without the address the port is physical-only and
 /// there is nothing to ask. The reverse (an RF protocol without an address) is
@@ -891,6 +1023,85 @@ mod tests {
             "links": [link("ab", "a", "b"), link("bc", "b", "c"), link("cd", "c", "d"), link("da", "d", "a")],
             "ports": [{ "id": "P1", "label": "inbound", "node_id": "b" }]
         })
+    }
+
+    /// A loop `a → e → a` with a dock off `e`: the robot backs into contact `c`
+    /// (heading π along `e → c`) and drives out forwards, keeping that heading.
+    /// Two levels of a rack share the contact.
+    fn docked() -> Value {
+        json!({
+            "nodes": [
+                node("a", 0.0, 0.0),
+                node("e", 5.0, 0.0),
+                { "id": "c", "position": { "x": 7.0, "y": 0.0, "theta": 0.0 },
+                  "constraints": ["dock", "no-rotation"] }
+            ],
+            "links": [
+                link("ae", "a", "e"),
+                link("ea", "e", "a"),
+                { "id": "in", "from": "e", "to": "c",
+                  "drive": { "orientation": std::f64::consts::PI, "precise": true } },
+                { "id": "out", "from": "c", "to": "e", "drive": { "precise": true } }
+            ],
+            "ports": [
+                { "id": "R-1", "node_id": "c", "equip_id": "pl-1", "level": 0 },
+                { "id": "R-2", "node_id": "c", "equip_id": "pl-1", "level": 1 },
+                { "id": "spot", "node_id": "a" }
+            ]
+        })
+    }
+
+    /// A named way to draw a dock wrong.
+    type Spoil = (&'static str, fn(&mut Value));
+
+    fn dock_check(overlay: &Value) -> CheckResult {
+        dock_shape(&Layout::read(overlay.as_object().unwrap()))
+    }
+
+    /// A dock drawn as ADR-094 asks passes; each way of drawing it wrong fails
+    /// and says why. A floor spot with no equipment is not a dock and is not
+    /// asked.
+    #[test]
+    fn a_port_of_an_equipment_stands_in_a_dock() {
+        assert_eq!(dock_check(&docked()).status, CheckStatus::Passed);
+
+        let spoiled: [Spoil; 6] = [
+            ("no-rotation", |o| {
+                o["nodes"][2]["constraints"] = json!(["dock"]);
+            }),
+            ("막다른 곳", |o| {
+                o["links"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(link("ac", "a", "c"));
+            }),
+            ("막다른 곳", |o| {
+                o["links"].as_array_mut().unwrap().remove(3);
+            }),
+            ("정밀", |o| {
+                o["links"][2]["drive"]["precise"] = json!(false);
+            }),
+            ("헤딩", |o| {
+                o["links"][3]["drive"]["orientation"] = json!(std::f64::consts::PI);
+            }),
+            ("헤딩", |o| {
+                o["links"][2]["drive"] = json!({ "precise": true });
+            }),
+        ];
+        for (why, spoil) in spoiled {
+            let mut overlay = docked();
+            spoil(&mut overlay);
+            let check = dock_check(&overlay);
+            assert_eq!(check.status, CheckStatus::Failed, "{why}");
+            let detail = check.detail.unwrap_or_default();
+            assert!(detail.contains("R-1 · R-2 @ c"), "{detail}");
+        }
+
+        // A map-fixed heading that keeps the robot facing back into the dock.
+        let mut global = docked();
+        global["links"][2]["drive"] = json!({ "orientation": std::f64::consts::PI, "orientation_type": "global", "precise": true });
+        global["links"][3]["drive"] = json!({ "orientation": std::f64::consts::PI, "orientation_type": "global", "precise": true });
+        assert_eq!(dock_check(&global).status, CheckStatus::Passed);
     }
 
     /// One box declared and one slotted AMR in the roster, so the handling check

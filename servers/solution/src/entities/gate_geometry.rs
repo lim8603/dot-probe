@@ -332,7 +332,8 @@ fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> Chec
 }
 
 /// A reverse pair (`a→b` · `b→a`) is a two-way lane and needs room for two of
-/// the widest robot to pass.
+/// the widest robot to pass. The way into and out of a dock is not a lane: one
+/// robot works the dock at a time. See ADR-094.
 ///
 /// The lane's width is the link card's `width` when someone measured it on either
 /// link, else the corridor the background's walls leave around the link, since
@@ -351,7 +352,9 @@ fn two_way_link_wide(
     let mut unknown = Vec::new();
     for (i, first) in segments.iter().enumerate() {
         for second in &segments[i + 1..] {
-            if !(first.link.from == second.link.to && first.link.to == second.link.from) {
+            if !(first.link.from == second.link.to && first.link.to == second.link.from)
+                || first.link.touches_dock
+            {
                 continue;
             }
             let pair = format!("{} ⇄ {}", first.link.id, second.link.id);
@@ -421,6 +424,11 @@ fn corridor_width(seg: &Seg<'_>, walls: &[[[f64; 2]; 2]]) -> Option<f64> {
 /// A steering robot needs `R · tan(θ/2)` of straight run on both sides of a
 /// bend of angle θ, and a link shorter than that cannot host the turn. Drives
 /// that turn in place have nothing to check; an undeclared drive is unknown.
+///
+/// A bend into or out of a dock is left out: the entry link sets the heading a
+/// robot docks with, and whether a model can drive it is judged by its
+/// kinematics against that heading, not by a radius along the links. See
+/// ADR-094.
 fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
     let undeclared: Vec<String> = robots
         .iter()
@@ -478,7 +486,10 @@ fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckR
         for arrive in ins {
             for leave in outs {
                 // Going straight back is a reversal, not a turn.
-                if arrive.link.from == leave.link.to {
+                if arrive.link.from == leave.link.to
+                    || arrive.link.touches_dock
+                    || leave.link.touches_dock
+                {
                     continue;
                 }
                 let (Some(u), Some(v)) = (arrive.dir(), leave.dir()) else {
@@ -581,6 +592,44 @@ mod tests {
 
     fn find<'a>(checks: &'a [CheckResult], key: &str) -> &'a CheckResult {
         checks.iter().find(|c| c.key == key).expect(key)
+    }
+
+    /// The way into and out of a dock is neither a passing lane nor a bend a
+    /// steering robot rounds: a 1 m wide pair into a dock, entered at a right
+    /// angle off the aisle, fails neither check, while the same pair between two
+    /// aisle nodes still does. See ADR-094.
+    #[test]
+    fn a_dock_is_no_lane_and_no_bend() {
+        let aisle_and_dock = |dock: bool| {
+            let mut contact = node("c", 10.0, 1.5);
+            if dock {
+                contact["constraints"] = json!(["dock", "no-rotation"]);
+            }
+            json!({
+                "nodes": [node("a", 0.0, 0.0), node("e", 10.0, 0.0), contact],
+                "links": [
+                    { "id": "ae", "from": "a", "to": "e", "width": 3.0 },
+                    { "id": "ea", "from": "e", "to": "a", "width": 3.0 },
+                    { "id": "in", "from": "e", "to": "c", "width": 1.0 },
+                    { "id": "out", "from": "c", "to": "e", "width": 1.0 }
+                ]
+            })
+        };
+        let robots = [robot("steer", 0.9, 1.0, Some(STEERING), Some(3.0))];
+        for (dock, expected) in [(true, CheckStatus::Passed), (false, CheckStatus::Failed)] {
+            let overlay = aisle_and_dock(dock);
+            let checks = run(&overlay, &robots, Some(&[]));
+            assert_eq!(
+                find(&checks, cat::TWO_WAY_LINK_WIDE).status,
+                expected,
+                "lane, dock {dock}"
+            );
+            assert_eq!(
+                find(&checks, cat::TURNING_RADIUS_FITS).status,
+                expected,
+                "bend, dock {dock}"
+            );
+        }
     }
 
     #[test]
