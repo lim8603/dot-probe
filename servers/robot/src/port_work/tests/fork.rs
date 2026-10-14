@@ -15,6 +15,7 @@ use super::{CONTACT, DOCK, SimLift, SimRobot, drawn_dock, port, seeded_bodies, s
 const SURFACE_MM: i32 = 1_200;
 const FORK: Fork = Fork {
     lowered_mm: 100,
+    raised_mm: 1_600,
     under_mm: 30,
     over_mm: 50,
     tolerance_mm: 4,
@@ -198,4 +199,12 @@ fn a_port_without_its_offset_or_too_low_for_the_fork_is_refused_before_anything_
     assert_eq!(start(&low), Err(OUT_OF_REACH.to_owned()));
     low.contact_offset.as_mut().unwrap().z_mm = 130;
     assert_eq!(start(&low), Ok(()), "comes in at the lift's down end-stop");
+    low.contact_offset.as_mut().unwrap().z_mm = 1_551;
+    assert_eq!(
+        start(&low),
+        Err(OUT_OF_REACH.to_owned()),
+        "cannot lift it over"
+    );
+    low.contact_offset.as_mut().unwrap().z_mm = 1_550;
+    assert_eq!(start(&low), Ok(()), "lifts it to the up end-stop");
 }

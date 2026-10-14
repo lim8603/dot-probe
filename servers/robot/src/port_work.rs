@@ -796,6 +796,8 @@ impl Default for DockingModel {
 pub struct Fork {
     /// The fork's top above the floor at the lift's down end-stop.
     pub lowered_mm: i32,
+    /// The same at its up end-stop.
+    pub raised_mm: i32,
     /// How far under the load surface a pick comes in and a drop sets down to.
     pub under_mm: i32,
     /// How far over the load surface a drop comes in and a pick lifts to.
@@ -818,6 +820,7 @@ impl From<&ForkSection> for Fork {
     fn from(section: &ForkSection) -> Self {
         Self {
             lowered_mm: section.lowered_mm,
+            raised_mm: section.raised_mm,
             under_mm: section.under_mm,
             over_mm: section.over_mm,
             tolerance_mm: section.tolerance_mm,
@@ -833,11 +836,11 @@ impl Fork {
     /// (`receive`) or a drop.
     ///
     /// # Errors
-    /// [`OUT_OF_REACH`] when either lies below the lift's down end-stop.
+    /// [`OUT_OF_REACH`] when either lies outside the lift's travel.
     fn heights(&self, surface_mm: i32, receive: bool) -> Result<(i32, i32), &'static str> {
         let under = surface_mm.saturating_sub(self.under_mm + self.lowered_mm);
         let over = surface_mm.saturating_add(self.over_mm - self.lowered_mm);
-        if under < 0 {
+        if under < 0 || over > self.raised_mm - self.lowered_mm {
             return Err(OUT_OF_REACH);
         }
         Ok(if receive {
@@ -852,9 +855,9 @@ impl Fork {
 /// Fleet did not send.
 pub const NO_OFFSET: &str = "equipment: the port's offset from its contact node is missing, so the fork has no height to work it at";
 /// Why a robot refuses a port whose load surface lies too low for its fork to come
-/// in under it.
+/// in under it, or too high to lift a payload over it.
 pub const OUT_OF_REACH: &str =
-    "equipment: the port's load surface lies below where this robot's fork can work it";
+    "equipment: the port's load surface lies outside where this robot's fork can work it";
 
 impl DockingModel {
     /// Whether this robot can work a port through `dock`, and its heading on the
@@ -1157,6 +1160,9 @@ pub struct Robot<'a> {
     pub pio: &'a mut PioHandle,
     /// The transfer device, if the robot has one.
     pub transfer: Option<&'a AttachmentEnds>,
+    /// The transfer device has a load sensor of its own. Without one, its load flag
+    /// says nothing, and a transfer is judged without it.
+    pub senses_load: bool,
     /// The charge contactor, if the robot has one to charge with.
     pub charge: Option<ChargeContactor>,
     /// Set by the fleet's cancel to stop the charge under way.
@@ -1196,6 +1202,7 @@ impl<'a> Robot<'a> {
             events: control.subscribe_events(),
             pio,
             transfer,
+            senses_load: false,
             charge: None,
             stop: None,
             dock_marker: None,
@@ -1279,7 +1286,7 @@ fn sense<'a>(
     Sensed {
         now_ms,
         pio: robot.pio.heard(),
-        own_load: transfer.map(|t| t.loaded),
+        own_load: transfer.filter(|_| robot.senses_load).map(|t| t.loaded),
         pose: robot.motion.borrow().pose,
         duty: *robot.duty.borrow(),
         completed,

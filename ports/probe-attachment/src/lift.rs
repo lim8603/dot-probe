@@ -25,6 +25,7 @@ pub enum LiftMotion {
 /// |------|---------|
 /// | `HEIGHT_FEEDBACK` | Reports a continuous height value |
 /// | `INTERMEDIATE_STOP` | Can stop at arbitrary heights (vs. end-stops only) |
+/// | `LOAD_DETECTION` | Senses a payload on the fork |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LiftCapability(u8);
 
@@ -33,6 +34,10 @@ impl LiftCapability {
     pub const HEIGHT_FEEDBACK: Self = Self(1 << 0);
     /// Can stop at intermediate heights, not just the end-stops.
     pub const INTERMEDIATE_STOP: Self = Self(1 << 1);
+    /// Senses a payload on the fork.
+    pub const LOAD_DETECTION: Self = Self(1 << 2);
+    /// What [`LiftPort::set_target`] needs.
+    pub const TARGETS: Self = Self(Self::HEIGHT_FEEDBACK.0 | Self::INTERMEDIATE_STOP.0);
 
     /// Empty capability set.
     #[must_use]
@@ -42,7 +47,7 @@ impl LiftCapability {
     /// Full capability set.
     #[must_use]
     pub const fn all() -> Self {
-        Self(Self::HEIGHT_FEEDBACK.0 | Self::INTERMEDIATE_STOP.0)
+        Self(Self::HEIGHT_FEEDBACK.0 | Self::INTERMEDIATE_STOP.0 | Self::LOAD_DETECTION.0)
     }
     /// Returns `true` if `self` contains all flags in `other`.
     #[must_use]
@@ -88,8 +93,9 @@ pub trait LiftPort: AttachmentPort {
 
     /// Moves the lift to `height_m` above its down end-stop and holds it there.
     ///
-    /// Only a lift with both [`HEIGHT_FEEDBACK`](LiftCapability::HEIGHT_FEEDBACK)
-    /// and [`INTERMEDIATE_STOP`](LiftCapability::INTERMEDIATE_STOP) can: one that
+    /// Only a lift with [`TARGETS`](LiftCapability::TARGETS), both
+    /// [`HEIGHT_FEEDBACK`](LiftCapability::HEIGHT_FEEDBACK) and
+    /// [`INTERMEDIATE_STOP`](LiftCapability::INTERMEDIATE_STOP), can: one that
     /// stops at its end-stops alone, or cannot say where it is, never knows it
     /// arrived.
     ///
@@ -110,6 +116,12 @@ pub trait LiftPort: AttachmentPort {
     /// Current height in meters, when [`HEIGHT_FEEDBACK`](LiftCapability::HEIGHT_FEEDBACK)
     /// is supported; otherwise `None`.
     fn height(&self) -> Option<f64>;
+
+    /// `true` when a payload is sensed on the fork. Always `false` without
+    /// [`LOAD_DETECTION`](LiftCapability::LOAD_DETECTION).
+    fn is_loaded(&self) -> bool {
+        false
+    }
 }
 
 /// Test stub for [`LiftPort`].
@@ -218,7 +230,7 @@ impl LiftPort for StubLift {
         Ok(())
     }
     fn set_target(&mut self, height_m: f64) -> Result<(), AttachmentError> {
-        if !self.capabilities.contains(LiftCapability::all()) {
+        if !self.capabilities.contains(LiftCapability::TARGETS) {
             return Err(AttachmentError::Unsupported);
         }
         self.target = Some(height_m);
@@ -248,7 +260,8 @@ mod tests {
     fn capability_ops() {
         let caps = LiftCapability::HEIGHT_FEEDBACK | LiftCapability::INTERMEDIATE_STOP;
         assert!(caps.contains(LiftCapability::HEIGHT_FEEDBACK));
-        assert_eq!(caps, LiftCapability::all());
+        assert_eq!(caps, LiftCapability::TARGETS);
+        assert_eq!(caps | LiftCapability::LOAD_DETECTION, LiftCapability::all());
         assert!(!LiftCapability::empty().contains(LiftCapability::HEIGHT_FEEDBACK));
     }
 

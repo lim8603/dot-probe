@@ -26,7 +26,7 @@ use probe_device_pio_virtual::{PioResponder, PioResponse};
 use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
 use probe_handshake::Scenario;
 
-use crate::factory::TransferPeer;
+use crate::factory::{PortSide, TransferPeer};
 
 /// What the responder answers with no port set up.
 const NO_PORT: PioResponse = PioResponse {
@@ -44,6 +44,9 @@ struct Station {
     fresh: bool,
     /// The port the robot faces.
     facing: Option<Facing>,
+    /// Its load surface above the floor at its contact node, in mm, when the step
+    /// gave it.
+    surface_mm: Option<i32>,
 }
 
 /// Sets up the ports a simulated robot works at. See the module documentation.
@@ -83,11 +86,19 @@ impl SimulatedEquipment {
         }
     }
 
-    /// Where the robot's virtual conveyor moves its payload: the port it faces.
+    /// Where the robot's virtual transfer device moves its payload: the port it
+    /// faces.
     #[must_use]
     pub fn transfer_peer(&self) -> TransferPeer {
         let station = Arc::clone(&self.station);
-        Box::new(move || lock(&station).facing.as_ref().and_then(Facing::material))
+        Box::new(move || {
+            let station = lock(&station);
+            let material = station.facing.as_ref().and_then(Facing::material)?;
+            Some(PortSide {
+                material,
+                surface_mm: station.surface_mm,
+            })
+        })
     }
 
     /// Puts the robot in front of the port of `step`, behaving as the equipment's
@@ -130,6 +141,7 @@ impl SimulatedEquipment {
         station.pio = Some(pio);
         station.fresh = true;
         station.facing = Some(facing);
+        station.surface_mm = step.contact_offset.map(|offset| offset.z_mm);
         Ok(())
     }
 }

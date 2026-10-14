@@ -155,11 +155,17 @@ pub async fn assemble(
 ///
 /// # Errors
 /// A model whose transfer sides, dock tolerance, kinematics, leg tuning or fork do
-/// not parse, or one with a fork and no lift to move it.
+/// not parse, or one with a fork and no lift to move it that senses its payload: a
+/// transfer ends on the robot's own load sensor.
 pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::error::Error>> {
     let fork = config.fork()?;
-    if fork.is_some() && !config.attachment.as_ref().is_some_and(factory::lifts) {
-        return Err("[fork] needs a lift as the model's [attachment]".into());
+    if fork.is_some()
+        && !config
+            .attachment
+            .as_ref()
+            .is_some_and(|att| factory::lifts(att) && factory::senses_load(att))
+    {
+        return Err("[fork] needs a lift with a load sensor as the model's [attachment]".into());
     }
     Ok(DockingModel {
         sides: config.transfer_sides()?,
@@ -263,7 +269,8 @@ pub fn attach_attachment(
     let Some(att) = &config.attachment else {
         return Ok(());
     };
-    let runtime = factory::build_attachment(att, transfer_peer)?;
+    let lowered = config.fork.as_ref().map(|fork| fork.lowered_mm);
+    let runtime = factory::build_attachment(att, transfer_peer, lowered)?;
     process.attach_attachment_runtime(
         runtime,
         Box::new(PermissiveInterlock),

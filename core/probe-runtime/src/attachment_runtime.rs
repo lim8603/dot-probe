@@ -181,6 +181,7 @@ impl<L: LiftPort + Send> DirectActuator for LiftActuator<L> {
         AttachmentSnapshot {
             lift_up_complete: self.lift.is_up_complete(),
             lift_down_complete: self.lift.is_down_complete(),
+            loaded: self.lift.is_loaded(),
             lift_height_mm: self.lift.height().and_then(height_mm),
             ..AttachmentSnapshot::default()
         }

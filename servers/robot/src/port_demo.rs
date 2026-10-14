@@ -86,7 +86,9 @@ impl PortDemo {
     }
 
     /// Starts the robot up, runs the handshake to its end and returns how it ended,
-    /// in one line.
+    /// in one line: the robot's load sensor, the port's material, the lift's height
+    /// and where the robot stands. `senses_load` says the transfer device has a load
+    /// sensor.
     ///
     /// # Errors
     /// The robot did not start up, or the step cannot run.
@@ -94,6 +96,7 @@ impl PortDemo {
         mut self,
         process: &RobotProcess,
         model: &DockingModel,
+        senses_load: bool,
     ) -> Result<String, String> {
         process
             .send_command(ControlCommand::Initialize)
@@ -109,16 +112,21 @@ impl PortDemo {
             .first()
             .map(probe_runtime::AttachmentRuntimeHandle::ends);
         let at = process.async_handle.motion_rx.borrow().pose;
-        let robot = Robot::of(&process.async_handle, &mut self.pio, transfer.as_ref());
+        let mut robot = Robot::of(&process.async_handle, &mut self.pio, transfer.as_ref());
+        robot.senses_load = senses_load;
         let place = Place::Dock(demo_dock(at, model));
         let ended = port_work::run(robot, &self.step, &place, model).await?;
-        let loaded = process
+        let snapshot = process
             .attachment_handles()
             .first()
-            .map(|t| t.snapshot().loaded);
+            .map(probe_runtime::AttachmentRuntimeHandle::snapshot);
+        let loaded = snapshot.map(|s| s.loaded).filter(|_| senses_load);
+        let lift_mm = snapshot.and_then(|s| s.lift_height_mm);
+        let port_loaded = (self.equipment.transfer_peer())()
+            .map(|side| side.material.load(std::sync::atomic::Ordering::Acquire));
         let pose = process.async_handle.motion_rx.borrow().pose;
         let at = format!(
-            "loaded={loaded:?} pose=({:.2}, {:.2}, {:.2})",
+            "loaded={loaded:?} port_loaded={port_loaded:?} lift_mm={lift_mm:?} pose=({:.2}, {:.2}, {:.2})",
             pose.x, pose.y, pose.theta
         );
         Ok(match ended.map(|e| e.result) {

@@ -103,10 +103,19 @@ fn float_param(
         .unwrap_or(default)
 }
 
-/// Where a virtual transfer device moves its payload: the material flag of the
-/// equipment the robot faces, if any.
-pub type TransferPeer =
-    Box<dyn Fn() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> + Send + Sync>;
+/// Where a virtual transfer device moves its payload: the port the robot faces,
+/// if any.
+pub type TransferPeer = Box<dyn Fn() -> Option<PortSide> + Send + Sync>;
+
+/// The port a simulated robot faces, as its virtual transfer device sees it.
+#[derive(Debug, Clone)]
+pub struct PortSide {
+    /// The port's material flag.
+    pub material: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Its load surface above the floor at its contact node, in mm, when the step
+    /// gave it.
+    pub surface_mm: Option<i32>,
+}
 
 /// What a simulated robot sets up from a task's step before its handshake: the
 /// equipment at the step's port.
@@ -464,10 +473,19 @@ fn pio_media(section: &DeviceSection) -> Result<PioCapability, FactoryError> {
 }
 
 /// Whether the transfer device `section` names has a load sensor of its own,
-/// which tells the fleet whether the robot carries a payload.
+/// which tells the fleet whether the robot carries a payload: a virtual conveyor
+/// always, a virtual lift when it says `load_sensor = true`.
 #[must_use]
 pub fn senses_load(section: &AttachmentSection) -> bool {
-    section.kind == "virtual_conveyor"
+    match section.kind.as_str() {
+        "virtual_conveyor" => true,
+        "virtual_lift" => section
+            .params
+            .get("load_sensor")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false),
+        _ => false,
+    }
 }
 
 /// Whether the transfer device `section` names is a lift that goes to a height and
@@ -724,32 +742,62 @@ fn switch_position(section: &DeviceSection) -> Result<probe_device::SwitchPositi
 // ── AttachmentFactory ────────────────────────────────────────────────────
 
 /// Builds a Direct-Control attachment sub-runtime from an attachment section.
+/// `transfer_peer` is where a virtual device moves its payload. A virtual lift with
+/// a load sensor carries one as a fork; it moves it to and from a port only for a
+/// model whose fork's top stands `fork_lowered_mm` above the floor at its down
+/// end-stop, which places the port's load surface on the lift.
 ///
 /// # Errors
 /// [`FactoryError`] if the selector is unknown or its feature is disabled.
 pub fn build_attachment(
     section: &AttachmentSection,
     transfer_peer: Option<TransferPeer>,
+    fork_lowered_mm: Option<i32>,
 ) -> Result<AttachmentRuntime, FactoryError> {
     #[cfg(not(feature = "virtual"))]
-    drop(transfer_peer);
+    drop((transfer_peer, fork_lowered_mm));
+    #[cfg(feature = "virtual")]
+    let invalid = |key, expected| FactoryError::InvalidParam {
+        device: section.id.clone(),
+        key,
+        expected,
+    };
+    #[cfg(feature = "virtual")]
+    let loaded = match section.params.get("loaded") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| invalid("loaded", "true or false"))?,
+    };
     match section.kind.as_str() {
         #[cfg(feature = "virtual")]
         "virtual_lift" => {
             let rate = float_param(&section.params, "rate_m_s", 0.1);
             let up = float_param(&section.params, "up_limit_m", 1.0);
-            Ok(AttachmentRuntime::lift(
-                section.id.clone(),
-                probe_attachment_lift_virtual::VirtualLift::new(section.id.clone(), rate, up),
-            ))
+            let mut lift =
+                probe_attachment_lift_virtual::VirtualLift::new(section.id.clone(), rate, up);
+            if senses_load(section) {
+                let carried = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(loaded));
+                lift = lift.with_payload(
+                    carried,
+                    match transfer_peer {
+                        Some(peer) => Box::new(move || {
+                            peer().map(|side| {
+                                let surface = side
+                                    .surface_mm
+                                    .zip(fork_lowered_mm)
+                                    .map(|(mm, lowered)| f64::from(mm - lowered) / 1000.0);
+                                (side.material, surface)
+                            })
+                        }),
+                        None => Box::new(|| None),
+                    },
+                );
+            }
+            Ok(AttachmentRuntime::lift(section.id.clone(), lift))
         }
         #[cfg(feature = "virtual")]
         "virtual_conveyor" => {
-            let invalid = |key, expected| FactoryError::InvalidParam {
-                device: section.id.clone(),
-                key,
-                expected,
-            };
             let transfer_ms = match section.params.get("transfer_ms") {
                 None => 2_000,
                 Some(value) => value
@@ -760,19 +808,16 @@ pub fn build_attachment(
                         invalid("transfer_ms", "a whole number of ms from 1 to 600000")
                     })?,
             };
-            let loaded = match section.params.get("loaded") {
-                None => false,
-                Some(value) => value
-                    .as_bool()
-                    .ok_or_else(|| invalid("loaded", "true or false"))?,
-            };
             Ok(AttachmentRuntime::conveyor(
                 section.id.clone(),
                 probe_attachment_conveyor_virtual::VirtualConveyor::new(
                     section.id.clone(),
                     transfer_ms,
                     std::sync::Arc::new(std::sync::atomic::AtomicBool::new(loaded)),
-                    transfer_peer.unwrap_or_else(|| Box::new(|| None)),
+                    match transfer_peer {
+                        Some(peer) => Box::new(move || peer().map(|side| side.material)),
+                        None => Box::new(|| None),
+                    },
                 ),
             ))
         }
@@ -948,7 +993,7 @@ situations = ["forward"]
             vec![DeviceRole::Bms]
         );
         let att = cfg.attachment.expect("attachment section present");
-        let rt = build_attachment(&att, None).unwrap();
+        let rt = build_attachment(&att, None, None).unwrap();
         assert_eq!(rt.attachment_type(), probe_attachment::AttachmentType::Lift);
     }
 

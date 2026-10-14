@@ -321,6 +321,7 @@ pub struct TransferSideSection {
 /// ```toml
 /// [fork]
 /// lowered_mm = 80        # the fork's top above the floor at the lift's down end-stop
+/// raised_mm = 1580       # and at its up end-stop
 /// under_mm = 30
 /// over_mm = 50
 /// tolerance_mm = 4       # a height this close counts as reached
@@ -334,6 +335,7 @@ pub struct TransferSideSection {
 #[serde(deny_unknown_fields)]
 pub struct ForkSection {
     pub lowered_mm: i32,
+    pub raised_mm: i32,
     pub under_mm: i32,
     pub over_mm: i32,
     pub tolerance_mm: i32,
@@ -801,7 +803,8 @@ impl ModelConfig {
     /// The model's `[fork]`, or `None` without one.
     ///
     /// # Errors
-    /// [`ConfigError::Fork`] for a negative height or margin, a tolerance that is
+    /// [`ConfigError::Fork`] for a negative height or margin, a raised height not
+    /// above the lowered one, a tolerance that is
     /// not positive, or a wait that is not a positive number of seconds up to an
     /// hour.
     pub fn fork(&self) -> Result<Option<ForkSection>, ConfigError> {
@@ -810,6 +813,9 @@ impl ModelConfig {
         };
         if fork.lowered_mm < 0 {
             return Err(ConfigError::Fork("lowered_mm must be at least 0"));
+        }
+        if fork.raised_mm <= fork.lowered_mm {
+            return Err(ConfigError::Fork("raised_mm must be above lowered_mm"));
         }
         if fork.under_mm < 0 || fork.over_mm < 0 {
             return Err(ConfigError::Fork("under_mm and over_mm must be at least 0"));
@@ -1357,12 +1363,12 @@ name = \"r\"
             .fork()
         };
         assert_eq!(model("").unwrap(), None);
-        let fork =
-            "[fork]\nlowered_mm = 80\nunder_mm = 30\nover_mm = 50\ntolerance_mm = 4\nwait_s = 30\n";
+        let fork = "[fork]\nlowered_mm = 80\nraised_mm = 1580\nunder_mm = 30\nover_mm = 50\ntolerance_mm = 4\nwait_s = 30\n";
         assert_eq!(
             model(fork).unwrap(),
             Some(ForkSection {
                 lowered_mm: 80,
+                raised_mm: 1580,
                 under_mm: 30,
                 over_mm: 50,
                 tolerance_mm: 4,
@@ -1379,6 +1385,7 @@ name = \"r\"
         );
         for bad in [
             fork.replace("lowered_mm = 80", "lowered_mm = -1"),
+            fork.replace("raised_mm = 1580", "raised_mm = 80"),
             fork.replace("under_mm = 30", "under_mm = -1"),
             fork.replace("over_mm = 50", "over_mm = -1"),
             fork.replace("tolerance_mm = 4", "tolerance_mm = 0"),

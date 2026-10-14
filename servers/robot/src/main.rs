@@ -293,7 +293,11 @@ async fn port_demo_run(
     assembly::attach_devices(&mut process, config)?;
     let port_demo = probe_robot_server::port_demo::PortDemo::set_up(&mut process, step, equipment)?;
     assembly::attach_attachment(&mut process, config, Some(port_demo.transfer_peer()))?;
-    let ended = port_demo.run(&process, &docking).await;
+    let senses_load = config
+        .attachment
+        .as_ref()
+        .is_some_and(probe_robot_server::factory::senses_load);
+    let ended = port_demo.run(&process, &docking, senses_load).await;
     process.shutdown().await?;
     tracing::info!("port work: {}", ended?);
     Ok(())
