@@ -206,6 +206,15 @@ pub(crate) enum ResetPhase {
     Requested,
 }
 
+/// Who holds the robot still on its path. Each lets go of its own hold only.
+#[derive(Debug, Clone, Copy, Default)]
+struct Holds {
+    /// The fleet, for traffic.
+    fleet: bool,
+    /// The robot's own work at equipment.
+    work: bool,
+}
+
 /// Robot runtime, the aggregate root of the robot domain.
 ///
 /// The same runtime drives simulated and real robots. It advances via
@@ -244,8 +253,8 @@ pub struct RobotRuntime {
     pub(crate) fields: Option<FieldSetSelector>,
     /// The stage of work at equipment the handshake last reported.
     work_stage: Option<WorkStage>,
-    /// The fleet holds the robot still for traffic.
-    held: bool,
+    /// Who holds the robot still on its path.
+    holds: Holds,
     /// The field set the scanner last confirmed and its breached warning fields, as the
     /// control loop passed them in.
     pub(crate) field_report: (Option<u8>, u16),
@@ -327,7 +336,7 @@ impl RobotRuntime {
             battery_from_device: config.battery_from_device,
             fields: config.field_sets.map(FieldSetSelector::new),
             work_stage: None,
-            held: false,
+            holds: Holds::default(),
             field_report: (None, 0),
             brake_released: None,
             brake_release_wanted: false,
@@ -539,13 +548,27 @@ impl RobotRuntime {
     /// the operating switch off automatic; one given a path while held takes it
     /// and waits.
     pub fn set_held(&mut self, held: bool) {
-        self.held = held;
+        self.holds.fleet = held;
     }
 
     /// Whether the fleet holds the robot still.
     #[must_use]
     pub fn is_held(&self) -> bool {
-        self.held
+        self.holds.fleet
+    }
+
+    /// The robot's work at equipment holds it still on its path, or lets it go on,
+    /// as [`set_held`](Self::set_held) does for the fleet. The two are kept apart
+    /// so neither lets go of the other's hold. Like the stage of work, it goes
+    /// whenever a path ends, is cancelled or stopped.
+    pub fn set_work_held(&mut self, held: bool) {
+        self.holds.work = held;
+    }
+
+    /// Whether the robot's work at equipment holds it still.
+    #[must_use]
+    pub fn is_work_held(&self) -> bool {
+        self.holds.work
     }
 
     /// The stage that picks the field set now. A docking stage counts only while
@@ -699,6 +722,7 @@ impl RobotRuntime {
         self.shaper.stop();
         self.path_follower.clear();
         self.work_stage = None;
+        self.holds.work = false;
         let _task_id = self.current_task_id.take();
         // A stop is not a run state. The fault axis carries it and the run axis drops
         // to idle; neither fact hides the other.
@@ -792,6 +816,7 @@ impl RobotRuntime {
     pub fn cancel_task(&mut self) {
         self.path_follower.clear();
         self.work_stage = None;
+        self.holds.work = false;
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
         self.current_task_id = None;
@@ -959,13 +984,15 @@ impl RobotRuntime {
             RobotRunState::Navigating => {
                 if self.step_path() {
                     // The path ended: completed, or dropped at a leg it cannot drive.
-                } else if let Some(mode) = pause_hold
-                    .or((!self.mode.is_automatic() || self.held).then_some(StopMode::Decelerate))
+                } else if let Some(mode) = pause_hold.or((!self.mode.is_automatic()
+                    || self.holds.fleet
+                    || self.holds.work)
+                    .then_some(StopMode::Decelerate))
                 {
                     // Paused, a person turned the operating switch off automatic, or
-                    // the fleet holds the robot for traffic: stand still on the path,
-                    // task kept, and go on once the pause clears, the switch is back
-                    // on automatic and the fleet lets it go.
+                    // the fleet or the robot's own work holds it: stand still on the
+                    // path, task kept, and go on once the pause clears, the switch is
+                    // back on automatic and every hold lets it go.
                     match mode {
                         StopMode::Immediate => self.halt(),
                         StopMode::Decelerate => {
@@ -1047,6 +1074,7 @@ impl RobotRuntime {
             self.pending_events.push(event);
         }
         self.work_stage = None;
+        self.holds.work = false;
         let _ = self.transition(RobotRunState::Idle);
         true
     }
@@ -2352,6 +2380,38 @@ mod tests {
         drive(&mut rt, &ActiveAlarms::NONE, 4_000);
         assert!(rt.x() > held_at, "goes on");
         assert!(!rt.is_held());
+    }
+
+    #[test]
+    fn the_works_hold_and_the_fleets_let_go_only_of_their_own() {
+        let (mut rt, task_id) = navigating();
+        drive(&mut rt, &ActiveAlarms::NONE, 2_000);
+
+        rt.set_work_held(true);
+        rt.set_held(true);
+        drive(&mut rt, &ActiveAlarms::NONE, 3_000);
+        assert!(rt.current_velocity().speed() < 1e-9, "stands still");
+        let held_at = rt.x();
+
+        rt.set_held(false);
+        drive(&mut rt, &ActiveAlarms::NONE, 1_000);
+        assert!(
+            (rt.x() - held_at).abs() < 1e-9,
+            "the fleet letting go leaves the work's hold"
+        );
+        assert_eq!(rt.current_task(), Some(task_id), "the task is kept");
+
+        rt.set_work_held(false);
+        drive(&mut rt, &ActiveAlarms::NONE, 4_000);
+        assert!(rt.x() > held_at, "goes on");
+    }
+
+    #[test]
+    fn the_works_hold_goes_with_the_path() {
+        let (mut rt, _) = navigating();
+        rt.set_work_held(true);
+        rt.cancel_task();
+        assert!(!rt.is_work_held(), "a cancelled path takes it along");
     }
 
     #[test]
