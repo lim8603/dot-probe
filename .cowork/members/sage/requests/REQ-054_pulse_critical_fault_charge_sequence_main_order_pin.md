@@ -9,3 +9,5 @@
 | 기준점 | develop merge `6622e786`(메인 #277 — `29aca2d7` · `26af806d` 위에 `bc35220a` merge) · `dd56cb14`(`8f4949c8` merge) |
 | 알려진 한계 | 관제 쪽 짝은 아직 없다(메인 몫 · 이 요청의 범위 밖): 관제가 `charge_stopped` 를 읽기 · 끌려감 전용 `HandshakeCause` 와 알람(지금 = `PoseTolerance`) · 컨택터 없는 로봇을 관제가 미리 거르기 · ADR-085 「#276 보강」 문서. conduit 모의 로봇은 여전히 충전을 거절한다(`port_work.rs` 가드 한 줄). 부팅 자가 검증 단계 없음 = TASK-206. order-sim 예약 · 콘솔 작업양식 탭의 로봇 지정 칸 없음(소비자 없음 · TASK-205 §S2). 메인 게이트 = Windows gates.py · 로봇 서버 기능 끔 clippy · 워크스페이스 · vitest + RT PC 리눅스(DB 포함) |
 | 재현 테스트 | 순서 · 경합이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `core/probe-handshake/src/tests/charge.rs` · `servers/robot/src/port_work/tests/charge.rs` · `servers/robot/tests/fleet_port_work.rs` · `core/probe-robot` 런타임 시험 · `servers/fleet/src/fleet_core.rs` 의 `pinned_steps_order` · `steps_order` · `laden_core` |
+
+> **ADR-094 포인터 (주 세션 #301 · ADR-089 대체 · 판정은 다시 열지 않음 — Master)**: 처리 끝 — 영향은 해당 보고서의 ADR-094 포인터로 갈음.

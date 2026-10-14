@@ -9,3 +9,5 @@
 | 기준점 | `bff47c74`(develop 에 merge 한 결과) — 범위 커밋은 `a34cd23c` 까지 |
 | 알려진 한계 | 도킹은 일반 경로 추종(도착 0.15 m · 0.1 rad · 후진 없음 → 차동은 설비 안에서 돈다) — 정밀 주행(D7) 전 · 도킹 자세 = 포트 자세 그대로 · 실행기의 `Outputs.action` 으로 안전 필드 세트를 고르지 않음 · 단일 로봇 시연은 처음부터 포트를 마주한다(세계 기하 없음) · 여러 로봇이 한 프로세스에서 한 포트를 다투는 실제 상황은 세계 단위 시험만 · IR 포트의 실제 프로세스 경로는 미시험(시험은 RF). `error:4` 는 실제 프로세스에서 5 단계 실패로 보고된다(4 단계가 3 단계와 같은 설비 신호를 기다려 PIO 한 주기 지연 — 이재 전 · 짐 = 설비라 N4 처분은 같음 · 시험은 4 · 5 를 다 받음). Pulse 게이트 = 워크스페이스 clippy `-D warnings` · 로봇 서버 clippy(기능 끔) · `probe-robot-server` · `probe-runtime` 201 · `probe-handshake` 36 · rustdoc. merge 결과의 게이트 = 메인 #265(세션 로그). DB 스위트 · e2e 미실행 |
 | 재현 테스트 | 순서 · 경합이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `probe-device-pio-virtual` `world/tests.rs` · `servers/robot/src/port_work/tests.rs` · `servers/robot/tests/port_demo.rs` |
+
+> **ADR-094 포인터 (주 세션 #301 · ADR-089 대체 · 판정은 다시 열지 않음 — Master)**: 처리 끝 — 영향은 해당 보고서의 ADR-094 포인터로 갈음.

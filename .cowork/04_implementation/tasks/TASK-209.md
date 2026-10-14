@@ -1,5 +1,7 @@
 # TASK-209 — 알람 해제 조건 정비 (ADR-079 Amendment 10 처리)
 
+> **ADR-094 (#301)**: `fleet_port_pose_missing` 은 **ADR-094 로 걷힌다**(#301 · TASK-221 S3) — 도크 기하는 승격 검사가 막는다.
+
 | 항목 | 값 |
 |---|---|
 | 상태 | **In Progress (#293) — S1 – S5 Done · 남음 S6** |
