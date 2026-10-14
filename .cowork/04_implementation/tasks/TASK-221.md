@@ -41,11 +41,11 @@ ADR-094 대로 도킹을 경로망 위의 주행 하나로 정리한다 — 접�
   20 cm + 노드별 덮어쓰기 · Master #300) · 해시 시험.
 - **S2 계약 조각 2 — `EquipmentStep`** — `dock_pose` 선택 칸으로(S7 에서 지움) · conduit 거절 걷기 · 접점 기준 오프셋 · 접점 정지
   허용 오차 · `protocol.rs` Dock · Undock · `Branch` 설명 · `plan.rs` 문서(`DriveTo::ContactNode` 이름 = Pulse 와 맞춤) · 알람 카탈로그에
-  「접점에서 포크 높이 미도달」 코드(ADR-094 D5 런타임 최후 방어 · 발행 = Pulse).
+  「접점에서 포크 높이 미도달」 코드(ADR-094 D5 런타임 최후 방어 · 발행 = Pulse) · 받을 때 거절 사유 「진입 / 반대 링크 없음」 · 「진입 링크를 달릴 수 없음」(D8 · 옛 `CANNOT_DOCK` 대신).
 - **S3 관제** — 접점으로 가는 이동에 작업 정보 싣기(`pending_task_spec` · 충전 `charge_nav_spec`) · 자세 가드 걷기(`Unworkable::Pose` ·
   `fleet_port_pose_missing` · `undockable*` · `judge_undockable` · `contact_node_dock` 대체값 · 로캘 셋) · 대피 이동 후보에서 접점 빼기 ·
   포트 없이 접점을 직접 지목한 이동 막기 · 배정 전 진입 링크 자세 × 기구학(능력 칸은 Pulse 출생 신고와 맞춤).
-- **S4 승격 검사** — 신설(ADR-094 D9) · 오판 셋 고침 · 면제 · 신설 시험.
+- **S4 승격 검사** — 신설(ADR-094 D9 · 반대 링크 필수 · 진입 도착 헤딩 = 반대 출발 헤딩) · 오판 셋 고침 · 면제 · 신설 시험.
 - **S5 Solution 오프셋 · 편집기** — 접점 기준 오프셋 새 키 · 마이그레이션(그때 다음 번호 · 지금 0103) · openapi · `gen:api` · 편집기
   (「바라보는 방향」 걷기 · 링크 카드 자세 · 회전 · 정밀 · 노드 상수 · 지도 표시 · 포트 지정 때 노드 상수 함께) · 로캘 세 언어.
 - **S6 시드 · e2e** — demo IR WH 도크를 링에서 떼어 냄(도크 안 접점 · 진입 · 반대 링크) · `seed-protocol-port.ps1` · `DEMO_PATROL` ·
