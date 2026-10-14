@@ -412,10 +412,15 @@ if ($Conduit) {
     # the shared client.crt names no robot and is refused. Each robot keeps its
     # lifetime counters in its own folder under robot-sim-data.
     # Generated TOML is UTF-8 without a byte order mark, and every path a basic
-    # string with its backslashes and quotes escaped: a checkout under a non-ASCII
-    # folder or one with an apostrophe must name the same files.
+    # string with its backslashes, quotes and control characters escaped: a
+    # checkout under a non-ASCII folder, one with an apostrophe or one holding
+    # DEL (a Windows folder name may, a TOML string may not) must name the same files.
     $utf8 = New-Object System.Text.UTF8Encoding $false
-    function TomlString([string]$s) { '"' + ($s -replace '\\', '\\' -replace '"', '\"') + '"' }
+    function TomlString([string]$s) {
+        $body = $s -replace '\\', '\\' -replace '"', '\"'
+        $body = [regex]::Replace($body, '[\x00-\x1F\x7F]', { param($m) '\u{0:X4}' -f [int][char]$m.Value })
+        '"' + $body + '"'
+    }
     $model = Join-Path $repo "deploy\robot-sim\dev-amr.toml"
     if ($RobotEquipment) {
         # The equipment's behaviour is the PIO module's `scenario` in the model.
