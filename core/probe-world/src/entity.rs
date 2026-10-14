@@ -172,11 +172,17 @@ pub struct Port {
     /// the editor flags, not a value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comm_id: Option<String>,
-    /// Where this port sits on its equipment, from the equipment's origin in mm
-    /// (ADR-066). A fact of the unit, so it follows the unit into every layout;
-    /// absent = never measured. See [`PortOffset`] for how it lands on the site.
+    /// Retired: where this port sits from its equipment's origin, which read the
+    /// contact node as the node in front of the equipment. Kept only for the
+    /// docking goal robots use until they read the dock from the layout. See
+    /// [`contact_offset`](Self::contact_offset) and ADR-094.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<PortOffset>,
+    /// Where this port sits from its contact node (ADR-094). A fact of the unit
+    /// and its dock, so it follows the unit into every layout; absent = never
+    /// measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_offset: Option<ContactOffset>,
     /// Workspace polygon around the port (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Polygon>,
@@ -187,8 +193,24 @@ pub struct Port {
     pub enabled: bool,
 }
 
-/// Where a port sits on its equipment, measured from the equipment's own
-/// origin (ADR-066).
+/// Where a port sits from its contact node, in millimetres (ADR-094).
+///
+/// `x` runs into the dock along the entry link's arrival direction, `y` to its
+/// left, and `z` up from the floor at the contact node to the port's load
+/// surface: the height a robot lifts to. The levels of a rack share a contact
+/// node and differ in `z`. Measured against the dock, not the map, so it holds
+/// wherever the unit is placed, and no placement turns it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ContactOffset {
+    pub x: i32,
+    pub y: i32,
+    /// Height of the load surface above the contact node's floor. `0` is the
+    /// floor, not "unknown".
+    pub z: i32,
+}
+
+/// Retired: where a port sits on its equipment, measured from the equipment's
+/// own origin (ADR-066), which ADR-094 replaced with [`ContactOffset`].
 ///
 /// `x` and `y` are measured with the equipment standing at 0 rad, so they read
 /// straight off a drawing of it; a placement at another angle turns them with
@@ -645,6 +667,11 @@ mod tests {
                 [4.0, 6.0],
             ])),
             enabled: true,
+            contact_offset: Some(ContactOffset {
+                x: 0,
+                y: -40,
+                z: 1250,
+            }),
         };
         let json = serde_json::to_string(&port).unwrap();
         let parsed: Port = serde_json::from_str(&json).unwrap();
@@ -655,6 +682,7 @@ mod tests {
         assert_eq!(parsed.equip_id.as_deref(), Some("E-RACK-1"));
         assert_eq!(parsed.comm_id.as_deref(), Some("STK02-A"));
         assert_eq!(parsed.offset.map(|o| (o.x, o.z)), Some((250, 1200)));
+        assert_eq!(parsed.contact_offset.map(|o| (o.y, o.z)), Some((-40, 1250)));
         assert!(parsed.workspace.is_some());
     }
 

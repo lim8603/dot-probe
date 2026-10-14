@@ -367,6 +367,22 @@ export interface components {
             /** Format: uuid */
             sim_robot_sw_instance_id?: string | null;
         };
+        /**
+         * @description Where a port sits from its contact node, in mm — the same shape the World IR
+         *     carries (`probe_world::ContactOffset`).
+         */
+        ContactOffset: {
+            /** Format: int32 */
+            x: number;
+            /** Format: int32 */
+            y: number;
+            /**
+             * Format: int32
+             * @description Height of the load surface above the contact node's floor. `0` is the
+             *     floor, not "unknown".
+             */
+            z: number;
+        };
         /** @description Operation the screen sends. */
         ControlRequest: {
             /** @description `Start`, `Stop` or `Restart`. */
@@ -585,6 +601,7 @@ export interface components {
              *     port, so it lives here and follows the unit into every layout.
              */
             comm_id?: string | null;
+            contact_offset?: null | components["schemas"]["ContactOffset"];
             direct_comm?: null | components["schemas"]["PortProtocol"];
             /**
              * @description Which way payloads move through this port — `In` · `Out` · `Both`

@@ -731,8 +731,8 @@
       "Out": "Outbound",
       "Both": "Both ways"
     },
-    "offset": "Offset",
-    "offsetHint": "From the equipment's own origin to this port — all three axes make it a measurement",
+    "offset": "Contact offset",
+    "offsetHint": "From the contact node to this port — X into the dock, Y to its left, Z from the contact node's floor to the load surface. All three axes make it a measurement",
     "offsetAxis": {
       "x": "X",
       "y": "Y",
@@ -1776,9 +1776,28 @@
       "constraints": "Constraints",
       "servicePoint": "Service · wait spot",
       "servicePointHint": "Where an idle robot stands and where a software update parks it — the promotion gate counts it as a wait node",
+      "arrivalRadius": "Arrival radius",
+      "arrivalRadiusDefault": "Default {{value}} m",
+      "arrivalRadiusHint": "How near a robot must come to count as at this node. Empty uses the layout default.",
+      "attitude": "Attitude",
+      "attitudeOption": {
+        "forward": "Forward",
+        "backward": "Backward",
+        "left": "Sideways left",
+        "right": "Sideways right",
+        "angle": "Angle to travel",
+        "global": "Fixed map heading"
+      },
+      "attitudeAngle": "Angle",
+      "turnInPlace": "Turn in place",
+      "turnInPlaceHint": "The robot may turn on the spot to take its heading when it sets off along this link. It never turns on a no-turning node.",
+      "precise": "Precise drive",
+      "preciseHint": "Approaches the end node slowly and stops to the millimetre. Turn it on for the links into and out of a dock.",
       "constraint": {
         "charging-only": "Charging only",
-        "no-stop": "No stopping"
+        "no-stop": "No stopping",
+        "dock": "Dock",
+        "no-rotation": "No turning"
       },
       "position": "Position",
       "level": "Level",
@@ -2295,8 +2314,8 @@
             "body": "Electrical specs belong to the installation drawing. The protocol belongs here — picked per port of a unit, with a comm ID field standing only on an RF protocol. The protocol body itself is edited under master data 「규약」."
           },
           "s5": {
-            "title": "Direction and offset",
-            "body": "Which way a payload moves through a port, and where that port sits on the machine, are facts of the equipment itself — they follow the unit onto every drawing. So this screen owns them and the layout editor only reads them: what the editor decides is where the unit stands, each port's contact node, and the 「사용」 it switches off for that placement alone."
+            "title": "Direction and contact offset",
+            "body": "Which way a payload moves through a port, and where that port sits from its contact node, are facts of the equipment and its dock — they follow the unit onto every drawing. So this screen holds them. The layout editor can change the contact offset and the comm ID too, and writes them to this unit when it saves: what the editor decides is where the unit stands, each port's contact node, and the 「사용」 it switches off for that placement alone."
           },
           "s6": {
             "title": "Adding and editing",

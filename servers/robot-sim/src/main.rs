@@ -174,7 +174,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Listening from before the first robot: a stop asked for while they start is
     // carried out once they run, instead of ending the process unclean.
-    let stop = os_stop_signal()?;
+    let mut stop = StopSignals::listen()?;
     let started = Instant::now();
     let linked = planned.iter().filter(|p| p.brokers.is_some()).count();
     let mut robots = Vec::with_capacity(planned.len());
@@ -206,25 +206,31 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // A stop signal ends a timed run too: either way every robot shuts down and
-    // makes its counters' last commit below. A second signal ends the process at once.
+    // makes its counters' last commit below. A second signal ends the process at
+    // once, and the same listener keeps hearing them through the shutdown, however
+    // it began.
     let run_out = async {
         match args.run_for {
             Some(run_for) => tokio::time::sleep(run_for).await,
             None => std::future::pending().await,
         }
     };
-    tokio::select! {
-        () = run_out => {}
-        () = stop => {
-            tracing::info!("stop signal — running the shutdown sequence");
-            let again = os_stop_signal()?;
-            tokio::spawn(async {
-                again.await;
-                tracing::warn!("second stop signal — ending without the shutdown sequence");
-                std::process::exit(130);
-            });
-        }
+    let signalled = tokio::select! {
+        () = run_out => false,
+        () = stop.recv() => true,
+    };
+    if signalled {
+        tracing::info!("stop signal — running the shutdown sequence");
     }
+    tokio::spawn(async move {
+        if !signalled {
+            stop.recv().await;
+            tracing::info!("stop signal — already shutting down; a second one ends at once");
+        }
+        stop.recv().await;
+        tracing::warn!("second stop signal — ending without the shutdown sequence");
+        std::process::exit(130);
+    });
 
     tracing::info!("shutting down {} robots", robots.len());
     let stopping = Instant::now();
@@ -344,36 +350,70 @@ fn write_report(path: &Path, threads: &tick_report::Threads) {
     }
 }
 
-/// Resolves when the OS asks the process to stop: Ctrl-C or SIGTERM on Unix, Ctrl-C,
-/// Ctrl-Break or console close on Windows. The handlers are installed on the call,
-/// not when the future is first polled, so a signal in between is not lost.
-///
-/// # Errors
-/// A handler cannot be installed.
-#[cfg(unix)]
-fn os_stop_signal() -> std::io::Result<impl Future<Output = ()>> {
-    use tokio::signal::unix::{SignalKind, signal};
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
-    Ok(async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-    })
+/// The OS asking the process to stop: Ctrl-C or SIGTERM on Unix, Ctrl-C,
+/// Ctrl-Break or console close on Windows. One listener for the whole run, so a
+/// signal is heard whenever it comes, including while an earlier wait was dropped.
+struct StopSignals {
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+    #[cfg(windows)]
+    c: tokio::signal::windows::CtrlC,
+    #[cfg(windows)]
+    brk: tokio::signal::windows::CtrlBreak,
+    #[cfg(windows)]
+    close: tokio::signal::windows::CtrlClose,
 }
 
-#[cfg(windows)]
-fn os_stop_signal() -> std::io::Result<impl Future<Output = ()>> {
-    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
-    let (mut c, mut brk, mut close) = (ctrl_c()?, ctrl_break()?, ctrl_close()?);
-    Ok(async move {
+impl StopSignals {
+    /// Installs the handlers now, not on the first wait, so a signal in between is
+    /// not lost.
+    ///
+    /// # Errors
+    /// A handler cannot be installed.
+    #[cfg(unix)]
+    fn listen() -> std::io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    /// Installs the handlers now, not on the first wait, so a signal in between is
+    /// not lost.
+    ///
+    /// # Errors
+    /// A handler cannot be installed.
+    #[cfg(windows)]
+    fn listen() -> std::io::Result<Self> {
+        use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
+        Ok(Self {
+            c: ctrl_c()?,
+            brk: ctrl_break()?,
+            close: ctrl_close()?,
+        })
+    }
+
+    /// The next stop signal. Dropping the wait loses no signal.
+    #[cfg(unix)]
+    async fn recv(&mut self) {
         tokio::select! {
-            _ = c.recv() => {}
-            _ = brk.recv() => {}
-            _ = close.recv() => {}
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
         }
-    })
+    }
+
+    /// The next stop signal. Dropping the wait loses no signal.
+    #[cfg(windows)]
+    async fn recv(&mut self) {
+        tokio::select! {
+            _ = self.c.recv() => {}
+            _ = self.brk.recv() => {}
+            _ = self.close.recv() => {}
+        }
+    }
 }
 
 #[cfg(test)]

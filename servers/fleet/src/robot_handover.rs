@@ -194,6 +194,7 @@ mod tests {
                 model: "m".into(),
                 capabilities: Vec::new(),
                 announced_at_ms: 0,
+                drive: None,
             }),
             announcement,
             report: HandoverReport::default(),

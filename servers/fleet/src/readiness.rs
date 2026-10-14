@@ -231,6 +231,7 @@ mod tests {
                 model: "m".into(),
                 capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
                 announced_at_ms: 0,
+                drive: None,
             }),
             announcement: 1,
             report: HandoverReport::default(),

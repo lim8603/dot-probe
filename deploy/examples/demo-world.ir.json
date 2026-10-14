@@ -171,40 +171,80 @@
           "theta": 1.5707963267948966
         },
         "properties": {}
+      },
+      {
+        "id": "EQ-RACK-N",
+        "label": "창고 북 랙",
+        "equipment_type": "Rack",
+        "pose": {
+          "x": 11.7,
+          "y": 30,
+          "theta": 0
+        },
+        "properties": {}
+      },
+      {
+        "id": "EQ-RACK-S",
+        "label": "창고 남 랙",
+        "equipment_type": "Rack",
+        "pose": {
+          "x": 11.7,
+          "y": 10,
+          "theta": 0
+        },
+        "properties": {}
       }
     ],
     "ports": [
       {
         "id": "P-WH-N-1F",
         "label": "창고 북 랙 1층",
-        "node_id": "N-WH-N",
+        "node_id": "N-RACK-N",
         "level": 1,
         "pose": {
-          "x": 14,
+          "x": 12.1,
           "y": 30,
-          "theta": 1.5707963267948966
+          "theta": 0
+        },
+        "equip_id": "EQ-RACK-N",
+        "contact_offset": {
+          "x": 400,
+          "y": 0,
+          "z": 300
         }
       },
       {
         "id": "P-WH-N-2F",
         "label": "창고 북 랙 2층",
-        "node_id": "N-WH-N",
+        "node_id": "N-RACK-N",
         "level": 2,
         "pose": {
-          "x": 14,
+          "x": 12.1,
           "y": 30,
-          "theta": 1.5707963267948966
+          "theta": 0
+        },
+        "equip_id": "EQ-RACK-N",
+        "contact_offset": {
+          "x": 400,
+          "y": 0,
+          "z": 1300
         }
       },
       {
         "id": "P-WH-S",
-        "label": "창고 남 포트",
-        "node_id": "N-WH-S",
+        "label": "창고 남 랙",
+        "node_id": "N-RACK-S",
         "level": 1,
         "pose": {
-          "x": 14,
+          "x": 12.1,
           "y": 10,
-          "theta": -1.5707963267948968
+          "theta": 0
+        },
+        "equip_id": "EQ-RACK-S",
+        "contact_offset": {
+          "x": 400,
+          "y": 0,
+          "z": 300
         }
       },
       {
@@ -225,7 +265,7 @@
     "route_nodes": [
       {
         "id": "N-WH-N",
-        "label": "창고 북 (피킹)",
+        "label": "창고 북 (랙 진입)",
         "position": {
           "x": 14,
           "y": 30,
@@ -234,14 +274,40 @@
         "constraints": []
       },
       {
+        "id": "N-RACK-N",
+        "label": "창고 북 랙 (도크)",
+        "position": {
+          "x": 12.5,
+          "y": 30,
+          "theta": 0
+        },
+        "constraints": [
+          "dock",
+          "no-rotation"
+        ]
+      },
+      {
         "id": "N-WH-S",
-        "label": "창고 남",
+        "label": "창고 남 (랙 진입)",
         "position": {
           "x": 14,
           "y": 10,
           "theta": 1.5707963267948966
         },
         "constraints": []
+      },
+      {
+        "id": "N-RACK-S",
+        "label": "창고 남 랙 (도크)",
+        "position": {
+          "x": 12.5,
+          "y": 10,
+          "theta": 0
+        },
+        "constraints": [
+          "dock",
+          "no-rotation"
+        ]
       },
       {
         "id": "N-DOOR-S",
@@ -547,6 +613,40 @@
         "id": "L-N-3~r",
         "from": "N-SHIP",
         "to": "N-N2"
+      },
+      {
+        "id": "L-RACK-N",
+        "from": "N-WH-N",
+        "to": "N-RACK-N",
+        "drive": {
+          "precise": true
+        }
+      },
+      {
+        "id": "L-RACK-N~r",
+        "from": "N-RACK-N",
+        "to": "N-WH-N",
+        "drive": {
+          "orientation": 3.141592653589793,
+          "precise": true
+        }
+      },
+      {
+        "id": "L-RACK-S",
+        "from": "N-WH-S",
+        "to": "N-RACK-S",
+        "drive": {
+          "precise": true
+        }
+      },
+      {
+        "id": "L-RACK-S~r",
+        "from": "N-RACK-S",
+        "to": "N-WH-S",
+        "drive": {
+          "orientation": 3.141592653589793,
+          "precise": true
+        }
       }
     ]
   }

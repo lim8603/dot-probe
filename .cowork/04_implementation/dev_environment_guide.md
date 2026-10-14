@@ -341,6 +341,8 @@ wasm-pack build core/probe-world --target web --features wasm && wasm-pack build
 | 마크다운 표를 `perl s\|…\|…\|` 로 | 치환 구분자가 셀 구분자와 같아 다른 줄(문서 제목까지)을 덮는다 | 앵커 Edit 또는 Python `str.replace`(일치 1회 단언). 구조를 바꾼 뒤 `head -1` 과 줄 수 확인 |
 | 로케일 JSON 재직렬화 | `JSON.parse → stringify` 가 접힌 객체를 펼쳐 무관한 diff 수십 줄 | 부모 블록에 앵커한 텍스트 치환만 · `diff --stat` 확인 |
 | 로케일 블록을 파일 전체 첫 매치로 | 페이지마다 반복되는 하위 키(`versions` · `detail`)라 **앞 페이지 블록**을 덮는다 · 단독 스펙은 통과 | 페이지 블록 시작 인덱스부터 찾거나 그 블록에만 있는 이웃 키로 앵커. 로케일을 바꾼 뒤 **전체 e2e 한 번** |
+| 로케일 파일을 `json.load` → `json.dumps` 로 다시 쓰기 | 키 몇 개를 더했는데 파일 전체의 줄 배치가 바뀌어 수백 줄 diff(#301 · 366 줄) | 줄 단위로 끼운다 — 그 블록에만 있는 이웃 키를 앵커로 찾고 들여쓰기를 따라 넣은 뒤 `json.loads` 로 검사만 한다 |
+| `git merge -F -` | 표준 입력의 메시지를 읽지 않고 `could not read file '-'` 로 merge 를 시작하지 않는다(#301) | 메시지를 파일로 쓰고 `-F <파일>` · `git commit -F -` 는 된다 |
 | 화면 낱말 교체 | e2e 가 문구를 하드코딩한 자리를 놓쳐 회귀가 남는다 | 같은 커밋에서 e2e 하드코딩을 함께 찾고 e2e 를 돌린다. 계약 식별자는 그대로 |
 | macOS 전용 코드를 CI 없이 볼 때 (#293) | 로봇 서버 전체 `cargo check --target aarch64-apple-darwin` 은 `ring` · `libsqlite3-sys` 빌드 스크립트가 교차 C 컴파일러를 못 찾아 멈춘다(코드 문제 아님) | 그 코드가 든 **순수 Rust 크레이트만** 교차 타입 검사(`CARGO_TARGET_DIR=<스크래치> cargo check -p probe-runtime --target aarch64-apple-darwin` — 대상은 설치돼 있다 · 게이트 `target/` 잠금을 피해 따로) · 크레이트 전체 판정은 정기 CI |
 | perl 로 한글 리터럴 | `use utf8` 없이 이중 인코딩 — 컴파일 · 단위 테스트는 모른다 | `use utf8` · 또는 Python |

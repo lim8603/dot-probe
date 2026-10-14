@@ -709,6 +709,30 @@
           }
         }
       },
+      "ContactOffset": {
+        "type": "object",
+        "description": "Where a port sits from its contact node, in mm — the same shape the World IR\ncarries (`probe_world::ContactOffset`).",
+        "required": [
+          "x",
+          "y",
+          "z"
+        ],
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "z": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Height of the load surface above the contact node's floor. `0` is the\nfloor, not \"unknown\"."
+          }
+        }
+      },
       "ControlRequest": {
         "type": "object",
         "description": "Operation the screen sends.",
@@ -1075,6 +1099,17 @@
             ],
             "description": "RF address a robot names this port by (ADR-061). A fact of the physical\nport, so it lives here and follows the unit into every layout."
           },
+          "contact_offset": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContactOffset",
+                "description": "Where this port sits from its contact node, in **mm** (ADR-094): `x` into\nthe dock along the entry link, `y` to its left, `z` from the contact\nnode's floor up to the load surface. A fact of the unit and its dock, so\nit follows the unit into every layout. Absent = never measured."
+              }
+            ]
+          },
           "direct_comm": {
             "oneOf": [
               {
@@ -1123,7 +1158,7 @@
               },
               {
                 "$ref": "#/components/schemas/PortOffset",
-                "description": "Where this port sits on the equipment, from the equipment's own origin in\n**mm** (ADR-066) — the same machine put on another drawing has its doors\nin the same places. Absent = never measured.\n\nMeasured with the equipment at 0 rad; a placement at another angle turns\n`x` and `y` with it, and `z` is the height above the equipment's base.\n⚠ Not the overlay port's `pose`, which is a position on the site plane in\nmetres and the way the port faces."
+                "description": "Where this port sits on the equipment, from the equipment's own origin in\n**mm** (ADR-066) — the same machine put on another drawing has its doors\nin the same places. Absent = never measured.\n\nMeasured with the equipment at 0 rad; a placement at another angle turns\n`x` and `y` with it, and `z` is the height above the equipment's base.\n⚠ Not the overlay port's `pose`, which is a position on the site plane in\nmetres and the way the port faces.\n\nRetired by [`contact_offset`](Self::contact_offset) (ADR-094): it read the\ncontact node as the node in front of the equipment. Kept, unedited, for\nthe docking goal robots use until they read the dock from the layout."
               }
             ]
           }

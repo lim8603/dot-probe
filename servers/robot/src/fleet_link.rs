@@ -296,6 +296,7 @@ impl Link {
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
+            drive: None,
         }
     }
 

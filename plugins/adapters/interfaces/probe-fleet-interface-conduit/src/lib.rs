@@ -838,6 +838,7 @@ impl pb::conduit_server::Conduit for ConduitRobotServer {
             model: "conduit-stand-in".to_owned(),
             capabilities: Vec::new(),
             announced_at_ms: wall_clock_ms(),
+            drive: None,
         };
         let stream = tokio_stream::once(Ok(announce)).chain(tokio_stream::pending());
         Ok(tonic::Response::new(Box::pin(stream)))
@@ -1655,6 +1656,7 @@ impl Live {
             model: "conduit-stand-in".to_owned(),
             capabilities: Vec::new(),
             announced_at_ms: wall_clock_ms(),
+            drive: None,
         }
     }
 
@@ -3102,6 +3104,7 @@ mod mqtt_tracer {
             model: String::new(),
             capabilities: Vec::new(),
             announced_at_ms: 0,
+            drive: None,
         });
         client
             .publish(

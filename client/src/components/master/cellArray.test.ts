@@ -85,20 +85,20 @@ describe('cellArray', () => {
       cols: 2,
       levels: 1,
       cells: [
-        { id: 'A1', row: 0, col: 0, level: 0, direction: 'In', offset: { x: 0, y: -300, z: 900 } },
-        { id: 'A2', row: 0, col: 1, level: 0, direction: '비스듬히', offset: { x: 1, y: 2 } },
+        { id: 'A1', row: 0, col: 0, level: 0, direction: 'In', contact_offset: { x: 0, y: -300, z: 900 } },
+        { id: 'A2', row: 0, col: 1, level: 0, direction: '비스듬히', contact_offset: { x: 1, y: 2 } },
       ],
     });
     expect(read.cells[0].direction).toBe('In');
-    expect(read.cells[0].offset).toEqual({ x: 0, y: -300, z: 900 });
+    expect(read.cells[0].contact_offset).toEqual({ x: 0, y: -300, z: 900 });
     // Unknown directions and partial coordinates read as none, as on the server.
     expect(read.cells[1].direction).toBeNull();
-    expect(read.cells[1].offset).toBeNull();
+    expect(read.cells[1].contact_offset).toBeNull();
 
     // Growing the columns keeps each surviving cell's direction and offset.
     const grown = resizeCellArray(read, 1, 3, 1);
     expect(grown.cells[0].direction).toBe('In');
-    expect(grown.cells[0].offset).toEqual({ x: 0, y: -300, z: 900 });
+    expect(grown.cells[0].contact_offset).toEqual({ x: 0, y: -300, z: 900 });
     expect(grown.cells[2].direction).toBeNull();
 
     const json = serializeCellArray(grown);
@@ -109,7 +109,7 @@ describe('cellArray', () => {
       level: 0,
       enabled: true,
       direction: 'In',
-      offset: { x: 0, y: -300, z: 900 },
+      contact_offset: { x: 0, y: -300, z: 900 },
     });
     // Empty values are omitted; sending `null` would pin "none" as a value.
     expect(json.cells[1]).toEqual({ id: 'A2', row: 0, col: 1, level: 0, enabled: true });
@@ -117,8 +117,8 @@ describe('cellArray', () => {
 
   // `0, 0, 0` is a measurement at the equipment origin, not "never measured".
   it('keeps a zero offset as a measurement', () => {
-    const arr = updateCell(fromDims(1, 1, 1), 'A1', { offset: { x: 0, y: 0, z: 0 } });
-    expect(serializeCellArray(arr).cells[0].offset).toEqual({ x: 0, y: 0, z: 0 });
+    const arr = updateCell(fromDims(1, 1, 1), 'A1', { contact_offset: { x: 0, y: 0, z: 0 } });
+    expect(serializeCellArray(arr).cells[0].contact_offset).toEqual({ x: 0, y: 0, z: 0 });
   });
 
   // A list is one row of P1 ... and cell values follow in order when switching modes.

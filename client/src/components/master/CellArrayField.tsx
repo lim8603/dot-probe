@@ -57,7 +57,7 @@ export default function CellArrayField({
   const many = selectedIds.length > 1;
   /** Whether picked cells disagree on offset; if so the field shows "multiple values". */
   const offsetMixed =
-    many && new Set(selectedIds.map((id) => JSON.stringify(value.cells.find((c) => c.id === id)?.offset ?? null))).size > 1;
+    many && new Set(selectedIds.map((id) => JSON.stringify(value.cells.find((c) => c.id === id)?.contact_offset ?? null))).size > 1;
   /** Applies the same values to every picked cell. */
   const patchSelected = (next: Parameters<typeof updateCell>[2]) =>
     onChange?.(selectedIds.reduce((arr, id) => updateCell(arr, id, next), value));
@@ -204,9 +204,9 @@ export default function CellArrayField({
                 disabled={!editable}
               />
               <PortOffsetField
-                value={selected.offset}
+                value={selected.contact_offset}
                 mixed={offsetMixed}
-                onChange={(next) => patchSelected({ offset: next })}
+                onChange={(next) => patchSelected({ contact_offset: next })}
                 disabled={!editable}
               />
             </Stack>

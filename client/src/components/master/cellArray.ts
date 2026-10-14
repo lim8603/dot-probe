@@ -25,12 +25,12 @@ export interface Cell {
    * it to the instance's port, which owns it from then on. Meaningless for robot load slots.
    */
   direction?: PortDirection | null;
-  /** Port position in mm from the equipment origin; port cells only. */
-  offset?: PortOffset | null;
+  /** Port position in mm from its contact node (ADR-094); port cells only. */
+  contact_offset?: PortOffset | null;
 }
 
 /** Port values a cell carries; the same set `updateCell` may change. */
-export type CellPortValues = Pick<Cell, 'label' | 'enabled' | 'direction' | 'offset'>;
+export type CellPortValues = Pick<Cell, 'label' | 'enabled' | 'direction' | 'contact_offset'>;
 
 /** `grid` = rows x columns x levels, `list` = one by one. */
 export type CellMode = 'grid' | 'list';
@@ -46,7 +46,7 @@ export interface CellArray {
 /** Wire shape sent to the server; grids omit `mode`, matching the server's canonical form. */
 export type CellArrayJson = Omit<CellArray, 'mode'> & { mode?: CellMode };
 
-const EMPTY_PORT_VALUES: Pick<Cell, 'direction' | 'offset'> = { direction: null, offset: null };
+const EMPTY_PORT_VALUES: Pick<Cell, 'direction' | 'contact_offset'> = { direction: null, contact_offset: null };
 
 export const EMPTY_CELL_ARRAY: CellArray = { rows: 0, cols: 0, levels: 0, mode: 'grid', cells: [] };
 
@@ -159,7 +159,7 @@ export function parseCellArray(value: unknown): CellArray {
         label: typeof c.label === 'string' && c.label ? c.label : null,
         enabled: c.enabled !== false,
         direction: isPortDirection(c.direction) ? c.direction : null,
-        offset: offsetOf(c.offset),
+        contact_offset: offsetOf(c.contact_offset),
       });
     }
   }
@@ -177,7 +177,7 @@ function carry(cell: Cell, old: Cell, keepId: boolean): Cell {
     label: old.label ?? null,
     enabled: old.enabled,
     direction: old.direction ?? null,
-    offset: old.offset ?? null,
+    contact_offset: old.contact_offset ?? null,
   };
 }
 
@@ -266,7 +266,7 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
     cols: arr.cols,
     levels: arr.levels,
     ...(arr.mode === 'list' ? { mode: 'list' as const } : {}),
-    cells: arr.cells.map(({ id, row, col, level, label, enabled, direction, offset }) => ({
+    cells: arr.cells.map(({ id, row, col, level, label, enabled, direction, contact_offset }) => ({
       id,
       row,
       col,
@@ -274,7 +274,7 @@ export function serializeCellArray(arr: CellArray): CellArrayJson {
       ...(label ? { label } : {}),
       enabled,
       ...(direction ? { direction } : {}),
-      ...(offset ? { offset } : {}),
+      ...(contact_offset ? { contact_offset } : {}),
     })),
   };
 }

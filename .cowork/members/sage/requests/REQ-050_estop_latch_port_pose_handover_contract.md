@@ -9,5 +9,3 @@
 | 기준점 | `eb7c447e` |
 | 알려진 한계 | 관제에는 로봇 원격 해제 명령이 없다 — 걸쇠 해제는 재전송 · 보류만 멈추고 로봇은 차량에서 해제(ADR-079). 걸쇠의 콘솔 표시 · 해제 버튼 = TASK-203 S5. `InitRobot` 을 실제로 만들어 보내는 일 · 투입 판정 = S2(지금 관제 코어는 신고를 소비하지 않는다). 대역 로봇은 레이아웃을 켜지 않고 동기화를 적용하지 않는다(받고 · 규칙으로 가려 · 답만). 완료 목록의 시도 번호는 싣지 않았다(재개는 실패 뒤에만 와서 지난 완료가 새 시도에 닿을 길이 없다고 판단). 편집기 포트 자세는 카드 입력만(캔버스 방향 표시 없음). 게이트 = 세션 로그 #267 |
 | 재현 테스트 | 순서 · 경합 · 재시작이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `servers/fleet/src/runtime.rs` 시험의 `DeafPort` · `servers/fleet/tests/estop_latch.rs` · `fleet_core.rs` 시험의 `fail_handover` · `held_pick` · `transport_past_the_pickup` · conduit `handover_tracer` 의 `exercise` · 편집기 `editorCommands.test.ts` |
-
-> **ADR-094 포인터 (주 세션 #301 · ADR-089 대체 · 판정은 다시 열지 않음 — Master)**: 처리 끝 — 포트 자세 계약은 ADR-094 로 걷힌다 · 영향은 해당 보고서의 포인터로 갈음.

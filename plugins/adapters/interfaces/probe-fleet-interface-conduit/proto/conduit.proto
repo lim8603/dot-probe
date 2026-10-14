@@ -275,6 +275,26 @@ message RobotAnnounce {
   string model = 5;
   repeated string capabilities = 6;  // what is actually fitted
   int64 announced_at_ms = 7;    // its wall clock, Unix ms, UTC
+  // How its model drives into a dock (ADR-094). Absent = it does not say: the
+  // fleet leaves the refusal to the robot when it takes the work.
+  AnnouncedDrive drive = 8;
+}
+
+// What a robot model brings to driving into a dock: the facts it judges a dock
+// by when it takes the work. Angles in whole milliradians.
+message AnnouncedDrive {
+  Kinematics kinematics = 1;
+  repeated sint32 transfer_sides_mrad = 2;  // from its heading, counter-clockwise; empty = front
+  uint32 depart_mrad = 3;                   // how far off a link's axis it holds its heading
+}
+
+// How a robot's wheels move it.
+enum Kinematics {
+  KINEMATICS_UNSPECIFIED = 0;  // read as no drive announced
+  KINEMATICS_DIFFERENTIAL = 1;
+  KINEMATICS_MECANUM = 2;
+  KINEMATICS_SINGLE_STEER = 3;
+  KINEMATICS_DOUBLE_STEER = 4;
 }
 
 // The fleet's handover for one boot of a robot (ADR-088). The robot takes the one

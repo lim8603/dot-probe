@@ -914,12 +914,13 @@ pub(crate) fn equipment_refs(data: &Value) -> Vec<Uuid> {
 ///
 /// A placement writes only two things on a referenced port: the contact node
 /// (`node_id`) and `enabled`.
-const DERIVED_PORT_KEYS: [&str; 7] = [
+const DERIVED_PORT_KEYS: [&str; 8] = [
     "label",
     "level",
     "comm_id",
     "direction",
     "offset",
+    "contact_offset",
     "direct_comm",
     "equipment_enabled",
 ];
@@ -1298,6 +1299,9 @@ fn apply_unit_ports(data: &mut Value, units: &[UnitPorts]) {
             }
             if let Some(offset) = &fact.offset {
                 obj.insert("offset".into(), json!(offset));
+            }
+            if let Some(offset) = &fact.contact_offset {
+                obj.insert("contact_offset".into(), json!(offset));
             }
             if let Some(dc) = &fact.direct_comm {
                 obj.insert("direct_comm".into(), json!(dc));

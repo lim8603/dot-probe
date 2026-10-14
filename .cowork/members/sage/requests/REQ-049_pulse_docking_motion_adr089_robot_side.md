@@ -9,5 +9,3 @@
 | 기준점 | `a1ef70d7`(develop 에 merge 한 결과) — 범위 커밋은 `34f131fe` 까지. 메인이 merge 뒤 D1 을 고침(`dock_pose` 주석 · 관제 채움 · `EquipmentStep.height_mm` · 로봇 서버 시험의 생성자에 칸 하나) — 그 변경은 이 범위 밖 |
 | 알려진 한계 | 실기 조율 없음(정밀 값 · 이득은 이전 현장 값에서 출발 · 시뮬만) · 곡선 구간 없음(D6 링크 기하가 서면) · SingleSteer · DoubleSteer 는 구간 규칙에서 차동처럼 다룸 · 자유 구간 도착 0.15 m → 차동 도킹은 접점이 도킹 축에서 5° 밖이면 거절 · `start_path` 거절은 제어 스레드 로그뿐(`port_work` 는 `DRIVE_TAKE_UP_MS` 뒤 `Blocked`) · `NavigationFailed` 는 아직 관제로 가지 않음(TASK-203 S1 계약). Pulse 게이트 = fmt · 워크스페이스 clippy `-D warnings` · `probe-robot` 453 · `probe-runtime` 205 · `probe-robot-server` 22 + `port_demo` 3 + 11 · `probe-tests` 85 · mppi 88. DB 스위트 · e2e · gates.py 전체 미실행(메인이 merge 뒤 한 번) |
 | 재현 테스트 | 순서 · 경합 · 수렴이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `core/probe-robot/src/path_follower/tests.rs` · `servers/robot/src/port_work/tests.rs` · `servers/robot/tests/port_demo.rs` |
-
-> **ADR-094 포인터 (주 세션 #301 · ADR-089 대체 · 판정은 다시 열지 않음 — Master)**: 처리 끝 — 범위(ADR-089 도킹 주행)는 ADR-094 로 대체됐다 · 영향은 해당 보고서의 포인터로 갈음.

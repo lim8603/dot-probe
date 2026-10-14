@@ -65,6 +65,7 @@ import {
   type OverlayDocument,
   type OverlayEquipment,
   type OverlayLink,
+  type OverlayLinkDrive,
   type OverlayNode,
   type OverlayPort,
   type OverlayPose,
@@ -83,7 +84,42 @@ const LABEL = 84;
  * allowed. Screen words come from the locale keys `layoutEditor.properties.constraint.*`; values
  * outside the list show as is.
  */
-const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'no-stop'];
+const NODE_CONSTRAINT_OPTIONS = ['charging-only', 'no-stop', 'dock', 'no-rotation'];
+
+/** Marks every contact node of an equipment port carries (ADR-094). */
+const DOCK_MARKS = ['dock', 'no-rotation'];
+
+/** The node arrival radius a layout without its own uses, metres (probe-world `DEFAULT_NODE_ARRIVAL_RADIUS_M`). */
+const DEFAULT_ARRIVAL_RADIUS_M = 0.2;
+
+/** The way a robot faces along a link, as the link card offers it. */
+type Attitude = 'forward' | 'backward' | 'left' | 'right' | 'angle' | 'global';
+const ATTITUDES: readonly Attitude[] = ['forward', 'backward', 'left', 'right', 'angle', 'global'];
+const TANGENTIAL_DEG: Partial<Record<Attitude, number>> = { forward: 0, backward: 180, left: 90, right: -90 };
+
+/** Degrees in (-180, 180], so 180 and -180 read as one heading. */
+const wrapDeg = (deg: number) => {
+  const d = ((((deg + 180) % 360) + 360) % 360) - 180;
+  return d === -180 ? 180 : d;
+};
+
+function attitudeOf(drive: OverlayLinkDrive | undefined): { attitude: Attitude; deg: number } {
+  const deg = wrapDeg(degOf(drive?.orientation ?? 0));
+  if (drive?.orientation_type === 'global') return { attitude: 'global', deg };
+  const named = (Object.entries(TANGENTIAL_DEG) as [Attitude, number][]).find(([, d]) => d === deg);
+  return { attitude: named ? named[0] : 'angle', deg };
+}
+
+/** A link's drive with the defaults left out; `undefined` when nothing differs from them. */
+function driveOf(next: OverlayLinkDrive): OverlayLinkDrive | undefined {
+  const out: OverlayLinkDrive = {
+    ...(next.orientation ? { orientation: next.orientation } : {}),
+    ...(next.orientation_type === 'global' ? { orientation_type: 'global' as const } : {}),
+    ...(next.rotation_allowed === false ? { rotation_allowed: false } : {}),
+    ...(next.precise ? { precise: true } : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 type Run = (command: EditorCommand, options?: { canvasAlreadyUpdated?: boolean }) => void;
 
@@ -450,6 +486,20 @@ export function NodeCard({
   };
   const move = (node: OverlayNode, after: OverlayPose) =>
     run({ kind: 'move', collection: 'nodes', id: node.id, before: node.position, after });
+  const radius = commonValue(nodes.map((n) => n.arrival_radius ?? null));
+  const layoutRadius = typeof doc.preserved.node_arrival_radius === 'number' ? doc.preserved.node_arrival_radius : DEFAULT_ARRIVAL_RADIUS_M;
+  const setRadius = (next: number | null) => {
+    const commands = nodes.map(
+      (node): EditorCommand => ({
+        kind: 'edit',
+        collection: 'nodes',
+        id: node.id,
+        before: { arrival_radius: node.arrival_radius },
+        after: { arrival_radius: next && next > 0 ? next : undefined },
+      }),
+    );
+    run(commands.length === 1 ? commands[0] : { kind: 'batch', commands });
+  };
 
   // Constraints: for one node, a chip combo with free input (values outside the list allowed); for
   // several, one chip per candidate with three states (all, some, none; some = dashed). Clicking
@@ -588,6 +638,28 @@ export function NodeCard({
        * Service point: a node flag the editor must round-trip, or a save would drop it. With several
        * nodes, mixed shows as off.
        */}
+      {/* Empty = the layout's radius, shown as the placeholder (a global default with a per-node override). */}
+      <Row label={t('layoutEditor.properties.arrivalRadius')}>
+        <Tooltip title={t('layoutEditor.properties.arrivalRadiusHint')}>
+          <span>
+            <NumberField
+              key={`${nodes.map((n) => n.id).join('|')}-radius`}
+              value={radius.mixed ? null : radius.value}
+              placeholder={
+                radius.mixed
+                  ? t('layoutEditor.properties.mixed')
+                  : t('layoutEditor.properties.arrivalRadiusDefault', { value: layoutRadius.toFixed(2) })
+              }
+              unit="m"
+              min={0}
+              readOnly={readOnly}
+              testId="node-arrival-radius"
+              ariaLabel={t('layoutEditor.properties.arrivalRadius')}
+              onCommit={setRadius}
+            />
+          </span>
+        </Tooltip>
+      </Row>
       <Row label={t('layoutEditor.properties.servicePoint')} testId="node-service-point">
         <Tooltip title={t('layoutEditor.properties.servicePointHint')}>
           <Switch
@@ -634,6 +706,24 @@ export function NodeCard({
   );
 }
 
+/**
+ * Points `port` at the contact node `next`. A port of an equipment placement stands in a dock, so
+ * the node also takes the dock marks it lacks: one undo step takes back both. See ADR-094.
+ */
+function contactCommand(doc: OverlayDocument, port: OverlayPort, next: string | undefined): EditorCommand {
+  const assign: EditorCommand = { kind: 'edit', collection: 'ports', id: port.id, before: { node_id: port.node_id }, after: { node_id: next } };
+  const node = next && port.equip_id ? doc.nodes.find((n) => n.id === next) : undefined;
+  const missing = node ? DOCK_MARKS.filter((mark) => !node.constraints.includes(mark)) : [];
+  if (!node || missing.length === 0) return assign;
+  return {
+    kind: 'batch',
+    commands: [
+      assign,
+      { kind: 'edit', collection: 'nodes', id: node.id, before: { constraints: node.constraints }, after: { constraints: [...node.constraints, ...missing] } },
+    ],
+  };
+}
+
 /* ───────────────────────── Link ───────────────────────── */
 
 export function LinkCard({
@@ -666,6 +756,30 @@ export function LinkCard({
   const speed = commonValue(links.map((l) => l.speed_limit ?? null));
   const cost = commonValue(links.map((l) => l.cost ?? null));
   const width = commonValue(links.map((l) => l.width ?? null));
+  const attitude = commonValue(links.map((l) => attitudeOf(l.drive).attitude));
+  const attitudeDeg = commonValue(links.map((l) => attitudeOf(l.drive).deg));
+  const turnInPlace = commonValue(links.map((l) => l.drive?.rotation_allowed !== false));
+  const precise = commonValue(links.map((l) => l.drive?.precise === true));
+
+  /** Rewrites each picked link's drive with `change`, keeping what it does not touch. */
+  const setDrive = (change: (drive: OverlayLinkDrive) => OverlayLinkDrive) => {
+    const commands = links.map(
+      (link): EditorCommand => ({
+        kind: 'edit',
+        collection: 'links',
+        id: link.id,
+        before: { drive: link.drive },
+        after: { drive: driveOf(change({ ...link.drive })) },
+      }),
+    );
+    run(commands.length === 1 ? commands[0] : { kind: 'batch', commands });
+  };
+  const setAttitude = (next: Attitude) =>
+    setDrive((drive) => {
+      const keep = attitudeOf(drive).deg;
+      const deg = TANGENTIAL_DEG[next] ?? keep;
+      return { ...drive, orientation: radOf(deg), orientation_type: next === 'global' ? 'global' : 'tangential' };
+    });
 
   const setNumber = (key: 'speed_limit' | 'cost' | 'width', next: number | null) => {
     const patch = (value: number | undefined): Partial<OverlayLink> => ({ [key]: value });
@@ -785,6 +899,65 @@ export function LinkCard({
           ariaLabel={t('layoutEditor.properties.width')}
           onCommit={(next) => setNumber('width', next)}
         />
+      </Row>
+      <Row label={t('layoutEditor.properties.attitude')}>
+        <TextField
+          select
+          fullWidth
+          value={attitude.mixed ? '' : attitude.value}
+          disabled={readOnly}
+          onChange={(event) => setAttitude(event.target.value as Attitude)}
+          slotProps={{
+            htmlInput: { 'data-testid': 'link-attitude' },
+            select: {
+              displayEmpty: true,
+              renderValue: (value) => (value ? t(`layoutEditor.properties.attitudeOption.${value as Attitude}`) : t('layoutEditor.properties.mixed')),
+              SelectDisplayProps: { 'aria-label': t('layoutEditor.properties.attitude') },
+            },
+          }}
+          sx={COMBO_CHEVRON_LEFT_SX}
+        >
+          {ATTITUDES.map((option) => (
+            <MenuItem key={option} value={option}>
+              {t(`layoutEditor.properties.attitudeOption.${option}`)}
+            </MenuItem>
+          ))}
+        </TextField>
+      </Row>
+      {/* The angle stands only for the two choices that need one. */}
+      {!attitude.mixed && (attitude.value === 'angle' || attitude.value === 'global') && (
+        <Row label={t('layoutEditor.properties.attitudeAngle')}>
+          <NumberField
+            key={`${links.map((l) => l.id).join('|')}-attitude-deg`}
+            value={attitudeDeg.mixed ? null : attitudeDeg.value}
+            placeholder={attitudeDeg.mixed ? t('layoutEditor.properties.mixed') : undefined}
+            unit="°"
+            readOnly={readOnly}
+            testId="link-attitude-deg"
+            ariaLabel={t('layoutEditor.properties.attitudeAngle')}
+            onCommit={(next) => setDrive((drive) => ({ ...drive, orientation: radOf(wrapDeg(next ?? 0)) }))}
+          />
+        </Row>
+      )}
+      <Row label={t('layoutEditor.properties.turnInPlace')} testId="link-turn-in-place">
+        <Tooltip title={t('layoutEditor.properties.turnInPlaceHint')}>
+          <Switch
+            checked={!turnInPlace.mixed && turnInPlace.value}
+            disabled={readOnly}
+            onChange={(event) => setDrive((drive) => ({ ...drive, rotation_allowed: event.target.checked }))}
+            slotProps={{ input: { role: 'switch', 'aria-label': t('layoutEditor.properties.turnInPlace') } }}
+          />
+        </Tooltip>
+      </Row>
+      <Row label={t('layoutEditor.properties.precise')} testId="link-precise">
+        <Tooltip title={t('layoutEditor.properties.preciseHint')}>
+          <Switch
+            checked={!precise.mixed && precise.value}
+            disabled={readOnly}
+            onChange={(event) => setDrive((drive) => ({ ...drive, precise: event.target.checked }))}
+            slotProps={{ input: { role: 'switch', 'aria-label': t('layoutEditor.properties.precise') } }}
+          />
+        </Tooltip>
       </Row>
       <UseRow
         checked={!enabled.mixed && enabled.value}
@@ -1068,15 +1241,15 @@ export function PortCard({
           <PortOffsetField
             layout="stacked"
             labelWidth={LABEL}
-            value={port.offset ?? null}
+            value={port.contact_offset ?? null}
             disabled={readOnly}
             onChange={(next) =>
               run({
                 kind: 'edit',
                 collection: 'ports',
                 id: port.id,
-                before: { offset: port.offset },
-                after: { offset: next ?? undefined },
+                before: { contact_offset: port.contact_offset },
+                after: { contact_offset: next ?? undefined },
               })
             }
           />
@@ -1215,7 +1388,7 @@ export function PortCard({
           value={port.node_id && doc.nodes.some((n) => n.id === port.node_id) ? port.node_id : null}
           disabled={readOnly}
           onChange={(_, next) =>
-            run({ kind: 'edit', collection: 'ports', id: port.id, before: { node_id: port.node_id }, after: { node_id: next ?? undefined } })
+            run(contactCommand(doc, port, next ?? undefined))
           }
           renderInput={(params) => (
             <TextField
@@ -1466,7 +1639,7 @@ export function EquipmentCard({
             viewOf={(key) => {
               const port = unitPorts.find((p) => keyOf(p) === key);
               return port
-                ? { label: port.label, enabled: portEnabled(port), direction: directionOf(port.direction), offset: port.offset }
+                ? { label: port.label, enabled: portEnabled(port), direction: directionOf(port.direction), offset: port.contact_offset }
                 : undefined;
             }}
             // Picking here navigates: a cell click opens that port's card. So nothing stays selected (always
