@@ -470,6 +470,13 @@ pub fn senses_load(section: &AttachmentSection) -> bool {
     section.kind == "virtual_conveyor"
 }
 
+/// Whether the transfer device `section` names is a lift that goes to a height and
+/// says how high it stands, as a fork needs.
+#[must_use]
+pub fn lifts(section: &AttachmentSection) -> bool {
+    section.kind == "virtual_lift"
+}
+
 /// Assembles the device `section` names and runs it in `process`, attached to the
 /// safety thread its port feeds. A virtual battery charges, and a virtual
 /// contactor bank's charge contactor connects it, through `circuit`.

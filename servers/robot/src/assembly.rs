@@ -31,7 +31,7 @@ use crate::factory::{self, DeviceRole, FittedPio, TransferPeer};
 use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use crate::fleet_link::{Identity, Link};
 use crate::lifetime;
-use crate::port_work::DockingModel;
+use crate::port_work::{DockingModel, Fork};
 use crate::sampler::{Sampler, Sources};
 
 /// What makes one robot of a model: who it is, where its fleet is and where it
@@ -154,14 +154,19 @@ pub async fn assemble(
 /// How the model docks.
 ///
 /// # Errors
-/// A model whose transfer sides, dock tolerance, kinematics or leg tuning do not
-/// parse.
+/// A model whose transfer sides, dock tolerance, kinematics, leg tuning or fork do
+/// not parse, or one with a fork and no lift to move it.
 pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::error::Error>> {
+    let fork = config.fork()?;
+    if fork.is_some() && !config.attachment.as_ref().is_some_and(factory::lifts) {
+        return Err("[fork] needs a lift as the model's [attachment]".into());
+    }
     Ok(DockingModel {
         sides: config.transfer_sides()?,
         tolerance: config.dock_tolerance()?,
         kinematics: config.kinematics()?.0,
         tuning: config.leg_tuning()?,
+        fork: fork.as_ref().map(Fork::from),
     })
 }
 

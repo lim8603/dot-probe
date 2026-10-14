@@ -142,6 +142,34 @@ struct SimRobot {
     on_dock: Vec<bool>,
     /// [`PortWork::on_dock`] as each path was ordered.
     on_dock_at_paths: Vec<bool>,
+    /// The robot model the work starts with.
+    model: DockingModel,
+    /// The robot's lift, when it has one in place of the conveyor.
+    lift: Option<SimLift>,
+    /// Paths take this many cycles.
+    path_cycles: u32,
+    /// The robot moves along a path a step a cycle rather than landing at its end.
+    glides: bool,
+    /// Where the path in progress began.
+    path_from: Pose,
+    /// The work holds the robot on its path, as of the last cycle.
+    work_held: bool,
+    /// Where the robot stood on each cycle the work held it on its path.
+    held_at: Vec<Pose>,
+    /// Every lift height the robot was told to go to, in order.
+    lift_orders: Vec<i32>,
+}
+
+/// A lift moving a fixed step a cycle toward its target, in mm.
+#[derive(Debug, Clone, Copy)]
+struct SimLift {
+    mm: i32,
+    target: i32,
+    rate_mm: i32,
+    /// The lift stops here on its way, whatever its target.
+    stalls_at: Option<i32>,
+    /// The move under way is the transfer: the payload moves once it ends.
+    transfer: bool,
 }
 
 impl SimRobot {
@@ -193,6 +221,14 @@ impl SimRobot {
             stops_charge: None,
             on_dock: Vec::new(),
             on_dock_at_paths: Vec::new(),
+            model: DockingModel::default(),
+            lift: None,
+            path_cycles: 3,
+            glides: false,
+            path_from: CONTACT,
+            work_held: false,
+            held_at: Vec::new(),
+            lift_orders: Vec::new(),
         }
     }
 
@@ -216,7 +252,7 @@ impl SimRobot {
             step,
             self.pose,
             &self.place.clone().unwrap_or(Place::Legacy(self.contact)),
-            &DockingModel::default(),
+            &self.model,
             now,
         )
         .unwrap()
@@ -247,6 +283,7 @@ impl SimRobot {
                 completed: &self.completed,
                 dropped: &self.dropped,
                 transfer_device: Some(self.mode),
+                lift_mm: self.lift.map(|lift| lift.mm),
                 charge_contactor: Some(self.charge_closed),
                 stops_charge: self.stops_charge,
             };
@@ -262,6 +299,10 @@ impl SimRobot {
             *faulted |= commands.transfer_fault;
             self.charge_closed = commands.charger.close;
             self.held = commands.charger.hold;
+            self.work_held = commands.fork.hold;
+            if let Some(mm) = commands.fork.lift {
+                self.lift_to(mm, false);
+            }
             if let Some(result) = commands.finished {
                 self.ended_ms = now;
                 return Some(result);
@@ -283,7 +324,8 @@ impl SimRobot {
                     y: goal.y,
                     theta: goal.theta.unwrap(),
                 };
-                self.path = Some((id, goal, 3));
+                self.path = Some((id, goal, self.path_cycles));
+                self.path_from = self.pose;
                 self.duty.task = Some(id);
                 self.duty.run = RobotRunState::Navigating;
             }
@@ -302,7 +344,15 @@ impl SimRobot {
                 Some(AttachmentCommand::Action(AttachmentAction::ConveyorReverse)) => {
                     self.conveyor = Some((false, 4));
                 }
-                Some(AttachmentCommand::Cancel) => self.conveyor = None,
+                Some(AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm })) => {
+                    self.lift_to(height_mm, true);
+                }
+                Some(AttachmentCommand::Cancel) => {
+                    self.conveyor = None;
+                    if let Some(lift) = &mut self.lift {
+                        lift.target = lift.mm;
+                    }
+                }
                 Some(other) => panic!("unexpected transfer command {other:?}"),
                 None => {}
             }
@@ -311,8 +361,18 @@ impl SimRobot {
         None
     }
 
+    /// Sends the lift to `mm`, for the transfer or not.
+    fn lift_to(&mut self, mm: i32, transfer: bool) {
+        self.lift_orders.push(mm);
+        let lift = self.lift.as_mut().expect("a robot with a lift");
+        lift.target = mm;
+        lift.transfer = transfer;
+    }
+
     fn advance(&mut self) {
-        if let Some((id, goal, left)) = self.path {
+        if self.work_held && self.path.is_some() {
+            self.held_at.push(self.pose);
+        } else if let Some((id, goal, left)) = self.path {
             if left == 0 && self.stops_short {
                 self.path = None;
                 self.duty.task = None;
@@ -330,9 +390,19 @@ impl SimRobot {
                 }
             } else {
                 self.path = Some((id, goal, left - 1));
+                if self.glides {
+                    let done = f64::from(self.path_cycles - left + 1) / f64::from(self.path_cycles);
+                    self.pose = Pose {
+                        x: self.path_from.x + (goal.x - self.path_from.x) * done,
+                        y: self.path_from.y + (goal.y - self.path_from.y) * done,
+                        theta: goal.theta,
+                    };
+                }
             }
         }
-        self.mode = if self.conveyor.is_some() {
+        self.mode = if let Some(lift) = &mut self.lift {
+            lift.advance(&mut self.loaded, &self.material)
+        } else if self.conveyor.is_some() {
             RuntimeMode::Active
         } else {
             RuntimeMode::Idle
@@ -530,6 +600,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
         path: Uuid::new_v4(),
         since: 0,
         taken_up: true,
+        arrived: false,
         progress: probe_handshake::Progress::Running,
     });
     for pose in [CONTACT, work.way.dock] {
@@ -547,6 +618,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             completed: &[],
             dropped: &[],
             transfer_device: Some(RuntimeMode::Idle),
+            lift_mm: None,
             charge_contactor: None,
             stops_charge: None,
         });
@@ -918,6 +990,38 @@ fn a_port_another_robot_is_working_answers_nothing_and_the_second_robot_moves_no
 }
 
 mod charge;
+mod fork;
+
+impl SimLift {
+    /// One cycle of the lift; returns its mode. A transfer move that ends moves the
+    /// payload: onto the robot when it went up, off it when it went down.
+    fn advance(&mut self, loaded: &mut bool, material: &AtomicBool) -> RuntimeMode {
+        let goal = self.stalls_at.map_or(self.target, |stall| {
+            if (self.mm..=self.target).contains(&stall) || (self.target..=self.mm).contains(&stall)
+            {
+                stall
+            } else {
+                self.target
+            }
+        });
+        let before = self.mm;
+        self.mm += (goal - self.mm).clamp(-self.rate_mm, self.rate_mm);
+        if self.transfer && self.mm == self.target {
+            self.transfer = false;
+            if self.mm != before {
+                *loaded = self.mm > before;
+            }
+            material.store(!*loaded, Ordering::Release);
+        }
+        if self.mm != goal {
+            RuntimeMode::Active
+        } else if self.mm > 0 {
+            RuntimeMode::Holding
+        } else {
+            RuntimeMode::Idle
+        }
+    }
+}
 
 /// A dock the layout draws: the entry node at the origin and the contact node
 /// where the port's dock lies, driven in forward and backed out.
