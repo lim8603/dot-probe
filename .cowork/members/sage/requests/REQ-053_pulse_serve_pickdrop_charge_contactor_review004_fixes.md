@@ -9,5 +9,3 @@
 | 기준점 | develop merge(메인 #271 — `36a83fc2` fast-forward 뒤 `6786b6a1` merge). 범위 밖 = 그 사이 메인 커밋(`82d6aae9` · `2cfd09bb` · 교통 멈춤 다시 맞추기) — REQ-052 |
 | 알려진 한계 | 충전 순서(실행기 · 링크 · 가상 충전기)는 메인 계약(충전 ① · ②-a) 뒤 — 지금 `charge` 디스패치는 거절한다. Q7 의 「분리 절차 뒤 `charge_stopped`」 판정은 충전 순서가 소비자라 그때. 로봇 MMI 의 사람 취소 입력 없음(B98 트리거). 리프트 같은 비컨베이어 장치에 PIO 를 단 모델의 이재 명령 불일치(장비 일 거절 규칙에 「이재 장치 종류」 없음). 기본 모델(`virtual_default.toml` · 리프트)에는 PIO 없음. 〔미해결 관찰〕 `fleet_link::mqtt::tests::a_task_drives_its_route_on_the_layout_and_a_cancel_stops_it_on_the_way` 가 다른 빌드와 함께 돌 때 세 번 30 s 시한 초과(단독 0/40) — 원인을 찾으면 함께 적어 주세요. 메인 게이트 = Windows gates.py · 로봇 서버 기능 끔 clippy · 워크스페이스 + RT PC 리눅스(DB 포함) |
 | 재현 테스트 | 순서 · 경합이 얽힌 지적은 재현 테스트 초안을 보고서에 함께 적어 주세요(PROP-006 D5). 도우미 = `servers/robot/src/fleet_link/tests.rs` · `servers/robot/src/fleet_link/mqtt/tests.rs` · `servers/robot/tests/fleet_port_work.rs` · `core/probe-runtime` 의 컨택터 바인딩 시험 · `probe-tests` 시나리오 3 |
-
-> **ADR-094 포인터 (주 세션 #301 · ADR-089 대체 · 판정은 다시 열지 않음 — Master)**: 처리 끝 — 영향은 해당 보고서의 ADR-094 포인터로 갈음.
