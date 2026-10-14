@@ -3,7 +3,8 @@
 //!
 //! The step is the one a dispatch would carry, and the robot works at it as a
 //! simulated robot in serve mode does ([`SimulatedEquipment`]): with one robot and
-//! no world geometry, it faces its port from the start.
+//! no world to draw a dock in, the dock lies straight out from its transfer side
+//! ([`demo_dock`]).
 
 use std::time::Duration;
 
@@ -12,19 +13,23 @@ use probe_device_pio_virtual::VirtualPio;
 use probe_fleet_interface::equipment::EquipmentStep;
 use probe_handshake::Scenario;
 use probe_robot::RobotRunState;
+use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
 use probe_runtime::RobotProcess;
 use probe_runtime::control_thread::ControlCommand;
 use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::pio_binding::PioHandle;
 
 use crate::factory::TransferPeer;
-use crate::port_work::{self, DockingModel, Robot};
+use crate::layout_store::Dock;
+use crate::port_work::{self, DockingModel, Place, Robot};
 use crate::sim_equipment::SimulatedEquipment;
 
 /// Reads of contact the virtual PIO module needs before a radio peer is heard.
 const PAIRING_READS: u32 = 2;
 /// How long the robot may take to start up before the demo gives up.
 const START_UP: Duration = Duration::from_secs(30);
+/// How far the demo's contact node lies from where the robot starts, in m.
+const DOCK_DEPTH_M: f64 = 1.0;
 
 /// One handshake set up on a robot process. See the module documentation.
 pub struct PortDemo {
@@ -103,9 +108,10 @@ impl PortDemo {
             .attachment_handles()
             .first()
             .map(probe_runtime::AttachmentRuntimeHandle::ends);
+        let at = process.async_handle.motion_rx.borrow().pose;
         let robot = Robot::of(&process.async_handle, &mut self.pio, transfer.as_ref());
-        let ended =
-            port_work::run(robot, &self.step, &port_work::Place::Legacy(None), model).await?;
+        let place = Place::Dock(demo_dock(at, model));
+        let ended = port_work::run(robot, &self.step, &place, model).await?;
         let loaded = process
             .attachment_handles()
             .first()
@@ -123,5 +129,59 @@ impl PortDemo {
                 failure.phase, failure.stage, failure.cause, failure.payload, failure.retries_used
             ),
         })
+    }
+}
+
+/// The dock the demo works at, for a robot standing at `at`: entered from where it
+/// stands, straight out from its first transfer side, and left the same way back,
+/// so the robot neither turns nor needs a layout.
+fn demo_dock(at: Pose, model: &DockingModel) -> Dock {
+    let side = model.sides.first().map_or(0.0, |side| side.angle_rad);
+    let inward = at.theta + side;
+    let leg = |offset, turn_at_start| Leg {
+        attitude: Attitude::Tangent { offset },
+        turn_at_start,
+        precise: true,
+    };
+    Dock {
+        entry: (at.x, at.y),
+        into: Waypoint::new(
+            at.x + DOCK_DEPTH_M * inward.cos(),
+            at.y + DOCK_DEPTH_M * inward.sin(),
+        )
+        .with_leg(leg(-side, true)),
+        out: Waypoint::new(at.x, at.y).with_leg(leg(-side - std::f64::consts::PI, false)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The robot keeps its heading in and out of the demo's dock and faces into it
+    /// with its transfer side, whichever side that is.
+    #[test]
+    fn the_demo_dock_is_driven_without_a_turn_through_the_transfer_side() {
+        let at = Pose {
+            x: 1.0,
+            y: 2.0,
+            theta: 0.5,
+        };
+        let front = DockingModel::default();
+        assert!(
+            front
+                .judge(&demo_dock(at, &front))
+                .is_ok_and(|heading| (heading - at.theta).abs() < 1e-9)
+        );
+        let rear = DockingModel {
+            sides: vec![probe_robot::types::TransferSide {
+                angle_rad: std::f64::consts::PI,
+                reach_m: 0.0,
+            }],
+            ..DockingModel::default()
+        };
+        assert!(rear.judge(&demo_dock(at, &rear)).is_ok_and(|heading| {
+            probe_math::angle::delta_theta(heading, at.theta).abs() < 1e-9
+        }));
     }
 }
