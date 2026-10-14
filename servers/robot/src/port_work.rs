@@ -1207,20 +1207,33 @@ pub(crate) async fn mark_dock(
     let Some(marker) = marker else {
         return;
     };
-    let done = match docked_at {
-        Some(contact) => marker.set(contact).await,
-        None => marker.clear().await,
-    };
+    match docked_at {
+        Some(contact) => report_marker(marker.set(contact).await, "write it", control),
+        None => report_marker(marker.clear().await, "remove it", control),
+    }
+}
+
+/// Removes the dock marker for a drive the fleet sent that left node `leaves` and
+/// ran to its end, as [`DockMarker::clear_left`] decides from `writes`, the count
+/// read as the drive ended. A marker it leaves is no write, and says nothing of
+/// the store.
+pub(crate) async fn unmark_left(
+    marker: &DockMarker,
+    writes: u64,
+    leaves: Option<&str>,
+    control: &ControlSender,
+) {
+    match marker.clear_left(writes, leaves).await {
+        Ok(false) => {}
+        done => report_marker(done.map(drop), "remove it", control),
+    }
+}
+
+/// Says the marker's store is failing or not, from a write or removal (`doing`).
+fn report_marker(done: std::io::Result<()>, doing: &str, control: &ControlSender) {
     control.set_data_store_failed(DataStore::DockMarker, done.is_err());
     if let Err(e) = done {
-        tracing::warn!(
-            "dock marker: cannot {}: {e}",
-            if docked_at.is_some() {
-                "write it"
-            } else {
-                "remove it"
-            }
-        );
+        tracing::warn!("dock marker: cannot {doing}: {e}");
     }
 }
 

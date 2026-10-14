@@ -47,7 +47,6 @@ use uuid::Uuid;
 
 use super::{Dispatch, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref};
 use crate::bundle_fetch;
-use crate::dock_marker;
 use crate::factory::PortSetUp;
 use crate::port_work::{self, ChargeStop, DockingModel, Place, Robot};
 
@@ -489,11 +488,17 @@ impl Seat {
         } else {
             match watch_path(&self.link, &self.feed.duty, events, run, job.path_id).await {
                 Ok(Driven::Completed) => {
-                    if let Some(marker) = &self.feed.dock_marker
-                        && marker.stands()
-                        && dock_marker::left_by(marker.contact().as_deref(), job.leaves.as_deref())
-                    {
-                        port_work::mark_dock(Some(marker), None, &self.feed.control).await;
+                    if let Some(marker) = &self.feed.dock_marker {
+                        // Counted as the drive ends: a docking the next task begins
+                        // while the removal waits writes again, and keeps its marker.
+                        let writes = marker.writes();
+                        port_work::unmark_left(
+                            marker,
+                            writes,
+                            job.leaves.as_deref(),
+                            &self.feed.control,
+                        )
+                        .await;
                     }
                     Ok(())
                 }
