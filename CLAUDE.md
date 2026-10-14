@@ -29,7 +29,7 @@
 - 대화 · 문서 한국어, 코드 · 커밋 · **주석 영문**. 주석 규칙 = `.claude/skills/code-comments/SKILL.md`(추적 흔적 · 논의 서사 금지, ADR 은 한 줄 포인터).
 - 코딩 컨벤션 = `.cowork/04_implementation/coding_convention.md`. **프런트엔드 화면 · 조각은 `frontend_ux_conventions.md`(한 줄 규칙 39)를 먼저 대조한다.**
 - 기록에 고객사 · 다른 회사 제품의 고유명을 남기지 않는다(주석 · 문서 · 커밋 메시지).
-- **도메인 원칙 = `.cowork/03_design_artifacts/domain_principles.md`** — 오더 유실 금지 · 이중화 · 단조 시계 · 무선 · RTOS 우선 · 에이전트는 수행만 · VDA5050 3.0 이상 · 역할 4단계. 설계 · 기본값 · 리뷰를 그 원칙으로 먼저 판정한다.
+- **도메인 원칙 = `.cowork/03_design_artifacts/domain_principles.md`** — 오더 유실 금지 · 무언정지 금지(멈춤 · 이상동작엔 반드시 알람) · 이중화 · 단조 시계 · 무선 · RTOS 우선 · 에이전트는 수행만 · VDA5050 3.0 이상 · 역할 4단계. 설계 · 기본값 · 리뷰를 그 원칙으로 먼저 판정한다.
 - **작업 트리는 다른 세션 · 다른 모델과 함께 쓴다** — 커밋은 언제나 새 커밋(amend · rebase 금지) · 내 파일만 스테이징(`git add -A` 금지) · 커밋 직전 `git log -3` · `git status` 를 다시 본다 · 남이 만든 변경 · 되돌림은 되돌리지 말고 Master 에게 묻는다.
 
 ---
