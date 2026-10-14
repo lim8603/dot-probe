@@ -532,15 +532,16 @@ impl Link {
             map: l.map.clone(),
             hash: l.hash.clone(),
         });
-        let path =
-            self.layouts
-                .path(layout.as_ref(), &msg.route)
-                .map_err(|refusal| match refusal {
-                    PathRefusal::LayoutMismatch
-                    | PathRefusal::UnknownNode(_)
-                    | PathRefusal::UnknownLink(..)
-                    | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
-                })?;
+        let route = self.stopping_short(layout.as_ref(), msg, equipment.as_ref())?;
+        let path = self
+            .layouts
+            .path(layout.as_ref(), route)
+            .map_err(|refusal| match refusal {
+                PathRefusal::LayoutMismatch
+                | PathRefusal::UnknownNode(_)
+                | PathRefusal::UnknownLink(..)
+                | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
+            })?;
         let place = match &equipment {
             Some(step) => self.place(layout.as_ref(), step)?,
             None => Place::Legacy(None),
@@ -556,6 +557,36 @@ impl Link {
             equipment,
             place,
         })
+    }
+
+    /// The route of `msg` as the robot drives it: short of its last node when the
+    /// work waiting there runs a handshake of the robot's own in a dock the layout
+    /// draws, since the handshake starts at the entry node and its docking drives
+    /// the link in. The work waiting is the task's own, or for a drive the one it
+    /// carries for the task after it. See ADR-094.
+    fn stopping_short<'m>(
+        &self,
+        layout: Option<&BundleRef>,
+        msg: &'m pb::DispatchRequest,
+        own: Option<&EquipmentStep>,
+    ) -> Result<&'m [String], String> {
+        let carried = match own {
+            Some(_) => None,
+            None => msg.equipment.as_ref().map(equipment_from_pb).transpose()?,
+        };
+        let Some(step) = own.or(carried.as_ref()) else {
+            return Ok(&msg.route);
+        };
+        match msg.route.split_last() {
+            Some((last, before))
+                if step.protocol.is_some()
+                    && *last == step.contact_node
+                    && self.layouts.dock(layout, last)?.is_some() =>
+            {
+                Ok(before)
+            }
+            _ => Ok(&msg.route),
+        }
     }
 
     /// Where `step`'s work docks from on `layout`, refused before anything moves

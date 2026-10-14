@@ -1460,3 +1460,50 @@ fn work_at_a_drawn_dock_is_judged_by_its_links_before_it_moves() {
         Some(NO_DOCK_LINKS)
     );
 }
+
+/// A route into a dock the layout draws ends at the entry node when the work
+/// waiting there runs the robot's own handshake: its docking drives the link in.
+/// A drive carries the work of the task after it to tell; without it, or at a
+/// contact node no layout marks a dock, the route runs to its end.
+#[test]
+fn a_route_into_a_drawn_dock_stops_at_the_entry_node_for_the_handshake() {
+    let driven = |on: &(BundleNotice, Vec<u8>), msg: &pb::DispatchRequest| {
+        let mut link = ready(on);
+        match link.offer(msg) {
+            Dispatch::Take(job) => job.path.len(),
+            other => panic!("not taken: {other:?}"),
+        }
+    };
+    let dock = drawn_dock("f1", 0.0, Some(std::f64::consts::PI));
+    let work = pick(&task(1), Some(rf_protocol()), &dock.0);
+    assert_eq!(driven(&dock, &work), 1, "the work's own route");
+    let drive = pb::DispatchRequest {
+        equipment: work.equipment.clone(),
+        ..navigate(&task(1), MISSION, &["A", "B"], &dock.0)
+    };
+    assert_eq!(
+        driven(&dock, &drive),
+        1,
+        "a drive carrying the work after it"
+    );
+    assert_eq!(
+        driven(&dock, &navigate(&task(1), MISSION, &["A", "B"], &dock.0)),
+        2,
+        "a drive with no work waiting"
+    );
+    let fleet_runs_it = pb::DispatchRequest {
+        equipment: pick(&task(1), None, &dock.0).equipment,
+        ..navigate(&task(1), MISSION, &["A", "B"], &dock.0)
+    };
+    assert_eq!(
+        driven(&dock, &fleet_runs_it),
+        2,
+        "no handshake of the robot's own"
+    );
+    let plain = layout("f1", 2.0);
+    assert_eq!(
+        driven(&plain, &pick(&task(1), Some(rf_protocol()), &plain.0)),
+        2,
+        "a contact node no layout marks a dock"
+    );
+}
