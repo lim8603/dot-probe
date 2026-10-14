@@ -85,6 +85,9 @@ pub enum ControlCommand {
     CancelTask,
     /// The fleet holds the robot still for traffic (`true`) or lets it go on.
     Hold(bool),
+    /// The robot's own work at equipment holds it still on its path (`true`) or
+    /// lets it go on; apart from the fleet's hold, so neither lifts the other.
+    HoldForWork(bool),
     /// The stage of work at equipment the handshake is in, for choosing the
     /// safety field set; `None` once the work is over.
     SetWorkStage(Option<probe_robot::WorkStage>),
@@ -917,6 +920,7 @@ fn handle_command(
             runtime.cancel_task();
         }
         ControlCommand::Hold(held) => runtime.set_held(held),
+        ControlCommand::HoldForWork(held) => runtime.set_work_held(held),
         ControlCommand::SetWorkStage(stage) => {
             runtime.set_work_stage(stage);
         }

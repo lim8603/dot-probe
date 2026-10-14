@@ -7,9 +7,19 @@
 //! still holds was planned on the node coordinates of the layout already on. A
 //! dispatch names the layout its path was planned on, and the robot refuses one
 //! planned on any other. See ADR-087.
+//!
+//! A path is read leg by leg from the links between its nodes: how each link is
+//! driven, whether its start node lets the robot turn, and how near its end
+//! counts as reached. The link is the only source of how a leg is driven, so a
+//! path between two nodes no link joins is refused rather than driven freely,
+//! which in a dock would turn the robot beside the equipment. See ADR-094.
 
-use probe_robot::types::Waypoint;
-use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle};
+use probe_fleet_interface::equipment::dock_refusal::NO_DOCK_LINKS;
+use probe_robot::types::{Attitude, Leg, Waypoint};
+use probe_world::{
+    BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle, LayoutLink, LayoutNode, OrientationType,
+    node_constraint,
+};
 use sha2::{Digest, Sha256};
 
 /// Why received bytes were not kept.
@@ -38,6 +48,23 @@ pub enum PathRefusal {
     /// A node of the path is not in the layout switched on.
     #[error("node `{0}` is not in the layout")]
     UnknownNode(String),
+    /// No link of the layout switched on runs between two nodes of the path.
+    #[error("no link runs from `{0}` to `{1}` in the layout")]
+    UnknownLink(String, String),
+}
+
+/// A dock as the layout draws it: the way in from the entry node to the contact
+/// node, and the way back out. See ADR-094.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dock {
+    /// Where the entry node stands: the robot stops there for the handshake and
+    /// comes back out to it.
+    pub entry: (f64, f64),
+    /// The contact node, reached by the leg the entry link gives.
+    pub into: Waypoint,
+    /// The entry node, reached from the contact node by the leg the link back out
+    /// gives.
+    pub out: Waypoint,
 }
 
 /// The layouts this robot holds. See the module documentation.
@@ -146,9 +173,14 @@ impl LayoutStore {
     /// The path through `nodes`, planned on `layout`, read on the layout switched
     /// on. A task without a path checks only the layout.
     ///
+    /// The first waypoint is reached from wherever the robot stands; every later
+    /// one by the leg the link into it gives ([`leg_of`]), within its node's
+    /// arrival radius.
+    ///
     /// # Errors
     /// [`PathRefusal`] for a path planned on another layout, or on none while
-    /// it has nodes, or naming a node the layout does not have.
+    /// it has nodes, naming a node the layout does not have, or stepping between
+    /// two nodes no link joins.
     pub fn path(
         &self,
         layout: Option<&BundleRef>,
@@ -167,26 +199,100 @@ impl LayoutStore {
         let Some((_, bundle)) = self.held.iter().find(|(id, _)| id == layout) else {
             return Err(PathRefusal::LayoutMismatch);
         };
-        nodes
-            .iter()
-            .map(|id| {
-                bundle
-                    .nodes
-                    .iter()
-                    .find(|n| n.id == *id)
-                    .map(|n| Waypoint::new(n.x, n.y))
-                    .ok_or_else(|| PathRefusal::UnknownNode(id.clone()))
-            })
-            .collect()
+        let node = |id: &String| {
+            bundle
+                .nodes
+                .iter()
+                .find(|n| n.id == *id)
+                .ok_or_else(|| PathRefusal::UnknownNode(id.clone()))
+        };
+        let mut waypoints = Vec::with_capacity(nodes.len());
+        let mut from: Option<&LayoutNode> = None;
+        for id in nodes {
+            let to = node(id)?;
+            let reached = Waypoint::new(to.x, to.y)
+                .with_arrival(to.arrival_radius.unwrap_or(bundle.node_arrival_radius));
+            let waypoint = match from {
+                None => reached,
+                Some(from) => {
+                    let link = link_between(bundle, &from.id, &to.id)
+                        .ok_or_else(|| PathRefusal::UnknownLink(from.id.clone(), to.id.clone()))?;
+                    reached.with_leg(leg_of(link, from))
+                }
+            };
+            waypoints.push(waypoint);
+            from = Some(to);
+        }
+        Ok(waypoints)
     }
 
     /// Where node `id` stands on `layout`, when `layout` is the one switched on
     /// and has the node.
     #[must_use]
     pub fn node(&self, layout: Option<&BundleRef>, id: &str) -> Option<(f64, f64)> {
-        let layout = layout.filter(|l| self.active.as_ref() == Some(*l))?;
-        let (_, bundle) = self.held.iter().find(|(held, _)| held == layout)?;
+        let bundle = self.on(layout)?;
         bundle.nodes.iter().find(|n| n.id == id).map(|n| (n.x, n.y))
+    }
+
+    /// The dock whose contact node is `contact` on `layout`, when `layout` is the
+    /// one switched on and marks the node [`node_constraint::DOCK`]; `None` for a
+    /// node it does not mark so.
+    ///
+    /// A contact node is a dead end: one entry node leads into it, by one link
+    /// switched on, and a link leads back out to that node.
+    ///
+    /// # Errors
+    /// [`NO_DOCK_LINKS`] for a contact node with no way in, more than one, or no
+    /// way back out.
+    pub fn dock(
+        &self,
+        layout: Option<&BundleRef>,
+        contact: &str,
+    ) -> Result<Option<Dock>, &'static str> {
+        let Some(bundle) = self.on(layout) else {
+            return Ok(None);
+        };
+        let Some(inside) = bundle.nodes.iter().find(|n| n.id == contact) else {
+            return Ok(None);
+        };
+        if !inside
+            .constraints
+            .iter()
+            .any(|c| c == node_constraint::DOCK)
+        {
+            return Ok(None);
+        }
+        let mut into_contact = bundle.links.iter().filter(|l| l.to == contact && l.enabled);
+        let (Some(way_in), None) = (into_contact.next(), into_contact.next()) else {
+            return Err(NO_DOCK_LINKS);
+        };
+        let entry = bundle
+            .nodes
+            .iter()
+            .find(|n| n.id == way_in.from)
+            .ok_or(NO_DOCK_LINKS)?;
+        let way_out = link_between(bundle, contact, &entry.id)
+            .filter(|l| l.enabled)
+            .ok_or(NO_DOCK_LINKS)?;
+        let radius = |node: &LayoutNode| node.arrival_radius.unwrap_or(bundle.node_arrival_radius);
+        Ok(Some(Dock {
+            entry: (entry.x, entry.y),
+            into: Waypoint::new(inside.x, inside.y)
+                .with_leg(leg_of(way_in, entry))
+                .with_arrival(radius(inside)),
+            out: Waypoint::new(entry.x, entry.y)
+                .with_leg(leg_of(way_out, inside))
+                .with_arrival(radius(entry)),
+        }))
+    }
+
+    /// The layout `layout` names, when it is the one switched on.
+    fn on(&self, layout: Option<&BundleRef>) -> Option<&LayoutBundle> {
+        let layout = layout.filter(|l| self.active.as_ref() == Some(*l))?;
+        self.held
+            .iter()
+            .find(|(held, _)| held == layout)
+            .map(|(_, bundle)| bundle)
     }
 
     /// Whether the fleet names `id`, as current or next, and it is not received.
@@ -200,6 +306,52 @@ impl LayoutStore {
 
     fn holds(&self, id: &BundleRef) -> bool {
         self.held.iter().any(|(held, _)| held == id)
+    }
+}
+
+/// The link from `from` to `to`: a switched-on one before one switched off, since
+/// the fleet plans only on links switched on and either carries the drive drawn.
+fn link_between<'a>(bundle: &'a LayoutBundle, from: &str, to: &str) -> Option<&'a LayoutLink> {
+    let mut links = bundle.links.iter().filter(|l| l.from == from && l.to == to);
+    let first = links.next()?;
+    Some(if first.enabled {
+        first
+    } else {
+        links.find(|l| l.enabled).unwrap_or(first)
+    })
+}
+
+/// How `link` is driven, leaving `from`.
+///
+/// A link without a drive of its own is driven as every link was before links
+/// carried one, with no rule, unless its start node forbids turning: a free leg
+/// turns toward its end, so there it is a forward leg along the link that may not
+/// turn. A start node marked [`node_constraint::NO_ROTATION`] forbids the turn
+/// whatever the link allows.
+fn leg_of(link: &LayoutLink, from: &LayoutNode) -> Leg {
+    let may_turn = !from
+        .constraints
+        .iter()
+        .any(|c| c == node_constraint::NO_ROTATION);
+    match &link.drive {
+        None if may_turn => Leg::FREE,
+        None => Leg {
+            attitude: Attitude::Tangent { offset: 0.0 },
+            turn_at_start: false,
+            precise: false,
+        },
+        Some(drive) => Leg {
+            attitude: match drive.orientation_type {
+                OrientationType::Tangential => Attitude::Tangent {
+                    offset: drive.orientation,
+                },
+                OrientationType::Global => Attitude::Fixed {
+                    heading: drive.orientation,
+                },
+            },
+            turn_at_start: drive.rotation_allowed && may_turn,
+            precise: drive.precise,
+        },
     }
 }
 

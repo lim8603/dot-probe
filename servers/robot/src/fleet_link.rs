@@ -46,15 +46,17 @@ pub mod mqtt;
 
 use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{EquipmentStep, HandshakeFailure, TransferDirection};
-use probe_fleet_interface::handover::{BundleNotice, ReclaimAction, SyncOrder, SyncScope};
+use probe_fleet_interface::handover::{
+    BundleNotice, ReclaimAction, RobotAnnounce, SyncOrder, SyncScope,
+};
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER,
     NOT_AUTOMATIC, alarm_refusal,
 };
 use probe_fleet_interface_conduit::{
-    CONTRACT_VERSION, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb, pb,
-    sync_from_pb,
+    CONTRACT_VERSION, announce_to_pb, equipment_from_pb, handshake_to_pb, init_from_pb, load_to_pb,
+    pb, sync_from_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::types::{Pose, Waypoint};
@@ -67,7 +69,7 @@ use uuid::Uuid;
 
 use crate::boot::Boot;
 use crate::layout_store::{LayoutStore, PathRefusal};
-use crate::port_work::{CANNOT_DOCK, DockingModel, port_pose};
+use crate::port_work::{CANNOT_DOCK, DockingModel, Place, port_pose};
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
@@ -160,9 +162,10 @@ pub struct Job {
     pub path: Vec<Waypoint>,
     /// The handshake to run at the end of the path: a pick or a drop.
     pub equipment: Option<EquipmentStep>,
-    /// Where the handshake's contact node stands on the layout; `None` when the
-    /// dispatch names no layout or the layout has no such node.
-    pub contact: Option<(f64, f64)>,
+    /// Where the handshake docks from, as the layout draws it.
+    pub place: Place,
+    /// The node the path leaves by a link out of it, when it has one.
+    pub leaves: Option<String>,
 }
 
 /// The robot's answer to a dispatch.
@@ -287,16 +290,16 @@ impl Link {
     /// This boot, announced at `wall_ms` (Unix ms, UTC).
     #[must_use]
     pub fn announcement(&self, wall_ms: i64) -> pb::RobotAnnounce {
-        pb::RobotAnnounce {
-            robot_id: self.identity.robot_id.to_string(),
+        announce_to_pb(&RobotAnnounce {
+            robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
             contract_version: CONTRACT_VERSION,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
             announced_at_ms: wall_ms,
-            drive: None,
-        }
+            drive: self.identity.docking.announced(),
+        })
     }
 
     /// The state frame for what the robot senses, at `wall_ms` (Unix ms, UTC).
@@ -534,24 +537,20 @@ impl Link {
             map: l.map.clone(),
             hash: l.hash.clone(),
         });
-        let path =
-            self.layouts
-                .path(layout.as_ref(), &msg.route)
-                .map_err(|refusal| match refusal {
-                    PathRefusal::LayoutMismatch
-                    | PathRefusal::UnknownNode(_)
-                    | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
-                })?;
-        // A contact node the layout does not place is judged where the robot
-        // stands once there.
-        let contact = equipment
-            .as_ref()
-            .and_then(|step| self.layouts.node(layout.as_ref(), &step.contact_node));
-        if let (Some(step), Some(contact)) = (&equipment, contact)
-            && port_pose(step).is_none_or(|port| !self.identity.docking.can_dock(port, contact))
-        {
-            return Err(CANNOT_DOCK.to_owned());
-        }
+        let route = self.stopping_short(layout.as_ref(), msg, equipment.as_ref())?;
+        let path = self
+            .layouts
+            .path(layout.as_ref(), route)
+            .map_err(|refusal| match refusal {
+                PathRefusal::LayoutMismatch
+                | PathRefusal::UnknownNode(_)
+                | PathRefusal::UnknownLink(..)
+                | PathRefusal::NoLayout => LAYOUT_MISMATCH.to_owned(),
+            })?;
+        let place = match &equipment {
+            Some(step) => self.place(layout.as_ref(), step)?,
+            None => Place::Legacy(None),
+        };
         Ok(Job {
             task_id,
             run: Run {
@@ -561,8 +560,58 @@ impl Link {
             path_id: Uuid::new_v4(),
             path,
             equipment,
-            contact,
+            place,
+            leaves: route.first().filter(|_| route.len() > 1).cloned(),
         })
+    }
+
+    /// The route of `msg` as the robot drives it: short of its last node when the
+    /// work waiting there runs a handshake of the robot's own in a dock the layout
+    /// draws, since the handshake starts at the entry node and its docking drives
+    /// the link in. The work waiting is the task's own, or for a drive the one it
+    /// carries for the task after it. See ADR-094.
+    fn stopping_short<'m>(
+        &self,
+        layout: Option<&BundleRef>,
+        msg: &'m pb::DispatchRequest,
+        own: Option<&EquipmentStep>,
+    ) -> Result<&'m [String], String> {
+        let carried = match own {
+            Some(_) => None,
+            None => msg.equipment.as_ref().map(equipment_from_pb).transpose()?,
+        };
+        let Some(step) = own.or(carried.as_ref()) else {
+            return Ok(&msg.route);
+        };
+        match msg.route.split_last() {
+            Some((last, before))
+                if step.protocol.is_some()
+                    && *last == step.contact_node
+                    && self.layouts.dock(layout, last)?.is_some() =>
+            {
+                Ok(before)
+            }
+            _ => Ok(&msg.route),
+        }
+    }
+
+    /// Where `step`'s work docks from on `layout`, refused before anything moves
+    /// when this robot cannot dock there. A dock the layout draws is judged by its
+    /// links; a contact node of a layout that draws none by the port's pose, and
+    /// one the layout does not place where the robot stands once there.
+    fn place(&self, layout: Option<&BundleRef>, step: &EquipmentStep) -> Result<Place, String> {
+        let docking = &self.identity.docking;
+        if let Some(dock) = self.layouts.dock(layout, &step.contact_node)? {
+            docking.judge(&dock)?;
+            return Ok(Place::Dock(dock));
+        }
+        let contact = self.layouts.node(layout, &step.contact_node);
+        if let Some(contact) = contact
+            && port_pose(step).is_none_or(|port| !docking.can_dock(port, contact))
+        {
+            return Err(CANNOT_DOCK.to_owned());
+        }
+        Ok(Place::Legacy(contact))
     }
 
     /// Refuses equipment work whose protocol cannot run, moves payloads only the

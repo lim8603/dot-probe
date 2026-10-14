@@ -78,6 +78,9 @@ pub enum ConfigError {
     /// a reach that is negative or not a number.
     #[error("[[transfer_sides]] entry {0}: angle_rad must be a number and reach_m at least 0")]
     TransferSide(usize),
+    /// A `[fork]` value is out of its range.
+    #[error("[fork] {0}")]
+    Fork(&'static str),
 }
 
 /// A complete per-model assembly configuration.
@@ -140,6 +143,10 @@ pub struct ModelConfig {
     /// None is one device at the front, worked from the body centre.
     #[serde(default)]
     pub transfer_sides: Vec<TransferSideSection>,
+    /// How the robot works a port with the fork on its lift. Absent, the robot
+    /// transfers with its conveyor.
+    #[serde(default)]
+    pub fork: Option<ForkSection>,
 }
 
 /// `[self_test]`: what the robot checks at start-up by commanding or moving, beyond
@@ -299,6 +306,40 @@ pub struct DriveSection {
 pub struct TransferSideSection {
     pub angle_rad: f64,
     pub reach_m: f64,
+}
+
+/// `[fork]`: how the robot works a port with the fork on its lift. Heights are in
+/// mm, the port's from the floor at its contact node to its load surface.
+///
+/// A pick comes in `under_mm` below the load surface and lifts the payload to
+/// `over_mm` above it; a drop comes in `over_mm` above and sets the payload down
+/// to `under_mm` below, so the fork comes out free. The lift moves toward the
+/// height it comes in at from the start of the drive in, and the robot waits for
+/// it, held on its path, wherever it stands within the contact node's arrival
+/// radius. See ADR-094.
+///
+/// ```toml
+/// [fork]
+/// lowered_mm = 80        # the fork's top above the floor at the lift's down end-stop
+/// under_mm = 30
+/// over_mm = 50
+/// tolerance_mm = 4       # a height this close counts as reached
+/// leave_within_mm = 0    # leave the entry node only this close to the height to come in at
+/// wait_s = 30            # how long the robot waits for a height before the step fails
+/// ```
+///
+/// Without `leave_within_mm` the robot leaves the entry node at once and the lift
+/// rises on the way in; 0 has it reach the height first.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForkSection {
+    pub lowered_mm: i32,
+    pub under_mm: i32,
+    pub over_mm: i32,
+    pub tolerance_mm: i32,
+    #[serde(default)]
+    pub leave_within_mm: Option<i32>,
+    pub wait_s: f64,
 }
 
 /// `[precise_drive]`: how the robot drives a leg with a held heading: the turn
@@ -755,6 +796,36 @@ impl ModelConfig {
             position_m: positive("tolerance_m", section.tolerance_m)?,
             heading_rad: positive("tolerance_rad", section.tolerance_rad)?,
         }))
+    }
+
+    /// The model's `[fork]`, or `None` without one.
+    ///
+    /// # Errors
+    /// [`ConfigError::Fork`] for a negative height or margin, a tolerance that is
+    /// not positive, or a wait that is not a positive number of seconds up to an
+    /// hour.
+    pub fn fork(&self) -> Result<Option<ForkSection>, ConfigError> {
+        let Some(fork) = &self.fork else {
+            return Ok(None);
+        };
+        if fork.lowered_mm < 0 {
+            return Err(ConfigError::Fork("lowered_mm must be at least 0"));
+        }
+        if fork.under_mm < 0 || fork.over_mm < 0 {
+            return Err(ConfigError::Fork("under_mm and over_mm must be at least 0"));
+        }
+        if fork.tolerance_mm <= 0 {
+            return Err(ConfigError::Fork("tolerance_mm must be positive"));
+        }
+        if fork.leave_within_mm.is_some_and(|mm| mm < 0) {
+            return Err(ConfigError::Fork("leave_within_mm must be at least 0"));
+        }
+        if !(fork.wait_s.is_finite() && fork.wait_s > 0.0 && fork.wait_s <= 3600.0) {
+            return Err(ConfigError::Fork(
+                "wait_s must be a number of seconds above 0, up to 3600",
+            ));
+        }
+        Ok(Some(fork.clone()))
     }
 
     /// The alarm table this model grades by: catalog defaults plus `[alarms]`.
@@ -1272,6 +1343,54 @@ tolerance_rad = 0.02
             model("[docking]\ntolerance_m = 0.01\ntolerance_rad = -1\n"),
             Err(ConfigError::Docking("tolerance_rad"))
         ));
+    }
+
+    #[test]
+    fn a_fork_is_the_models_own_or_none_and_kept_in_range() {
+        let model = |section: &str| {
+            parse(&format!(
+                "[robot]
+name = \"r\"
+{section}"
+            ))
+            .unwrap()
+            .fork()
+        };
+        assert_eq!(model("").unwrap(), None);
+        let fork =
+            "[fork]\nlowered_mm = 80\nunder_mm = 30\nover_mm = 50\ntolerance_mm = 4\nwait_s = 30\n";
+        assert_eq!(
+            model(fork).unwrap(),
+            Some(ForkSection {
+                lowered_mm: 80,
+                under_mm: 30,
+                over_mm: 50,
+                tolerance_mm: 4,
+                leave_within_mm: None,
+                wait_s: 30.0,
+            })
+        );
+        assert_eq!(
+            model(&format!("{fork}leave_within_mm = 0\n"))
+                .unwrap()
+                .unwrap()
+                .leave_within_mm,
+            Some(0)
+        );
+        for bad in [
+            fork.replace("lowered_mm = 80", "lowered_mm = -1"),
+            fork.replace("under_mm = 30", "under_mm = -1"),
+            fork.replace("over_mm = 50", "over_mm = -1"),
+            fork.replace("tolerance_mm = 4", "tolerance_mm = 0"),
+            fork.replace("wait_s = 30", "wait_s = 0"),
+            fork.replace("wait_s = 30", "wait_s = 4000"),
+            format!("{fork}leave_within_mm = -1\n"),
+        ] {
+            assert!(
+                matches!(model(&bad), Err(ConfigError::Fork(_))),
+                "refused: {bad}"
+            );
+        }
     }
 
     #[test]

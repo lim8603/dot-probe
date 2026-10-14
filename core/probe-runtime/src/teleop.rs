@@ -168,6 +168,9 @@ pub enum AttachmentAction {
     LiftUp,
     /// Lower a lift / fork.
     LiftDown,
+    /// Move a lift / fork to a height and hold it there, in mm above its down
+    /// end-stop.
+    LiftTo { height_mm: i32 },
     /// Run a conveyor forward (load).
     ConveyorForward,
     /// Run a conveyor in reverse (unload).

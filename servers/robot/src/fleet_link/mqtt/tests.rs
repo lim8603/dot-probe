@@ -21,7 +21,9 @@ use probe_robot::StartWarningConfig;
 use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::control_thread::ControlCommand;
 use probe_runtime::{RobotProcess, RobotProcessConfig};
-use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
+use probe_world::{
+    BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink, LayoutNode,
+};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
@@ -157,7 +159,19 @@ fn layout(bx: f64) -> (BundleNotice, Vec<u8>) {
         map: "f1".into(),
         frame: LAYOUT_FRAME.into(),
         nodes: vec![node("A", 0.0), node("B", bx)],
-        links: Vec::new(),
+        links: ["A", "B"]
+            .iter()
+            .zip(["B", "A"])
+            .map(|(from, to)| LayoutLink {
+                id: format!("{from}-{to}"),
+                from: (*from).into(),
+                to: to.into(),
+                speed_limit: None,
+                cost: None,
+                drive: None,
+                enabled: true,
+            })
+            .collect(),
         node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
     };
     let bytes = bundle.to_bytes();
@@ -386,7 +400,7 @@ fn a_path_driven_to_its_end_removes_the_dock_marker_and_one_left_does_not() {
     let dir = std::env::temp_dir().join(format!("probe-link-dock-{robot_id}"));
     std::fs::create_dir_all(&dir).unwrap();
     let marker = DockMarker::in_dir(&dir);
-    runtime.block_on(marker.set()).unwrap();
+    runtime.block_on(marker.set("A")).unwrap();
     let process = keeping_robot_on(
         &runtime,
         robot_id,
@@ -437,8 +451,8 @@ fn a_path_driven_to_its_end_removes_the_dock_marker_and_one_left_does_not() {
     std::thread::sleep(Duration::from_millis(500));
     assert!(marker.stands(), "a path left on the way removes nothing");
 
-    let near =
-        TaskSpec::new(Uuid::new_v4(), "navigate").with_route(vec!["A".into(), "B".into()], planned);
+    let near = TaskSpec::new(Uuid::new_v4(), "navigate")
+        .with_route(vec!["A".into(), "B".into()], planned.clone());
     // The robot may still be coming to a stop from the cancel.
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -455,6 +469,17 @@ fn a_path_driven_to_its_end_removes_the_dock_marker_and_one_left_does_not() {
         s.completed_tasks.contains(&near.task_id)
     });
     assert!(!marker.stands(), "driven to its end, the marker is gone");
+
+    // A marker naming another dock stays: the drive left `B`, not `A`.
+    runtime.block_on(marker.set("A")).unwrap();
+    let back =
+        TaskSpec::new(Uuid::new_v4(), "navigate").with_route(vec!["B".into(), "A".into()], planned);
+    assert_eq!(fleet.dispatch(&back).unwrap(), AdapterAck::Accepted);
+    await_state(&states, "with the drive back done", |s| {
+        s.completed_tasks.contains(&back.task_id)
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(marker.stands(), "it left another node than the one marked");
     runtime.block_on(process.shutdown()).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

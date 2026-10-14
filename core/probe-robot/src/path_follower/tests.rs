@@ -76,6 +76,40 @@ fn stop_at_arrival_threshold() {
     assert!(cmd.is_stopped());
 }
 
+/// A waypoint that names how near counts as reached is held to it, on a free leg
+/// and on one with an attitude rule alike, instead of the follower's threshold.
+#[test]
+fn a_waypoint_is_reached_within_its_own_arrival_distance() {
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_arrival(0.3)]);
+    assert!(p.compute_velocity(0.75, 0.0, 0.0).is_stopped());
+    assert!(p.advance_if_arrived(0.75, 0.0, 0.0));
+
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![Waypoint::new(1.0, 0.0).with_arrival(0.05)]);
+    assert!(!p.compute_velocity(0.9, 0.0, 0.0).is_stopped());
+    assert!(
+        !p.advance_if_arrived(0.9, 0.0, 0.0),
+        "inside 0.15 m, outside its own"
+    );
+
+    let along = Leg {
+        attitude: Attitude::Tangent { offset: 0.0 },
+        turn_at_start: true,
+        precise: false,
+    };
+    let mut p = planner(KinematicsModel::Differential);
+    p.set_waypoints(vec![
+        Waypoint::new(0.0, 0.0),
+        Waypoint::new(1.0, 0.0).with_leg(along).with_arrival(0.3),
+    ]);
+    assert!(p.advance_if_arrived(0.0, 0.0, 0.0));
+    assert!(
+        p.advance_if_arrived(0.75, 0.0, 0.0),
+        "aligned and within 0.3 m"
+    );
+}
+
 // ── Mecanum-specific tests ─────────────────────────────────────
 
 #[test]

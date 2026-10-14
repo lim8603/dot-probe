@@ -11,7 +11,10 @@ use probe_robot::types::Pose;
 use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState};
 use probe_runtime::control_thread::DutySample;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
-use probe_world::{BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutNode};
+use probe_world::{
+    BUNDLE_KIND_LAYOUT, LAYOUT_FORMAT, LAYOUT_FRAME, LayoutBundle, LayoutLink, LayoutNode,
+    LinkDrive, node_constraint,
+};
 use uuid::Uuid;
 
 use super::{
@@ -129,25 +132,74 @@ fn sync(epoch: &str, generation: u64) -> pb::SyncRobot {
 
 /// A layout on `map` whose node `B` stands at `bx`; its notice and bytes.
 fn layout(map: &str, bx: f64) -> (BundleNotice, Vec<u8>) {
-    let node = |id: &str, x: f64| LayoutNode {
+    published(&two_nodes(map, bx, Vec::new(), None, None))
+}
+
+/// A layout on `map` whose node `B` is a dock entered from `A` with the robot's
+/// heading `into` off the way in, and left with it `out` off the way out; no way
+/// out when `out` is `None`.
+fn drawn_dock(map: &str, into: f64, out: Option<f64>) -> (BundleNotice, Vec<u8>) {
+    let drive = |orientation| LinkDrive {
+        orientation,
+        precise: true,
+        ..LinkDrive::default()
+    };
+    let mut bundle = two_nodes(
+        map,
+        2.0,
+        vec![
+            node_constraint::DOCK.to_owned(),
+            node_constraint::NO_ROTATION.to_owned(),
+        ],
+        Some(drive(into)),
+        out.map(drive),
+    );
+    if out.is_none() {
+        bundle.links.retain(|l| l.from != "B");
+    }
+    published(&bundle)
+}
+
+/// Nodes `A` at the origin and `B` at `bx` with `constraints`, linked both ways.
+fn two_nodes(
+    map: &str,
+    bx: f64,
+    constraints: Vec<String>,
+    a_to_b: Option<LinkDrive>,
+    b_to_a: Option<LinkDrive>,
+) -> LayoutBundle {
+    let node = |id: &str, x: f64, constraints: Vec<String>| LayoutNode {
         id: id.into(),
         x,
         y: 0.0,
         theta: 0.0,
         z: None,
-        constraints: Vec::new(),
+        constraints,
         service_point: false,
         enabled: true,
         arrival_radius: None,
     };
-    let bundle = LayoutBundle {
+    let link = |from: &str, to: &str, drive| LayoutLink {
+        id: format!("{from}-{to}"),
+        from: from.into(),
+        to: to.into(),
+        speed_limit: None,
+        cost: None,
+        drive,
+        enabled: true,
+    };
+    LayoutBundle {
         format: LAYOUT_FORMAT.into(),
         map: map.into(),
         frame: LAYOUT_FRAME.into(),
-        nodes: vec![node("A", 0.0), node("B", bx)],
-        links: Vec::new(),
+        nodes: vec![node("A", 0.0, Vec::new()), node("B", bx, constraints)],
+        links: vec![link("A", "B", a_to_b), link("B", "A", b_to_a)],
         node_arrival_radius: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
-    };
+    }
+}
+
+/// `bundle`'s notice and bytes.
+fn published(bundle: &LayoutBundle) -> (BundleNotice, Vec<u8>) {
     let bytes = bundle.to_bytes();
     let id = bundle.identity();
     (
@@ -312,6 +364,50 @@ fn the_announcement_names_this_boot_and_the_contract() {
     assert_eq!(announced.capabilities, ["navigation", "pio_rf"]);
     assert_eq!(announced.announced_at_ms, WALL_MS);
     assert!(!announced.software_version.is_empty());
+    let drive = announced.drive.expect("how it drives into a dock");
+    assert_eq!(
+        (
+            drive.kinematics,
+            drive.transfer_sides_mrad,
+            drive.depart_mrad
+        ),
+        (pb::Kinematics::Differential as i32, vec![], 87),
+        "a differential robot with one face at the front, its depart tolerance 5 degrees"
+    );
+}
+
+#[test]
+fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
+    use crate::port_work::DockingModel;
+    use probe_fleet_interface::{AnnouncedDrive, Kinematics};
+    use probe_robot::types::{KinematicsModel, TransferSide};
+
+    let model = DockingModel {
+        sides: vec![
+            TransferSide {
+                angle_rad: std::f64::consts::PI,
+                reach_m: 0.4,
+            },
+            TransferSide {
+                angle_rad: -std::f64::consts::FRAC_PI_2,
+                reach_m: 0.3,
+            },
+        ],
+        kinematics: KinematicsModel::Mecanum,
+        ..DockingModel::default()
+    };
+    let mut tuned = model.clone();
+    tuned.tuning.depart_rad = 0.0123;
+
+    assert_eq!(
+        model.announced(),
+        Some(AnnouncedDrive {
+            kinematics: Kinematics::Mecanum,
+            transfer_sides_mrad: vec![3142, -1571],
+            depart_mrad: 87,
+        })
+    );
+    assert_eq!(tuned.announced().unwrap().depart_mrad, 12);
 }
 
 #[test]
@@ -1368,4 +1464,90 @@ fn a_port_no_side_of_the_robot_drives_straight_into_is_refused_before_it_moves()
         link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
         Dispatch::Take(_)
     ));
+}
+
+/// Work at a dock the layout draws is judged by its links before anything moves:
+/// a way in this robot can drive and that turns its transfer side into the dock
+/// is taken, and each other dock is refused with its own reason.
+#[test]
+fn work_at_a_drawn_dock_is_judged_by_its_links_before_it_moves() {
+    use probe_fleet_interface::equipment::dock_refusal::{
+        CANNOT_DRIVE_ENTRY, NO_DOCK_LINKS, TRANSFER_SIDE_AWAY,
+    };
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    let refused = |on: &(BundleNotice, Vec<u8>)| {
+        let mut link = ready(on);
+        match link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)) {
+            Dispatch::Refuse(reason) => Some(reason),
+            Dispatch::Take(_) => None,
+            Dispatch::Held => panic!("a new task"),
+        }
+    };
+    assert_eq!(
+        refused(&drawn_dock("f1", 0.0, Some(PI))),
+        None,
+        "in forward, backed out"
+    );
+    assert_eq!(
+        refused(&drawn_dock("f1", PI, Some(0.0))).as_deref(),
+        Some(TRANSFER_SIDE_AWAY),
+        "backed in: the device at the front faces out"
+    );
+    assert_eq!(
+        refused(&drawn_dock("f1", FRAC_PI_2, Some(-FRAC_PI_2))).as_deref(),
+        Some(CANNOT_DRIVE_ENTRY),
+        "a differential robot cannot go sideways"
+    );
+    assert_eq!(
+        refused(&drawn_dock("f1", 0.0, None)).as_deref(),
+        Some(NO_DOCK_LINKS)
+    );
+}
+
+/// A route into a dock the layout draws ends at the entry node when the work
+/// waiting there runs the robot's own handshake: its docking drives the link in.
+/// A drive carries the work of the task after it to tell; without it, or at a
+/// contact node no layout marks a dock, the route runs to its end.
+#[test]
+fn a_route_into_a_drawn_dock_stops_at_the_entry_node_for_the_handshake() {
+    let driven = |on: &(BundleNotice, Vec<u8>), msg: &pb::DispatchRequest| {
+        let mut link = ready(on);
+        match link.offer(msg) {
+            Dispatch::Take(job) => job.path.len(),
+            other => panic!("not taken: {other:?}"),
+        }
+    };
+    let dock = drawn_dock("f1", 0.0, Some(std::f64::consts::PI));
+    let work = pick(&task(1), Some(rf_protocol()), &dock.0);
+    assert_eq!(driven(&dock, &work), 1, "the work's own route");
+    let drive = pb::DispatchRequest {
+        equipment: work.equipment.clone(),
+        ..navigate(&task(1), MISSION, &["A", "B"], &dock.0)
+    };
+    assert_eq!(
+        driven(&dock, &drive),
+        1,
+        "a drive carrying the work after it"
+    );
+    assert_eq!(
+        driven(&dock, &navigate(&task(1), MISSION, &["A", "B"], &dock.0)),
+        2,
+        "a drive with no work waiting"
+    );
+    let fleet_runs_it = pb::DispatchRequest {
+        equipment: pick(&task(1), None, &dock.0).equipment,
+        ..navigate(&task(1), MISSION, &["A", "B"], &dock.0)
+    };
+    assert_eq!(
+        driven(&dock, &fleet_runs_it),
+        2,
+        "no handshake of the robot's own"
+    );
+    let plain = layout("f1", 2.0);
+    assert_eq!(
+        driven(&plain, &pick(&task(1), Some(rf_protocol()), &plain.0)),
+        2,
+        "a contact node no layout marks a dock"
+    );
 }

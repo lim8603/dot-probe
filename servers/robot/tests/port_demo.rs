@@ -111,7 +111,7 @@ fn port_demo(name: &str, loaded: bool, step: &EquipmentStep, equipment: &str) ->
 }
 
 #[test]
-fn a_pick_ends_with_the_payload_on_the_robot_back_at_the_contact_node() {
+fn a_pick_ends_with_the_payload_on_the_robot_back_at_the_entry_node() {
     let [transfer, _, _] = seeded_bodies();
     let ended = port_demo(
         "pick",
@@ -120,6 +120,17 @@ fn a_pick_ends_with_the_payload_on_the_robot_back_at_the_contact_node() {
         "normal",
     );
     assert!(ended.starts_with("done; loaded=Some(true)"), "{ended}");
+    let pose: Vec<f64> = ended
+        .split_once("pose=(")
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("no pose in {ended}"))
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert!(
+        pose[0].abs() < 0.01 && pose[1].abs() < 0.01,
+        "back where it started, the entry node: {ended}"
+    );
 }
 
 #[test]

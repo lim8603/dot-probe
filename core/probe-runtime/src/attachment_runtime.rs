@@ -36,7 +36,7 @@
 )]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel as cbc;
@@ -166,6 +166,9 @@ impl<L: LiftPort + Send> DirectActuator for LiftActuator<L> {
         match action {
             AttachmentAction::LiftUp => self.lift.set_motion(LiftMotion::Up),
             AttachmentAction::LiftDown => self.lift.set_motion(LiftMotion::Down),
+            AttachmentAction::LiftTo { height_mm } => {
+                self.lift.set_target(f64::from(*height_mm) / 1000.0)
+            }
             _ => Err(AttachmentError::Unsupported),
         }
     }
@@ -178,9 +181,20 @@ impl<L: LiftPort + Send> DirectActuator for LiftActuator<L> {
         AttachmentSnapshot {
             lift_up_complete: self.lift.is_up_complete(),
             lift_down_complete: self.lift.is_down_complete(),
+            lift_height_mm: self.lift.height().and_then(height_mm),
             ..AttachmentSnapshot::default()
         }
     }
+}
+
+/// `height_m` in whole mm, `None` when it is no finite height an `i32` holds.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "range-checked against i32 just before"
+)]
+fn height_mm(height_m: f64) -> Option<i32> {
+    let mm = (height_m * 1000.0).round();
+    (mm.is_finite() && mm >= f64::from(i32::MIN) && mm <= f64::from(i32::MAX)).then_some(mm as i32)
 }
 
 // ── ConveyorActuator ─────────────────────────────────────────────────────
@@ -440,26 +454,36 @@ impl Default for SharedRuntimeMode {
 /// Lock-free [`AttachmentSnapshot`] published by the runtime task every cycle and
 /// read by its handle, so a reader outside the task, such as the handshake that
 /// waits for the carrier's load sensor, never takes a lock.
+///
+/// One word holds it all, the flags in the low bits and the lift's height in the
+/// high 32, so a reader never sees the flags of one publish with the height of
+/// another.
 #[derive(Debug, Clone, Default)]
 pub struct SharedSnapshot {
-    bits: Arc<AtomicU8>,
+    bits: Arc<AtomicU64>,
 }
 
 impl SharedSnapshot {
-    const AT_PORT_WITH_LOAD: u8 = 1 << 0;
-    const LOADED: u8 = 1 << 1;
-    const LIFT_UP_COMPLETE: u8 = 1 << 2;
-    const LIFT_DOWN_COMPLETE: u8 = 1 << 3;
-    const GRIPPED: u8 = 1 << 4;
+    const AT_PORT_WITH_LOAD: u64 = 1 << 0;
+    const LOADED: u64 = 1 << 1;
+    const LIFT_UP_COMPLETE: u64 = 1 << 2;
+    const LIFT_DOWN_COMPLETE: u64 = 1 << 3;
+    const GRIPPED: u64 = 1 << 4;
+    const HAS_HEIGHT: u64 = 1 << 5;
+    const HEIGHT_SHIFT: u32 = 32;
 
     /// Publish the latest snapshot (called by the runtime task).
     pub fn set(&self, snapshot: AttachmentSnapshot) {
-        let bit = |on: bool, bit: u8| if on { bit } else { 0 };
+        let bit = |on: bool, bit: u64| if on { bit } else { 0 };
+        let height = snapshot.lift_height_mm.map_or(0, |mm| {
+            Self::HAS_HEIGHT | u64::from(mm.cast_unsigned()) << Self::HEIGHT_SHIFT
+        });
         let bits = bit(snapshot.at_port_with_load, Self::AT_PORT_WITH_LOAD)
             | bit(snapshot.loaded, Self::LOADED)
             | bit(snapshot.lift_up_complete, Self::LIFT_UP_COMPLETE)
             | bit(snapshot.lift_down_complete, Self::LIFT_DOWN_COMPLETE)
-            | bit(snapshot.gripped, Self::GRIPPED);
+            | bit(snapshot.gripped, Self::GRIPPED)
+            | height;
         self.bits.store(bits, Ordering::Release);
     }
 
@@ -467,12 +491,14 @@ impl SharedSnapshot {
     #[must_use]
     pub fn get(&self) -> AttachmentSnapshot {
         let bits = self.bits.load(Ordering::Acquire);
+        let height = u32::try_from(bits >> Self::HEIGHT_SHIFT).unwrap_or_default();
         AttachmentSnapshot {
             at_port_with_load: bits & Self::AT_PORT_WITH_LOAD != 0,
             loaded: bits & Self::LOADED != 0,
             lift_up_complete: bits & Self::LIFT_UP_COMPLETE != 0,
             lift_down_complete: bits & Self::LIFT_DOWN_COMPLETE != 0,
             gripped: bits & Self::GRIPPED != 0,
+            lift_height_mm: (bits & Self::HAS_HEIGHT != 0).then(|| height.cast_signed()),
         }
     }
 }
@@ -897,6 +923,63 @@ mod tests {
         let snap = rt.snapshot();
         assert!(snap.lift_up_complete);
         assert!(!snap.lift_down_complete);
+    }
+
+    #[test]
+    fn lift_to_sets_the_lifts_target_in_metres() {
+        let mut rt =
+            AttachmentRuntime::lift("fork-1", StubLift::new("lift-1", LiftCapability::all()));
+        rt.handle(
+            &AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm: 1250 }),
+            &PermissiveInterlock,
+        )
+        .unwrap();
+        assert_eq!(rt.mode(), RuntimeMode::Active);
+
+        let mut ends_only = AttachmentRuntime::lift(
+            "fork-2",
+            StubLift::new("lift-2", LiftCapability::HEIGHT_FEEDBACK),
+        );
+        assert_eq!(
+            ends_only
+                .handle(
+                    &AttachmentCommand::Action(AttachmentAction::LiftTo { height_mm: 1250 }),
+                    &PermissiveInterlock,
+                )
+                .unwrap_err(),
+            AttachmentError::Unsupported
+        );
+    }
+
+    #[test]
+    fn shared_snapshot_carries_the_height_with_the_flags() {
+        let shared = SharedSnapshot::default();
+        assert_eq!(shared.get(), AttachmentSnapshot::default());
+        for height in [
+            Some(0),
+            Some(1250),
+            Some(-3),
+            Some(i32::MAX),
+            Some(i32::MIN),
+            None,
+        ] {
+            let snapshot = AttachmentSnapshot {
+                loaded: true,
+                lift_down_complete: true,
+                lift_height_mm: height,
+                ..AttachmentSnapshot::default()
+            };
+            shared.set(snapshot);
+            assert_eq!(shared.get(), snapshot);
+        }
+    }
+
+    #[test]
+    fn height_mm_rounds_and_refuses_what_no_i32_holds() {
+        assert_eq!(height_mm(1.2504), Some(1250));
+        assert_eq!(height_mm(-0.0006), Some(-1));
+        assert_eq!(height_mm(f64::NAN), None);
+        assert_eq!(height_mm(1e10), None);
     }
 
     #[test]
