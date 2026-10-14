@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-14 (#301) |
-| 참조 세션 로그 | session_2026-10-14_002.md (#301) · session_2026-10-13_003.md (#298) · session_2026-10-13_001.md (#296) |
+| 마지막 갱신일 | 2026-10-14 (#303) |
+| 참조 세션 로그 | session_2026-10-14_004.md (#303) · session_2026-10-14_002.md (#301) · session_2026-10-13_003.md (#298) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 다음 |
 |---------|------|------|------|
-| **TASK-221** | 도킹을 도크 안으로 들어가는 경로로 (ADR-094 · ADR-089 대체) | In Progress (#301) — S0 – S5 Done | **다음 세션 ①** S6 데모 월드 랙을 설비 도크로 · S3b(Pulse 출생 신고 칸 뒤) · S7(Pulse 재작성 merge 뒤) |
+| **TASK-221** | 도킹을 도크 안으로 들어가는 경로로 (ADR-094 · ADR-089 대체) | In Progress (#303) — S0 – S6 · S3b · 높이 미도달 계약 Done · Pulse 재작성 · 포크 이재 merge `5a891058` | **다음** = 📨 Pulse 전할 말 먼저(브리핑) · S6 e2e 빈 DB · 데모 월드 드릴(Master 있을 때) · Pulse 포크 감시 → 알람 · S7 |
 | TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | In Progress (#293) — S1 – S5 Done | S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께) = 순서의 빈자리 |
 | TASK-210 | 주행 시뮬레이션 서버 | In Progress (#298) — S0 · S1 Done(WSL 1 – 300 대 · 두 대 주행 주기 초과 0 · 리뷰 고침 `ba990d5d`) | S2 기동 · S3 규모 — 50 대 주행은 TASK-220 S1 |
 | TASK-203 · 202 · 201 | 인계 · 레이아웃 꾸러미 · 로봇 ↔ 운반물 | 203 · 202 In Progress · 201 Planned | ③ 203 측위 사유 · 시계 문턱 · 202 S4 · 201 S1 – S3(0103) |
@@ -36,8 +36,8 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#301 마감)」 — ① TASK-221 S6 데모 월드(창고 랙 → 설비 도크 · DEMO_PATROL · demo_world.rs · e2e) ② Pulse 회신(S3b 칸 · 높이 미도달 모양 · 재작성 merge → S7) ③ 디자인 39 · REQ-068 회신 ④ 그 뒤 #298 순서(TASK-220 S0 …).
-- 리뷰 = REQ-068 회신 대기(REQ-067 갈음) · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ). 📨 #298 전할 말은 #301 에 대부분 갈음 — TASK-221 이 끝나면 남은 것을 새로 써서 전한다(Master #301).
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#303 마감)」 — ⓪ 📨 Pulse 전할 말을 브리핑에서 다시(Master #303) ① S6 e2e 빈 DB · 데모 월드 도크 드릴(Master 있을 때) ② Pulse 포크 감시 → 알람 + `LiftHeight` → S7 ③ 무언정지 점검(P16 · Master 답 대기) ④ 디자인 39 · REQ-068 · 069 ⑤ #298 순서.
+- 리뷰 = REQ-068 · REQ-069 회신 대기 · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ). **도메인 원칙 P16(무언정지)** — 설계 · 리뷰에서 「의도되지 않은 멈춤 · 이상동작에 알람이 서는가」를 먼저 묻는다.
 - 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트를 동시에 돌리지 않는다 · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
 
 ## 이월 항목 (개인)
@@ -47,7 +47,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-14_004.md](session_logs/session_2026-10-14_004.md) (#303) — TASK-221 S6 · S3b · 높이 미도달 = Critical 알람 + 그 자리 멈춤 · Pulse merge `5a891058` · 리뷰 001 처리 · 도메인 원칙 P16 무언정지 · REQ-069
 - [session_2026-10-14_002.md](session_logs/session_2026-10-14_002.md) (#301) — ADR-094 Accepted · ADR-089 Superseded · TASK-221 S0 – S5 · Pulse merge `1a4c6cac` · ADR-091 정정 · REQ-068 · 디자인 요청 39 · REQ 파일 수정 실수 정정
 - [session_2026-10-13_003.md](session_logs/session_2026-10-13_003.md) (#298) — 간헐 실패 둘 = 시험 경합(`5258fe30` · `9442666e`) · 리뷰 2026-10-13 001 · 002 처리 · 시뮬레이터 고침 `ba990d5d` · TASK-210 S1 Done(WSL 1 – 300 대 · 두 대 주행) · 메모리 26 → 23
-- [session_2026-10-13_001.md](session_logs/session_2026-10-13_001.md) (#296) — 리뷰 002 처리 · TASK-210 S0 승인(이름 `robot-sim` · D11 · D12) · S1 명단 · 개발 스택 두 대 · 두 칸 시드 · 두 로봇 주문 드릴 · Pulse merge 셋 · REQ-065 · 066 · TASK-220 신설 · `ledger_restart` 간헐 실패 발견
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
