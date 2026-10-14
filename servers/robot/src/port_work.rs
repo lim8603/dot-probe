@@ -712,8 +712,8 @@ impl PortWork {
             .waiting_since
             .is_some_and(|since| sensed.now_ms.saturating_sub(since) >= fork.fork.wait_ms)
         {
-            // TODO: raise the alarm for a fork that did not reach its height at the
-            // contact node once the catalog has its code.
+            // TODO: fail with a cause of its own, the lift short of its height, once
+            // the handshake contract has one; the robot's own action stands in.
             tracing::warn!(
                 "fork: the lift stands at {:?} mm, not {} mm, after {} ms",
                 sensed.lift_mm,
