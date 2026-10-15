@@ -130,10 +130,10 @@ impl ControlSender {
         self.safety.set_data_store_failed(store, failed);
     }
 
-    /// Reports the fork's lift standing short of the height the robot works a port
-    /// at. The safety loop raises `LIFT_HEIGHT_NOT_REACHED` until a person resets.
-    pub fn report_lift_short(&self) {
-        self.safety.report_lift_short();
+    /// Reports `fault` in the robot's work at equipment. The safety loop raises its
+    /// alarm until a person resets.
+    pub fn report_work_fault(&self, fault: crate::safety_thread::WorkFault) {
+        self.safety.report_work_fault(fault);
     }
 
     /// Sends a command to the control thread, in order.

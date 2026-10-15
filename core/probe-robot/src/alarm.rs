@@ -318,6 +318,11 @@ catalog! {
     /// lift, for a person to lower the lift and inspect it; the handshake ends there
     /// without backing out. See ADR-094.
     LIFT_HEIGHT_NOT_REACHED = Critical, Payload;
+    /// After a transfer without signals, the payload sensor on the fork says
+    /// otherwise than the upstream: a pick left the fork empty, or a drop left the
+    /// payload on it. Where the payload is is not known, so the robot stops where
+    /// it stands for a person to find it. See ADR-085.
+    TRANSFER_LOAD_MISMATCH = Critical, Payload;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

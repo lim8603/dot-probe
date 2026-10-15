@@ -1297,7 +1297,9 @@ pub async fn run(
             }
         }
         if commands.lift_short {
-            robot.control.report_lift_short();
+            robot
+                .control
+                .report_work_fault(probe_runtime::safety_thread::WorkFault::LiftShort);
         }
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {
