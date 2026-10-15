@@ -1,6 +1,8 @@
 //! Whether a robot model can work a port through its dock: the same judgement the
 //! robot makes when it takes the work, made before the fleet gives it. See ADR-094.
 
+use std::f64::consts::PI;
+
 use probe_fleet_interface::{AnnouncedDrive, Kinematics};
 use probe_world::{LinkDrive, OrientationType, RouteGraph, node_constraint};
 
@@ -12,17 +14,19 @@ pub fn capability(contact: &str) -> String {
 }
 
 /// A dock as the layout draws it: the entry node outside, the contact node
-/// inside, and the rules of the link in.
+/// inside, and the rules of the link in and of the link back out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dock {
     pub entry: (f64, f64),
     pub contact: (f64, f64),
     pub into: Option<LinkDrive>,
+    pub back: Option<LinkDrive>,
 }
 
 impl Dock {
     /// The dock around `contact` in `graph`: a node marked dock with one link in
-    /// and one link back out to the same entry node. `None` for any other node,
+    /// and a link back out to the same entry node, among the links switched on,
+    /// as the robot and the promotion gate read it. `None` for any other node,
     /// which the robot works without a dock or refuses on its own.
     #[must_use]
     pub fn of(graph: &RouteGraph, contact: &str) -> Option<Self> {
@@ -30,52 +34,87 @@ impl Dock {
         if !node.constraints.iter().any(|c| c == node_constraint::DOCK) {
             return None;
         }
-        let mut ins = graph.links().iter().filter(|l| l.to == contact);
-        let mut outs = graph.links().iter().filter(|l| l.from == contact);
-        let (into, back) = (ins.next()?, outs.next()?);
-        if ins.next().is_some() || outs.next().is_some() || into.from != back.to {
+        let mut ins = graph
+            .links()
+            .iter()
+            .filter(|l| l.enabled && l.to == contact);
+        let into = ins.next()?;
+        if ins.next().is_some() {
             return None;
         }
+        let back = graph
+            .links()
+            .iter()
+            .find(|l| l.enabled && l.from == contact && l.to == into.from)?;
         let entry = graph.get_node(&into.from)?;
         Some(Self {
             entry: (entry.position.x, entry.position.y),
             contact: (node.position.x, node.position.y),
             into: into.drive,
+            back: back.drive,
         })
     }
 }
 
-/// Whether a robot that drives as `drive` says can work a port through `dock`.
+/// How close a tangent rule must face along its link or straight back for a
+/// robot that is not mecanum (rad). The robot's path follower holds the same
+/// bound, and the two judgements must agree.
+const TANGENT_EPS: f64 = 1e-3;
+
+/// Whether a robot that drives as `drive` says can work a port through `dock`,
+/// judged as the robot judges the dock when it takes the work.
 ///
-/// Its heading in the dock is the one the link in sets (forward along it when
-/// the link sets none), and it keeps that heading out, since it does not turn
-/// inside; the promotion gate holds the link back out to the same heading. A
-/// mecanum robot travels any way it faces; any other travels along its heading,
-/// forward or backward, within `depart` of the link's axis. One of its transfer
-/// faces must then point into the dock within `depart`.
+/// Both links are driven by their rules, and a link with none forward along it.
+/// The robot does not turn inside, so it leaves with the heading it came in
+/// with, within `depart`. One of its transfer faces must point into the dock
+/// within `depart`.
 #[must_use]
 pub fn can_work(drive: &AnnouncedDrive, dock: &Dock) -> bool {
     let (dx, dy) = (dock.contact.0 - dock.entry.0, dock.contact.1 - dock.entry.1);
     let inward = dy.atan2(dx);
-    let heading = dock
-        .into
-        .map_or(inward, |rule| match rule.orientation_type {
-            OrientationType::Tangential => inward + rule.orientation,
-            OrientationType::Global => rule.orientation,
-        });
     let depart = f64::from(drive.depart_mrad) / 1000.0;
-    let along = drive.kinematics == Kinematics::Mecanum
-        || wrapped(heading - inward).sin().abs() <= depart.sin();
+    let mecanum = drive.kinematics == Kinematics::Mecanum;
+    let (Some(heading), Some(leaving)) = (
+        leg_heading(mecanum, inward, dock.into, depart),
+        leg_heading(mecanum, inward + PI, dock.back, depart),
+    ) else {
+        return false;
+    };
+    if wrapped(leaving - heading).abs() > depart {
+        return false;
+    }
     let front = [0];
     let sides = if drive.transfer_sides_mrad.is_empty() {
         &front[..]
     } else {
         &drive.transfer_sides_mrad[..]
     };
-    along
-        && sides
-            .iter()
-            .any(|side| wrapped(heading + f64::from(*side) / 1000.0 - inward).abs() <= depart)
+    sides
+        .iter()
+        .any(|side| wrapped(heading + f64::from(*side) / 1000.0 - inward).abs() <= depart)
+}
+
+/// The heading a robot keeps on a link travelled at `travel`, or `None` when it
+/// cannot drive the link's rule.
+///
+/// A robot that is not mecanum travels only along its heading: a tangent rule
+/// must face along the link or straight back, and a fixed heading must lie
+/// within `depart` of the link's axis. The robot's follower also takes a fixed
+/// heading further off the axis when the link is so short that the robot still
+/// stops within its stop tolerance; that tolerance is not announced, so such a
+/// link is refused here, the stricter side.
+fn leg_heading(mecanum: bool, travel: f64, rule: Option<LinkDrive>, depart: f64) -> Option<f64> {
+    let rule = rule.unwrap_or_default();
+    match rule.orientation_type {
+        OrientationType::Tangential => {
+            let offset = wrapped(rule.orientation);
+            (mecanum || offset.abs() <= TANGENT_EPS || PI - offset.abs() <= TANGENT_EPS)
+                .then_some(travel + offset)
+        }
+        OrientationType::Global => (mecanum
+            || wrapped(rule.orientation - travel).sin().abs() <= depart.sin())
+        .then_some(rule.orientation),
+    }
 }
 
 /// `angle` brought into (-π, π].
@@ -85,7 +124,7 @@ fn wrapped(angle: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, PI};
+    use std::f64::consts::FRAC_PI_2;
 
     use super::*;
 
@@ -97,12 +136,18 @@ mod tests {
         }
     }
 
-    /// A dock entered westward, from (14, 30) to (12.5, 30).
+    /// A dock entered westward, from (14, 30) to (12.5, 30), its link back out
+    /// keeping the heading the link in sets.
     fn dock(into: Option<LinkDrive>) -> Dock {
+        let back = match into {
+            Some(rule) if rule.orientation_type == OrientationType::Global => rule,
+            rule => tangential(rule.map_or(0.0, |r| r.orientation) - PI),
+        };
         Dock {
             entry: (14.0, 30.0),
             contact: (12.5, 30.0),
             into,
+            back: Some(back),
         }
     }
 
@@ -163,6 +208,85 @@ mod tests {
             &drive(Kinematics::Differential, &[3142]),
             &facing_east
         ));
+    }
+
+    /// A robot that is not mecanum travels only along its heading, so it takes a
+    /// tangent rule only facing along the link or straight back, as the robot's
+    /// own follower does; a mecanum robot takes any.
+    #[test]
+    fn a_tangent_rule_off_the_axis_is_driven_only_by_a_mecanum_robot() {
+        let front = drive(Kinematics::Differential, &[]);
+        assert!(can_work(&front, &dock(Some(tangential(0.0005)))));
+        assert!(!can_work(&front, &dock(Some(tangential(0.05)))));
+        assert!(can_work(
+            &drive(Kinematics::Mecanum, &[]),
+            &dock(Some(tangential(0.05)))
+        ));
+        let rear = drive(Kinematics::Differential, &[3142]);
+        assert!(!can_work(&rear, &dock(Some(tangential(PI - 0.05)))));
+
+        // The link back out is judged too: 0.005 rad off backing straight out
+        // keeps the promotion gate's heading match, not the robot's rule.
+        let skewed_back = Dock {
+            back: Some(tangential(PI - 0.005)),
+            ..dock(Some(tangential(0.0)))
+        };
+        assert!(!can_work(&front, &skewed_back));
+    }
+
+    /// A dock reads only the links switched on, as the robot and the promotion
+    /// gate read it: a spare link into the contact node left off does not hide
+    /// the dock.
+    #[test]
+    fn a_link_switched_off_is_no_part_of_the_dock() {
+        use probe_world::{Pose, RouteLink, RouteNode};
+        let node = |id: &str, x: f64, y: f64, constraints: &[&str]| RouteNode {
+            enabled: true,
+            id: id.to_owned(),
+            label: None,
+            position: Pose::new(x, y, 0.0),
+            constraints: constraints.iter().map(|c| (*c).to_owned()).collect(),
+            service_point: false,
+            arrival_radius: None,
+        };
+        let link = |id: &str, from: &str, to: &str, rule: Option<LinkDrive>| RouteLink {
+            enabled: true,
+            id: id.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            speed_limit: None,
+            cost: None,
+            drive: rule,
+        };
+        let nodes = vec![
+            node("E", 0.0, 0.0, &[]),
+            node(
+                "C",
+                1.5,
+                0.0,
+                &[node_constraint::DOCK, node_constraint::NO_ROTATION],
+            ),
+            node("F", 1.5, 2.0, &[]),
+        ];
+        let spare = link("FC", "F", "C", None);
+        let mut links = vec![
+            link("EC", "E", "C", Some(tangential(0.0))),
+            link("CE", "C", "E", Some(tangential(PI))),
+            spare.clone(),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes.clone(), &links);
+        assert!(
+            Dock::of(&graph, "C").is_none(),
+            "a second way in is no dock"
+        );
+
+        links[2] = RouteLink {
+            enabled: false,
+            ..spare
+        };
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+        let dock = Dock::of(&graph, "C").expect("the dock the links switched on draw");
+        assert_eq!(dock.entry, (0.0, 0.0));
     }
 
     #[test]
