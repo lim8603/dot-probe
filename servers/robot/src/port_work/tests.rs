@@ -158,6 +158,10 @@ struct SimRobot {
     held_at: Vec<Pose>,
     /// Every lift height the robot was told to go to, in order.
     lift_orders: Vec<i32>,
+    /// The work reported the lift short of its height.
+    lift_short: bool,
+    /// The cycle the handshake ended on stopped the path in progress.
+    cancelled_at_end: bool,
 }
 
 /// A lift moving a fixed step a cycle toward its target, in mm.
@@ -229,6 +233,8 @@ impl SimRobot {
             work_held: false,
             held_at: Vec::new(),
             lift_orders: Vec::new(),
+            lift_short: false,
+            cancelled_at_end: false,
         }
     }
 
@@ -297,6 +303,7 @@ impl SimRobot {
             self.completed.clear();
             self.dropped.clear();
             *faulted |= commands.transfer_fault;
+            self.lift_short |= commands.lift_short;
             self.charge_closed = commands.charger.close;
             self.held = commands.charger.hold;
             self.work_held = commands.fork.hold;
@@ -305,6 +312,7 @@ impl SimRobot {
             }
             if let Some(result) = commands.finished {
                 self.ended_ms = now;
+                self.cancelled_at_end = commands.cancel_navigation;
                 return Some(result);
             }
             self.pio.select_peer(commands.pio.peer).unwrap();
@@ -600,7 +608,6 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
         path: Uuid::new_v4(),
         since: 0,
         taken_up: true,
-        arrived: false,
         progress: probe_handshake::Progress::Running,
     });
     for pose in [CONTACT, work.way.dock] {

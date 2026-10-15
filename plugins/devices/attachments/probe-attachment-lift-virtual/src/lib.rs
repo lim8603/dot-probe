@@ -8,7 +8,15 @@
 //! on their own. Reaching the up limit reports [`AttachmentState::Holding`]
 //! (holding the load raised); the down limit reports [`AttachmentState::Idle`].
 //! A target height is a motion toward it that stops there.
+//!
+//! A fork given a payload ([`VirtualLift::with_payload`]) moves it as a fork
+//! does: rising through the load surface of the port the robot faces, it lifts
+//! the port's payload off; sinking through it, it sets its own down. The port is
+//! looked up through the peer at the moment the fork crosses, as the virtual
+//! conveyor does, and a payload that has nowhere to come from or go to stays.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use probe_attachment::{
@@ -38,8 +46,20 @@ fn integrate(
     }
 }
 
+/// The port a fork works at, if the robot faces one: its material flag, and its
+/// load surface in m above the lift's down end-stop, when the port has one.
+pub type Peer = Box<dyn Fn() -> Option<(Arc<AtomicBool>, Option<f64>)> + Send + Sync>;
+
+/// What a fork carries and where it moves it. See the module documentation.
+struct Payload {
+    /// The fork carries a payload.
+    loaded: Arc<AtomicBool>,
+    peer: Peer,
+    /// Where the fork stood when last looked at, in m.
+    seen_at: Mutex<f64>,
+}
+
 /// Behavioural virtual lift / fork.
-#[derive(Debug)]
 pub struct VirtualLift {
     id: String,
     capabilities: LiftCapability,
@@ -53,6 +73,18 @@ pub struct VirtualLift {
     pos_at_cmd: f64,
     /// When the last command was issued (the integration epoch).
     cmd_at: Instant,
+    payload: Option<Payload>,
+}
+
+impl std::fmt::Debug for VirtualLift {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VirtualLift")
+            .field("id", &self.id)
+            .field("motion", &self.motion)
+            .field("target", &self.target)
+            .field("position", &self.position())
+            .finish_non_exhaustive()
+    }
 }
 
 impl VirtualLift {
@@ -63,7 +95,7 @@ impl VirtualLift {
     pub fn new(id: impl Into<String>, rate_m_s: f64, up_limit_m: f64) -> Self {
         Self {
             id: id.into(),
-            capabilities: LiftCapability::all(),
+            capabilities: LiftCapability::TARGETS,
             rate_m_s,
             down_limit_m: 0.0,
             up_limit_m,
@@ -71,7 +103,53 @@ impl VirtualLift {
             target: None,
             pos_at_cmd: 0.0,
             cmd_at: Instant::now(),
+            payload: None,
         }
+    }
+
+    /// Makes it a fork that carries a payload, `loaded` or not, to and from the
+    /// port `peer` names, and senses it
+    /// ([`LOAD_DETECTION`](LiftCapability::LOAD_DETECTION)). See the module
+    /// documentation.
+    #[must_use]
+    pub fn with_payload(mut self, loaded: Arc<AtomicBool>, peer: Peer) -> Self {
+        self.capabilities = self.capabilities | LiftCapability::LOAD_DETECTION;
+        self.payload = Some(Payload {
+            loaded,
+            peer,
+            seen_at: Mutex::new(self.position()),
+        });
+        self
+    }
+
+    /// The height now, having moved the payload for any crossing of the port's
+    /// load surface since it was last looked at.
+    fn observe(&self) -> f64 {
+        let at = self.position();
+        let Some(payload) = &self.payload else {
+            return at;
+        };
+        let mut seen_at = payload
+            .seen_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let was = std::mem::replace(&mut *seen_at, at);
+        if let Some((material, Some(surface))) = (payload.peer)() {
+            let rose = was < surface && at >= surface;
+            let sank = was > surface && at <= surface;
+            if rose
+                && !payload.loaded.load(Ordering::Acquire)
+                && material.swap(false, Ordering::AcqRel)
+            {
+                payload.loaded.store(true, Ordering::Release);
+            } else if sank
+                && payload.loaded.load(Ordering::Acquire)
+                && !material.swap(true, Ordering::AcqRel)
+            {
+                payload.loaded.store(false, Ordering::Release);
+            }
+        }
+        at
     }
 
     /// Current integrated height (m).
@@ -101,7 +179,7 @@ impl VirtualLift {
     /// Re-anchors the integration epoch to "now" at the current position and
     /// applies a new commanded motion.
     fn command(&mut self, motion: LiftMotion, target: Option<f64>) {
-        self.pos_at_cmd = self.position();
+        self.pos_at_cmd = self.observe();
         self.cmd_at = Instant::now();
         self.motion = motion;
         self.target = target;
@@ -130,7 +208,7 @@ impl AttachmentPort for VirtualLift {
     }
 
     fn state(&self) -> AttachmentState {
-        let pos = self.position();
+        let pos = self.observe();
         let at_up = pos >= self.up_limit_m - END_STOP_EPS;
         let at_down = pos <= self.down_limit_m + END_STOP_EPS;
         let at_target = self
@@ -171,13 +249,13 @@ impl LiftPort for VirtualLift {
     }
 
     fn set_target(&mut self, height_m: f64) -> Result<(), AttachmentError> {
-        if !self.capabilities.contains(LiftCapability::all()) {
+        if !self.capabilities.contains(LiftCapability::TARGETS) {
             return Err(AttachmentError::Unsupported);
         }
         if !(self.down_limit_m..=self.up_limit_m).contains(&height_m) {
             return Err(AttachmentError::OutOfRange);
         }
-        let pos = self.position();
+        let pos = self.observe();
         let motion = if height_m > pos {
             LiftMotion::Up
         } else {
@@ -188,19 +266,28 @@ impl LiftPort for VirtualLift {
     }
 
     fn is_up_complete(&self) -> bool {
-        self.position() >= self.up_limit_m - END_STOP_EPS
+        self.observe() >= self.up_limit_m - END_STOP_EPS
     }
 
     fn is_down_complete(&self) -> bool {
-        self.position() <= self.down_limit_m + END_STOP_EPS
+        self.observe() <= self.down_limit_m + END_STOP_EPS
     }
 
     fn height(&self) -> Option<f64> {
         if self.capabilities.contains(LiftCapability::HEIGHT_FEEDBACK) {
-            Some(self.position())
+            Some(self.observe())
         } else {
             None
         }
+    }
+
+    fn is_loaded(&self) -> bool {
+        self.observe();
+        self.capabilities.contains(LiftCapability::LOAD_DETECTION)
+            && self
+                .payload
+                .as_ref()
+                .is_some_and(|payload| payload.loaded.load(Ordering::Acquire))
     }
 }
 
@@ -288,6 +375,60 @@ mod tests {
             AttachmentState::Idle,
             "a target on the floor rests there"
         );
+    }
+
+    /// A fork at a port whose load surface is 0.03 m up, holding `on_port` or not.
+    fn fork(loaded: bool, on_port: bool) -> (VirtualLift, Arc<AtomicBool>, Arc<AtomicBool>) {
+        let carried = Arc::new(AtomicBool::new(loaded));
+        let material = Arc::new(AtomicBool::new(on_port));
+        let port = Arc::clone(&material);
+        let lift = VirtualLift::new("fork-v", 10.0, 1.0).with_payload(
+            Arc::clone(&carried),
+            Box::new(move || Some((Arc::clone(&port), Some(0.03)))),
+        );
+        (lift, carried, material)
+    }
+
+    #[test]
+    fn a_fork_rising_through_the_load_surface_lifts_the_payload_off_the_port() {
+        let (mut lift, carried, material) = fork(false, true);
+        lift.set_target(0.02).unwrap();
+        sleep(Duration::from_millis(30));
+        assert!(!carried.load(Ordering::Acquire), "still under the surface");
+        lift.set_target(0.05).unwrap();
+        sleep(Duration::from_millis(30));
+        assert!(lift.is_loaded(), "its load sensor reads the payload");
+        assert!(carried.load(Ordering::Acquire));
+        assert!(!material.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_fork_sinking_through_the_load_surface_sets_its_payload_down() {
+        let (mut lift, carried, material) = fork(true, false);
+        lift.set_target(0.05).unwrap();
+        sleep(Duration::from_millis(30));
+        let _ = lift.state();
+        assert!(
+            carried.load(Ordering::Acquire),
+            "rising with nothing on the port"
+        );
+        lift.set_target(0.02).unwrap();
+        sleep(Duration::from_millis(30));
+        let _ = lift.state();
+        assert!(!carried.load(Ordering::Acquire));
+        assert!(material.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_payload_with_nowhere_to_go_stays() {
+        let (mut lift, carried, material) = fork(true, true);
+        lift.set_target(0.05).unwrap();
+        sleep(Duration::from_millis(30));
+        lift.set_target(0.0).unwrap();
+        sleep(Duration::from_millis(30));
+        let _ = lift.state();
+        assert!(carried.load(Ordering::Acquire), "the port is taken");
+        assert!(material.load(Ordering::Acquire));
     }
 
     #[test]

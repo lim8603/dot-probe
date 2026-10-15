@@ -41,10 +41,10 @@
 //!   A robot that works ports with the fork on its lift ([`Fork`]) instead sends
 //!   the lift to the height it comes in at as the drive in starts, and to the
 //!   height it works to on the transfer: up to take the payload, down to set it
-//!   down. Leaving the entry node may wait for the lift, as the model says, and
-//!   within the contact node's arrival radius the robot is held on its path until
-//!   the lift is there; a lift that does not get there in the model's wait fails
-//!   the drive in as the robot's own action, and the robot backs out. A transfer
+//!   down. Leaving the entry node may wait for the lift, as the model says. A lift
+//!   still short of its height within the contact node's arrival radius, or not
+//!   there by the end of that wait, fails the drive in with the lift's own cause:
+//!   the robot stays where it stands under `LIFT_HEIGHT_NOT_REACHED`. A transfer
 //!   is done once the lift stands at its height and the robot's load sensor, when
 //!   it has one, reads what the transfer is for.
 //! - **Charge** asks for the robot's charge contactor closed or open. From the
@@ -137,6 +137,10 @@ pub struct Sensed<'a> {
 
 /// What the robot should do after one cycle.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate word to a separate part of the robot"
+)]
 pub struct Commands {
     /// The peer and lines for the PIO module.
     pub pio: PioCommand,
@@ -144,6 +148,8 @@ pub struct Commands {
     pub transferring: bool,
     /// The payload was moving when the handshake failed: raise the emergency.
     pub transfer_fault: bool,
+    /// The fork's lift stood short of its height: raise `LIFT_HEIGHT_NOT_REACHED`.
+    pub lift_short: bool,
     /// A path to start.
     pub navigate: Option<(Uuid, Vec<Waypoint>)>,
     /// Stop the path in progress: no drive is ordered any more.
@@ -165,7 +171,7 @@ pub struct Commands {
 pub struct ForkCommand {
     /// Send the lift to this height in mm: the drive in has begun.
     pub lift: Option<i32>,
-    /// Hold the robot still on its path: it waits for the lift.
+    /// Hold the robot still on its path: it waits at the entry node for the lift.
     pub hold: bool,
 }
 
@@ -210,9 +216,6 @@ struct Drive {
     since: u64,
     /// The runtime has taken the path up.
     taken_up: bool,
-    /// The path ended before the fork's lift reached its height: the drive is done
-    /// once it does.
-    arrived: bool,
     progress: Progress,
 }
 
@@ -262,10 +265,12 @@ struct ForkWork {
     work_mm: i32,
     /// The robot has left the entry node on the drive in.
     under_way: bool,
-    /// Since when the robot has waited for the lift on the drive in.
+    /// Since when the robot has waited at the entry node for the lift.
     waiting_since: Option<u64>,
-    /// It waits held on its path.
+    /// It waits there, held on its path.
     holding: bool,
+    /// The lift stood short of its height, not yet reported for the alarm.
+    short: bool,
 }
 
 impl ForkWork {
@@ -316,6 +321,7 @@ impl PortWork {
                     under_way: false,
                     waiting_since: None,
                     holding: false,
+                    short: false,
                 })
             }
             _ => None,
@@ -428,6 +434,7 @@ impl PortWork {
             },
             transferring: out.transferring,
             transfer_fault: false,
+            lift_short: false,
             navigate: None,
             cancel_navigation: false,
             transfer: None,
@@ -493,14 +500,32 @@ impl PortWork {
                 Event::StepEntered(_) | Event::Retrying { .. } => {}
             }
         }
+        self.fork_commands(sensed, &mut commands);
+        commands.stage = self.stage();
+        commands
+    }
+
+    /// What the fork's part asks this cycle: the lift's height for the drive in, the
+    /// hold at the entry node, and for a lift short of its height, the alarm and the
+    /// path stopped.
+    fn fork_commands(&mut self, sensed: &Sensed<'_>, commands: &mut Commands) {
         commands.fork.lift = self.lift.take();
+        let Some(fork) = &mut self.fork else {
+            return;
+        };
         // A drive that ended this cycle leaves no hold behind.
-        commands.fork.hold = self.fork.is_some_and(|fork| fork.holding)
+        commands.fork.hold = fork.holding
             && self
                 .drive
                 .is_some_and(|d| d.to == DriveTo::Dock && d.progress == Progress::Running);
-        commands.stage = self.stage();
-        commands
+        commands.lift_short = std::mem::take(&mut fork.short);
+        // A halted handshake keeps its drive order, and a model may grade the alarm
+        // below a stop: the path stops here so the robot stays where it stands.
+        if commands.lift_short
+            && let Some(drive) = self.drive
+        {
+            commands.cancel_navigation |= sensed.duty.task == Some(drive.path);
+        }
     }
 
     /// The robot may stand on the dock: from the start of the drive in until the
@@ -561,6 +586,7 @@ impl PortWork {
                 fork.under_way = false;
                 fork.waiting_since = None;
                 fork.holding = false;
+                fork.short = false;
                 self.lift = Some(fork.come_in_mm);
             }
         }
@@ -570,7 +596,6 @@ impl PortWork {
             path,
             since: now,
             taken_up: false,
-            arrived: false,
             progress: Progress::Running,
         });
         let waypoints = match to {
@@ -616,7 +641,7 @@ impl PortWork {
         let Some(drive) = &mut self.drive else {
             return;
         };
-        if drive.progress != Progress::Running || drive.arrived {
+        if drive.progress != Progress::Running {
             return;
         }
         if sensed.dropped.contains(&drive.path) {
@@ -652,11 +677,16 @@ impl PortWork {
         };
         if drive.to == DriveTo::Dock
             && drive.progress == Progress::Done
-            && let Some(fork) = &self.fork
+            && let Some(fork) = &mut self.fork
             && !fork.at(sensed.lift_mm, fork.come_in_mm)
         {
-            drive.arrived = true;
-            drive.progress = Progress::Running;
+            tracing::warn!(
+                "fork: the drive in ended with the lift at {:?} mm, not {} mm",
+                sensed.lift_mm,
+                fork.come_in_mm
+            );
+            drive.progress = Progress::Failed(ActionFailure::LiftHeight);
+            fork.short = true;
         }
         if drive.to == DriveTo::Dock && drive.progress == Progress::Done {
             self.docked = true;
@@ -666,10 +696,17 @@ impl PortWork {
         }
     }
 
-    /// Watches the fork's lift on the drive in: holds the robot on its path while it
-    /// waits for the lift, finishes a drive that arrived before the lift once the
-    /// lift is there, and fails the drive in on a lift that faults or keeps it
-    /// waiting past the model's wait.
+    /// Watches the fork's lift on the drive in. The robot waits held at the entry
+    /// node until the lift is as close to its height as the model says; that wait
+    /// is the procedure's, and only a lift that has not got there by the model's
+    /// wait fails it. On the way in the lift keeps rising as the robot drives.
+    ///
+    /// Within the contact node's arrival radius the lift must stand at its height:
+    /// the dock is drawn so that it does, and a lift short of it there is a sensor
+    /// out of true or a sagging lift, which waiting or trying again would not mend.
+    /// Either way the drive in fails with the lift's own cause, the robot stays
+    /// where it stands, and the alarm is raised. A lift that faults fails it as the
+    /// robot's own action, its device raising its own alarm. See ADR-094.
     fn watch_fork(&mut self, sensed: &Sensed<'_>) {
         let near_m = self.way.near_m;
         let dock = self.way.dock;
@@ -692,38 +729,38 @@ impl PortWork {
             drive.progress = Progress::Failed(ActionFailure::Blocked);
             return;
         }
-        let there = fork.at(sensed.lift_mm, fork.come_in_mm);
-        if drive.arrived && there {
-            drive.progress = Progress::Done;
-            fork.waiting_since = None;
-            self.docked = true;
-            return;
-        }
         fork.under_way |= fork.fork.leave_within_mm.is_none_or(|within| {
             sensed
                 .lift_mm
                 .is_some_and(|mm| (mm - fork.come_in_mm).abs() <= within)
         });
-        let near =
-            drive.arrived || (sensed.pose.x - dock.x).hypot(sensed.pose.y - dock.y) <= near_m;
-        let waits = !there && (!fork.under_way || near);
-        fork.waiting_since = waits.then(|| fork.waiting_since.unwrap_or(sensed.now_ms));
-        fork.holding = waits && !drive.arrived;
-        if fork
-            .waiting_since
-            .is_some_and(|since| sensed.now_ms.saturating_sub(since) >= fork.fork.wait_ms)
-        {
-            // TODO: fail with a cause of its own, the lift short of its height, once
-            // the handshake contract has one; the robot's own action stands in.
+        if fork.under_way {
+            fork.waiting_since = None;
+            let near = (sensed.pose.x - dock.x).hypot(sensed.pose.y - dock.y) <= near_m;
+            if !near || fork.at(sensed.lift_mm, fork.come_in_mm) {
+                return;
+            }
             tracing::warn!(
-                "fork: the lift stands at {:?} mm, not {} mm, after {} ms",
+                "fork: the lift stands at {:?} mm, not {} mm, at the contact node",
                 sensed.lift_mm,
+                fork.come_in_mm
+            );
+        } else {
+            let since = *fork.waiting_since.get_or_insert(sensed.now_ms);
+            if sensed.now_ms.saturating_sub(since) < fork.fork.wait_ms {
+                fork.holding = true;
+                return;
+            }
+            tracing::warn!(
+                "fork: the lift stands at {:?} mm, not within {:?} mm of {} mm, after {} ms at the entry node",
+                sensed.lift_mm,
+                fork.fork.leave_within_mm,
                 fork.come_in_mm,
                 fork.fork.wait_ms
             );
-            drive.progress = Progress::Failed(ActionFailure::Blocked);
-            fork.holding = false;
         }
+        drive.progress = Progress::Failed(ActionFailure::LiftHeight);
+        fork.short = true;
     }
 
     fn watch_transfer(&mut self, sensed: &Sensed<'_>) {
@@ -796,6 +833,8 @@ impl Default for DockingModel {
 pub struct Fork {
     /// The fork's top above the floor at the lift's down end-stop.
     pub lowered_mm: i32,
+    /// The same at its up end-stop.
+    pub raised_mm: i32,
     /// How far under the load surface a pick comes in and a drop sets down to.
     pub under_mm: i32,
     /// How far over the load surface a drop comes in and a pick lifts to.
@@ -805,7 +844,8 @@ pub struct Fork {
     /// The robot leaves the entry node only this close to the height it comes in
     /// at; `None` leaves at once.
     pub leave_within_mm: Option<i32>,
-    /// How long the robot waits for the lift on the drive in, in ms.
+    /// How long the robot waits at the entry node for the lift to come within
+    /// `leave_within_mm`, in ms.
     pub wait_ms: u64,
 }
 
@@ -818,6 +858,7 @@ impl From<&ForkSection> for Fork {
     fn from(section: &ForkSection) -> Self {
         Self {
             lowered_mm: section.lowered_mm,
+            raised_mm: section.raised_mm,
             under_mm: section.under_mm,
             over_mm: section.over_mm,
             tolerance_mm: section.tolerance_mm,
@@ -833,11 +874,11 @@ impl Fork {
     /// (`receive`) or a drop.
     ///
     /// # Errors
-    /// [`OUT_OF_REACH`] when either lies below the lift's down end-stop.
+    /// [`OUT_OF_REACH`] when either lies outside the lift's travel.
     fn heights(&self, surface_mm: i32, receive: bool) -> Result<(i32, i32), &'static str> {
         let under = surface_mm.saturating_sub(self.under_mm + self.lowered_mm);
         let over = surface_mm.saturating_add(self.over_mm - self.lowered_mm);
-        if under < 0 {
+        if under < 0 || over > self.raised_mm - self.lowered_mm {
             return Err(OUT_OF_REACH);
         }
         Ok(if receive {
@@ -852,9 +893,9 @@ impl Fork {
 /// Fleet did not send.
 pub const NO_OFFSET: &str = "equipment: the port's offset from its contact node is missing, so the fork has no height to work it at";
 /// Why a robot refuses a port whose load surface lies too low for its fork to come
-/// in under it.
+/// in under it, or too high to lift a payload over it.
 pub const OUT_OF_REACH: &str =
-    "equipment: the port's load surface lies below where this robot's fork can work it";
+    "equipment: the port's load surface lies outside where this robot's fork can work it";
 
 impl DockingModel {
     /// Whether this robot can work a port through `dock`, and its heading on the
@@ -981,8 +1022,8 @@ struct Way {
     approach: Option<Waypoint>,
     into: Waypoint,
     out: Waypoint,
-    /// The contact node's arrival radius, in m: within it the robot waits for the
-    /// fork's lift.
+    /// The contact node's arrival radius, in m: within it the fork's lift must
+    /// stand at its height.
     near_m: f64,
 }
 
@@ -1157,6 +1198,9 @@ pub struct Robot<'a> {
     pub pio: &'a mut PioHandle,
     /// The transfer device, if the robot has one.
     pub transfer: Option<&'a AttachmentEnds>,
+    /// The transfer device has a load sensor of its own. Without one, its load flag
+    /// says nothing, and a transfer is judged without it.
+    pub senses_load: bool,
     /// The charge contactor, if the robot has one to charge with.
     pub charge: Option<ChargeContactor>,
     /// Set by the fleet's cancel to stop the charge under way.
@@ -1196,6 +1240,7 @@ impl<'a> Robot<'a> {
             events: control.subscribe_events(),
             pio,
             transfer,
+            senses_load: false,
             charge: None,
             stop: None,
             dock_marker: None,
@@ -1279,7 +1324,7 @@ fn sense<'a>(
     Sensed {
         now_ms,
         pio: robot.pio.heard(),
-        own_load: transfer.map(|t| t.loaded),
+        own_load: transfer.filter(|_| robot.senses_load).map(|t| t.loaded),
         pose: robot.motion.borrow().pose,
         duty: *robot.duty.borrow(),
         completed,
@@ -1376,6 +1421,9 @@ pub async fn run(
         robot.pio.set_transferring(commands.transferring);
         if commands.transfer_fault {
             robot.pio.report_transfer_fault();
+        }
+        if commands.lift_short {
+            robot.control.report_lift_short();
         }
         // Before the drive in starts: the marker must be on disk before the robot is.
         if work.on_dock() != on_dock {

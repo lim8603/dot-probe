@@ -593,6 +593,7 @@ impl Seat {
             events: self.feed.events.resubscribe(),
             pio,
             transfer: self.feed.transfer.as_ref(),
+            senses_load: self.feed.senses_load,
             charge: port.charge.clone(),
             stop: charge_stop,
             dock_marker: self.feed.dock_marker.clone(),

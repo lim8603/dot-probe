@@ -314,26 +314,29 @@ pub struct TransferSideSection {
 /// A pick comes in `under_mm` below the load surface and lifts the payload to
 /// `over_mm` above it; a drop comes in `over_mm` above and sets the payload down
 /// to `under_mm` below, so the fork comes out free. The lift moves toward the
-/// height it comes in at from the start of the drive in, and the robot waits for
-/// it, held on its path, wherever it stands within the contact node's arrival
-/// radius. See ADR-094.
+/// height it comes in at from the start of the drive in, and must stand there
+/// once the robot is within the contact node's arrival radius: short of it there,
+/// the robot stops where it stands under `LIFT_HEIGHT_NOT_REACHED`. See ADR-094.
 ///
 /// ```toml
 /// [fork]
 /// lowered_mm = 80        # the fork's top above the floor at the lift's down end-stop
+/// raised_mm = 1580       # and at its up end-stop
 /// under_mm = 30
 /// over_mm = 50
 /// tolerance_mm = 4       # a height this close counts as reached
 /// leave_within_mm = 0    # leave the entry node only this close to the height to come in at
-/// wait_s = 30            # how long the robot waits for a height before the step fails
+/// wait_s = 30            # how long the robot waits at the entry node for that
 /// ```
 ///
 /// Without `leave_within_mm` the robot leaves the entry node at once and the lift
-/// rises on the way in; 0 has it reach the height first.
+/// rises on the way in; 0 has it reach the height first. A lift not that close by
+/// `wait_s` stops the robot at the entry node under the same alarm.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ForkSection {
     pub lowered_mm: i32,
+    pub raised_mm: i32,
     pub under_mm: i32,
     pub over_mm: i32,
     pub tolerance_mm: i32,
@@ -801,7 +804,8 @@ impl ModelConfig {
     /// The model's `[fork]`, or `None` without one.
     ///
     /// # Errors
-    /// [`ConfigError::Fork`] for a negative height or margin, a tolerance that is
+    /// [`ConfigError::Fork`] for a negative height or margin, a raised height not
+    /// above the lowered one, a tolerance that is
     /// not positive, or a wait that is not a positive number of seconds up to an
     /// hour.
     pub fn fork(&self) -> Result<Option<ForkSection>, ConfigError> {
@@ -810,6 +814,9 @@ impl ModelConfig {
         };
         if fork.lowered_mm < 0 {
             return Err(ConfigError::Fork("lowered_mm must be at least 0"));
+        }
+        if fork.raised_mm <= fork.lowered_mm {
+            return Err(ConfigError::Fork("raised_mm must be above lowered_mm"));
         }
         if fork.under_mm < 0 || fork.over_mm < 0 {
             return Err(ConfigError::Fork("under_mm and over_mm must be at least 0"));
@@ -1357,12 +1364,12 @@ name = \"r\"
             .fork()
         };
         assert_eq!(model("").unwrap(), None);
-        let fork =
-            "[fork]\nlowered_mm = 80\nunder_mm = 30\nover_mm = 50\ntolerance_mm = 4\nwait_s = 30\n";
+        let fork = "[fork]\nlowered_mm = 80\nraised_mm = 1580\nunder_mm = 30\nover_mm = 50\ntolerance_mm = 4\nwait_s = 30\n";
         assert_eq!(
             model(fork).unwrap(),
             Some(ForkSection {
                 lowered_mm: 80,
+                raised_mm: 1580,
                 under_mm: 30,
                 over_mm: 50,
                 tolerance_mm: 4,
@@ -1379,6 +1386,7 @@ name = \"r\"
         );
         for bad in [
             fork.replace("lowered_mm = 80", "lowered_mm = -1"),
+            fork.replace("raised_mm = 1580", "raised_mm = 80"),
             fork.replace("under_mm = 30", "under_mm = -1"),
             fork.replace("over_mm = 50", "over_mm = -1"),
             fork.replace("tolerance_mm = 4", "tolerance_mm = 0"),
