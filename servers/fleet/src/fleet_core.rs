@@ -3745,10 +3745,19 @@ impl FleetCore {
             .iter()
             .filter_map(|place| world.dock_at(place).map(|(_, dock)| dock))
             .collect();
-        if !inputs.iter().any(|robot| {
-            needed.iter().all(|cap| robot.capabilities.has(cap))
-                && Self::drives_docks(robot, docks.iter())
-        }) {
+        // A named robot runs it alone, so it alone is judged: another robot that
+        // could is no reason to give the work to one that cannot.
+        let pinned = order.pinned_robot();
+        if !inputs
+            .iter()
+            .filter(|robot| {
+                pinned.is_none_or(|serial| robot.serial_number.as_deref() == Some(serial))
+            })
+            .any(|robot| {
+                needed.iter().all(|cap| robot.capabilities.has(cap))
+                    && Self::drives_docks(robot, docks.iter())
+            })
+        {
             return Err(RejectionReason::NoCapableRobot);
         }
         // Not "the robot for this order" — allocation has not happened yet.
@@ -18730,6 +18739,47 @@ mod tests {
             decision = core.begin_tick(&robots);
         }
         assert!(!decision.dispatches.is_empty(), "the work went out");
+        assert!(decision.dispatches.iter().all(|d| d.robot_id == front));
+    }
+
+    /// An order that names a robot is judged by that robot alone: naming a
+    /// rear-faced robot for a dock driven into forwards is refused, though a
+    /// front-faced one stands by, and nothing goes out; naming the front-faced
+    /// one goes out to it.
+    #[test]
+    fn an_order_naming_a_robot_is_judged_by_that_robot_alone() {
+        use probe_host_interface::HostStepKind::Pick;
+        let named = |core: &mut FleetCore, external_id: &str, serial: &str| {
+            let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+            core.set_host(Box::new(host.clone()));
+            let mut order = probe_host_interface::HostOrder::new(external_id, "M", "B", "pallet");
+            order.steps = vec![probe_host_interface::HostOrderStep::new(Pick, "P-DOCK")];
+            order.robot = Some(serial.to_owned());
+            host.submit(order);
+            host
+        };
+        let (rear, front) = (Uuid::new_v4(), Uuid::new_v4());
+        let robots = [
+            with_serial(docking_loader(rear, 19.0, &[3142]), "AMR-REAR"),
+            with_serial(docking_loader(front, 0.0, &[]), "AMR-FRONT"),
+        ];
+
+        let mut core = core_at_dock();
+        let host = named(&mut core, "MES-PIN-REAR", "AMR-REAR");
+        let decision = core.begin_tick(&robots);
+        assert_eq!(
+            refusal(&host, "MES-PIN-REAR"),
+            HostRejectionReason::NoCapableRobot
+        );
+        assert!(decision.dispatches.is_empty());
+
+        let mut core = core_at_dock();
+        let host = named(&mut core, "MES-PIN-FRONT", "AMR-FRONT");
+        let decision = core.begin_tick(&robots);
+        assert!(
+            host.status_of("MES-PIN-FRONT")
+                .is_some_and(|r| r.state != HostOrderState::Rejected)
+        );
         assert!(decision.dispatches.iter().all(|d| d.robot_id == front));
     }
 
