@@ -9,22 +9,17 @@
 //!
 //! # What the executor's orders become
 //!
-//! - **Where the robot docks** is worked out here from the port and the robot
-//!   model: the dispatch's docking pose is the port's position and the way it
-//!   faces, and the robot stands with the transfer side that needs the least
-//!   turn against it, among the sides its kinematics can drive straight into
-//!   from the contact node ([`DockingModel`], ADR-089). A port no side can be
-//!   driven into is refused before anything moves.
-//! - **Drive into the dock** is one straight leg to that docking pose with
-//!   the docking heading held: the robot turns, if at all, at the contact node
-//!   before entering, and ends with the model's precise approach. A drive to a
-//!   node ends near it rather than on it, so a robot that stopped off the contact
-//!   node, where the layout places it, first drives a precise leg onto it.
-//!   **Back to the contact node** is the same line driven the other way with the
-//!   heading kept and no turn, to the contact node (where the robot stood when
-//!   the layout does not place the node), moved onto the docking axis when it
-//!   stands in front of or behind the dock, so the robot never steers inside the
-//!   equipment. A drive is done when the runtime
+//! - **Where the robot docks** is the dock the layout draws ([`Dock`]): the
+//!   contact node inside the equipment, the entry node in front of it and the
+//!   links between them, judged against the robot model before anything moves
+//!   ([`DockingModel::judge`]). A dock the robot cannot drive is refused.
+//! - **Drive into the dock** runs the way in as its link draws it, precise and
+//!   with the heading the robot holds in the dock: the robot turns, if at all,
+//!   on the entry node before entering, and ends with the model's precise
+//!   approach. A drive to a node ends near it rather than on it, so a robot that
+//!   stopped off the entry node first drives a precise leg onto it. **Back to the
+//!   entry node** is the way out, driven with the heading kept and no turn, so
+//!   the robot never steers inside the equipment. A drive is done when the runtime
 //!   reports the path completed, and a docking is judged against the docking
 //!   tolerance there. A path the runtime refuses, never takes up, or drops
 //!   without completing is a drive the robot could not carry out; a robot
@@ -281,7 +276,7 @@ impl ForkWork {
 
 impl PortWork {
     /// The handshake `step` asks for, begun at `now_ms` with the robot standing at
-    /// `at` where it docks from (`place`); `None` when the robot runs no handshake
+    /// `at` in front of `dock`; `None` when the robot runs no handshake
     /// at the port. The port's docking tolerance wins over the robot model's; with
     /// neither, a docking is not judged.
     ///
@@ -291,7 +286,7 @@ impl PortWork {
     pub fn start(
         step: &EquipmentStep,
         at: Pose,
-        place: &Place,
+        dock: &Dock,
         model: &DockingModel,
         now_ms: u64,
     ) -> Result<Option<Self>, String> {
@@ -305,10 +300,7 @@ impl PortWork {
         };
         let executor =
             Executor::new(plan, now_ms).map_err(|e| format!("equipment.protocol: {e}"))?;
-        let way = match place {
-            Place::Dock(dock) => Way::through(dock, at, model)?,
-            Place::Legacy(contact) => Way::legacy(step, at, *contact, model)?,
-        };
+        let way = Way::through(dock, at, model)?;
         let fork = match (model.fork, step.direction) {
             (Some(fork), Some(direction)) => {
                 let surface = step.contact_offset.ok_or(NO_OFFSET)?.z_mm;
@@ -798,7 +790,7 @@ impl PortWork {
     }
 }
 
-/// What a robot model brings to a docking. See ADR-089.
+/// What a robot model brings to a docking. See ADR-094.
 #[derive(Debug, Clone)]
 pub struct DockingModel {
     /// The faces its transfer devices work through. None is one device at the
@@ -892,6 +884,10 @@ impl Fork {
 /// Why a robot with a fork refuses a port whose height above its contact node the
 /// Fleet did not send.
 pub const NO_OFFSET: &str = "equipment: the port's offset from its contact node is missing, so the fork has no height to work it at";
+/// Why a robot refuses work at a contact node the layout draws no dock at: it has no
+/// way into the equipment.
+pub const NOT_A_DOCK: &str =
+    "equipment: the layout draws no dock at the contact node, so this robot has no way in";
 /// Why a robot refuses a port whose load surface lies too low for its fork to come
 /// in under it, or too high to lift a payload over it.
 pub const OUT_OF_REACH: &str =
@@ -956,37 +952,6 @@ impl DockingModel {
             &self.sides
         }
     }
-
-    /// Where a robot standing at `at` docks to work the port at `port`, which
-    /// faces `port.theta`: through the side whose docking heading needs the least
-    /// turn from `at`, the turn the robot makes before entering, among the sides
-    /// it can drive into straight from `at` holding that heading. `None` when it
-    /// can drive into none, as a differential robot cannot slide sideways into
-    /// a port beside it.
-    #[must_use]
-    pub fn docking_pose(&self, port: Pose, at: Pose) -> Option<Pose> {
-        let turn = |pose: &Pose| delta_theta(at.theta, pose.theta).abs();
-        self.docks(port, (at.x, at.y))
-            .min_by(|a, b| turn(a).total_cmp(&turn(b)))
-    }
-
-    /// Whether a robot at `contact` can drive into the port at `port` through
-    /// any of its sides.
-    #[must_use]
-    pub fn can_dock(&self, port: Pose, contact: (f64, f64)) -> bool {
-        self.docks(port, contact).next().is_some()
-    }
-
-    /// The docking poses of the sides a robot at `from` can drive straight into.
-    fn docks(&self, port: Pose, from: (f64, f64)) -> impl Iterator<Item = Pose> + '_ {
-        self.sides()
-            .iter()
-            .map(move |side| side.docking_pose(port))
-            .filter(move |dock| {
-                self.tuning
-                    .holds_heading(self.kinematics, from, (dock.x, dock.y), dock.theta)
-            })
-    }
 }
 
 /// `rad` in whole milliradians.
@@ -996,17 +961,6 @@ impl DockingModel {
 )]
 fn mrad(rad: f64) -> i32 {
     (rad * 1000.0).round() as i32
-}
-
-/// Where a port's work docks from.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Place {
-    /// A dock the layout draws: the robot drives its links in and out.
-    Dock(Dock),
-    /// A contact node in front of the equipment, at its place on the layout when
-    /// the layout has it: the robot works out where to dock from the port's pose.
-    /// For layouts that draw no docks yet; it goes once they all do. See ADR-094.
-    Legacy(Option<(f64, f64)>),
 }
 
 /// The drives of one docking: the poses a drive in and a drive out end on, and
@@ -1062,52 +1016,6 @@ impl Way {
             near_m: dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
         })
     }
-
-    /// The way from a contact node in front of the equipment (`contact`, else
-    /// where the robot stands) into the docking pose the port's pose gives, and
-    /// back out along the docking axis.
-    fn legacy(
-        step: &EquipmentStep,
-        at: Pose,
-        contact: Option<(f64, f64)>,
-        model: &DockingModel,
-    ) -> Result<Self, String> {
-        let entry = contact.map_or(at, |(x, y)| Pose { x, y, ..at });
-        let port = port_pose(step).ok_or_else(|| CANNOT_DOCK.to_owned())?;
-        let dock = model.docking_pose(port, entry).ok_or_else(|| {
-            tracing::warn!(
-                "cannot dock at {}: robot at ({:.4}, {:.4}, {:.4}), port at ({:.4}, {:.4}, {:.4})",
-                step.port,
-                at.x,
-                at.y,
-                at.theta,
-                port.x,
-                port.y,
-                port.theta
-            );
-            CANNOT_DOCK.to_owned()
-        })?;
-        let undock = undock_goal(dock, entry);
-        let held = |turn_at_start| Leg {
-            attitude: Attitude::Fixed {
-                heading: dock.theta,
-            },
-            turn_at_start,
-            precise: true,
-        };
-        let to = |pose: Pose, leg| Waypoint {
-            theta: Some(pose.theta),
-            ..Waypoint::new(pose.x, pose.y).with_leg(leg)
-        };
-        Ok(Self {
-            dock,
-            undock,
-            approach: approach(entry, at, model),
-            into: to(dock, held(true)),
-            out: to(undock, held(false)),
-            near_m: DEFAULT_NODE_ARRIVAL_RADIUS_M,
-        })
-    }
 }
 
 /// `waypoint` as a docking drives it: precise whatever the link says, so the robot
@@ -1135,45 +1043,6 @@ fn approach(entry: Pose, at: Pose, model: &DockingModel) -> Option<Waypoint> {
             precise: true,
         })
     })
-}
-
-/// Why a robot refuses a port it can drive into through none of its sides.
-pub const CANNOT_DOCK: &str = "equipment.dock_pose: no side of this robot drives straight into the port from the contact node";
-
-/// The pose of the port `step` works at, facing the robots that come to it.
-/// `None` when the Fleet sent none, which this docking cannot work without.
-#[must_use]
-pub fn port_pose(step: &EquipmentStep) -> Option<Pose> {
-    step.dock_pose.map(|p| Pose {
-        x: p.x,
-        y: p.y,
-        theta: p.theta,
-    })
-}
-
-/// Where a robot docked at `dock` backs out to, having begun at `contact`.
-///
-/// A robot that came in from in front of or behind the dock backs out along the
-/// docking axis, the line through the docking pose along its heading, to the
-/// point level with `contact`: a differential robot docked on that axis, and
-/// steering back to a contact node beside it would turn inside the equipment.
-/// One that came in from the side, sliding sideways, backs out to `contact`
-/// along the line it came in on. The robot keeps the docking heading either way.
-fn undock_goal(dock: Pose, contact: Pose) -> Pose {
-    let (sin_h, cos_h) = dock.theta.sin_cos();
-    let (dx, dy) = (contact.x - dock.x, contact.y - dock.y);
-    let along = dx * cos_h + dy * sin_h;
-    let across = dy * cos_h - dx * sin_h;
-    let (x, y) = if along.abs() >= across.abs() {
-        (dock.x + along * cos_h, dock.y + along * sin_h)
-    } else {
-        (contact.x, contact.y)
-    };
-    Pose {
-        x,
-        y,
-        theta: dock.theta,
-    }
 }
 
 /// Whether `pose` stands at `goal` within `tolerance`; anywhere does without one.
@@ -1389,13 +1258,13 @@ fn hold_until_taken_over(charge: ChargeContactor, mut duty: watch::Receiver<Duty
 pub async fn run(
     mut robot: Robot<'_>,
     step: &EquipmentStep,
-    place: &Place,
+    dock: &Dock,
     model: &DockingModel,
 ) -> Result<Option<Ended>, String> {
     let started = tokio::time::Instant::now();
     let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let at = robot.motion.borrow().pose;
-    let Some(mut work) = PortWork::start(step, at, place, model, now_ms())? else {
+    let Some(mut work) = PortWork::start(step, at, dock, model, now_ms())? else {
         return Ok(None);
     };
     let mut completed = Vec::new();

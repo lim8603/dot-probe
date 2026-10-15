@@ -1,5 +1,5 @@
 use chrono::FixedOffset;
-use probe_fleet_interface::equipment::{DockPose, EquipmentStep, TransferDirection};
+use probe_fleet_interface::equipment::{EquipmentStep, TransferDirection};
 use probe_fleet_interface::handover::BundleNotice;
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
@@ -133,6 +133,12 @@ fn sync(epoch: &str, generation: u64) -> pb::SyncRobot {
 /// A layout on `map` whose node `B` stands at `bx`; its notice and bytes.
 fn layout(map: &str, bx: f64) -> (BundleNotice, Vec<u8>) {
     published(&two_nodes(map, bx, Vec::new(), None, None))
+}
+
+/// A layout on `map` whose node `B` is a dock this robot drives into forward from
+/// `A` and backs out of; its notice and bytes.
+fn docked(map: &str) -> (BundleNotice, Vec<u8>) {
+    drawn_dock(map, 0.0, Some(std::f64::consts::PI))
 }
 
 /// A layout on `map` whose node `B` is a dock entered from `A` with the robot's
@@ -302,11 +308,7 @@ fn port_task(
         port: "A1".into(),
         contact_node: "B".into(),
         level: None,
-        dock_pose: Some(DockPose {
-            x: 3.0,
-            y: 0.0,
-            theta: std::f64::consts::PI,
-        }),
+        dock_pose: None,
         contact_offset: None,
         dock_tolerance: None,
         direction: Some(direction),
@@ -471,7 +473,7 @@ fn the_state_frame_reports_what_holds_and_never_a_default() {
 
 #[test]
 fn the_state_frame_says_what_the_robot_is_doing_and_which_alarms_keep_work_away() {
-    let on = layout("f1", 2.0);
+    let on = docked("f1");
     let mut link = ready(&on);
     let at = |link: &Link, run| {
         frame(
@@ -781,7 +783,7 @@ fn the_links_own_reasons_come_before_the_robots_state() {
 
 #[test]
 fn work_at_a_port_with_no_route_waits_for_the_robot_as_a_drive_does() {
-    let on = layout("f1", 2.0);
+    let on = docked("f1");
     let mut link = ready(&on);
     let at_the_port = pb::DispatchRequest {
         route: Vec::new(),
@@ -1216,7 +1218,7 @@ fn a_task_in_a_handshake_is_not_cancelled_until_the_handshake_ends() {
 /// charge has wound down.
 #[test]
 fn a_cancel_during_a_charge_stops_it_instead_of_being_refused() {
-    let on = layout("f1", 2.0);
+    let on = docked("f1");
     let mut link = ready(&on);
     let Dispatch::Take(job) = link.offer(&charge(&task(1), &on.0)) else {
         panic!("a robot with a charge contactor takes a charge");
@@ -1286,7 +1288,7 @@ fn a_robot_refuses_a_pick_while_laden_and_a_drop_while_empty() {
             both.clone(),
         ))
     };
-    let on = layout("f1", 2.0);
+    let on = docked("f1");
     let mut link = ready(&on);
 
     link.sense_load(Some(true));
@@ -1330,7 +1332,7 @@ fn an_emergency_stop_ends_a_task_in_its_handshake() {
 
 #[test]
 fn equipment_work_needs_the_robots_own_handshake_and_pio() {
-    let on = layout("f1", 2.0);
+    let on = docked("f1");
     let mut link = ready(&on);
     assert!(matches!(
         link.offer(&pick(&task(1), None, &on.0)),
@@ -1372,7 +1374,7 @@ fn equipment_work_needs_the_robots_own_handshake_and_pio() {
 /// is refused before the robot moves, and a pick is taken.
 #[test]
 fn work_against_the_way_its_protocol_moves_payloads_is_refused() {
-    let on = layout("f1", 2.0);
+    let on = docked("f1");
     let mut link = ready(&on);
     assert!(matches!(
         link.offer(&port_task(&task(1), TransferDirection::Deliver, Some(rf_protocol()), &on.0)),
@@ -1476,26 +1478,15 @@ fn a_new_layout_switches_on_only_once_the_task_is_done() {
     );
 }
 
-/// A port beside the contact node, facing along the line through it: a robot
-/// whose only transfer side is at the front would have to slide sideways in.
+/// Work at a contact node the layout draws no dock at is refused before anything
+/// moves: the robot has no way into the equipment.
 #[test]
-fn a_port_no_side_of_the_robot_drives_straight_into_is_refused_before_it_moves() {
+fn work_at_a_contact_node_without_a_drawn_dock_is_refused_before_it_moves() {
     let on = layout("f1", 2.0);
     let mut link = ready(&on);
-    let mut beside = pick(&task(1), Some(rf_protocol()), &on.0);
-    let pose = beside
-        .equipment
-        .as_mut()
-        .and_then(|e| e.dock_pose.as_mut())
-        .unwrap();
-    pose.theta = std::f64::consts::FRAC_PI_2;
-    assert!(matches!(
-        link.offer(&beside),
-        Dispatch::Refuse(reason) if reason == crate::port_work::CANNOT_DOCK
-    ));
     assert!(matches!(
         link.offer(&pick(&task(1), Some(rf_protocol()), &on.0)),
-        Dispatch::Take(_)
+        Dispatch::Refuse(reason) if reason == crate::port_work::NOT_A_DOCK
     ));
 }
 
@@ -1540,8 +1531,8 @@ fn work_at_a_drawn_dock_is_judged_by_its_links_before_it_moves() {
 
 /// A route into a dock the layout draws ends at the entry node when the work
 /// waiting there runs the robot's own handshake: its docking drives the link in.
-/// A drive carries the work of the task after it to tell; without it, or at a
-/// contact node no layout marks a dock, the route runs to its end.
+/// A drive carries the work of the task after it to tell; without it the route
+/// runs to its end.
 #[test]
 fn a_route_into_a_drawn_dock_stops_at_the_entry_node_for_the_handshake() {
     let driven = |on: &(BundleNotice, Vec<u8>), msg: &pb::DispatchRequest| {
@@ -1576,11 +1567,5 @@ fn a_route_into_a_drawn_dock_stops_at_the_entry_node_for_the_handshake() {
         driven(&dock, &fleet_runs_it),
         2,
         "no handshake of the robot's own"
-    );
-    let plain = layout("f1", 2.0);
-    assert_eq!(
-        driven(&plain, &pick(&task(1), Some(rf_protocol()), &plain.0)),
-        2,
-        "a contact node no layout marks a dock"
     );
 }
