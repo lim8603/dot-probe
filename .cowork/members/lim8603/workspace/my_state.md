@@ -11,8 +11,8 @@
 | 이름 | lim8603 |
 | 역할 (Role ID) | Master (프로젝트 오너) · solo(Forge/Lux/Sage/Pulse 겸임) |
 | 활성 Milestone | MS-007 Solution Client · MS-005 Fleet · MS-008 오더 · SW 축 — 현황 = [project_state.md](../../../06_evolution/project_state.md) §핵심 필드 |
-| 마지막 갱신일 | 2026-10-14 (#303) |
-| 참조 세션 로그 | session_2026-10-14_004.md (#303) · session_2026-10-14_002.md (#301) · session_2026-10-13_003.md (#298) |
+| 마지막 갱신일 | 2026-10-15 (#305) |
+| 참조 세션 로그 | session_2026-10-15_002.md (#305) · session_2026-10-14_004.md (#303) · session_2026-10-14_002.md (#301) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Task ID | 제목 | 상태 | 다음 |
 |---------|------|------|------|
-| **TASK-221** | 도킹을 도크 안으로 들어가는 경로로 (ADR-094 · ADR-089 대체) | In Progress (#303) — S0 – S6 · S3b · 높이 미도달 계약 Done · Pulse 재작성 · 포크 이재 merge `5a891058` | **다음** = 📨 Pulse 전할 말 먼저(브리핑) · S6 e2e 빈 DB · 데모 월드 드릴(Master 있을 때) · Pulse 포크 감시 → 알람 · S7 |
+| **TASK-221** | 도킹을 도크 안으로 들어가는 경로로 (ADR-094 · ADR-089 대체) | In Progress (#305) — S0 – S6 · S3b Done · Pulse 재작성 · 포크 · S7 로봇 쪽 merge(`21136b46` · `da16ade9`) · S8 판정안 승인(ADR-085 §#305) | **다음** = S8 메인 계약(매체 「신호 없음」 · 원인 셋) → S7 메인(계약 `DockPose` · `dock_pose` · 포트 `pose`) · 개발 DB 재시드 → 데모 월드 도크 드릴 · S8 N3 초안 Master 검토 |
 | TASK-209 | 알람 해제 조건 정비 (ADR-079 Am.10) | In Progress (#293) — S1 – S5 Done | S6(해제 증거 칸 · 만료 · 분류 칸 — Pulse 와 함께) = 순서의 빈자리 |
 | TASK-210 | 주행 시뮬레이션 서버 | In Progress (#298) — S0 · S1 Done(WSL 1 – 300 대 · 두 대 주행 주기 초과 0 · 리뷰 고침 `ba990d5d`) | S2 기동 · S3 규모 — 50 대 주행은 TASK-220 S1 |
 | TASK-203 · 202 · 201 | 인계 · 레이아웃 꾸러미 · 로봇 ↔ 운반물 | 203 · 202 In Progress · 201 Planned | ③ 203 측위 사유 · 시계 문턱 · 202 S4 · 201 S1 – S3(0103) |
@@ -36,8 +36,8 @@
 
 ## 다음 시작점
 
-- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#303 마감)」 — ⓪ 📨 Pulse 전할 말을 브리핑에서 다시(Master #303) ① S6 e2e 빈 DB · 데모 월드 도크 드릴(Master 있을 때) ② Pulse 포크 감시 → 알람 + `LiftHeight` → S7 ③ 무언정지 점검(P16 · Master 답 대기) ④ 디자인 39 · REQ-068 · 069 ⑤ #298 순서.
-- 리뷰 = REQ-068 · REQ-069 회신 대기 · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ). **도메인 원칙 P16(무언정지)** — 설계 · 리뷰에서 「의도되지 않은 멈춤 · 이상동작에 알람이 서는가」를 먼저 묻는다.
+- 정본 = [project_state.md](../../../06_evolution/project_state.md) §다음 시작점 「▶ 다음 (#305 마감)」 — ① TASK-221 S8 메인 계약 ② S7 메인 ③ 개발 DB 재시드 → 데모 월드 도크 드릴 ④ S8 N3 초안 검토 ⑤ 무언정지 점검(P16) · 디자인 39 · REQ-070 ⑥ #298 순서. 다음 마이그레이션 = 0104(마이그레이션을 더하면 `lib.rs` `MIGRATION_COUNT` 도 함께).
+- 리뷰 = REQ-070 회신 대기(REQ-068 · 069 = 처리 끝 #305) · 세션 시작 때 `review.py pull`. **요청 파일은 한 번 쓰면 고치지 않는다**(바뀌면 새 REQ). **도메인 원칙 P16(무언정지)** — 설계 · 리뷰에서 「의도되지 않은 멈춤 · 이상동작에 알람이 서는가」를 먼저 묻는다.
 - 게이트 = WSL 전체 + Windows 서버 게이트 · 두 게이트를 동시에 돌리지 않는다 · Docker 는 꺼져 있으면 AI 가 켠다 · 게이트 로그는 WSL 안 `~/gate-run.log` 에도 tee(Windows 쪽 리다이렉트 파일 앞부분이 지워진 적 있음 #296).
 
 ## 이월 항목 (개인)
@@ -47,7 +47,7 @@
 
 ## 참조 세션 로그
 
+- [session_2026-10-15_002.md](session_logs/session_2026-10-15_002.md) (#305) — 리뷰 002 · 2026-10-15 001 처리(R2 – R4 `ba6ce4d1` · R3 – R5 `db3bf27b`) · Pulse merge `21136b46` · `da16ade9` · 포크 모델 · 빈 DB e2e · 충전기 0103 · ADR-085 §#305 신호 없는 이재 · REQ-070
 - [session_2026-10-14_004.md](session_logs/session_2026-10-14_004.md) (#303) — TASK-221 S6 · S3b · 높이 미도달 = Critical 알람 + 그 자리 멈춤 · Pulse merge `5a891058` · 리뷰 001 처리 · 도메인 원칙 P16 무언정지 · REQ-069
 - [session_2026-10-14_002.md](session_logs/session_2026-10-14_002.md) (#301) — ADR-094 Accepted · ADR-089 Superseded · TASK-221 S0 – S5 · Pulse merge `1a4c6cac` · ADR-091 정정 · REQ-068 · 디자인 요청 39 · REQ 파일 수정 실수 정정
-- [session_2026-10-13_003.md](session_logs/session_2026-10-13_003.md) (#298) — 간헐 실패 둘 = 시험 경합(`5258fe30` · `9442666e`) · 리뷰 2026-10-13 001 · 002 처리 · 시뮬레이터 고침 `ba990d5d` · TASK-210 S1 Done(WSL 1 – 300 대 · 두 대 주행) · 메모리 26 → 23
 - 그 이전 = [state_archive.md §세션 색인](../../../06_evolution/state_archive.md#세션-색인)
