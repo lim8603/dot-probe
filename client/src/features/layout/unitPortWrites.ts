@@ -1,16 +1,16 @@
-import { type EquipmentPort, type PortOffset } from '../../components/master/equipmentPortList';
+import { type EquipmentPort, type ContactOffset } from '../../components/master/equipmentPortList';
 import { isUnitPort, type OverlayDocument } from './overlayTypes';
 
 /** One port value the editor writes back to an equipment instance (contact offset and comm id). */
 export interface UnitPortChange {
   unitId: string;
   key: string;
-  contact_offset: PortOffset | null;
+  contact_offset: ContactOffset | null;
   comm_id: string | null;
 }
 
 /** No value (`undefined` or `null`) means the same thing; the server reads both as never measured. */
-function sameOffset(a: PortOffset | null | undefined, b: PortOffset | null | undefined): boolean {
+function sameOffset(a: ContactOffset | null | undefined, b: ContactOffset | null | undefined): boolean {
   if (!a || !b) return !a && !b;
   return a.x === b.x && a.y === b.y && a.z === b.z;
 }

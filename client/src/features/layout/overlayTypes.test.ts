@@ -9,7 +9,7 @@ describe('parseOverlay', () => {
       zones: [{ id: 'z1', name: '픽존', taxonomy: 'work', polygon: [[0, 0], [1, 0], [1, 1]] }],
       nodes: [{ id: 'n1', label: '픽업', position: pose(1, 2), constraints: ['no-stop'] }],
       links: [{ id: 'l1', from: 'n1', to: 'n1' }],
-      ports: [{ id: 'p1', node_id: 'n1', level: 2, pose: pose(3, 4, 1.5) }],
+      ports: [{ id: 'p1', node_id: 'n1', level: 2 }],
       equipments: [{ id: 'e1', equipment_type: 'Charger', pose: pose(5, 6) }],
       annotations: { future: 'kind' },
     });
@@ -18,7 +18,6 @@ describe('parseOverlay', () => {
     expect(doc.links).toHaveLength(1);
     expect(doc.ports[0].node_id).toBe('n1');
     expect(doc.ports[0].level).toBe(2);
-    expect(doc.ports[0].pose?.theta).toBe(1.5);
     expect(doc.equipments[0].equipment_type).toBe('Charger');
     expect(doc.preserved).toEqual({ annotations: { future: 'kind' } });
   });
@@ -116,8 +115,9 @@ describe('parseOverlay', () => {
     const unit = doc.ports.find((p) => p.id === 'pl-A1');
     expect(unit).toMatchObject({
       equipment_port_id: 'A1', label: '좌측', comm_id: 'STK-A', direction: 'In',
-      offset: { x: 250, y: 0, z: 1200 }, contact_offset: { x: 0, y: -40, z: 1250 }, equipment_enabled: false, enabled: true,
+      contact_offset: { x: 0, y: -40, z: 1250 }, equipment_enabled: false, enabled: true,
     });
+    expect(unit, 'the retired offset from the equipment origin is not read').not.toHaveProperty('offset');
     const out = serializeOverlay(doc) as { ports: Record<string, unknown>[] };
     const saved = out.ports.find((p) => p.id === 'pl-A1');
     expect(saved, 'the placement writes only the contact node and the enabled flag').toEqual({

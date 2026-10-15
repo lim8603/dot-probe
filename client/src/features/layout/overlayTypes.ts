@@ -1,7 +1,7 @@
 import {
   PORT_DIRECTIONS,
   type PortDirection,
-  type PortOffset,
+  type ContactOffset,
   isPortDirection,
   offsetOf,
 } from '../../components/master/equipmentPortList';
@@ -127,10 +127,10 @@ export interface OverlayLink extends Switchable {
 export { PORT_DIRECTIONS, isPortDirection };
 export type { PortDirection };
 /**
- * probe-world `PortOffset` (mm from the equipment origin, measured with the equipment at 0°; a
- * placement at another angle turns x and y with it); not the placement's `pose` (site metres).
+ * probe-world `ContactOffset`: where a port sits from its contact node in mm, `x` into the dock along
+ * the entry link, `y` to its left, `z` from the contact node's floor up to the load surface (ADR-094).
  */
-export type OverlayPortOffset = PortOffset;
+export type OverlayPortOffset = ContactOffset;
 
 /**
  * probe-world `Port`: a place where the site hands loads over (no workspace polygon here).
@@ -142,7 +142,7 @@ export type OverlayPortOffset = PortOffset;
  * no z.
  *
  * With `equipment_port_id` the port is a unit port reference: label, level, comm id, protocol,
- * direction and offset are read-only values the server fills from the instance on GET and
+ * direction and contact offset are read-only values the server fills from the instance on GET and
  * strips on save. The placement owns only the contact node and the enabled override (ADR-066).
  * Without it the port is physical-only and carries its own values.
  */
@@ -152,12 +152,6 @@ export interface OverlayPort extends Switchable {
   node_id?: string;
   /** Order within the node's stack (lower level first). Absent for a single port. */
   level?: number;
-  /**
-   * Where the port is and which way it faces (`theta`: toward the side robots come in from). With an
-   * offset the position follows from the offset and the placement, and only `theta` is the port's
-   * own. Absent: the port cannot be docked at, and work there waits.
-   */
-  pose?: OverlayPose;
   /**
    * Load pass-through side. Absent means `Both`, the canonical default. On a reference port this
    * is the instance's value (ADR-066): it shares an axis with the protocol's direction, so a
@@ -183,12 +177,10 @@ export interface OverlayPort extends Switchable {
    */
   comm_id?: string;
   /**
-   * Port position relative to the equipment origin (mm). On a reference port it is the instance's
-   * value (ADR-066); the port card edits it and the editor writes it back to the instance on save
-   * (`unitPortChanges`).
+   * Where the port sits from its contact node, in mm (ADR-094). On a reference port it is the
+   * instance's value (ADR-066); the port card edits it and the editor writes it back to the instance
+   * on save (`unitPortChanges`).
    */
-  offset?: OverlayPortOffset;
-  /** Where the port sits from its contact node, in mm (ADR-094); the unit's, read-only here except on the port card. */
   contact_offset?: OverlayPortOffset;
   /**
    * Protocol this port uses to talk to robots (ADR-063). On a reference port it is read from the
@@ -298,7 +290,6 @@ const DERIVED_PORT_KEYS = [
   'level',
   'comm_id',
   'direction',
-  'offset',
   'contact_offset',
   'direct_comm',
   'equipment_enabled',
@@ -457,15 +448,10 @@ function parseDrive(raw: unknown): { drive?: OverlayLinkDrive } {
 }
 
 /** Offset; the single check lives in master data (kept only when all three axes are integers). */
-/** Offset from the contact node; the same single check as the retired offset (ADR-094). */
+/** Offset from the contact node (ADR-094): all three axes integers, or none. */
 function parseContactOffset(raw: unknown): { contact_offset?: OverlayPortOffset } {
   const offset = offsetOf(raw);
   return offset ? { contact_offset: offset } : {};
-}
-
-function parseOffset(raw: unknown): { offset?: OverlayPortOffset } {
-  const offset = offsetOf(raw);
-  return offset ? { offset } : {};
 }
 
 function parsePort(raw: unknown): OverlayPort[] {
@@ -473,21 +459,18 @@ function parsePort(raw: unknown): OverlayPort[] {
   const p = raw as Record<string, unknown>;
   if (typeof p.id !== 'string' || !p.id) return [];
   // The contact node is optional (ADR-066): without one the port sits in the tray.
-  const pose = parsePose(p.pose);
   return [
     {
       id: p.id,
       ...parseLabel(p.label),
       ...(typeof p.node_id === 'string' && p.node_id ? { node_id: p.node_id } : {}),
       ...(typeof p.level === 'number' && Number.isInteger(p.level) ? { level: p.level } : {}),
-      ...(pose ? { pose } : {}),
       ...(isPortDirection(p.direction) ? { direction: p.direction } : {}),
       ...(typeof p.equip_id === 'string' && p.equip_id ? { equip_id: p.equip_id } : {}),
       ...(typeof p.equipment_port_id === 'string' && p.equipment_port_id
         ? { equipment_port_id: p.equipment_port_id }
         : {}),
       ...(typeof p.comm_id === 'string' && p.comm_id.trim() ? { comm_id: p.comm_id } : {}),
-      ...parseOffset(p.offset),
       ...parseContactOffset(p.contact_offset),
       ...parseDirectComm(p.direct_comm),
       ...(typeof p.equipment_enabled === 'boolean' ? { equipment_enabled: p.equipment_enabled } : {}),
@@ -548,7 +531,6 @@ function serializePort(port: OverlayPort): Record<string, unknown> {
   } else {
     // A physical-only port keeps its own direction (no instance fills it in).
     delete out.direct_comm;
-    delete out.offset;
     delete out.contact_offset;
     delete out.equipment_enabled;
   }
