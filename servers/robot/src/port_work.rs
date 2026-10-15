@@ -78,7 +78,7 @@ use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::{ControlCommand, DutySample, MotionSample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle, PioHeard};
 use probe_runtime::teleop::AttachmentAction;
-use probe_runtime::{AsyncHandle, ChargeContactor, ControlSender, DataStore};
+use probe_runtime::{AsyncHandle, ChargeContactor, ControlSender, DataStore, PayloadReading};
 use probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M;
 use probe_world::protocol::PinnedProtocol;
 use tokio::sync::{broadcast, watch};
@@ -200,6 +200,20 @@ struct ChargeWatch {
     stopped: Option<ChargeStop>,
     /// The robot was pulled off the charger.
     moved_off: bool,
+}
+
+/// What the robot senses of a port's payload ahead of a transfer without signals,
+/// layer by layer: `None` for a layer it has no sensor for. What the fork's own
+/// load sensor reads once the payload is lifted is the transfer device's. See
+/// ADR-085.
+#[derive(Debug, Clone, Default)]
+pub struct TransferSensing {
+    /// From the entry node, before the robot goes in: a distance sensor, a camera,
+    /// a scanner at the fork's tip.
+    pub before_entry: Option<PayloadReading>,
+    /// Once the fork is in, before it lifts: a switch at the fork's root, the depth
+    /// it went in.
+    pub before_lift: Option<PayloadReading>,
 }
 
 /// A drive order being carried out.

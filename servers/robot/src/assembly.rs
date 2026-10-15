@@ -31,6 +31,7 @@ use crate::factory::{self, DeviceRole, FittedPio, PortSetUp, TransferPeer};
 use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
 use crate::fleet_link::{Identity, Link};
 use crate::lifetime;
+use crate::port_work::TransferSensing;
 use crate::port_work::{DockingModel, Fork};
 use crate::sampler::{Sampler, Sources};
 
@@ -141,7 +142,7 @@ pub async fn assemble(
             (spec.robot_id, brokers),
             spec.boot,
             alarm_table.clone(),
-            (fitted.pio, set_up, charge),
+            (fitted.pio, set_up, charge, fitted.sensing),
             docking,
             (kept.dock_marker, counters),
         )
@@ -411,10 +412,11 @@ impl FleetStart {
         (robot_id, brokers): (uuid::Uuid, Brokers),
         boot: Boot,
         alarm_table: probe_robot::AlarmTable,
-        (pio, set_up, charge): (
+        (pio, set_up, charge, sensing): (
             Option<FittedPio>,
             Option<PortSetUp>,
             Option<ChargeContactor>,
+            TransferSensing,
         ),
         docking: DockingModel,
         (dock_marker, counters): (Option<DockMarker>, Option<Arc<CounterBook>>),
@@ -444,6 +446,7 @@ impl FleetStart {
                 set_up,
                 charge,
                 alarm_table: table,
+                sensing,
             }),
             dock_marker,
             counters,

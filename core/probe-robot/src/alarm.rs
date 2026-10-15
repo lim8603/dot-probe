@@ -323,6 +323,9 @@ catalog! {
     /// payload on it. Where the payload is is not known, so the robot stops where
     /// it stands for a person to find it. See ADR-085.
     TRANSFER_LOAD_MISMATCH = Critical, Payload;
+    /// A payload sensor is silent: the robot cannot tell, ahead of a transfer without
+    /// signals, whether the port holds a payload.
+    PAYLOAD_SENSOR_COMM_LOSS = Warning, Communication;
 }
 
 const _: () = assert!(CATALOG.len() <= ALARM_CAPACITY);

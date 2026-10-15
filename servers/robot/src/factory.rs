@@ -17,6 +17,7 @@ use probe_localization::{LocalizationPort, StubLocalization};
 use probe_navigation::{NavigationPort, StubNavigation};
 use probe_perception::{PerceptionPort, StubPerception};
 use probe_robot::Pose;
+use probe_runtime::PayloadReading;
 use probe_runtime::attachment_runtime::AttachmentRuntime;
 use probe_runtime::config::{
     AlgoChoice, AttachmentSection, DeviceSection, ModelConfig, SimulationLevel, SimulationSection,
@@ -24,6 +25,8 @@ use probe_runtime::config::{
 use probe_runtime::device_task::{DeviceTaskConfig, ReconnectConfig};
 use probe_runtime::pio_binding::PioHandle;
 use probe_runtime::{DeviceBoot, PowerRail, RobotProcess};
+
+use crate::port_work::TransferSensing;
 
 /// Error assembling a plugin from config.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +261,10 @@ pub enum DeviceRole {
     Indicator,
     /// The PIO module: the robot's handshake with equipment runs through it.
     Pio,
+    /// A payload sensor that looks from the entry node, before the robot goes in.
+    PayloadScan,
+    /// A payload sensor at the fork, read once it is in and before it lifts.
+    ForkSeat,
     /// The system panel: its reset button resets alarms, or the whole robot when held.
     SystemPanel,
 }
@@ -272,6 +279,8 @@ impl fmt::Display for DeviceRole {
             Self::Brake => "brake",
             Self::Indicator => "indicator",
             Self::Pio => "PIO module",
+            Self::PayloadScan => "payload scan",
+            Self::ForkSeat => "fork seat",
             Self::SystemPanel => "system panel",
         })
     }
@@ -295,6 +304,8 @@ pub struct Fitted {
     pub pio: Option<FittedPio>,
     /// The equipment a simulated robot works at, when it is simulated.
     pub sim: Option<SimPorts>,
+    /// Its payload sensors, layer by layer.
+    pub sensing: TransferSensing,
 }
 
 /// A PIO module, running.
@@ -343,8 +354,9 @@ pub fn attach_devices(
 ) -> Result<Fitted, FactoryError> {
     let mut roles = Vec::with_capacity(config.devices.len());
     let mut pio = None;
-    let mut sim = None;
+    let mut sensing = TransferSensing::default();
     let circuit = Circuit::default();
+    let equipment = simulated_equipment(config, &circuit)?;
     let mut on_main_contactor = Vec::new();
     for device in &config.devices {
         let boot = device_boot(device)?;
@@ -359,13 +371,37 @@ pub fn attach_devices(
             reconnect: reconnect.clone(),
             auto_connect: true,
         };
-        if device.kind == "virtual_pio" {
-            let (module, equipment) = attach_pio(process, device, task(PIO_CYCLE_MS), &circuit)?;
-            pio = Some(module);
-            sim = Some(equipment);
-            roles.push(DeviceRole::Pio);
-        } else {
-            roles.push(attach_device(process, device, task(50), &circuit)?);
+        let simulated = || {
+            equipment.as_ref().ok_or(FactoryError::Incomplete(
+                "a virtual device needs the robot's simulated equipment",
+            ))
+        };
+        match device.kind.as_str() {
+            "virtual_pio" => {
+                pio = Some(attach_pio(
+                    process,
+                    device,
+                    task(PIO_CYCLE_MS),
+                    simulated()?,
+                )?);
+                roles.push(DeviceRole::Pio);
+            }
+            kind @ (PAYLOAD_SCAN | FORK_SEAT) => {
+                let reading = attach_payload_sensor(process, device, task(50), simulated()?)?;
+                let (layer, role) = if kind == PAYLOAD_SCAN {
+                    (&mut sensing.before_entry, DeviceRole::PayloadScan)
+                } else {
+                    (&mut sensing.before_lift, DeviceRole::ForkSeat)
+                };
+                if layer.replace(reading).is_some() {
+                    return Err(FactoryError::Attach {
+                        device: device.id.clone(),
+                        reason: format!("a second {role} sensor; a model has one per layer"),
+                    });
+                }
+                roles.push(role);
+            }
+            _ => roles.push(attach_device(process, device, task(50), &circuit)?),
         }
     }
     if !on_main_contactor.is_empty() && !roles.contains(&DeviceRole::Contactor) {
@@ -380,31 +416,123 @@ pub fn attach_devices(
             "[safety_fields] needs a protective-stop device among [[devices]]",
         ));
     }
-    if sim.is_none() {
-        sim = sim_without_pio(config);
-    }
-    Ok(Fitted { roles, pio, sim })
+    Ok(Fitted {
+        roles,
+        pio,
+        sim: equipment.map(sim_ports),
+        sensing,
+    })
 }
 
-/// The equipment a simulated robot with no PIO module works at: a robot whose
-/// transfer device is simulated; `None` for any other.
+/// A payload sensor looking from the entry node, simulated.
+const PAYLOAD_SCAN: &str = "virtual_payload_scan";
+/// A payload sensor at the fork's root, simulated.
+const FORK_SEAT: &str = "virtual_fork_seat";
+
+/// The equipment a simulated robot works at: one for a model with a virtual PIO
+/// module, payload sensor or transfer device, whose ports behave as the PIO
+/// module's `scenario` says (`"normal"` when absent, or `"stall:N"`, `"error:N"`,
+/// `"silent"`). A charger set up for a charging step is wired into `circuit`.
+///
+/// # Errors
+/// [`FactoryError::InvalidParam`] for a `scenario` it cannot read.
 #[cfg(feature = "virtual")]
-fn sim_without_pio(config: &ModelConfig) -> Option<SimPorts> {
-    config
-        .attachment
-        .as_ref()
-        .is_some_and(|a| a.kind.starts_with("virtual_"))
-        .then(|| {
-            sim_ports(crate::sim_equipment::SimulatedEquipment::new(
-                probe_handshake::Scenario::Normal,
-            ))
-        })
+fn simulated_equipment(
+    config: &ModelConfig,
+    circuit: &Circuit,
+) -> Result<Option<Equipment>, FactoryError> {
+    let pio = config.devices.iter().find(|d| d.kind == "virtual_pio");
+    let simulated = pio.is_some()
+        || config
+            .devices
+            .iter()
+            .any(|d| matches!(d.kind.as_str(), PAYLOAD_SCAN | FORK_SEAT))
+        || config
+            .attachment
+            .as_ref()
+            .is_some_and(|a| a.kind.starts_with("virtual_"));
+    if !simulated {
+        return Ok(None);
+    }
+    let scenario = match pio.and_then(|d| d.params.get("scenario").map(|value| (d, value))) {
+        None => probe_handshake::Scenario::Normal,
+        Some((device, value)) => value.as_str().and_then(|s| s.parse().ok()).ok_or_else(|| {
+            FactoryError::InvalidParam {
+                device: device.id.clone(),
+                key: "scenario",
+                expected: "normal, stall:N, error:N or silent",
+            }
+        })?,
+    };
+    Ok(Some(Equipment::new(scenario).charging(circuit.clone())))
 }
 
 /// Nothing is simulated without virtual devices.
 #[cfg(not(feature = "virtual"))]
-fn sim_without_pio(_config: &ModelConfig) -> Option<SimPorts> {
-    None
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the build with virtual devices can fail here"
+)]
+fn simulated_equipment(
+    _config: &ModelConfig,
+    _circuit: &Circuit,
+) -> Result<Option<Equipment>, FactoryError> {
+    Ok(None)
+}
+
+/// The equipment a simulated robot works at.
+#[cfg(feature = "virtual")]
+type Equipment = crate::sim_equipment::SimulatedEquipment;
+/// Never built without virtual devices.
+#[cfg(not(feature = "virtual"))]
+enum Equipment {}
+
+/// What `equipment` sets up, and where a transfer device moves a payload there.
+#[cfg(not(feature = "virtual"))]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the build with virtual devices keeps the equipment"
+)]
+fn sim_ports(equipment: Equipment) -> SimPorts {
+    match equipment {}
+}
+
+/// Assembles a simulated payload sensor reading `equipment`, and runs it in
+/// `process`.
+///
+/// # Errors
+/// [`FactoryError::Attach`] when the process refuses it.
+#[cfg(feature = "virtual")]
+fn attach_payload_sensor(
+    process: &mut RobotProcess,
+    section: &DeviceSection,
+    task: DeviceTaskConfig,
+    equipment: &Equipment,
+) -> Result<PayloadReading, FactoryError> {
+    process
+        .attach_payload_sensor(equipment.payload_sensor(section.id.clone()), task)
+        .map_err(|e| FactoryError::Attach {
+            device: section.id.clone(),
+            reason: e.to_string(),
+        })
+}
+
+/// Stub when no virtual-device feature is compiled in.
+///
+/// # Errors
+/// Always [`FactoryError::FeatureDisabled`].
+#[cfg(not(feature = "virtual"))]
+fn attach_payload_sensor(
+    _process: &mut RobotProcess,
+    section: &DeviceSection,
+    _task: DeviceTaskConfig,
+    _equipment: &Equipment,
+) -> Result<PayloadReading, FactoryError> {
+    Err(FactoryError::FeatureDisabled {
+        slot: "device",
+        kind: section.kind.clone(),
+        feature: "virtual",
+    })
 }
 
 /// What `equipment` sets up, and where a transfer device moves a payload there.
@@ -420,9 +548,7 @@ fn sim_ports(equipment: crate::sim_equipment::SimulatedEquipment) -> SimPorts {
 /// Assembles a virtual PIO module, `type = "virtual_pio"`, and runs it in
 /// `process`. It speaks the `media` listed (`"ir"`, `"rf"`; both when absent),
 /// hears a radio peer after `pairing_reads` reads in reach (2 when absent), and
-/// works at the port each task's step names, which behaves as `scenario` says
-/// (`"normal"` when absent, or `"stall:N"`, `"error:N"`, `"silent"`). A charger it
-/// works at is wired into `circuit`.
+/// works at the port of `equipment` each task's step names.
 ///
 /// # Errors
 /// [`FactoryError::InvalidParam`] for a param it cannot read, and
@@ -432,22 +558,10 @@ fn attach_pio(
     process: &mut RobotProcess,
     section: &DeviceSection,
     task: DeviceTaskConfig,
-    circuit: &Circuit,
-) -> Result<(FittedPio, SimPorts), FactoryError> {
+    equipment: &Equipment,
+) -> Result<FittedPio, FactoryError> {
     let media = pio_media(section)?;
-    let scenario = match section.params.get("scenario") {
-        None => probe_handshake::Scenario::Normal,
-        Some(value) => value.as_str().and_then(|s| s.parse().ok()).ok_or_else(|| {
-            FactoryError::InvalidParam {
-                device: section.id.clone(),
-                key: "scenario",
-                expected: "normal, stall:N, error:N or silent",
-            }
-        })?,
-    };
     let pairing_reads = int_param(section, "pairing_reads", 2, 0..=50)?;
-    let equipment =
-        crate::sim_equipment::SimulatedEquipment::new(scenario).charging(circuit.clone());
     let handle = process
         .attach_pio(
             probe_device_pio_virtual::VirtualPio::new(
@@ -462,7 +576,7 @@ fn attach_pio(
             device: section.id.clone(),
             reason: e.to_string(),
         })?;
-    Ok((FittedPio { handle, media }, sim_ports(equipment)))
+    Ok(FittedPio { handle, media })
 }
 
 /// Stub when no virtual-device feature is compiled in.
@@ -474,8 +588,8 @@ fn attach_pio(
     _process: &mut RobotProcess,
     section: &DeviceSection,
     _task: DeviceTaskConfig,
-    _circuit: &Circuit,
-) -> Result<(FittedPio, SimPorts), FactoryError> {
+    _equipment: &Equipment,
+) -> Result<FittedPio, FactoryError> {
     Err(FactoryError::FeatureDisabled {
         slot: "device",
         kind: section.kind.clone(),
@@ -1052,6 +1166,37 @@ situations = ["forward"]
             attach_devices(&mut process, &bare).unwrap().sim.is_none(),
             "nothing to work ports with"
         );
+    }
+
+    /// A model declares what it senses of a port's payload by the sensors it fits,
+    /// one per layer.
+    #[cfg(feature = "virtual")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn payload_sensors_fill_the_layer_their_kind_names_once_each() {
+        const SCAN: &str = "[[devices]]\nid = \"tip\"\ntype = \"virtual_payload_scan\"\n";
+        const SEAT: &str = "[[devices]]\nid = \"seat\"\ntype = \"virtual_fork_seat\"\n";
+
+        let cfg = model(&format!("{SCAN}{SEAT}"), None);
+        let mut process = spawn(&cfg);
+        let fitted = attach_devices(&mut process, &cfg).unwrap();
+        assert_eq!(
+            fitted.roles,
+            vec![DeviceRole::PayloadScan, DeviceRole::ForkSeat]
+        );
+        assert!(fitted.sensing.before_entry.is_some() && fitted.sensing.before_lift.is_some());
+        assert!(fitted.sim.is_some(), "they read the simulated equipment");
+
+        let cfg = model(SEAT, None);
+        let mut process = spawn(&cfg);
+        let fitted = attach_devices(&mut process, &cfg).unwrap();
+        assert!(fitted.sensing.before_entry.is_none() && fitted.sensing.before_lift.is_some());
+
+        let twice = model(&format!("{SCAN}{}", SCAN.replace("tip", "cam")), None);
+        let mut process = spawn(&twice);
+        assert!(matches!(
+            attach_devices(&mut process, &twice),
+            Err(FactoryError::Attach { device, .. }) if device == "cam"
+        ));
     }
 
     #[cfg(feature = "virtual")]

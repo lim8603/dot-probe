@@ -198,6 +198,8 @@ pub struct PortTools {
     pub charge: Option<ChargeContactor>,
     /// How this model grades its alarms, for the ones that end a charge.
     pub alarm_table: probe_robot::AlarmTable,
+    /// Its payload sensors, for a transfer without signals.
+    pub sensing: port_work::TransferSensing,
 }
 
 impl std::fmt::Debug for PortTools {

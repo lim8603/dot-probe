@@ -19,7 +19,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use probe_device::PioPeer;
+use probe_device::{
+    Connectable, DeviceDriver, DeviceError, DeviceInfo, PayloadSensorPort, PioPeer, SensorHealth,
+    SensorStatus,
+};
 use probe_device_bms_virtual::ChargeSupply;
 use probe_device_pio_virtual::world::{ChargerLink, EquipmentWorld, Facing, PortSpec, WorldPio};
 use probe_device_pio_virtual::{PioResponder, PioResponse};
@@ -101,6 +104,18 @@ impl SimulatedEquipment {
         })
     }
 
+    /// A payload sensor `id` of the robot's, reading whether the port it faces
+    /// holds a payload.
+    #[must_use]
+    pub fn payload_sensor(&self, id: impl Into<String>) -> VirtualPayloadSensor {
+        VirtualPayloadSensor {
+            id: id.into(),
+            station: Arc::clone(&self.station),
+            payload: None,
+            connected: false,
+        }
+    }
+
     /// Puts the robot in front of the port of `step`, behaving as the equipment's
     /// scenario says.
     ///
@@ -143,6 +158,82 @@ impl SimulatedEquipment {
         station.facing = Some(facing);
         station.surface_mm = step.contact_offset.map(|offset| offset.z_mm);
         Ok(())
+    }
+}
+
+/// A payload sensor on a simulated robot: it reads whether the port the robot
+/// faces, the port set up last, holds a payload. A sensor looking from the entry
+/// node and one at the fork's root read alike here; when each is read is the
+/// work's to say. The device thread does not wait for the station: while a set-up
+/// holds it, the sensor keeps what it read last.
+#[derive(Debug)]
+pub struct VirtualPayloadSensor {
+    id: String,
+    station: Arc<Mutex<Station>>,
+    payload: Option<bool>,
+    connected: bool,
+}
+
+impl DeviceInfo for VirtualPayloadSensor {
+    fn device_id(&self) -> &str {
+        &self.id
+    }
+    fn update_rate_hz(&self) -> f64 {
+        20.0
+    }
+    fn health(&self) -> SensorHealth {
+        SensorHealth {
+            status: if self.connected {
+                SensorStatus::Ok
+            } else {
+                SensorStatus::Error
+            },
+            last_update_ms: 0,
+            error_count: 0,
+        }
+    }
+}
+
+impl DeviceDriver for VirtualPayloadSensor {
+    fn read(&mut self) -> Result<(), DeviceError> {
+        if !self.connected {
+            return Err(DeviceError::NotConnected);
+        }
+        if let Ok(station) = self.station.try_lock() {
+            self.payload = station
+                .facing
+                .as_ref()
+                .and_then(Facing::material)
+                .map(|material| material.load(Ordering::Acquire));
+        }
+        Ok(())
+    }
+
+    fn write(&mut self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+impl Connectable for VirtualPayloadSensor {
+    fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.connected = true;
+        Ok(())
+    }
+    fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+        self.connected = false;
+        Ok(())
+    }
+    fn is_connected(&self) -> bool {
+        self.connected
+    }
+    fn reset(&mut self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+impl PayloadSensorPort for VirtualPayloadSensor {
+    fn payload(&self) -> Option<bool> {
+        self.payload
     }
 }
 
@@ -460,5 +551,45 @@ mod tests {
             .set_up(&step("stk-1", transfer, Some(TransferDirection::Receive)))
             .unwrap();
         assert!(circuit.terminals.lock().unwrap().charger.is_none());
+    }
+
+    /// The standard transfer protocol as the Solution seeds it.
+    fn transfer_body() -> ProtocolBody {
+        seeded(include_str!(
+            "../../../servers/solution/migrations/0099_standard_protocols_v2.sql"
+        ))
+    }
+
+    #[test]
+    fn a_payload_sensor_reads_whether_the_port_the_robot_faces_holds_a_payload() {
+        let equipment = SimulatedEquipment::new(Scenario::Normal);
+        let mut sensor = equipment.payload_sensor("scan");
+        assert!(sensor.read().is_err(), "not connected");
+        sensor.connect(Duration::ZERO).unwrap();
+        sensor.read().unwrap();
+        assert_eq!(sensor.payload(), None, "no port in front of it");
+
+        let pick = step("A1", transfer_body(), Some(TransferDirection::Receive));
+        equipment.set_up(&pick).unwrap();
+        sensor.read().unwrap();
+        assert_eq!(
+            sensor.payload(),
+            Some(true),
+            "a pick's port holds its payload"
+        );
+
+        let deliver = step("A2", transfer_body(), Some(TransferDirection::Deliver));
+        equipment.set_up(&deliver).unwrap();
+        sensor.read().unwrap();
+        assert_eq!(sensor.payload(), Some(false), "a drop's port is free");
+
+        let held = equipment.station.lock().unwrap();
+        sensor.read().unwrap();
+        assert_eq!(
+            sensor.payload(),
+            Some(false),
+            "kept while a set-up holds the station"
+        );
+        drop(held);
     }
 }

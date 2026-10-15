@@ -717,6 +717,34 @@ impl RobotProcess {
         self.attach_device(driver, config, publish, codes::OPERATING_SWITCH_COMM_LOSS)
     }
 
+    /// Runs a payload sensor on its own thread and returns what it last read, for the
+    /// robot's work at equipment: no reading once it falls silent. The safety thread
+    /// raises `PAYLOAD_SENSOR_COMM_LOSS` when it stays silent for [`DEVICE_STALE_MS`].
+    /// See ADR-085.
+    ///
+    /// # Errors
+    /// [`RuntimeError::DeviceFeed`] when the safety thread watches as many devices as
+    /// it can, or once `Initialize` was sent.
+    pub fn attach_payload_sensor<D>(
+        &mut self,
+        driver: D,
+        config: DeviceTaskConfig,
+    ) -> Result<crate::PayloadReading, RuntimeError>
+    where
+        D: Connectable + probe_device::PayloadSensorPort + Send + 'static,
+    {
+        let reading = crate::PayloadReading::default();
+        let (read, lost) = (reading.clone(), reading.clone());
+        self.attach_device_until_lost(
+            driver,
+            config,
+            move |sensor: &mut D| read.store(sensor.payload()),
+            move || lost.store(None),
+            codes::PAYLOAD_SENSOR_COMM_LOSS,
+        )?;
+        Ok(reading)
+    }
+
     /// Runs the system panel on its own thread: the control loop reads its reset button
     /// every tick, times the press and acts on release. The safety thread raises
     /// `SYSTEM_PANEL_COMM_LOSS` when the panel stays silent for [`DEVICE_STALE_MS`].
@@ -3989,6 +4017,128 @@ mod tests {
             .attach_bms(TestBms::new().0, bms_task())
             .unwrap_err();
         assert!(matches!(err, RuntimeError::DeviceFeed(_)), "{err}");
+        process.shutdown().await.unwrap();
+    }
+
+    /// A payload sensor whose reading and link the test sets.
+    struct TestPayloadSensor {
+        inner: probe_device::StubPayloadSensor,
+        /// What it reads, and whether its link is broken.
+        set: std::sync::Arc<std::sync::Mutex<(Option<bool>, bool)>>,
+        connected: bool,
+    }
+
+    impl TestPayloadSensor {
+        fn broken(&self) -> bool {
+            self.set.lock().unwrap().1
+        }
+    }
+
+    impl DeviceInfo for TestPayloadSensor {
+        fn device_id(&self) -> &str {
+            self.inner.device_id()
+        }
+        fn update_rate_hz(&self) -> f64 {
+            self.inner.update_rate_hz()
+        }
+        fn health(&self) -> SensorHealth {
+            self.inner.health()
+        }
+    }
+
+    impl DeviceDriver for TestPayloadSensor {
+        fn read(&mut self) -> Result<(), DeviceError> {
+            if self.broken() {
+                return Err(DeviceError::Transport("the test broke the sensor".into()));
+            }
+            let payload = self.set.lock().unwrap().0;
+            self.inner.set_payload(payload);
+            Ok(())
+        }
+        fn write(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl Connectable for TestPayloadSensor {
+        fn connect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            if self.broken() {
+                return Err(DeviceError::Transport("the test broke the sensor".into()));
+            }
+            self.connected = true;
+            Ok(())
+        }
+        fn disconnect(&mut self, _timeout: std::time::Duration) -> Result<(), DeviceError> {
+            self.connected = false;
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        fn reset(&mut self) -> Result<(), DeviceError> {
+            Ok(())
+        }
+    }
+
+    impl probe_device::PayloadSensorPort for TestPayloadSensor {
+        fn payload(&self) -> Option<bool> {
+            probe_device::PayloadSensorPort::payload(&self.inner)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_payload_sensor_s_reading_reaches_the_work_and_a_silent_one_reads_as_none() {
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        let set = std::sync::Arc::new(std::sync::Mutex::new((Some(true), false)));
+        let reading = process
+            .attach_payload_sensor(
+                TestPayloadSensor {
+                    inner: probe_device::StubPayloadSensor::new("scan", None),
+                    set: std::sync::Arc::clone(&set),
+                    connected: false,
+                },
+                DeviceTaskConfig {
+                    device_id: "scan".into(),
+                    ..bms_task()
+                },
+            )
+            .unwrap();
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let read_until = |wanted: Option<bool>| {
+            let reading = reading.clone();
+            async move {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while std::time::Instant::now() < deadline {
+                    if reading.payload() == wanted {
+                        return true;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                false
+            }
+        };
+        assert!(read_until(Some(true)).await);
+        set.lock().unwrap().0 = Some(false);
+        assert!(read_until(Some(false)).await);
+
+        set.lock().unwrap().1 = true;
+        assert!(
+            read_until(None).await,
+            "a silent sensor reads as no reading"
+        );
+        assert!(alarms_until(&process, |a| a.contains(codes::PAYLOAD_SENSOR_COMM_LOSS)).await);
+
+        set.lock().unwrap().1 = false;
+        assert!(alarms_until(&process, |a| !a.contains(codes::PAYLOAD_SENSOR_COMM_LOSS)).await);
+        assert!(read_until(Some(false)).await, "it reads again once back");
         process.shutdown().await.unwrap();
     }
 }
